@@ -1174,7 +1174,7 @@ void GeoscapeState::init()
 		// casualties gone from the roster, wounds set). Restream it whole so the
 		// replica is byte-identical and the frozen-replica relationship resumes -
 		// same bootstrap channel as J02 (streamSharedWorldToClient -> resume-blob
-		// streamer -> MAP_RESULT_LOAD_PROGRESS -> CoopState(555) -> LoadGameState).
+		// streamer -> MAP_RESULT_LOAD_PROGRESS -> LoadGameState).
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _game->getCoopMod()->getServerOwner() == true
 			&& !_game->getCoopMod()->coopTakePostBattleWorldSent()) // coop: skipped once the post-battle world went out at the debriefing
 		{

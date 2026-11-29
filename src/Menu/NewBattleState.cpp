@@ -62,6 +62,7 @@
 #include "../CoopMod/CoopState.h"
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/CoopHandshake.h"
+#include "../CoopMod/CoopBattleSetup.h" // coop: the clients' chosen Custom Battle squads
 
 namespace OpenXcom
 {
@@ -789,6 +790,11 @@ void NewBattleState::btnOkClick(Action *)
 	bgen.setAlienItemlevel(_slrAlienTech->getValue());
 	bgame->setDepth(_slrDepth->getValue());
 
+	// coop: the squads the clients chose in their own EQUIP CRAFT join the host's craft (or base) before generation,
+	// seated for their players (after save(), so the host's battle.cfg never keeps them)
+	if (coopSkirmish)
+		coopMergeCustomBattleSquads(_game, _craft, _craft ? _craft->getBase() : base);
+
 	bgen.run();
 
 	_game->popState();
@@ -1070,6 +1076,9 @@ void NewBattleState::openEquipCraftScreen()
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
+		// a Custom Battle client choosing its squad: from now on its craft's crew goes to the host (sendCustomBattleSquad)
+		if (!_game->getCoopMod()->getServerOwner() && connectionTCP::session.lobbyMode == 0)
+			connectionTCP::session.customBattleSquadChosen = true;
 
 		RuleCraft* temp_craft = _game->getMod()->getCraft(_crafts[_game->getCoopMod()->_coop_selected_craft_id]);
 
@@ -1534,9 +1543,8 @@ void NewBattleState::btnQuickSearchApply(Action *)
 // coop pve
 void NewBattleState::startCoopMission()
 {
-	// Legacy skirmish coop battle-start choreography, reached
-	// asynchronously from connectionTCP::setClientSoldiers() ("coop battle (pve)"
-	// branch) once the host-transfer handshake finishes. Quarantined: there is no
+	// Legacy skirmish coop battle-start choreography, once reached asynchronously
+	// after the host-transfer handshake (that caller is gone). Quarantined: there is no
 	// BriefingState::setupCoop() to drive. btnOkClick's coop branch already popups and
 	// returns before setting up the callback target this drives from, so this body
 	// is defense in depth for any caller that still reaches it.

@@ -60,7 +60,8 @@ XCOM_IDS = [8, 9, 10, 11, 12, 13, 14]                       # the AI-run X-COM s
 S_AI, S_AI_TILE, S_AI_DIR, TU_S_AI = 8, (1, 6, 0), 7, 64    # min(XCOM_IDS); open ground >= 21 from every alien
 C1, C1_TILE, C1_DIR, C1_DEST, C1_TU = 1000000, (27, 11, 0), 2, (28, 11, 0), 54   # test_pve2's C1 staging
 C1_DEST2 = (28, 12, 0)            # C1_DEST's south neighbour (its east neighbour carries a west wall)
-OPENING_KINDS = (["side_transition", "side_begin", "reveal"] + ["walk_step"] * 7 + ["bt_action_end"] * 4
+OPENING_KINDS = (["side_transition", "side_begin", "reveal"] + ["walk_start", "walk_step"] * 7  # each step: its
+                 + ["bt_action_end"] * 4                     # display-only start cue, then its `walk_step` ev
                  + ["side_transition", "side_begin", "side_transition", "side_begin"])   # measured
 AI_SHAPE = [("ai", "walk", S_AI)] * 4   # the X-COM AI's new host contexts on the opening side (measured)
 CYCLE_KINDS = ["side_transition", "side_begin"] * 3   # the X-COM side and the neutral side, back to side 0 (measured)

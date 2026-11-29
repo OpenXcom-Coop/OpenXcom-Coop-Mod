@@ -287,9 +287,8 @@ void ConfirmLandingState::btnYesClick(Action *)
 	// Classic/SHARED campaign co-op runs the SAME vanilla generation as SP
 	// below and hands the result to CoopHandshake::offerBattle() (the
 	// battle-start handshake). This is the SINGLE generation+offer point for
-	// SHARED - setClientSoldiers() skips the SEPARATE two-world
-	// startCoopMission() path for a SHARED campaign, so the battle is never
-	// regenerated. The legacy PvP/PvE2 changeHost merge and
+	// SHARED - the SEPARATE two-world startCoopMission() merge is gone, so the
+	// battle is never regenerated. The legacy PvP/PvE2 changeHost merge and
 	// BriefingState::setupCoop() dispatch stay quarantined. This guard is
 	// false on every SP click, so the SP battle-generation path below is
 	// byte-for-byte untouched.
@@ -439,9 +438,8 @@ void ConfirmLandingState::startCoopMission()
 		return;
 	}
 
-	// Also reachable asynchronously from
-	// connectionTCP::setClientSoldiers() on the coop host after a changeHost
-	// round-trip - the quarantine covers this entry path too.
+	// The changeHost round-trip that once reached this asynchronously is gone;
+	// the quarantine stays the only entry.
 	if (connectionTCP::getCoopStatic())
 	{
 		_game->pushState(new CoopState(COOP_DLG_BATTLE_UNAVAILABLE));

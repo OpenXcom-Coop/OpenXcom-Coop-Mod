@@ -1042,9 +1042,10 @@ def scenario_panic_flee(host, client, ctx):
     fails += pfails
     if pc:
         kinds = [e["kind"] for e in pevs]
-        if not walks or kinds != ["panic"] + ["walk_step"] * len(walks) + ["bt_action_end"]:
+        # each flee step: the display-only `walk_start` cue at its start, then its `walk_step` ev
+        if not walks or kinds != ["panic"] + ["walk_start", "walk_step"] * len(walks) + ["bt_action_end"]:
             fails.append(f"panic_flee: the panic context {pc.get('actionId')} evs {sv(pevs)} (want exactly panic -> >= "
-                         f"1 walk_step -> bt_action_end)")
+                         f"1 (walk_start, walk_step) -> bt_action_end)")
         want_path = [FLEE_DEST] if not hw["executed"] else hw["executed"]
         if (hw["actionId"], hw["unit"], hw["origin"], hw["active"]) != (pc.get("actionId"), C2_ID, "panic", False) \
                 or hw["stepSeqs"] != [e["seq"] for e in walks] or not hw["executed"] \

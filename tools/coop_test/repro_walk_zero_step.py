@@ -179,9 +179,10 @@ def phase_admission(host, client, actor_id):
     followed by `unitsStats` + `saveBlob` diverging).
 
     THE ASSERTION: sweeping TU downward, the walk must go from ADMITTED to
-    DENIED `cost_changed`. It must never be admitted and then execute nothing -
-    the host's walk validator allows no silent no-op, and an admission-time
-    shortfall maps to exactly that deny."""
+    REFUSED. It must never be admitted and then execute nothing. The refusal is
+    the client's own first-step check (stand-up counted; no intent, vanilla's red
+    "Not Enough Time Units!"); a host deny `cost_changed` still counts as the
+    boundary should an intent ever reach the host short."""
     print("\n== ADMISSION PHASE: admission counts the stand-up (no test hook) ==")
     kneel_actor(host, client, actor_id, "ADMISSION PHASE")
     dests = session.walk_candidates(host, actor_id, lengths=(1, 2, 3))
@@ -206,12 +207,25 @@ def phase_admission(host, client, actor_id):
 
         prev = W.walk_action_id(host)
         shipped = None
+        refusals0 = session.event_state(client).get("coopWalkCostRefusals", 0)
         for d in dests[:6]:
             r = W.send_walk(client, actor_id, d)
             if r.get("iseq"):
                 shipped = r
                 break
         if not shipped:
+            # The client's own first-step check (vanilla's UnitWalkBState order): a first step the unit cannot pay -
+            # the stand-up counted - never ships; vanilla's red "Not Enough Time Units!" answers it on the client.
+            refusals1 = session.event_state(client).get("coopWalkCostRefusals", 0)
+            if refusals1 > refusals0:
+                warn = session.battle_state(client).get("warningText")
+                denied.append((tu, "refused:client"))
+                print(f"    TU {tu}: refused on the client ({refusals1 - refusals0} refusal(s)), red warning {warn!r}")
+                assert warn == "Not Enough Time Units!", (
+                    f"ADMISSION PHASE: TU {tu} was refused on the client, but its red warning reads {warn!r}")
+                assert_hash_clean(host, client, full=True,
+                                  what=f"ADMISSION PHASE after the TU {tu} refusal")
+                continue
             print(f"    TU {tu}: no route from here - skipped")
             continue
         outcome = None
