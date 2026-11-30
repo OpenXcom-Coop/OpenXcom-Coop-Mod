@@ -178,7 +178,14 @@ void beginDraw(std::uint32_t nowMs);
 /// sets the view level (and centres on a player-faction unit hit on the hostile side), an enemy-turn walker sets the
 /// view level (centred first when visible here and off screen), an own walker sets the view level, a panic of an own
 /// or other unit centres. Every move is a camera write on the live Map recorded in `camera.moves`; no state write.
+/// A walker's moves wait for afterEvApplied().
 void onEvApplied(SavedBattleGame* save, const Json::Value& ev);
+
+/// The camera moves of a walker whose `walk_step` ev onEvApplied() started or took over a walk ghost for, made once
+/// that ev has applied: both moves draw the map at once, and the unit only stands where its ghost draws it after
+/// CoopApply has moved it. Called from CoopDisplayQueue::onApplied() right after the ev's CoopApply::applyDelta().
+/// A no-op for any other ev.
+void afterEvApplied(SavedBattleGame* save, const Json::Value& ev);
 
 /// the combat completion rule for an applied `bt_action_end` - every running
 /// combat ghost ends (cut when early) before the end's delta applies. Called from

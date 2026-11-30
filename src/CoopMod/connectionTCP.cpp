@@ -25678,12 +25678,13 @@ void cameraImpact(SavedBattleGame* save, Map* map, const Json::Value& ev, const 
 		cameraCentre(map, seq, "hit_centre", hitId, voxel.toTile(), false);
 }
 
-/// At a `walk_step` ghost's enqueue - an enemy-turn walker: centre on its destination when it is
-/// visible here and off screen (walker_centre), then the view level of its destination, seen or not (walker_level,
-/// vanilla UnitWalkBState :202/:204); an own walker: the view level only (own_walker_level); a partner's
-/// walker: nothing - or, while coopCameraFollowsPartner(), the enemy-turn walker's moves. A walker record carries
-/// its decision inputs `visible` and `onScreen`.
-void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t seq, const Position& toPos)
+/// After a `walk_step` ev that started or took over a walk ghost has applied (afterEvApplied) - an enemy-turn walker:
+/// centre on its destination when it is visible here (@a visible, read before the step applied) and off screen
+/// (walker_centre), then the view level of its destination, seen or not (walker_level, vanilla UnitWalkBState
+/// :202/:204); an own walker: the view level only (own_walker_level); a partner's walker: nothing - or, while
+/// coopCameraFollowsPartner(), the enemy-turn walker's moves. A walker record carries its decision inputs `visible`
+/// and `onScreen`.
+void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t seq, const Position& toPos, bool visible)
 {
 	if (!cameraClientOn() || !save || !unit)
 		return;
@@ -25693,7 +25694,6 @@ void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t s
 	const std::string term = cameraActorTerm(save, unit);
 	if (term == "enemy" || term == "partner") // the partner's walker, option on, as an enemy-turn one
 	{
-		const bool visible = coopUnitVisibleHere(unit);
 		const int size = unit->getArmor()->getSize() - 1;
 		const bool onScreen = map->getCamera()->isOnScreen(toPos, true, size, false);
 		if (visible && !onScreen)
@@ -25704,6 +25704,25 @@ void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t s
 	{
 		cameraLevel(map, seq, "own_walker_level", unit->getId(), toPos.z);
 	}
+}
+
+/// A walker's camera move held until its `walk_step` ev has applied. The ev's walk ghost draws the unit from the
+/// step's destination as soon as it starts or takes over (onEvApplied), but CoopApply moves the unit there only after
+/// that, and the camera move draws the map at once (vanilla's setViewLevel / centerOnPosition). A larger unit drawn
+/// from a tile it does not stand on gets a body part outside its sprite sheet, and that draw throws.
+struct WalkerCameraHeld
+{
+	std::uint32_t seq = 0; // the `walk_step` ev's seq; 0 = nothing held
+	int unitId = -1;
+	Position toPos;
+	bool visible = false;  // coopUnitVisibleHere() before the step applies: cameraWalker's decision input
+};
+WalkerCameraHeld g_walkerCameraHeld;
+
+/// Holds @a unit's walker camera move for the `walk_step` ev @a seq (afterEvApplied makes it).
+void holdWalkerCamera(const BattleUnit* unit, std::uint32_t seq, const Position& toPos)
+{
+	g_walkerCameraHeld = WalkerCameraHeld{ seq, unit->getId(), toPos, coopUnitVisibleHere(unit) };
 }
 
 /// At an applied `panic` of an own or other unit that vanilla shows (getVisible() || !noAlienPanicMessages,
@@ -27736,6 +27755,7 @@ void combatReleaseHeld(const SavedBattleGame* save, std::uint32_t nowMs)
 
 void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 {
+	g_walkerCameraHeld = WalkerCameraHeld{}; // a move held for an earlier ev whose apply never finished is dropped
 	if (!save)
 		return;
 
@@ -27828,9 +27848,8 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 				g_ghostCompleted.fetch_add(1);
 				g_coopGhosts.erase(c);
 			}
-			// The camera at the step's ev, as for a ghost this ev starts (below).
-			combatSync();
-			cameraWalker(save, unit, ev.get("seq", 0u).asUInt(), toPos);
+			// The camera at the step's ev, once it has applied, as for a ghost this ev starts (below).
+			holdWalkerCamera(unit, ev.get("seq", 0u).asUInt(), toPos);
 			return;
 		}
 	}
@@ -27929,12 +27948,20 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 		combatSync();
 		++g_combatProbe.turn.enqueued;
 	}
-	// The camera at a walk_step ghost's enqueue (a `walk_start` ghost's moves at its `walk_step` ev, above).
+	// The camera at a walk_step ghost's enqueue, once its ev has applied (a `walk_start` ghost's moves at its
+	// `walk_step` ev, above).
 	if (rec.kind == "walk_step" && !rec.leading)
-	{
-		combatSync();
-		cameraWalker(save, unit, rec.seq, rec.toPos);
-	}
+		holdWalkerCamera(unit, rec.seq, rec.toPos);
+}
+
+void afterEvApplied(SavedBattleGame* save, const Json::Value& ev)
+{
+	const WalkerCameraHeld held = g_walkerCameraHeld;
+	g_walkerCameraHeld = WalkerCameraHeld{};
+	if (held.seq == 0 || held.seq != ev.get("seq", 0u).asUInt())
+		return;
+	combatSync();
+	cameraWalker(save, CoopIdMaps::unit(held.unitId), held.seq, held.toPos, held.visible);
 }
 
 // A walk_step ghost plays the step sounds vanilla's
@@ -29041,6 +29068,8 @@ void onApplied(const Json::Value& ev)
 		CoopBattleUi::onMessageEvPreApply(save, ev);
 		CoopApply::applyEvPayload(save, ev);
 		CoopApply::applyDelta(save, ev); // after the ev payload applier
+		// A walker's camera move, now that the unit stands where its walk ghost draws it (the move draws the map).
+		CoopGhost::afterEvApplied(save, ev);
 		// The client's battle-message decisions, read after the
 		// delta (the canonical state AFTER the ev); it also writes the `seen` record.
 		CoopBattleUi::onMessageEvApplied(save, ev);
