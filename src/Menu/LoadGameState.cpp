@@ -152,11 +152,6 @@ void LoadGameState::buildUi(SDL_Color *palette)
 void LoadGameState::init()
 {
 	State::init();
-	// During a multi-stage transfer the modal CoopState underneath already says
-	// "Downloading map...".  Keep this transparent loader silent so that one
-	// continuous dialog remains visible until the new briefing replaces it.
-	if (!_coopKey.empty() && connectionTCP::nextStageBriefing)
-		_txtStatus->setVisible(false);
 
 	// Chokepoint gate: a machine that may not touch local saves (coop client)
 	// can only reach a plain local load through the pause menu / list / confirm
@@ -226,13 +221,8 @@ void LoadGameState::think()
 	}
 	else
 	{
-		const bool keepNextStageLoader = !_coopKey.empty()
-			&& connectionTCP::nextStageBriefing;
-		// Ordinary loads remove this state before doing the synchronous work, as
-		// before. A next-stage load must remain modal: popping it here exposes the
-		// previous Battlescape between file receipt and the new briefing.
-		if (!keepNextStageLoader)
-			_game->popState();
+		// Remove this state before doing the synchronous work.
+		_game->popState();
 
 		// Remember for later (palette reset)
 		BattlescapeState *origBattleState = 0;
@@ -431,14 +421,10 @@ void LoadGameState::think()
 		}
 		catch (Exception &e)
 		{
-			if (keepNextStageLoader && _game->isState(this))
-				_game->popState();
 			error(e.what(), s);
 		}
 		catch (YAML::Exception &e)
 		{
-			if (keepNextStageLoader && _game->isState(this))
-				_game->popState();
 			error(e.what(), s);
 		}
 		CrossPlatform::flashWindow();

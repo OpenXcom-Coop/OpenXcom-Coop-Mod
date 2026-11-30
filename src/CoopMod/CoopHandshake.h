@@ -20,6 +20,7 @@
  */
 
 #include <json/json.h>
+#include <cstdint>
 #include <string>
 
 namespace OpenXcom
@@ -399,8 +400,16 @@ bool freezePreBattleEquip(Game* game);
 // wired into the existing generic map_result_data handler) -----
 
 /// CLIENT: battle_offer received. Verifies protocolVersion/phase/gamemode
-/// and answers battle_accept or battle_refuse.
+/// and answers battle_accept or battle_refuse. An accepted offer opens the
+/// battle-download dialog (CoopState COOP_DLG_BATTLE_DOWNLOAD) so the player
+/// sees the battle arriving; the client's unwind at the blob's load closes it.
 void onOffer(Game* game, const Json::Value& offer);
+
+/// CLIENT: TRUE while an accepted offer's battle blob is still arriving, with
+/// @a have the bytes received so far and @a want the offer's blobBytes. FALSE
+/// once the blob loaded, was refused or the handshake was torn down - the
+/// battle-download dialog closes itself on it. Main thread. Reads only.
+bool clientBlobProgress(std::uint64_t* have, std::uint64_t* want);
 
 /// CLIENT: called after EVERY "map_result_data" chunk append (the existing,
 /// unmodified generic carrier handler) - a no-op unless a battle-blob

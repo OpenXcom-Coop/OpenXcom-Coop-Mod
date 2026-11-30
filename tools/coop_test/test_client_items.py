@@ -39,8 +39,8 @@ in this order:
     wound healed only; C TU 54; the screen still open after the answer.
   medikit_tu_short: TU short.
     C TU KIT_TU - 1 (client first, then host); the screen open; key 50.
-    Checks: the host denies `no_tu` (client lastDeny.reason), the client
-    banner reads vanilla's "Not Enough Time Units!", the client's
+    Checks: the host denies `no_tu` (client lastDeny.reason), the client's
+    red warning line reads vanilla's "Not Enough Time Units!", the client's
     MedikitState closes, nothing executed (no context), the charges and H
     unchanged.
   one_charge_kit: the consumable one-charge kit (the test mod's
@@ -748,8 +748,10 @@ def medikit_tu_short(host, client, ctx):
         ld = rec["client"]["lastDeny"] or {}
         if ld.get("reason") != "no_tu":
             fails.append(f"client lastDeny {rec['client']['lastDeny']} (want reason no_tu)")
-        if rec["clientUi"]["banner"] != TEXT_NO_TU:
-            fails.append(f"client banner {rec['clientUi']['banner']!r} (want vanilla's {TEXT_NO_TU!r})")
+        # a vanilla refusal answers on vanilla's own red line, as on the host
+        if rec["clientUi"].get("warning") != TEXT_NO_TU:
+            fails.append(f"client red warning {rec['clientUi'].get('warning')!r} (want vanilla's {TEXT_NO_TU!r}); "
+                         f"banner {rec['clientUi']['banner']!r}")
         if scr["state"] == "MedikitState":
             fails.append("the client's MedikitState is still open after the deny (want it closed)")
         d = recv_of(rec["host"]["intentsReceived"], "medikit", "denied") - recv_of(

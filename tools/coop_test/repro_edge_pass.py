@@ -3,9 +3,11 @@ Lightning-craft roof fixture (repro_ghost_stepper.bring_up_roof_battle),
 each using a fresh seat-1 actor teleported to the baked roof lane
 (GS.teleport_to_lane / GS.lane_dest). TEST-ONLY.
 
-  LOW-TU PHASE  low-TU walk admit/deny boundaries, upright and kneeled, plus the
-           no_tu halt (an admitted walk that executes only its affordable
-           prefix).
+  LOW-TU PHASE  low-TU walk boundaries, upright and kneeled: a first step the unit
+           cannot pay is refused on the client (no intent, vanilla's red "Not
+           Enough Time Units!"), one it can pay is admitted; plus the no_tu halt
+           (an admitted walk that executes only its affordable prefix, answered
+           on the same red line).
   ZERO-STEP WALK PHASE  a zero-step walk (battle_halt_walk_before_step), upright and
            kneeled - the kneeled leg is the non-vacuous one: the host spends
            the mandatory stand-up TU before the test command aborts the first step,
@@ -77,6 +79,25 @@ def unit_of(gc, uid):
 
 def banner(gc):
     return battle_state(gc).get("coopWaitText", "")
+
+
+def warning(gc):
+    """Vanilla's red warning line (BattlescapeState::_warning) - where a vanilla message such as "Not Enough Time
+    Units!" answers the ordering seat, as it answers the host and a solo player."""
+    return battle_state(gc).get("warningText", "")
+
+
+def refused_locally(host, client, actor_id, dest, what):
+    """A walk whose FIRST step the unit cannot pay: the client sends no intent (its first-step check, vanilla's own
+    UnitWalkBState order), shows vanilla's red "Not Enough Time Units!" and counts the refusal. Returns the response."""
+    n0 = session.event_state(client).get("coopWalkCostRefusals", 0)
+    resp = session.send_walk(client, actor_id, dest)
+    assert not resp.get("iseq"), f"{what}: an unaffordable first step still shipped a walk intent: {resp}"
+    n1 = session.event_state(client).get("coopWalkCostRefusals", 0)
+    assert n1 == n0 + 1, f"{what}: coopWalkCostRefusals {n0} -> {n1} (want +1: the client's first-step check)"
+    assert warning(client) == STR_NOT_ENOUGH_TU, (
+        f"{what}: ordering seat's red warning {warning(client)!r}, expected {STR_NOT_ENOUGH_TU!r}")
+    return resp
 
 
 def not_frozen(gc):
@@ -168,22 +189,20 @@ def phase_low_tu_walk(host, client, actor_id, door):
     before = unit_of(host, actor_id)
     assert before["kneeled"] is False, "LOW-TU PHASE: the fresh lane actor must start upright"
 
-    # ---- UPRIGHT boundary: cost-1 denies, cost admits -----------------
+    # ---- UPRIGHT boundary: cost-1 refuses (on the client), cost admits ----
+    # The first step it cannot pay never leaves the client: vanilla's red "Not Enough Time Units!" answers it, as on
+    # the host (before, the host denied it `cost_changed` - a wrong answer for an empty tank).
     set_tu_both(host, client, actor_id, UPRIGHT_STEP_COST - 1)
     dest1 = GS.lane_dest(host, actor_id, 1)
-    kind, _ = order_walk_outcome(host, client, actor_id, dest1, "LOW-TU PHASE upright cost-1")
-    assert kind == "deny:cost_changed", (
-        f"LOW-TU PHASE: upright tu={UPRIGHT_STEP_COST - 1} expected deny:cost_changed, got {kind}")
+    refused_locally(host, client, actor_id, dest1, "LOW-TU PHASE upright cost-1")
     after1 = unit_of(host, actor_id)
     assert (after1["x"], after1["y"], after1["z"]) == (before["x"], before["y"], before["z"]), (
-        "LOW-TU PHASE: a denied upright walk moved the actor")
-    assert banner(client) == STR_DENY_COST_CHANGED, (
-        f"LOW-TU PHASE: ordering seat banner {banner(client)!r}, expected {STR_DENY_COST_CHANGED!r}")
-    assert banner(host) != STR_DENY_COST_CHANGED, (
-        "LOW-TU PHASE: the OBSERVING machine (host) printed the ordering seat's deny banner")
-    session.assert_hash_clean(host, client, full=True, what="LOW-TU PHASE after upright cost-1 deny")
-    print(f"    [LOW-TU PHASE] upright DENY boundary: tu={UPRIGHT_STEP_COST - 1} -> "
-          f"deny:cost_changed, unmoved, only the ordering seat's banner changed")
+        "LOW-TU PHASE: a refused upright walk moved the actor")
+    assert warning(host) != STR_NOT_ENOUGH_TU, (
+        "LOW-TU PHASE: the OBSERVING machine (host) printed the ordering seat's refusal")
+    session.assert_hash_clean(host, client, full=True, what="LOW-TU PHASE after upright cost-1 refusal")
+    print(f"    [LOW-TU PHASE] upright REFUSE boundary: tu={UPRIGHT_STEP_COST - 1} -> no intent, "
+          f"the client's red warning, unmoved")
 
     set_tu_both(host, client, actor_id, UPRIGHT_STEP_COST)
     kind, hw = order_walk_outcome(host, client, actor_id, dest1, "LOW-TU PHASE upright cost")
@@ -202,23 +221,18 @@ def phase_low_tu_walk(host, client, actor_id, door):
     assert kneeled_before["kneeled"] is True, "LOW-TU PHASE: the actor did not kneel"
     set_tu_both(host, client, actor_id, KNEELED_FIRST_STEP_COST - 1)
     dest2 = GS.lane_dest(host, actor_id, 1)
-    kind, _ = order_walk_outcome(host, client, actor_id, dest2, "LOW-TU PHASE kneeled cost-1")
-    assert kind == "deny:cost_changed", (
-        f"LOW-TU PHASE: kneeled tu={KNEELED_FIRST_STEP_COST - 1} expected deny:cost_changed, "
-        f"got {kind}")
+    # the stand-up cost counts toward the first step, as vanilla spends it first
+    refused_locally(host, client, actor_id, dest2, "LOW-TU PHASE kneeled cost-1")
     after2 = unit_of(host, actor_id)
-    assert after2["kneeled"] is True, "LOW-TU PHASE: a denied kneeled walk stood the actor up"
+    assert after2["kneeled"] is True, "LOW-TU PHASE: a refused kneeled walk stood the actor up"
     assert (after2["x"], after2["y"], after2["z"]) == \
            (kneeled_before["x"], kneeled_before["y"], kneeled_before["z"]), (
-        "LOW-TU PHASE: a denied kneeled walk moved the actor")
-    assert banner(client) == STR_DENY_COST_CHANGED, (
-        f"LOW-TU PHASE: kneeled deny ordering-seat banner {banner(client)!r}, expected "
-        f"{STR_DENY_COST_CHANGED!r}")
-    assert banner(host) != STR_DENY_COST_CHANGED, (
-        "LOW-TU PHASE: the OBSERVING machine printed the kneeled deny banner")
-    session.assert_hash_clean(host, client, full=True, what="LOW-TU PHASE after kneeled cost-1 deny")
-    print(f"    [LOW-TU PHASE] kneeled DENY boundary: tu={KNEELED_FIRST_STEP_COST - 1} -> "
-          f"deny:cost_changed, unmoved and still kneeled")
+        "LOW-TU PHASE: a refused kneeled walk moved the actor")
+    assert warning(host) != STR_NOT_ENOUGH_TU, (
+        "LOW-TU PHASE: the OBSERVING machine printed the kneeled refusal")
+    session.assert_hash_clean(host, client, full=True, what="LOW-TU PHASE after kneeled cost-1 refusal")
+    print(f"    [LOW-TU PHASE] kneeled REFUSE boundary: tu={KNEELED_FIRST_STEP_COST - 1} -> no intent, "
+          f"the client's red warning, unmoved and still kneeled")
 
     set_tu_both(host, client, actor_id, KNEELED_FIRST_STEP_COST)
     kind, hw = order_walk_outcome(host, client, actor_id, dest2, "LOW-TU PHASE kneeled cost")
@@ -248,9 +262,9 @@ def phase_low_tu_walk(host, client, actor_id, door):
     restate_path = [W.tpos(p) for p in (restate.get("path") or [])]
     assert restate_path == executed_prefix, (
         f"LOW-TU PHASE: no_tu restate.path {restate_path} != the executed prefix {executed_prefix}")
-    assert banner(client) == STR_NOT_ENOUGH_TU, (
-        f"LOW-TU PHASE: no_tu ordering-seat banner {banner(client)!r}, expected "
-        f"{STR_NOT_ENOUGH_TU!r}")
+    assert warning(client) == STR_NOT_ENOUGH_TU, (
+        f"LOW-TU PHASE: no_tu ordering-seat red warning {warning(client)!r}, expected "
+        f"{STR_NOT_ENOUGH_TU!r} (vanilla's own line, as the host shows it)")
     session.assert_hash_clean(host, client, full=True, what="LOW-TU PHASE after the no_tu halt")
     print(f"    [LOW-TU PHASE] no_tu HALT: tu={NO_TU_HALT_TU} on a {NO_TU_HALT_PLAN_LEN}-tile plan "
           f"-> executed {len(steps)} step(s), restate halted=True reason='no_tu', "

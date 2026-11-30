@@ -20,12 +20,14 @@
  */
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace OpenXcom
 {
 
 class SavedBattleGame;
+class Base;
 class BattleUnit;
 class Craft;
 class Game;
@@ -195,6 +197,22 @@ void coopStampCraftSeats(Craft* craft);
  * CoopState.cpp.
  */
 void coopMergeGuestContributions(Game* game, Craft* craft);
+
+/**
+ * The Custom Battle counterpart of coopMergeGuestContributions(): every client
+ * seat's chosen squad (custom_battle_squad - the crew of the client's own locked
+ * craft, sent once it opened EQUIP CRAFT; connectionTCP::sendCustomBattleSquad())
+ * is materialised on the host: a soldier per entry (Soldier::load of its YAML),
+ * a fresh id, setCoop(seat) / setOwnerPlayerId(seat) - assignSeatsAndFactions()
+ * then seats its unit for that client - pushed onto @a base's roster and, with a
+ * @a craft, onto it space permitting (the host's own crew boards first). A base
+ * defense (no craft) keeps them in the base. HOST-ONLY, from
+ * NewBattleState::btnOkClick right before vanilla bgen.run(); a no-op when no
+ * client chose a squad.
+ */
+void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base);
+/// HOST: every client seat's chosen Custom Battle squad, as (seat, soldier YAML). Lives in connectionTCP.cpp.
+std::vector<std::pair<int, std::string>> coopCustomBattleSquadSoldiers();
 
 /**
  * A SEPARATE partner's

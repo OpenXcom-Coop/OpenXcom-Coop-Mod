@@ -9179,6 +9179,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// case could only be asserted as an ABSENCE ("nothing left the client"),
 		// which any unrelated failure also produces.
 		resp["coopWalkReserveRefusals"] = CoopArbiter::walkReserveRefusals();
+		resp["coopWalkCostRefusals"] = CoopArbiter::walkCostRefusals(); // the first step's TU / energy check
 		resp["coopWalkReserveTruncations"] = CoopArbiter::walkReserveTruncations();
 		// The door atom's three counters. Emitted and
 		// applied are what turn "the door is open on both machines" from a
@@ -9275,6 +9276,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		resp["drawProbe"] = coopDrawProbe();
 		resp["sideChangeReveal"] = coopSideChangeRevealProbe(); // the TEST-ONLY side-change reveal probe (CoopDelta.h)
 		resp["walkPace"] = coopWalkPace(); // the TEST-ONLY walk-pace probe (CoopDelta.h)
+		resp["walkTiming"] = coopWalkTiming(); // the TEST-ONLY walk-timing probe (CoopDelta.h)
 		// Per-seat animation-pacing introspection. `local`
 		// is this machine's own raw dials; `seats` is this machine's current
 		// view of the table (connected+valid seats only); `floor` is the
@@ -17678,6 +17680,18 @@ std::string TestServer::execute(const std::string& line)
 				resp["refused"] = "hold";
 				resp["wait"] = true;
 				resp["code"] = cs->getStateCode();
+			}
+			else if ((cs->getStateCode() == COOP_DLG_BATTLE_DOWNLOAD || cs->getStateCode() == COOP_DLG_CAMPAIGN_RETURN)
+				&& !req.get("force", false).asBool())
+			{
+				// a loading dialog - the battle arriving (73) or the campaign debriefing's OK waiting for the host's world
+				// (74) - closes itself once the load is over. Its only button is Disconnect, which a player presses to give
+				// up, never to move on: a caller draining dialogs waits for it. {force: true} presses it on purpose.
+				resp["error"] = "coop_dialog_back: a loading dialog (it closes itself once the load is over)";
+				resp["refused"] = "loading";
+				resp["wait"] = true;
+				resp["code"] = cs->getStateCode();
+				Log(LOG_INFO) << "[coop-test] coop_dialog_back: refused loading code " << cs->getStateCode();
 			}
 			else if (!cs->isBackVisible())
 			{

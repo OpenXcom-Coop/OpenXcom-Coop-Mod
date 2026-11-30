@@ -530,6 +530,10 @@ void Map::drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Posit
 	}
 	BattleUnit* bu = unitTile->getOverlappingUnit(_save, TUO_ALWAYS);
 	bool coopTrailing = false; // coop: a walk ghost's pass over the tile its unit has already left
+	if (bu && CoopGhost::drawnOffTile(bu, unitTile))
+	{
+		bu = nullptr; // coop: a walk ghost draws this unit from its step's destination now (no-op in SP)
+	}
 	if (!bu)
 	{
 		bu = CoopGhost::trailingUnitOverTile(_save, unitTile); // coop ghost, no-op in SP
@@ -2272,6 +2276,12 @@ UnitWalkingOffset Map::calculateWalkingOffset(const BattleUnit *unit, const Coop
 		// advances from 0 to endphase.
 		midphase = 0;
 	}
+	if (view && view->ghostLeading)
+	{
+		// coop: a larger unit's leading walk ghost stands on its start tile for its WHOLE sweep (its walk_step has
+		// not applied yet), so every phase takes vanilla's first-half branch below.
+		midphase = endphase;
+	}
 	const int status = view ? view->status : (int)unit->getStatus();
 	if (view ? view->verticalDirection : unit->getVerticalDirection())
 	{
@@ -2292,6 +2302,7 @@ UnitWalkingOffset Map::calculateWalkingOffset(const BattleUnit *unit, const Coop
 		}
 	}
 	if (view && view->ghostTrailing) midphase = 0; // coop: a trailing vertical ghost keeps the whole-sweep branch
+	if (view && view->ghostLeading) midphase = endphase; // coop: a larger unit's leading walk ghost: from its start tile all the way
 
 	result.NormalizedMovePhase = endphase == 16 ? phase : phase * 2;
 

@@ -765,4 +765,15 @@ Json::Value coopSideChangeRevealProbe();
 void coopNoteWalkPace(const BattleUnit* u, bool animated);
 Json::Value coopWalkPace();
 
+// ----- TEST-ONLY walk-timing probe. Wall-clock (system_clock ms, comparable between two processes on one machine)
+// stamps of each walk step: the HOST's step start (its `walk_start` cue, "hstart") and `walk_step` emit ("emit"), the
+// CLIENT's receipt of the `walk_step` on the main thread ("rx"), its apply ("apply") and the start of the step's walk
+// ghost ("start", with the ghost duration fixed then: at the `walk_start` cue, or at the `walk_step` when no cue
+// started it), plus this machine's main-loop frame gaps of 50 ms or more.
+// coopWalkTiming() reads it (event_state `walkTiming` {steps:[...], frameGaps:[...], maxFrameGapMs}). Probe storage
+// only; never read by game logic; rings capped, never reset (tests read the records of their own walk by seq).
+void coopNoteWalkTiming(const char* what, const Json::Value& ev, int ghostMs = -1);
+void coopNoteFrameTick();
+Json::Value coopWalkTiming();
+
 } // namespace OpenXcom

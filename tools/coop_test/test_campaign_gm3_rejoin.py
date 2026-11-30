@@ -13,7 +13,7 @@ precondition was never reached, then each of its cells FAILs "blocked: <why>"):
      the spine; the screen record.
      waits_on_globe (every sample: client top CoopState code 3, host top StoresState, host pvpBorrow pending true and no
      borrow; armed >= 1 at the last), battle_entry (both inBattle, spine, pvpBorrow borrowed 1 / active / site / mirror,
-     WIN == [pop CoopState 1]), landing_waits_clean.
+     WIN == [push CoopState 3 (the battle download), pop CoopState 2, pop CoopState 1]), landing_waits_clean.
   drop_rejoin: the X-COM player drops and rejoins: CR.baseline; one client move; client.kill(); CR.pause; CR.rejoin +
      CR.resume (client2); CR.walk_far; the win; both debriefings; client2's OK, then the host's.
      craft_target (at_pause / at_resume: the borrowed craft heads for the battle's coop site), rejoined_battle (pause,
@@ -56,6 +56,7 @@ import test_pvp_gm3 as G3F  # noqa: E402
 # ----- fixture values -----
 KEY = "48015"
 SEED = 1                                     # set on the X-COM client right before each confirm_landing
+WIN_ENTRY = [("push", "CoopState", 3), ("pop", "CoopState", 2), ("pop", "CoopState", 1)]   # client2 HAND -> battle
 TITLE_WIN = "Aliens defeated"                # the win's debriefing title on both (not "Base is saved")
 MAP_FP_PIN = 5.996615470105667e+18           # EVIDENCE only: landing_waits' map (= test_campaign_battle_gm3's)
 S_PIN = (1, (34, 9, 1), (35, 10, 1))         # EVIDENCE only: drop_rejoin's client move by G3B.walk_target's rule
@@ -322,10 +323,12 @@ def row_landing_waits(host, client, xb, client0, ctx, ev):
     ebad += [] if sp_ok or not ok else [sp_detail]
     ebad += [f"host pvpBorrow.{k} {hp.get(k)!r} (want {w!r})" for k, w in
              (("borrowed", 1), ("active", True), ("targetKind", "site"), ("targetMirror", True)) if hp.get(k) != w]
-    if win != [("pop", "CoopState", 1)]:
-        ebad.append(f"WIN {win} (want [pop CoopState 1]; HAND {hand is not None}, ENTRY {entry is not None})")
+    # the battle-download dialog (CoopState 73) opens over the wait (CoopState 3) when the offer arrives; the battle's
+    # load takes both off
+    if win != WIN_ENTRY:
+        ebad.append(f"WIN {win} (want {WIN_ENTRY}; HAND {hand is not None}, ENTRY {entry is not None})")
     cell("battle_entry", not ebad, "; ".join(ebad) or f"both inBattle {secs} s after close_screens, spine passed; host pvpBorrow borrowed "
-         f"1, active, site (mirror); WIN [pop CoopState 1]")
+         f"1, active, site (mirror); WIN {WIN_ENTRY}")
     cbad = common_bad(host, client, crash0)
     if sp_ok:
         try:

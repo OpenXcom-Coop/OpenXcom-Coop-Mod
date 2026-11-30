@@ -24,7 +24,8 @@ Rows, in order (every row runs after a failure):
        close_client_screen.
        unseen_walk-walk (the walk is OUT_PATH; no shot / hit / death / spot ev; >= 3 client side-1 samples;
        precondition),
-       unseen_walk-hidden (every client side-1 sample has hms False).
+       unseen_walk-hidden (every client side-1 sample with client-A on OUT_PATH[1:] has hms False, >= 1 such sample;
+       A starts on A_START in V's view, so a sample before that may read True, as the host's does).
   idle_alien_turn  off its own side with no alien acting it sees the screen: A base TU 0 on both,
        alien_cycle(SEED_SIDE_CHANGE, 0.5, held_read).
        idle_alien_turn-held (heldRead: side 1 on both, the host's top NextTurnState, caught True; no A chain ev;
@@ -168,8 +169,11 @@ def row_unseen_walk(host, client):
     cell("unseen_walk-walk", rec["path"] == OUT_PATH and not combat and len(cs) >= MIN_SAMPLES,
          f"walk {rec['path']} (want OUT_PATH); combat evs {combat}; client side-1 samples {len(cs)} (>= {MIN_SAMPLES})")
     hms = [r["c"]["hms"] for r in cs]
-    cell("unseen_walk-hidden", bool(hms) and all(v is False for v in hms),
-         f"client hms in its side-1 samples {hms} (want all False: the HIDDEN MOVEMENT screen through an unseen walk)")
+    # A starts its walk on A_START in V's view: the client, as the host, may draw the map until A leaves OUT_PATH[0]
+    off = [r["c"]["hms"] for r in cs if ua(r["c"]).get("pos") in OUT_PATH[1:]]
+    cell("unseen_walk-hidden", bool(off) and all(v is False for v in off),
+         f"client hms in its side-1 samples {hms}, with client-A on OUT_PATH[1:] {off} (want >= 1 and all False: the "
+         f"HIDDEN MOVEMENT screen once the alien has walked out of every view)")
     n, s = AS.close_client_screen(host, client)
     ev(f"unseen_walk-close: closed {n}; {AS.fmt(s)}")
     common(host, client, "unseen_walk")

@@ -53,10 +53,14 @@ enum CoopDialogCode {
 	COOP_DLG_WAIT_PLAYERS     = 62,
 	COOP_DLG_CLIENT_HOLD      = 65, // client placed base, holds until host resumes
 	COOP_DLG_CLIENT_RESUME_HOLD = 68, // rejoined client holds until host resumes
-	COOP_DLG_MAP_DOWNLOAD       = 69, // blocks the old battle while requesting a new map
-	COOP_DLG_SAVED_MAP_DOWNLOAD = 70, // blocks while requesting a saved battle map
-	COOP_DLG_REVERSE_MAP_DOWNLOAD = 71, // blocks the temporary reverse-role map transfer
+	// 69-71: unused.
 	COOP_DLG_WORLD_DOWNLOAD     = 72, // blocks while requesting a campaign world
+	// client: an accepted battle_offer's battle is streaming in (CoopHandshake::onOffer).
+	// Shows the received share; closes itself once the battle no longer arrives.
+	COOP_DLG_BATTLE_DOWNLOAD    = 73,
+	// client: the campaign debriefing's OK waits for the host's post-battle world
+	// (connectionTCP::coopDebriefOk). Closes once the client leaves for its geoscape.
+	COOP_DLG_CAMPAIGN_RETURN    = 74,
 	COOP_DLG_SHARED_FAIL       = 556, // PRD-J10: the host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
@@ -76,12 +80,12 @@ class CoopState : public State
 	OptionsOrigin _origin = OPT_GEOSCAPE;
 	Window *_window;
 	Text *_txtTitle;
-	TextButton *_btnMessage, *_btnBack, *_btnYes;
+	TextButton *_btnBack, *_btnYes;
 	// issues #79/#81: the host's escape hatch out of a campaign wait that a
 	// missing peer may never end. Only ever built/shown for isHostWaitDialog().
 	TextButton *_btnSaveQuit, *_btnAbandon;
 	int global_state = 0;
-	// The download dialog state whose request this dialog already sent. init()
+	// The world download dialog state whose request this dialog already sent. init()
 	// runs again whenever the dialog returns to the top (an error popup over it),
 	// and must not ask the host for the same transfer again.
 	int _downloadRequestedState = -1;
@@ -105,17 +109,12 @@ class CoopState : public State
 	/// Cleans up the Pause state.
 	~CoopState();
 	void init() override;
-	void loadCoop(Action *);
 	void previous(Action *);
 	void btnYesClick(Action *);
 	/// issue #81: SAVE & QUIT - write a save, then leave for the main menu.
 	void btnSaveQuitClick(Action *);
 	/// issue #81: ABANDON GAME - leave for the main menu, writing nothing.
 	void btnAbandonClick(Action *);
-	void loadWorld();
-	/// Continue a two-phase campaign resume in this same dialog by requesting
-	/// the saved Battlescape snapshot from the host.
-	void requestSavedBattleMap();
 	/// Turn the lobby's existing client load wait into the active campaign-world
 	/// download instead of stacking a second dialog on top of it.
 	void requestCampaignWorld();
@@ -140,6 +139,8 @@ class CoopState : public State
 	/// Introspection for the test harness: the current title / back-button text
 	/// and whether the back button is visible.
 	std::string getTitleText() const;
+	/// The battle-download dialog's two lines: who starts the mission, and @a percent of the battle received.
+	std::string battleDownloadTitle(int percent, const char* dots) const;
 	std::string getBackText() const;
 	bool isBackVisible() const;
 	int getWindowHeight() const;
@@ -164,12 +165,6 @@ class CoopState : public State
 			|| global_state == COOP_DLG_WAIT_PLAYERS
 			|| global_state == COOP_DLG_CLIENT_HOLD
 			|| global_state == COOP_DLG_CLIENT_RESUME_HOLD;
-	}
-	static bool isMapDownloadDialog(int code)
-	{
-		return code == COOP_DLG_MAP_DOWNLOAD
-			|| code == COOP_DLG_SAVED_MAP_DOWNLOAD
-			|| code == COOP_DLG_REVERSE_MAP_DOWNLOAD;
 	}
 	static bool isWorldDownloadDialog(int code)
 	{

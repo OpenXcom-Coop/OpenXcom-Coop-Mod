@@ -38,6 +38,7 @@ load-wait 52 and client2 asks for the world again).
 """
 import json
 import os
+import re
 import sys
 import time
 from types import SimpleNamespace
@@ -417,6 +418,12 @@ def row_popup_during_download(x, results, walls):
                "(no load-wait 52 stacked over it) after the press and after HOLD_S %.0f s, and client2 logs no load progress retry"
                % HOLD_S, pr["press"].get("ok") is True and pr["after"]["dialog"].get("code") == 72
                and pr["end of hold"]["dialog"].get("code") == 72 and not pr["retries"], pr)
+        # the world download shows the share received: every map_result_data chunk carries the stream's size
+        pct_title = pr["end of hold"]["dialog"].get("title") or ""
+        r.cell("popup_during_download-percent", "FIX", "at the end of the hold dialog 72's title reads 'Downloading map N%' + "
+               "moving dots (N >= 1: the world's chunks have arrived, its end marker is held)",
+               re.match(r"^Downloading map ([1-9]\d*)%(\.  |\.\. |\.\.\.)$", pct_title) is not None,
+               {"title": pct_title})
         rel, t0 = {"release": q(h, {"cmd": "hold_world_stream", "on": False}), "c2 on 68 s": None}, time.time()
         held = False
 
