@@ -1543,8 +1543,7 @@ void NewBattleState::btnQuickSearchApply(Action *)
 // coop pve
 void NewBattleState::startCoopMission()
 {
-	// Legacy skirmish coop battle-start choreography, once reached asynchronously
-	// after the host-transfer handshake (that caller is gone). Quarantined: there is no
+	// Legacy skirmish coop battle-start choreography. Quarantined: there is no
 	// BriefingState::setupCoop() to drive. btnOkClick's coop branch already popups and
 	// returns before setting up the callback target this drives from, so this body
 	// is defense in depth for any caller that still reaches it.

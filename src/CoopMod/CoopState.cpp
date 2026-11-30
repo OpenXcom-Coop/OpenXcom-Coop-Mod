@@ -1942,16 +1942,19 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	const std::vector<std::pair<int, std::string>> squads = coopCustomBattleSquadSoldiers();
 	if (squads.empty())
 		return;
-	int space = craft ? craft->getSpaceAvailable() : (int)squads.size();
 	int merged = 0, full = 0;
 	for (const auto& entry : squads)
 	{
 		Soldier* soldier = coopDeserializeGuestSoldier(game, entry.second);
 		if (!soldier)
 			continue;
-		if (space <= 0)
+		// The craft's free places, not Craft::getSpaceAvailable(): in a co-op battle that is the host's own share of
+		// the craft, which the host's crew fills by default. validateAddingSoldier() then applies the soldier's armor
+		// size and the craft's own limits, as the craft screen does.
+		const int room = craft ? craft->getMaxUnitsClamped() - craft->getSpaceUsed() : 0;
+		if (craft && craft->validateAddingSoldier(room, soldier) != CPE_None)
 		{
-			delete soldier; // the craft is full: the host's own crew boards first
+			delete soldier; // no room left on the craft: the host's own crew boards first
 			++full;
 			continue;
 		}
@@ -1968,7 +1971,6 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		base->getSoldiers()->push_back(soldier);
 		if (craft)
 			soldier->setCraftAndMoveEquipment(craft, base, true); // a Custom Battle (monthsPassed -1)
-		--space;
 		++merged;
 	}
 	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "

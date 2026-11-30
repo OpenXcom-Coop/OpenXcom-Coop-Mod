@@ -2,11 +2,9 @@
 client) chooses in its own EQUIP CRAFT joins the host's craft, seated for the client.
 
 The host locks the craft (EQUIP CRAFT -> confirm), and the client's lobby then offers EQUIP CRAFT on the client's own
-local craft. Before #212 the soldiers the client seated there reached the host through the legacy changeHost file
-transfer (MAP_RESULT_HOST -> setClientSoldiers -> CoopState::loadWorld(111)); the host-authoritative battle start
-dropped that path and put nothing in its place, so the battle held the host's crew alone: the client had no unit,
-skipped its pre-battle equip screen and watched. Now the client sends its craft's crew (custom_battle_squad) once it
-opened EQUIP CRAFT, and the host merges it onto its craft right before generation (coopMergeCustomBattleSquads).
+local craft. The client sends its craft's crew (custom_battle_squad) once it opened EQUIP CRAFT, and the host merges
+it onto its craft right before generation (coopMergeCustomBattleSquads). A squad that does not reach the battle leaves
+the host's crew alone: the client has no unit, skips its pre-battle equip screen and watches.
 
 ONE boot, test_skirmish_flow's lobby path with no harness seating (no newbattle_seat_soldier), lobby key 47764.
 Staging: the host locks the craft and keeps ONE soldier on it; the client opens its EQUIP CRAFT and keeps ONE soldier
@@ -20,7 +18,8 @@ Cells:
   common   hash_now full: every bucket EQUAL; desyncSeen false on both; no new crash file.
 
 One EVIDENCE line, one PASS / FAIL line per cell. One run is the result, no skip path. Exit 0 only when every cell
-passes, else 2. Without the fix squad and equip FAIL (one soldier, the host's; the client's seat counts nothing).
+passes, else 2. When the client's squad does not reach the battle, squad and equip FAIL (one soldier, the host's; the
+client's seat counts nothing).
 
 Run:  python tools/coop_test/test_skirmish_client_squad.py
 """

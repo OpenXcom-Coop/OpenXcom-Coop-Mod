@@ -208,8 +208,7 @@ void coopMergeGuestContributions(Game* game, Craft* craft);
  * @a craft, onto it space permitting (the host's own crew boards first). A base
  * defense (no craft) keeps them in the base. HOST-ONLY, from
  * NewBattleState::btnOkClick right before vanilla bgen.run(); a no-op when no
- * client chose a squad. Before #212 the legacy changeHost file transfer
- * (MAP_RESULT_HOST -> setClientSoldiers -> CoopState::loadWorld(111)) did this.
+ * client chose a squad.
  */
 void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base);
 /// HOST: every client seat's chosen Custom Battle squad, as (seat, soldier YAML). Lives in connectionTCP.cpp.

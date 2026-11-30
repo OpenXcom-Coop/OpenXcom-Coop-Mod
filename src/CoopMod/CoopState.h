@@ -53,8 +53,7 @@ enum CoopDialogCode {
 	COOP_DLG_WAIT_PLAYERS     = 62,
 	COOP_DLG_CLIENT_HOLD      = 65, // client placed base, holds until host resumes
 	COOP_DLG_CLIENT_RESUME_HOLD = 68, // rejoined client holds until host resumes
-	// 69-71 were the old battle-map downloads (the client asked for the map file);
-	// the host-authoritative battle streams its battle instead (COOP_DLG_BATTLE_DOWNLOAD).
+	// 69-71: unused.
 	COOP_DLG_WORLD_DOWNLOAD     = 72, // blocks while requesting a campaign world
 	// client: an accepted battle_offer's battle is streaming in (CoopHandshake::onOffer).
 	// Shows the received share; closes itself once the battle no longer arrives.

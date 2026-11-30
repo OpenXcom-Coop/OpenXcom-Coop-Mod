@@ -16185,6 +16185,14 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 	{
 		if (tuBasis < 0)
 			tuBasis = actor->getKneelChangeCost(); // BattleUnit.h:788
+		// Vanilla's BattlescapeGame::kneel() does nothing at all for a unit that cannot kneel (its armor does not
+		// allow it, or it hovers in the air): no message, and nothing goes on the wire.
+		if (!actor->getArmor()->allowsKneeling(actor->getType() == "SOLDIER") || actor->isFloating())
+		{
+			Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('kneel'): actor " << actorId
+				<< " cannot kneel - no intent sent";
+			return 0u;
+		}
 		// Vanilla's BattlescapeGame::kneel() refusal: too few TU to change stance.
 		if (actor->getTimeUnits() < actor->getKneelChangeCost())
 		{
@@ -31805,12 +31813,6 @@ void connectionTCP::coopRemoveGuestMemorialCopies()
 	CoopDelta::battleEndRecordSet("memorialRemoved", removed);
 }
 
-// Called from DebriefingState::btnOkClick (its first statement).
-// the OK of a co-op skirmish battle-end debriefing. The client's display-only debriefing leaves through
-// GoToMainMenuState (the issue #82 chokepoint drops the SavedGame; the main menu then disconnects) and returns true.
-// The host's own battle-end debriefing runs the battle-scoped reset (a no-op when the client's leave already reset
-// it) and returns false, so vanilla's own skirmish exit runs. Any other debriefing (single player, campaign): false,
-// nothing written.
 bool connectionTCP::coopCampaignReturnPending()
 {
 	return g_coopCampaignOkDeferred;
@@ -31830,6 +31832,12 @@ int connectionTCP::coopCampaignReturnPercent()
 	return std::max(0, coopStreamPercent());
 }
 
+// Called from DebriefingState::btnOkClick (its first statement).
+// the OK of a co-op skirmish battle-end debriefing. The client's display-only debriefing leaves through
+// GoToMainMenuState (the issue #82 chokepoint drops the SavedGame; the main menu then disconnects) and returns true.
+// The host's own battle-end debriefing runs the battle-scoped reset (a no-op when the client's leave already reset
+// it) and returns false, so vanilla's own skirmish exit runs. Any other debriefing (single player, campaign): false,
+// nothing written.
 bool connectionTCP::coopDebriefOk(DebriefingState* db)
 {
 	const bool client = CoopDelta::debriefIsDisplayOnly(db);
@@ -37309,22 +37317,6 @@ static std::string coopSerializeGuestVehicle(const Vehicle* vehicle)
 // above, one entry per destination instead of one for the whole machine.
 static std::map<std::string, std::string> _lastRosterContribSent;
 
-/**
- * Per-tick census of THIS machine's guest
- * soldiers seated on a peer craft (sendGuestCensus()'s "compute every tick,
- * send only on change" shape, extended from a headcount to the actual
- * Soldier YAML a craft-landing merge needs). A guest is any soldier at one of
- * OUR real bases (not a visited peer-base copy) with getCoopBase() != -1
- * (living at a peer base) AND getCoopCraft() != -1 (seated on a peer craft -
- * it must be on the host's craft BEFORE bgen.run(); a guest not
- * yet seated on a craft has nothing to contribute yet). Grouped by
- * destination (baseId=getCoopBase(), craftId=getCoopCraft(), craftType=
- * getCoopCraftType()) so a future multi-destination guest set sends one
-  * battle_roster_contrib per destination. SHARED no-ops (one world, no guest concept - same guard as
- * sendGuestCensus()). Host-inbound consumer: CoopState.cpp's
- * coopMergeGuestContributions(), via the onTCPMessage handler beside
- * "battle_leave".
- */
 std::vector<std::pair<int, std::string>> coopCustomBattleSquadSoldiers()
 {
 	std::vector<std::pair<int, std::string>> out;
@@ -37347,13 +37339,8 @@ void connectionTCP::sendCustomBattleSquad()
 	if (!save || save->getSavedBattle() || save->getBases()->empty() || !save->getBases()->front()
 		|| save->getBases()->front()->getCrafts()->empty())
 		return;
-	// half a second between censuses: a Soldier::save() per crew member is not free, and nothing needs it faster
-	static Uint32 lastCensus = 0;
-	const Uint32 now = SDL_GetTicks();
-	if (now - lastCensus < 500)
-		return;
-	lastCensus = now;
-
+	// Every tick, as sendGuestRosterContrib()'s census: the host merges the squad it holds when its player presses
+	// OK, so a crew change has to leave at once.
 	Base* base = save->getBases()->front();
 	Craft* craft = base->getCrafts()->front(); // the Custom Battle base's one craft (its rules follow the locked type)
 	Json::Value root(Json::objectValue);
@@ -37373,6 +37360,22 @@ void connectionTCP::sendCustomBattleSquad()
 	Log(LOG_INFO) << "[coop-skirmish] client: squad of " << root["soldiers"].size() << " soldier(s) sent for the host's craft";
 }
 
+/**
+ * Per-tick census of THIS machine's guest
+ * soldiers seated on a peer craft (sendGuestCensus()'s "compute every tick,
+ * send only on change" shape, extended from a headcount to the actual
+ * Soldier YAML a craft-landing merge needs). A guest is any soldier at one of
+ * OUR real bases (not a visited peer-base copy) with getCoopBase() != -1
+ * (living at a peer base) AND getCoopCraft() != -1 (seated on a peer craft -
+ * it must be on the host's craft BEFORE bgen.run(); a guest not
+ * yet seated on a craft has nothing to contribute yet). Grouped by
+ * destination (baseId=getCoopBase(), craftId=getCoopCraft(), craftType=
+ * getCoopCraftType()) so a future multi-destination guest set sends one
+  * battle_roster_contrib per destination. SHARED no-ops (one world, no guest concept - same guard as
+ * sendGuestCensus()). Host-inbound consumer: CoopState.cpp's
+ * coopMergeGuestContributions(), via the onTCPMessage handler beside
+ * "battle_leave".
+ */
 void connectionTCP::sendGuestRosterContrib()
 {
 	// paused while the live world is the SEPARATE battle world (the debrief window).

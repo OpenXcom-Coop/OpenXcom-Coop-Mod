@@ -959,7 +959,7 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false); // coop: @a s
 /// own actor, its base action), it sends the display-only `walk_start` cue {actor, stepIndex, from, to, dir, sneak?}:
 /// no `h`, no delta, no state. A watching client starts that step's walk ghost when the host STARTS the step instead
 /// of when it has finished it (the `walk_step` ev, which still carries every state change, then takes the running
-/// ghost over), so the client no longer shows the walk one step late and does not stop between two steps of
+/// ghost over), so the client shows each step as the host walks it and does not stop between two steps of
 /// different lengths. Every walker that streams `walk_step` sends it: a seat's soldier, an AI or panicking unit.
 /// No-op in single player and off the host sim.
 void coopOnWalkStepStarted(BattleUnit* unit, bool sneak = false);
