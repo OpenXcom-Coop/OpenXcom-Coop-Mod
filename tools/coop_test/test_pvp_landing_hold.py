@@ -20,8 +20,9 @@ reached FAILs "blocked"):
   BattlescapeState push after it, ENTRY); both pvpBorrow records.
   landing-entry   both inBattle, the battle-entry spine, the host's borrow record, the client's held record,
                   HAND / ENTRY / ACTIVE, >= 2 post-borrow samples.
-  landing-hold    every pre-entry sample's top is CoopState with code 3; WIN ends with its only CoopState pop, at
-                  depth 1 (the entry's unwind).
+  landing-hold    every pre-entry sample's top is CoopState with code 3 (the hold) until the battle offer arrives, then
+                  code 73 (the battle download over the hold); WIN is the download's push at depth 3, then the
+                  entry's unwind of both (pop at depth 2, pop at depth 1).
   landing-prompt  WIN pushes no ConfirmLandingState and no sample's client stack holds one.
   landing-top     no event in WIN but its last has depth 1 (the client's GeoscapeState never on top between HAND and
                   ENTRY).
@@ -59,6 +60,8 @@ LOG_S = 5
 HAND = "[coop-pvp] client: landing handed to the alien host"
 OFFER = "[coop-handshake] battle_offer accepted"
 ACTIVE = "[coop-handshake] CLIENT phase Active"
+# the battle download (CoopState 73) opens over the hold (CoopState 3); the battle's entry takes both off
+WIN_ENTRY = [("push", "CoopState", 3), ("pop", "CoopState", 2), ("pop", "CoopState", 1)]
 ALL_CELLS = ["landing-entry", "landing-hold", "landing-prompt", "landing-top", "landing-snap", "landing-common"]
 
 
@@ -251,13 +254,16 @@ def row_landing(host, client, client0, ev, phases, t0):
         block(["landing-hold", "landing-prompt", "landing-top"], "no HAND -> ENTRY window in the client's screen "
               "record or no pre-entry sample")
     else:
-        hbad = [f"t {s['t']}: top {s['top']} code {s.get('code')!r}" for s in pre if s["top"] != "CoopState" or s.get("code") != 3]
-        pops = [e for e in win if e[:2] == ("pop", "CoopState")]
-        last_ok = bool(win) and win[-1] == ("pop", "CoopState", 1) and len(pops) == 1
+        # the hold (3) until the battle offer arrives, then the battle download (73) over it, never the hold again
+        codes = [s.get("code") if s["top"] == "CoopState" else None for s in pre]
+        first73 = next((i for i, c in enumerate(codes) if c == 73), len(codes))
+        hbad = [f"t {s['t']}: top {s['top']} code {s.get('code')!r}" for i, s in enumerate(pre)
+                if s["top"] != "CoopState" or s.get("code") != (3 if i < first73 else 73)]
+        last_ok = win == WIN_ENTRY
         cell("landing-hold", not hbad and last_ok,
-             f"{len(hbad)}/{len(pre)} pre-entry samples without the hold on top" + (f" (first {hbad[0]})" if hbad else "")
-             + f"; WIN's last event {win[-1] if win else None}, CoopState pops in WIN {len(pops)} (want the hold on top in every "
-             f"pre-entry sample and WIN ending with its only CoopState pop at depth 1)")
+             f"{len(hbad)}/{len(pre)} pre-entry samples without the hold, then the battle download, on top"
+             + (f" (first {hbad[0]})" if hbad else "") + f"; WIN {win} (want the hold on top until the battle download "
+             f"opens over it, and WIN {WIN_ENTRY}: the download's push over the hold, then the entry's unwind of both)")
         pushes = sum(1 for e in win if e[:2] == ("push", "ConfirmLandingState"))
         seen = [s["t"] for s in mon if s["prompt"]]
         cell("landing-prompt", pushes == 0 and not seen,
