@@ -325,6 +325,9 @@ void requestHaltWalkBeforeStep();
 /// unrelated failure would also produce. Battle-scoped, like the rest of this
 /// namespace's state.
 int walkReserveRefusals();
+/// Walk intents this machine's client did not send because its unit could not pay the first step (vanilla's red
+/// "Not Enough Time Units!" / Energy shown instead). Battle-scoped.
+int walkCostRefusals();
 int walkReserveTruncations();
 
 /// Pushes {actionId, origin} onto CoopMod's own action-context stack
@@ -951,6 +954,16 @@ void coopOnKneelFinished(BattleUnit* unit, bool succeeded);
 /// single player, off the host sim, and in every ordinary step.
 bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false); // coop: @a sneak = the walk's own sneak, it rides the step ev
 
+/// THIN HOOK - UnitWalkBState::think()'s STEP-START point, right after BattleUnit::startWalking(). For a walk this
+/// machine streams `walk_step` evs for (the same guards as coopOnWalkStepFinished(): the host sim, the walk chain's
+/// own actor, its base action), it sends the display-only `walk_start` cue {actor, stepIndex, from, to, dir, sneak?}:
+/// no `h`, no delta, no state. A watching client starts that step's walk ghost when the host STARTS the step instead
+/// of when it has finished it (the `walk_step` ev, which still carries every state change, then takes the running
+/// ghost over), so the client shows each step as the host walks it and does not stop between two steps of
+/// different lengths. Every walker that streams `walk_step` sends it: a seat's soldier, an AI or panicking unit.
+/// No-op in single player and off the host sim.
+void coopOnWalkStepStarted(BattleUnit* unit, bool sneak = false);
+
 /// TEST-ONLY walk-sound probe. coopNoteWalkSound()
 /// records one walk-sound decision THIS machine made for @a walker - a step sound past vanilla's own visibility / screen
 /// gate (@a startVoice false) or a "start moving" voice (true), played or @a silenced; coopWalkSoundProbe() is
@@ -1014,6 +1027,15 @@ void coopNoteWalkHalt(BattleUnit* unit, const std::string& vanillaResult,
 /// with the vanilla arguments, warning surface included - so single player is
 /// byte-identical.
 bool coopWalkReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu, int energy);
+
+/// The turn's twin of coopWalkReserveRefuses(): replaces UnitTurnBState::think()'s
+/// `!_parent->checkReservedTU(_unit, tu, 0)` sub-expression. On the co-op host,
+/// inside a CLIENT-ORIGIN action (context origin "intent") it returns FALSE: the
+/// host's reserve is the host player's own setting (machine-local,
+/// saveBlob-excluded) and must not stop another seat's turn. Everywhere else it
+/// is exactly `!bg->checkReservedTU(unit, tu, 0)`, warning surface included, so
+/// single player is byte-identical.
+bool coopTurnReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu);
 
 // =============================================================================
 // The spotting halt as a FIRST-CLASS EV (`ev spot`). One more thin hook

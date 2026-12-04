@@ -40,7 +40,7 @@ Eight scenarios, ONE boot, in this order:
          octant, so vanilla's own haveTU check (ProjectileFlyBState.cpp:90)
          refuses the shot. Pass: {intent, shoot, C} with no `shot` ev and one
          bt_action_end; lastActionHalt {actionId, halted true, reason no_tu}
-         on both; the client banner is vanilla's "Not Enough Time Units!"; the
+         on both; the client's red warning line reads vanilla's "Not Enough Time Units!"; the
          host shows no warning for it; C TU HALT_TU_AFTER on both, the clip
          untouched.
   auto_three_shots  real-UI autoshot at the empty road tile AUTO_TARGET (C
@@ -849,8 +849,10 @@ def halt_no_tu(host, client, ctx):
         hv = halt_view(rec[n]["lastActionHalt"])
         if aid is None or hv != want:
             fails.append(f"{n} lastActionHalt={rec[n]['lastActionHalt']} (want {want})")
-    if rec["clientUi"]["banner"] != TEXT_NO_TU:
-        fails.append(f"client banner {rec['clientUi']['banner']!r} (want {TEXT_NO_TU!r})")
+    # vanilla's own message answers on vanilla's red line, as on the host
+    if rec["clientUi"]["warning"] != TEXT_NO_TU:
+        fails.append(f"client red warning {rec['clientUi']['warning']!r} (want {TEXT_NO_TU!r}); banner "
+                     f"{rec['clientUi']['banner']!r}")
     if rec["hostUi"]["warning"] == TEXT_NO_TU:
         fails.append(f"host warningText {rec['hostUi']['warning']!r} (want no warning for the partner's halt)")
     fails += tu_fails(rec, C_ID, HALT_TU_AFTER)
@@ -1192,8 +1194,10 @@ def not_researched_deny(host, client, ctx):
         if ld.get("iseq") != si["iseq"] or ld.get("reason") != "not_researched":
             fails.append(f"client lastDeny {rec['client']['lastDeny']} (want {{iseq {si['iseq']}, reason "
                          f"not_researched}})")
-        if rec["clientUi"]["banner"] != TEXT_DENY["not_researched"]:
-            fails.append(f"client banner {rec['clientUi']['banner']!r} (want {TEXT_DENY['not_researched']!r})")
+        # vanilla's own refusal text answers on vanilla's red line
+        if rec["clientUi"]["warning"] != TEXT_DENY["not_researched"]:
+            fails.append(f"client red warning {rec['clientUi']['warning']!r} (want {TEXT_DENY['not_researched']!r}); "
+                         f"banner {rec['clientUi']['banner']!r}")
         sd = (count_of(rec["client"]["coopIntentsSent"], "shoot") - count_of(before["client"]["coopIntentsSent"],
                                                                               "shoot"),
               recv_of(rec["host"]["intentsReceived"], "shoot", "denied")

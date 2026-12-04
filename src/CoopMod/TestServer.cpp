@@ -6686,6 +6686,7 @@ bool TestServer::executeBattle12(const std::string& cmd, const Json::Value& req,
 				part["isUfoDoor"] = t->isUfoDoor(tp);
 				part["isUfoDoorOpen"] = t->isUfoDoorOpen(tp);
 				part["isDiscovered"] = t->isDiscovered(tp);
+				part["tuWalk"] = t->getTUCost(tp, MT_WALK); // the part's walking TU cost (a door's open check)
 				int did = -1, dsid = -1;
 				t->getMapData(&did, &dsid, tp);
 				part["mapDataID"] = did;
@@ -6753,6 +6754,10 @@ bool TestServer::executeBattle12(const std::string& cmd, const Json::Value& req,
 						}
 						row["fire"] = t->getFire();
 						row["smoke"] = t->getSmoke();
+						// coop: the alien side's reveal bits on this machine (1 west wall, 2 north wall, 4 floor) and
+						// whether this machine draws the floor as discovered (its seat's fog). Read-only.
+						row["hostileBits"] = CoopFog::allocated() ? (int)CoopFog::bits(sbg->getTileIndex(t->getPosition())) : -1;
+						row["discoveredHere"] = coopTileDiscoveredHere(t, O_FLOOR);
 						// coop: the floor part's special tile type; END_POINT 13 (MapData.h) = the exit area
 						row["special"] = (int)t->getFloorSpecialTileType();
 						tiles.append(row);
@@ -9177,6 +9182,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// case could only be asserted as an ABSENCE ("nothing left the client"),
 		// which any unrelated failure also produces.
 		resp["coopWalkReserveRefusals"] = CoopArbiter::walkReserveRefusals();
+		resp["coopWalkCostRefusals"] = CoopArbiter::walkCostRefusals(); // the first step's TU / energy check
 		resp["coopWalkReserveTruncations"] = CoopArbiter::walkReserveTruncations();
 		// The door atom's three counters. Emitted and
 		// applied are what turn "the door is open on both machines" from a
@@ -9225,6 +9231,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		resp["ghostEnqueued"] = (int)CoopGhost::enqueuedCount();
 		resp["ghostCompleted"] = (int)CoopGhost::completedCount();
 		resp["ghostQueueDepth"] = (int)CoopGhost::queueDepth();
+		// CoopPump::reset() calls by the thread that ran them (BattlePump.h).
+		resp["battleResets"]["onMain"] = CoopPump::resetsOnMain();
+		resp["battleResets"]["offMain"] = CoopPump::resetsOffMain();
 		// The last ghost this machine enqueued - kind/
 		// frames/fixed-duration/owning-seat, proving the per-seat pacing
 		// derivation delivered
@@ -9268,7 +9277,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		resp["projectileSkips"] = coopProjectileSkips();
 		// The TEST-ONLY draw probe (CoopDelta.h).
 		resp["drawProbe"] = coopDrawProbe();
+		resp["sideChangeReveal"] = coopSideChangeRevealProbe(); // the TEST-ONLY side-change reveal probe (CoopDelta.h)
 		resp["walkPace"] = coopWalkPace(); // the TEST-ONLY walk-pace probe (CoopDelta.h)
+		resp["walkTiming"] = coopWalkTiming(); // the TEST-ONLY walk-timing probe (CoopDelta.h)
 		// Per-seat animation-pacing introspection. `local`
 		// is this machine's own raw dials; `seats` is this machine's current
 		// view of the table (connected+valid seats only); `floor` is the
@@ -13019,6 +13030,12 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		{
 			resp["error"] = "reveal_hostile_pass: no live battle";
 		}
+		else if (req.get("holdUntilSideChange", false).asBool())
+		{
+			CoopFog::holdSweepsUntilSideChange(); // unforced hostile sweeps wait for the next side change
+			resp["held"] = true;
+			resp["ok"] = true;
+		}
 		else if (req.get("arm", false).asBool() || req.get("republish", false).asBool())
 		{
 			// Deferred forms, both consumed by the NEXT emit rather than now, so
@@ -16170,6 +16187,13 @@ std::string TestServer::execute(const std::string& line)
 					// own value on THIS machine. TRUE => the terrain is drawn; FALSE =>
 					// the HIDDEN MOVEMENT message is blitted instead. Read-only.
 					resp["hiddenMovementShown"] = bsForInput ? bsForInput->getMap()->hiddenMovementShown() : false;
+					// The live Map surface's SDL lock count on THIS machine (-1 with no live battle screen). Above 0 between
+					// frames, SDL refuses every blit of the map, so the map area stays black. Read-only.
+					resp["mapSurfaceLocked"] = (bsForInput && bsForInput->getMap()->getSurface()) ? bsForInput->getMap()->getSurface()->locked : -1;
+					// The HIDDEN MOVEMENT screen's AI progress bar on THIS machine: its value
+					// and colour (0 until Map::refreshAIProgress ran). Read-only.
+					resp["aiProgress"] = bsForInput ? bsForInput->getMap()->getAIProgressValue() : -1;
+					resp["aiProgressColor"] = bsForInput ? bsForInput->getMap()->getAIProgressColor() : -1;
 				}
 				// The _txtCoopWait deny/cancel/desync banner's current
 				// text (empty = hidden) - test introspection only, proves
@@ -17064,6 +17088,12 @@ std::string TestServer::execute(const std::string& line)
 										   unit->getPosition().y + dy[d],
 										   unit->getPosition().z);
 					}
+					// Optional `hostClick`: open the host's coop action context first, as the host's own
+					// right-click does (BattlescapeGame.cpp, "turn to or open door"), so the open ends
+					// with its bt_action_end. On the alien side this is an alien's door open that ends
+					// with that envelope.
+					if (req.get("hostClick", false).asBool())
+						CoopArbiter::beginHostLocalTurn(unit, false);
 					bg->statePushBack(new UnitTurnBState(bg, a));
 					resp["ok"] = true;
 				}
@@ -18094,6 +18124,18 @@ std::string TestServer::execute(const std::string& line)
 				resp["refused"] = "hold";
 				resp["wait"] = true;
 				resp["code"] = cs->getStateCode();
+			}
+			else if ((cs->getStateCode() == COOP_DLG_BATTLE_DOWNLOAD || cs->getStateCode() == COOP_DLG_CAMPAIGN_RETURN)
+				&& !req.get("force", false).asBool())
+			{
+				// a loading dialog - the battle arriving (73) or the campaign debriefing's OK waiting for the host's world
+				// (74) - closes itself once the load is over. Its only button is Disconnect, which a player presses to give
+				// up, never to move on: a caller draining dialogs waits for it. {force: true} presses it on purpose.
+				resp["error"] = "coop_dialog_back: a loading dialog (it closes itself once the load is over)";
+				resp["refused"] = "loading";
+				resp["wait"] = true;
+				resp["code"] = cs->getStateCode();
+				Log(LOG_INFO) << "[coop-test] coop_dialog_back: refused loading code " << cs->getStateCode();
 			}
 			else if (!cs->isBackVisible())
 			{

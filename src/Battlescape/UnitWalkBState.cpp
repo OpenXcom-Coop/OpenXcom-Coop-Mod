@@ -434,6 +434,7 @@ void UnitWalkBState::think()
 				if (_unit->spendEnergy(energy))
 				{
 					_unit->startWalking(dir, destination, _parent->getSave());
+					coopOnWalkStepStarted(_unit, _action.sneak); // coop: the display-only `walk_start` cue (no-op in SP)
 					_beforeFirstStep = false;
 				}
 			}

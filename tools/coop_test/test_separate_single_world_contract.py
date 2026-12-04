@@ -38,10 +38,9 @@ def main():
     assert "isSingleWorld" + "Campaign();" not in tcp_header
     assert "!isSharedCampaign()" in tcp
     assert "solo games, PvP/custom battles" in tcp
-    set_client = tcp.split("void connectionTCP::setClientSoldiers()", 1)[1]
-    set_client = set_client.split("void connectionTCP::deleteAllCoopBases()", 1)[0]
-    assert "if ((isSharedCampaign() || isSeparateCampaign()))" in set_client
-    assert "loadWorld()" in set_client  # legacy path remains only after the guard
+    # No machine merges the partner's soldiers from a transferred world file: the host's battle carries them.
+    assert "void connectionTCP::setClientSoldiers()" not in tcp
+    assert "loadWorld()" not in tcp
 
     yes = landing.split("void ConfirmLandingState::btnYesClick", 1)[1]
     yes = yes.split("void ConfirmLandingState::startCoopMission", 1)[0]

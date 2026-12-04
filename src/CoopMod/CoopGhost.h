@@ -93,6 +93,7 @@ struct CoopUnitDrawView
 	int  fallPhase         = 0; // the collapse frame (a death ghost's, else the unit's own)
 	bool kneeled           = false;
 	bool ghostTrailing     = false; // see CoopGhost::view()'s walk branch and its fall ghost's trailing anchor
+	bool ghostLeading      = false; // a larger unit's `walk_start` ghost: drawn from its start tile for the whole step
 
 	/// Copies every field straight off @a u (0/false/default Position when
 	/// @a u is null). Never mutates @a u - a plain read.
@@ -118,9 +119,28 @@ bool view(const BattleUnit* u, CoopUnitDrawView* io);
 /// The unit whose ghost is still sweeping OUT of @a tile even though the
 /// canonical unit has already left it (a WALK ghost's "trailing" half - see
 /// (6c)), or nullptr. Lets Map::drawUnit's from-tile pass keep showing the
-/// sprite mid-stride instead of losing it the instant apply lands. READS
-/// ONLY - never touches @a save or @a tile.
+/// sprite mid-stride instead of losing it the instant apply lands. Also the
+/// unit a `walk_start` ghost draws from @a tile, its step's destination, past
+/// the step's middle while the unit still stands on the start tile
+/// (drawnOffTile()). READS ONLY - never touches @a save or @a tile.
 BattleUnit* trailingUnitOverTile(const SavedBattleGame* save, const Tile* tile);
+
+/// TRUE when @a u stands on @a tile but its walk ghost draws it from another tile: a one-tile unit's `walk_start`
+/// ghost past its step's middle draws it from the step's destination (vanilla's walker stands there by then) while
+/// the unit itself still stands on the start tile until its `walk_step` applies. Map::drawUnit then leaves @a u to
+/// the destination tile's passes (trailingUnitOverTile() names it there). READS ONLY.
+bool drawnOffTile(const BattleUnit* u, const Tile* tile);
+
+/// The unit of the walk ghost started last, when it stands on that step's destination (where the apply put it), or
+/// nullptr. Map::drawTerrain draws it with vanilla's moving-unit passes (the ones UnitWalkBState's
+/// TileEngine::addMovingUnit drives on the host): from the tile it stands on into the pass of every tile its sprite
+/// overlaps, a diagonal step's side tile included. trailingUnitOverTile() leaves this unit to them. READS ONLY.
+BattleUnit* walkingUnit(const SavedBattleGame* save);
+
+/// Map::drawTerrain, once per frame before any unit is drawn: @a nowMs (SDL ticks) is the clock every view() of this
+/// frame reads, so the passes that draw one unit onto the tiles of its step all draw the same pose (vanilla's walk phase
+/// is unit state that changes between frames, never inside one). Display only.
+void beginDraw(std::uint32_t nowMs);
 
 /// Enqueues the ghost for one applied `bt_ev` - called from
 /// CoopDisplayQueue::onApplied() (connectionTCP.cpp) for `ev.kind` in
@@ -158,7 +178,14 @@ BattleUnit* trailingUnitOverTile(const SavedBattleGame* save, const Tile* tile);
 /// sets the view level (and centres on a player-faction unit hit on the hostile side), an enemy-turn walker sets the
 /// view level (centred first when visible here and off screen), an own walker sets the view level, a panic of an own
 /// or other unit centres. Every move is a camera write on the live Map recorded in `camera.moves`; no state write.
+/// A walker's moves wait for afterEvApplied().
 void onEvApplied(SavedBattleGame* save, const Json::Value& ev);
+
+/// The camera moves of a walker whose `walk_step` ev onEvApplied() started or took over a walk ghost for, made once
+/// that ev has applied: both moves draw the map at once, and the unit only stands where its ghost draws it after
+/// CoopApply has moved it. Called from CoopDisplayQueue::onApplied() right after the ev's CoopApply::applyDelta().
+/// A no-op for any other ev.
+void afterEvApplied(SavedBattleGame* save, const Json::Value& ev);
 
 /// the combat completion rule for an applied `bt_action_end` - every running
 /// combat ghost ends (cut when early) before the end's delta applies. Called from

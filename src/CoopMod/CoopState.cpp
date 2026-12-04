@@ -55,6 +55,9 @@
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
+#include "CoopHandshake.h" // coop: the battle-download dialog's progress
+#include <algorithm>
+#include <cstdint>
 
 #include "../Menu/SaveGameState.h"
 #include "../Menu/LoadGameState.h"
@@ -117,7 +120,13 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	int x = 20;
 
-	if (state == COOP_DLG_CLIENT_HOLD || state == COOP_DLG_CLIENT_RESUME_HOLD)
+	if (state == COOP_DLG_BATTLE_DOWNLOAD)
+	{
+		// coop: room for two wrapped lines - who started the mission, and how much of the battle has arrived
+		_window = new Window(this, 216, 160, x, 20, POPUP_BOTH);
+		_txtTitle = new Text(206, 40, x + 5, 80);
+	}
+	else if (state == COOP_DLG_CLIENT_HOLD || state == COOP_DLG_CLIENT_RESUME_HOLD)
 	{
 		// compact variant: a third of the standard height, vertically
 		// centered, with room for two small wrapped lines (no button)
@@ -160,7 +169,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_window = new Window(this, 216, 160, x, 20, POPUP_BOTH);
 		_txtTitle = new Text(206, 17, x + 5, 100);
 	}
-	_btnMessage = new TextButton(100, 17, x + 55, 100);
 	_btnBack = new TextButton(100, 17, x + 55, 150);
 	_btnYes = new TextButton(80, 20, 40, 150);
 	// issues #79/#81: the host's escape hatch, side by side under the wait
@@ -173,7 +181,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	add(_window, "window", "pauseMenu");
 	add(_txtTitle, "text", "pauseMenu");
-	add(_btnMessage, "button", "pauseMenu");
 	add(_btnBack, "button", "pauseMenu");
 	add(_btnYes, "button", "pauseMenu");
 	add(_btnSaveQuit, "button", "pauseMenu");
@@ -201,14 +208,11 @@ CoopState::CoopState(int state, int value) : _value(value)
 	_txtTitle->setBig();
 	_txtTitle->setText("WAIT");
 
-	_btnMessage->setVisible(false);
 	_btnBack->setVisible(false);
 	_btnYes->setVisible(false);
 	_btnSaveQuit->setVisible(false);
 	_btnAbandon->setVisible(false);
 
-	_btnMessage->setText(tr("OK"));
-	_btnMessage->onMouseClick((ActionHandler)&CoopState::loadCoop);
 
 	_btnBack->setText(tr("OK"));
 	_btnBack->onMouseClick((ActionHandler)&CoopState::previous);
@@ -615,8 +619,26 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	// coop: the host's battle streaming in (an accepted battle_offer) - think() shows the received share
+	if (state == COOP_DLG_BATTLE_DOWNLOAD)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(battleDownloadTitle(0, "..."));
+		_btnBack->setText("Disconnect");
+		_btnBack->setVisible(true);
+	}
+
+	// coop: the campaign debriefing's OK waits for the host's post-battle world
+	if (state == COOP_DLG_CAMPAIGN_RETURN)
+	{
+		_txtTitle->setText("Loading campaign...");
+		_btnBack->setText("Disconnect");
+		_btnBack->setVisible(true);
+	}
+
 	// DOWNLOAD MAP
-	if (state == 1 || isMapDownloadDialog(state))
+	if (state == 1)
 	{
 		_txtTitle->setText("Downloading map...");
 		_btnBack->setText("Disconnect");
@@ -683,7 +705,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 	if (state == 100)
 	{
 		_txtTitle->setVisible(true);
-		_btnMessage->setVisible(false);
 		_txtTitle->setText("PLayer Connected!");
 	}
 
@@ -923,48 +944,19 @@ void CoopState::init()
 {
 	State::init();
 
-	// Open the download dialog first and only then ask the host for the map.
-	// This keeps the previous Battlescape from remaining interactive while a
-	// fast local transfer completes. One request per dialog and download kind:
-	// a later init() is only the dialog coming back to the top of the stack.
+	// Open the world download dialog first and only then ask the host for the
+	// world. One request per dialog: a later init() is only the dialog coming
+	// back to the top of the stack.
 	if (_downloadRequestedState == global_state)
 	{
 		return;
 	}
-	if (global_state == COOP_DLG_MAP_DOWNLOAD)
-	{
-		_downloadRequestedState = global_state;
-		_game->getCoopMod()->load_state = "Requesting map data";
-		_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"SEND_FILE_CLIENT\"}");
-	}
-	else if (global_state == COOP_DLG_SAVED_MAP_DOWNLOAD)
-	{
-		_downloadRequestedState = global_state;
-		_game->getCoopMod()->load_state = "Requesting saved battle";
-		_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"SEND_FILE_CLIENT_SAVE\"}");
-	}
-	else if (global_state == COOP_DLG_REVERSE_MAP_DOWNLOAD)
-	{
-		_downloadRequestedState = global_state;
-		_game->getCoopMod()->load_state = "Requesting saved battle";
-		_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"SEND_FILE_CLIENT_SAVE_TRUE\"}");
-		_game->getCoopMod()->setHost(false);
-	}
-	else if (global_state == COOP_DLG_WORLD_DOWNLOAD)
+	if (global_state == COOP_DLG_WORLD_DOWNLOAD)
 	{
 		_downloadRequestedState = global_state;
 		_game->getCoopMod()->load_state = "Downloading map";
 		_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"request_load_progress\"}");
 	}
-}
-
-void CoopState::requestSavedBattleMap()
-{
-	global_state = COOP_DLG_SAVED_MAP_DOWNLOAD;
-	_downloadRequestedState = global_state;
-	_game->getCoopMod()->load_state = "Downloading map";
-	_txtTitle->setText("Downloading map...");
-	_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"SEND_FILE_CLIENT_SAVE\"}");
 }
 
 void CoopState::requestCampaignWorld()
@@ -974,6 +966,28 @@ void CoopState::requestCampaignWorld()
 	_game->getCoopMod()->load_state = "Downloading map";
 	_txtTitle->setText("Downloading map...");
 	_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"request_load_progress\"}");
+}
+
+/// "." / ".." / "..." padded with spaces to three characters.
+static std::string loadingDots(const char* dots)
+{
+	std::string d = dots ? dots : "";
+	while (d.size() < 3)
+		d += ' ';
+	return d;
+}
+
+std::string CoopState::battleDownloadTitle(int percent, const char* dots) const
+{
+	// the host's seat (0) from the roster; a skirmish has none, and with two players the peer is the host
+	// (seatDisplayName()'s two-player bridge)
+	std::string host = connectionTCP::seatName(0);
+	if (host.empty() && _game->getCoopMod())
+		host = _game->getCoopMod()->getCurrentClientName();
+	if (host.empty())
+		host = "The host";
+	// the moving dots last, padded to three, so the line around them stays put as they move
+	return host + " is starting a mission\nLoading battle " + std::to_string(percent) + "%" + loadingDots(dots);
 }
 
 std::string CoopState::getTitleText() const
@@ -1168,6 +1182,45 @@ void CoopState::think()
 		return;
 	}
 
+	// coop: the battle-download dialog lives exactly as long as the battle arrives. Once the blob has
+	// loaded (the client's unwind normally removes this dialog first), was refused (corrupt) or the
+	// handshake was torn down, it closes itself; while it arrives the title shows the received share.
+	if (global_state == COOP_DLG_BATTLE_DOWNLOAD)
+	{
+		std::uint64_t have = 0, want = 0;
+		if (!CoopHandshake::clientBlobProgress(&have, &want))
+		{
+			if (!_game->getStates().empty() && _game->getStates().back() == this)
+			{
+				Log(LOG_INFO) << "[coop-dialog] battle download closes - the battle no longer arrives";
+				_game->popState();
+			}
+			return;
+		}
+		const int pct = want > 0 ? (int)std::min<std::uint64_t>(100, have * 100 / want) : 0;
+		static const char* const kDots[] = { ".", "..", "..." };
+		_txtTitle->setText(battleDownloadTitle(pct, kDots[(SDL_GetTicks() / 500) % 3]));
+		return;
+	}
+	// coop: the campaign-return dialog lives while the debriefing's OK waits for the host's world; the leave for
+	// the geoscape normally replaces the whole stack first.
+	if (global_state == COOP_DLG_CAMPAIGN_RETURN)
+	{
+		if (!connectionTCP::coopCampaignReturnPending())
+		{
+			if (!_game->getStates().empty() && _game->getStates().back() == this)
+			{
+				Log(LOG_INFO) << "[coop-dialog] campaign return closes - nothing waits for the world";
+				_game->popState();
+			}
+			return;
+		}
+		static const char* const kDots[] = { ".", "..", "..." };
+		_txtTitle->setText("Loading campaign " + std::to_string(connectionTCP::coopCampaignReturnPercent()) + "%"
+			+ loadingDots(kDots[(SDL_GetTicks() / 500) % 3]));
+		return;
+	}
+
 	static Uint32 lastUpdate = 0;
 	Uint32 now = SDL_GetTicks();
 
@@ -1216,7 +1269,7 @@ void CoopState::think()
 	
 		}
 
-		if (global_state == 1 || isMapDownloadDialog(global_state))
+		if (global_state == 1)
 		{
 
 			if (state_counter == 0)
@@ -1239,21 +1292,12 @@ void CoopState::think()
 		else if (global_state == 4 || global_state == COOP_DLG_HOST_SAVE_WAIT || global_state == 53 || isWorldDownloadDialog(global_state))
 		{
 
-			if (state_counter == 0)
-			{
-				_txtTitle->setText(_game->getCoopMod()->load_state + ".");
-				state_counter = 1;
-			}
-			else if (state_counter == 1)
-			{
-				_txtTitle->setText(_game->getCoopMod()->load_state + "..");
-				state_counter = 2;
-			}
-			else if (state_counter == 2)
-			{
-				_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-				state_counter = 0;
-			}
+			// coop: the share of the world arriving on this machine, while a stream with a known size arrives
+			static const char* const kDots[] = { ".", "..", "..." };
+			const int pct = connectionTCP::coopStreamPercent();
+			_txtTitle->setText(_game->getCoopMod()->load_state + (pct >= 0 ? " " + std::to_string(pct) + "%" : "")
+				+ (pct >= 0 ? loadingDots(kDots[state_counter]) : std::string(kDots[state_counter])));
+			state_counter = (state_counter + 1) % 3;
 
 		}
 		else if (isHostWaitDialog(global_state))
@@ -1407,7 +1451,8 @@ void CoopState::previous(Action *)
 	// PRD-11 C13: COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
-	if (global_state == 1 || isMapDownloadDialog(global_state) || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state))
+	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state)
+		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
 		if (global_state == 15)
@@ -1583,267 +1628,9 @@ void CoopState::btnYesClick(Action *)
 
 }
 
-void CoopState::loadWorld()
-{
-
-	// load coop mission
-	if (global_state == 765)
-	{
-
-		_game->pushState(new LoadGameState(_origin, "battlehost", _palette, "battlehost"));
-
-	}
-	// set client soldier
-	else if (global_state == 111)
-	{
-
-		// own path
-		std::string filename = "battleclient";
-
-
-		Base* selected_base = 0;
-
-		// fix
-		if (_game->getCoopMod()->getSelectedCraft())
-		{
-
-			selected_base = _game->getCoopMod()->getSelectedCraft()->getBase();
-		}
-		else
-		{
-			selected_base = _game->getSavedGame()->getSelectedBase();
-		}
-
-		// RECEIVE CLIENT DATA
-		SavedGame* client_save = new SavedGame();
-
-		client_save->loadCoopSaveFromMemory(filename, _game->getMod(), _game->getLanguage(), filename);
-
-		if (client_save && _game->getCoopMod()->getCoopCampaign() == true && _game->getCoopMod()->getServerOwner() == true)
-		{
-
-			std::string filename = connectionTCP::pvpHostWorldKey(_game->getCoopMod()->getCurrentClientName());
-
-			// served copy lives in memory only; the host .sav embed persists it
-			client_save->saveCoopToMemory(filename, _game->getMod(), filename);
-
-		}
-
-		Craft* selected_craft = _game->getCoopMod()->getSelectedCraft();
-
-		int space_available = 0;
-
-		if (selected_craft)
-		{
-			space_available = _game->getCoopMod()->getSelectedCraft()->getNumTotalSoldiers() + _game->getCoopMod()->getSelectedCraft()->getSpaceAvailable();
-		}
-
-		// HOST SOLDIERS
-		for (auto& host_soldier : *selected_base->getSoldiers())
-		{
-
-			if (host_soldier->getCraft())
-			{
-
-				// if same craft
-				if (host_soldier->getCraft() == selected_craft)
-				{
-
-					host_soldier->setCoop(0);
-					host_soldier->setCoopBase(-1);
-
-				}
-
-			}
-			// base defense
-			else if (_game->getCoopMod()->_isMainCampaignBaseDefense == true)
-			{
-
-				host_soldier->setCoop(0);
-				host_soldier->setCoopBase(-1);
-
-			}
-
-		}
-
-
-		// CLIENT SOLDIERS
-		for (auto& client_base : *client_save->getBases())
-		{
-
-			// Iterate soldiers
-			for (auto& soldier : *client_base->getSoldiers())
-			{
-
-				// check if match
-				if ((soldier->getCoopBase() == selected_base->_coop_base_id) || _game->getCoopMod()->getCoopCampaign() == false)
-				{
-
-					if (soldier->getCoopCraft() != -1 || _game->getCoopMod()->_isMainCampaignBaseDefense == true)
-					{
-
-						// if the same craft
-						std::vector<Soldier*>* soldiers = selected_base->getSoldiers();
-
-						int lastId = 0;
-						Soldier* lastSoldier = nullptr;
-
-						if (soldiers && !soldiers->empty())
-						{
-							auto it = std::max_element(
-								soldiers->begin(), soldiers->end(),
-								[](const Soldier* a, const Soldier* b)
-								{
-									// Treat nullptr as smaller
-									if (!a)
-										return true;
-									if (!b)
-										return false;
-									return a->getId() < b->getId();
-								});
-
-							if (it != soldiers->end() && *it)
-							{
-								lastSoldier = *it;
-								lastId = (*it)->getId();
-							}
-						}
-		
-						if (selected_craft)
-						{
-
-							// If there is space, add a new one
-							if ((space_available > 0 && selected_craft->getId() == soldier->getCoopCraft() && selected_craft->getRules()->getType() == soldier->getCoopCraftType()))
-							{
-
-								int newId = lastId + 1;
-
-								soldier->setId(newId);
-								soldier->setCoop(1);
-								soldier->calcStatString(_game->getMod()->getStatStrings(), false);
-								soldiers->push_back(soldier);
-
-								soldier->setCraftAndMoveEquipment(selected_craft, selected_base, _game->getSavedGame()->getMonthsPassed() == -1);
-
-								space_available--;
-							}
-
-
-						}
-						else if (_game->getCoopMod()->_isMainCampaignBaseDefense == true)
-						{
-
-							int newId = lastId + 1;
-
-							soldier->setId(newId);
-							soldier->setCoop(1);
-							soldier->calcStatString(_game->getMod()->getStatStrings(), false);
-							soldiers->push_back(soldier);
-
-							soldier->setCraftAndMoveEquipment(selected_craft, selected_base, _game->getSavedGame()->getMonthsPassed() == -1);
-
-						}
-
-
-					}
-				}
-			}
-
-			if (selected_craft)
-			{
-
-
-				// HOST VEHICLES
-				for (auto& host_vehicle : *_game->getCoopMod()->getSelectedCraft()->getVehicles())
-				{
-
-					host_vehicle->setCoop(0);
-					host_vehicle->setCoopBase(-1);
-				}
-
-				// CLIENT VEHICLES
-				for (auto& client_craft : *client_base->getCrafts())
-				{
-
-					for (auto& vehicle : *client_craft->getVehicles())
-					{
-
-						// check if this vehicle item exists in the base inventory
-						int vehicle_count = selected_base->getItemsCoop()->getItem(vehicle->getRules());
-						
-						if ((selected_craft->getId() == vehicle->getCoopCraft() && selected_craft->getType() == vehicle->getCoopCraftType() && vehicle->getCoopBase() == selected_base->_coop_base_id && (vehicle_count > 0)) || _game->getCoopMod()->getCoopCampaign() == false)
-						{
-
-							selected_craft->makeCoopVehicle(vehicle);
-
-						}
-					}
-				}
-
-
-			}
-
-
-
-		}
-		
-	}
-	else if (global_state == 888)
-	{
-		_game->pushState(new LoadGameState(_origin, "battleclient", _palette, "battleclient"));
-	}
-	else if (global_state == 555)
-	{
-		// Campaign replicas adopt the host's one authoritative world from a
-		// fixed transient transfer slot, never from a player-keyed world store.
-		std::string filename = (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
-			? "authoritative_campaign_world"
-			: connectionTCP::pvpClientWorldKey(_game->getCoopMod()->getHostName());
-		_game->pushState(new LoadGameState(OPT_GEOSCAPE, filename, _palette, filename, true));
-	}
-	else if (global_state == 666)
-	{
-		if (_game->getCoopMod()->getServerOwner() == true && _game->getCoopMod()->coopMissionEnd == false)
-		{
-			_game->getSavedGame()->saveCoopToMemory("battlehost", _game->getMod(), "battlehost");
-		}
-		else if (_game->getCoopMod()->coopMissionEnd == false)
-		{
-			_game->getSavedGame()->saveCoopToMemory("battlehost", _game->getMod(), "battlehost");
-		}
-
-	}
-	else
-	{
-
-		// battlescape
-		if (_game->getCoopMod()->getHost() == true)
-		{
-
-			_game->pushState(new LoadGameState(_origin, "battleclient", _palette, "battleclient"));
-
-		}
-		else
-		{
-
-			// load battle
-			_game->pushState(new LoadGameState(_origin, "battleclient", _palette, "battleclient"));
-
-		}
-	}
-
-}
-
 void CoopState::setGlobe(Globe *globe)
 {
 	currentGlobe = globe;
-}
-
-void CoopState::loadCoop(Action *)
-{
-
-	loadWorld();
-
 }
 
 // canonical seat -> faction mapping, by gamemode. Single source of
@@ -2145,6 +1932,49 @@ void coopMergeGuestContributions(Game* game, Craft* craft)
 	}
 	// then the partner's parked tanks for this craft (connectionTCP.cpp; CoopBattleSetup.h)
 	coopMergeGuestVehicles(game, craft);
+}
+
+// See the doc comment in CoopBattleSetup.h.
+void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
+{
+	if (!game || !base)
+		return;
+	const std::vector<std::pair<int, std::string>> squads = coopCustomBattleSquadSoldiers();
+	if (squads.empty())
+		return;
+	int merged = 0, full = 0;
+	for (const auto& entry : squads)
+	{
+		Soldier* soldier = coopDeserializeGuestSoldier(game, entry.second);
+		if (!soldier)
+			continue;
+		// The craft's free places, not Craft::getSpaceAvailable(): in a co-op battle that is the host's own share of
+		// the craft, which the host's crew fills by default. validateAddingSoldier() then applies the soldier's armor
+		// size and the craft's own limits, as the craft screen does.
+		const int room = craft ? craft->getMaxUnitsClamped() - craft->getSpaceUsed() : 0;
+		if (craft && craft->validateAddingSoldier(room, soldier) != CPE_None)
+		{
+			delete soldier; // no room left on the craft: the host's own crew boards first
+			++full;
+			continue;
+		}
+		int lastId = 0;
+		for (auto* existing : *base->getSoldiers())
+		{
+			if (existing && existing->getId() > lastId)
+				lastId = existing->getId();
+		}
+		soldier->setId(lastId + 1);
+		soldier->setCoop(entry.first);          // the seat assignSeatsAndFactions() gives the unit
+		soldier->setOwnerPlayerId(entry.first);
+		soldier->calcStatString(game->getMod()->getStatStrings(), false);
+		base->getSoldiers()->push_back(soldier);
+		if (craft)
+			soldier->setCraftAndMoveEquipment(craft, base, true); // a Custom Battle (monthsPassed -1)
+		++merged;
+	}
+	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "
+		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string());
 }
 
 // See the doc comment in CoopBattleSetup.h.

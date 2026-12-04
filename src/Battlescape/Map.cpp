@@ -341,6 +341,7 @@ void Map::draw()
 		{
 			_projectileInFOV = true;
 		}
+		coopDrawProbeProjectile(_projectileInFOV); // coop: TEST-ONLY draw probe
 	}
 	_explosionInFOV = _save->getDebugMode();
 	if (!_explosions.empty())
@@ -395,6 +396,16 @@ void Map::refreshAIProgress(int progress)
 		_message->setProgressBarColor(_hostileBarColor, _borderBarColor);
 	}
 	_message->setProgressValue(progress);
+}
+
+int Map::getAIProgressValue() const
+{
+	return _message->getProgressValue();
+}
+
+int Map::getAIProgressColor() const
+{
+	return _message->getProgressColor();
 }
 
 /**
@@ -518,13 +529,22 @@ void Map::drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Posit
 		return;
 	}
 	BattleUnit* bu = unitTile->getOverlappingUnit(_save, TUO_ALWAYS);
-	if (!bu) bu = CoopGhost::trailingUnitOverTile(_save, unitTile); // coop ghost, no-op in SP
+	bool coopTrailing = false; // coop: a walk ghost's pass over the tile its unit has already left
+	if (bu && CoopGhost::drawnOffTile(bu, unitTile))
+	{
+		bu = nullptr; // coop: a walk ghost draws this unit from its step's destination now (no-op in SP)
+	}
+	if (!bu)
+	{
+		bu = CoopGhost::trailingUnitOverTile(_save, unitTile); // coop ghost, no-op in SP
+		coopTrailing = bu != nullptr;
+	}
 	Position unitOffset;
 	bool unitFromBelow = false;
 	bool unitFromAbove = false;
 	if (bu)
 	{
-		if (bu != unitTile->getUnit())
+		if (bu != unitTile->getUnit() && !coopTrailing) // coop: the trailing unit stands on its own level, not below
 		{
 			unitFromBelow = true;
 		}
@@ -558,6 +578,17 @@ void Map::drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Posit
 	// battle, with the option off, or with no ghost running for `bu`.
 	CoopUnitDrawView view = CoopUnitDrawView::fromUnit(bu);
 	CoopGhost::view(bu, &view);
+	if (coopTrailing)
+	{
+		// coop: vanilla draws a walker from the tile it stands on onto each tile of its step, at ONE screen
+		// position, each pass clipped to its own tile. The ghost's sprite stands on its view's tile, so the pass
+		// over the tile it left draws from there too (same position, this tile's clip), never from the left tile.
+		unitTile = _save->getTile(view.pos);
+		if (!unitTile)
+		{
+			return;
+		}
+	}
 
 	unitOffset.x = unitTile->getPosition().x - view.pos.x;
 	unitOffset.y = unitTile->getPosition().y - view.pos.y;
@@ -756,6 +787,8 @@ void Map::drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Posit
 	{
 		shade = std::min(+NIGHT_VISION_SHADE, shade);
 	}
+	coopDrawProbeUnit(bu, part, tileScreenPosition.x + offsets.ScreenOffset.x, tileScreenPosition.y + offsets.ScreenOffset.y,
+		moving, mask.beg_x, mask.beg_y, mask.end_x, mask.end_y); // coop: TEST-ONLY draw probe
 	unitSprite.draw(bu, part, tileScreenPosition.x + offsets.ScreenOffset.x, tileScreenPosition.y + offsets.ScreenOffset.y, shade, mask, _isAltPressed && !_isCtrlPressed, &view);
 }
 
@@ -769,6 +802,7 @@ void Map::drawTerrain(Surface *surface)
 	_isAltPressed = _game->isAltPressed(true);
 	_isCtrlPressed = _game->isCtrlPressed(true);
 	coopDrawProbeFrame(); // coop: TEST-ONLY draw probe (one drawTerrain frame)
+	CoopGhost::beginDraw(SDL_GetTicks()); // coop: one ghost clock per frame (no-op reads in SP)
 	int frameNumber = 0;
 	SurfaceRaw<const Uint8> tmpSurface;
 	Tile *tile;
@@ -779,6 +813,10 @@ void Map::drawTerrain(Surface *surface)
 	int bulletLowX=16000, bulletLowY=16000, bulletLowZ=16000, bulletHighX=0, bulletHighY=0, bulletHighZ=0;
 	int dummy;
 	BattleUnit *movingUnit = _save->getTileEngine()->getMovingUnit();
+	if (!movingUnit)
+	{
+		movingUnit = CoopGhost::walkingUnit(_save); // coop: a client's walk replay takes the same passes (no-op in SP)
+	}
 	int tileShade, tileColor, obstacleShade;
 	UnitSprite unitSprite(surface, _game->getMod(), _save, _animFrame, _save->getDepth() != 0,
 		_isTFTD ? ArrowColorsTFTD[1] : ArrowColorsUFO[1], _isTFTD ? ArrowColorsTFTD[2] : ArrowColorsUFO[2]);
@@ -819,6 +857,7 @@ void Map::drawTerrain(Surface *surface)
 		// if the projectile is outside the viewport - center it back on it
 		_camera->convertVoxelToScreen(_projectile->getPosition(), &bulletPositionScreen);
 
+		const Position coopCamBefore = _camera->getMapOffset(); // coop: TEST-ONLY draw probe
 		if (_projectileInFOV && _followProjectile)
 		{
 			Position newCam = _camera->getMapOffset();
@@ -887,6 +926,7 @@ void Map::drawTerrain(Surface *surface)
 				while (!enough);
 			}
 		}
+		coopDrawProbeFollow(_camera->getMapOffset() != coopCamBefore, Position(bulletLowX, bulletLowY, bulletHighZ)); // coop: TEST-ONLY draw probe
 	}
 
 	// get corner map coordinates to give rough boundaries in which tiles to redraw are
@@ -2236,6 +2276,12 @@ UnitWalkingOffset Map::calculateWalkingOffset(const BattleUnit *unit, const Coop
 		// advances from 0 to endphase.
 		midphase = 0;
 	}
+	if (view && view->ghostLeading)
+	{
+		// coop: a larger unit's leading walk ghost stands on its start tile for its WHOLE sweep (its walk_step has
+		// not applied yet), so every phase takes vanilla's first-half branch below.
+		midphase = endphase;
+	}
 	const int status = view ? view->status : (int)unit->getStatus();
 	if (view ? view->verticalDirection : unit->getVerticalDirection())
 	{
@@ -2256,6 +2302,7 @@ UnitWalkingOffset Map::calculateWalkingOffset(const BattleUnit *unit, const Coop
 		}
 	}
 	if (view && view->ghostTrailing) midphase = 0; // coop: a trailing vertical ghost keeps the whole-sweep branch
+	if (view && view->ghostLeading) midphase = endphase; // coop: a larger unit's leading walk ghost: from its start tile all the way
 
 	result.NormalizedMovePhase = endphase == 16 ? phase : phase * 2;
 

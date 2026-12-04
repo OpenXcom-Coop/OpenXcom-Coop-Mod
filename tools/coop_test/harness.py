@@ -374,6 +374,10 @@ LAND_LON, LAND_LAT = 0.7063353365604198, -0.5070346730015731
 # the other stock mods as inactive. Data (UFO/TFTD/standard/common) resolves
 # from the exe's own dir, so this runs on any machine with a built OpenXcom.exe.
 #
+# language: en-US for every harness game. Left empty, the game picks the
+# machine's own locale (Game.cpp's Options::language fallback), and the tests
+# compare English strings - on a non-English machine every pinned text failed.
+#
 # battleEdgeScroll: 0 (SCROLL_NONE, Options.h:30) for every harness game.
 # Under the dummy SDL video driver the mouse sits at (0,0), and
 # Game::run replays that position as a synthetic mouse motion on every state
@@ -390,6 +394,7 @@ mods:
   - active: true
     id: xcom1
 options:
+  language: en-US
   displayWidth: 640
   displayHeight: 400
   fullscreen: false

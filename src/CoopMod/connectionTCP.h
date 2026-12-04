@@ -186,6 +186,12 @@ bool enqueueTx(std::string&& s);
 // callers that ever pass false, on the one mid-`Active`-battle peer-leave
 // path where the co-op battle authority must survive the drop.
 void clearNetworkSessionQueues(bool resetAuthority = true);
+// The packet-queue half of clearNetworkSessionQueues() alone: no battle or session
+// state. The UDP ping thread's partner loss on a CLIENT calls only this
+// (handleUdpRemotePeerLost): the battle state is main-thread state that the main
+// thread reads every frame without a lock, and the main thread's own teardown
+// (disconnectTCP, from the "Server connection lost" dialog) resets it.
+void clearNetworkTransportQueues();
 
 class Game;
 class Ufo;
@@ -261,6 +267,9 @@ struct CoopSession
 	// authoritative for the lifetime of this multiplayer session.
 	bool customBattleCraftLocked = false;
 	int customBattleCraftId = -1;
+	// CLIENT: this player has opened its EQUIP CRAFT on the locked craft, so its
+	// craft's crew is the squad it chose for the host's craft (custom_battle_squad).
+	bool customBattleSquadChosen = false;
 	// A loaded Custom Battle is being re-hosted through a campaign-style lobby.
 	// The existing tactical world stays paused on the host and is streamed only
 	// after the host presses CONTINUE BATTLE.
@@ -612,7 +621,6 @@ class connectionTCP
 	std::string getHostServer();
 	void setHostName(std::string playername);
 	void setHostServer(std::string servername);
-	void setClientSoldiers();
 	void deleteAllCoopBases();
 	void updateAllCoopBases();
 	void fixCoopSave();
@@ -645,7 +653,6 @@ class connectionTCP
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
 	bool cancel_connect = false;
 	int getCurrentTurn();
-	void loadHostMap();
 	static bool getCoopStatic(); // is the player actually connected?
 	void sendTCPPacketData(std::string data); // Send TCP packet data
 
@@ -677,6 +684,11 @@ class connectionTCP
 	// be changed and clients may open their local EQUIP CRAFT screen.
 	bool lockCustomBattleCraft(std::size_t craftId);
 	bool isCustomBattleCraftLocked() const { return session.customBattleCraftLocked; }
+	// CLIENT, per tick: the crew of this player's locked Custom Battle craft, sent to the host as
+	// `custom_battle_squad` {seat, soldiers: [Soldier::save() YAML]} whenever it changes, once the
+	// player has opened EQUIP CRAFT. The host merges it onto its craft before generation
+	// (coopMergeCustomBattleSquads(), CoopBattleSetup.h).
+	void sendCustomBattleSquad();
 	int getLockedCustomBattleCraftId() const { return session.customBattleCraftId; }
 	// Regression-harness accessors keep TestServer out of private members. The
 	// session getter is read-only; the menu getter is used to press public controls.
@@ -905,6 +917,14 @@ class connectionTCP
 	// battle-end debriefing's OK (the client leaves via GoToMainMenuState: true = handled; the host resets its battle
 	// scope: false = vanilla's own exit). A no-op returning false for any other debriefing.
 	bool coopDebriefOk(DebriefingState* db);
+	// CLIENT: the campaign debriefing's OK is waiting for the host's post-battle world (the campaign-return dialog
+	// COOP_DLG_CAMPAIGN_RETURN stays up while this holds). Reads only.
+	static bool coopCampaignReturnPending();
+	// The share (0-100) of the world stream this machine is receiving now, from each map_result_data chunk's `total`;
+	// -1 while no stream with a known size is arriving. The loading dialogs' percent. Main thread. Reads only.
+	static int coopStreamPercent();
+	// The campaign-return dialog's percent: the post-battle world's stream, 100 once it has arrived.
+	static int coopCampaignReturnPercent();
 	Json::Value _jsonTargets, _jsonDamages, _jsonInventory, jsonAddedCoopItems;
 	void syncCoopInventory();
 	static bool coopInventory;
@@ -1276,9 +1296,6 @@ class connectionTCP
 	static bool loadProgressBusy;
 	static bool forceCloseCoopStateMenu;
 	static bool forceClosePasswordCheckMenu;
-	// One-shot marker carried with a streamed multi-stage battle. The receiver
-	// uses it to show the new stage's briefing without rebuilding the battle.
-	static bool nextStageBriefing;
 
 	// other
 	static int manuallyAddedServerRemoveID;

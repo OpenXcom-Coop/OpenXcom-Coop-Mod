@@ -26,7 +26,9 @@ the second player compares both. Three scenarios, ONE boot, in this order
   client_compares  Carriage + client checks. Host real-UI kneel toggle of H,
        host real-UI walk of H (WALK_H_TILE -> WALK_DEST), both machines press
        END TURN and the full side cycle runs. Over that window the client
-       compared `synced` once per applied ev (side_begin included) and
+       compared `synced` once per applied ev that carries a hash (side_begin
+       included; the display-only cues walk_start / turn_start / death_step
+       carry none) and
        `saveBlob` once per bt_action_end + side_transition (its own event_log
        kinds); no desync; common asserts. When broken, the client's
        hashVerifyCounts has no `synced` / `saveBlob` entry.
@@ -417,6 +419,9 @@ def row_client_compares(host, client, ctx):
     kinds = [e.get("kind") for e in window]
     ends = sum(1 for k in kinds if k in ("bt_action_end", "side_transition"))
     d_seq = seq1 - seq0
+    # the display-only cues carry no hash, so the client compares nothing at them
+    display_only = sum(1 for k in kinds if k in ("walk_start", "turn_start", "death_step"))
+    d_hashed = d_seq - display_only
     d_synced = since(ch0["hashVerifyCounts"], ch1["hashVerifyCounts"], "synced")
     d_sb = since(ch0["hashVerifyCounts"], ch1["hashVerifyCounts"], "saveBlob")
     print(f"EVIDENCE client_compares: H kneeled {k0}->{k1}; walk executed={dc.executed_path(hw)}; "
@@ -441,8 +446,9 @@ def row_client_compares(host, client, ctx):
         fails.append(f"the client event_log tail does not reach back to seq {seq0 + 1}")
     if d_seq <= 0 or ends <= 0:
         fails.append(f"empty window (d lastSeqApplied={d_seq}, action ends+side transitions={ends})")
-    if d_synced != d_seq:
-        fails.append(f"client compared 'synced' {d_synced} time(s) over {d_seq} applied ev(s) (want equal)")
+    if d_synced != d_hashed:
+        fails.append(f"client compared 'synced' {d_synced} time(s) over {d_seq} applied ev(s), {display_only} of them "
+                     f"display-only cues (want {d_hashed})")
     if d_sb != ends:
         fails.append(f"client compared 'saveBlob' {d_sb} time(s) over {ends} bt_action_end+side_transition "
                      f"ev(s) (want equal)")

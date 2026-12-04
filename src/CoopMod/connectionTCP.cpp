@@ -21,6 +21,8 @@
 #include "connectionTCP.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -242,6 +244,13 @@ std::string sendProgressLoadBlob = "";
 bool sendFileSave = false;
 // map data
 std::string mapData = "";
+// coop: the whole size of the stream mapData is receiving (each map_result_data chunk's `total`), 0 = unknown. Main thread.
+static std::uint64_t g_coopStreamTotal = 0;
+// coop: HOST - the Custom Battle squad each client seat chose for the host's craft (custom_battle_squad): every soldier's
+// Soldier::save() YAML, the latest list per seat. Cleared with the session. Main thread.
+static std::map<int, std::vector<std::string>> g_customBattleSquads;
+// coop: CLIENT - the last custom_battle_squad payload put on the wire ("" = none yet).
+static std::string g_customBattleSquadSent;
 // how much space does the host have in the craft?
 int _hostSpace;
 
@@ -770,6 +779,9 @@ void CoopSession::resetSession()
 	campaignBegun = false;
 	customBattleCraftLocked = false;
 	customBattleCraftId = -1;
+	customBattleSquadChosen = false;
+	g_customBattleSquads.clear();
+	g_customBattleSquadSent.clear();
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
 	skirmishRejoinPending = false;
@@ -834,6 +846,10 @@ void CoopSession::onClientDrop()
 		// Battle Generator and may select or randomize another craft normally.
 		customBattleCraftLocked = false;
 		customBattleCraftId = -1;
+		// the left partner's squad leaves with it; a rejoined client chooses again
+		customBattleSquadChosen = false;
+		g_customBattleSquads.clear();
+		g_customBattleSquadSent.clear();
 	}
 }
 
@@ -854,7 +870,6 @@ bool connectionTCP::forceCloseCoopStateMenu = false;
 
 bool connectionTCP::forceClosePasswordCheckMenu = false;
 
-bool connectionTCP::nextStageBriefing = false;
 
 int connectionTCP::manuallyAddedServerRemoveID = -1;
 
@@ -895,8 +910,15 @@ std::string current_ping = "";
 // out-of-order queue, so CoopPump::drainApplyQueue() logs that expected gap at INFO; every real gap keeps ERROR.
 static bool g_coopPumpSelfTestGap = false;
 
+// TEST-ONLY probe (CoopPump::resetsOnMain/OffMain, event_state battleResets): the thread that built
+// connectionTCP (the game's main thread) and the CoopPump::reset() calls split by the thread that ran them.
+static std::thread::id g_coopMainThreadId;
+static std::atomic<std::uint32_t> g_coopResetsOnMain{0};
+static std::atomic<std::uint32_t> g_coopResetsOffMain{0};
+
 connectionTCP::connectionTCP(Game* game) : _game(game)
 {
+	g_coopMainThreadId = std::this_thread::get_id(); // the resets probe's main thread (Game builds this object)
 	// PRD-J01: publish the process-single Game for the static seat accessors.
 	_staticGame = game;
 	// PRD-J03: register the SHARED economy command handlers (idempotent).
@@ -1327,6 +1349,7 @@ std::mutex g_fogMutex;
 // `reveal_hostile_pass` probe so a fixture can prove its own premise (that
 // there were aliens to sweep at all) instead of inferring it from a tile count.
 bool g_forceNextPass = false;
+bool g_holdSweeps = false; // TEST-ONLY: unforced sweeps wait for the next side change (holdSweepsUntilSideChange)
 int g_lastPassHostileUnits = 0;
 int g_lastPassCandidates = 0;
 int g_lastPassSwept = 0;
@@ -1634,6 +1657,7 @@ void reset()
 	g_hostileReveal.clear();
 	g_hostileFovKey.clear();
 	g_forceNextPass = false;
+	g_holdSweeps = false;
 	g_lastPassHostileUnits = 0;
 	g_lastPassCandidates = 0;
 	g_lastPassSwept = 0;
@@ -1650,6 +1674,8 @@ int authorHostilePass(SavedBattleGame* battle, bool force)
 	std::lock_guard<std::mutex> lock(g_fogMutex);
 	if (g_hostileReveal.empty())
 		return 0;
+	if (g_holdSweeps && !force)
+		return 0; // test hook: the side change's flush releases it
 
 	int discovered = 0;
 	int swept = 0;
@@ -1682,6 +1708,26 @@ int authorHostilePass(SavedBattleGame* battle, bool force)
 			<< " tile part(s) newly discovered for the HOSTILE side";
 	}
 	return discovered;
+}
+
+void holdSweepsUntilSideChange()
+{
+	std::lock_guard<std::mutex> lock(g_fogMutex);
+	g_holdSweeps = true;
+}
+
+void releaseHeldSweeps()
+{
+	std::lock_guard<std::mutex> lock(g_fogMutex);
+	g_holdSweeps = false;
+}
+
+void markForSweep(const BattleUnit* u)
+{
+	if (!u || !isCoopBattle() || !coopBattleAuthority().hostSim)
+		return;
+	std::lock_guard<std::mutex> lock(g_fogMutex);
+	g_hostileFovKey.erase(u->getId()); // the next authorHostilePass sweeps it whatever its key
 }
 
 void armForcedPass()
@@ -2188,6 +2234,29 @@ bool attachDelta(SavedBattleGame* battle, Json::Value& env)
 	return true;
 }
 
+void attachOtherSides(SavedBattleGame* battle, Json::Value& env)
+{
+	if (!battle || !isCoopBattle() || !coopBattleAuthority().hostSim)
+		return;
+	const CoopFog::Side acting = CoopFog::actingSide(battle);
+	static const CoopFog::Side kTracked[2] = { CoopFog::Side::Player, CoopFog::Side::Hostile };
+	std::lock_guard<std::mutex> lock(g_revealMutex);
+	for (const CoopFog::Side side : kTracked)
+	{
+		if (side == acting)
+			continue; // the acting side's delta is attachDelta()'s, at the emit choke
+		Json::Value delta(Json::objectValue);
+		if (!computeDelta(battle, &delta, side))
+			continue;
+		if (!delta.isMember("side"))
+			delta["side"] = CoopFog::sideName(side); // explicit inside revealOther
+		Log(LOG_INFO) << "[coop-reveal] attached reveal delta (" << (delta["add"].size() / 2u)
+			<< " tiles, side=" << CoopFog::sideName(side) << ") to "
+			<< env.get("kind", "-").asString() << " as revealOther";
+		env["revealOther"].append(delta);
+	}
+}
+
 void flushQuiescent()
 {
 	if (!isCoopBattle())
@@ -2356,17 +2425,10 @@ void armHostileBaseline()
 	g_hostileBaseNeeded = true;
 }
 
-void applyFrom(SavedBattleGame* battle, const Json::Value& env)
+/// CLIENT: apply ONE reveal delta object @a d (an envelope's `reveal`, or one entry of its `revealOther`).
+static void applyOneDelta(SavedBattleGame* battle, const Json::Value& d, std::uint32_t seq, const std::string& kind)
 {
-	if (!battle || !env.isMember("reveal") || !env["reveal"].isObject())
-		return;
-
-	const Json::Value& d = env["reveal"];
 	const int n = battle->getMapSizeXYZ();
-	const std::uint32_t seq = env.get("seq", 0u).asUInt();
-	const std::string kind = env.isMember("kind")
-		? env.get("kind", "?").asString()
-		: env.get("state", "?").asString();
 
 	// NO RECEIVE-SIDE FILTERING. Every machine applies EVERY delta into
 	// the set the delta NAMES - that is what keeps both sides' sets equal on both
@@ -2466,6 +2528,28 @@ void applyFrom(SavedBattleGame* battle, const Json::Value& env)
 		Log(LOG_INFO) << "[coop-reveal] applied add delta at seq " << seq << " (side="
 			<< CoopFog::sideName(side) << ", " << (add.size() / 2u) << " tiles, "
 			<< applied << " parts newly discovered)";
+	}
+}
+
+void applyFrom(SavedBattleGame* battle, const Json::Value& env)
+{
+	if (!battle)
+		return;
+	const std::uint32_t seq = env.get("seq", 0u).asUInt();
+	const std::string kind = env.isMember("kind")
+		? env.get("kind", "?").asString()
+		: env.get("state", "?").asString();
+	if (env.isMember("reveal") && env["reveal"].isObject())
+		applyOneDelta(battle, env["reveal"], seq, kind);
+	// A side change also carries every other side's bits still unpublished when its hash was built
+	// (attachOtherSides): applied with it, so this machine holds the sets that hash counts.
+	if (env.isMember("revealOther") && env["revealOther"].isArray())
+	{
+		for (const Json::Value& other : env["revealOther"])
+		{
+			if (other.isObject())
+				applyOneDelta(battle, other, seq, kind);
+		}
 	}
 }
 
@@ -2624,45 +2708,72 @@ void drainApplyQueue()
 		bool gap = false;
 		uint32_t seq = 0;
 		uint32_t expected = 0;
+		std::size_t droppedBeforeTerminal = 0;
+		bool terminalAfterDesync = false;
 
 		{
 			std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
-
-			if (g_battleFrozen.load())
-				return; // frozen: cleared by BattleAuthority
 
 			// `battle_end` was applied - the stream is
 			// terminal, nothing after it is applied (anything still queued stays).
 			if (g_coopBattleEndTerminal.load())
 				return;
 
-			if (g_battleApplyQueue.empty())
+			if (g_battleFrozen.load())
+			{
+				// frozen: cleared by BattleAuthority. A DESYNC freeze still takes the
+				// host's `battle_end` / `stage_end`: the host skips its repair once that
+				// envelope is out (coopHostOnPeerDesync: phase no longer Active), so
+				// without it this machine would stay on its frozen battle for good. The
+				// envelopes in front of it belong to a battle that is ending and is
+				// already known to differ; they are dropped, not applied. A seq gap (a
+				// protocol bug) stays frozen.
+				if (!coopBattleAuthority().desyncFrozen.load())
+					return;
+				auto terminal = std::find_if(g_battleApplyQueue.begin(), g_battleApplyQueue.end(),
+					[](const Json::Value& e)
+					{
+						const std::string k = e.get("kind", "").asString();
+						return e.get("state", "").asString() == "bt_ev" && (k == "battle_end" || k == "stage_end");
+					});
+				if (terminal == g_battleApplyQueue.end())
+					return;
+				droppedBeforeTerminal = static_cast<std::size_t>(terminal - g_battleApplyQueue.begin());
+				seq = terminal->get("seq", 0u).asUInt();
+				ev = std::move(*terminal);
+				g_battleApplyQueue.erase(g_battleApplyQueue.begin(), terminal + 1);
+				terminalAfterDesync = true;
+			}
+			else if (g_battleApplyQueue.empty())
 				return;
 
-			seq = g_battleApplyQueue.front().get("seq", 0u).asUInt();
-			expected = g_battleLastSeqApplied.load() + 1;
+			if (!terminalAfterDesync)
+			{
+				seq = g_battleApplyQueue.front().get("seq", 0u).asUInt();
+				expected = g_battleLastSeqApplied.load() + 1;
 
-			if (seq != expected)
-			{
-				// Leave the offending entry queued (peek, not pop) - a later
-				// packet's desync report may want its payload. Never applied.
-				// Copy (not move) it into ev purely so the log line below can
-				// report its kind.
-				gap = true;
-				ev = g_battleApplyQueue.front();
-				g_battleFrozen.store(true);
-			}
-			else if (CoopGhost::holdsApply(g_battleApplyQueue.front(), SDL_GetTicks()))
-			{
-				// A co-op client's shot ghost is still drawing its flight: this envelope (the hit, or whatever
-				// comes next) and everything behind it stay queued, in order, until the flight has been drawn
-				// whole. A later pump pass applies them; the wait is bounded by the flight's own clock.
-				return;
-			}
-			else
-			{
-				ev = std::move(g_battleApplyQueue.front());
-				g_battleApplyQueue.pop_front();
+				if (seq != expected)
+				{
+					// Leave the offending entry queued (peek, not pop) - a later
+					// packet's desync report may want its payload. Never applied.
+					// Copy (not move) it into ev purely so the log line below can
+					// report its kind.
+					gap = true;
+					ev = g_battleApplyQueue.front();
+					g_battleFrozen.store(true);
+				}
+				else if (CoopGhost::holdsApply(g_battleApplyQueue.front(), SDL_GetTicks()))
+				{
+					// A co-op client's shot ghost is still drawing its flight: this envelope (the hit, or whatever
+					// comes next) and everything behind it stay queued, in order, until the flight has been drawn
+					// whole. A later pump pass applies them; the wait is bounded by the flight's own clock.
+					return;
+				}
+				else
+				{
+					ev = std::move(g_battleApplyQueue.front());
+					g_battleApplyQueue.pop_front();
+				}
 			}
 		}
 
@@ -2678,6 +2789,12 @@ void drainApplyQueue()
 				<< " (kind=" << ev.get("kind", "?").asString()
 				<< ") - freezing battle input (protocol bug; strict in-order apply)";
 			return;
+		}
+
+		if (terminalAfterDesync)
+		{
+			Log(LOG_WARNING) << "[coop-pump] desync-frozen: applying the host's " << ev.get("kind", "?").asString()
+				<< " seq=" << seq << ", " << droppedBeforeTerminal << " envelope(s) before it dropped unapplied";
 		}
 
 		g_battleLastSeqApplied.store(seq);
@@ -2702,6 +2819,16 @@ uint32_t lastSeqApplied()
 	return g_battleLastSeqApplied.load();
 }
 
+std::uint32_t resetsOnMain()
+{
+	return g_coopResetsOnMain.load();
+}
+
+std::uint32_t resetsOffMain()
+{
+	return g_coopResetsOffMain.load();
+}
+
 uint32_t queueDepth()
 {
 	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
@@ -2710,6 +2837,7 @@ uint32_t queueDepth()
 
 void reset(bool resetChainState)
 {
+	(std::this_thread::get_id() == g_coopMainThreadId ? g_coopResetsOnMain : g_coopResetsOffMain).fetch_add(1u);
 	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
 	g_battleApplyQueue.clear();
 	g_battleLastSeqApplied.store(0u);
@@ -5241,6 +5369,7 @@ bool coopIsCueKind(const std::string& kind)
 		"skill", // the host's own skill use (coopHostSkill())
 		"mindprobe", "zero_tu", // the host's own mind probe / Zero TU press (coopHostMindProbe(), coopHostZeroTu())
 		"turn_start", // the display-only start of a pre-action turn (coopOnUnitTurnStarted())
+		"walk_start", // the display-only start of a walk step (coopOnWalkStepStarted())
 		"death_step" }; // the display-only fall timing of a death's only turning step (coopDeathThink())
 	for (const char* k : kCueKinds)
 	{
@@ -5773,7 +5902,63 @@ void coopSideSeenApplyFrom(const Json::Value& ev)
 	g_coopSideSeen.have = true;
 }
 
+// ---------------------------------------------------------------------------
+// The HIDDEN MOVEMENT screen's AI progress bar on both machines. Vanilla feeds it from the AI loop only
+// (BattlescapeState::think -> Map::refreshAIProgress, after each BattlescapeGame::handleAI); a co-op client runs no AI,
+// so its bar never moves. The HOST notes each value its bar takes (coopNoteAiProgress); CoopEmit::sendEv's outermost
+// host call attaches the value as the envelope field `aip` when it changed since the last envelope that carried one;
+// the CLIENT applies it to its own bar in CoopDisplayQueue::onApplied() (Map::refreshAIProgress: vanilla's colour for
+// the side, then the value). Display only: not serialized, not hashed.
+// ---------------------------------------------------------------------------
+struct CoopAiProgressStore
+{
+	unsigned int gen = 0;
+	int value = -1; // the host bar's latest value this battle (-1: none yet)
+	int sent = -1;  // the value the last `aip` carried
+};
+CoopAiProgressStore g_coopAiProgress;
+
+void coopAiProgressSync()
+{
+	const unsigned int g = g_coopCombatGen.load();
+	if (g_coopAiProgress.gen != g)
+	{
+		g_coopAiProgress = CoopAiProgressStore();
+		g_coopAiProgress.gen = g;
+	}
+}
+
+/// HOST, CoopEmit::sendEv's outermost `hostAuthoring` call (beside the hit-log attach).
+void coopAiProgressAttach(Json::Value& ev)
+{
+	coopAiProgressSync();
+	if (g_coopAiProgress.value < 0 || g_coopAiProgress.value == g_coopAiProgress.sent)
+		return;
+	ev["aip"] = g_coopAiProgress.value;
+	g_coopAiProgress.sent = g_coopAiProgress.value;
+}
+
+/// CLIENT, CoopDisplayQueue::onApplied() beside the hit-log apply. Presence-gated; a no-op on the host and with no live
+/// BattlescapeState.
+void coopAiProgressApplyFrom(SavedBattleGame* save, const Json::Value& ev)
+{
+	if (!ev.isObject() || !ev.isMember("aip") || !save || coopBattleAuthority().hostSim)
+		return;
+	BattlescapeState* bs = save->getBattleState();
+	if (!bs || !connectionTCP::isBattlescapeStateLive(bs) || !bs->getMap())
+		return;
+	bs->getMap()->refreshAIProgress(ev["aip"].asInt());
+}
+
 } // namespace
+
+void coopNoteAiProgress(int progress)
+{
+	if (!coopHitLogHostRecording())
+		return;
+	coopAiProgressSync();
+	g_coopAiProgress.value = progress;
+}
 
 // see BattleAuthority.h and the block above.
 bool coopSideSeesUnit(int faction, const BattleUnit* u)
@@ -6142,6 +6327,9 @@ void sendEv(Json::Value ev)
 	// ride this envelope as `hitLog` - the same host, outermost-call test as the delta (coopHitLogAttach()).
 	if (hostAuthoring && g_sendEvDepth == 1)
 		coopHitLogAttach(ev);
+	// the host's AI progress bar value rides this envelope as `aip` when it changed (coopAiProgressAttach()).
+	if (hostAuthoring && g_sendEvDepth == 1)
+		coopAiProgressAttach(ev);
 	// the units the human-commanded hostile side sees now ride this envelope as `seen` (gm2 / gm3
 	// only; absent in classic / SHARED co-op) - the same host, outermost-call test as the delta (coopSideSeenAttach()).
 	if (hostAuthoring && g_sendEvDepth == 1)
@@ -9662,8 +9850,12 @@ bool coopTileSeenHere(const Tile* t)
 	if (!isCoopBattle() || !coopBattleAuthority().visibilityRuleOn.load())
 		return t->getVisible() != 0;
 	const int mine = coopBattleAuthority().factionOf(coopBattleAuthority().localSeat.load());
-	if (mine == (int)FACTION_PLAYER)
+	if (mine == (int)FACTION_PLAYER && coopBattleAuthority().hostSim)
 		return t->getVisible() != 0;
+	// A co-op CLIENT never counts tile sight (TileEngine::calculateTilesInFOV leaves it to the host), so its counter
+	// holds only the tiles of units its side spots: a player-side client keeps those and adds its side's tile sight below.
+	if (mine == (int)FACTION_PLAYER && t->getVisible() != 0)
+		return true;
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
 	TileEngine* te = save ? save->getTileEngine() : nullptr;
 	if (!te)
@@ -9718,6 +9910,16 @@ struct CoopDrawProbe
 	int arrowUnit = -1;
 	unsigned int arrowFrame = 0;
 	std::map<int, std::pair<bool, unsigned int>> marks; // unit id -> (motion scan, the frame it was drawn in)
+	std::map<int, std::array<int, 3>> unitFirst; // this frame: unit id -> its first draw's {part, x, y}
+	unsigned int unitDraws = 0;
+	unsigned int unitSplitDraws = 0;
+	Json::Value unitSplitLast; // null until the first split draw
+	unsigned int projFrames = 0;
+	unsigned int projInFovFrames = 0;
+	unsigned int followFrames = 0;
+	std::deque<std::array<int, 4>> followTiles; // the last 32 follow moves: {n, x, y, z}
+	std::map<int, std::bitset<32 * 40>> frameCover; // this frame: moving unit id -> sprite-box pixels inside a draw's mask
+	std::deque<std::array<int, 3>> movingCover; // the last 512 finished frames: {frame, unit, covered permille}
 };
 CoopDrawProbe g_coopDrawProbe;
 
@@ -9725,7 +9927,66 @@ CoopDrawProbe g_coopDrawProbe;
 
 void coopDrawProbeFrame()
 {
+	for (const auto& c : g_coopDrawProbe.frameCover)
+	{
+		g_coopDrawProbe.movingCover.push_back({ (int)g_coopDrawProbe.frame, c.first, (int)(c.second.count() * 1000 / c.second.size()) });
+		while (g_coopDrawProbe.movingCover.size() > 512)
+			g_coopDrawProbe.movingCover.pop_front();
+	}
+	g_coopDrawProbe.frameCover.clear();
 	++g_coopDrawProbe.frame;
+	g_coopDrawProbe.unitFirst.clear();
+}
+
+void coopDrawProbeUnit(const BattleUnit* u, int part, int x, int y, bool moving, int maskX0, int maskY0, int maskX1,
+	int maskY1)
+{
+	if (!u)
+		return;
+	++g_coopDrawProbe.unitDraws;
+	if (moving && u->getArmor()->getSize() == 1)
+	{
+		std::bitset<32 * 40>& cover = g_coopDrawProbe.frameCover[u->getId()];
+		for (int py = std::max(y, maskY0); py < std::min(y + 40, maskY1); ++py)
+			for (int px = std::max(x, maskX0); px < std::min(x + 32, maskX1); ++px)
+				cover.set((std::size_t)((py - y) * 32 + (px - x)));
+	}
+	const std::array<int, 3> now = { part, x, y };
+	auto ins = g_coopDrawProbe.unitFirst.emplace(u->getId(), now);
+	if (ins.second || u->getArmor()->getSize() != 1)
+		return;
+	const std::array<int, 3>& first = ins.first->second;
+	if (first[1] == x && first[2] == y)
+		return;
+	++g_coopDrawProbe.unitSplitDraws;
+	Json::Value r(Json::objectValue);
+	r["frame"] = g_coopDrawProbe.frame;
+	r["unit"] = u->getId();
+	Json::Value a(Json::arrayValue), b(Json::arrayValue);
+	for (int v : first)
+		a.append(v);
+	for (int v : now)
+		b.append(v);
+	r["first"] = a;
+	r["other"] = b;
+	g_coopDrawProbe.unitSplitLast = r;
+}
+
+void coopDrawProbeProjectile(bool inFov)
+{
+	++g_coopDrawProbe.projFrames;
+	if (inFov)
+		++g_coopDrawProbe.projInFovFrames;
+}
+
+void coopDrawProbeFollow(bool moved, const Position& bulletTile)
+{
+	if (!moved)
+		return;
+	++g_coopDrawProbe.followFrames;
+	g_coopDrawProbe.followTiles.push_back({ (int)g_coopDrawProbe.followFrames, bulletTile.x, bulletTile.y, bulletTile.z });
+	while (g_coopDrawProbe.followTiles.size() > 32)
+		g_coopDrawProbe.followTiles.pop_front();
 }
 
 void coopDrawProbeArrow(const BattleUnit* u)
@@ -9756,7 +10017,57 @@ Json::Value coopDrawProbe()
 		marks.append(e);
 	}
 	r["marks"] = marks;
+	r["unitDraws"] = g_coopDrawProbe.unitDraws;
+	r["unitSplitDraws"] = g_coopDrawProbe.unitSplitDraws;
+	r["unitSplitLast"] = g_coopDrawProbe.unitSplitLast;
+	r["projFrames"] = g_coopDrawProbe.projFrames;
+	r["projInFovFrames"] = g_coopDrawProbe.projInFovFrames;
+	r["followFrames"] = g_coopDrawProbe.followFrames;
+	Json::Value ft(Json::arrayValue);
+	for (const auto& f : g_coopDrawProbe.followTiles)
+	{
+		Json::Value e(Json::arrayValue);
+		for (int v : f)
+			e.append(v);
+		ft.append(e);
+	}
+	r["followTiles"] = ft;
+	Json::Value mc(Json::arrayValue);
+	for (const auto& c : g_coopDrawProbe.movingCover)
+	{
+		Json::Value e(Json::arrayValue);
+		for (int v : c)
+			e.append(v);
+		mc.append(e);
+	}
+	r["movingCover"] = mc;
 	return r;
+}
+
+// the TEST-ONLY side-change reveal probe - see CoopDelta.h. Main thread (the host's side-change emit and TestServer).
+// Never reset, so a test reads it after a desync repair has reloaded the battle.
+static std::deque<Json::Value> g_coopSideChangeReveal;
+
+void coopNoteSideChangeReveal(SavedBattleGame* save)
+{
+	if (!save)
+		return;
+	Json::Value r(Json::objectValue);
+	r["turn"] = save->getTurn();
+	r["newSide"] = (int)save->getSide();
+	r["hostile"] = CoopReveal::hasUnpublishedSide(save, CoopFog::Side::Hostile);
+	r["player"] = CoopReveal::hasUnpublishedSide(save, CoopFog::Side::Player);
+	g_coopSideChangeReveal.push_back(r);
+	while (g_coopSideChangeReveal.size() > 8)
+		g_coopSideChangeReveal.pop_front();
+}
+
+Json::Value coopSideChangeRevealProbe()
+{
+	Json::Value a(Json::arrayValue);
+	for (const Json::Value& r : g_coopSideChangeReveal)
+		a.append(r);
+	return a;
 }
 
 // the TEST-ONLY walk-pace probe - see CoopDelta.h. Main thread.
@@ -9783,6 +10094,74 @@ Json::Value coopWalkPace()
 		v["instant"] = e.second.second;
 		r[std::to_string(e.first)] = v;
 	}
+	return r;
+}
+
+// the TEST-ONLY walk-timing probe - see CoopDelta.h. Main thread.
+static std::deque<Json::Value> g_coopWalkTiming;   // the last 256 step records
+static std::deque<Json::Value> g_coopFrameGaps;    // the last 128 main-loop gaps >= 50 ms
+static long long g_coopLastFrameWallMs = 0;
+static long long g_coopMaxFrameGapMs = 0;
+
+static long long coopWallMs()
+{
+	using namespace std::chrono;
+	return (long long)duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+void coopNoteWalkTiming(const char* what, const Json::Value& ev, int ghostMs)
+{
+	if (!isCoopBattle())
+		return;
+	const Json::Value& p = ev["payload"];
+	Json::Value r(Json::objectValue);
+	r["what"] = what;
+	r["t"] = Json::Value::Int64(coopWallMs());
+	r["seq"] = ev.get("seq", 0u).asUInt();
+	r["actionId"] = ev.get("actionId", 0u).asUInt();
+	r["unit"] = p.isMember("unit") ? p["unit"].asInt() : p.get("actor", -1).asInt(); // a cue names its unit `actor`
+	r["stepIndex"] = p.get("stepIndex", -1).asInt();
+	r["from"] = p["from"];
+	r["to"] = p["to"];
+	if (ghostMs >= 0)
+		r["ghostMs"] = ghostMs;
+	g_coopWalkTiming.push_back(r);
+	while (g_coopWalkTiming.size() > 256)
+		g_coopWalkTiming.pop_front();
+}
+
+void coopNoteFrameTick()
+{
+	const long long now = coopWallMs();
+	if (g_coopLastFrameWallMs != 0 && isCoopBattle())
+	{
+		const long long gap = now - g_coopLastFrameWallMs;
+		if (gap > g_coopMaxFrameGapMs)
+			g_coopMaxFrameGapMs = gap;
+		if (gap >= 50)
+		{
+			Json::Value r(Json::objectValue);
+			r["t"] = Json::Value::Int64(now);
+			r["gapMs"] = Json::Value::Int64(gap);
+			g_coopFrameGaps.push_back(r);
+			while (g_coopFrameGaps.size() > 128)
+				g_coopFrameGaps.pop_front();
+		}
+	}
+	g_coopLastFrameWallMs = now;
+}
+
+Json::Value coopWalkTiming()
+{
+	Json::Value r(Json::objectValue);
+	r["now"] = Json::Value::Int64(coopWallMs());
+	r["steps"] = Json::Value(Json::arrayValue);
+	for (const Json::Value& v : g_coopWalkTiming)
+		r["steps"].append(v);
+	r["frameGaps"] = Json::Value(Json::arrayValue);
+	for (const Json::Value& v : g_coopFrameGaps)
+		r["frameGaps"].append(v);
+	r["maxFrameGapMs"] = Json::Value::Int64(g_coopMaxFrameGapMs);
 	return r;
 }
 
@@ -10587,6 +10966,12 @@ struct CoopClientInFlight
 	std::uint32_t sentTick = 0;
 };
 static CoopClientInFlight g_coopClientInFlight;
+// CLIENT: orders the single slot above was handed on from before they ended
+// (another unit's order went out first), keyed by iseq. Their own bt_ack still
+// registers them (actionId, actor, the running action) and their own
+// bt_action_end still runs their aftermath. Dropped at that end, at their deny
+// and at the battle reset. Main thread only.
+static std::map<std::uint32_t, CoopClientInFlight> g_coopClientDisplaced;
 
 // The PENDING slot
 // - a busy-denied intent held for auto-resubmit instead of a
@@ -10957,6 +11342,9 @@ static Json::Value g_coopLastWalk;
 // rather than an absence that any unrelated failure could also produce.
 static int g_coopWalkReserveRefusals = 0;
 static int g_coopWalkReserveTruncations = 0;
+// Walk intents this client did not send because the unit's time units / energy do not cover the first step (vanilla's
+// red "Not Enough Time Units!" / Energy shown instead). Test introspection only.
+static int g_coopWalkCostRefusals = 0;
 
 // CoopPump::reset() (BattlePump.h) is the established single
 // battle-teardown reset chokepoint; extending
@@ -10978,6 +11366,7 @@ static void resetCoopArbiterState()
 	g_coopClientNextIseq = 1;
 	g_coopPendingTurnInfo = CoopPendingTurnInfo();
 	g_coopClientInFlight = CoopClientInFlight();
+	g_coopClientDisplaced.clear();
 	g_coopClientLastDeny = Json::Value();
 	g_coopClientActionActor.clear();
 	g_coopClientOpenActor.clear();
@@ -11023,6 +11412,7 @@ static void resetCoopArbiterState()
 	g_coopHaltWalkBeforeStepArmed = false;
 	g_coopLastWalk = Json::Value();
 	g_coopWalkReserveRefusals = 0;
+	g_coopWalkCostRefusals = 0;
 	g_coopWalkReserveTruncations = 0;
 	// battle-scoped like the walk chain itself - a `seen` list from a
 	// previous battle names unit ids that do not exist in this one.
@@ -12674,7 +13064,7 @@ const char* validateTurn(const BattleUnit* unit, int toDir, bool turret, int tuB
 	if (recomputed != tuBasis)
 		return "cost_changed";
 	if (unit->getTimeUnits() < recomputed)
-		return "cost_changed"; // basis matched but TU are short
+		return "no_tu"; // basis matched but TU are short - vanilla's red line
 
 	return nullptr;
 }
@@ -12707,7 +13097,7 @@ const char* validateKneel(const BattleUnit* unit, bool kneel, int tuBasis)
 	if (recomputed != tuBasis)
 		return "cost_changed";
 	if (unit->getTimeUnits() < recomputed)
-		return "cost_changed";
+		return "no_tu";
 
 	return nullptr;
 }
@@ -15470,6 +15860,11 @@ int walkReserveRefusals()
 	return g_coopWalkReserveRefusals;
 }
 
+int walkCostRefusals()
+{
+	return g_coopWalkCostRefusals;
+}
+
 int walkReserveTruncations()
 {
 	return g_coopWalkReserveTruncations;
@@ -15662,6 +16057,40 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 			// vanilla's own UnitWalkBState step-1 check.
 			BattlescapeState* bstate = save->getBattleState();
 			BattlescapeGame* bgame = bstate ? save->getBattleGame() : nullptr;
+
+			// ----- THE FIRST STEP MUST BE AFFORDABLE -----
+			// Vanilla's own UnitWalkBState step check, before the reserve one: a unit whose
+			// time units (or energy) do not cover even its first step does not move, and the
+			// player reads vanilla's red "Not Enough Time Units!" (/ Energy). The host would
+			// otherwise deny the plan as `cost_changed`, a wrong answer for an empty tank, so
+			// nothing goes on the wire; the kneel-up and turn-before-first-step costs count, as
+			// they would be spent first.
+			{
+				int firstTu = steps[0].tu;
+				if (actor->isKneeled())
+					firstTu += actor->getKneelUpCost();
+				if (actor->getArmor()->getTurnBeforeFirstStep() && steps[0].dir != actor->getDirection()
+					&& steps[0].dir < Pathfinding::DIR_UP)
+				{
+					int turnCost = std::abs(actor->getDirection() - steps[0].dir);
+					if (turnCost > 4)
+						turnCost = 8 - turnCost;
+					firstTu += turnCost * actor->getTurnCost();
+				}
+				const char* refusal = firstTu > actor->getTimeUnits() ? "STR_NOT_ENOUGH_TIME_UNITS"
+					: steps[0].energy > actor->getEnergy() ? "STR_NOT_ENOUGH_ENERGY" : nullptr;
+				if (refusal)
+				{
+					if (bstate)
+						bstate->warning(refusal);
+					++g_coopWalkCostRefusals;
+					Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('walk'): actor " << actorId << " cannot pay its first step ("
+						<< firstTu << " TU of " << actor->getTimeUnits() << ", " << steps[0].energy << " energy of "
+						<< actor->getEnergy() << ") - " << refusal << ", no intent sent";
+					return 0u;
+				}
+			}
+
 			std::size_t allowed = steps.size();
 			if (bgame)
 			{
@@ -15743,12 +16172,42 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 			const int delta = ((toDir - fromDir) % 8 + 8) % 8;
 			const int ticks = (delta <= 4) ? delta : (8 - delta);
 			tuBasis = ticks * perTick;
+			// Vanilla's own UnitTurnBState::think() refusal: a unit that cannot pay even
+			// the first tick does not turn, and the player reads the red "Not Enough
+			// Time Units!" - locally, nothing goes on the wire.
+			if (ticks > 0 && actor->getTimeUnits() < perTick)
+			{
+				if (BattlescapeState* bs = save->getBattleState())
+					bs->warning("STR_NOT_ENOUGH_TIME_UNITS");
+				++g_coopWalkCostRefusals;
+				Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('turn'): actor " << actorId << " cannot pay a turn tick ("
+					<< perTick << " TU of " << actor->getTimeUnits() << ") - no intent sent";
+				return 0u;
+			}
 		}
 	}
 	else if (kindStr == "kneel")
 	{
 		if (tuBasis < 0)
 			tuBasis = actor->getKneelChangeCost(); // BattleUnit.h:788
+		// Vanilla's BattlescapeGame::kneel() does nothing at all for a unit that cannot kneel (its armor does not
+		// allow it, or it hovers in the air): no message, and nothing goes on the wire.
+		if (!actor->getArmor()->allowsKneeling(actor->getType() == "SOLDIER") || actor->isFloating())
+		{
+			Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('kneel'): actor " << actorId
+				<< " cannot kneel - no intent sent";
+			return 0u;
+		}
+		// Vanilla's BattlescapeGame::kneel() refusal: too few TU to change stance.
+		if (actor->getTimeUnits() < actor->getKneelChangeCost())
+		{
+			if (BattlescapeState* bs = save->getBattleState())
+				bs->warning("STR_NOT_ENOUGH_TIME_UNITS");
+			++g_coopWalkCostRefusals;
+			Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('kneel'): actor " << actorId << " cannot pay the stance change ("
+				<< actor->getKneelChangeCost() << " TU of " << actor->getTimeUnits() << ") - no intent sent";
+			return 0u;
+		}
 	}
 	else if (coopIsCombatKind(kindStr))
 	{
@@ -16032,6 +16491,10 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 	// This is now the one tracked in-flight intent (single
 	// slot, overwriting whatever a DIFFERENT unit's still-unresolved intent
 	// left behind - see the actor-lock check above for why that is safe).
+	// The order still in the slot has not ended: keep it aside so its own ack
+	// and its own bt_action_end still find it.
+	if (g_coopClientInFlight.active && g_coopClientInFlight.iseq != iseq)
+		g_coopClientDisplaced[g_coopClientInFlight.iseq] = g_coopClientInFlight;
 	g_coopClientInFlight.iseq = iseq;
 	g_coopClientInFlight.kind = kindStr;
 	g_coopClientInFlight.actorId = actorId;
@@ -16116,6 +16579,21 @@ void onAck(const Json::Value& ack)
 		// deferred (never-acked) intent still times out.
 		g_coopClientInFlight.sentTick = 0;
 	}
+	else
+	{
+		// The ack of an order the slot was handed on from (another unit's order
+		// went out before this answer): the same registration, on its own record.
+		auto displaced = g_coopClientDisplaced.find(iseq);
+		if (displaced != g_coopClientDisplaced.end())
+		{
+			CoopClientInFlight& d = displaced->second;
+			d.actionId = ack.get("actionId", 0u).asUInt();
+			if (d.actionId != 0 && d.actorId >= 0)
+				g_coopClientActionActor[d.actionId] = d.actorId;
+			g_coopClientRunningActionId = d.actionId;
+			d.sentTick = 0;
+		}
+	}
 }
 
 void onDeny(const Json::Value& deny)
@@ -16142,6 +16620,7 @@ void onDeny(const Json::Value& deny)
 	ld["iseq"] = iseq;
 	ld["reason"] = reason;
 	g_coopClientLastDeny = ld;
+	g_coopClientDisplaced.erase(iseq); // a denied order never ends: nothing waits for it
 
 	const bool mine = (g_coopClientInFlight.active && g_coopClientInFlight.iseq == iseq);
 
@@ -16227,6 +16706,9 @@ void onActionEndApplied(std::uint32_t actionId)
 	// the host's execution slot really is free again.
 	if (g_coopClientRunningActionId != 0 && g_coopClientRunningActionId == actionId)
 		g_coopClientRunningActionId = 0;
+
+	for (auto it = g_coopClientDisplaced.begin(); it != g_coopClientDisplaced.end();)
+		it = (actionId != 0 && it->second.actionId == actionId) ? g_coopClientDisplaced.erase(it) : std::next(it);
 
 	if (g_coopClientInFlight.active && g_coopClientInFlight.actionId == actionId)
 	{
@@ -16420,7 +16902,7 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 	//    unclassified kinds), which is exactly what makes the three toggles above
 	//    kind-specific rather than catch-all.
 	//
-	//    SAFE-LIST NOTE: the list is {walk_step, turn, door, kneel}, with the
+	//    SAFE-LIST NOTE: the list is {walk_step, walk_start, turn, door, kneel}, with the
 	//    frozen SINGULAR `walk_step` kind; without it EVERY partner walk step
 	//    would cancel a held order under coopCancelOnAnyPartnerAction. "reveal"
 	//    is in the list because `ev reveal` is a SYSTEM ev - the host's
@@ -16434,7 +16916,8 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 	{
 		// `sync` is a SYSTEM ev (a context-less
 		// chain's state), not a partner action - same reasoning as `reveal`.
-		const bool safeListed = (kind == "walk_step" || kind == "turn"
+		// `walk_start` is the display-only start of a `walk_step` (coopOnWalkStepStarted()): the same walk step.
+		const bool safeListed = (kind == "walk_step" || kind == "walk_start" || kind == "turn"
 			|| kind == "door" || kind == "kneel" || kind == "reveal" || kind == "sync");
 		if (!safeListed)
 			cause = ""; // no dedicated STR_ - falls through to STR_COOP_CANCEL_EVENT
@@ -17458,6 +17941,8 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak)
 	ev["h"] = coopBuildUnitsStatsHash(save);
 	CoopEmit::sendEv(ev);
 	rec.seq = CoopEmit::lastSeqEmitted();
+	ev["seq"] = rec.seq;
+	coopNoteWalkTiming("emit", ev); // TEST-ONLY walk-timing probe (CoopDelta.h)
 
 	g_coopWalkChain.executed.push_back(to);
 	g_coopWalkChain.steps.push_back(rec);
@@ -17475,6 +17960,36 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak)
 		return true;
 	}
 	return false;
+}
+
+void coopOnWalkStepStarted(BattleUnit* unit, bool sneak)
+{
+	if (!coopCueAuthoring() || !unit)
+		return;
+	// the same walks coopOnWalkStepFinished() streams `walk_step` evs for, under the same base action
+	if (!g_coopWalkChain.active || g_coopWalkChain.actorId != unit->getId())
+		return;
+	const std::uint32_t actionId = g_coopWalkChain.actionId;
+	if (actionId == 0 || CoopArbiter::baseActionId() != actionId)
+		return;
+	const Position from = unit->getPosition();
+	const Position to = unit->getDestination();
+	Json::Value p(Json::objectValue);
+	p["actor"] = unit->getId(); // `actor`, not `unit`: the apply path refreshes a `unit`'s sight
+	p["stepIndex"] = g_coopWalkChain.nextStepIndex; // the index this step's own `walk_step` ev will carry
+	p["from"] = CoopArbiter::coopPosJson(from);
+	p["to"] = CoopArbiter::coopPosJson(to);
+	p["dir"] = CoopArbiter::coopWalkStepDir(from, to);
+	if (sneak)
+		p["sneak"] = true;
+	Json::Value ev = CoopWire::makeEv(0u, actionId, "walk_start");
+	ev["payload"] = p;
+	const std::uint32_t seqBefore = CoopEmit::lastSeqEmitted();
+	CoopEmit::sendDisplayEv(ev); // display-only: no `h`, no delta (coopEmitCue's displayOnly path, under the walk's own id)
+	const std::uint32_t seq = CoopDelta::hostSeqOf("walk_start", seqBefore);
+	CoopDelta::noteCue("walk_start", seq, actionId, p);
+	ev["seq"] = seq;
+	coopNoteWalkTiming("hstart", ev); // TEST-ONLY walk-timing probe (CoopDelta.h)
 }
 
 void coopNoteWalkHalt(BattleUnit* unit, const std::string& vanillaResult,
@@ -17643,6 +18158,22 @@ bool coopWalkReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu, int e
 
 	coopNoteWalkHalt(unit, std::string(), "no_tu");
 	return true;
+}
+
+bool coopTurnReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu)
+{
+	if (!bg || !unit)
+		return false;
+	// The host does NOT apply ITS OWN reserve to a CLIENT-ORIGIN turn, the rule
+	// the walk (coopWalkReserveRefuses) and the door (coopUnitOpensDoor) already
+	// follow: tuReserved/kneelReserved are machine-local, so the value in force
+	// here would be the host player's.
+	if (isCoopBattle() && coopBattleAuthority().hostSim
+		&& std::strcmp(CoopArbiter::currentActionOrigin(), "intent") == 0)
+	{
+		return false;
+	}
+	return !bg->checkReservedTU(unit, tu, 0);
 }
 
 bool coopInterceptWalkConfirm(BattleUnit* actor, Position dest, bool run,
@@ -17860,7 +18391,16 @@ bool coopInterceptNonTargetAction(BattleAction* action, SavedBattleGame* save)
 	// pick stay allowed off-turn (the host is refused here too, as the action
 	// menu does not refuse it).
 	if (coopRefuseIfNotMayCommand(action->actor, save))
+	{
+		// A refused melee pushes no MeleeAttackBState, the state that clears
+		// BA_HIT in vanilla, so clear it here (vanilla's ActionMenuState does the
+		// same for a melee it refuses). Left set, every later popup close runs
+		// the old melee again, and once the player may command it attacks the
+		// old target.
+		if (melee)
+			action->type = BA_NONE;
 		return true;
+	}
 
 	// HOST: vanilla's prime / unprime block runs; coopHostPrime() wraps it in a
 	// `host` context. A melee: vanilla's BA_HIT branch pushes the
@@ -19249,6 +19789,7 @@ void coopEmitSideTransition(SavedBattleGame* save)
 	// CoopEmit::sendEv()'s own authorHostilePass() call for the SAME
 	// envelope. Dirty-tracked (sweeps only units that moved/turned since the
 	// last sweep), so sendEv()'s later call finds nothing new and is a no-op.
+	CoopFog::releaseHeldSweeps(); // test hook (holdSweepsUntilSideChange); a no-op in every game
 	CoopFog::authorHostilePass(save, /*force=*/false);
 
 	Json::Value ev = CoopWire::makeEv(0u, CoopArbiter::currentActionId(), "side_transition");
@@ -19334,7 +19875,12 @@ void coopEmitSideTransition(SavedBattleGame* save)
 	// no hash bucket.
 	payload["cheating"] = save->isCheating();
 
+	coopNoteSideChangeReveal(save); // coop: TEST-ONLY probe (what is still unpublished as the hash is built)
 	ev["h"] = coopBuildSideTransitionHash(save);
+	// Every reveal bit that hash counts must reach the client with this envelope: the acting side's rides it
+	// through the emit choke (attachDelta), every other side's here. Sent in a later envelope, the client would
+	// check this hash without them (e.g. alien sight re-swept here because endTurn turned the aliens' turrets back).
+	CoopReveal::attachOtherSides(save, ev);
 
 	CoopEmit::sendEv(ev);
 
@@ -24261,6 +24807,7 @@ CoopUnitDrawView CoopUnitDrawView::fromUnit(const BattleUnit* u)
 	v.fallPhase = u->getFallingPhase(); // the collapse frame
 	v.kneeled = u->isKneeled();
 	v.ghostTrailing = false;
+	v.ghostLeading = false;
 	return v;
 }
 
@@ -24330,12 +24877,30 @@ struct GhostReplay
 	// only): the body stays on fromDir and the turret turns from turretFrom to turretTo, one octant per step.
 	bool turretOnly = false;
 	int turretTo = 0;
+	// A `walk_step` ghost the display-only `walk_start` cue started: the host has STARTED the step and its `walk_step`
+	// ev (the state) has yet to apply, so the unit still stands on fromPos. Until that ev takes the ghost over
+	// (onEvApplied), the ghost draws the step as vanilla does - from fromPos for its first half, from toPos for its
+	// second (a one-tile unit) - and holds its last pose when its time is up instead of ending.
+	bool leading = false;
 };
 
 // Battle-scoped: one live slot per unit id. Cleared by reset() (called from
 // CoopPump::reset()'s battle-teardown chokepoint, alongside CoopReveal's own
 // battle-scoped storage).
 std::map<int, GhostReplay> g_coopGhosts;
+// The display clock of the frame Map::drawTerrain is drawing (CoopGhost::beginDraw); 0 before the first frame. Every
+// ghost view of one frame reads it, so all passes of one unit in a frame draw the same pose.
+std::uint32_t g_ghostDrawNowMs = 0;
+std::uint32_t ghostDrawClock()
+{
+	return g_ghostDrawNowMs ? g_ghostDrawNowMs : SDL_GetTicks();
+}
+/// The time a ghost started at @a startedAtMs has run by this frame's clock (0 for one started after the frame's stamp).
+std::uint32_t ghostDrawElapsed(std::uint32_t startedAtMs)
+{
+	const std::uint32_t now = ghostDrawClock();
+	return now > startedAtMs ? now - startedAtMs : 0u;
+}
 std::atomic<unsigned int> g_ghostEnqueued{0};
 std::atomic<unsigned int> g_ghostCompleted{0};
 
@@ -24842,6 +25407,39 @@ int framesForStep(const GhostReplay& g)
 	return diag ? 16 : 8;
 }
 
+/// How long a `walk_start` ghost holds its last pose past its own duration for its `walk_step` ev (the host's step
+/// ran a little longer than the ghost's frames, or its ev is still on the way). Past it the ghost ends anyway, so a
+/// cue whose step never reports cannot hold a unit for good.
+const std::uint32_t kLeadingHoldMs = 3000;
+
+/// Vanilla's walk phase count for @a g's step (Map.cpp: 8, 16 diagonal) and its drawn phase @a elapsed ms in.
+int walkEndPhase(const GhostReplay& g)
+{
+	return 8 + 8 * (g.toDir % 2);
+}
+
+int walkPhaseAt(const GhostReplay& g, std::uint32_t elapsed)
+{
+	const int endphase = walkEndPhase(g);
+	const float progress = g.durationMs > 0 ? std::min(1.0f, (float)elapsed / (float)g.durationMs) : 1.0f;
+	int wp = (int)(progress * (float)endphase);
+	if (wp >= endphase)
+		wp = endphase - 1;
+	return wp < 0 ? 0 : wp;
+}
+
+/// A one-tile unit's `walk_start` ghost past the middle of its step: vanilla draws a walker from the tile it walks to
+/// from its walk's middle phase on, so this ghost draws its unit from toPos while the unit still stands on fromPos.
+bool leadingOnDestination(const GhostReplay& g)
+{
+	if (!g.leading || g.kind != "walk_step")
+		return false;
+	const BattleUnit* u = CoopIdMaps::unit(g.unitId);
+	if (!u || u->getArmor()->getSize() != 1)
+		return false;
+	return walkPhaseAt(g, ghostDrawElapsed(g.startedAtMs)) >= walkEndPhase(g) / 2;
+}
+
 /// The total wall-clock duration (ms) of @a g's animation: vanilla's own
 /// frame count (turnOctants/framesForStep) times the acting seat's pace
 /// (paceMsFor) - per-seat, never a wall-clock constant. kneel is the
@@ -25085,12 +25683,13 @@ void cameraImpact(SavedBattleGame* save, Map* map, const Json::Value& ev, const 
 		cameraCentre(map, seq, "hit_centre", hitId, voxel.toTile(), false);
 }
 
-/// At a `walk_step` ghost's enqueue - an enemy-turn walker: centre on its destination when it is
-/// visible here and off screen (walker_centre), then the view level of its destination, seen or not (walker_level,
-/// vanilla UnitWalkBState :202/:204); an own walker: the view level only (own_walker_level); a partner's
-/// walker: nothing - or, while coopCameraFollowsPartner(), the enemy-turn walker's moves. A walker record carries
-/// its decision inputs `visible` and `onScreen`.
-void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t seq, const Position& toPos)
+/// After a `walk_step` ev that started or took over a walk ghost has applied (afterEvApplied) - an enemy-turn walker:
+/// centre on its destination when it is visible here (@a visible, read before the step applied) and off screen
+/// (walker_centre), then the view level of its destination, seen or not (walker_level, vanilla UnitWalkBState
+/// :202/:204); an own walker: the view level only (own_walker_level); a partner's walker: nothing - or, while
+/// coopCameraFollowsPartner(), the enemy-turn walker's moves. A walker record carries its decision inputs `visible`
+/// and `onScreen`.
+void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t seq, const Position& toPos, bool visible)
 {
 	if (!cameraClientOn() || !save || !unit)
 		return;
@@ -25100,7 +25699,6 @@ void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t s
 	const std::string term = cameraActorTerm(save, unit);
 	if (term == "enemy" || term == "partner") // the partner's walker, option on, as an enemy-turn one
 	{
-		const bool visible = coopUnitVisibleHere(unit);
 		const int size = unit->getArmor()->getSize() - 1;
 		const bool onScreen = map->getCamera()->isOnScreen(toPos, true, size, false);
 		if (visible && !onScreen)
@@ -25111,6 +25709,25 @@ void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t s
 	{
 		cameraLevel(map, seq, "own_walker_level", unit->getId(), toPos.z);
 	}
+}
+
+/// A walker's camera move held until its `walk_step` ev has applied. The ev's walk ghost draws the unit from the
+/// step's destination as soon as it starts or takes over (onEvApplied), but CoopApply moves the unit there only after
+/// that, and the camera move draws the map at once (vanilla's setViewLevel / centerOnPosition). A larger unit drawn
+/// from a tile it does not stand on gets a body part outside its sprite sheet, and that draw throws.
+struct WalkerCameraHeld
+{
+	std::uint32_t seq = 0; // the `walk_step` ev's seq; 0 = nothing held
+	int unitId = -1;
+	Position toPos;
+	bool visible = false;  // coopUnitVisibleHere() before the step applies: cameraWalker's decision input
+};
+WalkerCameraHeld g_walkerCameraHeld;
+
+/// Holds @a unit's walker camera move for the `walk_step` ev @a seq (afterEvApplied makes it).
+void holdWalkerCamera(const BattleUnit* unit, std::uint32_t seq, const Position& toPos)
+{
+	g_walkerCameraHeld = WalkerCameraHeld{ seq, unit->getId(), toPos, coopUnitVisibleHere(unit) };
 }
 
 /// At an applied `panic` of an own or other unit that vanilla shows (getVisible() || !noAlienPanicMessages,
@@ -26860,7 +27477,7 @@ bool fallView(const BattleUnit* u, CoopUnitDrawView* io)
 	const Position canon = u->getPosition();
 	if (canon.x != g->from.x || canon.y != g->from.y)
 		return false;
-	const FallPose f = fallPoseAt(*g, canon, SDL_GetTicks() - g->startedAtMs);
+	const FallPose f = fallPoseAt(*g, canon, ghostDrawElapsed(g->startedAtMs));
 	if (f.past)
 		return false;
 	io->status = (int)STATUS_FLYING;
@@ -26904,9 +27521,9 @@ void combatOnEv(SavedBattleGame* save, const Json::Value& ev, const std::string&
 	}
 	const std::uint32_t nowMs = SDL_GetTicks();
 	turnCueEndOrphans(ev.get("actionId", 0u).asUInt(), false, nowMs);
-	// The display-only `turn_start` cue changes no state: it neither ends nor starts a combat ghost (onEvApplied
-	// starts its turn ghost).
-	if (kind == "turn_start")
+	// The display-only `turn_start` / `walk_start` cue changes no state: it neither ends nor starts a combat ghost
+	// (onEvApplied starts its turn / walk ghost).
+	if (kind == "turn_start" || kind == "walk_start")
 		return;
 	combatEndPendingPairs(ev, kind, nowMs);
 	// a pellet `hit` does not end the running hit / explosion ghost of its own
@@ -27143,6 +27760,7 @@ void combatReleaseHeld(const SavedBattleGame* save, std::uint32_t nowMs)
 
 void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 {
+	g_walkerCameraHeld = WalkerCameraHeld{}; // a move held for an earlier ev whose apply never finished is dropped
 	if (!save)
 		return;
 
@@ -27153,11 +27771,11 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 	if (!Options::coopGhostStepper)
 		return;
 
-	if (kind != "turn" && kind != "kneel" && kind != "walk_step" && kind != "turn_start")
+	if (kind != "turn" && kind != "kneel" && kind != "walk_step" && kind != "turn_start" && kind != "walk_start")
 		return;
 
 	const Json::Value& payload = ev["payload"];
-	const char* unitKey = kind == "turn_start" ? "actor" : "unit"; // the cue names its unit `actor`
+	const char* unitKey = (kind == "turn_start" || kind == "walk_start") ? "actor" : "unit"; // a cue names its unit `actor`
 	if (!payload.isMember(unitKey))
 		return;
 	BattleUnit* unit = CoopIdMaps::unit(payload[unitKey].asInt());
@@ -27204,8 +27822,45 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 		}
 	}
 
+	// A `walk_start` of a step straight up or down (a flyer) starts nothing: that step keeps its `walk_step` ghost.
+	if (kind == "walk_start")
+	{
+		const Position f = CoopArbiter::coopJsonPos(payload["from"]);
+		const Position t = CoopArbiter::coopJsonPos(payload["to"]);
+		if (f.x == t.x && f.y == t.y)
+			return;
+	}
+
+	// The `walk_step` ev of a step its `walk_start` cue already started: the running ghost goes on from where it is
+	// (no restart, no second "start moving" voice) under the ev's seq. The ev's apply puts the unit on toPos right
+	// after this, so the ghost now draws the rest of the step as the trailing anchor.
+	if (kind == "walk_step" && evActionId != 0)
+	{
+		auto c = g_coopGhosts.find(unit->getId());
+		if (c != g_coopGhosts.end() && c->second.leading && c->second.kind == "walk_step"
+			&& c->second.actionId == evActionId
+			&& c->second.fromPos == CoopArbiter::coopJsonPos(payload["from"])
+			&& c->second.toPos == CoopArbiter::coopJsonPos(payload["to"]))
+		{
+			GhostReplay& g = c->second;
+			g.seq = ev.get("seq", 0u).asUInt();
+			g.leading = false;
+			const Position toPos = g.toPos;
+			// A ghost that has drawn its whole step by now (it held its last pose for this ev) ends here: the apply
+			// stands the unit on toPos, the step's end, as vanilla's walker stands once its last phase is drawn.
+			if (SDL_GetTicks() - g.startedAtMs >= g.durationMs)
+			{
+				g_ghostCompleted.fetch_add(1);
+				g_coopGhosts.erase(c);
+			}
+			// The camera at the step's ev, once it has applied, as for a ghost this ev starts (below).
+			holdWalkerCamera(unit, ev.get("seq", 0u).asUInt(), toPos);
+			return;
+		}
+	}
+
 	GhostReplay rec;
-	rec.kind = kind == "turn_start" ? std::string("turn") : kind;
+	rec.kind = kind == "turn_start" ? std::string("turn") : kind == "walk_start" ? std::string("walk_step") : kind;
 	rec.unitId = unit->getId();
 	rec.seq = ev.get("seq", 0u).asUInt();
 	rec.startedAtMs = SDL_GetTicks();
@@ -27242,8 +27897,9 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 		rec.fromDir = rec.toDir = unit->getDirection();
 		rec.fromPos = rec.toPos = unit->getPosition();
 	}
-	else // "walk_step"
+	else // "walk_step", or the `walk_start` cue of one (a leading ghost until its `walk_step` applies)
 	{
+		rec.leading = kind == "walk_start";
 		rec.fromPos = CoopArbiter::coopJsonPos(payload["from"]);
 		rec.toPos = CoopArbiter::coopJsonPos(payload["to"]);
 		rec.fromDir = rec.toDir = payload.get("dir", unit->getDirection()).asInt();
@@ -27297,12 +27953,20 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 		combatSync();
 		++g_combatProbe.turn.enqueued;
 	}
-	// The camera at a walk_step ghost's enqueue.
-	if (rec.kind == "walk_step")
-	{
-		combatSync();
-		cameraWalker(save, unit, rec.seq, rec.toPos);
-	}
+	// The camera at a walk_step ghost's enqueue, once its ev has applied (a `walk_start` ghost's moves at its
+	// `walk_step` ev, above).
+	if (rec.kind == "walk_step" && !rec.leading)
+		holdWalkerCamera(unit, rec.seq, rec.toPos);
+}
+
+void afterEvApplied(SavedBattleGame* save, const Json::Value& ev)
+{
+	const WalkerCameraHeld held = g_walkerCameraHeld;
+	g_walkerCameraHeld = WalkerCameraHeld{};
+	if (held.seq == 0 || held.seq != ev.get("seq", 0u).asUInt())
+		return;
+	combatSync();
+	cameraWalker(save, CoopIdMaps::unit(held.unitId), held.seq, held.toPos, held.visible);
 }
 
 // A walk_step ghost plays the step sounds vanilla's
@@ -27406,8 +28070,11 @@ void advance(SavedBattleGame* save, std::uint32_t nowMs)
 		}
 		if (it->second.kind == "walk_step")
 			ghostStepSounds(save, it->second, elapsed); // the footstep rider, before a finished ghost pops
-		// fixed at enqueue, never recomputed; a cue-started turn still waiting for its `turn` ev holds its last facing
-		if (elapsed >= it->second.durationMs && !it->second.awaitingTurn)
+		// fixed at enqueue, never recomputed; a cue-started turn still waiting for its `turn` ev holds its last facing,
+		// a cue-started walk step still waiting for its `walk_step` ev its last pose (for at most kLeadingHoldMs)
+		const bool holdsForEv = it->second.awaitingTurn
+			|| (it->second.leading && elapsed < it->second.durationMs + kLeadingHoldMs);
+		if (elapsed >= it->second.durationMs && !holdsForEv)
 		{
 			turnGhostEnded(it->second, "natural", nowMs); // probe only
 			g_ghostCompleted.fetch_add(1);
@@ -27448,7 +28115,7 @@ bool view(const BattleUnit* u, CoopUnitDrawView* io)
 		return false;
 
 	const GhostReplay& g = it->second;
-	const std::uint32_t elapsed = SDL_GetTicks() - g.startedAtMs;
+	const std::uint32_t elapsed = ghostDrawElapsed(g.startedAtMs);
 	const std::uint32_t duration = g.durationMs; // fixed at enqueue, never recomputed
 	const float progress = duration > 0
 		? std::min(1.0f, (float)elapsed / (float)duration)
@@ -27466,6 +28133,23 @@ bool view(const BattleUnit* u, CoopUnitDrawView* io)
 		// the pose helper advance()'s dirsShown / poseShown probe shares (the
 		// same arithmetic this branch always ran); it draws the turning pose.
 		turnPoseAt(g, elapsed, &io->direction, &io->status, &io->turretDirection);
+		return true;
+	}
+
+	if (g.leading)
+	{
+		// A `walk_start` ghost: the unit still stands on fromPos (its `walk_step` has not applied). Drawn as vanilla
+		// draws a walker: from fromPos, toward toPos, for the first half of the step, and from toPos (lastPos fromPos)
+		// for the second, a one-tile unit; a larger unit stays on fromPos for the whole step (ghostLeading).
+		const bool onDest = leadingOnDestination(g);
+		io->pos = onDest ? g.toPos : g.fromPos;
+		io->lastPos = g.fromPos;
+		io->destination = g.toPos;
+		io->status = (int)STATUS_WALKING;
+		io->direction = g.toDir;
+		io->walkPhase = walkPhaseAt(g, elapsed);
+		io->ghostTrailing = false;
+		io->ghostLeading = u->getArmor()->getSize() != 1;
 		return true;
 	}
 
@@ -27493,17 +28177,63 @@ bool view(const BattleUnit* u, CoopUnitDrawView* io)
 	return true;
 }
 
+void beginDraw(std::uint32_t nowMs)
+{
+	g_ghostDrawNowMs = nowMs;
+}
+
+BattleUnit* walkingUnit(const SavedBattleGame* save)
+{
+	if (!save || g_coopGhosts.empty())
+		return nullptr;
+	const GhostReplay* latest = nullptr;
+	for (const auto& kv : g_coopGhosts)
+	{
+		if (kv.second.kind == "walk_step" && (!latest || kv.second.startedAtMs >= latest->startedAtMs))
+			latest = &kv.second;
+	}
+	if (!latest)
+		return nullptr;
+	BattleUnit* u = CoopIdMaps::unit(latest->unitId);
+	// vanilla's passes draw the walker from the tile it stands on: the step's destination, where the apply put it -
+	// or, while a `walk_start` ghost waits for its `walk_step`, the tile it still stands on
+	if (!u || u->isOut() || !u->getTile() || u->getPosition() != (latest->leading ? latest->fromPos : latest->toPos))
+		return nullptr;
+	return u;
+}
+
 BattleUnit* trailingUnitOverTile(const SavedBattleGame* save, const Tile* tile)
 {
 	if (!save || !tile || g_coopGhosts.empty())
 		return nullptr;
+	const BattleUnit* moving = walkingUnit(save); // drawn by vanilla's moving-unit passes instead
 	const Position p = tile->getPosition();
 	for (const auto& kv : g_coopGhosts)
 	{
-		if (kv.second.kind == "walk_step" && kv.second.fromPos == p)
-			return CoopIdMaps::unit(kv.second.unitId);
+		// a `walk_start` ghost past its step's middle is drawn from toPos, as vanilla's walker stands there by then:
+		// its unit is the one on that tile for every pass, the moving-unit passes included
+		if (leadingOnDestination(kv.second) && kv.second.toPos == p)
+		{
+			BattleUnit* u = CoopIdMaps::unit(kv.second.unitId);
+			if (u)
+				return u;
+		}
+		if (kv.second.kind == "walk_step" && !kv.second.leading && kv.second.fromPos == p)
+		{
+			BattleUnit* u = CoopIdMaps::unit(kv.second.unitId);
+			if (u && u != moving)
+				return u;
+		}
 	}
 	return nullptr;
+}
+
+bool drawnOffTile(const BattleUnit* u, const Tile* tile)
+{
+	if (!u || !tile || g_coopGhosts.empty())
+		return false;
+	auto it = g_coopGhosts.find(u->getId());
+	return it != g_coopGhosts.end() && leadingOnDestination(it->second) && tile->getPosition() == it->second.fromPos;
 }
 
 void reset()
@@ -27554,11 +28284,11 @@ bool holdsApply(const Json::Value& head, std::uint32_t nowMs)
 	const std::uint32_t headSeq = head.get("seq", 0u).asUInt();
 	bool hold = false;
 	std::uint64_t ordinal = 0;
-	// The display-only `turn_start` and `death_step` cues and a nested `reveal` leave every combat ghost
-	// running (combatOnEv), so they never wait for a flight.
+	// The display-only `turn_start`, `walk_start` and `death_step` cues and a nested `reveal` leave every combat
+	// ghost running (combatOnEv), so they never wait for a flight.
 	const std::string kind = head.get("kind", "").asString();
 	const bool endsGhosts = !(head.get("state", "").asString() == "bt_ev"
-		&& (kind == "reveal" || kind == "death_step" || kind == "turn_start"));
+		&& (kind == "reveal" || kind == "death_step" || kind == "turn_start" || kind == "walk_start"));
 	Map* live = combatLiveMap();
 	if (endsGhosts && live)
 	{
@@ -28283,6 +29013,8 @@ void onApplied(const Json::Value& ev)
 	coopHitLogApplyFrom(save, ev);
 	// the hostile side's `seen` list this envelope carries replaces the kept one. Presence-gated.
 	coopSideSeenApplyFrom(ev);
+	// the host's AI progress bar value this envelope carries, on this machine's bar. Presence-gated.
+	coopAiProgressApplyFrom(save, ev);
 
 	const std::string state = ev.get("state", "").asString();
 
@@ -28333,10 +29065,16 @@ void onApplied(const Json::Value& ev)
 		// the same one call site for every kind the ghost handles.
 		CoopGhost::onEvApplied(save, ev);
 		// REPLAY-REGION-END
+		if (ev.get("kind", "").asString() == "walk_step")
+			coopNoteWalkTiming("apply", ev, Options::coopGhostStepper ? (int)CoopGhost::lastGhost().ms : 0); // TEST-ONLY walk-timing probe
+		if (ev.get("kind", "").asString() == "walk_start" && Options::coopGhostStepper)
+			coopNoteWalkTiming("start", ev, (int)CoopGhost::lastGhost().ms); // TEST-ONLY walk-timing probe: the cue started the ghost
 		// The client's pre-apply read (a convert spawn's `from`).
 		CoopBattleUi::onMessageEvPreApply(save, ev);
 		CoopApply::applyEvPayload(save, ev);
 		CoopApply::applyDelta(save, ev); // after the ev payload applier
+		// A walker's camera move, now that the unit stands where its walk ghost draws it (the move draws the map).
+		CoopGhost::afterEvApplied(save, ev);
 		// The client's battle-message decisions, read after the
 		// delta (the canonical state AFTER the ev); it also writes the `seen` record.
 		CoopBattleUi::onMessageEvApplied(save, ev);
@@ -28397,15 +29135,30 @@ void onApplied(const Json::Value& ev)
 		// here for the same reason as haltIsMine - onActionEndApplied() below
 		// clears the slot that names the kind), the ordering client's aftermath
 		// and its halt reason, presented at the very end of this branch.
+		// The order this end closes: the in-flight slot, or the record the slot was
+		// handed on from before this order ended (another unit's order went out first).
+		const CoopClientInFlight* ownOrder = nullptr;
+		if (g_coopClientInFlight.active && g_coopClientInFlight.actionId == actionId)
+			ownOrder = &g_coopClientInFlight;
+		else
+		{
+			for (const auto& d : g_coopClientDisplaced)
+			{
+				if (d.second.actionId == actionId)
+				{
+					ownOrder = &d.second;
+					break;
+				}
+			}
+		}
 		const bool ownCombatEnd = !walkRestate && actionId != 0
 			&& g_coopClientRunningActionId == actionId
-			&& g_coopClientInFlight.active && g_coopClientInFlight.actionId == actionId
-			&& g_coopClientInFlight.hasCombat;
-		const std::string ownCombatKind = ownCombatEnd ? g_coopClientInFlight.kind : std::string();
+			&& ownOrder && ownOrder->hasCombat;
+		const std::string ownCombatKind = ownCombatEnd ? ownOrder->kind : std::string();
 		// the order's plan and actor, for its per-kind
-		// aftermath (the slot is cleared below).
-		const CoopCombatIntentArgs ownCombatPlan = ownCombatEnd ? g_coopClientInFlight.combat : CoopCombatIntentArgs();
-		const int ownCombatActor = ownCombatEnd ? g_coopClientInFlight.actorId : -1;
+		// aftermath (the slot and the record are cleared below).
+		const CoopCombatIntentArgs ownCombatPlan = ownCombatEnd ? ownOrder->combat : CoopCombatIntentArgs();
+		const int ownCombatActor = ownCombatEnd ? ownOrder->actorId : -1;
 		if (!walkRestate)
 			CoopArbiter::noteLastActionHalt(ev);
 		if (walkRestate)
@@ -28707,6 +29460,22 @@ void setBanner(BattlescapeState* bs, const std::string& text, BannerClass cls)
 	g_bannerTick = SDL_GetTicks();
 }
 
+/// The answer to this seat's own order. A VANILLA message (any key that is not a co-op STR_COOP_ one: not enough time
+/// units / energy, no ammunition, out of range ...) goes to vanilla's own red warning line, where the host and a solo
+/// player read it for the same order, and the order's waiting banner clears. A co-op message stays on the banner.
+void showAnswer(BattlescapeState* bs, const char* key, BannerClass cls)
+{
+	if (!bs || !key)
+		return;
+	if (std::strncmp(key, "STR_COOP_", 9) != 0)
+	{
+		setBanner(bs, std::string(), BannerClass::None);
+		bs->warning(key);
+		return;
+	}
+	setBanner(bs, bs->getGame()->getLanguage()->getString(key), cls);
+}
+
 /// The display name for a co-op seat, as older versions build it
 /// (BattlescapeState). seatName() reads the
 /// seat-ordered roster and is therefore already N-player-ready; the
@@ -28745,9 +29514,14 @@ std::string waitBannerText(BattlescapeState* bs)
 
 	// the persistent OFF-TURN banner. Evaluated
 	// first: while the baton is someone else's, that is what this seat is
-	// waiting on, and it outranks any busy-chain wording.
+	// waiting on, and it outranks any busy-chain wording. Only while the baton
+	// holder's side is the side playing: the baton stays with its last holder
+	// through the other sides (the aliens', the civilians'), when it is nobody's turn.
+	SavedBattleGame* bannerSave = connectionTCP::getStaticBattle();
 	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional
-		&& coopBattleAuthority().activeSeat.load() != me)
+		&& coopBattleAuthority().activeSeat.load() != me
+		&& bannerSave
+		&& coopBattleAuthority().factionOf(coopBattleAuthority().activeSeat.load()) == (int)bannerSave->getSide())
 	{
 		const std::string batonName = seatDisplayName(bs, coopBattleAuthority().activeSeat.load());
 		if (!batonName.empty())
@@ -28822,7 +29596,7 @@ void showDeny(const char* reason)
 			.arg(seatDisplayName(bs, coopBattleAuthority().activeSeat.load())), cls);
 		return;
 	}
-	setBanner(bs, bs->getGame()->getLanguage()->getString(key), cls);
+	showAnswer(bs, key, cls); // a vanilla refusal (no_tu, no_ammo_loaded ...) on vanilla's red line
 }
 
 void showPending(const char* /*context*/)
@@ -28913,7 +29687,7 @@ void showWalkHalt(const char* reason)
 			<< (reason ? reason : "<null>") << "' - no banner shown";
 		return;
 	}
-	setBanner(bs, bs->getGame()->getLanguage()->getString(key), BannerClass::Terminal);
+	showAnswer(bs, key, BannerClass::Terminal); // no_tu / no_energy on vanilla's red line, as the host reads them
 }
 
 void showCombatHalt(const char* reason)
@@ -28961,7 +29735,7 @@ void showCombatHalt(const char* reason)
 			<< (reason ? reason : "<null>") << "' - no banner shown";
 		return;
 	}
-	setBanner(bs, bs->getGame()->getLanguage()->getString(key), BannerClass::Terminal);
+	showAnswer(bs, key, BannerClass::Terminal); // every row is vanilla's own key: vanilla's red line
 }
 
 void showDesyncHalted()
@@ -30295,7 +31069,7 @@ bool enqueueTx(std::string&& s)
 	return true;
 }
 
-void clearNetworkSessionQueues(bool resetAuthority)
+void clearNetworkTransportQueues()
 {
 	// Reset all shared packet queues so a new session starts like a fresh game launch.
 	// This clears stale packets left by the previous TCP/UDP session, including
@@ -30317,6 +31091,11 @@ void clearNetworkSessionQueues(bool resetAuthority)
 	}
 
 	clearSnapshotSlots();
+}
+
+void clearNetworkSessionQueues(bool resetAuthority)
+{
+	clearNetworkTransportQueues();
 
 	// The #82 GoToMainMenuState invariant:
 	// this is the single teardown chokepoint for BOTH transports (the TCP
@@ -31068,6 +31847,25 @@ void connectionTCP::coopRemoveGuestMemorialCopies()
 	CoopDelta::battleEndRecordSet("memorialRemoved", removed);
 }
 
+bool connectionTCP::coopCampaignReturnPending()
+{
+	return g_coopCampaignOkDeferred;
+}
+
+int connectionTCP::coopStreamPercent()
+{
+	if (g_coopStreamTotal == 0)
+		return -1;
+	return (int)std::min<std::uint64_t>(100, (std::uint64_t)mapData.size() * 100 / g_coopStreamTotal);
+}
+
+int connectionTCP::coopCampaignReturnPercent()
+{
+	if (g_coopPostBattleWorldReady || g_coopPostBattleWorldAdopted)
+		return 100; // the world is here; the adoption runs next
+	return std::max(0, coopStreamPercent());
+}
+
 // Called from DebriefingState::btnOkClick (its first statement).
 // the OK of a co-op skirmish battle-end debriefing. The client's display-only debriefing leaves through
 // GoToMainMenuState (the issue #82 chokepoint drops the SavedGame; the main menu then disconnects) and returns true.
@@ -31102,6 +31900,9 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 				g_coopCampaignOkDeferred = true;
 				CoopDelta::battleEndRecordSet("okDeferred", 1);
 				Log(LOG_INFO) << "[coop-debrief] client: campaign debriefing OK before the world adoption - deferred";
+				// The player sees the press taken: the campaign-return dialog stays up until the world has arrived and
+				// the client leaves for its geoscape (coopCampaignClientSharedLeave()'s setState takes it off).
+				_game->pushState(new CoopState(COOP_DLG_CAMPAIGN_RETURN));
 			}
 			return true;
 		}
@@ -32775,11 +33576,29 @@ void onOffer(Game* game, const Json::Value& offer)
 	if (!coopTestHoldBattleAcceptStash(accept)) // coop (TEST-ONLY hold_battle_accept; inert unless armed)
 		CoopEmit::sendBattle(accept);
 
+	// The player sees the battle arriving: the download dialog stays up while the blob streams in
+	// (clientBlobProgress()) and closes itself once it no longer arrives; a loaded blob's unwind
+	// (coopUnwindToSafeState) takes it off the stack with every other pre-battle state.
+	if (game->getStates().empty() || !dynamic_cast<CoopState*>(game->getStates().back())
+		|| static_cast<CoopState*>(game->getStates().back())->getStateCode() != COOP_DLG_BATTLE_DOWNLOAD)
+	{
+		game->pushState(new CoopState(COOP_DLG_BATTLE_DOWNLOAD));
+	}
+
 	Log(LOG_INFO) << "[coop-handshake] battle_offer accepted (battleId=" << battleId
 		<< ", turnMode=" << coopTurnModeName(coopBattleAuthority().turnMode)
 		<< (g_pendingClient.turnMode.empty() ? " [key ABSENT - parallel default]" : "")
 		<< ", expecting " << g_pendingClient.blobBytes << " bytes)"
 		<< ", research=" << research.size();
+}
+
+bool clientBlobProgress(std::uint64_t* have, std::uint64_t* want)
+{
+	if (have)
+		*have = (std::uint64_t)mapData.size();
+	if (want)
+		*want = g_pendingClient.blobBytes;
+	return g_pendingClient.awaitingBlob;
 }
 
 // Test/introspection: how many times coopClientMirrorFirstTurnCounter()
@@ -32879,6 +33698,7 @@ void onBlobChunkAppended(Game* game)
 	// stray extra chunk arriving late cannot corrupt a second read of mapData.
 	std::string blob;
 	blob.swap(mapData);
+	g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
 
 	const std::string actualSha = coopSha256Hex(blob);
 
@@ -35293,6 +36113,8 @@ void connectionTCP::loopData()
 
 				std::string line;
 				std::string result;
+				// coop: every chunk carries the stream's whole size, so the receiver's loading dialog shows a percent
+				const Json::UInt64 coopStreamTotal = (Json::UInt64)memoryStream.str().size();
 
 				while (std::getline(*myfile, line))
 				{
@@ -35307,7 +36129,7 @@ void connectionTCP::loopData()
 					{
 						isWaitMap = false;
 						Json::Value obj;
-						obj["state"] = "map_result_data";
+						obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 						obj["data"] = result;
 						sendTCPPacketStaticData(obj.toStyledString());
 						result = "";
@@ -35323,7 +36145,7 @@ void connectionTCP::loopData()
 
 							std::string splitValue = result.substr(i, 3000);
 							Json::Value obj;
-							obj["state"] = "map_result_data";
+							obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 							obj["data"] = splitValue;
 							sendTCPPacketStaticData(obj.toStyledString());
 						}
@@ -35334,7 +36156,7 @@ void connectionTCP::loopData()
 
 				isWaitMap = false;
 				Json::Value obj;
-				obj["state"] = "map_result_data";
+				obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 				obj["data"] = result;
 				sendTCPPacketStaticData(obj.toStyledString());
 
@@ -35398,6 +36220,8 @@ void connectionTCP::loopData()
 
 				std::string line;
 				std::string result;
+				// coop: every chunk carries the stream's whole size, so the receiver's loading dialog shows a percent
+				const Json::UInt64 coopStreamTotal = (Json::UInt64)blobCopy.size();
 
 				while (getline(myfile, line))
 				{
@@ -35412,7 +36236,7 @@ void connectionTCP::loopData()
 					{
 						isWaitMap = false;
 						Json::Value obj;
-						obj["state"] = "map_result_data";
+						obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 						obj["data"] = result;
 						sendTCPPacketStaticData(obj.toStyledString());
 						result.clear();
@@ -35428,7 +36252,7 @@ void connectionTCP::loopData()
 
 							std::string splitValue = result.substr(i, 3000);
 							Json::Value obj;
-							obj["state"] = "map_result_data";
+							obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 							obj["data"] = splitValue;
 							sendTCPPacketStaticData(obj.toStyledString());
 						}
@@ -35439,7 +36263,7 @@ void connectionTCP::loopData()
 
 				isWaitMap = false;
 				Json::Value obj;
-				obj["state"] = "map_result_data";
+				obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
 				obj["data"] = result;
 				sendTCPPacketStaticData(obj.toStyledString());
 
@@ -36527,6 +37351,49 @@ static std::string coopSerializeGuestVehicle(const Vehicle* vehicle)
 // above, one entry per destination instead of one for the whole machine.
 static std::map<std::string, std::string> _lastRosterContribSent;
 
+std::vector<std::pair<int, std::string>> coopCustomBattleSquadSoldiers()
+{
+	std::vector<std::pair<int, std::string>> out;
+	for (const auto& kv : g_customBattleSquads)
+	{
+		for (const std::string& yaml : kv.second)
+			out.emplace_back(kv.first, yaml);
+	}
+	return out;
+}
+
+void connectionTCP::sendCustomBattleSquad()
+{
+	// A Custom Battle client in the lobby, after the host locked the craft and this player opened its EQUIP CRAFT on it
+	// (only then is its craft's crew a choice; before it the local battle.cfg's default crew would join every battle).
+	if (!getCoopStatic() || getServerOwner() || connectionTCP::session.lobbyMode != 0
+		|| !connectionTCP::session.customBattleCraftLocked || !connectionTCP::session.customBattleSquadChosen)
+		return;
+	SavedGame* save = _game->getSavedGame();
+	if (!save || save->getSavedBattle() || save->getBases()->empty() || !save->getBases()->front()
+		|| save->getBases()->front()->getCrafts()->empty())
+		return;
+	// Every tick, as sendGuestRosterContrib()'s census: the host merges the squad it holds when its player presses
+	// OK, so a crew change has to leave at once.
+	Base* base = save->getBases()->front();
+	Craft* craft = base->getCrafts()->front(); // the Custom Battle base's one craft (its rules follow the locked type)
+	Json::Value root(Json::objectValue);
+	root["state"] = "custom_battle_squad";
+	root["seat"] = connectionTCP::localSeat();
+	root["soldiers"] = Json::Value(Json::arrayValue);
+	for (auto* soldier : *base->getSoldiers())
+	{
+		if (soldier && soldier->getCraft() == craft)
+			root["soldiers"].append(coopSerializeGuestSoldier(_game, soldier));
+	}
+	const std::string payload = root.toStyledString();
+	if (payload == g_customBattleSquadSent)
+		return;
+	g_customBattleSquadSent = payload;
+	sendTCPPacketData(payload);
+	Log(LOG_INFO) << "[coop-skirmish] client: squad of " << root["soldiers"].size() << " soldier(s) sent for the host's craft";
+}
+
 /**
  * Per-tick census of THIS machine's guest
  * soldiers seated on a peer craft (sendGuestCensus()'s "compute every tick,
@@ -37159,6 +38026,7 @@ static bool coopTestHoldBlobAckApplies(Game* game)
 
 void connectionTCP::updateCoopTask()
 {
+	coopNoteFrameTick(); // TEST-ONLY walk-timing probe's frame gaps (CoopDelta.h)
 	CoopSyncedOptions::tick(_game); // the synced-options activation edge, main thread only
 
 	// Voting deadlines are host-authoritative. The menu keeps its own display
@@ -37182,6 +38050,9 @@ void connectionTCP::updateCoopTask()
 	// itself (battle_roster_contrib) - a SEPARATE guest seated on a peer
 	// craft must reach the host BEFORE the craft-landing entry merges it.
 	sendGuestRosterContrib();
+	// Same discipline for a Custom Battle client's chosen squad (custom_battle_squad): the host merges it onto its
+	// craft when it presses OK.
+	sendCustomBattleSquad();
 	// Same per-tick discipline - report/republish this
 	// machine's own speed dials whenever they (or the table) actually
 	// change. No-op outside a coop battle (isCoopBattle() guard, both here
@@ -37641,7 +38512,7 @@ void connectionTCP::updateCoopTask()
 					((_coop_task_completed || ((stateString == "abortPath" && _coopWalkInit) ||
 						 (stateString == "unit_death" && _coopInitDeath) ||
 						 (stateString == "after_unit_death" && _coopInitDeath)) ||
-					 stateString == "vote_request" || stateString == "vote_start" || stateString == "vote_cast" || stateString == "vote_update" || stateString == "vote_result" || stateString == "vote_cooldown" || stateString == "custom_battle_craft_locked") &&
+					 stateString == "vote_request" || stateString == "vote_start" || stateString == "vote_cast" || stateString == "vote_update" || stateString == "vote_result" || stateString == "vote_cooldown" || stateString == "custom_battle_craft_locked" || stateString == "custom_battle_squad") &&
 					// Ids with no sender or handler (close_event, minimap_data, click_close,
 					// AIProgress, update_progress, DebriefingState, endTurn, hit_tile,
 					// destroy_tile, set_fire_tile, set_smoke_tile, unit_fire,
@@ -38148,7 +39019,12 @@ void connectionTCP::updateCoopTask()
 		DebriefingState* deb = coopCampaignDisplayDebrief(_game);
 		// a SECOND world (a resync) is adopted only while the
 		// debriefing is the top state - an open page-3 screen keeps its Base* (the held applies wait with the world).
-		const bool waitForTop = deb && g_coopPostBattleWorldAdopted && _game->getStates().back() != deb;
+		// The campaign-return dialog a deferred OK raised over the debriefing does not hold an adoption back.
+		const CoopState* returnDlg = dynamic_cast<CoopState*>(_game->getStates().back());
+		const bool debTop = _game->getStates().back() == deb
+			|| (returnDlg && returnDlg->getStateCode() == COOP_DLG_CAMPAIGN_RETURN && _game->getStates().size() >= 2
+				&& *std::prev(_game->getStates().end(), 2) == deb);
+		const bool waitForTop = deb && g_coopPostBattleWorldAdopted && !debTop;
 		if (waitForTop)
 			CoopDelta::battleEndRecordSet("worldAdoptDeferredPasses",
 				CoopDelta::battleEndRecord()["worldAdoptDeferredPasses"].asInt() + 1);
@@ -40232,6 +41108,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// bt_ev / bt_action_end go into the client-side
 			// ordered apply queue. drainApplyQueue() (called from this same
 			// updateCoopTask() below) applies them in strict seq order.
+			if (obj.get("kind", "").asString() == "walk_step")
+				coopNoteWalkTiming("rx", obj); // TEST-ONLY walk-timing probe (CoopDelta.h)
 			CoopPump::enqueue(obj);
 		}
 		else if (stateString == "bt_intent")
@@ -40715,6 +41593,29 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			_voteRequestPending = false;
 			showVoteCooldownDialog(std::max<std::uint32_t>(
 				1, obj.get("remaining_ms", VOTE_START_COOLDOWN_MS).asUInt()));
+		}
+		return;
+	}
+
+	if (stateString == "custom_battle_squad")
+	{
+		// HOST: the squad a Custom Battle client chose for this craft - kept per seat, the latest replacing the last;
+		// coopMergeCustomBattleSquads() puts it on the craft when the host presses OK (NewBattleState::btnOkClick).
+		if (getServerOwner() && connectionTCP::session.lobbyMode == 0)
+		{
+			const int seat = obj.get("seat", -1).asInt();
+			if (seat > 0 && seat < 4 && obj["soldiers"].isArray())
+			{
+				std::vector<std::string>& squad = g_customBattleSquads[seat];
+				squad.clear();
+				for (const Json::Value& s : obj["soldiers"])
+				{
+					if (s.isString())
+						squad.push_back(s.asString());
+				}
+				Log(LOG_INFO) << "[coop-skirmish] host: seat " << seat << " chose " << squad.size()
+					<< " soldier(s) for the craft";
+			}
 		}
 		return;
 	}
@@ -43594,6 +44495,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	if (stateString == "MAP_RESULT_LOAD_PROGRESS")
 	{
+		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
 
 		writeHostMapLoadProgressFile();
 
@@ -43603,7 +44505,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		const bool sharedClient = !getServerOwner() && (isSharedCampaign() || isSeparateCampaign() || g_coopPvpBorrowedReturn); // coop: the gm3 X-COM player's world comes back the SHARED way
 		if (sharedClient && isSharedCampaign())
 			SharedEcon::setApplyHold(true);
-		// coop: an armed SHARED return holds the world for the pump's in-place adoption (no CoopState(555)).
+		// coop: an armed SHARED return holds the world for the pump's in-place adoption (no LoadGameState).
 		if (sharedClient && g_coopSharedReturnPending && coopReturnHoldStack(_game))
 		{
 			g_coopPostBattleWorldReady = true;
@@ -43614,8 +44516,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		{
 			_isLoadProgress = true;
 
-			CoopState* coop = new CoopState(555);
-			coop->loadWorld();
+			// Load the streamed world. A campaign replica adopts the host's one authoritative world from a fixed transient
+			// transfer slot (a PvP campaign client the world stored under the host's name), never from a player-keyed store.
+			const std::string worldKey = (isSharedCampaign() || isSeparateCampaign())
+				? std::string("authoritative_campaign_world") : pvpClientWorldKey(getHostName());
+			SDL_Color* palette = _game->getStates().empty() ? _game->getScreen()->getPalette()
+				: _game->getStates().back()->getPalette();
+			_game->pushState(new LoadGameState(OPT_GEOSCAPE, worldKey, palette, worldKey, true));
 		}
 
 	}
@@ -43691,6 +44598,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	if (stateString == "MAP_RESULT_SAVE_PROGRESS")
 	{
+		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
 
 		std::string jsonData333 = "{\"state\" : \"close_save_progress\"}";
 		sendTCPPacketData(jsonData333);
@@ -43736,6 +44644,9 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			{
 				std::string map_data = obj["data"].asString();
 				mapData += map_data;
+				// coop: the stream's whole size (every chunk carries it) - the loading dialogs' percent
+				if (obj.isMember("total"))
+					g_coopStreamTotal = obj["total"].asUInt64();
 				SharedEcon::noteWorldStreamProgress();
 
 				std::string jsonData2 = "{\"state\" : \"WAIT_MAP_SENDER\"}";
@@ -45339,7 +46250,7 @@ bool connectionTCP::coopClientKeepsOwnClock()
 // Serializes FRESH (not a stale stored blob) into a scratch key, then routes it
 // through the same resume-blob lane the client already knows how to adopt
 // (streamer sendProgressLoadBlob path -> MAP_RESULT_LOAD_PROGRESS ->
-// CoopState(555) -> LoadGameState). Reuses the existing file-transfer chunking;
+// LoadGameState). Reuses the existing file-transfer chunking;
 // no second chunk protocol. Host only; caller must ensure the streamer is idle.
 void connectionTCP::streamSharedWorldToClient()
 {
@@ -45526,13 +46437,6 @@ bool connectionTCP::getCoopStatic()
 	return coop;
 }
 
-void connectionTCP::loadHostMap()
-{
-
-	CoopState* coopWindow = new CoopState(2);
-	coopWindow->loadWorld();
-}
-
 void connectionTCP::sendMissionFile()
 {
 
@@ -45607,20 +46511,8 @@ void connectionTCP::sendMissionFile()
 		Json::Value obj;
 		obj["state"] = "SEND_FILE_CLIENT_TRUE";
 		obj["target"] = false;
-		if (nextStageBriefing)
-		{
-			obj["nextStageBriefing"] = true;
-			if (_game->getSavedGame() && _game->getSavedGame()->getSavedBattle())
-				obj["nextStageType"] =
-					_game->getSavedGame()->getSavedBattle()->getMissionType();
-		}
 
-		// The target metadata is needed only when the initial battle leaves the
-		// Geoscape. During a multi-stage transition the battle snapshot already
-		// contains the next map and selectedCraft may still point at an object from
-		// the replaced stage/world. Dereferencing it here caused client-owned
-		// ROSIGMA finales to crash between stages.
-		Craft* selectedCraft = nextStageBriefing ? nullptr : getSelectedCraft();
+		Craft* selectedCraft = getSelectedCraft();
 		if (selectedCraft && getCoopCampaign() == true)
 		{
 
@@ -46128,50 +47020,6 @@ bool connectionTCP::isBattlescapeStateLive(BattlescapeState* bs)
 void connectionTCP::setPathLock(int lock)
 {
 	_pathLock = lock;
-}
-
-// assign the client soldiers to the host's craft
-void connectionTCP::setClientSoldiers()
-{
-	// SHARED has ONE shared world: the roster/craft are already shared, so there is no
-	// "assign the client's soldiers to the host's craft" merge to do (PRD-J09 skips the
-	// SEPARATE two-world dance), and there is no "battleclient" blob to load. Running it
-	// anyway re-entered ConfirmLandingState::startCoopMission below, which calls
-	// bgen.run() a SECOND time and generates a brand-new RANDOM map on the host - while
-	// the client had already loaded the first one. Result: host and client standing on
-	// two entirely different maps (soldiers on open ground, no craft). The host already
-	// generated and shipped the authoritative battle in btnYesClick; never regenerate.
-	if ((isSharedCampaign() || isSeparateCampaign()))
-	{
-		return;
-	}
-
-	// STARTING COOP MISSION
-	CoopState* coop = new CoopState(111);
-
-	coop->loadWorld();
-
-	// coop campaign base defense
-	if (_geo && getCoopCampaign() == true)
-	{
-		_geo->startCoopMission();
-	}
-	// coop campaign
-	else if (_landing && getCoopCampaign() == true)
-	{
-		_landing->startCoopMission();
-	}
-	// Cydonia has its own confirmation state and never visits ConfirmLandingState.
-	// Resume the final-mission generator after the normal SEPARATE craft merge.
-	else if (_cydonia && getCoopCampaign() == true)
-	{
-		_cydonia->startCoopMission();
-	}
-	// coop battle (pve)
-	else if (_battleState)
-	{
-		_battleState->startCoopMission();
-	}
 }
 
 void connectionTCP::deleteAllCoopBases()

@@ -49,7 +49,7 @@ keeps a copy; each check routes by the unit's seat tag. Thirteen scenarios, ONE 
   host_denies_heavy  the host's admission reads the owner's list (a modified
           client): host set_seed SEED_HEAVY_REQUEST, then the client's
           battle_intent shoot_req(G, snap, heavy, clip, south_4). Expected:
-          answered deny - lastDeny not_researched, coopWaitText RESEARCH_TEXT,
+          answered deny - lastDeny not_researched, the red warning line RESEARCH_TEXT,
           host intentsReceived.shoot.denied +1, host lastSeqEmitted unchanged,
           G TU and clip unchanged on both. By the host's research: answered
           end (admitted and executed).
@@ -691,8 +691,10 @@ def host_denies_heavy(host, client, ctx):
         if ld.get("iseq") != si["iseq"] or ld.get("reason") != "not_researched":
             fails.append(f"client lastDeny {rec['client']['lastDeny']} (want {{iseq {si['iseq']}, reason "
                          f"not_researched}})")
-        if rec["clientUi"]["banner"] != RESEARCH_TEXT:
-            fails.append(f"client coopWaitText {rec['clientUi']['banner']!r} (want {RESEARCH_TEXT!r})")
+        # vanilla's own refusal text answers on vanilla's red warning line
+        if rec["clientUi"]["warning"] != RESEARCH_TEXT:
+            fails.append(f"client red warning {rec['clientUi']['warning']!r} (want {RESEARCH_TEXT!r}); coopWaitText "
+                         f"{rec['clientUi']['banner']!r}")
         sd = (count_of(rec["client"]["coopIntentsSent"], "shoot") - count_of(before["client"]["coopIntentsSent"],
                                                                               "shoot"),
               recv_of(rec["host"]["intentsReceived"], "shoot", "denied")
