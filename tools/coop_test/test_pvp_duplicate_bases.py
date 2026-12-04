@@ -22,6 +22,11 @@ Two things this repro previously got wrong (both fixed here):
      coopBase, so it would misclassify a `_coopIcon` mirror (coopBase==false) as
      a real base.
 
+Game mode 2 (the host plays X-COM) plays on the host's one world: after each
+campaign the alien client holds exactly the host's bases, each once, none of them a
+`_coopIcon` display copy. Game mode 3 keeps a world per player and is checked on
+the X-COM machine only.
+
 NOTE (out of scope): a genuinely-visible WITHIN-campaign duplicate — a
 SEPARATE-mode `_coopIcon` mirror base minted by the coopBase-family handlers
 colliding with a real base of the same name — is a SEPARATE, still-open defect.
@@ -130,6 +135,39 @@ def assert_single_xcom_base(gc, fails, tag, camp):
     if ok:
         print(f"  PASS {tag} c{camp}: exactly 1 real XcomBase, no coopIcon self-mirror")
 
+def assert_alien_holds_xcom_bases(alien_gc, xcom_gc, fails, tag, camp, timeout=15.0):
+    """Game mode 2 plays on the host's one world: the alien client holds exactly the
+    X-COM host's bases (name, coopBaseId, position), each once, and none of them is a
+    `_coopIcon` display copy. A base left over from campaign 1 on the alien machine
+    would show here as a base the host lacks."""
+    def rows(gc):
+        return [(b.get("name"), b.get("coopBaseId"), round(b.get("lon", 0.0), 6),
+                 round(b.get("lat", 0.0), 6)) for b in _geo(gc).get("bases", [])]
+    deadline = time.time() + timeout
+    while True:
+        a_bases = _geo(alien_gc).get("bases", [])
+        a, x = rows(alien_gc), rows(xcom_gc)
+        bad = []
+        if sorted(a) != sorted(x):
+            bad.append(f"alien client bases {sorted(a)} != host bases {sorted(x)}")
+        if len(set(a)) != len(a):
+            bad.append(f"alien client holds a base more than once: {sorted(a)}")
+        icons = [b.get("name") for b in a_bases if b.get("coopIcon")]
+        if icons:
+            bad.append(f"alien client holds {len(icons)} _coopIcon display copies {icons}")
+        if not bad or time.time() > deadline:
+            break
+        time.sleep(0.25)
+    for b in a_bases:
+        print(f"    [{tag} c{camp} alien] base name='{b.get('name','')}' "
+              f"coopBase={b.get('coopBase')} coopIcon={b.get('coopIcon')} "
+              f"lon={b.get('lon',0):.4f} lat={b.get('lat',0):.4f} "
+              f"coopBaseId={b.get('coopBaseId')}")
+    if bad:
+        fails.extend(f"{tag} c{camp}: {m}" for m in bad)
+    else:
+        print(f"  PASS {tag} c{camp}: the alien client holds exactly the host's bases, each once, no coopIcon copy")
+
 def test_two_campaigns(fails, alien_player, expect_mode):
     tag = f"gm{expect_mode}_{alien_player}_2x"
     print(f"\n--- B3 two-campaign repro {tag} ---")
@@ -149,6 +187,8 @@ def test_two_campaigns(fails, alien_player, expect_mode):
         start_campaign_and_place(host, client, alien_player)
         print(f"  after campaign 1:")
         assert_single_xcom_base(xcom_gc, fails, tag, 1)
+        if expect_mode == 2:
+            assert_alien_holds_xcom_bases(client, host, fails, tag, 1)
 
         # ---- REAL TEARDOWN BACK TO MAIN MENU (proven pristine) ----
         disconnect_both_to_menu(host, client)
@@ -159,6 +199,8 @@ def test_two_campaigns(fails, alien_player, expect_mode):
         start_campaign_and_place(host, client, alien_player)
         print(f"  after campaign 2:")
         assert_single_xcom_base(xcom_gc, fails, tag, 2)
+        if expect_mode == 2:
+            assert_alien_holds_xcom_bases(client, host, fails, tag, 2)
 
     except Exception as e:
         print(f"[ERROR] {tag}: {e}")

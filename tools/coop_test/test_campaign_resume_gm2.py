@@ -1,14 +1,16 @@
 """test_campaign_resume_gm2.py: a gm2 PvP campaign (host = X-COM, client = the aliens) across a mid-battle save
 and its resume, and across the alien player's drop on the globe and its rejoin. The resumed battle keeps gm2's mode and seats and
 ends with the X-COM win as an unsaved battle does; the rejoining alien player is back on its alien side (no base placement) and the
-host keeps the campaign's mode.
+host keeps the campaign's mode. The campaign plays on the host's one world: the rejoined alien client is a replica of the host's
+world (its bases, its wallet shown as $1 000, an equal world checksum) and neither machine holds a world of the alien player's own.
 
 The fixture values below were measured on builds with and without the handling that keeps gm2's mode across the
 resume and the rejoin.
 
 Boot battle_boot (gm2): lobby key 48041, dirs campaign_resume_gm2_battle_host / _client / _client2. Boot rejoin_boot
 (gm2, after battle_boot): key 48041, dirs campaign_resume_gm2_rejoin_host / _client / _client2. Bring-up in each:
-PF.start_pvp_campaign(alien_player="client"); gamemode 2 / 2, client noBases true, host false are preconditions;
+PF.start_pvp_campaign(alien_player="client"); gamemode 2 / 2, coop_sides.playsAliens client true, host false are
+preconditions;
 HOST0. A bring-up, landing, save, relaunch or staging miss is a setup failure: ONE "CAPTURE <boot>:" line and every
 remaining cell of that boot FAILs "boot". A resume or rejoin that does not reach its bound is not a setup failure: its
 row's cells FAIL with the captured state.
@@ -52,7 +54,6 @@ SEED = 1                                     # the host's set_seed right before 
 SITE = RR.SITE
 POINT = RR.POINT                             # G2F.to_battle's b0 + (0.35, 0.10), forced out 0.01 short
 SQUAD = 2
-STUB, STUB_FUNDS = RR.STUB, RR.STUB_FUNDS    # the alien player's stub base and funds
 TITLE_WIN = "Aliens defeated"                # the win's debriefing title (G2F's TITLE_WIN)
 # the cells that fail on a build that does not keep gm2's mode across the resume and the rejoin (the others are guards)
 FIX = {"resumed_mode", "resumed_seats", "resumed_win", "host_mode_kept", "alien_side_back", "rejoined_landing"}
@@ -93,8 +94,18 @@ def capture_boot(err, *machines):
 
 
 def gv(gc):
-    c = gc.cmd({"cmd": "get_coop"})
-    return {"gamemode": c.get("gamemode"), "noBases": c.get("noBases")}
+    c, s = gc.cmd({"cmd": "get_coop"}), gc.cmd({"cmd": "coop_sides"})
+    return {"gamemode": c.get("gamemode"), "playsAliens": s.get("playsAliens"), "oneWorld": s.get("oneWorld")}
+
+
+def no_own_world(host, c2):
+    """Neither machine holds a world of the alien player's own: the host's copy of the alien player's world
+    (coop_file_info role host_copy_of_client) is absent on the host and on client2. Returns (problems, evidence)."""
+    hk = host.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
+    ck = c2.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
+    bad = [f"{nm} holds {k.get('key')!r}: {k}" for nm, k in (("host", hk), ("client2", ck))
+           if not k.get("ok") or k.get("present") is not False]
+    return bad, {"host": hk, "client2": ck}
 
 
 def dlg(gc):
@@ -111,17 +122,18 @@ def hash_res(host, other):
 
 
 def bring_up(host, client, ev):
-    """gm2 bring-up: PF.start_pvp_campaign(alien_player="client"); the mode and the noBases pair are preconditions."""
+    """gm2 bring-up: PF.start_pvp_campaign(alien_player="client"); the mode and the playsAliens pair are preconditions."""
     host.spawn(); host.connect(); client.spawn(); client.connect()
     try:
         ev["lobbyGamemode"] = PF.start_pvp_campaign(host, client, KEY, alien_player="client")
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client)
     hv, cv = view(host), view(client)
-    ev.update(HOST0=hv, CLIENT0=cv)
-    if [hv["gamemode"], cv["gamemode"], hv["noBases"], cv["noBases"]] != [2, 2, False, True]:
-        capture_boot(f"bring-up preconditions: gamemode {[hv['gamemode'], cv['gamemode']]} (want [2, 2]), noBases host / "
-                     f"client {[hv['noBases'], cv['noBases']]} (want [false, true])", host, client)
+    hs, cs = gv(host), gv(client)
+    ev.update(HOST0=hv, CLIENT0=cv, SIDES0={"host": hs, "client": cs})
+    if [hv["gamemode"], cv["gamemode"], hs["playsAliens"], cs["playsAliens"]] != [2, 2, False, True]:
+        capture_boot(f"bring-up preconditions: gamemode {[hv['gamemode'], cv['gamemode']]} (want [2, 2]), playsAliens host / "
+                     f"client {[hs['playsAliens'], cs['playsAliens']]} (want [false, true])", host, client)
     geo.slow_clock(host, client)
     return hv
 
@@ -293,7 +305,7 @@ def row_battle_resume(x, ev):
         res = [snap(host), snap(c2)]
     except Exception as e:  # noqa: BLE001
         ev.update(resumeError=f"{type(e).__name__}: {str(e)[:300]}", resumeCapture=RR.capture("resume", host, c2))
-    ev["afterResume"] = {"host": view(host), "client2": view(c2), "battle": res}
+    ev["afterResume"] = {"host": view(host), "client2": view(c2), "battle": res, "sides": {"host": gv(host), "client2": gv(c2)}}
     if res is None:
         block(ROWS["battle_resume"][:4],
               f"the battle resume never reached both inBattle / the host's RESUME ({ev.get('resumeError')})")
@@ -310,8 +322,12 @@ def row_battle_resume(x, ev):
              "mapFingerprint == SAVED's; both tops BattlescapeState after RESUME")
         hv, cv = ev["afterResume"]["host"], ev["afterResume"]["client2"]
         mbad = [f"{nm} gamemode {v['gamemode']!r} (want 2)" for nm, v in (("host", hv), ("client2", cv)) if v["gamemode"] != 2]
-        mbad += [f"client2 noBases {cv['noBases']!r} (want true)"] if cv["noBases"] is not True else []
-        cell("resumed_mode", not mbad, "; ".join(mbad) or "gamemode 2 on host and client2; client2 noBases true")
+        sd = ev["afterResume"]["sides"]
+        mbad += [f"{nm} playsAliens {sd[nm]['playsAliens']!r} (want {w})" for nm, w in (("host", False), ("client2", True))
+                 if sd[nm]["playsAliens"] is not w]
+        mbad += [f"{nm} oneWorld {sd[nm]['oneWorld']!r} (want true)" for nm in ("host", "client2") if sd[nm]["oneWorld"] is not True]
+        cell("resumed_mode", not mbad, "; ".join(mbad) or "gamemode 2 and one world on host and client2; client2 plays the "
+             "aliens, the host X-COM")
         cen = [census(host), census(c2)]
         sbad = RR.seats_bad(cen[0], cen[1], 0, 1, [u["id"] for u in saved["census"] if u.get("faction") == 0])
         key = lambda c: sorted((u["id"], u.get("faction"), u.get("coop"), u.get("hasAI")) for u in c)  # noqa: E731
@@ -398,24 +414,32 @@ def row_alien_rejoin(x, ev):
                 and st2[-1] == "GeoscapeState"
         settled, ss = wait(rejoined, SETTLE_S)
         probes["afterResume"] = gv(host)
-        c2a = view(c2)
-        ev.update(settleS=ss, resumeS=round(t_r - t_j, 2), client2AfterResume=c2a)
+        c2a, hsa = RR.side_view(c2), RR.side_view(host)
+        same, chk_s, chk_diff = G2F.checksums_equal(host, c2, G2F.ADOPT_S)
+        own_bad, ev["ownWorldFiles"] = no_own_world(host, c2)
+        ev.update(settleS=ss, resumeS=round(t_r - t_j, 2), client2AfterResume=c2a, hostAfterResume=hsa,
+                  checksum={"equal": same, "s": chk_s, "diff": chk_diff})
         time.sleep(10.0)
         probes["afterResume10s"] = gv(host)
         ev["client2After10s"] = gv(c2)
         back += [] if settled else [f"client2 not on a clean GeoscapeState (no CoopState / LoadGameState) and host not geo_clean within "
                                     f"{SETTLE_S} s of RESUME ({stack(host)} / {stack(c2)})"]
         back += [f"client2 BuildNewBaseState at {seen['bnb'][0]} s"] if seen["bnb"] else []
-        back += [f"client2 {k} {c2a[k]!r} (want {w!r})" for k, w in (("gamemode", 2), ("noBases", True), ("funds", STUB_FUNDS),
-                                                                    ("realBases", STUB)) if c2a[k] != w]
-        back += [f"client2 10 s later {ev['client2After10s']} (want gamemode 2, noBases true)"] \
-            if ev["client2After10s"] != {"gamemode": 2, "noBases": True} else []
+        back += [f"client2 gamemode {c2a['gamemode']!r} (want 2)"] if c2a["gamemode"] != 2 else []
+        back += RR.alien_side_bad(c2a, hsa)
+        back += [] if same else [f"world checksums differ {G2F.ADOPT_S} s after the settle (host, client2): {chk_diff}"]
+        back += own_bad
+        back += [f"client2 10 s later {ev['client2After10s']} (want gamemode 2, playsAliens true, oneWorld true)"] \
+            if ev["client2After10s"] != {"gamemode": 2, "playsAliens": True, "oneWorld": True} else []
     ev.update(probes=probes, client2Stacks=seen["stacks"][-8:])
-    hbad = [f"host at {k}: {v} (want gamemode 2, noBases false)" for k, v in probes.items() if v != {"gamemode": 2, "noBases": False}]
+    want_h = {"gamemode": 2, "playsAliens": False, "oneWorld": True}
+    hbad = [f"host at {k}: {v} (want gamemode 2, playsAliens false, oneWorld true)" for k, v in probes.items() if v != want_h]
     cell("host_mode_kept", not hbad,
-         "; ".join(hbad) or f"host gamemode 2, noBases false at every probe ({sorted(probes)})")
+         "; ".join(hbad) or f"host gamemode 2, plays X-COM, one world at every probe ({sorted(probes)})")
     cell("alien_side_back", not back, "; ".join(back) or "client2 never on BuildNewBaseState; clean GeoscapeState after "
-         f"RESUME; gamemode 2, noBases true, funds {STUB_FUNDS}, real bases == the stub")
+         f"RESUME; gamemode 2, one world, plays the aliens, a replica holding the host's bases and wallet, shown "
+         f"{RR.SHOWN_FUNDS}; world checksums equal {chk_s} s after the settle; no world of the alien player's own on "
+         "either machine")
     if back or not settled:
         block(["rejoined_landing"], "client2 lost its alien side (alien_side_back)")
     else:

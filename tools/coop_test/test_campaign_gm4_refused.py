@@ -18,8 +18,9 @@ precondition was never reached, then each of its cells FAILs "blocked: <why>"):
      CLIENT -> Alien (gamemode 2, the precondition), then HOST -> Alien. client_alien_first-mode (gamemode 2; teams
      [Alien, XCOM]), client_alien_first-dialog, client_alien_first-ok as in host_alien_first.
   campaign_starts: the campaign starts after the refusals: HOST -> XCOM (gamemode 2, the precondition), START CAMPAIGN,
-     the host places its first base, BEGIN. geoscape_reached (both GeoscapeState top <= 120 s; both gamemode 2; client
-     noBases true, host false), no_crash (0 new crash files in the boot; both processes alive).
+     the host places its first base, BEGIN. geoscape_reached (both GeoscapeState top <= 120 s; both gamemode 2 on the
+     host's one world: coop_sides.oneWorld true on both, playsAliens client true, host false), no_crash (0 new crash
+     files in the boot; both processes alive).
 Without the refusal, each second Alien pick makes gamemode 4 with teams [Alien, Alien] and no dialog: the -mode, -dialog
 and -ok cells of host_alien_first and client_alien_first FAIL (the -ok cells "blocked: no dialog"); geoscape_reached and
 no_crash PASS: exit 2, 2/8.
@@ -119,7 +120,13 @@ def teams(ls, ev):
 
 def coop(gc):
     r = gc.cmd({"cmd": "get_coop"})
-    return {k: r.get(k) for k in ("gamemode", "noBases", "lobbyMode", "sessionLocked")}
+    return {k: r.get(k) for k in ("gamemode", "lobbyMode", "sessionLocked")}
+
+
+def sides(gc):
+    """coop(gc) and this machine's side of a started campaign (coop_sides playsAliens, oneWorld)."""
+    s = gc.cmd({"cmd": "coop_sides"})
+    return dict(coop(gc), playsAliens=s.get("playsAliens"), oneWorld=s.get("oneWorld"))
 
 
 def wait_until(pred, timeout, interval=0.1):
@@ -252,7 +259,7 @@ def refused_row(row, host, client, rows, setup, chosen, want_gm, want_teams):
 
 def row_campaign_starts(host, client, rows, crash0):
     """campaign_starts: after the refusals the host still starts the campaign (gm2: the host places its base, the client
-    has none)."""
+    places none and plays the aliens on the host's one world)."""
     names = ["geoscape_reached", "no_crash"]
     ev, t_row = {}, time.time()
     try:
@@ -278,13 +285,15 @@ def row_campaign_starts(host, client, rows, crash0):
             ev["geoS"] = round(time.time() - tb, 2)
         except Exception as e:  # noqa: BLE001
             err = f"{type(e).__name__}: {str(e)[:300]}"
-        hc, cc = coop(host), coop(client)
+        hc, cc = sides(host), sides(client)
         ev["start"] = {"err": err, "host": {"coop": hc, "stack": stack(host)}, "client": {"coop": cc, "stack": stack(client)}}
         cell("geoscape_reached", err is None and top(host) == "GeoscapeState" and top(client) == "GeoscapeState"
-             and hc.get("gamemode") == 2 and cc.get("gamemode") == 2 and cc.get("noBases") is True and hc.get("noBases") is False,
+             and hc.get("gamemode") == 2 and cc.get("gamemode") == 2 and cc.get("playsAliens") is True
+             and hc.get("playsAliens") is False and hc.get("oneWorld") is True and cc.get("oneWorld") is True,
              f"start error {err}; tops host {top(host)} client {top(client)} (want GeoscapeState <= {GEO_S} s, after "
-             f"{ev.get('geoS')} s); gamemode host {hc.get('gamemode')} client {cc.get('gamemode')} (want 2); noBases client "
-             f"{cc.get('noBases')} host {hc.get('noBases')} (want True / False)")
+             f"{ev.get('geoS')} s); gamemode host {hc.get('gamemode')} client {cc.get('gamemode')} (want 2); playsAliens "
+             f"client {cc.get('playsAliens')} host {hc.get('playsAliens')} (want True / False); oneWorld host "
+             f"{hc.get('oneWorld')} client {cc.get('oneWorld')} (want True / True)")
     except Blocked as e:
         block(["geoscape_reached"], str(e))
     new = sorted(os.path.basename(p) for p in crash_set() - crash0)

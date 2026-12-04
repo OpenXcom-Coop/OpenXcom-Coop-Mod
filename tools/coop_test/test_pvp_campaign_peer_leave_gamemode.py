@@ -1,15 +1,17 @@
 """PvP campaign: the host keeps its game mode when the client leaves.
 
-A PvP campaign (game mode 2) is stored with the Separate campaign type but
-keeps the two-world rules. connectionTCP::isSeparateCampaign() and
-SavedGame::isSeparateCoopCampaign() tell the two apart by the game mode. A
-client that leaves through its menu on the geoscape reaches the host's
-disconnectTCP drop path. If that path zeroed the game mode outside a battle,
-the host would wait for the rejoin with Separate single-world rules applied
-to its PvP world, and a save in that wait would record game mode 0.
+A PvP campaign (game mode 2, the host plays X-COM) is stored with the
+Separate campaign type and plays on the host's one world, with one wallet and
+no per-player economy. coop_sides tells it apart from a co-op Separate
+campaign by the game mode: separateCampaign true (one world), separateEconomy
+false. A client that leaves through its menu on the geoscape reaches the
+host's disconnectTCP drop path. If that path zeroed the game mode outside a
+battle, the host would wait for the rejoin with a co-op Separate campaign's
+per-player economy applied to its PvP world, and a save in that wait would
+record game mode 0.
 
-Expected: while the host waits for the player, game mode stays 2 and the
-world is not classified as a Separate single world.
+Expected: while the host waits for the player, game mode stays 2, the host
+still plays X-COM on one world, and the world has no per-player economy.
 
 Run:  python tools/coop_test/test_pvp_campaign_peer_leave_gamemode.py
 Exit 0 = pass; 2 = failure.
@@ -48,13 +50,18 @@ def main():
         deadline = time.time() + 5
         while time.time() < deadline:
             coop = host.cmd({"cmd": "get_coop"})
-            if coop.get("gamemode") != 2 or coop.get("separateWorld"):
+            sides = host.cmd({"cmd": "coop_sides"})
+            if coop.get("gamemode") != 2 or coop.get("separateWorld") or sides.get("separateCampaign") is not True                     or sides.get("separateEconomy") is not False or sides.get("oneWorld") is not True                     or sides.get("playsAliens") is not False:
                 fails.append(f"host lost its PvP game mode after the client left: "
-                             f"gamemode={coop.get('gamemode')} separateWorld={coop.get('separateWorld')}")
+                             f"gamemode={coop.get('gamemode')} separateWorld={coop.get('separateWorld')} "
+                             f"separateCampaign={sides.get('separateCampaign')} (want True) "
+                             f"separateEconomy={sides.get('separateEconomy')} (want False) "
+                             f"oneWorld={sides.get('oneWorld')} (want True) "
+                             f"playsAliens={sides.get('playsAliens')} (want False)")
                 break
             time.sleep(0.25)
         if not fails:
-            print("PASS: host keeps gamemode 2 and two-world rules while it waits")
+            print("PASS: host keeps gamemode 2, X-COM on one world and no per-player economy while it waits")
     finally:
         host.shutdown(); client.shutdown()
 
@@ -63,7 +70,7 @@ def main():
         print(f"  FAIL {f}")
     if fails:
         sys.exit(2)
-    print("  host game mode survived the client's leave")
+    print("  host game mode and one-world PvP rules survived the client's leave")
     sys.exit(0)
 
 

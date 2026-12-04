@@ -1,25 +1,33 @@
 """PvP campaign resume:
   - gm2 mid-battle: the released game's gm2 battle save (fixtures/pvp_gm2_battle.sav)
-    converts at the host's menu load and resumes through the real host window
-    (host_menu_host): verify BOTH in battle (also proves the battle-free
-    buildCoopStub loads clean as the phase-one geoscape without null-derefing on an empty roster).
+    is upgraded first (upgrade_run, the runner the load's upgrade dialog starts:
+    success), then the upgraded file converts at the host's menu load and resumes
+    through the real host window (host_menu_host): verify BOTH in battle.
   - gm3 mid-battle: the released game's gm3 battle save holds no alien world, so the host's menu load
     refuses it with the repair line: test_old_pvp_gm3_refused's old_gm3 row check, host only.
-  - geoscape [P4]: bring up a gm2 campaign, save it (embeds buildCoopStub as the
-    alien client's blob), resume with fresh processes, and assert the client
-    lands in the minimal unplaced/unnamed EMPTY stub - no host base name, no
-    placed base, no roster - while the host's own base+roster come back intact.
+  - geoscape [P4]: bring up a gm2 campaign, save it, resume with fresh processes.
+    Game mode 2 plays on the host's one world: the save embeds no world of the
+    alien player (no coopClientSaves), and the resumed alien client holds the
+    host's world - a replica with exactly the host's bases and wallet (shown
+    $1 000), equal world checksums - and no world of its own (no host copy of
+    the alien player's world on either machine), while the host's own
+    base+roster come back intact.
 
 Run:  python tools/coop_test/test_pvp_campaign_resume.py
 Exit 0 = pass; 2 = failure.
 """
 
 import os, sys, time, shutil
+import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 import session
 import pvp_fixture
+import test_old_battle_resume as OB  # upgrade_save: the save upgrade the load's dialog starts
 import test_old_pvp_gm3_refused as GM3_REFUSED  # the gm3 leg's refusal check (its old_gm3 row)
+
+SHOWN_FUNDS = 1000  # the funds the alien player is shown
+WORLD_S = 15.0      # the resumed alien client's world equals the host's within this bound
 
 PORT = "49229"  # this file's own lobby key (48003 is used by other PvP files)
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -65,7 +73,13 @@ def test_resume(fails, save_file, tag):
     client = GameClient("client", 49581, client_dir)
     try:
         host.spawn(); host.connect(); client.spawn(); client.connect()
-        resume_campaign_battle(host, client, save_file, port=PORT,
+        ev = {}
+        ok, upgraded, why = OB.upgrade_save(host, save_file, ev, tag)
+        if not ok:
+            _fail(fails, f"{tag}: {why}")
+            return
+        print(f"PASS {tag}: the release-made save upgraded to {upgraded}")
+        resume_campaign_battle(host, client, upgraded, port=PORT,
                                host_name="HostPlayer", client_name="ClientPlayer",
                                timeout=240)
         for gc, label in ((host, "host"), (client, "client")):
@@ -125,29 +139,56 @@ def _real_bases(geo):
     return [b for b in geo.get("bases", [])
             if not b.get("coopBase") and not b.get("coopIcon")]
 
-def _assert_empty_stub(cbases, host_names, fails, tag):
-    """cbases = the CLIENT's REAL bases after a geoscape resume. buildCoopStub
-    hands the alien client exactly ONE unplaced, unnamed, EMPTY base - never the
-    host's placed, named bases + roster (the full-world synthesis this P4
-    replaces leaked those). Assert: at least one base (never zero - a 0-base
-    world crashes on unguarded getBases()->front()); every real base is at
-    lon/lat 0, unnamed, and carries no soldiers; and no host base name is
-    present."""
-    if len(cbases) < 1:
-        _fail(fails, f"{tag}: client has ZERO real bases (stub must carry one unplaced base)")
-        return
-    for b in cbases:
-        nm = b.get("name") or ""
-        if nm:
-            _fail(fails, f"{tag}: client base carries a name {nm!r} (stub base must be unnamed)")
-        if nm and nm in host_names:
-            _fail(fails, f"{tag}: client carries HOST base {nm!r} (base-identity leak!)")
-        if abs(b.get("lon", 0.0)) > 1e-9 or abs(b.get("lat", 0.0)) > 1e-9:
-            _fail(fails, f"{tag}: client base is PLACED at ({b.get('lon')},{b.get('lat')}) "
-                         f"(stub base must be unplaced)")
-    total = sum(b.get("soldiers", 0) for b in cbases)
-    if total != 0:
-        _fail(fails, f"{tag}: client stub carries {total} soldiers (host roster leak!)")
+def _held_bases(geo):
+    """Every base a machine holds but a display copy (coopIcon): on one world the
+    alien client holds the X-COM host's bases as another player's (coopBase) and
+    they are real."""
+    return sorted((b.get("name"), b.get("coopBaseId"), round(b.get("lon", 0.0), 6), round(b.get("lat", 0.0), 6))
+                  for b in geo.get("bases", []) if not b.get("coopIcon"))
+
+def _checksum(gc):
+    return {k: v for k, v in gc.cmd({"cmd": "shared_checksum"}).items() if k.startswith("chk")}
+
+def _assert_save_one_world(path, fails, tag):
+    """The host's save embeds no world of the alien player (no coopClientSaves)."""
+    with open(path, "r", encoding="utf-8") as f:
+        docs = [d for d in yaml.safe_load_all(f.read()) if isinstance(d, dict)]
+    embedded = [i for i, d in enumerate(docs) if "coopClientSaves" in d]
+    if embedded:
+        _fail(fails, f"{tag}: the host's save embeds a player world (coopClientSaves in document(s) {embedded})")
+
+def _assert_host_world(c2, h2, fails, tag):
+    """The resumed alien client holds the host's world and none of its own: it plays
+    the aliens on one world as a replica, holds exactly the host's bases and wallet
+    (shown SHOWN_FUNDS), the world checksums are equal, and neither machine holds a
+    host copy of the alien player's own world."""
+    deadline = time.time() + WORLD_S
+    while True:
+        cb, hb = _held_bases(_geo(c2)), _held_bases(_geo(h2))
+        hc, cc = _checksum(h2), _checksum(c2)
+        if (cb == hb and hc and hc == cc) or time.time() > deadline:
+            break
+        time.sleep(0.25)
+    if not hb or cb != hb:
+        _fail(fails, f"{tag}: client bases {cb} != host bases {hb}")
+    if not hc or hc != cc:
+        _fail(fails, f"{tag}: world checksums differ after {WORLD_S} s (host, client): "
+                     f"{ {k: (hc.get(k), cc.get(k)) for k in sorted(set(hc) | set(cc)) if hc.get(k) != cc.get(k)} }")
+    sides = c2.cmd({"cmd": "coop_sides"})
+    if sides.get("playsAliens") is not True or sides.get("oneWorld") is not True:
+        _fail(fails, f"{tag}: client playsAliens {sides.get('playsAliens')!r} oneWorld {sides.get('oneWorld')!r} (want true, true)")
+    rep = c2.cmd({"cmd": "get_coop"}).get("campaignReplica")
+    if rep is not True:
+        _fail(fails, f"{tag}: client campaignReplica {rep!r} (want true)")
+    hf, cf = h2.cmd({"cmd": "pvp_funds_shown"}), c2.cmd({"cmd": "pvp_funds_shown"})
+    if cf.get("fundsShown") != SHOWN_FUNDS:
+        _fail(fails, f"{tag}: client fundsShown {cf.get('fundsShown')!r} (want {SHOWN_FUNDS})")
+    if cf.get("funds") is None or cf.get("funds") != hf.get("funds"):
+        _fail(fails, f"{tag}: client funds {cf.get('funds')!r} != host funds {hf.get('funds')!r}")
+    for gc, label in ((h2, "host"), (c2, "client")):
+        k = gc.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
+        if not k.get("ok") or k.get("present") is not False:
+            _fail(fails, f"{tag}: {label} holds a world of the alien player's own {k.get('key')!r}: {k}")
 
 def _base_summary(geo):
     return [(b.get("name"), round(b.get("lon", 0.0), 4), round(b.get("lat", 0.0), 4),
@@ -155,29 +196,22 @@ def _base_summary(geo):
             for b in geo.get("bases", [])]
 
 def test_rejoin_no_leak(fails):
-    """gm2 GEOSCAPE resume leg: the alien client rejoins into the minimal
-    buildCoopStub world, never the host's full world.
-
-    Why geoscape and not mid-battle: a mid-battle resume streams the host's live
-    world+battle in phase two (SEND_FILE_CLIENT_SAVE) ON TOP of the stub, so the
-    client legitimately ends holding the host's world there - the stub is only
-    its transient phase-one geoscape. It is a pure geoscape resume where the stub
-    IS the client's final world, so that is where the no-leak guarantee is
-    asserted.
+    """gm2 GEOSCAPE resume leg: the resumed alien client holds the host's one
+    world and no world of its own.
 
     Flow: bring up a gm2 campaign to the geoscape (host=XCOM with a placed,
-    named base + roster; client=alien). The host saves - SavedGame::save embeds
-    buildCoopStub as the client blob. Fresh processes resume that save; the host
-    streams the embedded stub to the client. Assert the client's geoscape is the
-    empty unplaced/unnamed stub (no host base name, no placed base, no soldiers),
-    and the host's own base+roster came back intact."""
+    named base + roster; client=alien). The host saves: the save embeds no world
+    of the alien player. Fresh processes resume that save; the host streams its
+    world to the client. Assert the client is a replica of the host's world
+    (bases, wallet shown as $1 000, equal checksums) with no world of its own on
+    either machine, and the host's own base+roster came back intact."""
     tag = "gm2-geo"
-    print(f"\n--- {tag}: geoscape resume streams the minimal stub, no host base/roster ---")
+    print(f"\n--- {tag}: geoscape resume: the alien client holds the host's world, none of its own ---")
 
     # ---- 1) bring up a gm2 geoscape campaign live, then save it ----
     h1 = GameClient("host1", 49590, make_user_dir("pvp_geo_h1"))
     c1 = GameClient("client1", 49591, make_user_dir("pvp_geo_c1"))
-    save_name = "pvp_gm2_geo_stub.sav"
+    save_name = "pvp_gm2_geo.sav"
     saved_path = None
     host_names = set(); host_soldiers = 0
     h1_dir = h1.user_dir
@@ -196,7 +230,6 @@ def test_rejoin_no_leak(fails):
             _fail(fails, f"{tag}: premise broken - host has no named base/roster to protect "
                          f"(names={host_names} soldiers={host_soldiers})")
             return
-        # SavedGame::save runs the embed loop -> buildCoopStub for the gm2 client.
         h1.ok({"cmd": "save_game", "file": save_name})
         time.sleep(1)
         rels = [f for f in session.save_files(h1_dir) if os.path.basename(f) == save_name]
@@ -223,10 +256,11 @@ def test_rejoin_no_leak(fails):
         session.resume_campaign(h2, c2, save_name, port=REJOIN_PORT,
                                 host_name="HostPlayer", client_name="ClientPlayer")
 
-        # the client resumed into buildCoopStub, NOT the host's world
+        # the client resumed into the host's one world, with none of its own
         c2geo = _geo(c2)
         print(f"  client geoscape bases={_base_summary(c2geo)}")
-        _assert_empty_stub(_real_bases(c2geo), host_names, fails, f"{tag} client")
+        _assert_host_world(c2, h2, fails, tag)
+        _assert_save_one_world(saved_path, fails, tag)
 
         # the host's own placed base + roster came back intact
         h2geo = _geo(h2)
@@ -241,9 +275,9 @@ def test_rejoin_no_leak(fails):
             _fail(fails, f"{tag}: host roster changed across resume: "
                          f"{host_soldiers} -> {h2_soldiers}")
         if not any(f.startswith(tag) for f in fails):
-            print(f"PASS {tag}: alien client resumed into the empty unplaced/unnamed stub "
-                  f"(no host base {sorted(host_names)}, 0 soldiers); host world intact "
-                  f"({host_soldiers} soldiers)")
+            print(f"PASS {tag}: the save embeds no player world; the alien client resumed into the host's "
+                  f"world (bases {sorted(host_names)}, shown {SHOWN_FUNDS}, checksums equal), none of its own; "
+                  f"host world intact ({host_soldiers} soldiers)")
     except Exception as e:
         print(f"[ERROR] {tag} resume: {e}")
         _fail(fails, f"{tag}: resume {e}")
@@ -260,7 +294,7 @@ def main():
         for f in fails:print(f"  FAIL {f}")
         sys.exit(2)
     print("  gm2 mid-battle resume PASS; gm3 released-game save refused with the repair line PASS; "
-          "gm2 client-rejoin stub (no host placed/named base leak) PASS")
+          "gm2 geoscape resume (the alien client holds the host's world, none of its own) PASS")
     sys.exit(0)
 
 if __name__=="__main__":

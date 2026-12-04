@@ -2,13 +2,14 @@
 
 In PvP, the geoscape time runs on both machines via co-op time sync.
 The XCOM player should see month-end settlement (funds change).  The
-alien player (no_bases, stub funds 1000) should peacefully survive
+alien player (shown funds of 1000: gm3's no_bases stub; in gm2, on the
+host's one world, the funds line it is shown) should peacefully survive
 the month roll without crashing.
 
 Validates:
   1. Both machines can advance to month-end without crashing.
   2. XCOM player's funds change (maintenance subtracted).
-  3. Alien player's funds stay at stub (1000).
+  3. Alien player's funds shown stay at 1000.
   4. Both machines advance past month-end boundary.
 
 Run:  python tools/coop_test/test_pvp_campaign_month.py
@@ -174,7 +175,8 @@ def test_month_roll(fails, alien_player, expect_mode):
         c2 = _geo(client)
 
         xcom_funds = h2.get("funds") if alien_player == "client" else c2.get("funds")
-        alien_funds = c2.get("funds") if alien_player == "client" else h2.get("funds")
+        # gm2: the alien client holds the host's wallet and is shown 1000 (pvp_funds_shown)
+        alien_funds = client.cmd({"cmd": "pvp_funds_shown"}).get("fundsShown", -1) if alien_player == "client" else h2.get("funds")
 
         # XCOM: funds should have changed (maintenance subtracted)
         xcom_start = hf0 if alien_player == "client" else cf0

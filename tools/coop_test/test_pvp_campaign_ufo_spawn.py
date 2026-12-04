@@ -10,7 +10,9 @@ using spawn_ufo (which force-creates a UFO bypassing the sim).
 Validates (both gm2 host=XCOM and gm3 host=alien):
   1. Natural UFOs appear as time advances (no spawn_ufo involved).
   2. Both machines observe UFOs as the geoscape sim runs.
-  3. On a held host clock, the client mirrors exactly the host's real UFOs.
+  3. On a held host clock, the client holds exactly the host's real UFOs: in gm3 as
+     mirrors (coop true), in gm2 (the host's one world) as replicas (coop false, the
+     host's coop id and unique id).
 
 Both machines load mods/Coop_GlobeRadar_Test: every base's access lift is also
 a radar that covers the whole globe and always detects. The host then detects
@@ -190,11 +192,23 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
         # first new UFO ends a skip on a held host with the UFO up, and that check is never empty.
         checked = {"nonempty": 0, "bad": None}
 
+        def _client_set():
+            # gm3: the client's mirrors of the host's UFOs (coop true), by coop id. gm2, the host's one world: every
+            # client UFO, by (coop id, unique id); a display copy (coop true) gets unique id -1 so it never matches.
+            cu = _geo(client).get("ufos", [])
+            if expect_mode == 3:
+                return {u["coopId"] for u in cu if u["coop"]}
+            return {(u["coopId"], u["uniqueId"] if not u["coop"] else -1) for u in cu}
+
+        def _host_set():
+            hu = [u for u in _geo(host).get("ufos", []) if not u["coop"]]
+            return {u["coopId"] for u in hu} if expect_mode == 3 else {(u["coopId"], u["uniqueId"]) for u in hu}
+
         def _set_check():
             deadline = time.time() + 5.0   # the snapshot's transit; the held host does not change
             while True:
-                hreal = {u["coopId"] for u in _geo(host).get("ufos", []) if not u["coop"]}
-                cmir = {u["coopId"] for u in _geo(client).get("ufos", []) if u["coop"]}
+                hreal = _host_set()
+                cmir = _client_set()
                 if hreal == cmir or time.time() > deadline:
                     break
                 time.sleep(0.25)
@@ -260,22 +274,30 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
         #   gm2 -> alien = client (getHost false, frozen); xcom = host (runs)
         #   gm3 -> alien = host   (getHost true, runs);     xcom = client (runs)
         alien_gc = client if alien_player == "client" else host
-        alien_gs = _geo(alien_gc)
 
         # (1) gm2 only: the alien CLIENT (getHost==false) must self-generate ZERO
         # UFOs. With the guard removed it ran determineAlienMissions on the month
-        # roll and spun up its own alien world -> desync. coop==false marks a real
-        # self-UFO; coop==true is a mirror of the peer's UFO.
+        # roll and spun up its own alien world -> desync. On the host's one world
+        # every client UFO is a replica of a host UFO: coop false, a unique id the
+        # host holds. A unique id the host never had marks a self-UFO; coop true
+        # marks a display copy, which a replica never holds.
         if expect_mode == 2:
-            self_ufos = [u for u in alien_gs.get("ufos", []) if not u["coop"]]
+            deadline = time.time() + 5.0   # the snapshot's transit
+            while True:
+                host_unique = {u["uniqueId"] for u in _geo(host).get("ufos", [])}
+                self_ufos = [u for u in _geo(alien_gc).get("ufos", [])
+                             if u["coop"] or u["uniqueId"] not in host_unique]
+                if not self_ufos or time.time() > deadline:
+                    break
+                time.sleep(0.25)
             if self_ufos:
-                _fail(fails, f"{tag}: alien client self-generated UFOs: "
-                             f"{[u['id'] for u in self_ufos]}")
+                _fail(fails, f"{tag}: alien client UFOs that are not replicas of a host UFO: "
+                             f"{[(u['id'], u['uniqueId'], u['coop']) for u in self_ufos]}")
             else:
                 print(f"PASS {tag}: alien client has zero self-generated UFOs")
 
-        # (2) both modes: every real UFO of the host's sim must be mirrored on the client. Checked in the loop
-        # above on a held host (_set_check); joined on coopId, the coop flag selects real/mirror.
+        # (2) both modes: every real UFO of the host's sim must be held on the client. Checked in the loop
+        # above on a held host (_set_check); joined on coopId (gm2: and uniqueId), see _client_set.
         if checked["bad"] is not None:
             hreal, cmir = checked["bad"]
             _fail(fails, f"{tag}: UFO set mismatch on a held host: "

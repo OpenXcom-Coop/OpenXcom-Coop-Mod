@@ -1,8 +1,8 @@
-"""PvP campaigns keep the two-world rules.
+"""PvP campaign world rules.
 
-PvP campaigns are stored with campaign type Separate, but only the cooperative
-game modes (0/1) use the single host-authoritative world. PvP (game mode
-2/3) keeps one independent world per player:
+PvP campaigns are stored with campaign type Separate. Game mode 3 keeps one
+independent world per player; game mode 2 plays on the host's one world, the
+alien client holding a replica of it:
 
   gm3 (host = aliens, client = X-COM):
     - the client is NOT a replica: its own world simulates, so research it
@@ -17,8 +17,9 @@ game modes (0/1) use the single host-authoritative world. PvP (game mode
       player returns to the geoscape (BasescapeState::coopHideMirrors /
       coopShowMirrors).
   gm2 (host = X-COM, client = aliens):
-    - the alien client's mirror of the X-COM base carries X-COM's radar range,
-      so the alien side sees the radar circle (_radar_range_coop).
+    - the alien client's copy of the X-COM base is the real base with X-COM's
+      facilities, its finished radar among them, so the alien side's radar
+      circle for that base is X-COM's (drawn once the base is shown to it).
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_world_rules.py
 Exit 0 = pass, 2 = failure.
@@ -35,6 +36,7 @@ import pvp_fixture as PVP
 
 PORT_GM3 = "52190"
 PORT_GM2 = "52191"
+RADARS = ("STR_SMALL_RADAR_SYSTEM", "STR_LARGE_RADAR_SYSTEM", "STR_HYPERWAVE_DECODER")  # stock radar facilities
 
 
 def _fail(fails, msg):
@@ -204,21 +206,30 @@ def check_gm2_alien_radar(fails):
             _fail(fails, f"expected gamemode 2, got {gm}")
             return
 
-        mirror = client.wait_for(
-            "X-COM mirror base on the alien client",
+        def facilities(base):
+            return sorted((f["type"], f["x"], f["y"], f["buildTime"]) for f in (base or {}).get("facilities", []))
+        real = _base(host, "XcomBase")
+        radars = [f for f in facilities(real) if f[0] in RADARS and f[3] == 0]
+        if not radars:
+            _fail(fails, f"gm2 premise: the host's XcomBase has no finished radar ({facilities(real)})")
+            return
+        copy = client.wait_for(
+            "X-COM base on the alien client",
             lambda: _base(client, "XcomBase"), timeout=60, interval=0.5)
-        # The mirror's radar range arrives with the periodic base-marker sync.
+        # The base arrives whole with the host's world.
         deadline = time.time() + 30
-        while time.time() < deadline and not mirror.get("radarRangeCoop"):
+        while time.time() < deadline and facilities(copy) != facilities(real):
             time.sleep(1.0)
-            mirror = _base(client, "XcomBase")
-        print(f"    client mirror: coopBase={mirror.get('coopBase')} "
-              f"coopIcon={mirror.get('coopIcon')} "
-              f"radarRangeCoop={mirror.get('radarRangeCoop')}")
-        if not mirror.get("radarRangeCoop"):
-            _fail(fails, "gm2 alien client's mirror of the X-COM base has no radar range")
+            copy = _base(client, "XcomBase")
+        print(f"    client copy: coopBase={copy.get('coopBase')} "
+              f"coopIcon={copy.get('coopIcon')} coopBaseId={copy.get('coopBaseId')} "
+              f"facilities={facilities(copy)}; host coopBaseId={real.get('coopBaseId')} radars={radars}")
+        if copy.get("coopIcon") or copy.get("coopBaseId") != real.get("coopBaseId")                 or facilities(copy) != facilities(real):
+            _fail(fails, "gm2 alien client's copy of the X-COM base is not the real base with X-COM's radar: "
+                         f"coopIcon {copy.get('coopIcon')} coopBaseId {copy.get('coopBaseId')} (host "
+                         f"{real.get('coopBaseId')}) facilities {facilities(copy)} (host {facilities(real)})")
         else:
-            print("PASS gm2 radar: the alien side sees the X-COM radar circle")
+            print("PASS gm2 radar: the alien side's copy of the X-COM base holds X-COM's radar")
     except Exception as e:
         print(f"[ERROR] gm2: {e!r}")
         _fail(fails, repr(e))
@@ -236,7 +247,7 @@ def main():
         for f in fails:
             print(f"  FAIL {f}")
         sys.exit(2)
-    print("  PvP keeps the two-world rules")
+    print("  PvP world rules hold in both game modes")
     sys.exit(0)
 
 

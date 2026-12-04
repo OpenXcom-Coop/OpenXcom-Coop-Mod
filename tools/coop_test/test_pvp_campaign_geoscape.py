@@ -1,9 +1,12 @@
-"""PvP campaign geoscape: validates no_bases effects on the strategic layer.
+"""PvP campaign geoscape: the alien side on the strategic layer.
 
 After campaign bringup:
-  - Alien player's funds are stub (1000, from SavedGame::getFunds no_bases gate).
+  - gm3: the alien host's funds are a stub (1000, from SavedGame::getFunds no_bases gate);
+    gm2 (the host's one world): the alien client is shown 1000 (pvp_funds_shown) and holds the
+    host's wallet.
   - XCOM player's funds are normal starting funds (>1000).
-  - Both machines can push the basescape screen.
+  - gm3: both machines can push the basescape screen. gm2: the X-COM host can; the alien client
+    holds exactly the host's bases, every one of them another player's (none of its own to open).
 
 Run:  python tools/coop_test/test_pvp_campaign_geoscape.py
 Exit 0 = pass; 2 = failure.
@@ -20,6 +23,7 @@ import session
 import pvp_fixture as PVP
 
 PORT = "47996"
+SHOWN_FUNDS = 1000  # gm2: the funds the alien player is shown
 
 
 def _states(gc):
@@ -52,23 +56,36 @@ def test_geoscape_gm2(fails):
             _fail(fails, f"expected gamemode 2, got {gm}")
             return
 
-        # ---- funds: alien has stub, XCOM has real ------------------------
+        # ---- funds: the alien player is shown 1000, XCOM has real --------
         hf = host.ok({"cmd": "geo_state"}).get("funds", 0)
-        cf = client.ok({"cmd": "geo_state"}).get("funds", 0)
+        cshown = client.cmd({"cmd": "pvp_funds_shown"})
+        cf = cshown.get("fundsShown")
         print(f"    host (XCOM)   funds: {hf}")
-        print(f"    client (Alien) funds: {cf}")
+        print(f"    client (Alien) funds shown: {cf} (its world holds {cshown.get('funds')})")
 
         if hf < 1000000:
             _fail(fails, f"host (XCOM) funds too low: {hf} (expected >1M)")
         else:
             print("PASS gm2 funds: host (XCOM) has normal starting funds")
-        if cf < 500 or cf > 2000:
-            _fail(fails, f"client (Alien) funds {cf}, expected stub ~1000")
+        if cf != SHOWN_FUNDS or cshown.get("funds") != hf:
+            _fail(fails, f"client (Alien) funds shown {cf} (expected {SHOWN_FUNDS}), held {cshown.get('funds')} "
+                         f"(expected the host's {hf})")
         else:
-            print("PASS gm2 funds: client (Alien) has stub funds (no_bases)")
+            print(f"PASS gm2 funds: client (Alien) is shown {SHOWN_FUNDS} and holds the host's wallet")
 
-        # ---- both can push basescape -------------------------------------
-        for gc, label in ((host, "host"), (client, "client")):
+        # ---- the alien client holds the host's bases, none of its own -----
+        def held(gc):
+            return sorted((b.get("name"), b.get("coopBaseId"), round(b.get("lon", 0.0), 6), round(b.get("lat", 0.0), 6))
+                          for b in gc.ok({"cmd": "geo_state"})["bases"] if not b.get("coopIcon"))
+        hb, cb = held(host), held(client)
+        own = [b.get("name") for b in client.ok({"cmd": "geo_state"})["bases"] if not b.get("coopBase")]
+        if not hb or cb != hb or own:
+            _fail(fails, f"gm2: client bases {cb} (expected the host's {hb}), client's own bases {own} (expected none)")
+        else:
+            print(f"PASS gm2 bases: client (Alien) holds the host's bases {[b[0] for b in hb]}, none of its own")
+
+        # ---- the X-COM host can push basescape ----------------------------
+        for gc, label in ((host, "host"),):
             r = gc.ok({"cmd": "open_screen", "screen": "basescape"})
             if r.get("ok"):
                 if _has(gc, "BasescapeState"):
@@ -148,8 +165,8 @@ def main():
         for f in fails:
             print(f"  FAIL {f}")
         sys.exit(2)
-    print("  both gamemodes: alien stub funds, XCOM normal funds, "
-          "basescape loads")
+    print("  both gamemodes: the alien side is shown 1000, XCOM normal funds, "
+          "basescape loads for every base owner")
     sys.exit(0)
 
 

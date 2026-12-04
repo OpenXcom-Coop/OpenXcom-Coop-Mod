@@ -6,7 +6,8 @@ and the next host save must keep it. Row battle_rejoin is the gm2 mid-battle cam
 with and without the fix. battle_rejoin-phase1 reads client2's phase-one world while client2 holds its
 battle_accept (the test-only hold_battle_accept command).
 Key "49122", dirs <tag>_host / _client / _client2 (tags pvp_rehost_gm3, pvp_rehost_gm2, pvp_rehost_rejoin); one boot
-per row. The rehost rows: bring-up (PF.start_pvp_campaign; mode and noBases pair are preconditions); save1
+per row. The rehost rows: bring-up (PF.start_pvp_campaign; the mode and the side pair are preconditions: gm3 noBases
+host true / client false, gm2 coop_sides.playsAliens host false / client true); save1
 (save_game); both end, the host respawns on ITS dir and client2 on an EMPTY dir; load_save_menu; START 1 by
 host_menu_host visibility 0; the REAL DISCONNECT by click_widget once shown (the lobby_disconnect test command only as
 the logged fallback, failing -leave); START 2 the same way; client2 join_tcp with guarded profile_ok; RESUME
@@ -15,6 +16,9 @@ save1, relaunch, load or START 1 miss is a setup failure: ONE "CAPTURE <row>:" l
 "boot"; a later precondition miss ends its row ("blocked: <why>"); every row runs after a failure.
 Cells (one PASS / FAIL line each, one EVIDENCE and one ROW line per row): gm3_rehost (gm3) and gm2_rehost (gm2):
 -start1, -leave, -start2, -mode, -role, -save, -common; battle_rejoin: -pause, -phase1, -resume, -end, -common.
+Game mode 2 plays on the host's one world: gm2_rehost-role, battle_rejoin-phase1 and battle_rejoin-end want client2 on
+the alien side as a replica of the host's world (one world on both, client2 plays the aliens, holds exactly the host's
+bases and wallet, shown $1 000; the host plays X-COM).
 Without the fix 7 of 19 cells FAIL (FIX: gm3_rehost-start2, -mode, -role, -save; gm2_rehost-start2, -mode, -save); with
 it all 19 pass. ONE run is the result, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_pvp_rehost_mode.py
@@ -42,7 +46,8 @@ import test_campaign_resume_gm2 as RG2  # noqa: E402  (to_battle, snap, win_cell
 # ----- fixture values (measured) -----
 KEY = "49122"
 SAVE = {"gm3_rehost": "gm3_rehost.sav", "gm2_rehost": "gm2_rehost.sav"}
-STUB, STUB_FUNDS = RR.STUB, RR.STUB_FUNDS          # RR's stub: one unplaced, unnamed, empty base; funds 1000
+STUB_FUNDS = RR.STUB_FUNDS                          # gm3: the alien host's funds, 1000
+SHOWN_FUNDS = RR.SHOWN_FUNDS                        # gm2: the funds the alien player is shown
 FIX = {"gm3_rehost-start2", "gm3_rehost-mode", "gm3_rehost-role", "gm3_rehost-save", "gm2_rehost-start2",
        "gm2_rehost-mode", "gm2_rehost-save"}
 # ----- bounds (measured 0.05 / 0.05 / 1.56 / 3.61 / - / 0.0 / 0.2 / 2.4 / 0.05 s) -----
@@ -122,7 +127,7 @@ def profile_press(host, c2, rec, t0):
             rec.append([gc.name, round(time.time() - t0, 2), gc.cmd({"cmd": "profile_ok"}).get("ok")])
 
 def bring_up(host, client, gm, ev):
-    """RR.bring_up copied with KEY: mode [g, g], the noBases pair and (gm3) the client's real base + Skyranger are
+    """RR.bring_up copied with KEY: mode [g, g], the side pair and (gm3) the client's real base + Skyranger are
     preconditions."""
     host.spawn(); host.connect(); client.spawn(); client.connect()
     try:
@@ -133,10 +138,15 @@ def bring_up(host, client, gm, ev):
     xb = next((b for b in client.ok({"cmd": "geo_state"}).get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((c for c in (xb or {}).get("crafts", []) if "SKYRANGER" in c.get("type", "") and not c.get("coop")), None)
     ev.update(HOST0=hv, CLIENT0=cv)
-    want = (True, False) if gm == 3 else (False, True)
-    if [hv["gamemode"], cv["gamemode"]] != [gm, gm] or (hv["noBases"], cv["noBases"]) != want:
+    if gm == 3:
+        field, pair, want = "noBases", (hv["noBases"], cv["noBases"]), (True, False)
+    else:
+        hs, cs = RR.side_view(host), RR.side_view(client)
+        ev["SIDES0"] = {"host": hs, "client": cs}
+        field, pair, want = "coop_sides.playsAliens", (hs["playsAliens"], cs["playsAliens"]), (False, True)
+    if [hv["gamemode"], cv["gamemode"]] != [gm, gm] or pair != want:
         capture_boot(f"bring-up preconditions: gamemode {[hv['gamemode'], cv['gamemode']]} (want [{gm}, {gm}]), "
-                     f"noBases host / client {[hv['noBases'], cv['noBases']]} (want {list(want)})", host, client)
+                     f"{field} host / client {list(pair)} (want {list(want)})", host, client)
     if gm == 3 and (not xb or not sky):
         capture_boot(f"the client has no real base / Skyranger (base {xb and xb.get('name')}, sky {sky})", host, client)
     geo.slow_clock(host, client)
@@ -298,13 +308,18 @@ def row_rehost(row, gm, x, ev):
         if gm == 3:
             want = (("host", hv, "noBases", True), ("host", hv, "funds", STUB_FUNDS), ("host", hv, "realBases", host0["realBases"]),
                     ("client2", cv, "noBases", False), ("client2", cv, "realBases", client0["realBases"]))
+            rbad = [f"{nm} {k} {v[k]!r} (want {w!r})" for nm, v, k, w in want if v[k] != w]
+            good = "; ".join(f"{nm} {k} {v[k]!r}" for nm, v, k, _w in want) + " (HOST0's / CLIENT0's as wanted)"
         else:
-            want = (("client2", cv, "noBases", True), ("client2", cv, "funds", STUB_FUNDS), ("client2", cv, "realBases", STUB),
-                    ("host", hv, "noBases", False), ("host", hv, "realBases", host0["realBases"]))
-        rbad = [f"{nm} {k} {v[k]!r} (want {w!r})" for nm, v, k, w in want if v[k] != w]
+            hs, cs = RR.side_view(host), RR.side_view(c2)
+            ev["afterResume"]["sides"] = {"host": hs, "client2": cs}
+            rbad = RR.alien_side_bad(cs, hs)
+            rbad += [f"host realBases {hv['realBases']!r} (want HOST0's {host0['realBases']!r})"] \
+                if hv["realBases"] != host0["realBases"] else []
+            good = (f"one world on both; client2 plays the aliens, a replica holding the host's bases {hs['bases']} and wallet, "
+                    f"shown {SHOWN_FUNDS}; the host plays X-COM, real bases == HOST0's")
         rbad += [f"client2 BuildNewBaseState at {ev['client2BuildNewBaseState']} s"] if ev["client2BuildNewBaseState"] else []
-        cell(f"{row}-role", not rbad, "; ".join(rbad) or "; ".join(f"{nm} {k} {v[k]!r}" for nm, v, k, _w in want)
-             + f" (HOST0's / CLIENT0's / the stub as wanted); no client2 BuildNewBaseState in SETTLE_S {SETTLE_S} s")
+        cell(f"{row}-role", not rbad, "; ".join(rbad) or good + f"; no client2 BuildNewBaseState in SETTLE_S {SETTLE_S} s")
         saved = geo_save(host, c2, f"{row.lower()}_after.sav", ev, "save2")
         keys = ev["save2"]["keys"] or {}
         mode = [v for k, v in sorted(keys.items()) if k.startswith("coop_gamemode@")]
@@ -375,8 +390,9 @@ def row_battle_rejoin(x, ev):
             s2 = sample()
             w, held = c2.cmd({"cmd": "world_state"}), c2.cmd({"cmd": "hold_battle_accept"}).get("held")
             if held and w.get("has_save") and not w.get("has_battle") and "BattlescapeState" not in s2:
-                v = soft_view(c2)                                                                        # (still no battle after the read)
-                p1.update(t=round(time.time() - t_j, 2), view=v, stack=s2) if not c2.cmd({"cmd": "world_state"}).get("has_battle") else None
+                v, hs = RR.side_view(c2), RR.side_view(host)                                             # (still no battle after the read)
+                p1.update(t=round(time.time() - t_j, 2), view=v, host=hs, stack=s2) \
+                    if not c2.cmd({"cmd": "world_state"}).get("has_battle") else None
             return bool(p1)
         try:
             _ok, hold["phaseOneS"] = wait(phase_one, ACK_S)
@@ -391,11 +407,12 @@ def row_battle_rejoin(x, ev):
         pbad = [] if hold["arm"].get("armed") is True else [f"client2 hold_battle_accept not armed: {hold['arm']}"]
         pbad += [] if p1 else ["no client2 sample with a world and no battle before the offer"]
         pbad += [] if hold["release"].get("sent") is True else [f"client2 hold_battle_accept release sent no battle_accept: {hold['release']}"]
-        pbad += [f"client2 {k} {v1.get(k)!r} (want {w!r})" for k, w in (("gamemode", 2), ("noBases", True), ("realBases", STUB), ("funds", STUB_FUNDS))
-                 if p1 and v1.get(k) != w]
+        pbad += [f"client2 gamemode {v1.get('gamemode')!r} (want 2)"] if p1 and v1.get("gamemode") != 2 else []
+        pbad += RR.alien_side_bad(v1, p1.get("host") or {}) if p1 else []
         pbad += [f"client2 BuildNewBaseState at {bnb} s"] if bnb else []
         cell("battle_rejoin-phase1", not pbad, "; ".join(pbad) or f"client2's first world ({p1['t']} s): "
-             f"gamemode 2, noBases true, the stub, funds {STUB_FUNDS}; no BuildNewBaseState at any sample")
+             f"gamemode 2, one world, plays the aliens, a replica holding the host's bases and wallet, shown {SHOWN_FUNDS}; "
+             "no BuildNewBaseState at any sample")
         if not acked_ok:
             ev["ackCapture"] = capture("rejoin", host, c2)
             raise RowEnd(f"no host resumeAck true with peerAbsent false within {ACK_S} s")
@@ -437,16 +454,19 @@ def row_battle_rejoin(x, ev):
         ev["WIN"] = dict(wv, printed=buf.getvalue().strip()[:600])
         s2s = []
         wait(lambda: s2s.append(stack(c2)), END_S)          # client2's stack sampled for END_S
-        cv, hv = soft_view(c2), soft_view(host)
-        ev["END"] = {"client2": cv, "client2Top": top(c2), "host": hv, "hostRoster": roster_size(host), "geo0": geo0}
+        cv, hv = RR.side_view(c2), soft_view(host)
+        hs = RR.side_view(host)
+        ev["END"] = {"client2": cv, "client2Top": top(c2), "host": hv, "hostSide": hs, "hostRoster": roster_size(host), "geo0": geo0}
         ebad = [] if won[1] else [f"the X-COM win (RG2.win_cell): {won[2]}"]
         ebad += [f"client2 top {top(c2)!r} (want GeoscapeState)"] if top(c2) != "GeoscapeState" else []
-        ebad += [f"client2 {k} {cv[k]!r} (want {w!r})" for k, w in (("gamemode", 2), ("noBases", True), ("realBases", STUB)) if cv[k] != w]
+        ebad += [f"client2 gamemode {cv['gamemode']!r} (want 2)"] if cv["gamemode"] != 2 else []
+        ebad += RR.alien_side_bad(cv, hs)
         ebad += ["client2 BuildNewBaseState in END_S"] if any("BuildNewBaseState" in s for s in s2s) else []
         ebad += [f"host real bases {hv['realBases']} / roster {ev['END']['hostRoster']} (want {geo0})"] \
             if hv["realBases"] != geo0["realBases"] or ev["END"]["hostRoster"] != geo0["roster"] else []
         cell("battle_rejoin-end", not ebad, "; ".join(ebad) or "both left the debriefing after the X-COM win; "
-             f"client2 top GeoscapeState, gamemode 2, noBases true, the stub, no BuildNewBaseState in {END_S} "
+             f"client2 top GeoscapeState, gamemode 2, one world, plays the aliens, a replica holding the host's bases and "
+             f"wallet, shown {SHOWN_FUNDS}, no BuildNewBaseState in {END_S} "
              f"s; host real bases and roster == before the landing")
     except RowEnd as e:
         block(ROWS["battle_rejoin"][:-1], str(e))
