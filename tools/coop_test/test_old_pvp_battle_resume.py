@@ -1,16 +1,18 @@
 """A PvP campaign saved mid-battle by an older version, loaded on the host. A gm2 save (the host plays X-COM, the second
-player the aliens) converts on the host's menu load into gm2 seats and resumes for both players through RESUME
-CAMPAIGN, then ends as a gm2 battle ends; a gm4 (PvE2) save loads unconverted and RESUME CAMPAIGN shows the PvE2 resume
-refusal dialog (test_pve2_resume_refused.py's).
+player the aliens) is upgraded to one world (the step the load's upgrade dialog runs), converts on the host's menu load
+of the upgraded file into gm2 seats and resumes for both players through RESUME CAMPAIGN, then ends as a gm2 battle
+ends; a gm4 (PvE2) save loads unconverted and RESUME CAMPAIGN shows the PvE2 resume refusal dialog
+(test_pve2_resume_refused.py's).
 
 Every resume's START HOST goes through the real host window (host_menu_host), never the host_tcp test command.
 
 Boot gm2_resumes (key 48246, dirs old_pvp_gm2_host / old_pvp_gm2_client2): the host gets
-tools/coop_test/fixtures/pvp_gm2_battle.sav, client2 an EMPTY dir. Setup: the host's load_save_menu; the host window,
-client2's join, the RESUME button, both inBattle, the host's RESUME (CoopState 60 / 62); resume_gm2's win_cell (every
-alien killed by a test command, END TURN, both debriefings, both OKs).
-  gm2_load    HostMenu within LOAD_S, no ErrorMessageState; ONE conversion line whose counts == GM2_CONVERT; no refusal
-              line
+tools/coop_test/fixtures/pvp_gm2_battle.sav, client2 an EMPTY dir. Setup: the save upgrade (test_old_battle_resume.
+upgrade_save) and the host's load_save_menu of the upgraded file; the host window, client2's join, the RESUME button,
+both inBattle, the host's RESUME (CoopState 60 / 62); resume_gm2's win_cell (every alien killed by a test command, END
+TURN, both debriefings, both OKs).
+  gm2_load    the upgrade succeeds; HostMenu within LOAD_S, no ErrorMessageState; ONE conversion line whose counts ==
+              GM2_CONVERT; no refusal line
   gm2_resume  both inBattle, phase Active, battleId equal and non-zero; turn / side == GM2_TURN; both tops
               BattlescapeState
   gm2_mode    get_coop.gamemode 2 on both; coop_sides playsAliens host false / client2 true and oneWorld true on
@@ -125,9 +127,13 @@ def spawn(boot, host, c2):
 
 
 def load(host, c2, ev):
-    """The host's load_save_menu; HostMenu or ErrorMessageState <= LOAD_S; then the host log <= LOG_S for a conversion
-    or a refusal line. gm2_load. Returns True when HostMenu was reached."""
-    host.ok({"cmd": "load_save_menu", "file": os.path.basename(GM2_SAVE)})
+    """The save upgrade, then the host's load_save_menu of the upgraded file; HostMenu or ErrorMessageState <= LOAD_S;
+    then the host log <= LOG_S for a conversion or a refusal line. gm2_load. Returns True when HostMenu was reached."""
+    up, save, why = OB.upgrade_save(host, os.path.basename(GM2_SAVE), ev, "gm2")
+    if not up:
+        cell("gm2_load", False, why)
+        return False
+    host.ok({"cmd": "load_save_menu", "file": save})
     _, s = wait(lambda: ("HostMenu" in stack(host) or "ErrorMessageState" in stack(host)) or None, LOAD_S, 0.1)
     hs = stack(host)
     menu = "HostMenu" in hs and "ErrorMessageState" not in hs

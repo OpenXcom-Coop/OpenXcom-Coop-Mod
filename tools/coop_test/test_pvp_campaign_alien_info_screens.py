@@ -1,8 +1,11 @@
-"""PvP campaign: the alien player's information screens, checked on the machine that runs the world.
+"""PvP campaign: the alien player's information screens, checked on the machine that runs the world and on the alien
+player's own machine.
 
-The host plays X-COM and the client plays the aliens (game mode 2). Every input and every read is on the HOST: the
-alien_view test command shows the host's screens as the alien player sees them (process-wide, never saved), so each
-rule is checked against the world it reads, with X-COM's real research beside it.
+The host plays X-COM and the client plays the aliens (game mode 2). The host_world and host_battle rows are on the
+HOST: the alien_view test command shows the host's screens as the alien player sees them (process-wide, never saved),
+so each rule is checked against the world it reads, with X-COM's real research beside it. The alien_machine row is on
+the CLIENT, which holds the host's one world and shows it as the alien player sees it with no forcing; the host
+(X-COM, view off) is its control.
 
 The rules, with the view on:
   the Ufopaedia lists only the articles that need no research (the starting set), whatever X-COM has researched;
@@ -16,6 +19,9 @@ The view is read-only: no row changes X-COM's research or funds.
 Rows and cells (one line per assertion; "off" lines are the controls with the view off):
   host_world: setup, pedia_control, pedia_starting_set, pedia_screen, tech_tree, tech_tree_key, funding_real,
     lists_closed, notes_closed, world_unchanged (after every row);
+  alien_machine (the client; "host:" lines are the controls): setup (the client plays the aliens on one world with no
+    forcing, and its world releases the article), pedia_starting_set, tech_tree, lists_closed, notes_closed (the
+    Geoscape routes), world_unchanged;
   host_battle (the host's own battle, entered from the campaign): notes_closed.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_alien_info_screens.py
@@ -83,6 +89,7 @@ class AlienScreens:
     def __init__(self):
         self.host = GameClient("host", None, make_user_dir("pvp_alien_info_host"))
         self.client = GameClient("client", None, make_user_dir("pvp_alien_info_client"))
+        self.gc = self.host  # the machine the screen helpers read and press keys on
         self.fails = []
         self.row = "host_world"
         self.article = None
@@ -109,56 +116,56 @@ class AlienScreens:
         return self.host.ok({"cmd": "alien_view", "on": on})
 
     def screens(self, ids=None):
-        return self.host.ok({"cmd": "alien_screens", "ids": list(ids or ([self.article] if self.article else []))})
+        return self.gc.ok({"cmd": "alien_screens", "ids": list(ids or ([self.article] if self.article else []))})
 
     def option(self, name, value):
-        return self.host.ok({"cmd": "set_option", "name": name, "value": value})
+        return self.gc.ok({"cmd": "set_option", "name": name, "value": value})
 
     def key(self, sym, mod=None):
         req = {"cmd": "inject_input", "kind": "key", "key": sym}
         if mod:
             req["mod"] = mod
-        self.host.ok(req)
+        self.gc.ok(req)
         if mod:
-            self.host.cmd({"cmd": "inject_input", "kind": "modstate", "mod": "none"})
+            self.gc.cmd({"cmd": "inject_input", "kind": "modstate", "mod": "none"})
 
     # ---- screens --------------------------------------------------------------------------
 
     def back_to(self, base, label):
         """Close windows above `base` (OK / CANCEL, else Escape); logged."""
         for _ in range(8):
-            t = top(self.host)
+            t = top(self.gc)
             if t == base:
                 return True
             self.evidence(f"{label}: closing {t}")
             for caption in ("OK", "CANCEL"):
-                if session.wait_widget_ready(self.host, caption, timeout=0.5) is not None:
-                    self.host.cmd({"cmd": "click_widget", "match": caption})
+                if session.wait_widget_ready(self.gc, caption, timeout=0.5) is not None:
+                    self.gc.cmd({"cmd": "click_widget", "match": caption})
                     break
             else:
                 self.key(SYM["ESC"])
-            wait(lambda: top(self.host) != t, 2.0)
-        return top(self.host) == base
+            wait(lambda: top(self.gc) != t, 2.0)
+        return top(self.gc) == base
 
     def opened_by(self, action, base):
         """Run `action` with `base` on top; the stack it changed to within NOTHING_S (None = unchanged)."""
-        before = stack(self.host)
+        before = stack(self.gc)
         action()
-        changed = wait(lambda: stack(self.host) != before, NOTHING_S)
+        changed = wait(lambda: stack(self.gc) != before, NOTHING_S)
         if not changed:
             return None
         wait(lambda: False, 0.3)  # a link window pops itself before its target is pushed
-        return stack(self.host)
+        return stack(self.gc)
 
     def link_click(self, caption, base="GeoscapeState"):
         """FUNDING opens the Links window (oxceLinks on); click `caption` there. The stack after it settles."""
-        session.click_widget_ready(self.host, "FUNDING", timeout=OPEN_S)
-        if not wait(lambda: top(self.host) == "ExtendedGeoscapeLinksState", OPEN_S):
-            return ["links window did not open"] + stack(self.host)
-        session.click_widget_ready(self.host, caption, timeout=OPEN_S)
-        wait(lambda: top(self.host) != "ExtendedGeoscapeLinksState", OPEN_S)
+        session.click_widget_ready(self.gc, "FUNDING", timeout=OPEN_S)
+        if not wait(lambda: top(self.gc) == "ExtendedGeoscapeLinksState", OPEN_S):
+            return ["links window did not open"] + stack(self.gc)
+        session.click_widget_ready(self.gc, caption, timeout=OPEN_S)
+        wait(lambda: top(self.gc) != "ExtendedGeoscapeLinksState", OPEN_S)
         wait(lambda: False, NOTHING_S)
-        return stack(self.host)
+        return stack(self.gc)
 
     # ---- setup ----------------------------------------------------------------------------
 
@@ -348,6 +355,125 @@ class AlienScreens:
         except (KeyError, TypeError) as e:
             self.check(cell, f"after {after}: probe read", False, repr(e))
 
+    # ---- the alien player's own machine ----------------------------------------------------
+
+    def machine_setup(self):
+        """The client plays the aliens on the host's one world: its screens follow the rules with no forcing, and its
+        world holds X-COM's research (the article is released there)."""
+        cell = "setup"
+        self.gc = self.client
+        sides = self.client.ok({"cmd": "coop_sides"})
+        forced = self.client.ok({"cmd": "alien_view"}).get("forced")
+        t0 = time.time()
+        while True:
+            s = self.screens()
+            if s["ids"][self.article].get("worldReleases") is True or time.time() - t0 > OPEN_S:
+                break
+            time.sleep(POLL_S)
+        self.check(cell, "client: plays the aliens on one world, its view on with no forcing",
+                   sides.get("oneWorld") is True and sides.get("playsAliens") is True and s["alienView"] is True
+                   and forced is False,
+                   f"oneWorld {sides.get('oneWorld')}, playsAliens {sides.get('playsAliens')}, alienView "
+                   f"{s['alienView']}, forced {forced}")
+        self.check(cell, "client: the world's research releases the article", s["ids"][self.article].get("worldReleases")
+                   is True, s["ids"][self.article])
+
+    def machine_pedia(self):
+        cell = "pedia_starting_set"
+        self.gc = self.client
+        s = self.screens()
+        self.gc = self.host
+        h = self.screens()
+        self.check(cell, "client: the article is not listed, no listed article needs research, the list is the "
+                   "starting set", s["ids"][self.article]["listed"] is False and s["listedNeedingResearch"] == 0
+                   and len(s["articles"]) == s["startingSet"],
+                   f"listed {s['ids'][self.article]['listed']}, needing research {s['listedNeedingResearch']}, "
+                   f"articles {len(s['articles'])}, starting set {s['startingSet']}")
+        self.check(cell, "host: the article is listed, and at least one listed article needs research",
+                   h["ids"][self.article]["listed"] is True and h["listedNeedingResearch"] >= 1,
+                   f"listed {h['ids'][self.article]['listed']}, needing research {h['listedNeedingResearch']}, "
+                   f"articles {len(h['articles'])}")
+
+    def machine_tech_tree(self):
+        cell = "tech_tree"
+        self.gc = self.client
+        c = self.screens()["techTree"]
+        self.gc = self.host
+        h = self.screens()["techTree"]
+        self.check(cell, "client: no topic researched, no item unlocked, no more productions or craft than the host's",
+                   c["research"] == 0 and c["items"] == 0 and c["manufacture"] <= h["manufacture"]
+                   and c["crafts"] <= h["crafts"], f"client {c}, host {h}")
+        self.check(cell, "host: X-COM's research shows (at least one topic)", h["research"] >= 1, h)
+
+    def machine_lists(self, cell, who, opens):
+        """Keys P / C / J / E and the three links on this machine: each opens its list (`opens`) or nothing."""
+        for name, state in LIST_KEYS:
+            after = self.opened_by(lambda name=name: self.key(SYM[name]), "GeoscapeState")
+            if opens:
+                self.check(cell, f"{who}: key {name} opens {state}", bool(after) and after[-1] == state,
+                           after or "stack unchanged")
+            else:
+                self.check(cell, f"{who}: key {name} opens nothing", after is None,
+                           f"stack became {after}" if after else f"stack unchanged {NOTHING_S}s")
+            if after:
+                self.back_to("GeoscapeState", f"after key {name} ({who})")
+        self.option("oxceLinks", True)
+        for caption, state in LIST_LINKS:
+            after = self.link_click(caption)
+            if opens:
+                self.check(cell, f"{who}: Links > {caption} opens {state}", after[-1] == state, after)
+            else:
+                self.check(cell, f"{who}: Links > {caption} opens nothing", after == ["GeoscapeState"], after)
+            self.back_to("GeoscapeState", f"after Links > {caption} ({who})")
+        self.option("oxceLinks", False)
+
+    def machine_notes(self, cell, who, opens):
+        """Ctrl+N and Links > NOTES on this machine's Geoscape: each opens the notes (`opens`) or nothing."""
+        routes = (("Ctrl+N on the Geoscape", lambda: self.opened_by(lambda: self.key(SYM["N"], mod="ctrl"),
+                                                                    "GeoscapeState")),
+                  ("Links > NOTES on the Geoscape", lambda: self.link_click("NOTES")))
+        for route, act in routes:
+            self.option("oxceLinks", route.startswith("Links"))
+            after = act()
+            if opens:
+                self.check(cell, f"{who}: {route} opens the notes", bool(after) and after[-1] == "NotesState",
+                           after or "stack unchanged")
+            else:
+                self.check(cell, f"{who}: {route} opens nothing", not after or after[-1] == "GeoscapeState",
+                           after or "stack unchanged")
+            if after and after[-1] != "GeoscapeState":
+                self.back_to("GeoscapeState", f"after {route} ({who})")
+        self.option("oxceLinks", False)
+
+    def machine_closed(self):
+        for cell, fn in (("lists_closed", self.machine_lists), ("notes_closed", self.machine_notes)):
+            for gc, who, opens in ((self.client, "client", False), (self.host, "host", True)):
+                self.gc = gc
+                if not self.back_to("GeoscapeState", f"before {cell} ({who})"):
+                    self.check(cell, f"{who}: the Geoscape is on top", False, stack(gc))
+                    continue
+                fn(cell, who, opens)
+
+    def alien_machine(self):
+        """The alien player's own machine (the client), no forcing; the host (X-COM) is the control."""
+        self.row = "alien_machine"
+        self.view(False)
+        for gc in (self.client, self.host):
+            self.gc = gc
+            self.back_to("GeoscapeState", "before the alien machine's rows")
+        try:
+            for row in (self.machine_setup, self.machine_pedia, self.machine_tech_tree, self.machine_closed):
+                try:
+                    row()
+                except (KeyError, TypeError, IndexError) as e:
+                    self.check(row.__name__, "row ran", False, repr(e))
+        finally:
+            self.gc = self.host
+            self.client.cmd({"cmd": "set_option", "name": "oxceLinks", "value": False})
+            self.host.cmd({"cmd": "set_option", "name": "oxceLinks", "value": False})
+            self.back_to("GeoscapeState", "after the alien machine's rows")
+        self.world_unchanged("alien_machine")
+
     # ---- battle ---------------------------------------------------------------------------
 
     def enter_battle(self):
@@ -469,6 +595,7 @@ class AlienScreens:
                 self.view(False)
                 self.back_to("GeoscapeState", f"after {row.__name__}")
             self.world_unchanged(row.__name__)
+        self.alien_machine()
         self.row = "host_battle"
         self.enter_battle()
         try:
