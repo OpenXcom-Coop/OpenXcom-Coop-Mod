@@ -262,9 +262,9 @@ def embed_sequence_host():
 
 
 def pvp_embed_host():
-    """A PvP (game mode 2) campaign as the game saves it: schema 2, coop:true and the
-    alien player's world in the coopClientSaves sequence. PvP keeps two worlds,
-    so this is already current and must never take the Separate 2->3 merge."""
+    """A PvP (game mode 2) campaign as an earlier build saved it: schema 2, coop:true
+    and the alien player's world in the coopClientSaves sequence (two worlds). It is
+    upgraded to one world and must never take the Separate 2->3 merge."""
     blob = base64.b64encode(
         client_stream(EMBED_CLIENT_NAME, gamemode=2).encode("utf-8")
     ).decode("ascii")

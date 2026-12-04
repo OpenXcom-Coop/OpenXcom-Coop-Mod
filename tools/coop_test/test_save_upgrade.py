@@ -22,11 +22,13 @@ Covers (PRD save-upgrader.md 9):
 - saved equipment templates: the client world's template slots become the
   client's profile set, the host world's slots stay the host's own
 - save version per game mode: real campaigns of every mode saved on this build.
-  Only the cooperative Separate campaign (one host-owned world) is written at
-  schema 3; solo, SHARED and PvP saves stay at schema 2 so the previous release
-  can still open them. A PvP campaign where the host plays X-COM is one world:
-  its save embeds no player world and names the host on every base. Every one of
-  those saves loads back on this build with no upgrade dialog.
+  The cooperative Separate campaign (one host-owned world) is written at schema
+  3. A PvP campaign where the host plays X-COM is one world, written at schema 4:
+  its save embeds no player world and names the host on every base. Solo and
+  SHARED saves stay at schema 2 so the previous release can still open them.
+  Every one of those saves loads back on this build with no upgrade dialog.
+- a PvP save that embeds the other player's world (two worlds) is upgraded to
+  one world at schema 4: the alien player's world is dropped.
 
 Run:  python tools/coop_test/test_save_upgrade.py
 """
@@ -68,7 +70,7 @@ CLIENT_TEMPLATES = {
 TEMPLATE_KEYS = ("globalEquipmentLayout", "globalCraftLoadout")
 
 # The schema each game mode's save is written at.
-MODE_SCHEMA = {"separate": 3, "shared": 2, "solo": 2, "pvp": 2}
+MODE_SCHEMA = {"separate": 3, "shared": 2, "solo": 2, "pvp": 4}
 
 
 def read_docs(path):
@@ -267,10 +269,9 @@ def main():
             # the dual-save detector so no client-file picker is shown.
             "embed_sequence_host.sav": ("legacy", "embed", True),
             "embed_no_blob.sav":    ("solo", "none", False),    # F2: key but no blob -> not a recoverable embed -> Solo
-            # A PvP save keeps two worlds. Its
-            # coopClientSaves sequence is the PvP format, not a Separate
-            # schema-2 intermediate, so it must load as current.
-            "pvp_embed_host.sav":   ("current", "none", False),
+            # A PvP save that embeds the other player's world is upgraded to
+            # one world (never the Separate merge).
+            "pvp_embed_host.sav":   ("legacy", "embed", True),
             "sidecar_host.sav":     ("legacy", "sidecar", True),
             "solo.sav":             ("solo", "none", False),
             "current.sav":          ("current", "none", False),
@@ -469,21 +470,18 @@ def main():
                    "hostName": "HostGuy"})
         assert r["success"] is True, f"PvP schema-1 upgrade failed: {r}"
         ph, pb = two_docs(outp("pvp_dual_host.sav"))
-        # PvP's save layout did not change in schema 3: the upgrade ends at the
-        # PvP save version, 2, for the host world and the embedded player world.
+        # The host plays X-COM: the upgrade ends at one world, the host's, at the
+        # PvP save version 4; the alien player's world is dropped.
         assert ph["saveSchema"] == MODE_SCHEMA["pvp"], \
             f"upgraded PvP save: saveSchema {ph.get('saveSchema')}, expected {MODE_SCHEMA['pvp']}"
-        assert embedded_world_schemas(pb) == [MODE_SCHEMA["pvp"]], \
-            f"upgraded PvP player world: saveSchema {embedded_world_schemas(pb)}"
+        assert "coopClientSaves" not in pb, \
+            f"one-world PvP save must embed no player world: {embedded_world_schemas(pb)}"
         assert pb["coop_gamemode"] == 2, pb.get("coop_gamemode")
-        assert [b["name"] for b in pb["bases"]] == ["HostBase"], \
-            f"PvP client bases must stay in the client world: {[b['name'] for b in pb['bases']]}"
+        assert [(b["name"], b.get("ownerplayername")) for b in pb["bases"]] == [("HostBase", "HostGuy")], \
+            f"PvP bases must be the host's, owned by HostGuy: {[(b['name'], b.get('ownerplayername')) for b in pb['bases']]}"
         assert "separateCampaign" not in pb, "PvP must not gain Separate player profiles"
-        assert len(pb.get("coopClientSaves", [])) == 1, \
-            "PvP must keep the client world in coopClientSaves"
-        assert not any(b.get("ownerplayername") for b in pb["bases"]), pb["bases"]
         assert gc.ok({"cmd": "upgrade_detect", "file": upgname("pvp_dual_host.sav")})["kind"] == "current"
-        print("PASS PvP upgrade: schema-1 PvP keeps two worlds and ends at schema 2")
+        print("PASS PvP upgrade: schema-1 PvP becomes one world at schema 4")
 
         # ---- 6. detector v2 STRONG-marker save + transform hardening ---------
         # The strong pair is shaped like the real-world 1.7.0 save: no saveID,
