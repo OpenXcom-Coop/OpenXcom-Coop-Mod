@@ -21,7 +21,7 @@ Cells (one line per assertion; "host:" lines are the controls on the X-COM machi
   ufo_every, world_flags_kept, alien_base_every, no_stand_in, xcom_base_found_reaches_alien, xcom_base_window,
   craft_range, craft_window, site_every, ufo_window_same_ufo.
 
-Staging, all on the host (as test_pvp_campaign_alien_globe_rules.py). P is the antipode of the X-COM base XB. U1 (an
+Setup, all on the host (as test_pvp_campaign_alien_globe_rules.py). P is the antipode of the X-COM base XB. U1 (an
 undetected UFO) at P, AB1 (an alien base X-COM has not found) and AB2 (a found one) 2,000 nm from P, U3 (a UFO X-COM
 has detected, without hyper-wave details) inside XB's radar. Three X-COM craft are parked in flight: A inside U3's radar
 range, C inside AB1's detection range and B where nothing sees it. mods/Coop_AlienBaseRadar_Test (both machines) gives
@@ -291,7 +291,7 @@ class AlienPlayerGlobe:
     def at(self, rec, c):
         return rec is not None and abs(rec["lon"] - c["lon"]) < 1e-4 and abs(rec["lat"] - c["lat"]) < 1e-4
 
-    def stage(self):
+    def place_objects(self):
         g = self.gv(self.host)
         xb = self.xbase(g)
         if not xb:
@@ -323,9 +323,9 @@ class AlienPlayerGlobe:
                ("AB1 not found, detection range 600", ab1 and not ab1["discovered"] and ab1["detectionRange"] == 600, ab1),
                ("AB2 found", ab2 and ab2["discovered"], ab2)]
         for label, ok, rec in pre:
-            self.evidence(f"staging: {label}: {'met' if ok else 'NOT MET'} {rec}")
+            self.evidence(f"setup: {label}: {'met' if ok else 'NOT MET'} {rec}")
             if not ok:
-                raise Stop(f"staging precondition not met: {label}: {rec}")
+                raise Stop(f"setup precondition not met: {label}: {rec}")
         out = [k for k in g["crafts"] if k["base"] == BASE]
         if len(out) < 3:
             raise Stop(f"{BASE} has {len(out)} craft, the rows need 3: {out}")
@@ -336,7 +336,7 @@ class AlienPlayerGlobe:
         a = self.place("A", u3p, 0.5 * self.r3, 0, 1)
         c = self.place("C", (self.obj["AB1"]["lon"], self.obj["AB1"]["lat"]), CRAFT_C_NM, 90, 2)
         b = self.place("B", p, FAR_NM, 45, 0)
-        self.evidence(f"staging: XB {self.xb}, P {p}; U3 radar range {self.r3} nm; craft A {self.crafts['A']} "
+        self.evidence(f"setup: XB {self.xb}, P {p}; U3 radar range {self.r3} nm; craft A {self.crafts['A']} "
                       f"sighting {a['sighting']}, C {self.crafts['C']} sighting {c['sighting']}, B {self.crafts['B']} "
                       f"sighting {b['sighting']}")
 
@@ -345,9 +345,9 @@ class AlienPlayerGlobe:
                     and all(self.alien_base(ag, self.obj[n]["id"]) for n in ("AB1", "AB2"))
                     and all(self.at(self.craft(ag, k), self.crafts[k]) for k in ("A", "B", "C")))
         ag, s, ok = self.alien_until(replica_holds)
-        self.evidence(f"staging: the alien machine holds U1, U3, AB1, AB2 and the three parked craft after {s} s: {ok}")
+        self.evidence(f"setup: the alien machine holds U1, U3, AB1, AB2 and the three parked craft after {s} s: {ok}")
         if not ok:
-            raise Stop(f"the alien machine does not hold the staged objects within {SYNC_S} s: ufos "
+            raise Stop(f"the alien machine does not hold the placed objects within {SYNC_S} s: ufos "
                        f"{[u['uniqueId'] for u in ag['ufos']]}, alien bases {[a['id'] for a in ag['alienBases']]}, crafts "
                        f"{[(k['type'], k['id'], k['status'], k['lon'], k['lat']) for k in ag['crafts']]}")
 
@@ -528,7 +528,7 @@ class AlienPlayerGlobe:
 
     def run(self):
         self.bring_up()
-        self.stage()
+        self.place_objects()
         for row in (self.ufo_every, self.world_flags_kept, self.alien_base_every, self.no_stand_in,
                     self.xcom_base_found_reaches_alien, self.xcom_base_window, self.craft_range, self.craft_window,
                     self.site_every, self.ufo_window_same_ufo):
