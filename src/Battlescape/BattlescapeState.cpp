@@ -959,7 +959,8 @@ void BattlescapeState::blit()
 {
 	State::blit();
 	CoopBattleUi::coopGrayBottomBar(_game->getScreen()->getSurface(),
-		_icons->getX(), _icons->getY(), _icons->getWidth(), _icons->getHeight());
+		_icons->getX(), _icons->getY(), _icons->getWidth(), _icons->getHeight(),
+		_btnEndTurn->getX(), _btnEndTurn->getY(), _btnEndTurn->getWidth(), _btnEndTurn->getHeight()); // coop: END TURN keeps its colours while readied
 }
 
 /**

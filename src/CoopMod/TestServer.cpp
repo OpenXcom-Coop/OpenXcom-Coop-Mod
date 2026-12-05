@@ -15796,6 +15796,8 @@ std::string TestServer::execute(const std::string& line)
 					// gray-bottom-bar gate, model-side - the secondary check
 					// beside the screen_pixels pixel read.
 					resp["coopOffBatonGray"] = bsForBanner ? CoopBattleUi::coopOffBatonGrayActive() : false;
+					// The readied order lock (parallel mode: this machine pressed END TURN).
+					resp["coopReadyLock"] = bsForBanner ? CoopEndTurn::localSeatReadied() : false;
 					// The VANILLA warning surface's text.
 					// Every CO-OP message stays off _warning, so this asks a
 					// different question from coopWaitText above - for example the LOCAL

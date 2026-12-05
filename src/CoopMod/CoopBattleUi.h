@@ -448,8 +448,8 @@ static const unsigned int kCoopBannerDwellMs = 6000u;
 /// call with the `_icons` panel's own rect. This function decides for itself
 /// whether to act - the vanilla override itself carries no logic. Self-guarded
 /// (CoopMod, the only reader): acts only in a live coop battle,
-/// turnMode==Traditional, phase==Active, and activeSeat != localSeat; never in
-/// parallel mode, never with effect in single player. No-op (mode "off") when
+/// turnMode==Traditional, phase==Active, and activeSeat != localSeat (or the
+/// parallel-mode readied case below); never with effect in single player. No-op (mode "off") when
 /// the gate is false, or when @a surface is not an 8bpp surface.
 ///
 /// Builds/rebuilds a 256-entry lookup table lazily, from @a surface's own
@@ -457,7 +457,13 @@ static const unsigned int kCoopBannerDwellMs = 6000u;
 /// `p = LUT[p]` to every pixel of the rect (x,y,w,h), clipped to @a surface;
 /// nothing is ever restored - when the gate turns false the next frame simply
 /// draws unmodified.
-void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h);
+///
+/// The same pass also runs in parallel mode while this machine's own END TURN is
+/// pressed (CoopEndTurn::localSeatReadied()); then the keep rect
+/// (@a keepX, @a keepY, @a keepW, @a keepH: the END TURN button) is left in its
+/// own colours. The keep rect is ignored for the traditional off-baton pass.
+void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h,
+	int keepX, int keepY, int keepW, int keepH);
 
 /// Test-only introspection: TRUE exactly when
 /// coopGrayBottomBar() above would currently act (the same gate it evaluates
