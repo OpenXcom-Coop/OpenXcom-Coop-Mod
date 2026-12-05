@@ -3351,7 +3351,7 @@ void GeoscapeState::time5Seconds()
 								{
 									if (dogfight->isLocallyVisible())
 										popup(new DogfightErrorState(xcraft, tr("STR_UNABLE_TO_ENGAGE_DEPTH")));
-									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_DEPTH"), nullptr, xcraft->getId()); // coop
+									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_DEPTH"), nullptr, xcraft->getId(), xcraft->getRules()->getType()); // coop
 									dogfight->setMinimized(true);
 									dogfight->setWaitForAltitude(true);
 								}
@@ -3359,7 +3359,7 @@ void GeoscapeState::time5Seconds()
 								{
 									if (dogfight->isLocallyVisible())
 										popup(new DogfightErrorState(xcraft, tr("STR_UNABLE_TO_ENGAGE_AIRBORNE")));
-									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_AIRBORNE"), nullptr, xcraft->getId()); // coop
+									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_AIRBORNE"), nullptr, xcraft->getId(), xcraft->getRules()->getType()); // coop
 									dogfight->setMinimized(true);
 									dogfight->setWaitForPoly(true);
 								}
@@ -3610,7 +3610,8 @@ void GeoscapeState::time10Minutes()
 					if (!xcraft->getIsAutoPatrolling())
 					{
 						popup(new LowFuelState(xcraft, this));
-						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId());
+						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId(), {}, {}, false,
+							Json::Value(), Json::Value(), xcraft->getRules()->getType()); // coop: id + type name the craft
 					}
 				}
 
