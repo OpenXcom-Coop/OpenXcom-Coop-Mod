@@ -4063,7 +4063,8 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	else if (cls == "LowFuelState")
 	{
 		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
-		if (c) gs->popup(new LowFuelState(c, gs));
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
 	}
 	else if (cls == "ItemsArrivingState")
 	{

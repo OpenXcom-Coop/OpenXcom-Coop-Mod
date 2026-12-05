@@ -3609,7 +3609,10 @@ void GeoscapeState::time10Minutes()
 					xcraft->returnToBase();
 					if (!xcraft->getIsAutoPatrolling())
 					{
-						popup(new LowFuelState(xcraft, this));
+						// coop: Separate shows the notice to the craft owner only (the relay
+						// below reaches a client owner); Shared shows it on every machine.
+						if (SeparateEcon::ownsCraft(_game, xcraft))
+							popup(new LowFuelState(xcraft, this));
 						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId(), {}, {}, false,
 							Json::Value(), Json::Value(), xcraft->getRules()->getType()); // coop: id + type name the craft
 					}
