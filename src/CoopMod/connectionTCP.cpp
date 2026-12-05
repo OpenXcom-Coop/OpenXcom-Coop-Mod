@@ -9803,8 +9803,11 @@ bool coopUnitIsSpottedEnemyHere(const BattleUnit* u)
 		return false;
 	if (!isCoopBattle())
 		return u->getOriginalFaction() == FACTION_HOSTILE;
-	return (int)u->getOriginalFaction() != coopBattleAuthority().factionOf(
-		coopBattleAuthority().localSeat.load());
+	const int mine = coopBattleAuthority().factionOf(coopBattleAuthority().localSeat.load());
+	// A player-side seat lists the hostile side only, as single player does: a civilian is never a spotted enemy.
+	if (mine == (int)FACTION_PLAYER)
+		return u->getOriginalFaction() == FACTION_HOSTILE;
+	return (int)u->getOriginalFaction() != mine;
 }
 
 // the side-relative replacement for getSide() == FACTION_PLAYER at
