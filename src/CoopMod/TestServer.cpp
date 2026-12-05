@@ -15786,6 +15786,12 @@ std::string TestServer::execute(const std::string& line)
 					// the last applied tally, the same value the repaint
 					// feeds BattlescapeState::setCoopEndTurnArmed().
 					resp["coopEndTurnArmed"] = bsForBanner ? bsForBanner->getCoopEndTurnArmed() : false;
+					// The tally text's colour index, its not-ready bit, whether the END TURN
+					// button shows the pressed sprite, and a checksum of the button's pixels.
+					resp["coopEndTurnTextColor"] = bsForBanner ? bsForBanner->getCoopEndTurnTextColor() : -1;
+					resp["coopEndTurnNotReady"] = bsForBanner ? bsForBanner->getCoopEndTurnNotReady() : false;
+					resp["coopEndTurnPressedShown"] = bsForBanner ? bsForBanner->getCoopEndTurnPressedShown() : false;
+					resp["coopEndTurnButtonCrc"] = bsForBanner ? (Json::UInt)bsForBanner->getCoopEndTurnButtonCrc() : 0u;
 					// The off-baton
 					// gray-bottom-bar gate, model-side - the secondary check
 					// beside the screen_pixels pixel read.

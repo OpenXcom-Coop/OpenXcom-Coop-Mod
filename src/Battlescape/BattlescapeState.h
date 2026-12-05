@@ -98,8 +98,12 @@ private:
 	// CoopEndTurn.h (src/CoopMod). Written only by setCoopEndTurnArmed() above,
 	// read only by getCoopEndTurnArmed(): the armed bit cannot be read off
 	// BattlescapeButton (no reader, private _inverted), so this class stores
-	// the same value its own repaint feeds _btnEndTurn->toggle().
+	// the same value its own repaint of _btnEndTurn uses.
 	bool _coopEndTurnArmed;
+	// coop: true while the END TURN tally text shows in its "this player can
+	// still end the turn and has not" colour. Written only by
+	// setCoopEndTurnNotReady(); the decision lives in src/CoopMod.
+	bool _coopEndTurnNotReady;
 	Uint8 _tooltipDefaultColor;
 	Uint8 _medikitRed, _medikitGreen, _medikitBlue, _medikitOrange;
 	std::vector<State*> _popups;
@@ -292,8 +296,9 @@ public:
 	/// drives it; a text-only entry point is what lets it be driven from either
 	/// turn model.
 	void setCoopEndTurnText(const std::string &text);
-	/// coop: this machine's own END-TURN arm state - toggles the inverted button
-	/// surface (`_btnEndTurn->toggle(mine)`) and records the bit
+	/// coop: this machine's own END-TURN arm state - shows the END TURN button
+	/// pressed (TFTD inversion, else the EndTurnButtonPressed sprite) or
+	/// restores its normal pixels, and records the bit
 	/// getCoopEndTurnArmed() below reports. Its OWN entry point, never folded
 	/// into setCoopEndTurnText() above: that setter stays text-only by design,
 	/// so the armed bit gets its own.
@@ -304,8 +309,24 @@ public:
 	/// coop: read-only probe for test
 	/// introspection only - this machine's OWN seat armed per the last
 	/// applied tally, the same value the repaint feeds
-	/// setCoopEndTurnArmed()/_btnEndTurn->toggle().
+	/// setCoopEndTurnArmed().
 	bool getCoopEndTurnArmed() const;
+	/// coop: colour of the END TURN tally text. True paints it red (this
+	/// player can still end the turn and has not), false paints the indicator
+	/// green. Colour only; text and visibility stay setCoopEndTurnText()'s.
+	void setCoopEndTurnNotReady(bool notReady);
+	/// coop: read-only companion to setCoopEndTurnNotReady(), for test
+	/// introspection only.
+	bool getCoopEndTurnNotReady() const;
+	/// coop: the END TURN tally text's current colour index, for test
+	/// introspection only.
+	int getCoopEndTurnTextColor() const;
+	/// coop: true when every pixel of the END TURN button equals the
+	/// EndTurnButtonPressed sprite (false when the sprite is missing), for test
+	/// introspection only.
+	bool getCoopEndTurnPressedShown() const;
+	/// coop: checksum of the END TURN button's pixels, for test introspection only.
+	unsigned getCoopEndTurnButtonCrc() const;
 	/// Gets melee damage preview.
 	std::string getMeleeDamagePreview(BattleUnit *actor, BattleItem *weapon) const;
 	/// Handles keypresses.

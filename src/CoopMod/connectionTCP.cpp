@@ -21360,10 +21360,19 @@ static void applyTallySnapshot(int turn, const std::string& side, int count,
 		if (s == mySeat) { mine = true; break; }
 	}
 
+	// The text is red on a machine whose player can end the turn now and has
+	// not, green otherwise. Can end the turn now: this machine's seat commands a
+	// live unit on the active side and, in traditional mode, holds the baton.
+	bool canReady = coopEndTurnSeatHasLiveUnit(connectionTCP::getStaticBattle(), mySeat);
+	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional && activeSeat != mySeat)
+		canReady = false;
+	const bool notReady = canReady && !mine;
+
 	BattlescapeState* bs = coopEndTurnActiveState();
 	if (bs)
 	{
 		bs->setCoopEndTurnArmed(mine);
+		bs->setCoopEndTurnNotReady(notReady);
 		bs->setCoopEndTurnText(coopEndTurnTallyText(bs, count, needed));
 	}
 }
@@ -21379,6 +21388,7 @@ static void clearPresentationInert()
 	if (bs)
 	{
 		bs->setCoopEndTurnArmed(false);
+		bs->setCoopEndTurnNotReady(false);
 		bs->setCoopEndTurnText(std::string());
 	}
 }
