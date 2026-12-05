@@ -15749,6 +15749,23 @@ std::string TestServer::execute(const std::string& line)
 					// The live Map surface's SDL lock count on THIS machine (-1 with no live battle screen). Above 0 between
 					// frames, SDL refuses every blit of the map, so the map area stays black. Read-only.
 					resp["mapSurfaceLocked"] = (bsForInput && bsForInput->getMap()->getSurface()) ? bsForInput->getMap()->getSurface()->locked : -1;
+					// The path preview on THIS machine: Pathfinding's previewed flag and every tile that carries a
+					// preview arrow or a TU marker, as [x, y, z, arrow, tu, colour]. Read-only.
+					{
+						Json::Value pv(Json::arrayValue);
+						for (int i = 0; i < bg->getMapSizeXYZ(); ++i)
+						{
+							Tile* pt = bg->getTile(i);
+							if (!pt || (pt->getPreview() == -1 && pt->getTUMarker() == -1))
+								continue;
+							Json::Value e(Json::arrayValue);
+							e.append(pt->getPosition().x); e.append(pt->getPosition().y); e.append(pt->getPosition().z);
+							e.append(pt->getPreview()); e.append(pt->getTUMarker()); e.append(pt->getMarkerColor());
+							pv.append(e);
+						}
+						resp["previewTiles"] = pv;
+						resp["pathPreviewed"] = bg->getPathfinding() ? bg->getPathfinding()->isPathPreviewed() : false;
+					}
 					// The HIDDEN MOVEMENT screen's AI progress bar on THIS machine: its value
 					// and colour (0 until Map::refreshAIProgress ran). Read-only.
 					resp["aiProgress"] = bsForInput ? bsForInput->getMap()->getAIProgressValue() : -1;
