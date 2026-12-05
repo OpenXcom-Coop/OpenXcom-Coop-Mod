@@ -24838,6 +24838,9 @@ struct GhostReplay
 	Position toPos;
 	int fromDir = 0;
 	int toDir = 0;
+	// A walk step straight up or down: its DIR_UP / DIR_DOWN (the vertical direction vanilla's walker moves in), 0 for
+	// any other step. Such a step keeps the unit's body facing in fromDir / toDir.
+	int verticalDir = 0;
 	bool kneeledBefore = false;
 	bool kneeledAfter = false;
 	std::uint32_t seq = 0;
@@ -25407,10 +25410,11 @@ int framesForStep(const GhostReplay& g)
 /// cue whose step never reports cannot hold a unit for good.
 const std::uint32_t kLeadingHoldMs = 3000;
 
-/// Vanilla's walk phase count for @a g's step (Map.cpp: 8, 16 diagonal) and its drawn phase @a elapsed ms in.
+/// Vanilla's walk phase count for @a g's step (8, 16 diagonal, 8 straight up or down) and its drawn phase @a elapsed
+/// ms in.
 int walkEndPhase(const GhostReplay& g)
 {
-	return 8 + 8 * (g.toDir % 2);
+	return g.verticalDir ? 8 : 8 + 8 * (g.toDir % 2);
 }
 
 int walkPhaseAt(const GhostReplay& g, std::uint32_t elapsed)
@@ -27897,7 +27901,12 @@ void onEvApplied(SavedBattleGame* save, const Json::Value& ev)
 		rec.leading = kind == "walk_start";
 		rec.fromPos = CoopArbiter::coopJsonPos(payload["from"]);
 		rec.toPos = CoopArbiter::coopJsonPos(payload["to"]);
-		rec.fromDir = rec.toDir = payload.get("dir", unit->getDirection()).asInt();
+		const int stepDir = payload.get("dir", unit->getDirection()).asInt();
+		// A step straight up or down (a drop through a missing floor, a flyer's climb): vanilla's walker keeps its
+		// body facing and moves in the vertical direction DIR_UP / DIR_DOWN. As a facing it would ask the unit's
+		// sprite for frames it does not have.
+		rec.verticalDir = stepDir >= Pathfinding::DIR_UP ? stepDir : 0;
+		rec.fromDir = rec.toDir = rec.verticalDir ? unit->getDirection() : stepDir;
 		// The walk's sneak (coopOnWalkStepFinished()), and the
 		// "start moving" voice at a walk's first step - the ordering player's own, or the other player's under its
 		// footsteps option (coopWalkSoundSilenced()), never an unseen walker's.
@@ -27976,7 +27985,7 @@ static void ghostStepSounds(SavedBattleGame* save, GhostReplay& g, std::uint32_t
 	Map* map = combatLiveMap();
 	if (!save || !unit || !map)
 		return;
-	const int endphase = 8 + 8 * (g.toDir % 2); // vanilla's own value (view() below)
+	const int endphase = walkEndPhase(g); // vanilla's own value (view() below)
 	int k = g.durationMs > 0 ? (int)((float)elapsed / (float)g.durationMs * (float)endphase) : endphase;
 	if (k > endphase)
 		k = endphase;
@@ -28157,10 +28166,12 @@ bool view(const BattleUnit* u, CoopUnitDrawView* io)
 	io->pos = g.toPos;
 	io->destination = g.toPos;
 	io->lastPos = g.fromPos;
-	io->status = (int)STATUS_WALKING;
+	io->status = g.verticalDir ? (int)STATUS_FLYING : (int)STATUS_WALKING; // vanilla's own status for each step
 	io->direction = g.toDir;
+	if (g.verticalDir)
+		io->verticalDirection = g.verticalDir;
 	{
-		const int endphase = 8 + 8 * (g.toDir % 2); // vanilla's own value, Map.cpp
+		const int endphase = walkEndPhase(g); // vanilla's own value, Map.cpp
 		int wp = (int)(progress * (float)endphase);
 		if (wp >= endphase)
 			wp = endphase - 1;
