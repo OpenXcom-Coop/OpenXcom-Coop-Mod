@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -9805,15 +9806,215 @@ const char* desyncPlatform()
 #endif
 }
 
-// The build, the active mods and this player's option values, added to a report's info json as
-// `build`, `mods` ([{id, version}], load order) and `options` ({id: value}). Read from the live
-// Options, never from the log: a long session's log member is only its tail, without the startup
-// lines that name the mods, and option values are never logged. Reports are posted publicly, so
-// `options` leaves out key bindings (input only), `password` (a secret) and the folders of
-// `useOpenGLShader` (an absolute path names the user's folders; its file name stays). The options
-// registry holds no player name, address or port.
-void addReportContext(Json::Value& root)
+/// "20260803-141530". CrossPlatform::now() is dd-MM-yyyy_HH-mm-ss, which does not
+/// sort; a folder of reports wants the sortable form.
+std::string crashTimeString(const char* format)
 {
+	std::time_t t = std::time(0);
+	std::tm local;
+	std::memset(&local, 0, sizeof(local));
+	if (const std::tm* p = std::localtime(&t)) local = *p;
+	char buf[40];
+	std::memset(buf, 0, sizeof(buf));
+	if (std::strftime(buf, sizeof(buf), format, &local) == 0) return "unknown";
+	return buf;
+}
+
+// ----- keeping a public report free of personal data -----
+// Reports are attached to public GitHub issues. Every text member of a report (the values of its
+// report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
+// folder ("C:\Users\<name>", "/home/<name>", "/Users/<name>"; any drive, any case, either separator)
+// becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
+// 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
+
+bool isPathSep(char c)
+{
+	return c == '/' || c == '\\';
+}
+
+// Ends a folder name: a separator, a character Windows forbids in a user name, a quote or a control character.
+bool endsFolderName(char c)
+{
+	return isPathSep(c) || (unsigned char)c < 0x20 || std::strchr("\"'*:<>?|[];,=+", c) != nullptr;
+}
+
+bool equalsNoCase(const std::string& s, size_t at, const char* word)
+{
+	for (size_t k = 0; word[k]; ++k)
+	{
+		if (at + k >= s.size() || std::tolower((unsigned char)s[at + k]) != std::tolower((unsigned char)word[k]))
+			return false;
+	}
+	return true;
+}
+
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/Users/<name>") that starts at `at`, or 0.
+size_t homePathAt(const std::string& s, size_t at)
+{
+	size_t i = at;
+	const unsigned char prev = at > 0 ? (unsigned char)s[at - 1] : ' ';
+	if (std::isalpha((unsigned char)s[i]) && i + 1 < s.size() && s[i + 1] == ':')
+	{
+		if (std::isalnum(prev))
+			return 0;
+		i += 2;
+		if (i >= s.size() || !isPathSep(s[i]))
+			return 0;
+		while (i < s.size() && isPathSep(s[i]))
+			++i;
+		if (!equalsNoCase(s, i, "users"))
+			return 0;
+		i += 5;
+	}
+	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
+	{
+		++i;
+		if (equalsNoCase(s, i, "home"))
+			i += 4;
+		else if (equalsNoCase(s, i, "users"))
+			i += 5;
+		else
+			return 0;
+	}
+	else
+		return 0;
+	if (i >= s.size() || !isPathSep(s[i]))
+		return 0;
+	while (i < s.size() && isPathSep(s[i]))
+		++i;
+	const size_t name = i;
+	while (i < s.size() && !endsFolderName(s[i]))
+		++i;
+	return i > name ? i - at : 0;
+}
+
+// The length of an IPv4 address that starts at `at` (four fields of 0-255, not part of a longer
+// dotted number or a word such as "v1.2.3.4"), or 0. `o` gets the four fields.
+size_t ipv4At(const std::string& s, size_t at, int o[4])
+{
+	if (at > 0)
+	{
+		const unsigned char prev = (unsigned char)s[at - 1];
+		if (std::isalnum(prev) || prev == '.' || prev == '_')
+			return 0;
+	}
+	size_t i = at;
+	for (int k = 0; k < 4; ++k)
+	{
+		if (k > 0)
+		{
+			if (i >= s.size() || s[i] != '.')
+				return 0;
+			++i;
+		}
+		int digits = 0, v = 0;
+		while (i < s.size() && digits < 4 && std::isdigit((unsigned char)s[i]))
+		{
+			v = v * 10 + (s[i] - '0');
+			++i;
+			++digits;
+		}
+		if (digits == 0 || digits > 3 || v > 255)
+			return 0;
+		o[k] = v;
+	}
+	if (i < s.size())
+	{
+		const unsigned char next = (unsigned char)s[i];
+		if (std::isalnum(next) || next == '_' || (next == '.' && i + 1 < s.size() && std::isdigit((unsigned char)s[i + 1])))
+			return 0;
+	}
+	return i - at;
+}
+
+// What replaces an address: null keeps it (loopback, 0.0.0.0).
+const char* ipv4Label(const int o[4])
+{
+	if (o[0] == 127 || (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0))
+		return nullptr;
+	if (o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254))
+		return "<lan-ip>";
+	return "<ip>";
+}
+
+std::string scrubReportText(const std::string& s)
+{
+	static const char ONEDRIVE_ORG[] = "OneDrive - ";
+	const size_t oneDriveLen = sizeof(ONEDRIVE_ORG) - 1;
+	std::string out;
+	out.reserve(s.size());
+	size_t i = 0;
+	while (i < s.size())
+	{
+		const char c = s[i];
+		if (std::isalpha((unsigned char)c) || c == '/')
+		{
+			const size_t n = homePathAt(s, i);
+			if (n)
+			{
+				out += "<home>";
+				i += n;
+				size_t j = i;
+				while (j < s.size() && isPathSep(s[j]))
+					++j;
+				if (j > i && equalsNoCase(s, j, ONEDRIVE_ORG))
+				{
+					size_t end = j + oneDriveLen;
+					while (end < s.size() && !endsFolderName(s[end]))
+						++end;
+					out.append(s, i, j + oneDriveLen - i);
+					out += "<org>";
+					i = end;
+				}
+				continue;
+			}
+		}
+		else if (std::isdigit((unsigned char)c))
+		{
+			int o[4];
+			const size_t n = ipv4At(s, i, o);
+			if (n)
+			{
+				if (const char* label = ipv4Label(o))
+					out += label;
+				else
+					out.append(s, i, n);
+				i += n;
+				continue;
+			}
+		}
+		out += c;
+		++i;
+	}
+	return out;
+}
+
+void scrubReportJson(Json::Value& v)
+{
+	if (v.isString())
+		v = scrubReportText(v.asString());
+	else if (v.isArray() || v.isObject())
+	{
+		for (Json::Value::iterator it = v.begin(); it != v.end(); ++it)
+			scrubReportJson(*it);
+	}
+}
+
+// The header every report's info json shares: `schema`, `report` ("desync" | "crash"), `generated`
+// (local time), `build`, `mods` ([{id, version}], load order) and `options` ({id: value}). Each
+// report adds one object of its own (`desync` or `crash`). Read from the live Options, never from
+// the log: a long session's log member is only its tail, without the startup lines that name the
+// mods, and option values are never logged. Reports are posted publicly, so `options` leaves out
+// key bindings (input only), `password` (a secret) and the folders of `useOpenGLShader` (an
+// absolute path names the user's folders; its file name stays). The options registry holds no
+// player name, address or port.
+void addReportContext(Json::Value& root, const char* report)
+{
+	root["schema"] = 2;
+	root["report"] = report;
+	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+
 	Json::Value build(Json::objectValue);
 	build["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
 	build["engine"] = OPENXCOM_VERSION_ENGINE;
@@ -9932,26 +10133,29 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		const std::string path = dir + "desync-" + desyncTimeString() + ".zip";
 
 		Json::Value info(Json::objectValue);
-		info["bucket"] = bucket;
-		info["expect"] = expect;
-		info["got"] = got;
-		info["seq"] = seq;
-		info["kind"] = kind;
-		info["timestamp"] = desyncTimeString();
-		info["role"] = role ? role : "client"; // coop: the reporting machine's role
+		addReportContext(info, "desync");
+		Json::Value d(Json::objectValue);
+		d["bucket"] = bucket;
+		d["expect"] = expect;
+		d["got"] = got;
+		d["seq"] = seq;
+		d["kind"] = kind;
+		d["role"] = role ? role : "client"; // coop: the reporting machine's role
 		if (!peerBundlePath.empty())
-			info["peerBundlePath"] = peerBundlePath;
-		addReportContext(info);
+			d["peerBundlePath"] = peerBundlePath;
+		scrubReportJson(d);
+		info["desync"] = d;
 
 		std::vector<std::pair<std::string, std::string>> members;
 		members.push_back(std::make_pair(std::string("desync-info.json"), info.toStyledString()));
 		const std::string logTail = readLogTail(256 * 1024);
 		if (!logTail.empty())
-			members.push_back(std::make_pair(std::string("openxcom.log"), logTail));
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(logTail)));
 		// a `saveBlob` mismatch names no field by itself;
 		// this machine's own battle document goes with the report.
 		if (saveBlobYaml && !saveBlobYaml->empty())
-			members.push_back(std::make_pair(std::string("saveBlob-") + (role ? role : "client") + ".yaml", *saveBlobYaml));
+			members.push_back(std::make_pair(std::string("saveBlob-") + (role ? role : "client") + ".yaml",
+				scrubReportText(*saveBlobYaml)));
 
 		if (!writeZipArchive(path, members))
 		{
@@ -10006,9 +10210,8 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text)
 	}
 }
 
-// ===== coop: the next-launch crash reporter. The formatted time string is crashTimeString(const char*) here (this
-// file's anonymous namespace already holds a no-argument desyncTimeString()), and the zip goes through this file's
-// writeZipArchive() (the miniz heap writer). =====
+// ===== coop: the next-launch crash reporter. The formatted time string is crashTimeString(const char*) (with the
+// desync report's helpers above), and the zip goes through this file's writeZipArchive() (the miniz heap writer). =====
 namespace {
 
 // SAFETY / bounded work: the log is the only member that can grow without limit,
@@ -10021,20 +10224,6 @@ const size_t DESYNC_LOG_TAIL_BYTES = 4u * 1024u * 1024u;
 // has none, so an unwrapped one renders clipped and the player cannot find the
 // file we just asked them to send.
 const size_t DESYNC_PATH_WRAP = 44;
-
-/// "20260803-141530". CrossPlatform::now() is dd-MM-yyyy_HH-mm-ss, which does not
-/// sort; a folder of reports wants the sortable form.
-std::string crashTimeString(const char* format)
-{
-	std::time_t t = std::time(0);
-	std::tm local;
-	std::memset(&local, 0, sizeof(local));
-	if (const std::tm* p = std::localtime(&t)) local = *p;
-	char buf[40];
-	std::memset(buf, 0, sizeof(buf));
-	if (std::strftime(buf, sizeof(buf), format, &local) == 0) return "unknown";
-	return buf;
-}
 
 /// Raw byte read, tail-capped, never throwing. CrossPlatform::readFile is wrong
 /// here twice over: it opens in TEXT mode (which mangles a save's bytes on
@@ -10112,10 +10301,10 @@ std::string desyncUrlEncode(const std::string& s)
 	return out;
 }
 
-/// the crash bundle's system-info json: the build, mods and options block of the
-/// desync report (addReportContext), plus the marker echo
-/// (crash timestamp, exception code, the version recorded AT crash time, and the
-/// dump/log the crash wrote). 'build.version', the mods and the options are this
+/// the crash bundle's system-info json: the header every report shares
+/// (addReportContext), plus the `crash` object: the source, the marker echo
+/// (crash timestamp, exception code, the version recorded AT crash time) and the
+/// dump/log the crash wrote. 'build.version', the mods and the options are this
 /// launch's; 'crash.crash_version' is the version the crash was written under -
 /// normally identical, but distinct if the player updated between the crash and
 /// the next launch.
@@ -10124,21 +10313,18 @@ std::string buildCrashInfo(Game* game, const std::string& source, const std::str
 						   const std::string& exception, const std::string& timestamp)
 {
 	(void)game;
-	Json::Value root;
-	root["schema"] = 1;
-	root["report"] = "crash";
-	root["source"] = source; // "crashdump-marker" (classic) or "veh-crashlog" (issue #124)
-	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+	Json::Value root(Json::objectValue);
+	addReportContext(root, "crash");
 
-	Json::Value c;
+	Json::Value c(Json::objectValue);
+	c["source"] = source; // "crashdump-marker" (classic) or "veh-crashlog" (issue #124)
 	c["timestamp"] = timestamp;
 	c["exception"] = exception;
 	c["crash_version"] = version;
 	c["dump"] = dump;
 	c["log"] = log;
+	scrubReportJson(c);
 	root["crash"] = c;
-
-	addReportContext(root);
 	return root.toStyledString();
 }
 
@@ -10328,8 +10514,9 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 		body << "  version:   " << version << "\n";
 		body << "  exception: " << exception << "\n";
 		body << "  timestamp: " << timestamp << "\n\n";
+		// the file name only: the full path names the player's folders, and this text is posted publicly
 		body << "Please ATTACH the crash zip (do not paste it) to this issue:\n";
-		body << "  " << path << "\n\n";
+		body << "  crash-reports/" << crashBasename(path) << "\n\n";
 		body << "(auto-generated by the co-op crash reporter; dump, log + system info are in the zip)\n";
 		const std::string reportUrl = issueBase + "?title=" + desyncUrlEncode(title) +
 			"&body=" + desyncUrlEncode(body.str());
@@ -10405,7 +10592,7 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dump;
 		// One persistent openxcom.log (never truncated) carries the crash's own trace.
 		if (readTailBinary(log, DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("openxcom.log"), blob));
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read log " << log;
 
 		const std::string tsFile = timestamp.empty() ? std::string() : timestamp;
@@ -10445,9 +10632,9 @@ bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dmpPath;
 		if (!logPath.empty() && readTailBinary(logPath, DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("crash-log.txt"), blob));
+			members.push_back(std::make_pair(std::string("crash-log.txt"), scrubReportText(blob)));
 		if (readTailBinary(CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("openxcom.log"), blob));
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 
 		if (!emitCrashBundle(game, members, tsToken, exception, version, tsToken))
 			return false; // leave it unseen -> retry next launch

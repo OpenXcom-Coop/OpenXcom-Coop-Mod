@@ -888,9 +888,10 @@ Json::Value equipEndGearRecords(SavedBattleGame* save);
 int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& records);
 
 /// Minimal desync diagnostic bundle - a zip with
-/// desync-info.json (bucket/expect/got/seq/kind + timestamp, and the build,
-/// active mods and option values, read from the live Options) and a best-
-/// effort tail of openxcom.log, written to
+/// desync-info.json (the header every report shares: schema, report, generated,
+/// build, active mods and option values, read from the live Options; plus a
+/// `desync` object: bucket/expect/got/seq/kind/role) and a best-effort tail of
+/// openxcom.log, home folders and IP addresses scrubbed from every text member, written to
 /// <user folder>/desync-reports/desync-<timestamp>.zip. Small by design: this
 /// writer holds no GitHub-issue-prefill UI, crash-marker handling or forced-save
 /// capture. Best-effort:
@@ -901,7 +902,7 @@ int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& reco
 /// zip as saveBlob-client.yaml.
 /// coop: @a role ("client" | "host") names the machine in desync-info.json and the document member
 /// (`saveBlob-<role>.yaml`); a non-empty @a peerBundlePath (the host's copy of the second player's report path) rides
-/// desync-info.json as `peerBundlePath`. The defaults keep the second player's existing call unchanged.
+/// desync-info.json as `desync.peerBundlePath`. The defaults keep the second player's existing call unchanged.
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
 	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string());

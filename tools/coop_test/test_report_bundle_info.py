@@ -1,28 +1,44 @@
-"""test_report_bundle_info.py: every desync and crash report bundle carries the build version, the active mod list
-(id + version) and the player's option values in its info json, however large openxcom.log has grown (issue #251: a
+"""test_report_bundle_info.py: every desync and crash report bundle carries the same header (schema, report, generated,
+build, active mods with id + version, the player's option values) however large openxcom.log has grown (issue #251: a
 desync bundle whose log member was the last 256 KiB held no startup lines, so the reporter's mods and options were
-unknown).
+unknown), keeps its report-specific fields in one object ("desync" or "crash"), and leaves no home-folder path, account
+name or non-loopback IP address in any text member or in the notice's GitHub issue link (reports are posted publicly).
 Every machine loads the test mod Coop_JoinCheck_A2_Test (folder name != its id Coop_JoinCheck_A_Test, version "2.0")
 and sets its own battleScrollSpeed (host 11, client 13, crash game 17); the host and the crash game also set `password`
 SECRET and `useOpenGLShader` to an absolute path under the user's home folder. The expected version of each machine is
-its own "OpenXcom Version:" startup log line, read before the log is padded.
+its own "OpenXcom Version:" startup log line, read before the log is padded. PROBE is one log line holding a Windows,
+macOS and Linux home path of another account (PROBE_USER, the Windows one under "OneDrive - PROBE_ORG"), this account's
+home path in both slash forms, a public IP with a port, a LAN IP, a loopback address with a port and a 4-part version.
 Rows:
   desync  two machines (key 48848, dirs report_bundle_info_host / _client): raw.bring_up_lobby, drive_to_battlescape
-     (set_seed SEED_MAP), each log padded with PAD_BYTES (> 256 KiB) of filler lines, the client-only `set_stat
-     reactions` poke of H2 and the host's real-UI kneel of H (test_desync_notice's poke / kneel; H / H2 = the first two
-     live seat-0 player units), then wait <= W_ZIP s for one new zip in each machine's desync-reports.
+     (set_seed SEED_MAP), each log padded with PAD_BYTES (> 256 KiB) of filler lines and then PROBE, the client-only
+     `set_stat reactions` poke of H2 and the host's real-UI kneel of H (test_desync_notice's poke / kneel; H / H2 = the
+     first two live seat-0 player units), then wait <= W_ZIP s for one new zip in each machine's desync-reports.
      desync-client FIX / desync-host FIX: that machine's desync-info.json holds INFO (below) with its own option value.
-     desync-log_tail GUARD: each zip's openxcom.log is exactly the 262144-byte tail and holds no "Active mods:" line
-     (the issue's condition: the log alone cannot name the mods).
+     desync-scrub FIX: SCRUB on both zips; the host's desync.peerBundlePath starts "<home>" and ends with the client
+     zip's file name.
+     desync-notice FIX: each machine's notice (desync_dialog, polled <= W_NOTICE s) is live and its reportUrl's
+     decoded query names that machine's zip file name and holds neither home path form nor the account name.
+     desync-log_tail GUARD: each zip's openxcom.log is the 262144-byte tail (within TAIL_SLACK bytes: the scrub
+     shortens paths and addresses) and holds no "Active mods:" or "OpenXcom Version:" line (the issue's condition).
   crash   one game (dir report_bundle_info_crash): test_crash_reporter's planted crash-pending.json marker, boot to the
-     prompt, BUNDLE, wait <= W_ZIP s for the crash-reports zip. crash-info FIX: crash-info.json holds INFO.
+     prompt, PROBE appended to the log, BUNDLE, wait <= W_ZIP s for the crash-reports zip.
+     crash-info FIX: crash-info.json holds INFO.
+     crash-scrub FIX: SCRUB on the zip; crash.dump and crash.log start "<home>".
+     crash-notice FIX: as desync-notice, for the crash notice.
+  parity FIX: desync-info.json (both machines) and crash-info.json have the top-level keys COMMON plus their own report
+     object only ("desync" / "crash"), schema 2, report "desync" / "crash", generated "YYYY-MM-DD HH:MM:SS", the same
+     build keys and the same option ids; the desync object holds bucket, expect, got, seq, kind, role; the crash
+     object holds source, timestamp, exception, crash_version, dump, log.
   no_crash GUARD: no new crash_*.log in this lane's crash folder over the whole run (read after the shutdowns).
 INFO: build.version == the machine's startup version; mods holds {"id": "xcom1"} and {"id": "Coop_JoinCheck_A_Test",
 "version": "2.0"} as objects; options.battleScrollSpeed == the machine's value and options.psiStrengthEval == false
 (the display option behind #251); no `password` option and SECRET nowhere in the json; no key binding (`keyOk`,
 `keyBattleKneel`); where set, options.useOpenGLShader == the shader's file name only; the build / mods / options
 blocks hold neither the home folder path nor the planted shader folder (either slash form).
-A build without the info fails desync-client, desync-host and crash-info; desync-log_tail and no_crash pass on it.
+SCRUB: every member but crash.dmp, case-insensitive: no home path form, no account name, no PROBE_USER, no
+PROBE_ORG, no PUBLIC_IP, no LAN_IP; and PROBE's line now holds "<home>", "OneDrive - <org>", "<ip>:5000", "<lan-ip>",
+"127.0.0.1:65000" and "v1.2.3.4" (loopback and versions stay).
 EVIDENCE per row; a failed cell prints its checks. One run in the foreground, no skip path; exit 0 iff every cell
 passes, else 2.
 """
@@ -33,6 +49,7 @@ import sys
 import time
 import zipfile
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness  # noqa: E402
 import session  # noqa: E402
@@ -48,12 +65,24 @@ MOD_ID, MOD_VERSION = "Coop_JoinCheck_A_Test", "2.0"
 SCROLL = {"host": 11, "client": 13, "crash": 17}  # battleScrollSpeed per machine (default 8)
 SECRET = "bundle-info-secret-7f3a"
 HOME = os.path.expanduser("~")
+USER = os.environ.get("USERNAME") or os.environ.get("USER") or ""
 SHADER_DIR = os.path.join(HOME, "oxc-bundle-info-shaders")   # never created: the option only has to hold the path
 SHADER = os.path.join(SHADER_DIR, "Bundle.OpenGL.shader")
 PAD_BYTES = 320 * 1024                         # > the desync bundle's 256 KiB log tail
-TAIL_BYTES = 256 * 1024
-POLL, W_ZIP = 0.25, 30.0
+TAIL_BYTES, TAIL_SLACK = 256 * 1024, 2048
+POLL, W_ZIP, W_NOTICE = 0.25, 30.0, 15.0
 VERSION_RE = re.compile(r"OpenXcom Version: (.+)$")
+GENERATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+PROBE_USER, PROBE_ORG = "probeuser", "Probe Org"
+PUBLIC_IP, LAN_IP = "203.0.113.7", "192.168.1.20"
+PROBE = ("[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-probe] win C:\\Users\\%s\\OneDrive - %s\\Documents\\x.sav "
+         "mac /Users/%s/x linux /home/%s/x own %s own2 %s peer remote=%s:5000 lan %s loopback 127.0.0.1:65000 "
+         "mod v1.2.3.4\n" % (PROBE_USER, PROBE_ORG, PROBE_USER, PROBE_USER, os.path.join(HOME, "probe.sav"),
+                             HOME.replace("\\", "/").upper() + "/probe2.sav", PUBLIC_IP, LAN_IP))
+PROBE_KEEPS = ("<home>", "OneDrive - <org>", "<ip>:5000", "<lan-ip>", "127.0.0.1:65000", "v1.2.3.4")
+COMMON = {"schema", "report", "generated", "build", "mods", "options"}
+DESYNC_FIELDS = {"bucket", "expect", "got", "seq", "kind", "role"}
+CRASH_FIELDS = {"source", "timestamp", "exception", "crash_version", "dump", "log"}
 
 
 def short(e, n=400):
@@ -88,13 +117,17 @@ def startup_version(d):
     return None
 
 
-def pad_log(d):
-    """append PAD_BYTES of filler lines in one write (the game appends per line with shared access)"""
-    line = "[00-00-0000_00-00-00.000]\t[DEBUG]\t[bundle-info-pad] %s\n" % ("x" * 100)
-    blob = (line * (PAD_BYTES // len(line) + 1)).encode("ascii")
+def append_log(d, blob):
+    """one write at the end of the log (the game appends per line with shared access)"""
     with open(log_path(d), "ab") as f:
         f.write(blob)
     return os.path.getsize(log_path(d))
+
+
+def pad_log(d):
+    """PAD_BYTES of filler lines, then PROBE"""
+    line = "[00-00-0000_00-00-00.000]\t[DEBUG]\t[bundle-info-pad] %s\n" % ("x" * 100)
+    return append_log(d, (line * (PAD_BYTES // len(line) + 1) + PROBE).encode("utf-8"))
 
 
 def read_zip(p, info_name):
@@ -102,8 +135,9 @@ def read_zip(p, info_name):
     try:
         with zipfile.ZipFile(p) as zf:
             z["members"] = {i.filename: i.file_size for i in zf.infolist()}
+            z["texts"] = {n: zf.read(n).decode("utf-8", errors="replace") for n in z["members"] if n != "crash.dmp"}
             if info_name in z["members"]:
-                z["raw"] = zf.read(info_name).decode("utf-8", errors="replace")
+                z["raw"] = z["texts"][info_name]
                 z["info"] = json.loads(z["raw"])
             if "openxcom.log" in z["members"]:
                 z["log"] = zf.read("openxcom.log")
@@ -117,6 +151,16 @@ def forbidden_paths():
     for p in (HOME, SHADER_DIR):
         out.update({p, p.replace("\\", "/"), p.replace("\\", "\\\\")})
     return sorted(out)
+
+
+def home_leaks(text):
+    """the home path forms and the account name found in text (case-insensitive)"""
+    low = (text or "").lower()
+    forms = {HOME.lower(), HOME.replace("\\", "/").lower(), HOME.replace("\\", "\\\\").lower()}
+    out = [f for f in sorted(forms) if f in low]
+    if len(USER) >= 3 and USER.lower() in low:
+        out.append("account name")
+    return out
 
 
 def info_checks(z, version, scroll, shader):
@@ -145,6 +189,78 @@ def info_checks(z, version, scroll, shader):
     return all(chk.values()), ev
 
 
+def scrub_checks(z, paths):
+    """SCRUB on one zip; paths = {label: a path field of its info json that must start '<home>'} -> (ok, evidence)"""
+    texts = z.get("texts") or {}
+    leaks = {}
+    for n, t in texts.items():
+        low = t.lower()
+        found = home_leaks(t) + [w for w in (PROBE_USER, PROBE_ORG.lower(), PUBLIC_IP, LAN_IP) if w in low]
+        if found:
+            leaks[n] = found
+    probe = [ln for ln in (texts.get("openxcom.log") or "").splitlines() if "[bundle-info-probe]" in ln]
+    chk = {"zip read": "error" not in z and bool(texts), "no leak in any text member": not leaks,
+           "probe line in the log": len(probe) == 1,
+           "probe keeps": bool(probe) and all(k in probe[0] for k in PROBE_KEEPS)}
+    for label, v in paths.items():
+        chk[label + " starts <home>"] = isinstance(v, str) and v.startswith("<home>")
+    ev = {"failed": [k for k, v in chk.items() if not v], "leaks": leaks, "probe": probe[:1],
+          "paths": paths, "members": z.get("members"), "error": z.get("error")}
+    return all(chk.values()), ev
+
+
+def wait_notice(g, zip_path):
+    """desync_dialog until a live notice names zip_path's file (<= W_NOTICE s) -> the last reply"""
+    name, d, tz = os.path.basename(zip_path or ""), {}, time.time()
+    while time.time() - tz < W_NOTICE:
+        d = tcr.q(g, {"cmd": "desync_dialog"})
+        if d.get("live") is True and name and os.path.basename(d.get("zipPath") or "") == name:
+            break
+        time.sleep(POLL)
+    return d
+
+
+def url_checks(d, zip_path):
+    """the notice's reportUrl -> (ok, evidence)"""
+    url = d.get("reportUrl") or ""
+    qs = parse_qs(urlsplit(url).query)
+    text = "\n".join(v for vals in qs.values() for v in vals)
+    name = os.path.basename(zip_path or "")
+    chk = {"notice live on this zip": d.get("live") is True and bool(name)
+           and os.path.basename(d.get("zipPath") or "") == name,
+           "url has title and body": bool(qs.get("title")) and bool(qs.get("body")),
+           "body names the zip file": bool(name) and name in "".join(qs.get("body") or []),
+           "no home path or account name": not home_leaks(text)}
+    ev = {"failed": [k for k, v in chk.items() if not v], "zip": name, "leaks": home_leaks(text),
+          "body": "".join(qs.get("body") or [])[:600], "live": d.get("live"), "zipPath": d.get("zipPath"),
+          "error": d.get("error")}
+    return all(chk.values()), ev
+
+
+def parity_checks(dinfos, cinfo):
+    """parity over the desync infos (machine -> info) and the crash info -> (ok, evidence)"""
+    def keys(v):
+        return set(v) if isinstance(v, dict) else set()
+    chk = {}
+    for n, di in dinfos.items():
+        chk[n + " keys"] = keys(di) == COMMON | {"desync"}
+        chk[n + " schema / report"] = di.get("schema") == 2 and di.get("report") == "desync"
+        chk[n + " generated"] = bool(GENERATED_RE.match(str(di.get("generated"))))
+        chk[n + " desync object"] = keys(di.get("desync")) >= DESYNC_FIELDS
+        chk[n + " build keys"] = bool(keys(di.get("build"))) and keys(di.get("build")) == keys(cinfo.get("build"))
+        chk[n + " option ids"] = bool(keys(di.get("options"))) and keys(di.get("options")) == keys(cinfo.get("options"))
+    chk["crash keys"] = keys(cinfo) == COMMON | {"crash"}
+    chk["crash schema / report"] = cinfo.get("schema") == 2 and cinfo.get("report") == "crash"
+    chk["crash generated"] = bool(GENERATED_RE.match(str(cinfo.get("generated"))))
+    chk["crash object"] = keys(cinfo.get("crash")) >= CRASH_FIELDS
+    ev = {"failed": [k for k, v in chk.items() if not v],
+          "desync keys": {n: sorted(keys(di)) for n, di in dinfos.items()}, "crash keys": sorted(keys(cinfo)),
+          "desync objects": {n: sorted(keys(di.get("desync"))) for n, di in dinfos.items()},
+          "crash object": sorted(keys(cinfo.get("crash"))),
+          "generated": {**{n: di.get("generated") for n, di in dinfos.items()}, "crash": cinfo.get("generated")}}
+    return bool(dinfos) and bool(cinfo) and all(chk.values()), ev
+
+
 def cell(results, cid, kind, label, ok, ev):
     print("%s %s %s: %s%s" % ("PASS" if ok else "FAIL", cid, kind, label, "" if ok else "  (seen: %s)" % js(ev)[:1500]),
           flush=True)
@@ -156,8 +272,8 @@ def new_desync_zips(d, before):
                   if n not in before and n.endswith(".zip"))
 
 
-def row_desync(results, walls):
-    t0, cells = time.time(), ("desync-client", "desync-host", "desync-log_tail")
+def row_desync(results, walls, infos):
+    t0, cells = time.time(), ("desync-client", "desync-host", "desync-scrub", "desync-notice", "desync-log_tail")
     x = SimpleNamespace(host=None, client=None)
     try:
         x.host = GameClient("host", 1, make_user_dir(TAG + "_host", mods=[MOD], options=options_for("host")))
@@ -190,14 +306,30 @@ def row_desync(results, walls):
                                           "zips": zs, "zips s": walls["desync zips"]}), flush=True)
         read = {n: (read_zip(v[0], "desync-info.json") if len(v) == 1 else {"error": "zips %s" % v}) for n, v in zs.items()}
         for n in ("client", "host"):
+            infos[n] = read[n].get("info") or {}
             ok, ev = info_checks(read[n], ver[n], SCROLL[n], n == "host")
             cell(results, "desync-" + n, "FIX", "the %s's desync-info.json carries build.version, the mod list (id + "
                  "version), its options (battleScrollSpeed %d), none of the excluded values" % (n, SCROLL[n]), ok, ev)
+        peer = (infos["host"].get("desync") or {}).get("peerBundlePath")
+        scr = {n: scrub_checks(read[n], {"desync.peerBundlePath": peer} if n == "host" else {}) for n in ("client", "host")}
+        cz_name = os.path.basename(zs["client"][0]) if len(zs.get("client") or []) == 1 else None
+        peer_ok = isinstance(peer, str) and bool(cz_name) and peer.replace("\\", "/").endswith("/" + cz_name)
+        cell(results, "desync-scrub", "FIX", "no home path, account name, probe user / org or non-loopback IP in any "
+             "member of either zip; the probe line keeps its markers; peerBundlePath '<home>...' ends with the client "
+             "zip's name", all(ok for ok, _ in scr.values()) and peer_ok,
+             {**{n: ev for n, (_, ev) in scr.items()}, "peerBundlePath": peer, "client zip": cz_name})
+        tn = time.time()
+        urls = {gc.name: url_checks(wait_notice(gc, (zs.get(gc.name) or [None])[0]), (zs.get(gc.name) or [None])[0])
+                for gc in (x.client, x.host)}
+        walls["desync notices"] = round(time.time() - tn, 1)
+        cell(results, "desync-notice", "FIX", "each machine's notice link names its zip file and holds no home path or "
+             "account name", all(ok for ok, _ in urls.values()), {n: ev for n, (_, ev) in urls.items()})
         tails = {n: {"log bytes": len(z.get("log") or b""), "Active mods line": b"Active mods:" in (z.get("log") or b""),
                      "version line": b"OpenXcom Version:" in (z.get("log") or b"")} for n, z in read.items()}
-        cell(results, "desync-log_tail", "GUARD", "each zip's openxcom.log is the %d-byte tail without the startup lines"
-             % TAIL_BYTES, all(t["log bytes"] == TAIL_BYTES and not t["Active mods line"] and not t["version line"]
-                               for t in tails.values()), tails)
+        cell(results, "desync-log_tail", "GUARD", "each zip's openxcom.log is the %d-byte tail (+- %d) without the "
+             "startup lines" % (TAIL_BYTES, TAIL_SLACK),
+             all(abs(t["log bytes"] - TAIL_BYTES) <= TAIL_SLACK and not t["Active mods line"] and not t["version line"]
+                 for t in tails.values()), tails)
     except Exception as e:  # a WAIT or construction miss: every cell not judged FAILs
         print("CAPTURE desync: %s" % js({"error": short(e, 800), "host": tdn.listing(x.host) if x.host else None,
                                          "client": tdn.listing(x.client) if x.client else None}), flush=True)
@@ -214,8 +346,8 @@ def row_desync(results, walls):
     walls["desync"] = round(time.time() - t0, 1)
 
 
-def row_crash(results, walls):
-    t0, g = time.time(), None
+def row_crash(results, walls, infos):
+    t0, g, cells = time.time(), None, ("crash-info", "crash-scrub", "crash-notice")
     try:
         d = make_user_dir(TAG + "_crash", mods=[MOD], options=options_for("crash"))
         tcr.plant_marker(d, tcr.MARKER_TS, tcr.MARKER_EXC)
@@ -226,6 +358,7 @@ def row_crash(results, walls):
         if which != "prompt":
             raise RuntimeError("not reached: the crash prompt (settled %s, tops %s)" % (which, seq))
         ver = startup_version(d)
+        append_log(d, PROBE.encode("utf-8"))
         pe = tcr.press(g, "BUNDLE", tcr.PROMPT)
         tz = time.time()
         while time.time() - tz < W_ZIP and not tcr.zips(d):
@@ -234,13 +367,23 @@ def row_crash(results, walls):
         walls["crash zip"] = round(time.time() - tz, 1)
         print("EVIDENCE crash: %s" % js({"startup version": ver, "press": pe, "zips": zs}), flush=True)
         z = read_zip(zs[0], "crash-info.json") if len(zs) == 1 else {"error": "zips %s" % zs}
+        infos["crash"] = z.get("info") or {}
         ok, ev = info_checks(z, ver, SCROLL["crash"], True)
         cell(results, "crash-info", "FIX", "crash-info.json carries build.version, the mod list (id + version), the "
              "options (battleScrollSpeed %d), none of the excluded values" % SCROLL["crash"], ok, ev)
+        crash = infos["crash"].get("crash") or {}
+        ok, ev = scrub_checks(z, {"crash.dump": crash.get("dump"), "crash.log": crash.get("log")})
+        cell(results, "crash-scrub", "FIX", "no home path, account name, probe user / org or non-loopback IP in any "
+             "member but crash.dmp; the probe line keeps its markers; crash.dump / crash.log start '<home>'", ok, ev)
+        zp = zs[0] if len(zs) == 1 else None
+        ok, ev = url_checks(wait_notice(g, zp), zp)
+        cell(results, "crash-notice", "FIX", "the crash notice link names the zip file and holds no home path or "
+             "account name", ok, ev)
     except Exception as e:
         print("CAPTURE crash: %s" % js({"error": short(e, 800)}), flush=True)
-        if "crash-info" not in results:
-            cell(results, "crash-info", "-", "not reached", False, {"error": short(e, 300)})
+        for c in cells:
+            if c not in results:
+                cell(results, c, "-", "not reached", False, {"error": short(e, 300)})
     finally:
         if g is not None and g.proc is not None:
             try:
@@ -251,10 +394,13 @@ def row_crash(results, walls):
 
 
 def main():
-    t0, results, walls, cr0 = time.time(), {}, {}, session._crash_log_snapshot()
+    t0, results, walls, infos, cr0 = time.time(), {}, {}, {}, session._crash_log_snapshot()
     print("[test_report_bundle_info] slot %d, exe %s" % (harness.HARNESS_SLOT, harness.EXE), flush=True)
-    row_desync(results, walls)
-    row_crash(results, walls)
+    row_desync(results, walls, infos)
+    row_crash(results, walls, infos)
+    ok, ev = parity_checks({n: infos[n] for n in ("client", "host") if infos.get(n)}, infos.get("crash") or {})
+    cell(results, "parity", "FIX", "desync-info.json and crash-info.json share the header %s and differ only in their "
+         "own report object" % sorted(COMMON), ok, ev)
     new = sorted(session._crash_log_snapshot() - cr0)
     cell(results, "no_crash", "GUARD", "no new crash_*.log in this lane's crash folder over the run", not new, {"crash": new})
     failed = [c for c, ok in results.items() if not ok]
