@@ -17864,7 +17864,7 @@ void coopCueRevive(BattleUnit* unit)
 
 // ===== The ATOM walk-core hooks. See CoopArbiter.h for each one's full contract. =====
 
-bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak)
+bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak, bool strafe)
 {
 	if (!isCoopBattle() || !unit)
 		return false;
@@ -17931,6 +17931,10 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak)
 	// silence the PvP opponent's steps (coopWalkSoundSilenced()).
 	if (sneak)
 		ev["payload"]["sneak"] = true;
+	// a strafe step says so (presence-gated, additive): vanilla ends it facing the way the unit faced before it,
+	// and the applying client has no other way to know that.
+	if (strafe)
+		ev["payload"]["strafe"] = true;
 	// Per-step h:{unitsStats} is the POINT of the shape -
 	// a desync localises to the exact TILE, not to the whole walk.
 	ev["h"] = coopBuildUnitsStatsHash(save);
@@ -23273,6 +23277,10 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 
 		if (dir >= 0)
 		{
+			// A strafe step keeps the unit's facing: vanilla's UnitWalkBState sets the face direction before
+			// the step, and keepWalking() turns the unit back to it when the step completes.
+			if (payload.get("strafe", false).asBool() && dir < Pathfinding::DIR_UP)
+				unit->setFaceDirection(unit->getDirection());
 			unit->startWalking(dir, to, save);
 			unit->keepWalking(save, /*fullWalkCycle=*/false);
 			unit->keepWalking(save, /*fullWalkCycle=*/false);
@@ -23304,8 +23312,10 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		// net turret change is the same modular delta as the body's. Serialized
 		// (BattleUnit.cpp:717) and inside saveBlob, so it must be reproduced -
 		// this is the same divergence class setBodyDirectionKeepTurret() closes for turn.
+		// The body's net change is read off the unit, not off `dir`: a strafe step ends on its old facing,
+		// so its turret does not turn with the step.
 		if (dir >= 0 && dir < Pathfinding::DIR_UP && unit->getTurretType() > -1)
-			unit->setTurretDirection(((turretBefore + dir - dirBefore) % 8 + 8) % 8);
+			unit->setTurretDirection(((turretBefore + unit->getDirection() - dirBefore) % 8 + 8) % 8);
 
 		// The ABSOLUTE post-step values (`tuAfter`/`enAfter`). Absolute
 		// rather than deltas is also what makes a walk that began KNEELED
