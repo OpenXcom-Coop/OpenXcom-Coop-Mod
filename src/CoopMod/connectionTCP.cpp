@@ -11327,6 +11327,24 @@ static std::atomic<unsigned int> g_coopSpotEvsApplied{0};
 // fixed POD ring and deliberately carries none (BattlePump.h).
 static Json::Value g_coopLastWalk;
 
+// The walk records g_coopLastWalk held before a newer walk replaced it,
+// oldest first, at most COOP_RECENT_WALKS_MAX. Test introspection only
+// (`event_state.recentWalks`): an AI turn can run a zero-step walk after
+// the walk a test watches, and that walk then owns lastWalk.
+static std::vector<Json::Value> g_coopRecentWalks;
+static const size_t COOP_RECENT_WALKS_MAX = 8;
+
+/// Keeps the current lastWalk record in g_coopRecentWalks when a walk with
+/// another actionId is about to replace it.
+static void retireLastWalk(std::uint32_t nextActionId)
+{
+	if (!g_coopLastWalk.isObject() || g_coopLastWalk.get("actionId", 0u).asUInt() == nextActionId)
+		return;
+	g_coopRecentWalks.push_back(g_coopLastWalk);
+	if (g_coopRecentWalks.size() > COOP_RECENT_WALKS_MAX)
+		g_coopRecentWalks.erase(g_coopRecentWalks.begin());
+}
+
 // CLIENT-side reserve-rule counters, test introspection only.
 // `refusals` counts intents the client's OWN reserve stopped at step 1 (nothing
 // went on the wire, vanilla's own warning was raised by the very
@@ -11405,6 +11423,7 @@ static void resetCoopArbiterState()
 	g_coopHaltWalkArmed = false;
 	g_coopHaltWalkBeforeStepArmed = false;
 	g_coopLastWalk = Json::Value();
+	g_coopRecentWalks.clear();
 	g_coopWalkReserveRefusals = 0;
 	g_coopWalkCostRefusals = 0;
 	g_coopWalkReserveTruncations = 0;
@@ -13254,6 +13273,7 @@ static void beginWalkChain(BattleUnit* actor, std::uint32_t actionId,
 		if (bu)
 			g_coopWalkChain.spottedBaseline.push_back(bu->getId());
 	}
+	retireLastWalk(actionId);
 	g_coopLastWalk = Json::Value();
 }
 
@@ -13304,6 +13324,7 @@ static void publishLastWalk()
 	w["active"] = g_coopWalkChain.active;
 	w["restate"] = g_coopWalkChain.restate;
 	w["endTick"] = (Json::UInt)g_coopWalkChain.endTick;
+	retireLastWalk(g_coopWalkChain.actionId);
 	g_coopLastWalk = w;
 }
 
@@ -15845,6 +15866,14 @@ void beginAiWalk(BattleUnit* actor, SavedBattleGame* save)
 Json::Value lastWalk()
 {
 	return g_coopLastWalk;
+}
+
+Json::Value recentWalks()
+{
+	Json::Value out(Json::arrayValue);
+	for (const Json::Value& w : g_coopRecentWalks)
+		out.append(w);
+	return out;
 }
 
 Json::Value lastSpot()

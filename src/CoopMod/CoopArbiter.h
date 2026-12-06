@@ -290,6 +290,11 @@ void endChainArming(bool statesEmpty);
 /// carries no payload (BattlePump.h).
 Json::Value lastWalk();
 
+/// Test/introspection (TestServer event_state `recentWalks`): the walk
+/// records lastWalk held before a walk with another actionId replaced them,
+/// oldest first, at most 8. Empty at the start of a battle.
+Json::Value recentWalks();
+
 /// Test/introspection (TestServer event_state `lastSpot`): the most
 /// recent `spot` ev this machine EMITTED (host) or APPLIED (client), as
 /// {actionId, unit, seen:[uid...], haltStep, seq}. Null before the first spot

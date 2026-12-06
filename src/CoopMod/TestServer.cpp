@@ -9171,6 +9171,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// emit, client at apply), so a test compares the two views of the SAME
 		// walk instead of trusting one.
 		resp["lastWalk"] = CoopArbiter::lastWalk();
+		resp["recentWalks"] = CoopArbiter::recentWalks();
 		// The two walk-arm counters. `coopWalkArmEntered` is the DELIVERY PROOF
 		// a test needs now that a client ground click can legitimately
 		// be FORWARDED instead of refused (so coopLocalExecBlocked above no longer
