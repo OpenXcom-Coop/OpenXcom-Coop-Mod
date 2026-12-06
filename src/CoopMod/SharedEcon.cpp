@@ -2471,17 +2471,19 @@ Target* resolveOrderTarget(Game* game, const Json::Value& p)
 	if (!save) return nullptr;
 	std::string tt = p.get("targetType", "").asString();
 	int tid = p.get("targetId", -1).asInt();
+	// site and alien base ids are counted per marker name, so those match the marker name too
+	const std::string marker = p.get("targetMarker", "").asString();
 	if (tt == "ufo")
 	{
 		for (auto* u : *save->getUfos()) if (u->getId() == tid) return u;
 	}
 	else if (tt == "site")
 	{
-		for (auto* s : *save->getMissionSites()) if (s->getId() == tid) return s;
+		for (auto* s : *save->getMissionSites()) if (s->getId() == tid && s->getType() == marker) return s;
 	}
 	else if (tt == "abase")
 	{
-		for (auto* b : *save->getAlienBases()) if (b->getId() == tid) return b;
+		for (auto* b : *save->getAlienBases()) if (b->getId() == tid && b->getType() == marker) return b;
 	}
 	else if (tt == "xbase")
 	{
@@ -3961,10 +3963,12 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	GeoscapeState* gs = findGeoState(game);
 	if (!save || !gs) return;
 	const int id = payload.get("alienBaseId", -1).asInt();
+	// alien base ids are counted per marker name, so the marker name is matched too
+	const std::string marker = payload.get("type", "").asString();
 	AlienBase* found = nullptr;
 	for (auto* ab : *save->getAlienBases())
 	{
-		if (ab->getId() == id)
+		if (ab->getId() == id && ab->getType() == marker)
 		{
 			found = ab;
 			break;
@@ -6980,11 +6984,13 @@ void describeTarget(Game* game, Target* target, Json::Value& p)
 	{
 		p["targetType"] = "site";
 		p["targetId"] = s->getId();
+		p["targetMarker"] = s->getType(); // ids are counted per marker name
 	}
 	else if (auto* ab = dynamic_cast<AlienBase*>(target))
 	{
 		p["targetType"] = "abase";
 		p["targetId"] = ab->getId();
+		p["targetMarker"] = ab->getType(); // ids are counted per marker name
 	}
 	else if (auto* b = dynamic_cast<Base*>(target))
 	{
@@ -7633,6 +7639,7 @@ void hostAlienBaseFound(Game* game, AlienBase* alienBase)
 	if (!sharedHost(game) || !alienBase) return;
 	Json::Value p;
 	p["alienBaseId"] = alienBase->getId();
+	p["type"] = alienBase->getType(); // the marker name: ids are counted per marker name
 	p["coopId"] = alienBase->_coop_alienbase_id;
 	p["deployment"] = alienBase->getDeployment()->getType();
 	p["startMonth"] = alienBase->getStartMonth();

@@ -11175,10 +11175,9 @@ struct CoopSkillGrant
 };
 static CoopSkillGrant g_coopSkillGrant;
 
-// Purely client-side actionId -> actorId correlation. Neither
-// bt_ev's "unit" field nor bt_action_end carry both together on the wire
-// (bt_action_end has no "unit" field at all), so a client
-// that is not the acting seat still needs a way to know which unit a later
+// Purely client-side actionId -> actorId correlation, the fallback for a
+// bt_action_end whose `final` carries no "unit" (buildFinal() sets it), so a client
+// that is not the acting seat still has a way to know which unit a later
 // bt_action_end (same actionId) belongs to. Populated by
 // CoopDisplayQueue::onApplied() when it applies a bt_ev carrying a "unit"
 // payload field; consumed (and erased) when the matching bt_action_end
@@ -11366,6 +11365,24 @@ static std::atomic<unsigned int> g_coopSpotEvsApplied{0};
 // fixed POD ring and deliberately carries none (BattlePump.h).
 static Json::Value g_coopLastWalk;
 
+// The walk records g_coopLastWalk held before a newer walk replaced it,
+// oldest first, at most COOP_RECENT_WALKS_MAX. Test introspection only
+// (`event_state.recentWalks`): an AI turn can run a zero-step walk after
+// the walk a test watches, and that walk then owns lastWalk.
+static std::vector<Json::Value> g_coopRecentWalks;
+static const size_t COOP_RECENT_WALKS_MAX = 8;
+
+/// Keeps the current lastWalk record in g_coopRecentWalks when a walk with
+/// another actionId is about to replace it.
+static void retireLastWalk(std::uint32_t nextActionId)
+{
+	if (!g_coopLastWalk.isObject() || g_coopLastWalk.get("actionId", 0u).asUInt() == nextActionId)
+		return;
+	g_coopRecentWalks.push_back(g_coopLastWalk);
+	if (g_coopRecentWalks.size() > COOP_RECENT_WALKS_MAX)
+		g_coopRecentWalks.erase(g_coopRecentWalks.begin());
+}
+
 // CLIENT-side reserve-rule counters, test introspection only.
 // `refusals` counts intents the client's OWN reserve stopped at step 1 (nothing
 // went on the wire, vanilla's own warning was raised by the very
@@ -11444,6 +11461,7 @@ static void resetCoopArbiterState()
 	g_coopHaltWalkArmed = false;
 	g_coopHaltWalkBeforeStepArmed = false;
 	g_coopLastWalk = Json::Value();
+	g_coopRecentWalks.clear();
 	g_coopWalkReserveRefusals = 0;
 	g_coopWalkCostRefusals = 0;
 	g_coopWalkReserveTruncations = 0;
@@ -13041,6 +13059,9 @@ static Json::Value buildFinal(const BattleUnit* u)
 	pos["z"] = u->getPosition().z;
 
 	Json::Value final(Json::objectValue);
+	// the unit this final belongs to: the client applies it to this unit, not to the first unit the action's evs
+	// named (an attacker's own later melee hits run inside the reaction context the host opened for its target)
+	final["unit"] = u->getId();
 	final["pos"] = pos;
 	final["dir"] = u->getDirection();
 	final["tu"] = u->getTimeUnits();
@@ -13290,6 +13311,7 @@ static void beginWalkChain(BattleUnit* actor, std::uint32_t actionId,
 		if (bu)
 			g_coopWalkChain.spottedBaseline.push_back(bu->getId());
 	}
+	retireLastWalk(actionId);
 	g_coopLastWalk = Json::Value();
 }
 
@@ -13340,6 +13362,7 @@ static void publishLastWalk()
 	w["active"] = g_coopWalkChain.active;
 	w["restate"] = g_coopWalkChain.restate;
 	w["endTick"] = (Json::UInt)g_coopWalkChain.endTick;
+	retireLastWalk(g_coopWalkChain.actionId);
 	g_coopLastWalk = w;
 }
 
@@ -15881,6 +15904,14 @@ void beginAiWalk(BattleUnit* actor, SavedBattleGame* save)
 Json::Value lastWalk()
 {
 	return g_coopLastWalk;
+}
+
+Json::Value recentWalks()
+{
+	Json::Value out(Json::arrayValue);
+	for (const Json::Value& w : g_coopRecentWalks)
+		out.append(w);
+	return out;
 }
 
 Json::Value lastSpot()
@@ -23470,7 +23501,7 @@ void applyActionEndFinal(BattleUnit* unit, const Json::Value& final)
 	// "pos" is intentionally never read here - turn/kneel never move a unit;
 	// syncing position is the walk atom's job, not this applier's (see
 	// CoopApply.h's own doc comment).
-	// The `final` is {pos, dir, tu, energy, kneeled} - it
+	// The `final` is {unit, pos, dir, tu, energy, kneeled} - it
 	// carries NO turret field (buildFinal(), connectionTCP.cpp), so the
 	// turret established by this action's preceding bt_ev (turretTo) is
 	// authoritative and MUST survive this restate. Applying "dir" with plain
@@ -29107,8 +29138,8 @@ void onApplied(const Json::Value& ev)
 		const Json::Value& payload = ev["payload"];
 		if (actionId != 0 && (payload.isMember("actor") || payload.isMember("unit")))
 		{
-			// Purely client-side bookkeeping (never on the wire -
-			// bt_action_end has no "unit" field) so a LATER
+			// Purely client-side bookkeeping (never on the wire), the
+			// fallback when a LATER bt_action_end's `final` names no "unit", so that
 			// bt_action_end (same actionId) can be resolved to a unit on
 			// this machine, whether or not this machine is the one that
 			// sent the original intent.
@@ -29246,6 +29277,17 @@ void onApplied(const Json::Value& ev)
 		{
 			const Json::Value& jp = ev["path"];
 			const Json::Value& fin = ev["final"];
+			// A walk that halted before its first step applied no walk_step here, so the chain still holds an
+			// earlier action's steps. Open this walk's own empty chain, as the walk_step applier does at a new
+			// actionId, so its restate is checked against the zero steps it applied.
+			if (g_coopWalkChain.actionId != actionId)
+			{
+				const auto rec = g_coopClientActionActor.find(actionId);
+				g_coopWalkChain = CoopWalkChain();
+				g_coopWalkChain.actorId = fin.isMember("unit") ? fin["unit"].asInt()
+					: (rec != g_coopClientActionActor.end() ? rec->second : -1);
+				g_coopWalkChain.actionId = actionId;
+			}
 			bool agree = (jp.size() == g_coopWalkChain.steps.size()
 				&& g_coopWalkChain.actionId == actionId);
 			for (Json::ArrayIndex i = 0; agree && i < jp.size(); ++i)
@@ -29266,9 +29308,7 @@ void onApplied(const Json::Value& ev)
 					<< " step ev(s) this machine applied FOR actionId "
 					<< g_coopWalkChain.actionId << " (chain active=" << g_coopWalkChain.active
 					<< ", host path length " << jp.size() << ") - NOT repaired; the post-apply "
-					"hash reports it. A CHAIN ID THAT DIFFERS from the restate's means the "
-					"steps counted here belong to a DIFFERENT action and this walk executed "
-					"none of its own";
+					"hash reports it";
 			}
 			Json::Value restate(Json::objectValue);
 			restate["path"] = jp;
@@ -29283,13 +29323,20 @@ void onApplied(const Json::Value& ev)
 			CoopArbiter::publishLastWalk();
 		}
 		auto it = g_coopClientActionActor.find(actionId);
+		// The final's own `unit` (buildFinal) names the unit it belongs to. The first-ev record is the fallback: with
+		// extendedMeleeReactions an alien keeps hitting after its target's reaction is queued, and those hits run
+		// inside the reaction context the host already opened for the target, so the first unit such a context's evs
+		// name is the attacker, not the context's actor.
+		const int finalUnitId = (ev.isMember("final") && ev["final"].isMember("unit")) ? ev["final"]["unit"].asInt()
+			: (it != g_coopClientActionActor.end() ? it->second : -1);
 		if (it != g_coopClientActionActor.end())
+			g_coopClientActionActor.erase(it);
+		if (finalUnitId >= 0)
 		{
-			BattleUnit* unit = CoopIdMaps::unit(it->second);
+			BattleUnit* unit = CoopIdMaps::unit(finalUnitId);
 			CoopApply::applyActionEndFinal(unit, ev["final"]);
 			if (unit)
 				save->getTileEngine()->calculateFOV(unit); // targeted FOV refresh
-			g_coopClientActionActor.erase(it);
 		}
 		else if (ev.isMember("final")) // an actor-less `endturn` end carries no final
 		{
@@ -42522,17 +42569,19 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 
 		int mission_id = obj["mission_id"].asInt();
+		// site ids are counted per marker name: the marker and the id name the site
+		const std::string mission_type = obj.get("type", "").asString();
 
 		// issue #78: in SHARED, materialize the site immediately if the snapshot
 		// has not delivered it yet (spawn + detection in one host tick, with the
 		// host's snapshot sender frozen behind its own dialog). Same create path
-		// as the target_positions receiver; think() then matches by id and pops.
+		// as the target_positions receiver; think() then matches by marker and id and pops.
 		if (isSharedReplica() && _game->getSavedGame() && obj.isMember("rules"))
 		{
 			SavedGame* sg = _game->getSavedGame();
 			MissionSite* site = nullptr;
 			for (auto* s : *sg->getMissionSites())
-				if (s->getId() == mission_id) { site = s; break; }
+				if (s->getId() == mission_id && s->getType() == mission_type) { site = s; break; }
 			if (!site)
 			{
 				const RuleAlienMission* srule = _game->getMod()->getAlienMission(obj["rules"].asString(), false);
@@ -42551,11 +42600,15 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 					// Keep the main-thread despawn prune from eating it before the
 					// next snapshot refreshes the authoritative set.
 					std::lock_guard<std::mutex> lk(sharedLiveSiteIdsMutex);
-					sharedLiveSiteIds.insert(mission_id);
+					sharedLiveSiteIds.insert({ site->getType(), mission_id });
 				}
 			}
 		}
 
+		{
+			std::lock_guard<std::mutex> lk(sharedLiveSiteIdsMutex);
+			show_coop_mission_popup_type = mission_type;
+		}
 		show_coop_mission_popup = mission_id;
 
 	}
@@ -43902,17 +43955,19 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				}
 			}
 
-			// mission sites: create-or-update the matching real site (by real id).
+			// mission sites: create-or-update the matching real site (by marker name and
+			// real id: ids are counted per marker name, so two markers' sites can share one).
 			{
-				std::unordered_set<int> liveSiteIds;
+				std::set<std::pair<std::string, int>> liveSiteIds;
 				for (Json::ArrayIndex i = 0; i < obj["missions"].size(); i++)
 				{
 					const Json::Value& jm = obj["missions"][i];
 					int siteId = jm["id"].asInt();
-					liveSiteIds.insert(siteId);
+					const std::string siteType = jm.get("type", "").asString();
+					liveSiteIds.insert({ siteType, siteId });
 					MissionSite* site = nullptr;
 					for (auto* s : *sg->getMissionSites())
-						if (s->getId() == siteId) { site = s; break; }
+						if (s->getId() == siteId && s->getType() == siteType) { site = s; break; }
 					if (!site)
 					{
 						const RuleAlienMission* srule = _game->getMod()->getAlienMission(jm["rules"].asString(), false);
@@ -43935,7 +43990,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 					site->setSecondsRemaining(jm.isMember("time")
 						? (size_t)jm["time"].asUInt64() : (size_t)100000000);
 				}
-				// issue #78: publish the authoritative id set; sites absent from it are
+				// issue #78: publish the authoritative site set; sites absent from it are
 				// despawned on the main thread (GeoscapeState::think) - the site analog
 				// of the UFO despawn above, deferred so no open popup can be holding a
 				// dangling MissionSite*.
@@ -47537,10 +47592,12 @@ bool connectionTCP::geoMembershipChanged(const Json::Value& root)
 	// snapshot carries coop mirror ids (ufo_id / mission_id). The Shared/Separate
 	// snapshot (`shared`) carries real ids instead: UFOs by unique id - the display
 	// id is 0 for every undetected UFO - falling back to the display id for an
-	// entry without one, and mission sites by id. Reading the legacy keys there
+	// entry without one, and mission sites by marker name and id (ids are counted
+	// per marker name). Reading the legacy keys there
 	// collapsed every set to {0}, so only empty <-> non-empty transitions counted.
 	const bool shared = root.get("shared", false).asBool();
-	std::set<int> ufoIds, missionIds;
+	std::set<int> ufoIds;
+	std::set<std::pair<std::string, int>> missionIds;
 	if (root.isMember("ufos"))
 	{
 		for (const auto& u : root["ufos"])
@@ -47554,7 +47611,7 @@ bool connectionTCP::geoMembershipChanged(const Json::Value& root)
 	if (root.isMember("missions"))
 	{
 		for (const auto& m : root["missions"])
-			missionIds.insert(m[shared ? "id" : "mission_id"].asInt());
+			missionIds.insert({ m.get("type", "").asString(), m[shared ? "id" : "mission_id"].asInt() });
 	}
 	bool changed = (ufoIds != _lastGeoUfoIds) || (missionIds != _lastGeoMissionIds);
 	_lastGeoUfoIds.swap(ufoIds);

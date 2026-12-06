@@ -34,7 +34,8 @@ Rows, in order (every row runs after a failure); a cell's name is <row>-<cell>:
   Every row: <row>-common (hash_now full: every bucket EQUAL; event_state.desyncSeen false on both; 0 new crash files).
 "here(gc)" = A's battle_state units[].visibleHere on that machine, "vis(gc)" = units[].visible.
 A "path sample" = a client sample of the cycle (battle_state polled host then client every 0.25 s, one lock per
-GameClient) whose A position is a tile of the walk (the client's event_state.lastWalk steps[].to; equal to the host's).
+GameClient) whose A position is a tile of the walk (the client's event_state recentWalks + lastWalk steps[].to of A;
+equal to the host's).
 
 A build without the second player's clears fails alien_walks_into_view walk / after / list / close,
 alien_walks_out_of_view walk / after / list / close, client_turn_loses_alien-agree and side_change_clears_flag side /
@@ -265,9 +266,16 @@ def alien_cycle(host, client, seed, hold, held_read=False):
         time.sleep(hold)
     finally:
         rec["rows"], rec["errors"] = smp.stop()
-    lw = event_state(client).get("lastWalk") or {}
-    rec["path"] = [tuple((s.get("to") or {}).get(k) for k in ("x", "y", "z")) for s in (lw.get("steps") or [])
-                   if (s.get("seq") or 0) > rec["seq0"]]
+    # A's walk may be followed by a zero-step walk of its own (out of TU), which then owns lastWalk: read the
+    # steps of every recent walk record of A after seq0, in seq order.
+    es = event_state(client)
+    steps = {}
+    for w in list(es.get("recentWalks") or []) + [es.get("lastWalk") or {}]:
+        if isinstance(w, dict) and w.get("unit") == A_ID:
+            for s in w.get("steps") or []:
+                if (s.get("seq") or 0) > rec["seq0"]:
+                    steps[s.get("seq")] = s
+    rec["path"] = [tuple((steps[q].get("to") or {}).get(k) for k in ("x", "y", "z")) for q in sorted(steps)]
     rec["hev"] = evs(host, rec["seq0"])
     cam = event_state(client).get("camera") or {}
     rec["cam"] = [(m.get("seq"), m.get("reason"), m.get("visible"), m.get("onScreen")) for m in (cam.get("moves") or [])
