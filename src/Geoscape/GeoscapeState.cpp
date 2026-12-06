@@ -1743,7 +1743,7 @@ void GeoscapeState::think()
 			if (_game->getCoopMod()->isSharedReplica())
 			{
 				auto* coop = _game->getCoopMod();
-				std::unordered_set<int> live;
+				std::set<std::pair<std::string, int>> live; // marker name + id
 				bool valid = false;
 				{
 					std::lock_guard<std::mutex> lk(coop->sharedLiveSiteIdsMutex);
@@ -1755,7 +1755,7 @@ void GeoscapeState::think()
 					auto* sites = _game->getSavedGame()->getMissionSites();
 					for (auto it = sites->begin(); it != sites->end(); )
 					{
-						if (live.find((*it)->getId()) == live.end())
+						if (live.find({ (*it)->getType(), (*it)->getId() }) == live.end())
 						{
 							delete *it;
 							it = sites->erase(it);
@@ -1789,12 +1789,18 @@ void GeoscapeState::think()
 			if (_game->getCoopMod()->show_coop_mission_popup != -1)
 			{
 				// issue #78: match the EXACT site the peer detected (SHARED shares
-				// real ids), instead of popping the first detected site.
+				// real ids), instead of popping the first detected site. Ids are
+				// counted per marker name, so the marker name is matched too.
 				int wantedId = _game->getCoopMod()->show_coop_mission_popup;
+				std::string wantedType;
+				{
+					std::lock_guard<std::mutex> lk(_game->getCoopMod()->sharedLiveSiteIdsMutex);
+					wantedType = _game->getCoopMod()->show_coop_mission_popup_type;
+				}
 				MissionSite* match = nullptr;
 				for (auto &site : *_game->getSavedGame()->getMissionSites())
 				{
-					if (site->getId() == wantedId) { match = site; break; }
+					if (site->getId() == wantedId && site->getType() == wantedType) { match = site; break; }
 				}
 				if (match)
 				{
@@ -2253,6 +2259,9 @@ void GeoscapeState::think()
 				{
 					Json::Value jm;
 					jm["id"] = site->getId();
+					// the marker name: ids are counted per marker name, so the replica
+					// matches a site by both
+					jm["type"] = site->getType();
 					jm["deployment"] = site->getDeployment()->getType();
 					jm["rules"] = site->getRules()->getType();
 					jm["race"] = site->getAlienRace();

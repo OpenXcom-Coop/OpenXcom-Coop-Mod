@@ -1,0 +1,9 @@
+name: "Coop melee reaction probe"
+version: 1.0
+description: "Test-only fixture. Data only. Turns on OXCE's extendedMeleeReactions
+  (as X-Piratez does), so a soldier can counter an alien's melee attack, and makes
+  the chryssalid's claw harmless (power 1, no strength bonus) so its victim lives
+  through several hits. Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

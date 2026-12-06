@@ -4689,7 +4689,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// how many snapshots it flagged for the reliable resend.
 		Json::Value ufoIds(Json::arrayValue), missionIds(Json::arrayValue);
 		for (int id : coop->_lastGeoUfoIds) ufoIds.append(id);
-		for (int id : coop->_lastGeoMissionIds) missionIds.append(id);
+		for (const auto& site : coop->_lastGeoMissionIds) missionIds.append(site.second); // (marker name, id)
 		resp["ufoIds"] = ufoIds;
 		resp["missionIds"] = missionIds;
 		resp["changes"] = Json::UInt(coop->_geoMembershipChanges);
@@ -5260,8 +5260,11 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 			else if (req.isMember("site_id"))
 			{
+				// optional site_type (marker name): site ids are counted per marker name
 				int id = req["site_id"].asInt();
-				for (auto* ms : *sg->getMissionSites()) if (ms->getId() == id) { target = ms; break; }
+				const std::string siteType = req.get("site_type", "").asString();
+				for (auto* ms : *sg->getMissionSites())
+					if (ms->getId() == id && (siteType.empty() || ms->getType() == siteType)) { target = ms; break; }
 			}
 			else if (req.isMember("lon") && req.isMember("lat"))
 			{
@@ -14923,15 +14926,17 @@ std::string TestServer::execute(const std::string& line)
 						// craft has no replicated destination)
 						std::string destKind = "none";
 						int destId = -1;
+						std::string destType; // a site's marker name (site ids are counted per marker name)
 						if (Target* d = c->getDestination())
 						{
 							if (d == (Target*)c->getBase()) { destKind = "base"; }
 							else if (auto* u = dynamic_cast<Ufo*>(d)) { destKind = "ufo"; destId = u->getId(); }
-							else if (auto* ms = dynamic_cast<MissionSite*>(d)) { destKind = "site"; destId = ms->getId(); }
+							else if (auto* ms = dynamic_cast<MissionSite*>(d)) { destKind = "site"; destId = ms->getId(); destType = ms->getType(); }
 							else { destKind = "other"; }
 						}
 						jc["destKind"] = destKind;
 						jc["destId"] = destId;
+						jc["destType"] = destType;
 						// TEST-ONLY, pure reads: the destination craft's
 						// identity, so a row tells a partner's craft mirror from the player's own craft of the same type and id
 						if (auto* dc = dynamic_cast<Craft*>(c->getDestination()))
@@ -16963,6 +16968,13 @@ std::string TestServer::execute(const std::string& line)
 			// unknown popups surface instead of silently hanging.
 			State* top = topState<State>(_game);
 			resp["type"] = top ? typeid(*top).name() : "none";
+			// TEST-ONLY read: which site a mission-site alert shows (site ids are counted per marker name)
+			if (auto* mdTop = dynamic_cast<MissionDetectedState*>(top))
+				if (MissionSite* held = mdTop->coopHeldSite())
+				{
+					resp["siteId"] = held->getId();
+					resp["siteType"] = held->getType();
+				}
 			// Atomic "keep" list. If the caller is waiting for
 			// this popup, do NOT pop it - report it instead. Checked FIRST so no
 			// dismiss branch below can ever eat a state the harness wants to inspect.

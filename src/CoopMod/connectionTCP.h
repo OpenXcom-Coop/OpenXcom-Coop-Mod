@@ -712,10 +712,11 @@ class connectionTCP
 	// set rarely changes, so the extra reliable sends do not reintroduce the flood.
 	// The ids are the ones the snapshot's receiver keys on: coop mirror ids in the
 	// legacy mirror snapshot, real ids (UFO unique id, mission site id) in the
-	// Shared/Separate one.
+	// Shared/Separate one. A mission site is keyed by its marker name and id: ids
+	// are counted per marker name, so sites of two markers can share an id.
 	bool geoMembershipChanged(const Json::Value& root);
 	std::set<int> _lastGeoUfoIds;
-	std::set<int> _lastGeoMissionIds;
+	std::set<std::pair<std::string, int>> _lastGeoMissionIds;
 	// How many snapshots geoMembershipChanged() flagged for the reliable resend
 	// (read by the test server).
 	unsigned _geoMembershipChanges = 0;
@@ -1093,14 +1094,20 @@ class connectionTCP
 	std::atomic<int> peerFocusScreen{-1};
 
 	int show_coop_mission_popup = -1;
+	// The marker name (MissionSite::getType) of the site show_coop_mission_popup
+	// names: site ids are counted per marker name, so the id alone can match a
+	// site of another marker. Written on the packet-handler thread, so it is read
+	// and written under sharedLiveSiteIdsMutex.
+	std::string show_coop_mission_popup_type;
 
-	// issue #78: authoritative mission-site id set from the last SHARED geoscape
-	// snapshot. Written on the packet-handler thread; the actual despawn of
+	// issue #78: authoritative mission-site set from the last SHARED geoscape
+	// snapshot, keyed by marker name and id (ids are counted per marker name).
+	// Written on the packet-handler thread; the actual despawn of
 	// replica sites absent from this set happens on the main thread
 	// (GeoscapeState::think, which only runs with the geoscape on top, so no
 	// popup can be holding a dangling MissionSite*) - hence the mutex.
 	std::mutex sharedLiveSiteIdsMutex;
-	std::unordered_set<int> sharedLiveSiteIds;
+	std::set<std::pair<std::string, int>> sharedLiveSiteIds;
 	bool sharedLiveSiteIdsValid = false;
 
 	std::string show_coop_ufo_popup_type = "";
