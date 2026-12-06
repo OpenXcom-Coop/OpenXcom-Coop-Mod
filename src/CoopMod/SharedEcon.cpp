@@ -9485,9 +9485,12 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 		y = mix(y, unit->isLeftHandDisabledForReactions() ? 1 : 0);
 		y = mix(y, unit->isRightHandDisabledForReactions() ? 1 : 0);
 		y = mixSyncedTags(y, unit->coopScriptValuesRaw());
-		// captureUnit's two names (equal on both machines at battle start) - the unit's own stored name and its geoscape Soldier's
-		// raw name ("" without one) - in this function's own string mix.
-		y ^= fnv1a(unit->getName(nullptr));
+		// captureUnit's two names - the unit's own stored name and its geoscape Soldier's raw name ("" without one) - in this
+		// function's own string mix. A unit with a geoscape Soldier mixes "" for its stored name: that name is the Soldier's
+		// raw name plus a stat string each machine works out from its own Soldier record and its own player's psiStrengthEval
+		// option (BattleUnit's constructor, Soldier::getName(true)), display text the battle data does not carry, so the two
+		// machines can legitimately differ there. The raw name below is the synced part.
+		y ^= fnv1a(unit->getGeoscapeSoldier() ? std::string() : unit->getName(nullptr));
 		y *= FNV_PRIME;
 		y ^= fnv1a(unit->getGeoscapeSoldier() ? unit->getGeoscapeSoldier()->getName(false) : std::string());
 		y *= FNV_PRIME;
