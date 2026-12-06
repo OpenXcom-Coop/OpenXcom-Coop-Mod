@@ -3996,16 +3996,18 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 // is invisible to the clients. Rather than a bespoke shared_cmd per dialog, the host
 // broadcasts ONE `alert` command naming the dialog class plus the ids/rule names needed to
 // rebuild it, and this replica-only applier reconstructs and pops the real dialog.
-// payload: { cls, msg, craftId, baseIdx, names[], ids[], flag }
+// payload: { cls, msg, craftId, craftType, baseIdx, names[], ids[], flag }
 //
 // Only informational dialogs belong here - anything that also MUTATES the shared world
 // (base defense, alien base spawns) needs real state mirroring, not just a popup.
-static Craft* alertCraft(Game* game, int craftId)
+// Craft ids count per craft type (SKYRANGER-1 and INTERCEPTOR-1 share id 1), so the
+// craft is matched by type and id. An empty type (an older host) matches by id only.
+static Craft* alertCraft(Game* game, int craftId, const std::string& craftType)
 {
 	if (craftId < 0 || !game->getSavedGame()) return nullptr;
 	for (auto* b : *game->getSavedGame()->getBases())
 		for (auto* c : *b->getCrafts())
-			if (c->getId() == craftId) return c;
+			if (c->getId() == craftId && (craftType.empty() || c->getRules()->getType() == craftType)) return c;
 	return nullptr;
 }
 
@@ -4055,13 +4057,14 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "DogfightErrorState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
 		if (c) gs->popup(new DogfightErrorState(c, msg));
 	}
 	else if (cls == "LowFuelState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
-		if (c) gs->popup(new LowFuelState(c, gs));
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
 	}
 	else if (cls == "ItemsArrivingState")
 	{
@@ -7716,13 +7719,15 @@ std::string textRender(Game* game, const Json::Value& node)
 
 void hostAlert(Game* game, const std::string& cls, const std::string& msg,
                Base* base, int craftId, const std::vector<std::string>& names,
-               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text)
+               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text,
+               const std::string& craftType)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
 	p["cls"] = cls;
 	p["msg"] = msg;
 	p["craftId"] = craftId;
+	if (!craftType.empty()) p["craftType"] = craftType;
 	p["flag"] = flag;
 	Json::Value jn(Json::arrayValue);
 	for (const auto& n : names) jn.append(n);
@@ -7736,9 +7741,10 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg,
 	submitLocalCmd(game, "alert", base ? baseIndex(game, base) : 0, p);
 }
 
-void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId)
+void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId,
+                   const std::string& craftType)
 {
-	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text);
+	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text, craftType);
 }
 
 // ---- geo_event - the host side ------------------------------------------------------------

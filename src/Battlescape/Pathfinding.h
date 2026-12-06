@@ -53,6 +53,11 @@ private:
 	bool _ctrlUsed = false;
 	bool _altUsed = false;
 	PathfindingCost _totalTUCost;
+	// coop: the tiles the shown preview marked. The co-op host runs the partner's walk
+	// orders through this same pathfinder, which replaces _path and _unit while the
+	// local player's preview is on screen, so removal clears these tiles instead of
+	// re-walking _path.
+	std::vector<Position> _previewMarked;
 
 	/// Gets the node at certain position.
 	PathfindingNode *getNode(Position pos);

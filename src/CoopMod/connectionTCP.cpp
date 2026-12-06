@@ -9761,7 +9761,9 @@ bool coopMayCommand(const BattleUnit* u, const SavedBattleGame* s)
 	return coopBattleAuthority().commandsUnit(u)
 		&& coopBattleAuthority().mySideActive(s)
 		&& (coopBattleAuthority().turnMode.load() != CoopTurnMode::Traditional
-			|| coopBattleAuthority().activeSeat.load() == coopBattleAuthority().localSeat.load());
+			|| coopBattleAuthority().activeSeat.load() == coopBattleAuthority().localSeat.load())
+		// coop: a player who has pressed END TURN in parallel mode gives no orders until they press it again.
+		&& !CoopEndTurn::localSeatReadied();
 }
 
 // The three PRESENTATION-ONLY read helpers. Safety argument:
@@ -9803,8 +9805,11 @@ bool coopUnitIsSpottedEnemyHere(const BattleUnit* u)
 		return false;
 	if (!isCoopBattle())
 		return u->getOriginalFaction() == FACTION_HOSTILE;
-	return (int)u->getOriginalFaction() != coopBattleAuthority().factionOf(
-		coopBattleAuthority().localSeat.load());
+	const int mine = coopBattleAuthority().factionOf(coopBattleAuthority().localSeat.load());
+	// A player-side seat lists the hostile side only, as single player does: a civilian is never a spotted enemy.
+	if (mine == (int)FACTION_PLAYER)
+		return u->getOriginalFaction() == FACTION_HOSTILE;
+	return (int)u->getOriginalFaction() != mine;
 }
 
 // the side-relative replacement for getSide() == FACTION_PLAYER at
@@ -10315,6 +10320,17 @@ static bool coopBatonTermIsTheFailure(const BattleUnit* u, const SavedBattleGame
 		&& coopBattleAuthority().mySideActive(s);
 }
 
+// The parallel-mode twin of coopBatonTermIsTheFailure(): true exactly when this
+// machine's pressed END TURN is the sole reason coopMayCommand() fails, so the
+// refusal sites show the "press END TURN again" text only for that case.
+static bool coopReadyTermIsTheFailure(const BattleUnit* u, const SavedBattleGame* s)
+{
+	return isCoopBattle()
+		&& CoopEndTurn::localSeatReadied()
+		&& coopBattleAuthority().commandsUnit(u)
+		&& coopBattleAuthority().mySideActive(s);
+}
+
 // the think() guard - see
 // BattleAuthority.h's own doc comment for the full rationale. Self-guarded
 // like isCoopBattle()/coopMayCommand() (false outside an active coop battle),
@@ -10481,6 +10497,22 @@ bool coopRefuseIfNotMayCommand(const BattleUnit* u, const SavedBattleGame* s)
 		CoopBattleUi::showDeny("not_your_go");
 		g_coopLocalExecBlocked.fetch_add(1);
 	}
+	else if (coopReadyTermIsTheFailure(u, s))
+	{
+		CoopBattleUi::showDeny("ready_wait");
+		g_coopLocalExecBlocked.fetch_add(1);
+	}
+	return true;
+}
+
+// Shows the readied refusal and counts it as a blocked local order. True when it
+// did, so a caller refuses only that case and keeps its own path for the rest.
+bool coopRefuseIfReadied(const BattleUnit* u, const SavedBattleGame* s)
+{
+	if (!coopReadyTermIsTheFailure(u, s))
+		return false;
+	CoopBattleUi::showDeny("ready_wait");
+	g_coopLocalExecBlocked.fetch_add(1);
 	return true;
 }
 
@@ -10513,6 +10545,8 @@ bool coopBlockLocalExecution(const BattleUnit* u, const SavedBattleGame* s)
 		// reached on a client.
 		if (coopBatonTermIsTheFailure(u, s))
 			CoopBattleUi::showDeny("not_your_go");
+		else if (coopReadyTermIsTheFailure(u, s))
+			CoopBattleUi::showDeny("ready_wait");
 		g_coopLocalExecBlocked.fetch_add(1);
 		return true;
 	}
@@ -10527,6 +10561,8 @@ bool coopBlockLocalExecution(const BattleUnit* u, const SavedBattleGame* s)
 		// above never fires on the host).
 		if (coopBatonTermIsTheFailure(u, s))
 			CoopBattleUi::showDeny("not_your_go");
+		else if (coopReadyTermIsTheFailure(u, s))
+			CoopBattleUi::showDeny("ready_wait");
 		g_coopLocalExecBlocked.fetch_add(1);
 		return true;
 	}
@@ -10653,6 +10689,8 @@ bool coopBlockWalkArm(const BattleUnit* u, const SavedBattleGame* s)
 		// two sites above - not doubled, this is the walk arm's OWN refusal.
 		if (coopBatonTermIsTheFailure(u, s))
 			CoopBattleUi::showDeny("not_your_go");
+		else if (coopReadyTermIsTheFailure(u, s))
+			CoopBattleUi::showDeny("ready_wait");
 		g_coopLocalExecBlocked.fetch_add(1);
 		return true;
 	}
@@ -18742,7 +18780,7 @@ bool coopInterceptReactionHands(BattleUnit* unit, SavedBattleGame* save, bool ri
 		// The baton at the execution point; then Control::HandReaction's own HOST
 		// term - the ownership refusal (STR_COOP_DENY_NOT_YOUR_UNIT). The host's own
 		// toggle stays unwrapped and rides the next emission.
-		if (coopBatonTermIsTheFailure(unit, save))
+		if (coopBatonTermIsTheFailure(unit, save) || coopReadyTermIsTheFailure(unit, save))
 		{
 			coopRefuseIfNotMayCommand(unit, save);
 			return true;
@@ -18792,6 +18830,11 @@ static int coopInvGuardHead(Inventory* inv, BattleUnit* unit, BattleItem* item, 
 		if (coopBatonTermIsTheFailure(unit, save))
 		{
 			CoopArbiter::coopInvShowLine(inv, CoopBattleUi::inventoryLineText("not_your_go"));
+			g_coopLocalExecBlocked.fetch_add(1);
+		}
+		else if (coopReadyTermIsTheFailure(unit, save))
+		{
+			CoopArbiter::coopInvShowLine(inv, CoopBattleUi::inventoryLineText("ready_wait"));
 			g_coopLocalExecBlocked.fetch_add(1);
 		}
 		coopInvNoteGuard(site, op, "baton", item, unit);
@@ -21191,6 +21234,18 @@ static BattlescapeState* coopEndTurnActiveState()
 	return connectionTCP::isBattlescapeStateLive(bs) ? bs : nullptr;
 }
 
+// Reads the same flag that paints this machine's END TURN button as pressed, so
+// the order lock and the pressed button always agree: a client locks and unlocks
+// on its own press without waiting for the host, and a side end or a battle reset
+// (clearPresentationInert()) un-arms both at once.
+bool localSeatReadied()
+{
+	if (!isCoopBattle() || coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional)
+		return false;
+	BattlescapeState* bs = coopEndTurnActiveState();
+	return bs && bs->getCoopEndTurnArmed();
+}
+
 // ----- the LIVE-seat predicate -----
 
 // The CONNECTED half. Classic co-op has two seats: the host (seat 0) is this
@@ -21361,10 +21416,19 @@ static void applyTallySnapshot(int turn, const std::string& side, int count,
 		if (s == mySeat) { mine = true; break; }
 	}
 
+	// The text is red on a machine whose player can end the turn now and has
+	// not, green otherwise. Can end the turn now: this machine's seat commands a
+	// live unit on the active side and, in traditional mode, holds the baton.
+	bool canReady = coopEndTurnSeatHasLiveUnit(connectionTCP::getStaticBattle(), mySeat);
+	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional && activeSeat != mySeat)
+		canReady = false;
+	const bool notReady = canReady && !mine;
+
 	BattlescapeState* bs = coopEndTurnActiveState();
 	if (bs)
 	{
 		bs->setCoopEndTurnArmed(mine);
+		bs->setCoopEndTurnNotReady(notReady);
 		bs->setCoopEndTurnText(coopEndTurnTallyText(bs, count, needed));
 	}
 }
@@ -21380,6 +21444,7 @@ static void clearPresentationInert()
 	if (bs)
 	{
 		bs->setCoopEndTurnArmed(false);
+		bs->setCoopEndTurnNotReady(false);
 		bs->setCoopEndTurnText(std::string());
 	}
 }
@@ -29370,6 +29435,9 @@ const ReasonStrEntry kReasonStrTable[] =
 	// client-side check, and the host's wire deny
 	// for an off-baton intent (CoopArbiter::onIntent).
 	{ "not_your_go",       "STR_COOP_DENY_NOT_YOUR_GO" },
+	// The parallel-mode refusal for a player who has pressed END TURN - LOCAL
+	// only: an order given before the press still runs on the host.
+	{ "ready_wait",        "STR_COOP_DENY_READY_WAIT" },
 	// The combat admission's denies - one wire enum per VANILLA text,
 	// rendered with vanilla's own key (what a solo player reads for the same
 	// refusal); the one reason vanilla has no text for gets a coop key.
@@ -29864,7 +29932,9 @@ bool refuseControl(Control c, const BattleUnit* u, const SavedBattleGame* s)
 	// rather than duplicated.
 	if (u && !coopMayCommand(u, s))
 	{
-		showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
+		// coop: a pressed END TURN gets its own text (see coopRefuseIfReadied()).
+		if (!coopRefuseIfReadied(u, s))
+			showRefusalKey("STR_COOP_DENY_NOT_YOUR_UNIT");
 		return true;
 	}
 
@@ -30059,6 +30129,17 @@ void tick()
 	//    (see the header): they explain an absence / a halt, not a press.
 	if (g_bannerClass == BannerClass::Terminal
 		&& SDL_GetTicks() - g_bannerTick >= kCoopBannerDwellMs)
+	{
+		setBanner(bs, std::string(), BannerClass::None);
+	}
+
+	// The "press END TURN again" refusal goes as soon as this player is no longer
+	// readied - an un-press, a side end or a battle reset - so it never asks for a
+	// press the player has already made. Only on a live screen: after a disconnect
+	// this pointer outlives the closed BattlescapeState until the battle is torn down.
+	if (g_bannerClass == BannerClass::Terminal && connectionTCP::isBattlescapeStateLive(bs) && bs->getGame()
+		&& !CoopEndTurn::localSeatReadied()
+		&& bs->getCoopWaitText() == std::string(bs->getGame()->getLanguage()->getString("STR_COOP_DENY_READY_WAIT")))
 	{
 		setBanner(bs, std::string(), BannerClass::None);
 	}
@@ -30527,8 +30608,9 @@ static void clearSpectatorNotice()
 // ---------------------------------------------------------------------------
 // The off-baton gray bottom
 // bar. See CoopBattleUi.h's own doc comments for the contract; nothing here
-// is reachable outside a live traditional-mode coop battle (coopOffBatonGrayActive()
-// is the ONE gate, read by both the pass below and the test probe).
+// is reachable outside a live coop battle (coopOffBatonGrayActive() is the
+// traditional gate, read by both the pass below and the test probe; the pass
+// also runs while CoopEndTurn::localSeatReadied() in parallel mode).
 // ---------------------------------------------------------------------------
 
 bool coopOffBatonGrayActive()
@@ -30560,12 +30642,18 @@ std::string coopGrayBottomBarMode()
 	return g_grayLastMode;
 }
 
-void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h)
+void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h,
+	int keepX, int keepY, int keepW, int keepH)
 {
-	// Gate: CoopMod is the ONLY reader. Never in parallel mode, never with
-	// effect in single player (coopOffBatonGrayActive() is false in both).
-	// Also requires an 8bpp surface.
-	if (!surface || !coopOffBatonGrayActive() || surface->format->BitsPerPixel != 8)
+	// Gate: CoopMod is the ONLY reader. Acts off the baton in traditional mode,
+	// and in parallel mode while this machine's END TURN is pressed; then the
+	// keep rect (the END TURN button) stays in its own colours. Never with effect
+	// in single player (both terms are false there). Also requires an 8bpp surface.
+	const bool offBaton = coopOffBatonGrayActive();
+	const bool readied = !offBaton && CoopEndTurn::localSeatReadied();
+	if (!readied)
+		keepW = keepH = 0;
+	if (!surface || !(offBaton || readied) || surface->format->BitsPerPixel != 8)
 	{
 		g_grayLastMode = "off";
 		return;
@@ -30671,8 +30759,13 @@ void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h)
 		for (int py = y0; py < y1; ++py)
 		{
 			Uint8* row = pixels + (std::size_t)py * surface->pitch;
+			const bool keepRow = py >= keepY && py < keepY + keepH;
 			for (int px = x0; px < x1; ++px)
+			{
+				if (keepRow && px >= keepX && px < keepX + keepW)
+					continue;
 				row[px] = g_grayLut[row[px]];
+			}
 		}
 
 		if (mustLock)
@@ -30887,7 +30980,8 @@ void reset()
 
 bool quickModeAllowed(const SavedBattleGame* s)
 {
-	return !isCoopBattle() || (coopSideIsMine(s) && !CoopBattleUi::coopOffBatonGrayActive());
+	return !isCoopBattle() || (coopSideIsMine(s) && !CoopBattleUi::coopOffBatonGrayActive()
+		&& !CoopEndTurn::localSeatReadied());
 }
 
 void noteQuickModeIgnored()

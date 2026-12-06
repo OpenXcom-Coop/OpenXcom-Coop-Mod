@@ -2360,6 +2360,7 @@ void BattlescapeGame::secondaryAction(Position pos)
 	BattleUnit* selected = _save->getSelectedUnit();
 	if (!coopMayCommand(selected, _save))
 	{
+		coopRefuseIfReadied(selected, _save); // coop: the "press END TURN again" text while readied
 		return;
 	}
 
