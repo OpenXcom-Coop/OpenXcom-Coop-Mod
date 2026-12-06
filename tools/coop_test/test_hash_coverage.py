@@ -129,9 +129,9 @@ def neg(b, ctx):
 
 
 # One row per delta field that no legacy bucket covers:
-# (row, class, target, field, value from `before`). Targets: "H" (unit H), "door"
-# (the Lightning door tile), "node", "weapon" (A's pistol), "fuse" (H2's
-# primed grenade), "battle".
+# (row, class, target, field, value from `before`). Targets: "H" (unit H), "A"
+# (alien A), "door" (the Lightning door tile), "node", "weapon" (A's pistol),
+# "fuse" (H2's primed grenade), "battle".
 FIELD_ROWS = (
     ("unit.onTile", "unit", "H", "onTile", neg),
     ("unit.dir", "unit", "H", "dir", lambda b, c: (b + 1) % 8),
@@ -174,10 +174,10 @@ FIELD_ROWS = (
     ("battle.reinforcementsMemory", "battle", "battle", "reinforcementsMemory",
      lambda b, c: dict(b, **{WAVE_KEY: (b.get(WAVE_KEY) or 0) + 1})),
     ("unit.specialWeapons", "unit", "H", "specialWeapons", lambda b, c: list(b) + [A_WEAPON]),
-    # H's own stored name (the delta's `name`, BattleUnit::setName) and its geoscape Soldier's raw name (the
-    # delta's `rawName`, Soldier::setName), each poked to its value + "x". Both names are equal on both
-    # machines at battle start, so `synced` hashes them.
-    ("unit.name", "unit", "H", "name", lambda b, c: b + "x"),
+    # A's own stored name (the delta's `name`, BattleUnit::setName) and H's geoscape Soldier's raw name (the
+    # delta's `rawName`, Soldier::setName), each poked to its value + "x". `synced` hashes the stored name only
+    # for a unit without a geoscape Soldier (A): a soldier's stored name carries each machine's own stat string.
+    ("unit.name", "unit", "A", "name", lambda b, c: b + "x"),
     ("unit.rawName", "unit", "H", "rawName", lambda b, c: b + "x"),
     # The seat tag the gift order ships in the delta (`seat`, BattleUnit::setCoopSeat), poked from H's seat 0
     # to 1.
@@ -205,7 +205,7 @@ def host_synced(host):
 
 
 def target_of(target, ctx):
-    return {"H": {"id": H_ID}, "door": {"i": ctx["doorIndex"]}, "node": {"id": NODE_ID},
+    return {"H": {"id": H_ID}, "A": {"id": A_ID}, "door": {"i": ctx["doorIndex"]}, "node": {"id": NODE_ID},
             "weapon": {"id": A_WEAPON}, "fuse": {"id": ctx["fuseItemId"]}, "battle": {}}[target]
 
 

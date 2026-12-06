@@ -7864,7 +7864,8 @@ static void coopFieldPoke(const Mod* mod, SavedBattleGame* bg, const Json::Value
 		}
 		else if (field == "name")
 		{
-			// The unit's own stored name (hashed: both machines hold equal names), the delta's `name`, with BattleUnit::setName.
+			// The unit's own stored name (hashed only for a unit without a geoscape Soldier: a soldier's carries this machine's
+			// stat string), the delta's `name`, with BattleUnit::setName.
 			read = [u]() { return Json::Value(u->getName(nullptr)); };
 			write = [u](const Json::Value& v) { u->setName(v.asString()); return std::string(); };
 		}

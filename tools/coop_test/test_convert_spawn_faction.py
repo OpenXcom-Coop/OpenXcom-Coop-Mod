@@ -131,7 +131,9 @@ def unit_row(u):
     y = _mix(y, _b(u["reactOffLeft"]))
     y = _mix(y, _b(u["reactOffRight"]))
     y = _mix_tags(y, u["tags"])
-    y = _mix_str(y, u["name"])
+    # a unit with a geoscape Soldier mixes "" for its stored name (it carries this machine's stat string); the census has no
+    # Soldier flag, and rawName is "" exactly for the units without one (every Soldier of this battle has a name)
+    y = _mix_str(y, "" if u["rawName"] else u["name"])
     y = _mix_str(y, u["rawName"])
     y = _mix(y, u["seat"])  # the seat tag, right after the two names (SharedEcon.cpp computeBattleHashes)
     spec = sorted(u["specialWeapons"])

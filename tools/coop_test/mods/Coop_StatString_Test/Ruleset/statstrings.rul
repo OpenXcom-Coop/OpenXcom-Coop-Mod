@@ -1,0 +1,5 @@
+# Every soldier whose psi strength is shown (psi skill above 0, or the
+# psiStrengthEval option on and the psi research done) gets "/x".
+statStrings:
+  - string: "x"
+    psiStrength: [~, ~]
