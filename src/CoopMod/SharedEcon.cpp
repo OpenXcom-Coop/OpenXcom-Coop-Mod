@@ -9788,6 +9788,76 @@ std::string desyncTimeString()
 	return std::string(buf);
 }
 
+const char* desyncPlatform()
+{
+#ifdef _WIN64
+	return "Windows 64 bit";
+#elif defined(_WIN32)
+	return "Windows 32 bit";
+#elif defined(__APPLE__)
+	return "OSX";
+#elif defined(__ANDROID_API__)
+	return "Android";
+#elif defined(__linux__)
+	return "Linux";
+#else
+	return "Unix-like";
+#endif
+}
+
+// The build, the active mods and this player's option values, added to a report's info json as
+// `build`, `mods` ([{id, version}], load order) and `options` ({id: value}). Read from the live
+// Options, never from the log: a long session's log member is only its tail, without the startup
+// lines that name the mods, and option values are never logged. Reports are posted publicly, so
+// `options` leaves out key bindings (input only), `password` (a secret) and the folders of
+// `useOpenGLShader` (an absolute path names the user's folders; its file name stays). The options
+// registry holds no player name, address or port.
+void addReportContext(Json::Value& root)
+{
+	Json::Value build(Json::objectValue);
+	build["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
+	build["engine"] = OPENXCOM_VERSION_ENGINE;
+	build["oxce"] = OPENXCOM_VERSION_OXCE;
+	build["platform"] = desyncPlatform();
+	root["build"] = build;
+
+	Json::Value mods(Json::arrayValue);
+	for (const ModInfo* mi : Options::getActiveMods())
+	{
+		if (!mi)
+			continue;
+		Json::Value m(Json::objectValue);
+		m["id"] = mi->getId();
+		m["version"] = mi->getVersion();
+		mods.append(m);
+	}
+	root["mods"] = mods;
+
+	Json::Value opts(Json::objectValue);
+	for (const OptionInfo& oi : Options::getOptionInfo())
+	{
+		const std::string& id = oi.id();
+		if (id == "password")
+			continue;
+		if (oi.type() == OPTION_BOOL)
+			opts[id] = *oi.asBool();
+		else if (oi.type() == OPTION_INT)
+			opts[id] = *oi.asInt();
+		else if (oi.type() == OPTION_STRING)
+		{
+			std::string value = *oi.asString();
+			if (id == "useOpenGLShader")
+			{
+				const size_t cut = value.find_last_of("/\\");
+				if (cut != std::string::npos)
+					value = value.substr(cut + 1);
+			}
+			opts[id] = value;
+		}
+	}
+	root["options"] = opts;
+}
+
 // Best-effort, never throws: a capped tail of the log file, or an empty
 // string if unreadable. Plain ifstream (binary) - no new SDL dependency for
 // a 2-3 member bundle.
@@ -9871,6 +9941,7 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		info["role"] = role ? role : "client"; // coop: the reporting machine's role
 		if (!peerBundlePath.empty())
 			info["peerBundlePath"] = peerBundlePath;
+		addReportContext(info);
 
 		std::vector<std::pair<std::string, std::string>> members;
 		members.push_back(std::make_pair(std::string("desync-info.json"), info.toStyledString()));
@@ -9965,23 +10036,6 @@ std::string crashTimeString(const char* format)
 	return buf;
 }
 
-const char* desyncPlatform()
-{
-#ifdef _WIN64
-	return "Windows 64 bit";
-#elif defined(_WIN32)
-	return "Windows 32 bit";
-#elif defined(__APPLE__)
-	return "OSX";
-#elif defined(__ANDROID_API__)
-	return "Android";
-#elif defined(__linux__)
-	return "Linux";
-#else
-	return "Unix-like";
-#endif
-}
-
 /// Raw byte read, tail-capped, never throwing. CrossPlatform::readFile is wrong
 /// here twice over: it opens in TEXT mode (which mangles a save's bytes on
 /// Windows) and it THROWS on a missing file - a missing member has to degrade to
@@ -10058,12 +10112,13 @@ std::string desyncUrlEncode(const std::string& s)
 	return out;
 }
 
-/// the crash bundle's system-info json. Mirrors buildDesyncInfo's build +
-/// mods block (the same json builder), plus the marker echo
+/// the crash bundle's system-info json: the build, mods and options block of the
+/// desync report (addReportContext), plus the marker echo
 /// (crash timestamp, exception code, the version recorded AT crash time, and the
-/// dump/log the crash wrote). 'build.version' is the version NOW; 'crash.crash_version'
-/// is the version the crash was written under - normally identical, but distinct if
-/// the player updated between the crash and the next launch.
+/// dump/log the crash wrote). 'build.version', the mods and the options are this
+/// launch's; 'crash.crash_version' is the version the crash was written under -
+/// normally identical, but distinct if the player updated between the crash and
+/// the next launch.
 std::string buildCrashInfo(Game* game, const std::string& source, const std::string& dump,
 						   const std::string& log, const std::string& version,
 						   const std::string& exception, const std::string& timestamp)
@@ -10083,19 +10138,7 @@ std::string buildCrashInfo(Game* game, const std::string& source, const std::str
 	c["log"] = log;
 	root["crash"] = c;
 
-	Json::Value v;
-	v["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
-	v["engine"] = OPENXCOM_VERSION_ENGINE;
-	v["oxce"] = OPENXCOM_VERSION_OXCE;
-	v["platform"] = desyncPlatform();
-	root["build"] = v;
-
-	Json::Value mods(Json::arrayValue);
-	for (const ModInfo* mi : Options::getActiveMods())
-	{
-		if (mi) mods.append(mi->getId() + " ver: " + mi->getVersion());
-	}
-	root["mods"] = mods;
+	addReportContext(root);
 	return root.toStyledString();
 }
 

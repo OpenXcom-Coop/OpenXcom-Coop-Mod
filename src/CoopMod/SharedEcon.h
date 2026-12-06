@@ -888,7 +888,8 @@ Json::Value equipEndGearRecords(SavedBattleGame* save);
 int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& records);
 
 /// Minimal desync diagnostic bundle - a zip with
-/// desync-info.json (bucket/expect/got/seq/kind + timestamp) and a best-
+/// desync-info.json (bucket/expect/got/seq/kind + timestamp, and the build,
+/// active mods and option values, read from the live Options) and a best-
 /// effort tail of openxcom.log, written to
 /// <user folder>/desync-reports/desync-<timestamp>.zip. Small by design: this
 /// writer holds no GitHub-issue-prefill UI, crash-marker handling or forced-save
