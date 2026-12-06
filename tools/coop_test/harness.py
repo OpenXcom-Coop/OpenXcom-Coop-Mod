@@ -811,8 +811,8 @@ def _wait_host_listening(host, key, port, joiner):
     """poll the host's get_coop until onConnect is 1 with serverOwner set, then return.
     connectionTCP::startTCPHost sets onConnect 1 right after SDLNet_TCP_Open opened the listener; a fresh process
     reads -1 before it, and a re-host joins the old host thread (whose exit sets -1) before starting the new one.
-    A host that is not running is the caller's business: no wait. onConnect -3 or a 440 dialog on the host (its
-    listener failed) FAILS at once; no report within LISTEN_WAIT_S FAILS. Both failures carry the probe dump."""
+    A host that is not running is the caller's business: no wait. onConnect -3 / -6 or a 440 / 560 dialog on the host
+    (its listener failed) FAILS at once; no report within LISTEN_WAIT_S FAILS. Both failures carry the probe dump."""
     if host.sock is None or (host.proc is not None and host.proc.poll() is not None):
         return
     t0, polls = time.monotonic(), 0
@@ -826,7 +826,7 @@ def _wait_host_listening(host, key, port, joiner):
             _port_file_event("listen_ready", **line)
             print("[harness-listen] " + json.dumps(line), flush=True)
             return
-        if coop.get("onConnect") == -3 or coop.get("coopDialog") == 440:
+        if coop.get("onConnect") in (-3, -6) or coop.get("coopDialog") in (440, 560):
             why = "reported its lobby listener failed (onConnect %s, coopDialog %s)" % (
                 coop.get("onConnect"), coop.get("coopDialog"))
             break

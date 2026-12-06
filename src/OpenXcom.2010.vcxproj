@@ -344,6 +344,7 @@
     <ClCompile Include="CoopMod\clipboard\Clipboard.cpp" />
     <ClCompile Include="CoopMod\clipboard\ClipboardWin32.cpp" />
     <ClCompile Include="CoopMod\clipboard\ClipboardX11.cpp" />
+    <ClCompile Include="CoopMod\CoopConnectFailure.cpp" />
     <ClCompile Include="CoopMod\CoopState.cpp" />
     <ClCompile Include="CoopMod\CrashHandler.cpp" />
     <ClCompile Include="CoopMod\DirectConnect.cpp" />
@@ -803,6 +804,7 @@
     <ClInclude Include="CoopMod\AddServerMenu.h" />
     <ClInclude Include="CoopMod\ChatMenu.h" />
     <ClInclude Include="CoopMod\clipboard\Clipboard.h" />
+    <ClInclude Include="CoopMod\CoopConnectFailure.h" />
     <ClInclude Include="CoopMod\CoopState.h" />
     <ClInclude Include="CoopMod\CrashHandler.h" />
     <ClInclude Include="CoopMod\DirectConnect.h" />

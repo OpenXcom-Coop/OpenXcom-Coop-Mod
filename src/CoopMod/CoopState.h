@@ -67,6 +67,8 @@ enum CoopDialogCode {
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
+	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
+	COOP_DLG_HOST_FAILED = 560,
 };
 
 /**

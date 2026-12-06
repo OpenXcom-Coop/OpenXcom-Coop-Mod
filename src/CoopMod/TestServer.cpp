@@ -17272,6 +17272,9 @@ std::string TestServer::execute(const std::string& line)
 				CoopState* top = findState<CoopState>(_game);
 				resp["coopDialog"] = top ? top->getStateCode() : -1;
 			}
+			// the chat overlay on any screen (battle_state reports it inside a battle only)
+			resp["chatActive"] = coop->getChatMenu() != nullptr && coop->getChatMenu()->isActive();
+			resp["keyChat"] = (int)Options::keyChat;
 			resp["ok"] = true;
 		}
 		else if (cmd == "load_save")

@@ -46,7 +46,7 @@ CELLS = {"refused_port": ("refused_port_setup", "refused_port_alive", "refused_p
          "new_battle_host": ("new_battle_host_setup", "new_battle_host_alive", "new_battle_host_no_crash",
                              "new_battle_host_main_menu", "new_battle_host_host_dialog"),
          "no_world": ("no_world_setup", "no_world_back_on_browser")}
-TITLE = {16: "Cannot connect to server", 3000: "Please click the 'New Battle' button"}
+TITLE = {16: "Cannot connect to", 3000: "Please click the 'New Battle' button"}
 HOST_TITLE = {62: lambda t: t.startswith("Waiting for"), 20: lambda t: t.endswith("has left the server")}
 LIST = ["MainMenuState", "NewBattleState", "ServerList"]
 
