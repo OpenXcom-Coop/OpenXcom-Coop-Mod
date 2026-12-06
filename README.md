@@ -9,7 +9,7 @@
 [release-badge]: https://img.shields.io/github/v/release/OpenXcom-Coop/OpenXcom-Coop-Mod
 [release-url]: https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/releases/latest
 [discord-badge]: https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white
-[discord-url]: https://discord.gg/REPLACE-WITH-INVITE
+[discord-url]: https://discord.com/invite/bdVWN5dsCn
 
 Two-player co-op for "UFO: Enemy Unknown" ("X-COM: UFO Defense") and
 "X-COM: Terror From the Deep". Play a whole campaign or a custom battle with a
@@ -31,14 +31,7 @@ co-op layer is added on top.
 - **Turn modes.** Players act in parallel during their side's turn, or in the
   traditional one-after-the-other order.
 - **Connections.** Online server browser, LAN discovery, and Direct Connect by
-  IP address over TCP or UDP. Games can be password protected.
-- **Host-authoritative saves.** The host's save holds both players' campaigns,
-  so either player can resume from it.
-- **Save upgrader.** Saves from older versions, including v1.8.4 co-op saves,
-  are upgraded on load. Solo saves are not changed.
-- **Desync and crash reports.** When the two games disagree in battle, the
-  host resends the battle and a diagnostic report is saved. After a crash the
-  game offers to bundle a crash report you can attach to an issue.
+  IP address. Games can be password protected.
 - **Mod support.** Works with large mods such as The X-Com Files and UNEXCOM.
 
 ## Download
@@ -76,31 +69,55 @@ lists hundreds of them.
 
 ## Play together
 
+The two players need different names. Every new player starts as "Jane
+Kelly", so change yours in **PLAYER NAME** on the server browser
+(**New Battle** > **COOP**) before you join.
+
+### Join a game
+
+The partner joins the same way for every kind of game:
+
+1. **New Battle** > **COOP** opens the **SERVER BROWSER**.
+2. Pick the host's game from the list, or press **Direct Connect**, enter the
+   host's IP address and port (61008 by default) and press **JOIN**.
+3. Press **OK** on "You have joined". You wait in the lobby until the host
+   starts.
+
 ### Campaign
 
 1. Host: **New Game** > **Co-op (Shared)** or **Co-op (Separate)** > pick the
-   difficulty. In the host window, set the visibility (private TCP, private
-   UDP or public) and a password, then press **START HOST**.
-2. Partner: **New Battle** > **COOP**. Join the host from the **SERVER
-   BROWSER**, or use **Direct Connect** with the host's IP address and port
-   (61008 by default).
-3. Host: press **START CAMPAIGN** in the lobby once both players are in.
+   difficulty > **OK**.
+2. Host: in the host window, pick the visibility (private TCP, private UDP or
+   public UDP), add a password if you want one, and press **START HOST**.
+3. Partner: join the game.
+4. Host: press **OK** on "has joined the game", then **START CAMPAIGN**, then
+   **OK** to confirm.
+5. Host: place your first base.
+   - Shared: press **RESUME** to start.
+   - Separate: the partner places their own first base. Then press **BEGIN**.
 
-To continue a saved campaign, the host loads the save and opens
-**Options** > **CO-OP** on the Geoscape. The partner joins the same way as
-above.
+To continue a saved campaign, the host picks the save from **Load Game** in
+the main menu. The host window opens, so press **START HOST**. When the
+partner has joined, press **RESUME CAMPAIGN** and then **RESUME**.
 
 ### Custom battle
 
-Both players open **New Battle** > **COOP**. One presses **Host** in the
-server browser and the other joins. In the lobby, click a player to move them
-to the other team for a player versus player battle.
+1. Host: **New Battle** > **COOP** > **Host** > **START HOST**.
+2. Partner: join the game.
+3. Host: press **OK** on "has joined the game". For a player versus player
+   battle, click a player's row in the lobby to move them to the other team.
+4. Host: press **BATTLE SETTINGS**, set up the mission on the New Battle
+   screen and press **OK**. The battle starts for both players.
 
 ### Hotseat
 
-On **New Battle**, press **HOTSEAT**, then **OK**. For a campaign, open
-**Options** > **CO-OP** on the Geoscape, pick **HOTSEAT MODE** and press
-**ENABLE HOTSEAT**. The next battle is played on this machine.
+Hotseat plays on one machine. Player 1 commands X-Com and Player 2 the aliens.
+
+- Custom battle: on **New Battle**, press **HOTSEAT**, then **OK**.
+  **REACT FIRE** turns on reaction fire between the players.
+- Campaign: on the Geoscape, press **OPTIONS** > **CO-OP**. Set the visibility
+  list to **HOTSEAT MODE** and press **ENABLE HOTSEAT**. The same button then
+  reads **DISABLE HOTSEAT** to turn it off.
 
 ## Help and bug reports
 
