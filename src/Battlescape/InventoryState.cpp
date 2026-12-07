@@ -21,6 +21,7 @@
 #include "InventorySaveState.h"
 #include "InventoryPersonalState.h"
 #include <algorithm>
+#include <set>
 #include <tuple>
 #include "Inventory.h"
 #include "../Basescape/SoldierArmorState.h"
@@ -104,6 +105,8 @@ static std::string personalTemplateText(const Soldier* s)
 		+ "|" + (armor ? armor->getType() : std::string());
 }
 
+static std::string coopLayoutText(std::vector<EquipmentLayoutItem*> layout);
+
 static const int _templateBtnX = 288;
 static const int _createTemplateBtnY = 90;
 static const int _applyTemplateBtnY  = 113;
@@ -119,7 +122,7 @@ InventoryState::InventoryState(bool tu, BattlescapeState *parent, Base *base, bo
 	_resetCustomDeploymentBackup(false), _reloadUnit(false), _globalLayoutIndex(-1)
 {
 	_battleGame = _game->getSavedGame()->getSavedBattle();
-	if (_base && !_tu) coopBaseInvScreen(this, _game); // coop: a one-world base screen shows the partner's soldiers read-only
+	if (_base && !_tu) coopBaseInvScreen(this, _game); // coop: a SHARED base screen shows the partner's soldiers read-only
 	if (_base && !_tu) coopBasePresenceScreen(this, _game, _base, _noCraft); // coop: the partner's pointer on this pile
 
 	if (oneWorldBaseScreen())
@@ -127,6 +130,30 @@ InventoryState::InventoryState(bool tu, BattlescapeState *parent, Base *base, bo
 		for (auto* bu : *_battleGame->getUnits())
 			if (bu->getGeoscapeSoldier())
 				_personalAtOpen[bu->getGeoscapeSoldier()] = personalTemplateText(bu->getGeoscapeSoldier());
+	}
+	// coop: a Separate base screen builds only this player's soldiers, and every partner soldier that shares its pile
+	// keeps its saved layout's items off the pile (BattlescapeGenerator's rule: the Soldiers screen = every soldier at home;
+	// a craft's pile = that craft's crew, the craft read as the pile key reads it). The partner's live gear for one of them
+	// moves those items here (coopAdoptGear), so both piles stay the same.
+	if (separateBaseScreen())
+	{
+		std::set<int> built;
+		const Craft *pileCraft = nullptr;
+		for (auto* bu : *_battleGame->getUnits())
+		{
+			const Soldier *s = bu->getGeoscapeSoldier();
+			if (!s) continue;
+			built.insert(s->getId());
+			if (!pileCraft && s->getCraft()) pileCraft = s->getCraft();
+		}
+		for (Soldier *s : *_base->getSoldiers())
+		{
+			const Craft *c = s->getCraft();
+			if (SharedEcon::ownsSoldier(_game, s) || built.count(s->getId()) || (c && c->getStatus() == "STR_OUT")
+				|| (!_noCraft && (!c || c != pileCraft)))
+				continue;
+			_coopHiddenGear[s->getId()] = coopLayoutText(*s->getEquipmentLayout());
+		}
 	}
 
 	// Separate single world: the screen never unseats anyone. The base screen
@@ -853,7 +880,7 @@ void InventoryState::submitOneWorldLayouts()
 	for (auto* bu : *_battleGame->getUnits())
 	{
 		Soldier* s = bu->getGeoscapeSoldier();
-		if (!s || !SharedEcon::ownsSoldier(_game, s)) continue; // a partner's soldier is read-only here: its owner commits it
+		if (!s) continue;
 		std::vector<EquipmentLayoutItem*> next;
 		layoutFromInventory(bu, next);
 		const std::string layout = SharedEcon::serializeLayout(next);
@@ -1601,9 +1628,12 @@ static std::vector<BattleItem*> coopFillOrder(const std::vector<BattleItem*> &gr
  * Fills @a unit (already emptied) to @a inventoryTemplate with items from its ground tile.
  * @return true when an item of the template was missing.
  */
-bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<EquipmentLayoutItem*> &inventoryTemplate, const BattleItem *cursor, bool coopAdopt, bool keepCursor)
+bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<EquipmentLayoutItem*> &inventoryTemplate, const BattleItem *cursor, bool coopAdopt, bool keepCursor,
+	std::vector<BattleItem*> *hold, Tile *holdTile, std::vector<EquipmentLayoutItem*> *holdFilled)
 {
-	Tile                     *groundTile    = unit->getTile();
+	// coop: @a hold (no @a unit): a hidden soldier's gear; each item it finds leaves @a holdTile for @a hold, and each
+	// entry it fills goes in @a holdFilled.
+	Tile                     *groundTile    = unit ? unit->getTile() : holdTile;
 	std::vector<BattleItem*> *groundInv     = groundTile->getInventory();
 
 	// attempt to replicate inventory template by grabbing corresponding items
@@ -1677,6 +1707,32 @@ bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<Equipme
 					break;
 				}
 			}
+		}
+
+		if (hold && equipmentLayoutItem->isFixed())
+		{
+			// coop: a hidden soldier's fixed weapon is not on this screen; the ammo it is loaded with is held
+			bool allAmmo = true;
+			for (int slot = 0; slot < RuleItem::AmmoSlotMax; ++slot)
+			{
+				allAmmo &= !needsAmmo[slot] || matchedAmmo[slot];
+			}
+			if (!allAmmo)
+			{
+				itemMissing = true;
+				continue;
+			}
+			for (int slot = 0; slot < RuleItem::AmmoSlotMax; ++slot)
+			{
+				if (matchedAmmo[slot])
+				{
+					matchedAmmo[slot]->moveToOwner(nullptr);
+					matchedAmmo[slot]->setSlot(nullptr);
+					hold->push_back(matchedAmmo[slot]);
+				}
+			}
+			holdFilled->push_back(const_cast<EquipmentLayoutItem*>(equipmentLayoutItem));
+			continue;
 		}
 
 		if (equipmentLayoutItem->isFixed())
@@ -1768,6 +1824,20 @@ bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<Equipme
 			continue;
 		}
 
+		if (hold)
+		{
+			// coop: the partner's soldier carries it (its gear says where); here it only leaves the pile
+			if (matchedWeapon)
+			{
+				matchedWeapon->moveToOwner(nullptr);
+				matchedWeapon->setSlot(nullptr);
+				matchedWeapon->setFuseTimer(equipmentLayoutItem->getFuseTimer());
+				hold->push_back(matchedWeapon);
+				holdFilled->push_back(const_cast<EquipmentLayoutItem*>(equipmentLayoutItem));
+			}
+			continue;
+		}
+
 		// check if the slot is not occupied already (e.g. by a fixed weapon)
 		if (matchedWeapon && !_inv->overlapItems(
 			unit,
@@ -1793,13 +1863,11 @@ bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<Equipme
 }
 
 /**
- * coop: what @a unit carries on this screen as layout text (SharedEcon::serializeLayout), its entries sorted so two
- * machines that show the same gear give the same text.
+ * coop: @a layout as layout text (SharedEcon::serializeLayout), its entries sorted so two machines that show the same
+ * gear give the same text.
  */
-std::string InventoryState::coopGearOf(BattleUnit *unit) const
+static std::string coopLayoutText(std::vector<EquipmentLayoutItem*> layout)
 {
-	std::vector<EquipmentLayoutItem*> layout;
-	layoutFromInventory(unit, layout);
 	std::sort(layout.begin(), layout.end(), [](const EquipmentLayoutItem *a, const EquipmentLayoutItem *b)
 		{
 			const std::string sa = a->getSlot() ? a->getSlot()->getId() : std::string();
@@ -1808,19 +1876,112 @@ std::string InventoryState::coopGearOf(BattleUnit *unit) const
 			const std::string tb = b->getItemType() ? b->getItemType()->getType() : std::string();
 			return std::make_tuple(sa, a->getSlotY(), a->getSlotX(), ta) < std::make_tuple(sb, b->getSlotY(), b->getSlotX(), tb);
 		});
-	const std::string text = SharedEcon::serializeLayout(layout);
+	return SharedEcon::serializeLayout(layout);
+}
+
+/**
+ * coop: what @a unit carries on this screen, as coopLayoutText().
+ */
+std::string InventoryState::coopGearOf(BattleUnit *unit) const
+{
+	std::vector<EquipmentLayoutItem*> layout;
+	layoutFromInventory(unit, layout);
+	const std::string text = coopLayoutText(layout);
 	Collections::deleteAll(layout);
 	return text;
 }
 
+std::vector<int> InventoryState::coopHiddenSoldiers() const
+{
+	std::vector<int> ids;
+	for (const auto &h : _coopHiddenGear)
+		ids.push_back(h.first);
+	return ids;
+}
+
+std::string InventoryState::coopHiddenGearOf(int id) const
+{
+	const auto h = _coopHiddenGear.find(id);
+	return h != _coopHiddenGear.end() ? h->second : std::string();
+}
+
+/**
+ * coop: puts the items hidden soldier @a id holds back on @a groundTile. Before its first change they are its saved
+ * layout's items among the screen's off-pile ones; they come back as the partner's screen shows that soldier carrying
+ * them, each weapon loaded with its layout ammo.
+ */
+void InventoryState::coopReleaseHeld(int id, Tile *groundTile)
+{
+	TileEngine *te = _battleGame->getTileEngine();
+	const auto held = _coopHeld.find(id);
+	if (held != _coopHeld.end())
+	{
+		for (BattleItem *bi : held->second)
+			te->itemDrop(groundTile, bi, false);
+		held->second.clear();
+		return;
+	}
+	std::set<const BattleItem*> heldAll;
+	for (const auto &h : _coopHeld)
+		heldAll.insert(h.second.begin(), h.second.end());
+	std::vector<BattleItem*> pool; // off the pile: no tile, no owner, not loaded, not held
+	for (BattleItem *bi : *_battleGame->getItems())
+		if (!bi->getTile() && !bi->getOwner() && !bi->isAmmo() && !bi->getUnit() && !heldAll.count(bi))
+			pool.push_back(bi);
+	auto take = [&pool](const RuleItem *rule) -> BattleItem*
+	{
+		for (auto it = pool.begin(); it != pool.end(); ++it)
+		{
+			if ((*it)->getRules() == rule)
+			{
+				BattleItem *bi = *it;
+				pool.erase(it);
+				return bi;
+			}
+		}
+		return nullptr;
+	};
+	std::vector<EquipmentLayoutItem*> layout = SharedEcon::deserializeLayout(_game, coopHiddenGearOf(id));
+	for (const auto *e : layout)
+	{
+		BattleItem *weapon = e->isFixed() ? nullptr : take(e->getItemType());
+		for (int slot = 0; slot < RuleItem::AmmoSlotMax; ++slot)
+		{
+			BattleItem *ammo = e->getAmmoItemForSlot(slot) ? take(e->getAmmoItemForSlot(slot)) : nullptr;
+			if (!ammo)
+				continue;
+			if (weapon && weapon->needsAmmoForSlot(slot) && !weapon->getAmmoForSlot(slot))
+				weapon->setAmmoForSlot(slot, ammo);
+			else
+				te->itemDrop(groundTile, ammo, false);
+		}
+		if (weapon)
+			te->itemDrop(groundTile, weapon, false);
+	}
+	Collections::deleteAll(layout);
+	_coopHeld[id];
+}
+
 /**
  * coop: rebuilds each listed unit's gear from this screen's pile to its coopGearOf() text: every unit is emptied first
- * (an armor change reloads it as init() does), then each is filled. A lifted item of a rebuilt unit is put back; this
- * machine's lifted pile item stays lifted unless a fill took it (never with @a keepCursor).
+ * (an armor change reloads it as init() does), then each is filled. Each @a hidden soldier (coopHiddenSoldiers()) puts
+ * the items it held back on the pile first and then takes its new gear's items off it. A lifted item of a rebuilt unit
+ * is put back; this machine's lifted pile item stays lifted unless a fill took it (never with @a keepCursor).
  */
-void InventoryState::coopAdoptGear(const std::vector<std::pair<BattleUnit*, std::string> > &gear, bool keepCursor)
+void InventoryState::coopAdoptGear(const std::vector<std::pair<BattleUnit*, std::string> > &gear, bool keepCursor,
+	const std::vector<std::pair<int, std::string> > &hidden)
 {
 	BattleItem *cursor = _inv->getSelectedItem();
+	const bool cursorOnPile = cursor && cursor->getTile();
+	Tile *pileTile = _battleGame->getTile(0);
+	for (BattleUnit *bu : *_battleGame->getUnits())
+	{
+		if (bu->getTile())
+		{
+			pileTile = bu->getTile();
+			break;
+		}
+	}
 	for (const auto &g : gear)
 	{
 		if (cursor && cursor->getOwner() == g.first)
@@ -1849,12 +2010,26 @@ void InventoryState::coopAdoptGear(const std::vector<std::pair<BattleUnit*, std:
 		}
 		plans.push_back(SharedEcon::deserializeLayout(_game, g.second));
 	}
+	for (const auto &h : hidden)
+	{
+		if (coopHidesSoldier(h.first))
+			coopReleaseHeld(h.first, pileTile);
+	}
 	for (size_t i = 0; i < gear.size(); ++i)
 	{
 		_fillFromGround(gear[i].first, plans[i], cursor, true, keepCursor);
 		Collections::deleteAll(plans[i]);
 	}
-	if (cursor && cursor->getOwner())
+	for (const auto &h : hidden)
+	{
+		if (!coopHidesSoldier(h.first))
+			continue;
+		std::vector<EquipmentLayoutItem*> plan = SharedEcon::deserializeLayout(_game, h.second), filled;
+		const bool missing = _fillFromGround(nullptr, plan, cursor, true, keepCursor, &_coopHeld[h.first], pileTile, &filled);
+		_coopHiddenGear[h.first] = missing ? coopLayoutText(filled) : h.second;
+		Collections::deleteAll(plan);
+	}
+	if (cursor && (cursor->getOwner() || (cursorOnPile && !cursor->getTile())))
 	{
 		_inv->setSelectedItem(nullptr); // a fill put this machine's lifted pile item on a soldier
 		cursor = nullptr;
