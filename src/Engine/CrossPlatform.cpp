@@ -1740,6 +1740,29 @@ bool openExplorer(const std::string &url)
 #endif
 }
 
+/**
+ * Opens the folder holding a file with that file selected (Windows, macOS).
+ * Other platforms open the folder.
+ */
+bool showFileInFolder(const std::string &path)
+{
+#ifdef _WIN32
+	std::string native = path;
+	std::replace(native.begin(), native.end(), '/', '\\');
+	std::wstring args = L"/select,\"" + Unicode::convMbToWc(native, CP_UTF8) + L"\"";
+	HINSTANCE ret = ShellExecuteW(NULL, L"open", L"explorer.exe", args.c_str(), NULL, SW_SHOWNORMAL);
+	return (static_cast<int>(reinterpret_cast<uintptr_t>(ret)) > 32);
+#elif __MOBILE__
+	return false;
+#elif __APPLE__
+	std::string cmd = "open -R \"" + path + "\"";
+	return (system(cmd.c_str()) == 0);
+#else
+	size_t slash = path.find_last_of('/');
+	return openExplorer(slash == std::string::npos ? path : path.substr(0, slash));
+#endif
+}
+
 
 /**
  * Appends a file, logs nothing to avoid recursion.

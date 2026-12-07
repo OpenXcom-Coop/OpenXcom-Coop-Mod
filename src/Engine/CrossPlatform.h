@@ -266,6 +266,8 @@ namespace CrossPlatform
 	void crashDump(void *ex, const std::string &err);
 	/// Opens a URL.
 	bool openExplorer(const std::string &url);
+	/// Opens the folder holding a file with that file selected where the platform allows.
+	bool showFileInFolder(const std::string &path);
 	/// Log something.
 	void log(int, const std::ostringstream& msg);
 	/// The log file name

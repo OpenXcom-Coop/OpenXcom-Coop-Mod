@@ -2019,7 +2019,7 @@ CoopDesyncNoticeState::CoopDesyncNoticeState(const std::string &message,
 	const std::string &headline, const std::string &zipPath, const std::string &reportUrl)
 	: _headline(headline), _message(message), _zipPath(zipPath), _reportUrl(reportUrl)
 {
-	// OPEN FOLDER opens the DIRECTORY the zip lives in (the reports folder), through CrossPlatform::openExplorer.
+	// OPEN FOLDER opens the reports folder with the zip selected (CrossPlatform::showFileInFolder); _openTarget is the folder.
 	size_t slash = zipPath.find_last_of("/\\");
 	_openTarget = (slash == std::string::npos) ? zipPath : zipPath.substr(0, slash);
 
@@ -2122,8 +2122,12 @@ void CoopDesyncNoticeState::btnOkClick(Action *)
 
 void CoopDesyncNoticeState::btnOpenFolderClick(Action *)
 {
-	// No upload - this only opens the local folder.
+	// No upload - this only shows the zip in its local folder, so the player can drag it into the issue.
 	s_lastOpenTarget = _openTarget;
+	if (!_zipPath.empty() && CrossPlatform::showFileInFolder(_zipPath))
+	{
+		return;
+	}
 	if (!_openTarget.empty())
 	{
 		CrossPlatform::openExplorer(_openTarget);

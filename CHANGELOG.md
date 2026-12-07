@@ -46,6 +46,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
   not work on this build. A base game that needs another engine, and any other
   mod that asks for a newer OXCE, is still refused.
+### Changed
+- Crash and desync report screens: OPEN FOLDER opens the reports folder with
+  the report zip already selected (Windows and macOS), ready to drag into the
+  GitHub issue. REPORT ON GITHUB opens the "Report a problem" issue template.
 
 <!-- Template for the next release section (keep this comment ABOVE the newest
      released section: the notes extractor reads from "## [<v>]" until the next
