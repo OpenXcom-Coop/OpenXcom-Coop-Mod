@@ -624,7 +624,7 @@ void createControlsOTHER()
 	// your fork's controls here
 
 	// coop
-	_info.push_back(OptionInfo(OPTION_OTHER, "keyChat", &keyChat, SDLK_KP1, "Toggle Chat", "STR_GENERAL"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "keyChat", &keyChat, SDLK_y, "Toggle Chat", "STR_GENERAL"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "giveUnit", &giveUnit, SDLK_KP2, "Give Unit to Teammate", "STR_GENERAL"));
 
 }

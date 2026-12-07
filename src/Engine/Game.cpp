@@ -53,11 +53,26 @@
 #include "../CoopMod/TestServer.h" // coop test automation
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
+#include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 
 namespace OpenXcom
 {
 
 const double Game::VOLUME_GRADIENT = 10.0;
+
+// coop: is the player typing into a text field of this state (a base name, a save name, a search)?
+static bool coopTextFieldFocused(State* state)
+{
+	if (!state)
+		return false;
+	for (Surface* surface : state->getSurfaces())
+	{
+		TextEdit* edit = dynamic_cast<TextEdit*>(surface);
+		if (edit && edit->isFocused() && edit->getVisible())
+			return true;
+	}
+	return false;
+}
 
 /**
  * Starts up all the SDL subsystems,
@@ -186,6 +201,8 @@ void Game::run()
 	Uint32 lastMouseMoveEvent = 0;
 	Sint16 xrel = 0;
 	Sint16 yrel = 0;
+	SDLKey chatClosedByKey = SDLK_UNKNOWN; // coop: its release is swallowed too
+	Uint8 chatClosedByButton = 0; // coop: the mouse button whose press closed the chat; its release is swallowed too
 
 	// coop test automation (active only with OXC_TEST_PORT set)
 	TestServer::instance().startFromEnvironment(this);
@@ -352,14 +369,46 @@ void Game::run()
 					_cursor->handle(&action);
 					_fpsCounter->handle(&action);
 					// coop
+					// the release of the key that closed the chat: the screen below never saw its press
+					if (_event.type == SDL_KEYUP && chatClosedByKey != SDLK_UNKNOWN && _event.key.keysym.sym == chatClosedByKey)
+					{
+						chatClosedByKey = SDLK_UNKNOWN;
+						break;
+					}
+					// the release of the click that closed the chat
+					if (_event.type == SDL_MOUSEBUTTONUP && chatClosedByButton != 0 && _event.button.button == chatClosedByButton)
+					{
+						chatClosedByButton = 0;
+						break;
+					}
 					if (_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
 					{
+						// while the chat is open no click reaches the screen below. A click outside the chat window
+						// (left, middle or right button; not the wheel) closes it.
+						if (_event.type == SDL_MOUSEBUTTONDOWN || _event.type == SDL_MOUSEBUTTONUP)
+						{
+							if (_event.type == SDL_MOUSEBUTTONDOWN && _event.button.button <= SDL_BUTTON_RIGHT)
+							{
+								const double x = (_event.button.x - _screen->getCursorLeftBlackBand()) / _screen->getXScale();
+								const double y = (_event.button.y - _screen->getCursorTopBlackBand()) / _screen->getYScale();
+								if (!_tcpConnection->getChatMenu()->containsPoint(x, y))
+								{
+									_tcpConnection->getChatMenu()->setActive(false);
+									chatClosedByButton = _event.button.button;
+								}
+							}
+							break;
+						}
 						if (_event.type == SDL_KEYDOWN)
 						{
-							// Close chat with Options::keyChat
-							if (_event.key.keysym.sym == Options::keyChat)
+							// Escape closes the chat. So does the chat key when it types no character (F8, say).
+							// A chat key that types a character (the default Y, numpad 1 with Num Lock on) is typed
+							// into the chat's input box, which has the keyboard while the chat is open.
+							const SDLKey sym = _event.key.keysym.sym;
+							if (sym == SDLK_ESCAPE || (sym == Options::keyChat && _event.key.keysym.unicode < 32))
 							{
 								_tcpConnection->getChatMenu()->setActive(false);
+								chatClosedByKey = sym;
 							}
 							else
 							{
@@ -367,8 +416,12 @@ void Game::run()
 								_tcpConnection->getChatMenu()->handleEvent(_event);
 							}
 						}
-
-
+						// while the chat is open every key is the chat's: none reaches the screen below, so typed
+						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen)
+						if (_event.type == SDL_KEYDOWN || _event.type == SDL_KEYUP)
+						{
+							break;
+						}
 					}
 					else
 					{
@@ -403,10 +456,14 @@ void Game::run()
 								}
 							}
 
-							// Activate chat with Options::keyChat
-							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu())
+							// Activate chat with Options::keyChat. The key opens the chat only: the screen below never sees it.
+							// While a text field has focus (a base name, a save name, a search) the chat does not open, and
+							// the key goes to the field.
+							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								_tcpConnection->getChatMenu()->setActive(true);
+								break;
 							}
 
 							// "ctrl-g" grab input

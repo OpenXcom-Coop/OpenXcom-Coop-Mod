@@ -18,6 +18,7 @@
 #include "connection_lan_discovery.h"
 #include "rendezvous_config.h"
 #include "../connectionTCP.h"
+#include "../CoopConnectFailure.h"
 // handleUdpRemotePeerLost() below needs
 // coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
 // gate - the same reason connectionTCP.cpp includes this header directly.
@@ -113,6 +114,7 @@ bool lastJoinRefusalHostVersion(std::string& version)
 // A join attempt starts: no refusal yet.
 static void clearJoinRefusal()
 {
+    coopTakeConnectFailure(); // a new join attempt: drop any failure reason no dialog showed
     g_joinRefusedIncompatible.store(false);
     std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
     g_joinRefusalHostMods.clear();
@@ -230,6 +232,24 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
     };
 }
 
+// Plain words for a rendezvous client error, for the failure dialogs. `localUdpPort` is the
+// port this machine asked for (0 = any), used to explain a local socket that would not open.
+static std::string rendezvousFailureText(const std::string& err, int localUdpPort)
+{
+    if (err == "could not open local UDP socket for rendezvous registration")
+    {
+        const std::string why = coopListenFailureText(localUdpPort, true);
+        return why.empty() ? "The local UDP port could not be opened (" + err + ")." : why;
+    }
+    if (err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
+        || err == "could not connect to rendezvous TCP server" || err.find("timed out") != std::string::npos)
+    {
+        return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
+            " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
+    }
+    return "The matchmaking server answered: " + err + ".";
+}
+
 static void setOnConnectFromRendezvousJoinError(const std::string& err)
 {
     if (err == "wrong room password")
@@ -245,6 +265,8 @@ static void setOnConnectFromRendezvousJoinError(const std::string& err)
         return;
     }
 
+    if (err != "rendezvous cancelled")
+        coopNoteConnectFailure(rendezvousFailureText(err, 0));
     onConnect = -3;
 }
 
@@ -513,7 +535,11 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
             DebugLog(("Rendezvous relist after disconnect failed: " + err + "\n").c_str());
             g_rendezvousFlowActive.store(false);
             if (err != "rendezvous cancelled")
+            {
+                coopNoteConnectFailure("The game could not be listed again for a new player. "
+                                       + rendezvousFailureText(err, cfg.localUdpPort));
                 onConnect = -3;
+            }
 
             std::lock_guard<std::mutex> lock(g_relistMutex);
             g_relistInProgress = false;
@@ -1022,6 +1048,8 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
         DebugLog(("LAN direct connect: no rendezvous LAN room found at " + hostLanIp + ":" +
                   std::to_string(kLanDiscoveryPort) + "\n").c_str());
         g_rendezvousFlowActive.store(false);
+        coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
+                               " and that the host is hosting with UDP.");
         onConnect = -3;
         return false;
     }
@@ -1524,7 +1552,11 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         if (err == "rendezvous cancelled")
             onConnect = -2;
         else
-            onConnect = -3;
+        {
+            // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
+            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            onConnect = -6;
+        }
         return false;
     }
 
@@ -1752,6 +1784,7 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	{
 		DebugLog("Rendezvous LAN join failed: no valid remote UDP endpoint\n");
 		g_rendezvousFlowActive.store(false);
+		coopNoteConnectFailure("The host's network address could not be found.");
 		onConnect = -3;
 		return false;
 	}
@@ -1944,7 +1977,11 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         if (err == "rendezvous cancelled")
             onConnect = -2;
         else
-            onConnect = -3;
+        {
+            // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
+            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            onConnect = -6;
+        }
         return false;
     }
 

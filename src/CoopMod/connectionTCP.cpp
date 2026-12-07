@@ -19,6 +19,7 @@
  */
 
 #include "connectionTCP.h"
+#include "CoopConnectFailure.h"
 
 #include <algorithm>
 #include <array>
@@ -38394,6 +38395,27 @@ void connectionTCP::updateCoopTask()
 		_game->pushState(new ModCheckMenu(lastJoinRefusalHostMods(), versionKnown, hostVersion));
 	}
 
+	// this machine could not start hosting (no partner yet): leave the lobby the way the host's own
+	// DISCONNECT does, which keeps the world and returns to the host window, then show why. The -3 arm's
+	// CoopState(440) would unload a campaign here: it drops the host role before its teardown.
+	if (onConnect == -6)
+	{
+		onConnect = -1;
+		closeConnectingDialog();
+		LobbyMenu* lobby = _game->getStates().empty() ? nullptr : dynamic_cast<LobbyMenu*>(_game->getStates().back());
+		Log(LOG_WARNING) << "[coop-net] hosting could not start; " << (lobby ? "leaving the lobby" : "no lobby on top");
+		if (lobby)
+		{
+			lobby->btnDisconnectClick(nullptr);
+		}
+		else
+		{
+			_game->getCoopMod()->disconnectTCP(true);
+			_game->getCoopMod()->setServerOwner(false);
+		}
+		_game->pushState(new CoopState(COOP_DLG_HOST_FAILED));
+	}
+
 	// coop
 	// server error!
 	coopRearmParkedStage(_game); // coop: a waiting part 2 is offered again after the rejoin + RESUME
@@ -39660,14 +39682,17 @@ void connectionTCP::startTCPClient()
 	if (SDLNet_Init() == -1)
 	{
 		DebugLog("SDLNet init failed\n");
+		coopNoteConnectFailure(std::string("The network could not be started: ") + SDLNet_GetError() + ".");
 		onConnect = -3;
 		return;
 	}
 
+	const std::string where = ipAddress + ":" + std::to_string(tcp_port);
 	IPaddress ip;
 	if (SDLNet_ResolveHost(&ip, ipAddress.c_str(), tcp_port) == -1)
 	{
 		DebugLog("Can't resolve host\n");
+		coopNoteConnectFailure("The address \"" + ipAddress + "\" could not be found. Check the IP address.");
 		SDLNet_Quit();
 		onConnect = 0;
 		return;
@@ -39677,7 +39702,13 @@ void connectionTCP::startTCPClient()
 	if (!sock)
 	{
 		DebugLog("Can't connect to server\n");
+		const std::string sdlError = SDLNet_GetError();
 		SDLNet_Quit();
+		// SDL_net resets the OS error of its failed connect, so a short connect of our own says why
+		const int osError = coopConnectProbeError(ip.host, tcp_port, 3000);
+		Log(LOG_WARNING) << "[coop-net] TCP join could not connect: to=" << where << " sdl='" << sdlError
+			<< "' probe=" << osError;
+		coopNoteConnectFailure(coopConnectFailureText(where, osError));
 		onConnect = 0;
 		return;
 	}
@@ -39858,9 +39889,12 @@ void connectionTCP::startTCPHost()
 	DebugLog("startTCPHost\n");
 	resetCoopState(true); // host
 
+	// a failure here is -6 (this machine could not start hosting), not -3: no partner exists yet, and the
+	// main thread's -6 arm returns to the host window with the world kept and the reason shown
 	if (SDLNet_Init() == -1)
 	{
-		onConnect = -3;
+		coopNoteConnectFailure(std::string("The network could not be started: ") + SDLNet_GetError() + ".");
+		onConnect = -6;
 		DebugLog("SDLNet init failed\n");
 		return;
 	}
@@ -39869,8 +39903,9 @@ void connectionTCP::startTCPHost()
 	if (SDLNet_ResolveHost(&ip, nullptr, tcp_port) == -1)
 	{
 		DebugLog("Can't resolve host\n");
+		coopNoteConnectFailure("Port " + std::to_string(tcp_port) + " (TCP) cannot be used: " + SDLNet_GetError() + ".");
 		SDLNet_Quit();
-		onConnect = -3;
+		onConnect = -6;
 		return;
 	}
 
@@ -39878,8 +39913,14 @@ void connectionTCP::startTCPHost()
 	if (!listening)
 	{
 		DebugLog("Can't open TCP socket\n");
+		const std::string sdlError = SDLNet_GetError();
 		SDLNet_Quit();
-		onConnect = -3;
+		Log(LOG_WARNING) << "[coop-net] TCP host could not listen: port=" << tcp_port << " sdl='" << sdlError << "'";
+		std::string reason = coopListenFailureText(tcp_port, false);
+		if (reason.empty())
+			reason = "Port " + std::to_string(tcp_port) + " (TCP) cannot be opened: " + sdlError + ".";
+		coopNoteConnectFailure(reason);
+		onConnect = -6;
 		return;
 	}
 
@@ -47377,6 +47418,7 @@ bool valid_port(const std::string& s)
 
 void connectionTCP::hostTCPServer(std::string servername, std::string str_port)
 {
+	coopTakeConnectFailure(); // a new attempt: drop any reason no dialog showed
 
 	sendTcpServerName = servername;
 	gamePaused = 0;
@@ -47420,6 +47462,7 @@ void connectionTCP::hostTCPServer(std::string servername, std::string str_port)
 
 void connectionTCP::connectTCPServer(std::string ipaddress, std::string str_port)
 {
+	coopTakeConnectFailure(); // a new attempt: drop any reason no dialog showed
 	ipAddress = ipaddress;
 	gamePaused = 0;
 	_waitBC = false;

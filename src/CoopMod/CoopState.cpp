@@ -39,6 +39,7 @@
 #include "../Engine/Language.h"
 #include "../Engine/CrossPlatform.h" // coop: CoopDesyncNoticeState's OPEN FOLDER / REPORT ON GITHUB
 #include "CoopState.h"
+#include "CoopConnectFailure.h"
 #include "SharedEcon.h" // PRD-I5: crash-report bundle handlers
 #include "SeparateResearchModeWarningState.h"
 
@@ -143,8 +144,9 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kWaitH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
 	{
+		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// PRD-J10: the host's rejection reason is a full sentence (a translated
 		// STR_ id or a raw validator message), so give the title room to wrap
 		// instead of the standard one-liner strip.
@@ -735,13 +737,29 @@ CoopState::CoopState(int state, int value) : _value(value)
 	if (state == 440)
 	{
 
+		const std::string reason = coopTakeConnectFailure();
 		_txtTitle->setSmall();
-		_txtTitle->setText("Server error.\nConnection closed.");
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(reason.empty() ? "Server error.\nConnection closed." : "Connection closed.\n\n" + reason);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->getCoopMod()->disconnectTCP();
 		_game->popState();
 
+	}
+
+	// this machine could not start hosting: the -6 arm (connectionTCP::updateCoopTask) has already left the lobby
+	// the way the host's DISCONNECT does, so this dialog sits over the host window and OK just closes it
+	if (state == COOP_DLG_HOST_FAILED)
+	{
+		const std::string reason = coopTakeConnectFailure();
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
 	}
 
 	// SERVER FULL
@@ -758,7 +776,18 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	if (state == 16)
 	{
-		_txtTitle->setText("Cannot connect to server");
+		const std::string reason = coopTakeConnectFailure();
+		if (reason.empty())
+		{
+			_txtTitle->setText("Cannot connect to server");
+		}
+		else
+		{
+			_txtTitle->setSmall();
+			_txtTitle->setWordWrap(true);
+			_txtTitle->setText("Cannot connect to the host.\n\n" + reason);
+		}
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
 		_game->popState();

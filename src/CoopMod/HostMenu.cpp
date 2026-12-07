@@ -23,6 +23,7 @@
 #include "../Menu/LoadGameState.h"
 #include "../Menu/MainMenuState.h"
 #include "CoopState.h"
+#include "CoopConnectFailure.h"
 #include "../Mod/ExtraSprites.h"
 #include "../Engine/Surface.h"
 #include "Profile.h"
@@ -674,6 +675,7 @@ void HostMenu::hostTCPGame(Action* action)
 	// UDP
 	else
 	{
+		coopTakeConnectFailure(); // a new attempt: drop any failure reason no dialog showed
 
 		std::string udpPassword = "";
 

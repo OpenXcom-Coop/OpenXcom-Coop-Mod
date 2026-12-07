@@ -46,7 +46,7 @@ def main():
     assert "_txtTooltip->setX(94)" in menu and "_txtTooltip->setWidth(218)" in menu
     assert "PvP and PvP campaign battles" in menu
     assert "Cooperative campaigns are unaffected" in menu
-    assert "Open or close the multiplayer chat window" in menu
+    assert "Open the multiplayer chat window." in menu
     assert "Give the selected soldier to another player" in menu
     assert "sessionFixed && _game->getCoopMod()->getCoopStatic()" in menu
     print("PASS multiplayer options have gameplay gates, help text, and live-session locking")
