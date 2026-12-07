@@ -47,6 +47,14 @@ bool ChatMenu::isActive() const
 	return active.load();
 }
 
+// Chat window near top-left, slightly bigger for readability (draw() and containsPoint())
+static const SDL_Rect CHAT_BOX = {10, 10, 220, 140};
+
+bool ChatMenu::containsPoint(double x, double y) const
+{
+	return x >= CHAT_BOX.x && x < CHAT_BOX.x + CHAT_BOX.w && y >= CHAT_BOX.y && y < CHAT_BOX.y + CHAT_BOX.h;
+}
+
 std::string ChatMenu::getCurrentTime()
 {
 	std::time_t t = std::time(nullptr);
@@ -187,8 +195,7 @@ void ChatMenu::draw(SDL_Surface* screen)
 	if (!isActive() || !_font)
 		return;
 
-	// Chat window near top-left, slightly bigger for readability
-	SDL_Rect chatBox = {10, 10, 220, 140}; // Increased height for coordinates
+	SDL_Rect chatBox = CHAT_BOX; // a copy: the blit below may clip it
 
 	// Semi-transparent background
 	SDL_Surface* overlay = SDL_CreateRGBSurface(SDL_SRCALPHA, chatBox.w, chatBox.h, 32,

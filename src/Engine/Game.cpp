@@ -202,6 +202,7 @@ void Game::run()
 	Sint16 xrel = 0;
 	Sint16 yrel = 0;
 	SDLKey chatClosedByKey = SDLK_UNKNOWN; // coop: its release is swallowed too
+	Uint8 chatClosedByButton = 0; // coop: the mouse button whose press closed the chat; its release is swallowed too
 
 	// coop test automation (active only with OXC_TEST_PORT set)
 	TestServer::instance().startFromEnvironment(this);
@@ -374,8 +375,30 @@ void Game::run()
 						chatClosedByKey = SDLK_UNKNOWN;
 						break;
 					}
+					// the release of the click that closed the chat
+					if (_event.type == SDL_MOUSEBUTTONUP && chatClosedByButton != 0 && _event.button.button == chatClosedByButton)
+					{
+						chatClosedByButton = 0;
+						break;
+					}
 					if (_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
 					{
+						// while the chat is open no click reaches the screen below. A click outside the chat window
+						// (left, middle or right button; not the wheel) closes it.
+						if (_event.type == SDL_MOUSEBUTTONDOWN || _event.type == SDL_MOUSEBUTTONUP)
+						{
+							if (_event.type == SDL_MOUSEBUTTONDOWN && _event.button.button <= SDL_BUTTON_RIGHT)
+							{
+								const double x = (_event.button.x - _screen->getCursorLeftBlackBand()) / _screen->getXScale();
+								const double y = (_event.button.y - _screen->getCursorTopBlackBand()) / _screen->getYScale();
+								if (!_tcpConnection->getChatMenu()->containsPoint(x, y))
+								{
+									_tcpConnection->getChatMenu()->setActive(false);
+									chatClosedByButton = _event.button.button;
+								}
+							}
+							break;
+						}
 						if (_event.type == SDL_KEYDOWN)
 						{
 							// Escape closes the chat. So does the chat key when it types no character (F8, say).
@@ -434,9 +457,10 @@ void Game::run()
 							}
 
 							// Activate chat with Options::keyChat. The key opens the chat only: the screen below never sees it.
-							// A chat key that types a character goes to a focused text field instead (a base name, say).
+							// While a text field has focus (a base name, a save name, a search) the chat does not open, and
+							// the key goes to the field.
 							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu()
-								&& !(_event.key.keysym.unicode >= 32 && coopTextFieldFocused(_states.empty() ? nullptr : _states.back())))
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								_tcpConnection->getChatMenu()->setActive(true);
 								break;
