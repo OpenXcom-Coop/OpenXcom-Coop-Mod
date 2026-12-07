@@ -35806,6 +35806,392 @@ static void coopBasePresencePump(Game* game)
 	coopEquipPresenceOverlay(game, st, inv, live && keyed, name);
 }
 
+// ----- coop: LIVE GEAR on a base inventory screen (SHARED or SEPARATE). While both players show the same pile (the same
+// CoopBasePresence key) the host owns the gear of every soldier on it, as in the pre-battle equip phase. The client sends its
+// own soldiers' gear after each change it makes (`base_inv_rec {key, seat, seq, full, units: [{id, gear}]}`); the host rebuilds
+// them and answers with the gear it then holds (`base_inv_state {key, seat, ack, full, units}`: every soldier whose gear
+// changed on the host, and each soldier of the rec it could not fill as sent). Each screen rebuilds a soldier from its own
+// pile to the gear it gets (InventoryState::coopAdoptGear), so the piles follow: both come from the same stores. A SEPARATE
+// screen shows only its player's soldiers: a partner soldier it does not show (InventoryState::coopHiddenSoldiers) takes
+// its gear's items off the pile instead. gear =
+// InventoryState::coopGearOf(). A client soldier waits for the answer to the last rec that carried it. A rebuild that comes out
+// short asks for every soldier (full) at most kFullTriesMax times in a row. `base_inv_open {key, seat, reply}` tells the partner
+// which pile this machine's base screen shows ("" = none); a non-reply one is answered. Reliable FIFO messages, main thread.
+// Nothing here writes the world: each screen's OK commits its own soldiers as before (SHARED: SharedEcon::baseEquipOk;
+// SEPARATE: InventoryState::submitOneWorldLayouts).
+namespace CoopBaseGear
+{
+static std::string g_sentKey;             // the pile this machine last announced
+static std::string g_peerKey;             // the pile the partner last announced
+static bool g_live = false;               // both show g_sentKey
+static int g_seq = 0;                     // CLIENT: the last rec sent (never reset)
+static std::map<int, int> g_unitSeq;      // CLIENT: soldier id -> the rec that last carried it
+static int g_ack = 0;                     // HOST: the last rec applied
+static int g_ackSent = 0;                 // HOST: the last ack sent
+static std::map<int, std::string> g_sent; // soldier id -> the gear last sent or rebuilt (HOST: every soldier; CLIENT: its own)
+static std::set<int> g_force;             // HOST: soldiers sent on the next pass (a rec it could not fill as sent)
+static bool g_fullDue = false;            // HOST: the next pass sends every soldier
+static bool g_fullAsked = false;          // CLIENT: a full answer is awaited
+static int g_fullTries = 0;               // CLIENT: full answers in a row that still came out short
+static Uint32 g_lastPass = 0;
+static std::vector<Json::Value> g_inbox;  // base_inv_rec / base_inv_state, applied by the pump
+static const Uint32 kPassMs = 100;
+static const int kFullTriesMax = 3;
+static const size_t kInboxMax = 256;
+}
+
+// coop: the registered base screen anywhere on the stack (covered too) while its battle is the save's; else nullptr.
+static InventoryState* coopBaseGearScreen(Game* game)
+{
+	if (!game || !CoopBasePresence::g_screen || !game->getSavedGame())
+		return nullptr;
+	for (State* s : game->getStates())
+	{
+		if (s == CoopBasePresence::g_screen)
+		{
+			InventoryState* st = dynamic_cast<InventoryState*>(s);
+			return st && st->coopBattle() && st->coopBattle() == game->getSavedGame()->getSavedBattle() ? st : nullptr;
+		}
+	}
+	return nullptr;
+}
+
+// coop: the unit of soldier @a soldierId on @a st; else nullptr.
+static BattleUnit* coopBaseGearUnit(InventoryState* st, int soldierId)
+{
+	for (BattleUnit* u : *st->coopBattle()->getUnits())
+	{
+		const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
+		if (s && s->getId() == soldierId)
+			return u;
+	}
+	return nullptr;
+}
+
+// coop: the soldier @a soldierId when @a st does not show it but it shares the pile (InventoryState::coopHidesSoldier); else
+// nullptr.
+static const Soldier* coopBaseGearHiddenSoldier(Game* game, InventoryState* st, int soldierId)
+{
+	if (!st->coopHidesSoldier(soldierId))
+		return nullptr;
+	for (Base* b : *game->getSavedGame()->getBases())
+		for (const Soldier* s : *b->getSoldiers())
+			if (s->getId() == soldierId)
+				return s;
+	return nullptr;
+}
+
+static void coopBaseGearAnnounce(Game* game, bool reply)
+{
+	Json::Value m(Json::objectValue);
+	m["state"] = "base_inv_open";
+	m["key"] = CoopBaseGear::g_sentKey;
+	m["seat"] = connectionTCP::localSeat();
+	m["reply"] = reply;
+	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
+}
+
+// coop: BOTH - a base_inv_* message from the partner (onTCPMessage). The gear messages wait for the pump.
+static void coopBaseGearOnMessage(Game* game, const std::string& state, const Json::Value& msg)
+{
+	if (!game || !game->getCoopMod() || msg.get("seat", -1).asInt() == connectionTCP::localSeat())
+		return;
+	if (state == "base_inv_open")
+	{
+		CoopBaseGear::g_peerKey = msg.get("key", "").asString();
+		if (!msg.get("reply", false).asBool())
+			coopBaseGearAnnounce(game, true);
+		return;
+	}
+	if (CoopBaseGear::g_inbox.size() < CoopBaseGear::kInboxMax)
+		CoopBaseGear::g_inbox.push_back(msg);
+}
+
+// coop: CLIENT - a rec of @a units (soldier id, gear); @a full asks the host for every soldier.
+static void coopBaseGearSendRec(Game* game, const std::string& key, bool full, const std::vector<std::pair<int, std::string> >& units)
+{
+	using namespace CoopBaseGear;
+	Json::Value m(Json::objectValue);
+	m["state"] = "base_inv_rec";
+	m["key"] = key;
+	m["seat"] = connectionTCP::localSeat();
+	m["seq"] = ++g_seq;
+	m["full"] = full;
+	m["units"] = Json::Value(Json::arrayValue);
+	for (const auto& u : units)
+	{
+		Json::Value e(Json::objectValue);
+		e["id"] = u.first;
+		e["gear"] = u.second;
+		m["units"].append(e);
+		g_unitSeq[u.first] = g_seq;
+		g_sent[u.first] = u.second;
+	}
+	if (full)
+		g_fullAsked = true;
+	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
+}
+
+// coop: CLIENT - every own soldier's gear on @a st, changed or not (@a changedOnly false), else only those that changed.
+static std::vector<std::pair<int, std::string> > coopBaseGearOwn(Game* game, InventoryState* st, bool changedOnly)
+{
+	std::vector<std::pair<int, std::string> > out;
+	for (BattleUnit* u : *st->coopBattle()->getUnits())
+	{
+		Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
+		if (!s || !SharedEcon::ownsSoldier(game, s))
+			continue;
+		const std::string gear = st->coopGearOf(u);
+		const auto it = CoopBaseGear::g_sent.find(s->getId());
+		if (changedOnly && it != CoopBaseGear::g_sent.end() && it->second == gear)
+			continue;
+		out.emplace_back(s->getId(), gear);
+	}
+	return out;
+}
+
+// coop: HOST - a client's rec: its own soldiers rebuilt to the gear it sent (this machine's lifted item kept); a soldier that
+// comes out different goes back to it on the next pass.
+static void coopBaseGearOnRec(Game* game, InventoryState* st, const Json::Value& msg)
+{
+	using namespace CoopBaseGear;
+	const int seat = msg.get("seat", -1).asInt();
+	std::vector<std::pair<BattleUnit*, std::string> > list;
+	std::vector<std::pair<int, std::string> > hidden;
+	for (const Json::Value& u : msg["units"])
+	{
+		const int id = u.get("id", -1).asInt();
+		const std::string gear = u.get("gear", "").asString();
+		BattleUnit* unit = coopBaseGearUnit(st, id);
+		const Soldier* s = unit ? unit->getGeoscapeSoldier() : coopBaseGearHiddenSoldier(game, st, id);
+		if (!s || s->getOwnerPlayerId() != seat)
+			continue; // the sender's own soldiers only
+		if (!unit && st->coopHiddenGearOf(id) != gear)
+			hidden.emplace_back(id, gear);
+		else if (unit && st->coopGearOf(unit) != gear)
+			list.emplace_back(unit, gear);
+	}
+	if (!list.empty() || !hidden.empty())
+		st->coopAdoptGear(list, true, hidden);
+	for (const auto& e : list)
+	{
+		if (st->coopGearOf(e.first) != e.second)
+		{
+			g_force.insert(e.first->getGeoscapeSoldier()->getId());
+			Log(LOG_INFO) << "[coop-equip] base: soldier " << e.first->getGeoscapeSoldier()->getId()
+				<< "'s gear from the partner did not fit this pile; this machine's goes back";
+		}
+	}
+	for (const auto& e : hidden)
+	{
+		if (st->coopHiddenGearOf(e.first) != e.second)
+		{
+			g_force.insert(e.first);
+			Log(LOG_INFO) << "[coop-equip] base: hidden soldier " << e.first
+				<< "'s gear from the partner did not fit this pile; this machine's goes back";
+		}
+	}
+	g_ack = std::max(g_ack, msg.get("seq", 0).asInt());
+	if (msg.get("full", false).asBool())
+		g_fullDue = true;
+}
+
+// coop: CLIENT - the host's gear: rebuilt here, an own soldier only once the host answered the last rec that carried it. A
+// rebuild that came out short asks for every soldier.
+static void coopBaseGearOnState(Game* game, InventoryState* st, const std::string& key, const Json::Value& msg)
+{
+	using namespace CoopBaseGear;
+	const int ack = msg.get("ack", 0).asInt();
+	const bool full = msg.get("full", false).asBool();
+	std::vector<std::pair<BattleUnit*, std::string> > list;
+	std::vector<std::pair<int, std::string> > hidden;
+	for (const Json::Value& u : msg["units"])
+	{
+		const int id = u.get("id", -1).asInt();
+		BattleUnit* unit = coopBaseGearUnit(st, id);
+		const Soldier* s = unit ? unit->getGeoscapeSoldier() : nullptr;
+		if (!s)
+		{
+			const std::string gear = u.get("gear", "").asString();
+			if (st->coopHidesSoldier(id) && st->coopHiddenGearOf(id) != gear)
+				hidden.emplace_back(id, gear); // the host's soldier this screen does not show
+			continue;
+		}
+		const bool own = SharedEcon::ownsSoldier(game, s);
+		const auto seq = g_unitSeq.find(id);
+		if (own && seq != g_unitSeq.end() && ack < seq->second)
+			continue; // a newer change of ours is on its way
+		const std::string gear = u.get("gear", "").asString();
+		if (st->coopGearOf(unit) == gear)
+		{
+			if (own)
+				g_sent[id] = gear;
+			continue;
+		}
+		list.emplace_back(unit, gear);
+	}
+	int shortfalls = 0;
+	if (!list.empty() || !hidden.empty())
+	{
+		st->coopAdoptGear(list, false, hidden);
+		for (const auto& e : hidden)
+			if (st->coopHiddenGearOf(e.first) != e.second)
+				++shortfalls;
+		for (const auto& e : list)
+		{
+			const Soldier* s = e.first->getGeoscapeSoldier();
+			const std::string now = st->coopGearOf(e.first);
+			if (SharedEcon::ownsSoldier(game, s))
+				g_sent[s->getId()] = now;
+			if (now != e.second)
+				++shortfalls;
+		}
+	}
+	if (full)
+	{
+		g_fullAsked = false;
+		g_fullTries = shortfalls ? g_fullTries + 1 : 0;
+	}
+	if (shortfalls)
+	{
+		Log(LOG_INFO) << "[coop-equip] base: " << shortfalls << " soldier(s) of the host's gear did not fit this pile"
+			<< (full ? " (full)" : "");
+		if (!g_fullAsked && g_fullTries < kFullTriesMax)
+			coopBaseGearSendRec(game, key, true, std::vector<std::pair<int, std::string> >());
+	}
+}
+
+// coop: HOST - every soldier whose gear changed since it was last sent (all of them when a rec asked), with the ack.
+static void coopBaseGearHostPass(Game* game, InventoryState* st, const std::string& key)
+{
+	using namespace CoopBaseGear;
+	Json::Value units(Json::arrayValue);
+	auto add = [&units](int id, const std::string& gear)
+	{
+		const auto it = g_sent.find(id);
+		if (!g_fullDue && !g_force.count(id) && it != g_sent.end() && it->second == gear)
+			return;
+		g_sent[id] = gear;
+		Json::Value e(Json::objectValue);
+		e["id"] = id;
+		e["gear"] = gear;
+		units.append(e);
+	};
+	for (BattleUnit* u : *st->coopBattle()->getUnits())
+	{
+		const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
+		if (s)
+			add(s->getId(), st->coopGearOf(u));
+	}
+	for (int id : st->coopHiddenSoldiers())
+		add(id, st->coopHiddenGearOf(id));
+	if (units.empty() && g_ack == g_ackSent && !g_fullDue)
+		return;
+	Json::Value m(Json::objectValue);
+	m["state"] = "base_inv_state";
+	m["key"] = key;
+	m["seat"] = connectionTCP::localSeat();
+	m["ack"] = g_ack;
+	m["full"] = g_fullDue;
+	m["units"] = units;
+	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
+	g_ackSent = g_ack;
+	g_fullDue = false;
+	g_force.clear();
+}
+
+// coop: BOTH, every updateCoopTask() pass, after coopBasePresencePump(). (1) An armor change that landed while the base screen
+// was open reloads the shown unit (InventoryState::init()) once nothing is lifted. (2) The live gear above.
+static void coopBaseGearPump(Game* game)
+{
+	using namespace CoopBaseGear;
+	if (!game || !game->getCoopMod())
+		return;
+	InventoryState* st = coopBaseGearScreen(game);
+	if (st && st == coopBaseTopScreen(game) && st->coopArmorStale())
+	{
+		Inventory* inv = coopEquipInventoryOf(st);
+		if (inv && !inv->getSelectedItem())
+			st->init();
+	}
+	const bool link = connectionTCP::getCoopStatic();
+	const std::string key = st && link && (connectionTCP::isSharedCampaignStatic() || connectionTCP::isSeparateCampaignStatic())
+		&& !coopEquipOpen()
+		? CoopBasePresence::g_localKey : std::string();
+	if (!link)
+		g_peerKey.clear();
+	if (key != g_sentKey)
+	{
+		g_sentKey = key;
+		if (link)
+			coopBaseGearAnnounce(game, false);
+	}
+	const bool live = !key.empty() && key == g_peerKey;
+	const bool host = connectionTCP::getHost();
+	if (live != g_live)
+	{
+		g_live = live;
+		g_sent.clear();
+		g_unitSeq.clear();
+		g_force.clear(); // the inbox stays: the partner's first rec can arrive with the message that starts the session
+		g_ack = g_ackSent = g_fullTries = 0;
+		g_fullDue = g_fullAsked = false;
+		Log(LOG_INFO) << "[coop-equip] base: live gear " << (live ? "starts" : "ends") << " on pile " << (live ? key : std::string("-"));
+		if (live && host)
+		{
+			for (BattleUnit* u : *st->coopBattle()->getUnits())
+			{
+				const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
+				if (s)
+					g_sent[s->getId()] = st->coopGearOf(u); // the partner's first rec asks for every soldier
+			}
+			for (int id : st->coopHiddenSoldiers())
+				g_sent[id] = st->coopHiddenGearOf(id);
+		}
+		else if (live)
+		{
+			coopBaseGearSendRec(game, key, true, coopBaseGearOwn(game, st, false));
+		}
+	}
+	if (!live)
+	{
+		g_inbox.clear();
+		return;
+	}
+	bool answer = false;
+	std::vector<Json::Value> inbox;
+	inbox.swap(g_inbox);
+	for (const Json::Value& msg : inbox)
+	{
+		if (msg.get("key", "").asString() != key)
+			continue;
+		const std::string state = msg.get("state", "").asString();
+		if (host && state == "base_inv_rec")
+		{
+			coopBaseGearOnRec(game, st, msg);
+			answer = true;
+		}
+		else if (!host && state == "base_inv_state")
+		{
+			coopBaseGearOnState(game, st, key, msg);
+		}
+	}
+	const Uint32 now = SDL_GetTicks();
+	if (!answer && now - g_lastPass < kPassMs)
+		return;
+	g_lastPass = now;
+	if (host)
+	{
+		coopBaseGearHostPass(game, st, key);
+	}
+	else
+	{
+		const std::vector<std::pair<int, std::string> > changed = coopBaseGearOwn(game, st, true);
+		if (!changed.empty())
+			coopBaseGearSendRec(game, key, false, changed);
+	}
+}
+
 // ===== client-side post-apply hash verify (BattlePump.h) =====
 // The ONE call site for the whole mismatch path
 // (bucket compare -> freeze -> bt_desync -> bundle -> banner) - wired from
@@ -38810,6 +39196,7 @@ void connectionTCP::updateCoopTask()
 	// end, the waiting line. Self-guarded (an open equip phase, or an unconsumed end).
 	coopEquipPump(_game);
 	coopBasePresencePump(_game); // coop: the partner's pointer on a base inventory screen, both ways
+	coopBaseGearPump(_game); // coop: a base screen's armor reload, and its live gear while both players show the same pile
 
 	// TEST-ONLY STOPGAP (delete once real network
 	// latency/loss can be injected another way): defer_intents' release half.
@@ -43236,6 +43623,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// coop: either direction - the co-op partner's pointer
 		// on a base inventory screen (sent on the SNAP_EQUIP_PTR conflation slot; display only, never hashed). Self-guarded.
 		coopBaseOnPeerPointer(_game, obj);
+	}
+	else if (stateString == "base_inv_open" || stateString == "base_inv_rec" || stateString == "base_inv_state")
+	{
+		// coop: either direction - live gear on a SHARED base inventory screen (coopBaseGearPump). Self-guarded.
+		coopBaseGearOnMessage(_game, stateString, obj);
 	}
 	else if (stateString == "time")
 	{
