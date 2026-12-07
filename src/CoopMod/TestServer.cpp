@@ -187,6 +187,9 @@
 #include "../Engine/Language.h"
 #include "../Menu/StartState.h"
 #include "../Menu/MainMenuState.h"
+#include "../Menu/ModListState.h"
+#include "../Interface/ComboBox.h"
+#include "../Engine/ModInfo.h"
 #include "../Geoscape/BuildNewBaseState.h"
 #include "../Geoscape/BaseNameState.h"
 #include "../Geoscape/ConfirmNewBaseState.h"
@@ -13613,6 +13616,72 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			resp["rows"] = rows;
 		}
 		resp["ok"] = true;
+	}
+	else if (cmd == "mods_menu")
+	{
+		// The Mods screen (main menu > Mods): the base games its dropdown lists, the dropdown's
+		// selected one, the base game marked active in Options::mods (what OK saves) and the one
+		// this run loaded. {pick: "<id>"} first selects that base game the way a click on its
+		// dropdown row does (ComboBox::handle sets the row, then calls the change handler), which
+		// may push the engine-version confirmation on top.
+		ModListState* menu = findState<ModListState>(_game);
+		resp["present"] = menu != nullptr;
+		resp["top"] = topState<ModListState>(_game) != nullptr;
+		const std::string pick = req.get("pick", "").asString();
+		if (menu)
+		{
+			const std::vector<const ModInfo*>& masters = menu->getMasters();
+			if (!pick.empty())
+			{
+				size_t idx = masters.size();
+				for (size_t i = 0; i < masters.size(); ++i)
+				{
+					if (masters[i]->getId() == pick) idx = i;
+				}
+				if (!topState<ModListState>(_game))
+				{
+					resp["error"] = "mods_menu: ModListState not on top";
+				}
+				else if (idx == masters.size())
+				{
+					resp["error"] = "mods_menu: no base game " + pick;
+				}
+				else
+				{
+					menu->getMasterCombo()->setSelected(idx);
+					menu->cbxMasterChange(nullptr);
+					resp["picked"] = pick;
+				}
+			}
+			Json::Value list(Json::arrayValue);
+			for (const ModInfo* m : masters)
+			{
+				Json::Value e;
+				e["id"] = m->getId();
+				e["name"] = m->getName();
+				e["engineOk"] = m->isEngineOk();
+				e["requiredEngine"] = m->getRequiredExtendedEngine();
+				e["requiredVersion"] = m->getRequiredExtendedVersion();
+				list.append(e);
+			}
+			resp["masters"] = list;
+			const size_t sel = menu->getMasterCombo()->getSelected();
+			resp["selected"] = sel < masters.size() ? masters[sel]->getId() : "";
+		}
+		else if (!pick.empty())
+		{
+			resp["error"] = "mods_menu: no ModListState";
+		}
+		Json::Value active(Json::arrayValue);
+		const std::map<std::string, ModInfo>& infos = Options::getModInfos();
+		for (const auto& pair : Options::mods)
+		{
+			auto it = infos.find(pair.first);
+			if (pair.second && it != infos.end() && it->second.isMaster()) active.append(pair.first);
+		}
+		resp["activeMasters"] = active;
+		resp["loadedMaster"] = Options::getActiveMaster();
+		resp["ok"] = !resp.isMember("error");
 	}
 	else if (cmd == "mod_check_close")
 	{

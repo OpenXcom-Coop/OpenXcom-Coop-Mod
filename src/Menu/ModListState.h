@@ -84,6 +84,10 @@ public:
 	void btnOpenFolderClick(Action *action);
 	/// Handler for clicking the Cancel button.
 	void btnCancelClick(Action *action);
+	/// Gets the base games the dropdown lists, in its order.
+	const std::vector<const ModInfo *> &getMasters() const { return _masters; }
+	/// Gets the base-game dropdown.
+	ComboBox *getMasterCombo() const { return _cbxMasters; }
 };
 
 }
