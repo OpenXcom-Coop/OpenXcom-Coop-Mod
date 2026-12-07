@@ -15,8 +15,8 @@ Two-player co-op for "UFO: Enemy Unknown" ("X-COM: UFO Defense") and
 "X-COM: Terror From the Deep". Play a whole campaign or a custom battle with a
 friend over the internet or a LAN, or take turns on one machine in hotseat mode.
 
-OpenXcom Coop is built on [OpenXcom Extended (OXCE)](https://github.com/MeridianOXC/OpenXcom)
-8.4.2. Single-player play and OXCE mod support work as they do in OXCE. The
+OpenXcom Coop is built on [OpenXcom Extended (OXCE)](https://github.com/MeridianOXC/OpenXcom).
+Single-player play and OXCE mod support work as they do in OXCE. The
 co-op layer is added on top.
 
 ## Features
@@ -64,8 +64,7 @@ The game refuses the join otherwise and lists the mods that differ.
    file to run on that platform.
 
 Mods go in the `mods` folder of your OpenXcom user folder and are turned on
-under **Mods** in the main menu. The [mod portal](https://openxcom.mod.io/)
-lists hundreds of them.
+under **Mods** in the main menu.
 
 ## Play together
 
