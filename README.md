@@ -69,10 +69,6 @@ lists hundreds of them.
 
 ## Play together
 
-The two players need different names. Every new player starts as "Jane
-Kelly", so change yours in **PLAYER NAME** on the server browser
-(**New Battle** > **COOP**) before you join.
-
 ### Join a game
 
 The partner joins the same way for every kind of game:
