@@ -619,17 +619,12 @@ void createAdvancedOptionsOTHER()
 
 }
 
-// coop: 1 once this options file's chat key has moved from the old default, numpad 1, to T (see load()).
-// No category, so no options screen lists it.
-static int _coopChatKeyVersion = 0;
-
 void createControlsOTHER()
 {
 	// your fork's controls here
 
 	// coop
-	_info.push_back(OptionInfo(OPTION_OTHER, "keyChat", &keyChat, SDLK_t, "Toggle Chat", "STR_GENERAL"));
-	_info.push_back(OptionInfo(OPTION_OTHER, "coopChatKeyVersion", &_coopChatKeyVersion, 0));
+	_info.push_back(OptionInfo(OPTION_OTHER, "keyChat", &keyChat, SDLK_KP1, "Toggle Chat", "STR_GENERAL"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "giveUnit", &giveUnit, SDLK_KP2, "Give Unit to Teammate", "STR_GENERAL"));
 
 }
@@ -1346,16 +1341,6 @@ bool load(const std::string &filename)
 		{
 			optionInfo.load(reader["options"]);
 		}
-		// coop: the chat key's default moved from numpad 1 to T. A file still on numpad 1 moves once;
-		// any other key the player chose stays, and so does numpad 1 chosen again afterwards.
-		if (_coopChatKeyVersion < 1)
-		{
-			if (keyChat == SDLK_KP1)
-			{
-				keyChat = SDLK_t;
-			}
-			_coopChatKeyVersion = 1;
-		}
 
 		mods.clear();
 		for (const auto& mod : reader["mods"].children())
@@ -1445,8 +1430,6 @@ bool save(bool reset, const std::string& filename)
 		}
 		auto optionsWriter = writer["options"];
 		optionsWriter.setAsMap();
-		// coop: the chat key in memory is already past the numpad 1 -> T move (load() made it, or the player chose it)
-		_coopChatKeyVersion = 1;
 		auto sortedInfo = _info;
 		std::sort(sortedInfo.begin(), sortedInfo.end(), [](const OptionInfo& a, const OptionInfo& b) { return a.id() < b.id(); });
 		for (const auto& optionInfo : sortedInfo)

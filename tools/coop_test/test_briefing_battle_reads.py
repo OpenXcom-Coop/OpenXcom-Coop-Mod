@@ -7,7 +7,7 @@ the host.
     port "46990"): roster-pinned lobby + bring_up_to_briefings (seat_count 2); within W_BATTLE the client's
     BriefingState over its BattlescapeState; host non-vacuity: top BriefingState, no BattlescapeState on its stack,
     isPreview false, has_battle true, chatMenuExists on both; GUARD: the client's keyChat in its briefing (a live
-    screen) -> chatActive true within W, alive HOLD s later, Escape -> chatActive false; trigger: the host's
+    screen) -> chatActive true within W, alive HOLD s later, keyChat again -> chatActive false; trigger: the host's
     keyChat (inject_input ok); effect: the host's chatActive true within W.
   Row resync_in_host_briefing (SHARED, boots briefing_reads_resync1..3, shared_fixture.bring_up ports 49606 / 49607 /
     46992): the setup guard (test_practice_rejoin.boot); bring_up_shared_mixed_battle(js, None, to_tactical=False);
@@ -96,23 +96,17 @@ def press_chat(gc):
     return dict(q(gc, {"cmd": "inject_input", "kind": "key", "key": key}), key=key)
 
 
-def press_escape(gc):
-    """Escape (it closes an open chat; the chat key itself types its letter there), SETTLE s after the last input"""
-    time.sleep(SETTLE)
-    return dict(q(gc, {"cmd": "inject_input", "kind": "key", "key": 27}), key=27)
-
-
 def guard(r, tag, gc, where):
-    """GUARD: gc's keyChat on a live screen -> chatActive true within W, alive HOLD s later; Escape -> chatActive false"""
+    """GUARD: gc's keyChat on a live screen -> chatActive true within W, alive HOLD s later; keyChat again -> chatActive false"""
     a = press_chat(gc)
     on = a.get("ok") is True and bool(wait_until(lambda: chat_on(gc) is True, W))
     time.sleep(HOLD)
     al = pr.alive(gc)
-    b = press_escape(gc) if al else {}
+    b = press_chat(gc) if al else {}
     off = b.get("ok") is True and bool(wait_until(lambda: chat_on(gc) is False, W))
     rec = {"open": a, "chatActive true": on, "alive": al, "close": b, "chatActive false": off}
     return r.cell(f"GUARD: {tag} the {gc.name}'s keyChat {where} -> chatActive true within {W:.0f} s, alive {HOLD:.0f} s later, "
-                  f"Escape -> chatActive false", on and al and off, rec), rec
+                  f"keyChat again -> chatActive false", on and al and off, rec), rec
 
 
 def watch(gc, t1, effect):

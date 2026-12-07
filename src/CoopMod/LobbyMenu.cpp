@@ -220,7 +220,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	if (n.size() == 1)
 		n[0] = (char)std::toupper((unsigned char)n[0]);
 
-	std::string label = std::string(tr("CHAT").c_str()) + " [" + n + "]";
+	std::string label = std::string(tr("CHAT").c_str()) + " (Press " + n + ")";
 	_btnChat->setText(label.c_str());
 	_btnChat->onMouseClick((ActionHandler)&LobbyMenu::btnChatClick);
 

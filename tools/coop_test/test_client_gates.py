@@ -483,7 +483,7 @@ def main():
             f"allowButtons()'s chat guard did not fire. stack={states(host)}")
         print("  PASS chat guard: abort suppressed while the chat holds the keyboard")
 
-        host.ok({"cmd": "inject_input", "kind": "key", "key": 27})  # Escape closes; the chat key types its letter
+        host.ok({"cmd": "inject_input", "kind": "key", "key": key_chat})
         host.wait_for("host chat closed",
                       lambda: (not battle_state(host).get("chatActive")) or None,
                       timeout=15)

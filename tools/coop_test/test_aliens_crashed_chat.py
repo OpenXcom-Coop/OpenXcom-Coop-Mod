@@ -8,7 +8,7 @@ second player's game died 50-51 ms after its chat key, on 2 of 2 boots.
     test_prebattle_equip_end); its spine (main-guarded imports): the client's BriefingState within
     CLIENT_BRIEFING_WAIT_S, the host's phase Active within ACTIVE_WAIT_S, the client's close_briefing -> its pre-battle
     screen within ENTRY_WAIT_S; GUARD: the client's keyChat there (a live screen) -> chatActive true within W, alive HOLD
-    s later, Escape -> chatActive false; stage_aliens (every live alien dead on both, client first); host_close
+    s later, keyChat again -> chatActive false; stage_aliens (every live alien dead on both, client first); host_close
     (the host's top AliensCrashState); the client applies the host's battle_end within END_WAIT_S; ending_host_ok (the
     host's DebriefingState, resultSent); client non-vacuity: top AliensCrashState within CLIENT_LEAVE_S, no
     BattlescapeState on its stack, has_battle true, isPreview false; trigger: the client's keyChat (inject_input ok);
