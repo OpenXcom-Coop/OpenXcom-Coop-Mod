@@ -40,6 +40,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   option had been dropped from the HOST window when hotseat moved to the New
   Battle screen. Hotseat stays on for the campaign's later battles until you press
   DISABLE HOTSEAT in the same window or return to the main menu.
+### Changed
+- Crash and desync report screens: OPEN FOLDER opens the reports folder with
+  the report zip already selected (Windows and macOS), ready to drag into the
+  GitHub issue. REPORT ON GITHUB opens the "Report a problem" issue template.
 
 <!-- Template for the next release section (keep this comment ABOVE the newest
      released section: the notes extractor reads from "## [<v>]" until the next

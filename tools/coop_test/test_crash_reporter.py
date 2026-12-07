@@ -325,7 +325,8 @@ class Row:
                "zipPath": zp is not None and npath(dd.get("zipPath")) == zp,
                "openFolderTarget": zp is not None and npath(tgt) == os.path.dirname(zp)
                and tgt.replace("\\", "/").rstrip("/").endswith("crash-reports"),
-               "reportUrl": (dd.get("reportUrl") or "").startswith(ISSUE_URL),
+               "reportUrl": (dd.get("reportUrl") or "").startswith(ISSUE_URL)
+               and (dd.get("reportUrl") or "").endswith("&template=bug_report.md"),
                "buttons": [b.get("text") for b in dd.get("buttons") or []] == NOTICE_BUTTONS, "raiseCount": raises(dd) == 1}
         self.ev["desync_dialog"] = {k: dd.get(k) for k in ("ok", "error", "live", "headline", "message", "zipPath", "openFolderTarget",
                                                            "buttons")}

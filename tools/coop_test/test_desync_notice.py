@@ -285,7 +285,7 @@ def notice_check(gc, d, rsx, want, new_names):
         "zip in its own desync-reports, written in this row": (bool(z) and os.path.isfile(z) and os.path.basename(z) in new_names
                                                               and npath(os.path.dirname(z)) == npath(os.path.join(gc.user_dir, "desync-reports"))),
         "openFolderTarget": (d.get("openFolderTarget") or "").endswith("desync-reports"),
-        "reportUrl": url.startswith(ISSUE_URL) and "&body=" in url,
+        "reportUrl": url.startswith(ISSUE_URL) and "&body=" in url and url.endswith("&template=bug_report.md"),
         "buttons": [b.get("text") for b in btn] == BUTTONS and all(b.get("visible") is True and b.get("interactive") is True for b in btn)}
     return all(checks.values()), {"failed": [k for k, v in checks.items() if not v], "want headline": want, "RS bundle": rsx.get("bundle"),
                                   "desync_dialog": dd_short(d)}
