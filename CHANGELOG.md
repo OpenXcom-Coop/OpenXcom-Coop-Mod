@@ -46,6 +46,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
   not work on this build. A base game that needs another engine, and any other
   mod that asks for a newer OXCE, is still refused.
+- Medals for shooting down UFOs (X-Piratez's "Airgal", X-Com Files' "UFOs Shot
+  Down") are no longer given at their top level to every soldier after any
+  mission. The engine did not know this medal type, so it awarded every level
+  at once. Pilots now earn it when their craft shoots down a UFO, as in newer
+  OXCE. Medals already awarded in existing saves are kept.
 ### Changed
 - Crash and desync report screens: OPEN FOLDER opens the reports folder with
   the report zip already selected (Windows and macOS), ready to drag into the
