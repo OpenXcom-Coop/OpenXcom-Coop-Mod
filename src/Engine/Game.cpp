@@ -53,11 +53,26 @@
 #include "../CoopMod/TestServer.h" // coop test automation
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
+#include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 
 namespace OpenXcom
 {
 
 const double Game::VOLUME_GRADIENT = 10.0;
+
+// coop: is the player typing into a text field of this state (a base name, a save name, a search)?
+static bool coopTextFieldFocused(State* state)
+{
+	if (!state)
+		return false;
+	for (Surface* surface : state->getSurfaces())
+	{
+		TextEdit* edit = dynamic_cast<TextEdit*>(surface);
+		if (edit && edit->isFocused() && edit->getVisible())
+			return true;
+	}
+	return false;
+}
 
 /**
  * Starts up all the SDL subsystems,
@@ -363,9 +378,11 @@ void Game::run()
 					{
 						if (_event.type == SDL_KEYDOWN)
 						{
-							// Close chat with Options::keyChat, or with Escape
+							// Escape closes the chat. So does the chat key when it types no character (F8, say).
+							// A chat key that types a character (the default Y, numpad 1 with Num Lock on) is typed
+							// into the chat's input box, which has the keyboard while the chat is open.
 							const SDLKey sym = _event.key.keysym.sym;
-							if (sym == SDLK_ESCAPE || sym == Options::keyChat)
+							if (sym == SDLK_ESCAPE || (sym == Options::keyChat && _event.key.keysym.unicode < 32))
 							{
 								_tcpConnection->getChatMenu()->setActive(false);
 								chatClosedByKey = sym;
@@ -417,7 +434,9 @@ void Game::run()
 							}
 
 							// Activate chat with Options::keyChat. The key opens the chat only: the screen below never sees it.
-							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu())
+							// A chat key that types a character goes to a focused text field instead (a base name, say).
+							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu()
+								&& !(_event.key.keysym.unicode >= 32 && coopTextFieldFocused(_states.empty() ? nullptr : _states.back())))
 							{
 								_tcpConnection->getChatMenu()->setActive(true);
 								break;

@@ -808,7 +808,7 @@ static Uint32 g_armKeyDeadline = 0;
 static int g_armKeyFrame = 0;
 
 // inject_input's key path: a real KEYDOWN + KEYUP pair into SDL's queue (Game::run's next event pass).
-static void testServerPushKey(int sym)
+static void testServerPushKey(int sym, int unicode = -1)
 {
 	SDL_Event ev;
 	memset(&ev, 0, sizeof(ev));
@@ -816,7 +816,9 @@ static void testServerPushKey(int sym)
 	ev.key.state = SDL_PRESSED;
 	ev.key.keysym.sym = (SDLKey)sym;
 	ev.key.keysym.mod = SDL_GetModState();
-	ev.key.keysym.unicode = (sym < 128) ? (Uint16)sym : 0;
+	// unicode: the character the key types; by default the sym's own below 128 and none above
+	// (a keypad key arrives as with Num Lock off unless the caller passes its character)
+	ev.key.keysym.unicode = unicode >= 0 ? (Uint16)unicode : (sym < 128) ? (Uint16)sym : 0;
 	SDL_PushEvent(&ev);
 	memset(&ev, 0, sizeof(ev));
 	ev.type = SDL_KEYUP;
@@ -4338,6 +4340,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			// (never Options::save) - CoopSpeed::onLocalChanged() (per-tick
 			// pump) picks the new value up and reports/republishes it.
 			Options::battleXcomSpeed = req.get("value", Options::battleXcomSpeed).asInt();
+			resp["ok"] = true;
+		}
+		else if (name == "keyChat")
+		{
+			// the chat key (an SDLKey number). MEMORY ONLY (never Options::save); Game::run reads it on every key.
+			Options::keyChat = (SDLKey)req.get("value", (int)Options::keyChat).asInt();
 			resp["ok"] = true;
 		}
 		else if (name == "battleAlienSpeed")
@@ -16746,7 +16754,7 @@ std::string TestServer::execute(const std::string& line)
 			memset(&ev, 0, sizeof(ev));
 			if (kind == "key")
 			{
-				testServerPushKey(req.get("key", (int)Options::keyOk).asInt()); // shared with battle_arm_key
+				testServerPushKey(req.get("key", (int)Options::keyOk).asInt(), req.get("unicode", -1).asInt()); // shared with battle_arm_key
 				resp["ok"] = true;
 			}
 			else if (kind == "click")
