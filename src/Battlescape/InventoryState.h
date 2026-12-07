@@ -82,6 +82,8 @@ private:
 	void _createInventoryTemplate(std::vector<EquipmentLayoutItem*> &inventoryTemplate);
 	/// Helper method for Apply Template button
 	void _applyInventoryTemplate(std::vector<EquipmentLayoutItem*> &inventoryTemplate);
+	/// Fills an emptied unit from the ground to a template; true when an item was missing.
+	bool _fillFromGround(BattleUnit *unit, const std::vector<EquipmentLayoutItem*> &inventoryTemplate, const BattleItem *cursor, bool coopAdopt, bool keepCursor);
 public:
 	/// Creates the Inventory state.
 	InventoryState(bool tu, BattlescapeState *parent, Base *base, bool noCraft = false);
@@ -170,6 +172,15 @@ public:
 
 	// test harness only: the inventory view, so the TestServer can select a unit in it
 	Inventory *getInventoryForTest() const { return _inv; }
+
+	/// coop: this screen's battle (its units and its pile).
+	SavedBattleGame *coopBattle() const { return _battleGame; }
+	/// coop: what @a unit carries on this screen, as layout text with its entries sorted.
+	std::string coopGearOf(BattleUnit *unit) const;
+	/// coop: rebuilds each unit's gear from this screen's pile to its coopGearOf() text.
+	void coopAdoptGear(const std::vector<std::pair<BattleUnit*, std::string> > &gear, bool keepCursor);
+	/// coop: the shown unit's armor is not its soldier's (an armor change landed while this base screen was open).
+	bool coopArmorStale() const;
 
 private:
 	/// Update the visibility and icons for the template buttons.

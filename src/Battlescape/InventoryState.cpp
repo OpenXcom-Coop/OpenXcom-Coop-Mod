@@ -21,6 +21,7 @@
 #include "InventorySaveState.h"
 #include "InventoryPersonalState.h"
 #include <algorithm>
+#include <tuple>
 #include "Inventory.h"
 #include "../Basescape/SoldierArmorState.h"
 #include "../Basescape/SoldierAvatarState.h"
@@ -539,6 +540,7 @@ void InventoryState::init()
 	Soldier *s = unit->getGeoscapeSoldier();
 	if (s)
 	{
+		if (coopArmorStale()) _reloadUnit = true; // coop: an armor change landed while this base screen was open
 		// reload necessary after the change of armor
 		if (_reloadUnit)
 		{
@@ -1558,9 +1560,51 @@ void InventoryState::_applyInventoryTemplate(std::vector<EquipmentLayoutItem*> &
 	if (coopInterceptInvBulk(_inv, _battleGame->getSelectedUnit(), "apply", &inventoryTemplate)) return;
 	BattleUnit               *unit          = _battleGame->getSelectedUnit();
 	Tile                     *groundTile    = unit->getTile();
-	std::vector<BattleItem*> *groundInv     = groundTile->getInventory();
 
 	_battleGame->getTileEngine()->itemDropInventory(groundTile, unit, true, false);
+
+	if (_fillFromGround(unit, inventoryTemplate, nullptr, false, false))
+	{
+		_inv->showWarning(tr("STR_NOT_ENOUGH_ITEMS_FOR_TEMPLATE"));
+	}
+}
+
+/**
+ * coop: the ground items a template fill tries, in order. Vanilla's fill: every item but one the co-op partner holds on
+ * its cursor. A live-gear adoption (@a coopAdopt): every item, the partner's held copy after the rest (the partner's gear
+ * says where that item went) and this machine's own @a cursor item last, or never (@a keepCursor).
+ */
+static std::vector<BattleItem*> coopFillOrder(const std::vector<BattleItem*> &ground, const BattleItem *cursor, bool coopAdopt, bool keepCursor)
+{
+	std::vector<BattleItem*> out, held, mine;
+	for (BattleItem* bi : ground)
+	{
+		if (coopAdopt && bi == cursor)
+		{
+			if (!keepCursor) mine.push_back(bi);
+		}
+		else if (coopEquipHeldByOther(bi))
+		{
+			if (coopAdopt) held.push_back(bi);
+		}
+		else
+		{
+			out.push_back(bi);
+		}
+	}
+	out.insert(out.end(), held.begin(), held.end());
+	out.insert(out.end(), mine.begin(), mine.end());
+	return out;
+}
+
+/**
+ * Fills @a unit (already emptied) to @a inventoryTemplate with items from its ground tile.
+ * @return true when an item of the template was missing.
+ */
+bool InventoryState::_fillFromGround(BattleUnit *unit, const std::vector<EquipmentLayoutItem*> &inventoryTemplate, const BattleItem *cursor, bool coopAdopt, bool keepCursor)
+{
+	Tile                     *groundTile    = unit->getTile();
+	std::vector<BattleItem*> *groundInv     = groundTile->getInventory();
 
 	// attempt to replicate inventory template by grabbing corresponding items
 	// from the ground.  if any item is not found on the ground, display warning
@@ -1583,10 +1627,8 @@ void InventoryState::_applyInventoryTemplate(std::vector<EquipmentLayoutItem*> &
 			matchedAmmo[slot] = nullptr;
 		}
 
-		for (BattleItem* groundItem : *groundInv)
+		for (BattleItem* groundItem : coopFillOrder(*groundInv, cursor, coopAdopt, keepCursor))
 		{
-			if (coopEquipHeldByOther(groundItem))
-				continue; // coop: the co-op partner holds it on its pre-battle cursor
 			// if we find the appropriate ammo, remember it for later for if we find
 			// the right weapon but with the wrong ammo
 			auto* groundItemRule = groundItem->getRules();
@@ -1747,10 +1789,100 @@ void InventoryState::_applyInventoryTemplate(std::vector<EquipmentLayoutItem*> &
 		}
 	}
 
-	if (itemMissing)
+	return itemMissing;
+}
+
+/**
+ * coop: what @a unit carries on this screen as layout text (SharedEcon::serializeLayout), its entries sorted so two
+ * machines that show the same gear give the same text.
+ */
+std::string InventoryState::coopGearOf(BattleUnit *unit) const
+{
+	std::vector<EquipmentLayoutItem*> layout;
+	layoutFromInventory(unit, layout);
+	std::sort(layout.begin(), layout.end(), [](const EquipmentLayoutItem *a, const EquipmentLayoutItem *b)
+		{
+			const std::string sa = a->getSlot() ? a->getSlot()->getId() : std::string();
+			const std::string sb = b->getSlot() ? b->getSlot()->getId() : std::string();
+			const std::string ta = a->getItemType() ? a->getItemType()->getType() : std::string();
+			const std::string tb = b->getItemType() ? b->getItemType()->getType() : std::string();
+			return std::make_tuple(sa, a->getSlotY(), a->getSlotX(), ta) < std::make_tuple(sb, b->getSlotY(), b->getSlotX(), tb);
+		});
+	const std::string text = SharedEcon::serializeLayout(layout);
+	Collections::deleteAll(layout);
+	return text;
+}
+
+/**
+ * coop: rebuilds each listed unit's gear from this screen's pile to its coopGearOf() text: every unit is emptied first
+ * (an armor change reloads it as init() does), then each is filled. A lifted item of a rebuilt unit is put back; this
+ * machine's lifted pile item stays lifted unless a fill took it (never with @a keepCursor).
+ */
+void InventoryState::coopAdoptGear(const std::vector<std::pair<BattleUnit*, std::string> > &gear, bool keepCursor)
+{
+	BattleItem *cursor = _inv->getSelectedItem();
+	for (const auto &g : gear)
 	{
-		_inv->showWarning(tr("STR_NOT_ENOUGH_ITEMS_FOR_TEMPLATE"));
+		if (cursor && cursor->getOwner() == g.first)
+		{
+			_inv->setSelectedItem(nullptr);
+			cursor = nullptr;
+		}
 	}
+	std::vector<std::vector<EquipmentLayoutItem*> > plans;
+	bool shownUnit = false;
+	for (const auto &g : gear)
+	{
+		BattleUnit *unit = g.first;
+		Soldier *s = unit->getGeoscapeSoldier();
+		Tile *groundTile = unit->getTile();
+		shownUnit = shownUnit || unit == _battleGame->getSelectedUnit();
+		if (s && s->getArmor() && unit->getArmor() != s->getArmor())
+		{
+			unit->updateArmorFromSoldier(_game->getMod(), s, s->getArmor(), _battleGame->getDepth(), false, nullptr);
+			_battleGame->getTileEngine()->itemDropInventory(groundTile, unit, true, true);
+			_battleGame->initUnit(unit);
+		}
+		else
+		{
+			_battleGame->getTileEngine()->itemDropInventory(groundTile, unit, true, false);
+		}
+		plans.push_back(SharedEcon::deserializeLayout(_game, g.second));
+	}
+	for (size_t i = 0; i < gear.size(); ++i)
+	{
+		_fillFromGround(gear[i].first, plans[i], cursor, true, keepCursor);
+		Collections::deleteAll(plans[i]);
+	}
+	if (cursor && cursor->getOwner())
+	{
+		_inv->setSelectedItem(nullptr); // a fill put this machine's lifted pile item on a soldier
+		cursor = nullptr;
+	}
+	_inv->arrangeGround();
+	if (cursor)
+	{
+		_inv->setSelectedItem(cursor);
+	}
+	if (shownUnit && !_game->getStates().empty() && _game->getStates().back() == this)
+	{
+		init();
+	}
+	else
+	{
+		updateStats();
+	}
+}
+
+/**
+ * coop: true on a one-world base screen whose shown unit does not wear its soldier's armor (a soldier_armor change
+ * that landed while the screen was open).
+ */
+bool InventoryState::coopArmorStale() const
+{
+	const BattleUnit *unit = _battleGame->getSelectedUnit();
+	const Soldier *s = unit ? unit->getGeoscapeSoldier() : nullptr;
+	return oneWorldBaseScreen() && s && s->getArmor() && unit->getArmor() != s->getArmor();
 }
 
 void InventoryState::btnApplyTemplateClick(Action *)
