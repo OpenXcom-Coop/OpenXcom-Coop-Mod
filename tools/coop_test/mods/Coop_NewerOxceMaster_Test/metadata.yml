@@ -1,0 +1,8 @@
+id: Coop_NewerOxceMaster_Test
+name: "Coop master that asks for a newer OXCE"
+version: "1.0"
+description: "Test-only fixture (Mods menu). A base game on top of xcom1 that asks for OXCE 99.0, newer than any engine, the way X-Piratez asks for a newer OXCE than this build. The string is there because the game skips a mod folder that holds only metadata.yml."
+author: coop harness
+isMaster: true
+master: xcom1
+requiredExtendedVersion: "99.0"

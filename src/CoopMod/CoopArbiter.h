@@ -290,6 +290,11 @@ void endChainArming(bool statesEmpty);
 /// carries no payload (BattlePump.h).
 Json::Value lastWalk();
 
+/// Test/introspection (TestServer event_state `recentWalks`): the walk
+/// records lastWalk held before a walk with another actionId replaced them,
+/// oldest first, at most 8. Empty at the start of a battle.
+Json::Value recentWalks();
+
 /// Test/introspection (TestServer event_state `lastSpot`): the most
 /// recent `spot` ev this machine EMITTED (host) or APPLIED (client), as
 /// {actionId, unit, seen:[uid...], haltStep, seq}. Null before the first spot
@@ -952,7 +957,7 @@ void coopOnKneelFinished(BattleUnit* unit, bool succeeded);
 /// step boundary" - the vanilla call site turns that into its own
 /// `return cancelCurentMove();`, the same exit every real halt takes. FALSE in
 /// single player, off the host sim, and in every ordinary step.
-bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false); // coop: @a sneak = the walk's own sneak, it rides the step ev
+bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false, bool strafe = false); // coop: @a sneak = the walk's own sneak, @a strafe = this step was a strafe; both ride the step ev
 
 /// THIN HOOK - UnitWalkBState::think()'s STEP-START point, right after BattleUnit::startWalking(). For a walk this
 /// machine streams `walk_step` evs for (the same guards as coopOnWalkStepFinished(): the host sim, the walk chain's

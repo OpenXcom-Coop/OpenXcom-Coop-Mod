@@ -187,6 +187,9 @@
 #include "../Engine/Language.h"
 #include "../Menu/StartState.h"
 #include "../Menu/MainMenuState.h"
+#include "../Menu/ModListState.h"
+#include "../Interface/ComboBox.h"
+#include "../Engine/ModInfo.h"
 #include "../Geoscape/BuildNewBaseState.h"
 #include "../Geoscape/BaseNameState.h"
 #include "../Geoscape/ConfirmNewBaseState.h"
@@ -4689,7 +4692,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// how many snapshots it flagged for the reliable resend.
 		Json::Value ufoIds(Json::arrayValue), missionIds(Json::arrayValue);
 		for (int id : coop->_lastGeoUfoIds) ufoIds.append(id);
-		for (int id : coop->_lastGeoMissionIds) missionIds.append(id);
+		for (const auto& site : coop->_lastGeoMissionIds) missionIds.append(site.second); // (marker name, id)
 		resp["ufoIds"] = ufoIds;
 		resp["missionIds"] = missionIds;
 		resp["changes"] = Json::UInt(coop->_geoMembershipChanges);
@@ -5260,8 +5263,11 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 			else if (req.isMember("site_id"))
 			{
+				// optional site_type (marker name): site ids are counted per marker name
 				int id = req["site_id"].asInt();
-				for (auto* ms : *sg->getMissionSites()) if (ms->getId() == id) { target = ms; break; }
+				const std::string siteType = req.get("site_type", "").asString();
+				for (auto* ms : *sg->getMissionSites())
+					if (ms->getId() == id && (siteType.empty() || ms->getType() == siteType)) { target = ms; break; }
 			}
 			else if (req.isMember("lon") && req.isMember("lat"))
 			{
@@ -7864,7 +7870,8 @@ static void coopFieldPoke(const Mod* mod, SavedBattleGame* bg, const Json::Value
 		}
 		else if (field == "name")
 		{
-			// The unit's own stored name (hashed: both machines hold equal names), the delta's `name`, with BattleUnit::setName.
+			// The unit's own stored name (hashed only for a unit without a geoscape Soldier: a soldier's carries this machine's
+			// stat string), the delta's `name`, with BattleUnit::setName.
 			read = [u]() { return Json::Value(u->getName(nullptr)); };
 			write = [u](const Json::Value& v) { u->setName(v.asString()); return std::string(); };
 		}
@@ -9168,6 +9175,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// emit, client at apply), so a test compares the two views of the SAME
 		// walk instead of trusting one.
 		resp["lastWalk"] = CoopArbiter::lastWalk();
+		resp["recentWalks"] = CoopArbiter::recentWalks();
 		// The two walk-arm counters. `coopWalkArmEntered` is the DELIVERY PROOF
 		// a test needs now that a client ground click can legitimately
 		// be FORWARDED instead of refused (so coopLocalExecBlocked above no longer
@@ -13609,6 +13617,72 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		}
 		resp["ok"] = true;
 	}
+	else if (cmd == "mods_menu")
+	{
+		// The Mods screen (main menu > Mods): the base games its dropdown lists, the dropdown's
+		// selected one, the base game marked active in Options::mods (what OK saves) and the one
+		// this run loaded. {pick: "<id>"} first selects that base game the way a click on its
+		// dropdown row does (ComboBox::handle sets the row, then calls the change handler), which
+		// may push the engine-version confirmation on top.
+		ModListState* menu = findState<ModListState>(_game);
+		resp["present"] = menu != nullptr;
+		resp["top"] = topState<ModListState>(_game) != nullptr;
+		const std::string pick = req.get("pick", "").asString();
+		if (menu)
+		{
+			const std::vector<const ModInfo*>& masters = menu->getMasters();
+			if (!pick.empty())
+			{
+				size_t idx = masters.size();
+				for (size_t i = 0; i < masters.size(); ++i)
+				{
+					if (masters[i]->getId() == pick) idx = i;
+				}
+				if (!topState<ModListState>(_game))
+				{
+					resp["error"] = "mods_menu: ModListState not on top";
+				}
+				else if (idx == masters.size())
+				{
+					resp["error"] = "mods_menu: no base game " + pick;
+				}
+				else
+				{
+					menu->getMasterCombo()->setSelected(idx);
+					menu->cbxMasterChange(nullptr);
+					resp["picked"] = pick;
+				}
+			}
+			Json::Value list(Json::arrayValue);
+			for (const ModInfo* m : masters)
+			{
+				Json::Value e;
+				e["id"] = m->getId();
+				e["name"] = m->getName();
+				e["engineOk"] = m->isEngineOk();
+				e["requiredEngine"] = m->getRequiredExtendedEngine();
+				e["requiredVersion"] = m->getRequiredExtendedVersion();
+				list.append(e);
+			}
+			resp["masters"] = list;
+			const size_t sel = menu->getMasterCombo()->getSelected();
+			resp["selected"] = sel < masters.size() ? masters[sel]->getId() : "";
+		}
+		else if (!pick.empty())
+		{
+			resp["error"] = "mods_menu: no ModListState";
+		}
+		Json::Value active(Json::arrayValue);
+		const std::map<std::string, ModInfo>& infos = Options::getModInfos();
+		for (const auto& pair : Options::mods)
+		{
+			auto it = infos.find(pair.first);
+			if (pair.second && it != infos.end() && it->second.isMaster()) active.append(pair.first);
+		}
+		resp["activeMasters"] = active;
+		resp["loadedMaster"] = Options::getActiveMaster();
+		resp["ok"] = !resp.isMember("error");
+	}
 	else if (cmd == "mod_check_close")
 	{
 		// Press CANCEL on the incompatible-mods screen.
@@ -14923,15 +14997,17 @@ std::string TestServer::execute(const std::string& line)
 						// craft has no replicated destination)
 						std::string destKind = "none";
 						int destId = -1;
+						std::string destType; // a site's marker name (site ids are counted per marker name)
 						if (Target* d = c->getDestination())
 						{
 							if (d == (Target*)c->getBase()) { destKind = "base"; }
 							else if (auto* u = dynamic_cast<Ufo*>(d)) { destKind = "ufo"; destId = u->getId(); }
-							else if (auto* ms = dynamic_cast<MissionSite*>(d)) { destKind = "site"; destId = ms->getId(); }
+							else if (auto* ms = dynamic_cast<MissionSite*>(d)) { destKind = "site"; destId = ms->getId(); destType = ms->getType(); }
 							else { destKind = "other"; }
 						}
 						jc["destKind"] = destKind;
 						jc["destId"] = destId;
+						jc["destType"] = destType;
 						// TEST-ONLY, pure reads: the destination craft's
 						// identity, so a row tells a partner's craft mirror from the player's own craft of the same type and id
 						if (auto* dc = dynamic_cast<Craft*>(c->getDestination()))
@@ -15749,6 +15825,23 @@ std::string TestServer::execute(const std::string& line)
 					// The live Map surface's SDL lock count on THIS machine (-1 with no live battle screen). Above 0 between
 					// frames, SDL refuses every blit of the map, so the map area stays black. Read-only.
 					resp["mapSurfaceLocked"] = (bsForInput && bsForInput->getMap()->getSurface()) ? bsForInput->getMap()->getSurface()->locked : -1;
+					// The path preview on THIS machine: Pathfinding's previewed flag and every tile that carries a
+					// preview arrow or a TU marker, as [x, y, z, arrow, tu, colour]. Read-only.
+					{
+						Json::Value pv(Json::arrayValue);
+						for (int i = 0; i < bg->getMapSizeXYZ(); ++i)
+						{
+							Tile* pt = bg->getTile(i);
+							if (!pt || (pt->getPreview() == -1 && pt->getTUMarker() == -1))
+								continue;
+							Json::Value e(Json::arrayValue);
+							e.append(pt->getPosition().x); e.append(pt->getPosition().y); e.append(pt->getPosition().z);
+							e.append(pt->getPreview()); e.append(pt->getTUMarker()); e.append(pt->getMarkerColor());
+							pv.append(e);
+						}
+						resp["previewTiles"] = pv;
+						resp["pathPreviewed"] = bg->getPathfinding() ? bg->getPathfinding()->isPathPreviewed() : false;
+					}
 					// The HIDDEN MOVEMENT screen's AI progress bar on THIS machine: its value
 					// and colour (0 until Map::refreshAIProgress ran). Read-only.
 					resp["aiProgress"] = bsForInput ? bsForInput->getMap()->getAIProgressValue() : -1;
@@ -15769,10 +15862,18 @@ std::string TestServer::execute(const std::string& line)
 					// the last applied tally, the same value the repaint
 					// feeds BattlescapeState::setCoopEndTurnArmed().
 					resp["coopEndTurnArmed"] = bsForBanner ? bsForBanner->getCoopEndTurnArmed() : false;
+					// The tally text's colour index, its not-ready bit, whether the END TURN
+					// button shows the pressed sprite, and a checksum of the button's pixels.
+					resp["coopEndTurnTextColor"] = bsForBanner ? bsForBanner->getCoopEndTurnTextColor() : -1;
+					resp["coopEndTurnNotReady"] = bsForBanner ? bsForBanner->getCoopEndTurnNotReady() : false;
+					resp["coopEndTurnPressedShown"] = bsForBanner ? bsForBanner->getCoopEndTurnPressedShown() : false;
+					resp["coopEndTurnButtonCrc"] = bsForBanner ? (Json::UInt)bsForBanner->getCoopEndTurnButtonCrc() : 0u;
 					// The off-baton
 					// gray-bottom-bar gate, model-side - the secondary check
 					// beside the screen_pixels pixel read.
 					resp["coopOffBatonGray"] = bsForBanner ? CoopBattleUi::coopOffBatonGrayActive() : false;
+					// The readied order lock (parallel mode: this machine pressed END TURN).
+					resp["coopReadyLock"] = bsForBanner ? CoopEndTurn::localSeatReadied() : false;
 					// The VANILLA warning surface's text.
 					// Every CO-OP message stays off _warning, so this asks a
 					// different question from coopWaitText above - for example the LOCAL
@@ -16963,6 +17064,13 @@ std::string TestServer::execute(const std::string& line)
 			// unknown popups surface instead of silently hanging.
 			State* top = topState<State>(_game);
 			resp["type"] = top ? typeid(*top).name() : "none";
+			// TEST-ONLY read: which site a mission-site alert shows (site ids are counted per marker name)
+			if (auto* mdTop = dynamic_cast<MissionDetectedState*>(top))
+				if (MissionSite* held = mdTop->coopHeldSite())
+				{
+					resp["siteId"] = held->getId();
+					resp["siteType"] = held->getType();
+				}
 			// Atomic "keep" list. If the caller is waiting for
 			// this popup, do NOT pop it - report it instead. Checked FIRST so no
 			// dismiss branch below can ever eat a state the harness wants to inspect.

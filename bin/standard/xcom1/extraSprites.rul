@@ -100,6 +100,12 @@ extraSprites:
     subY: 16
     files:
       0: Resources/UI/kneelButton.png
+  - type: EndTurnButtonPressed
+    width: 32
+    height: 16
+    singleImage: true
+    files:
+      0: Resources/UI/endTurnButtonPressed.png
   - type: InvCopy
     width: 32
     height: 22

@@ -219,7 +219,7 @@ void UnitWalkBState::think()
 			// true ONLY for the test-only battle_halt_walk latch, which stops
 			// the walk here through vanilla's own cancel path. No-op outside an
 			// active co-op battle and off the host sim, so SP is byte-identical.
-			if (coopOnWalkStepFinished(_unit, _action.sneak)) // coop: the walk's sneak rides the step ev
+			if (coopOnWalkStepFinished(_unit, _action.sneak, _pf->getStrafeMove())) // coop: the walk's sneak and the step's strafe ride the step ev
 			{
 				return cancelCurentMove();
 			}

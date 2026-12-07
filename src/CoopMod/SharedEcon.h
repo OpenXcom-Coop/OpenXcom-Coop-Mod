@@ -685,11 +685,14 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg = "",
                Base* base = nullptr, int craftId = -1,
                const std::vector<std::string>& names = {},
                const std::vector<int>& ids = {}, bool flag = false,
-               const Json::Value& rows = Json::Value(), const Json::Value& text = Json::Value());
+               const Json::Value& rows = Json::Value(), const Json::Value& text = Json::Value(),
+               const std::string& craftType = "");
 /// Co-op text a peer renders in ITS OWN language - a node {t: literal} (a
 /// player-typed or language-neutral string) or {k: key, a: [args]} = tr(k) with each arg (a node, or an integer)
 /// applied in order (vanilla's tr(...).arg(...) chain). hostAlert's @a text, when given, replaces @a msg on the replica.
-void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base = nullptr, int craftId = -1);
+/// @a craftType goes with @a craftId: craft ids count per type, so the replica needs both to find the craft.
+void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base = nullptr, int craftId = -1,
+                   const std::string& craftType = "");
 Json::Value textKey(const std::string& key, std::initializer_list<Json::Value> args = {});
 Json::Value textLiteral(const std::string& text);
 /// A target's name: a base or a custom name as a literal, else its default name's parts (a craft: STR_CRAFTNAME with its

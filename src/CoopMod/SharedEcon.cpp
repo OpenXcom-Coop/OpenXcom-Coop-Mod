@@ -2471,17 +2471,19 @@ Target* resolveOrderTarget(Game* game, const Json::Value& p)
 	if (!save) return nullptr;
 	std::string tt = p.get("targetType", "").asString();
 	int tid = p.get("targetId", -1).asInt();
+	// site and alien base ids are counted per marker name, so those match the marker name too
+	const std::string marker = p.get("targetMarker", "").asString();
 	if (tt == "ufo")
 	{
 		for (auto* u : *save->getUfos()) if (u->getId() == tid) return u;
 	}
 	else if (tt == "site")
 	{
-		for (auto* s : *save->getMissionSites()) if (s->getId() == tid) return s;
+		for (auto* s : *save->getMissionSites()) if (s->getId() == tid && s->getType() == marker) return s;
 	}
 	else if (tt == "abase")
 	{
-		for (auto* b : *save->getAlienBases()) if (b->getId() == tid) return b;
+		for (auto* b : *save->getAlienBases()) if (b->getId() == tid && b->getType() == marker) return b;
 	}
 	else if (tt == "xbase")
 	{
@@ -3961,10 +3963,12 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	GeoscapeState* gs = findGeoState(game);
 	if (!save || !gs) return;
 	const int id = payload.get("alienBaseId", -1).asInt();
+	// alien base ids are counted per marker name, so the marker name is matched too
+	const std::string marker = payload.get("type", "").asString();
 	AlienBase* found = nullptr;
 	for (auto* ab : *save->getAlienBases())
 	{
-		if (ab->getId() == id)
+		if (ab->getId() == id && ab->getType() == marker)
 		{
 			found = ab;
 			break;
@@ -3996,16 +4000,18 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 // is invisible to the clients. Rather than a bespoke shared_cmd per dialog, the host
 // broadcasts ONE `alert` command naming the dialog class plus the ids/rule names needed to
 // rebuild it, and this replica-only applier reconstructs and pops the real dialog.
-// payload: { cls, msg, craftId, baseIdx, names[], ids[], flag }
+// payload: { cls, msg, craftId, craftType, baseIdx, names[], ids[], flag }
 //
 // Only informational dialogs belong here - anything that also MUTATES the shared world
 // (base defense, alien base spawns) needs real state mirroring, not just a popup.
-static Craft* alertCraft(Game* game, int craftId)
+// Craft ids count per craft type (SKYRANGER-1 and INTERCEPTOR-1 share id 1), so the
+// craft is matched by type and id. An empty type (an older host) matches by id only.
+static Craft* alertCraft(Game* game, int craftId, const std::string& craftType)
 {
 	if (craftId < 0 || !game->getSavedGame()) return nullptr;
 	for (auto* b : *game->getSavedGame()->getBases())
 		for (auto* c : *b->getCrafts())
-			if (c->getId() == craftId) return c;
+			if (c->getId() == craftId && (craftType.empty() || c->getRules()->getType() == craftType)) return c;
 	return nullptr;
 }
 
@@ -4055,13 +4061,14 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "DogfightErrorState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
 		if (c) gs->popup(new DogfightErrorState(c, msg));
 	}
 	else if (cls == "LowFuelState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
-		if (c) gs->popup(new LowFuelState(c, gs));
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
 	}
 	else if (cls == "ItemsArrivingState")
 	{
@@ -6977,11 +6984,13 @@ void describeTarget(Game* game, Target* target, Json::Value& p)
 	{
 		p["targetType"] = "site";
 		p["targetId"] = s->getId();
+		p["targetMarker"] = s->getType(); // ids are counted per marker name
 	}
 	else if (auto* ab = dynamic_cast<AlienBase*>(target))
 	{
 		p["targetType"] = "abase";
 		p["targetId"] = ab->getId();
+		p["targetMarker"] = ab->getType(); // ids are counted per marker name
 	}
 	else if (auto* b = dynamic_cast<Base*>(target))
 	{
@@ -7630,6 +7639,7 @@ void hostAlienBaseFound(Game* game, AlienBase* alienBase)
 	if (!sharedHost(game) || !alienBase) return;
 	Json::Value p;
 	p["alienBaseId"] = alienBase->getId();
+	p["type"] = alienBase->getType(); // the marker name: ids are counted per marker name
 	p["coopId"] = alienBase->_coop_alienbase_id;
 	p["deployment"] = alienBase->getDeployment()->getType();
 	p["startMonth"] = alienBase->getStartMonth();
@@ -7716,13 +7726,15 @@ std::string textRender(Game* game, const Json::Value& node)
 
 void hostAlert(Game* game, const std::string& cls, const std::string& msg,
                Base* base, int craftId, const std::vector<std::string>& names,
-               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text)
+               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text,
+               const std::string& craftType)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
 	p["cls"] = cls;
 	p["msg"] = msg;
 	p["craftId"] = craftId;
+	if (!craftType.empty()) p["craftType"] = craftType;
 	p["flag"] = flag;
 	Json::Value jn(Json::arrayValue);
 	for (const auto& n : names) jn.append(n);
@@ -7736,9 +7748,10 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg,
 	submitLocalCmd(game, "alert", base ? baseIndex(game, base) : 0, p);
 }
 
-void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId)
+void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId,
+                   const std::string& craftType)
 {
-	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text);
+	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text, craftType);
 }
 
 // ---- geo_event - the host side ------------------------------------------------------------
@@ -9485,9 +9498,12 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 		y = mix(y, unit->isLeftHandDisabledForReactions() ? 1 : 0);
 		y = mix(y, unit->isRightHandDisabledForReactions() ? 1 : 0);
 		y = mixSyncedTags(y, unit->coopScriptValuesRaw());
-		// captureUnit's two names (equal on both machines at battle start) - the unit's own stored name and its geoscape Soldier's
-		// raw name ("" without one) - in this function's own string mix.
-		y ^= fnv1a(unit->getName(nullptr));
+		// captureUnit's two names - the unit's own stored name and its geoscape Soldier's raw name ("" without one) - in this
+		// function's own string mix. A unit with a geoscape Soldier mixes "" for its stored name: that name is the Soldier's
+		// raw name plus a stat string each machine works out from its own Soldier record and its own player's psiStrengthEval
+		// option (BattleUnit's constructor, Soldier::getName(true)), display text the battle data does not carry, so the two
+		// machines can legitimately differ there. The raw name below is the synced part.
+		y ^= fnv1a(unit->getGeoscapeSoldier() ? std::string() : unit->getName(nullptr));
 		y *= FNV_PRIME;
 		y ^= fnv1a(unit->getGeoscapeSoldier() ? unit->getGeoscapeSoldier()->getName(false) : std::string());
 		y *= FNV_PRIME;

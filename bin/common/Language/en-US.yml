@@ -90,6 +90,7 @@ en-US:
   # the persistent off-turn banner. {0} is the baton holder's
   # seat name (seatDisplayName()).
   STR_COOP_DENY_NOT_YOUR_GO: "Not your turn - waiting for {0}"
+  STR_COOP_DENY_READY_WAIT: "Waiting to end turn - press END TURN again to act"
   STR_COOP_WAIT_TURN: "It is {0}'s turn"
   STR_COOP_CANCEL_ENEMY_SPOTTED: "Order cancelled - enemy spotted"
   STR_COOP_CANCEL_UNIT_UNDER_FIRE: "Order cancelled - unit under fire"

@@ -549,7 +549,7 @@ en-GB:
   STR_LATEST_VERSION_INFO: "You are using the latest OpenXcom version."
 #ModConfirmExtendedState.cpp
   STR_MASTER_MOD_VERSION_REQUIRED_QUESTION: "This mod requires base game v{0} to run correctly. Enable this mod?"
-  STR_VERSION_REQUIRED_QUESTION: "This mod requires OXCE v{0} to run correctly. Enable this mod?"
+  STR_VERSION_REQUIRED_QUESTION: "This mod requires OXCE v{0} to run correctly. Enable this mod anyway?"
 #ModListState.cpp
   STR_OPEN_MODS_FOLDER: "Open"
 #NewBattleState.cpp

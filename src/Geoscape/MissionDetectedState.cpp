@@ -117,6 +117,8 @@ MissionDetectedState::MissionDetectedState(MissionSite *mission, GeoscapeState *
 		root["state"] = "mission_popup";
 
 		root["mission_id"] = mission->getId();
+		// ids are counted per marker name: the marker name and the id name the site
+		root["type"] = mission->getType();
 
 		// issue #78: self-sufficient payload. If the replica has not yet seen this
 		// site via the position snapshot (spawned + detected in the same host tick,

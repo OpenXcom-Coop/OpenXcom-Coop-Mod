@@ -40,6 +40,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   option had been dropped from the HOST window when hotseat moved to the New
   Battle screen. Hotseat stays on for the campaign's later battles until you press
   DISABLE HOTSEAT in the same window or return to the main menu.
+- Mods menu: a base game that asks for a newer OXCE than this build, such as
+  X-Piratez, can now be picked in the Base game list. Its warning now reads
+  "This mod requires OXCE v... to run correctly. Enable this mod anyway?" and
+  has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
+  not work on this build. A base game that needs another engine, and any other
+  mod that asks for a newer OXCE, is still refused.
 ### Changed
 - Crash and desync report screens: OPEN FOLDER opens the reports folder with
   the report zip already selected (Windows and macOS), ready to drag into the

@@ -111,6 +111,7 @@ namespace OpenXcom
 BattlescapeState::BattlescapeState() :
 	_reserve(0), _touchButtonsEnabled(false), _manaBarVisible(false),
 	_coopEndTurnArmed(false),
+	_coopEndTurnNotReady(false),
 	_firstInit(true), _paletteResetNeeded(false), _paletteResetRequested(false),
 	_isMouseScrolling(false), _isMouseScrolled(false),
 	_xBeforeMouseScrolling(0), _yBeforeMouseScrolling(0),
@@ -958,7 +959,8 @@ void BattlescapeState::blit()
 {
 	State::blit();
 	CoopBattleUi::coopGrayBottomBar(_game->getScreen()->getSurface(),
-		_icons->getX(), _icons->getY(), _icons->getWidth(), _icons->getHeight());
+		_icons->getX(), _icons->getY(), _icons->getWidth(), _icons->getHeight(),
+		_btnEndTurn->getX(), _btnEndTurn->getY(), _btnEndTurn->getWidth(), _btnEndTurn->getHeight()); // coop: END TURN keeps its colours while readied
 }
 
 /**
@@ -2927,17 +2929,51 @@ void BattlescapeState::setCoopEndTurnText(const std::string &text)
   * coop: this machine's own END-TURN arm state. Its OWN entry point - kept
   * separate from setCoopEndTurnText() above on purpose, so that setter stays
   * text + visibility only, with no policy of its own.
-  * Toggles the inverted END TURN button (`_btnEndTurn->toggle(mine)`) and
-  * records the same bit getCoopEndTurnArmed() below reports (the bit cannot
-  * be read back off BattlescapeButton, which exposes no reader for its
-  * private _inverted).
+  * Shows the END TURN button pressed or normal and records the same bit
+  * getCoopEndTurnArmed() below reports (the bit cannot be read back off
+  * BattlescapeButton, which exposes no reader for its private _inverted).
+  * A TFTD-style button inverts (`_btnEndTurn->toggle(armed)`). Any other
+  * button has no visible inversion, so armed draws the EndTurnButtonPressed
+  * sprite onto it when the loaded mods provide one, and unarmed copies the
+  * button's normal pixels back from the toolbar art (_icons), the same copy
+  * State::add() gave it, so a mod's own toolbar keeps its own normal look.
  * @param armed True when src/CoopMod's CoopEndTurn.h last applied a tally
  * naming this machine's own seat as ready.
  */
 void BattlescapeState::setCoopEndTurnArmed(bool armed)
 {
-	_btnEndTurn->toggle(armed);
 	_coopEndTurnArmed = armed;
+	if (_btnEndTurn->isTFTDMode())
+	{
+		_btnEndTurn->toggle(armed);
+	}
+	else if (armed)
+	{
+		Surface* pressed = _game->getMod()->getSurface("EndTurnButtonPressed", false);
+		if (pressed)
+		{
+			pressed->blitNShade(_btnEndTurn, 0, 0);
+		}
+	}
+	else
+	{
+		_btnEndTurn->copy(_icons);
+	}
+}
+
+/**
+ * coop: colour of the END TURN tally text. Colour only: text and visibility
+ * stay setCoopEndTurnText()'s, and the decision lives in src/CoopMod
+ * (CoopEndTurn.h).
+ * @param notReady True paints the text red (palette colour 32, the base red
+ * blinkVisibleUnitButtons() uses for the spotted-enemy buttons): this
+ * machine's player can still end the turn and has not. False paints it the
+ * indicator green.
+ */
+void BattlescapeState::setCoopEndTurnNotReady(bool notReady)
+{
+	_coopEndTurnNotReady = notReady;
+	_txtCoopEndTurn->setColor(notReady ? 32 : _indicatorGreen);
 }
 
 /**
@@ -2959,6 +2995,61 @@ std::string BattlescapeState::getCoopEndTurnText() const
 bool BattlescapeState::getCoopEndTurnArmed() const
 {
 	return _coopEndTurnArmed;
+}
+
+/**
+ * coop: read-only companion to setCoopEndTurnNotReady(), for test introspection only.
+ */
+bool BattlescapeState::getCoopEndTurnNotReady() const
+{
+	return _coopEndTurnNotReady;
+}
+
+/**
+ * coop: the END TURN tally text's current colour index, for test introspection only.
+ */
+int BattlescapeState::getCoopEndTurnTextColor() const
+{
+	return _txtCoopEndTurn->getColor();
+}
+
+/**
+ * coop: true when every pixel of the END TURN button equals the
+ * EndTurnButtonPressed sprite. False when the loaded mods have no such sprite.
+ * For test introspection only.
+ */
+bool BattlescapeState::getCoopEndTurnPressedShown() const
+{
+	Surface* pressed = _game->getMod()->getSurface("EndTurnButtonPressed", false);
+	if (!pressed || pressed->getWidth() != _btnEndTurn->getWidth() || pressed->getHeight() != _btnEndTurn->getHeight())
+		return false;
+	for (int py = 0; py < _btnEndTurn->getHeight(); ++py)
+	{
+		for (int px = 0; px < _btnEndTurn->getWidth(); ++px)
+		{
+			if (_btnEndTurn->getPixel(px, py) != pressed->getPixel(px, py))
+				return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * coop: a checksum of the END TURN button's pixels (FNV-1a over the rows),
+ * for test introspection only.
+ */
+unsigned BattlescapeState::getCoopEndTurnButtonCrc() const
+{
+	unsigned hash = 2166136261u;
+	for (int py = 0; py < _btnEndTurn->getHeight(); ++py)
+	{
+		for (int px = 0; px < _btnEndTurn->getWidth(); ++px)
+		{
+			hash ^= _btnEndTurn->getPixel(px, py);
+			hash *= 16777619u;
+		}
+	}
+	return hash;
 }
 
 /**

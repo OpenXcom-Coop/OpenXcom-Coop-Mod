@@ -1,0 +1,8 @@
+# Test-only mod for mission-site ids (test_site_marker_ids.py).
+# Data only. SavedGame::getId counts a mission site's id per marker name, and stock
+# xcom1 gives every site deployment the marker STR_TERROR_SITE. This deployment has
+# its own marker, so its first site gets id 1 beside the first terror site's id 1.
+# The test only places it on the globe; it never starts a battle there.
+alienDeployments:
+  - type: STR_COOP_TEST_OUTPOST
+    markerName: STR_COOP_TEST_OUTPOST_SITE

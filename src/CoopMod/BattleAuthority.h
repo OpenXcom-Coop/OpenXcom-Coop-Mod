@@ -595,7 +595,16 @@ bool coopHiddenMovementActorTerm(const SavedBattleGame* s);
 /// coopBlockWalkArm()'s existing refusal sites so the SAME presenter branch
 /// covers every command-gate refusal in the game. Defined in
 /// connectionTCP.cpp beside coopMayCommand().
+/// It shows STR_COOP_DENY_READY_WAIT instead when this machine's pressed END
+/// TURN (parallel mode, CoopEndTurn::localSeatReadied()) is the failing term.
 bool coopRefuseIfNotMayCommand(const BattleUnit* u, const SavedBattleGame* s);
+
+/// coop: true when this machine's pressed END TURN (parallel mode) is the sole
+/// reason coopMayCommand(u, s) fails; then it shows STR_COOP_DENY_READY_WAIT
+/// through CoopBattleUi::showDeny("ready_wait") and bumps the
+/// coopLocalExecutionBlocks() counter. False (and silent) in every other case,
+/// so a site that refuses other cases silently or with another text keeps that.
+bool coopRefuseIfReadied(const BattleUnit* u, const SavedBattleGame* s);
 
 /// coop selection-cycle predicate: the CoopMod half of the
 /// SavedBattleGame::selectPlayerUnit() filter call (ONE guarded filter call
