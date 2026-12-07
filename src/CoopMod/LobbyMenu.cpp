@@ -217,6 +217,8 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_btnDisconnect->onMouseClick((ActionHandler)&LobbyMenu::btnDisconnectClick);
 
 	std::string n = SDL_GetKeyName(Options::keyChat);
+	if (n.size() >= 3 && n.front() == '[' && n.back() == ']')
+		n = n.substr(1, n.size() - 2); // SDL names the keypad keys "[1]"
 	if (n.size() == 1)
 		n[0] = (char)std::toupper((unsigned char)n[0]);
 

@@ -187,7 +187,7 @@ std::string coopConnectFailureText(const std::string& where, int osError)
 	const bool refused = osError == ECONNREFUSED;
 #endif
 	if (refused)
-		return "No game is hosted at " + where + ". The computer answered, but nothing listens on that port."
+		return "No game is hosted at " + where + ". The machine answered, but nothing listens on that port."
 			" Check the port, and that the host has pressed START HOST.";
 	return "No answer from " + where + (osError ? " (" + coopSocketErrorText(osError) + ")" : std::string()) + "."
 		" Check the IP address and port. A firewall, or a router that does not forward the port, can also block"
@@ -221,9 +221,7 @@ std::string coopListenFailureText(int port, bool udp)
 	closesocket(s);
 	WSACleanup();
 	const bool inUse = code == WSAEADDRINUSE;
-	const bool blocked = code == WSAEACCES;
-	const std::string blockedText = what + " is blocked on this computer. Windows reserves some port ranges for its"
-		" own use (Hyper-V, WSL, Docker). Choose another port.";
+	const bool blocked = code == WSAEACCES; // a range Windows reserves (Hyper-V, WSL, Docker)
 #else
 	int s = socket(AF_INET, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
 	if (s < 0)
@@ -237,17 +235,14 @@ std::string coopListenFailureText(int port, bool udp)
 		code = errno;
 	close(s);
 	const bool inUse = code == EADDRINUSE;
-	const bool blocked = code == EACCES;
-	const std::string blockedText = what + " is blocked on this computer. Ports below 1024 need administrator"
-		" rights. Choose another port.";
+	const bool blocked = code == EACCES; // below 1024 without administrator rights
 #endif
 	if (code == 0)
 		return "";
 	if (inUse)
-		return what + " is already in use by another program on this computer, often a second copy of the game."
-			" Close that program, or choose another port.";
+		return what + " is already in use by another program on this machine. Close that program, or choose another port.";
 	if (blocked)
-		return blockedText;
+		return what + " is blocked on this machine. Choose another port.";
 	return what + " cannot be opened: " + coopSocketErrorText(code) + ". Choose another port.";
 }
 
