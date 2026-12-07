@@ -1,14 +1,16 @@
 """test_report_bundle_info.py: every desync and crash report bundle carries the same header (schema, report, generated,
-build, active mods with id + version, the player's option values) however large openxcom.log has grown (issue #251: a
-desync bundle whose log member was the last 256 KiB held no startup lines, so the reporter's mods and options were
-unknown), keeps its report-specific fields in one object ("desync" or "crash"), and leaves no home-folder path, account
-name or non-loopback IP address in any text member or in the notice's GitHub issue link (reports are posted publicly).
+build, active mods with id + version, the player's option values, the session: role, mode, screen, mission, turn)
+however large openxcom.log has grown (issue #251: a desync bundle whose log member was the last 256 KiB held no startup
+lines, so the reporter's mods and options were unknown), keeps its report-specific fields in one object ("desync" or
+"crash"), and leaves no home-folder path, account name or non-loopback IP address in any text member or in the
+notice's GitHub issue link (reports are posted publicly). A crash report is bundled on the next launch, so it must
+carry the crashed session's own log and the values that session ran with, not the next launch's.
 Every machine loads the test mod Coop_JoinCheck_A2_Test (folder name != its id Coop_JoinCheck_A_Test, version "2.0")
-and sets its own battleScrollSpeed (host 11, client 13, crash game 17); the host and the crash game also set `password`
-SECRET and `useOpenGLShader` to an absolute path under the user's home folder. The expected version of each machine is
-its own "OpenXcom Version:" startup log line, read before the log is padded. PROBE is one log line holding a Windows,
-macOS and Linux home path of another account (PROBE_USER, the Windows one under "OneDrive - PROBE_ORG"), this account's
-home path in both slash forms, a public IP with a port, a LAN IP, a loopback address with a port and a 4-part version.
+and sets its own battleScrollSpeed (host 11, client 13); the host also sets `password` SECRET and `useOpenGLShader` to
+an absolute path under the user's home folder. The expected version of each machine is its own "OpenXcom Version:"
+startup log line, read before the log is padded. PROBE is one log line holding a Windows, macOS and Linux home path of
+another account (PROBE_USER, the Windows one under "OneDrive - PROBE_ORG"), this account's home path in both slash
+forms, a public IP with a port, a LAN IP, a loopback address with a port and a 4-part version.
 Rows:
   desync  two machines (key 48848, dirs report_bundle_info_host / _client): raw.bring_up_lobby, drive_to_battlescape
      (set_seed SEED_MAP), each log padded with PAD_BYTES (> 256 KiB) of filler lines and then PROBE, the client-only
@@ -21,15 +23,25 @@ Rows:
      decoded query names that machine's zip file name and holds neither home path form nor the account name.
      desync-log_tail GUARD: each zip's openxcom.log is the 262144-byte tail (within TAIL_SLACK bytes: the scrub
      shortens paths and addresses) and holds no "Active mods:" or "OpenXcom Version:" line (the issue's condition).
-  crash   one game (dir report_bundle_info_crash): test_crash_reporter's planted crash-pending.json marker, boot to the
-     prompt, PROBE appended to the log, BUNDLE, wait <= W_ZIP s for the crash-reports zip.
-     crash-info FIX: crash-info.json holds INFO.
-     crash-scrub FIX: SCRUB on the zip; crash.dump and crash.log start "<home>".
+     desync-session FIX: each machine's session: role = that machine ("host" / "client"), mode MODE, mission = the
+     host's battle_state missionType (not empty), turn = the host's battle_state turn, screen not empty.
+  crash   the desync row's host crashes in its battle: its top state, missionType and turn are read, CRASHED_LINE is
+     appended to its log, test_crash_reporter's crash-pending.json marker is planted in its folder (the dump plus the
+     marker CrossPlatform::crashDump writes), the game is killed and the client shut down. Its options.cfg then gets
+     battleScrollSpeed NEXT_SCROLL, the folder boots again to the prompt, BUNDLE, wait <= W_ZIP s for the zip.
+     crash-info FIX: crash-info.json holds INFO with the crashed session's values (battleScrollSpeed 11, not
+     NEXT_SCROLL).
+     crash-log FIX: the zip's openxcom.log is the crashed session's: it holds CRASHED_LINE and no CoopCrashPromptState
+     line (only the next launch shows the prompt).
+     crash-context FIX: crash.contextFrom "crashed session"; session role "host", mode MODE, screen / mission / turn =
+     the values read before the kill.
+     crash-scrub FIX: SCRUB on the zip (the probe line is the one padded into the crashed session's log); crash.dump
+     and crash.log start "<home>".
      crash-notice FIX: as desync-notice, for the crash notice.
   parity FIX: desync-info.json (both machines) and crash-info.json have the top-level keys COMMON plus their own report
      object only ("desync" / "crash"), schema 2, report "desync" / "crash", generated "YYYY-MM-DD HH:MM:SS", the same
-     build keys and the same option ids; the desync object holds bucket, expect, got, seq, kind, role; the crash
-     object holds source, timestamp, exception, crash_version, dump, log.
+     build keys, the same option ids and the session keys SESSION_FIELDS; the desync object holds bucket, expect, got,
+     seq, kind, role; the crash object holds source, timestamp, exception, crash_version, dump, log, contextFrom.
   no_crash GUARD: no new crash_*.log in this lane's crash folder over the whole run (read after the shutdowns).
 INFO: build.version == the machine's startup version; mods holds {"id": "xcom1"} and {"id": "Coop_JoinCheck_A_Test",
 "version": "2.0"} as objects; options.battleScrollSpeed == the machine's value and options.psiStrengthEval == false
@@ -62,7 +74,10 @@ KEY, TAG = "48848", "report_bundle_info"
 SEED_MAP = 1                                   # test_desync_notice's map (its poke / kneel are proven there)
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_JoinCheck_A2_Test")
 MOD_ID, MOD_VERSION = "Coop_JoinCheck_A_Test", "2.0"
-SCROLL = {"host": 11, "client": 13, "crash": 17}  # battleScrollSpeed per machine (default 8)
+SCROLL = {"host": 11, "client": 13}            # battleScrollSpeed per machine (default 8)
+NEXT_SCROLL = 19                               # the crashed folder's options.cfg value at the next launch
+MODE = "custom battle"                         # raw.bring_up_lobby + drive_to_battlescape: a co-op custom battle
+CRASHED_LINE = "[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-crashed-session] written before the crash\n"
 SECRET = "bundle-info-secret-7f3a"
 HOME = os.path.expanduser("~")
 USER = os.environ.get("USERNAME") or os.environ.get("USER") or ""
@@ -80,9 +95,10 @@ PROBE = ("[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-probe] win C:\\Users\\
          "mod v1.2.3.4\n" % (PROBE_USER, PROBE_ORG, PROBE_USER, PROBE_USER, os.path.join(HOME, "probe.sav"),
                              HOME.replace("\\", "/").upper() + "/probe2.sav", PUBLIC_IP, LAN_IP))
 PROBE_KEEPS = ("<home>", "OneDrive - <org>", "<ip>:5000", "<lan-ip>", "127.0.0.1:65000", "v1.2.3.4")
-COMMON = {"schema", "report", "generated", "build", "mods", "options"}
+COMMON = {"schema", "report", "generated", "build", "mods", "options", "session"}
+SESSION_FIELDS = {"role", "mode", "screen", "mission", "turn"}
 DESYNC_FIELDS = {"bucket", "expect", "got", "seq", "kind", "role"}
-CRASH_FIELDS = {"source", "timestamp", "exception", "crash_version", "dump", "log"}
+CRASH_FIELDS = {"source", "timestamp", "exception", "crash_version", "dump", "log", "contextFrom"}
 
 
 def short(e, n=400):
@@ -95,7 +111,7 @@ def js(v):
 
 def options_for(who):
     o = {"battleScrollSpeed": SCROLL[who]}
-    if who in ("host", "crash"):
+    if who == "host":
         o.update({"password": SECRET, "useOpenGLShader": "'%s'" % SHADER.replace("\\", "/")})
     return o
 
@@ -249,6 +265,8 @@ def parity_checks(dinfos, cinfo):
         chk[n + " desync object"] = keys(di.get("desync")) >= DESYNC_FIELDS
         chk[n + " build keys"] = bool(keys(di.get("build"))) and keys(di.get("build")) == keys(cinfo.get("build"))
         chk[n + " option ids"] = bool(keys(di.get("options"))) and keys(di.get("options")) == keys(cinfo.get("options"))
+        chk[n + " session keys"] = keys(di.get("session")) == SESSION_FIELDS
+    chk["crash session keys"] = keys(cinfo.get("session")) == SESSION_FIELDS
     chk["crash keys"] = keys(cinfo) == COMMON | {"crash"}
     chk["crash schema / report"] = cinfo.get("schema") == 2 and cinfo.get("report") == "crash"
     chk["crash generated"] = bool(GENERATED_RE.match(str(cinfo.get("generated"))))
@@ -257,8 +275,18 @@ def parity_checks(dinfos, cinfo):
           "desync keys": {n: sorted(keys(di)) for n, di in dinfos.items()}, "crash keys": sorted(keys(cinfo)),
           "desync objects": {n: sorted(keys(di.get("desync"))) for n, di in dinfos.items()},
           "crash object": sorted(keys(cinfo.get("crash"))),
+          "sessions": {**{n: di.get("session") for n, di in dinfos.items()}, "crash": cinfo.get("session")},
           "generated": {**{n: di.get("generated") for n, di in dinfos.items()}, "crash": cinfo.get("generated")}}
     return bool(dinfos) and bool(cinfo) and all(chk.values()), ev
+
+
+def session_checks(ses, want):
+    """one info's session against the wanted values (a value None = only 'not empty') -> (ok, evidence)"""
+    ses = ses if isinstance(ses, dict) else {}
+    chk = {}
+    for k, v in want.items():
+        chk[k] = ses.get(k) not in (None, "", "unknown") if v is None else ses.get(k) == v
+    return all(chk.values()), {"failed": [k for k, v in chk.items() if not v], "session": ses, "want": want}
 
 
 def cell(results, cid, kind, label, ok, ev):
@@ -272,9 +300,10 @@ def new_desync_zips(d, before):
                   if n not in before and n.endswith(".zip"))
 
 
-def row_desync(results, walls, infos):
-    t0, cells = time.time(), ("desync-client", "desync-host", "desync-scrub", "desync-notice", "desync-log_tail")
-    x = SimpleNamespace(host=None, client=None)
+def row_desync(results, walls, infos, x):
+    """x.host / x.client stay running for the crash row; main shuts them down"""
+    t0 = time.time()
+    cells = ("desync-client", "desync-host", "desync-scrub", "desync-notice", "desync-log_tail", "desync-session")
     try:
         x.host = GameClient("host", 1, make_user_dir(TAG + "_host", mods=[MOD], options=options_for("host")))
         x.client = GameClient("client", 2, make_user_dir(TAG + "_client", mods=[MOD], options=options_for("client")))
@@ -330,48 +359,80 @@ def row_desync(results, walls, infos):
              "startup lines" % (TAIL_BYTES, TAIL_SLACK),
              all(abs(t["log bytes"] - TAIL_BYTES) <= TAIL_SLACK and not t["Active mods line"] and not t["version line"]
                  for t in tails.values()), tails)
+        hb = session.battle_state(x.host)
+        ses = {n: session_checks(infos[n].get("session"), {"role": n, "mode": MODE, "mission": hb.get("missionType"),
+                                                             "turn": hb.get("turn"), "screen": None})
+               for n in ("client", "host")}
+        cell(results, "desync-session", "FIX", "each machine's session names its role, mode %r, the battle's mission "
+             "and turn, and a screen" % MODE, bool(hb.get("missionType")) and all(ok for ok, _ in ses.values()),
+             {**{n: ev for n, (_, ev) in ses.items()}, "host missionType": hb.get("missionType"), "host turn": hb.get("turn")})
     except Exception as e:  # a WAIT or construction miss: every cell not judged FAILs
         print("CAPTURE desync: %s" % js({"error": short(e, 800), "host": tdn.listing(x.host) if x.host else None,
                                          "client": tdn.listing(x.client) if x.client else None}), flush=True)
         for c in cells:
             if c not in results:
                 cell(results, c, "-", "not reached", False, {"error": short(e, 300)})
-    finally:
-        for gc in (x.client, x.host):
-            if gc is not None and gc.proc is not None:
-                try:
-                    gc.shutdown()
-                except Exception as e:
-                    print("FAIL shutdown (%s): %s" % (gc.name, short(e, 300)), flush=True)
     walls["desync"] = round(time.time() - t0, 1)
 
 
-def row_crash(results, walls, infos):
-    t0, g, cells = time.time(), None, ("crash-info", "crash-scrub", "crash-notice")
+def row_crash(results, walls, infos, x):
+    """the desync row's host crashes in its battle; the next launch of its folder bundles the crash"""
+    t0, g = time.time(), None
+    cells = ("crash-info", "crash-log", "crash-context", "crash-scrub", "crash-notice")
     try:
-        d = make_user_dir(TAG + "_crash", mods=[MOD], options=options_for("crash"))
+        if x.host is None or x.host.proc is None or x.host.proc.poll() is not None:
+            raise RuntimeError("not reached: the desync row left no running host")
+        d = x.host.user_dir
+        ver = startup_version(d)
+        hb = session.battle_state(x.host)
+        want = {"role": "host", "mode": MODE, "screen": tcr.lw(x.host)[0], "mission": hb.get("missionType"),
+                "turn": hb.get("turn")}
+        append_log(d, CRASHED_LINE.encode("utf-8"))
         tcr.plant_marker(d, tcr.MARKER_TS, tcr.MARKER_EXC)
+        x.host.kill()
+        try:
+            x.client.shutdown()
+        except Exception as e:  # the peer just vanished; the client's exit code is not this row's question
+            print("NOTE client shutdown after the host's kill: %s" % short(e, 300), flush=True)
+        cfg = os.path.join(d, "options.cfg")
+        with open(cfg, encoding="utf-8") as f:
+            text = f.read()
+        text, n = re.subn(r"(battleScrollSpeed:\s*)\d+", lambda m: m.group(1) + str(NEXT_SCROLL), text)
+        if n != 1:
+            raise RuntimeError("not reached: %d battleScrollSpeed keys in %s" % (n, cfg))
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(text)
+        walls["crash setup"] = round(time.time() - t0, 1)
         g = GameClient("crash", None, d)
         g.spawn()
         g.connect(timeout=tcr.W_BOOT)
         which, seq = tcr.settle(g)
         if which != "prompt":
             raise RuntimeError("not reached: the crash prompt (settled %s, tops %s)" % (which, seq))
-        ver = startup_version(d)
-        append_log(d, PROBE.encode("utf-8"))
         pe = tcr.press(g, "BUNDLE", tcr.PROMPT)
         tz = time.time()
         while time.time() - tz < W_ZIP and not tcr.zips(d):
             time.sleep(POLL)
         zs = tcr.zips(d)
         walls["crash zip"] = round(time.time() - tz, 1)
-        print("EVIDENCE crash: %s" % js({"startup version": ver, "press": pe, "zips": zs}), flush=True)
+        print("EVIDENCE crash: %s" % js({"startup version": ver, "want session": want, "press": pe, "zips": zs,
+                                         "folder": sorted(os.listdir(d))}), flush=True)
         z = read_zip(zs[0], "crash-info.json") if len(zs) == 1 else {"error": "zips %s" % zs}
         infos["crash"] = z.get("info") or {}
-        ok, ev = info_checks(z, ver, SCROLL["crash"], True)
-        cell(results, "crash-info", "FIX", "crash-info.json carries build.version, the mod list (id + version), the "
-             "options (battleScrollSpeed %d), none of the excluded values" % SCROLL["crash"], ok, ev)
+        ok, ev = info_checks(z, ver, SCROLL["host"], True)
+        cell(results, "crash-info", "FIX", "crash-info.json carries the crashed session's build.version, mod list (id "
+             "+ version) and options (battleScrollSpeed %d, not the next launch's %d), none of the excluded values"
+             % (SCROLL["host"], NEXT_SCROLL), ok, ev)
+        log = (z.get("texts") or {}).get("openxcom.log") or ""
+        lc = {"crashed line": "[bundle-info-crashed-session]" in log, "prompt line": tcr.PROMPT in log,
+              "log bytes": len(log)}
+        cell(results, "crash-log", "FIX", "the zip's openxcom.log is the crashed session's (its last line before the "
+             "crash, no %s line)" % tcr.PROMPT, lc["crashed line"] and not lc["prompt line"], lc)
         crash = infos["crash"].get("crash") or {}
+        ok, ev = session_checks(infos["crash"].get("session"), want)
+        ev["contextFrom"] = crash.get("contextFrom")
+        cell(results, "crash-context", "FIX", "crash.contextFrom 'crashed session' and the session the game crashed in "
+             "(host, %r, its screen, mission and turn)" % MODE, ok and crash.get("contextFrom") == "crashed session", ev)
         ok, ev = scrub_checks(z, {"crash.dump": crash.get("dump"), "crash.log": crash.get("log")})
         cell(results, "crash-scrub", "FIX", "no home path, account name, probe user / org or non-loopback IP in any "
              "member but crash.dmp; the probe line keeps its markers; crash.dump / crash.log start '<home>'", ok, ev)
@@ -396,8 +457,17 @@ def row_crash(results, walls, infos):
 def main():
     t0, results, walls, infos, cr0 = time.time(), {}, {}, {}, session._crash_log_snapshot()
     print("[test_report_bundle_info] slot %d, exe %s" % (harness.HARNESS_SLOT, harness.EXE), flush=True)
-    row_desync(results, walls, infos)
-    row_crash(results, walls, infos)
+    x = SimpleNamespace(host=None, client=None)
+    try:
+        row_desync(results, walls, infos, x)
+        row_crash(results, walls, infos, x)
+    finally:
+        for gc in (x.client, x.host):
+            if gc is not None and gc.proc is not None:
+                try:
+                    gc.shutdown()
+                except Exception as e:
+                    print("FAIL shutdown (%s): %s" % (gc.name, short(e, 300)), flush=True)
     ok, ev = parity_checks({n: infos[n] for n in ("client", "host") if infos.get(n)}, infos.get("crash") or {})
     cell(results, "parity", "FIX", "desync-info.json and crash-info.json share the header %s and differ only in their "
          "own report object" % sorted(COMMON), ok, ev)

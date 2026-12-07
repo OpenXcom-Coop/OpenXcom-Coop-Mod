@@ -27,6 +27,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <typeinfo>
+#if defined(__GNUC__)
+#include <cxxabi.h>
+#endif
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -10002,19 +10006,22 @@ void scrubReportJson(Json::Value& v)
 }
 
 // The header every report's info json shares: `schema`, `report` ("desync" | "crash"), `generated`
-// (local time), `build`, `mods` ([{id, version}], load order) and `options` ({id: value}). Each
-// report adds one object of its own (`desync` or `crash`). Read from the live Options, never from
-// the log: a long session's log member is only its tail, without the startup lines that name the
-// mods, and option values are never logged. Reports are posted publicly, so `options` leaves out
-// key bindings (input only), `password` (a secret) and the folders of `useOpenGLShader` (an
-// absolute path names the user's folders; its file name stays). The options registry holds no
-// player name, address or port.
-void addReportContext(Json::Value& root, const char* report)
-{
-	root["schema"] = 2;
-	root["report"] = report;
-	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+// (local time), `build`, `mods` ([{id, version}], load order), `options` ({id: value}) and
+// `session` (role, mode, screen, mission, turn). Each report adds one object of its own (`desync` or
+// `crash`). A desync report reads them from the running game. A crash report is written on the next
+// launch, so the running game logs its build, mods and options (REPORT_CONTEXT_TAG) and its session
+// (REPORT_SESSION_TAG) whenever they change, and the crash report reads the crashed session's last
+// such lines from that session's own log. Reports are posted publicly, so `options` leaves out key
+// bindings (input only), `password` (a secret) and the folders of `useOpenGLShader` (an absolute
+// path names the user's folders; its file name stays). The options registry holds no player name,
+// address or port.
+const char* const REPORT_CONTEXT_TAG = "[report-context] ";
+const char* const REPORT_SESSION_TAG = "[report-session] ";
+Game* g_reportGame = nullptr; // for the session; set by noteReportContext()
 
+/// `build`, `mods` and `options` of the running game.
+void addReportBuildModsOptions(Json::Value& root)
+{
 	Json::Value build(Json::objectValue);
 	build["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
 	build["engine"] = OPENXCOM_VERSION_ENGINE;
@@ -10057,6 +10064,137 @@ void addReportContext(Json::Value& root, const char* report)
 		}
 	}
 	root["options"] = opts;
+}
+
+/// a state's class name without its namespace ("BattlescapeState")
+std::string reportStateName(const State* state)
+{
+	std::string name = typeid(*state).name();
+#if defined(__GNUC__)
+	int status = 0;
+	if (char* plain = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status))
+	{
+		if (status == 0)
+			name = plain;
+		std::free(plain);
+	}
+#endif
+	const std::string cls = "class ";
+	if (name.compare(0, cls.size(), cls) == 0)
+		name.erase(0, cls.size());
+	const std::string ns = "OpenXcom::";
+	if (name.compare(0, ns.size(), ns) == 0)
+		name.erase(0, ns.size());
+	return name;
+}
+
+/// the running game's session: this machine's co-op role, the game mode, the top screen, and the
+/// battle's mission and turn (empty and 0 outside a battle)
+Json::Value liveReportSession(Game* game)
+{
+	Json::Value s(Json::objectValue);
+	const CoopRole role = connectionTCP::session.role;
+	s["role"] = role == CoopRole::Host ? "host" : (role == CoopRole::Client ? "client" : "none");
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	const int gameMode = connectionTCP::getCoopGamemode();
+	if (gameMode == 2 || gameMode == 3)
+		s["mode"] = "pvp";
+	else if (save && save->isCoopSave() && !save->getCountries()->empty())
+		s["mode"] = save->getCampaignType() == CoopCampaignType::Shared ? "shared" : "separate";
+	else if (role != CoopRole::None)
+		s["mode"] = "custom battle";
+	else
+		s["mode"] = "single player";
+	s["screen"] = (game && !game->getStates().empty())
+		? reportStateName(game->getStates().back()) : std::string();
+	SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	s["mission"] = battle ? battle->getMissionType() : std::string();
+	s["turn"] = battle ? battle->getTurn() : 0;
+	return s;
+}
+
+/// the session of a crash report whose crashed session left no session line
+Json::Value unknownReportSession()
+{
+	Json::Value s(Json::objectValue);
+	s["role"] = "unknown";
+	s["mode"] = "unknown";
+	s["screen"] = "unknown";
+	s["mission"] = "unknown";
+	s["turn"] = -1;
+	return s;
+}
+
+void addReportContext(Json::Value& root, const char* report)
+{
+	root["schema"] = 2;
+	root["report"] = report;
+	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+	addReportBuildModsOptions(root);
+	root["session"] = liveReportSession(g_reportGame);
+}
+
+std::string compactJson(const Json::Value& v)
+{
+	Json::StreamWriterBuilder b;
+	b["indentation"] = "";
+	return Json::writeString(b, v);
+}
+
+/// The last REPORT_CONTEXT_TAG and REPORT_SESSION_TAG lines a session wrote to its log, parsed
+/// (null when absent or unreadable). Read in pieces: a long session's log can be large. The last
+/// line may be cut short by the crash; it then fails to parse and the line before it stands.
+void readLoggedReportContext(const std::string& path, Json::Value& context, Json::Value& session)
+{
+	context = Json::Value();
+	session = Json::Value();
+	if (path.empty())
+		return;
+	SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "rb");
+	if (!rw)
+		return;
+	const std::string tags[2] = { REPORT_CONTEXT_TAG, REPORT_SESSION_TAG };
+	Json::Value* outs[2] = { &context, &session };
+	// every tagged line ending at or before `end`
+	auto take = [&](const std::string& text, size_t end) {
+		for (int i = 0; i < 2; ++i)
+		{
+			size_t at = 0;
+			while ((at = text.find(tags[i], at)) != std::string::npos && at < end)
+			{
+				const size_t from = at + tags[i].size();
+				size_t eol = text.find('\n', from);
+				if (eol == std::string::npos || eol > end)
+					eol = end;
+				std::string body = text.substr(from, eol - from);
+				if (!body.empty() && body.back() == '\r')
+					body.pop_back();
+				std::istringstream ss(body);
+				Json::CharReaderBuilder b;
+				Json::Value v;
+				std::string errs;
+				if (Json::parseFromStream(b, ss, &v, &errs) && v.isObject())
+					*outs[i] = v;
+				at = eol;
+			}
+		}
+	};
+	std::string text;
+	std::vector<char> chunk(1 << 20);
+	for (;;)
+	{
+		const int n = (int)SDL_RWread(rw, chunk.data(), 1, (int)chunk.size());
+		if (n <= 0)
+			break;
+		text.append(chunk.data(), (size_t)n);
+		const size_t nl = text.find_last_of('\n');
+		if (nl == std::string::npos)
+			continue;
+		take(text, nl);
+		text.erase(0, nl + 1);
+	}
+	take(text, text.size());
+	SDL_RWclose(rw);
 }
 
 // Best-effort, never throws: a capped tail of the log file, or an empty
@@ -10115,6 +10253,34 @@ bool writeZipArchive(const std::string& path,
 }
 
 } // namespace
+
+void noteReportContext(Game* game)
+{
+	static std::mutex lock;
+	static std::string lastContext, lastSession;
+	std::lock_guard<std::mutex> guard(lock);
+	try
+	{
+		g_reportGame = game;
+		Json::Value c(Json::objectValue);
+		addReportBuildModsOptions(c);
+		const std::string context = compactJson(c);
+		if (context != lastContext)
+		{
+			lastContext = context;
+			Log(LOG_INFO) << REPORT_CONTEXT_TAG << context;
+		}
+		const std::string session = compactJson(liveReportSession(game));
+		if (session != lastSession)
+		{
+			lastSession = session;
+			Log(LOG_INFO) << REPORT_SESSION_TAG << session;
+		}
+	}
+	catch (...)
+	{
+	}
+}
 
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
@@ -10303,18 +10469,32 @@ std::string desyncUrlEncode(const std::string& s)
 
 /// the crash bundle's system-info json: the header every report shares
 /// (addReportContext), plus the `crash` object: the source, the marker echo
-/// (crash timestamp, exception code, the version recorded AT crash time) and the
-/// dump/log the crash wrote. 'build.version', the mods and the options are this
-/// launch's; 'crash.crash_version' is the version the crash was written under -
-/// normally identical, but distinct if the player updated between the crash and
-/// the next launch.
+/// (crash timestamp, exception code, the version recorded AT crash time), the
+/// dump/log the crash wrote and `contextFrom`. With @a sessionLog (the crashed
+/// session's own log) the header's build, mods, options and session are the ones
+/// that session last logged, and `contextFrom` is "crashed session"; without it
+/// the build, mods and options are this launch's ("next launch") and the session
+/// is unknown. 'crash.crash_version' is the version the crash was written under.
 std::string buildCrashInfo(Game* game, const std::string& source, const std::string& dump,
-						   const std::string& log, const std::string& version,
-						   const std::string& exception, const std::string& timestamp)
+						   const std::string& log, const std::string& sessionLog,
+						   const std::string& version, const std::string& exception,
+						   const std::string& timestamp)
 {
 	(void)game;
 	Json::Value root(Json::objectValue);
 	addReportContext(root, "crash");
+	Json::Value context, session;
+	readLoggedReportContext(sessionLog, context, session);
+	const bool fromCrash = context.isObject() && context.isMember("build")
+		&& context.isMember("mods") && context.isMember("options");
+	if (fromCrash)
+	{
+		root["build"] = context["build"];
+		root["mods"] = context["mods"];
+		root["options"] = context["options"];
+	}
+	// never this launch's own session: it is the crash prompt, not the crash
+	root["session"] = session.isObject() ? session : unknownReportSession();
 
 	Json::Value c(Json::objectValue);
 	c["source"] = source; // "crashdump-marker" (classic) or "veh-crashlog" (issue #124)
@@ -10323,6 +10503,7 @@ std::string buildCrashInfo(Game* game, const std::string& source, const std::str
 	c["crash_version"] = version;
 	c["dump"] = dump;
 	c["log"] = log;
+	c["contextFrom"] = fromCrash ? "crashed session" : "next launch";
 	scrubReportJson(c);
 	root["crash"] = c;
 	return root.toStyledString();
@@ -10528,6 +10709,35 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 	return true;
 }
 
+const char* const CRASH_SESSION_LOG_PREFIX = "crash-session-";
+
+/// <user folder>/crash-session-<the dump's file name without its extension>.log
+std::string crashSessionLogPath(const std::string& dmpPath)
+{
+	std::string name = crashBasename(dmpPath);
+	const size_t dot = name.find_last_of('.');
+	if (dot != std::string::npos)
+		name.erase(dot);
+	return Options::getUserFolder() + CRASH_SESSION_LOG_PREFIX + name + ".log";
+}
+
+/// the dump of the crash this launch will offer to report, or empty: the marker's when it names
+/// files that exist, else the newest unseen crash log's (the order maybeReportPreviousCrash uses)
+std::string pendingCrashDump()
+{
+	const std::string markerPath = Options::getUserFolder() + "crash-pending.json";
+	std::string dump, log, version, exception, timestamp;
+	if (CrossPlatform::fileExists(markerPath)
+		&& parseCrashMarker(markerPath, dump, log, version, exception, timestamp)
+		&& !dump.empty() && CrossPlatform::fileExists(dump)
+		&& !log.empty() && CrossPlatform::fileExists(log))
+		return dump;
+	std::string dmpPath, logPath, tsToken;
+	if (findNewestUnseenCrashlog(dmpPath, logPath, tsToken))
+		return dmpPath;
+	return std::string();
+}
+
 } // namespace
 
 // ---- next-launch crash reporter --------------------------------------
@@ -10583,15 +10793,19 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 			deleteCrashMarkerFile(markerPath);
 			return false;
 		}
+		// the crashed session's own log, kept at this launch's start (keepCrashedSessionLog);
+		// without it, the log the marker names, which this launch has already restarted
+		const std::string kept = crashSessionLogPath(dump);
+		const bool haveKept = CrossPlatform::fileExists(kept);
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
-			buildCrashInfo(game, "crashdump-marker", dump, log, version, exception, timestamp)));
+			buildCrashInfo(game, "crashdump-marker", dump, log, haveKept ? kept : std::string(),
+				version, exception, timestamp)));
 		std::string blob;
 		if (readTailBinary(dump, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dump;
-		// One persistent openxcom.log (never truncated) carries the crash's own trace.
-		if (readTailBinary(log, DESYNC_LOG_TAIL_BYTES, blob))
+		if (readTailBinary(haveKept ? kept : log, DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read log " << log;
 
@@ -10624,16 +10838,19 @@ bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const
 		const std::string version = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
 		const std::string exception = "(see crash-log.txt)";
 		const std::string tsToken = crashlogTsToken(crashBasename(dmpPath));
+		const std::string kept = crashSessionLogPath(dmpPath); // as in bundleCrashReportFromMarker
+		const bool haveKept = CrossPlatform::fileExists(kept);
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
-			buildCrashInfo(game, "veh-crashlog", dmpPath, logPath, version, exception, tsToken)));
+			buildCrashInfo(game, "veh-crashlog", dmpPath, logPath, haveKept ? kept : std::string(),
+				version, exception, tsToken)));
 		std::string blob;
 		if (readTailBinary(dmpPath, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dmpPath;
 		if (!logPath.empty() && readTailBinary(logPath, DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("crash-log.txt"), scrubReportText(blob)));
-		if (readTailBinary(CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
+		if (readTailBinary(haveKept ? kept : CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 
 		if (!emitCrashBundle(game, members, tsToken, exception, version, tsToken))
@@ -10697,6 +10914,37 @@ void maybeReportPreviousCrash(Game* game)
 	catch (...)
 	{
 		Log(LOG_ERROR) << "[COOP] crash reporter startup check failed";
+	}
+}
+
+void keepCrashedSessionLog()
+{
+	try
+	{
+		const std::string dir = Options::getUserFolder();
+		const std::string log = dir + "openxcom.log";
+		const std::string dump = pendingCrashDump();
+		const std::string keep = dump.empty() ? std::string() : crashSessionLogPath(dump);
+		// one kept log at most: any other belongs to a crash already reported, declined or gone
+		const std::string prefix = CRASH_SESSION_LOG_PREFIX;
+		for (const auto& entry : CrossPlatform::getFolderContents(dir, "log"))
+		{
+			const std::string& name = std::get<0>(entry);
+			if (std::get<1>(entry) || name.compare(0, prefix.size(), prefix) != 0 || dir + name == keep)
+				continue;
+			CrossPlatform::deleteFile(dir + name);
+		}
+		// the first launch after the crash still finds the crashed session's log in openxcom.log;
+		// a later one (the player chose NOT NOW) finds it already kept
+		if (keep.empty() || CrossPlatform::fileExists(keep) || !CrossPlatform::fileExists(log))
+			return;
+		if (CrossPlatform::moveFile(log, keep))
+			Log(LOG_INFO) << "[COOP] crash report: kept the crashed session's log as " << keep;
+		else
+			Log(LOG_WARNING) << "[COOP] crash report: could not keep the crashed session's log as " << keep;
+	}
+	catch (...)
+	{
 	}
 }
 

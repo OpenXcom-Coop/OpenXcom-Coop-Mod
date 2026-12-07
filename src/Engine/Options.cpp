@@ -36,6 +36,7 @@
 #include "Screen.h"
 #include "../CoopMod/CrashHandler.h"
 #include "../CoopMod/CoopSyncedOptions.h"
+#include "../CoopMod/SharedEcon.h"
 
 namespace OpenXcom
 {
@@ -892,6 +893,8 @@ bool init()
 	if (Options::verboseLogging)
 		Logger::reportingLevel() = LOG_VERBOSE;
 
+	// coop: a crash waiting to be reported keeps the crashed session's log before it is replaced
+	SharedEcon::keepCrashedSessionLog();
 	// this enables writes to the log file and filters already emitted messages
 	CrossPlatform::setLogFileName(getUserFolder() + "openxcom.log");
 
