@@ -10,7 +10,8 @@ One instance, no coop. Two test base games sit in the user mods folder, not acti
 
   other_engine_refused   Main menu > Mods, pick Coop_OtherEngineMaster_Test. The warning shows Cancel and no Yes
                          (unchanged). Cancel puts the dropdown back on xcom1, still the only active base game.
-  newer_oxce_offers_yes  Pick Coop_NewerOxceMaster_Test. The warning names v99.0 and shows Yes and Cancel.
+  newer_oxce_offers_yes  Pick Coop_NewerOxceMaster_Test. The warning names v99.0, asks "Enable this mod anyway?"
+                         and shows Yes and Cancel.
   yes_enables            Click Yes. The dropdown shows the test base game and it is the only active base game.
   ok_reloads             Click OK. The game reloads to the main menu with the test base game loaded.
 
@@ -110,6 +111,7 @@ def run(gc, results):
     tbs, texts, ready = pick_and_read(gc, NEWER_OXCE)
     print(f"EVIDENCE {row}: buttons={tbs} text={texts!r} cancelReadyS={ready}", flush=True)
     check(row, "v99.0" in texts, "the warning does not name the required version v99.0")
+    check(row, "Enable this mod anyway?" in texts, "the warning does not ask \"Enable this mod anyway?\"")
     check(row, visible_caption(tbs, "cancel"), "no visible Cancel button")
     check(row, visible_caption(tbs, "yes"), "no visible Yes button")
     results.append((row, None))
