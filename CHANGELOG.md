@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
+  player as soon as they arrive, so they show in that player's soldier lists.
+  Before, no player owned them until the world was loaded again. After a rejoin
+  or a desync repair the second player saw some of them as their own, but the
+  host still treated them as unowned and refused the second player's changes,
+  such as a new armor.
 - Co-op: joining a lobby is refused when the two players run different builds
   or different mod lists (another mod, another version of a mod, or the same
   mods in another load order), on every join path: the online and LAN server
