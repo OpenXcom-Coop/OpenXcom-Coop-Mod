@@ -646,7 +646,7 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 			else if (setting->id() == "EnableXcomEquipmentAliensPVP")
 				desc = "Allow the alien-side player to use XCOM equipment in PvP battles. Campaign equipment is unaffected.";
 			else if (setting->id() == "keyChat")
-				desc = "Open or close the multiplayer chat window. Escape also closes it.";
+				desc = "Open the multiplayer chat window.";
 			else if (setting->id() == "giveUnit")
 				desc = "Give the selected soldier to another player in a cooperative campaign or battle.";
 		}
