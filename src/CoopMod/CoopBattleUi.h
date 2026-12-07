@@ -85,6 +85,8 @@ enum class Control
 	// The INVENTORY value is RETIRED - every player opens the
 	// inventory of the soldiers its seat commands and each placement is an
 	// `inv_move` order (refuseInventoryOpen() below is the open gate).
+	// The LEVEL CHANGE value is RETIRED - a client's unit up/down press is a
+	// `walk` order to the tile above or below (BattlescapeGame::moveUpDown()).
 	/// BattlescapeState::btnZeroTUsClick -> BattleUnit::clearTimeUnits(): a
 	/// LOCAL STATE MINT straight into the `unitsStats` bucket.
 	ZeroTu,
@@ -95,11 +97,6 @@ enum class Control
 	/// saveBlobExcludedUnitKey's list (SharedEcon.cpp:3992-4014) - so a client
 	/// toggle diverges the saveBlob bucket immediately.
 	HandReaction,
-	/// BattlescapeState::btnUnitUpClick / btnUnitDownClick ->
-	/// BattlescapeGame::moveUpDown(), which pushes a UnitWalkBState - a LOCAL
-	/// walk on a client, bypassing every coop gate. The client therefore
-	/// REFUSES, and the host's own press goes through the normal walk emit path.
-	LevelChange,
 	/// The battlescape quick-load hotkey (BattlescapeState::handle) and
 	/// LoadGameState's own chokepoint. NOT battle-scoped and NOT
 	/// client-only: connectionTCP::localLoadsAllowed() forbids a local load
