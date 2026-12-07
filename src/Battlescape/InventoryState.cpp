@@ -119,7 +119,7 @@ InventoryState::InventoryState(bool tu, BattlescapeState *parent, Base *base, bo
 	_resetCustomDeploymentBackup(false), _reloadUnit(false), _globalLayoutIndex(-1)
 {
 	_battleGame = _game->getSavedGame()->getSavedBattle();
-	if (_base && !_tu) coopBaseInvScreen(this, _game); // coop: a SHARED base screen shows the partner's soldiers read-only
+	if (_base && !_tu) coopBaseInvScreen(this, _game); // coop: a one-world base screen shows the partner's soldiers read-only
 	if (_base && !_tu) coopBasePresenceScreen(this, _game, _base, _noCraft); // coop: the partner's pointer on this pile
 
 	if (oneWorldBaseScreen())
@@ -853,7 +853,7 @@ void InventoryState::submitOneWorldLayouts()
 	for (auto* bu : *_battleGame->getUnits())
 	{
 		Soldier* s = bu->getGeoscapeSoldier();
-		if (!s) continue;
+		if (!s || !SharedEcon::ownsSoldier(_game, s)) continue; // a partner's soldier is read-only here: its owner commits it
 		std::vector<EquipmentLayoutItem*> next;
 		layoutFromInventory(bu, next);
 		const std::string layout = SharedEcon::serializeLayout(next);

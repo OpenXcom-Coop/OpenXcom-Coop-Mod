@@ -12,11 +12,16 @@ Spine: both machines open HostBase > Soldiers > Inventory; the client shows C, t
                    piles_equal_after_ctrl_unequip.
   drag_equip       client picks the first ground item and drops it on C's left hand: client_drag_equipped (guard),
                    host_sees_drag_equip, piles_equal_after_drag.
+  read_only        both screens show C; the host clicks C's item, then Ctrl+clicks it: host_shows_partner_item (guard: the
+                   host's C carries an item), partner_item_stays (the click leaves the host's cursor empty, and C carries the
+                   same items on both screens a CLICK_W after the Ctrl+click).
   host_edit        both screens show H; the host Ctrl+clicks the first ground item: host_ctrl_equipped (guard),
                    client_sees_host_edit, piles_equal_after_host_edit.
   late_open        the host closes its screen (OK); the client Ctrl+clicks the first ground item onto C:
-                   client_early_equipped (guard); the host opens the screen again and goes to C: host_sees_early_edit,
-                   piles_equal_after_late_open (the piles agree once the host shows C).
+                   client_early_equipped (guard), host_ok_keeps_partner_layout (the host's OK returns to the soldier list
+                   with no dialog and leaves C's saved layout as it was, on both machines, for a CLICK_W: only C's owner
+                   saves C); the host opens the screen again and
+                   goes to C: host_sees_early_edit, piles_equal_after_late_open (the piles agree once the host shows C).
   armor            both screens show C again; the client gives C STR_PERSONAL_ARMOR_UC (the armor screen's store path):
                    client_screen_armor (the client's open screen's C wears it), host_screen_armor (the host's open
                    screen's C wears it).
@@ -45,11 +50,13 @@ CELLS = {
     "ctrl_equip": ["client_ctrl_equipped", "host_sees_ctrl_equip", "piles_equal_after_ctrl_equip"],
     "ctrl_unequip": ["client_ctrl_unequipped", "host_sees_ctrl_unequip", "piles_equal_after_ctrl_unequip"],
     "drag_equip": ["client_drag_equipped", "host_sees_drag_equip", "piles_equal_after_drag"],
+    "read_only": ["host_shows_partner_item", "partner_item_stays"],
     "host_edit": ["host_ctrl_equipped", "client_sees_host_edit", "piles_equal_after_host_edit"],
-    "late_open": ["client_early_equipped", "host_sees_early_edit", "piles_equal_after_late_open"],
+    "late_open": ["client_early_equipped", "host_ok_keeps_partner_layout", "host_sees_early_edit",
+                  "piles_equal_after_late_open"],
     "armor": ["client_screen_armor", "host_screen_armor"],
 }
-ORDER = ["ctrl_equip", "ctrl_unequip", "drag_equip", "host_edit", "late_open", "armor"]
+ORDER = ["ctrl_equip", "ctrl_unequip", "drag_equip", "read_only", "host_edit", "late_open", "armor"]
 
 
 class Row(bpv.Row):
@@ -105,6 +112,12 @@ def same_view(r, who, other, uid, cell):
     want["seconds"] = round(time.time() - t0, 2)
     r.ev[cell] = want
     return r.cell(cell, ok, want)
+
+
+def saved(gc, base, sid):
+    """gc's saved layout record of soldier `sid` (soldier_layouts; compact)."""
+    L = q(gc, {"cmd": "soldier_layouts", "base": base}).get("soldiers") or []
+    return sbe.compact(next((s for s in L if s.get("id") == sid), None))
 
 
 def piles_now(x):
@@ -175,6 +188,30 @@ def row_drag_equip(x, r, st):
     piles_equal(r, x, "piles_equal_after_drag", piles)
 
 
+def row_read_only(x, r, st):
+    """The host's clicks on the client's soldier C change nothing."""
+    h, c, cid = x.host, x.client, x.ids["C"]
+    nav = {"host": [], "client": []}
+    r.ev["goto"] = [bpv.goto(h, cid, nav["host"]), bpv.goto(c, cid, nav["client"]), nav]
+    before = {"host": bpv.carried(h, cid), "client": bpv.carried(c, cid)}
+    r.ev["before"] = before
+    if not r.cell("host_shows_partner_item", bool(before["host"]) and before["host"] == before["client"], before):
+        return
+    e = before["host"][0]
+    r.ev["click"] = bpv.click(h, slot=e[0], x=e[2], y=e[3])
+    lifted = bpv.view(h).get("selectedItem")
+    r.ev["cursor after click"] = lifted
+    if lifted not in (None, -1):
+        r.ev["put back"] = bpv.click(h, slot=e[0], x=e[2], y=e[3])  # a build that let the click lift it: return it
+    r.ev["ctrl click"] = ctrl_click(h, slot=e[0], x=e[2], y=e[3])
+    clear_mod(h)
+    moved = wait_until(lambda: bpv.carried(h, cid) != before["host"] or bpv.carried(c, cid) != before["client"], CLICK_W)
+    after = {"host": bpv.carried(h, cid), "client": bpv.carried(c, cid), "host cursor": bpv.view(h).get("selectedItem")}
+    r.ev["after"] = after
+    r.cell("partner_item_stays", lifted in (None, -1) and not moved and after["host"] == before["host"]
+           and after["client"] == before["client"] and after["host cursor"] in (None, -1), dict(after, lifted=lifted))
+
+
 def row_host_edit(x, r, st):
     h, c, hid = x.host, x.client, x.ids["H"]
     nav = {"host": [], "client": []}
@@ -195,8 +232,14 @@ def row_host_edit(x, r, st):
 def row_late_open(x, r, st):
     """The host leaves its screen; the client puts an item on C; the host opens the screen again and goes to C."""
     h, c, cid = x.host, x.client, x.ids["C"]
+    rec0 = {"host": saved(h, x.base, cid), "client": saved(c, x.base, cid)}
+    r.ev["C saved before the host's OK"] = rec0
     sh = bpv.Shim()
     close_soldier_screen(sh, h)
+    wrote = wait_until(lambda: {"host": saved(h, x.base, cid), "client": saved(c, x.base, cid)} != rec0, CLICK_W)
+    rec1 = {"host": saved(h, x.base, cid), "client": saved(c, x.base, cid)}
+    r.cell("host_ok_keeps_partner_layout", rec0["host"] is not None and not wrote and rec1 == rec0 and not sh.fails,
+           [rec0, rec1, sh.fails])
     nav = []
     r.ev["client goto"] = [bpv.goto(c, cid, nav), nav]
     before = bpv.carried(c, cid)
@@ -208,7 +251,7 @@ def row_late_open(x, r, st):
     r.ev["client before / after"] = [before, after]
     if not r.cell("client_early_equipped", after is not None and len(after) == len(before) + 1, [before, after, sh.fails]):
         return
-    opened = open_soldier_screen(sh, h)
+    opened = open_soldier_screen(sh, h, base=x.base)
     nav = []
     r.ev["host reopen"] = [opened, bpv.goto(h, cid, nav), nav, sh.fails]
     r.ev["piles at reopen"] = [pile(h), pile(c)]
@@ -226,7 +269,7 @@ def row_armor(x, r, st):
     nav = {"host": [], "client": []}
     r.ev["goto"] = [bpv.goto(h, cid, nav["host"]), bpv.goto(c, cid, nav["client"]), nav]
     r.ev["before"] = {"host": unit_armor(h, cid), "client": unit_armor(c, cid)}
-    r.ev["soldier_armor"] = q(c, {"cmd": "soldier_armor", "soldier_id": cid, "armor": NEW_ARMOR, "base": HB})
+    r.ev["soldier_armor"] = q(c, {"cmd": "soldier_armor", "soldier_id": cid, "armor": NEW_ARMOR, "base": x.base})
     t0 = time.time()
     ok_c = wait_until(lambda: unit_armor(c, cid) == NEW_ARMOR, SYNC_W)
     r.ev["client"] = [unit_armor(c, cid), round(time.time() - t0, 2)]
@@ -235,6 +278,10 @@ def row_armor(x, r, st):
     ok_h = wait_until(lambda: unit_armor(h, cid) == NEW_ARMOR, SYNC_W)
     r.ev["host"] = [unit_armor(h, cid), round(time.time() - t0, 2)]
     r.cell("host_screen_armor", ok_h, r.ev["host"])
+
+
+ROWS = (("ctrl_equip", row_ctrl_equip), ("ctrl_unequip", row_ctrl_unequip), ("drag_equip", row_drag_equip),
+        ("read_only", row_read_only), ("host_edit", row_host_edit), ("late_open", row_late_open), ("armor", row_armor))
 
 
 def spine(x):
@@ -271,9 +318,7 @@ def main():
             x = None
         if x is not None:
             st = {}
-            for rid, fn in (("ctrl_equip", row_ctrl_equip), ("ctrl_unequip", row_ctrl_unequip),
-                            ("drag_equip", row_drag_equip), ("host_edit", row_host_edit),
-                            ("late_open", row_late_open), ("armor", row_armor)):
+            for rid, fn in ROWS:
                 r, t1 = Row(rid), time.time()
                 try:
                     fn(x, r, st)

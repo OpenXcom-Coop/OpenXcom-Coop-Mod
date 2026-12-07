@@ -761,11 +761,11 @@ bool coopEquipCycleOwnUnit(SavedBattleGame* save, int dir);
 /// a live player-side unit with an inventory that this seat does not command and another player-side seat does. The screen
 /// shows it READ-ONLY (as older versions show it): every inventory click, tool and rename on it does nothing. FALSE everywhere
 /// else (single player, mid-battle inventories, own units, PvP opponents). Also TRUE for a
-/// partner's soldier on a SHARED base inventory screen (see coopBaseInvScreen()); the same gates make it read-only there.
+/// partner's soldier on a co-op base inventory screen (see coopBaseInvScreen()); the same gates make it read-only there.
 bool coopEquipPartnerView(const BattleUnit* u);
 
 /// coop: InventoryState's constructor registers a base
-/// screen (@a game non-null; kept only in a SHARED campaign) and its destructor forgets it (@a game null). While one is registered,
+/// screen (@a game non-null; kept only in a SHARED or SEPARATE campaign) and its destructor forgets it (@a game null). While one is registered,
 /// coopEquipPartnerView() is TRUE for every soldier on it that this seat does not own (SharedEcon::ownsSoldier()). @a screen is an
 /// identity key, never dereferenced.
 void coopBaseInvScreen(const void* screen, Game* game);

@@ -2,11 +2,10 @@
 base's Soldiers inventory, each sees the other's pointer and name, and the visitor's held pile item leaves the owner's
 pile and is drawn under the visitor's pointer, exactly as they are drawn in SHARED (test_base_partner_pointer,
 test_base_partner_held). This holds only on the same pile: the key is the base's _coop_base_id (in the one shared
-SEPARATE world both machines hold the same base) + the pile. No SEPARATE equip sync is added, and the read-only partner
-view (test_base_partner_view) stays SHARED-only.
+SEPARATE world both machines hold the same base) + the pile.
 The boot (SEPARATE, key 49418, dirs base_visit_pointer_host / _client): settle session.new_campaign +
-geo.wait_both_ready; guest_move the fixture's own step (a visitor sees only its own soldiers at a peer base, as
-test_coop_peer_equip_screens shows, so the host first transfers one of its soldiers to ClientBase: shared_transfer +
+geo.wait_both_ready; guest_move the fixture's own step (a visitor opens a peer base's inventory through a soldier of its own there,
+so the host first transfers one of its soldiers to ClientBase: shared_transfer +
 force_transfer_arrivals, as test_coop_transferred_equipment does; the soldier stays the host's); host_visit the host
 opens ClientBase's base screen (open_screen basescape, as a click on the partner base's marker does; the guest listed);
 owner_screen the client (OWNER) opens ClientBase's Soldiers inventory; visitor_screen the host (VISITOR) opens it too.

@@ -6804,7 +6804,7 @@ static Game* g_baseInvGame = nullptr;
 
 void coopBaseInvScreen(const void* screen, Game* game)
 {
-	if (game && screen && connectionTCP::isSharedCampaignStatic())
+	if (game && screen && (connectionTCP::isSharedCampaignStatic() || connectionTCP::isSeparateCampaignStatic()))
 	{
 		g_baseInvScreen = screen;
 		g_baseInvGame = game;
@@ -6816,8 +6816,8 @@ void coopBaseInvScreen(const void* screen, Game* game)
 	}
 }
 
-// coop: TRUE when @a u is a PARTNER's soldier on this machine's SHARED base inventory screen: its geoscape soldier is not
-// this seat's (SharedEcon::ownsSoldier(), the rule of every SHARED soldier list).
+// coop: TRUE when @a u is a PARTNER's soldier on this machine's base inventory screen (SHARED or SEPARATE): its geoscape
+// soldier is not this seat's (SharedEcon::ownsSoldier()).
 static bool coopBasePartnerView(const BattleUnit* u)
 {
 	if (!g_baseInvScreen || !g_baseInvGame || !u)
@@ -6829,7 +6829,7 @@ static bool coopBasePartnerView(const BattleUnit* u)
 bool coopEquipPartnerView(const BattleUnit* u)
 {
 	if (coopBasePartnerView(u))
-		return true; // coop: a partner's soldier on a SHARED base screen is read-only too
+		return true; // coop: a partner's soldier on a base screen is read-only too
 	const BattleAuthority& a = coopBattleAuthority();
 	const int me = a.localSeat.load();
 	if (!u || !coopEquipOpen() || me < 0 || me >= 4 || a.factionOf(me) != (int)FACTION_PLAYER)
@@ -7103,9 +7103,7 @@ static bool coopBasePresenceCampaign(Game* game)
 {
 	const SavedGame* save = game ? game->getSavedGame() : nullptr;
 	// coop: any co-op
-	// campaign, SHARED or SEPARATE (a skirmish's monthsPassed is -1, vanilla's new-battle test: no base screens). The
-	// read-only register stays SHARED-only: a SEPARATE base screen gets the pointer and the held item, never the read-only
-	// view.
+	// campaign, SHARED or SEPARATE (a skirmish's monthsPassed is -1, vanilla's new-battle test: no base screens).
 	return save && save->isCoopSave() && save->getMonthsPassed() != -1; // coop: SHARED or SEPARATE
 }
 
@@ -34779,8 +34777,8 @@ void coopEquipApplyViewLook(Game* game, const BattleUnit* unit, bool tu, bool pa
 	Surface* createTemplate, Surface* applyTemplate, Text* ownerLine)
 {
 	if (tu || !game || !unit || !unload || !createTemplate || !applyTemplate || !ownerLine
-		|| (!(parent && coopEquipOpen()) && !g_baseInvScreen)) // coop: a SHARED base screen takes this look too
-		return; // single player, a mid-battle inventory, a SEPARATE / solo base screen, no equip phase: vanilla's look
+		|| (!(parent && coopEquipOpen()) && !g_baseInvScreen)) // coop: a co-op base screen takes this look too
+		return; // single player, a mid-battle inventory, a solo base screen, no equip phase: vanilla's look
 	const bool view = coopEquipPartnerView(unit);
 	unload->setVisible(!view);
 	createTemplate->setVisible(!view);
@@ -35804,16 +35802,17 @@ static void coopBasePresencePump(Game* game)
 	coopEquipPresenceOverlay(game, st, inv, live && keyed, name);
 }
 
-// ----- coop: LIVE GEAR on a SHARED base inventory screen. While both players show the same pile (the same
+// ----- coop: LIVE GEAR on a base inventory screen (SHARED or SEPARATE). While both players show the same pile (the same
 // CoopBasePresence key) the host owns the gear of every soldier on it, as in the pre-battle equip phase. The client sends its
 // own soldiers' gear after each change it makes (`base_inv_rec {key, seat, seq, full, units: [{id, gear}]}`); the host rebuilds
 // them and answers with the gear it then holds (`base_inv_state {key, seat, ack, full, units}`: every soldier whose gear
 // changed on the host, and each soldier of the rec it could not fill as sent). Each screen rebuilds a soldier from its own
-// pile to the gear it gets (InventoryState::coopAdoptGear), so the piles follow: both come from the shared stores. gear =
+// pile to the gear it gets (InventoryState::coopAdoptGear), so the piles follow: both come from the same stores. gear =
 // InventoryState::coopGearOf(). A client soldier waits for the answer to the last rec that carried it. A rebuild that comes out
 // short asks for every soldier (full) at most kFullTriesMax times in a row. `base_inv_open {key, seat, reply}` tells the partner
 // which pile this machine's base screen shows ("" = none); a non-reply one is answered. Reliable FIFO messages, main thread.
-// Nothing here writes the world: each screen's OK commits as before (SharedEcon::baseEquipOk).
+// Nothing here writes the world: each screen's OK commits its own soldiers as before (SHARED: SharedEcon::baseEquipOk;
+// SEPARATE: InventoryState::submitOneWorldLayouts).
 namespace CoopBaseGear
 {
 static std::string g_sentKey;             // the pile this machine last announced
@@ -36058,7 +36057,7 @@ static void coopBaseGearHostPass(Game* game, InventoryState* st, const std::stri
 }
 
 // coop: BOTH, every updateCoopTask() pass, after coopBasePresencePump(). (1) An armor change that landed while the base screen
-// was open reloads the shown unit (InventoryState::init()) once nothing is lifted. (2) The live gear above, SHARED only.
+// was open reloads the shown unit (InventoryState::init()) once nothing is lifted. (2) The live gear above.
 static void coopBaseGearPump(Game* game)
 {
 	using namespace CoopBaseGear;
@@ -36072,7 +36071,8 @@ static void coopBaseGearPump(Game* game)
 			st->init();
 	}
 	const bool link = connectionTCP::getCoopStatic();
-	const std::string key = st && link && connectionTCP::isSharedCampaignStatic() && !coopEquipOpen()
+	const std::string key = st && link && (connectionTCP::isSharedCampaignStatic() || connectionTCP::isSeparateCampaignStatic())
+		&& !coopEquipOpen()
 		? CoopBasePresence::g_localKey : std::string();
 	if (!link)
 		g_peerKey.clear();

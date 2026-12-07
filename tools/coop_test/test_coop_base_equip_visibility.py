@@ -7,10 +7,14 @@ A soldier's equipment layout does not decrement base storage - the items stay
 in storage and the layout is a re-equip blueprint - so the base inventory's
 ground pane leaks every item reserved by a soldier that is not deployed there.
 
+Every base inventory screen deploys every soldier at the base, the other
+player's too (read-only, as on a SHARED base screen and the pre-battle screen),
+and each soldier carries its own reserved items, so none of them lies free.
+
 Setup: each player sends one of its soldiers to the other player's base. At
 each base the stock of STR_PISTOL_CLIP (8) is reserved exactly: 7 on the base
 owner's soldiers and 1 on the guest. Whoever opens that base's inventory then
-deploys only its own soldiers, which carry their own clips, so the ground must
+deploys every soldier there, each carrying its own clip, so the ground must
 hold none:
 
   case1 the host opens ClientBase (as a visitor, through its guest there)
@@ -18,9 +22,9 @@ hold none:
   case3 the client opens its own ClientBase, which houses the host's guest
   case4 the host opens its own HostBase, which houses the client's guest
 
-Each case asserts: (a) none of the other player's soldiers is deployed on the
-viewer's inventory screen (they are not the viewer's to equip), and (b) no
-clip reserved by them shows on the ground pane.
+Each case asserts: (a) every soldier of the other player at that base is on
+the viewer's inventory screen carrying its one reserved clip, and (b) no clip
+lies free on the ground pane.
 
 Run:  python tools/coop_test/test_coop_base_equip_visibility.py
 """
@@ -49,14 +53,16 @@ def check_case(viewer, viewer_seat, base, label):
     r = T.report(viewer, base)
     others = {s["id"] for s in r["soldiers"] if s["owner"] != viewer_seat}
     g = T.base_equip_screen(viewer, base)
-    shown = [u["id"] for u in g["soldiers"]]
+    shown = {u["id"]: u for u in g["soldiers"]}
+    clips = lambda u: sum(e.get("item") == CLIP for v in (u.get("slots") or {}).values() for e in v)  # noqa: E731
+    missing = sorted(others - set(shown))
+    unequipped = sorted(i for i in others & set(shown) if clips(shown[i]) != 1)
     leaked = g["items"].get(CLIP, 0)
-    exposed = sorted(set(shown) & others)
-    assert not exposed and leaked == 0, (
-        f"{label}: the other player's soldiers {exposed} are on the viewer's inventory "
-        f"screen and/or {leaked} of their reserved {CLIP} lie free on the ground pane")
-    print(f"PASS {label}: only the viewer's soldiers shown ({len(shown)}), "
-          f"no reserved {CLIP} on the ground")
+    assert others and not missing and not unequipped and leaked == 0, (
+        f"{label}: the other player's soldiers {sorted(others)}: {missing} not on the viewer's inventory screen, "
+        f"{unequipped} not carrying their one {CLIP}; {leaked} {CLIP} free on the ground pane")
+    print(f"PASS {label}: every soldier shown ({len(shown)}, {len(others)} the other player's, each with its "
+          f"{CLIP}), no reserved {CLIP} on the ground")
 
 
 def main():

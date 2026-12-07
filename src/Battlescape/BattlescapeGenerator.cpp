@@ -1043,43 +1043,6 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 		}
 	}
 
-	// Separate single world: a player's inventory screen at a base, their
-	// own or the other player's, shows only that player's soldiers, and the other
-	// player's reserved items (their soldiers' layouts whose gear lies in this
-	// screen's item pool) stay off the ground pane: those items are still made for
-	// the screen, but on no tile, so the viewer can neither see nor take them. The
-	// battle itself (not _baseInventory) deploys everyone.
-	const bool ownSoldiersOnly = _baseInventory && _base && _game->getCoopMod()
-		&& _game->getCoopMod()->isSeparateCampaign();
-	std::map<const RuleItem*, int> hiddenItems;
-	if (ownSoldiersOnly)
-	{
-		for (Soldier* soldier : *_base->getSoldiers())
-		{
-			if (SharedEcon::ownsSoldier(_game, soldier)) continue;
-			const Craft* soldierCraft = soldier->getCraft();
-			if (soldierCraft && soldierCraft->getStatus() == "STR_OUT") continue;
-			// the pool: base screen = the stores + every craft at home; craft screen =
-			// that craft's items (+ the stores, when setInventoryStoreItems shows them)
-			const bool inPool = _craft == 0 || soldierCraft == _craft
-				|| (!soldierCraft && _inventoryStoreItems);
-			if (!inPool) continue;
-			for (const auto* layoutItem : *soldier->getEquipmentLayout())
-			{
-				if (!layoutItem->isFixed()) ++hiddenItems[layoutItem->getItemType()];
-				for (int slot = 0; slot < RuleItem::AmmoSlotMax; ++slot)
-					if (const RuleItem* ammo = layoutItem->getAmmoItemForSlot(slot)) ++hiddenItems[ammo];
-			}
-		}
-	}
-	auto poolTile = [&](const RuleItem* rule) -> Tile*
-	{
-		auto hidden = hiddenItems.find(rule);
-		if (hidden == hiddenItems.end() || hidden->second <= 0) return _craftInventoryTile;
-		--hidden->second;
-		return nullptr;
-	};
-
 	// we will need this during debriefing to show a list of recovered items
 	// Note: saved info is required only because of base defense missions, other missions could work without a save too
 	// IMPORTANT: the number of vehicles and their ammo has been messed up by Base::setupDefenses() already :( and will need to be handled separately later
@@ -1206,10 +1169,6 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 	{
 		for (auto* soldier : deploymentSoldiers)
 		{
-			if (ownSoldiersOnly && !SharedEcon::ownsSoldier(_game, soldier))
-			{
-				continue;
-			}
 			if (soldier->getArmor()->getSize() == 1)
 			{
 				continue;
@@ -1218,7 +1177,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 				(_craft == 0 && (soldier->hasFullHealth() || soldier->canDefendBase()) && (soldier->getCraft() == 0 || soldier->getCraft()->getStatus() != "STR_OUT")))
 			{
 				// clear the soldier's equipment layout, we want to start fresh
-				if (_game->getSavedGame()->getDisableSoldierEquipment() && (!_baseInventory || SharedEcon::ownsSoldier(_game, soldier))) // coop: a SHARED base screen keeps the partner's layouts
+				if (_game->getSavedGame()->getDisableSoldierEquipment() && (!_baseInventory || SharedEcon::ownsSoldier(_game, soldier))) // coop: a co-op base screen keeps the partner's layouts
 				{
 					soldier->clearEquipmentLayout();
 				}
@@ -1271,10 +1230,6 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 	{
 		for (auto* soldier : deploymentSoldiers)
 		{
-			if (ownSoldiersOnly && !SharedEcon::ownsSoldier(_game, soldier))
-			{
-				continue;
-			}
 			if (soldier->getArmor()->getSize() > 1)
 			{
 				continue;
@@ -1283,7 +1238,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 				(_craft == 0 && (soldier->hasFullHealth() || soldier->canDefendBase()) && (soldier->getCraft() == 0 || soldier->getCraft()->getStatus() != "STR_OUT")))
 			{
 				// clear the soldier's equipment layout, we want to start fresh
-				if (_game->getSavedGame()->getDisableSoldierEquipment() && (!_baseInventory || SharedEcon::ownsSoldier(_game, soldier))) // coop: a SHARED base screen keeps the partner's layouts
+				if (_game->getSavedGame()->getDisableSoldierEquipment() && (!_baseInventory || SharedEcon::ownsSoldier(_game, soldier))) // coop: a co-op base screen keeps the partner's layouts
 				{
 					soldier->clearEquipmentLayout();
 				}
@@ -1351,7 +1306,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 			{
 				for (int count = 0; count < pair.second; count++)
 				{
-					_save->createItemForTile(pair.first, poolTile(pair.first));
+					_save->createItemForTile(pair.first, _craftInventoryTile);
 				}
 			}
 		}
@@ -1363,7 +1318,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 			{
 				for (int count = 0; count < pair.second; count++)
 				{
-					_save->createItemForTile(pair.first, poolTile(pair.first));
+					_save->createItemForTile(pair.first, _craftInventoryTile);
 				}
 			}
 		}
@@ -1390,7 +1345,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 				{
 					for (int count = 0; count < pair.second; count++)
 					{
-						_save->createItemForTile(rule, poolTile(rule));
+						_save->createItemForTile(rule, _craftInventoryTile);
 					}
 					if (!_baseInventory)
 					{
@@ -1408,7 +1363,7 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 			{
 				for (int count = 0; count < pair.second; count++)
 				{
-					_save->createItemForTile(pair.first, poolTile(pair.first));
+					_save->createItemForTile(pair.first, _craftInventoryTile);
 				}
 			}
 		}
