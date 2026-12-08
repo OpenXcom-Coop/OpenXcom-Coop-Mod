@@ -1,0 +1,8 @@
+name: "Coop civilian recruit probe"
+version: 1.0
+description: "Test-only fixture (debriefing civilian recovery). Data only. Both stock civilian units
+  are recovered as an STR_SOLDIER recruit (civilianRecoveryType), so every civilian alive at a won terror
+  mission comes home as a soldier through a 24 h transfer. Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

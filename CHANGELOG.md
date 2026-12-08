@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op SHARED and SEPARATE campaigns: a soldier recovered from a rescued
+  civilian after a battle (mods whose civilians join as recruits) now belongs
+  to a player as soon as it is made. In SEPARATE that is the player whose base
+  it is sent to. Before, no player's soldier list showed these soldiers. Later
+  the second player's game listed some of them as owned (after a rejoin or a
+  desync repair, and in SEPARATE after any command), but the host still treated
+  them as unowned and refused changes to them, such as a new armor.
 - Co-op: when the host presses OK in the battle's options while the other
   player's soldier is moving, the other player is no longer locked. Before,
   the host's game dropped that move halfway, and the other player stayed on
