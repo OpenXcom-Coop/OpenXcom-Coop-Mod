@@ -2,7 +2,7 @@
 attack on a CLIENT-commanded craft is now SPECTATED by both machines.
 
 SUPERSEDES the GAP-2 host-only regression. GAP-2 investigation
-(.agents/prds/shared/session-notes-gap2.md) concluded that "who flies the HK
+concluded that "who flies the HK
 dogfight" was undefined because craft control in SHARED is last-command-wins with
 no per-craft owner. The owner resolved it by building shared/replicated dogfights:
 the HOST simulates EVERY dogfight and EVERY player opens a render-only DogfightState

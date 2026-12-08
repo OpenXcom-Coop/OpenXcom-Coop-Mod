@@ -31,7 +31,7 @@ onto the wrong slot. Nothing else in the suite covers that ordering.
 Runtime: ~20-40 s measured (two month rolls + a full battle) - it does the most
 per second of any test here, but it is NOT the slow one: the geoscape skips are
 bounded by in-game time, not wall clock, and a headless battle drives itself.
-Well inside any CI budget; see .agents/docs/coop-test-harness.md.
+Well inside any CI budget.
 
 Run:  python tools/coop_test/test_shared_month_run.py
 """

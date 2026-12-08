@@ -3,9 +3,8 @@
 PROVENANCE: these saves are SYNTHESIZED to the documented legacy shapes, not
 captured from a historical build. The exact mod v1.7.0 cut is a Discord release
 with no mapped commit, and the schema-1 dual/embed/sidecar shapes are
-structurally identical for the detector + framework's purposes (see
-.agents/prds/save-upgrader.md sections 1, 3 and 9). Each fixture is a minimal but
-well-formed two-document save ("header\\n---\\nbody"): enough real structure
+structurally identical for the detector + framework's purposes. Each fixture is a
+minimal but well-formed two-document save ("header\\n---\\nbody"): enough real structure
 (bases, soldiers, funds, gamemode, saveID) for the SchemaDetector and the raw-YAML
 1->2 transform to exercise, without depending on a full SavedGame::load (the
 upgrade framework never builds a SavedGame - see PRD 6.1). The full-flow test that
