@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op SHARED campaigns: a soldier recovered from a rescued civilian after a
+  battle (mods whose civilians join as recruits) now belongs to a player as
+  soon as it is made. Before, no player owned it until the world was loaded
+  again. After a rejoin or a desync repair the second player saw some of these
+  soldiers as their own, but the host still treated them as unowned and
+  refused the second player's changes, such as a new armor.
 - Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
   player as soon as they arrive, so they show in that player's soldier lists.
   Before, no player owned them until the world was loaded again. After a rejoin

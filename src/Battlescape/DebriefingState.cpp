@@ -2718,6 +2718,13 @@ void DebriefingState::recoverCivilian(BattleUnit *from, Base *base, Craft* craft
 			{
 				s->genName();
 			}
+			// coop: in a SHARED campaign the soldier belongs to the seat its id gives, the split a loaded world gives an
+			// unowned soldier (SavedGame::migrateSharedSoldierOwnership). Left unowned, a world the client loads later
+			// makes it the client's while the host keeps it unowned, and the host refuses the client's changes to it.
+			if (_game->getCoopMod()->isSharedCampaign())
+			{
+				s->setOwnerPlayerId(s->getId() % 2);
+			}
 			t->setSoldier(s);
 			base->getTransfers()->push_back(t);
 		}
