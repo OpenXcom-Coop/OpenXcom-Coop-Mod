@@ -1,13 +1,13 @@
-"""PRD-DF02 (replicated dogfight control): any player COMMANDS a shared dogfight.
+"""Replicated dogfight control: any player COMMANDS a shared dogfight.
 
-Builds on DF01 (host-sims-all + render-only replicas). A CLIENT-commanded intercept
+Builds on the shared dogfight (host-sims-all + render-only replicas). A CLIENT-commanded intercept
 opens the SAME fight on both machines (client = commanding seat -> both full). The
 client now issues stance / weapon / disengage commands on its replica-view window;
 each is emitted as a df_cmd on the reliable shared_cmd lane, applied by the host to its
 authoritative DogfightState in receive-order, and surfaced back to every replica on the
 next df_state frame.
 
-Acceptance (PRD-DF02):
+Acceptance:
   1. CLIENT dogfight_action{aggressive} -> host _mode changes; next df_state reflects
      aggressive on BOTH machines.
   2. Conflicting host+client stances -> deterministic last-received-wins (the later
@@ -197,7 +197,7 @@ def main():
         hd = _df_for(host, avenger_id, ufo_id)
         cd = _df_for(client, avenger_id, ufo_id)
         assert hd["ufoStance"] == cd["ufoStance"], (
-            f"PRD-DF02 FAILED: ufoStance marker diverged host={hd['ufoStance']} "
+            f"FAILED: ufoStance marker diverged host={hd['ufoStance']} "
             f"client={cd['ufoStance']}")
         print(f"PASS AC4: synced UFO stance marker parity (ufoStance="
               f"{hd['ufoStance']} on both)")
@@ -252,7 +252,7 @@ def main():
                 ok = True
                 break
             time.sleep(0.15)
-        assert ok, (f"PRD-DF02 FAILED: weaponToggle did not disable weapon 0 on both "
+        assert ok, (f"FAILED: weaponToggle did not disable weapon 0 on both "
                     f"(host={hd['weaponEnabled']} client={cd['weaponEnabled']})")
         print("PASS AC3: client weaponToggle disabled weapon 0 on host AND client "
               "(host fire gate reads _weaponEnabled)")
@@ -264,7 +264,7 @@ def main():
         hd = _df_for(host, avenger_id, ufo_id)
         assert cd and cd["minimized"], "client view did not minimize"
         assert hd and not hd["minimized"], (
-            "PRD-DF02 FAILED: host window minimized from a client-local minimize "
+            "FAILED: host window minimized from a client-local minimize "
             "(minimize must be per-machine VIEW state)")
         print("PASS AC5: client minimize is local-only; host window stays full "
               "(world clock stays host-gated)")
@@ -287,8 +287,8 @@ def main():
                 client_diseng = True  # both windows already closed after break-off
                 break
             time.sleep(0.15)
-        assert host_diseng, "PRD-DF02 FAILED: host did not break off on client disengage"
-        assert client_diseng, "PRD-DF02 FAILED: client did not reflect disengage"
+        assert host_diseng, "FAILED: host did not break off on client disengage"
+        assert client_diseng, "FAILED: client did not reflect disengage"
         print("PASS AC6: client disengage broke the fight off on BOTH machines")
 
         js.finish()

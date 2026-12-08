@@ -1,4 +1,4 @@
-"""Playtest B7: the in-game coop menu must offer RESUME GAME, not only Disconnect.
+"""The in-game coop menu must offer RESUME GAME, not only Disconnect.
 
 Opening the coop menu (pause -> co-op) while already connected in a running
 campaign lands on the LobbyMenu. Its action button (START/RESUME CAMPAIGN) was
@@ -53,7 +53,7 @@ def _check_resume(gc, who):
     ls = gc.cmd({"cmd": "lobby_state"})
     assert ls["buttonText"] == "RESUME GAME" and ls["buttonVisible"], \
         f"{who}: coop menu is a dead end (button={ls.get('buttonText')!r} " \
-        f"visible={ls.get('buttonVisible')}) (B7)"
+        f"visible={ls.get('buttonVisible')})"
     print(f"PASS {who} menu: coop menu shows a visible RESUME GAME button")
 
     # NAMES: the roster must name the HOST correctly on BOTH machines. getHostName()

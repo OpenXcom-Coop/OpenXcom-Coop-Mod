@@ -33,7 +33,7 @@ class TextList;
 class TextEdit;
 
 /**
- * Dual-variant input collection (PRD 6.3): pick the other player's standalone
+ * Dual-variant input collection: pick the other player's standalone
  * .sav from the saves folder, enter that player's connect name (required) and
  * optionally the host name. Also offers Refresh (re-scan) and an explicit
  * "Skip - client starts fresh" escape hatch. Self-themes over both palettes.

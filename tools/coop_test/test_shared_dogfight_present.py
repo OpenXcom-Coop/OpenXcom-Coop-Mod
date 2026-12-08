@@ -1,7 +1,7 @@
 """Window presentation policy: EVERY player opens the fight FULL, and the local
 minimize state never gates the command lane.
 
-PRD-DF02 §3b originally gave the commanding seat (lastCraftOrderSeat(craft), carried
+The first design gave the commanding seat (lastCraftOrderSeat(craft), carried
 per-dogfight in df_open) the full window and every other player a minimized icon. That
 policy was DROPPED in 2f8457d21 after the playtest report "dogfight totally broken for
 clients": a host-commanded craft opened as a mute icon on every client, which read as
@@ -115,7 +115,7 @@ def main():
         assert not hd["minimized"], "host (sim) must open FULL"
         assert not cd["minimized"], (
             "presentation policy FAILED: a non-commanding client must open FULL for a "
-            "host-commanded craft (the PRD-DF02 §3b minimize was dropped in 2f8457d21)")
+            "host-commanded craft (the non-commanding-seat minimize was dropped in 2f8457d21)")
         print("PASS: presentation policy - BOTH windows FULL "
               "(host commanded; the client is not the commanding seat)")
 
@@ -140,7 +140,7 @@ def main():
                 ok = True
                 break
             time.sleep(0.15)
-        assert ok, ("PRD-DF02 FAILED: a minimized client could not command the host "
+        assert ok, ("FAILED: a minimized client could not command the host "
                     "(the df_cmd lane must be independent of local minimize state)")
         # The client stays minimized - commanding does not force it open.
         cd = _df_for(client, avenger_id, ufo_id)

@@ -1,10 +1,10 @@
-"""PRD-J06: SHARED research start / allocate / cancel via shared_cmd.
+"""SHARED research start / allocate / cancel via shared_cmd.
 
 A SHARED campaign is one host-authoritative world. The research screens mutate
 NOTHING locally: starting a project, (re)allocating scientists, and cancelling a
-project each ride the J03 shared_cmd protocol. The host validates against the live
+project each ride the shared_cmd protocol. The host validates against the live
 world, applies, and broadcasts shared_apply; replicas apply ONLY from shared_apply.
-Completion stays host-driven (J04 research_done).
+Completion stays host-driven (research_done).
 
   START    client opens ResearchInfoState and starts a project + 5 scientists
            (REAL screen -> res_start + res_alloc) -> host AND client show the
@@ -13,14 +13,14 @@ Completion stays host-driven (J04 research_done).
   RACE     both players res_alloc the SAME project "simultaneously" -> the final
            _assigned equals ONE of the two absolute values on BOTH machines
            (no compounding), scientist pools consistent.
-  RACE2    (PRD-J10 AC3) the same race, but with a DIFFERENT command screen open
+  RACE2 the same race, but with a DIFFERENT command screen open
            and live-refreshing on each machine while the applies land: rapid
            alternating commands must not crash either side, and the two worlds
            must end identical. The screens are the point - each apply now pops
            and rebuilds them mid-burst.
   CANCEL   client cancels a second project -> both sides free the scientists.
   DONE     host advances days -> the project completes -> both sides discovered +
-           scientists freed (J04 research_done path).
+           scientists freed (research_done path).
 
 Run:  python tools/coop_test/test_shared_research.py
 """
@@ -154,7 +154,7 @@ def main():
               f"free scientists {_free_sci(host)} on both")
 
         # ================================================================
-        # 3b) RACE WITH SCREENS OPEN (PRD-J10 AC3). Same race, but each machine
+        # 3b) RACE WITH SCREENS OPEN. Same race, but each machine
         #     sits in a DIFFERENT live-refreshing screen while the applies land,
         #     so every apply drives a real pop-and-rebuild underneath a burst of
         #     alternating commands. Asserts: no crash, both screens survive, and
@@ -233,7 +233,7 @@ def main():
         # ================================================================
         # 5) COMPLETION: force a low cost on the host, advance days -> the host
         #    completes T and broadcasts research_done -> both discover it and
-        #    free the assigned scientists (J04 path, on a SHARED-started project).
+        #    free the assigned scientists (on a SHARED-started project).
         # ================================================================
         assert not host.ok({"cmd": "is_researched", "topic": T})["researched"], "T already researched?!"
         r = host.ok({"cmd": "set_research_cost", "topic": T, "cost": 3})
@@ -251,7 +251,7 @@ def main():
             f"scientists not freed on completion: host={_free_sci(host)} client={_free_sci(client)} (want {sci0})"
         print(f"PASS completion: {T} discovered on both; scientists freed back to {sci0}")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

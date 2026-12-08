@@ -1,16 +1,16 @@
-"""PRD-DF03 GAP-8 (shared/replicated dogfights): a dogfight that ends in an
+"""Shared dogfights: a dogfight that ends in an
 auto-return leaves the replica craft's destination + status matching the host,
 with NO lag and NO orphan waypoint - because the host is the sole geoscape sim
 and the replica never sets _dest locally.
 
-HISTORICAL BUG (GAP-8, the pre-DF01 J08 initiator model): the initiating client
+HISTORICAL BUG (the old initiator model): the initiating client
 ran the craft's dogfight and its geoscape follow-up locally, so it set the craft's
 _dest (chase the UFO) on its OWN world. When the fight ended host-side (UFO downed
 -> host auto-returns the craft to base) the client kept a STALE _dest pointing at
 the now-dead UFO: an orphan waypoint the client's craft chased into nowhere, its
 status lagging the host's for as long as the two sims disagreed.
 
-THE FIX (DF01): the host simulates every dogfight AND owns the geoscape sim.
+THE FIX: the host simulates every dogfight AND owns the geoscape sim.
 setDestination / returnToBase / waypoint cleanup all live inside DogfightState::
 update() + the host geoscape loop - code a replica's update() early-returns before
 ever reaching. The replica only RENDERS host state (df_state) + the position
@@ -111,7 +111,7 @@ def main():
             time.sleep(0.2)
         assert _ufo(client, ufo_id) is not None, "client never materialised the UFO"
 
-        # CLIENT commands the intercept - the exact GAP-8 setup (the commanding client
+        # CLIENT commands the intercept - the exact setup (the commanding client
         # used to run the follow-up locally and orphan its _dest).
         client.ok({"cmd": "craft_order", "order": "target",
                    "craft_id": avenger_id, "craft_type": "STR_AVENGER",
@@ -128,7 +128,7 @@ def main():
         print("PASS setup: dogfight open on both machines for the intercept")
 
         # Host downs the scout (drive aggressive; replica buttons render only). The
-        # host then AUTO-RETURNS the craft to base - the dogfight-end path GAP-8 covers.
+        # host then AUTO-RETURNS the craft to base - the dogfight-end path this test covers.
         deadline = time.time() + 150
         crashed = False
         while time.time() < deadline:
@@ -144,7 +144,7 @@ def main():
 
         # The fight ends host-side; the host AUTO-RETURNS the craft (sets _dest=base).
         # Wait for the dogfight to close on the host, then let the replica converge to
-        # the host's craft _dest/status via the position snapshot. GAP-8 is about that
+        # the host's craft _dest/status via the position snapshot. The test is about that
         # convergence (no lag, no orphan), so we assert host==client - not a fixed
         # terminal cell. Use a faster clock so the return actually progresses.
         def _fight_open(gc):
@@ -173,7 +173,7 @@ def main():
                 break
             time.sleep(0.3)
         assert conv, (
-            "PRD-DF03 GAP-8 FAILED: replica craft never converged to the host's "
+            "FAILED: replica craft never converged to the host's "
             f"_dest/status after the dogfight (host={_craft(host, avenger_id)} "
             f"client={_craft(client, avenger_id)})")
         ch, cc = conv
@@ -182,33 +182,33 @@ def main():
         print(f"client craft: status={cc['status']} destKind={cc['destKind']} "
               f"destId={cc['destId']} inDogfight={cc['inDogfight']}")
 
-        # GAP-8 core: NO orphan waypoint to the downed UFO on either machine.
+        # Core: NO orphan waypoint to the downed UFO on either machine.
         for tag, c in (("host", ch), ("client", cc)):
             assert not (c["destKind"] == "ufo" and c["destId"] == ufo_id), (
-                f"PRD-DF03 GAP-8 FAILED: {tag} craft still points _dest at the downed "
+                f"FAILED: {tag} craft still points _dest at the downed "
                 f"UFO {ufo_id} (orphan waypoint): destKind={c['destKind']} destId={c['destId']}")
         # The replica converges to the host craft's status + destination - no lag.
         assert cc["status"] == ch["status"], (
-            "PRD-DF03 GAP-8 FAILED: replica craft status lags the host "
+            "FAILED: replica craft status lags the host "
             f"(host={ch['status']} client={cc['status']})")
         assert cc["destKind"] == ch["destKind"] and cc["destId"] == ch["destId"], (
-            "PRD-DF03 GAP-8 FAILED: replica craft destination lags the host "
+            "FAILED: replica craft destination lags the host "
             f"(host={ch['destKind']}/{ch['destId']} client={cc['destKind']}/{cc['destId']})")
         assert not cc["inDogfight"] and not ch["inDogfight"], "craft still flagged inDogfight"
-        print("PASS GAP-8 CLOSED: replica craft _dest/status match the host after the "
+        print("PASS: replica craft _dest/status match the host after the "
               "auto-return - no lag, no orphan waypoint (replica never set _dest locally)")
 
-        # One authoritative outcome (status + crashId mirror), as the DF01 tests assert.
+        # One authoritative outcome (status + crashId mirror), as the other dogfight tests assert.
         uh, uc = _ufo(host, ufo_id), _ufo(client, ufo_id)
         assert uh and uc, "lost the UFO from geo_state after the crash"
         assert uh["status"] == CRASHED and uh["crashId"] > 0, f"host recorded no crash: {uh}"
         assert uc["status"] == uh["status"] and uc["crashId"] == uh["crashId"], (
-            f"PRD-DF03 FAILED: crash outcome diverged host={uh['status']}/{uh['crashId']} "
+            f"FAILED: crash outcome diverged host={uh['status']}/{uh['crashId']} "
             f"client={uc['status']}/{uc['crashId']}")
         print(f"PASS mirrored crash (status={uh['status']} crashId={uh['crashId']})")
 
         js.finish()
-        print("ALL SHARED DOGFIGHT DEST (GAP-8) TESTS PASSED")
+        print("ALL SHARED DOGFIGHT DEST TESTS PASSED")
     finally:
         js.shutdown()
 

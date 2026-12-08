@@ -43,7 +43,7 @@ private:
 	Window *_window;
 	Text *_txtTitle, *_txtItem, *_txtQuantity, *_txtArrivalTime;
 	TextList *_lstTransfers;
-	/// PRD-J10: live refresh. This screen builds its whole list in the constructor
+	/// Live refresh. This screen builds its whole list in the constructor
 	/// and owns no in-place refill, so it rebuilds by pop-and-push. day_tick is
 	/// included: arrival hours tick down under it.
 	SharedEcon::ScreenRefresh _sharedRefresh;
@@ -52,9 +52,9 @@ public:
 	TransfersState(Base *base);
 	/// Cleans up the Transfers state.
 	~TransfersState();
-	/// Registers for PRD-J10 live refresh.
+	/// Registers for live refresh.
 	void init() override;
-	/// Applies a pending PRD-J10 live refresh.
+	/// Applies a pending live refresh.
 	void think() override;
 	/// Handler for clicking the OK button.
 	void btnOkClick(Action *action);

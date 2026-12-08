@@ -7,11 +7,11 @@ structurally identical for the detector + framework's purposes. Each fixture is 
 minimal but well-formed two-document save ("header\\n---\\nbody"): enough real structure
 (bases, soldiers, funds, gamemode, saveID) for the SchemaDetector and the raw-YAML
 1->2 transform to exercise, without depending on a full SavedGame::load (the
-upgrade framework never builds a SavedGame - see PRD 6.1). The full-flow test that
+upgrade framework never builds a SavedGame). The full-flow test that
 actually LOADS an upgraded save uses a real harness-generated campaign save
 instead (see test_save_upgrade_flow.py); these are for detector + runner units.
 
-Notes on shapes (PRD 3.1 detection table, detector v2.3):
+Notes on shapes (as the save-schema detector classifies them):
   dual          : no `coop` header, no `saveSchema`; a genuine per-object co-op link
                   (soldier coop!=0 / coopbase!=-1 / craft coopItems / coopDestUfoId)
   solo+saveID   : coop_gamemode 0 and saveID != 0 with NO sidecar and no strong
@@ -71,7 +71,7 @@ def _header(name, *, schema=None, coop=False):
 def _host_body(*, gamemode=1, save_id=None, extra=None, strong=False, extra_soldiers=None):
     """A host geoscape body: one base, two soldiers - the second deliberately
     carries NO coopname and NO ownerplayerid key (the transform must fill/stamp
-    them). Per PRD 7.
+    them).
 
     strong=True gives the first soldier a genuine cross-instance link: coopbase !=
     -1 on a REAL soldier (coop stays 0). Under detector v2.3 that non-default
@@ -290,7 +290,7 @@ def pvp_dual_client():
 def embed_no_blob():
     # A stray coopClientSaveKey with NO coopClientSaveBlob and no strong marker: not
     # a recoverable embed. The detector keys Embed on the BLOB (what ingest reads),
-    # so this must classify Solo, not dead-end demanding a client name (F2).
+    # so this must classify Solo, not dead-end demanding a client name.
     extra = ["coopClientSaveKey: host_%d_%s.data" % (EMBED_SAVE_ID, EMBED_CLIENT_NAME)]
     return _stream(_header("Embed No Blob"),
                    _host_body(gamemode=1, save_id=0, extra=extra))
@@ -341,7 +341,7 @@ def solo():
 
 
 # ---- detector v2.3 fixtures (strong / solo-coopbuild / vanilla) ---------------
-# Shaped after the real-world fork co-op save (see PRD 3.1). The fork serializer
+# Shaped after the real-world fork co-op save. The fork serializer
 # wrote every co-op key unconditionally, so DEFAULT values (coop 0, coopbase -1,
 # coopcraft -1, coopcrafttype '') mean nothing; only NON-DEFAULT per-object link
 # values are STRONG markers. The always-written keys (coop_gamemode, per-soldier

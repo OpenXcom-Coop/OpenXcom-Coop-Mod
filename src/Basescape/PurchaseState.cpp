@@ -396,7 +396,7 @@ void PurchaseState::init()
 
 	touchComponentsRefresh();
 
-	// PRD-J10: this screen snapshots funds, prices and stock in its constructor, so
+	// This screen snapshots funds, prices and stock in its constructor, so
 	// another player's shared_apply silently staled it. Rebuild on the next think()
 	// instead of leaving an order the host is guaranteed to re-price.
 	// The CannotReequip variant is excluded: it auto-fills a missing-items order in
@@ -416,7 +416,7 @@ void PurchaseState::think()
 {
 	State::think();
 
-	// PRD-J10: pop-and-rebuild is the cheap default for a SHARED command screen -
+	// Pop-and-rebuild is the cheap default for a SHARED command screen -
 	// the constructor IS the refresh (rows, prices, funds, space). Nothing is
 	// mutated, so an in-progress order is the only casualty, and it was about to be
 	// priced against a world that no longer exists.
@@ -813,7 +813,7 @@ void PurchaseState::btnOkClick(Action *)
 		}
 	}
 
-	// COOP SHARED (PRD-J03): a SHARED campaign is one host-authoritative world.
+	// COOP SHARED: a SHARED campaign is one host-authoritative world.
 	// Route the whole purchase through the shared_cmd protocol and mutate NOTHING
 	// locally - funds and incoming transfers arrive via shared_apply. The SEPARATE
 	// cross-player `purchase` packet path below is untouched and SHARED-fenced (a
@@ -1029,7 +1029,7 @@ void PurchaseState::btnOkClick(Action *)
 }
 
 /**
- * Test-harness hook (PRD-J03): drive a purchase of <count> of ITEM <itemType>
+ * Test-harness hook: drive a purchase of <count> of ITEM <itemType>
  * through the real OK path. Sets the matching row's amount, keeps the running
  * totals consistent (harmless for the SHARED branch, which recomputes host-side),
  * and calls btnOkClick - which pops this state. Returns false if no purchasable
@@ -1070,7 +1070,7 @@ bool PurchaseState::harnessBuySoldier(const std::string& soldierType, int count)
 }
 
 /**
- * Test-harness hooks (PRD-J10): the two constructor-time caches the live-refresh
+ * Test-harness hooks: the two constructor-time caches the live-refresh
  * test reads. Both are frozen at construction, so a change in either proves the
  * screen was actually rebuilt rather than merely still showing the right world.
  */

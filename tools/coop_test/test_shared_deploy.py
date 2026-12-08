@@ -1,4 +1,4 @@
-"""PRD-J09 AC1 - SHARED mixed-owner squad assembly (pre-battle).
+"""SHARED mixed-owner squad assembly (pre-battle).
 
 In a SHARED campaign there is ONE shared base / craft / roster. This test proves:
 
@@ -119,7 +119,7 @@ def main():
             "client-owned B should remain aboard after removing A"
         print(f"PASS unassign: host-owned {a} removed on both; client-owned {b} still aboard")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

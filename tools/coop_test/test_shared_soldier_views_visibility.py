@@ -1,4 +1,4 @@
-"""Playtest (P2): every soldier LIST view shows only YOUR soldiers.
+"""Playtest: every soldier LIST view shows only YOUR soldiers.
 
 Covers the views with a harness `displayed` accessor: the base roster
 (SoldiersState), the craft-crew assignment (CraftSoldiersState), and the crew-armor

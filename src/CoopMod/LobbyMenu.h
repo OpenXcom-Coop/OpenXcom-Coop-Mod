@@ -56,7 +56,7 @@ protected:
 	// first frame, so a lobby opened right after another one is never empty.
 	bool _rosterRefreshed = false;
 	Uint32 _lastRosterRefresh = 0;
-	/// Playtest B7: this coop menu was opened MID-GAME (a running campaign geoscape
+	/// This coop menu was opened MID-GAME (a running campaign geoscape
 	/// sits on the stack underneath). The action button becomes RESUME GAME and just
 	/// returns to the live game instead of leaving disconnect as the only option.
 	bool _resumeToGame = false;
@@ -66,7 +66,7 @@ protected:
 	/// Roster label shown in the lobby. Different-faction Separate campaigns
 	/// append the player's faction while same-faction games stay uncluttered.
 	std::string campaignSeatDisplayName(int seat) const;
-	/// Playtest B7: pop the coop-menu states back down to the running game geoscape.
+	/// Pop the coop-menu states back down to the running game geoscape.
 	void returnToRunningGame();
 	int _countdown = 30; // seconds
 	void updateArrows();
@@ -115,16 +115,16 @@ protected:
 	/// Can the host start the new campaign (>= 1 client connected)?
 	bool startEligible() const;
 	/// Locks players/teams, writes the initial save and begins base building
-	/// on every machine (flow-redesign F2).
+	/// on every machine.
 	void startCampaign();
-	/// PRD-10: push the real START CAMPAIGN confirm dialog (harness hook so a
+	/// Push the real START CAMPAIGN confirm dialog (harness hook so a
 	/// test can exercise the true confirm->OK path, not a startCampaign bypass).
 	void openStartConfirmDialog();
-	/// PRD-10: if a confirm dialog is on top, invoke its OK exactly as a click
+	/// If a confirm dialog is on top, invoke its OK exactly as a click
 	/// would (pops it, re-checks eligibility, starts only if still eligible).
 	/// Returns true if a confirm dialog was found and clicked.
 	bool clickStartConfirmOk();
-	/// Registered players not yet in the lobby (resume mode, F3).
+	/// Registered players not yet in the lobby (resume mode).
 	std::vector<std::string> missingPlayers() const;
 	/// The "waiting" details line for the CURRENT lobby mode. Resuming a saved co-op
 	/// campaign names the players still missing ("Waiting for A, B on port N") because the
@@ -132,7 +132,7 @@ protected:
 	/// "Waiting for players on port N". Used everywhere the line is (re)written, so a
 	/// mouse-over/out no longer overwrites the named form with the generic one.
 	std::string waitingText() const;
-	/// Serves every resuming player its world and waits for acks (F3).
+	/// Serves every resuming player its world and waits for acks.
 	void resumeCampaign();
 	/// Introspection for the test harness.
 	std::string actionButtonText() const;

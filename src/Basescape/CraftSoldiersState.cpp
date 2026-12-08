@@ -49,7 +49,7 @@
 
 #include "../CoopMod/connectionTCP.h" // coop
 #include "../CoopMod/GiftSoldierMenu.h" // coop
-#include "../CoopMod/SharedEcon.h" // coop (PRD-J09)
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
 #include "../Savegame/Vehicle.h"
 
@@ -472,14 +472,14 @@ void CraftSoldiersState::init()
 
 	touchComponentsRefresh();
 
-	// PRD-J10: in SHARED the craft, the roster and this screen are ONE shared thing -
+	// In SHARED the craft, the roster and this screen are ONE shared thing -
 	// the peer's craft_assign lands here, not in a mirror. Refresh live instead of
-	// only on re-entry (J09 shipped the command; this closes its UX gap).
+	// only on re-entry.
 	_sharedRefresh.bind(_game, this, _base);
 }
 
 /**
- * Harness (PRD-J10): the crew-count header, written only by initList.
+ * Harness: the crew-count header, written only by initList.
  */
 std::string CraftSoldiersState::harnessUsedText() const
 {
@@ -525,7 +525,7 @@ int CraftSoldiersState::harnessMaxUnits() const
 }
 
 /**
- * Applies a pending live refresh (PRD-J10).
+ * Applies a pending live refresh.
  */
 void CraftSoldiersState::think()
 {
@@ -715,10 +715,10 @@ void CraftSoldiersState::lstSoldiersClick(Action *action)
 		Craft *c = _base->getCrafts()->at(_craft);
 		Soldier *s = _viewSoldiers[_lstSoldiers->getSelectedRow()];
 
-		// PRD-J09: in SHARED the craft/roster are shared, so assigning a soldier
+		// In SHARED the craft/roster are shared, so assigning a soldier
 		// (host's OR client's) is a shared-world mutation - route it through the
 		// protocol (host validates capacity, broadcasts) instead of mutating this
-		// replica locally. The list refreshes on re-entry (J10 adds live refresh).
+		// replica locally. The list refreshes live when the result is applied.
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			// a craft OUT on a mission is locked (matches the vanilla no-op below)
@@ -829,7 +829,7 @@ void CraftSoldiersState::lstSoldiersGiveUnitPress(Action *)
 	{
 		return;
 	}
-	// PRD-J09: gifting from the squad screen is a SEPARATE co-deployment helper
+	// Gifting from the squad screen is a SEPARATE co-deployment helper
 	// (move a soldier to the peer's base so both can deploy). In SHARED the base is
 	// shared, so it is unnecessary; ownership reassignment still lives on the
 	// SoldierInfo gift path. Fence it here.
@@ -932,7 +932,7 @@ bool CraftSoldiersState::submitOneWorldDeassign(Craft *craft)
 }
 
 /**
- * Harness (PRD-J09): toggle a soldier's craft assignment by stable id, driving
+ * Harness: toggle a soldier's craft assignment by stable id, driving
  * the same shared-world path a left-click would (SHARED -> craft_assign command;
  * SEPARATE/solo -> local mutate). Lets the coop test exercise mixed-owner squad
  * assembly without synthesising mouse rows.

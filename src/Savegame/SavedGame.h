@@ -85,7 +85,7 @@ enum GameEnding { END_NONE, END_WIN, END_LOSE };
 
 /**
  * Co-op campaign economy model, chosen at campaign creation and immutable
- * afterwards (PRD-J01). Separate = today's two mirrored economies; Shared =
+ * afterwards. Separate = today's two mirrored economies; Shared =
  * one host-authoritative shared world. Serialized as int key coopCampaignType.
  */
 enum class CoopCampaignType : int { Separate = 0, Shared = 1 };
@@ -176,7 +176,7 @@ private:
 	// coop: the game mode this loaded save was played in (its body's coop_gamemode, read by SavedGame::load); 0 for a world
 	// this process created or was served. Never written to a save.
 	int _coopLoadedGamemode = 0;
-	// SHARED vs SEPARATE economy model (PRD-J01); immutable after campaign start.
+	// SHARED vs SEPARATE economy model; immutable after campaign start.
 	CoopCampaignType _campaignType;
 	std::vector<std::string> _coopPlayers;
 	SeparateEcon::CampaignData _separateCampaign;
@@ -274,7 +274,7 @@ private:
 	void loadUfopediaRuleStatus(const YAML::YamlNodeReader& reader);
 	/// Saves a saved game to YAML.
 	void saveCoopToMemory(const std::string& filename, Mod* mod, const std::string& key) const;
-	/// coop (PvP P4): build a minimal no_bases client stub blob (one unplaced,
+	/// coop (PvP): build a minimal no_bases client stub blob (one unplaced,
 	/// unnamed EMPTY base + empty roster + no_bases:true) as a serialized 2-doc
 	/// save string. Pure builder: touches no coop map and takes no lock, so it
 	/// is safe to call while coopFilesMutex is already held.
@@ -307,7 +307,7 @@ private:
 	void setCoopSave(bool coop) { _coop = coop; }
 	/// coop: the game mode this save was played in, as SavedGame::load read it (0 for a new or served world).
 	int getCoopLoadedGamemode() const { return _coopLoadedGamemode; }
-	/// SHARED/SEPARATE campaign economy model (PRD-J01). Immutable after start.
+	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
 	/// True only for the cooperative one-world SEPARATE campaign: per-player
@@ -316,7 +316,7 @@ private:
 	/// two-world rules, so every Separate-only rule must test this, never the
 	/// campaign type alone.
 	bool isSeparateCoopCampaign() const;
-	/// Playtest B4: in a SHARED campaign every soldier needs an explicit owner (seat).
+	/// In a SHARED campaign every soldier needs an explicit owner (seat).
 	/// Any soldier still left UNOWNED (ownerPlayerId 999) - the starting roster of a
 	/// fresh game, or a save created before the split existed - is assigned a seat by
 	/// a deterministic, machine-consistent rule (id parity). No-op outside SHARED and
@@ -383,7 +383,7 @@ private:
 	void setFunds(int64_t funds);
 	/// Sets new funds WITHOUT booking the delta into the income/expenditure
 	/// graph series (SHARED replica adopts host-authoritative funds + series
-	/// separately; see SharedEcon processApply / GAP-9). HOST/SEPARATE unaffected.
+	/// separately; see SharedEcon processApply). HOST/SEPARATE unaffected.
 	void setFundsRaw(int64_t funds);
 	/// Gets the current globe longitude.
 	double getGlobeLongitude() const;
@@ -442,7 +442,7 @@ private:
 	SavedBattleGame *getSavedBattle();
 	/// Sets the current battle game.
 	void setBattleGame(SavedBattleGame *battleGame);
-	/// Detach the battle WITHOUT deleting it (PRD-09: serialize a geoscape-only
+	/// Detach the battle WITHOUT deleting it (serialize a geoscape-only
 	/// coop snapshot). Returns the detached pointer; pair with reattachBattleGame.
 	SavedBattleGame *detachBattleGame() { SavedBattleGame *b = _battleGame; _battleGame = 0; return b; }
 	/// Reattach a battle previously detached (does not delete any current pointer).

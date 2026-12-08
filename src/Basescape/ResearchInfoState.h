@@ -51,7 +51,7 @@ private:
 	void buildUi();
 	Timer *_timerMore, *_timerLess;
 	InteractiveSurface *_surfaceScientists;
-	// PRD-J06 (SHARED): true in a SHARED campaign. The screen edits the shared world
+	// SHARED: true in a SHARED campaign. The screen edits the shared world
 	// live (reusing vanilla's capping), then on OK/Cancel it UNDOES those edits and
 	// submits a res_start/res_alloc/res_cancel shared_cmd - the host-authoritative
 	// world settles via shared_apply. _sharedOrigAssigned is the pre-edit scientist

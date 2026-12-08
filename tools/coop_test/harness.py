@@ -1051,7 +1051,7 @@ def make_user_dir(name, saves=(), mods=(), options=None):
         _report_port_file_error("user_dir_create_failed", exc, d)
         raise
     _port_file_event("user_dir_created", user_dir=d)
-    # OXC_TEST_EXTRA_MOD (mod-loaded regression, GAP-10): a path - or an os.pathsep-
+    # OXC_TEST_EXTRA_MOD (mod-loaded regression): a path - or an os.pathsep-
     # joined list of paths - to mod folder(s) appended to EVERY instance's mod set,
     # so any existing test can be run with an extra mod active without editing it.
     # The env is process-wide, so both machines in a pair get the same mods (their

@@ -448,7 +448,7 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   the first live one), `spawn_ufo`, `set_ufo_damage`, `set_ufo_hunt` (make a UFO an
   HK hunting a craft), `assign_crew` (seat a soldier on a craft, call on both), and
   `award_dogfight_xp` (HOST-only: award deterministic dogfight XP to a live fight's
-  crew, for the GAP-7 propagation test).
+  crew, for the pilot XP propagation test).
 - Battlescape: `close_briefing`, `battle_inventory`, `battle_state`,
   `battle_action` (`select` / `move` / `shoot` / `end_turn` / `abort`),
   `battle_items` (every BattleItem instance: `id`/`type`/`owner`/`slot`/`isAmmo`/

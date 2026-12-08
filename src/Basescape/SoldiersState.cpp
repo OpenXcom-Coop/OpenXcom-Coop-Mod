@@ -401,13 +401,13 @@ void SoldiersState::init()
 	_base->prepareSoldierStatsWithBonuses(); // refresh stats for sorting
 	initList(0);
 
-	// PRD-J10: silent live refresh. In SHARED this roster is shared, so the peer's
+	// Silent live refresh. In SHARED this roster is shared, so the peer's
 	// sack / craft_assign / arriving hire belongs on THIS list, live.
 	_sharedRefresh.bind(_game, this, _base, true /*wantProgress: wound recovery*/);
 }
 
 /**
- * Applies a pending PRD-J10 live refresh: refill in place, keep the scroll.
+ * Applies a pending live refresh: refill in place, keep the scroll.
  */
 void SoldiersState::think()
 {

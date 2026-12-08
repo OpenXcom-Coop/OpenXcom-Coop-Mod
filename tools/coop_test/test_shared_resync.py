@@ -1,9 +1,9 @@
-"""PRD-J10: desync detection is upgraded from log-only (J04) to automatic repair.
+"""Desync detection is upgraded from log-only to automatic repair.
 
 The host stamps a world checksum (funds + base count + discovered tech) onto the
-periodic geoscape `time` heartbeat. J04 logged a mismatch and moved on. J10 makes
+periodic geoscape `time` heartbeat. A mismatch used to be logged only. Now it makes
 the replica ASK for a fresh world (shared_resync_request); the host re-streams the
-authoritative world down the J02 bootstrap lane AND releases the client's resume
+authoritative world down the bootstrap lane AND releases the client's resume
 hold, and the replica adopts it whole.
 
   DETECT   corrupt the replica's funds directly (set_funds on the client only) ->
@@ -12,10 +12,10 @@ hold, and the replica adopts it whole.
   RELEASE  the repaired client must NOT be parked in COOP_DLG_CLIENT_RESUME_HOLD
            (68). LoadGameState holds EVERY client that adopts a streamed world
            until a campaign_begun arrives, and mid-session nobody clicks BEGIN -
-           this is the deadlock PRD-J09 hit after battles. Asserted explicitly.
+           this is the deadlock seen after battles. Asserted explicitly.
   LIVE     after the repair the session still works: a client buy still round-
            trips through the protocol into both worlds.
-  FORCE    the TestServer force_resync hook (the PRD's debug trigger) re-streams
+  FORCE    the TestServer force_resync hook (the debug trigger) re-streams
            on demand, past the throttle, and leaves the client released again.
   RACE     the host makes a result (a buy) while a restream is in flight, after
            it took the restream's snapshot. The replica must apply that result
@@ -76,7 +76,7 @@ def _rifles(gc):
 
 
 def _assert_released(gc, tag):
-    """The client must not be parked in the resume hold (the J09 deadlock)."""
+    """The client must not be parked in the resume hold (the post-battle deadlock)."""
     c = _coop(gc)
     assert c["coopDialog"] != COOP_DLG_CLIENT_RESUME_HOLD, (
         f"{tag}: client is stuck in COOP_DLG_CLIENT_RESUME_HOLD (68) - the "
@@ -130,7 +130,7 @@ def main():
               f"(host served {hs['requests']} request(s))")
 
         # ================================================================
-        # 2) RELEASE. THE regression guard for the J09 deadlock: adopting a
+        # 2) RELEASE. THE regression guard for the post-battle deadlock: adopting a
         #    streamed world always pushes the resume hold, and only the host's
         #    campaign_begun clears it.
         # ================================================================
@@ -162,7 +162,7 @@ def main():
               f"({_funds(host)}) on both")
 
         # ================================================================
-        # 4) FORCE. The PRD's manual/debug trigger, past the throttle.
+        # 4) FORCE. The manual/debug trigger, past the throttle.
         # ================================================================
         client.ok({"cmd": "shared_reset_resync_stats"})
         host.ok({"cmd": "shared_reset_resync_stats"})
@@ -238,7 +238,7 @@ def main():
               f"once after the adoption; 1 restream, 0 replica requests, rifles "
               f"{rifles_pre}+2 and funds {_funds(host)} on both")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

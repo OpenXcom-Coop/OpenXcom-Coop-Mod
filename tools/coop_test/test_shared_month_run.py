@@ -1,4 +1,4 @@
-"""PRD-J11: the SHARED long-run - two month boundaries with a battle in between.
+"""The SHARED long-run - two month boundaries with a battle in between.
 
 Every other SHARED test proves ONE mechanism in isolation, from a fresh bootstrap.
 This one is the closest thing the suite has to a playthrough: a single SHARED
@@ -9,15 +9,15 @@ equality after every phase.
 Why that combination: each of these subsystems writes the shared world through a
 DIFFERENT channel, and this is the only test where they overlap in one campaign.
 
-  phase 0  bootstrap                -> the streamed world (PRD-J02)
-  phase 1  research + manufacture   -> client-originated shared_cmd (J06)
+  phase 0  bootstrap                -> the streamed world
+  phase 1  research + manufacture   -> client-originated shared_cmd
   phase 2  MONTH END #1             -> the monthly settlement rides the extended
-                                       monthly_report packet, NOT shared_apply (J04)
+                                       monthly_report packet, NOT shared_apply
                                        - a second funds writer, over a world with
                                        live projects in it
   phase 3  mixed-owner BATTLE       -> lockstep parallel sim + the post-battle
                                        restream, which REPLACES the replica's
-                                       whole world (J09) - projects, transfers,
+                                       whole world - projects, transfers,
                                        month history and all
   phase 4  MONTH END #2             -> the settlement again, this time on a world
                                        that came back from a restream
@@ -115,7 +115,7 @@ def _roll_month(host, client, tag):
     print(f"PASS {tag}: monthsPassed {gh['monthsPassed']}, funds {gh['funds']}, "
           f"maintenance {gh['maintenanceTail']} - settled identically on both")
 
-    # GAP-9 (fixed): the income/expenditure graph tails are now host-authoritative.
+    # The income/expenditure graph tails are now host-authoritative.
     # Every shared_apply carries the host's _incomes.back()/_expenditures.back() and
     # the replica adopts them verbatim (setFundsRaw + copy) instead of net-inferring
     # them from setFunds; the monthly settlement overwrites the just-rolled tail the
@@ -132,12 +132,12 @@ def _roll_month(host, client, tag):
         f"{tag}: expenditure tail differs: host={gh['expenditureTail']} " \
         f"client={gc_['expenditureTail']}"
     print(f"  PASS {tag}: income {gh['incomeTail']} + expenditure "
-          f"{gh['expenditureTail']} tails equal on both (GAP-9)")
+          f"{gh['expenditureTail']} tails equal on both")
     return gh["monthsPassed"]
 
 
 def _fly_a_battle(host, client):
-    """The J09 recipe: mixed-owner squad -> seeded site -> land -> abort -> geoscape."""
+    """The battle recipe: mixed-owner squad -> seeded site -> land -> abort -> geoscape."""
     b0 = _base0(host)
     cid = next(c["id"] for c in b0["crafts"] if "SKYRANGER" in c["type"])
     rh = sorted(s["id"] for s in _roster(host))
@@ -147,7 +147,7 @@ def _fly_a_battle(host, client):
     for gc in (host, client):
         gc.ok({"cmd": "set_soldier_owner", "soldier_id": squad[0], "owner": 0})
         gc.ok({"cmd": "set_soldier_owner", "soldier_id": squad[1], "owner": 1})
-    # the starting Skyranger ships FULL - empty it first (J09 harness finding)
+    # the starting Skyranger ships FULL - empty it first
     for sid in rh:
         host.ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": sid, "on": False})
     for sid in squad:
@@ -235,7 +235,7 @@ def main():
         client.ok({"cmd": "start_research", "topic": topic, "cost": BIG_RESEARCH,
                    "scientists": 2})
         # a long production at 1 engineer: it must still be running at the end
-        # (J06 finding: a headless geoscape overshoots days per poll).
+        # (a headless geoscape overshoots days per poll).
         pr = client.ok({"cmd": "manufacture_start", "item": LASER, "engineers": 1,
                         "qty": LONG_PROD})
         assert pr.get("sent"), f"manufacture_start not sent: {pr}"

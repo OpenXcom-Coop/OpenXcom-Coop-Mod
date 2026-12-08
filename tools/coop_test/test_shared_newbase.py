@@ -1,4 +1,4 @@
-"""PRD-J07: SHARED subsequent-base creation end-to-end via base_new.
+"""SHARED subsequent-base creation end-to-end via base_new.
 
 Any player may Build New Base in a SHARED campaign. The CLIENT drives the full
 real flow - BuildNewBaseState (globe pick) -> ConfirmNewBaseState (cost gate,
@@ -132,7 +132,7 @@ def main():
             f"rename leaked to the wrong base: first base host={first_h} client={first_c}"
         print("PASS lockstep: rename routed at index 1 landed on the new base on both")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

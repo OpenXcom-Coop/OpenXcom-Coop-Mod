@@ -108,7 +108,7 @@ BasescapeState::BasescapeState(Base *base, Globe *globe) : _base(base), _globe(g
 {
 
 	// coop (SEPARATE mirror machinery only: hide the peer's _coopIcon marker bases
-	// while browsing, restored on exit in btnGeoscapeClick. PRD-J07: fenced in
+	// while browsing, restored on exit in btnGeoscapeClick. Fenced in
 	// SHARED - every base in _bases is real and fully browsable by any player, so
 	// no entry filtering / old_bases juggling.)
 	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _base && _base->_isForeignBase == false && _game->getCoopMod()->getCoopCampaign() == true)
@@ -289,7 +289,7 @@ void BasescapeState::init()
 	State::init();
 
 	// coop fix (SEPARATE mirror machinery: reassigns soldiers/crafts by the
-	// _isForeignBase/_coopCraft marker fields. PRD-J07: fenced in SHARED - the shared
+	// _isForeignBase/_coopCraft marker fields. Fenced in SHARED - the shared
 	// world's soldiers/crafts are real and never carry mirror markers.)
 	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _game->getCoopMod()->getCoopCampaign() == true && _coop_base_init == false)
 	{
@@ -345,7 +345,7 @@ void BasescapeState::init()
 
 
 
-	// if own coop base (SEPARATE peer-presence tracking; PRD-J07: fenced in SHARED -
+	// if own coop base (SEPARATE peer-presence tracking; fenced in SHARED -
 	// there are no _isForeignBase mirrors and no peer-presence protocol in SHARED)
 	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _base->_isForeignBase == true)
 	{
@@ -354,7 +354,7 @@ void BasescapeState::init()
 
 	}
 
-	// PRD-J10: live refresh. Bind base-agnostically (null base) - the funds header
+	// Live refresh. Bind base-agnostically (null base) - the funds header
 	// is world-scoped, so an apply against ANY base must refresh it. day_tick is
 	// included so build-time progress on the facility grid stays honest.
 	_sharedRefresh.bind(_game, this, nullptr, true /*wantProgress*/);
@@ -367,17 +367,17 @@ void BasescapeState::init()
 void BasescapeState::think()
 {
 
-	// PRD-J10: the PRD's "funds label screens: update the Text directly, no full
-	// rebuild" case. Cheap enough to do unconditionally on any apply, and it also
+	// A funds-label screen: update the Text directly, with no full
+	// rebuild. Cheap enough to do unconditionally on any apply, and it also
 	// re-draws the facility grid so a peer's fac_build/fac_dismantle shows up
-	// without leaving and re-entering the base (the J08 gap).
+	// without leaving and re-entering the base.
 	if (_sharedRefresh.consume())
 	{
 		sharedRefresh();
 	}
 
 	//  coop (SEPARATE mirror machinery: applies the peer's place_facility markers.
-	//  PRD-J07: fenced in SHARED - facility builds arrive via the fac_build
+	//  Fenced in SHARED - facility builds arrive via the fac_build
 	//  shared_apply, never via _coopFacility markers.)
 	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
@@ -441,7 +441,7 @@ void BasescapeState::think()
 	}
 
 	// COOP (SEPARATE mirror machinery: applies the peer's dismantle_facility
-	// markers. PRD-J07: fenced in SHARED - dismantles ride fac_dismantle.)
+	// markers. Fenced in SHARED - dismantles ride fac_dismantle.)
 	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 
@@ -501,9 +501,9 @@ void BasescapeState::think()
 }
 
 /**
- * PRD-J10: a peer's shared_apply moved the shared world - re-read it into this
+ * a peer's shared_apply moved the shared world - re-read it into this
  * screen without rebuilding it. Nothing here is user input, so there is nothing
- * to lose; this is the PRD's "funds label / direct update" case plus a base-view
+ * to lose; this is the direct funds-label update plus a base-view
  * redraw for facilities.
  */
 void BasescapeState::sharedRefresh()
@@ -1131,7 +1131,7 @@ void BasescapeState::handleKeyPress(Action *action)
 void BasescapeState::edtBaseChange(Action *)
 {
 
-	// PRD-J07 SHARED: renames ride the base_rename shared_cmd (host applies +
+	// SHARED: renames ride the base_rename shared_cmd (host applies +
 	// broadcasts, last-write-wins). The local setName below still runs for
 	// immediate UI feedback - the shared_apply re-asserts the same (or the
 	// winning) name authoritatively on every machine.

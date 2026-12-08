@@ -1,4 +1,4 @@
-"""Playtest B2: the "NEW RESEARCH PROJECTS" list must live-sync.
+"""The "NEW RESEARCH PROJECTS" list must live-sync.
 
 Two players must not both start the same project (the host validator rejects the
 loser with STR_RESEARCH_NOT_AVAILABLE). Worse, a client that just started a topic
@@ -89,7 +89,7 @@ def main():
         s1 = _screen(client)
         assert s1["top"] == "new_research", f"list gone/crashed: top={s1['top']}"
         assert T not in s1["projects"], \
-            f"started topic {T} STILL offered in the open list (B2): {s1['projects']}"
+            f"started topic {T} STILL offered in the open list: {s1['projects']}"
         assert client.cmd({"cmd": "ping"}).get("pong"), "client unresponsive after refresh"
         print(f"PASS live: {T} dropped from the open list (now {len(s1['projects'])} topics), no crash")
 
