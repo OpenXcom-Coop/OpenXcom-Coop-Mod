@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op battles: the host now decides which enemies the second player's soldiers
+  see. Before, the second player's game worked this out on its own, so the two
+  players could disagree, for example after one of them switched their personal
+  lights off at night, and an alien that walked out of view stayed drawn on the
+  second player's map for one more step. The battle's desync check now covers what
+  each unit sees, and the automatic repair fixes a difference.
 - Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
   player as soon as they arrive, so they show in that player's soldier lists.
   Before, no player owned them until the world was loaded again. After a rejoin

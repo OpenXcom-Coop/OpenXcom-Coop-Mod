@@ -118,10 +118,10 @@ SDLK_K = 107    # Options::keyBattleKneel default (SDLK_k, Options.cpp:337)
 
 MIXED_ACTIONS = 10  # at least 10 mixed turn/kneel actions across BOTH seats
 
-# The full sweep: the 8 BattleHashSet members (SharedEcon.h
+# The full sweep: the 9 BattleHashSet members (SharedEcon.h
 # BATTLE_HASH_BUCKETS) plus saveBlob plus revealHostile. Named here rather than
 # repeated inline.
-BUCKETS = 10
+BUCKETS = 11
 
 TAB_STORM_PRESSES = 24
 

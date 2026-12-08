@@ -1159,12 +1159,14 @@ static void resetCoopArbiterState();
 // @a withSynced adds the `synced` bucket; only the baseline
 // reveal (emitBaseRestate) passes false.
 static Json::Value coopBuildUnitsStatsHash(SavedBattleGame* save, bool withSynced = true);
-// the 8 structured buckets (+ `synced`)
+// `unitsStats` + `synced` + `sight` from one sweep: the `sight` ev's `h` (CoopDelta::emitSight()).
+static Json::Value coopBuildSightEvHash(SavedBattleGame* save);
+// the 9 structured buckets (`synced` and `sight` included)
 // from ONE sweep (+ saveBlob when asked). Defined right after
 // coopBuildUnitsStatsHash; declared here so CoopDelta::flushSync() (above
 // CoopEmit) can stamp the `sync` ev's `h`.
 static Json::Value coopBuildStructuredHash(SavedBattleGame* save, bool withSaveBlob);
-// the 8 structured buckets + `saveBlob` - every
+// the 9 structured buckets + `saveBlob` - every
 // bt_action_end and every `sync`.
 static Json::Value coopBuildActionEndHash(SavedBattleGame* save);
 // the door atom's battle-scoped state (CoopDoor.h). Defined next to
@@ -2895,6 +2897,8 @@ static std::atomic<int> g_deltaApplyUsLast{0};
 static std::atomic<int> g_deltaApplyUsMax{0};
 static std::atomic<int> g_deltaSyncEvsEmitted{0};
 static std::atomic<int> g_deltaSyncEvsApplied{0};
+static std::atomic<int> g_deltaSightEvsEmitted{0};
+static std::atomic<int> g_deltaSightEvsApplied{0};
 // The client delta applier's light recomputes.
 // Written only by noteClientLight() (CoopApply::applyDelta); display state,
 // never on the wire.
@@ -2989,6 +2993,8 @@ Probes probes()
 	p.applyUsMax = g_deltaApplyUsMax.load();
 	p.syncEvsEmitted = g_deltaSyncEvsEmitted.load();
 	p.syncEvsApplied = g_deltaSyncEvsApplied.load();
+	p.sightEvsEmitted = g_deltaSightEvsEmitted.load();
+	p.sightEvsApplied = g_deltaSightEvsApplied.load();
 	p.lightLocalCalls = g_lightLocalCalls.load();
 	p.lightWholeCalls = g_lightWholeCalls.load();
 	p.lightUsMax = g_lightUsMax.load();
@@ -3258,6 +3264,8 @@ static void resetProbes()
 	g_deltaApplyUsMax = 0;
 	g_deltaSyncEvsEmitted = 0;
 	g_deltaSyncEvsApplied = 0;
+	g_deltaSightEvsEmitted = 0;
+	g_deltaSightEvsApplied = 0;
 	g_lightLocalCalls = 0;
 	g_lightWholeCalls = 0;
 	g_lightUsMax = 0;
@@ -3987,6 +3995,12 @@ struct UnitSnap
 	/// The unit's seat tag (-1 = COOP_SEAT_NONE),
 	/// hashed in `synced`. A gift (coopApplyGift) is its one mid-battle writer.
 	int seat = -1;
+	/// Unit sight, which only the host computes in a co-op battle (the second player's
+	/// TileEngine::calculateUnitsInFOV returns at once): the `visible` flag, the ids of the units this unit sees and of
+	/// the units it spotted this turn, both in the unit's own order. Hashed in `sight`.
+	bool vis = false;
+	std::vector<int> sees;
+	std::vector<int> spotted;
 };
 
 /// `tiles[]`: one tile (index = SavedBattleGame::getTileIndex order,
@@ -4054,6 +4068,9 @@ std::vector<TileSnap> g_snapTiles;
 std::vector<int> g_snapNodeTypes; // by position in SavedBattleGame::getNodes()
 BattleSnap g_snapBattleFields;
 std::map<int, ItemSnap> g_snapItems; // by item id
+/// Set by seed(): the next committed delta ships every unit's sight fields, equal or not (the blob carries no seen or
+/// spotted lists, so the client's are empty after it loads one). Under g_snapMutex.
+bool g_sightForceFull = false;
 
 long long usSince(std::chrono::steady_clock::time_point t0)
 {
@@ -4105,9 +4122,60 @@ std::vector<int> stripTags(const std::vector<int>& raw)
 	return v;
 }
 
+/// The ids of @a units in their own order (a null entry reads -1).
+std::vector<int> unitIdsOf(const std::vector<BattleUnit*>& units)
+{
+	std::vector<int> ids;
+	ids.reserve(units.size());
+	for (const BattleUnit* bu : units)
+		ids.push_back(bu ? bu->getId() : -1);
+	return ids;
+}
+
+/// UnitSnap's sight fields from @a u's live values (getVisibleUnits() has no const overload; it is only read here).
+void captureSight(const BattleUnit* u, UnitSnap& s)
+{
+	s.vis = u->getVisible();
+	s.sees = unitIdsOf(*const_cast<BattleUnit*>(u)->getVisibleUnits());
+	s.spotted = unitIdsOf(u->getUnitsSpottedThisTurn());
+}
+
+Json::Value intsJson(const std::vector<int>& v); // defined below, beside diffUnit
+
+/// The sight fields of @a n that differ from @a w into @a e (each as its absolute value); every one of them when
+/// @a all. Returns true iff it wrote one.
+bool diffSight(const UnitSnap& w, const UnitSnap& n, Json::Value& e, bool all)
+{
+	bool any = false;
+	if (all || w.vis != n.vis)
+	{
+		e["vis"] = n.vis;
+		any = true;
+	}
+	if (all || w.sees != n.sees)
+	{
+		e["sees"] = intsJson(n.sees);
+		any = true;
+	}
+	if (all || w.spotted != n.spotted)
+	{
+		e["spotted"] = intsJson(n.spotted);
+		any = true;
+	}
+	return any;
+}
+
+/// Copies @a from's sight fields into @a to.
+void keepSight(const UnitSnap& from, UnitSnap& to)
+{
+	to.vis = from.vis;
+	to.sees = from.sees;
+	to.spotted = from.spotted;
+}
+
 // FIELD-PARITY: SharedEcon.cpp's
 // computeBattleHashes() hashes every field the four capture* functions below
-// read - in a legacy bucket or in `synced`, with these exact getters. A field
+// read - in a legacy bucket, in `synced` or (the sight fields) in `sight`, with these exact getters. A field
 // added to UnitSnap/TileSnap/ItemSnap/BattleSnap joins one of them in the same
 // commit (and test_hash_coverage.py's table gains its row).
 UnitSnap captureUnit(const BattleUnit* u)
@@ -4149,6 +4217,7 @@ UnitSnap captureUnit(const BattleUnit* u)
 	s.name = u->getName(nullptr); // `_name` for a null language (BattleUnit.cpp getName)
 	s.rawName = u->getGeoscapeSoldier() ? u->getGeoscapeSoldier()->getName(false) : std::string();
 	s.seat = (int)u->getCoopSeat(); // the seat tag (a gift)
+	captureSight(u, s);
 	return s;
 }
 
@@ -4330,6 +4399,7 @@ bool diffUnit(const UnitSnap& w, const UnitSnap& n, Json::Value& e)
 		e["tags"] = intsJson(n.tags);
 		any = true;
 	}
+	any = diffSight(w, n, e, false) || any;
 	return any;
 }
 
@@ -4642,6 +4712,8 @@ bool computeLocked(SavedBattleGame* b, Json::Value* out, bool commit)
 	// units (a new id rides `unitsAdded` as the host's
 	// own save() record, in _units order - the client appends in that order)
 	{
+		if (!out && g_sightForceFull)
+			return true; // the post-seed sight ship is pending
 		Json::Value units(Json::arrayValue);
 		Json::Value added(Json::arrayValue);
 		std::unordered_set<int> live;
@@ -4660,13 +4732,23 @@ bool computeLocked(SavedBattleGame* b, Json::Value* out, bool commit)
 				e["id"] = id;
 				e["record"] = unitRecord(u, b);
 				added.append(e);
+				// its sight rides `units` in full (the record carries no seen or spotted list); the client applies
+				// `unitsAdded` first, so every id in it resolves
+				const UnitSnap now = captureUnit(u);
+				Json::Value se(Json::objectValue);
+				se["id"] = id;
+				diffSight(now, now, se, /*all=*/true);
+				units.append(se);
 				if (commit)
-					g_snapUnits[id] = captureUnit(u);
+					g_snapUnits[id] = now;
 				continue;
 			}
 			const UnitSnap now = captureUnit(u);
 			Json::Value e(Json::objectValue);
-			if (diffUnit(it->second, now, e))
+			bool changed = diffUnit(it->second, now, e);
+			if (g_sightForceFull)
+				changed = diffSight(it->second, now, e, /*all=*/true) || changed;
+			if (changed)
 			{
 				if (!out)
 					return true;
@@ -4678,6 +4760,7 @@ bool computeLocked(SavedBattleGame* b, Json::Value* out, bool commit)
 		}
 		if (commit)
 		{
+			g_sightForceFull = false; // shipped in this delta
 			for (std::map<int, UnitSnap>::iterator it = g_snapUnits.begin(); it != g_snapUnits.end();)
 			{
 				if (live.count(it->first) == 0)
@@ -4896,6 +4979,12 @@ void noteSyncApplied()
 	g_deltaSyncEvsApplied.fetch_add(1);
 }
 
+/// CLIENT (CoopApply::applyEvPayload's `sight` branch).
+void noteSightApplied()
+{
+	g_deltaSightEvsApplied.fetch_add(1);
+}
+
 /// One cue ev into `cueCounts` / `lastCue` -
 /// HOST: emitted (coopEmitCue / flushSync, with the seq sendEv stamped on it),
 /// CLIENT: applied (CoopApply::applyEvPayload's cue-kind and `sync` branches).
@@ -4977,6 +5066,7 @@ void seed(SavedBattleGame* battle)
 	snapshotAllLocked(battle);
 	g_snapBattle = battle;
 	g_snapMismatchLogged = false;
+	g_sightForceFull = true;
 	g_deltaArmed = true;
 	g_deltaSeeds.fetch_add(1);
 	Log(LOG_INFO) << "[coop-delta] snapshot seeded at the battle-blob snapshot and armed ("
@@ -4991,6 +5081,7 @@ void reset()
 	g_deltaArmed = false;
 	g_snapBattle = nullptr;
 	g_snapMismatchLogged = false;
+	g_sightForceFull = false;
 	g_snapUnits.clear();
 	g_snapTiles.clear();
 	g_snapTiles.shrink_to_fit();
@@ -5102,7 +5193,7 @@ void flushSync(const Json::Value* equip)
 	}
 	// A context-less chain ended with state the client has not got
 	// yet (a fall after a shot, deaths after endTurn). actionId 0, empty payload; the state is the delta sendEv attaches
-	// at the choke, `h` the 8 structured buckets + saveBlob (a `sync` ends a chain like a bt_action_end does).
+	// at the choke, `h` the 9 structured buckets + saveBlob (a `sync` ends a chain like a bt_action_end does).
 	Json::Value ev = CoopWire::makeEv(0u, 0u, "sync");
 	if (equip)
 		ev["payload"]["equip"] = *equip; // the equip phase's open / ready / end signal
@@ -5167,14 +5258,91 @@ void flushHostInventoryLatch()
 		<< (emitted ? "one `sync` sent" : "the delta was empty, nothing sent");
 }
 
-void absorbUnit(const BattleUnit* unit)
+namespace
+{
+
+/// @a ids sorted: the shown-change test compares which units, not their order.
+std::vector<int> sortedIds(std::vector<int> ids)
+{
+	std::sort(ids.begin(), ids.end());
+	return ids;
+}
+
+/// True iff a sight value the players see differs from the snapshot: the post-seed ship is pending, a unit's
+/// `visible` changed, or a human-commanded unit sees or spotted a different set of units. A reorder, or a list change
+/// of a side no human commands, rides the next envelope's delta instead. A unit the snapshot does not know yet is
+/// left to that envelope too. ASSUMES g_snapMutex is held.
+bool sightShownDiffersLocked(SavedBattleGame* b)
+{
+	if (g_sightForceFull)
+		return true;
+	for (BattleUnit* u : *b->getUnits())
+	{
+		if (!u)
+			continue;
+		std::map<int, UnitSnap>::const_iterator it = g_snapUnits.find(u->getId());
+		if (it == g_snapUnits.end())
+			continue;
+		UnitSnap now;
+		captureSight(u, now);
+		if (now.vis != it->second.vis)
+			return true;
+		if (!coopFactionHumanCommanded((int)u->getFaction()))
+			continue;
+		if (sortedIds(now.sees) != sortedIds(it->second.sees) || sortedIds(now.spotted) != sortedIds(it->second.spotted))
+			return true;
+	}
+	return false;
+}
+
+} // namespace
+
+bool emitSight(const char* why)
+{
+	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !g_deltaArmed.load())
+		return false;
+	SavedBattleGame* battle = connectionTCP::getStaticBattle();
+	if (!battle)
+		return false;
+	{
+		std::lock_guard<std::mutex> lock(g_snapMutex);
+		if (!g_deltaArmed.load() || battle != g_snapBattle)
+			return false; // attach() would not commit, so this would send every pass
+		if (!sightShownDiffersLocked(battle))
+			return false;
+	}
+	// The state is the delta sendEv attaches (this is an outermost envelope); `h` is taken from the same live state.
+	Json::Value ev = CoopWire::makeEv(0u, CoopArbiter::currentActionId(), "sight");
+	ev["payload"]["why"] = why ? why : "";
+	ev["h"] = coopBuildSightEvHash(battle);
+	g_deltaSightEvsEmitted.fetch_add(1);
+	CoopEmit::sendEv(ev);
+	Log(LOG_INFO) << "[coop-sight] host: `sight` ev seq " << CoopEmit::lastSeqEmitted() << " sent (" << (why ? why : "")
+		<< ")";
+	return true;
+}
+
+void flushHostSight()
+{
+	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !g_deltaArmed.load())
+		return;
+	if (!coopBattleQuiescent())
+		return; // an open action's own envelopes carry its sight
+	emitSight("quiescent");
+}
+
+void absorbUnit(const BattleUnit* unit, bool withSight)
 {
 	if (!unit || !g_deltaArmed.load() || !coopBattleAuthority().hostSim)
 		return;
 	std::lock_guard<std::mutex> lock(g_snapMutex);
 	if (!g_deltaArmed.load())
 		return;
-	g_snapUnits[unit->getId()] = captureUnit(unit);
+	UnitSnap now = captureUnit(unit);
+	std::map<int, UnitSnap>::iterator it = g_snapUnits.find(unit->getId());
+	if (!withSight && it != g_snapUnits.end())
+		keepSight(it->second, now); // a sight change the host made before this poke still ships
+	g_snapUnits[unit->getId()] = now;
 	g_deltaAbsorbed.fetch_add(1);
 }
 
@@ -5593,7 +5761,7 @@ void coopDeathThink(const BattleUnit* unit)
 	{
 		const int ic = BattlescapeState::DEFAULT_ANIM_SPEED;
 		Json::Value p(Json::objectValue);
-		p["victim"] = unit->getId(); // `victim`, not `unit`: the apply path refreshes a `unit`'s sight
+		p["victim"] = unit->getId();
 		p["fallMs"] = std::max(2 * ic - r->firstStepTimerMs, ic);
 		coopEmitCue("death_step", p, /*displayOnly=*/true);
 	}
@@ -5820,8 +5988,8 @@ void coopHitLogPartnerFiring(SavedBattleGame* save, const BattleAction& action)
 
 // ---------------------------------------------------------------------------
 // PvP fog is per side: the units the human-commanded HOSTILE side (gm2 / gm3) sees now - the union of that side's live units'
-// own visible lists, which vanilla's TileEngine::calculateUnitsInFOV keeps on the HOST (a client refreshes them only for
-// an ev's acting unit). The HOST reads them live; CoopEmit::sendEv attaches them to every outermost envelope as
+// own visible lists, which vanilla's TileEngine::calculateUnitsInFOV keeps on the HOST (a client computes none: the
+// delta carries every unit's lists). The HOST reads them live; CoopEmit::sendEv attaches them to every outermost envelope as
 // `seen` {hostile: [ids]} while a seat commands that side (absent otherwise: the classic / SHARED co-op wire is
 // unchanged); the CLIENT keeps the last applied list. PRESENTATION-ONLY: not serialized, in no hash bucket,
 // never written to a unit. Main thread only; battle-scoped (cleared on the first use after CoopGhost::reset() bumps the
@@ -11508,6 +11676,20 @@ static Json::Value coopBuildUnitsStatsHash(SavedBattleGame* save, bool withSynce
 	return h;
 }
 
+static Json::Value coopBuildSightEvHash(SavedBattleGame* save)
+{
+	CoopDelta::HashTimer timer; // hashUsLast/Max
+	Json::Value h(Json::objectValue);
+	SharedEcon::BattleHashSet buckets;
+	if (SharedEcon::computeBattleHashes(save, buckets))
+	{
+		h["unitsStats"] = coopHex64(buckets.unitsStats);
+		h["synced"] = coopHex64(buckets.synced);
+		h["sight"] = coopHex64(buckets.sight);
+	}
+	return h;
+}
+
 // `saveBlob` into @a h, timed on its own
 // (saveBlobUsLast/Max - hashUsLast/Max stays the sweep), and the hashed
 // document kept for the desync diagnostics (CoopDelta::keepSaveBlobText).
@@ -11524,7 +11706,7 @@ static void coopAttachSaveBlob(SavedBattleGame* save, Json::Value& h)
 	}
 }
 
-// the structured buckets (8: + `synced`)
+// the structured buckets (9: + `synced` and `sight`)
 // from ONE computeBattleHashes() sweep - the same sweep
 // coopBuildUnitsStatsHash() above already pays for one bucket - plus
 // `saveBlob` when @a withSaveBlob (coopBuildActionEndHash below). Cue evs and
@@ -11548,7 +11730,7 @@ static Json::Value coopBuildStructuredHash(SavedBattleGame* save, bool withSaveB
 
 // every bt_action_end (onChainQuiesced,
 // coopOnKneelFinished, coopHostPrime) and every `sync` carries
-// the 8 structured buckets + `saveBlob`, and the client verifies both.
+// the 9 structured buckets + `saveBlob`, and the client verifies both.
 static Json::Value coopBuildActionEndHash(SavedBattleGame* save)
 {
 	return coopBuildStructuredHash(save, /*withSaveBlob=*/true);
@@ -15436,7 +15618,7 @@ static void closeBaseContext()
 	{
 		// The end-turn grenade / terrain explosion chain has no actor. Its end still
 		// goes out - with NO `final` (the client skips its "no known actor" warning
-		// for such an end) and the action-end hash (8 structured buckets + saveBlob).
+		// for such an end) and the action-end hash (9 structured buckets + saveBlob).
 		Json::Value end = CoopWire::makeActionEnd(0, actionId);
 		end["h"] = coopBuildActionEndHash(save);
 		const std::uint32_t seqBefore = CoopEmit::lastSeqEmitted();
@@ -16954,7 +17136,7 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 	// 3. coopCancelOnVisibilityGain (default ON): local-FOV visibility-gain
 	//    check on apply (presentation-legal - purely machine-local state,
 	//    never hashed, never on the wire). @a visibleBefore was sampled by
-	//    the caller BEFORE the payload apply + its targeted calculateFOV().
+	//    the caller BEFORE the payload apply and the delta's sight writes.
 	if (!cause && Options::coopCancelOnVisibilityGain)
 	{
 		if (visibleHostileCount() > visibleBefore)
@@ -16980,10 +17162,10 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 	if (!cause && Options::coopCancelOnAnyPartnerAction)
 	{
 		// `sync` is a SYSTEM ev (a context-less
-		// chain's state), not a partner action - same reasoning as `reveal`.
+		// chain's state), not a partner action - same reasoning as `reveal`; so is `sight` (the host's unit sight).
 		// `walk_start` is the display-only start of a `walk_step` (coopOnWalkStepStarted()): the same walk step.
 		const bool safeListed = (kind == "walk_step" || kind == "walk_start" || kind == "turn"
-			|| kind == "door" || kind == "kneel" || kind == "reveal" || kind == "sync");
+			|| kind == "door" || kind == "kneel" || kind == "reveal" || kind == "sync" || kind == "sight");
 		if (!safeListed)
 			cause = ""; // no dedicated STR_ - falls through to STR_COOP_CANCEL_EVENT
 	}
@@ -17327,7 +17509,7 @@ void coopOnUnitTurnStarted(BattleUnit* unit, const Position& target, bool turret
 		|| std::strcmp(CoopArbiter::currentActionOrigin(), "ai") == 0)
 		return;
 	Json::Value p(Json::objectValue);
-	p["actor"] = unit->getId(); // `actor`, not `unit`: the apply path refreshes a `unit`'s sight
+	p["actor"] = unit->getId();
 	p["fromDir"] = unit->getDirection();
 	p["toDir"] = turretTurn ? unit->getDirection() : unit->directionTo(target); // the body's facing at the end
 	p["turret"] = turretTurn; // only the turret turns (a unit with a turret, aiming)
@@ -18044,7 +18226,7 @@ void coopOnWalkStepStarted(BattleUnit* unit, bool sneak)
 	const Position from = unit->getPosition();
 	const Position to = unit->getDestination();
 	Json::Value p(Json::objectValue);
-	p["actor"] = unit->getId(); // `actor`, not `unit`: the apply path refreshes a `unit`'s sight
+	p["actor"] = unit->getId();
 	p["stepIndex"] = g_coopWalkChain.nextStepIndex; // the index this step's own `walk_step` ev will carry
 	p["from"] = CoopArbiter::coopPosJson(from);
 	p["to"] = CoopArbiter::coopPosJson(to);
@@ -18059,6 +18241,13 @@ void coopOnWalkStepStarted(BattleUnit* unit, bool sneak)
 	CoopDelta::noteCue("walk_start", seq, actionId, p);
 	ev["seq"] = seq;
 	coopNoteWalkTiming("hstart", ev); // TEST-ONLY walk-timing probe (CoopDelta.h)
+}
+
+void coopOnWalkSight(BattleUnit* unit)
+{
+	if (!unit || !isCoopBattle() || !coopBattleAuthority().hostSim)
+		return;
+	CoopDelta::emitSight("walk");
 }
 
 void coopNoteWalkHalt(BattleUnit* unit, const std::string& vanillaResult,
@@ -19974,7 +20163,7 @@ void coopEmitSideTransition(SavedBattleGame* save)
 	}
 	begin["payload"]["activeSeats"] = activeSeats;
 	// side_begin is an outermost
-	// envelope (its delta has landed), so it carries the 8 structured buckets.
+	// envelope (its delta has landed), so it carries the 9 structured buckets.
 	begin["h"] = coopBuildStructuredHash(save, /*withSaveBlob=*/false);
 	CoopEmit::sendEv(begin);
 
@@ -22755,45 +22944,6 @@ static void setBodyDirectionKeepTurret(BattleUnit* unit, int dir)
 	unit->setTurretDirection(turret);
 }
 
-// Vanilla parity: the CLIENT's mirror of vanilla's positional sight refresh (TileEngine's position overload of its FOV
-// update, without tiles: its range test and its unit half) for FACTION_PLAYER viewers only - the units that write
-// BattleUnit::_visible - at the events a thin client applies without running the vanilla code that refreshes sight
-// there: a door opening, an AI unit's think, a light-giving item moving, a unit moving or going down, a tile change. The
-// tile half stays the host's (no discovered bit is written here); per-unit `visible` and the
-// visible-unit lists are machine-local and in no hash bucket; no wire. CLIENT only: a no-op on the host (vanilla
-// ran there) and outside an active co-op battle. @a eventRadius >= 0 (each caller passes vanilla's own radius).
-static void coopClientEventSight(SavedBattleGame* save, Position pos, int eventRadius)
-{
-	if (!save || !isCoopBattle() || coopBattleAuthority().hostSim || !save->getTileEngine())
-		return;
-	TileEngine* te = save->getTileEngine();
-	int updateRadius = te->getMaxViewDistance() + (eventRadius > 0 ? eventRadius : 0);
-	updateRadius *= updateRadius;
-	for (BattleUnit* bu : *save->getUnits())
-	{
-		if (bu->getFaction() == FACTION_PLAYER && Position::distance2dSq(pos, bu->getPosition()) <= updateRadius)
-			te->calculateUnitsInFOV(bu, pos, eventRadius);
-	}
-}
-
-// Vanilla parity: the CLIENT's mirror of vanilla's
-// FULL sight refresh at a position (TileEngine's position overload with its default radius: every unit within the maximum
-// view distance clears and rebuilds its visible-unit list, without tiles) for FACTION_PLAYER viewers only.
-// Vanilla runs it where a unit appears or changes sides: SavedBattleGame::convertUnit, BattlescapeGame::spawnNewUnit
-// and TileEngine::psiAttack's mind control. The tile half stays the host's; machine-local, in no hash
-// bucket; no wire. CLIENT only: a no-op on the host (vanilla ran there) and outside an active co-op battle.
-static void coopClientFullSightAt(SavedBattleGame* save, Position pos)
-{
-	if (!save || !isCoopBattle() || coopBattleAuthority().hostSim || !save->getTileEngine())
-		return;
-	TileEngine* te = save->getTileEngine();
-	for (BattleUnit* bu : *save->getUnits())
-	{
-		if (bu->getFaction() == FACTION_PLAYER && Position::distance2dSq(pos, bu->getPosition()) <= te->getMaxViewDistanceSq())
-			te->calculateUnitsInFOV(bu, pos, te->getMaxViewDistance());
-	}
-}
-
 void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 {
 	if (!save)
@@ -22880,12 +23030,7 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 			// own `reveal`.
 			if (save->getTileEngine())
 				save->getTileEngine()->calculateLighting(LL_FIRE, pos, 1, true);
-			// Vanilla refreshes sight through the doorway right after this light (TileEngine::unitOpensDoor
-			// :4240-:4242: the door centre, radius = the doors opened; one door tile = this tile, radius 1). Unit half only
-			// (coopClientEventSight()); the door actor's own sight is refreshed in onApplied(). A close is not refreshed here: vanilla closes UFO doors only
-			// in BattlescapeGame::endTurn, whose sight the client's side-change mirror re-runs.
-			if (open)
-				coopClientEventSight(save, pos, 1);
+			// No sight refresh through the doorway: unit sight is the host's and rides this envelope's delta.
 		}
 		if (dp.isMember("unit") && dp.isMember("tuAfter"))
 		{
@@ -22928,14 +23073,8 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 			{
 				if (!bu->isIgnored() && (int)bu->getFaction() == newSide)
 					bu->allowReselect();
-				// Vanilla's third reset of the same units (BattleUnit::prepareNewTurn, _unitsSpottedThisTurn.clear()). This
-				// machine only ever added to the list, so a unit kept "knowing" an enemy it spotted in an earlier turn, and an
-				// alien's path preview (Pathfinding::isBlocked, a hostile mover's known-unit test) detoured around a soldier the
-				// host's alien no longer knows. The selected unit's list is refilled from its own sight when the turn screen
-				// closes (BattlescapeState::init -> updateSoldierInfo), as the host refills every list after its own clear.
-				// In no hash bucket and no serializer; nothing on the wire, no message.
-				if (!bu->isIgnored() && (int)bu->getFaction() == newSide)
-					bu->getUnitsSpottedThisTurn().clear();
+				// Vanilla's third reset (BattleUnit::prepareNewTurn, _unitsSpottedThisTurn.clear()) is not mirrored here: the
+				// spotted list is the host's and rides the delta (`spotted`), including the units whose reset the host skips.
 			}
 		}
 
@@ -23202,6 +23341,15 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		return;
 	}
 
+	if (kind == "sight")
+	{
+		// the host's unit-sight carrier (CoopDelta::emitSight()). Its WHOLE state effect is the envelope's `delta`
+		// (each unit's `vis`, `sees`, `spotted`), written by applyDelta() right after this returns. A known kind,
+		// deliberately not an UNSUPPORTED warning.
+		CoopDelta::noteSightApplied();
+		return;
+	}
+
 	if (kind == "quiesce")
 	{
 		// coop: the host's context-less chain ended - no state, no h. The held order's release runs
@@ -23258,36 +23406,14 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		//
 		// The ids are appended to `_unitsSpottedThisTurn` DIRECTLY rather than
 		// through BattleUnit::addToVisibleUnits(), which is the vanilla writer
-		// but does two further things this applier must not do: it pushes onto
-		// `_visibleUnits` - machine-local presentation the client computes for
-		// itself from its OWN calculateUnitsInFOV (untouched by the client fog rule, unlike
-		// the tile half) and which drives the HUD's visible-unit buttons - and
-		// its callers set BattleUnit::_visible, a SERIALIZED field. Writing
-		// either here would be a client mint of visibility state.
+		// but also pushes onto `_visibleUnits`, which only the host's delta
+		// writes on a client (its `sees` field), as it writes `_visible`.
 		//
-		// `_unitsSpottedThisTurn` itself is in NO hash bucket and in NO
-		// serializer (grep: BattleUnit::save/load never touch it), so this apply
-		// is hash-neutral by construction - which is the whole reason the atom's
-		// verification lives in the ev's own h:{unitsStats} and in the walk's
-		// halt POSITION rather than in a bucket of its own. It still matters:
-		// Pathfinding.cpp's `sneak` cost branch reads the set, so two machines
-		// that disagree about it would preview different paths for the same
-		// click.
-		//
-		// MEASURED REDUNDANCY, recorded so the next reader does not have to
-		// re-derive it (found with a control build, not by argument).
-		// On the WALK path this apply is BELT to onApplied()'s BRACES rather than the sole
-		// writer: CoopDisplayQueue::onApplied() runs
-		// `getTileEngine()->calculateFOV(unit)` for EVERY bt_ev carrying a `unit`
-		// payload field, and the client fog rule suppresses only the TILE half of a client's
-		// FOV - `calculateUnitsInFOV` is untouched and writes
-		// _unitsSpottedThisTurn locally. With this push_back compiled out,
-		// repro_atom_spot.py still passed. It is KEPT because it is the
-		// designed shape and because HOST TRUTH is strictly safer than a
-		// client-side derivation that the client fog rule permits but does not guarantee to
-		// agree; it is idempotent (the de-dup below) and hash-neutral, so keeping
-		// it costs nothing. What it must NEVER become is the thing a test claims
-		// to prove - repro_atom_spot's docstring says so in as many words.
+		// REDUNDANT with the delta, and kept: this envelope's delta carries the
+		// actor's whole spotted list (`spotted`, the `sight` bucket) and is
+		// applied right after this, so the append is idempotent (the de-dup
+		// below) and never the thing a test proves - repro_atom_spot's
+		// docstring says so in as many words.
 		//
 		// An id that does not resolve is LOGGED and left standing (the
 		// no-partial-repair rule), never guessed at.
@@ -23623,7 +23749,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 	const std::uint32_t seq = ev.get("seq", 0u).asUInt();
 	int fields = 0;
 	int unresolved = 0;
-	std::vector<BattleUnit*> fovUnits;
 
 	// The PRE-apply state step (8) needs, read
 	// before (4)-(7) write it. Units: every entry that changes pos, onTile,
@@ -23681,7 +23806,7 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				const int id = arr[k].get("id", -1).asInt();
 				// A fuse change counts as a move here. A flare that glows only while primed starts or stops
 				// giving light where it is (BattlescapeGame :1148-:1149 / :1164-:1165 and the host's prime intent: light at
-				// the holder, then sight with the item's range), so step (8c) relights it and coopClientEventSight() re-runs the sight.
+				// the holder, then sight with the item's range), so step (8c) relights it; the host's sight rides the delta.
 				// fuseEnabled rides every fuse change (fuse then fuseEnabled); an item that gives no light before or after
 				// the apply adds no light call.
 				if ((arr[k].isMember("tile") || arr[k].isMember("owner") || arr[k].isMember("fuseEnabled"))
@@ -23969,7 +24094,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 					unit->setTile(save->getTile(unit->getPosition()), save);
 				save->getUnits()->push_back(unit); // the host appended it too: _units order agrees
 				CoopIdMaps::registerUnit(unit);
-				fovUnits.push_back(unit); // (8): its FOV refresh; no light call of its own
 				++fields;
 				Log(LOG_INFO) << "[coop-delta] seq " << seq << ": materialized unit " << id << " (" << type
 					<< ", faction " << (int)faction << ") with the host's id";
@@ -23999,7 +24123,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 					<< " does not resolve on this machine - entry dropped";
 				continue;
 			}
-			bool placed = false;
 			if (ue.isMember("faction"))
 			{
 				u->convertToFaction((UnitFaction)CoopHandshake::coopWireStringToFaction(ue["faction"].asString()));
@@ -24050,7 +24173,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				{
 					u->setTile(onTile ? save->getTile(pos) : nullptr, save);
 					u->setPosition(pos, /*updateLastPos=*/false);
-					placed = true;
 					++fields;
 				}
 			}
@@ -24077,7 +24199,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			if (ue.isMember("status"))
 			{
 				u->coopSetStatus((UnitStatus)ue["status"].asInt());
-				placed = true;
 				++fields;
 			}
 			if (ue.isMember("floating"))
@@ -24194,8 +24315,38 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				coopGiftNoteSeatChange(u->getId(), was, ue["seat"].asInt());
 				++fields;
 			}
-			if (placed)
-				fovUnits.push_back(u);
+			// The host's sight (this machine computes none in a co-op battle): the `visible` flag, then the seen and
+			// spotted-this-turn lists, written whole in the host's order. An id that does not resolve is dropped from
+			// its list and counted; the `sight` hash reports the gap.
+			if (ue.isMember("vis"))
+			{
+				u->setVisible(ue["vis"].asBool());
+				++fields;
+			}
+			const char* sightLists[2] = { "sees", "spotted" };
+			for (const char* key : sightLists)
+			{
+				if (!ue.isMember(key))
+					continue;
+				std::vector<BattleUnit*> list;
+				for (const Json::Value& sid : ue[key])
+				{
+					BattleUnit* other = CoopIdMaps::unit(sid.asInt());
+					if (!other)
+					{
+						++unresolved;
+						Log(LOG_ERROR) << "[coop-delta] seq " << seq << ": unit " << id << " " << key << " id "
+							<< sid.asInt() << " does not resolve on this machine - dropped from the list";
+						continue;
+					}
+					list.push_back(other);
+				}
+				if (key == sightLists[0])
+					*u->getVisibleUnits() = list;
+				else
+					u->getUnitsSpottedThisTurn() = list;
+				++fields;
+			}
 		}
 	}
 
@@ -24667,9 +24818,8 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 	}
 
 	// (8) display refresh - machine-local presentation, in no hash bucket: the
-	// light recompute (below), then a targeted FOV refresh per non-out
-	// unit whose position or status changed (as onApplied() does for an ev's unit; the client's
-	// tile half stays suppressed). FOV reads light, so light goes first.
+	// light recompute (below). No sight pass follows it: unit sight is the host's (the `units` entries' `vis`, `sees`
+	// and `spotted`, step (4)) and the tile fog is the host's (`reveal`).
 	TileEngine* tileEngine = save->getTileEngine();
 	if (tileEngine)
 	{
@@ -24714,10 +24864,6 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			{
 				const std::pair<Position, int> box = coopLightBox(litTiles);
 				coopClientLight(tileEngine, ev, partsChanged ? LL_AMBIENT : LL_FIRE, box.first, box.second + 1, true);
-				// Vanilla refreshes sight right after a tile change's light (TileEngine::hit :3330-:3336: the
-				// tile, radius 1, exact for one tile; TileEngine::explode :3552-:3553: the blast's centre and radius + 1, for which
-				// the box of its changed tiles + 1 stands in). Unit half only (coopClientEventSight()).
-				coopClientEventSight(save, box.first, box.second + 1);
 			}
 
 			// (8b) units whose light can move (the pre-pass list): a dead or
@@ -24759,23 +24905,17 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				}
 				const std::pair<Position, int> box = coopLightBox(ps);
 				coopClientLight(tileEngine, ev, LL_UNITS, box.first, box.second + 2, false);
-				coopClientEventSight(save, box.first, box.second + 2); // the sight after the merged light
 			}
 			else
 			{
-				// Vanilla refreshes sight right after each of these lights, same place and radius:
-				// UnitDieBState :209-:210 (a unit going down, its armour size), UnitWalkBState :249-:250 and UnitFallBState
-				// :157-:158 (a unit that moved, radius 2). Unit half only (coopClientEventSight()). The far-old light has no vanilla sight twin.
 				for (const LitUnit& lu : litUnits)
 				{
 					if (lu.down)
 					{
 						coopClientLight(tileEngine, ev, LL_ITEMS, lu.pos, lu.size, false);
-						coopClientEventSight(save, lu.pos, lu.size);
 						continue;
 					}
 					coopClientLight(tileEngine, ev, LL_UNITS, lu.pos, 2, false);
-					coopClientEventSight(save, lu.pos, 2);
 					if (lu.farOld)
 						coopClientLight(tileEngine, ev, LL_UNITS, lu.oldPos, 0, false);
 				}
@@ -24802,29 +24942,7 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			{
 				const std::pair<Position, int> box = coopLightBox(lightItemPos);
 				coopClientLight(tileEngine, ev, LL_ITEMS, box.first, box.second, false);
-				// Vanilla refreshes sight right after an item light change, around each place the light moved
-				// from or to, with the item's own range (BattleItem::getVisibilityUpdateRange: a flare's glow range, else 1):
-				// TileEngine::itemDrop :5213-:5214, ProjectileFlyBState :489-:490 (the throw), BattlescapeGame :2992-:2993 (a
-				// pick-up), :2769-:2770 (a spawned item). Unit half only (coopClientEventSight()).
-				int sightRange = 1;
-				for (const std::pair<int, bool>& m : lightItemMoved)
-				{
-					if (const BattleItem* item = CoopIdMaps::item(m.first))
-						sightRange = std::max(sightRange, item->getVisibilityUpdateRange());
-				}
-				for (int id : lightItemMinted)
-				{
-					if (const BattleItem* item = CoopIdMaps::item(id))
-						sightRange = std::max(sightRange, item->getVisibilityUpdateRange());
-				}
-				for (const Position& q : lightItemPos)
-					coopClientEventSight(save, q, sightRange);
 			}
-		}
-		for (BattleUnit* u : fovUnits)
-		{
-			if (!u->isOut())
-				tileEngine->calculateFOV(u);
 		}
 	}
 
@@ -29001,90 +29119,6 @@ static void coopRefreshAppliedHud()
 	bs->updateSoldierInfo(false);
 }
 
-// Vanilla parity: the CLIENT's
-// mirror of vanilla's own writers of BattleUnit::_visible for the two moments a thin client runs no battle state for - an
-// applied walk step of a remote non-player walker and an applied side change. The flag decides whether this machine draws
-// a non-player unit (coopUnitVisibleHere for a player-side seat: map, minimap, camera) and feeds vanilla's psi / mind-probe
-// target checks and path preview. Vanilla writes it TRUE only from a FACTION_PLAYER viewer's TileEngine::calculateUnitsInFOV
-// and clears it at each finished step of a non-player walker (UnitWalkBState::think) and at each side change
-// (SavedBattleGame::endTurn), re-running X-COM's sight right after (UnitWalkBState's positional sight refresh with radius 2;
-// BattlescapeGame::endTurn's whole recalculation). Without them a client runs only the TRUE writer, for acting units.
-// These helpers run the same clears and re-run the sight of the FACTION_PLAYER viewers only - the units that write the flag
-// - so an alien is drawn here exactly while one of this machine's X-COM units sees it, as in single player. No other
-// faction's own visible list is touched (the PvP alien side's sight comes from the host); the tile half
-// stays the host's (calculateUnitsInFOV writes no discovered bit). Machine-local, in no hash bucket, no
-// wire. CLIENT only: a no-op on the host (its own UnitWalkBState / endTurn ran) and outside an active co-op battle.
-
-/// An applied walk_step of @a walker (onApplied's targeted-sight block, after this ev's light recompute and the walker's own
-/// sight): UnitWalkBState::think :244 (a non-player walker is hidden) and :250 (the positional refresh's range test and unit
-/// half with radius 2, for FACTION_PLAYER viewers). A FACTION_PLAYER walker returns: vanilla hides nothing for it.
-static void coopClientWalkStepSight(SavedBattleGame* save, BattleUnit* walker)
-{
-	if (!save || !walker || !isCoopBattle() || coopBattleAuthority().hostSim || walker->getFaction() == FACTION_PLAYER)
-		return;
-	TileEngine* te = save->getTileEngine();
-	if (!te)
-		return;
-	walker->setVisible(false);
-	const Position pos = walker->getPosition();
-	int updateRadius = te->getMaxViewDistance() + 2;
-	updateRadius *= updateRadius;
-	for (BattleUnit* bu : *save->getUnits())
-	{
-		if (bu->getFaction() == FACTION_PLAYER && Position::distance2dSq(pos, bu->getPosition()) <= updateRadius)
-			te->calculateUnitsInFOV(bu, pos, 2);
-	}
-}
-
-/// An applied side_transition (after its restate and this envelope's whole-map light, applyDelta):
-/// SavedBattleGame::endTurn's hide loop with the NEW side (its faction tests), then BattlescapeGame::endTurn's whole
-/// recalculation - unit half, for FACTION_PLAYER viewers on a tile (TileEngine::recalculateFOV's tile test).
-static void coopClientSideSight(SavedBattleGame* save)
-{
-	if (!save || !isCoopBattle() || coopBattleAuthority().hostSim || !save->getTileEngine())
-		return;
-	const UnitFaction side = save->getSide();
-	for (BattleUnit* bu : *save->getUnits())
-	{
-		if (bu->isIgnored())
-			continue;
-		if (bu->getFaction() == FACTION_NEUTRAL && bu->getOriginalFaction() == FACTION_HOSTILE)
-		{
-			if (side != FACTION_PLAYER)
-				bu->setVisible(false);
-			continue;
-		}
-		if (bu->getFaction() != FACTION_PLAYER)
-			bu->setVisible(false);
-	}
-	for (BattleUnit* bu : *save->getUnits())
-	{
-		if (bu->getTile() != 0 && bu->getFaction() == FACTION_PLAYER)
-			save->getTileEngine()->calculateUnitsInFOV(bu);
-	}
-}
-
-// The CLIENT's mirror of
-// vanilla's AI think (BattlescapeGame::handleAI :373-:375): before each AI action the host hides the acting unit and
-// refreshes sight around it, so an AI unit no X-COM soldier sees any more (its viewer died, was knocked out, turned away or
-// moved) disappears when it next acts. A thin client runs no handleAI; the first ev of each host action that an AI-run
-// unit takes on its own side is where that think ran. Not for a unit a seat commands (a human plays it: no think),
-// not off its own side (reaction fire runs no think), not for a panic chain (handlePanickingUnit runs no think). X-COM
-// viewers only. CLIENT only.
-static void coopClientAiThinkSight(SavedBattleGame* save, BattleUnit* actor, const Json::Value& ev)
-{
-	if (!save || !actor || !isCoopBattle() || coopBattleAuthority().hostSim || actor->getFaction() == FACTION_PLAYER
-		|| actor->getFaction() != save->getSide() || ev.get("kind", "").asString() == "panic")
-		return;
-	for (int seat = 0; seat < 4; ++seat) // kMaxSeats: a unit no seat commands is AI-run
-	{
-		if (coopBattleAuthority().commandsUnit(actor, seat))
-			return;
-	}
-	actor->setVisible(false);
-	CoopApply::coopClientEventSight(save, actor->getPosition(), 1);
-}
-
 // The instant display hook. Applies state (CoopApply.h) then "displays"
 // it - CoopApply::applyEvPayload()/applyActionEndFinal() write the unit's
 // live direction/turret-direction fields directly
@@ -29110,8 +29144,8 @@ void onApplied(const Json::Value& ev)
 	if (!save)
 		return;
 
-	// The visibility basis of onEvAppliedCancelCheck(), sampled BEFORE any payload apply (and before the targeted
-	// calculateFOV() those applies trigger) so onEvAppliedCancelCheck() below can see whether THIS ev gained this machine
+	// The visibility basis of onEvAppliedCancelCheck(), sampled BEFORE any payload apply (and before the delta's
+	// `vis` / `sees` writes) so onEvAppliedCancelCheck() below can see whether THIS ev gained this machine
 	// visibility. Skipped entirely when nothing is pending. It is sampled before the envelope-level applies too, so a
 	// non-player seat's count (the `seen` list, applied just below) compares before and after this envelope; the
 	// reveal and hit-log applies write no unit's visible list, so a player seat's value is unchanged.
@@ -29156,9 +29190,6 @@ void onApplied(const Json::Value& ev)
 			{
 				g_coopClientActionActor[actionId] = payload.isMember("actor")
 					? payload["actor"].asInt() : payload["unit"].asInt();
-				// The first ev of this action on this machine - an AI unit's think ran right before it on
-				// the host (BattlescapeGame::handleAI :373-:375). Before this ev applies, as vanilla's think precedes the action.
-				coopClientAiThinkSight(save, CoopIdMaps::unit(g_coopClientActionActor[actionId]), ev);
 			}
 		}
 		// the wait line's open-action record - the unit named by this action's first ev that
@@ -29197,11 +29228,6 @@ void onApplied(const Json::Value& ev)
 		// NextTurnState over an open inventory screen, see the force-close's own comment.
 		coopClientInventoryForceClose(save);
 
-		// A side change re-shows exactly what X-COM sees - vanilla's SavedBattleGame::endTurn hide
-		// loop and BattlescapeGame::endTurn's whole sight recalculation (unit half), after side_transition's restate and its
-		// whole-map light (applyDelta above). See coopClientSideSight's own comment.
-		if (ev.get("kind", "").asString() == "side_transition")
-			coopClientSideSight(save);
 		// the host closes every action context before a side change (coopOnEndTurnEntry),
 		// so none is open here - the bound on a record whose bt_action_end never came (closeBaseContext's skipped end).
 		if (ev.get("kind", "").asString() == "side_transition")
@@ -29338,8 +29364,6 @@ void onApplied(const Json::Value& ev)
 		{
 			BattleUnit* unit = CoopIdMaps::unit(finalUnitId);
 			CoopApply::applyActionEndFinal(unit, ev["final"]);
-			if (unit)
-				save->getTileEngine()->calculateFOV(unit); // targeted FOV refresh
 		}
 		else if (ev.isMember("final")) // an actor-less `endturn` end carries no final
 		{
@@ -29408,42 +29432,12 @@ void onApplied(const Json::Value& ev)
 				CoopBattleUi::showCombatHalt(haltReason.c_str());
 		}
 		coopRefreshAppliedHud(); // see the helper's own comment
-		return; // the targeted FOV refresh above already covers the action_end path
+		return;
 	}
 	else
 	{
 		Log(LOG_WARNING) << "[coop-apply] UNSUPPORTED envelope state '" << state << "'";
 		return;
-	}
-
-	// Turn/kneel bt_ev path: targeted per-unit FOV refresh - turning or
-	// kneeling can reveal/hide terrain or units for THIS unit specifically,
-	// never a wider sweep.
-	if (ev["payload"].isMember("unit"))
-	{
-		BattleUnit* unit = CoopIdMaps::unit(ev["payload"]["unit"].asInt());
-		if (unit)
-			save->getTileEngine()->calculateFOV(unit);
-		// A remote walker's finished step hides it and re-runs X-COM's sight of it, as vanilla's
-		// UnitWalkBState::think does on the host (after this ev's light recompute and the walker's own FOV above).
-		if (unit && ev.get("kind", "").asString() == "walk_step")
-			coopClientWalkStepSight(save, unit);
-		// A kneel or a stand-up changes who this body blocks; vanilla re-runs everyone's sight through the
-		// kneeler's tile right after it (BattlescapeGame::kneel :541, UnitTurnBState :155: the position, radius 1, without
-		// tiles). Unit half, X-COM viewers, as for a walk step; this unit's own sight is the targeted-sight call above.
-		if (unit && ev.get("kind", "").asString() == "kneel")
-			CoopApply::coopClientEventSight(save, unit->getPosition(), 1);
-		// A mind control that took the victim to its controller's side, and vanilla's full sight refresh at
-		// the victim right after (TileEngine::psiAttack :4837-:4838; the `psi` cue's delta already holds the new faction:
-		// ExplosionBState :142 runs the attack before the cue at :368). A conversion to a civilian runs none. Unit half,
-		// X-COM viewers.
-		if (unit && ev.get("kind", "").asString() == "psi" && ev["payload"].get("action", "").asString() == "mc"
-			&& ev["payload"].get("success", false).asBool())
-		{
-			const BattleUnit* attacker = CoopIdMaps::unit(ev["payload"].get("actor", -1).asInt());
-			if (attacker && attacker->getFaction() == unit->getFaction())
-				CoopApply::coopClientFullSightAt(save, unit->getPosition());
-		}
 	}
 
 	// Info-cancel policy, evaluated LAST on the bt_ev path - after the
@@ -36223,11 +36217,11 @@ void verify(const Json::Value& evOrEnd)
 	CoopDelta::noteHashVerifyBegin(evOrEnd); // lastHashVerify probe only
 	for (const auto& bucketName : carried.getMemberNames())
 	{
-		// `synced`
+		// `sight`, `synced`
 		// and `saveBlob` sort before most bucket names, so comparing them in
-		// this loop would re-label existing divergences. Both are
-		// compared AFTER it - `synced`, then `saveBlob` last.
-		if (bucketName == "synced" || bucketName == "saveBlob")
+		// this loop would re-label existing divergences (a unit missing here would read as `sight`). All three are
+		// compared AFTER it - `sight`, `synced`, then `saveBlob` last.
+		if (bucketName == "sight" || bucketName == "synced" || bucketName == "saveBlob")
 			continue;
 		int idx = -1;
 		for (int i = 0; i < SharedEcon::BATTLE_HASH_BUCKETS; ++i)
@@ -36290,7 +36284,20 @@ void verify(const Json::Value& evOrEnd)
 
 	// the deferred arms, same freeze/report
 	// path as every bucket above (coopRaiseBattleDesync), first mismatch wins.
-	// `synced` (the 8th BattleHashSet member) - from the sweep above.
+	// `sight` (the host's unit sight), then `synced` - both from the sweep above.
+	if (carried.isMember("sight"))
+	{
+		const std::string expect = carried["sight"].asString();
+		const std::string got = coopHex64(mine.sight);
+		CoopDelta::noteHashVerifyBucket("sight");
+		if (expect != got)
+		{
+			const std::uint32_t seq = evOrEnd.get("seq", 0u).asUInt();
+			const std::string kind = evOrEnd.get("kind", evOrEnd.get("state", "?")).asString();
+			coopRaiseBattleDesync("sight", expect, got, seq, kind);
+			return;
+		}
+	}
 	if (carried.isMember("synced"))
 	{
 		const std::string expect = carried["synced"].asString();
@@ -39160,6 +39167,10 @@ void connectionTCP::updateCoopTask()
 	// The host's own-inventory latch, right after the reveal flush
 	// (a reveal that already carried the change leaves an empty flush). Self-guarded.
 	CoopDelta::flushHostInventoryLatch();
+
+	// The host's unit sight that changed with nothing in flight to carry it (a side change's re-show, an AI think with
+	// no action, the host's personal-light key), right after the latch. Self-guarded.
+	CoopDelta::flushHostSight();
 
 	// the HOST's screens over a battle the partner's actions keep running
 	// under: they refresh, return a lost cursor item and close themselves when their soldier goes

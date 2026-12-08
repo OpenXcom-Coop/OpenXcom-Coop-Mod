@@ -7530,7 +7530,32 @@ static bool coopCorruptBucket(SavedBattleGame* battle, const std::string& name)
 	if (name == "smoke")      return coopCorruptSmokeBucket(battle);
 	if (name == "terrain")    return coopCorruptTerrainBucket(battle);
 	if (name == "itemIdCtr")  return coopCorruptItemIdCtrBucket(battle);
-	// The NINTH bucket (fog). It is not a BattleHashSet
+	if (name == "sight")
+	{
+		// the first live unit's seen-units list: its last entry dropped, or a live unit of another faction added
+		// when it is empty (getVisible() reads true for player units whatever the flag, so the flag is no poke).
+		// Absorbed WITH its sight so a host poke is not shipped either.
+		for (BattleUnit* u : *battle->getUnits())
+		{
+			if (!u || u->isOut()) continue;
+			std::vector<BattleUnit*>* sees = u->getVisibleUnits();
+			if (!sees->empty())
+			{
+				sees->pop_back();
+				CoopDelta::absorbUnit(u, /*withSight=*/true);
+				return true;
+			}
+			for (BattleUnit* other : *battle->getUnits())
+			{
+				if (!other || other->isOut() || other->getFaction() == u->getFaction()) continue;
+				sees->push_back(other);
+				CoopDelta::absorbUnit(u, /*withSight=*/true);
+				return true;
+			}
+		}
+		return false;
+	}
+	// The fog bucket. It is not a BattleHashSet
 	// member and lives in coop-owned storage, so its poke goes straight into
 	// CoopFog's bitmap, bypassing the emit path entirely (
 	// deterministic, minimal, test-only). Prefer poking the CLIENT: on the HOST
@@ -7899,6 +7924,44 @@ static void coopFieldPoke(const Mod* mod, SavedBattleGame* bg, const Json::Value
 				s->setName(v.asString());
 				return "";
 			};
+		}
+		else if (field == "vis" || field == "sees" || field == "spotted")
+		{
+			// the unit's sight, the delta's `vis` (BattleUnit::getVisible(), written with setVisible: a FACTION_PLAYER
+			// unit reads true whatever the flag) and its `sees` / `spotted` id lists in the unit's own order, written whole
+			// as the delta applier writes them.
+			if (field == "vis")
+			{
+				read = [u]() { return Json::Value(u->getVisible()); };
+				write = [u](const Json::Value& v) { u->setVisible(v.asBool()); return std::string(); };
+			}
+			else
+			{
+				const bool sees = field == "sees";
+				read = [u, sees]()
+				{
+					Json::Value a(Json::arrayValue);
+					for (const BattleUnit* x : sees ? *u->getVisibleUnits() : u->getUnitsSpottedThisTurn())
+						a.append(x ? x->getId() : -1);
+					return a;
+				};
+				write = [u, sees, findUnit](const Json::Value& v) -> std::string
+				{
+					std::vector<BattleUnit*> list;
+					for (Json::ArrayIndex k = 0; k < v.size(); ++k)
+					{
+						BattleUnit* x = findUnit(v[k].asInt());
+						if (!x)
+							return "unit " + std::to_string(v[k].asInt()) + " does not resolve";
+						list.push_back(x);
+					}
+					if (sees)
+						*u->getVisibleUnits() = list;
+					else
+						u->getUnitsSpottedThisTurn() = list;
+					return std::string();
+				};
+			}
 		}
 		else if (field == "seat")
 		{
@@ -9062,6 +9125,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			resp["deltaApplyUsMax"] = dp.applyUsMax;
 			resp["syncEvsEmitted"] = dp.syncEvsEmitted;
 			resp["syncEvsApplied"] = dp.syncEvsApplied;
+			resp["sightEvsEmitted"] = dp.sightEvsEmitted;
+			resp["sightEvsApplied"] = dp.sightEvsApplied;
 			// The client delta applier's light
 			// recomputes (CoopDelta.h), battle-scoped, same reset.
 			resp["lightLocalCalls"] = dp.lightLocalCalls;

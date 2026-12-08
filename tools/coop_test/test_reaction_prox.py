@@ -27,8 +27,8 @@ Three scenarios, ONE boot, in this order:
        at R's first shot, and {own_walker_level} per W step. Without the camera fix: counters 0, the host offset and
        view level moved, no client move. One "EVIDENCE reaction_camera:" line.
        The hit_log_mirror check: the hit log, both machines in English. At the quiescent point after the prep END
-       TURN cycle (before the staging) the host holds one pending entry (the cycle's NEW_TURN) and both logs render
-       equal; after the walk the client's hitLog text and diary == the host's, the host's text holds
+       TURN cycle (before the staging) the host holds no pending entry (the cycle's NEW_TURN rode the host's `sight`
+       ev right after turn 2 started) and both logs render equal; after the walk the client's hitLog text and diary == the host's, the host's text holds
        "Reaction fire...", the host sent HIT_LOG_ENTRIES since the quiescent point (counted per entry) and the client
        applied every entry the host sent. Without the hit-log mirror: the two logs differ after the walk (the client
        keeps its own "New Turn"), the mirror counters stay 0. One "EVIDENCE hit_log_mirror:" line.
@@ -131,11 +131,10 @@ WALK_LEVEL_WRITES_PER_STEP = 2         # with the host camera staged far the wal
                                        # calls of each step (traced over the 4 steps of the three scenarios); the
                                        # guard counts every write it suppresses (no dedupe)
 # hit_log_mirror (measured)
-HIT_LOG_ENTRIES = 10                   # from the quiescent point after reaction_fire's END TURN cycle to the walk's end
-                                       # the host sends the cycle's pending NEW_TURN + 9 chain entries (REACTION_FIRE
-                                       # x4, NEW_SHOT, NEW_SHOT, BIG_DAMAGE, NEW_SHOT, NO_DAMAGE) on 6 evs, counted per
-                                       # entry
-HIT_LOG_PENDING_AT_QUIET = 1           # the cycle's NEW_TURN waits for the host's next emit
+HIT_LOG_ENTRIES = 9                    # from the quiescent point after reaction_fire's END TURN cycle to the walk's end
+                                       # the host sends the 9 chain entries (REACTION_FIRE x4, NEW_SHOT, NEW_SHOT,
+                                       # BIG_DAMAGE, NEW_SHOT, NO_DAMAGE) on 5 evs, counted per entry
+HIT_LOG_PENDING_AT_QUIET = 0           # the cycle's NEW_TURN rode the host's `sight` ev right after turn 2 started
 
 # ----- kneeled_walker -----
 KNEEL_SEED = 2                         # host set_seed right before the client's click
@@ -489,7 +488,7 @@ def camera_fails(rec, staged, cam0, cam1):
 def hit_log_fails(hl_a, hl_q, hl_b):
     """hit_log_mirror: the reaction fire at the client's walker in the hit log, both machines in English. At the
     quiescent point after reaction_fire's END TURN cycle (before its staging): the host holds exactly
-    HIT_LOG_PENDING_AT_QUIET pending entry (the cycle's NEW_TURN) and both logs render equal. After the walk: the
+    HIT_LOG_PENDING_AT_QUIET pending entries (the cycle's NEW_TURN already went out) and both logs render equal. After the walk: the
     client's hitLog text and diary == the host's, the host's text holds "Reaction fire...", the host sent
     HIT_LOG_ENTRIES entries since the quiescent point (counted per entry), nothing is pending and the client applied
     every entry the host sent (applied == sent). Prints one "EVIDENCE hit_log_mirror:" line."""
@@ -507,7 +506,7 @@ def hit_log_fails(hl_a, hl_q, hl_b):
                      f"{STRINGS_EN['REACTION_FIRE']!r})")
     if hl_count(hq["mirror"], "pending") != HIT_LOG_PENDING_AT_QUIET:
         fails.append(f"hit_log_mirror: the host's pending entries at the quiescent point after the cycle "
-                     f"{hl_count(hq['mirror'], 'pending')} (want {HIT_LOG_PENDING_AT_QUIET}: the cycle's NEW_TURN)")
+                     f"{hl_count(hq['mirror'], 'pending')} (want {HIT_LOG_PENDING_AT_QUIET}: the cycle's NEW_TURN already sent)")
     if cq["log"] != hq["log"]:
         fails.append(f"hit_log_mirror: client hitLog {cq['log']} != host {hq['log']} at the quiescent point after the "
                      f"cycle (want equal renders)")

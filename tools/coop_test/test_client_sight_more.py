@@ -5,15 +5,14 @@ off-turn view follows vanilla, and an alien no X-COM soldier sees stays hidden.
 
 Vanilla re-runs everyone's sight through the kneeler's tile right after a kneel or a stand-up
 (BattlescapeGame::kneel, radius 1) and clears and rebuilds every list within the maximum view distance right after a
-successful mind control (TileEngine::psiAttack). The second player's machine does the same when it applies the event:
-a `kneel` ev re-runs the X-COM viewers' sight through the kneeler's tile, radius 1, and a successful `psi` mind control
-that took the victim to its controller's side runs the full sight refresh at the victim (connectionTCP.cpp
-coopClientEventSight, coopClientFullSightAt).
+successful mind control (TileEngine::psiAttack). The second player's machine computes no sight: the host ships each
+changed seen-unit list and `visible` flag in the delta of the `kneel` or `psi` ev (connectionTCP.cpp diffSight,
+applyDelta).
 
-Fixture facts (equal in two boots): at the kneel the host's V lists A, while a client without the refresh does not and
-A stays undrawn there; at the stand-up the host's V drops A and such a client keeps it. With SEED_MIND_CONTROL the
-host's V drops the mind-controlled A and such a client keeps it. A converted unit needs no row: the client's V lists it
-at once. The night flare case is in test_client_sight_fuse.py.
+Fixture facts (equal in two boots): at the kneel the host's V lists A, while a client that neither computes sight nor
+receives the host's does not and A stays undrawn there; at the stand-up the host's V drops A and such a client keeps it.
+With SEED_MIND_CONTROL the host's V drops the mind-controlled A and such a client keeps it. A converted unit needs no
+row: the client's V lists it at once. The night flare case is in test_client_sight_fuse.py.
 
 ONE classic co-op day boot (lobby key 46643, user dirs client_sight_more_host / client_sight_more_client),
 test_client_sight_events' boot (copied): SEED_ROSTER 1 before open_new_battle, SEED_MAP 1 before newbattle_ok,
@@ -44,8 +43,8 @@ Rows, in order (every row runs after a failure):
 "vis(gc)" / "here(gc)" = A's battle_state units[].visible / visibleHere on that machine; "list(gc, U)" = U's
 units[].visibleUnits.
 
-A client without the kneel and mind-control refreshes fails kneel_reveal-here, kneel_reveal-list, stand_hide-list and
-mind_control-list; every other cell passes. With them, every cell passes.
+A client that neither computes sight nor receives the host's fails kneel_reveal-here, kneel_reveal-list, stand_hide-list
+and mind_control-list; every other cell passes. With the host's sight, every cell passes.
 
 Each row prints one "EVIDENCE <row>:" line, one PASS / FAIL line per cell and "ROW <row>: PASS|FAIL". A bring-up
 failure prints ONE "CAPTURE boot:" line and fails every row "boot"; a staging miss fails that row's cells "staging".

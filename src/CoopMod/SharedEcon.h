@@ -854,13 +854,18 @@ struct BattleHashSet
 	/// links, fuseEnabled, medikit, droppedOnAlienTurn, xcomProperty, tags;
 	/// battle objectivesDestroyed, moduleMap, bughuntMode, turn, side, tags.
 	std::uint64_t synced;
+	/// Unit sight, which the host alone computes in a co-op battle: per unit its
+	/// id, the `visible` flag, the ids of the units it sees and of the units it
+	/// spotted this turn, both lists in the unit's own order (the second player
+	/// copies the host's order).
+	std::uint64_t sight;
 };
 
 /// How many buckets a BattleHashSet holds.
-const int BATTLE_HASH_BUCKETS = 8;
+const int BATTLE_HASH_BUCKETS = 9;
 /// Wire/introspection name of bucket @a i (0..BATTLE_HASH_BUCKETS-1) - the
 /// same strings as the field names (terrain/fire/smoke/items/unitsCore/unitsStats/
-/// itemIdCtr/synced), used verbatim as the `h` JSON
+/// itemIdCtr/synced/sight), used verbatim as the `h` JSON
 /// object's keys.
 const char* battleHashBucketName(int i);
 /// Value of bucket @a i.
