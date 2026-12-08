@@ -13,6 +13,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   during a battle, the accuracy number on both players' crosshairs now appears
   or disappears at once. Before, each crosshair kept the old setting until that
   player pressed OK in their own options, or until the next battle.
+- Co-op: when the host presses OK in the battle's options while the other
+  player's soldier is moving, the other player is no longer locked. Before,
+  the host's game dropped that move halfway, and the other player stayed on
+  "Order sent - waiting for the host" with nothing moving and could give no
+  more orders. Now the options screen closes at once and the host's battle
+  screen applies the new options when the move ends.
 - Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
   player as soon as they arrive, so they show in that player's soldier lists.
   Before, no player owned them until the world was loaded again. After a rejoin
