@@ -29982,7 +29982,6 @@ const char* controlStrKey(Control c)
 	{
 	case Control::ZeroTu:       return "STR_COOP_ZERO_TU_HOST_ONLY";
 	case Control::HandReaction: return "STR_COOP_REACTIONS_HOST_ONLY";
-	case Control::LevelChange:  return "STR_COOP_LEVEL_CHANGE_HOST_ONLY";
 	case Control::QuickLoad:    return "STR_COOP_LOCAL_LOAD_BLOCKED";
 	}
 	return nullptr;

@@ -13,6 +13,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   during a battle, the accuracy number on both players' crosshairs now appears
   or disappears at once. Before, each crosshair kept the old setting until that
   player pressed OK in their own options, or until the next battle.
+- Co-op SHARED and SEPARATE campaigns: a soldier recovered from a rescued
+  civilian after a battle (mods whose civilians join as recruits) now belongs
+  to a player as soon as it is made. In SEPARATE that is the player whose base
+  it is sent to. Before, no player's soldier list showed these soldiers. Later
+  the second player's game listed some of them as owned (after a rejoin or a
+  desync repair, and in SEPARATE after any command), but the host still treated
+  them as unowned and refused changes to them, such as a new armor.
 - Co-op: when the host presses OK in the battle's options while the other
   player's soldier is moving, the other player is no longer locked. Before,
   the host's game dropped that move halfway, and the other player stayed on
@@ -62,6 +69,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
   not work on this build. A base game that needs another engine, and any other
   mod that asks for a newer OXCE, is still refused.
+- Co-op battles: the joining player's unit up/down buttons (and their keys) now
+  move their own soldiers between levels with a flying suit or a grav lift.
+  They had been limited to the host, which showed "Only the host can move a
+  unit between levels".
 - Medals for shooting down UFOs (X-Piratez's "Airgal", X-Com Files' "UFOs Shot
   Down") are no longer given at their top level to every soldier after any
   mission. The engine did not know this medal type, so it awarded every level

@@ -2506,6 +2506,17 @@ void BattlescapeGame::moveUpDown(BattleUnit *unit, int dir)
 	{
 		_currentAction.target.z--;
 	}
+	// A co-op CLIENT sends the level change as a walk order to the tile above or
+	// below, the order a map click on that tile sends, and changes nothing
+	// locally: the order builder plans its own route, and the host's walk stands
+	// a kneeling unit up first, as it does for any walk. coopInterceptWalkConfirm()
+	// returns true on a client whether or not the order went out, so a client
+	// never reaches the local kneel or walk below.
+	if (isCoopBattle() && !coopBattleAuthority().hostSim)
+	{
+		coopInterceptWalkConfirm(unit, _currentAction.target, false, false, false, false, _save);
+		return;
+	}
 	getMap()->setCursorType(CT_NONE);
 	_parentState->getGame()->getCursor()->setVisible(false);
 	if (_save->getSelectedUnit()->isKneeled())
@@ -2513,12 +2524,9 @@ void BattlescapeGame::moveUpDown(BattleUnit *unit, int dir)
 		kneel(_save->getSelectedUnit());
 	}
 	_save->getPathfinding()->calculate(_currentAction.actor, _currentAction.target, _currentAction.getMoveType());
-	// Host-origin level changes stream like any other
-	// walk. A client never reaches here (the two buttons refuse above), and if
-	// it ever did this returns true and consumes the click - a client never
-	// runs the walk either way. Same 7-parameter call as the walk-confirm arm above
-	// (CoopArbiter.h), with the movement modifiers false: a level change is a
-	// plain walk.
+	// Host-origin level changes stream like any other walk. Same 7-parameter
+	// call as the walk-confirm arm above (CoopArbiter.h), with the movement
+	// modifiers false: a level change is a plain walk.
 	if (coopInterceptWalkConfirm(_currentAction.actor, _currentAction.target,
 		false, false, false, false, _save))
 	{

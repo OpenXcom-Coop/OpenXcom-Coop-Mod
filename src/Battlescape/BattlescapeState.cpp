@@ -1224,12 +1224,11 @@ void BattlescapeState::mapIn(Action *)
  */
 void BattlescapeState::btnUnitUpClick(Action *)
 {
-	// a co-op CLIENT never reaches
-	// BattlescapeGame::moveUpDown() - that pushes a UnitWalkBState, a LOCAL
-	// walk with nothing on the wire. The host falls through to vanilla and its
-	// own press streams through coopInterceptWalkConfirm() in moveUpDown().
-	if (CoopBattleUi::refuseControl(CoopBattleUi::Control::LevelChange,
-		_save->getSelectedUnit(), _save))
+	// coop: a seat moves only a unit it commands, during its own side (the kneel
+	// button's gate). Past it, BattlescapeGame::moveUpDown() sends a co-op
+	// client's press as a walk order, and the host's own press streams like any
+	// other walk.
+	if (coopRefuseIfNotMayCommand(_save->getSelectedUnit(), _save))
 	{
 		return;
 	}
@@ -1246,12 +1245,8 @@ void BattlescapeState::btnUnitUpClick(Action *)
  */
 void BattlescapeState::btnUnitDownClick(Action *)
 {
-	// a co-op CLIENT never reaches
-	// BattlescapeGame::moveUpDown() - that pushes a UnitWalkBState, a LOCAL
-	// walk with nothing on the wire. The host falls through to vanilla and its
-	// own press streams through coopInterceptWalkConfirm() in moveUpDown().
-	if (CoopBattleUi::refuseControl(CoopBattleUi::Control::LevelChange,
-		_save->getSelectedUnit(), _save))
+	// coop: the same gate and the same walk order as btnUnitUpClick().
+	if (coopRefuseIfNotMayCommand(_save->getSelectedUnit(), _save))
 	{
 		return;
 	}

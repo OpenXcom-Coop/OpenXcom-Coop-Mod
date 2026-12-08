@@ -1,0 +1,5 @@
+units:
+  - type: MALE_CIVILIAN
+    civilianRecoveryType: STR_SOLDIER
+  - type: FEMALE_CIVILIAN
+    civilianRecoveryType: STR_SOLDIER
