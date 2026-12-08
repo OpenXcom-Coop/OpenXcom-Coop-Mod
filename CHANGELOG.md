@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op battles: the host now decides which enemies the second player's soldiers
+  see. Before, the second player's game worked this out on its own, so the two
+  players could disagree, for example after one of them switched their personal
+  lights off at night, and an alien that walked out of view stayed drawn on the
+  second player's map for one more step. The battle's desync check now covers what
+  each unit sees, and the automatic repair fixes a difference.
 - Co-op: when either player changes the shared "UFO Extender accuracy" option
   during a battle, the accuracy number on both players' crosshairs now appears
   or disappears at once. Before, each crosshair kept the old setting until that

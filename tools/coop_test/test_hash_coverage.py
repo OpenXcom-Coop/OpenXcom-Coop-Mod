@@ -14,9 +14,10 @@ the second player compares both. Three scenarios, ONE boot, in this order
        runs the test-only `field_poke` command (one field written with the
        delta applier's own setter, every bucket hashed by name plus saveBlob,
        the field restored with the same setter - all inside one command). The
-       row is covered when the poke moves `synced` away from the host's value
-       S0 and the restore brings it back, while no legacy bucket moves. A row
-       whose poke MOVES a legacy bucket means FIELD_ROWS is wrong and is
+       row is covered when the poke moves its bucket (`synced`; `sight` for the
+       three unit-sight rows vis / sees / spotted) away from the host's value
+       S0 and the restore brings it back, while no other bucket moves. A row
+       whose poke MOVES another bucket means FIELD_ROWS is wrong and is
        printed as LEGACY-MOVED. The three `tags` rows ([7] at script tag index
        1, which no registered tag names for unit H on this ruleset) can make
        the poked battle document unparseable; such a row's saveBlob column
@@ -119,6 +120,7 @@ SDLK_K = 107                     # Options::keyBattleKneel default (repro_atom_k
 STATUS_STANDING, STATUS_TURNING = 0, 3        # src/Mod/Unit.h enum UnitStatus
 NODE_TYPE_DANGEROUS = 0x04                     # src/Savegame/Node.h Node::TYPE_DANGEROUS
 LEGACY_BUCKETS = ("terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr")
+ROW_BUCKETS = ("synced", "sight")  # a FIELD_ROWS row's own bucket: its 6th element, "synced" when absent
 HASH_PROBES = ("hashVerifyCounts", "lastHashVerify", "saveBlobUsLast", "saveBlobUsMax",
                "saveBlobVerifyUsLast", "saveBlobVerifyUsMax", "lastSeqEmitted", "lastSeqApplied",
                "desyncSeen")
@@ -129,9 +131,9 @@ def neg(b, ctx):
 
 
 # One row per delta field that no legacy bucket covers:
-# (row, class, target, field, value from `before`). Targets: "H" (unit H), "A"
+# (row, class, target, field, value from `before`[, bucket]). Targets: "H" (unit H), "A"
 # (alien A), "door" (the Lightning door tile), "node", "weapon" (A's pistol),
-# "fuse" (H2's primed grenade), "battle".
+# "fuse" (H2's primed grenade), "battle". The bucket is "synced" unless named.
 FIELD_ROWS = (
     ("unit.onTile", "unit", "H", "onTile", neg),
     ("unit.dir", "unit", "H", "dir", lambda b, c: (b + 1) % 8),
@@ -182,6 +184,14 @@ FIELD_ROWS = (
     # The seat tag the gift order ships in the delta (`seat`, BattleUnit::setCoopSeat), poked from H's seat 0
     # to 1.
     ("unit.seat", "unit", "H", "seat", lambda b, c: 1 if b == 0 else 0),
+    # Unit sight, the host's alone (the delta's `vis`, `sees`, `spotted`), in the `sight` bucket. `vis` is
+    # BattleUnit::getVisible(), which reads true for a soldier whatever the flag, so its row pokes the alien A.
+    # H's lists gain A, or lose it when they hold it.
+    ("unit.vis", "unit", "A", "vis", neg, "sight"),
+    ("unit.sees", "unit", "H", "sees",
+     lambda b, c: [x for x in b if x != A_ID] if A_ID in b else list(b) + [A_ID], "sight"),
+    ("unit.spotted", "unit", "H", "spotted",
+     lambda b, c: [x for x in b if x != A_ID] if A_ID in b else list(b) + [A_ID], "sight"),
 )
 
 
@@ -198,10 +208,10 @@ def tile_index(t, size_x, size_y):
     return t[2] * size_y * size_x + t[1] * size_x + t[0]
 
 
-def host_synced(host):
-    """S0: the host's own `synced` bucket (hash_now names it only once it exists)."""
-    r = host.cmd({"cmd": "hash_now", "buckets": ["synced"]})
-    return (r.get("h") or {}).get("synced") if r.get("ok") else None
+def host_bucket(host, name):
+    """S0: the host's own bucket `name` (hash_now names it only once it exists)."""
+    r = host.cmd({"cmd": "hash_now", "buckets": [name]})
+    return (r.get("h") or {}).get(name) if r.get("ok") else None
 
 
 def target_of(target, ctx):
@@ -298,11 +308,14 @@ def row_field_coverage(host, client, ctx):
     except AssertionError as e:
         fails.append(f"hash_now full not clean before field_coverage: {dc.short(e, 600)}")
     rows = []
-    for n, (row, cls, target, field, value_of) in enumerate(FIELD_ROWS, 1):
+    for n, row_def in enumerate(FIELD_ROWS, 1):
+        row, cls, target, field, value_of = row_def[:5]
+        bucket = row_def[5] if len(row_def) > 5 else "synced"
+        others = LEGACY_BUCKETS + tuple(k for k in ROW_BUCKETS if k != bucket)
         tgt = target_of(target, ctx)
-        s0 = host_synced(host)
+        s0 = host_bucket(host, bucket)
         peek = client.cmd(dict({"cmd": "field_poke", "class": cls, "field": field}, **tgt))
-        rec = {"n": n, "row": row, "S0": s0, "err": None}
+        rec = {"n": n, "row": row, "bucket": bucket, "S0": s0, "err": None}
         if not peek.get("ok"):
             rec["err"] = f"peek: {peek.get('error')}"
             rows.append(rec)
@@ -326,11 +339,11 @@ def row_field_coverage(host, client, ctx):
         rec.update({
             "poked": r.get("poked"), "restoredValue": r.get("restoredValue"),
             "pokeBuckets": sorted(b1),
-            "legacyMoved": [k for k in LEGACY_BUCKETS if b1.get(k) != b0.get(k)],
-            "legacyNotRestored": [k for k in LEGACY_BUCKETS if b2.get(k) != b0.get(k)],
-            "legacyAbsent": [k for k in LEGACY_BUCKETS if k not in b1],
-            "syncedInPoke": "synced" in b1,
-            "syncedPoked": b1.get("synced"), "syncedRestored": b2.get("synced"),
+            "legacyMoved": [k for k in others if b1.get(k) != b0.get(k)],
+            "legacyNotRestored": [k for k in others if b2.get(k) != b0.get(k)],
+            "legacyAbsent": [k for k in others if k not in b1],
+            "bucketInPoke": bucket in b1,
+            "bucketPoked": b1.get(bucket), "bucketRestored": b2.get(bucket),
             "saveBlob": sb_col,
             "saveBlobRestored": sb.get("restored") == sb.get("before"),
         })
@@ -347,21 +360,22 @@ def row_field_coverage(host, client, ctx):
         print(f"FIELD-ROW {rec['n']:2d} {rec['row']}:{tag} before={json.dumps(rec.get('before'))} "
               f"value={json.dumps(rec.get('value'))} poked={json.dumps(rec.get('poked'))} "
               f"restored={json.dumps(rec.get('restoredValue'))} legacyMoved={rec.get('legacyMoved')} "
-              f"legacyNotRestored={rec.get('legacyNotRestored')} syncedInPoke={rec.get('syncedInPoke')} "
-              f"S0={rec.get('S0')} syncedPoked={rec.get('syncedPoked')} syncedRestored={rec.get('syncedRestored')} "
+              f"legacyNotRestored={rec.get('legacyNotRestored')} bucket={rec.get('bucket')} "
+              f"bucketInPoke={rec.get('bucketInPoke')} S0={rec.get('S0')} bucketPoked={rec.get('bucketPoked')} "
+              f"bucketRestored={rec.get('bucketRestored')} "
               f"saveBlob={rec.get('saveBlob')} saveBlobRestored={rec.get('saveBlobRestored')} "
               f"err={rec.get('err')} errors={rec.get('errors')}", flush=True)
     ok_rows = [r for r in rows if not r.get("err")]
     print(f"EVIDENCE field_coverage: rows={len(rows)}/{len(FIELD_ROWS)} answered={len(ok_rows)} "
           f"errors={[(r['row'], r['err']) for r in rows if r.get('err')]}; "
-          f"syncedInPoke on {sum(1 for r in ok_rows if r.get('syncedInPoke'))} row(s); "
+          f"bucketInPoke on {sum(1 for r in ok_rows if r.get('bucketInPoke'))} row(s); "
           f"legacyMoved on {[r['row'] for r in ok_rows if r.get('legacyMoved')]}; "
           f"legacyNotRestored on {[r['row'] for r in ok_rows if r.get('legacyNotRestored')]}; "
           f"notRestored on {[r['row'] for r in rows if r.get('restoredValue') != r.get('before')]}; "
           f"pokeNoEffect on {[r['row'] for r in ok_rows if r.get('poked') == r.get('before')]}; "
           f"saveBlobChanged on {[r['row'] for r in ok_rows if r.get('saveBlob') == 'changed']}; "
           f"saveBlobUnserializable on {[r['row'] for r in ok_rows if r.get('saveBlob') == 'unserializable']}; "
-          f"host S0 synced={sorted({r.get('S0') for r in rows}, key=str)}; "
+          f"host S0={sorted({(r.get('bucket'), r.get('S0')) for r in rows}, key=str)}; "
           f"pokeBuckets={ok_rows[0].get('pokeBuckets') if ok_rows else None}; "
           f"fuse item {ctx['fuseItemId']} door i={ctx['doorIndex']} A type={ctx['aType']}; "
           f"hash clean after={end_clean}; notes={notes}", flush=True)
@@ -381,15 +395,16 @@ def row_field_coverage(host, client, ctx):
             why.append(f"legacy bucket(s) {r['legacyNotRestored']} not restored")
         if r.get("legacyAbsent"):
             why.append(f"legacy bucket(s) {r['legacyAbsent']} missing from the poke's buckets")
-        if not r.get("syncedInPoke"):
-            why.append("'synced' is not among the poke's buckets")
+        b = r.get("bucket")
+        if not r.get("bucketInPoke"):
+            why.append(f"'{b}' is not among the poke's buckets")
         else:
             if r.get("S0") is None:
-                why.append("host hash_now has no 'synced'")
-            if r.get("syncedPoked") == r.get("S0"):
-                why.append(f"poked synced == S0 {r.get('S0')} (field not covered)")
-            if r.get("syncedRestored") != r.get("S0"):
-                why.append(f"restored synced {r.get('syncedRestored')} != S0 {r.get('S0')}")
+                why.append(f"host hash_now has no '{b}'")
+            if r.get("bucketPoked") == r.get("S0"):
+                why.append(f"poked {b} == S0 {r.get('S0')} (field not covered)")
+            if r.get("bucketRestored") != r.get("S0"):
+                why.append(f"restored {b} {r.get('bucketRestored')} != S0 {r.get('S0')}")
         if why:
             fails.append(f"{r['row']}: " + "; ".join(why))
     if len(rows) != len(FIELD_ROWS):

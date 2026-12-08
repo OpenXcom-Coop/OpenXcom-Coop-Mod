@@ -981,6 +981,12 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false, bool strafe = 
 /// No-op in single player and off the host sim.
 void coopOnWalkStepStarted(BattleUnit* unit, bool sneak = false);
 
+/// THIN HOOK - UnitWalkBState::think(), at the end of a finished step (after vanilla's sight refresh and the
+/// reaction-fire check) and at the end of a mid-walk turn: the host sends the unit sight that step or turn changed as
+/// a `sight` ev (CoopDelta::emitSight()), so the client shows an alien appear or vanish on the same step. Sends
+/// nothing when no shown sight value changed. No-op in single player and off the host sim.
+void coopOnWalkSight(BattleUnit* unit);
+
 /// TEST-ONLY walk-sound probe. coopNoteWalkSound()
 /// records one walk-sound decision THIS machine made for @a walker - a step sound past vanilla's own visibility / screen
 /// gate (@a startVoice false) or a "start moving" voice (true), played or @a silenced; coopWalkSoundProbe() is
@@ -1096,9 +1102,8 @@ void coopNoteWalkSpot(BattleUnit* unit);
 /// Test/introspection, like the door counters: how many
 /// `spot` envelopes this machine SENT and how many it APPLIED. They are what
 /// make "both machines agree on the actor's spotted-this-turn set" a DELIVERY
-/// proof rather than a coincidence - a client runs its own
-/// TileEngine::calculateUnitsInFOV (a client suppresses only its TILE half), so
-/// it can reach the same set without any ev ever arriving. Battle-scoped: both
+/// proof rather than a coincidence - the same set also reaches the client as the
+/// delta's `spotted` field. Battle-scoped: both
 /// reset at teardown with the rest of the walk-chain bookkeeping.
 unsigned int coopSpotEvsEmitted();
 unsigned int coopSpotEvsApplied();

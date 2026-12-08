@@ -6,9 +6,9 @@ an alien no X-COM soldier sees stays hidden.
 Vanilla relights at the holder and re-runs sight with the item's glow range right after a prime or an unprime
 (BattlescapeGame BA_PRIME / BA_UNPRIME, the host's prime intent). The second player's machine receives the item's
 fuse / fuseEnabled change; its applyDelta light pre-pass counts a fuseEnabled change as a move, so it relights the
-flare where it is and re-runs the sight (connectionTCP.cpp, the pre-pass and coopClientEventSight). No stock ruleset
-has such a flare: test mod Coop_FuseFlare_Test (this directory's mods/) adds STR_COOP_FUSE_FLARE (fuseType -1,
-power 22), loaded on BOTH.
+flare where it is. It computes no sight: the host ships each changed seen-unit list and `visible` flag in the same delta
+(connectionTCP.cpp diffSight, applyDelta). No stock ruleset has such a flare: test mod Coop_FuseFlare_Test (this
+directory's mods/) adds STR_COOP_FUSE_FLARE (fuseType -1, power 22), loaded on BOTH.
 
 Fixture facts (equal in two boots): at the prime the host lights A's tile to 11 and its V lists A; a client that does
 not relight stays at 5, with V's list empty and A undrawn. At the unprime, after both are lit, the host darkens to 5

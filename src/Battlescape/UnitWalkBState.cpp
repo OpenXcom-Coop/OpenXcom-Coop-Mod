@@ -281,6 +281,7 @@ void UnitWalkBState::think()
 					return cancelCurentMove();
 				}
 			}
+			coopOnWalkSight(_unit); // coop: this step's unit sight (the refresh above and reaction spotting) leaves now (no-op in SP)
 		}
 		else if (onScreen)
 		{
@@ -528,6 +529,7 @@ void UnitWalkBState::think()
 			_unit->abortTurn(); //revert to a standing state.
 			return cancelCurentMove();
 		}
+		coopOnWalkSight(_unit); // coop: this turn's unit sight leaves now (no-op in SP)
 	}
 }
 

@@ -267,10 +267,10 @@ def main():
 
         # --- joint determinism check: hash_now {full:true} equal on both machines ---
         host_h, client_h = session.assert_hash_clean(host, client, full=True, what="t=0 joint determinism")
-        # The sweep is ten buckets: the 7 BattleHashSet members + saveBlob +
-        # revealHostile + synced. assert_hash_clean has already proved the KEY
-        # SETS are identical on both machines, so naming revealHostile and synced
-        # here is what makes the count non-vacuous.
+        # The sweep is eleven buckets: the 7 BattleHashSet members + saveBlob +
+        # revealHostile + synced + sight. assert_hash_clean has already proved the KEY
+        # SETS are identical on both machines, so naming revealHostile, synced and
+        # sight here is what makes the count non-vacuous.
         assert "revealHostile" in host_h, (
             f"hash_now full did not carry the revealHostile bucket ({sorted(host_h)}) - "
             "the hostile reveal storage was unallocated, so hash_now omitted it")
@@ -280,12 +280,12 @@ def main():
         assert "itemIdCtr" in host_h and "itemIdCtr" in client_h, (
             f"itemIdCtr bucket missing from hash_now full: "
             f"host={sorted(host_h)} client={sorted(client_h)}")
-        assert len(host_h) == 10 and "synced" in host_h, (
-            f"hash_now full returned {len(host_h)} buckets, expected 10 ({sorted(host_h)}) - "
+        assert len(host_h) == 11 and "synced" in host_h and "sight" in host_h, (
+            f"hash_now full returned {len(host_h)} buckets, expected 11 ({sorted(host_h)}) - "
             "the bucket set changed under this test")
 
         print("PASS: hash_now full=true EQUAL on both machines at t=0 "
-              f"({len(host_h)}/10 buckets incl. revealHostile, saveBlob UNMASKED over binTiles)")
+              f"({len(host_h)}/11 buckets incl. revealHostile, saveBlob UNMASKED over binTiles)")
         print("HOST   h:", json.dumps(host_h, indent=2, sort_keys=True))
         print("CLIENT h:", json.dumps(client_h, indent=2, sort_keys=True))
 

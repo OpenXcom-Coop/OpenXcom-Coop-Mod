@@ -9277,7 +9277,7 @@ const char* battleHashBucketName(int i)
 	static const char* const kNames[BATTLE_HASH_BUCKETS] =
 	{
 		"terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr",
-		"synced",
+		"synced", "sight",
 	};
 	return (i >= 0 && i < BATTLE_HASH_BUCKETS) ? kNames[i] : "?";
 }
@@ -9294,6 +9294,7 @@ std::uint64_t battleHashBucketValue(const BattleHashSet& h, int i)
 	case 5: return h.unitsStats;
 	case 6: return h.itemIdCtr;
 	case 7: return h.synced;
+	case 8: return h.sight;
 	default: return 0;
 	}
 }
@@ -9303,6 +9304,7 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 	out.terrain = out.fire = out.smoke = out.items = 0;
 	out.unitsCore = out.unitsStats = out.itemIdCtr = 0;
 	out.synced = 0;
+	out.sight = 0;
 	if (!battle)
 		return false;
 
@@ -9530,6 +9532,21 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 				y = mix(y, sid);
 		}
 		out.synced += y;
+
+		// sight: captureUnit's `vis`, `sees` and `spotted`, the lists in the unit's own order.
+		std::uint64_t v = FNV_OFFSET;
+		v = mix(v, 6);
+		v = mix(v, unit->getId());
+		v = mix(v, unit->getVisible() ? 1 : 0);
+		const std::vector<BattleUnit*>* sees = unit->getVisibleUnits();
+		v = mix(v, (std::int64_t)sees->size());
+		for (const BattleUnit* seen : *sees)
+			v = mix(v, seen ? seen->getId() : -1);
+		const std::vector<BattleUnit*>& spotted = unit->getUnitsSpottedThisTurn();
+		v = mix(v, (std::int64_t)spotted.size());
+		for (const BattleUnit* sp : spotted)
+			v = mix(v, sp ? sp->getId() : -1);
+		out.sight += v;
 	}
 
 	// synced: every node's type.

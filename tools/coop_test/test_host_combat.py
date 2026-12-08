@@ -50,7 +50,7 @@ order (the four tank rows below run on a second boot):
       The CLIENT's test-only
       battle_action death_apply_hold {on: true} before the kill command ({on: false}
       after the row) forces the race order - C's ghost has started when C2's
-      death is enqueued - in every run, and seq 22's record must say so
+      death is enqueued - in every run, and seq 24's record must say so
       (headStartedAtEnqueue true), so death_burst never passes vacuously in the
       other order.
 
@@ -318,16 +318,16 @@ OVERKILL_NONE = 0                # getOverKillDamage() after host_kill, host_stu
 DIRS_4_TO_3 = [4, 5, 6, 7, 0, 1, 2, 3]   # the drawn directions of a 7-octant pirouette from dir 4 (host_kill_death,
                                          # stun_collapse)
 PHASES_ALL = list(range(DEATH_F))        # [0, 1, 2]: every collapse frame drawn
-KILL_DEATH = {"unit": A_ID, "outcome": "dead", "instant": False, "damageType": 1}          # the death ev (seq 13)
+KILL_DEATH = {"unit": A_ID, "outcome": "dead", "instant": False, "damageType": 1}          # the death ev (seq 15)
 STUN_DEATH = {"unit": A2_ID, "outcome": "unconscious", "instant": False,
-              "damageType": 0}  # the death ev (seq 18)
+              "damageType": 0}  # the death ev (seq 20)
 DEATH_KEYS = ("unit", "outcome", "instant", "damageType")
 DEATH_SETTLE_S = 5.0             # bounded wait for the client's death ghosts to end after the chain settled
 # death_burst (6 runs identical, 26.6 s per boot)
 C_ID, C2_ID = 8, 9               # the client seat's soldiers
 BURST_C_TILE, BURST_C_DIR = (12, 26, 0), 4     # open road (H left it at host_stun)
 BURST_C2_TILE, BURST_C2_DIR = (12, 27, 0), 1   # open road
-# The evs before turn 1, traced on both machines' event_log rings and logs (2 runs identical):
+# The evs before host_kill, traced on both machines' event_log rings and logs (2 runs identical):
 #   seq 1 reveal  hostile base restate
 #   seq 2 reveal  player, the 587 VOID tiles the blob does not carry
 #   seq 3 reveal  player, the 655 tiles of the battle-entry FOV restate (it runs at the equip open, after seq 2
@@ -336,14 +336,16 @@ BURST_C2_TILE, BURST_C2_DIR = (12, 27, 0), 1   # open road
 #   seq 5 sync    equip {ready} seat 0 (host)
 #   seq 6 sync    equip {ready} seat 1 (client)
 #   seq 7 sync    equip {end} + battle.turn 1 (the offer's snapshot is turn 0)
-# so host_kill's staging reveal is seq 8, host_kill runs 9..15 (its pre-shot turn's display-only turn_start first),
-# host_stun 16..20.
-BURST_SEQ0 = 20                  # host lastSeqEmitted right before the kill command (after host_kill and host_stun)
+#   seq 8 sync    the hostile units' seen lists after turn 1 started (the host's context-less chain flush)
+# so host_kill's staging reveal is seq 9, the staging's sight change rides a `sight` ev at seq 10, host_kill runs
+# 11..17 (its pre-shot turn's display-only turn_start first), host_stun 18..22 (its staging's sight change rides its
+# melee ev).
+BURST_SEQ0 = 22                  # host lastSeqEmitted right before the kill command (after host_kill and host_stun)
 BURST_KILLED = [C_ID, C2_ID]     # kill_unit_real's answer
-BURST_EVS = [(21, "death", 0), (22, "death", 0), (23, "corpse", 0), (24, "corpse", 0)]   # host = client
-BURST_DEATHS = {21: {"unit": C_ID, "outcome": "dead", "instant": False, "damageType": 1, "front": True},
-                22: {"unit": C2_ID, "outcome": "dead", "instant": False, "damageType": 1, "front": False}}
-BURST_CORPSES = {23: {"unit": C_ID, "corpses": [101]}, 24: {"unit": C2_ID, "corpses": [102]}}
+BURST_EVS = [(23, "death", 0), (24, "death", 0), (25, "corpse", 0), (26, "corpse", 0)]   # host = client
+BURST_DEATHS = {23: {"unit": C_ID, "outcome": "dead", "instant": False, "damageType": 1, "front": True},
+                24: {"unit": C2_ID, "outcome": "dead", "instant": False, "damageType": 1, "front": False}}
+BURST_CORPSES = {25: {"unit": C_ID, "corpses": [101]}, 26: {"unit": C2_ID, "corpses": [102]}}
 DIR_FACING_3 = 3                 # a collapsed unit's final direction (the corpse ev's DEAD carrier)
 # death_burst_head_faces_3 / death_burst_head_turns (the terror boot, after death_burst)
 MIXED_TILES = ((12, 26, 0), (12, 27, 0))   # death_burst's open road tiles, free again once C and C2 died; another

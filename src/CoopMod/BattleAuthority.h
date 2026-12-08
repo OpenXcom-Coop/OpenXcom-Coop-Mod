@@ -550,8 +550,8 @@ bool coopUnitVisibleHere(const BattleUnit* u);
 /// coop (the PvP model's per-side fog): does
 /// @a faction's side see @a u now? FACTION_HOSTILE only, while a human seat commands it (gm2 / gm3): on the HOST the
 /// union of that side's live units' own visible lists (vanilla's TileEngine::calculateUnitsInFOV keeps them there); on
-/// a CLIENT the list the host's last envelope carried as `seen` (CoopEmit::sendEv), its own lists until the first
-/// one arrives. False for every other faction and outside an active co-op battle. PRESENTATION-ONLY (coopUnitVisibleHere()'s
+/// a CLIENT the list the host's last envelope carried as `seen` (CoopEmit::sendEv), the host-sent lists (the delta)
+/// until the first one arrives. False for every other faction and outside an active co-op battle. PRESENTATION-ONLY (coopUnitVisibleHere()'s
 /// non-player branch and coopHumanKnowsTarget() read it): never a sim, serializer or hash read; in no hash
 /// bucket.
 bool coopSideSeesUnit(int faction, const BattleUnit* u);

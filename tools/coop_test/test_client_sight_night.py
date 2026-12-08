@@ -5,11 +5,12 @@ no X-COM soldier sees stays hidden.
 
 Vanilla refreshes sight around a unit right after its step's light (UnitWalkBState :249-:250, radius 2) and around an
 item right after its light moves (TileEngine::itemDrop :5213-:5214, the item's glow range). The second player's
-machine recomputes the same light (applyDelta step (8b) / (8c)) and then refreshes sight at the same place and radius
-(connectionTCP.cpp coopClientEventSight), besides the actor's own sight.
+machine recomputes the same light (applyDelta step (8b) / (8c)) and computes no sight: the host ships each changed
+seen-unit list and `visible` flag in an event's delta (a step's change in a `sight` ev right after the step, a landing's
+in the throw's) (connectionTCP.cpp diffSight, applyDelta).
 
-Fixture facts (equal in two boots): after B walks east the host drops A from V's list; a client without the step
-refresh keeps it. After the flare lands on F_N the host's V sees A; a client without the item refresh does not, its
+Fixture facts (equal in two boots): after B walks east the host drops A from V's list; a client that neither computes
+sight nor receives the host's keeps it. After the flare lands on F_N the host's V sees A; such a client does not, its
 thrower does not either, and A stays undrawn there.
 
 ONE classic co-op NIGHT boot (lobby key 46641, user dirs client_sight_night_host / client_sight_night_client):
@@ -40,8 +41,8 @@ Rows, in order (every row runs after a failure):
   Every row: <row>-common (hash_now full: every bucket EQUAL; event_state.desyncSeen false on both; 0 new crash files).
 "vis(gc)" = A's battle_state units[].visible; "list(gc, U)" = U's units[].visibleUnits.
 
-A client without the step and item refreshes fails walk_away-list and flare_land-list; every other cell passes.
-With them, every cell passes.
+A client that neither computes sight nor receives the host's fails walk_away-list and flare_land-list; every other cell
+passes. With the host's sight, every cell passes.
 
 Each row prints one "EVIDENCE <row>:" line, one PASS / FAIL line per cell and "ROW <row>: PASS|FAIL". A bring-up
 failure prints ONE "CAPTURE boot:" line and fails every row "boot". No skip, no second boot, no other fixture; exit 0
