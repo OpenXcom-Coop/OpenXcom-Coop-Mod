@@ -145,9 +145,12 @@ covers the shared SDL 1.2 dependencies.
   each pull request.
 - The co-op test harness drives two real game instances from Python. See
   [tools/coop_test/README.md](tools/coop_test/README.md).
-- Add player-facing changes to the `[Unreleased]` section of
-  [CHANGELOG.md](CHANGELOG.md). A release is cut by pushing a `v<version>` tag,
-  and the release notes come from that version's section.
+- Add each player-facing change as a new release note file in
+  [changelog.d/](changelog.d/README.md), one file per pull request, and do not
+  edit [CHANGELOG.md](CHANGELOG.md). To cut a release, run
+  `py -3 tools/release/build_changelog.py --version <version>`, merge its
+  result to `main`, then push the `v<version>` tag. The release notes come from
+  that version's section of CHANGELOG.md.
 
 ## Credits and license
 

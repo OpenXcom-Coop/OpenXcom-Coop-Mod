@@ -1,9 +1,12 @@
 # Changelog
 
-User-facing release notes for OpenXcom Coop Mod. The release pipeline reads the
-`## [<version>]` section matching a pushed `v<version>` tag and uses it as the
-GitHub release body, so add a section here (and merge it to `main`) before you
-tag a release. Nightlies use auto-generated notes and do not read this file.
+User-facing release notes for OpenXcom Coop Mod. Each pull request adds its
+release note as a new file in [changelog.d/](changelog.d/README.md) and does
+not edit this file. To cut a release, run
+`py -3 tools/release/build_changelog.py --version <version>`: it folds those
+files into a new `## [<version>]` section here. Merge that to `main`, then push
+the `v<version>` tag. The release pipeline publishes that section as the GitHub
+release body. Nightlies use auto-generated notes and do not read this file.
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
