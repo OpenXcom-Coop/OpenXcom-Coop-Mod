@@ -890,9 +890,17 @@ bool computeSaveBlobHash(SavedBattleGame* battle, std::uint64_t& out, std::strin
 Json::Value equipEndGearRecords(SavedBattleGame* save);
 int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& records);
 
+/// Logs the running game's report header (build, mods, options) and session (co-op role, mode, top
+/// screen, battle mission and turn) as one line each, whenever either changed since the last call.
+/// A crash report, written on the next launch, reads the crashed session's last lines from its
+/// log. Called on every screen push and pop (Game). Never throws.
+void noteReportContext(Game* game);
+
 /// Minimal desync diagnostic bundle - a zip with
-/// desync-info.json (bucket/expect/got/seq/kind + timestamp) and a best-
-/// effort tail of openxcom.log, written to
+/// desync-info.json (the header every report shares: schema, report, generated,
+/// build, active mods, option values and session, read from the running game; plus a
+/// `desync` object: bucket/expect/got/seq/kind/role) and a best-effort tail of
+/// openxcom.log, home folders and IP addresses scrubbed from every text member, written to
 /// <user folder>/desync-reports/desync-<timestamp>.zip. Small by design: this
 /// writer holds no GitHub-issue-prefill UI, crash-marker handling or forced-save
 /// capture. Best-effort:
@@ -903,7 +911,7 @@ int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& reco
 /// zip as saveBlob-client.yaml.
 /// coop: @a role ("client" | "host") names the machine in desync-info.json and the document member
 /// (`saveBlob-<role>.yaml`); a non-empty @a peerBundlePath (the host's copy of the second player's report path) rides
-/// desync-info.json as `peerBundlePath`. The defaults keep the second player's existing call unchanged.
+/// desync-info.json as `desync.peerBundlePath`. The defaults keep the second player's existing call unchanged.
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
 	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string());
@@ -942,6 +950,11 @@ bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const
 void declineCrashMarker(const std::string& markerPath);
 /// NEVER on a crashlog: record its .dmp basename in the seen ledger (no zip).
 void markCrashlogSeenPath(const std::string& dmpPath);
+/// Called once at startup, before the new session's log replaces openxcom.log (Options::init).
+/// When a crash is waiting to be reported, moves openxcom.log (the crashed session's own log, on
+/// the first launch after the crash) to <user folder>/crash-session-<dump name>.log, where the
+/// crash report reads it, and deletes any other kept log. Never throws.
+void keepCrashedSessionLog();
 
 } // namespace SharedEcon
 
