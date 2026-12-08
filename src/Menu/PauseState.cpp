@@ -169,7 +169,7 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 		_btnAbandon->setText(tr("STR_SAVE_AND_ABANDON_GAME"));
 	}
 
-	// coop: PRD-08 - hide Load whenever local loads are forbidden right now (any
+	// coop: hide Load whenever local loads are forbidden right now (any
 	// live coop session, host included). Outside a live session the button follows
 	// the normal/ironman rules above.
 	if (!_game->getCoopMod()->localLoadsAllowed())
@@ -207,7 +207,7 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 	// condition (!isCoopSession && !host) also fired for a coop-static client
 	// during the brief window where isCoopSession reads false, re-exposing local
 	// load/save to a client. Gating on localSavesAllowed() (which is false for a
-	// client) plus !host keeps the host's Load hidden (its policy is PRD-08) and
+	// client) plus !host keeps the host's Load hidden and
 	// preserves solo behavior exactly.
 	if (_game->getCoopMod()->localSavesAllowed() && _game->getCoopMod()->getServerOwner() == false && !coopIronmanWorld(_game->getSavedGame())) // coop
 	{
@@ -320,7 +320,7 @@ void PauseState::btnCoopClick(Action *)
 void PauseState::init()
 {
 
-	// coop: PRD-08 - hide Load whenever local loads are forbidden right now (any
+	// coop: hide Load whenever local loads are forbidden right now (any
 	// live coop session, host included).
 	if (!_game->getCoopMod()->localLoadsAllowed())
 	{

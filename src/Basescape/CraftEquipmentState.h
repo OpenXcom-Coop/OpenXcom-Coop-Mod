@@ -68,7 +68,7 @@ private:
 	int _displayedCrew;
 	int _displayedSpaceUsed;
 	int _displayedSpaceAvailable;
-	/// SHARED (PRD-J09 GAP-5): suppress the host-authoritative equip routing during
+	/// SHARED: suppress the host-authoritative equip routing during
 	/// multi-step LOCAL loops (template load, alt-management inventory prep) whose
 	/// intermediate steps assume the base/craft mutate locally between calls.
 	bool _localBatch;
@@ -78,7 +78,7 @@ private:
 	/// refresh can re-find it after an earlier craft leaves the base.
 	int _craftId;
 	std::string _craftType;
-	/// SHARED (PRD-J09 GAP-5): route a base<->craft item move through craft_equip
+	/// SHARED: route a base<->craft item move through craft_equip
 	/// (absolute desired-on-craft count) instead of mutating this replica's stores.
 	void submitSharedCraftEquip(const RuleItem* item, int signedChange);
 	/// Refreshes player-scoped crew/capacity figures shown in Separate campaigns.
@@ -138,7 +138,7 @@ public:
 	void btnLoadClick(Action *action);
 	/// Handler for clicking the Save button.
 	void btnSaveClick(Action *action);
-	/// Harness (PRD-J09 GAP-5): drive the real store-move path for one item.
+	/// Harness: drive the real store-move path for one item.
 	bool harnessMove(const std::string& itemType, int change);
 	/// Harness: open the craft inventory screen ("Equip craft > ... > Inventory").
 	void harnessInventory();

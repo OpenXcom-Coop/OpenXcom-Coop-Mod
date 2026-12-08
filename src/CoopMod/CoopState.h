@@ -38,7 +38,7 @@ class GeoscapeState;
  * Only the codes that participate in the campaign-wait lifecycle (and the two
  * save/load wait dialogs) are named here so far; the remaining placeholder
  * codes scattered through the coop states are still raw literals pending a
- * future documentation pass (out of scope for PRD-01).
+ * future documentation pass.
  */
 enum CoopDialogCode {
 	COOP_DLG_CLIENT_LOAD_WAIT = 52, // client "loading" wait
@@ -61,7 +61,7 @@ enum CoopDialogCode {
 	// client: the campaign debriefing's OK waits for the host's post-battle world
 	// (connectionTCP::coopDebriefOk). Closes once the client leaves for its geoscape.
 	COOP_DLG_CAMPAIGN_RETURN    = 74,
-	COOP_DLG_SHARED_FAIL       = 556, // PRD-J10: the host rejected a SHARED command
+	COOP_DLG_SHARED_FAIL       = 556, // The host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
@@ -93,7 +93,7 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
-	// PRD-11 C13: retry bookkeeping for the client load-wait dialog (52). When
+	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.
 	int _loadRetries = 0;
@@ -225,7 +225,7 @@ class CoopDesyncNoticeState : public State
 
 // coop: the next-launch crash reporter's consent dialog.
 /**
- * PRD-I5: next-launch crash-report consent dialog. Raised once over the main menu
+ * Next-launch crash-report consent dialog. Raised once over the main menu
  * when crash-pending.json names a dump + log that still exist. Three outcomes:
  *  - BUNDLE:  zip the crash artifacts (SharedEcon::bundleCrashReportFromMarker),
  *             which deletes the marker and raises the CoopDesyncNoticeState result;

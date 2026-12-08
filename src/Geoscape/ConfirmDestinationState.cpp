@@ -69,9 +69,9 @@ ConfirmDestinationState::ConfirmDestinationState(std::vector<Craft*> crafts, Tar
 	if (_crafts.size() == 1)
 	{
 		transferAvailable = (Options::canTransferCraftsWhileAirborne && base != 0 && base != _crafts.front()->getBase() && _crafts.front()->arePilotsOnboard(_game->getMod()));
-		// PRD-J08 SHARED: airborne craft transfer mutates two bases directly and
-		// is not one of the J08 craft-order commands - hide it (the base
-		// Transfer screen, which rides the J05 "transfer" command, covers it).
+		// SHARED: airborne craft transfer mutates two bases directly and
+		// is not one of the craft-order commands - hide it (the base
+		// Transfer screen, which rides the "transfer" command, covers it).
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			transferAvailable = false;
@@ -364,7 +364,7 @@ void ConfirmDestinationState::btnOkClick(Action *)
 		}
 	}
 
-	// PRD-J08 SHARED: launch/retarget are commands to the host - nothing is
+	// SHARED: launch/retarget are commands to the host - nothing is
 	// mutated locally. The pre-checks above stay as the initiator's immediate
 	// UX; the host re-validates the same vanilla rules on the live world and
 	// applies orders in arrival order (last-command-wins). A fresh waypoint

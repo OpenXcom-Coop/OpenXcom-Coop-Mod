@@ -254,7 +254,7 @@ DogfightState::DogfightState(GeoscapeState *state, Craft *craft, Ufo *ufo, bool 
 	_delayedRecolorDone(false), _isReplicaView(false), _locallyVisible(true), _ufoStance(0)
 {
 	_screen = false;
-	// PRD-DF01: on a SHARED replica this window renders a host-simulated fight from
+	// On a SHARED replica this window renders a host-simulated fight from
 	// the df_state stream and never runs the sim body (see update()). The host owns
 	// every dogfight; a replica never has a non-replica instance and vice versa.
 	_isReplicaView = _game->getCoopMod() && _game->getCoopMod()->isSharedReplica();
@@ -523,7 +523,7 @@ DogfightState::DogfightState(GeoscapeState *state, Craft *craft, Ufo *ufo, bool 
 	_btnUfo->copy(_window);
 	_btnUfo->onMouseClick((ActionHandler)&DogfightState::btnUfoClick);
 
-	// Playtest B6/dogfight: track which stance button is drawn inverted so a
+	// Track which stance button is drawn inverted so a
 	// df_state-driven stance change can move the highlight itself. On the HOST,
 	// setGroup(&_mode) above already inverted the initial _mode button. On a REPLICA
 	// there is no group (host-authoritative display), so seed that initial invert by
@@ -534,7 +534,7 @@ DogfightState::DogfightState(GeoscapeState *state, Craft *craft, Ufo *ufo, bool 
 	_txtDistance->setText("640");
 	updateOceanIndicator();
 
-	// PRD-DF02: route through _statusBase so the synced UFO-stance marker composes on
+	// Route through _statusBase so the synced UFO-stance marker composes on
 	// top (refreshStatus) and the streamed statusText stays marker-free.
 	_statusBase = _ufoIsAttacking ? tr("STR_AGGRESSIVE_ATTACK") : tr("STR_STANDOFF");
 	refreshStatus();
@@ -795,7 +795,7 @@ void DogfightState::think()
 		update();
 		_craftDamageAnimTimer->think(this, 0);
 	}
-	// PRD-DF01: on a SHARED replica this auto-end heuristic reads replica craft state
+	// On a SHARED replica this auto-end heuristic reads replica craft state
 	// (isInDogfight / getDestination) that the host's sim owns - the window's
 	// lifecycle is instead driven by df_open/df_close (host membership). Skip it.
 	if (!_isReplicaView && (!_ufoIsAttacking || _ufo->getStatus() == Ufo::LANDED))
@@ -942,7 +942,7 @@ void DogfightState::animate()
 		drawProjectile(cwp);
 	}
 
-	// PRD-DF02: keep the synced UFO-stance marker current. On the host, refresh from
+	// Keep the synced UFO-stance marker current. On the host, refresh from
 	// the live UFO; on a replica _ufoStance is adopted from df_state (applyFrame).
 	if (!_isReplicaView && _ufo)
 		_ufoStance = _ufo->getHuntBehavior();
@@ -986,15 +986,15 @@ void DogfightState::animate()
  */
 void DogfightState::update()
 {
-	++_updateCount; // test instrumentation (PRD-J08)
+	++_updateCount; // test instrumentation
 
-	// PRD-DF01 SHARED replica: render-only. The freshest df_state frame was already
+	// SHARED replica: render-only. The freshest df_state frame was already
 	// adopted by the transport (applyFrame, at df_state consume time); here we only
 	// re-render. The ENTIRE sim body below - Ufo/Craft mutation, every RNG site,
 	// projectile movement, end detection, retaliation + score - is the HOST's alone.
-	// Because handleDogfightExperience() (GAP-7 pilot XP) and _craft->setDestination
-	// / returnToBase (GAP-8 _dest + waypoints) both live in that body, a replica
-	// never reaches them: both gaps close for free. Window lifecycle + world outcome
+	// Because handleDogfightExperience() (pilot XP) and _craft->setDestination
+	// / returnToBase (_dest + waypoints) both live in that body, a replica
+	// never reaches them, so neither can diverge. Window lifecycle + world outcome
 	// arrive out-of-band (df_open/df_close membership + the shared position snapshot).
 	if (_isReplicaView)
 	{
@@ -1678,7 +1678,7 @@ void DogfightState::update()
 				AlienRace *race = _game->getMod()->getAlienRace(_ufo->getAlienRace());
 				AlienMission *mission = _ufo->getMission();
 				mission->ufoShotDown(*_ufo);
-				// PRD-J08: on a SHARED replica this dogfight runs against replica
+				// On a SHARED replica this dogfight runs against replica
 				// data; mission consequences (retaliation roll + spawn) are
 				// HOST-authoritative and are rolled by the host when it applies
 				// the reported dogfight_result - never here (a replica-side roll
@@ -1755,7 +1755,7 @@ void DogfightState::update()
 						}
 					}
 				}
-				} // end of the SHARED-replica retaliation fence (PRD-J08)
+				} // end of the SHARED-replica retaliation fence
 			}
 
 			if (_ufo->isDestroyed())
@@ -2100,7 +2100,7 @@ void DogfightState::setStatus(const std::string &status)
 }
 
 /**
- * PRD-DF02: re-compose the status line. The synced UFO attack-mode marker (the UFO's
+ * Re-compose the status line. The synced UFO attack-mode marker (the UFO's
  * hunt posture, carried in df_state as ufoStance) is appended to the base status so
  * every player sees the same marker; the base (marker-free) string is what the host
  * streams. huntBehavior 1 = kamikaze/aggressive posture -> shown; 0 = normal -> clean.
@@ -2115,7 +2115,7 @@ void DogfightState::refreshStatus()
 }
 
 /**
- * PRD-DF02 REPLICA: emit a df_cmd on the reliable FIFO shared_cmd lane. The host
+ * REPLICA: emit a df_cmd on the reliable FIFO shared_cmd lane. The host
  * validates membership (epoch guard) and applies it to the authoritative sim in
  * receive-order; the result surfaces to every replica on the next df_state frame.
  */
@@ -2132,7 +2132,7 @@ void DogfightState::emitDfCmd(const std::string& action, int arg)
 }
 
 /**
- * PRD-DF02 (HOST): apply a replicated stance command. Sets the _mode button group and
+ * HOST: apply a replicated stance command. Sets the _mode button group and
  * runs the vanilla Press body (the same side effects as an actual mouse press:
  * reload intervals, _targetDist, _end). Visibility-independent (unlike the
  * Simulate*LeftPress lane) so a host-minimized window still obeys a client command.
@@ -2174,7 +2174,7 @@ void DogfightState::hostApplyStance(int stanceIdx)
 }
 
 /**
- * PRD-DF02 (HOST): apply a replicated weapon toggle (same body as weaponClick, by index).
+ * HOST: apply a replicated weapon toggle (same body as weaponClick, by index).
  */
 void DogfightState::hostToggleWeapon(int idx)
 {
@@ -2190,7 +2190,7 @@ void DogfightState::hostToggleWeapon(int idx)
 }
 
 /**
- * PRD-DF02 (HOST): apply a replicated self-destruct toggle (defenseless craft only;
+ * HOST: apply a replicated self-destruct toggle (defenseless craft only;
  * mirrors the btnMinimizeClick self-destruct branch, minus the local button redraw).
  */
 void DogfightState::hostSelfDestruct()
@@ -2201,7 +2201,7 @@ void DogfightState::hostSelfDestruct()
 }
 
 /**
- * PRD-DF02: the UFO's synced attack posture for the harness. On the host, read the
+ * The UFO's synced attack posture for the harness. On the host, read the
  * live UFO (authoritative); on a replica, return the value adopted from df_state, so a
  * host/replica parity assertion actually proves the value travelled over the wire.
  */
@@ -2212,7 +2212,7 @@ int DogfightState::harnessUfoStance() const
 }
 
 /**
- * PRD-DF02: harness-only weapon toggle by index, routed through the same role lane the
+ * Harness-only weapon toggle by index, routed through the same role lane the
  * UI uses (weaponClick needs a widget sender the harness cannot synthesize).
  */
 void DogfightState::harnessToggleWeapon(int idx)
@@ -2244,14 +2244,14 @@ void DogfightState::btnMinimizeClick(Action *)
 		int offset = _game->getMod()->getInterface("dogfight")->getElement("minimizeButtonDummy")->TFTDMode ? 1 : 0;
 		int color = _selfDestructPressed ? DAMAGE_MIN : DAMAGE_MAX;
 		_btnMinimize->drawRect(1 + offset, 1, _btnMinimize->getWidth() - 2 - offset, _btnMinimize->getHeight() - 2, _colors[color]);
-		// PRD-DF02 REPLICA: self-destruct is authoritative - emit df_cmd so the host
+		// REPLICA: self-destruct is authoritative - emit df_cmd so the host
 		// toggles its own _selfDestructPressed (the toggle above is the optimistic echo).
 		if (_isReplicaView)
 			emitDfCmd("selfDestruct");
 		return;
 	}
 
-	// PRD-DF02 REPLICA: minimize is per-machine VIEW state (README #6): minimize
+	// REPLICA: minimize is per-machine VIEW state: minimize
 	// freely and locally. It never drives the world clock (the host's authoritative
 	// hostAnyOpen does, 4) and never touches the host-owned sim (no shield write).
 	// Separate: only this seat sees its own craft's fight, and the host holds an
@@ -2969,7 +2969,7 @@ void DogfightState::endDogfight()
 {
 	if (_endDogfight)
 		return;
-	// PRD-DF01: the J08 initiator-reports-result path is gone. The host simulates
+	// The old initiator-reports-result path is gone. The host simulates
 	// every SHARED dogfight (host instance) and mutates its own authoritative world
 	// here / in update(); a replica reaches endDogfight() only to drop its
 	// render-only window (its update() never rolled anything). No result is
@@ -3059,7 +3059,7 @@ void DogfightState::awardExperienceToPilots()
 }
 
 /**
- * PRD-DF03 GAP-7 (HOST): apply a deterministic dogfight-XP award to this fight's crew.
+ * HOST: apply a deterministic dogfight-XP award to this fight's crew.
  * The vanilla harness ruleset defines no craft pilots and no dogfightExperience, so the
  * real awardExperienceToPilots() RNG path awards nothing; this applies the SAME
  * authoritative mutation (currentStats + the daily dogfight-XP cache) to the soldiers
@@ -3067,7 +3067,7 @@ void DogfightState::awardExperienceToPilots()
  * roster stream then carries it to every replica identically (Soldier::save serializes
  * both currentStats and dailyDogfightExperienceCache), while a replica never runs this
  * (its update() early-returns before awardExperienceToPilots) - which is exactly the
- * GAP-7 fix. Returns the crew soldier ids that were awarded.
+ * pilot-XP fix. Returns the crew soldier ids that were awarded.
  */
 std::vector<int> DogfightState::harnessAwardPilotXp(int firingDelta, int reactionsDelta, int braveryDelta)
 {
@@ -3092,7 +3092,7 @@ std::vector<int> DogfightState::harnessAwardPilotXp(int firingDelta, int reactio
 	return touched;
 }
 
-// PRD-DF01: which mode-button the group pointer currently selects, as a small
+// Which mode-button the group pointer currently selects, as a small
 // wire enum (0 standoff / 1 cautious / 2 standard / 3 aggressive / 4 disengage).
 int DogfightState::modeIndex() const
 {
@@ -3103,7 +3103,7 @@ int DogfightState::modeIndex() const
 	return 0; // standoff (default)
 }
 
-// Playtest B6: which stance button is currently drawn inverted (highlighted). Post-
+// Which stance button is currently drawn inverted (highlighted). Post-
 // fix this tracks the synced stance; a divergence from modeIndex() is the desync.
 int DogfightState::highlightIndex() const
 {
@@ -3125,7 +3125,7 @@ int DogfightState::harnessLitStanceCount() const
 }
 
 /**
- * PRD-DF01 (HOST): serialize this fight's per-tick render state into ONE df_state
+ * HOST: serialize this fight's per-tick render state into ONE df_state
  * frame (the README schema). Read-only over the host's own DogfightState - it
  * mutates nothing and touches no funds. The replica reconstructs the visible fight
  * from this + the static-per-fight fields its own ctor already derived from the
@@ -3148,7 +3148,7 @@ void DogfightState::buildStateFrame(Json::Value& frame) const
 	frame["hitFrame"] = _ufo ? _ufo->getHitFrame() : 0;
 	frame["animatingHit"] = _animatingHit;
 	frame["craftDamageColor"] = _currentCraftDamageColor;
-	// PRD-DF02: synced UFO attack-mode marker (the UFO's hunt posture, 0=normal /
+	// Synced UFO attack-mode marker (the UFO's hunt posture, 0=normal /
 	// 1=kamikaze-aggressive) so every player renders the same marker.
 	frame["ufoStance"] = _ufo ? _ufo->getHuntBehavior() : 0;
 	frame["statusText"] = _statusBase; // marker-free base; the replica re-adds the marker
@@ -3196,7 +3196,7 @@ void DogfightState::buildStateFrame(Json::Value& frame) const
 }
 
 /**
- * PRD-DF01 (REPLICA): adopt a host df_state frame. Sets the render-driving state
+ * REPLICA: adopt a host df_state frame. Sets the render-driving state
  * the animate()/drawUfo()/drawProjectile() helpers read, plus the UFO render bits
  * (shield/hitFrame) and craft ammo the geo snapshot does not carry, and rebuilds
  * the projectile draw set. Never mutates the shared world beyond those local
@@ -3252,7 +3252,7 @@ void DogfightState::applyFrame(const Json::Value& frame)
 	default: newMode = _btnStandoff;   break;
 	}
 	_mode = newMode;
-	// Playtest B6: the ImageButton radio highlight is a persistent invert() that
+	// The ImageButton radio highlight is a persistent invert() that
 	// mousePress moves on a real click - but a replica adopts the host's stance
 	// through here, never mousePress. So only the group POINTER (_mode) moved and the
 	// highlight stayed on the old button: two buttons looked lit and the next real
@@ -3284,7 +3284,7 @@ void DogfightState::applyFrame(const Json::Value& frame)
 	_ufoBlobSize = frame.get("ufoBlobSize", _ufoBlobSize).asInt();
 	_animatingHit = frame.get("animatingHit", false).asBool();
 	_currentCraftDamageColor = frame.get("craftDamageColor", _currentCraftDamageColor).asInt();
-	// PRD-DF02: adopt the host's synced UFO attack posture (rendered by refreshStatus).
+	// Adopt the host's synced UFO attack posture (rendered by refreshStatus).
 	_ufoStance = frame.get("ufoStance", _ufoStance).asInt();
 
 	if (_ufo)
@@ -3301,7 +3301,7 @@ void DogfightState::applyFrame(const Json::Value& frame)
 	{
 		if (we.isArray() && (Json::ArrayIndex)i < we.size())
 		{
-			// PRD-DF02: adopt the host's authoritative weapon-enabled state AND recolor
+			// Adopt the host's authoritative weapon-enabled state AND recolor
 			// the icon on a change (recolor() is a relative offset, so only on change) -
 			// a replica's weapon icon follows the host here (a click only
 			// sends weaponToggle, with no local flip); this also makes
@@ -3331,7 +3331,7 @@ void DogfightState::applyFrame(const Json::Value& frame)
 
 	if (frame.isMember("statusText"))
 	{
-		// PRD-DF02: adopt the host's marker-free base status; refreshStatus() (below)
+		// Adopt the host's marker-free base status; refreshStatus() (below)
 		// re-composes the synced UFO-stance marker on top, locally.
 		_statusBase = frame["statusText"].asString();
 	}

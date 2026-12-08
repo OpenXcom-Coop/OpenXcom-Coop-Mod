@@ -176,10 +176,10 @@ void BaseNameState::btnOkClick(Action *)
 			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
 
 			// campaign flow: ship the freshly built world to the host so its
-			// "all players placed bases" gate can open (F2); on a resume or
-			// rejoin this also reports us loaded (F3/F4; stray acks with no
+			// "all players placed bases" gate can open; on a resume or
+			// rejoin this also reports us loaded (stray acks with no
 			// waiting dialog are ignored). Then hold with frozen time until
-			// the host resumes the campaign (D5).
+			// the host resumes the campaign.
 			if (connectionTCP::session.lobbyMode != 0)
 			{
 				if (_game->getCoopMod()->isSeparateCampaign())
@@ -204,10 +204,10 @@ void BaseNameState::btnOkClick(Action *)
 		}
 
 		// new-campaign flow: the host holds here until every player's world
-		// blob has arrived (F2)
+		// blob has arrived
 		if (_game->getCoopMod()->getCoopStatic() == true && _first && _game->getCoopMod()->getServerOwner() == true && connectionTCP::session.lobbyMode == 1)
 		{
-			// PRD-J02: in SHARED the host neither waits for client base blobs nor
+			// In SHARED the host neither waits for client base blobs nor
 			// pushes a dialog here. A dialog would block the geoscape init that
 			// finalizes the world (month advance + start-of-game maintenance);
 			// GeoscapeState::init streams the SETTLED world and holds in

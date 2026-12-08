@@ -60,7 +60,7 @@ private:
 	size_t _vanillaCategories;
 	size_t _sel;
 	int _total, _pQty, _cQty, _aQty;
-	/// PRD-J10: live refresh when a peer's shared_apply moves either base.
+	/// Live refresh when a peer's shared_apply moves either base.
 	SharedEcon::ScreenRefresh _sharedRefresh;
 	SharedEcon::SelectionBinder _sharedSel; // coop
 	friend class SharedEcon::SelectionBinder; // coop
@@ -101,11 +101,11 @@ public:
 	void completeTransfer();
 	/// Builds the pending-transfer list and serializes it for coop sync.
 	void createPendingTransfers();
-	/// COOP SHARED (PRD-J05): emit the intra-world base->base "transfer" shared_cmd
+	/// COOP SHARED: emit the intra-world base->base "transfer" shared_cmd
 	/// from the current selection and mutate NOTHING locally. The host validates
 	/// space + funds, creates the Transfers on the destination, and broadcasts.
 	bool submitSharedTransfer(); // coop: true = this screen waits for the host's answer
-	/// Test-harness hook (PRD-J05): set the transfer amount for ITEM <itemType> to
+	/// Test-harness hook: set the transfer amount for ITEM <itemType> to
 	/// <count> then submit the SHARED transfer. Returns false if no matching row.
 	bool harnessTransferItem(const std::string& itemType, int count);
 	void harnessSelectRow(size_t row) { _sel = row; } // coop: test hook row select

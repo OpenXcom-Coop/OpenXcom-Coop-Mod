@@ -126,7 +126,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 
 	_txtTitle->setAlign(ALIGN_CENTER);
 	_txtTitle->setBig();
-	// PRD-J01: show the campaign economy model read-only beside the HOST title.
+	// Show the campaign economy model read-only beside the HOST title.
 	std::string hostTitle = tr("HOST");
 	if (_game->getSavedGame() && _game->getSavedGame()->isCoopSave())
 	{
@@ -528,7 +528,7 @@ void HostMenu::cbxRegionChange(Action*)
 void HostMenu::hostTCPGame(Action* action)
 {
 
-	// Solo campaigns can never be hosted as co-op (flow-redesign D1):
+	// Solo campaigns can never be hosted as co-op:
 	// co-op campaigns are created from the New Game menu or resumed from a
 	// co-op save. One-off battles (no countries) are unaffected.
 	if (_game->getSavedGame()
@@ -541,7 +541,7 @@ void HostMenu::hostTCPGame(Action* action)
 
 	// Legacy-save migration: the synthesized roster leaves the host slot
 	// blank (pre-redesign saves carry no host name). Whoever re-hosts the
-	// migrated save claims the slot - from then on D4 locks it as usual.
+	// migrated save claims the slot - from then on the lock applies as usual.
 	if (_game->getCoopMod()->inCoopCampaignContext()
 		&& !_game->getSavedGame()->getCoopPlayers().empty()
 		&& _game->getSavedGame()->getCoopPlayers()[0].empty())
@@ -552,7 +552,7 @@ void HostMenu::hostTCPGame(Action* action)
 		Log(LOG_INFO) << "[coop-migrate] locked legacy roster host slot to '" << players[0] << "'";
 	}
 
-	// the host identity is locked to the save (D4): a different local player
+	// the host identity is locked to the save: a different local player
 	// name may never host this campaign
 	if (_game->getCoopMod()->inCoopCampaignContext()
 		&& !_game->getSavedGame()->getCoopPlayers().empty()
@@ -884,7 +884,7 @@ void HostMenu::btnCancelClick(Action*)
 {
 	// campaign flow: leaving the host window abandons the (paused, not yet
 	// running) co-op session - back to the main menu, never into the world
-	// without the other players (D5). Derived from the SAVE, not lobbyMode:
+	// without the other players. Derived from the SAVE, not lobbyMode:
 	// the disconnect cleanup can reset lobbyMode (disconnect -> cancel path).
 	if (_game->getCoopMod()->inCoopCampaignContext())
 	{

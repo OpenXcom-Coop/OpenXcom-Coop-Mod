@@ -1,11 +1,11 @@
-"""PRD-J08: SHARED shared craft command, interception + dogfights.
+"""SHARED shared craft command, interception + dogfights.
 
 A SHARED campaign is one host-authoritative world: ANY player commands ANY
-craft. Orders ride the J03 shared_cmd protocol (craft_launch / craft_retarget /
+craft. Orders ride the shared_cmd protocol (craft_launch / craft_retarget /
 craft_return / craft_patrol); the host validates the vanilla fuel/crew/status
 rules against the live world and applies them in ARRIVAL order
 (last-command-wins). Replica craft positions/status/fuel flow through the
-shared:true position snapshot. Dogfights (PRD-DF01, superseding the J08 initiator
+shared:true position snapshot. Dogfights (replacing the old initiator
 model): the HOST simulates EVERY dogfight and BOTH machines open a window - the
 host's is the sim, the client's is a render-only replica fed by the per-tick
 df_state stream (membership via df_open). The outcome the host mutates into its
@@ -23,13 +23,13 @@ own world reaches the client via the geo position snapshot.
           and fuel visible on the replica (snapshot fuel/damage sync).
   DOGFIGHT client launches at a seeded nearby UFO -> the HOST opens its own
           DogfightState (vanilla Lane 2), df_open makes the client open a
-          render-only replica -> the HOST drives the fight aggressive (DF01
-          replica buttons are inert) -> crash (status+crashId) identical on
+          render-only replica -> the HOST drives the fight aggressive (the host
+          is the sim authority) -> crash (status+crashId) identical on
           both; craft damage synced.
 
 Scaffolding note: spawn_craft (the Avenger used for the dogfight) mutates one
 machine's world directly, so it is called on BOTH machines - deterministic and
-id-lock-step, the same give_items/add_base precedent from J05. spawn_ufo runs
+id-lock-step, the same give_items/add_base precedent as the economy tests. spawn_ufo runs
 on the HOST only; the shared snapshot materializes the UFO on the replica.
 
 Run:  python tools/coop_test/test_shared_craft.py
@@ -230,7 +230,7 @@ def main():
               "fuel identical on replica")
 
         # ================================================================
-        # 5) DOGFIGHT (PRD-DF01): client engages a seeded UFO; the HOST sims it
+        # 5) DOGFIGHT: client engages a seeded UFO; the HOST sims it
         #    and BOTH machines open a window (client = render-only replica); the
         #    crash lands identically on both.
         # ================================================================
@@ -275,7 +275,7 @@ def main():
 
         _poll_both(host, client, "ufo launch parity", _at_ufo, timeout=45)
 
-        # PRD-DF01: the host simulates the dogfight and BOTH machines open a
+        # The host simulates the dogfight and BOTH machines open a
         # window (host = the sim, client = a render-only replica via df_open).
         deadline = time.time() + 120
         opened = False
@@ -294,8 +294,8 @@ def main():
         # (independent of geo speed), and a slow clock keeps the host's craft
         # from burning through its fuel while it fights.
 
-        # PRD-DF01: the HOST is the sim authority and drives the fight; the
-        # client's replica buttons are inert (DF02 wires df_cmd).
+        # The HOST is the sim authority and drives the fight; the
+        # client's replica buttons only send df_cmd requests to it.
         host.ok({"cmd": "dogfight_action", "action": "aggressive"})
 
         # crash lands on the HOST (authoritative), then mirrors to the client.
@@ -336,7 +336,7 @@ def main():
         print(f"PASS dogfight: UFO crashed (crashId {uh['crashId']}) identically "
               f"on both; craft damage synced ({ch['damage']})")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

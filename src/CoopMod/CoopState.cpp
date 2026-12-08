@@ -40,7 +40,7 @@
 #include "../Engine/CrossPlatform.h" // coop: CoopDesyncNoticeState's OPEN FOLDER / REPORT ON GITHUB
 #include "CoopState.h"
 #include "CoopConnectFailure.h"
-#include "SharedEcon.h" // PRD-I5: crash-report bundle handlers
+#include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateResearchModeWarningState.h"
 
 #include "../Basescape/BasescapeState.h"
@@ -147,7 +147,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
-		// PRD-J10: the host's rejection reason is a full sentence (a translated
+		// The host's rejection reason is a full sentence (a translated
 		// STR_ id or a raw validator message), so give the title room to wrap
 		// instead of the standard one-liner strip.
 		_window = new Window(this, 216, 160, x, 20, POPUP_BOTH);
@@ -239,7 +239,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
 
-		// PRD-11 C13: fresh load-wait dialog, clear any stale busy signal so the
+		// Fresh load-wait dialog, clear any stale busy signal so the
 		// first host reply drives the retry state machine cleanly.
 		connectionTCP::loadProgressBusy = false;
 	}
@@ -255,7 +255,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// PRD-J10: THE single SHARED command-rejection dialog. Every J05-J08 failure
+	// THE single SHARED command-rejection dialog. Every command failure
 	// path reaches this through SharedEcon::showFail, on the replica (from
 	// shared_fail) and on the host (its own command failing validation). The text is
 	// the host validator's reason, already translated by showFail - same
@@ -396,7 +396,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// refused by a join gate (roster / duplicate name, flow-redesign F3)
+	// refused by a join gate (roster / duplicate name)
 	if (state == 63)
 	{
 		_txtTitle->setSmall();
@@ -408,8 +408,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// Host waits on a peer: resuming players finishing their load (flow-redesign
-	// F3) and a mid-session drop waiting for a reconnect (F4/D5) are the SAME
+	// Host waits on a peer: resuming players finishing their load
+	// and a mid-session drop waiting for a reconnect are the SAME
 	// dialog - see COOP_DLG_WAIT_PLAYERS. Wording comes from waitingTitle(), so
 	// it follows the peer instead of the push site; the shared host-wait block
 	// below does the rest.
@@ -419,7 +419,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// non-host player finished early (base placed / world loaded) and holds
-	// with frozen time until the host resumes the campaign (D5)
+	// with frozen time until the host resumes the campaign
 	if (state == COOP_DLG_CLIENT_HOLD || state == COOP_DLG_CLIENT_RESUME_HOLD)
 	{
 		_txtTitle->setSmall();
@@ -442,7 +442,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::session.consumeCampaignBegun();
 	}
 
-	// the host identity is locked to the save (D4)
+	// the host identity is locked to the save
 	if (state == 66)
 	{
 		std::string owner = "its creator";
@@ -457,7 +457,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// solo campaigns can never be hosted as co-op (flow-redesign D1)
+	// solo campaigns can never be hosted as co-op
 	if (state == 61)
 	{
 		_txtTitle->setSmall();
@@ -468,7 +468,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// new-campaign base building: host waits until every player has placed
-	// a base; the button turns into RESUME when they have (flow-redesign F2)
+	// a base; the button turns into RESUME when they have
 	if (state == COOP_DLG_WAIT_BASES)
 	{
 		_btnBack->setText("BEGIN");
@@ -1258,7 +1258,7 @@ void CoopState::think()
 
 		lastUpdate = now;
 
-		// PRD-11 C13: bounded retry when the host replies "busy" to the client's
+		// Bounded retry when the host replies "busy" to the client's
 		// request_load_progress. Without this the load-wait dialog (52) hangs
 		// forever (no timeout). On the busy signal, wait ~2s then re-send; after
 		// a bounded number of retries, fall back to the disconnect error UX.
@@ -1433,7 +1433,7 @@ void CoopState::previous(Action *)
 		&& _game->getSavedGame()->getSeparateCampaign().haveDifferentFactions();
 
 	// The host clicked RESUME on a waiting dialog: release every non-host
-	// player from their "waiting for players" hold (D5).
+	// player from their "waiting for players" hold.
 	if (isHostWaitDialog(global_state))
 	{
 		connectionTCP::session.sessionLive();
@@ -1477,7 +1477,7 @@ void CoopState::previous(Action *)
 	}
 
 	// disconnect
-	// PRD-11 C13: COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
+	// COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
 	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state)
@@ -1516,7 +1516,7 @@ void CoopState::previous(Action *)
 	{
 		_game->setState(new GoToMainMenuState(false));
 	}
-	// PRD-06 C5: CANCEL on the host "saving..." wait dialog. The user asked for
+	// CANCEL on the host "saving..." wait dialog. The user asked for
 	// a save - honour it NOW with whatever client blob is currently in the store
 	// (same staleness guarantee autosaves already have), then disarm so a late
 	// client blob can't rewrite a possibly-different world.
@@ -2173,7 +2173,7 @@ void CoopDesyncNoticeState::btnReportClick(Action *)
 	}
 }
 
-// ---- CoopCrashPromptState (PRD-I5) ------------------------------------------
+// ---- CoopCrashPromptState ------------------------------------------
 // coop: the next-launch crash reporter's consent dialog.
 
 int CoopCrashPromptState::s_raiseCount = 0;

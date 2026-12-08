@@ -301,7 +301,7 @@ std::vector<const SchemaStep*> buildChain(int from, int target)
 	return chain;
 }
 
-// Framework ingestion (PRD 6.1): decode the host + every client world into the
+// Framework ingestion: decode the host + every client world into the
 // SaveSet according to the detected variant. Never routes through SavedGame.
 void ingestSaveSet(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& in, const std::string& fileName)
 {
@@ -388,7 +388,7 @@ void ingestSaveSet(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& i
 	}
 }
 
-// Emit (PRD 6.1): re-embed every client world as a base64 coopClientSaves entry,
+// Emit: re-embed every client world as a base64 coopClientSaves entry,
 // then serialize the host stream. Encoding is confined here so future steps
 // transform nested worlds automatically.
 std::string emitHostStream(SaveSet& set)
@@ -412,7 +412,7 @@ std::string emitHostStream(SaveSet& set)
 	return set.host.emit();
 }
 
-// Post-flight (PRD 7): re-parse the emitted stream and assert the upgraded shape.
+// Post-flight: re-parse the emitted stream and assert the upgraded shape.
 bool postflightVerify(const std::string& stream, std::string& why)
 {
 	try
@@ -675,7 +675,7 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 	// SHARED and PvP.
 	d.target = schemaForMode(true, header["coopCampaignType"].readVal<int>(0), d.gamemode);
 
-	// Detector v2.3 (PRD 3.1): a save is CO-OP iff a POSITIVE signal holds. There is
+	// Detector v2.3: a save is CO-OP iff a POSITIVE signal holds. There is
 	// no ambiguous/weak tier and no bare coop_gamemode/saveID rule - the fork build
 	// wrote those (and random per-object ids) into pure solo saves too. Anything with
 	// no positive signal is Solo and must load untouched. Order matters.

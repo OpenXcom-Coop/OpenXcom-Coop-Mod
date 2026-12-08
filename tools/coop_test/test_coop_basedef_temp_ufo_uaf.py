@@ -5,7 +5,7 @@ stashes the attacking retaliation UFO in the file-scope global `temp_ufo` and
 DEFERS the coop base-defense through a host<->client handshake. The UFO is freed
 during that window (retaliation cleanup / despawn), so GeoscapeState::
 startCoopMission dereferences a dangling pointer -> access violation. See
-GeoscapeState.cpp:169 / :6009 / :565 and .agents/repro/coop-basedef-uaf/.
+GeoscapeState.cpp:169 / :6009 / :565.
 
 Scenario: host resumes the fixture coop save (a retaliation is inbound to a base),
 the registered client joins, then time advances until the base defense fires.

@@ -341,7 +341,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	header.tryRead("ironman", _ironman);
 	header.tryRead("coop", _coop);
 	header.tryRead("coopPlayers", _coopPlayers);
-	// PRD-J01: SHARED/SEPARATE economy model (int). Beside coop; SEPARATE default.
+	// SHARED/SEPARATE economy model (int). Beside coop; SEPARATE default.
 	{
 		int coopCampaignTypeInt = 0;
 		header.tryRead("coopCampaignType", coopCampaignTypeInt);
@@ -634,7 +634,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	for (size_t i = 0; i < _bases.size(); ++i)
 		_bases[i]->finishLoading(reader["bases"][i], this);
 
-	// Playtest B4: split any soldier still left unowned (999) between the two seats,
+	// Split any soldier still left unowned (999) between the two seats,
 	// so a SHARED save - including one created before the ownership split existed - is
 	// not left with the whole roster co-owned in battle. No-op outside SHARED.
 	migrateSharedSoldierOwnership();
@@ -843,7 +843,7 @@ void SavedGame::addFinishedResearchSimple(const RuleResearch* research)
 /**
  * Loads a saved game's contents from a YAML file.
 /**
- * Playtest B4: give every still-unowned soldier (ownerPlayerId 999) a seat, so a
+ * Give every still-unowned soldier (ownerPlayerId 999) a seat, so a
  * SHARED battle splits control by owner instead of leaving the whole roster
  * host-controlled / co-owned. Deterministic by soldier id so the host and every
  * replica agree; a no-op outside SHARED and for soldiers already owned (hires, or a
@@ -886,7 +886,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	header.tryRead("ironman", _ironman);
 	header.tryRead("coop", _coop);
 	header.tryRead("coopPlayers", _coopPlayers);
-	// PRD-J01: SHARED/SEPARATE economy model (int). Beside coop; SEPARATE default.
+	// SHARED/SEPARATE economy model (int). Beside coop; SEPARATE default.
 	{
 		int coopCampaignTypeInt = 0;
 		header.tryRead("coopCampaignType", coopCampaignTypeInt);
@@ -990,7 +990,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	// coop
 	// Default to 0 first: a solo/legacy save has no saveID key, and tryRead
 	// leaves the global untouched on a miss - which would let a prior coop
-	// session's saveID leak into this loaded game (fixes C1 on the load side).
+	// session's saveID leak into this loaded game.
 	connectionTCP::saveID = 0;
 	reader.tryRead("saveID", connectionTCP::saveID);
 	reader.tryRead("coop_gamemode", connectionTCP::_coopGamemode);
@@ -1283,7 +1283,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	for (size_t i = 0; i < _bases.size(); ++i)
 		_bases[i]->finishLoading(reader["bases"][i], this);
 
-	// Playtest B4: split any soldier still left unowned (999) between the two seats,
+	// Split any soldier still left unowned (999) between the two seats,
 	// so a SHARED save - including one created before the ownership split existed - is
 	// not left with the whole roster co-owned in battle. No-op outside SHARED.
 	migrateSharedSoldierOwnership();
@@ -1531,7 +1531,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	// Schema stamp: every save (the host .sav AND every embedded client blob, which
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
-	// See src/Savegame/Upgrade/ and PRD save-upgrader.md.
+	// See src/Savegame/Upgrade/.
 	headerWriter.write("saveSchema", saveSchemaStamp(*this));
 	_time->save(headerWriter["time"]);
 	// coop: a preview battle (the Ufopaedia craft deployment, the base preview) is not part of the world - vanilla never
@@ -1561,7 +1561,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	{
 		headerWriter.write("coop", _coop);
 		headerWriter.write("coopPlayers", _coopPlayers);
-		// PRD-J01: economy model beside coop (int); mirror of the load read.
+		// Economy model beside coop (int); mirror of the load read.
 		headerWriter.write("coopCampaignType", static_cast<int>(_campaignType));
 	}
 
@@ -1576,7 +1576,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	// coop
 	// Only a coop save carries a saveID; a solo save must not (the load gate
 	// throws on !_coop && saveID != 0). Same condition as the "coop" header
-	// marker above, so the two can never disagree (fixes C1).
+	// marker above, so the two can never disagree.
 	if (_coop)
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", connectionTCP::_coopGamemode);
@@ -1785,7 +1785,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 
 }
 
-// coop (PvP P4): build a minimal "no_bases" client stub blob for a gm2 alien
+// coop (PvP): build a minimal "no_bases" client stub blob for a gm2 alien
 // client whose own world never reaches the host. Mirrors saveCoopToMemory's
 // two-doc shape (so the save-list/loader classify it identically) and copies the
 // campaign identity scalars faithfully, with three deliberate differences:
@@ -1815,7 +1815,7 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 	headerWriter.write("build", git_sha);
 	headerWriter.write("saveSchema", saveSchemaStamp(*this));
 	_time->save(headerWriter["time"]);
-	// P4: the stub is a pure GEOSCAPE world - never a battle. A mid-battle resume
+	// The stub is a pure GEOSCAPE world - never a battle. A mid-battle resume
 	// loads this stub as its phase-one geoscape and streams the real battle on top
 	// in phase two (SEND_FILE_CLIENT_SAVE), so the stub carries no battleGame (nor
 	// its header markers). Emitting the battle here made the client's phase-one
@@ -1848,7 +1848,7 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", connectionTCP::_coopGamemode);
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
-	// P4: literal true - the client that loads this stub must run in no_bases
+	// Literal true - the client that loads this stub must run in no_bases
 	// mode. We do NOT read/flip the process-global connectionTCP::no_bases.
 	writer.write("no_bases", true);
 
@@ -1887,11 +1887,11 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 	saveVector(writer, _countries, "countries", mod->getScriptGlobal());
 	saveVector(writer, _regions, "regions");
 
-	// P4: skip the base-validation guard entirely (a no_bases stub has no placed
+	// Skip the base-validation guard entirely (a no_bases stub has no placed
 	// base by design) and emit exactly ONE minimal unplaced/unnamed EMPTY base -
 	// the native no_bases geoscape shape - instead of this host's real bases, so
 	// the client never inherits the host's PLACED, NAMED bases (the duplicate-base
-	// / base-identity leak this P4 removes). The default Base ctor yields lon/lat 0
+	// / base-identity leak this stub removes). The default Base ctor yields lon/lat 0
 	// and an empty name, so it can never be mistaken for a placed base and carries
 	// no soldiers, crafts or facilities. The empty roster is safe precisely because
 	// the stub is battle-free (see the header note): a mid-battle resume never runs
@@ -1954,7 +1954,7 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 	writer.write("customRuleCraftDeployments", _customRuleCraftDeployments);
 	_alienStrategy->save(writer["alienStrategy"]);
 
-	// P4: empty deadSoldiers - no host roster of any kind leaks into the stub.
+	// Empty deadSoldiers - no host roster of any kind leaks into the stub.
 
 	for (int j = 0; j < Options::oxceMaxEquipmentLayoutTemplates; ++j)
 	{
@@ -1995,7 +1995,7 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 	for (const auto& optionInfo : Options::getOptionInfo())
 		optionInfo.save(optionsWriter);
 
-	// P4: no battleGame - the stub is geoscape-only (see the header note above).
+	// No battleGame - the stub is geoscape-only (see the header note above).
 	_scriptValues.save(writer.toBase(), mod->getScriptGlobal());
 
 	// concatenate header + separator + body (identical framing to saveCoopToMemory)
@@ -2031,7 +2031,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	// Schema stamp: every save (the host .sav AND every embedded client blob, which
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
-	// See src/Savegame/Upgrade/ and PRD save-upgrader.md.
+	// See src/Savegame/Upgrade/.
 	headerWriter.write("saveSchema", saveSchemaStamp(*this));
 	_time->save(headerWriter["time"]);
 	if (_battleGame != 0)
@@ -2057,7 +2057,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	{
 		headerWriter.write("coop", _coop);
 		headerWriter.write("coopPlayers", _coopPlayers);
-		// PRD-J01: economy model beside coop (int); mirror of the load read.
+		// Economy model beside coop (int); mirror of the load read.
 		headerWriter.write("coopCampaignType", static_cast<int>(_campaignType));
 	}
 
@@ -2115,7 +2115,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	// coop
 	// Only a coop save carries a saveID; a solo save must not (the load gate
 	// throws on !_coop && saveID != 0). Same condition as the "coop" header
-	// marker above, so the two can never disagree (fixes C1).
+	// marker above, so the two can never disagree.
 	if (_coop)
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", connectionTCP::_coopGamemode);
@@ -2130,13 +2130,13 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 		// Blob identity comes from the locked roster (host at [0], clients after),
 		// NOT from reverse-parsing map keys: each client's world lives under
 		// pvpHostWorldKey(name) at the current saveID (the store keeps one entry per
-		// client and the saveID is stable within a session - see PRD-04). This
+		// client and the saveID is stable within a session). This
 		// removes the fragile filename find/substr + lexicographic-id selection
-		// that could pick the wrong blob (S8). Keyed by exact name, so player
+		// that could pick the wrong blob. Keyed by exact name, so player
 		// "Bob" can never collide with "Super_Bob".
 		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
 		std::vector<std::pair<std::string, const std::string*>> toEmbed; // (key, blob)
-		// PvP P4: stubs generated below must OUTLIVE toEmbed (which stores const
+		// PvP: stubs generated below must OUTLIVE toEmbed (which stores const
 		// std::string*). A deque never reallocates its elements, so every &back()
 		// stays valid; a std::vector could move them and dangle. Grows at most
 		// once per gm2 client.
@@ -2151,7 +2151,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 				toEmbed.emplace_back(connectionTCP::pvpHostWorldKey(_coopPlayers[i]), blob);
 			else if (connectionTCP::_coopGamemode == 2)
 			{
-				// PvP P4: the gm2 alien client has no host-side world blob (its own
+				// PvP: the gm2 alien client has no host-side world blob (its own
 				// coopFilesClient world never reaches the host). Embed a minimal
 				// no_bases stub so a later rejoin restores its native shape without
 				// leaking host bases/roster. buildCoopStub touches no coop map, so
@@ -2586,7 +2586,7 @@ void SavedGame::setFunds(int64_t funds)
  * for a single local transaction but WRONG for a SHARED replica adopting the
  * host's authoritative funds once per shared_apply: the host reached that value
  * through many gross income AND expenditure events, so net-inference on the
- * replica drifts the Graphs->Finance series (GAP-9). The SHARED apply layer calls
+ * replica drifts the Graphs->Finance series. The SHARED apply layer calls
  * this and then copies the host's authoritative _incomes/_expenditures tails
  * verbatim, keeping the replica's series exactly the host's. A SEPARATE apply
  * uses the same raw adoption while a temporary player context routes the value

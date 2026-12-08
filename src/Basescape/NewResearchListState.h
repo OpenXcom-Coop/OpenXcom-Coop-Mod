@@ -59,7 +59,7 @@ private:
 	void onToggleProjectStatus(Action *action);
 	void onOpenTechTreeViewer(Action *action);
 	std::vector<RuleResearch *> _projects;
-	/// Playtest B2: the "NEW RESEARCH PROJECTS" list must live-sync so a peer's (or
+	/// The "NEW RESEARCH PROJECTS" list must live-sync so a peer's (or
 	/// this player's just-submitted) res_start drops the topic from the list, rather
 	/// than leaving it clickable -> a duplicate start the host rejects with
 	/// STR_RESEARCH_NOT_AVAILABLE. No-op unless SHARED campaign.
@@ -84,7 +84,7 @@ public:
 	void fillProjectList(bool markAllAsSeen);
 	/// Initializes the state.
 	void init() override;
-	/// Playtest B2: consume a peer's shared_apply and rebuild the list live.
+	/// Consume a peer's shared_apply and rebuild the list live.
 	void think() override;
 	/// Test automation: the topic names currently listed as startable.
 	std::vector<std::string> harnessProjectNames() const;

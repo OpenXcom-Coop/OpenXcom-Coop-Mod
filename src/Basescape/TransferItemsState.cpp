@@ -313,7 +313,7 @@ void TransferItemsState::init()
 
 	touchComponentsRefresh();
 
-	// PRD-J10: rows, quantities and the destination column are constructor
+	// Rows, quantities and the destination column are constructor
 	// snapshots of BOTH bases, so this screen binds base-agnostically (null base =
 	// every apply is relevant) rather than filtering to one index. The post-battle
 	// (debriefing) variant keeps its own lifecycle.
@@ -333,7 +333,7 @@ void TransferItemsState::think()
 	State::think();
 
 	if (SharedEcon::xferScreenShouldClose(_game, _baseFrom, _baseTo, _debriefingState != 0)) { _game->popState(); _game->popState(); return; } // coop: answered - itself + TransferBaseState
-	// PRD-J10: pop-and-rebuild - the constructor is this screen's refresh. Both
+	// Pop-and-rebuild - the constructor is this screen's refresh. Both
 	// bases must still exist; if either went away there is nothing to transfer
 	// between, so just leave.
 	if (_sharedRefresh.consume())
@@ -737,7 +737,7 @@ void TransferItemsState::createPendingTransfers()
 }
 
 /**
- * COOP SHARED (PRD-J05): emit the intra-world base->base "transfer" shared_cmd from
+ * COOP SHARED: emit the intra-world base->base "transfer" shared_cmd from
  * the current selection. Mutates NOTHING locally - the host validates space +
  * funds, creates the destination Transfers, and broadcasts shared_apply (which
  * reconstructs them on every replica, and later delivers via transfer_arrived).
@@ -859,7 +859,7 @@ bool TransferItemsState::submitSharedTransfer()
 }
 
 /**
- * Test-harness hook (PRD-J05): transfer <count> of ITEM <itemType> A->B via the
+ * Test-harness hook: transfer <count> of ITEM <itemType> A->B via the
  * SHARED submission path. Returns false if no matching row.
  */
 bool TransferItemsState::harnessTransferItem(const std::string& itemType, int count)

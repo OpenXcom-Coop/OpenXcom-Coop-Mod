@@ -77,18 +77,18 @@ MAX_BUDGET = 900.0
 # the geoscape clock (month_run), or carry a documented clock-race flake
 # (ufo_notice, manufacture, commerce). Run concurrently with the parallel lanes
 # their assertions go soft under CPU contention, so they run one-at-a-time on
-# slot 0 instead. The A/B flake-parity validation (see the session report) is
+# slot 0 instead. An A/B flake-parity run is
 # what promotes a family here: any test that flakes only at K>1 gets added.
 #
-# NOTE the two "joint_*" families named in the original audit were renamed
-# SHARED long ago (see MEMORY: joint->shared 2026-07-21); the live tests are
+# NOTE the two "joint_*" families were renamed
+# SHARED long ago; the live tests are
 # test_shared_disconnect / test_shared_resync.
 #
 # NOT pinned wholesale: ~21 tests import geo.skip_realtime (mostly short
 # geoscape/dogfight checks that skip only a few seconds and tolerate contention).
 # Pinning all of them would make slot 0 the long pole and gut the speedup. The
 # A/B batch measures parity and promotes the ones that actually need it; the
-# candidate list (skip_realtime users) is recorded in the session report.
+# candidates are the skip_realtime users.
 PINNED = frozenset((
     "test_parallel_soak",
     "test_parallel_speed_skew",
@@ -100,8 +100,8 @@ PINNED = frozenset((
     "test_ufo_notice",
     "test_shared_manufacture",
     "test_shared_commerce",
-    "test_shared_disconnect",   # audit's test_joint_disconnect (renamed)
-    "test_shared_resync",       # audit's test_joint_resync (renamed)
+    "test_shared_disconnect",   # was test_joint_disconnect
+    "test_shared_resync",       # was test_joint_resync
 ))
 
 # Ports are ephemeral now, so there is no port-band ceiling on K. The default

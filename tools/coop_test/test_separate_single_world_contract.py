@@ -191,7 +191,7 @@ def main():
     checksum_stamp = geoscape.split("SharedEcon::attachWorldChecksum", 1)[0]
     assert "isSharedCampaign()" in checksum_stamp[-300:]
     assert "isSeparateCampaign()" in checksum_stamp[-300:]
-    settled_start = geoscape.split("PRD-J02: host-authoritative campaign start", 1)[1].split(
+    settled_start = geoscape.split("Host-authoritative campaign start", 1)[1].split(
         "void GeoscapeState::think", 1)[0]
     assert "isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()" in settled_start
     assert "streamSharedWorldToClient();" in settled_start
@@ -217,7 +217,7 @@ def main():
     assert "getPlayerIncomeShare" not in monthly
     assert "getSavedGame()->getCountryFunding()" in monthly
     settled_start = source("src/Geoscape/GeoscapeState.cpp").split(
-        "PRD-J02: host-authoritative campaign start", 1)[1].split(
+        "Host-authoritative campaign start", 1)[1].split(
         "void GeoscapeState::think", 1)[0]
     assert "if (_game->getCoopMod()->isSharedCampaign())" in settled_start
     assert "new CoopState(COOP_DLG_WAIT_PLAYERS)" in settled_start

@@ -1,14 +1,14 @@
-"""PRD-DF03 GAP-7 (shared/replicated dogfights): pilot dogfight XP is HOST-
+"""Shared dogfights: pilot dogfight XP is HOST-
 authoritative - it lands on the authoritative host Soldier and rides the
 host->replica roster stream, EQUAL on both machines. Replicas never award it.
 
-HISTORICAL BUG (GAP-7, the pre-DF01 J08 initiator model): the CLIENT simulated
+HISTORICAL BUG (the old initiator model): the CLIENT simulated
 its own craft's dogfight locally and ran awardExperienceToPilots() against ITS
 OWN (replica/guest) Soldier copy. So dogfight XP accrued replica-locally and
 diverged from - or never reached - the authoritative host Soldier. Two players
 watching "the same" fight ended up with different pilot stats.
 
-THE FIX (DF01): the HOST simulates every SHARED dogfight; awardExperienceToPilots()
+THE FIX: the HOST simulates every SHARED dogfight; awardExperienceToPilots()
 runs ONLY host-side, on the authoritative Soldier. A replica's DogfightState::
 update() early-returns before any sim/award code, so a replica NEVER awards. The
 awarded stats (currentStats + the daily dogfight-XP cache, both serialized by
@@ -28,7 +28,7 @@ Harness note: the vanilla test ruleset defines no craft `pilots` and no
 `dogfightExperience`, so the real awardExperienceToPilots() RNG path awards
 nothing. award_dogfight_xp applies the SAME authoritative mutation host-side
 (DogfightState::harnessAwardPilotXp) so the propagation invariant - which is the
-whole of GAP-7 - is testable without a modded ruleset.
+whole of the bug - is testable without a modded ruleset.
 
 Run:  python tools/coop_test/test_shared_dogfight_xp.py
 """
@@ -164,7 +164,7 @@ def main():
         r = client.cmd({"cmd": "award_dogfight_xp", "craft_id": avenger_id,
                         "ufo_id": ufo_id, "firing": FIRING_DELTA})
         assert not r.get("ok") and "host-only" in r.get("error", ""), (
-            f"PRD-DF03 GAP-7 FAILED: a replica was allowed to award dogfight XP: {r}")
+            f"FAILED: a replica was allowed to award dogfight XP: {r}")
         print("PASS replica refused award_dogfight_xp (replicas never award XP)")
 
         # HOST awards dogfight XP to the fight's crew (the authoritative Soldier).
@@ -178,7 +178,7 @@ def main():
         # BEFORE the world streams, the replica is UNCHANGED - it did not award locally
         # (a stat-only change does not trip the count checksum, so nothing auto-syncs).
         assert _sol(client, pilot_id)["firing"] == base_fire, (
-            "PRD-DF03 GAP-7 FAILED: the replica's pilot firing changed with no host "
+            "FAILED: the replica's pilot firing changed with no host "
             "world stream - a replica must never award XP locally "
             f"(client firing={_sol(client, pilot_id)['firing']}, baseline={base_fire})")
         print("PASS host awarded XP; replica UNCHANGED before the world stream "
@@ -198,14 +198,14 @@ def main():
         cs = _sol(client, pilot_id)
         hs = _sol(host, pilot_id)
         assert cs["firing"] == hs["firing"] == want_fire, (
-            "PRD-DF03 GAP-7 FAILED: pilot firing did not converge host==client after "
+            "FAILED: pilot firing did not converge host==client after "
             f"the roster stream (host={hs['firing']} client={cs['firing']} want={want_fire})")
         assert cs["dogfightXp"] == hs["dogfightXp"] == want_xp, (
-            "PRD-DF03 GAP-7 FAILED: dogfight-XP cache did not converge "
+            "FAILED: dogfight-XP cache did not converge "
             f"(host={hs['dogfightXp']} client={cs['dogfightXp']} want={want_xp})")
         assert cs["reactions"] == hs["reactions"] and cs["bravery"] == hs["bravery"], \
             "pilot reactions/bravery diverged after the stream"
-        print(f"PASS GAP-7 CLOSED: pilot {pilot_id} dogfight XP is EQUAL on both "
+        print(f"PASS: pilot {pilot_id} dogfight XP is EQUAL on both "
               f"(firing={want_fire}, dogfightXp={want_xp}) on the authoritative host "
               "Soldier - it rode the host->replica roster stream, not a local award")
 
@@ -224,7 +224,7 @@ def main():
             time.sleep(0.15)
 
         js.finish()
-        print("ALL SHARED DOGFIGHT XP (GAP-7) TESTS PASSED")
+        print("ALL SHARED DOGFIGHT XP TESTS PASSED")
     finally:
         js.shutdown()
 
