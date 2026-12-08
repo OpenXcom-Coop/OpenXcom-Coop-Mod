@@ -55,7 +55,7 @@ private:
 	int _aliensSold;
 	int64_t _total;
 	bool _doNotReset, _threeButtons;
-	/// PRD-J10: live refresh when another player's shared_apply moves this base.
+	/// Live refresh when another player's shared_apply moves this base.
 	SharedEcon::ScreenRefresh _sharedRefresh;
 	SharedEcon::SelectionBinder _sharedSel; // coop
 	friend class SharedEcon::SelectionBinder; // coop
@@ -111,7 +111,7 @@ public:
 	void decreaseByValue(int change);
 	/// Updates the quantity-strings of the selected alien.
 	void updateStrings();
-	/// Test-harness hook (PRD-J05): set the removal quantity for alien <alienType>
+	/// Test-harness hook: set the removal quantity for alien <alienType>
 	/// to <count> then run the real deal handler (SHARED -> emits a "containment"
 	/// shared_cmd; @a sell chooses sell-vs-execute). Returns false if no matching
 	/// alien row. Main thread only.

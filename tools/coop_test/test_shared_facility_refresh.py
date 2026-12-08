@@ -1,4 +1,4 @@
-"""Playtest B1: an open "build facilities" popup must refresh the base screen
+"""An open "build facilities" popup must refresh the base screen
 behind it when the OTHER player's facility build lands.
 
 The BuildFacilitiesState list is a small popup; the BasescapeState it covers
@@ -126,7 +126,7 @@ def main():
         assert s1["top"] == "build_facilities", \
             f"popup gone/crashed after apply: top={s1['top']}"
         assert s1["funds"] != funds_text0, \
-            "funds header behind the popup STILL showing the pre-build value (B1)"
+            "funds header behind the popup STILL showing the pre-build value"
         assert _digits(s1["funds"]) == str(f1), \
             f"refreshed header '{s1['funds']}' does not reflect new funds {f1}"
         assert client.cmd({"cmd": "ping"}).get("pong"), "client unresponsive after refresh"

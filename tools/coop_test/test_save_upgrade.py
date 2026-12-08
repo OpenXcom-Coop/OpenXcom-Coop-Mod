@@ -10,7 +10,7 @@ detect -> preflight -> transform -> emit -> post-flight path.
 The in-game LOAD of an upgraded save (which does need a real, loadable save) and
 the load-gate dialog are covered by test_save_upgrade_flow.py.
 
-Covers (PRD save-upgrader.md 9):
+Covers:
 - detector classification: dual / dual+saveID / embed / sidecar / solo / current
   / unknown-future / malformed
 - disk-less self-test (runSelfTest)
@@ -418,7 +418,7 @@ def main():
         sh, sb = two_docs(outp("sidecar_host.sav"))
         assert "coopClientSaves" not in sb, "sidecar migration must emit no blob"
         assert any(b["name"] == "ClientBase" and b["ownerplayername"] == "Carol" for b in sb["bases"])
-        # the read-only sidecar .data is never modified/deleted (PRD 5)
+        # the read-only sidecar .data is never modified/deleted
         assert os.path.exists(os.path.join(xcom1, synth.sidecar_data_name())), "sidecar .data must be left intact"
         print("PASS sidecar recovery: host_<id>_<name>.data imported, source file left intact")
 

@@ -41,7 +41,7 @@
 #include "../Ufopaedia/Ufopaedia.h"
 #include <algorithm>
 #include "../Engine/Unicode.h"
-#include "../CoopMod/SharedEcon.h" // coop (PRD-J09 GAP-5b)
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
@@ -676,7 +676,7 @@ void CraftArmorState::lstSoldiersClick(Action *action)
 			{
 				if (save->getMonthsPassed() != -1)
 				{
-					// SHARED (PRD-J09 GAP-5b): the base stores are shared +
+					// SHARED: the base stores are shared +
 					// host-authoritative - route the armor change as an absolute
 					// end-state via soldier_armor instead of moving the store items
 					// on this replica (which drifts chkItems from the host).
@@ -769,7 +769,7 @@ void CraftArmorState::btnDeequipAllArmorClick(Action *action)
 				row++;
 				continue;
 			}
-			// SHARED (PRD-J09 GAP-5b): route each soldier's armor reset through the
+			// SHARED: route each soldier's armor reset through the
 			// shared host-authoritative path; the replica mutates nothing. Each
 			// soldier is an INDEPENDENT absolute end-state (its own default armor),
 			// so a per-soldier command has no ordering dependency - no local batch.
@@ -819,7 +819,7 @@ void CraftArmorState::btnDeequipCraftArmorClick(Action *action)
 				row++;
 				continue;
 			}
-			// SHARED (PRD-J09 GAP-5b): route through the shared host-authoritative
+			// SHARED: route through the shared host-authoritative
 			// path (see btnDeequipAllArmorClick); the replica mutates nothing.
 			if (_game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 			{

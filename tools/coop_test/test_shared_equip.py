@@ -1,15 +1,15 @@
-"""PRD-J09 GAP-5: a client equipping a craft at the BASE screen must be
+"""a client equipping a craft at the BASE screen must be
 host-authoritative, so base stores never drift from the host.
 
-J09 reused the battle Inventory sync and explicitly deferred the pre-battle
+The shared battle reused the battle Inventory sync and left out the pre-battle
 base-screen equip: a replica loading items onto a craft from base stores runs
 CraftEquipmentState::moveRightByValue unconditionally, which does
 `_base->getStorageItems()->removeItem(item, change)` on the replica with no
-shared_cmd. Base storage total is exactly what the GAP-4 checksum sums
+shared_cmd. Base storage total is exactly what the checksum sums
 (chkItems = every base's ItemContainer::getTotalQuantity(); the craft's own
 item container is NOT counted), so moving items base->craft drops chkItems on
 the machine that did it. On a replica that means silent drift from the host -
-which, now that GAP-4 makes it visible, trips a recurring auto-resync (which
+which, now that the world checksum makes it visible, trips a recurring auto-resync (which
 reverts the client's equip) instead of persisting.
 
 THE FIX routes the base-screen equip through a new host-authoritative
@@ -26,7 +26,7 @@ worlds move together.
   NO DRIFT        base stores stay identical on both machines (world equality +
                   chkItems), and NO auto-resync is needed to get there - the
                   drift never existed. Before the fix the replica-local mutation
-                  makes chkItems diverge and trips the GAP-4 auto-repair.
+                  makes chkItems diverge and trips the auto-repair.
 
 Red/green: on the UNFIXED binary the immediate snapshot shows client
 chkItems = host - moved (the drift), the host never applies the equip (the
@@ -120,7 +120,7 @@ def main():
               f"chkItems host={hc2['chkItems']} client={cc2['chkItems']} (moved together)")
 
         # ---- NO SPURIOUS RESYNC: the equip never persistently drifted, so the
-        #      GAP-4 auto-repair must never have ESCALATED to a resync. A single
+        #      auto-repair must never have ESCALATED to a resync. A single
         #      transient checksum mismatch is legitimate and expected here - the
         #      host stamps its post-apply heartbeat a few ms before the client's
         #      shared_apply lands, an in-flight skew the 3s debounce absorbs (the
@@ -130,7 +130,7 @@ def main():
         #      a full world re-stream that reverts the client's equip.
         rc = _resync(client)
         assert rc["requests"] == 0 and not rc["gaveUp"], (
-            f"GAP-5: the equip drifted and tripped the auto-resync instead of "
+            f"the equip drifted and tripped the auto-resync instead of "
             f"being host-authoritative: client resync stats={rc}")
         rh = _resync(host)
         assert rh["requests"] == 0, f"host served an unexpected resync: {rh}"
@@ -138,7 +138,7 @@ def main():
               f"(transient mismatches={rc['mismatches']} absorbed by the debounce), "
               f"host served={rh['requests']}")
 
-        # PRD-J11 shared final-state assertions (world equality + zero-disk).
+        # Shared final-state assertions (world equality + zero-disk).
         js.finish()
         print("ALL SHARED EQUIP TESTS PASSED")
     finally:

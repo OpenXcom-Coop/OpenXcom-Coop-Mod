@@ -255,7 +255,7 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
             _fail(fails, f"{tag}: no natural UFOs ever observed on client over the window "
                          f"(seen 0, its own sim created 0)")
 
-        # ---- P2/P7 desync gate: the role-aware no_bases guard must freeze only
+        # ---- Desync gate: the role-aware no_bases guard must freeze only
         # the non-host alien machine. Identify the two machines by role:
         #   gm2 -> alien = client (getHost false, frozen); xcom = host (runs)
         #   gm3 -> alien = host   (getHost true, runs);     xcom = client (runs)

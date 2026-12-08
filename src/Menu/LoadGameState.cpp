@@ -169,7 +169,7 @@ void LoadGameState::init()
 		// log-only for now (that surface does not exist there) - stated as a
 		// known limit rather than papered over.
 		CoopBattleUi::showControlRefused(CoopBattleUi::Control::QuickLoad);
-		Log(LOG_INFO) << "[coop] local load refused: no local loads during a live coop session (PRD-08)";
+		Log(LOG_INFO) << "[coop] local load refused: no local loads during a live coop session";
 		_game->popState();
 		return;
 	}
@@ -180,7 +180,7 @@ void LoadGameState::init()
 		return;
 	}
 
-	// Save-schema load gate (PRD save-upgrader.md 4): classify the file before it
+	// Save-schema load gate: classify the file before it
 	// is ever handed to SavedGame::load. Legacy co-op saves route to the upgrade
 	// dialog; saves from a newer build get an informative refusal; current/solo
 	// saves load as usual; malformed saves fall through to the load error path.
@@ -252,7 +252,7 @@ void LoadGameState::think()
 				s->loadCoopSaveFromMemory(_filename, _game->getMod(), _game->getLanguage(), _coopKey);
 			}
 
-			// PRD-J02: a SHARED save carries the host's single authoritative world
+			// a SHARED save carries the host's single authoritative world
 			// and cannot be opened as a plain single-player game. On a build
 			// without SHARED support the type key is unknown and the whole feature
 			// is absent; on this build we refuse the one reachable downgrade - a
@@ -291,7 +291,7 @@ void LoadGameState::think()
 					_game->getCoopMod()->_enable_research_sync, _game->getMod());
 			}
 
-			// PRD-J02: a SHARED client just adopted the host's world as its replica.
+			// a SHARED client just adopted the host's world as its replica.
 			// The streamed save carries the HOST's coop_save_owner_player_id (0);
 			// re-assert this machine's own seat so localSeat() reflects the client,
 			// not the host. (2-player transport: client seat = 1.)
@@ -305,7 +305,7 @@ void LoadGameState::think()
 				// bases owned by another player's name are purple/foreign.
 				_game->getCoopMod()->refreshSeparateBaseOwnership();
 
-				// PRD-J10: a fresh authoritative world landed - this is also how a
+				// a fresh authoritative world landed - this is also how a
 				// desync repair completes. Clear the resync in-flight guard so a
 				// later drift can be repaired again (and so the "give up" latch is
 				// re-armed for the next window).
@@ -347,7 +347,7 @@ void LoadGameState::think()
 					_game->getCoopMod()->separateAwaitingFirstWorld = false;
 
 					// resume/rejoin: report the loaded world to the host and
-					// hold with frozen time until it resumes (F3/F4/D5)
+					// hold with frozen time until it resumes
 					if (connectionTCP::session.lobbyMode != 0
 						&& _game->getCoopMod()->getServerOwner() == false)
 					{
@@ -390,7 +390,7 @@ void LoadGameState::think()
 					bs->toggleTouchButtons(false, true);
 				}
 
-				// flow-redesign F3: a co-op campaign save loaded from the
+				// A co-op campaign save loaded from the
 				// menu opens a lobby-gated session - host window on top of
 				// the paused world; RESUME serves every client its world.
 				if (_coopKey.empty()
@@ -398,7 +398,7 @@ void LoadGameState::think()
 					&& _game->getCoopMod()->getCoopStatic() == false)
 				{
 					connectionTCP::session.adoptResumeSave();
-					// the host identity is locked to the save (D4): adopt it,
+					// the host identity is locked to the save: adopt it,
 					// so the UI flow can never host under a different name.
 					// A migrated legacy save leaves the host slot blank (the
 					// old format carried no host name) - keep the local name

@@ -56,7 +56,7 @@
 #include "../Savegame/SavedBattleGame.h"
 #include "../Mod/RuleInterface.h"
 #include "../Ufopaedia/Ufopaedia.h"
-#include "../CoopMod/SharedEcon.h" // coop (PRD-J09 GAP-5)
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/connectionTCP.h"
 
@@ -278,7 +278,7 @@ void CraftEquipmentState::init()
 				&& !(_game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign()))
 			{
 				// now that we're back from the inventory screen, we need to remove all the excess base gear
-				// SHARED (GAP-5): multi-step local reconciliation - keep it local
+				// SHARED: multi-step local reconciliation - keep it local
 				// (deferred sub-case; the checksum auto-repair remains the backstop).
 				_localBatch = true;
 				for (_sel = 0; _sel != _items.size(); ++_sel)
@@ -805,11 +805,11 @@ void CraftEquipmentState::moveLeft()
 }
 
 /**
- * SHARED (PRD-J09 GAP-5): route a base<->craft item move through the
+ * SHARED: route a base<->craft item move through the
  * host-authoritative craft_equip command instead of mutating this replica's
- * shared base stores locally (which would drift from the host - GAP-5). Carries
+ * shared base stores locally (which would drift from the host). Carries
  * the ABSOLUTE desired quantity on the craft, so host + replica converge
- * regardless of arrival order (the J08/J09 last-write-wins idiom). @a signedChange
+ * regardless of arrival order (the last-write-wins idiom). @a signedChange
  * is the pending move: +N onto the craft, -N back to the base, +/-INT_MAX = "all".
  */
 void CraftEquipmentState::submitSharedCraftEquip(const RuleItem* item, int signedChange)
@@ -1098,7 +1098,7 @@ void CraftEquipmentState::btnClearClick(Action *)
 }
 
 /**
- * Harness (PRD-J09 GAP-5): move @a change of item @a itemType onto the craft
+ * Harness: move @a change of item @a itemType onto the craft
  * (change > 0) or back to the base (change < 0), driving the SAME
  * moveRightByValue/moveLeftByValue store mutation a Right/Left arrow click does.
  * Returns false if the item is not on this screen's equipment list.
@@ -1194,7 +1194,7 @@ void CraftEquipmentState::btnInventoryClick(Action *)
 			craft->setMaxItemsRaw(999999);
 			craft->setMaxStorageSpaceRaw(99999.0);
 
-			// SHARED (GAP-5): temporary "load everything for the inventory screen"
+			// SHARED: temporary "load everything for the inventory screen"
 			// staging - keep it local; the base-store delta is reconciled at battle
 			// end (or by the checksum auto-repair). Deferred sub-case.
 			_localBatch = true;

@@ -78,7 +78,7 @@ void ResearchInfoState::buildUi()
 {
 	_screen = false;
 
-	// PRD-J06: in a SHARED campaign the shared world is host-authoritative. This
+	// In a SHARED campaign the shared world is host-authoritative. This
 	// screen still edits it live (so vanilla's scientist/lab capping works), but
 	// btnOkClick/btnCancelClick reverse those edits and submit a shared_cmd instead.
 	_shared = _game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
@@ -193,7 +193,7 @@ ResearchInfoState::~ResearchInfoState()
  */
 void ResearchInfoState::btnOkClick(Action *)
 {
-	// PRD-J06 (SHARED): the local edits (a NEW project was added / scientists were
+	// SHARED: the local edits (a NEW project was added / scientists were
 	// (re)allocated) were only for the vanilla capping UX - reverse them and submit
 	// the authoritative command; the shared world settles from shared_apply.
 	if (_shared)
@@ -242,7 +242,7 @@ void ResearchInfoState::btnOkClick(Action *)
  */
 void ResearchInfoState::btnCancelClick(Action *)
 {
-	// PRD-J06 (SHARED): cancelling an EXISTING project must go through res_cancel
+	// SHARED: cancelling an EXISTING project must go through res_cancel
 	// (host-authoritative). Reverse any live re-allocation first, then submit.
 	if (_shared && !_rule)
 	{

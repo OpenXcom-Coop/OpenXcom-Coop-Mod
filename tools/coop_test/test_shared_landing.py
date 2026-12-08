@@ -1,8 +1,8 @@
-"""PRD-J10: the landing broker (the behaviour PRD-J09 deferred).
+"""The landing broker.
 
 The host runs the only geoscape simulation, so ConfirmLandingState pops on the
-HOST even for a craft the CLIENT ordered out - J09 shipped it that way and flagged
-it. J10 re-addresses the question to the seat that gave the order.
+HOST even for a craft the CLIENT ordered out. The landing broker
+re-addresses the question to the seat that gave the order.
 
 This is UX ROUTING ONLY. Battle authority does not move: the coop battle is a
 lockstep parallel sim (both machines load the same "battlehost" blob), so if the
@@ -236,7 +236,7 @@ def main():
         print("PASS confirm: the client's YES reached the host, which generated the "
               "authoritative battle - BOTH machines entered it (host briefing closed first)")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

@@ -93,7 +93,7 @@
 #include "../Engine/Collections.h"
 #include "../Savegame/BattleItem.h"
 #include "../Savegame/BattleUnit.h"
-// PRD-I0: the sync-check sweep reads tiles (terrain/fire/smoke), inventory slot
+// The sync-check sweep reads tiles (terrain/fire/smoke), inventory slot
 // ids and the TilePart enum directly.
 #include "../Savegame/Tile.h"
 #include "../Mod/MapData.h"
@@ -232,7 +232,7 @@ std::atomic<uint64_t> g_unknownN{0}; // shared_cmd naming an unregistered cmd
 std::mutex g_failMx;
 std::string g_lastFail;
 
-// ---- PRD-J10: desync repair bookkeeping --------------------------------------
+// ---- Desync repair bookkeeping --------------------------------------
 std::atomic<uint64_t> g_mismatchN{0};  // checksum mismatches seen (replica)
 std::atomic<uint64_t> g_resyncReqN{0}; // resyncs asked for (replica) / served (host)
 bool g_resyncPending = false;          // replica: a world restream is in flight
@@ -264,7 +264,7 @@ int64_t g_mismatchSinceMs = -1;
 
 bool isHost() { return connectionTCP::getHost(); }
 
-// baseId decision (PRD offered coop_base_id OR index-in-_bases): we use the
+// baseId: of coop_base_id and the index into _bases, we use the
 // INDEX into SavedGame::getBases(). The SHARED world is a byte-faithful streamed
 // replica, so host and every replica hold the same base list in the same order.
 // Base add/remove and base_move also ride shared_apply, keeping the
@@ -564,7 +564,7 @@ void forcedSellRemove(Base* base, const RuleItem* item, int amount)
 	}
 }
 
-// ---- PRD-J10: apply notification (live screen refresh) -----------------------
+// ---- Apply notification (live screen refresh) -----------------------
 // ONE listener, last-registered-wins. `g_listenerOwner` is the identity token that
 // makes the "last-registered-wins" rule safe: OXCE defers deleting a popped state
 // to the top of the NEXT frame, i.e. AFTER the replacement screen's init() has
@@ -580,7 +580,7 @@ void fireApplyListener(const std::string& cmd, int baseId, int seat)
 	if (g_listener) g_listener(cmd, baseId);
 }
 
-// ---- Shared J05 helpers ------------------------------------------------------
+// ---- Shared economy helpers -------------------------------------------------
 
 // Serialize a soldier to a YAML string (same wire form giftSoldier uses), so a
 // host-generated hire can travel INSIDE shared_apply and be reconstructed on the
@@ -668,12 +668,12 @@ Soldier* findSoldier(Base* base, int id)
 	return nullptr;
 }
 
-// PRD-J06: a research project / a production is keyed by its ruleset NAME, which
+// a research project / a production is keyed by its ruleset NAME, which
 // is UNIQUE per base: SavedGame::getAvailableResearchProjects /
 // getAvailableProductions both exclude a rule already running at the base, and
 // the res_start / man_start validators re-run that availability check, so a
 // second start of the same rule is rejected. No per-entity sequence id needed
-// (verified against vanilla; see session notes).
+// (verified against vanilla).
 ResearchProject* findResearchProject(Base* base, const std::string& name)
 {
 	for (auto* p : base->getResearch())
@@ -691,11 +691,11 @@ Production* findProduction(Base* base, const std::string& name)
 // Payload: { items:[ {type:<TransferType int>, rule:"<typeString>", qty:int}, ...],
 //            total:int (client estimate, NOT trusted) }.
 //
-// J03 supports ITEM / SCIENTIST / ENGINEER / CRAFT deterministically (identical
-// transfers on host and replica). SOLDIER hire is deferred to J05: a generated
+// ITEM / SCIENTIST / ENGINEER / CRAFT rows are deterministic (identical
+// transfers on host and replica). A SOLDIER hire is not: a generated
 // soldier carries RNG (nationality/name/stats) that would diverge between host
-// and replica unless serialized into shared_apply; the validator rejects soldier
-// rows so nothing diverges before J05 wires the serialization.
+// and replica, so the host serializes the hired soldier into shared_apply
+// (see serializeSoldier above).
 
 bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                  int64_t& cost, std::string& failReason)
@@ -749,7 +749,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 		}
 		case TRANSFER_SOLDIER:
 		{
-			// PRD-J05: hired soldiers spend the command purchaser's funds; the purchaser owns them
+			// Hired soldiers spend the command purchaser's funds; the purchaser owns them
 			// (setOwnerPlayerId at apply). The host GENERATES them (RNG) at apply
 			// time and serializes each into the shared_apply payload so replicas
 			// reconstruct rather than re-roll.
@@ -939,7 +939,7 @@ void buyApply(Game* game, Json::Value& payload, Base* base, int seat)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "sell" ---------------------------------------------------------
+// ---- "sell" ---------------------------------------------------------
 // Payload: { items:[{rule, qty}], soldiers:[id...], crafts:[{id,type}...],
 //            scientists:int, engineers:int }. baseId = the base being sold from.
 // Vanilla sell is atomic (one OK button, immediate removal + credit). The host
@@ -1068,7 +1068,7 @@ void sellApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "containment" --------------------------------------------------
+// ---- "containment" --------------------------------------------------
 // Payload: { prisoners:[{rule, qty}], sell:bool }. Mirrors
 // ManageAlienContainmentState::dealWithSelectedAliens: remove live aliens from
 // storage; if sell -> credit funds (host-authoritative), else (execute) -> add
@@ -1137,12 +1137,12 @@ void containmentApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "transfer" (intra-world base -> base) --------------------------
+// ---- "transfer" (intra-world base -> base) --------------------------
 // Payload: { toBaseId:int, items:[{rule, qty}], soldiers:[id...],
 //            crafts:[{id,type}...], scientists:int, engineers:int }.
 // baseId = SOURCE base. SHARED transfers are vanilla intra-world moves (cost +
 // travel time), NOT the SEPARATE cross-player syncTrade flow. The created
-// Transfer objects arrive later via the J04 transfer_arrived broadcast, so host
+// Transfer objects arrive later via the host's transfer_arrived broadcast, so host
 // and replica must build them in identical order (they run the same applier).
 
 bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int /*seat*/,
@@ -1295,7 +1295,7 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 					if (s->isInTraining()) s->setReturnToTrainingWhenHealed(true);
 					s->setTraining(false);
 					if (stripLayout) s->clearEquipmentLayout();
-					// Ownership unchanged by a transfer (PRD-J05).
+					// Ownership unchanged by a transfer.
 					Transfer* t = new Transfer(time);
 					t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
 					t->setSoldier(s);
@@ -1359,10 +1359,10 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J06: research start / allocate / cancel -----------------------------
+// ---- Research start / allocate / cancel -----------------------------
 // A SHARED research screen mutates NOTHING locally; the OK/Start/Cancel buttons
 // emit one of these commands and the host-authoritative world settles via
-// shared_apply. Completion stays host-driven (J04 research_done). Research has no
+// shared_apply. Completion stays host-driven (research_done). Research has no
 // funds cost, so every validator here sets cost 0 (the apply still carries the
 // authoritative funds per the protocol invariant).
 
@@ -1478,7 +1478,7 @@ void resCancelApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	base->removeResearch(proj);
 }
 
-// ---- PRD-J06: manufacture start / allocate / cancel --------------------------
+// ---- Manufacture start / allocate / cancel --------------------------
 // man_start/man_cancel change funds (first-unit debit / refund); man_alloc does
 // not but carries funds anyway (protocol invariant). The host re-validates funds,
 // materials, engineer pool + workshop space against the live world.
@@ -1632,7 +1632,7 @@ void manCancelApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	base->removeProduction(p); // frees engineers, deletes the Production
 }
 
-// ---- PRD-J07: facilities, rename, sack, new base, base destroyed -------------
+// ---- Facilities, rename, sack, new base, base destroyed -------------
 // Shared-base construction/management via shared_cmd. baseId = index into
 // getBases() (load-bearing: every command routes by it and base add/remove rides
 // shared_apply so host and replicas keep the index in lock-step).
@@ -1924,7 +1924,7 @@ void baseRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*sea
 }
 
 // sack payload: { soldierId }. Policy: ANY player may sack ANY soldier (shared
-// roster management, consistent with J05 sell). No refund (vanilla).
+// roster management, consistent with sell). No refund (vanilla).
 // Separate Campaign: a player acts only on their own soldiers, wherever they are
 // stationed (a visitor may sack or rename their own soldier at another player's
 // base). SHARED keeps its any-player roster policy.
@@ -2123,7 +2123,7 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 			setItems(cr->getItems(), payload["craft"]["items"]);
 }
 
-// soldier_rename payload: { soldierId, name }. Playtest B3: soldier renames were
+// soldier_rename payload: { soldierId, name }. Soldier renames were
 // local-only; in SHARED they ride the shared_cmd like base_rename (host applies +
 // broadcasts, last-write-wins). ANY player may rename ANY soldier (shared roster,
 // consistent with sack). The soldier is looked up by id at the command's base.
@@ -2193,7 +2193,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 
 // base_new payload: { lon, lat, name, liftType, liftX, liftY } (+ host-resolved
 // coopbaseid). Client-originated creation of a SUBSEQUENT base (the initial
-// campaign base is J02's, host-side pre-stream). baseId is -1 (no existing base);
+// campaign base is made at campaign start, host-side pre-stream). baseId is -1 (no existing base);
 // the applier appends the new base at the SAME index on host and every replica so
 // the index stays in lock-step. Host debits the region base cost once.
 bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int /*seat*/,
@@ -2255,7 +2255,7 @@ void baseNewApply(Game* game, Json::Value& payload, Base* /*base*/, int seat)
 }
 
 // base_destroyed payload: { name } (baseId = index of the destroyed base). Host
-// simulates retaliation (J04) and removes the base in BaseDestroyedState; this
+// simulates retaliation and removes the base in BaseDestroyedState; this
 // mirrors the removal to replicas (applier runs REPLICA-ONLY: the host already
 // erased the base) and pops an informational popup.
 void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -2302,7 +2302,7 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color));
 }
 
-// ---- PRD-J04: host simulation-result commands --------------------------------
+// ---- Host simulation-result commands --------------------------------
 // These mirror a host-only completion to replicas. The host has ALREADY applied
 // the change via vanilla sim, so:
 //   validator : always accept, cost 0 (funds stay host-authoritative; the packet
@@ -2430,7 +2430,7 @@ bool simAccept(Game* /*game*/, const Json::Value& /*payload*/, Base* /*base*/,
 	return true;
 }
 
-// ---- PRD-J08: shared craft command + dogfight coordination --------------------
+// ---- Shared craft command + dogfight coordination --------------------
 // Any player commands any craft. Orders are shared_cmds; the host validates the
 // vanilla fuel/crew/status rules against the authoritative world and applies in
 // ARRIVAL order (last-command-wins - a later order for the same craft simply
@@ -2643,7 +2643,7 @@ void craftPatrolApply(Game* game, Json::Value& payload, Base* base, int seat)
 	sweepOrphanWaypoints(game->getSavedGame()); // issue #78
 }
 
-// ---- PRD-J09: shared-world squad assembly -----------------------------------
+// ---- Shared-world squad assembly -----------------------------------
 // In SHARED there is ONE base/craft/roster shared by both players, so assigning
 // or removing a soldier to/from a craft is a shared-world mutation and rides the
 // protocol (never mutated locally on a replica). payload:
@@ -2760,14 +2760,14 @@ void craftPilotsApply(Game* game, Json::Value& payload, Base* base, int seat)
 	}
 }
 
-// ---- PRD-J09 GAP-5: shared-world craft equipment loadout ---------------------
+// ---- Shared-world craft equipment loadout ---------------------
 // Equipping a craft at the BASE screen (CraftEquipmentState) moves items between
 // the shared base stores and the craft. Those base stores are host-authoritative
-// (they are exactly what the GAP-4 checksum sums), so a replica must never mutate
+// (they are exactly what the checksum sums), so a replica must never mutate
 // them locally - it routes the move through this command instead. payload:
 //   { craftId, craftType, item, count }   baseId = the craft's home-base index.
 // count = the ABSOLUTE desired quantity of `item` loaded on the craft, so host
-// and replica converge regardless of arrival order (the J08/J09 last-write-wins
+// and replica converge regardless of arrival order (the last-write-wins
 // idiom). A vehicle item (an HWP) counts whole vehicles with their clip ammo (craftEquipVehicles);
 // CraftEquipmentState routes an item move before vanilla's and an HWP move's end-state right after it.
 // Separate Campaign vehicles share this command envelope, but their ownership and
@@ -3040,9 +3040,9 @@ void craftLoadoutApply(Game* game, Json::Value& payload, Base* base, int seat)
 	}
 }
 
-// ---- PRD-J09 GAP-5b: shared-world base-screen store mutators ------------------
-// Same class as GAP-5 (CraftEquipmentState): a base-screen action moves items in
-// and out of the host-authoritative base stores (the exact quantity the GAP-4
+// ---- Shared-world base-screen store mutators ------------------
+// Same class as CraftEquipmentState: a base-screen action moves items in
+// and out of the host-authoritative base stores (the exact quantity the checksum's
 // chkItems sums). On a replica those mutations ran ungated and drifted chkItems
 // from the host; each now routes an ABSOLUTE end-state command instead. The host
 // validates + applies + broadcasts; the applier is pure world-state math run on
@@ -3052,7 +3052,7 @@ void craftLoadoutApply(Game* game, Json::Value& payload, Base* base, int seat)
 // the slot. baseId = the craft's home-base index. End-state = which craft-weapon
 // type is mounted in `slot` (last-write-wins). Mirrors CraftWeaponsState::
 // lstWeaponsClick's launcher/clip store moves; clip rearm-over-time stays host-sim
-// (J04), as does the deferred re-equip-with-loaded-clips case (checksum backstop).
+// only, as does the deferred re-equip-with-loaded-clips case (checksum backstop).
 bool craftRearmValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                         int64_t& cost, std::string& failReason)
 {
@@ -3229,7 +3229,7 @@ void soldierPsiTrainingApply(Game* game, Json::Value& payload, Base* base, int /
 
 // soldier_armor payload: { soldierId, armor }. baseId = the soldier's base index.
 // End-state = which armor the soldier wears (identity swap, last-write-wins - the
-// J09 "model the payload to the state, not literally a count" adaptation). Mirrors
+// "model the payload to the state, not literally a count" adaptation). Mirrors
 // SoldierArmorState / CraftArmorState: return the old armor's store item + consume
 // the new one against the shared stores.
 // Separate Campaign: a player changes only their own soldier's armor,
@@ -3791,7 +3791,7 @@ void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int sea
 // membership set + epoch on every change; the replica adopts it and reconciles its
 // render-only windows (opens new tuples once their craft + UFO are replicated,
 // closes departed ones). Payload: { epoch, dogfights:[ {craftId, craftType, ufoId,
-// ufoIsAttacking} ] }. This REPLACES the J08 dogfightStartApply (initiator model).
+// ufoIsAttacking} ] }. This REPLACES the old dogfightStartApply (initiator model).
 void dfOpenApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // host owns its own DogfightState set
@@ -3800,7 +3800,7 @@ void dfOpenApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 	gs->sharedApplyDogfightMembership(payload["dogfights"], payload.get("epoch", 0).asInt());
 }
 
-// PRD-DF02: df_cmd applier (HOST only). A replica emits df_cmd on the reliable FIFO
+// df_cmd applier (HOST only). A replica emits df_cmd on the reliable FIFO
 // shared_cmd lane when any player presses a stance / weapon / disengage / self-destruct
 // button on a replica-view dogfight; the host drives its authoritative DogfightState
 // through the SAME lane the local UI uses, arbitrated in g_cmdQ receive-order
@@ -3832,7 +3832,7 @@ void dfCmdApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 	}
 }
 
-// ---- PRD-J10: the landing broker ---------------------------------------------
+// ---- The landing broker ---------------------------------------------
 // land_prompt payload: { craftId, craftType, initiatorSeat, shade }. Host-origin
 // (simAccept; applier replica-only + seat-gated), exactly like dogfight_start:
 // only the seat that ORDERED the craft is asked whether to land. Battle authority
@@ -3914,7 +3914,7 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 //
 // damageFacilities() is RNG-driven (WeightedOptions::choose), so a replica cannot re-roll
 // it; the host sends the resulting layout as an ABSOLUTE end-state and the replica adopts
-// it verbatim (same idiom as the GAP-5 equip commands).
+// it verbatim (same idiom as the equip commands).
 void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -4294,7 +4294,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 	showEventWindow(game, findGeoState(game), *rule, picks);
 }
 
-// PRD-DF01: the J08 host-applies-reported-result path is GONE. The host now
+// The old host-applies-reported-result path is GONE. The host now
 // simulates every SHARED dogfight in its own DogfightState::update, which is the
 // SINGLE home for the UFO-downed consequences (country/region score + the
 // retaliation roll) - so hostRollRetaliation + dogfightResultApply are deleted
@@ -4583,7 +4583,7 @@ void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	const std::string mName = payload.get("manufacture", "").asString();
 	int units = payload.get("units", 0).asInt();
 	const bool batchDone = payload.get("final", true).asBool();
-	// GAP-6b: the host Production's SELL flag. When set, Production::step() credited
+	// The host Production's SELL flag. When set, Production::step() credited
 	// funds and added NOTHING to stores for the produced items; the authoritative
 	// funds ride this shared_apply as usual, so the replica must skip the storage add
 	// or its item count drifts ABOVE the host. The sell branch lives inside the
@@ -4806,7 +4806,7 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 			else if (match && type == TRANSFER_CRAFT)
 				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule);
 			else if (match && type == TRANSFER_SOLDIER)
-				// PRD-J05: hired/transferred soldiers arrive here too. Match by the
+				// Hired/transferred soldiers arrive here too. Match by the
 				// soldier's rule type (rule may be "" from an older host -> FIFO
 				// falls back to the first pending soldier transfer, still correct
 				// because host and replica built them in identical order).
@@ -4856,10 +4856,10 @@ Json::Value soldierFxRecord(Soldier* s)
 
 // day_tick payload: { productions:[{item,spent}],
 // day_tick payload: { soldiers:[soldierStepJson], productions:[{item,spent}],
-// research:[{project,spent}] }. PRD-J06: the replica's timeXxx handlers are
+// research:[{project,spent}] }. The replica's timeXxx handlers are
 // frozen, so production _timeSpent and research _spent never advance locally;
 // the host broadcasts the day's progress so the "days left" / "Progress" columns
-// render current on replicas. Display-only (completion is host-driven J04).
+// render current on replicas. Display-only (completion is host-driven).
 // The soldier entries are the host's day/month step results (wounds, training);
 // the replica adopts them exactly and never rolls its own.
 void dayTickApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -5281,7 +5281,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 	else
 	{
 		// The host's own command failed: surface it locally, exactly as a replica
-		// surfaces a shared_fail received from the host (PRD-J10: one helper, one
+		// surfaces a shared_fail received from the host (one helper, one
 		// dialog, both roles).
 		showFail(game, reason);
 		recordResult(pc.seq, reason == "coop_sel_dup" ? 1 : -1); // the host's own awaiting screen stays under the box; a duplicate confirm is a success
@@ -5390,7 +5390,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	apply["payload"] = payload;
 	apply["funds"] = Json::Value::Int64(save->getFunds());
 	if (pc.separateProtocol) apply["fundsPlayer"] = fundsPlayer;
-	// GAP-9: carry the host's authoritative current-month income/expenditure tails
+	// Carry the host's authoritative current-month income/expenditure tails
 	// (read AFTER apply, so they include any gross flow the applier booked, e.g. a
 	// prod_done that both sells and restarts a unit). The replica adopts these
 	// verbatim instead of net-inferring them from setFunds, keeping the Graphs->
@@ -5411,7 +5411,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		++g_okN;
 	}
 
-	// PRD-J10: the host's own open screens are as stale as a replica's after an
+	// The host's own open screens are as stale as a replica's after an
 	// apply (a client's buy moves the host's funds too), so both roles notify.
 	fireApplyListener(pc.cmd, hostBaseId, pc.seat);
 	if (!pc.remote) recordResult(pc.seq, 1); // the host's own awaiting screen closes
@@ -5437,7 +5437,7 @@ void processApply(Game* game, const Json::Value& ap)
 	{
 		if (ap.isMember("incTail") && ap.isMember("expTail"))
 		{
-			// GAP-9: adopt the host's authoritative funds AND its income/expenditure
+			// Adopt the host's authoritative funds AND its income/expenditure
 			// tails verbatim. setFunds() would net-infer the direction from the delta
 			// and drift the Graphs->Finance series (the host reached this value through
 			// gross income AND expenditure, e.g. a prod_done that sells + restarts a
@@ -5480,7 +5480,7 @@ void processApply(Game* game, const Json::Value& ap)
 	if (save && separateApply) save->clearSeparateFundsContext();
 	++g_applyN;
 
-	// PRD-J10: tell the open screen its world just moved under it.
+	// Tell the open screen its world just moved under it.
 	fireApplyListener(cmd, applyBaseId, seat);
 }
 
@@ -5549,7 +5549,7 @@ void registerCmd(const std::string& cmd, CmdValidator validate, CmdApplier apply
 	registry()[cmd] = Handler{ std::move(validate), std::move(apply) };
 }
 
-// ---- PRD-J10: apply notification ---------------------------------------------
+// ---- Apply notification ---------------------------------------------
 void setApplyListener(const void* owner, ApplyListener listener)
 {
 	g_listenerOwner = owner;
@@ -5661,20 +5661,20 @@ void init()
 	if (g_inited) return;
 	g_inited = true;
 	registerCmd("buy", &buyValidate, &buyApply);
-	// PRD-J05 economy commands (client -> host mutation requests).
+	// Economy commands (client -> host mutation requests).
 	registerCmd("sell",        &sellValidate,        &sellApply);
 	registerCmd("containment", &containmentValidate, &containmentApply);
 	registerCmd("transfer",    &transferValidate,    &transferApply);
 	// craft pilot picks (player-origin from either seat; the host resolves the list).
 	registerCmd("craft_pilots", &craftPilotsValidate, &craftPilotsApply);
-	// PRD-J06 research + manufacture commands (client -> host mutation requests).
+	// Research + manufacture commands (client -> host mutation requests).
 	registerCmd("res_start",   &resStartValidate,    &resStartApply);
 	registerCmd("res_alloc",   &resAllocValidate,    &resAllocApply);
 	registerCmd("res_cancel",  &resCancelValidate,   &resCancelApply);
 	registerCmd("man_start",   &manStartValidate,    &manStartApply);
 	registerCmd("man_alloc",   &manAllocValidate,    &manAllocApply);
 	registerCmd("man_cancel",  &manCancelValidate,   &manCancelApply);
-	// PRD-J07 facilities / bases (client -> host mutation requests).
+	// Facilities / bases (client -> host mutation requests).
 	registerCmd("fac_build",     &facBuildValidate,     &facBuildApply);
 	registerCmd("fac_dismantle", &facDismantleValidate, &facDismantleApply);
 	registerCmd("base_rename",   &baseRenameValidate,   &baseRenameApply);
@@ -5684,9 +5684,9 @@ void init()
 	registerCmd("soldier_transform", &soldierTransformValidate, &soldierTransformApply);
 	registerCmd("sack",          &sackValidate,         &sackApply);
 	registerCmd("base_new",      &baseNewValidate,      &baseNewApply);
-	// PRD-J07 base_destroyed: host-originated (retaliation, J04); replica-only apply.
+	// base_destroyed: host-originated (retaliation); replica-only apply.
 	registerCmd("base_destroyed", &simAccept, &baseDestroyedApply);
-	// PRD-J08 craft orders (any player -> host; last-command-wins by arrival order).
+	// Craft orders (any player -> host; last-command-wins by arrival order).
 	registerCmd("craft_launch",   &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_retarget", &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_return",   &craftExistsValidate, &craftReturnApply);
@@ -5695,13 +5695,13 @@ void init()
 	registerCmd("fac_disable",          &facDisableValidate,         &facDisableApply);
 	registerCmd("craft_weapon_disable", &craftWeaponDisableValidate, &craftWeaponDisableApply);
 
-	// PRD-J09: shared-world squad assembly (mixed-owner deployment).
+	// Shared-world squad assembly (mixed-owner deployment).
 	registerCmd("craft_assign",   &craftAssignValidate, &craftAssignApply);
-	// PRD-J09 GAP-5: shared-world craft equipment loadout (base-screen equip).
+	// Shared-world craft equipment loadout (base-screen equip).
 	registerCmd("craft_equip",    &craftEquipValidate,  &craftEquipApply);
 	// A craft equipment template load (the whole loadout as one command).
 	registerCmd("craft_loadout",  &craftLoadoutValidate, &craftLoadoutApply);
-	// PRD-J09 GAP-5b: the sibling base-screen store mutators (arm/rearm a craft
+	// The sibling base-screen store mutators (arm/rearm a craft
 	// weapon; change a soldier's armor - SoldierArmorState + CraftArmorState).
 	registerCmd("craft_rearm",    &craftRearmValidate,  &craftRearmApply);
 	registerCmd("soldier_armor",  &soldierArmorValidate, &soldierArmorApply);
@@ -5726,15 +5726,15 @@ void init()
 	// that player's profile on the host.
 	registerCmd("equipment_template", &SeparateEcon::validateEquipmentTemplate,
 		&SeparateEcon::applyEquipmentTemplate);
-	// PRD-DF01 shared/replicated dogfights: host-originated membership broadcast
+	// Shared/replicated dogfights: host-originated membership broadcast
 	// (df_open, full set + epoch each change; replica reconciles its render-only
 	// windows). df_state (per-tick render frames) rides the SNAP_DOGFIGHT conflation
 	// slot, NOT this reliable FIFO lane, so it has no registerCmd entry.
 	registerCmd("df_open", &simAccept, &dfOpenApply);
-	// PRD-DF02 replicated control: client->host dogfight command (stance / weapon /
+	// Replicated control: client->host dogfight command (stance / weapon /
 	// disengage / self-destruct). Host applies to the authoritative sim in receive-order.
 	registerCmd("df_cmd", &simAccept, &dfCmdApply);
-	// PRD-J10 landing broker: host-origin prompt (seat-gated replica applier);
+	// Landing broker: host-origin prompt (seat-gated replica applier);
 	// initiator-reported answer (host-only applier).
 	registerCmd("land_prompt", &simAccept, &landPromptApply);
 	registerCmd("land_reply",  &simAccept, &landReplyApply);
@@ -5753,7 +5753,7 @@ void init()
 	// Missile-UFO base bombardment: facilities lost host-side must reach the replica
 	// (shared world), and the "damaged but survived" dialog with it.
 	registerCmd("base_damaged", &simAccept, &baseDamagedApply);
-	// PRD-J04 host simulation-result mirrors (always-accept validator; appliers
+	// Host simulation-result mirrors (always-accept validator; appliers
 	// run replica-side only).
 	registerCmd("research_done",    &simAccept, &researchDoneApply);
 	registerCmd("research_fx", &simAccept, &researchFxApply);
@@ -5778,12 +5778,12 @@ void init()
 void broadcast(Game* game, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod()) return;
-	// Transport is strictly 1:1 today (PRD-J01 audit); "broadcast" is a single
+	// Transport is strictly 1:1 today; "broadcast" is a single
 	// peer send. When N-player TCP lands, only this body iterates the client set.
 	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
 }
 
-// PRD-DF01: df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
+// df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
 // conflation slot (a raw top-level message, NOT the shared_apply lane), so
 // connectionTCP::onTCPMessage hands it straight here. The GeoscapeState
 // epoch-guards it against the reshuffle race and routes each frame to the
@@ -5854,7 +5854,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "shared_resync_request" || state == "separate_resync_request")
 	{
-		// PRD-J10: a replica's world checksum diverged from ours. Only the host
+		// a replica's world checksum diverged from ours. Only the host
 		// can answer; queue it for the main-thread pump (the restream serializes
 		// the whole SavedGame, which must not race the apply drain).
 		if (isHost())
@@ -5928,8 +5928,8 @@ void update(Game* game)
 		recordResult(fail.second, fail.first == "coop_sel_dup" ? 1 : -1); // the awaiting screen stays under the fail box; a duplicate is a success
 	}
 
-	// 4) Host: serve queued resync requests (PRD-J10). Re-stream the authoritative
-	// world down the J02 bootstrap lane; the streamer is single-slot, so if it is
+	// 4) Host: serve queued resync requests. Re-stream the authoritative
+	// world down the bootstrap lane; the streamer is single-slot, so if it is
 	// busy we drop the request - the replica's next mismatching checksum re-asks.
 	for (;;)
 	{
@@ -6710,7 +6710,7 @@ void resetStats()
 	g_lastFail.clear();
 }
 
-// ---- PRD-J04 host sim-result broadcasts --------------------------------------
+// ---- Host sim-result broadcasts --------------------------------------
 // All gate on isSharedCampaign() && host; each rides submitLocalCmd (host-origin),
 // which validate(accept)+apply(host no-op)+broadcasts shared_apply to the replica.
 namespace {
@@ -6905,7 +6905,7 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 	// The units this step made; the replica removes the Production only when
 	// the batch is done.
 	p["final"] = batchDone;
-	// GAP-6b: carry the host Production's SELL flag so the replica materializes
+	// Carry the host Production's SELL flag so the replica materializes
 	// exactly what the host did (sold -> funds only, nothing to stores).
 	p["sell"] = sell;
 	// the finished production's random-production list, absolute (GeoscapeState removes the production after this call)
@@ -6958,7 +6958,7 @@ void hostBaseDestroyed(Game* game, int baseId, const std::string& name, bool mis
 	submitLocalCmd(game, "base_destroyed", baseId, p);
 }
 
-// ---- PRD-J08 public API --------------------------------------------------------
+// ---- Public API --------------------------------------------------------
 
 namespace {
 
@@ -8333,7 +8333,7 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 	g_lostCrafts.swap(keep);
 }
 
-// ---- PRD-J04 detect + PRD-J10 repair: world checksum -------------------------
+// ---- Detect + repair: world checksum ---------------------------------
 const int RESYNC_COOLDOWN_MINUTES = 60; // one game hour between auto-resyncs
 const int RESYNC_DEBOUNCE_MS = 3000;    // a mismatch must survive this to count
 // A resync request whose stream shows no progress (no mark, no chunk) for this
@@ -8363,18 +8363,18 @@ int64_t gameMinutes(SavedGame* save)
 	return days * 24 * 60 + t->getHour() * 60 + t->getMinute();
 }
 
-// GAP-4: the widened checksum's cheap O(bases) integer aggregates. Computed the
+// The widened checksum's cheap O(bases) integer aggregates. Computed the
 // SAME way on host (stamp) and replica (verify) so they are identical BY
 // CONSTRUCTION - both walk the one replicated world - and only real store /
 // roster / transfer / production drift moves them. Counts only: no per-item
-// hashing and no string building, because this rides the ~2 kHz `time` heartbeat
-// (session-notes-10 #1). Deliberately NOT the income/expenditure series: GAP-9
-// made those host-authoritative (the shared_apply carries them, the replica adopts
+// hashing and no string building, because this rides the ~2 kHz `time` heartbeat.
+// Deliberately NOT the income/expenditure series: the host's values are
+// authoritative (the shared_apply carries them, the replica adopts
 // them verbatim), so they are now equal AT REST - but they still take a discrete
 // jump at the monthly roll that host and replica apply a few ticks apart (the same
 // transient funds has, only funds already gates the checksum). Adding them would
 // double the false-positive surface for that roll transient without catching any
-// desync funds/counts don't already catch, so they stay out (GAP-9 decision).
+// desync funds/counts don't already catch, so they stay out.
 void worldAggregates(SavedGame* save, int64_t& items, int64_t& soldiers,
 	int64_t& transfers, int64_t& productions)
 {
@@ -8595,7 +8595,7 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 		msg["chkPlayerResearch"] = playerResearch;
 	}
 
-	// GAP-4: widen past funds/bases/research so store, roster, transfer and
+	// Widen past funds/bases/research so store, roster, transfer and
 	// production drift can no longer hide from the auto-repair (funds is the only
 	// exact-VALUE field; the four below are counts). Stamp and compare MUST stay
 	// in lock-step - both go through worldAggregates().
@@ -8678,7 +8678,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	int64_t hostFunds = msg["chkFunds"].asInt64();
 	int hostBases = msg.get("chkBases", -1).asInt();
 	int hostResearch = msg.get("chkResearch", -1).asInt();
-	// GAP-4 fields. -1 default => a host that predates this change did not stamp
+	// The widened-checksum fields. -1 default => a host that predates this change did not stamp
 	// them; since every real aggregate is >= 0, a negative host value can ONLY
 	// mean "not sent" and must read as agreement, never a cross-version false
 	// positive. Absent-or-equal, folded into the condition below.
@@ -10697,7 +10697,7 @@ bool findNewestUnseenCrashlog(std::string& dmpPath, std::string& logPath, std::s
 	return true;
 }
 
-// Shared tail of both bundle paths: write the zip + raise the I4 result notice.
+// Shared tail of both bundle paths: write the zip + raise the result notice.
 bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::string> >& members,
 					 const std::string& tsFile, const std::string& exception,
 					 const std::string& version, const std::string& timestamp)

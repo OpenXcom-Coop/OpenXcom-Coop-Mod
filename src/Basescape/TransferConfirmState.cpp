@@ -113,7 +113,7 @@ void TransferConfirmState::btnCancelClick(Action *)
 void TransferConfirmState::btnOkClick(Action *)
 {
 
-	// COOP SHARED (PRD-J05): intra-world base->base move routed through the
+	// COOP SHARED: intra-world base->base move routed through the
 	// "transfer" shared_cmd. Neither the SEPARATE createPendingTransfers path nor
 	// the local completeTransfer runs; the host applies + broadcasts. This gate
 	// fires before the SEPARATE _isForeignBase check so the SEPARATE machinery never

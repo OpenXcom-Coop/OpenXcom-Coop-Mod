@@ -1,4 +1,4 @@
-"""PRD-J11: shared bring-up + world-equality assertion for every SHARED test.
+"""Shared bring-up + world-equality assertion for every SHARED test.
 
 Two things every SHARED test needs, in one place:
 
@@ -26,14 +26,14 @@ WHAT EQUALITY COVERS
 The SHARED guarantee is one host-authoritative ECONOMY world: funds, bases,
 facilities, stores, transfers, research, manufacture, crafts and the soldier
 roster (with ownership). All of that is compared exactly, base list IN INDEX
-ORDER - the base index is the protocol's routing key (PRD-J03), so an ordering
+ORDER - the base index is the protocol's routing key, so an ordering
 difference is itself a desync.
 
 each soldier's gear too - armor, equipment layout,
 personal layout and its armor; craft loads (the items on a craft) are not
 compared.
 
-Note this is deliberately WIDER than the PRD-J04/J10/GAP-4 world checksum. The
+Note this is deliberately WIDER than the world checksum. The
 checksum sums funds + base / tech / item / soldier / transfer / production
 COUNTS, so count drift now trips the auto-repair; but it is only counts, so a
 CONTENT drift that preserves them (e.g. a rifle swapped for a pistol) is still
@@ -45,29 +45,29 @@ of the design, not a fudge):
 
   * clock (hour/minute)         - the replica's clock is host-driven and lands a
                                   tick later. monthsPassed and the income/
-                                  expenditure tails ARE compared (GAP-9 made the
-                                  series host-authoritative); maintenance is
+                                  expenditure tails ARE compared (the series are
+                                  host-authoritative); maintenance is
                                   asserted by test_shared_sim / test_shared_month_run.
   * craft kinematics            - lon/lat/fuel/damage/lowFuel/inDogfight ride the
                                   position snapshot (async, lossy by design), and
                                   a craft's _dest label lags host-side AUTO-returns
-                                  (PRD-J08 known gap). Craft IDENTITY and STATUS
+                                  (a known gap). Craft IDENTITY and STATUS
                                   are compared.
-  * transfer `hours`            - a replica's sim is frozen (PRD-J04), so its
+  * transfer `hours`            - a replica's sim is frozen, so its
                                   Transfer objects never advance(); delivery is
                                   forced by the transfer_arrived broadcast. The
                                   transfer's existence/kind/qty IS compared.
   * research `spent`,           - progress rides day_tick, which is daily-granular
-    production `timeSpent`,       by design (PRD-J06); it drifts within a day and
+    production `timeSpent`,       by design; it drifts within a day and
     production `produced`         re-converges at the tick.
   * ufos + missionSites         - snapshot-replicated best-effort: replica despawn
                                   is hide-not-delete and secondsRemaining is forced
-                                  to a sentinel (PRD-J04/J08 known limits). Shared
+                                  to a sentinel (known limits). Shared
                                   UFO/site visibility is asserted by test_shared_sim
                                   and test_shared_craft directly.
 
 Equality is EVENTUAL: assert_world_equal polls, because a shared_apply in flight
-is a legitimate transient skew (the same reason PRD-J10's desync detector
+is a legitimate transient skew (the same reason the desync detector
 debounces for 3s).
 """
 
@@ -142,7 +142,7 @@ def world_dump(gc):
 
     return {
         "funds": g["funds"],
-        # GAP-9: the current-month income/expenditure graph tails are now host-
+        # The current-month income/expenditure graph tails are now host-
         # authoritative (the shared_apply carries them; the replica adopts them
         # verbatim via setFundsRaw). They are equal at rest, so they are compared
         # here - the exclusion this helper used to carry has been removed.
@@ -192,7 +192,7 @@ def assert_world_equal(host, client, tag="", timeout=45, interval=1.0):
     """THE SHARED invariant: host and replica hold one identical shared world.
 
     Polls until equal (an in-flight shared_apply is a legitimate transient skew -
-    the same reason the J10 desync detector debounces) and raises with the field
+    the same reason the desync detector debounces) and raises with the field
     paths that never converged.
     """
     label = f"world equality [{tag}]" if tag else "world equality"

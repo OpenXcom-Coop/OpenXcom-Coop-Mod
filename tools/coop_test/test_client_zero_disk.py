@@ -20,7 +20,7 @@ from test_bug_fixes import bootstrap_fresh_session
 import geo
 import session
 
-# PRD-13 S7: SAVE_EXTS / save_files / the zero-disk assert live in session.py -
+# SAVE_EXTS / save_files / the zero-disk assert live in session.py -
 # this test guards the branch's core invariant, so it must use the one true rule
 # (if SAVE_EXTS grows, this test must check the new rule too).
 

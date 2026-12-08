@@ -1,4 +1,4 @@
-# Test-only mod for PRD-P3 GAP-10 (script RNG). The newTurnUnit hook fires on
+# Test-only mod for script RNG. The newTurnUnit hook fires on
 # EVERY unit at every side close, on BOTH machines in a parallel co-op battle
 # (SavedBattleGame::newTurnUpdateScripts, reached via BattlescapeGame::endTurn ->
 # _save->endTurn). It draws both script-RNG bindings from the global RNG stream

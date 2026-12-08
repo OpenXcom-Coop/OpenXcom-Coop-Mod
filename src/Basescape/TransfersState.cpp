@@ -103,7 +103,7 @@ TransfersState::~TransfersState()
 }
 
 /**
- * Registers for PRD-J10 live refresh (the whole list is built in the constructor).
+ * Registers for live refresh (the whole list is built in the constructor).
  */
 void TransfersState::init()
 {
@@ -115,7 +115,7 @@ void TransfersState::init()
 }
 
 /**
- * Applies a pending PRD-J10 live refresh by rebuilding the screen: this state has
+ * Applies a pending live refresh by rebuilding the screen: this state has
  * no in-place refill, its constructor IS the list.
  */
 void TransfersState::think()

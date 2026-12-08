@@ -1,7 +1,7 @@
 """Playtest bug: the HOST dogfight window desyncs when a CLIENT clicks a stance
 command - several stance buttons show lit at once.
 
-DF02's control test asserts the scalar `mode` converges, but the reported bug is in the
+test_shared_dogfight_control asserts the scalar `mode` converges, but the reported bug is in the
 BUTTON HIGHLIGHT (a persistent ImageButton invert()). A client stance arrives on the host
 through hostApplyStance(), NOT through ImageButton::mousePress, so the old radio-group
 highlight was never moved: the old button stayed lit AND, because the new _mode was left

@@ -37,7 +37,7 @@
 #include "../Savegame/Base.h"
 #include "../Savegame/SavedGame.h"
 #include "../Ufopaedia/Ufopaedia.h"
-#include "../CoopMod/SharedEcon.h" // coop (PRD-J09 GAP-5b)
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
@@ -255,8 +255,8 @@ std::string CraftWeaponsState::equipCapacityError(Mod *mod, Craft *craft,
  * Mounts @a selRule (0 = dismount) in this screen's weapon slot, moving the
  * launcher + loaded clips against the base stores.
  *
- * SHARED (PRD-J09 GAP-5b): the base stores are shared + host-authoritative (they
- * are exactly what the GAP-4 chkItems sums), so a replica must NOT add/remove the
+ * SHARED: the base stores are shared + host-authoritative (they
+ * are exactly what the chkItems sums), so a replica must NOT add/remove the
  * launcher + clips locally - that silently drifts chkItems from the host. Route
  * the mount as an absolute end-state (which weapon type in this slot) through
  * craft_rearm; the host validates + applies + broadcasts, both worlds converge.
@@ -300,7 +300,7 @@ void CraftWeaponsState::equipSelectedWeapon(RuleCraftWeapon* selRule)
 }
 
 /**
- * Harness (PRD-J09 GAP-5b): mount weapon type @a weaponType (empty string = the
+ * Harness: mount weapon type @a weaponType (empty string = the
  * "None"/dismount row) via the SAME store path a list click drives. Returns false
  * if that weapon is not on this screen's list. Does not pop the state.
  */

@@ -667,7 +667,7 @@ void SoldierInfoState::edtSoldierChange(Action *)
 {
 	_soldier->setName(_edtSoldier->getText());
 
-	// Playtest B3 SHARED: soldier renames ride the soldier_rename shared_cmd (host
+	// SHARED: soldier renames ride the soldier_rename shared_cmd (host
 	// applies + broadcasts, last-write-wins), exactly like base_rename. The local
 	// setName above stays for immediate UI feedback; the shared_apply re-asserts the
 	// winning name authoritatively on every machine.

@@ -106,7 +106,7 @@ void SackSoldierState::btnOkClick(Action *)
 
 	Soldier* soldier = _base->getSoldiers()->at(_soldierId);
 
-	// PRD-J07 SHARED: any player may sack any soldier (shared roster). Emit a sack
+	// SHARED: any player may sack any soldier (shared roster). Emit a sack
 	// shared_cmd keyed by the soldier's stable id; mutate NOTHING locally. The host
 	// validates + removes + broadcasts shared_apply. Separate routes the same way
 	// at every base: a visitor sacking their own soldier stationed at another

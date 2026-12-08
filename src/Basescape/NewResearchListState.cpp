@@ -153,14 +153,14 @@ void NewResearchListState::init()
 
 	touchComponentsRefresh();
 
-	// Playtest B2: listen for the other player's (or our own round-tripping)
+	// Listen for the other player's (or our own round-tripping)
 	// res_start applies so a started topic drops from this list live. No-op unless
 	// this is a SHARED campaign.
 	_sharedRefresh.bind(_game, this, _base);
 }
 
 /**
- * Playtest B2: a peer's shared_apply started (or otherwise changed the availability
+ * A peer's shared_apply started (or otherwise changed the availability
  * of) a project while this list is open. Rebuild it so a no-longer-startable topic
  * disappears instead of staying clickable into a host-rejected duplicate start.
  */

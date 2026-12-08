@@ -76,7 +76,7 @@ void ManufactureInfoState::buildUi()
 {
 	_screen = false;
 
-	// PRD-J06: SHARED campaign = host-authoritative shared world. This screen edits
+	// SHARED campaign = host-authoritative shared world. This screen edits
 	// it live (so vanilla engineer/workshop capping works), then btnOkClick/
 	// btnStopClick reverse those edits and submit a shared_cmd instead.
 	_shared = _game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
@@ -219,7 +219,7 @@ void ManufactureInfoState::buildUi()
 		_production = new Production (_item, 1);
 		_base->addProduction(_production);
 	}
-	// PRD-J06: snapshot the production's pre-edit state so a SHARED OK/Stop can
+	// Snapshot the production's pre-edit state so a SHARED OK/Stop can
 	// reverse the live edits before submitting the authoritative command. (For a
 	// NEW production these are the just-created defaults and go unused - the undo
 	// path there is removeProduction.)
@@ -341,7 +341,7 @@ void ManufactureInfoState::btnSellClick(Action *)
  */
 void ManufactureInfoState::btnStopClick(Action *)
 {
-	// PRD-J06 (SHARED): cancelling an EXISTING production goes through man_cancel
+	// SHARED: cancelling an EXISTING production goes through man_cancel
 	// (host re-derives refund from the rule + credits funds). Reverse any live
 	// edits first so the replica's engineer pool matches before shared_apply lands.
 	if (_shared && !_item && _production)
@@ -381,7 +381,7 @@ void ManufactureInfoState::btnStopClick(Action *)
  */
 void ManufactureInfoState::btnOkClick(Action *)
 {
-	// PRD-J06 (SHARED): the live edits were only for vanilla's capping UX - reverse
+	// SHARED: the live edits were only for vanilla's capping UX - reverse
 	// them and submit man_start (new) or man_alloc (existing); the host debits
 	// funds/materials and the shared world settles via shared_apply.
 	if (_shared)

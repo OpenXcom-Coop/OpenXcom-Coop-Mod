@@ -1,8 +1,8 @@
-"""PRD-J07: SHARED facility build / dismantle + rename + sack via shared_cmd.
+"""SHARED facility build / dismantle + rename + sack via shared_cmd.
 
 A SHARED campaign is one host-authoritative world. The Basescape facility screens
 mutate NOTHING locally: placing a facility, dismantling one, renaming a base and
-sacking a soldier each ride the J03 shared_cmd protocol. The host validates
+sacking a soldier each ride the shared_cmd protocol. The host validates
 against the live world (placement rules exactly as PlaceFacilityState), applies,
 and broadcasts shared_apply; replicas apply ONLY from shared_apply.
 
@@ -133,7 +133,7 @@ def main():
         #    decides; loser gets shared_fail; worlds identical; one debit.
         #    The client rides the REAL screen; the host's competing command is
         #    submitted RAW (no local pre-check) so the loser is rejected by the
-        #    HOST VALIDATOR re-check - the guard the PRD names - regardless of
+        #    HOST VALIDATOR re-check, regardless of
         #    which of the two wins the FIFO race.
         # ================================================================
         host.ok({"cmd": "shared_reset_stats"})
@@ -221,7 +221,7 @@ def main():
         client.wait_for("client sacked", lambda: _sacked(client), timeout=30, interval=0.5)
         print(f"PASS sack: soldier {victim} removed on both ({n0} -> {n0 - 1})")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

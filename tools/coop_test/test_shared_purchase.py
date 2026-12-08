@@ -1,4 +1,4 @@
-"""PRD-J03: the SHARED economy command protocol (shared_cmd / shared_apply).
+"""The SHARED economy command protocol (shared_cmd / shared_apply).
 
 A SHARED campaign is one host-authoritative world. Every economy mutation is a
 command to the host; the host validates against the authoritative world, applies,
@@ -91,8 +91,8 @@ def main():
         # Drop the funds below the cost of 5 rifles WITHOUT tripping storage
         # limits, then have the client try to buy.
         # set_funds is per-machine scaffolding, so it must be applied to BOTH (the
-        # give_items idiom): funds are part of the PRD-J04 world checksum, and
-        # since PRD-J10 a host-only set_funds is a genuine desync that the replica
+        # give_items idiom): funds are part of the world checksum, and
+        # a host-only set_funds is a genuine desync that the replica
         # now auto-repairs by re-adopting the host's world - which would overwrite
         # the very "replica funds unchanged" invariant this step asserts.
         for gc in (host, client):
@@ -140,7 +140,7 @@ def main():
         except Exception:
             pass
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

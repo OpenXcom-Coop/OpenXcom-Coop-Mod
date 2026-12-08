@@ -1,4 +1,4 @@
-"""PRD-J09 AC2/AC3 - SHARED squad battle + single-world post-battle merge.
+"""SHARED squad battle + single-world post-battle merge.
 
 In a SHARED campaign there is ONE shared world. A mission flown from a shared
 craft must:
@@ -12,20 +12,20 @@ craft must:
      Asserted on BOTH machines (the split rides the shared battlehost blob).
   3. After debriefing, both worlds are IDENTICAL (funds, roster, base stores).
      The host's lockstep-debriefed world is authoritative and is restreamed whole
-     to the replica (the PRD's sledgehammer merge). Crucially the host's SEPARATE
+     to the replica (the sledgehammer merge). Crucially the host's SEPARATE
      "delete the other player's battle copies" cleanup must NOT run: in SHARED the
      client-owned soldiers carry _coop=1 but are legitimate members of the single
      world and must survive.
 
 Two scenarios:
-  mixed       AC2 - host-owned (seat 0) + client-owned (seat 1) soldier aboard;
+  mixed           - host-owned (seat 0) + client-owned (seat 1) soldier aboard;
                     units split coop=0 / coop=1 on both machines.
-  solo_client AC3 - only CLIENT-owned soldiers aboard; every deployed unit is
+  solo_client     - only CLIENT-owned soldiers aboard; every deployed unit is
                     coop=1 (the host controls none) and the worlds still merge.
                     NOTE: in the host-authoritative SHARED model the host is the
                     battle authority even for a solo-seat squad, so it enters the
                     battle as a unit-less spectator rather than staying on the
-                    geoscape - see session-notes-9.md (PRD-anchor discrepancy).
+                    geoscape.
 
 The bring-up goes through `session.bring_up_shared_mixed_battle`, which closes the host's briefing
 before it waits for the client's `inBattle` (waiting for the client first hangs forever). After the
@@ -207,7 +207,7 @@ def run_scenario(label, owners, want_coop, ports, fail, host_has_unit):
               f"(funds={fh['funds']}, roster={ids}); every squad soldier on the roster or killed in battle "
               f"(on both dead lists: {killed}), none deleted")
 
-        # PRD-J11: the shared final-state assertions. Strictly stronger than the
+        # The shared final-state assertions. Strictly stronger than the
         # local fingerprint above (facilities/stores/transfers/research/craft
         # identity too), so the post-battle restream is checked whole.
         js.finish()
@@ -223,10 +223,10 @@ def run_scenario(label, owners, want_coop, ports, fail, host_has_unit):
 
 def main():
     fail = []
-    # AC2: mixed squad - one host-owned (seat 0) + one client-owned (seat 1).
+    # Mixed squad - one host-owned (seat 0) + one client-owned (seat 1).
     run_scenario("mixed", {0: 0, 1: 1}, {0: 0, 1: 1}, (48770, 48771, 48070), fail,
                  host_has_unit=True)
-    # AC3: solo-seat squad - only CLIENT-owned soldiers aboard.
+    # Solo-seat squad - only CLIENT-owned soldiers aboard.
     run_scenario("solo_client", {0: 1, 1: 1}, {0: 1, 1: 1}, (48772, 48773, 48072), fail,
                  host_has_unit=False)
 

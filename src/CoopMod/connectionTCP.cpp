@@ -303,10 +303,10 @@ int connectionTCP::_coopGamemode = 0;
 
 int connectionTCP::coop_save_owner_player_id = 0; 
 
-// PRD-J01: economy model shown in the lobby to a joining client (0=Sep,1=Shared).
+// Economy model shown in the lobby to a joining client (0=Sep,1=Shared).
 int connectionTCP::_lobbyCampaignType = 0;
 
-// PRD-J01: set once in the ctor; lets the static seat accessors reach the roster.
+// Set once in the ctor; lets the static seat accessors reach the roster.
 Game* connectionTCP::_staticGame = nullptr;
 
 bool connectionTCP::_isChatActiveStatic = false;
@@ -623,7 +623,7 @@ std::string connectionTCP::joinRefusalReason = "";
 std::string connectionTCP::sharedFailReason = "";
 
 // --- CoopSession transitions: every lifecycle change is logged. The mirrored
-// --- booleans ARE the encoding (PRD-12 S4 deleted the write-only phase enum);
+// --- booleans ARE the encoding (the write-only phase enum is gone);
 // --- every multi-field / cross-file write funnels through a named method here.
 
 void CoopSession::beginHosting()
@@ -660,7 +660,7 @@ void CoopSession::sessionLive()
 
 void CoopSession::freeze()
 {
-	// a registered player dropped mid-session (D5). The freeze dialog + the
+	// a registered player dropped mid-session. The freeze dialog + the
 	// preserved lobby/campaign booleans carry the state; this marks it in the log.
 	Log(LOG_INFO) << "[coop-session] freeze (lobbyMode=" << lobbyMode
 		<< " locked=" << sessionLocked << ")";
@@ -788,8 +788,8 @@ void CoopSession::resetSession()
 
 	// Full teardown returns the process to a pristine coop identity so a later
 	// solo save (or a second campaign) does not inherit this session's saveID or
-	// its stale world blobs (fixes C1/C2). This is the ONLY teardown path;
-	// onClientDrop deliberately keeps both so the host can serve a rejoin (D5).
+	// its stale world blobs. This is the ONLY teardown path;
+	// onClientDrop deliberately keeps both so the host can serve a rejoin.
 	connectionTCP::saveID = 0;
 
 	// The client-side time mirror is process-static and is applied to every live
@@ -834,7 +834,7 @@ void CoopSession::onClientDrop()
 	// hold the dropped partner's half-sent upload; the rejoined partner's next upload would be appended to it and never parse.
 	mapData.clear();
 	// role/lobbyMode/sessionLocked/lobbyClosed survive: the campaign context
-	// outlives a peer drop (D5) - the freeze dialog or waiting lobby takes
+	// outlives a peer drop - the freeze dialog or waiting lobby takes
 	// over. The legacy new-battle lobby (mode 0) instead restarts its ready
 	// dance, so its lock is released here.
 	if (lobbyMode == 0)
@@ -918,9 +918,9 @@ static std::atomic<std::uint32_t> g_coopResetsOffMain{0};
 connectionTCP::connectionTCP(Game* game) : _game(game)
 {
 	g_coopMainThreadId = std::this_thread::get_id(); // the resets probe's main thread (Game builds this object)
-	// PRD-J01: publish the process-single Game for the static seat accessors.
+	// Publish the process-single Game for the static seat accessors.
 	_staticGame = game;
-	// PRD-J03: register the SHARED economy command handlers (idempotent).
+	// Register the SHARED economy command handlers (idempotent).
 	SharedEcon::init();
 
 	// Self-test: round-trip every CoopWire
@@ -42408,7 +42408,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	}
 
-	// --- campaign flow redesign ------------------------------------------
+	// --- campaign flow ---------------------------------------------------
 	// Host clicked START CAMPAIGN: build this player's own world with the
 	// host's difficulty (ironman stays host-only) and begin base
 	// placement. The lobby is wiped by setState.
@@ -42556,7 +42556,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	}
 
-	// A resuming player finished loading its authoritative world (F3). Current
+	// A resuming player finished loading its authoritative world. Current
 	// campaign snapshots include a live battle in the same transfer. The old
 	// campaign_resume_battle packet remains below only as a legacy fallback.
 	if (stateString == "resume_ack")
@@ -43297,10 +43297,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		{
 
 			// battle live: after the geoscape world ack, stream the battle
-			// (F3 battle-save resume + F4 mid-battle rejoin share this)
+			// (battle-save resume + mid-battle rejoin share this)
 			connectionTCP::session.resumeBattlePending = _game->getSavedGame()->coopHasRealBattle(); // coop: ditto
 
-			// PRD-09 C12: F3 battle-save resume in a fresh process. Unlike the
+			// Battle-save resume in a fresh process. Unlike the
 			// live mission-start path (SEND_FILE_CLIENT_TRUE stashes
 			// coop_geoscape_return before dispatching the mission), nothing
 			// regenerates that snapshot on resume - so the server owner's
@@ -43354,7 +43354,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			{
 
 				// registered player without a stored world: fresh world with
-				// the campaign's difficulty + base building (D2/D6)
+				// the campaign's difficulty + base building
 				Json::Value root = buildCampaignStartPacket(_game->getSavedGame());
 
 				sendTCPPacketData(root.toStyledString());
@@ -43363,7 +43363,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			else
 			{
 
-				// PRD-11 C8: this client is being served a real resume world;
+				// This client is being served a real resume world;
 				// mark it eligible for the follow-up battle stream. The no-blob
 				// campaign_start branch above deliberately does NOT.
 				connectionTCP::session.resumeBattleEligible.insert(
@@ -43378,7 +43378,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		else if (_game->getSavedGame() && sendFileClient)
 		{
 
-			// PRD-11 C13: the streamer is busy with another transfer. Never drop
+			// The streamer is busy with another transfer. Never drop
 			// the request silently (the client's load-wait dialog has no timeout);
 			// tell it to retry.
 			Json::Value busy;
@@ -43730,7 +43730,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 			// verify the host's world checksum piggybacked on this
 			// heartbeat (funds + base count + research count). Log-only detect;
-			// repair is J10. No-op unless the host stamped a SHARED checksum.
+			// repair is a separate step. No-op unless the host stamped a SHARED checksum.
 			SharedEcon::verifyWorldChecksum(_game, obj);
 
 		}
@@ -43805,7 +43805,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	if (stateString == "place_facility")
 	{
-		// PRD-J07: SEPARATE-only mirror markers; SHARED builds ride fac_build.
+		// SEPARATE-only mirror markers; SHARED builds ride fac_build.
 		if (playerInsideCoopBase == true && !(isSharedCampaign() || isSeparateCampaign()))
 		{
 
@@ -43817,7 +43817,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	if (stateString == "dismantle_facility")
 	{
-		// PRD-J07: SEPARATE-only mirror markers; SHARED rides fac_dismantle.
+		// SEPARATE-only mirror markers; SHARED rides fac_dismantle.
 		if (playerInsideCoopBase == true && !(isSharedCampaign() || isSeparateCampaign()))
 		{
 
@@ -45174,7 +45174,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "close_load_progress" && getServerOwner() == true)
 	{
 
-		// P2/F1: a battle resume parks the host behind its resume lobby/wait
+		// A battle resume parks the host behind its resume lobby/wait
 		// dialogs - resumeCampaign() closes the lobby but leaves the HostMenu
 		// beneath the COOP_DLG_WAIT_PLAYERS it pushed. The client has now finished
 		// loading the battle included in the authoritative world (this packet),
@@ -45268,7 +45268,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// the store keeps the last-good blob, so the write below stays safe.
 			coopPvpLandBlobStored(writeHostMapSaveProgressFile()); // coop: a waiting gm3 landing arms on its world's arrival
 
-			// PRD-06/E1: the SaveGameState funnel deferred its write to here, so
+			// The SaveGameState funnel deferred its write to here, so
 			// this is the single emit of the host .sav for this save cycle - and
 			// it embeds the client world that just arrived. (No longer gated on
 			// the blob being fresh: even a rejected blob leaves a valid last-good
@@ -45366,8 +45366,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		tcpPlayerName = obj.get("playername", tcpPlayerName).asString();
 
 		// campaign lobby (new or resume): sit in the lobby until the host
-		// clicks START/RESUME CAMPAIGN (flow-redesign F2/F3). A mid-session
-		// rejoin (F4) fetches its world straight away; otherwise the classic
+		// clicks START/RESUME CAMPAIGN. A mid-session
+		// rejoin fetches its world straight away; otherwise the classic
 		// path (Profile -> request_load_progress).
 		bool campaignStarted = obj.get("campaign_started", true).asBool();
 		bool rejoin = obj.get("rejoin", false).asBool();
@@ -45535,7 +45535,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			return;
 		}
 
-		// Campaign roster gate (flow-redesign D4/D6): once the player list is
+		// Campaign roster gate: once the player list is
 		// locked (non-empty), only registered names may connect - covers the
 		// resume lobby, mid-session rejoin, and strangers joining a running
 		// campaign. An empty list = pre-START lobby, anyone may join.
@@ -45626,7 +45626,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// Kept on the wire for older clients; host-save authority is the only mode.
 			root["host_save_progress"] = true;
 			// campaign lobbies (new or resume): the client joins the lobby
-			// instead of requesting a world (flow-redesign F2/F3). A live
+			// instead of requesting a world. A live
 			// session (lobby closed) = mid-session rejoin: fetch directly.
 			root["campaign_started"] = skirmishBattleJoin
 				|| (connectionTCP::session.lobbyMode == 0 || connectionTCP::session.lobbyClosed == true);
@@ -46178,7 +46178,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	// new base icon
 	if (stateString == "new_base")
 	{
-		// PRD-J07 (extending the J02 fence list): SEPARATE-only mirror machinery -
+		// SEPARATE-only mirror machinery -
 		// creates a _coopIcon marker base. SHARED base creation rides the base_new
 		// shared_apply, which appends the REAL base on every machine.
 		if ((isSharedCampaign() || isSeparateCampaign()))
@@ -46356,7 +46356,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "coopBase2" && onTcpHost == false)
 	{
 
-		// PRD-J02: SEPARATE-only mirror-base machinery. Never in SHARED.
+		// SEPARATE-only mirror-base machinery. Never in SHARED.
 		if ((isSharedCampaign() || isSeparateCampaign()))
 		{
 			return;
@@ -46464,7 +46464,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "coopBase3" && getHost() == true)
 	{
 
-		// PRD-J02: SEPARATE-only mirror-base machinery. Never in SHARED.
+		// SEPARATE-only mirror-base machinery. Never in SHARED.
 		if ((isSharedCampaign() || isSeparateCampaign()))
 		{
 			return;
@@ -46922,7 +46922,7 @@ void connectionTCP::streamSharedWorldToClient()
 }
 
 // desync repair. A replica reported a world-checksum mismatch; hand it a
-// fresh authoritative world down the same J02 bootstrap lane. LoadGameState parks
+// fresh authoritative world down the same bootstrap lane. LoadGameState parks
 // EVERY client that adopts a streamed world in COOP_DLG_CLIENT_RESUME_HOLD until a
 // campaign_begun arrives, and mid-session there is no operator BEGIN click to send
 // one - the resume_ack handler covers that for us now (issue #91), for this
@@ -48441,11 +48441,11 @@ void connectionTCP::disconnectTCP(bool isMain)
 			else if ((connectionTCP::session.lobbyMode != 0 || coopBattleLive(_game))
 				&& connectionTCP::session.lobbyClosed == true)
 			{
-				// mid-session client drop: wait until they reconnect (D5). The
+				// mid-session client drop: wait until they reconnect. The
 				// dialog sits over the geoscape/battlescape, pausing it. Never
 				// stack a second one when a player-wait is already present
 				// ANYWHERE in the stack, not just on top - two of them means two
-				// RESUME buttons and a double campaign_begun broadcast (C9). The
+				// RESUME buttons and a double campaign_begun broadcast. The
 				// one already there re-words itself for the drop, so it covers
 				// this case (CoopState::waitingTitle).
 				bool waitDialogPresent = false;
@@ -48539,7 +48539,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		SharedEcon::resetRestreamHold();
 
 		// Session-state resets: exactly two paths (see CoopSession). The host
-		// keeps its campaign/lobby context across a peer drop (D5); a client's
+		// keeps its campaign/lobby context across a peer drop; a client's
 		// session is over. Never clear individual fields here.
 		if (teardownAsHost)
 		{
@@ -48718,7 +48718,7 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 	if (mapData.empty())
 		return false;
 
-	// PRD-07 C10: validate the incoming blob BEFORE it touches the store. The
+	// Validate the incoming blob BEFORE it touches the store. The
 	// previous order installed (and pruned siblings) first, so a blob that
 	// failed validation had already displaced the last-good one. Here we parse
 	// a throwaway COPY under a scratch key, leaving mapData and the real entry
@@ -49977,7 +49977,7 @@ namespace OpenXcom
  * Mirrors one research discovery to the other player in a SEPARATE campaign with
  * research sync on: a completed project (ResearchCompleteState) or research an event
  * granted (GeoscapeEventState). The receiver applies it like a local discovery in
- * GeoscapeState::think. PRD-J04: never in SHARED, where the host broadcasts
+ * GeoscapeState::think. Never in SHARED, where the host broadcasts
  * research_done over the SharedEcon channel instead, and never in SEPARATE, which
  * keeps every player's research in the one host-owned world.
  * @param newResearch The topic whose article the sender offers (nullptr if none).

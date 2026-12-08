@@ -149,11 +149,11 @@ PlaceLiftState::~PlaceLiftState()
  */
 void PlaceLiftState::viewClick(Action *)
 {
-	// PRD-J07 SHARED: a SUBSEQUENT base is created host-authoritatively. Instead of
+	// SHARED: a SUBSEQUENT base is created host-authoritatively. Instead of
 	// mutating the floating _base + pushing markers, submit ONE base_new command
 	// carrying lon/lat/name/lift so the host builds the whole base atomically
 	// (same coopbaseid, name, lift position, funds debited once) and broadcasts it.
-	// The initial campaign base (_first) is J02's and stays the local/streamed path.
+	// The initial campaign base (_first) is made at campaign start and stays the local/streamed path.
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && !_first)
 	{
 		submitSharedNewBase(_view->getGridX(), _view->getGridY());
@@ -251,7 +251,7 @@ void PlaceLiftState::lstAccessLiftsClick(Action *action)
 }
 
 /**
- * PRD-J07 SHARED: emit the base_new shared_cmd for a subsequent base. baseId = -1
+ * SHARED: emit the base_new shared_cmd for a subsequent base. baseId = -1
  * (no existing base); the host validates funds + region, creates the base (minting
  * a coopbaseid it serializes into the broadcast), places the access lift, debits
  * the region cost once, and appends the base at the same index on every machine.

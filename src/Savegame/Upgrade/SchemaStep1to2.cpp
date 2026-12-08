@@ -18,7 +18,7 @@
  */
 
 // Schema step 1 -> 2 : legacy co-op save (schema 1, any variant) to the current
-// host-authoritative single-save format (schema 2). See PRD save-upgrader.md 7.
+// host-authoritative single-save format (schema 2).
 //
 // This is a frozen step: a future format change adds a new file, it never edits
 // this one. Ingestion (WHERE the client world comes from) is the framework's job
@@ -255,8 +255,8 @@ std::vector<long long> collectUfoIds(ryml::ConstNodeRef body)
 	return ids;
 }
 
-// Counts of stale session-scoped links reset during a 1->2 transform (PRD 7,
-// v2.1). Every field here referenced a dead session's RANDOM ids; post-upgrade
+// Counts of stale session-scoped links reset during a 1->2 transform.
+// Every field here referenced a dead session's RANDOM ids; post-upgrade
 // ownership is carried by ownerplayerid, so leaving them would resurrect broken
 // cross-instance links. coopname is deliberately NOT reset (it is real identity).
 struct LinkResetCounts
@@ -525,7 +525,7 @@ public:
 		int hostBases = countBases(hb);
 		int hostSoldiers = tagSoldiers(hb, 0);
 
-		// Reset stale session-scoped links across the host world (PRD 7, v2.1).
+		// Reset stale session-scoped links across the host world.
 		LinkResetCounts resets;
 		resetStaleLinks(hb, resets, 0, /*keepMirrors=*/hostMidBattle);
 
@@ -592,7 +592,7 @@ public:
 		else
 			set.report.push_back("Client '" + clientName + "': " + std::to_string(clientBases) + " base(s), " + std::to_string(clientSoldiers) + " soldier(s) tagged owner 1.");
 
-		// stale session-link resets (report each class with counts, PRD 7 v2.1).
+		// stale session-link resets (report each class with counts).
 		if (resets.soldierVehicle || resets.craftItems || resets.craftDest || resets.ufoMission)
 		{
 			set.report.push_back("Reset stale co-op links from the dead session:");
@@ -606,7 +606,7 @@ public:
 			set.report.push_back("No stale co-op links to reset.");
 		}
 
-		// contamination (report only, PRD §7): duplicate UFO ids across worlds.
+		// contamination (report only): duplicate UFO ids across worlds.
 		std::vector<long long> hostIds = collectUfoIds(hb);
 		std::set<long long> hs(hostIds.begin(), hostIds.end());
 		for (const ClientWorld& c : set.clients)

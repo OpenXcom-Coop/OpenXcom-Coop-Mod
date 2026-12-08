@@ -268,7 +268,7 @@ GeoscapeCraftState::GeoscapeCraftState(Craft *craft, Globe *globe, Waypoint *way
 	// coop: a peer's craft belongs to another player - never let this client
 	// redirect it. (This guard used to be provided implicitly by getLowFuel()
 	// hard-returning true for coop crafts.)
-	// PRD-J08 SHARED: SEPARATE-only peer-disable, fenced. A SHARED world has no
+	// SHARED: SEPARATE-only peer-disable, fenced. A SHARED world has no
 	// mirror (coop) crafts - every craft is shared and ANY player may command
 	// it, so only the vanilla low-fuel/mission-complete hiding applies.
 	const Base *craftBase = _craft->getBase();
@@ -311,7 +311,7 @@ void GeoscapeCraftState::btnBaseClick(Action *)
 		_game->popState();
 		return;
 	}
-	// PRD-J08 SHARED: craft orders are commands to the host - mutate nothing
+	// SHARED: craft orders are commands to the host - mutate nothing
 	// locally; the world settles via shared_apply (+ the position snapshot).
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
@@ -359,7 +359,7 @@ void GeoscapeCraftState::btnPatrolClick(Action *)
 		_game->popState();
 		return;
 	}
-	// PRD-J08 SHARED: patrol rides the command protocol (auto-patrol included).
+	// SHARED: patrol rides the command protocol (auto-patrol included).
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		SharedEcon::submitCraftPatrol(_game, _craft, true);
@@ -403,7 +403,7 @@ void GeoscapeCraftState::btnCancelClick(Action *)
 	// Go to the last known UFO position
 	if (_waypoint != 0)
 	{
-		// PRD-J08 SHARED: the redirect is a command; the shared waypoint is
+		// SHARED: the redirect is a command; the shared waypoint is
 		// created by the applier on host + replicas (id counter lock-step).
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{

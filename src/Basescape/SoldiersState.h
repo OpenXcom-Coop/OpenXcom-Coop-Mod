@@ -54,7 +54,7 @@ private:
 	getStatFn_t _dynGetter;
 	std::vector<std::string> _availableOptions;
 	///initializes the display list based on the craft soldier's list and the position to display
-	/// PRD-J10: live refresh - a peer's sack / craft_assign / hire arrival changes
+	/// Live refresh - a peer's sack / craft_assign / hire arrival changes
 	/// this roster, which in SHARED is the ONE shared roster.
 	SharedEcon::ScreenRefresh _sharedRefresh;
 	void initList(size_t scrl);
@@ -75,7 +75,7 @@ public:
 	/// Test automation: pick screen action <action> (a soldier transformation
 	/// name, or STR_SOLDIER_INFO) and run the real handler. False if not offered.
 	bool harnessSelectAction(const std::string &action);
-	/// Applies a pending PRD-J10 live refresh.
+	/// Applies a pending live refresh.
 	void think() override;
 	/// Handler for clicking the Soldiers reordering button.
 	void lstItemsLeftArrowClick(Action *action);

@@ -51,11 +51,11 @@ class EquipmentLayoutItem;
 class ItemContainer;
 
 /**
- * PRD-J03: the generic SHARED economy command protocol.
+ * The generic SHARED economy command protocol.
  *
  * In a SHARED campaign there is a single host-authoritative world; clients hold
- * replicas. Every economy mutation (buy/sell/transfer/research/... - only "buy"
- * is wired here, the rest land in J05-J08) rides this protocol:
+ * replicas. Every economy mutation (buy/sell/transfer/research/... - "buy"
+ * is the reference command, the rest follow its shape) rides this protocol:
  *
  *   shared_cmd   client -> host   "please apply this mutation" (client mutates
  *                                 nothing locally)
@@ -77,7 +77,7 @@ class ItemContainer;
  *
  * Anti-if-chain: shared_* messages are NOT appended to the onTCPMessage if-chain.
  * A single early hook (onMessage) routes them here; per-command behavior lives in
- * this dispatch table. Later PRDs add registerCmd() entries only.
+ * this dispatch table. A new command adds a registerCmd() entry only.
  *
  * Threading: onMessage()/update()/submitLocalCmd() all run on the MAIN thread
  * (onTCPMessage is drained from updateCoopTask, which Game::run calls). The queues
@@ -121,7 +121,7 @@ using CmdApplier = std::function<void(Game* game, Json::Value& payload,
 /// Register (or overwrite) a command's validate + apply callbacks.
 void registerCmd(const std::string& cmd, CmdValidator validate, CmdApplier apply);
 
-// ---- PRD-J10: apply notification (live screen refresh) -----------------------
+// ---- Apply notification (live screen refresh) -----------------------
 // OXCE Basescape/Geoscape states snapshot the world in their constructors, so a
 // shared_apply landing while such a screen is open leaves it stale. There is ONE
 // listener (last-registered-wins, matching the "only the top State cares" rule);
@@ -155,7 +155,7 @@ Base* resolveBaseReference(Game* game, int baseId, int baseKey);
 int baseMoveTarget(Game* game, const Base* base);
 
 /**
- * PRD-J10 screen-refresh binding. A SHARED screen owns one of these, binds it in
+ * Screen-refresh binding. A SHARED screen owns one of these, binds it in
  * init() and polls consume() from think(): the listener only raises a flag, so the
  * screen rebuilds itself at a safe point in its own lifecycle rather than from
  * inside the protocol drain (where a pop+push would fight the deferred deletion of
@@ -163,7 +163,7 @@ int baseMoveTarget(Game* game, const Base* base);
  *
  * A screen that is not on top never gets think(), so a screen covered by a dialog
  * simply defers its rebuild until the dialog closes and init() runs again - that is
- * the PRD's "dialogs mid-command are exempt" rule, for free.
+ * the "dialogs mid-command are exempt" rule, for free.
  */
 class ScreenRefresh
 {
@@ -304,7 +304,7 @@ void onPeerLeft(int seat); // host - the seat (< 0: every other seat) leaves eve
 int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 	const Json::Value& payload, bool separateProtocol, int seat = -1);
 
-/// PRD-J10: THE single "the host rejected your command" dialog. Every J05-J08
+/// THE single "the host rejected your command" dialog. Every command
 /// failure path funnels here (the screens never pop their own): the host's
 /// machine-readable @a reason - an STR_ id where the vanilla rule had one, a bare
 /// sentence otherwise - is shown to the initiator, translated when the language
@@ -312,11 +312,11 @@ int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 void showFail(Game* game, const std::string& reason);
 
 /// Send a built protocol message to every connected peer. Transport is 1:1 today
-/// (PRD-J01 audit) so this degenerates to the single-peer send; N-player only
+/// so this degenerates to the single-peer send; N-player only
 /// changes this body.
 void broadcast(Game* game, const Json::Value& msg);
 
-// ---- PRD-J04: host simulation-result broadcasts ------------------------------
+// ---- Host simulation-result broadcasts ------------------------------
 // In SHARED only the host runs world simulation; replicas are frozen (their
 // timeXxx handlers early-return). Each host-only completion event is therefore
 // mirrored to replicas over the SAME registerCmd/shared_apply channel: the host
@@ -430,17 +430,17 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 /// REPLICA, from its geoscape think - applies every queued craft_lost whose craft no dogfight window holds.
 void flushLostCrafts(Game* game, GeoscapeState* gs);
 
-/// PRD-J07: a base was destroyed by retaliation on the host (it already removed
+/// A base was destroyed by retaliation on the host (it already removed
 /// the base in BaseDestroyedState). Mirror the removal to replicas (they erase the
 /// same base index + pop a popup). @a baseId = the destroyed base's index.
 void hostBaseDestroyed(Game* game, int baseId, const std::string& name, bool missiles = false);
 
-// ---- PRD-J08: shared craft command --------------------------------------------
+// ---- Shared craft command --------------------------------------------
 // Any player commands any craft; orders ride shared_cmd (craft_launch /
 // craft_retarget / craft_return / craft_patrol), the host validates the vanilla
 // fuel/crew/status rules against the authoritative world and applies in ARRIVAL
 // order (last-command-wins - a later order for the same craft simply overrides).
-// Dogfights are PRD-DF01 (shared/replicated): the J08 initiator model is gone -
+// Dogfights are shared and replicated: the old initiator model is gone -
 // the HOST simulates EVERY dogfight in its own DogfightState and both players open
 // a render-only replica fed by df_open (membership) + df_state (per-tick render;
 // the SNAP_DOGFIGHT conflation slot). The outcome the host mutates into its world
@@ -465,12 +465,12 @@ bool removeOwnCraftPilots(Game* game, Craft* craft);
 /// through the protocol (treat as host-owned -> vanilla local dogfight).
 int lastCraftOrderSeat(const Craft* craft);
 
-/// PRD-J09: assign/remove @a soldier to/from @a craft in the shared world (SHARED
+/// Assign/remove @a soldier to/from @a craft in the shared world (SHARED
 /// only - caller gates). @a onOff = desired final state (true = aboard). Submits
 /// craft_assign; mutates nothing locally (replica applies from shared_apply).
 void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff);
 
-/// PRD-J09 GAP-5: set the ABSOLUTE quantity of @a itemType loaded on @a craft in
+/// Set the ABSOLUTE quantity of @a itemType loaded on @a craft in
 /// the shared world (SHARED only - caller gates). Submits craft_equip; mutates
 /// nothing locally (host validates/clamps + broadcasts, replica applies). Items
 /// only here; an HWP's count goes through craftVehiclesMoved.
@@ -502,14 +502,14 @@ void submitDogfightWeaponDisabled(Game* game, Craft* craft, int slot);
 void submitCraftLoadout(Game* game, Craft* craft, const std::vector<std::string>& listed,
                         const ItemContainer& tmpl, bool onlyAdd);
 
-/// PRD-J09 GAP-5b: mount @a weaponType (empty = dismount) in weapon @a slot of
+/// Mount @a weaponType (empty = dismount) in weapon @a slot of
 /// @a craft in the shared world (SHARED only - caller gates). The launcher + loaded
 /// clips move against the host-authoritative base stores, so a replica must route
 /// this instead of doing it locally. Absolute end-state (which weapon in the slot),
 /// last-write-wins. Submits craft_rearm; mutates nothing locally.
 void submitCraftRearm(Game* game, Craft* craft, int slot, const std::string& weaponType);
 
-/// PRD-J09 GAP-5b: set @a soldier's armor to @a armorType in the shared world
+/// Set @a soldier's armor to @a armorType in the shared world
 /// (SHARED only - caller gates). The old armor's store item is returned + the new
 /// one consumed against the host-authoritative base stores, so a replica must
 /// route this instead of doing it locally. Absolute end-state (which armor the
@@ -614,17 +614,17 @@ std::string serializeLayout(const std::vector<EquipmentLayoutItem*>& layout);
 /// Rebuilds layout entries from serializeLayout() text; unknown items are skipped.
 std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::string& text);
 
-// ---- PRD-DF01: shared/replicated dogfights -----------------------------------
+// ---- Shared/replicated dogfights -----------------------------------
 /// REPLICA: route a df_state frame set here (SNAP_DOGFIGHT conflation slot, a raw
 /// top-level message, not the shared_apply lane). Epoch-guarded + fanned to the
 /// matching render-only DogfightState windows. No-op on the host. (df_open rides
 /// the shared_apply lane via registerCmd and needs no public entry point.)
 void applyDogfightState(Game* game, const Json::Value& obj);
 
-// ---- PRD-J10: the landing broker (deferred from PRD-J09) --------------------
+// ---- The landing broker -------------------------------------------
 // The host runs the only geoscape simulation, so ConfirmLandingState pops on the
-// HOST even for a craft the CLIENT commanded - J09 shipped it that way and
-// flagged it. This is pure UX routing: battle authority does NOT move (the coop
+// HOST even for a craft the CLIENT commanded.
+// The broker is pure UX routing: battle authority does NOT move (the coop
 // battle is a lockstep parallel sim - both machines load the same "battlehost"
 // blob), only the question "do you want to land?" is re-addressed to the seat
 // that gave the order. Same shape as dogfight_start: host-origin broadcast, a
@@ -733,16 +733,16 @@ void broadcastLandClose(Game* game, Craft* craft);
 /// @a yes = land; otherwise @a patrol picks "patrol here" over "return to base".
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 
-// ---- PRD-J04 detect + PRD-J10 repair: world checksum -------------------------
+// ---- Detect + repair: world checksum ---------------------------------
 // The host stamps a lightweight world checksum onto the periodic geoscape `time`
 // heartbeat; the replica compares it against its own world. Fields: funds (exact
 // value) + base / discovered-tech / total-item / soldier / transfer / production
-// counts (GAP-4 widened the original funds+bases+research triple so store, roster,
+// counts (wider than the original funds+bases+research triple so store, roster,
 // transfer and production drift can no longer hide). All are cheap O(bases)
 // aggregates, identical host/replica by construction.
-// J04 shipped log-only detection; J10 upgrades a mismatch to an AUTOMATIC repair:
+// Detection used to be log-only; a mismatch now triggers an AUTOMATIC repair:
 // the replica asks for a fresh world (shared_resync_request), the host re-streams
-// the authoritative world down the J02 bootstrap lane AND releases the client's
+// the authoritative world down the bootstrap lane AND releases the client's
 // resume hold, and the replica adopts it whole behind the existing wait dialog.
 //
 // Throttled: at most one auto-resync per RESYNC_COOLDOWN_MINUTES of GAME time. A

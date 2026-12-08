@@ -180,7 +180,7 @@ void ResearchState::onOpenTechTreeViewer(Action *action)
  */
 void ResearchState::lstResearchMousePress(Action *action)
 {
-	// PRD-J06 (SHARED): the mouse-wheel shortcut re-allocates scientists by directly
+	// SHARED: the mouse-wheel shortcut re-allocates scientists by directly
 	// mutating the shared world - disabled in SHARED, where allocation is host-
 	// authoritative (open the project and use OK -> res_alloc). SEPARATE untouched.
 	if (_game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
@@ -243,7 +243,7 @@ void ResearchState::init()
 	}
 	fillProjectList(0);
 
-	// PRD-J10: silent live refresh. A peer's res_start/res_alloc/res_cancel (or the
+	// Silent live refresh. A peer's res_start/res_alloc/res_cancel (or the
 	// host's research_done / day_tick progress) lands straight in this base's
 	// project list, so refill it in place instead of waiting for re-entry.
 	_sharedRefresh.bind(_game, this, _base, true /*wantProgress: the "days left" column*/);
@@ -260,7 +260,7 @@ void ResearchState::init()
 }
 
 /**
- * Applies a pending PRD-J10 live refresh: refill the list, keep the scroll.
+ * Applies a pending live refresh: refill the list, keep the scroll.
  */
 void ResearchState::think()
 {

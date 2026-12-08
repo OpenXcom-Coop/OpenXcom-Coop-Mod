@@ -340,13 +340,13 @@ void StoresState::init()
 
 	initList();
 
-	// PRD-J10: silent live refresh - a peer's buy/sell/transfer/production moves
+	// Silent live refresh - a peer's buy/sell/transfer/production moves
 	// this base's stores, and this screen is nothing but a view of them.
 	_sharedRefresh.bind(_game, this, _base, true /*wantProgress*/);
 }
 
 /**
- * Applies a pending PRD-J10 live refresh.
+ * Applies a pending live refresh.
  */
 void StoresState::think()
 {
