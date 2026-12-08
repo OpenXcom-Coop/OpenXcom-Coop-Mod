@@ -526,6 +526,7 @@ void Game::run()
 			coopCloseGoneBaseHolders(); // coop: a dialog closed above a screen whose base is gone - close it before its think()
 			_states.back()->think();
 			coopThinkCoveredBattle(this); // coop: a covered host battle keeps running the partner's action
+			coopRunDeferredBattleRestart(this); // coop: the battle options' OK rebuilds once the battle is quiet
 			_fpsCounter->think();
 			if (Options::FPS > 0 && !(Options::useOpenGL && Options::vSyncForOpenGL))
 			{
