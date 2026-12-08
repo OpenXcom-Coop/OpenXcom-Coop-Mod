@@ -167,8 +167,8 @@ def new_zips(gc, before):
         try:
             with zipfile.ZipFile(z["path"]) as zf:
                 z["members"] = {i.filename: i.file_size for i in zf.infolist()}
-                if "desync-info.json" in z["members"]:
-                    z["info"] = json.loads(zf.read("desync-info.json").decode("utf-8", errors="replace"))
+                if "desync-info.json" in z["members"]:  # the report's own fields sit in its `desync` object
+                    z["info"] = json.loads(zf.read("desync-info.json").decode("utf-8", errors="replace")).get("desync") or {}
         except Exception as e:
             z["error"] = short(e, 200)
         out.append(z)
@@ -420,10 +420,13 @@ def row_repair_reports(x, results, walls):
                                                   "repair_notice seq": first_repair["seq"]}), flush=True)
         r.cell("repair_reports-host_zip", "FIX", "the host's new zip: desync-info.json role host, bucket / seq == "
                "the client zip's, kind == the client zip's == %s, "
-               "peerBundlePath == the client's zip; openxcom.log; saveBlob-host.yaml non-empty" % KIND_END,
+               "peerBundlePath == the client's zip ('<home>' for the home folder); openxcom.log; saveBlob-host.yaml "
+               "non-empty" % KIND_END,
                bool(hz) and bool(cz) and hinfo.get("role") == "host" and hinfo.get("bucket") == cinfo.get("bucket") == "saveBlob"
                and hinfo.get("seq") == cinfo.get("seq") and hinfo.get("kind") == cinfo.get("kind") == KIND_END
-               and npath(hinfo.get("peerBundlePath")) == npath(czl.get("path")) and "openxcom.log" in hmem
+               and (hinfo.get("peerBundlePath") or "").startswith("<home>") and bool(czl.get("path"))
+               and os.path.basename(hinfo.get("peerBundlePath") or "") == os.path.basename(czl.get("path"))
+               and "openxcom.log" in hmem
                and (hmem.get("saveBlob-host.yaml") or 0) > 0,
                {"host info": hinfo, "host members": hmem, "client zip": czl.get("path"), "client info": cinfo})
         txt = re.compile(r"^desync-\d{8}-\d{6}-host-saveBlob-seq%s\.yaml$" % first_repair["seq"])

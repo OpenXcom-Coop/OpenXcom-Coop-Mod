@@ -49,6 +49,7 @@
 #include "../fallthrough.h"
 
 #include "../CoopMod/CrashHandler.h" // coop
+#include "../CoopMod/SharedEcon.h" // coop: the report context
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/TestServer.h" // coop test automation
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
@@ -680,6 +681,7 @@ void Game::pushState(State *state)
 	// bypass the geoscape popup queue. LOG_INFO because Release runs at LOG_INFO.
 	Log(LOG_INFO) << "[coop-ui] push " << typeid(*state).name()
 		<< " depth=" << _states.size();
+	SharedEcon::noteReportContext(this); // coop: what a crash report of this session says it ran
 	_init = false;
 }
 
@@ -699,6 +701,7 @@ void Game::popState()
 	// the size AFTER the pop - so a pop's depth is its push's depth minus one.
 	Log(LOG_INFO) << "[coop-ui] pop  " << typeid(*popped).name()
 		<< " depth=" << _states.size();
+	SharedEcon::noteReportContext(this); // coop: what a crash report of this session says it ran
 	_init = false;
 }
 
