@@ -113,7 +113,6 @@ private:
 	int _hostileBarColor, _neutralBarColor, _borderBarColor;
 	const std::vector<Uint8> *_transparencies;
 	bool _showObstacles;
-	bool _showInfoOnCursor;
 public:
 	/// Creates a new map at the specified position and size.
 	Map(Game* game, int width, int height, int x, int y, int visibleMapHeight);
@@ -129,6 +128,8 @@ public:
 	/// verbatim so a test-only probe can read the same predicate draw() uses.
 	/// TRUE => drawTerrain(); FALSE => the HIDDEN MOVEMENT message.
 	bool hiddenMovementShown() const;
+	/// TRUE when the crosshair shows the accuracy value (oxceShowAccuracyOnCrosshair, battleUFOExtenderAccuracy).
+	bool showInfoOnCursor() const;
 	void refreshAIProgress(int progress);
 	/// coop: the HIDDEN MOVEMENT screen's progress bar value and colour (TEST-ONLY battle_state probe).
 	int getAIProgressValue() const;

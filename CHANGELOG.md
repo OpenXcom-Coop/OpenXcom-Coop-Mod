@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op: when either player changes the shared "UFO Extender accuracy" option
+  during a battle, the accuracy number on both players' crosshairs now appears
+  or disappears at once. Before, each crosshair kept the old setting until that
+  player pressed OK in their own options, or until the next battle.
 - Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
   player as soon as they arrive, so they show in that player's soldier lists.
   Before, no player owned them until the world was loaded again. After a rejoin

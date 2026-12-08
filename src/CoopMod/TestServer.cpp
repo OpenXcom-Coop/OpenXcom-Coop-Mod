@@ -15862,6 +15862,8 @@ std::string TestServer::execute(const std::string& line)
 				{
 					BattlescapeState* bsForBanner = bsLive;
 					resp["coopWaitText"] = bsForBanner ? bsForBanner->getCoopWaitText() : "";
+					// The crosshair's accuracy display switch, as Map's draw reads it.
+					resp["showInfoOnCursor"] = (bsForBanner && bsForBanner->getMap()) ? bsForBanner->getMap()->showInfoOnCursor() : false;
 					// The END-TURN surface of older versions; the readiness tally drives it. Hidden
 					// (empty) means no stray widget on the map strip.
 					resp["coopEndTurnText"] = bsForBanner ? bsForBanner->getCoopEndTurnText() : "";
