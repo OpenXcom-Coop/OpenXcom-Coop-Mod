@@ -3948,6 +3948,8 @@ namespace CoopHandshake
 static std::string coopFactionToWireString(int faction);
 }
 
+static bool coopEquipCoversBattle(); // defined after coopEquipScreenInventory() below
+
 namespace CoopDelta
 {
 
@@ -5236,7 +5238,9 @@ void flushHostInventoryLatch()
 		if (!g_invHostDirty.get("pending", false).asBool())
 			return;
 	}
-	if (!coopBattleQuiescent())
+	// coop: a battle state queued under the pre-battle equip screen does not hold the host's placements.
+	const bool quiet = coopBattleQuiescent() || (coopEquipCoversBattle() && CoopArbiter::currentActionId() == 0);
+	if (!quiet)
 	{
 		std::lock_guard<std::mutex> lock(g_invLatchProbeMutex);
 		g_invHostDirty["heldByGate"] = g_invHostDirty.get("heldByGate", 0).asInt() + 1;
@@ -7168,6 +7172,15 @@ static Inventory* coopEquipScreenInventory()
 	return nullptr;
 }
 
+// coop: THIS machine's pre-battle equip screen is on the state stack in an open equip phase. Game::run thinks the top
+// state only, so the BattlescapeState under the screen runs no battle state: one queued before the screen opened (a
+// battle-start casualty's UnitDieBState, pushed by the BattlescapeGame constructor) waits for turn 1. It keeps isBusy()
+// true without running, so the equip phase's placements do not wait for it.
+static bool coopEquipCoversBattle()
+{
+	return coopEquipOpen() && coopEquipScreenInventory() != nullptr;
+}
+
 // HOST: the fresh offer's additive `equip` object - its presence means "the equip phase is open" - and the
 // host's own phase Open. `pile` = the craft pile: every original-faction player unit's tile at turn 0, read
 // off the first one that is not out and has an inventory; omitted when there is none.
@@ -7902,6 +7915,10 @@ struct CoopDeferredBattleSave
 	bool quitAfterSave = false; // filename-form only (ListSave SAVE & QUIT)
 };
 static CoopDeferredBattleSave g_coopDeferredBattleSave;
+
+// HOST - the battle options' OK while an action runs: the BattlescapeState rebuild waits for quiescence
+// (coopDeferBattleRestart / coopRunDeferredBattleRestart, CoopArbiter.h). Cleared with the deferred save above.
+static bool g_coopDeferredBattleRestart = false;
 
 // the storage behind coopSaveDeferrals() /
 // coopSaveDeferredAt() / coopSaveDeferredWrittenAt() (BattleAuthority.h) -
@@ -8735,6 +8752,7 @@ void resetBattleAuthority()
 	// Mid-battle save: same discipline - a stale deferred-battle-save arm
 	// must not survive into a battle that no longer exists.
 	g_coopDeferredBattleSave.armed = false;
+	g_coopDeferredBattleRestart = false; // the deferred battle screen rebuild: same discipline
 	// the deferral record is battle-scoped with the latch.
 	g_coopSaveDeferrals = 0;
 	g_coopSaveDeferredAt = 0;
@@ -14792,10 +14810,14 @@ void onIntent(const Json::Value& intent)
 	// context is still on the stack awaiting its bt_action_end (covers the
 	// same-tick edge where _states has just emptied but onChainQuiesced()
 	// has not run yet). OR the fatal-wounds vote is armed or open.
-	if (bg->isBusy() || currentActionId() != 0 || coopFatalVoteHolds("intent"))
+	// coop: a battle state queued under the host's pre-battle equip screen (coopEquipCoversBattle()) runs at turn 1:
+	// it neither holds an equip-phase placement nor keeps the placement's context open.
+	const bool equipCovered = equipPre && coopEquipCoversBattle();
+	const bool statesBusy = bg->isBusy() && !equipCovered;
+	if (statesBusy || currentActionId() != 0 || coopFatalVoteHolds("intent"))
 	{
 		// coop: the client holds this order until the host's chain ends (the vote's close releases its own).
-		if (bg->isBusy() || currentActionId() != 0)
+		if (statesBusy || currentActionId() != 0)
 			g_coopBusyDenyUnreleased = true;
 		denyIntent(iseq, "busy", seat, kind);
 		return;
@@ -15527,7 +15549,7 @@ void onIntent(const Json::Value& intent)
 					<< (plan.invName.isString() ? " name '" + plan.invName.asString() + "'" : std::string(" (no name)"));
 			}
 			coopInvLayoutFree(layout);
-			endChainArming(!bg->isBusy());
+			endChainArming(equipCovered || !bg->isBusy());
 			return;
 		}
 
@@ -15560,7 +15582,7 @@ void onIntent(const Json::Value& intent)
 		else
 			coopHostInvMove(save, actor, item, order.slot, plan.invX, plan.invY, order.cost);
 		coopEquipHoldEndOrder(seat, item); // coop: the order's seat put its held item down - the hold ends `move`
-		endChainArming(!bg->isBusy());
+		endChainArming(equipCovered || !bg->isBusy());
 		return;
 	}
 
@@ -17453,6 +17475,43 @@ void coopThinkCoveredBattle(Game* game)
 	const std::string top = typeid(*states.back()).name();
 	bs->coopStepCovered();
 	CoopDelta::noteHostCoveredStep(origin, top); // the probe only - the step may have popped bs
+}
+
+// HOST - see CoopArbiter.h.
+bool coopDeferBattleRestart(Game* game)
+{
+	if (!game || !isCoopBattle() || !coopBattleAuthority().hostSim || coopBattleQuiescent())
+		return false;
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(bs))
+		return false;
+	while (!game->getStates().empty() && game->getStates().back() != bs)
+		game->popState(); // the options screens close as the rebuild would close them
+	g_coopDeferredBattleRestart = true;
+	Log(LOG_INFO) << "[coop-options] battle screen rebuild deferred until quiescent (actionId "
+		<< CoopArbiter::currentActionId() << ")";
+	return true;
+}
+
+// HOST - see CoopArbiter.h.
+void coopRunDeferredBattleRestart(Game* game)
+{
+	if (!g_coopDeferredBattleRestart)
+		return;
+	SavedBattleGame* save = (game && isCoopBattle()) ? connectionTCP::getStaticBattle() : nullptr;
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(bs))
+	{
+		g_coopDeferredBattleRestart = false;
+		Log(LOG_INFO) << "[coop-options] deferred battle screen rebuild dropped: no live battle";
+		return;
+	}
+	if (game->getStates().back() != bs || !coopBattleQuiescent())
+		return; // another screen on top, or an action still running: keep waiting
+	g_coopDeferredBattleRestart = false;
+	Log(LOG_INFO) << "[coop-options] deferred battle screen rebuild runs";
+	OptionsBaseState::restart(OPT_BATTLESCAPE);
 }
 
 // HOST - the camera guard at vanilla's five camera writes. Declared in
@@ -29917,7 +29976,6 @@ const char* controlStrKey(Control c)
 	{
 	case Control::ZeroTu:       return "STR_COOP_ZERO_TU_HOST_ONLY";
 	case Control::HandReaction: return "STR_COOP_REACTIONS_HOST_ONLY";
-	case Control::LevelChange:  return "STR_COOP_LEVEL_CHANGE_HOST_ONLY";
 	case Control::QuickLoad:    return "STR_COOP_LOCAL_LOAD_BLOCKED";
 	}
 	return nullptr;

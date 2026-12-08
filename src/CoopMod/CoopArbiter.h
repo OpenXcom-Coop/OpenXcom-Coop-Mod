@@ -824,6 +824,18 @@ bool coopEquipHeldByOther(const BattleItem* item);
 /// falls and the host's own actions still wait. A no-op everywhere else (single player included).
 void coopThinkCoveredBattle(Game* game);
 
+/// OptionsBaseState::restart()'s battle branch, first. The rebuild deletes the BattlescapeGame and every BState in
+/// it, so an action it holds would never close (its context stays open and the host refuses every later order as
+/// busy). HOST only, in an active co-op battle that is not quiescent: closes every screen above the BattlescapeState,
+/// arms the deferred rebuild and returns TRUE (the caller rebuilds nothing). FALSE everywhere else (single player,
+/// the client, a quiet battle): the caller rebuilds at once, as vanilla.
+bool coopDeferBattleRestart(Game* game);
+
+/// The deferred rebuild above, called by Game::run() once per frame after coopThinkCoveredBattle(). Runs
+/// OptionsBaseState::restart(OPT_BATTLESCAPE) once the battle is quiescent with the BattlescapeState on top; drops
+/// the arm when the battle is gone. A no-op while nothing is armed.
+void coopRunDeferredBattleRestart(Game* game);
+
 /// TEST-ONLY - the fatal-wounds vote's probe record (TestServer event_state
 /// `fatalVote`, both machines). Session-lifetime and zero-valued until the vote writes it; cleared only by
 /// initBattleAuthority(). Never read by game logic, never on the wire. Body: connectionTCP.cpp.
