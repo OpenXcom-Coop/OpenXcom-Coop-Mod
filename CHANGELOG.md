@@ -58,6 +58,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
   not work on this build. A base game that needs another engine, and any other
   mod that asks for a newer OXCE, is still refused.
+- Co-op battles: the joining player's unit up/down buttons (and their keys) now
+  move their own soldiers between levels with a flying suit or a grav lift.
+  They had been limited to the host, which showed "Only the host can move a
+  unit between levels".
 - Medals for shooting down UFOs (X-Piratez's "Airgal", X-Com Files' "UFOs Shot
   Down") are no longer given at their top level to every soldier after any
   mission. The engine did not know this medal type, so it awarded every level
