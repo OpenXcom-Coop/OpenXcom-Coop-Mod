@@ -2718,12 +2718,24 @@ void DebriefingState::recoverCivilian(BattleUnit *from, Base *base, Craft* craft
 			{
 				s->genName();
 			}
-			// coop: in a SHARED campaign the soldier belongs to the seat its id gives, the split a loaded world gives an
-			// unowned soldier (SavedGame::migrateSharedSoldierOwnership). Left unowned, a world the client loads later
-			// makes it the client's while the host keeps it unowned, and the host refuses the client's changes to it.
+			// coop: the soldier belongs to a player from the start. Left unowned (999), no player's roster shows it, and
+			// the client later binds it to a player on its own copy only (a world load, and in Separate also an applied
+			// command), so the two machines disagree on its owner and the host refuses changes to it.
+			// Shared: the seat its id gives, the split a loaded world gives (SavedGame::migrateSharedSoldierOwnership).
+			// Separate: the seat of the base it is sent to, as for a spawned soldier (SeparateEcon::spawnedSoldiers) and
+			// the binding a loaded world gives (connectionTCP::refreshSeparateBaseOwnership).
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
 				s->setOwnerPlayerId(s->getId() % 2);
+			}
+			else if (_game->getCoopMod()->isSeparateCampaign() && !base->getOwnerPlayerName().empty())
+			{
+				const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
+				auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
+				if (seat != players.end())
+				{
+					s->setOwnerPlayerId((int)(seat - players.begin()));
+				}
 			}
 			t->setSoldier(s);
 			base->getTransfers()->push_back(t);
