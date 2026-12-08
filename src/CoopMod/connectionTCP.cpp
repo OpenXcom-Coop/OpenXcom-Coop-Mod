@@ -7735,6 +7735,10 @@ struct CoopDeferredBattleSave
 };
 static CoopDeferredBattleSave g_coopDeferredBattleSave;
 
+// HOST - the battle options' OK while an action runs: the BattlescapeState rebuild waits for quiescence
+// (coopDeferBattleRestart / coopRunDeferredBattleRestart, CoopArbiter.h). Cleared with the deferred save above.
+static bool g_coopDeferredBattleRestart = false;
+
 // the storage behind coopSaveDeferrals() /
 // coopSaveDeferredAt() / coopSaveDeferredWrittenAt() (BattleAuthority.h) -
 // test-only introspection, never read by game logic. Battle-scoped, reset
@@ -8567,6 +8571,7 @@ void resetBattleAuthority()
 	// Mid-battle save: same discipline - a stale deferred-battle-save arm
 	// must not survive into a battle that no longer exists.
 	g_coopDeferredBattleSave.armed = false;
+	g_coopDeferredBattleRestart = false; // the deferred battle screen rebuild: same discipline
 	// the deferral record is battle-scoped with the latch.
 	g_coopSaveDeferrals = 0;
 	g_coopSaveDeferredAt = 0;
@@ -17271,6 +17276,43 @@ void coopThinkCoveredBattle(Game* game)
 	const std::string top = typeid(*states.back()).name();
 	bs->coopStepCovered();
 	CoopDelta::noteHostCoveredStep(origin, top); // the probe only - the step may have popped bs
+}
+
+// HOST - see CoopArbiter.h.
+bool coopDeferBattleRestart(Game* game)
+{
+	if (!game || !isCoopBattle() || !coopBattleAuthority().hostSim || coopBattleQuiescent())
+		return false;
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(bs))
+		return false;
+	while (!game->getStates().empty() && game->getStates().back() != bs)
+		game->popState(); // the options screens close as the rebuild would close them
+	g_coopDeferredBattleRestart = true;
+	Log(LOG_INFO) << "[coop-options] battle screen rebuild deferred until quiescent (actionId "
+		<< CoopArbiter::currentActionId() << ")";
+	return true;
+}
+
+// HOST - see CoopArbiter.h.
+void coopRunDeferredBattleRestart(Game* game)
+{
+	if (!g_coopDeferredBattleRestart)
+		return;
+	SavedBattleGame* save = (game && isCoopBattle()) ? connectionTCP::getStaticBattle() : nullptr;
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(bs))
+	{
+		g_coopDeferredBattleRestart = false;
+		Log(LOG_INFO) << "[coop-options] deferred battle screen rebuild dropped: no live battle";
+		return;
+	}
+	if (game->getStates().back() != bs || !coopBattleQuiescent())
+		return; // another screen on top, or an action still running: keep waiting
+	g_coopDeferredBattleRestart = false;
+	Log(LOG_INFO) << "[coop-options] deferred battle screen rebuild runs";
+	OptionsBaseState::restart(OPT_BATTLESCAPE);
 }
 
 // HOST - the camera guard at vanilla's five camera writes. Declared in
