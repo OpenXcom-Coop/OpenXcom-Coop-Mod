@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
+  player as soon as they arrive, so they show in that player's soldier lists.
+  Before, no player owned them until the world was loaded again. After a rejoin
+  or a desync repair the second player saw some of them as their own, but the
+  host still treated them as unowned and refused the second player's changes,
+  such as a new armor.
 - Co-op: joining a lobby is refused when the two players run different builds
   or different mod lists (another mod, another version of a mod, or the same
   mods in another load order), on every join path: the online and LAN server
@@ -50,6 +56,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   move their own soldiers between levels with a flying suit or a grav lift.
   They had been limited to the host, which showed "Only the host can move a
   unit between levels".
+- Medals for shooting down UFOs (X-Piratez's "Airgal", X-Com Files' "UFOs Shot
+  Down") are no longer given at their top level to every soldier after any
+  mission. The engine did not know this medal type, so it awarded every level
+  at once. Pilots now earn it when their craft shoots down a UFO, as in newer
+  OXCE. Medals already awarded in existing saves are kept.
 ### Changed
 - Crash and desync report screens: OPEN FOLDER opens the reports folder with
   the report zip already selected (Windows and macOS), ready to drag into the

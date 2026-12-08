@@ -342,7 +342,7 @@ class Row:
 def zip_ok(z, members, dmp_bytes, source, extra=None):
     info = z.get("info") or {}
     ok = (not z.get("error") and set(members) <= set(z.get("members") or []) and z.get("crash.dmp") == dmp_bytes
-          and info.get("source") == source)
+          and (info.get("crash") or {}).get("source") == source)
     for k, v in (extra or {}).items():
         ok = ok and v
     return ok
@@ -351,7 +351,7 @@ def zip_ok(z, members, dmp_bytes, source, extra=None):
 def ev_zip(z):
     info = z.get("info") or {}
     return {"path": z.get("path"), "members": z.get("members"), "error": z.get("error"), "report": info.get("report"),
-            "source": info.get("source"), "crash": info.get("crash"), "crash.dmp bytes": len(z.get("crash.dmp") or b""),
+            "source": (info.get("crash") or {}).get("source"), "crash": info.get("crash"), "crash.dmp bytes": len(z.get("crash.dmp") or b""),
             "crash-log.txt bytes": len(z.get("crash-log.txt") or b"")}
 
 

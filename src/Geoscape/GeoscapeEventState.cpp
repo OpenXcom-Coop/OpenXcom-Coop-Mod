@@ -267,6 +267,11 @@ void GeoscapeEventState::eventLogic()
 	// Separate: a soldier the event spawns belongs to the event's owner (their
 	// seat), as a hire belongs to its purchaser; without it the soldier stays
 	// unowned (999) and no player's roster shows it.
+	// Shared: it belongs to the seat its id gives, the split a loaded world gives an
+	// unowned soldier (SavedGame::migrateSharedSoldierOwnership). Left unowned, a world
+	// the client loads later makes it the client's while the host keeps it unowned, and
+	// the host refuses the client's changes to it.
+	const bool sharedOwner = _game->getCoopMod()->isSharedCampaign();
 	int spawnedSoldierOwner = -1;
 	if (_game->getCoopMod()->isSeparateCampaign() && !rewardOwner.empty())
 	{
@@ -317,6 +322,8 @@ void GeoscapeEventState::eventLogic()
 					}
 					if (spawnedSoldierOwner >= 0)
 						s->setOwnerPlayerId(spawnedSoldierOwner);
+					else if (sharedOwner)
+						s->setOwnerPlayerId(s->getId() % 2);
 					t->setSoldier(s);
 					hq->getTransfers()->push_back(t);
 				}
@@ -367,6 +374,8 @@ void GeoscapeEventState::eventLogic()
 				}
 				if (spawnedSoldierOwner >= 0)
 					s->setOwnerPlayerId(spawnedSoldierOwner);
+				else if (sharedOwner)
+					s->setOwnerPlayerId(s->getId() % 2);
 				t->setSoldier(s);
 				hq->getTransfers()->push_back(t);
 			}
