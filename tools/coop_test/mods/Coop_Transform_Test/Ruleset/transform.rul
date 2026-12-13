@@ -26,3 +26,14 @@ soldierTransformation:
     allowedSoldierTypes: [STR_SOLDIER]
     allowsDeadSoldiers: true
     needsCorpseRecovered: false
+  - name: STR_TRANSFORMTEST_EVENT
+    allowedSoldierTypes: [STR_SOLDIER]
+    allowsLiveSoldiers: true
+    cost: 1000
+    events:
+      STR_TRANSFORMTEST_EV: 100
+events:
+  - name: STR_TRANSFORMTEST_EV
+    description: STR_TRANSFORMTEST_EV
+    timer: 14400
+    timerRandom: 200000

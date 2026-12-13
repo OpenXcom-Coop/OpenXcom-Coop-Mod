@@ -6,7 +6,10 @@ client_retire_reaches_host, client_raise_reaches_host, partner_soldier_refused, 
 stale_start_refused. Separate boot (SEPARATE): separate_reaches_host (the client's own transformation is applied by
 the host in the one Separate world; both machines hold it). Without the fix every shared-boot row except
 info_screen_refreshes fails on its named cells, and info_screen_refreshes and separate_reaches_host pass; with it all
-pass. "guard:" cells are guards (CAPTURE on a miss). `requests` is recorded per row, never a verdict. EVIDENCE then
+pass. The events list: shared_event_fires (SHARED, after client_boost_reaches_host) and separate_event_fires (SEPARATE,
+after separate_reaches_host): the client's STR_TRANSFORMTEST_EVENT spawns STR_TRANSFORMTEST_EV once, on the host, and
+both machines hold it (geo_events) with owner "" (SHARED) / the client's player (SEPARATE). Without the fix neither
+machine holds it. "guard:" cells are guards (CAPTURE on a miss). `requests` is recorded per row, never a verdict. EVIDENCE then
 PASS / FAIL per row; one run; exit 0 only if all pass, else 2.
 """
 
@@ -26,11 +29,12 @@ MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Tra
 BOOT_SHARED = ("transformation_shared", (49340, 49341, 47330))     # SHARED; lobby 47330
 BOOT_SEPARATE = ("transformation_separate", (49342, 49343, 47332))     # SEPARATE; lobby 47332
 BOOST, CLONE, RETIRE, RAISE = "STR_TRANSFORMTEST_BOOST", "STR_TRANSFORMTEST_CLONE", "STR_TRANSFORMTEST_RETIRE", "STR_TRANSFORMTEST_RAISE"
-RULES = [BOOST, CLONE, RETIRE, RAISE]
+EVENT, EV = "STR_TRANSFORMTEST_EVENT", "STR_TRANSFORMTEST_EV"
+RULES = [BOOST, CLONE, RETIRE, RAISE, EVENT]
 ROCKET = "STR_SMALL_ROCKET"
-OPTION = {"OVERVIEW": 3, BOOST: 4, CLONE: 5, RETIRE: 6, RAISE: 7}   # action-box rows; row 2 INVENTORY is never clicked
-N_OPTIONS, SCALE = 8, 2                                               # 640x400 window over 320x200, no bands
-BASELINE_S, POLL_S, POLL_I, UI_S, BOX_S, TAIL_S = 20.0, 3.0, 0.25, 3.0, 2.0, 5.0
+OPTION = {"OVERVIEW": 3, BOOST: 4, CLONE: 5, RETIRE: 6, RAISE: 7, EVENT: 8}   # action-box rows; row 2 INVENTORY is never clicked
+N_OPTIONS, SCALE = 9, 2                                               # 640x400 window over 320x200, no bands
+BASELINE_S, POLL_S, POLL_I, UI_S, BOX_S, TAIL_S, EVENT_S = 20.0, 3.0, 0.25, 3.0, 2.0, 5.0, 15.0
 GEO, SS, STS, STLS, SIS, BOX = ("GeoscapeState", "SoldiersState", "SoldierTransformationState",
                                 "SoldierTransformationListState", "SoldierInfoState", "CoopState")
 
@@ -401,6 +405,51 @@ def row_stale_start_refused(r, x):
            f"applyCount {a0} -> {a1} (want +1): two transformations paid from one budget; the worlds disagree")
     close(r, x)
 
+def evs(gc):
+    """The pending STR_TRANSFORMTEST_EV entries of geo_events on one machine."""
+    return [pick(e, "owner", "countdown", "over") for e in gc.cmd({"cmd": "geo_events"}).get("events") or [] if e.get("name") == EV]
+
+def free_soldier(p, ids):
+    """The first of `ids` the probe lists at the base, not on a craft and not dead."""
+    return next((i for i in ids if one(p, i).get("where") == "base" and one(p, i).get("craftId") == -1), None)
+
+def event_fires(r, x, sid, want_owner):
+    """The client starts STR_TRANSFORMTEST_EVENT on its own soldier `sid`; within 15 s both machines hold exactly one
+    STR_TRANSFORMTEST_EV, owned by `want_owner` ("" = everyone)."""
+    h, c = x.host, x.client
+    e0 = {gc.name: evs(gc) for gc in (h, c)}
+    r.ev["events before"] = e0
+    guard(r, x, "no event before", not any(e0.values()), f"{e0}")
+    start(r, x, c, EVENT, sid, "client")
+    t0 = time.time()
+    ok, last = wait_until(lambda: (lambda e: e if all(e.values()) else None)({gc.name: evs(gc) for gc in (h, c)}), EVENT_S, 0.25)
+    e1 = last or {gc.name: evs(gc) for gc in (h, c)}
+    r.ev["events after"] = {"events": e1, "seenS": round(time.time() - t0, 2) if ok else None}
+    r.cell("eventOnBoth", all(len(v) == 1 and v[0].get("owner") == want_owner for v in e1.values()),
+           f"{EV} host {e1.get('host')} / client {e1.get('client')} (want one entry, owner '{want_owner}', on both): the "
+           f"transformation's events list did not spawn its event")
+
+def row_shared_event_fires(r, x):
+    pc = tp(x.client)
+    sid = free_soldier(pc, x.C)
+    guard(r, x, "own free soldier", sid is not None, f"client soldiers {[brief(pc, i) for i in x.C]}")
+    r.ids = (sid,)
+    take_baseline(r, x)
+    event_fires(r, x, sid, "")
+    close(r, x)
+
+def row_separate_event_fires(r, x):
+    h, c = x.host, x.client
+    guard(r, x, "start", wait_until(lambda: top(h) == GEO and top(c) == GEO, BASELINE_S, 0.2)[0],
+          f"stacks {stack(h)} / {stack(c)}")
+    br = c.cmd({"cmd": "base_report"})                       # the client's own base (first real base)
+    p0 = tp(c)
+    sid = free_soldier(p0, [s.get("id") for s in br.get("soldiers") or []])
+    r.ids = (sid,)
+    r.ev["baseline"] = {"base": br.get("name"), "id": sid, "client": view(p0, r.ids), "funds": p0.get("funds")}
+    guard(r, x, "own free soldier", sid is not None and EVENT in (p0.get("transformations") or []), f"{r.ev['baseline']}")
+    event_fires(r, x, sid, "ClientPlayer")
+
 def row_separate_reaches_host(r, x):
     h, c = x.host, x.client
     guard(r, x, "start", wait_until(lambda: top(h) == GEO and top(c) == GEO, BASELINE_S, 0.2)[0],
@@ -516,6 +565,7 @@ def boot(tag, up, setup, rows, results, walls, tail=False):
 ROWS_SHARED = (("list_own_only", row_list_own_only),
                ("dead_list_own_only", row_dead_list_own_only),
                ("client_boost_reaches_host", row_client_boost_reaches_host),
+               ("shared_event_fires", row_shared_event_fires),
                ("host_boost_reaches_client", row_host_boost_reaches_client),
                ("client_clone_on_both", row_client_clone_on_both),
                ("client_retire_reaches_host", row_client_retire_reaches_host),
@@ -523,7 +573,8 @@ ROWS_SHARED = (("list_own_only", row_list_own_only),
                ("partner_soldier_refused", row_partner_soldier_refused),
                ("info_screen_refreshes", row_info_screen_refreshes),
                ("stale_start_refused", row_stale_start_refused))
-ROWS_SEPARATE = (("separate_reaches_host", row_separate_reaches_host),)
+ROWS_SEPARATE = (("separate_reaches_host", row_separate_reaches_host),
+                 ("separate_event_fires", row_separate_event_fires))
 
 def main():
     t0, results, walls = time.time(), {}, {}
