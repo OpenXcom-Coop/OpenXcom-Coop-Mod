@@ -21,6 +21,10 @@ Completion stays host-driven (research_done).
   CANCEL   client cancels a second project -> both sides free the scientists.
   DONE     host advances days -> the project completes -> both sides discovered +
            scientists freed (research_done path).
+  HOLD     STR_COOP_RS_HOLD (Coop_ResearchSync_Test: needItem, returnsItem
+           STR_SMALL_ROCKET): res_start takes one rocket, res_cancel gives it
+           back, a finished project gives it back. Same count on both machines
+           at every read, no world restream.
 
 Run:  python tools/coop_test/test_shared_research.py
 """
@@ -32,6 +36,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shared_fixture
 import session
 import geo
+
+MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_ResearchSync_Test")
+HOLD = "STR_COOP_RS_HOLD"
 
 
 def _base0(gc):
@@ -63,14 +70,30 @@ def _stats(gc):
     return gc.ok({"cmd": "shared_stats"})
 
 
+def _rockets(gc):
+    return _base0(gc)["items"].get("STR_SMALL_ROCKET", 0)
+
+
+def _requests(gc):
+    return gc.ok({"cmd": "shared_resync_stats"})["requests"]
+
+
+def _both(host, client, what, pred):
+    host.wait_for("host " + what, lambda: pred(host) or None, timeout=30, interval=0.5)
+    client.wait_for("client " + what, lambda: pred(client) or None, timeout=30, interval=0.5)
+
+
 def main():
-    js = shared_fixture.bring_up("jres", (48720, 48721, 48020))
+    js = shared_fixture.bring_up("jres", (48720, 48721, 48020), mods=[MOD])
     host, client = js.host, js.client
     try:
         # available research is a property of the shared world -> identical on both.
         topics_h = host.ok({"cmd": "available_research"})["topics"]
         topics_c = client.ok({"cmd": "available_research"})["topics"]
         assert topics_h == topics_c, f"available research differs: {topics_h} vs {topics_c}"
+        assert HOLD in topics_h, f"{HOLD} not startable: {topics_h}"
+        # the rows below use the stock topics; the test mod's topics are for HOLD
+        topics_h = [t for t in topics_h if not t.startswith("STR_COOP_RS_")]
         assert len(topics_h) >= 2, f"need >=2 startable topics, got {topics_h}"
         T, T2 = topics_h[0], topics_h[1]
         print(f"PASS setup: {len(topics_h)} startable topics; using {T} + {T2}")
@@ -250,6 +273,48 @@ def main():
         assert _free_sci(host) == _free_sci(client) == sci0, \
             f"scientists not freed on completion: host={_free_sci(host)} client={_free_sci(client)} (want {sci0})"
         print(f"PASS completion: {T} discovered on both; scientists freed back to {sci0}")
+
+        # ================================================================
+        # 6) HOLD: a topic that holds its needed item (returnsItem) takes one
+        #    small rocket at the start and gives it back on a cancel and on
+        #    the finish, the same on both machines.
+        # ================================================================
+        q0 = _requests(client)
+        k0 = _rockets(host)
+        assert k0 == _rockets(client) and k0 >= 2, \
+            f"small rockets before: host={k0} client={_rockets(client)}"
+        client.ok({"cmd": "shared_cmd", "jcmd": "res_start", "baseId": 0, "payload": {"project": HOLD}})
+        _both(host, client, "started the held-item project", lambda gc: _proj(gc, HOLD) is not None)
+        kh, kc = _rockets(host), _rockets(client)
+        assert kh == kc == k0 - 1 and _requests(client) == q0, \
+            f"held item at the start: rockets before={k0} host={kh} client={kc} want={k0 - 1} " \
+            f"restreams={_requests(client) - q0}"
+        print(f"PASS hold start: rockets {k0} -> host={kh} client={kc}")
+
+        client.ok({"cmd": "shared_cmd", "jcmd": "res_cancel", "baseId": 0, "payload": {"project": HOLD}})
+        _both(host, client, "cancelled the held-item project", lambda gc: _proj(gc, HOLD) is None)
+        kh, kc = _rockets(host), _rockets(client)
+        assert kh == kc == k0 and _requests(client) == q0, \
+            f"held item after the cancel: rockets before={k0} host={kh} client={kc} want={k0} " \
+            f"restreams={_requests(client) - q0}"
+        print(f"PASS hold cancel: rockets back to host={kh} client={kc}")
+
+        host.ok({"cmd": "shared_cmd", "jcmd": "res_start", "baseId": 0, "payload": {"project": HOLD}})
+        _both(host, client, "restarted the held-item project", lambda gc: _proj(gc, HOLD) is not None)
+        host.ok({"cmd": "shared_cmd", "jcmd": "res_alloc", "baseId": 0,
+                 "payload": {"project": HOLD, "assigned": 10}})
+        _both(host, client, "allocated the held-item project", lambda gc: _assigned(gc, HOLD) == 10)
+        mid = (_rockets(host), _rockets(client))
+        # cost 10 is rolled 5..15 at the start: two midnights at 10 a day finish it
+        geo.skip_ingame_time(host, client, minutes=60 * 24 * 2, speed_idx=5, real_timeout=150)
+        _both(host, client, "discovered the held-item topic",
+              lambda gc: gc.ok({"cmd": "is_researched", "topic": HOLD})["researched"])
+        kh, kc = _rockets(host), _rockets(client)
+        assert mid == (k0 - 1, k0 - 1) and kh == kc == k0 and _proj(host, HOLD) is None \
+            and _proj(client, HOLD) is None and _requests(client) == q0, \
+            f"held item after the finish: rockets before={k0} while running={mid} host={kh} " \
+            f"client={kc} want={k0} restreams={_requests(client) - q0}"
+        print(f"PASS hold finish: rockets while running={mid}, after host={kh} client={kc}")
 
         # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
