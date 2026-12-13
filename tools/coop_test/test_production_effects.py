@@ -3,8 +3,9 @@ intermediate units, the last unit counted once, a spawned soldier (owned by the 
 personnel / delivery / random outputs, a craft with a transfer time, fallback engineers. Test hook (read-only):
 prod_fx_probe. Real starts: manufacture_start (the real ManufactureInfoState, SHARED man_start) and shared_cmd
 man_start (fallback). The SHARED boot: intermediate_unit, last_unit_once, spawned_soldier, personnel_delivery_random,
-craft_transfer, fallback_engineers (fallback_engineers last: its drift is never repaired); the SEPARATE boot:
-separate_own_step. Row frame: S0 (both probes agree) -> staging -> roll-to-unit (speed 1 until the host's probe shows
+craft_transfer, shared_event_unowned, fallback_engineers (fallback_engineers last: its drift is never repaired); the
+SEPARATE boot: separate_own_step, separate_event_owner (a production's events-list event belongs to the player whose base
+made the unit; a SHARED one stays ownerless). Row frame: S0 (both probes agree) -> staging -> roll-to-unit (speed 1 until the host's probe shows
 the row's change) -> hold (host SoldiersState: no heartbeat, the host's clock stops) -> window (both probes every 0.25
 s for 3 s; the row's cells read at the FIRST sample) -> release (speed 0 on both, host close_screens, drain both; on a
 row whose cells passed, the client's `requests` stays R0 for 4 s). Without the fix the six SHARED rows fail on their
@@ -30,6 +31,7 @@ BOOT_SHARED = ("production_effects_shared", (49388, 49389, 47368))       # SHARE
 BOOT_SEPARATE = ("production_effects_separate", (49390, 49391, 47370))   # SEPARATE; lobby 47370
 ROCKETS, SOLDIER, SCIENTIST, DELIVERY, RANDOM, CRAFT, FALLBACK = ("STR_PRODFX_" + n for n in (
     "ROCKETS", "SOLDIER", "SCIENTIST", "DELIVERY", "RANDOM", "CRAFT", "FALLBACK"))
+EVENT, EV, EV_S = "STR_PRODFX_EVENT", "STR_PRODFX_EV", 15.0   # EVENT's events list always picks EV
 SR, LR, INT = "STR_SMALL_ROCKET", "STR_LARGE_ROCKET", "STR_INTERCEPTOR"
 IDS = ("STR_SOLDIER", INT)       # only the counters a production moves (host UFO generation moves others)
 HANGAR = (4, 0)                  # the hangar site; a hangar built there lands at facility index 9 (measured)
@@ -371,6 +373,31 @@ def row_craft_transfer(r, x):
     release(r, x)
 
 
+def prod_events(r, x, tag):
+    """geo_events on both machines, polled up to 15 s until each lists EV: {machine: [(owner, reward)] of EV}."""
+    def get(gc): return [(e.get("owner"), e.get("reward")) for e in gc.cmd({"cmd": "geo_events"}).get("events") or [] if e.get("name") == EV]  # noqa: E704,E501
+    t0, out = time.time(), {}
+    wait_until(lambda: out.update({gc.name: get(gc) for gc in (x.host, x.client)}) or all(out.values()), EV_S, 0.25)
+    r.ev[tag] = {"s": round(time.time() - t0, 2), "events": out}
+    return out
+
+
+def row_shared_event_unowned(r, x):
+    """A SHARED production's events-list event stays ownerless: host starts EVENT with 2 engineers, quantity 1; the unit
+    is made, then both machines hold one EV owned by nobody."""
+    p0 = s0(r, x)
+    K = st(p0["host"])
+    r.ev["host start"] = pick(x.host.cmd({"cmd": "manufacture_start", "item": EVENT, "engineers": 2, "qty": 1}), "ok", "sent", "error")
+    listed(r, x, [EVENT], 2, "listed")
+    progress(r, x, [EVENT], 9)
+    roll(r, x, lambda p: st(p) >= K + 1 and prod(p, EVENT) is None, "the event unit")
+    window(r, x)
+    release(r, x)
+    ev = prod_events(r, x, "geo_events")
+    r.cell("eventUnowned", all(ev.get(gc.name) == [("", "")] for gc in (x.host, x.client)), f"{EV} (owner, reward) host "
+           f"{ev.get('host')} / client {ev.get('client')} (want one ownerless event on both)")
+
+
 def row_fallback_engineers(r, x):
     """Fallback engineers (last in the SHARED boot: engineers are not checksummed, so this drift is never repaired)."""
     p0 = s0(r, x)
@@ -413,6 +440,34 @@ def row_separate_own_step(r, x):
     r.ev["host ClientBase " + SR] = client_base_items(h).get(SR, 0)
     r.cell("hostAgrees", agree, f"host's ClientBase {SR} {r.ev['host ClientBase ' + SR]}, client {st(p1)}: the host's world "
            f"does not hold the client's unit")
+
+
+def row_separate_event_owner(r, x):
+    """SEPARATE: the client's own production fires its events-list event for the client player only: the client starts
+    EVENT with 2 engineers, quantity 1, at ClientBase; the unit is made, then both machines hold one EV owned by
+    ClientPlayer."""
+    h, c = x.host, x.client
+    r.ev["speed0"] = speed(x, 0)
+    r.ev["predrain"] = {gc.name: drain(gc) for gc in (h, c)}      # separate_own_step's completion window
+    guard(r, x, "start", wait_until(lambda: top(h) == GEO and top(c) == GEO, S0_S, 0.2)[0], f"stacks {stack(h)} / {stack(c)}")
+    p0 = pf(c)
+    k0 = st(p0)
+    r.ev["S0"] = {"client": slim(p0), "geo_events": {gc.name: gc.cmd({"cmd": "geo_events"}).get("events") for gc in (h, c)}}
+    r.ev["client start"] = pick(c.cmd({"cmd": "manufacture_start", "item": EVENT, "engineers": 2, "qty": 1}), "ok", "sent", "error")
+    guard(r, x, "listed", wait_until(lambda: (prod(pf(c), EVENT) or {}).get("assigned") == 2, UI_S)[0], f"client {slim(pf(c), p0)}")
+    v = c.cmd({"cmd": "set_production_progress", "item": EVENT, "timeSpent": 9})
+    r.ev["host progress"] = pick(h.cmd({"cmd": "set_production_progress", "item": EVENT, "timeSpent": 9, "base": "ClientBase"}),
+                                 "ok", "found", "error")
+    guard(r, x, "progress 9", v.get("found") is True, f"{v}")
+    r.ev["speed1"], t0 = speed(x, 1), time.time()
+    ok = wait_until(lambda: st(pf(c)) >= k0 + 1, ROLL_S, ROLL_I)[0]
+    r.ev["roll"], r.ev["speed0 after"] = round(time.time() - t0, 2), speed(x, 0)
+    guard(r, x, "unit made", ok, f"client rockets {k0} -> {st(pf(c))} (want +1)")
+    r.ev["drain"] = {gc.name: drain(gc) for gc in (h, c)}
+    ev = prod_events(r, x, "geo_events")
+    r.cell("eventOwner", all(ev.get(gc.name) == [("ClientPlayer", "")] for gc in (h, c)), f"{EV} (owner, reward) host "
+           f"{ev.get('host')} / client {ev.get('client')} (want one event owned by ClientPlayer on both): the client's "
+           f"production fired an event for both players")
 
 
 def run_one(rid, fn, x, results):
@@ -488,8 +543,9 @@ def boot(tag, up, setup, rows, results, walls):
 
 ROWS_SHARED = (("intermediate_unit", row_intermediate_unit), ("last_unit_once", row_last_unit_once),
                ("spawned_soldier", row_spawned_soldier), ("personnel_delivery_random", row_personnel_delivery_random),
-               ("craft_transfer", row_craft_transfer), ("fallback_engineers", row_fallback_engineers))
-ROWS_SEPARATE = (("separate_own_step", row_separate_own_step),)
+               ("craft_transfer", row_craft_transfer), ("shared_event_unowned", row_shared_event_unowned),
+               ("fallback_engineers", row_fallback_engineers))
+ROWS_SEPARATE = (("separate_own_step", row_separate_own_step), ("separate_event_owner", row_separate_event_owner))
 
 
 def main():

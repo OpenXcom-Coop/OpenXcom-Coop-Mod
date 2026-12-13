@@ -1562,16 +1562,37 @@ void Base::addResearch(ResearchProject * project)
 /**
  * Remove a ResearchProject from base
  * @param project the project to remove
+ * @param withoutItems coop: true leaves the stores untouched (a replica applies the host's item result itself)
  */
-void Base::removeResearch(ResearchProject * project)
+void Base::removeResearch(ResearchProject * project, bool withoutItems)
 {
 	_scientists += project->getAssigned();
 	const RuleResearch *ruleResearch = project->getRules();
-	if (!project->isFinished())
+	if (!withoutItems && ruleResearch->isHoldingNeededItem())
 	{
-		if (ruleResearch->needItem() && ruleResearch->destroyItem())
+		if (!project->isFinished())
 		{
-			getStorageItems()->addItem(ruleResearch->getNeededItem(), 1);
+				getStorageItems()->addItem(ruleResearch->getNeededItem(), 1);
+		}
+		else
+		{
+			// handle interrogation
+			if (ruleResearch->returnItem())
+			{
+				getStorageItems()->addItem(ruleResearch->getNeededItem(), 1);
+			}
+			else if (Options::retainCorpses && ruleResearch->destroyItem())
+			{
+				auto* ruleUnit = _mod->getUnit(ruleResearch->getName(), false); // research & item & unit should have same name to work correctly
+				if (ruleUnit)
+				{
+					auto* ruleCorpse = ruleUnit->getArmor()->getCorpseGeoscape();
+					if (ruleCorpse && ruleCorpse->isRecoverable() && ruleCorpse->isCorpseRecoverable())
+					{
+						getStorageItems()->addItem(ruleCorpse);
+					}
+				}
+			}
 		}
 	}
 
@@ -1730,10 +1751,10 @@ int Base::getUsedContainment(int prisonType, bool onlyExternal) const
 	for (const auto* proj : _research)
 	{
 		const RuleResearch *projRules = proj->getRules();
-		if (projRules->needItem() && projRules->destroyItem())
+		if (projRules->isHoldingNeededItem())
 		{
-			rule = _mod->getItem(projRules->getName()); // don't use getNeededItem()
-			if (rule->isAlien() && rule->getPrisonType() == prisonType)
+			rule = projRules->getNeededItem();
+			if (rule && rule->isAlien() && rule->getPrisonType() == prisonType)
 			{
 				++total;
 			}
@@ -2344,14 +2365,14 @@ void Base::cleanupPrisons(int prisonType)
 		[&](ResearchProject* project)
 		{
 			const RuleResearch* projRules = project->getRules();
-			if (projRules->needItem() && projRules->destroyItem())
+			if (projRules->isHoldingNeededItem())
 			{
-				RuleItem* rule = _mod->getItem(projRules->getName()); // don't use getNeededItem()
-				if (rule->isAlien() && rule->getPrisonType() == prisonType)
+				const RuleItem* rule = projRules->getNeededItem();
+				if (rule && rule->isAlien() && rule->getPrisonType() == prisonType)
 				{
 					_scientists += project->getAssigned();
 					project->setAssigned(0);
-					getStorageItems()->addItem(projRules->getNeededItem(), 1);
+					getStorageItems()->addItem(rule, 1);
 					return true;
 				}
 			}

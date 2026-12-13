@@ -163,7 +163,9 @@ RuleItem::RuleItem(const std::string &type, int listOrder) :
 	_clipSize(0), _specialChance(100), _tuLoad{ }, _tuUnload{ },
 	_battleType(BT_NONE), _fuseType(BFT_NONE), _fuseTriggerEvents{ }, _hiddenOnMinimap(false),
 	_painKillerActionName("STR_PAIN_KILLER"), _stimulantActionName("STR_STIMULANT"), _healActionName("STR_HEAL"),
-	_medikitActionName("STR_USE_MEDI_KIT"), _psiAttackName(), _primeActionName("STR_PRIME_GRENADE"), _unprimeActionName(), _primeActionMessage("STR_GRENADE_IS_ACTIVATED"), _unprimeActionMessage("STR_GRENADE_IS_DEACTIVATED"),
+	_medikitActionName("STR_USE_MEDI_KIT"),
+	_psiAttackName(), _primeActionName("STR_PRIME_GRENADE"), _unprimeActionName(),
+	_primeActionMessage("STR_GRENADE_IS_ACTIVATED"), _unprimeActionMessage("STR_GRENADE_IS_DEACTIVATED"),
 	_twoHanded(false), _blockBothHands(false), _fixedWeapon(false), _fixedWeaponShow(false), _isConsumable(false), _isFireExtinguisher(false), _isAmmoRechargeable(false),
 	_specialUseEmptyHand(false), _specialUseEmptyHandShow(false),
 	_defaultInvSlotX(0), _defaultInvSlotY(0), _waypoints(0), _invWidth(1), _invHeight(1),
@@ -333,6 +335,7 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
 	reader.tryRead("vehicleFixedAmmoSlot", _vehicleFixedAmmoSlot);
 	reader.tryRead("size", _size);
 	reader.tryRead("monthlyBuyLimit", _monthlyBuyLimit);
+	reader.tryRead("monthlyBuyLimitMessage", _monthlyBuyLimitMessage);
 	reader.tryRead("costBuy", _costBuy);
 	reader.tryRead("costSell", _costSell);
 	reader.tryRead("transferTime", _transferTime);

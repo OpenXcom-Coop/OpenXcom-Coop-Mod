@@ -1238,6 +1238,16 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	incomingPersonnel += sci + eng;
 
+	// the mod-wide transfer price factor, as TransferItemsState::getTotal() shows it:
+	// multiply, then divide, at least 1, and 0 when nothing is selected
+	bool anyRow = sci > 0 || eng > 0 || (soldiers.isArray() && !soldiers.empty())
+		|| (crafts.isArray() && !crafts.empty());
+	if (!anyRow && items.isArray())
+		for (const auto& it : items)
+			if (it.get("qty", 0).asInt() > 0) { anyRow = true; break; }
+	if (anyRow)
+		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
+
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
 	if (Options::storageLimitsEnforced && toBase->storesOverfull(storeAddTo))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
@@ -1416,7 +1426,7 @@ void resStartApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	ResearchProject* proj = new ResearchProject(rule, projCost);
 	base->addResearch(proj); // 0 scientists (allocation is a separate res_alloc)
 	// Consume the needed item exactly as the vanilla start does (deterministic).
-	if (rule->needItem() && rule->destroyItem())
+	if (rule->isHoldingNeededItem())
 	{
 		if (!SeparateEcon::consumeSharedResearchItem(game, base, rule))
 			base->getStorageItems()->removeItem(rule->getNeededItem(), 1);
@@ -2037,6 +2047,11 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 		for (auto& ri : rule->getRequiredItems())
 			if (const auto* item = mod->getItem(ri.first))
 				base->getStorageItems()->removeItem(item, ri.second);
+		// the rule's event (vanilla btnStartClick); Separate: it belongs to the requesting player
+		const std::string choice = rule->chooseEvent();
+		if (!choice.empty())
+			if (const RuleEvent* eventToSpawn = mod->getEvent(choice, false))
+				save->spawnEvent(eventToSpawn, save->isSeparateCoopCampaign() ? transferOwner : std::string());
 		{
 			SoldierTransformationState vanilla(rule, base, src, nullptr); // never pushed
 			if (retiring) vanilla.retire(); // deletes src: never touched after this
@@ -3185,6 +3200,31 @@ void soldierNationalityApply(Game* /*game*/, Json::Value& payload, Base* base, i
 	if (s && nationality >= 0) s->setNationality(nationality);
 }
 
+// soldier_voice payload: { soldierId, voice }. a voice set picked outside a battle (SoldierVoiceState, opened from the
+// soldier screen or the base equipment screen) keeps vanilla's local write and submits the soldier's voice as an
+// absolute end-state; both roles set it (last-write-wins, like soldier_nationality). Own soldiers only; a voice set the
+// mod does not define is refused.
+bool soldierVoiceValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                          int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (!base) { failReason = "base not found"; return false; }
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	if (!s) { failReason = "soldier not found"; return false; }
+	if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	if (game->getSavedGame()->getCampaignType() != CoopCampaignType::Separate && s->getOwnerPlayerId() != seat)
+		{ failReason = "not your soldier"; return false; } // own soldiers only
+	if (!game->getMod()->getVoiceSet(payload.get("voice", "").asString(), false)) { failReason = "unknown voice set"; return false; }
+	return true;
+}
+void soldierVoiceApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base || !game) return;
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	const std::string voice = payload.get("voice", "").asString();
+	if (s && game->getMod()->getVoiceSet(voice, false)) s->setVoiceSetType(voice);
+}
+
 // soldier_psi_training payload: { soldierId, psi }.
 // a psi allocation (AllocatePsiTrainingState)
 // keeps vanilla's local write and submits the soldier's flags as an absolute end-state. The host refuses a
@@ -4218,7 +4258,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) b->removeResearch(rp);
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change (the host's rides `store`)
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
@@ -4330,18 +4370,20 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	};
 
 	// Remove the base's matching ResearchProject and free its scientists, exactly
-	// as the host's time1Day did. Mark it finished first so removeResearch() does
-	// not take the "cancelled research" branch and refund the needed item (the
-	// replica's frozen project never stepped, so it looks unfinished).
+	// as the host's time1Day did. The stores stay untouched: this copy decides no
+	// item (its own options and its frozen progress are not the host's); the host's
+	// item result is added below.
 	for (auto* proj : base->getResearch())
 	{
 		if (proj->getRules()->getName() == rName)
 		{
-			proj->setSpent(proj->getCost());
-			base->removeResearch(proj);
+			base->removeResearch(proj, true);
 			break;
 		}
 	}
+	// The host's finished project gave its needed item back when the rule returns it.
+	if (research->isHoldingNeededItem() && research->returnItem())
+		base->getStorageItems()->addItem(research->getNeededItem(), 1);
 	// A finished interrogation put the alien's corpse back in the host's stores
 	// (time1Day 3b, the host's retainCorpses option); keep exactly that corpse.
 	if (const RuleItem* corpse = mod->getItem(payload.get("corpse", "").asString(), false))
@@ -4351,21 +4393,21 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	// (RNG) and passed it as `bonus`; addFinishedResearch itself is deterministic,
 	// so applying the host's exact choices keeps the replica identical.
 	h17Diary(research, DiscoverySourceType::BASE, nullptr); // GS 3bb, the topic and its lookup
-	if (RuleResearch* lr = mod->getResearch(research->getLookup(), true))
+	if (const RuleResearch* lr = research->getLookup())
 		h17Diary(lr, DiscoverySourceType::BASE, nullptr);
 	if (bonus)
 	{
 		h17Diary(bonus, DiscoverySourceType::FREE_FROM, research); // GS 3c, the bonus and its lookup
 		save->addFinishedResearch(bonus, mod, base);
-		if (!bonus->getLookup().empty())
+		if (bonus->getLookup())
 		{
-			h17Diary(mod->getResearch(bonus->getLookup(), true), DiscoverySourceType::FREE_FROM, research);
-			save->addFinishedResearch(mod->getResearch(bonus->getLookup(), true), mod, base);
+			h17Diary(bonus->getLookup(), DiscoverySourceType::FREE_FROM, research);
+			save->addFinishedResearch(bonus->getLookup(), mod, base);
 		}
 	}
 	save->addFinishedResearch(research, mod, base);
-	if (!research->getLookup().empty())
-		save->addFinishedResearch(mod->getResearch(research->getLookup(), true), mod, base);
+	if (research->getLookup())
+		save->addFinishedResearch(research->getLookup(), mod, base);
 	// every diary line this apply appended (BASE, FREE_FROM, addFinishedResearch's FREE_AFTER)
 	// carries the host's date, so a replica clock behind the host's midnight cannot date them differently.
 	const Json::Value h17Date = payload.get("date", Json::Value());
@@ -4414,14 +4456,12 @@ void researchEffectsApply(Game* game, Json::Value& payload, Base* base, int /*se
 		ResearchProject* proj = from
 			? findResearchProject(from, r.get("research", "").asString()) : nullptr;
 		if (!proj) continue;
-		// The host decided the needed-item refund from its own progress. Mark the
-		// copy finished so removeResearch() does not decide again, then refund
-		// exactly as the host did.
-		proj->setSpent(proj->getCost());
+		// The host decided the needed-item refund from its own progress. Remove the
+		// copy without any stores change, then refund exactly as the host did.
 		const RuleItem* needed = proj->getRules()->getNeededItem();
 		if (r.get("refund", false).asBool() && needed)
 			from->getStorageItems()->addItem(needed, 1);
-		from->removeResearch(proj);
+		from->removeResearch(proj, true);
 	}
 	if (!base) return;
 	for (const auto& s : payload["transfers"])
@@ -4450,8 +4490,7 @@ void researchFxApply(Game* game, Json::Value& payload, Base* /*base*/, int /*sea
 			for (auto* rp : b->getResearch())
 				if (rp->getRules()->getName() == r.get("name", "").asString())
 				{
-					rp->setSpent(rp->getCost()); // as finished: no replica-side refund (the host's rides `stores`)
-					b->removeResearch(rp);
+					b->removeResearch(rp, true); // no replica-side stores change (the host's rides `stores`)
 					break;
 				}
 	for (const auto& st : payload["stores"]) // the host's quantities of every changed item
@@ -4506,7 +4545,7 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) { rp->setSpent(rp->getCost()); b->removeResearch(rp); } // as finished: no replica-side refund
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
@@ -4947,7 +4986,8 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		<< baseIndex(game, base);
 }
 
-// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id] } (baseId = the craft's base).
+// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id], lostDogfight } (baseId = the
+// craft's base). lostDogfight = the host's crafts-lost-in-dogfights total after this loss.
 // host-origin when the host's time5Seconds removes a destroyed craft. The replica queues it and
 // flushLostCrafts applies vanilla's sequence from the replica's own geoscape think, never while one of its dogfight windows still
 // holds the craft. No RNG: the host resolved who escaped.
@@ -5711,6 +5751,7 @@ void init()
 	// manual promotion and nationality (player-origin from either seat; the host resolves the rank).
 	registerCmd("soldier_rank",   &soldierRankValidate,   &soldierRankApply);
 	registerCmd("soldier_nationality", &soldierNationalityValidate, &soldierNationalityApply);
+	registerCmd("soldier_voice", &soldierVoiceValidate, &soldierVoiceApply);
 	// psi training allocations (player-origin; own soldiers only, the host resolves the flag).
 	registerCmd("soldier_psi_training", &soldierPsiTrainingValidate, &soldierPsiTrainingApply);
 	// The training screens' flags (martial and psi): the host runs the training.
@@ -6844,7 +6885,7 @@ void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>&
 			const RuleResearch* rule = proj->getRules();
 			// Base::removeResearch refunds the needed item of an unfinished project.
 			before.push_back({ (int)i, rule->getName(),
-				!proj->isFinished() && rule->needItem() && rule->destroyItem() });
+				!proj->isFinished() && rule->isHoldingNeededItem() });
 		}
 	}
 	const size_t transfersBefore = base->getTransfers()->size();
@@ -7509,6 +7550,20 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier)
 	submitLocalCmd(game, "soldier_nationality", baseIndex(game, base), p);
 }
 
+void submitSoldierVoice(Game* game, Soldier* soldier)
+{
+	if (!game || !soldier || !game->getSavedGame()) return;
+	Base* base = nullptr;
+	for (auto* b : *game->getSavedGame()->getBases())
+		if (!base && std::find(b->getSoldiers()->begin(), b->getSoldiers()->end(), soldier) != b->getSoldiers()->end())
+			base = b;
+	if (!sendsSoldierChange(game, base, soldier)) return;
+	Json::Value p;
+	p["soldierId"] = soldier->getId();
+	p["voice"] = soldier->getVoiceSetType();
+	submitLocalCmd(game, "soldier_voice", baseIndex(game, base), p);
+}
+
 void submitSoldierPsiTraining(Game* game, Base* base, Soldier* soldier)
 {
 	if (!game || !base || !soldier || base->_isForeignBase) return;
@@ -7909,7 +7964,7 @@ std::vector<std::string> g_grantArticles; // host: the arc articles vanilla open
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
 	if (!research || !sharedCampaignHost(game)) return;
-	g_grantArticles.push_back(research->getLookup().empty() ? research->getName() : research->getLookup());
+	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
@@ -8281,6 +8336,7 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 			if (d->getId() == id.asInt()) { killed.append(id.asInt()); break; }
 	p["evacuated"] = evacuated;
 	p["killed"] = killed;
+	p["lostDogfight"] = save->getCraftLostDogfight(); // the host's total, this craft counted
 	submitLocalCmd(game, "craft_lost", baseIndex(game, base), p);
 }
 
@@ -8327,6 +8383,8 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 			base->removeCraft(craft, false);
 			delete craft;
 		}
+		if (p.isMember("lostDogfight"))
+			save->setCraftLostDogfight(p["lostDogfight"].asInt());
 		Log(LOG_INFO) << "[SHARED] craft_lost: " << p.get("craftType", "").asString() << " " << p.get("craftId", -1).asInt()
 			<< (craft ? " removed" : " not found") << ", " << moved << " evacuated, " << killedN << " killed, base " << e.first;
 	}

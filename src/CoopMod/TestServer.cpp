@@ -219,6 +219,7 @@
 #include "../Basescape/SoldierRankState.h" // soldier_attr_probe rankScreen
 #include "../Basescape/SoldierTransformationState.h" // open_transformation
 #include "../Mod/RuleSoldierTransformation.h" // open_transformation, transform_probe
+#include "../Mod/RuleVoiceSet.h" // voice_probe
 #include "../Basescape/CraftSoldiersState.h"
 #include "../Basescape/CraftInfoState.h"
 #include "../Basescape/TransferItemsState.h"
@@ -2842,7 +2843,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	{
 		// Pending geoscape events on THIS world (spawned by event scripts or
 		// research, waiting for their countdown): name, minutes left, fired yet,
-		// and the Separate player it belongs to ("" = everyone).
+		// the Separate player it belongs to ("" = everyone) and, for an ownerless
+		// event from shared research, the player who gets its rewards.
 		SavedGame* sg = _game->getSavedGame();
 		Json::Value list(Json::arrayValue);
 		if (sg)
@@ -2853,6 +2855,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				je["countdown"] = static_cast<Json::UInt64>(ge->getSpawnCountdown());
 				je["over"] = ge->isOver();
 				je["owner"] = ge->getOwnerPlayerName();
+				je["reward"] = ge->getRewardPlayerName();
 				list.append(je);
 			}
 		resp["events"] = list;
@@ -5649,7 +5652,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		else
 		{
 			if (!topic.empty())
-				resp["researched"] = sg->isResearched(topic);
+				resp["researched"] = sg->isResearchedByName(topic);
 			if (!articleName.empty())
 			{
 				ArticleDefinition* article = _game->getMod()->getUfopaediaArticle(articleName, false);
@@ -8988,7 +8991,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		&& cmd != "hold_blob_ack"
 		&& cmd != "hold_battle_accept" && cmd != "hold_save_reply" // coop (TEST-ONLY hooks)
 		&& cmd != "throw_next_rx" // coop (TEST-ONLY hook)
-		&& cmd != "open_transformation" && cmd != "set_soldier_dead" && cmd != "transform_probe"
+		&& cmd != "open_transformation" && cmd != "set_soldier_dead" && cmd != "transform_probe" && cmd != "voice_probe"
 		&& cmd != "battle_intent" && cmd != "inject_ev"
 		&& cmd != "reveal_state" && cmd != "reveal_drop" && cmd != "reveal_base"
 		&& cmd != "reveal_hostile_pass"
@@ -9820,6 +9823,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				}
 				combatArgs.invWeapon = pl.get("weapon", -1).asInt();
 				combatArgs.invSwap = pl.get("swap", false).asBool();
+				combatArgs.voice = pl.get("voice", "").asString(); // op `voice`
 			}
 			if (pl["waypoints"].isArray())
 			{
@@ -11859,7 +11863,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// TEST INTROSPECTION ONLY - read-only,
 		// public API only. {names[], tail}: `diary` {size, tail [{name, sourceType (int: 0 BASE, 1 FREE_FROM, 2 FREE_AFTER,
 		// 3 MISSION, 4 EVENT), sourceName, date [y, m, d]}]} (the last `tail` entries, default 12), `researched` per name
-		// (isResearched(name, false)), `ids` (the custom counters, getAllIds()), `ending` (int). Reply {ok, ...}.
+		// (isResearchedByName(name, false)), `ids` (the custom counters, getAllIds()), `ending` (int). Reply {ok, ...}.
 		SavedGame* sgRP = _game->getSavedGame();
 		if (!sgRP)
 		{
@@ -11885,7 +11889,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			diaryRP["tail"] = tailRP;
 			resp["diary"] = diaryRP;
 			for (const auto& n : req["names"])
-				resRP[n.asString()] = sgRP->isResearched(n.asString(), false);
+				resRP[n.asString()] = sgRP->isResearchedByName(n.asString(), false);
 			resp["researched"] = resRP;
 			for (const auto& kv : sgRP->getAllIds())
 				idsRP[kv.first] = kv.second;
@@ -12297,6 +12301,73 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			resp["transfers"] = transfersTP; resp["soldiers"] = solsTP;
 			resp["ok"] = true;
 		}
+	}
+	else if (cmd == "voice_probe")
+	{
+		// TEST INTROSPECTION ONLY - read-only. soldiers [{id, owner, base, voice}] over every base's roster (getVoiceSetType,
+		// "" = none yet); when the save holds a battle (a real one or a base equipment screen's): battle {baseInventory,
+		// selectedUnit, selectedSoldier} and units [{id, soldierId (-1 = none), voice (getUnitVoiceSet type, "")}];
+		// top (typeid); voiceScreen {open (the top state is SoldierVoiceState), rows [{row, name (cell 0), wx, wy (the
+		// row centre in window pixels; visible rows only)}]}.
+		SavedGame* sgVP = _game->getSavedGame();
+		State* topVP = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		const std::string topNameVP = topVP ? typeid(*topVP).name() : "none";
+		resp["top"] = topNameVP;
+		Json::Value solsVP(Json::arrayValue);
+		if (sgVP)
+			for (auto* base : *sgVP->getBases())
+				for (auto* s : *base->getSoldiers())
+				{
+					Json::Value o(Json::objectValue);
+					o["id"] = s->getId(); o["owner"] = s->getOwnerPlayerId(); o["base"] = base->getName();
+					o["voice"] = s->getVoiceSetType();
+					solsVP.append(o);
+				}
+		resp["soldiers"] = solsVP;
+		SavedBattleGame* sbVP = sgVP ? sgVP->getSavedBattle() : nullptr;
+		if (sbVP)
+		{
+			Json::Value bVP(Json::objectValue), unitsVP(Json::arrayValue);
+			BattleUnit* selVP = sbVP->getSelectedUnit();
+			bVP["baseInventory"] = sbVP->isBaseCraftInventory();
+			bVP["selectedUnit"] = selVP ? selVP->getId() : -1;
+			bVP["selectedSoldier"] = (selVP && selVP->getGeoscapeSoldier()) ? selVP->getGeoscapeSoldier()->getId() : -1;
+			for (auto* u : *sbVP->getUnits())
+			{
+				Json::Value o(Json::objectValue);
+				o["id"] = u->getId();
+				o["soldierId"] = u->getGeoscapeSoldier() ? u->getGeoscapeSoldier()->getId() : -1;
+				o["voice"] = u->getUnitVoiceSet() ? u->getUnitVoiceSet()->getType() : std::string();
+				unitsVP.append(o);
+			}
+			resp["battle"] = bVP; resp["units"] = unitsVP;
+		}
+		Json::Value vsVP(Json::objectValue);
+		vsVP["open"] = topNameVP.find("SoldierVoiceState") != std::string::npos;
+		vsVP["rows"] = Json::Value(Json::arrayValue);
+		TextList* lstVP = nullptr;
+		if (vsVP["open"].asBool())
+			for (auto* srf : topVP->getSurfaces())
+				if (auto* tl = dynamic_cast<TextList*>(srf)) { lstVP = tl; break; }
+		Screen* scrVP = _game->getScreen();
+		int lineVP = 0;
+		for (int r = 0; lstVP && r <= lstVP->getLastRowIndex(); ++r)
+		{
+			const int numLines = lstVP->getNumTextLines((size_t)r);
+			Json::Value row(Json::objectValue);
+			row["row"] = r; row["name"] = lstVP->getCellText((size_t)r, 0);
+			if ((size_t)lineVP >= lstVP->getScroll() && (size_t)lineVP < lstVP->getScroll() + lstVP->getVisibleRows())
+			{
+				double bx = lstVP->getX() + lstVP->getWidth() / 2.0;
+				double by = (double)lstVP->getRowY((size_t)r)
+					+ 0.5 * ((double)lstVP->getTextHeight((size_t)r) / (double)(numLines > 0 ? numLines : 1));
+				row["wx"] = (int)(bx * scrVP->getXScale() + scrVP->getCursorLeftBlackBand());
+				row["wy"] = (int)(by * scrVP->getYScale() + scrVP->getCursorTopBlackBand());
+			}
+			vsVP["rows"].append(row);
+			lineVP += (numLines > 0 ? numLines : 1);
+		}
+		resp["voiceScreen"] = vsVP; resp["ok"] = true;
 	}
 	else if (cmd == "followup_state")
 	{
@@ -12863,7 +12934,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				const RuleResearch* rr = _game->getMod()->getResearch(n.asString(), false);
 				Json::Value& e = resGE[n.asString()];
-				e["researched"] = sgGE->isResearched(n.asString(), false); e["status"] = sgGE->getResearchRuleStatus(n.asString());
+				e["researched"] = sgGE->isResearchedByName(n.asString(), false); e["status"] = sgGE->getResearchRuleStatus(n.asString());
 				e["popped"] = rr ? sgGE->wasResearchPopped(rr) : false;
 			}
 			resp["research"] = resGE;
@@ -14996,6 +15067,7 @@ std::string TestServer::execute(const std::string& line)
 				// the base the geoscape BASES button opens (SavedGame::_selectedBase)
 				resp["selectedBase"] = sg->getBases()->empty() ? std::string() : sg->getSelectedBase()->getName(_game->getLanguage());
 				resp["monthsPassed"] = sg->getMonthsPassed();
+				resp["craftLostDogfight"] = sg->getCraftLostDogfight(); // the Statistics screen's crafts lost in dogfights
 				// Campaign model + discovered tech, so ONE geo_state call is a
 				// self-contained world dump for the shared_fixture equality helper (both
 				// are world-checksum fields; the helper must not need a second command).

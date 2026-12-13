@@ -157,6 +157,8 @@ struct CoopCombatIntentArgs
 	int invY = 0;
 	int invWeapon = -1;
 	bool invSwap = false;
+	// The `inv_move` op `voice`: the voice set type picked on the voice screen (no item rides it).
+	std::string voice;
 	// The `rename` order's new name (the name field's whole text).
 	std::string name;
 	// The `gift` order's target seat.
@@ -1353,6 +1355,13 @@ bool coopInterceptInvLoad(Inventory* inv, BattleUnit* unit, BattleItem* clip, Ba
 /// else an `inv_move {op unload, item}` order is sent and TRUE (`sent`). The
 /// caller returns false on TRUE (no sound until the answer).
 bool coopInterceptInvUnload(Inventory* inv, BattleUnit* unit, BattleItem* item, BattleActionCost& cost);
+
+/// The VOICE SCREEN's pick in a co-op battle (SoldierVoiceState::lstVoiceClick for a battle unit, the line before
+/// its setUnitAndSoldierVoiceSet(); the screen opens from InventoryState's paper doll and AlienInventoryState);
+/// site `voice`, no item. FALSE outside a co-op battle (vanilla writes). Steps 1-3 above (the HOST: FALSE, vanilla
+/// writes and the inventory latch ships the unit's `voice`); then CLIENT: an `inv_move {op voice, voice}` order is
+/// sent, TU-free, and TRUE (`sent`): the host writes the unit and its delta carries the voice back.
+bool coopInterceptInvVoice(BattleUnit* unit, const std::string& voice);
 
 /// The PRE-BATTLE FUSE execution points - Inventory::mouseClick's right-click default fuse and
 /// unprime (`if (coopInterceptInvFuse(this, _selUnit, item, <value>)) return;`) and PrimeGrenadeState's timer

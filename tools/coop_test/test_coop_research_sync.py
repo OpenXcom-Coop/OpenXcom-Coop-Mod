@@ -37,9 +37,18 @@ player researches at HostBase):
                  spawnedEvent STR_COOP_RS_EVENT). Both machines hold the same
                  counter value and the same pending event (owner, the host's
                  countdown).
+  events list    STR_COOP_RS_EVENT_LIST at ClientBase (events list with the one
+                 entry STR_COOP_RS_LIST_EVENT). Both machines hold one pending
+                 event with no owner whose rewards go to the client player.
   interrogation  STR_SECTOID_SOLDIER, an interrogation, with retainCorpses on the
                  host only. The corpse returns to HostBase's stores on both
                  machines.
+  held item      STR_COOP_RS_HOLD (needItem, returnsItem: STR_SMALL_ROCKET),
+                 started with the game's own commands. The start takes one
+                 rocket, a cancel and the finish give it back; the client
+                 player's running copy at ClientBase is removed when the host
+                 player's copy finishes and gives its rocket back. Both
+                 machines hold the same counts at every read.
 
 Every row also reports the client's world-checksum repairs (resync requests):
 the replica must reach the host's result through the research_done result, not
@@ -320,6 +329,29 @@ def row_counter_event(host, client, results):
                                        f"restreams={requests(client) - r0}")
 
 
+def row_event_list(host, client, results):
+    """The event a topic's weighted events list picks has no owner, and its
+    rewards go to the player whose base finished the research (the client
+    player at ClientBase), on both machines."""
+    topic, ev = "STR_COOP_RS_EVENT_LIST", "STR_COOP_RS_LIST_EVENT"
+
+    def owner_reward(gc):
+        return sorted((e["owner"], e["reward"]) for e in gc.ok({"cmd": "geo_events"})["events"]
+                      if e["name"] == ev and not e["over"])
+
+    r0 = requests(client)
+    start(host, client, topic, 1, base_name="ClientBase")
+    advance(host, client, DAY)
+    if not owner_reward(host):
+        raise Inconclusive(f"events list: the host world never held {ev}: "
+                           f"ClientBase projects={projects(host, 'ClientBase')}")
+    h, c = converge(host, client, "events list", owner_reward)
+    want = [("", "ClientPlayer")]
+    ok = h == c == want and requests(client) == r0
+    results["events list reward goes to the researcher"] = (ok, f"{ev} (owner, reward) host={h} client={c} "
+                                                             f"want={want} restreams={requests(client) - r0}")
+
+
 def row_interrogation(host, client, results):
     """A finished interrogation puts the alien's corpse back in the researching
     base's stores (host option retainCorpses). The replica gets the same corpse
@@ -336,6 +368,96 @@ def row_interrogation(host, client, results):
     ok = h == c == k0[1] + 1 and requests(client) == r0
     results["interrogation corpse returns to the researching base"] = (ok, f"HostBase corpses before={k0} host={h} client={c} "
                                        f"restreams={requests(client) - r0}")
+
+
+def rockets(gc, name):
+    return base(gc, name)["items"].get("STR_SMALL_ROCKET", 0)
+
+
+def res_cmd(gc, jcmd, base_name, payload):
+    """A research command through the game's own protocol (res_start /
+    res_alloc / res_cancel), sent by the machine whose player owns the base."""
+    names = [b["name"] for b in gc.ok({"cmd": "geo_state"})["bases"]]
+    gc.ok({"cmd": "shared_cmd", "jcmd": jcmd, "baseId": names.index(base_name), "payload": payload})
+
+
+def wait_both(host, client, what, pred, timeout=15):
+    deadline = time.time() + timeout
+    while not (pred(host) and pred(client)):
+        if time.time() > deadline:
+            raise Inconclusive(f"{what}: never held on both machines")
+        time.sleep(0.3)
+
+
+def row_hold_item(host, client, results):
+    """A topic that holds its needed item (returnsItem) takes one small rocket
+    when it starts and gives it back when it is cancelled or finished. When the
+    host player's copy finishes, the client player's running copy at ClientBase
+    is removed and gives its rocket back too. Host and client agree at every read."""
+    topic = "STR_COOP_RS_HOLD"
+    r0 = requests(client)
+    h0 = (rockets(host, "HostBase"), rockets(client, "HostBase"))
+    c0 = (rockets(host, "ClientBase"), rockets(client, "ClientBase"))
+    if h0[0] != h0[1] or c0[0] != c0[1] or h0[0] < 2 or c0[0] < 2:
+        raise Inconclusive(f"hold item: small rockets before host={h0} ClientBase={c0}")
+
+    def counts(name):
+        h, c = converge(host, client, name, lambda gc: rockets(gc, name))
+        return h, c
+
+    res_cmd(host, "res_start", "HostBase", {"project": topic})
+    wait_both(host, client, "hold item start", lambda gc: topic in projects(gc, "HostBase"))
+    h, c = counts("HostBase")
+    results["held item is taken at the start"] = (h == c == h0[0] - 1 and requests(client) == r0,
+                                                  f"HostBase rockets before={h0} host={h} client={c} "
+                                                  f"want={h0[0] - 1} restreams={requests(client) - r0}")
+
+    res_cmd(host, "res_cancel", "HostBase", {"project": topic})
+    wait_both(host, client, "hold item cancel", lambda gc: topic not in projects(gc, "HostBase"))
+    h, c = counts("HostBase")
+    results["cancel gives the held item back"] = (h == c == h0[0] and requests(client) == r0,
+                                                  f"HostBase rockets before={h0} host={h} client={c} "
+                                                  f"want={h0[0]} restreams={requests(client) - r0}")
+
+    res_cmd(host, "res_start", "HostBase", {"project": topic})
+    wait_both(host, client, "hold item restart", lambda gc: topic in projects(gc, "HostBase"))
+    # The client player's copy at ClientBase, holding one rocket. With Shared
+    # Research the game refuses a second running copy of a topic, so the copy is
+    # written on both machines the way the start leaves it: the project, and one
+    # rocket fewer in that base's stores. It never finishes.
+    start(host, client, topic, 100000, base_name="ClientBase")
+    if topic not in projects(host, "ClientBase") or topic not in projects(client, "ClientBase"):
+        raise Inconclusive("hold item: the ClientBase copy never started")
+    for gc in (host, client):
+        gc.ok({"cmd": "give_items", "item": "STR_SMALL_ROCKET", "count": -1, "base": "ClientBase"})
+    ch, cc = counts("ClientBase")
+    res_cmd(host, "res_alloc", "HostBase", {"project": topic, "assigned": 10})
+    wait_both(host, client, "hold item alloc",
+              lambda gc: [r["assigned"] for r in base(gc, "HostBase")["research"]
+                          if r["name"] == topic] == [10])
+    mid = counts("HostBase")
+    # cost 10 is rolled 5..15 at the start, so it takes one or two days at 10 a day
+    for _ in range(2):
+        advance(host, client, DAY)
+        if topic not in projects(host, "HostBase"):
+            break
+    if topic in projects(host, "HostBase") or topic not in known(host):
+        raise Inconclusive(f"hold item: the host never finished {topic}: "
+                           f"HostBase projects={projects(host, 'HostBase')}")
+    h, c = counts("HostBase")
+    ok = (mid == (h0[0] - 1, h0[0] - 1) and h == c == h0[0] and topic in known(client)
+          and requests(client) == r0)
+    results["finish gives the held item back"] = (ok, f"HostBase rockets before={h0} while running={mid} "
+                                                  f"host={h} client={c} want={h0[0]} "
+                                                  f"restreams={requests(client) - r0}")
+    converge(host, client, "hold item obsolete", lambda gc: projects(gc, "ClientBase"))
+    ph, pc = projects(host, "ClientBase"), projects(client, "ClientBase")
+    h, c = counts("ClientBase")
+    ok = (topic not in ph and topic not in pc and h == c == c0[0]
+          and ch == cc == c0[0] - 1 and requests(client) == r0)
+    results["removed copy at the other base gives its held item back"] = (
+        ok, f"ClientBase rockets before={c0} while running=({ch}, {cc}) host={h} client={c} want={c0[0]} "
+            f"ClientBase projects host={ph} client={pc} restreams={requests(client) - r0}")
 
 
 def main():
@@ -365,7 +487,9 @@ def main():
         row_quiet(host, client, results, profiles0)
         row_items(host, client, results)
         row_counter_event(host, client, results)
+        row_event_list(host, client, results)
         row_interrogation(host, client, results)
+        row_hold_item(host, client, results)
     except Inconclusive as e:
         note = "INCONCLUSIVE: " + str(e)
     except Exception as e:  # a dropped socket mid-command == a crash

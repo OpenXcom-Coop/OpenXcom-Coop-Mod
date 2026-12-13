@@ -1,0 +1,3 @@
+transferCosts:
+  globalCostMult: 1
+  globalCostDiv: 1000

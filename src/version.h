@@ -18,7 +18,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#define MIN_REQUIRED_RULESET_VERSION_NUMBER 8,4,1,0
+#define MIN_REQUIRED_RULESET_VERSION_NUMBER 8,7,0,0
 
 // Co-op save schema version. Bumped whenever the on-disk co-op save format
 // changes; every save writes it into the header as "saveSchema". The in-game
@@ -33,14 +33,14 @@
 #define SAVE_SCHEMA_OTHER_MODES 2
 
 #define OPENXCOM_VERSION_ENGINE "Extended"
-#define OPENXCOM_VERSION_SHORT "Extended 8.4.2"
-#define OPENXCOM_VERSION_LONG "8.4.2.0"
-#define OPENXCOM_VERSION_NUMBER 8,4,2,0
+#define OPENXCOM_VERSION_SHORT "Extended 8.7.1"
+#define OPENXCOM_VERSION_LONG "8.7.1.0"
+#define OPENXCOM_VERSION_NUMBER 8,7,1,0
 
 // Upstream OXCE version this fork is synced from. Unlike the macros above it is
 // NEVER stamped by CI (tools/ci/stamp_version.sh rewrites those with the coop
 // mod's own build version, e.g. 8.4.13201) - bump it by hand on each OXCE rebase.
-#define OPENXCOM_VERSION_OXCE "8.4.2"
+#define OPENXCOM_VERSION_OXCE "8.7.1"
 
 // Numeric form of OPENXCOM_VERSION_OXCE, for OXCE engine-compat checks (mod
 // requiredExtendedVersion in ModInfo.cpp) and the update check
@@ -50,7 +50,7 @@
 // and must never be used for OXCE compatibility comparisons: a coop version
 // numerically below the OXCE version would silently fail every mod's
 // engine-version requirement.
-#define OPENXCOM_VERSION_OXCE_NUMBER 8,4,2,0
+#define OPENXCOM_VERSION_OXCE_NUMBER 8,7,1,0
 
 // Release channel of this build; stamped by tools/ci/stamp_version.sh.
 // Local/dev builds keep "dev".
@@ -59,5 +59,5 @@
 #endif
 
 #ifndef OPENXCOM_VERSION_GIT
-#define OPENXCOM_VERSION_GIT " (v2025-10-06)"
+#define OPENXCOM_VERSION_GIT " (v2026-09-19)"
 #endif

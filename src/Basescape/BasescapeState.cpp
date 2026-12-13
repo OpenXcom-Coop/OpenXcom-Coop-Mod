@@ -606,7 +606,7 @@ void BasescapeState::updateBaseAccessButtons()
 	}
 
 	bool canBuildNew = _game->getSavedGame()->getBases()->size() < MiniBaseView::MAX_BASES;
-	if (!_game->getMod()->getNewBaseUnlockResearch().empty()
+	if (_game->getMod()->getNewBaseUnlockResearch()
 		&& !_game->getSavedGame()->isResearched(_game->getMod()->getNewBaseUnlockResearch(), true))
 	{
 		canBuildNew = false;
@@ -990,7 +990,7 @@ void BasescapeState::viewMiddleClick(Action *)
 	BaseFacility *f = _view->getSelectedFacility();
 	if (f)
 	{
-		std::string articleId = f->getRules()->getType();
+		std::string articleId = f->getRules()->getUfopediaType();
 		Ufopaedia::openArticle(_game, articleId);
 	}
 }

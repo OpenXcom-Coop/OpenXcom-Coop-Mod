@@ -445,6 +445,7 @@
     <ClCompile Include="Basescape\SoldierTransformationListState.cpp" />
     <ClCompile Include="Basescape\SoldierTransformationState.cpp" />
     <ClCompile Include="Basescape\SoldierTransformState.cpp" />
+    <ClCompile Include="Basescape\SoldierVoiceState.cpp" />
     <ClCompile Include="Basescape\StoresState.cpp" />
     <ClCompile Include="Basescape\TechTreeSelectState.cpp" />
     <ClCompile Include="Basescape\TechTreeViewerState.cpp" />
@@ -690,6 +691,7 @@
     <ClCompile Include="Mod\ExtraSprites.cpp" />
     <ClCompile Include="Mod\ExtraStrings.cpp" />
     <ClCompile Include="Mod\RuleMissionScript.cpp" />
+    <ClCompile Include="Mod\RuleVoiceSet.cpp" />
     <ClCompile Include="Mod\RuleWeaponSet.cpp" />
     <ClCompile Include="Mod\Texture.cpp" />
     <ClCompile Include="Mod\MapScript.cpp" />
@@ -783,6 +785,7 @@
     <ClCompile Include="Ufopaedia\ArticleStateCraft.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateCraftWeapon.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateItem.cpp" />
+    <ClCompile Include="Ufopaedia\ArticleStateSoldier.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateText.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateTextImage.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateTFTD.cpp" />
@@ -794,6 +797,7 @@
     <ClCompile Include="Ufopaedia\ArticleStateTFTDUso.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateTFTDVehicle.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateUfo.cpp" />
+    <ClCompile Include="Ufopaedia\ArticleStateUnit.cpp" />
     <ClCompile Include="Ufopaedia\ArticleStateVehicle.cpp" />
     <ClCompile Include="Ufopaedia\StatsForNerdsState.cpp" />
     <ClCompile Include="Ufopaedia\Ufopaedia.cpp" />
@@ -964,6 +968,7 @@
     <ClInclude Include="Basescape\SoldierTransformationListState.h" />
     <ClInclude Include="Basescape\SoldierTransformationState.h" />
     <ClInclude Include="Basescape\SoldierTransformState.h" />
+    <ClInclude Include="Basescape\SoldierVoiceState.h" />
     <ClInclude Include="Basescape\StoresState.h" />
     <ClInclude Include="Basescape\TechTreeSelectState.h" />
     <ClInclude Include="Basescape\TechTreeViewerState.h" />
@@ -1221,6 +1226,7 @@
     <ClInclude Include="Mod\RuleStatBonus.h" />
     <ClInclude Include="Mod\RuleCommendations.h" />
     <ClInclude Include="Mod\RuleConverter.h" />
+    <ClInclude Include="Mod\RuleVoiceSet.h" />
     <ClInclude Include="Mod\RuleWeaponSet.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="Mod\ArticleDefinition.h" />
@@ -1314,6 +1320,7 @@
     <ClInclude Include="Ufopaedia\ArticleStateCraft.h" />
     <ClInclude Include="Ufopaedia\ArticleStateCraftWeapon.h" />
     <ClInclude Include="Ufopaedia\ArticleStateItem.h" />
+    <ClInclude Include="Ufopaedia\ArticleStateSoldier.h" />
     <ClInclude Include="Ufopaedia\ArticleStateText.h" />
     <ClInclude Include="Ufopaedia\ArticleStateTextImage.h" />
     <ClInclude Include="Ufopaedia\ArticleStateTFTD.h" />
@@ -1325,6 +1332,7 @@
     <ClInclude Include="Ufopaedia\ArticleStateTFTDUso.h" />
     <ClInclude Include="Ufopaedia\ArticleStateTFTDVehicle.h" />
     <ClInclude Include="Ufopaedia\ArticleStateUfo.h" />
+    <ClInclude Include="Ufopaedia\ArticleStateUnit.h" />
     <ClInclude Include="Ufopaedia\ArticleStateVehicle.h" />
     <ClInclude Include="Ufopaedia\StatsForNerdsState.h" />
     <ClInclude Include="Ufopaedia\Ufopaedia.h" />
