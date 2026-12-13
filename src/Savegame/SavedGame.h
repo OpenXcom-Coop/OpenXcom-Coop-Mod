@@ -626,6 +626,7 @@ private:
 	/// Return the craft lost in dogfight counter.
 	int getCraftLostDogfight() const { return _craftLostDogfight; }
 	void increaseCraftLostDogfight() { _craftLostDogfight++; }
+	void setCraftLostDogfight(int value) { _craftLostDogfight = value; } // coop: the replica takes the host's total
 	/// Return the craft lost in mission counter.
 	int getCraftLostMission() const { return _craftLostMission; }
 	void increaseCraftLostMission() { _craftLostMission++; }

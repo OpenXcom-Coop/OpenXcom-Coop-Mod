@@ -4961,7 +4961,8 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		<< baseIndex(game, base);
 }
 
-// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id] } (baseId = the craft's base).
+// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id], lostDogfight } (baseId = the
+// craft's base). lostDogfight = the host's crafts-lost-in-dogfights total after this loss.
 // host-origin when the host's time5Seconds removes a destroyed craft. The replica queues it and
 // flushLostCrafts applies vanilla's sequence from the replica's own geoscape think, never while one of its dogfight windows still
 // holds the craft. No RNG: the host resolved who escaped.
@@ -8295,6 +8296,7 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 			if (d->getId() == id.asInt()) { killed.append(id.asInt()); break; }
 	p["evacuated"] = evacuated;
 	p["killed"] = killed;
+	p["lostDogfight"] = save->getCraftLostDogfight(); // the host's total, this craft counted
 	submitLocalCmd(game, "craft_lost", baseIndex(game, base), p);
 }
 
@@ -8341,6 +8343,8 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 			base->removeCraft(craft, false);
 			delete craft;
 		}
+		if (p.isMember("lostDogfight"))
+			save->setCraftLostDogfight(p["lostDogfight"].asInt());
 		Log(LOG_INFO) << "[SHARED] craft_lost: " << p.get("craftType", "").asString() << " " << p.get("craftId", -1).asInt()
 			<< (craft ? " removed" : " not found") << ", " << moved << " evacuated, " << killedN << " killed, base " << e.first;
 	}

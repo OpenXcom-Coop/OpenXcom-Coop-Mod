@@ -3199,12 +3199,12 @@ void GeoscapeState::time5Seconds()
 						}
 					}
 				}
+				_game->getSavedGame()->increaseCraftLostDogfight(); // coop: counted before hostCraftLost, which carries the new total
 				SharedEcon::hostCraftLost(_game, xbase, xcraft, h18bCrew); // coop: the replica mirrors the lost craft and its crew
 				_game->getSavedGame()->stopHuntingXcomCraft(xcraft); // craft destroyed in dogfight
 				Craft *craft = *craftIt;
 				craftIt = xbase->removeCraft(craft, false);
 				delete craft;
-				_game->getSavedGame()->increaseCraftLostDogfight();
 				continue;
 			}
 			if (xcraft->getDestination() != 0)

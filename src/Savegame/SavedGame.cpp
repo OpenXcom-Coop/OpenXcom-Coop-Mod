@@ -402,6 +402,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 
 	reader.tryRead("daysPassed", _daysPassed);
 	reader.tryRead("vehiclesLost", _vehiclesLost);
+	reader.tryRead("craftLostDogfight", _craftLostDogfight);
 	reader.tryRead("craftLostMission", _craftLostMission);
 	reader.tryRead("graphRegionToggles", _graphRegionToggles);
 	reader.tryRead("graphCountryToggles", _graphCountryToggles);
@@ -1588,6 +1589,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	writer.write("monthsPassed", _monthsPassed);
 	writer.write("daysPassed", _daysPassed);
 	writer.write("vehiclesLost", _vehiclesLost);
+	writer.write("craftLostDogfight", _craftLostDogfight);
 	writer.write("craftLostMission", _craftLostMission);
 	writer.write("graphRegionToggles", _graphRegionToggles);
 	writer.write("graphCountryToggles", _graphCountryToggles);
@@ -1857,6 +1859,7 @@ std::string SavedGame::buildCoopStub(Mod* mod) const
 	writer.write("monthsPassed", _monthsPassed);
 	writer.write("daysPassed", _daysPassed);
 	writer.write("vehiclesLost", _vehiclesLost);
+	writer.write("craftLostDogfight", _craftLostDogfight);
 	writer.write("craftLostMission", _craftLostMission);
 	writer.write("graphRegionToggles", _graphRegionToggles);
 	writer.write("graphCountryToggles", _graphCountryToggles);
