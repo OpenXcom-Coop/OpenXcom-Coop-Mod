@@ -1,0 +1,21 @@
+enableUnitResponseSounds: true
+voiceSets:
+  - type: STR_VOICETEST_A
+    selectUnit: [10]
+    startMoving: [10]
+    selectWeapon: [10]
+    annoyed: [10]
+  - type: STR_VOICETEST_B
+    selectUnit: [11]
+    startMoving: [11]
+    selectWeapon: [11]
+    annoyed: [11]
+  - type: STR_VOICETEST_C
+    selectUnit: [12]
+    startMoving: [12]
+    selectWeapon: [12]
+    annoyed: [12]
+soldiers:
+  - type: STR_SOLDIER
+    voiceSetsMale: [STR_VOICETEST_A, STR_VOICETEST_B, STR_VOICETEST_C]
+    voiceSetsFemale: [STR_VOICETEST_A, STR_VOICETEST_B, STR_VOICETEST_C]

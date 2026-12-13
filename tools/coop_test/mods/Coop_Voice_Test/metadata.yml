@@ -1,0 +1,7 @@
+name: "Coop voice test"
+version: 1.0
+description: "Test-only fixture (soldier voice sets). Data only. Turns on unit response sounds and gives STR_SOLDIER three
+  voice sets STR_VOICETEST_A, _B and _C (BATTLE.CAT sounds 10, 11 and 12; no language file: raw keys). Both machines in a
+  co-op pair must load it."
+author: coop harness
+master: xcom1
