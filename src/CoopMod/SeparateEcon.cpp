@@ -423,8 +423,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				if (!game->getSavedGame()->isResearched(name, false))
 					if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 					{
-						adoptedArticle = rule->getLookup().empty()
-							? rule->getName() : rule->getLookup();
+						adoptedArticle = !rule->getLookup()
+							? rule->getName() : rule->getLookup()->getName();
 						game->getSavedGame()->addFinishedResearch(
 							rule, game->getMod(), researchBase, true);
 					}
@@ -439,8 +439,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					if (!game->getSavedGame()->isResearchedForPlayer(name, owner, false))
 						if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 						{
-							adoptedArticle = rule->getLookup().empty()
-								? rule->getName() : rule->getLookup();
+							adoptedArticle = !rule->getLookup()
+								? rule->getName() : rule->getLookup()->getName();
 							game->getSavedGame()->addFinishedResearch(
 								rule, game->getMod(), researchBase, true);
 						}
@@ -678,8 +678,7 @@ bool showBaseNotification(Game* game, const Base* base)
 bool consumeSharedResearchItem(Game* game, Base* projectBase,
 	const RuleResearch* research)
 {
-	if (!game || !projectBase || !research || !research->needItem()
-		|| !research->destroyItem())
+	if (!game || !projectBase || !research || !research->isHoldingNeededItem())
 		return false;
 
 	SavedGame* save = game->getSavedGame();
@@ -1473,8 +1472,8 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 			for (const RuleResearch* rule : eventRule->getResearchList())
 				if (rule && game->getSavedGame()->isResearched(rule, false))
 				{
-					resolvedResearchName = rule->getLookup().empty()
-						? rule->getName() : rule->getLookup();
+					resolvedResearchName = !rule->getLookup()
+						? rule->getName() : rule->getLookup()->getName();
 					break;
 				}
 	msg["researchName"] = resolvedResearchName;

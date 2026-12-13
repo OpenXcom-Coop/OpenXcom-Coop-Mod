@@ -1662,7 +1662,7 @@ void GeoscapeState::think()
 						Base* ownBase = coopResearchBase; // coop: the topics are learned at an own base
 						RuleResearch* bonus = bonus_name.empty() ? nullptr : mod->getResearch(bonus_name);
 
-						const std::string& articleTopic = research->getLookup().empty() ? research->getName() : research->getLookup();
+						const std::string& articleTopic = !research->getLookup() ? research->getName() : research->getLookup()->getName();
 						const RuleResearch* newResearch = save->isResearched(articleTopic, false) ? nullptr : research;
 
 						bool learnedSomething = false;
@@ -1677,12 +1677,12 @@ void GeoscapeState::think()
 						if (bonus)
 						{
 							discover(bonus);
-							if (!bonus->getLookup().empty())
-								discover(mod->getResearch(bonus->getLookup(), true));
+							if (bonus->getLookup())
+								discover(bonus->getLookup());
 						}
 						discover(research);
-						if (!research->getLookup().empty())
-							discover(mod->getResearch(research->getLookup(), true));
+						if (research->getLookup())
+							discover(research->getLookup());
 
 						std::vector<const RuleResearch*> topicsToCheck = { research };
 						if (bonus)

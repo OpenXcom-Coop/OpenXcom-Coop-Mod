@@ -1416,7 +1416,7 @@ void resStartApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	ResearchProject* proj = new ResearchProject(rule, projCost);
 	base->addResearch(proj); // 0 scientists (allocation is a separate res_alloc)
 	// Consume the needed item exactly as the vanilla start does (deterministic).
-	if (rule->needItem() && rule->destroyItem())
+	if (rule->isHoldingNeededItem())
 	{
 		if (!SeparateEcon::consumeSharedResearchItem(game, base, rule))
 			base->getStorageItems()->removeItem(rule->getNeededItem(), 1);
@@ -4351,21 +4351,21 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	// (RNG) and passed it as `bonus`; addFinishedResearch itself is deterministic,
 	// so applying the host's exact choices keeps the replica identical.
 	h17Diary(research, DiscoverySourceType::BASE, nullptr); // GS 3bb, the topic and its lookup
-	if (RuleResearch* lr = mod->getResearch(research->getLookup(), true))
+	if (const RuleResearch* lr = research->getLookup())
 		h17Diary(lr, DiscoverySourceType::BASE, nullptr);
 	if (bonus)
 	{
 		h17Diary(bonus, DiscoverySourceType::FREE_FROM, research); // GS 3c, the bonus and its lookup
 		save->addFinishedResearch(bonus, mod, base);
-		if (!bonus->getLookup().empty())
+		if (bonus->getLookup())
 		{
-			h17Diary(mod->getResearch(bonus->getLookup(), true), DiscoverySourceType::FREE_FROM, research);
-			save->addFinishedResearch(mod->getResearch(bonus->getLookup(), true), mod, base);
+			h17Diary(bonus->getLookup(), DiscoverySourceType::FREE_FROM, research);
+			save->addFinishedResearch(bonus->getLookup(), mod, base);
 		}
 	}
 	save->addFinishedResearch(research, mod, base);
-	if (!research->getLookup().empty())
-		save->addFinishedResearch(mod->getResearch(research->getLookup(), true), mod, base);
+	if (research->getLookup())
+		save->addFinishedResearch(research->getLookup(), mod, base);
 	// every diary line this apply appended (BASE, FREE_FROM, addFinishedResearch's FREE_AFTER)
 	// carries the host's date, so a replica clock behind the host's midnight cannot date them differently.
 	const Json::Value h17Date = payload.get("date", Json::Value());
@@ -6844,7 +6844,7 @@ void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>&
 			const RuleResearch* rule = proj->getRules();
 			// Base::removeResearch refunds the needed item of an unfinished project.
 			before.push_back({ (int)i, rule->getName(),
-				!proj->isFinished() && rule->needItem() && rule->destroyItem() });
+				!proj->isFinished() && rule->isHoldingNeededItem() });
 		}
 	}
 	const size_t transfersBefore = base->getTransfers()->size();
@@ -7909,7 +7909,7 @@ std::vector<std::string> g_grantArticles; // host: the arc articles vanilla open
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
 	if (!research || !sharedCampaignHost(game)) return;
-	g_grantArticles.push_back(research->getLookup().empty() ? research->getName() : research->getLookup());
+	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
@@ -9705,6 +9705,8 @@ bool saveBlobExcludedUnitKey(std::string_view k)
 		|| k == "notificationShown"
 		|| k == "killedBy"
 		|| k == "customMarker"
+		// each machine picks a unit's voice set on its own (random per soldier)
+		|| k == "voiceSetID"
 		|| k == "murdererId"
 		|| k == "fatalShotSide" || k == "fatalShotBodyPart"
 		|| k == "murdererWeapon" || k == "murdererWeaponAmmo"
