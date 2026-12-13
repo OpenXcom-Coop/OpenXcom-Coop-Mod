@@ -2037,6 +2037,11 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 		for (auto& ri : rule->getRequiredItems())
 			if (const auto* item = mod->getItem(ri.first))
 				base->getStorageItems()->removeItem(item, ri.second);
+		// the rule's event (vanilla btnStartClick); Separate: it belongs to the requesting player
+		const std::string choice = rule->chooseEvent();
+		if (!choice.empty())
+			if (const RuleEvent* eventToSpawn = mod->getEvent(choice, false))
+				save->spawnEvent(eventToSpawn, save->isSeparateCoopCampaign() ? transferOwner : std::string());
 		{
 			SoldierTransformationState vanilla(rule, base, src, nullptr); // never pushed
 			if (retiring) vanilla.retire(); // deletes src: never touched after this
