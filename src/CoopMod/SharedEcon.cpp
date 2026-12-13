@@ -9763,8 +9763,6 @@ bool saveBlobExcludedUnitKey(std::string_view k)
 		|| k == "notificationShown"
 		|| k == "killedBy"
 		|| k == "customMarker"
-		// each machine picks a unit's voice set on its own (random per soldier)
-		|| k == "voiceSetID"
 		|| k == "murdererId"
 		|| k == "fatalShotSide" || k == "fatalShotBodyPart"
 		|| k == "murdererWeapon" || k == "murdererWeaponAmmo"
