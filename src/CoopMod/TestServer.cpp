@@ -5649,7 +5649,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		else
 		{
 			if (!topic.empty())
-				resp["researched"] = sg->isResearched(topic);
+				resp["researched"] = sg->isResearchedByName(topic);
 			if (!articleName.empty())
 			{
 				ArticleDefinition* article = _game->getMod()->getUfopaediaArticle(articleName, false);
@@ -11859,7 +11859,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// TEST INTROSPECTION ONLY - read-only,
 		// public API only. {names[], tail}: `diary` {size, tail [{name, sourceType (int: 0 BASE, 1 FREE_FROM, 2 FREE_AFTER,
 		// 3 MISSION, 4 EVENT), sourceName, date [y, m, d]}]} (the last `tail` entries, default 12), `researched` per name
-		// (isResearched(name, false)), `ids` (the custom counters, getAllIds()), `ending` (int). Reply {ok, ...}.
+		// (isResearchedByName(name, false)), `ids` (the custom counters, getAllIds()), `ending` (int). Reply {ok, ...}.
 		SavedGame* sgRP = _game->getSavedGame();
 		if (!sgRP)
 		{
@@ -11885,7 +11885,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			diaryRP["tail"] = tailRP;
 			resp["diary"] = diaryRP;
 			for (const auto& n : req["names"])
-				resRP[n.asString()] = sgRP->isResearched(n.asString(), false);
+				resRP[n.asString()] = sgRP->isResearchedByName(n.asString(), false);
 			resp["researched"] = resRP;
 			for (const auto& kv : sgRP->getAllIds())
 				idsRP[kv.first] = kv.second;
@@ -12863,7 +12863,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				const RuleResearch* rr = _game->getMod()->getResearch(n.asString(), false);
 				Json::Value& e = resGE[n.asString()];
-				e["researched"] = sgGE->isResearched(n.asString(), false); e["status"] = sgGE->getResearchRuleStatus(n.asString());
+				e["researched"] = sgGE->isResearchedByName(n.asString(), false); e["status"] = sgGE->getResearchRuleStatus(n.asString());
 				e["popped"] = rr ? sgGE->wasResearchPopped(rr) : false;
 			}
 			resp["research"] = resGE;

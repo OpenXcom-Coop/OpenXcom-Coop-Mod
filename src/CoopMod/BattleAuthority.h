@@ -955,9 +955,6 @@ bool coopResearchSeparate(Game* game);
 /// list is stored for the seat, it is the live world's answer - unchanged.
 /// Otherwise vanilla's own function on the seat's research-only world.
 bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleResearch*>& req);
-/// the same routing around vanilla's string-list overload
-/// (the psi-strength lines pass Mod::getPsiRequirements(), a name list).
-bool coopSeatIsResearched(Game* game, int seat, const std::vector<std::string>& req);
 
 /// coop: the same routing around vanilla
 /// SavedGame::isManaUnlocked(@a mod) (@a mod = the Mod* the vanilla site
@@ -985,7 +982,6 @@ int coopSeatResearchUnknown(int seat);
 /// the host's admission (coopWeaponUseDeny); @a mod = the Mod* the vanilla
 /// site passes.
 bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<const RuleResearch*>& req);
-bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<std::string>& req);
 bool coopIsManaUnlockedFor(Game* game, const BattleUnit* unit, Mod* mod);
 
 /// coopSeatArticleAvailable() for

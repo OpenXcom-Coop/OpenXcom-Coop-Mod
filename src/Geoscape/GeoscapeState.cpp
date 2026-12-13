@@ -1663,7 +1663,7 @@ void GeoscapeState::think()
 						RuleResearch* bonus = bonus_name.empty() ? nullptr : mod->getResearch(bonus_name);
 
 						const std::string& articleTopic = !research->getLookup() ? research->getName() : research->getLookup()->getName();
-						const RuleResearch* newResearch = save->isResearched(articleTopic, false) ? nullptr : research;
+						const RuleResearch* newResearch = save->isResearchedByName(articleTopic, false) ? nullptr : research;
 
 						bool learnedSomething = false;
 						auto discover = [&](const RuleResearch* r)

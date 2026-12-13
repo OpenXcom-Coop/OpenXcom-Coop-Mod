@@ -207,7 +207,8 @@ namespace OpenXcom
 				for (const auto& id : game->getMod()->getUfopaediaList())
 				{
 					ArticleDefinition* candidate = game->getMod()->getUfopaediaArticle(id, false);
-					if (candidate && std::find(candidate->_requires.begin(), candidate->_requires.end(), article_id)
+					if (candidate && std::find_if(candidate->_requires.begin(), candidate->_requires.end(),
+						[&](const RuleResearch* req) { return req && req->getName() == article_id; })
 						!= candidate->_requires.end())
 					{
 						article = candidate;

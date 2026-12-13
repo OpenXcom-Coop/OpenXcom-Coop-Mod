@@ -420,7 +420,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			for (Json::ArrayIndex i = 0; i < discovered.size(); ++i)
 			{
 				const std::string name = discovered[i].asString();
-				if (!game->getSavedGame()->isResearched(name, false))
+				if (!game->getSavedGame()->isResearchedByName(name, false))
 					if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 					{
 						adoptedArticle = !rule->getLookup()

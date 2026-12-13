@@ -8338,31 +8338,6 @@ bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleRese
 	return g_coopSeatResearch[seat]->isResearched(req);
 }
 
-// the same routing around
-// vanilla's string-list isResearched (Mod::getPsiRequirements() is a name
-// list: the inventory's and the unit info screen's psi-strength lines).
-bool coopSeatIsResearched(Game* game, int seat, const std::vector<std::string>& req)
-{
-	SavedGame* live = game->getSavedGame();
-	if (seat == 0 && connectionTCP::coopPvpBorrowActive()) live = connectionTCP::coopPvpParkedWorld(); // coop: the alien host's own research
-	const std::string player = coopSeatResearchPlayer(live, seat);
-	SeparateResearchScope playerScope(player.empty() ? nullptr : live, player);
-	if (!coopResearchSeparate(game) || seat < 1 || seat > 3 || live->getDebugMode())
-		return live->isResearched(req);
-	std::lock_guard<std::mutex> lock(g_coopSeatResearchMutex);
-	if (!g_coopSeatResearch[seat])
-	{
-		if (!g_coopSeatResearchNoListLogged[seat])
-		{
-			g_coopSeatResearchNoListLogged[seat] = true;
-			Log(LOG_INFO) << "[coop-research] seat " << seat
-				<< " has no stored research list - its checks read the live world";
-		}
-		return live->isResearched(req);
-	}
-	return g_coopSeatResearch[seat]->isResearched(req);
-}
-
 bool coopSeatIsManaUnlocked(Game* game, int seat, Mod* mod)
 {
 	SavedGame* live = game->getSavedGame();
@@ -8504,11 +8479,6 @@ static void coopClearSeatResearch()
 // never the controller. A null unit, a seat-less one (COOP_SEAT_NONE: HWPs,
 // aliens, civilians, single player) and seat 0 read the live world.
 bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<const RuleResearch*>& req)
-{
-	return coopSeatIsResearched(game, unit ? (int)unit->getCoopSeat() : -1, req);
-}
-
-bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<std::string>& req)
 {
 	return coopSeatIsResearched(game, unit ? (int)unit->getCoopSeat() : -1, req);
 }

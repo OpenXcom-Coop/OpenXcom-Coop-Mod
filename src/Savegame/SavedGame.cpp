@@ -3542,7 +3542,7 @@ void SavedGame::getAvailableResearchProjects(std::vector<RuleResearch *> &projec
 		if (!allResearchRules(topic->getGetOneFree(), false, true))
 			return true;
 		for (const auto& group : topic->getGetOneFreeProtected())
-			if ((!onlyAvailable || (group.first && researched(group.first->getName(), false)))
+			if ((!onlyAvailable || (group.first && researched(group.first, false)))
 				&& !allResearchRules(group.second, false, true))
 				return true;
 		return false;
@@ -3552,7 +3552,7 @@ void SavedGame::getAvailableResearchProjects(std::vector<RuleResearch *> &projec
 		for (const auto* unlock : topic->getUnlocked())
 			if (!isResearchRuleStatusDisabled(unlock->getName())
 				&& !unlock->getRequirements().empty()
-				&& !researched(unlock->getName(), false))
+				&& !researched(unlock, false))
 				return true;
 		return false;
 	};
