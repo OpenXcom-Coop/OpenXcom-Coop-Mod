@@ -37,6 +37,9 @@ player researches at HostBase):
                  spawnedEvent STR_COOP_RS_EVENT). Both machines hold the same
                  counter value and the same pending event (owner, the host's
                  countdown).
+  events list    STR_COOP_RS_EVENT_LIST at ClientBase (events list with the one
+                 entry STR_COOP_RS_LIST_EVENT). Both machines hold one pending
+                 event with no owner whose rewards go to the client player.
   interrogation  STR_SECTOID_SOLDIER, an interrogation, with retainCorpses on the
                  host only. The corpse returns to HostBase's stores on both
                  machines.
@@ -320,6 +323,29 @@ def row_counter_event(host, client, results):
                                        f"restreams={requests(client) - r0}")
 
 
+def row_event_list(host, client, results):
+    """The event a topic's weighted events list picks has no owner, and its
+    rewards go to the player whose base finished the research (the client
+    player at ClientBase), on both machines."""
+    topic, ev = "STR_COOP_RS_EVENT_LIST", "STR_COOP_RS_LIST_EVENT"
+
+    def owner_reward(gc):
+        return sorted((e["owner"], e["reward"]) for e in gc.ok({"cmd": "geo_events"})["events"]
+                      if e["name"] == ev and not e["over"])
+
+    r0 = requests(client)
+    start(host, client, topic, 1, base_name="ClientBase")
+    advance(host, client, DAY)
+    if not owner_reward(host):
+        raise Inconclusive(f"events list: the host world never held {ev}: "
+                           f"ClientBase projects={projects(host, 'ClientBase')}")
+    h, c = converge(host, client, "events list", owner_reward)
+    want = [("", "ClientPlayer")]
+    ok = h == c == want and requests(client) == r0
+    results["events list reward goes to the researcher"] = (ok, f"{ev} (owner, reward) host={h} client={c} "
+                                                             f"want={want} restreams={requests(client) - r0}")
+
+
 def row_interrogation(host, client, results):
     """A finished interrogation puts the alien's corpse back in the researching
     base's stores (host option retainCorpses). The replica gets the same corpse
@@ -365,6 +391,7 @@ def main():
         row_quiet(host, client, results, profiles0)
         row_items(host, client, results)
         row_counter_event(host, client, results)
+        row_event_list(host, client, results)
         row_interrogation(host, client, results)
     except Inconclusive as e:
         note = "INCONCLUSIVE: " + str(e)

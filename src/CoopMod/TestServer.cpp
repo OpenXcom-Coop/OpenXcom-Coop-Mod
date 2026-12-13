@@ -2842,7 +2842,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	{
 		// Pending geoscape events on THIS world (spawned by event scripts or
 		// research, waiting for their countdown): name, minutes left, fired yet,
-		// and the Separate player it belongs to ("" = everyone).
+		// the Separate player it belongs to ("" = everyone) and, for an ownerless
+		// event from shared research, the player who gets its rewards.
 		SavedGame* sg = _game->getSavedGame();
 		Json::Value list(Json::arrayValue);
 		if (sg)
@@ -2853,6 +2854,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				je["countdown"] = static_cast<Json::UInt64>(ge->getSpawnCountdown());
 				je["over"] = ge->isOver();
 				je["owner"] = ge->getOwnerPlayerName();
+				je["reward"] = ge->getRewardPlayerName();
 				list.append(je);
 			}
 		resp["events"] = list;
