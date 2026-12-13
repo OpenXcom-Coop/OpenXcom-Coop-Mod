@@ -1,7 +1,7 @@
 """test_coop_voice_battle.py: a voice set a player picks for a soldier in a co-op battle goes through the host and
 reaches both machines' copy of the battle unit and of its geoscape soldier.
 Fixture mod Coop_Voice_Test (both machines): unit response sounds on, STR_SOLDIER gets three voice sets
-STR_VOICETEST_A / _B / _C. ONE SHARED boot: the eight-soldier roster (the client owns soldiers 1, 3, 5, 7, the host
+STR_VOICETEST_A / _B / _C, and so does the unit type MALE_CIVILIAN (a unit made in mid-battle picks one). ONE SHARED boot: the eight-soldier roster (the client owns soldiers 1, 3, 5, 7, the host
 2, 4, 6, 8) boards the Skyranger, flies to a terror site and lands; both briefings close and both pre-battle equip
 screens open. Test commands: voice_probe (read-only: every soldier's voice and every battle unit's voice, the voice
 screen's rows with their click points), battle_state (unit seat, soldier id, time units), resync_state (the battle
@@ -17,6 +17,17 @@ Rows, in this order:
       inventory screen opens for that unit, a pick there changes nothing either.
   unknown_voice_refused: the client's order for its own unit with a voice set no mod defines is refused; nothing
       changes.
+  created_unit_voices: CREATED live civilians (else aliens) are staged on both machines to turn into MALE_CIVILIAN
+      units (battle_set_unit_state spawnUnit / spawnUnitFaction / respawn); one host soldier throws a rifle onto its
+      own tile, and the throw's end runs the battle's conversion pass on the host (ProjectileFlyBState ->
+      convertInfected), which makes CREATED new units. Each new unit has a voice, the same on both machines. Then the
+      same soldier throws three more rifles (three more host actions). Two machines picking on their own would agree
+      on all CREATED units with chance (1/3)^CREATED = 0.4 %.
+  after_battle_voices: the host aborts the battle (the unanimous abort vote); back on the geoscape every soldier that
+      fought has, on both machines, the voice its battle unit had just before the abort, and the client needed no
+      world restream (shared_resync_stats requests).
+The created_unit_voices row also checks that the battle repair counters on both machines have not moved since the
+battle started.
 A pick row passes when host == client == pick on the unit and on its geoscape soldier, the battle repair counters
 (resync_state.resync: desyncs, offered, loaded) did not move and the unit's time units are unchanged on both machines.
 The picked set is the first of the three that differs from both machines' values for that unit.
@@ -39,6 +50,7 @@ BOOT = "voice_battle"
 VOICES = ("STR_VOICETEST_A", "STR_VOICETEST_B", "STR_VOICETEST_C")
 NO_SUCH_VOICE = "STR_VOICETEST_NONE"
 SQUAD = 8
+CIVILIAN, CREATED, FACTION_NEUTRAL, MORE_ACTIONS = "MALE_CIVILIAN", 5, 2, 3
 POLL_S, UI_S, CLEAN_S, SETTLE_S, ENTRY_S = 4.0, 5.0, 2.0, 0.25, 240
 REPAIR_KEYS = ("desyncs", "offered", "loaded")
 VOICE, INV, BATTLE = "SoldierVoiceState", "InventoryState", "BattlescapeState"
@@ -310,6 +322,113 @@ def row_unknown_voice_refused(r, x):
     unchanged(r, x, uid, b)
 
 
+def stage_both(x, req, keys=()):
+    """A staging test command on both machines (client first), equal on `keys`; then the client caught up."""
+    rc = x.client.cmd(dict(req))
+    rh = x.host.cmd(dict(req))
+    if not (rh.get("ok") and rc.get("ok")):
+        raise RuntimeError(f"staging {req} failed: host {rh} client {rc}")
+    vh, vc = [rh.get(k) for k in keys], [rc.get(k) for k in keys]
+    if vh != vc:
+        raise RuntimeError(f"staging {req} differs: host {vh} client {vc}")
+    quiet(x)
+    return rh
+
+
+def units_by_id(gc):
+    return {u["id"]: u for u in gc.cmd({"cmd": "battle_state"}).get("units") or []}
+
+
+def host_settle(x, timeout=30):
+    """The host's action ended (any infobox on the host dismissed) and the client applied every host ev."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if top(x.host) == "InfoboxState":
+            x.host.cmd({"cmd": "dismiss_popup"})
+        e = session.event_state(x.host)
+        if e.get("busyOwnerSeat") == -1 and not x.host.cmd({"cmd": "battle_state"}).get("isBusy"):
+            break
+        time.sleep(0.1)
+    quiet(x)
+
+
+def host_throw(r, x, uid, tag):
+    """Host soldier `uid` gets a loaded rifle (both machines) and full time units (both), then throws the rifle onto
+    its own tile: one host action, whose projectile end runs the battle's conversion pass."""
+    g = stage_both(x, {"cmd": "battle_give", "unit": uid, "item": "STR_RIFLE", "ammo": "STR_RIFLE_CLIP",
+                       "slot": "right", "clear_hands": True}, ("weaponId", "ammoId"))
+    stage_both(x, {"cmd": "battle_set_unit_state", "unit": uid, "tu": 999}, ("tu",))
+    u = units_by_id(x.host)[uid]
+    f = x.host.cmd({"cmd": "battle_fire", "unit": uid, "mode": "throw", "x": u["x"], "y": u["y"], "z": u["z"]})
+    r.ev[f"{tag} throw"] = {"rifle": [g.get("weaponId"), g.get("ammoId")],
+                            **{k: f.get(k) for k in ("ok", "error", "tuCost", "weaponId")}}
+    guard(r, x, f"{tag} throw", f.get("ok") is True, f"battle_fire {f}")
+    host_settle(x)
+
+
+def row_created_unit_voices(r, x):
+    """Units the host makes in mid-battle (a conversion) have the host's voice on both machines; three more host
+    actions follow; no repair since the battle started."""
+    if top(x.host) != BATTLE or top(x.client) != BATTLE:
+        to_battle(x)
+    hu = units_by_id(x.host)
+    live = lambda f: sorted(i for i, u in hu.items() if u.get("faction") == f and not u.get("isOut"))  # noqa: E731
+    staged = (live(FACTION_NEUTRAL) + live(1))[:CREATED]
+    r.ev["staged (civilians, then aliens)"] = staged
+    guard(r, x, "enough live units to convert", len(staged) == CREATED, f"live neutral {live(FACTION_NEUTRAL)} "
+          f"hostile {live(1)}")
+    for uid in staged:
+        stage_both(x, {"cmd": "battle_set_unit_state", "unit": uid, "spawnUnit": CIVILIAN,
+                       "spawnUnitFaction": FACTION_NEUTRAL, "respawn": True}, ("spawnUnit", "spawnUnitFaction", "respawn"))
+    shooter = r.uid = x.partner[0]
+    b = [repairs(x.host), repairs(x.client)]
+    ids0 = set(hu)
+    host_throw(r, x, shooter, "conversion")
+    hv = {u["id"]: u.get("voice") for u in vp(x.host).get("units") or [] if u["id"] not in ids0}
+    cv = {u["id"]: u.get("voice") for u in vp(x.client).get("units") or [] if u["id"] not in ids0}
+    r.ev["created units host"], r.ev["created units client"] = hv, cv
+    r.ev["staged after (host status)"] = {str(i): units_by_id(x.host).get(i, {}).get("status") for i in staged}
+    r.cell("created", len(hv) == CREATED and sorted(hv) == sorted(cv),
+           f"new units host {sorted(hv)} client {sorted(cv)} (want {CREATED} on both, same ids)")
+    r.cell("voicesEqual", hv == cv, f"created unit voices host {hv} client {cv}")
+    r.cell("voiced", bool(hv) and all(hv.values()), f"created unit voices host {hv}")
+    for n in range(MORE_ACTIONS):
+        host_throw(r, x, shooter, f"action {n + 1}")
+    rp = [repairs(x.host), repairs(x.client)]
+    r.ev["repairs before / after"] = [b, rp]
+    r.ev["repairs at battle start"] = x.repairs0
+    r.cell("noRepair", rp == b, f"repairs {b} -> {rp}")
+    r.cell("noRepairSinceBattleStart", rp == x.repairs0, f"repairs at battle start {x.repairs0} -> {rp}")
+
+
+def row_after_battle_voices(r, x):
+    """After the battle each soldier that fought has, on both machines, its battle unit's voice; no world restream."""
+    if top(x.host) != BATTLE or top(x.client) != BATTLE:
+        to_battle(x)
+    hu = {u["id"]: u.get("voice") for u in vp(x.host).get("units") or []}
+    cu = {u["id"]: u.get("voice") for u in vp(x.client).get("units") or []}
+    want = {str(sid): hu.get(uid) for uid, sid in x.soldier.items()}
+    r.ev["unit voices before the abort host / client"] = {str(uid): [hu.get(uid), cu.get(uid)] for uid in x.soldier}
+    guard(r, x, "battle units agree", all(hu.get(u) == cu.get(u) for u in x.soldier), "unit voices differ")
+    rq0 = [x.host.ok({"cmd": "shared_resync_stats"})["requests"], x.client.ok({"cmd": "shared_resync_stats"})["requests"]]
+    t0 = time.time()
+    session.coop_abort_battle(x.host, x.client)
+    r.ev["abort s"] = round(time.time() - t0, 1)
+    sv = lambda gc: {str(s["id"]): s.get("voice") for s in vp(gc).get("soldiers") or []}  # noqa: E731
+    ok, _ = wait_until(lambda: all(k in sv(gc) for gc in (x.host, x.client) for k in want), UI_S)
+    hs, cs = sv(x.host), sv(x.client)
+    got = {k: [hs.get(k), cs.get(k)] for k in want}
+    rq = [x.host.ok({"cmd": "shared_resync_stats"})["requests"], x.client.ok({"cmd": "shared_resync_stats"})["requests"]]
+    r.ev["soldier voices host / client"], r.ev["unit voices"] = got, want
+    r.ev["restream requests host / client before / after"] = [rq0, rq]
+    r.cell("soldiersListed", ok, f"soldiers host {sorted(hs)} client {sorted(cs)} (want {sorted(want)})")
+    r.cell("hostSoldiers", all(hs.get(k) == v for k, v in want.items()),
+           f"host soldier / unit voice {[(k, hs.get(k), v) for k, v in want.items() if hs.get(k) != v]}")
+    r.cell("clientSoldiers", all(cs.get(k) == v for k, v in want.items()),
+           f"client soldier / unit voice {[(k, cs.get(k), v) for k, v in want.items() if cs.get(k) != v]}")
+    r.cell("noRestream", rq == rq0, f"restream requests {rq0} -> {rq}")
+
+
 def run_one(rid, fn, x, results):
     r = Row(rid)
     try:
@@ -389,6 +508,7 @@ def setup(x):
     x.own = [u["id"] for u in units if u.get("coop") == seat["client"]]
     x.partner = [u["id"] for u in units if u.get("coop") == seat["host"]]
     x.picked = {}
+    x.repairs0 = [repairs(x.host), repairs(x.client)]
     info = {"seats": seat, "units": [{k: u.get(k) for k in ("id", "soldierId", "owner", "coop", "faction", "tu")}
                                      for u in units], "own": x.own, "partner": x.partner,
             "equip host": session.event_state(x.host).get("equip"),
@@ -400,7 +520,8 @@ def setup(x):
 
 ROWS = (("battle_start_voices", row_battle_start), ("equip_client_pick", row_equip_client_pick),
         ("battle_client_pick", row_battle_client_pick), ("battle_host_pick", row_battle_host_pick),
-        ("partner_refused", row_partner_refused), ("unknown_voice_refused", row_unknown_voice_refused))
+        ("partner_refused", row_partner_refused), ("unknown_voice_refused", row_unknown_voice_refused),
+        ("created_unit_voices", row_created_unit_voices), ("after_battle_voices", row_after_battle_voices))
 
 
 def main():
