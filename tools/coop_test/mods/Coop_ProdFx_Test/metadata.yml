@@ -1,6 +1,7 @@
 name: "Coop prod fx test"
 version: 1.0
-description: "Test-only fixture (production effects). Data only. Seven no-research manufacture projects STR_PRODFX_ROCKETS,
-  _SOLDIER, _SCIENTIST, _DELIVERY, _RANDOM, _CRAFT and _FALLBACK (no language file: raw keys). Both machines must load it."
+description: "Test-only fixture (production effects). Data only. Eight no-research manufacture projects STR_PRODFX_ROCKETS,
+  _SOLDIER, _SCIENTIST, _DELIVERY, _RANDOM, _CRAFT, _FALLBACK and _EVENT (its events list picks STR_PRODFX_EV)
+  (no language file: raw keys). Both machines must load it."
 author: coop harness
 master: xcom1
