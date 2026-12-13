@@ -315,7 +315,8 @@ productionProgress_e Production::step(Base * b, SavedGame * g, const Mod *m, Lan
 				RuleEvent* eventToSpawn = m->getEvent(choice, false);
 				if (eventToSpawn)
 				{
-					g->spawnEvent(eventToSpawn);
+					// coop Separate: the event belongs to the player whose base made the unit
+					g->spawnEvent(eventToSpawn, g->isSeparateCoopCampaign() ? b->getOwnerPlayerName() : std::string());
 				}
 			}
 			if (_rules->getPoints() != 0)
