@@ -18,7 +18,8 @@ Rows, in this order:
   unknown_voice_refused: the client's order for its own unit with a voice set no mod defines is refused; nothing
       changes.
   created_unit_voices: CREATED live civilians (else aliens) are staged on both machines to turn into MALE_CIVILIAN
-      units (battle_set_unit_state spawnUnit / spawnUnitFaction / respawn); one host soldier throws a rifle onto its
+      units (battle_set_unit_state spawnUnit / spawnUnitFaction / respawn) and every live alien's reactions are set
+      to 0 on both machines (no reaction fire at the thrower); one host soldier throws a rifle onto its
       own tile, and the throw's end runs the battle's conversion pass on the host (ProjectileFlyBState ->
       convertInfected), which makes CREATED new units. Each new unit has a voice, the same on both machines. Then the
       same soldier throws three more rifles (three more host actions). Two machines picking on their own would agree
@@ -380,6 +381,11 @@ def row_created_unit_voices(r, x):
     for uid in staged:
         stage_both(x, {"cmd": "battle_set_unit_state", "unit": uid, "spawnUnit": CIVILIAN,
                        "spawnUnitFaction": FACTION_NEUTRAL, "respawn": True}, ("spawnUnit", "spawnUnitFaction", "respawn"))
+    aliens = live(1)
+    for uid in aliens:
+        stage_both(x, {"cmd": "battle_action", "action": "set_stat", "unit": uid, "stat": "reactions", "value": 0},
+                   ("tu",))
+    r.ev["aliens with reactions 0"] = aliens
     shooter = r.uid = x.partner[0]
     b = [repairs(x.host), repairs(x.client)]
     ids0 = set(hu)
