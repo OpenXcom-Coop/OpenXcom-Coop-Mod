@@ -89,6 +89,7 @@
 #include "../Battlescape/PrimeGrenadeState.h" // the host screen check closes a prime screen
 #include "../Mod/RuleSkill.h" // the `skill` intent
 #include "../Mod/RuleSoldier.h" // a soldier's skill list (the skill menu's filter)
+#include "../Mod/RuleVoiceSet.h" // a unit's voice set (the delta's `voice`)
 #include "../Mod/RuleResearch.h" // the research list's names (battle_accept)
 #include "../Interface/Cursor.h" // the ordering client's cursor restore
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
@@ -3994,6 +3995,8 @@ struct UnitSnap
 	/// exception to the rule that per-machine values stay off the wire; hashed in `synced`.
 	std::string name;
 	std::string rawName;
+	/// The unit's voice set type ("" = none): a voice screen pick reaches the second player through it.
+	std::string voice;
 	/// The unit's seat tag (-1 = COOP_SEAT_NONE),
 	/// hashed in `synced`. A gift (coopApplyGift) is its one mid-battle writer.
 	int seat = -1;
@@ -4219,6 +4222,7 @@ UnitSnap captureUnit(const BattleUnit* u)
 	s.name = u->getName(nullptr); // `_name` for a null language (BattleUnit.cpp getName)
 	s.rawName = u->getGeoscapeSoldier() ? u->getGeoscapeSoldier()->getName(false) : std::string();
 	s.seat = (int)u->getCoopSeat(); // the seat tag (a gift)
+	s.voice = u->getUnitVoiceSet() ? u->getUnitVoiceSet()->getType() : std::string();
 	captureSight(u, s);
 	return s;
 }
@@ -4393,6 +4397,7 @@ bool diffUnit(const UnitSnap& w, const UnitSnap& n, Json::Value& e)
 	putIfChanged(e, "reactPref", w.reactPref, n.reactPref, any);
 	putIfChanged(e, "name", w.name, n.name, any);
 	putIfChanged(e, "rawName", w.rawName, n.rawName, any);
+	putIfChanged(e, "voice", w.voice, n.voice, any); // a voice screen pick
 	putIfChanged(e, "seat", w.seat, n.seat, any); // the seat tag (a gift)
 	putIfChanged(e, "reactOffLeft", w.reactOffLeft, n.reactOffLeft, any);
 	putIfChanged(e, "reactOffRight", w.reactOffRight, n.reactOffRight, any);
@@ -12319,9 +12324,20 @@ static const char* validateInvMove(BattleUnit* actor, const Json::Value& intent,
 	plan.invWeapon = intent.get("weapon", -1).asInt();
 	plan.invSwap = intent.get("swap", false).asBool();
 	plan.fuse = intent.get("fuse", -1).asInt(); // op `fuse`
+	plan.voice = intent.get("voice", "").asString(); // op `voice`
 
 	if (!actor || actor->isOut() || !actor->getTile())
 		return "invalid_target";
+	// op `voice`: the voice screen's pick for the actor (InventoryState's paper doll, AlienInventoryState). No item, no
+	// TU, any phase; a voice set this mod does not define -> `invalid_target`.
+	if (plan.action == "voice")
+	{
+		if (!save->getMod()->getVoiceSet(plan.voice, false))
+			return "invalid_target";
+		if (intent.get("tuBasis", -1).asInt() != 0)
+			return "cost_changed";
+		return nullptr;
+	}
 	item = findItemById(save, plan.weapon);
 	const bool owned = item && item->getOwner() == actor;
 	const bool onTile = item && !item->getOwner() && item->getTile() == actor->getTile();
@@ -12919,7 +12935,7 @@ static void coopClientInvAnswered(const CoopCombatIntentArgs& plan, int actorId,
 	{
 		Game* game = save->getBattleState()->getGame();
 		const BattleItem* item = findItemById(save, plan.weapon);
-		int sound = Mod::ITEM_DROP;
+		int sound = plan.action == "voice" ? Mod::NO_SOUND : Mod::ITEM_DROP; // a voice pick moves no item
 		if (plan.action == "load")
 		{
 			const BattleItem* weapon = findItemById(save, plan.invWeapon);
@@ -15523,6 +15539,18 @@ void onIntent(const Json::Value& intent)
 			return;
 		}
 
+		if (plan.action == "voice")
+		{
+			// vanilla's SoldierVoiceState::lstVoiceClick write on the actor: the unit and its geoscape Soldier. The
+			// bt_action_end's delta carries the unit's `voice` to the client.
+			Log(LOG_INFO) << "[coop-ctx] admitted inv_move intent iseq " << iseq << " seat " << seat << " actor "
+				<< actor->getId() << " actionId " << actionId << ": op voice " << plan.voice;
+			beginChainArming();
+			actor->setUnitAndSoldierVoiceSet(save->getMod()->getVoiceSet(plan.voice, false));
+			endChainArming(equipCovered || !bg->isBusy());
+			return;
+		}
+
 		std::string target;
 		if (plan.action == "move")
 			target = order.slot->getId() + " (" + std::to_string(plan.invX) + "," + std::to_string(plan.invY) + ")";
@@ -16686,6 +16714,10 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 		else if (combat->action == "fuse")
 		{
 			intent["fuse"] = combat->fuse; // the pre-battle fuse value
+		}
+		else if (combat->action == "voice")
+		{
+			intent["voice"] = combat->voice; // the voice screen's pick (no item: `item` is -1)
 		}
 		intent["tuBasis"] = tuBasis;
 	}
@@ -19271,6 +19303,41 @@ bool coopInterceptInvUnload(Inventory* inv, BattleUnit* unit, BattleItem* item, 
 	coopInvNoteGuard("unload", "unload", "sent", item, unit);
 	Log(LOG_INFO) << "[coop-inv] unload: item " << item->getId() << " (cost " << cost.Time << ") for unit "
 		<< unit->getId() << " sent as inv_move iseq " << iseq;
+	return true;
+}
+
+bool coopInterceptInvVoice(BattleUnit* unit, const std::string& voice)
+{
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	if (!isCoopBattle() || !unit || !save)
+		return false; // SP and every non-co-op battle: vanilla, byte-identical
+	// The voice screen is on top of the inventory, so a refusal shows no line (nullptr inventory).
+	const int head = coopInvGuardHead(nullptr, unit, nullptr, "voice", "voice", save);
+	if (head >= 0)
+		return head == 1;
+
+	if (coopInvHeldRefused(nullptr, unit, nullptr, "voice", "voice"))
+		return true;
+
+	// CLIENT: as coopInterceptInvMove().
+	if (coopInvUnitOrderOutstanding(unit))
+	{
+		coopInvNoteGuard("voice", "voice", "inflight", nullptr, unit);
+		Log(LOG_INFO) << "[coop-inv] voice pick for unit " << unit->getId()
+			<< " ignored: its order is still in flight or held";
+		return true;
+	}
+
+	// CLIENT: the pick becomes an `inv_move {op voice, voice}` order, TU-free. TRUE whether or not the envelope went
+	// out: no voice is ever written on a thin client.
+	CoopCombatIntentArgs args;
+	args.action = "voice";
+	args.voice = voice;
+	const std::uint32_t iseq = CoopArbiter::sendClientIntent("inv_move", unit->getId(), -1, false, false, -1,
+		nullptr, &args);
+	coopInvNoteGuard("voice", "voice", "sent", nullptr, unit);
+	Log(LOG_INFO) << "[coop-inv] voice pick '" << voice << "' for unit " << unit->getId() << " sent as inv_move iseq "
+		<< iseq;
 	return true;
 }
 
@@ -24333,6 +24400,14 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			{
 				if (Soldier* s = u->getGeoscapeSoldier())
 					s->setName(ue["rawName"].asString());
+				++fields;
+			}
+			// The host's voice set: the unit and its geoscape Soldier (setUnitAndSoldierVoiceSet writes both). A type
+			// this machine's mod lacks is skipped.
+			if (ue.isMember("voice"))
+			{
+				if (const RuleVoiceSet* vs = save->getMod()->getVoiceSet(ue["voice"].asString(), false))
+					u->setUnitAndSoldierVoiceSet(vs);
 				++fields;
 			}
 			// the host's seat tag - a gift, the one mid-battle

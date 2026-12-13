@@ -38,6 +38,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/CoopArbiter.h"
 
 namespace OpenXcom
 {
@@ -320,12 +321,15 @@ void SoldierVoiceState::lstVoiceClick(Action *)
 	if (vs)
 	{
 		// coop: a pick made outside a battle (the soldier screen, or the base equipment screen's practice battle)
-		// goes to the host; a pick in a real battle stays as it is
+		// goes to the host as a soldier command; a pick in a co-op battle goes to the host as an inventory order
+		// (the second player's machine writes nothing, a refused pick writes nothing)
 		SavedBattleGame* battle = _game->getSavedGame() ? _game->getSavedGame()->getSavedBattle() : nullptr;
+		const bool baseInventory = battle && battle->isBaseCraftInventory();
 		if (_bu)
 		{
-			_bu->setUnitAndSoldierVoiceSet(vs);
-			if (battle && battle->isBaseCraftInventory() && _bu->getGeoscapeSoldier())
+			if (baseInventory || !coopInterceptInvVoice(_bu, vs->getType()))
+				_bu->setUnitAndSoldierVoiceSet(vs);
+			if (baseInventory && _bu->getGeoscapeSoldier())
 				SharedEcon::submitSoldierVoice(_game, _bu->getGeoscapeSoldier());
 		}
 		else if (_soldier)
