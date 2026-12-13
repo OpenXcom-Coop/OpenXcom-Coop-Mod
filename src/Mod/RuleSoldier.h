@@ -31,6 +31,7 @@ class ModScript;
 class SoldierNamePool;
 class StatString;
 class RuleItem;
+class RuleResearch;
 class RuleSkill;
 class Armor;
 class RuleVoiceSet;
@@ -65,10 +66,12 @@ public:
 
 private:
 	std::string _type;
+	std::string _prefix;
 	YAML::YamlString _spawnedSoldier;
 	int _group;
 	int _listOrder;
-	std::vector<std::string> _requires;
+	std::vector<std::string> _requireNames;
+	std::vector<const RuleResearch*> _requires;
 	RuleBaseFacilityFunctions _requiresBuyBaseFunc;
 	std::string _requiresBuyCountry;
 	UnitStats _minStats, _maxStats, _statCaps, _trainingStatCaps, _dogfightExperience;
@@ -118,6 +121,8 @@ public:
 	void afterLoad(const Mod* mod);
 	/// Gets the soldier's type.
 	const std::string& getType() const;
+	/// Gets the soldier's name prefix.
+	const std::string& getPrefix() const { return _prefix; }
 	/// Gets the spawned soldier template.
 	const YAML::YamlString& getSpawnedSoldierTemplate() const { return _spawnedSoldier; }
 	/// Gets the soldier type group.
@@ -127,7 +132,7 @@ public:
 	/// Gets the list/sort order of the soldier's type.
 	int getListOrder() const;
 	/// Gets the soldier's requirements.
-	const std::vector<std::string> &getRequirements() const;
+	const std::vector<const RuleResearch*> &getRequirements() const { return _requires; }
 	/// Gets the base functions required to hire this soldier type.
 	RuleBaseFacilityFunctions getRequiresBuyBaseFunc() const { return _requiresBuyBaseFunc; }
 	/// Gets the allied country name required to hire this soldier type.

@@ -418,17 +418,18 @@ void Soldier::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) cons
  */
 std::string Soldier::getName(bool statstring, unsigned int maxLength) const
 {
-	if (statstring && !_statString.empty())
+	if (statstring && (!_statString.empty() || !_rules->getPrefix().empty()))
 	{
 		auto nameCodePointLength = Unicode::codePointLengthUTF8(_name);
 		auto statCodePointLength = Unicode::codePointLengthUTF8(_statString);
+		statCodePointLength += _rules->getPrefix().empty() ? 0 : Unicode::codePointLengthUTF8(_rules->getPrefix());
 		if (nameCodePointLength + statCodePointLength > maxLength)
 		{
-			return Unicode::codePointSubstrUTF8(_name, 0, maxLength - statCodePointLength) + "/" + _statString;
+			return _rules->getPrefix() + Unicode::codePointSubstrUTF8(_name, 0, maxLength - statCodePointLength) + (_statString.empty() ? "" : "/") + _statString;
 		}
 		else
 		{
-			return _name + "/" + _statString;
+			return _rules->getPrefix() + _name + (_statString.empty() ? "" : "/") + _statString;
 		}
 	}
 	else
@@ -2097,9 +2098,9 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 				const auto* rtRule = mod->getSoldierTransformation(remove_transf, false);
 				if (rtRule)
 				{
-					if (!Mod::isEmptyRuleName(rtRule->getSoldierBonusType()))
+					if (rtRule->getSoldierBonus())
 					{
-						auto it2 = _transformationBonuses.find(rtRule->getSoldierBonusType());
+						auto it2 = _transformationBonuses.find(rtRule->getSoldierBonus()->getName());
 						if (it2 != _transformationBonuses.end())
 						{
 							if (it2->second > count)
@@ -2108,7 +2109,7 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 							}
 							else
 							{
-								_transformationBonuses.erase(rtRule->getSoldierBonusType());
+								_transformationBonuses.erase(rtRule->getSoldierBonus()->getName());
 							}
 						}
 					}
@@ -2136,16 +2137,16 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 	}
 
 	// Award a soldier bonus, if defined
-	if (!Mod::isEmptyRuleName(transformationRule->getSoldierBonusType()))
+	if (transformationRule->getSoldierBonus())
 	{
-		auto it2 = _transformationBonuses.find(transformationRule->getSoldierBonusType());
+		auto it2 = _transformationBonuses.find(transformationRule->getSoldierBonus()->getName());
 		if (it2 != _transformationBonuses.end())
 		{
 			it2->second += 1;
 		}
 		else
 		{
-			_transformationBonuses[transformationRule->getSoldierBonusType()] = 1;
+			_transformationBonuses[transformationRule->getSoldierBonus()->getName()] = 1;
 		}
 	}
 }

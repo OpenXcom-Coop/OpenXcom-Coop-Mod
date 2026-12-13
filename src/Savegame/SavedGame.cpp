@@ -2501,11 +2501,16 @@ std::string SavedGame::getSeparateResearchContextPlayer() const
 bool SavedGame::isResearchedByAnyPlayer(const std::string &research) const
 {
 	if (!usesSeparatePrivateResearch())
-		return isResearched(research, false);
+		return isResearchedByName(research, false);
 	for (const auto& player : _separateCampaign.getPlayers())
 		if (_separateCampaign.hasCompletedResearch(player.first, research))
 			return true;
 	return false;
+}
+
+bool SavedGame::isResearchedByAnyPlayer(const RuleResearch *research) const
+{
+	return research && isResearchedByAnyPlayer(research->getName());
 }
 
 std::vector<const RuleResearch*> SavedGame::getResearchedTopics(const Mod *mod) const
@@ -3513,8 +3518,10 @@ void SavedGame::getAvailableResearchProjects(std::vector<RuleResearch *> &projec
 		? base->getOwnerPlayerName() : std::string();
 	const bool playerScoped = !researchOwner.empty();
 	SeparateResearchScope researchScope(this, researchOwner);
-	auto researched = [&](const std::string& topic, bool debug)
+	auto researched = [&](const RuleResearch* topic, bool debug)
 	{
+		if (!topic)
+			return false;
 		return playerScoped ? isResearchedForPlayer(topic, researchOwner, debug)
 			: isResearched(topic, debug);
 	};
@@ -3525,7 +3532,7 @@ void SavedGame::getAvailableResearchProjects(std::vector<RuleResearch *> &projec
 		{
 			if (!topic || (skipDisabled && isResearchRuleStatusDisabled(topic->getName())))
 				continue;
-			if (!researched(topic->getName(), debug))
+			if (!researched(topic, debug))
 				return false;
 		}
 		return true;
@@ -3610,7 +3617,7 @@ void SavedGame::getAvailableResearchProjects(std::vector<RuleResearch *> &projec
 		}
 
 		// Remove the already researched topics from the list *UNLESS* they can still give you something more
-		if (researched(research->getName(), false))
+		if (researched(research, false))
 		{
 			if (playerScoped ? hasPlayerGetOneFree(research, true) : hasUndiscoveredGetOneFree(research, true))
 			{
@@ -3890,9 +3897,9 @@ void SavedGame::getDependableCraft(std::vector<RuleCraft *> & dependables, const
 		if (craftItem->getBuyCost() != 0)
 		{
 			const auto& reqs = craftItem->getRequirements();
-			if (std::find(reqs.begin(), reqs.end(), research->getName()) != reqs.end())
+			if (std::find(reqs.begin(), reqs.end(), research) != reqs.end())
 			{
-				if (isResearched(craftItem->getRequirements()))
+				if (isResearched(reqs))
 				{
 					dependables.push_back(craftItem);
 				}
@@ -3913,9 +3920,9 @@ void SavedGame::getDependableFacilities(std::vector<RuleBaseFacility *> & depend
 	{
 		RuleBaseFacility *facilityItem = mod->getBaseFacility(facType);
 		const auto& reqs = facilityItem->getRequirements();
-		if (std::find(reqs.begin(), reqs.end(), research->getName()) != reqs.end())
+		if (std::find(reqs.begin(), reqs.end(), research) != reqs.end())
 		{
-			if (isResearched(facilityItem->getRequirements()))
+			if (isResearched(reqs))
 			{
 				dependables.push_back(facilityItem);
 			}
@@ -4063,18 +4070,6 @@ bool SavedGame::hasUndiscoveredProtectedUnlock(const RuleResearch * r) const
  * @param considerDebugMode Should debug mode be considered or not.
  * @return Whether it's researched or not.
  */
-bool SavedGame::isResearched(const std::string &research, bool considerDebugMode) const
-{
-	//if (research.empty())
-	//	return true;
-	if (considerDebugMode && _debug)
-		return true;
-	if (usesSeparatePrivateResearch())
-		return _separateCampaign.hasCompletedResearch(getSeparateResearchContextPlayer(), research);
-
-	return haveReserchVector(_discovered, research);
-}
-
 bool SavedGame::isResearched(const RuleResearch *research, bool considerDebugMode) const
 {
 	//if (research.empty())
@@ -4088,22 +4083,23 @@ bool SavedGame::isResearched(const RuleResearch *research, bool considerDebugMod
 	return haveReserchVector(_discovered, research);
 }
 
-bool SavedGame::isResearched(const std::vector<std::string> &research, bool considerDebugMode) const
+/**
+ * Returns if a research topic, given by its name, has been completed.
+ * An unknown name answers false.
+ * @param research Research ID.
+ * @param considerDebugMode Should debug mode be considered or not.
+ * @return Whether it's researched or not.
+ */
+bool SavedGame::isResearchedByName(const std::string &research, bool considerDebugMode) const
 {
-	if (research.empty())
-		return true;
+	//if (research.empty())
+	//	return true;
 	if (considerDebugMode && _debug)
 		return true;
+	if (usesSeparatePrivateResearch())
+		return _separateCampaign.hasCompletedResearch(getSeparateResearchContextPlayer(), research);
 
-	for (const auto& res : research)
-	{
-		if (!isResearched(res, false))
-		{
-			return false;
-		}
-	}
-
-	return true;
+	return haveReserchVector(_discovered, research);
 }
 
 bool SavedGame::isResearchedForPlayer(const std::string &research,
@@ -4113,8 +4109,15 @@ bool SavedGame::isResearchedForPlayer(const std::string &research,
 		return true;
 	if (!isSeparateCoopCampaign() || playerName.empty()
 		|| _separateCampaign.isResearchSharingEnabled())
-		return isResearched(research, false);
+		return isResearchedByName(research, false);
 	return _separateCampaign.hasCompletedResearch(playerName, research);
+}
+
+bool SavedGame::isResearchedForPlayer(const RuleResearch *research,
+	const std::string &playerName, bool considerDebugMode) const
+{
+	// A missing rule is not researched.
+	return research && isResearchedForPlayer(research->getName(), playerName, considerDebugMode);
 }
 
 void SavedGame::setSeparateResearchSharingEnabled(bool enabled, const Mod *mod)
@@ -4176,11 +4179,30 @@ bool SavedGame::isResearchedForPlayer(const std::vector<std::string> &research,
 	return true;
 }
 
+bool SavedGame::isResearchedForPlayer(const std::vector<const RuleResearch *> &research,
+	const std::string &playerName, bool considerDebugMode) const
+{
+	if (research.empty())
+		return true;
+	if (considerDebugMode && _debug)
+		return true;
+	for (const auto* topic : research)
+		if (!isResearchedForPlayer(topic, playerName, false))
+			return false;
+	return true;
+}
+
 bool SavedGame::isResearchedForBase(const std::string &research, const Base *base,
 	bool considerDebugMode) const
 {
 	return isResearchedForPlayer(research,
 		base ? base->getOwnerPlayerName() : std::string(), considerDebugMode);
+}
+
+bool SavedGame::isResearchedForBase(const RuleResearch *research, const Base *base,
+	bool considerDebugMode) const
+{
+	return research && isResearchedForBase(research->getName(), base, considerDebugMode);
 }
 
 /**
@@ -5178,8 +5200,7 @@ void SavedGame::setDisableSoldierEquipment(bool disableSoldierEquipment)
  */
 bool SavedGame::isManaUnlocked(Mod *mod) const
 {
-	auto& researchName = mod->getManaUnlockResearch();
-	if (Mod::isEmptyRuleName(researchName) || isResearched(researchName))
+	if (!mod->getManaUnlockResearch() || isResearched(mod->getManaUnlockResearch()))
 	{
 		return true;
 	}
@@ -5352,7 +5373,7 @@ bool SavedGame::canSpawnInstantEvent(const RuleEvent* eventRules, const std::str
 	}
 
 	bool interrupted = false;
-	if (!eventRules->getInterruptResearch().empty())
+	if (eventRules->getInterruptResearch())
 	{
 		SeparateResearchScope researchScope(this, ownerPlayerName);
 		if (ownerPlayerName.empty() && usesSeparatePrivateResearch()

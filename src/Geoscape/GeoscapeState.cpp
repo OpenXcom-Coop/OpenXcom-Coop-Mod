@@ -4271,7 +4271,7 @@ static void playResearchCutscene(Game* game, GeoscapeState* gs, const RuleResear
 void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 {
 	bool interrupted = false;
-	if (!ge->getRules().getInterruptResearch().empty())
+	if (ge->getRules().getInterruptResearch())
 	{
 		// Private Separate research: the event owner's research (any player's
 		// for an event without an owner).
@@ -7344,7 +7344,7 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 /**
  * Determine the alien missions to start this month.
  */
-void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eventRules,
+void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_eventRules,
 	const std::string& eventOwnerPlayerName)
 {
 
@@ -7384,15 +7384,18 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 			? std::string() : pendingRechecks.front();
 		// An event's mission scripts belong to the event's owner. They take no turn
 		// in the monthly owner rotation and never consume a pending faction recheck.
-		missionOwner = eventRules ? eventOwnerPlayerName
+		missionOwner = p_eventRules ? eventOwnerPlayerName
 			: save->getSeparateCampaign().nextMissionOwner(profileNames);
-		forcedFactionRecheck = !eventRules && !pendingOwner.empty() && pendingOwner == missionOwner;
+		forcedFactionRecheck = !p_eventRules && !pendingOwner.empty() && pendingOwner == missionOwner;
 		missionDifficulty = static_cast<GameDifficulty>(
 			save->getSeparateCampaign().getFactionDifficulty(
 				missionOwner, static_cast<int>(missionDifficulty)));
 	}
-	auto missionResearched = [&](const std::string& topic)
+	auto missionResearched = [&](const RuleResearch* topic)
 	{
+		// A missing rule is not researched.
+		if (!topic)
+			return false;
 		return missionOwner.empty() ? save->isResearched(topic)
 			: save->isResearchedForPlayer(topic, missionOwner, false);
 	};
@@ -7661,21 +7664,22 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 			int arcsEnabled = 0;
 			// level four condition check: check maxArcs (duplicates count, arcs enabled by other commands or in any other way count too!)
 			{
-				for (auto& seqArc : arcCommand->getSequentialArcs())
+				for (auto* seqArc : arcCommand->getSequentialArcs())
 				{
 					if (missionResearched(seqArc))
 						++arcsEnabled;
 					else
-						disabledSeqArcs.push_back(seqArc);
+						disabledSeqArcs.push_back(seqArc->getName());
 				}
 				WeightedOptions tmp = arcCommand->getRandomArcs(); // copy for the iterator, because of getNames()
 				disabledRngArcs = tmp; // copy for us to modify
 				for (auto& rngArc : tmp.getNames())
 				{
-					if (missionResearched(rngArc))
+					auto* research = mod->getResearch(rngArc, true);
+					if (missionResearched(research))
 					{
 						++arcsEnabled;
-						disabledRngArcs.set(rngArc, 0); // delete
+						disabledRngArcs.set(research->getName(), 0); // delete
 					}
 				}
 			}
@@ -7760,10 +7764,10 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 		if (completedFactionAlreadyRan) continue;
 
 		// level zero condition check: filter adhoc mission scripts by tags
-		if (!isNewMonth && eventRules)
+		if (!isNewMonth && p_eventRules)
 		{
 			bool matchFound = false;
-			for (auto& atag : eventRules->getAdhocMissionScriptTags())
+			for (auto& atag : p_eventRules->getAdhocMissionScriptTags())
 			{
 				for (auto& btag : command->getAdhocMissionScriptTags())
 				{
@@ -7948,6 +7952,10 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 					// least one configured faction (mods such as Rosigma/XCOM Files use
 					// difficulty as their faction selector).
 					bool factionRestricted = false;
+					// The player profiles store topics by name.
+					std::map<std::string, bool> researchTriggerNames;
+					for (const auto& trigger : command->getResearchTriggers())
+						researchTriggerNames[trigger.first ? trigger.first->getName() : std::string()] = trigger.second;
 					for (const auto& playerEntry : initialSeparatePlayers)
 					{
 						const std::string& playerName = playerEntry.first;
@@ -7960,7 +7968,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 							factionRestricted = true;
 							break;
 						}
-						for (const auto& trigger : command->getResearchTriggers())
+						for (const auto& trigger : researchTriggerNames)
 						{
 							const bool initiallyResearched =
 								playerEntry.second.completedResearch.count(trigger.first) != 0;
@@ -7973,7 +7981,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 						if (factionRestricted) break;
 					}
 					if (!factionRestricted)
-						for (const auto& trigger : command->getResearchTriggers())
+						for (const auto& trigger : researchTriggerNames)
 						{
 							bool first = true;
 							bool expected = false;
@@ -8281,7 +8289,7 @@ bool GeoscapeState::attemptAlienRaceEvolution(int month, AlienBase* ab) const
 {
 	for (const auto& tuple : ab->getDeployment()->getAlienRaceEvolution())
 	{
-		if (std::get<0>(tuple) <= month && std::get<1>(tuple) == ab->getAlienRace())
+		if ((int)std::get<0>(tuple) <= month && std::get<1>(tuple) == ab->getAlienRace())
 		{
 			auto* newRace = _game->getMod()->getAlienRace(std::get<2>(tuple), false);
 			if (newRace)

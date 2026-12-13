@@ -606,7 +606,7 @@ void BasescapeState::updateBaseAccessButtons()
 	}
 
 	bool canBuildNew = _game->getSavedGame()->getBases()->size() < MiniBaseView::MAX_BASES;
-	if (!_game->getMod()->getNewBaseUnlockResearch().empty()
+	if (_game->getMod()->getNewBaseUnlockResearch()
 		&& !_game->getSavedGame()->isResearched(_game->getMod()->getNewBaseUnlockResearch(), true))
 	{
 		canBuildNew = false;

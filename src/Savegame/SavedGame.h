@@ -360,6 +360,8 @@ private:
 	/// Has any campaign player researched the topic (private research), or is it
 	/// researched (every other mode)?
 	bool isResearchedByAnyPlayer(const std::string &research) const;
+	/// The same for a rule. A null rule is not researched.
+	bool isResearchedByAnyPlayer(const RuleResearch *research) const;
 	/// The researched topics the isResearched family sees: the research context
 	/// player's profile with private research, else the global list.
 	std::vector<const RuleResearch*> getResearchedTopics(const Mod *mod) const;
@@ -518,22 +520,27 @@ private:
 	/// Gets if a research still has undiscovered non-disabled "protected unlocks".
 	bool hasUndiscoveredProtectedUnlock(const RuleResearch * r) const;
 	/// Gets if a certain research has been completed.
-	bool isResearched(const std::string &research, bool considerDebugMode = true) const;
-	/// Gets if a certain research has been completed.
 	bool isResearched(const RuleResearch *research, bool considerDebugMode = true) const;
 	/// Gets if a certain list of research topics has been completed.
-	bool isResearched(const std::vector<std::string> &research, bool considerDebugMode = true) const;
+	bool isResearched(const std::vector<const RuleResearch *> &research, bool considerDebugMode = true, bool skipDisabled = false) const;
+	/// Gets if a research topic, given by its name, has been completed. An unknown name answers false.
+	bool isResearchedByName(const std::string &research, bool considerDebugMode = true) const;
 	/// Player-scoped research query for a one-world Separate campaign. Other
 	/// campaign types retain the ordinary global research semantics.
+	/// A null rule is not researched.
 	bool isResearchedForPlayer(const std::string &research, const std::string &playerName,
 		bool considerDebugMode = true) const;
+	bool isResearchedForPlayer(const RuleResearch *research, const std::string &playerName,
+		bool considerDebugMode = true) const;
 	bool isResearchedForPlayer(const std::vector<std::string> &research,
+		const std::string &playerName, bool considerDebugMode = true) const;
+	bool isResearchedForPlayer(const std::vector<const RuleResearch *> &research,
 		const std::string &playerName, bool considerDebugMode = true) const;
 	/// Convenience wrapper using Base::ownerPlayerName as the research owner.
 	bool isResearchedForBase(const std::string &research, const Base *base,
 		bool considerDebugMode = true) const;
-	/// Gets if a certain list of research topics has been completed.
-	bool isResearched(const std::vector<const RuleResearch *> &research, bool considerDebugMode = true, bool skipDisabled = false) const;
+	bool isResearchedForBase(const RuleResearch *research, const Base *base,
+		bool considerDebugMode = true) const;
 	/// Gets if a certain item has been obtained.
 	bool isItemObtained(const std::string &itemType, const Mod* mod) const;
 	/// Gets if a certain facility has been built.
