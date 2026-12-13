@@ -5606,10 +5606,9 @@ void SavedGame::handlePrimaryResearchSideEffects(const std::vector<const RuleRes
 			if (!choice.empty())
 			{
 				RuleEvent* eventToSpawn = mod->getEvent(choice, false);
-				if (eventToSpawn)
-				{
-					spawnEvent(eventToSpawn);
-				}
+				// coop: the same owner and reward player as the single spawned event above
+				if (eventToSpawn && spawnEvent(eventToSpawn, researchOwner) && !playerScoped && base && isSeparateCoopCampaign())
+					_geoscapeEvents.back()->setRewardPlayerName(base->getOwnerPlayerName());
 			}
 		}
 		// 3m. handle counters
