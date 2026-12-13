@@ -1562,12 +1562,13 @@ void Base::addResearch(ResearchProject * project)
 /**
  * Remove a ResearchProject from base
  * @param project the project to remove
+ * @param withoutItems coop: true leaves the stores untouched (a replica applies the host's item result itself)
  */
-void Base::removeResearch(ResearchProject * project)
+void Base::removeResearch(ResearchProject * project, bool withoutItems)
 {
 	_scientists += project->getAssigned();
 	const RuleResearch *ruleResearch = project->getRules();
-	if (ruleResearch->isHoldingNeededItem())
+	if (!withoutItems && ruleResearch->isHoldingNeededItem())
 	{
 		if (!project->isFinished())
 		{

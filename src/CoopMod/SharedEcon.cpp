@@ -4218,7 +4218,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) b->removeResearch(rp);
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change (the host's rides `store`)
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
@@ -4330,18 +4330,20 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	};
 
 	// Remove the base's matching ResearchProject and free its scientists, exactly
-	// as the host's time1Day did. Mark it finished first so removeResearch() does
-	// not take the "cancelled research" branch and refund the needed item (the
-	// replica's frozen project never stepped, so it looks unfinished).
+	// as the host's time1Day did. The stores stay untouched: this copy decides no
+	// item (its own options and its frozen progress are not the host's); the host's
+	// item result is added below.
 	for (auto* proj : base->getResearch())
 	{
 		if (proj->getRules()->getName() == rName)
 		{
-			proj->setSpent(proj->getCost());
-			base->removeResearch(proj);
+			base->removeResearch(proj, true);
 			break;
 		}
 	}
+	// The host's finished project gave its needed item back when the rule returns it.
+	if (research->isHoldingNeededItem() && research->returnItem())
+		base->getStorageItems()->addItem(research->getNeededItem(), 1);
 	// A finished interrogation put the alien's corpse back in the host's stores
 	// (time1Day 3b, the host's retainCorpses option); keep exactly that corpse.
 	if (const RuleItem* corpse = mod->getItem(payload.get("corpse", "").asString(), false))
@@ -4414,14 +4416,12 @@ void researchEffectsApply(Game* game, Json::Value& payload, Base* base, int /*se
 		ResearchProject* proj = from
 			? findResearchProject(from, r.get("research", "").asString()) : nullptr;
 		if (!proj) continue;
-		// The host decided the needed-item refund from its own progress. Mark the
-		// copy finished so removeResearch() does not decide again, then refund
-		// exactly as the host did.
-		proj->setSpent(proj->getCost());
+		// The host decided the needed-item refund from its own progress. Remove the
+		// copy without any stores change, then refund exactly as the host did.
 		const RuleItem* needed = proj->getRules()->getNeededItem();
 		if (r.get("refund", false).asBool() && needed)
 			from->getStorageItems()->addItem(needed, 1);
-		from->removeResearch(proj);
+		from->removeResearch(proj, true);
 	}
 	if (!base) return;
 	for (const auto& s : payload["transfers"])
@@ -4450,8 +4450,7 @@ void researchFxApply(Game* game, Json::Value& payload, Base* /*base*/, int /*sea
 			for (auto* rp : b->getResearch())
 				if (rp->getRules()->getName() == r.get("name", "").asString())
 				{
-					rp->setSpent(rp->getCost()); // as finished: no replica-side refund (the host's rides `stores`)
-					b->removeResearch(rp);
+					b->removeResearch(rp, true); // no replica-side stores change (the host's rides `stores`)
 					break;
 				}
 	for (const auto& st : payload["stores"]) // the host's quantities of every changed item
@@ -4506,7 +4505,7 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) { rp->setSpent(rp->getCost()); b->removeResearch(rp); } // as finished: no replica-side refund
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
