@@ -35,6 +35,9 @@
 #include "../Mod/RuleVoiceSet.h"
 #include "../Savegame/BattleUnit.h"
 #include "../Savegame/Soldier.h"
+#include "../Savegame/SavedGame.h"
+#include "../Savegame/SavedBattleGame.h"
+#include "../CoopMod/SharedEcon.h"
 
 namespace OpenXcom
 {
@@ -316,10 +319,21 @@ void SoldierVoiceState::lstVoiceClick(Action *)
 	auto* vs = _game->getMod()->getVoiceSet(_voices[_indices[_lstVoice->getSelectedRow()]].type);
 	if (vs)
 	{
+		// coop: a pick made outside a battle (the soldier screen, or the base equipment screen's practice battle)
+		// goes to the host; a pick in a real battle stays as it is
+		SavedBattleGame* battle = _game->getSavedGame() ? _game->getSavedGame()->getSavedBattle() : nullptr;
 		if (_bu)
+		{
 			_bu->setUnitAndSoldierVoiceSet(vs);
+			if (battle && battle->isBaseCraftInventory() && _bu->getGeoscapeSoldier())
+				SharedEcon::submitSoldierVoice(_game, _bu->getGeoscapeSoldier());
+		}
 		else if (_soldier)
+		{
 			_soldier->setVoiceSetType(vs->getType());
+			if (!_game->getSavedGame() || !_game->getSavedGame()->coopHasRealBattle())
+				SharedEcon::submitSoldierVoice(_game, _soldier);
+		}
 	}
 
 	_game->popState();

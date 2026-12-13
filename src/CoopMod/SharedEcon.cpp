@@ -3200,6 +3200,31 @@ void soldierNationalityApply(Game* /*game*/, Json::Value& payload, Base* base, i
 	if (s && nationality >= 0) s->setNationality(nationality);
 }
 
+// soldier_voice payload: { soldierId, voice }. a voice set picked outside a battle (SoldierVoiceState, opened from the
+// soldier screen or the base equipment screen) keeps vanilla's local write and submits the soldier's voice as an
+// absolute end-state; both roles set it (last-write-wins, like soldier_nationality). Own soldiers only; a voice set the
+// mod does not define is refused.
+bool soldierVoiceValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                          int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (!base) { failReason = "base not found"; return false; }
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	if (!s) { failReason = "soldier not found"; return false; }
+	if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	if (game->getSavedGame()->getCampaignType() != CoopCampaignType::Separate && s->getOwnerPlayerId() != seat)
+		{ failReason = "not your soldier"; return false; } // own soldiers only
+	if (!game->getMod()->getVoiceSet(payload.get("voice", "").asString(), false)) { failReason = "unknown voice set"; return false; }
+	return true;
+}
+void soldierVoiceApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base || !game) return;
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	const std::string voice = payload.get("voice", "").asString();
+	if (s && game->getMod()->getVoiceSet(voice, false)) s->setVoiceSetType(voice);
+}
+
 // soldier_psi_training payload: { soldierId, psi }.
 // a psi allocation (AllocatePsiTrainingState)
 // keeps vanilla's local write and submits the soldier's flags as an absolute end-state. The host refuses a
@@ -5726,6 +5751,7 @@ void init()
 	// manual promotion and nationality (player-origin from either seat; the host resolves the rank).
 	registerCmd("soldier_rank",   &soldierRankValidate,   &soldierRankApply);
 	registerCmd("soldier_nationality", &soldierNationalityValidate, &soldierNationalityApply);
+	registerCmd("soldier_voice", &soldierVoiceValidate, &soldierVoiceApply);
 	// psi training allocations (player-origin; own soldiers only, the host resolves the flag).
 	registerCmd("soldier_psi_training", &soldierPsiTrainingValidate, &soldierPsiTrainingApply);
 	// The training screens' flags (martial and psi): the host runs the training.
@@ -7522,6 +7548,20 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier)
 	p["soldierId"] = soldier->getId();
 	p["nationality"] = soldier->getNationality();
 	submitLocalCmd(game, "soldier_nationality", baseIndex(game, base), p);
+}
+
+void submitSoldierVoice(Game* game, Soldier* soldier)
+{
+	if (!game || !soldier || !game->getSavedGame()) return;
+	Base* base = nullptr;
+	for (auto* b : *game->getSavedGame()->getBases())
+		if (!base && std::find(b->getSoldiers()->begin(), b->getSoldiers()->end(), soldier) != b->getSoldiers()->end())
+			base = b;
+	if (!sendsSoldierChange(game, base, soldier)) return;
+	Json::Value p;
+	p["soldierId"] = soldier->getId();
+	p["voice"] = soldier->getVoiceSetType();
+	submitLocalCmd(game, "soldier_voice", baseIndex(game, base), p);
 }
 
 void submitSoldierPsiTraining(Game* game, Base* base, Soldier* soldier)

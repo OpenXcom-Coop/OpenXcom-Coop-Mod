@@ -581,6 +581,11 @@ std::vector<Soldier*> promotionSoldiers(Game* game, const Soldier* soldier);
 /// absolute end-state, last-write-wins (soldier_nationality).
 void submitSoldierNationality(Game* game, Base* base, Soldier* soldier);
 
+/// As submitSoldierNationality, for the base that holds @a soldier - no-op outside a co-op campaign; called AFTER
+/// SoldierVoiceState's local write; submits the soldier's current voice set as an absolute end-state,
+/// last-write-wins (soldier_voice).
+void submitSoldierVoice(Game* game, Soldier* soldier);
+
 /// SHARED and a real base only - no-op otherwise; called AFTER vanilla's local write
 /// (AllocatePsiTrainingState); submits the soldier's psi training as an absolute end-state. The host
 /// re-checks the psi-lab rules and broadcasts the flag both worlds hold (soldier_psi_training).
