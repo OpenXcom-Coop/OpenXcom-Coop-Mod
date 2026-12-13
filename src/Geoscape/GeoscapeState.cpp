@@ -137,6 +137,7 @@
 #include "../Mod/AlienDeployment.h"
 #include "../Mod/AlienRace.h"
 #include "../Mod/RuleInterface.h"
+#include "../Mod/RuleSoldier.h"
 #include "../Mod/RuleVideo.h"
 #include "../Mod/Texture.h"
 #include "../fmath.h"
@@ -3203,6 +3204,7 @@ void GeoscapeState::time5Seconds()
 				Craft *craft = *craftIt;
 				craftIt = xbase->removeCraft(craft, false);
 				delete craft;
+				_game->getSavedGame()->increaseCraftLostDogfight();
 				continue;
 			}
 			if (xcraft->getDestination() != 0)
@@ -4369,7 +4371,7 @@ void GeoscapeState::ufoDetection(Ufo* ufo, const std::vector<Craft*>* activeCraf
 			}
 			ufo->setDetected(true);
 			// don't show if player said he doesn't want to see this UFO anymore
-			if (!_game->getSavedGame()->isUfoOnIgnoreList(ufo->getId()) && ufo->getCoop() == false)
+			if (!_game->getSavedGame()->isUfoOnIgnoreList(ufo->getId()) && ufo->getCoop() == false && !ufo->getRules()->isNoAlert())
 			{
 				popup(new UfoDetectedState(ufo, this, true, ufo->getHyperDetected()));
 			}
@@ -4923,9 +4925,9 @@ void GeoscapeState::time1Day()
 			xbase->removeResearch(project);
 			project = nullptr;
 
-			// 3b. handle interrogation
+			// 3b. the corpse Base::removeResearch kept after an interrogation (same rule, stores untouched here)
 			std::string keptCorpse; // coop: mirrored to the replica in research_done
-			if (Options::retainCorpses && research->needItem() && research->destroyItem())
+			if (Options::retainCorpses && research->isHoldingNeededItem() && !research->returnItem() && research->destroyItem())
 			{
 				auto* ruleUnit = mod->getUnit(research->getName(), false); // don't use getNeededItem()
 				if (ruleUnit)
@@ -4933,24 +4935,21 @@ void GeoscapeState::time1Day()
 					auto* ruleCorpse = ruleUnit->getArmor()->getCorpseGeoscape();
 					if (ruleCorpse && ruleCorpse->isRecoverable() && ruleCorpse->isCorpseRecoverable())
 					{
-						xbase->getStorageItems()->addItem(ruleCorpse);
 						keptCorpse = ruleCorpse->getType();
 					}
 				}
 			}
 			// 3bb. add core research to research diary (before the getonefrees)
 			addResearchDiaryEntryForBase(research, DiscoverySourceType::BASE, xbase, nullptr);
-			RuleResearch* lookupResearch = mod->getResearch(research->getLookup(), true);
-			if (lookupResearch)
+			if (const RuleResearch* lookupResearch = research->getLookup())
 				addResearchDiaryEntryForBase(lookupResearch, DiscoverySourceType::BASE, xbase, nullptr);
 			// 3c. handle getonefrees (topic+lookup)
 			if ((bonus = saveGame->selectGetOneFree(research, xbase)))
 			{
 				addResearchDiaryEntryForBase(bonus, DiscoverySourceType::FREE_FROM, nullptr, research);
 				saveGame->addFinishedResearch(bonus, mod, xbase);
-				if (!bonus->getLookup().empty())
+				if (const RuleResearch* bonusLookup = bonus->getLookup())
 				{
-					RuleResearch* bonusLookup = mod->getResearch(bonus->getLookup(), true);
 					addResearchDiaryEntryForBase(bonusLookup, DiscoverySourceType::FREE_FROM, nullptr, research);
 					saveGame->addFinishedResearch(bonusLookup, mod, xbase);
 				}
@@ -4958,16 +4957,16 @@ void GeoscapeState::time1Day()
 			// 3d. determine and remember if the ufopedia article should pop up again or not
 			// Note: because different topics may lead to the same lookup
 			const RuleResearch *newResearch = research;
-			std::string name = research->getLookup().empty() ? research->getName() : research->getLookup();
-			if (saveGame->isResearchedForBase(name, xbase, false))
+			const RuleResearch *article = research->getLookup() ? research->getLookup() : research;
+			if (saveGame->isResearchedForBase(article->getName(), xbase, false))
 			{
 				newResearch = 0;
 			}
 			// 3e. handle core research (topic+lookup)
 			saveGame->addFinishedResearch(research, mod, xbase);
-			if (!research->getLookup().empty())
+			if (research->getLookup())
 			{
-				saveGame->addFinishedResearch(mod->getResearch(research->getLookup(), true), mod, xbase);
+				saveGame->addFinishedResearch(research->getLookup(), mod, xbase);
 			}
 			// 3e. handle cutscene
 			playResearchCutscene(_game, this, research, xbase);
@@ -7182,6 +7181,12 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 			else
 				SharedEcon::hostBaseDamaged(_game, base, ufo);
 		}
+
+		// continue mayhem?
+		if (ufo->getRules()->getMissileStopChance() > 0 && RNG::percent(ufo->getRules()->getMissileStopChance()))
+		{
+			ufo->getMission()->setInterrupted(true);
+		}
 	}
 	else if (base->getAvailableSoldiers(true, true) > 0 || !base->getVehicles()->empty())
 	{
@@ -7691,16 +7696,16 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 				++arcsEnabled;
 				if (ruleResearchSeq)
 				{
-					if (ruleResearchSeq->getLookup().empty())
+					if (ruleResearchSeq->getLookup())
 					{
+						save->addFinishedResearch(ruleResearchSeq->getLookup(), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
+							Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup()->getName());
 					}
 					else
 					{
-						save->addFinishedResearch(mod->getResearch(ruleResearchSeq->getLookup(), true), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup());
+							Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
 					}
 				}
 			}
@@ -7713,16 +7718,16 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 				++arcsEnabled; // for good measure :)
 				if (ruleResearchRng)
 				{
-					if (ruleResearchRng->getLookup().empty())
+					if (ruleResearchRng->getLookup())
 					{
+						save->addFinishedResearch(ruleResearchRng->getLookup(), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getName());
+							Ufopaedia::openArticle(_game, ruleResearchRng->getLookup()->getName());
 					}
 					else
 					{
-						save->addFinishedResearch(mod->getResearch(ruleResearchRng->getLookup(), true), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getLookup());
+							Ufopaedia::openArticle(_game, ruleResearchRng->getName());
 					}
 				}
 			}
@@ -8777,6 +8782,12 @@ void GeoscapeState::resize(int &dX, int &dY)
 	}
 	switch (Options::geoscapeScale)
 	{
+	case SCALE_SCREEN_DIV_10:
+		divisor = 10;
+		break;
+	case SCALE_SCREEN_DIV_8:
+		divisor = 8;
+		break;
 	case SCALE_SCREEN_DIV_6:
 		divisor = 6;
 		break;
@@ -8843,8 +8854,53 @@ void GeoscapeState::updateSlackingIndicator()
 		int freePsi = 0;
 		for (auto* xcomBase : *_game->getSavedGame()->getBases())
 		{
-			freeGym += xcomBase->getFreeTrainingSpace();
-			freePsi += xcomBase->getFreePsiLabs();
+			int facilityGym = xcomBase->getFreeTrainingSpace();
+			if (facilityGym > 0)
+			{
+				int soldGym = 0;
+				for (auto* soldier : *xcomBase->getSoldiers())
+				{
+					bool isTraining = soldier->isInTraining();
+					bool isQueued = !isTraining && soldier->getReturnToTrainingWhenHealed();
+					bool isDone = soldier->isFullyTrained();
+
+					if (isTraining || isQueued || isDone)
+					{
+						// ignore this guy
+					}
+					else
+					{
+						// can train, or can be queued for training
+						soldGym++;
+					}
+					if (soldGym >= facilityGym) break;
+				}
+				freeGym += soldGym;
+			}
+
+			int facilityPsi = xcomBase->getFreePsiLabs();
+			if (facilityPsi > 0)
+			{
+				int soldPsi = 0;
+				for (auto* soldier : *xcomBase->getSoldiers())
+				{
+					bool isTraining = soldier->isInPsiTraining();
+					bool isDone = soldier->isFullyPsiTrained();
+					bool isNotEligible = soldier->getRules()->getTrainingStatCaps().psiSkill <= 0;
+
+					if (isTraining || isDone || isNotEligible)
+					{
+						// ignore this guy
+					}
+					else
+					{
+						// can train
+						soldPsi++;
+					}
+					if (soldPsi >= facilityPsi) break;
+				}
+				freePsi += soldPsi;
+			}
 		}
 		if (freeGym > 0 || freePsi > 0)
 		{

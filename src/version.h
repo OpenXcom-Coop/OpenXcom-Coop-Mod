@@ -18,7 +18,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#define MIN_REQUIRED_RULESET_VERSION_NUMBER 8,4,1,0
+#define MIN_REQUIRED_RULESET_VERSION_NUMBER 8,6,6,0
 
 // Co-op save schema version. Bumped whenever the on-disk co-op save format
 // changes; every save writes it into the header as "saveSchema". The in-game
@@ -33,9 +33,9 @@
 #define SAVE_SCHEMA_OTHER_MODES 2
 
 #define OPENXCOM_VERSION_ENGINE "Extended"
-#define OPENXCOM_VERSION_SHORT "Extended 8.4.2"
-#define OPENXCOM_VERSION_LONG "8.4.2.0"
-#define OPENXCOM_VERSION_NUMBER 8,4,2,0
+#define OPENXCOM_VERSION_SHORT "Extended 8.6.6"
+#define OPENXCOM_VERSION_LONG "8.6.6.0"
+#define OPENXCOM_VERSION_NUMBER 8,6,6,0
 
 // Upstream OXCE version this fork is synced from. Unlike the macros above it is
 // NEVER stamped by CI (tools/ci/stamp_version.sh rewrites those with the coop
@@ -59,5 +59,5 @@
 #endif
 
 #ifndef OPENXCOM_VERSION_GIT
-#define OPENXCOM_VERSION_GIT " (v2025-10-06)"
+#define OPENXCOM_VERSION_GIT " (v2026-08-21)"
 #endif

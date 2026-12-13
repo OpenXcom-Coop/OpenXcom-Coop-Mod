@@ -53,6 +53,7 @@ private:
 	std::vector<SortFunctor *> _sortFunctors;
 	getStatFn_t _dynGetter;
 	std::vector<std::string> _availableOptions;
+	size_t _mainOffset;
 	///initializes the display list based on the craft soldier's list and the position to display
 	/// Live refresh - a peer's sack / craft_assign / hire arrival changes
 	/// this roster, which in SHARED is the ONE shared roster.
@@ -92,6 +93,8 @@ public:
 	void btnTrainingClick(Action *action);
 	/// Handler for clicking the Memorial button.
 	void btnMemorialClick(Action *action);
+	/// Handler for clicking the Transformations Overview button/hotkey.
+	void btnTransformationsOverviewClick(Action *action);
 	/// Handler for changing the screen actions combo box.
 	void cbxScreenActionsChange(Action *action);
 	/// Handler for clicking the Inventory button.

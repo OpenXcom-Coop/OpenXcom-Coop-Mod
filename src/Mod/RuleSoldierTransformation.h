@@ -22,6 +22,7 @@
 #include "../Engine/Yaml.h"
 #include "Unit.h"
 #include "RuleBaseFacilityFunctions.h"
+#include "../Savegame/WeightedOptions.h"
 
 namespace OpenXcom
 {
@@ -55,7 +56,9 @@ private:
 	std::vector<std::string> _removeTransformations;
 	bool _reset;
 	bool _resetRank;
+	bool _resetVoice;
 	std::string _soldierBonusType;
+	WeightedOptions _events;
 
 public:
 	/// Default constructor
@@ -154,8 +157,13 @@ public:
 	bool getReset() const;
 	/// Gets whether or not this project should reset the rank of the destination soldier to rookie
 	bool getResetRank() const;
+	/// Gets whether or not this project should reset the voice set of the destination soldier
+	bool getResetVoice() const { return _resetVoice; }
 	/// Gets the type of soldier bonus assigned by this project
 	const std::string &getSoldierBonusType() const;
+
+	/// Gets geoscape event rule name to spawn after soldier transformation
+	std::string chooseEvent() const { return _events.choose(); }
 };
 
 }

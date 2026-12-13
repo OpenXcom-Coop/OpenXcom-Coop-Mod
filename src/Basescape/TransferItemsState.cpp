@@ -924,7 +924,7 @@ bool TransferItemsState::transferSoldierNow(Soldier* soldier)
 void TransferItemsState::completeTransfer()
 {
 	int time = (int)floor(6 + _distance / 10.0);
-	_game->getSavedGame()->setFunds(_game->getSavedGame()->getFunds() - _total);
+	_game->getSavedGame()->setFunds(_game->getSavedGame()->getFunds() - getTotal());
 	for (const auto& transferRow : _items)
 	{
 		if (transferRow.amount > 0)
@@ -1618,7 +1618,24 @@ void TransferItemsState::updateItemStrings()
  */
 int TransferItemsState::getTotal() const
 {
-	return _total;
+	int ret = std::max(1, _total * _game->getMod()->getGlobalTransferCostMultiplier() / _game->getMod()->getGlobalTransferCostDivider());
+
+	if (ret == 1)
+	{
+		bool empty = true;
+		for (const auto& item : _items)
+		{
+			if (item.amount != 0)
+			{
+				empty = false;
+				break;
+			}
+		}
+		if (empty)
+			return 0;
+	}
+
+	return ret;
 }
 
 /**
