@@ -9823,6 +9823,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				}
 				combatArgs.invWeapon = pl.get("weapon", -1).asInt();
 				combatArgs.invSwap = pl.get("swap", false).asBool();
+				combatArgs.voice = pl.get("voice", "").asString(); // op `voice`
 			}
 			if (pl["waypoints"].isArray())
 			{

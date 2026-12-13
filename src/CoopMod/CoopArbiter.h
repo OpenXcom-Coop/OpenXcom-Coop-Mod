@@ -157,6 +157,8 @@ struct CoopCombatIntentArgs
 	int invY = 0;
 	int invWeapon = -1;
 	bool invSwap = false;
+	// The `inv_move` op `voice`: the voice set type picked on the voice screen (no item rides it).
+	std::string voice;
 	// The `rename` order's new name (the name field's whole text).
 	std::string name;
 	// The `gift` order's target seat.
