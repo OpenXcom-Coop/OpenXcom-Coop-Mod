@@ -674,7 +674,7 @@ void TransferItemsState::createPendingTransfers()
 	root["state"] = "transfer";
 	root["base_to_id"] = _baseTo->_coop_base_id;
 	root["base_from_id"] = _baseFrom->_coop_base_id;
-	root["total_funds"] = _total;
+	root["total_funds"] = getTotal();
 
 	int index = 0;
 
@@ -1108,7 +1108,7 @@ void TransferItemsState::completeTransfer()
 		root["state"] = "transfer";
 		root["base_to_id"] = _baseTo->_coop_base_id;
 		root["base_from_id"] = _baseFrom->_coop_base_id;
-		root["total_funds"] = _total;
+		root["total_funds"] = getTotal();
 		// This is the IMMEDIATE path: the funds debit (top of this method), the
 		// source-store removal and the co-op limit decrements below have all
 		// already been applied locally. The ACK-gated path (createPendingTransfers)

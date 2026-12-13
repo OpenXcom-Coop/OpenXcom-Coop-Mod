@@ -1238,6 +1238,16 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	incomingPersonnel += sci + eng;
 
+	// the mod-wide transfer price factor, as TransferItemsState::getTotal() shows it:
+	// multiply, then divide, at least 1, and 0 when nothing is selected
+	bool anyRow = sci > 0 || eng > 0 || (soldiers.isArray() && !soldiers.empty())
+		|| (crafts.isArray() && !crafts.empty());
+	if (!anyRow && items.isArray())
+		for (const auto& it : items)
+			if (it.get("qty", 0).asInt() > 0) { anyRow = true; break; }
+	if (anyRow)
+		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
+
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
 	if (Options::storageLimitsEnforced && toBase->storesOverfull(storeAddTo))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
