@@ -5,8 +5,9 @@
 - Mods are checked more strictly when the game loads them, as upstream OXCE
   does since 8.5.1 and 8.7.1. A mod that names a research topic or an item
   script that does not exist now stops with an error message. Before, it
-  loaded. The 40K ROSIGMA submod needs version 3.3 for this reason: 3.1 no
-  longer loads.
+  loaded. For this reason X-Com Files needs version 4.2 (3.9 and 4.1 no
+  longer load) and the 40K ROSIGMA submod needs version 3.3 (3.1 no longer
+  loads).
 - The arrows that reorder research projects in the base's research list are
   hidden by default, as in upstream OXCE. Before, they were always shown. To
   show them, set "oxceBaseResearchReorder: true" in options.cfg.
