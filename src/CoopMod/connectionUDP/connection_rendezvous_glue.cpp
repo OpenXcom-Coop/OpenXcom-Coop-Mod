@@ -1549,9 +1549,11 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     {
         DebugLog(("Rendezvous create failed: " + err + "\n").c_str());
         g_rendezvousFlowActive.store(false);
-        if (err == "rendezvous cancelled")
-            onConnect = -2;
-        else
+        // coop: a wait the host cancelled itself (it closed its own room) reports nothing, like the relist wait
+        // above. The code that cancelled it has already put the session where it belongs, and this thread only
+        // notices the cancel up to 300 ms later: a "connection lost" written here landed on whatever screen the
+        // host had opened since, as "Server connection lost" over the host window or the next room's browser.
+        if (err != "rendezvous cancelled")
         {
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
             coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
@@ -1974,9 +1976,8 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     {
         DebugLog(("Rendezvous create failed: " + err + "\n").c_str());
         g_rendezvousFlowActive.store(false);
-        if (err == "rendezvous cancelled")
-            onConnect = -2;
-        else
+        // coop: a wait the host cancelled itself reports nothing (see the other hostListedViaRendezvous above)
+        if (err != "rendezvous cancelled")
         {
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
             coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
