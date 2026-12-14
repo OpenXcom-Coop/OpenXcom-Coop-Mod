@@ -699,6 +699,11 @@ void HostMenu::hostTCPGame(Action* action)
 		// mod compatibility: every mod with its version, in load order
 		std::string str_hash = getReportedModList(_game->getMod()->getCoopModList());
 
+		// coop: the lobby's "Waiting for ... on port N" line names tcp_port, which the TCP host sets in hostTCPServer.
+		// Set it here too, or a UDP host's lobby names 3000 (or the port of the last TCP game) instead of this port.
+		const int udpPort = std::stoi(_port->getText());
+		tcp_port = udpPort;
+
 		OpenXcom::hostListedViaRendezvousAsync(
 			_game->getCoopMod()->getHostServer(),  // Public room name shown in the server list.
 			udpPassword,						   // Room password. Empty string means public room without password.
@@ -707,7 +712,7 @@ void HostMenu::hostTCPGame(Action* action)
 			str_hash,                              // Mod hash. Use this to check matching mod setup.
 			isListed,							   // Listed room flag. true = visible in server list, false = private/unlisted.
 			_game->getCoopMod()->getCoopCampaign(),// Is it Campaign or Custom Battle.
-			std::stoi(_port->getText())			   // Local UDP port. 0 = let the OS choose a free port automatically.
+			udpPort								   // Local UDP port. 0 = let the OS choose a free port automatically.
 		);
 
 	}
