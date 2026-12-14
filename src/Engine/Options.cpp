@@ -590,6 +590,8 @@ void createAdvancedOptionsOTHER()
 	// The option, row text and position of older versions; default OFF here.
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowPeerActions", &coopFollowPeerActions, false, "Follow Teammate Actions with Camera", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, true, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
+	// coop: automatic desync and crash reports; the row shows Ask / Always / Never (OptionsMultiplayer.cpp).
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopAutoReport", &coopAutoReport, 0, "Send Desync and Crash Reports", "STR_AI"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "debugMode", &debugMode, true, "Enable Debug Mode (requires restart)", "STR_AI"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "logInfoToFile", &logInfoToFile, false, "Write INFO messages to log file", "STR_AI"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "logPacketMessages", &logPacketMessages, false, "Write packet messages to log files (heavy logging)", "STR_AI"));

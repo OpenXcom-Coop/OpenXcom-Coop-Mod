@@ -174,6 +174,7 @@
 
 #include "connectionTCP.h"
 #include "CoopState.h"
+#include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 
@@ -237,6 +238,9 @@ std::atomic<uint64_t> g_mismatchN{0};  // checksum mismatches seen (replica)
 std::atomic<uint64_t> g_resyncReqN{0}; // resyncs asked for (replica) / served (host)
 bool g_resyncPending = false;          // replica: a world restream is in flight
 bool g_resyncGaveUp = false;           // replica: throttled out, popup already shown
+std::string g_worldReportId;           // replica: the open campaign desync's id (its report is written and pending)
+std::string g_resyncServeId;           // host: the newest resync request's desync id (under g_mx)
+std::string g_lastServedReportId;      // host: the desync id the host last wrote its own report for
 int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last resync
 // Replica: wall-clock ms of the last sign that a world stream is coming - the
 // resync request, a restream mark or a stream chunk. The in-flight guard and the
@@ -5902,6 +5906,9 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			++g_resyncServeQ;
+			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
+			if (!id.empty())
+				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
 		}
 		return true;
 	}
@@ -5975,9 +5982,11 @@ void update(Game* game)
 	for (;;)
 	{
 		bool have = false;
+		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
+			reportId = g_resyncServeId;
 		}
 		if (!have) break;
 		connectionTCP* coop = game->getCoopMod();
@@ -5986,6 +5995,17 @@ void update(Game* game)
 		++g_resyncReqN;
 		Log(LOG_WARNING) << "[SHARED] resync requested by the replica; re-streaming"
 			<< " the authoritative world";
+		// coop: the host's own report of this desync, once per desync id (a re-ask carries the same id). The host's
+		// game is the one the replica adopts, so its report says the game is fine.
+		if (!reportId.empty() && reportId != g_lastServedReportId)
+		{
+			g_lastServedReportId = reportId;
+			Json::Value sums(Json::objectValue);
+			Json::Value mine(Json::objectValue);
+			attachWorldChecksum(game, mine);
+			sums["host"] = mine;
+			reportWorldDesync(game, sums, "host", reportId, 1);
+		}
 		coop->sharedResyncStream();
 	}
 }
@@ -8691,6 +8711,8 @@ bool requestResync(Game* game, const std::string& why, bool force)
 	// Separate keeps its own wire namespace (SeparateEcon.h).
 	req["state"] = game->getCoopMod()->isSeparateCampaign()
 		? "separate_resync_request" : "shared_resync_request";
+	if (!g_worldReportId.empty())
+		req["reportId"] = g_worldReportId; // coop: the host's report of this desync carries the same id
 	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
 	return true;
 }
@@ -8702,6 +8724,12 @@ void notifyWorldAdopted()
 	// mismatch that reappears within the window is still treated as unrepairable.
 	g_resyncPending = false;
 	g_resyncGaveUp = false;
+	if (!g_worldReportId.empty())
+	{
+		// coop: the report of the desync this world repaired
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+		g_worldReportId.clear();
+	}
 	g_applyHold = false; // the held shared applies drain onto the adopted world
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
 	if (g_restreamMarks > 0)
@@ -8793,6 +8821,12 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		g_mismatchSinceMs = -1;
 		g_resyncGaveUp = false;
 		g_lastResyncGameMin = -1;
+		if (!g_worldReportId.empty())
+		{
+			// coop: the games match again: the open desync's report says so
+			CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+			g_worldReportId.clear();
+		}
 		return;
 	}
 
@@ -8837,6 +8871,21 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	const bool cooling = (g_lastResyncGameMin >= 0 && now >= 0
 		&& now - g_lastResyncGameMin < RESYNC_COOLDOWN_MINUTES);
 
+	// coop: both machines' checksum terms, for this machine's report of the desync
+	auto reportSums = [&]()
+	{
+		Json::Value sums(Json::objectValue);
+		Json::Value host(Json::objectValue);
+		for (const std::string& k : msg.getMemberNames())
+			if (k.compare(0, 3, "chk") == 0)
+				host[k] = msg[k];
+		Json::Value mine(Json::objectValue);
+		attachWorldChecksum(game, mine);
+		sums["host"] = host;
+		sums["replica"] = mine;
+		return sums;
+	};
+
 	if (g_resyncPending)
 	{
 		// A restream is already on the wire: every heartbeat until it lands still
@@ -8867,11 +8916,23 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			Log(LOG_ERROR) << "[SHARED] world desync persisted through an auto-resync"
 				<< " (within " << RESYNC_COOLDOWN_MINUTES << " game minutes);"
 				<< " automatic repair disabled - advise the host to save and reload";
-			showFail(game, "Desync repair failed. Ask the host to save and reload the campaign.");
+			// coop: a report of the desync that did not stay repaired. Its window (Ask every time) says what to do;
+			// otherwise the older popup does, beside the corner notice.
+			const bool windowShown = reportWorldDesync(game, reportSums(), "client", CoopReport::newReportId(), 0)
+				&& CoopReport::mode() == CoopReport::MODE_ASK;
+			if (!windowShown)
+				showFail(game, "Desync repair failed. Ask the host to save and reload the campaign.");
 		}
 		return;
 	}
 
+	// coop: the first request of a desync writes this machine's report, pending until the host's world is adopted
+	if (g_worldReportId.empty())
+	{
+		const std::string id = CoopReport::newReportId();
+		if (reportWorldDesync(game, reportSums(), "client", id, -1))
+			g_worldReportId = id;
+	}
 	requestResync(game, "world checksum mismatch");
 }
 
@@ -9271,6 +9332,7 @@ void resetResyncStats()
 	g_mismatchLogged = false;
 	g_mismatchSinceMs = -1;
 	g_lastResyncGameMin = -1;
+	g_worldReportId.clear(); // a still-pending report is raised once its campaign is over (CoopReport)
 }
 
 // ===== battle hash buckets =====
@@ -10375,7 +10437,7 @@ void noteReportContext(Game* game)
 
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath)
+	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId)
 {
 	try
 	{
@@ -10400,6 +10462,8 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		d["role"] = role ? role : "client"; // coop: the reporting machine's role
 		if (!peerBundlePath.empty())
 			d["peerBundlePath"] = peerBundlePath;
+		if (!reportId.empty())
+			d["reportId"] = reportId; // coop: the desync's id, the same in both players' reports
 		scrubReportJson(d);
 		info["desync"] = d;
 
@@ -10476,11 +10540,6 @@ namespace {
 // tracing and keeps the one-shot compress step to a few hundred ms on the single
 // frame this ever runs.
 const size_t DESYNC_LOG_TAIL_BYTES = 4u * 1024u * 1024u;
-// Hand-wrap width for the path in the notice. The dialog's Text is 284 px of
-// small font and OpenXcom's word wrap only breaks at spaces - a filesystem path
-// has none, so an unwrapped one renders clipped and the player cannot find the
-// file we just asked them to send.
-const size_t DESYNC_PATH_WRAP = 44;
 
 /// Raw byte read, tail-capped, never throwing. CrossPlatform::readFile is wrong
 /// here twice over: it opens in TEXT mode (which mangles a save's bytes on
@@ -10518,28 +10577,6 @@ bool readTailBinary(const std::string& path, size_t maxBytes, std::string& out)
 	SDL_RWclose(rw);
 	if (!ok) out.clear();
 	return ok;
-}
-
-/// Break a path onto dialog-sized lines, cutting after a directory separator
-/// where one is in reach and mid-token where none is.
-std::string wrapPathForDialog(const std::string& path)
-{
-	std::string out;
-	size_t start = 0;
-	while (path.size() - start > DESYNC_PATH_WRAP)
-	{
-		size_t cut = path.find_last_of("/\\", start + DESYNC_PATH_WRAP - 1);
-		if (cut == std::string::npos || cut <= start) cut = start + DESYNC_PATH_WRAP - 1;
-		if (!out.empty()) out += '\n';
-		out.append(path, start, cut - start + 1);
-		start = cut + 1;
-	}
-	if (start < path.size())
-	{
-		if (!out.empty()) out += '\n';
-		out.append(path, start, path.size() - start);
-	}
-	return out.empty() ? path : out;
 }
 
 /// Percent-encode a string for use as a URL query value (RFC 3986 unreserved raw).
@@ -10755,7 +10792,7 @@ bool findNewestUnseenCrashlog(std::string& dmpPath, std::string& logPath, std::s
 	return true;
 }
 
-// Shared tail of both bundle paths: write the zip + raise the result notice.
+// Shared tail of both bundle paths: write the zip, then the report flow (CoopReport::raise) asks, sends or tells.
 bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::string> >& members,
 					 const std::string& tsFile, const std::string& exception,
 					 const std::string& version, const std::string& timestamp)
@@ -10790,13 +10827,13 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 		body << "Please ATTACH the crash zip (do not paste it) to this issue:\n";
 		body << "  crash-reports/" << crashBasename(path) << "\n\n";
 		body << "(auto-generated by the co-op crash reporter; dump, log + system info are in the zip)\n";
-		const std::string reportUrl = issueBase + "?title=" + desyncUrlEncode(title) +
+		CoopReport::Report report;
+		report.kind = CoopReport::Kind::Crash;
+		report.zipPath = path;
+		report.githubUrl = issueBase + "?title=" + desyncUrlEncode(title) +
 			"&body=" + desyncUrlEncode(body.str()) +
 			"&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
-		game->pushState(new CoopDesyncNoticeState(
-			game->getLanguage()->getString("STR_COOP_CRASH_REPORT_SAVED").arg(wrapPathForDialog(path)),
-			game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-			path, reportUrl));
+		CoopReport::raise(game, report);
 	}
 	return true;
 }
@@ -10830,7 +10867,109 @@ std::string pendingCrashDump()
 	return std::string();
 }
 
+/// This machine's campaign save as text, for a campaign desync report (empty when it cannot be written).
+std::string worldSaveTextForReport(Game* game)
+{
+	if (!game || !game->getSavedGame() || !game->getMod())
+		return std::string();
+	const std::string key = "coop_desync_report_world";
+	game->getSavedGame()->saveCoopToMemory(key, game->getMod(), key);
+	std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
+	auto& files = connectionTCP::getServerOwner() ? connectionTCP::coopFilesHost : connectionTCP::coopFilesClient;
+	auto it = files.find(key);
+	if (it == files.end())
+		return std::string();
+	std::string text = std::move(it->second);
+	files.erase(it);
+	return text;
+}
+
+/// <user folder>/desync-reports/campaign-desync-<timestamp>.zip, patterned on writeDesyncBundle; empty on failure.
+std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId)
+{
+	try
+	{
+		const std::string dir = Options::getUserFolder() + "desync-reports/";
+		if (!CrossPlatform::folderExists(dir))
+			CrossPlatform::createFolder(dir);
+		if (!CrossPlatform::folderExists(dir))
+		{
+			Log(LOG_ERROR) << "[SHARED] campaign desync report: cannot create " << dir;
+			return std::string();
+		}
+		const std::string path = dir + "campaign-desync-" + desyncTimeString() + ".zip";
+
+		Json::Value info(Json::objectValue);
+		addReportContext(info, "desync");
+		Json::Value d(Json::objectValue);
+		d["kind"] = "campaign";
+		d["role"] = role ? role : "client";
+		if (!reportId.empty())
+			d["reportId"] = reportId;
+		d["checksums"] = checksums;
+		scrubReportJson(d);
+		info["desync"] = d;
+
+		std::vector<std::pair<std::string, std::string>> members;
+		members.push_back(std::make_pair(std::string("desync-info.json"), info.toStyledString()));
+		const std::string logTail = readLogTail(256 * 1024);
+		if (!logTail.empty())
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(logTail)));
+		const std::string world = worldSaveTextForReport(game);
+		if (!world.empty())
+			members.push_back(std::make_pair(std::string("campaign-") + (role ? role : "client") + ".sav", scrubReportText(world)));
+		else
+			Log(LOG_WARNING) << "[SHARED] campaign desync report: no campaign save (" << path << ")";
+
+		if (!writeZipArchive(path, members))
+		{
+			Log(LOG_ERROR) << "[SHARED] campaign desync report: failed to write " << path;
+			return std::string();
+		}
+		Log(LOG_ERROR) << "[SHARED] campaign desync report written to " << path;
+		return path;
+	}
+	catch (const std::exception& e)
+	{
+		Log(LOG_ERROR) << "[SHARED] campaign desync report failed: " << e.what();
+	}
+	catch (...)
+	{
+		Log(LOG_ERROR) << "[SHARED] campaign desync report failed";
+	}
+	return std::string();
+}
+
 } // namespace
+
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now)
+{
+	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
+	if (path.empty())
+		return false;
+	std::ostringstream body;
+	body << "A co-op campaign desync was detected.\n\n";
+	if (!reportId.empty())
+		body << "  desync id: " << reportId << "\n\n";
+	// the file name only: the full path names the player's folders, and this text is posted publicly
+	body << "Please ATTACH the diagnostic zip (do not paste it) to this issue:\n";
+	body << "  desync-reports/" << crashBasename(path) << "\n\n";
+	body << "(auto-generated by the co-op desync reporter; log, campaign save and context are in the zip)\n";
+	CoopReport::Report r;
+	r.kind = CoopReport::Kind::WorldDesync;
+	r.zipPath = path;
+	r.reportId = reportId;
+	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
+		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
+		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
+	// over once this machine has left the campaign (the main menu)
+	CoopReport::setPending(r, [game] { return game->getSavedGame() == nullptr; });
+	if (now == 0)
+		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false);
+	else if (now > 0)
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+	return true;
+}
 
 // ---- next-launch crash reporter --------------------------------------
 // The dying process wrote only a marker (CrossPlatform::crashDump). These run at
@@ -10850,21 +10989,6 @@ void deleteCrashMarkerFile(const std::string& markerPath)
 void markCrashlogSeenPath(const std::string& dmpPath)
 {
 	try { crashlogAddSeen(crashBasename(dmpPath)); } catch (...) {}
-}
-
-// NEVER on the classic MARKER: delete it AND mark its paired VEH crashlog (the
-// newest crash_*.dmp, written microseconds earlier by the first-chance handler)
-// seen, so the scan does not re-offer the same crash next launch. Single-crash-
-// since-launch assumption; a rare stale-marker + newer-VEH-crash edge could
-// suppress one prompt - acceptable.
-void declineCrashMarker(const std::string& markerPath)
-{
-	try
-	{
-		deleteCrashMarkerFile(markerPath);
-		crashlogAddSeen(crashlogNewestDmp());
-	}
-	catch (...) {}
 }
 
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
@@ -10974,10 +11098,9 @@ void maybeReportPreviousCrash(Game* game)
 			{
 				if (!game || !game->getLanguage()) return; // no UI; leave the marker
 				Log(LOG_INFO) << "[COOP] previous crash detected (marker, " << exception << ")";
-				game->pushState(new CoopCrashPromptState(
-					game->getLanguage()->getString("STR_COOP_CRASH_REPORT_PROMPT"),
-					game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-					markerPath, std::string(), std::string()));
+				// coop: the report zip is written now (the marker is spent with it), then asked, sent or told
+				// by the player's setting (issue #253); a zip that cannot be written leaves the marker for next launch
+				bundleCrashReportFromMarker(game, markerPath);
 				return;
 			}
 			else
@@ -10993,10 +11116,7 @@ void maybeReportPreviousCrash(Game* game)
 		{
 			if (!game || !game->getLanguage()) return;
 			Log(LOG_INFO) << "[COOP] previous crash detected (crashlog " << dmpPath << ")";
-			game->pushState(new CoopCrashPromptState(
-				game->getLanguage()->getString("STR_COOP_CRASH_REPORT_PROMPT"),
-				game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-				std::string(), dmpPath, logPath));
+			bundleCrashReportFromCrashlog(game, dmpPath, logPath); // coop: as the marker's, above
 		}
 	}
 	catch (const std::exception& e)

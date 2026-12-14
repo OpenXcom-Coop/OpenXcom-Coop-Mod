@@ -28,8 +28,8 @@ copy matches; play continues.
       walk of G to G_DEST + HASH; alien_side_repair-6 GUARD CRASH 0.
 Definitions: POLL 0.25 s; RS(gc) = resync_state.resync, counters as deltas from the row's own baseline; HASH =
 wait_host_idle + assert_hash_clean(full); SPLIT = sorted (id, coop) of faction 0, not isOut; NOTICE_OK(gc) = a
-CoopDesyncNoticeState on top is dismissed (dismiss_popup) and the top is BattlescapeState within 10 s (a no-op when no
-notice is up); REPAIRED(b0, n) within W_REPAIR 45 s: host RS released +n, client RS loaded +n, NOTICE_OK on both, both
+CoopReportState on top is dismissed (dismiss_popup) and the top is BattlescapeState within 10 s (a no-op when no
+report window is up); REPAIRED(b0, n) within W_REPAIR 45 s: host RS released +n, client RS loaded +n, NOTICE_OK on both, both
 tops BattlescapeState, both phase Active, battleId b0 on both, host peerAbsent false, client RS frozen false, no
 CoopState on the host's stack; CRASH = session._crash_log_snapshot() delta at the row's end, every case. LIVE = client
 RS frozen false and both tops BattlescapeState: a row that starts with the battle not LIVE runs only its client-local
@@ -69,7 +69,7 @@ BUCKET_SECOND, KIND_SECOND = "unitsStats", "kneel"
 BUCKET_ALIEN_SIDE, KIND_ALIEN_SIDE = "saveBlob", "side_transition"
 POKE = 7
 POLL, W_REPAIR, W_NOTICE, W_TURN, W_WALK, W_IDLE = 0.25, 45.0, 10.0, 90.0, 30.0, 30.0
-BS, CSTATE, NOTICE = "BattlescapeState", "CoopState", "CoopDesyncNoticeState"
+BS, CSTATE, NOTICE = "BattlescapeState", "CoopState", "CoopReportState"
 OFFER = "rejoin battle_offer sent (battleId="
 RESYNC = "[coop-resync] host: automatic repair offered"
 RELEASED = "[coop-resync] host: the battle is repaired - the pause is released"
@@ -203,7 +203,7 @@ def wait(desc, pred, timeout, interval=POLL):
 
 
 def notice_ok(gc):
-    """NOTICE_OK(gc): a CoopDesyncNoticeState on top is dismissed and the top is BattlescapeState within W_NOTICE -> what happened"""
+    """NOTICE_OK(gc): a CoopReportState on top is dismissed and the top is BattlescapeState within W_NOTICE -> what happened"""
     if top(gc) != NOTICE:
         return None
     r = q(gc, {"cmd": "dismiss_popup"})

@@ -13,8 +13,9 @@ The relay runs on Cloudflare's free Workers plan (100,000 requests a day).
 
 | Header | Value |
 |---|---|
-| `X-Report-Kind` | `desync`, `crash` or `bug` |
-| `X-Game-Version` | the game version, for example `2.0.290` (letters, digits and `._+-`, up to 40 characters) |
+| `X-Report-Kind` | `desync`, `campaign-desync`, `crash` or `bug` |
+| `X-Game-Version` | the game version, for example `2.0.290.0-nightly` (letters, digits and `._+-`, up to 40 characters) |
+| `X-Report-Id` | optional: the desync's id, 8-32 lowercase hex digits. Both players' reports of one desync carry the same id, and the Discord message shows it. |
 | `Content-Type` | `application/zip` or `text/plain` |
 | `Content-Length` | the file size in bytes (required) |
 

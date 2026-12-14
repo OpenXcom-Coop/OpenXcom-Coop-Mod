@@ -1,47 +1,55 @@
-"""test_crash_reporter.py: the next-launch crash-report prompt over the main menu after a crash, "Previous crash
-detected" with BUNDLE (zip into <user>/crash-reports, then the "CRASH REPORT BUNDLED" notice, the CoopDesyncNoticeState
-read through `desync_dialog`) / NOT NOW (asks again next launch) / NEVER (never again for that crash), from both
-sources: the marker <user>/crash-pending.json and an unseen crash dump in harness.CRASH_DIR (the lane folder the game
-reads through OXC_CRASHLOG_DIR; the row's ledger marks every dump already there seen; the row deletes its own pair
-whatever its verdict).
+"""test_crash_reporter.py: the next-launch crash report (issue #253). After a crash the next launch writes the report
+zip into <user>/crash-reports at once and then does what the player's setting (options.cfg coopAutoReport) says: Ask
+every time (the default) opens the report window over the main menu, Always send uploads the zip to the report relay
+and shows the corner notice, Never send only shows the notice ("Crash detected"), whose click opens the same window.
+Both crash sources: the marker <user>/crash-pending.json and an unseen crash dump in harness.CRASH_DIR (the lane folder
+the game reads through OXC_CRASHLOG_DIR; the row's ledger marks every dump already there seen; the row deletes its own
+pair whatever its verdict). Uploads go to report_relay_mock.MockRelay (OXC_REPORT_URL), never the real relay.
 One game at a time, GameClient(name, None, d) (no lobby key); user folder crash_reporter_<row> made ONCE per row (a
 relaunch reuses it). Rows and their cells:
-  NO_CRASH        nothing planted:           NO_CRASH-menu, -ledger, -crash
-  MARKER_BUNDLE   marker, BUNDLE:            MARKER_BUNDLE-prompt, -zip, -marker, -notice, -crash
-  MARKER_NOT_NOW  marker, NOT NOW:           MARKER_NOT_NOW-prompt, -keep, -crash
-  MARKER_NEVER    marker, NEVER, relaunch:   MARKER_NEVER-prompt, -drop, -again, -crash
-  DUMP_BUNDLE     dump, BUNDLE:              DUMP_BUNDLE-prompt, -zip, -seen, -notice, -crash
-  DUMP_NOT_NOW    dump, NOT NOW, relaunch:   DUMP_NOT_NOW-prompt, -keep, -again, -crash
-  DUMP_NEVER      dump, NEVER, relaunch:     DUMP_NEVER-prompt, -drop, -again, -crash
+  NO_CRASH       nothing planted:                 NO_CRASH-menu, -ledger, -crash
+  MARKER_ASK     marker, Ask, DON'T SEND, relaunch: MARKER_ASK-window, -zip, -marker, -dont, -again, -crash
+  MARKER_ALWAYS  marker, Always, relay 200:       MARKER_ALWAYS-menu, -upload, -notice, -crash
+  DUMP_NEVER     dump, Never, notice click, SEND ONCE, relaunch:
+                                                  DUMP_NEVER-menu, -zip, -seen, -notice, -window, -send_once, -again, -crash
+  DUMP_FAILED    dump, Always, relay 500:         DUMP_FAILED-notice, -crash
 Every click waits for its TextButton visible and NOT hidden (`ready`: a click during the popup is dropped). A cell after
-a row's -prompt cell is judged only when that cell passed, else it FAILs "no prompt" (its actions are not run). A boot
-not settled on MainMenuState or the prompt within 60 s is a setup failure of its row: ONE CAPTURE line, every cell not
-yet judged FAILs "boot".
+a row's -window cell is judged only when that cell passed, else it FAILs "no window" (its actions are not run). A boot
+not settled on MainMenuState or the report window within 60 s is a setup failure of its row: ONE CAPTURE line, every
+cell not yet judged FAILs "boot".
 <row>-crash: no new crash_* in harness.CRASH_DIR since the row began but the row's own pair, and every game of the row
 exited 0.
-Per row: ONE EVIDENCE line, one PASS/FAIL line per cell, the row verdict. Polls 0.25 s, waits bounded. A build without
-the prompt fails NO_CRASH-ledger, every -prompt cell and the cells behind it (20); NO_CRASH-menu and the seven -crash
-cells pass. With the prompt all 28 pass.
+Per row: ONE EVIDENCE line, one PASS/FAIL line per cell, the row verdict. Polls 0.25 s, waits bounded.
 One run, in the foreground, no skip path; exit 0 iff every cell passes, else 2.
 """
 import ctypes
 import glob
 import json
 import os
+import re
 import sys
 import time
 import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
+from report_relay_mock import MockRelay  # noqa: E402
 
-POLL, W_BOOT, W_SETTLE, W_READY, W_LEAVE, W_ZIP = 0.25, 60.0, 60.0, 10.0, 10.0, 10.0
-PROMPT, MENU, NOTICE = "CoopCrashPromptState", "MainMenuState", "CoopDesyncNoticeState"
-HEADLINE = "Previous crash detected"                 # STR_COOP_CRASH_REPORT_HEADLINE (US = GB)
-PROMPT_BODY = "OpenXcom crashed the last time it ran."  # STR_COOP_CRASH_REPORT_PROMPT, first line
-NOTICE_BODY = "CRASH REPORT BUNDLED"                 # STR_COOP_CRASH_REPORT_SAVED, first line
-BUTTONS = ("BUNDLE", "NOT NOW", "NEVER")
-NOTICE_BUTTONS = ["OK", "OPEN FOLDER", "REPORT ON GITHUB"]
+POLL, W_BOOT, W_SETTLE, W_READY, W_LEAVE, W_ZIP, W_NOTICE = 0.25, 60.0, 60.0, 10.0, 10.0, 10.0, 15.0
+WINDOW, MENU = "CoopReportState", "MainMenuState"
+TITLE = "CRASH DETECTED"                                    # STR_COOP_REPORT_TITLE_CRASH (US = GB)
+STATUS = "OpenXcom crashed the last time it ran."           # STR_COOP_REPORT_STATUS_CRASH
+CONTENTS = "A report holds the game version, mod list"      # STR_COOP_REPORT_CONTENTS_CRASH, its start
+SEND_QUESTION = "Send a report to the developers?"          # STR_COOP_REPORT_SEND_QUESTION
+NOT_SENT = "The report was saved on this computer and was not sent."  # STR_COOP_REPORT_NOT_SENT
+ASK_BUTTONS = ["ASK EVERY TIME", "ALWAYS SEND", "NEVER SEND", "SEND ONCE", "DON'T SEND", "OPEN FOLDER", "REPORT ON GITHUB"]
+ANSWERED_BUTTONS = ["ASK EVERY TIME", "ALWAYS SEND", "NEVER SEND", "SEND ONCE", "OK", "OPEN FOLDER", "REPORT ON GITHUB"]
+NOTICE_SENT = "Crash automatically reported to developers"  # STR_COOP_REPORT_NOTICE_CRASH_SENT
+NOTICE_SENT_ONCE = "Crash report sent to developers"        # STR_COOP_REPORT_NOTICE_CRASH_SENT_ONCE
+NOTICE_CRASH = "Crash detected"                             # STR_COOP_REPORT_NOTICE_CRASH
+NOTICE_FAILED = "Auto-report failed. Please report it manually."  # STR_COOP_REPORT_NOTICE_FAILED
+NOTICE_CLICK = "Click for details"                          # STR_COOP_REPORT_NOTICE_CLICK
+NEXT_LAUNCH_LINE = "previous crash detected"                # the next launch's own log line (never in the crashed log)
 ISSUE_URL = "https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=%5Bcoop%20crash%5D"
 MARKER_TS, MARKER_EXC = "15-08-2026_10-00-00", "0xC0000005"
 DUMP_BYTES = b"FAKE-MINIDUMP-CONTENT-FOR-CRASH-REPORT-TEST\n" * 32
@@ -160,10 +168,6 @@ def ledger(d):
         return "unreadable: %s" % short(e, 120)
 
 
-def raises(dd):
-    return (dd.get("last") or {}).get("raiseCount")
-
-
 # ---- the planted crash sources (the marker CrossPlatform::crashDump writes, a crash log pair as CrashHandler
 # writes it; the crash folder is harness.CRASH_DIR) ----
 def plant_marker(user_dir, ts, exc="0xC0000005"):
@@ -202,15 +206,21 @@ def write_ledger(user_dir):
 
 
 # ---- driving the game ----
+def rs(g):
+    """report_state: the setting, the corner notice, the report window on top, the raise record"""
+    return q(g, {"cmd": "report_state"})
+
+
 def settle(g, timeout=W_SETTLE):
-    """poll list_widgets until the top is the prompt or the main menu (exact names: GoToMainMenuState is neither)"""
+    """poll list_widgets until the top is the report window or the main menu (exact names: GoToMainMenuState is
+    neither) -> ("window" | "menu" | None, the tops seen)"""
     seq, t0 = [], time.time()
     while time.time() - t0 < timeout:
         st = lw(g)[0]
         if not seq or seq[-1][0] != st:
             seq.append([st, round(time.time() - t0, 2)])
-        if st in (PROMPT, MENU):
-            return ("prompt" if st == PROMPT else "menu"), seq
+        if st in (WINDOW, MENU):
+            return ("window" if st == WINDOW else "menu"), seq
         time.sleep(POLL)
     return None, seq
 
@@ -255,6 +265,40 @@ def wait_zip(d):
     return zips(d)
 
 
+def wait_notice(g, lines, timeout=W_NOTICE):
+    """report_state until the corner notice shows exactly `lines` (<= timeout s) -> the last notice"""
+    t0, n = time.time(), {}
+    while time.time() - t0 < timeout:
+        n = rs(g).get("notice") or {}
+        if n.get("visible") and n.get("lines") == lines:
+            break
+        time.sleep(POLL)
+    return n
+
+
+def pressed(w):
+    """the window's setting buttons that are drawn pressed"""
+    return [b.get("text") for b in (w or {}).get("buttons") or [] if b.get("pressed")]
+
+
+def captions_of(w):
+    return [b.get("text") for b in (w or {}).get("buttons") or []]
+
+
+def upload_ok(req, zip_path):
+    """one relay request -> (ok, evidence): POST /report, crash headers, the zip's bytes"""
+    h, body = req.get("headers") or {}, req.get("body") or b""
+    zb = read_bytes(zip_path) if zip_path else None
+    chk = {"POST /report": req.get("method") == "POST" and req.get("path") == "/report",
+           "kind crash": h.get("x-report-kind") == "crash",
+           "version": bool(re.match(r"^[0-9A-Za-z._+-]{1,64}$", h.get("x-game-version") or "")),
+           "zip type": h.get("content-type") == "application/zip",
+           "no id": "x-report-id" not in h,
+           "body = zip": zb is not None and body == zb}
+    return all(chk.values()), {"failed": [k for k, v in chk.items() if not v], "headers": h, "body bytes": len(body),
+                               "zip bytes": len(zb or b"")}
+
+
 class Row:
     def __init__(self, rid, cells):
         self.rid, self.cells, self.res, self.games, self.own, self.pair = rid, cells, {}, [], set(), ()
@@ -263,20 +307,28 @@ class Row:
 
     def cell(self, cid, label, ok, seen=None):
         if cid not in self.res:
-            self.res[cid] = (bool(ok), label if ok else "%s (seen: %s)" % (label, js(seen)[:300]))
+            self.res[cid] = (bool(ok), label if ok else "%s (seen: %s)" % (label, js(seen)[:400]))
 
     def rest(self, why, crash_too=False):
         for c in self.cells:
             if c not in self.res and (crash_too or not c.endswith("-crash")):
                 self.res[c] = (False, why)
 
-    def boot(self, name, d):
+    def boot(self, name, d, relay_url=None):
         g = GameClient(name, None, d)
         self.games.append(g)
         t0, b = time.time(), {"name": name}
         self.ev["boots"].append(b)
+        old = os.environ.pop("OXC_REPORT_URL", None)
         try:
+            if relay_url:
+                os.environ["OXC_REPORT_URL"] = relay_url
             g.spawn()
+        finally:
+            os.environ.pop("OXC_REPORT_URL", None)
+            if old is not None:
+                os.environ["OXC_REPORT_URL"] = old
+        try:
             g.connect(timeout=W_BOOT)
             t1 = time.time()
             which, seq = settle(g)
@@ -300,43 +352,26 @@ class Row:
         self.ev["rc"].append([g.name, g.proc.poll(), err])
         self.ev["logs"][g.name] = log_lines(g.user_dir)
 
-    def prompt(self, g, which, cid):
-        """the -prompt cell; on a miss every later cell but -crash FAILs "no prompt" (no vacuous pass)"""
-        st, ws = lw(g)
-        caps = captions(ws)
-        self.ev["prompt captions"] = caps
-        btn = {b: [c for c in caps if c[0] == "TextButton" and c[1] == b] for b in BUTTONS}
-        txt = [c[1] or "" for c in caps if c[0] == "Text"]
-        ok = (which == "prompt" and st == PROMPT and all(len(v) == 1 and v[0][2] and v[0][4] for v in btn.values())
-              and HEADLINE in txt and any(t.startswith(PROMPT_BODY) for t in txt))
-        self.cell(cid, "top %s; BUNDLE / NOT NOW / NEVER once each, visible + interactive; Texts %r and one starting %r"
-                  % (PROMPT, HEADLINE, PROMPT_BODY), ok, {"settled": which, "top": st, "captions": caps})
+    def window(self, g, which, cid, zs, send_state, mode_pressed, buttons):
+        """a report window cell; on a miss every later cell but -crash FAILs "no window" (no vacuous pass)"""
+        w = rs(g).get("window") or {}
+        zp = zs[0] if len(zs) == 1 else None
+        url = w.get("githubUrl") or ""
+        chk = {"top": which == "window" and lw(g)[0] == WINDOW, "kind": w.get("kind") == "crash",
+               "title": w.get("title") == TITLE, "status": w.get("status") == STATUS,
+               "send line": w.get("sendState") == send_state, "contents": (w.get("contents") or "").startswith(CONTENTS),
+               "buttons": captions_of(w) == buttons, "pressed": pressed(w) == [mode_pressed],
+               "zipPath": zp is not None and npath(w.get("zipPath")) == zp,
+               "githubUrl": url.startswith(ISSUE_URL) and url.endswith("&template=bug_report.md")}
+        self.ev[cid] = {k: w.get(k) for k in ("kind", "title", "status", "sendState", "zipPath", "mode")}
+        self.ev[cid].update({"buttons": captions_of(w), "pressed": pressed(w), "githubUrl": url[:100]})
+        ok = all(chk.values())
+        self.cell(cid, "top %s: kind crash, %r, status %r, send line %r, the contents text, buttons %s, only %r pressed, "
+                  "zipPath = the zip, a GitHub new-issue URL" % (WINDOW, TITLE, STATUS, send_state, buttons, mode_pressed),
+                  ok, [k for k, v in chk.items() if not v])
         if not ok:
-            self.rest("no prompt (%s failed)" % cid)
+            self.rest("no window (%s failed)" % cid)
         return ok
-
-    def notice(self, g, cid, zs):
-        """the BUNDLE result: desync_dialog on the notice, then OK -> MainMenuState"""
-        dd = q(g, {"cmd": "desync_dialog"})
-        zp, msg = (zs[0] if len(zs) == 1 else None), dd.get("message") or ""
-        tgt = dd.get("openFolderTarget") or ""
-        chk = {"live": dd.get("live") is True, "headline": dd.get("headline") == HEADLINE,
-               "message": msg.startswith(NOTICE_BODY) and bool(dd.get("zipPath")) and dd.get("zipPath") in msg.replace("\n", ""),
-               "zipPath": zp is not None and npath(dd.get("zipPath")) == zp,
-               "openFolderTarget": zp is not None and npath(tgt) == os.path.dirname(zp)
-               and tgt.replace("\\", "/").rstrip("/").endswith("crash-reports"),
-               "reportUrl": (dd.get("reportUrl") or "").startswith(ISSUE_URL)
-               and (dd.get("reportUrl") or "").endswith("&template=bug_report.md"),
-               "buttons": [b.get("text") for b in dd.get("buttons") or []] == NOTICE_BUTTONS, "raiseCount": raises(dd) == 1}
-        self.ev["desync_dialog"] = {k: dd.get(k) for k in ("ok", "error", "live", "headline", "message", "zipPath", "openFolderTarget",
-                                                           "buttons")}
-        self.ev["desync_dialog"].update({"reportUrl": (dd.get("reportUrl") or "")[:120], "last.raiseCount": raises(dd)})
-        pe = press(g, "OK", NOTICE)
-        self.ev["presses"].append(pe)
-        chk["OK -> MainMenuState"] = pe.get("top") == MENU and "error" not in pe
-        self.cell(cid, "desync_dialog: live, headline, message holds zipPath, zipPath / openFolderTarget = the zip / its crash-reports "
-                  "folder, GitHub issue URL, OK / OPEN FOLDER / REPORT ON GITHUB, last.raiseCount 1; OK -> %s" % MENU,
-                  all(chk.values()), [k for k, v in chk.items() if not v])
 
 
 def zip_ok(z, members, dmp_bytes, source, extra=None):
@@ -360,11 +395,11 @@ def row_no_crash(r):
     d = r.d = make_user_dir("crash_reporter_no_crash")
     g, which = r.boot("reporter-no_crash", d)
     ts, tset = r.t_boot
-    st, led = stack(g), ledger(d)
-    r.ev.update({"stack": st, "ledger": led})
-    r.cell("NO_CRASH-menu", "%s; get_state holds no %s" % (MENU, PROMPT),
-           which == "menu" and st[-1:] == [MENU] and PROMPT not in st,
-           {"settled": which, "stack": st})
+    st, led, state = stack(g), ledger(d), rs(g)
+    r.ev.update({"stack": st, "ledger": led, "raiseCount": state.get("raiseCount")})
+    r.cell("NO_CRASH-menu", "%s; get_state holds no %s; no report raised" % (MENU, WINDOW),
+           which == "menu" and st[-1:] == [MENU] and WINDOW not in st and state.get("raiseCount") == 0,
+           {"settled": which, "stack": st, "raiseCount": state.get("raiseCount")})
     base = led.get("baseline") if isinstance(led, dict) else None
     ok = (isinstance(led, dict) and isinstance(base, int) and not isinstance(base, bool)
           and ts - 5 <= base <= tset + 5 and led.get("seen") == [])
@@ -373,92 +408,128 @@ def row_no_crash(r):
            {"ledger": led, "spawn": int(ts), "settle": int(tset)})
 
 
-def marker_row(r, tag, choice):
-    d = r.d = make_user_dir("crash_reporter_" + tag)
+def row_marker_ask(r):
+    """the default setting (Ask every time): the window over the main menu, DON'T SEND, a relaunch asks nothing"""
+    d = r.d = make_user_dir("crash_reporter_marker_ask")
     marker = plant_marker(d, MARKER_TS, MARKER_EXC)
-    mbytes = read_bytes(marker)
-    g, which = r.boot("reporter-" + tag, d)
-    rid = tag.upper()
-    if not r.prompt(g, which, rid + "-prompt"):
+    g, which = r.boot("reporter-marker_ask", d)
+    zs = wait_zip(d)
+    z = zip_read(zs[0]) if len(zs) == 1 else {}
+    r.ev["zip"] = ev_zip(z)
+    if not r.window(g, which, "MARKER_ASK-window", [npath(p) for p in zs], SEND_QUESTION, "ASK EVERY TIME", ASK_BUTTONS):
         return
-    pe = press(g, choice, PROMPT)
+    ok = len(zs) == 1 and zip_ok(z, ("crash-info.json", "crash.dmp", "openxcom.log"), DUMP_BYTES, "crashdump-marker",
+                                 {"report": (z.get("info") or {}).get("report") == "crash",
+                                  "exc": ((z.get("info") or {}).get("crash") or {}).get("exception") == MARKER_EXC})
+    r.cell("MARKER_ASK-zip", "exactly one crash-reports/crash-*.zip, written at launch, holding crash-info.json, "
+           "crash.dmp (= the planted dump), openxcom.log; report crash, source crashdump-marker, crash.exception %s"
+           % MARKER_EXC, ok, {"zips": zs})
+    r.cell("MARKER_ASK-marker", "crash-pending.json gone", not os.path.exists(marker), {"marker": os.path.exists(marker)})
+    pe = press(g, "DON'T SEND", WINDOW)
     r.ev["presses"].append(pe)
-    if choice == "BUNDLE":
-        zs = wait_zip(d)
-        z = zip_read(zs[0]) if len(zs) == 1 else {}
-        r.ev["zip"] = ev_zip(z)
-        ok = len(zs) == 1 and zip_ok(z, ("crash-info.json", "crash.dmp", "openxcom.log"), DUMP_BYTES, "crashdump-marker",
-                                     {"report": (z.get("info") or {}).get("report") == "crash",
-                                      "exc": ((z.get("info") or {}).get("crash") or {}).get("exception") == MARKER_EXC})
-        r.cell("MARKER_BUNDLE-zip", "BUNDLE: exactly one crash-reports/crash-*.zip within %.0f s holding "
-               "crash-info.json, crash.dmp (= the planted dump), openxcom.log; report crash, source crashdump-marker, "
-               "crash.exception %s"
-               % (W_ZIP, MARKER_EXC), ok,
-               {"press": pe, "zips": zs})
-        r.cell("MARKER_BUNDLE-marker", "crash-pending.json gone", not os.path.exists(marker),
-               {"marker": os.path.exists(marker)})
-        r.notice(g, "MARKER_BUNDLE-notice", [npath(p) for p in zs])
-        return
-    zs, dd = zips(d), q(g, {"cmd": "desync_dialog"})
-    seen = {"press": pe, "marker": os.path.exists(marker), "zips": zs, "last.raiseCount": raises(dd)}
-    if choice == "NOT NOW":
-        r.cell("MARKER_NOT_NOW-keep",
-               "NOT NOW: top %s; the marker present and byte-equal; no zip; last.raiseCount 0" % MENU,
-               pe.get("top") == MENU and read_bytes(marker) == mbytes and not zs and raises(dd) == 0, seen)
-        return
-    r.cell("MARKER_NEVER-drop", "NEVER: top %s; the marker gone; no zip; last.raiseCount 0" % MENU,
-           pe.get("top") == MENU and not os.path.exists(marker) and not zs and raises(dd) == 0, seen)
+    state = rs(g)
+    n = state.get("notice") or {}
+    r.cell("MARKER_ASK-dont", "DON'T SEND: top %s; no corner notice; the setting still Ask (0)" % MENU,
+           pe.get("top") == MENU and not n.get("visible") and state.get("mode") == 0,
+           {"press": pe, "notice": n, "mode": state.get("mode")})
     r.shut(g)
-    g2, which2 = r.boot("reporter-marker_never-2", d)
-    st2 = stack(g2)
-    r.cell("MARKER_NEVER-again", "relaunch of the same folder settles on %s (no prompt)" % MENU,
-           which2 == "menu" and PROMPT not in st2,
-           {"settled": which2, "stack": st2})
+    g2, which2 = r.boot("reporter-marker_ask-2", d)
+    st2, state2 = stack(g2), rs(g2)
+    r.cell("MARKER_ASK-again", "relaunch of the same folder settles on %s: no window, no report raised, still one zip" % MENU,
+           which2 == "menu" and WINDOW not in st2 and state2.get("raiseCount") == 0 and len(zips(d)) == 1,
+           {"settled": which2, "stack": st2, "raiseCount": state2.get("raiseCount"), "zips": zips(d)})
 
 
-def dump_row(r, tag, nonce, choice):
-    d = r.d = make_user_dir("crash_reporter_" + tag)
+def row_marker_always(r):
+    """Always send: no window; the zip goes to the relay; the corner notice says it was reported"""
+    d = r.d = make_user_dir("crash_reporter_marker_always", options={"coopAutoReport": 1})
+    plant_marker(d, MARKER_TS, MARKER_EXC)
+    with MockRelay() as relay:
+        g, which = r.boot("reporter-marker_always", d, relay.url)
+        reqs = relay.wait(1)
+        zs = wait_zip(d)
+        st = stack(g)
+        r.cell("MARKER_ALWAYS-menu", "top %s, no %s; one request at the relay; one zip" % (MENU, WINDOW),
+               which == "menu" and WINDOW not in st and len(reqs) == 1 and len(zs) == 1,
+               {"settled": which, "stack": st, "requests": len(reqs), "zips": zs})
+        ok, ev = upload_ok(reqs[0], zs[0]) if len(reqs) == 1 and len(zs) == 1 else (False, {"requests": len(reqs)})
+        r.cell("MARKER_ALWAYS-upload", "POST /report: X-Report-Kind crash, an X-Game-Version, application/zip, no "
+               "X-Report-Id, the body = the zip's bytes", ok, ev)
+        n = wait_notice(g, [NOTICE_SENT, NOTICE_CLICK])
+        r.cell("MARKER_ALWAYS-notice", "the corner notice: %r, %r" % (NOTICE_SENT, NOTICE_CLICK),
+               n.get("visible") and n.get("lines") == [NOTICE_SENT, NOTICE_CLICK], n)
+
+
+def row_dump_never(r):
+    """Never send: no window, nothing sent, the notice "Crash detected"; its click opens the window; SEND ONCE sends"""
+    d = r.d = make_user_dir("crash_reporter_dump_never", options={"coopAutoReport": 2})
     r.ev["ledger seen at plant"] = write_ledger(d)
-    dmp, log = fab_crashlog(nonce)
+    dmp, log = fab_crashlog(99011)
     r.pair, name = (dmp, log), os.path.basename(dmp)
     r.own = {name, os.path.basename(log)}
     dbytes, lbytes = read_bytes(dmp), read_bytes(log)
-    g, which = r.boot("reporter-" + tag, d)
-    rid = tag.upper()
-    if not r.prompt(g, which, rid + "-prompt"):
-        return
-    pe = press(g, choice, PROMPT)
-    r.ev["presses"].append(pe)
-    led = r.ev["ledger"] = ledger(d)
-    sn = led.get("seen") if isinstance(led, dict) else None
-    if choice == "BUNDLE":
+    with MockRelay() as relay:
+        g, which = r.boot("reporter-dump_never", d, relay.url)
         zs = wait_zip(d)
+        n = wait_notice(g, [NOTICE_CRASH, NOTICE_CLICK])
+        st = stack(g)
+        r.cell("DUMP_NEVER-menu", "top %s, no %s; nothing sent" % (MENU, WINDOW),
+               which == "menu" and WINDOW not in st and relay.count() == 0,
+               {"settled": which, "stack": st, "requests": relay.count()})
         z = zip_read(zs[0]) if len(zs) == 1 else {}
         r.ev["zip"] = ev_zip(z)
-        ok = len(zs) == 1 and zip_ok(z, ("crash-info.json", "crash.dmp", "crash-log.txt", "openxcom.log"), dbytes, "veh-crashlog",
-                                     {"log": z.get("crash-log.txt") == lbytes})
-        r.cell("DUMP_BUNDLE-zip", "BUNDLE: exactly one zip holding crash-info.json, crash.dmp, crash-log.txt (= the "
-               "fabricated pair's bytes), openxcom.log; source veh-crashlog", ok, {"press": pe, "zips": zs})
-        r.cell("DUMP_BUNDLE-seen", "%s in crash-seen.json seen" % name, isinstance(sn, list) and name in sn,
+        ok = len(zs) == 1 and zip_ok(z, ("crash-info.json", "crash.dmp", "crash-log.txt", "openxcom.log"), dbytes,
+                                     "veh-crashlog", {"log": z.get("crash-log.txt") == lbytes})
+        r.cell("DUMP_NEVER-zip", "exactly one zip holding crash-info.json, crash.dmp, crash-log.txt (= the fabricated "
+               "pair's bytes), openxcom.log; source veh-crashlog", ok, {"zips": zs})
+        led = ledger(d)
+        sn = led.get("seen") if isinstance(led, dict) else None
+        r.cell("DUMP_NEVER-seen", "%s in crash-seen.json seen" % name, isinstance(sn, list) and name in sn,
                {"seen has it": bool(sn) and name in sn})
-        r.notice(g, "DUMP_BUNDLE-notice", [npath(p) for p in zs])
-        return
-    zs = zips(d)
-    seen = {"press": pe, "zips": zs, "in seen": isinstance(sn, list) and name in sn}
-    if choice == "NOT NOW":
-        r.cell("DUMP_NOT_NOW-keep", "NOT NOW: top %s; no zip; %s NOT in seen" % (MENU, name),
-               pe.get("top") == MENU and not zs and isinstance(sn, list) and name not in sn, seen)
-    else:
-        r.cell("DUMP_NEVER-drop", "NEVER: top %s; no zip; %s in seen" % (MENU, name),
-               pe.get("top") == MENU and not zs and isinstance(sn, list) and name in sn, seen)
-    r.shut(g)
-    g2, which2 = r.boot("reporter-%s-2" % tag, d)
-    if choice == "NOT NOW":
-        r.cell("DUMP_NOT_NOW-again", "relaunch of the same folder settles on %s (asked again)" % PROMPT,
-               which2 == "prompt", {"settled": which2})
-    else:
-        r.cell("DUMP_NEVER-again", "relaunch of the same folder settles on %s (no prompt)" % MENU,
-               which2 == "menu", {"settled": which2})
+        r.cell("DUMP_NEVER-notice", "the corner notice: %r, %r" % (NOTICE_CRASH, NOTICE_CLICK),
+               n.get("visible") and n.get("lines") == [NOTICE_CRASH, NOTICE_CLICK], n)
+        click = q(g, {"cmd": "report_click_notice"})
+        t0 = time.time()
+        while time.time() - t0 < W_LEAVE and lw(g)[0] != WINDOW:
+            time.sleep(POLL)
+        r.ev["click"] = click
+        if not r.window(g, "window" if lw(g)[0] == WINDOW else "menu", "DUMP_NEVER-window", [npath(p) for p in zs],
+                        NOT_SENT, "NEVER SEND", ANSWERED_BUTTONS):
+            return
+        pe = press(g, "SEND ONCE", WINDOW)
+        r.ev["presses"].append(pe)
+        reqs = relay.wait(1)
+        n2 = wait_notice(g, [NOTICE_SENT_ONCE, NOTICE_CLICK])
+        ok, ev = upload_ok(reqs[0], zs[0]) if len(reqs) == 1 and len(zs) == 1 else (False, {"requests": len(reqs)})
+        mode = rs(g).get("mode")
+        r.cell("DUMP_NEVER-send_once", "SEND ONCE: top %s; one request (as MARKER_ALWAYS-upload); the notice %r; the "
+               "setting still Never (2)" % (MENU, NOTICE_SENT_ONCE),
+               pe.get("top") == MENU and ok and n2.get("lines") == [NOTICE_SENT_ONCE, NOTICE_CLICK] and mode == 2,
+               {"press": pe, "upload": ev, "notice": n2, "mode": mode})
+        r.shut(g)
+        g2, which2 = r.boot("reporter-dump_never-2", d, relay.url)
+        time.sleep(1.0)
+        state2 = rs(g2)
+        r.cell("DUMP_NEVER-again", "relaunch settles on %s: no report raised, no new request, still one zip" % MENU,
+               which2 == "menu" and state2.get("raiseCount") == 0 and relay.count() == 1 and len(zips(d)) == 1,
+               {"settled": which2, "raiseCount": state2.get("raiseCount"), "requests": relay.count(), "zips": zips(d)})
+
+
+def row_dump_failed(r):
+    """Always send, the relay answers 500: the notice asks for a manual report"""
+    d = r.d = make_user_dir("crash_reporter_dump_failed", options={"coopAutoReport": 1})
+    r.ev["ledger seen at plant"] = write_ledger(d)
+    dmp, log = fab_crashlog(99012)
+    r.pair, name = (dmp, log), os.path.basename(dmp)
+    r.own = {name, os.path.basename(log)}
+    with MockRelay(status=500) as relay:
+        g, which = r.boot("reporter-dump_failed", d, relay.url)
+        reqs = relay.wait(1)
+        n = wait_notice(g, [NOTICE_CRASH, NOTICE_FAILED, NOTICE_CLICK])
+        r.cell("DUMP_FAILED-notice", "top %s; one request (answered 500); the notice %r, %r, %r"
+               % (MENU, NOTICE_CRASH, NOTICE_FAILED, NOTICE_CLICK),
+               which == "menu" and len(reqs) == 1 and n.get("lines") == [NOTICE_CRASH, NOTICE_FAILED, NOTICE_CLICK],
+               {"settled": which, "requests": len(reqs), "notice": n})
 
 
 def capture(g, d):
@@ -503,19 +574,13 @@ def run_row(rid, cells, fn):
 
 ROWS = (
     ("NO_CRASH", ["NO_CRASH-menu", "NO_CRASH-ledger", "NO_CRASH-crash"], row_no_crash),
-    ("MARKER_BUNDLE", ["MARKER_BUNDLE-prompt", "MARKER_BUNDLE-zip", "MARKER_BUNDLE-marker", "MARKER_BUNDLE-notice",
-                       "MARKER_BUNDLE-crash"], lambda r: marker_row(r, "marker_bundle", "BUNDLE")),
-    ("MARKER_NOT_NOW", ["MARKER_NOT_NOW-prompt", "MARKER_NOT_NOW-keep", "MARKER_NOT_NOW-crash"],
-     lambda r: marker_row(r, "marker_not_now", "NOT NOW")),
-    ("MARKER_NEVER", ["MARKER_NEVER-prompt", "MARKER_NEVER-drop", "MARKER_NEVER-again", "MARKER_NEVER-crash"],
-     lambda r: marker_row(r, "marker_never", "NEVER")),
-    ("DUMP_BUNDLE", ["DUMP_BUNDLE-prompt", "DUMP_BUNDLE-zip", "DUMP_BUNDLE-seen", "DUMP_BUNDLE-notice",
-                     "DUMP_BUNDLE-crash"],
-     lambda r: dump_row(r, "dump_bundle", 99001, "BUNDLE")),
-    ("DUMP_NOT_NOW", ["DUMP_NOT_NOW-prompt", "DUMP_NOT_NOW-keep", "DUMP_NOT_NOW-again", "DUMP_NOT_NOW-crash"],
-     lambda r: dump_row(r, "dump_not_now", 99010, "NOT NOW")),
-    ("DUMP_NEVER", ["DUMP_NEVER-prompt", "DUMP_NEVER-drop", "DUMP_NEVER-again", "DUMP_NEVER-crash"],
-     lambda r: dump_row(r, "dump_never", 99011, "NEVER")),
+    ("MARKER_ASK", ["MARKER_ASK-window", "MARKER_ASK-zip", "MARKER_ASK-marker", "MARKER_ASK-dont", "MARKER_ASK-again",
+                    "MARKER_ASK-crash"], row_marker_ask),
+    ("MARKER_ALWAYS", ["MARKER_ALWAYS-menu", "MARKER_ALWAYS-upload", "MARKER_ALWAYS-notice", "MARKER_ALWAYS-crash"],
+     row_marker_always),
+    ("DUMP_NEVER", ["DUMP_NEVER-menu", "DUMP_NEVER-zip", "DUMP_NEVER-seen", "DUMP_NEVER-notice", "DUMP_NEVER-window",
+                    "DUMP_NEVER-send_once", "DUMP_NEVER-again", "DUMP_NEVER-crash"], row_dump_never),
+    ("DUMP_FAILED", ["DUMP_FAILED-notice", "DUMP_FAILED-crash"], row_dump_failed),
 )
 
 

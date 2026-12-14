@@ -112,7 +112,7 @@ def make_save():
 
 def dismiss_transition_ui(machine):
     current_top = top(machine)
-    if current_top == "CoopDesyncNoticeState":
+    if current_top == "CoopReportState":
         machine.ok({"cmd": "dismiss_popup"})
     elif current_top == "NextTurnState":
         machine.ok({"cmd": "close_nextturn"})

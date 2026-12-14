@@ -40,7 +40,7 @@ def main():
             for gc in (host, client):
                 # The stage transfer must not desync: a desync tears the
                 # client's stage down and rejoins it on a second copy.
-                assert not has(gc, "CoopDesyncNoticeState"), (gc.name, states(gc))
+                assert not has(gc, "CoopReportState"), (gc.name, states(gc))
                 if top(gc) == "BriefingState":
                     current = gc.ok({"cmd": "get_state"}).get("states", [])
                     assert sum("BriefingState" in state for state in current) == 1, current

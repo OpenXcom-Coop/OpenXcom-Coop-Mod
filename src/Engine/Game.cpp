@@ -51,6 +51,7 @@
 #include "../CoopMod/SharedEcon.h" // coop: the report context
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/TestServer.h" // coop test automation
+#include "../CoopMod/CoopReport.h" // coop: the corner notice of desync and crash reports
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
@@ -368,6 +369,12 @@ void Game::run()
 					_screen->handle(&action);
 					_cursor->handle(&action);
 					_fpsCounter->handle(&action);
+					// coop: a click on the report corner notice opens the report window (not with the chat open)
+					if (!(_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
+						&& CoopReport::handleNotice(this, &action))
+					{
+						break;
+					}
 					// coop
 					// the release of the key that closed the chat: the screen below never saw its press
 					if (_event.type == SDL_KEYUP && chatClosedByKey != SDLK_UNKNOWN && _event.key.keysym.sym == chatClosedByKey)
@@ -527,6 +534,7 @@ void Game::run()
 			coopThinkCoveredBattle(this); // coop: a covered host battle keeps running the partner's action
 			coopRunDeferredBattleRestart(this); // coop: the battle options' OK rebuilds once the battle is quiet
 			_fpsCounter->think();
+			CoopReport::think(this); // coop: finished report uploads, the corner notice's timer
 			if (Options::FPS > 0 && !(Options::useOpenGL && Options::vSyncForOpenGL))
 			{
 				// Update our FPS delay time based on the time of the last draw.
@@ -556,6 +564,7 @@ void Game::run()
 				{
 					(*i)->blit();
 				}
+				CoopReport::drawNotice(this, _screen->getSurface()); // coop: over every screen, under the cursor
 				_fpsCounter->blit(_screen->getSurface());
 				_cursor->blit(_screen->getSurface());
 

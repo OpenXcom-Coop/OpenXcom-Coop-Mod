@@ -7,6 +7,7 @@
 
 const KINDS = {
 	desync: "Desync report",
+	"campaign-desync": "Campaign desync report",
 	crash: "Crash report",
 	bug: "Bug report",
 };
@@ -17,6 +18,8 @@ const FILE_TYPES = {
 };
 
 const VERSION_RE = /^[0-9A-Za-z._+-]{1,40}$/;
+// The desync's id: both players' reports of one desync carry the same one.
+const REPORT_ID_RE = /^[0-9a-f]{8,32}$/;
 
 function reply(status, text, extraHeaders) {
 	return new Response(text ? text + "\n" : null, {
@@ -45,7 +48,7 @@ export default {
 		}
 
 		const kind = (request.headers.get("X-Report-Kind") || "").toLowerCase();
-		if (!KINDS[kind]) return reply(400, "X-Report-Kind must be desync, crash or bug");
+		if (!Object.hasOwn(KINDS, kind)) return reply(400, "X-Report-Kind must be desync, campaign-desync, crash or bug");
 
 		const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
 		const ext = FILE_TYPES[contentType];
@@ -60,12 +63,14 @@ export default {
 
 		const rawVersion = request.headers.get("X-Game-Version") || "";
 		const version = VERSION_RE.test(rawVersion) ? rawVersion : "unknown";
-		const filename = `${kind}-${version}-${timestamp()}.${ext}`;
+		const rawId = (request.headers.get("X-Report-Id") || "").toLowerCase();
+		const reportId = REPORT_ID_RE.test(rawId) ? rawId : "";
+		const filename = `${kind}-${version}-${timestamp()}${reportId ? "-" + reportId : ""}.${ext}`;
 
 		// Discord multipart message: one JSON part for the text, one file part.
 		// Mentions are switched off so a report can never ping anyone.
 		const payload = JSON.stringify({
-			content: `**${KINDS[kind]}** from version \`${version}\``,
+			content: `**${KINDS[kind]}** from version \`${version}\`` + (reportId ? `, desync id \`${reportId}\`` : ""),
 			allowed_mentions: { parse: [] },
 			attachments: [{ id: 0, filename }],
 		});
