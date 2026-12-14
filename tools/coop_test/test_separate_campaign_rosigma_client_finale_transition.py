@@ -10,7 +10,7 @@ import shared_fixture
 from test_separate_campaign_three_month_factions import (
     MOD_40K, MOD_ROSIGMA, require_mods)
 from test_separate_campaign_rosigma_faction_finales import (
-    prepare_faction_force, start_finale, top, has,
+    prepare_faction_force, start_finale, top, has, states,
 )
 
 
@@ -38,8 +38,9 @@ def main():
         client_briefing_closed = False
         while time.time() < deadline:
             for gc in (host, client):
-                if top(gc) == "CoopDesyncNoticeState":
-                    gc.ok({"cmd": "dismiss_popup"})
+                # The stage transfer must not desync: a desync tears the
+                # client's stage down and rejoins it on a second copy.
+                assert not has(gc, "CoopDesyncNoticeState"), (gc.name, states(gc))
                 if top(gc) == "BriefingState":
                     current = gc.ok({"cmd": "get_state"}).get("states", [])
                     assert sum("BriefingState" in state for state in current) == 1, current
@@ -57,7 +58,10 @@ def main():
                         time.sleep(.5)
                         after = client.ok({"cmd": "get_state"}).get("states", [])
                         assert not any("BriefingState" in state for state in after), after
-                        assert not any("InventoryState" in state for state in after), after
+                        # Every stage opens each player's pre-battle equip
+                        # screen after its briefing, so the client may be on
+                        # it here, but only once.
+                        assert sum("InventoryState" in state for state in after) <= 1, after
                 if has(gc, "InventoryState"):
                     gc.ok({"cmd": "battle_inventory", "action": "ok"})
                 if gc is host and top(gc) == "NextTurnState":
