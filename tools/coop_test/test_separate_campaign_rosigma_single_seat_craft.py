@@ -28,13 +28,28 @@ def main():
     js = shared_fixture.bring_up(
         "sep_rosigma_single_seat_craft", (49050, 49051, 48350),
         mods=(MOD_40K, MOD_ROSIGMA), campaign_mode="coop",
-        # Experienced is ROSIGMA's Chamber/Inquisition faction. Its starting
-        # base contains the one-seat STR_XIPHON_GK and compatible pilots.
+        # Experienced is ROSIGMA's Chamber faction. Its one-seat STR_XIPHON_GK
+        # is no longer in the starting base (ROSIGMA 3.3 ships it with
+        # "crafts: []" and "randomSoldiers: {}" and delivers the Xiphon and its
+        # STR_GK_LV1 crew through a start event), so the test gives the base
+        # that craft and one of those soldiers itself when none is there.
         host_difficulty=1, client_difficulty=1, transport="tcp")
     host, client = js.host, js.client
     try:
+        if not any(s["owner"] == 0 for s in soldiers(host, "HostBase")):
+            spawned = [gc.ok({"cmd": "spawn_soldier", "base": "HostBase",
+                              "type": "STR_GK_LV1", "owner": 0})
+                       for gc in (host, client)]
+            assert len({r["soldier_id"] for r in spawned}) == 1, spawned
         host_base = next(b for b in host.ok({"cmd": "geo_state"})["bases"]
                          if b["name"] == "HostBase")
+        if not host_base["crafts"]:
+            spawned = [gc.ok({"cmd": "spawn_craft", "base": "HostBase",
+                              "type": "STR_XIPHON_GK", "weapon": "STR_NONE"})
+                       for gc in (host, client)]
+            assert len({r["craft_id"] for r in spawned}) == 1, spawned
+            host_base = next(b for b in host.ok({"cmd": "geo_state"})["bases"]
+                             if b["name"] == "HostBase")
         craft_id = None
         for craft in host_base["crafts"]:
             state = craft_screen(host, "HostBase", craft["id"])
