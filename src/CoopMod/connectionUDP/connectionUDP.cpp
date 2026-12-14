@@ -1020,9 +1020,15 @@ void connectionUDP::expireOldState(uint64_t now)
             ++it;
     }
 
-    if (_hasPeer && _lastRxMs != 0 && now - _lastRxMs > 15000)
+    // coop: a partner the rendezvous server paired with us (its address is known from the start) that has sent
+    // nothing since the transport started is gone too: its game never reached us. Without this a host waited on
+    // that partner forever, and the server refused every later join to the used room as "room locked". A direct
+    // LAN host starts with no partner address and keeps waiting for its first joiner.
+    const bool pairedPeerNeverArrived = !_hasPeer && !_cfg.remoteHost.empty() && _cfg.remotePort != 0;
+    if ((_hasPeer || pairedPeerNeverArrived) && _lastRxMs != 0 && now - _lastRxMs > 15000)
     {
-        // The peer was previously authenticated, but then no authenticated UDP
+        // The peer was previously authenticated (or paired and never heard
+        // from, above), but then no authenticated UDP
         // packet was received for too long. This usually means the remote
         // player force-closed the game or lost network connectivity and cannot
         // send the normal F_CLOSE packet.
