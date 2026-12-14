@@ -112,6 +112,8 @@ class DirectConnect : public State
 	void btnCancelClick(Action *action);
 	void joinTCPGame(Action *action);
 	void cbxNetworkProtocolChange(Action* action);
+	/// Test hook: fill the address and port, pick TCP or UDP, then press JOIN.
+	void testJoinWithFields(const std::string& ip, const std::string& port, bool udp);
 };
 
 }

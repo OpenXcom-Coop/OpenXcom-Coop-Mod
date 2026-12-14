@@ -168,7 +168,7 @@ CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(EXE)), "crashlogs", "s%
 # bound port, and the join commands that must reuse it. cmd() bridges the two,
 # keyed on the (now inert) port literal the test passes to both sides.
 _COOP_HOST_CMDS = frozenset(("host_tcp", "host_udp", "host_menu_host"))
-_COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp"))
+_COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp", "direct_connect_join"))
 # {rendezvous_key -> actual ephemeral coop port}. Process-global: a test's host
 # and client GameClients share it; run_parallel gives each test its own process,
 # so keys never cross runs. Distinct live pairs must use distinct keys (the same
