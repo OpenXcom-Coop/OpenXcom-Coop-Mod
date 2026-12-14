@@ -89,6 +89,13 @@ import session
 # separately below and do not depend on this count.
 REVEAL_SEQS_AT_T0 = 6
 
+# The battle's map seed, set before the battle is generated. The count above depends on the map: on about one
+# rolled map in twelve the host sends one more `sync` when the battle starts (seq 7). On the map where that was
+# traced, two soldiers saw an alien at entry and the sync carried that sight. Measured, the same on every boot
+# of a seed: seeds 1-10 and 12 give 6, seed 11 gives 7. Replacement rule: the lowest seed whose count at t=0
+# is REVEAL_SEQS_AT_T0 on three boots.
+MAP_SEED = 1
+
 
 def top_state(gc):
     st = [s.replace("class OpenXcom::", "") for s in session.states(gc)]
@@ -145,6 +152,7 @@ def main():
         assert top_state(host) == "NewBattleState", \
             f"host should land on the NEW BATTLE setup screen, stack={session.states(host)}"
 
+        host.ok({"cmd": "set_seed", "seed": MAP_SEED})
         host.ok({"cmd": "newbattle_ok"})
 
         # The coop blob snapshot and the battle_offer go out at PREPARE
