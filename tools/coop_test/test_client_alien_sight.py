@@ -17,6 +17,9 @@ Rows, in order (every row runs after a failure); a cell's name is <row>-<cell>:
   alien_walks_into_view    alien_cycle(SEED_WALK_IN): A walks into V's view during the alien turn; HOLD with the
       client's player-side turn screen left up. pre (A on A_START, vis false on both, client hiddenMovementShown true
       in every side-0 sample, the walk is IN_PATH, >= 3 path samples), walk (here(client) true in every path sample),
+      side (the host's side_transition evs of the cycle, read from the delta each one carried: >= 2 of them, V sees A
+      on the host at the end of the cycle, and none of them sets A's `visible` false - an alien that stays in view is
+      never sent hidden, so no client read can land on a hidden alien whatever the timing),
       after (end of HOLD: vis and here true on both), list (A in V's visibleUnits on the client exactly as on the
       host, host [A]), close (after the client closes its turn screen, soldier 8 selected: here(client) true).
   client_turn_sees_alien   client turn intent V -> V_TURN_SEE (control). agree (vis and here equal on both and true),
@@ -51,6 +54,7 @@ Run:  python tools/coop_test/test_client_alien_sight.py
 import glob
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -102,7 +106,7 @@ COMBAT_KINDS = ("shot", "hit", "death", "spot")
 CHAIN_KINDS = ("turn", "walk_step", "kneel", "shot", "hit", "explosion", "melee", "psi", "death", "corpse", "spot")
 
 ROWS = (("alien_walks_into_view", ("alien_walks_into_view-pre", "alien_walks_into_view-walk",
-                                   "alien_walks_into_view-after", "alien_walks_into_view-list",
+                                   "alien_walks_into_view-side", "alien_walks_into_view-after", "alien_walks_into_view-list",
                                    "alien_walks_into_view-close", "alien_walks_into_view-common")),
         ("client_turn_sees_alien", ("client_turn_sees_alien-agree", "client_turn_sees_alien-list",
                                     "client_turn_sees_alien-common")),
@@ -181,6 +185,33 @@ def close_screens(gc):
 def evs(gc, seq0):
     return [(e.get("seq"), e.get("kind")) for e in (gc.cmd({"cmd": "event_log", "tail": 300}).get("events") or [])
             if (e.get("seq") or 0) > seq0]
+
+
+_DELTA_LINE = re.compile(r"\[coop-delta\] attached to seq (\d+) kind=side_transition \(\d+ bytes\): (.*)$")
+_UNIT_OBJ = re.compile(r"\{[^{}]*\}")
+
+
+def side_transition_vis(host, seq0, uid=A_ID):
+    """The host's side_transition evs after seq0 as [(seq, vis)]: vis = the `visible` value the ev's delta carried for
+    unit uid (None: not carried). Read from the host's `[coop-delta] attached to seq N kind=side_transition` log
+    line, the delta exactly as the host sent it (the log is appended synchronously)."""
+    out = []
+    with open(os.path.join(host.user_dir, "openxcom.log"), "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = _DELTA_LINE.search(line.rstrip("\r\n"))
+            if not m or int(m.group(1)) <= seq0:
+                continue
+            v = None
+            try:
+                for u in json.loads(m.group(2)).get("units") or []:
+                    if u.get("id") == uid:
+                        v = u.get("vis")
+            except ValueError:  # a line cut at 1500 characters: read the unit's own object
+                for o in _UNIT_OBJ.findall(m.group(2)):
+                    if f'"id":{uid},' in o or f'"id":{uid}}}' in o:
+                        v = False if '"vis":false' in o else True if '"vis":true' in o else None
+            out.append((int(m.group(1)), v))
+    return out
 
 
 def snap(host, client):
@@ -349,6 +380,12 @@ def row_walks_into_view(host, client):
          f"{rec['path']} (want IN_PATH); path samples {len(ps)} (>= {MIN_PATH_SAMPLES})")
     cell("alien_walks_into_view-walk", len(ps) >= MIN_PATH_SAMPLES and all(v is True for v in here_c),
          f"here(client) in {len(ps)} path samples: {here_c} (want all True)")
+    stv = side_transition_vis(host, rec["seq0"])
+    sees_end = ua(post["h"], V_ID).get("sees") or []
+    hidden = [q for q, v in stv if v is False]
+    cell("alien_walks_into_view-side", len(stv) >= 2 and A_ID in sees_end and not hidden,
+         f"host side_transition evs (seq, A visible carried) {stv} (>= 2); V sees on the host at the cycle end "
+         f"{sees_end} (want A); evs that hide A {hidden} (want none)")
     hv, cv = vh_pair(post)
     cell("alien_walks_into_view-after", hv == (True, True) and cv == (True, True),
          f"HOLD end vis/here host {hv} client {cv} (want True)")
