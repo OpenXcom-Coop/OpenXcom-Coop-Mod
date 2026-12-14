@@ -20143,6 +20143,15 @@ void coopEmitSideTransition(SavedBattleGame* save)
 	if (!save || !isCoopBattle() || !coopBattleAuthority().hostSim)
 		return;
 
+	// The new side's first sight pass, run now so this envelope carries what every unit sees after the side change.
+	// SavedBattleGame::endTurn hid every non-player unit and leaves the sight check to BattlescapeGame::endTurn, which
+	// runs it (the same two calls) only after this envelope is out. Sent before that pass, the envelope hid every
+	// alien that stays in view and a later `sight` envelope showed it again, so the second player's machine could draw
+	// a frame with the alien gone. Vanilla's own pass still runs after this one, from the same state plus whatever
+	// checkForCasualties changes in between, so the host's battle ends the side change exactly as before.
+	save->getTileEngine()->calculateLighting(LL_FIRE, TileEngine::invalid, 0, true);
+	save->getTileEngine()->recalculateFOV();
+
 	// FLUSH BOTH REVEAL SETS BEFORE EMITTING: author any
 	// pending hostile-vision bits NOW, so h.revealHostile (below) cannot race
 	// CoopEmit::sendEv()'s own authorHostilePass() call for the SAME
