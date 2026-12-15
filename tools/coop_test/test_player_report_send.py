@@ -40,7 +40,7 @@ Rows and their cells:
   LIMITS (A) on the empty bug draft:
      LIMITS-count  10 PNGs are added; the 11th is refused as full and writes no file
      LIMITS-image  with feedback_image_limit = (draft bytes + the new PNG) - 1 the PNG is refused as too large (the
-                   status text says so); at exactly that sum it is added; feedback_image_limit 0 restores 20,447,232;
+                   status text says so); at exactly that sum it is added; feedback_image_limit 0 restores 6,291,456;
                    feedback_clear empties the draft and deletes its files
   SESSION (A) the pause menu open over the geoscape, a bug draft sent: feedback-info.json's session.screen is
      GeoscapeState (SESSION-screen)
@@ -76,7 +76,7 @@ from report_relay_mock import MockRelay, split_feedback  # noqa: E402
 
 POLL, W_BOOT, W_STEP, W_SEND, W_QUIET = 0.25, 60.0, 15.0, 20.0, 2.0
 RACE_DELAY = 4.0
-IMAGE_LIMIT = 20447232
+IMAGE_LIMIT = 6291456
 MENU, GEO, PAUSE = "MainMenuState", "GeoscapeState", "PauseState"
 SENT_TEXT = "Thank you for your report!"                                    # STR_COOP_FEEDBACK_THANKS_BUG
 FAILED_TEXT = "Could not send: %s. Your report is kept, so you can try again later."  # STR_COOP_FEEDBACK_FAILED

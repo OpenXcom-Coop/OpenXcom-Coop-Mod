@@ -49,9 +49,9 @@ const std::size_t MAX_SHOTS = 10;
 /// The longest description and contact, in Unicode code points (the relay refuses longer ones).
 const std::size_t MAX_DESCRIPTION = 4000;
 const std::size_t MAX_CONTACT = 100;
-/// The most bytes the screenshots of one report may take together. The report zip holds a copy of each and must
-/// stay within the relay's 20 MiB per file, so this is 20 MiB less 512 KiB for the rest of the zip.
-const long long IMAGE_LIMIT_BYTES = 20447232;
+/// The most bytes the screenshots of one report may take together (6 MiB). The report relay refuses more (its
+/// FEEDBACK_MAX_IMAGE_BYTES). Ten screenshots of a 3840x2160 screen take about 3.6 MB.
+const long long IMAGE_LIMIT_BYTES = 6291456;
 
 struct Shot
 {

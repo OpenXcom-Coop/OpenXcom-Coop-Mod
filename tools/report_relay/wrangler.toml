@@ -8,9 +8,9 @@ workers_dev = true
 # 20 MiB per file through a webhook (tested December 2026).
 MAX_UPLOAD_BYTES = "20971520"
 # Largest total of the screenshots in one bug report or feature request, in
-# bytes. They all go in one Discord message, and Discord documents 25 MiB
-# as the largest message.
-FEEDBACK_MAX_IMAGE_BYTES = "26214400"
+# bytes (6 MiB, the same limit the game applies). It keeps the CPU time the
+# relay spends on one report low for the free Workers plan.
+FEEDBACK_MAX_IMAGE_BYTES = "6291456"
 
 # Reports allowed per player IP address per minute.
 [[ratelimits]]
