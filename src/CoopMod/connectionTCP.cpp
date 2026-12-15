@@ -38807,12 +38807,18 @@ void connectionTCP::updateCoopTask()
 			// the start-of-game maintenance) fires; copying the host's 0 first skipped
 			// that block on the client. A PvP alien side has no base, never runs it, and
 			// keeps following the host.
+			// coop: the other way round, a world that has started never goes back to -1. The host's -1 comes from a
+			// heartbeat sent before its own run-once block: a click that closes the base naming screens lets the
+			// geoscape think() once before its init(). On a SHARED replica that -1 outlived the host's later 0 (the
+			// rule above keeps a -1), and the replica's init() ran the block again and charged the first base twice.
+			const bool hostWorldUnstarted = connectionTCP::monthsPassed == -1 && _game->getSavedGame()->getMonthsPassed() >= 0;
 			if (!(_game->getSavedGame()->getMonthsPassed() == -1 && connectionTCP::monthsPassed >= 0
-				&& !connectionTCP::no_bases))
+				&& !connectionTCP::no_bases) && !hostWorldUnstarted)
 			{
 				_game->getSavedGame()->setMonthsPassed(connectionTCP::monthsPassed);
 			}
-			_game->getSavedGame()->setDaysPassed(connectionTCP::daysPassed);
+			if (!hostWorldUnstarted)
+				_game->getSavedGame()->setDaysPassed(connectionTCP::daysPassed);
 
 		}
 
