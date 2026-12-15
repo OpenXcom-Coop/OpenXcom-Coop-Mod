@@ -577,9 +577,7 @@ void Game::run()
 				{
 					(*i)->blit();
 				}
-				CoopFeedback::captureShot(this, _screen->getSurface()); // coop: the screens alone, before anything is drawn over them
 				CoopReport::drawNotice(this, _screen->getSurface()); // coop: over every screen, under the cursor
-				CoopFeedback::drawShotMode(this, _screen->getSurface()); // coop: screenshot mode's red frame and reminder
 				_fpsCounter->blit(_screen->getSurface());
 				_cursor->blit(_screen->getSurface());
 
@@ -593,6 +591,11 @@ void Game::run()
 					_tcpConnection->getChatMenu()->drawMiniChat(_screen->getSurface());
 
 				}
+
+				// coop: a screenshot for a report holds everything the player sees; screenshot mode's red frame and
+				// reminder go over it afterwards
+				CoopFeedback::captureShot(this, _screen->getSurface());
+				CoopFeedback::drawShotMode(this, _screen->getSurface());
 
 				_screen->flip();
 			}

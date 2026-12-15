@@ -272,8 +272,7 @@ void buildNotice(Game* game, SDL_Surface* screen)
 		nl.text->setWordWrap(true);
 		nl.text->setText(line.first);
 		nl.text->draw();
-		for (int i = 0; i < 4; ++i)
-			widest = std::max(widest, nl.text->getTextWidth(i));
+		widest = std::max(widest, nl.text->getTextWidth(-1)); // the widest of the lines its word wrap made
 		switch (line.second)
 		{
 		case 1: nl.color = SDL_MapRGB(screen->format, 255, 190, 70); break;

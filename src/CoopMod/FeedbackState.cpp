@@ -380,8 +380,12 @@ public:
 		_txtMessage->setAlign(ALIGN_CENTER);
 		_txtMessage->setVerticalAlign(ALIGN_MIDDLE);
 		_txtMessage->setWordWrap(true);
-		_txtMessage->setText(phase == Phase::Message ? message
-			: std::string(tr(phase == Phase::Preparing ? "STR_COOP_FEEDBACK_PREPARING" : "STR_COOP_FEEDBACK_SENDING")));
+		if (phase == Phase::Message)
+			_txtMessage->setText(message);
+		else if (phase == Phase::Done)
+			_txtMessage->setText(CoopFeedback::statusText(kind, _game->getLanguage()));
+		else
+			_txtMessage->setText(tr(phase == Phase::Preparing ? "STR_COOP_FEEDBACK_PREPARING" : "STR_COOP_FEEDBACK_SENDING"));
 		_btnAction->setText(phase == Phase::Message ? tr("STR_OK") : tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
 		_btnAction->onMouseClick((ActionHandler)&FeedbackDialogState::btnActionClick);
 		_btnAction->onKeyboardPress((ActionHandler)&FeedbackDialogState::btnActionClick, Options::keyCancel);
@@ -1069,21 +1073,55 @@ void FeedbackState::open(Game *game, CoopFeedback::Kind kind)
 
 // ---- lifting the form over a window that closes under it ---------------------------------------------------------
 
-FeedbackLift::FeedbackLift(Game *game, const std::function<bool(State *)> &under) : _game(game), _lifted(false),
-	_kind(CoopFeedback::Kind::Bug)
+size_t FeedbackLift::blockSize(Game *game)
 {
-	if (!game || game->getStates().size() < 2)
+	if (!game)
+		return 0;
+	// the form screens from the top down; the block ends at the lowest form among them
+	const std::list<State *> &states = game->getStates();
+	size_t run = 0, block = 0;
+	for (auto it = states.rbegin(); it != states.rend() && FeedbackState::isFormScreen(*it); ++it)
+	{
+		++run;
+		if (dynamic_cast<FeedbackState *>(*it) != nullptr)
+			block = run;
+	}
+	return block;
+}
+
+FeedbackLift::FeedbackLift(Game *game, const std::function<bool(State *)> &under) : _game(game), _lifted(false)
+{
+	const size_t block = blockSize(game);
+	if (block == 0 || game->getStates().size() <= block)
 		return;
-	FeedbackState *form = dynamic_cast<FeedbackState *>(game->getStates().back());
-	if (!form || form->_closing)
-		return;
-	State *below = *std::next(game->getStates().rbegin());
+	const std::list<State *> &states = game->getStates();
+	auto first = std::prev(states.end(), (std::ptrdiff_t)block);
+	for (auto it = first; it != states.end(); ++it)
+	{
+		FeedbackState *form = dynamic_cast<FeedbackState *>(*it);
+		if (form && form->_closing)
+			return;
+	}
+	State *below = *std::prev(first);
 	if (under && !under(below))
 		return;
-	_kind = form->getKind();
-	form->_closing = true;
-	CoopFeedback::saveDraft(_kind);
-	game->popState();
+	for (auto it = first; it != states.end(); ++it)
+	{
+		if (FeedbackState *form = dynamic_cast<FeedbackState *>(*it))
+		{
+			_reopen.push_back({true, form->getKind(), 0});
+			form->_closing = true;
+			CoopFeedback::saveDraft(form->getKind());
+		}
+		else if (FeedbackDialogState *dialog = dynamic_cast<FeedbackDialogState *>(*it))
+		{
+			if (dialog->_phase != FeedbackDialogState::Phase::Message)
+				_reopen.push_back({false, dialog->_kind, (int)dialog->_phase});
+			dialog->_closing = true;
+		}
+	}
+	for (size_t i = 0; i < block; ++i)
+		game->popState();
 	_lifted = true;
 	Log(LOG_INFO) << "[coop-feedback] form closed while " << bareName(below) << " under it closes";
 }
@@ -1092,7 +1130,23 @@ FeedbackLift::~FeedbackLift()
 {
 	if (!_lifted)
 		return;
-	_game->pushState(new FeedbackState(_kind));
+	FeedbackState *form = nullptr;
+	for (const Reopen &r : _reopen)
+	{
+		if (r.form)
+		{
+			form = new FeedbackState(r.kind);
+			_game->pushState(form);
+		}
+		else if (form)
+		{
+			// the send goes on under the lift: the dialog shows where it is now
+			FeedbackDialogState::Phase phase = (FeedbackDialogState::Phase)r.phase;
+			if (phase != FeedbackDialogState::Phase::Preparing)
+				phase = CoopFeedback::isSending(r.kind) ? FeedbackDialogState::Phase::Sending : FeedbackDialogState::Phase::Done;
+			_game->pushState(new FeedbackDialogState(form, form->_paletteSource, r.kind, phase, ""));
+		}
+	}
 	Log(LOG_INFO) << "[coop-feedback] form opened again on top";
 }
 

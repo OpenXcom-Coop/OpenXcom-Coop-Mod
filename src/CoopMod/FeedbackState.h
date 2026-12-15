@@ -156,10 +156,13 @@ private:
  * The player can open the form over any screen, a co-op dialog included. Some co-op messages close a dialog only when
  * it is the top screen ("Saving...", "Connecting...", a hold, the wait for the second player), some close the popups
  * that hold a deleted base or craft, and some dialogs close the screen under them as they are built. With the form on
- * top, those would leave the dialog up or close the form in its place. A lift closes a form that is on top when the
- * screen right under it is one @a under accepts (any screen when @a under is empty), so the code that follows sees the
- * screens as they would be without the form; when the lift ends, the form opens again on top with its draft (the
- * description has the keyboard, the caret at the end of the text). A dialog pushed after that goes over the form.
+ * top, those would leave the dialog up or close the form in its place. The form and the dialogs it opened over itself
+ * (the CLEAR question, a message, a send's progress) count as one block. A lift closes that block when it is on top and
+ * the screen right under it is one @a under accepts (any screen when @a under is empty), so the code that follows sees
+ * the screens as they would be without the form; when the lift ends, the form opens again on top with its draft (the
+ * description has the keyboard, the caret at the end of the text), and a send's progress dialog with it, showing where
+ * the send is now (the send itself never stops). The CLEAR question and a message do not come back: nothing was done
+ * by them yet. A dialog pushed after that goes over the form.
  */
 class FeedbackLift
 {
@@ -173,10 +176,19 @@ public:
 	bool lifted() const { return _lifted; }
 	/// Pops the top screen as if no report form were over it: a form on top closes first and opens again after the pop.
 	static void popUnderForm(Game *game);
+	/// How many screens at the top of the stack are a report form and the dialogs over it; 0 when the top is not.
+	static size_t blockSize(Game *game);
 private:
+	/// A screen the lift closed and opens again: a form, or a send's progress dialog over the form before it.
+	struct Reopen
+	{
+		bool form;
+		CoopFeedback::Kind kind;
+		int phase;
+	};
 	Game *_game;
 	bool _lifted;
-	CoopFeedback::Kind _kind;
+	std::vector<Reopen> _reopen; ///< bottom to top
 };
 
 }

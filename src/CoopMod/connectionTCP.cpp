@@ -41543,12 +41543,12 @@ bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // c
 	}
 	if (lowest == states.size())
 		return true;
+	const size_t formAt = states.size() - FeedbackLift::blockSize(game); // the player's report form and its dialogs on top close with them
 	index = 0;
 	for (State* st : states)
 	{
 		std::vector<Target*> held;
-		if (index >= lowest && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held) // coop
-			&& !(index + 1 == states.size() && dynamic_cast<FeedbackState*>(st) != nullptr)) // the player's report form on top closes with them
+		if (index >= lowest && index < formAt && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held)) // coop
 			return false; // a screen that is not such a popup sits above it: leave the stack as it is
 		++index;
 	}

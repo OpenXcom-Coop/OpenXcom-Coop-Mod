@@ -39,6 +39,7 @@
 #include "../Engine/Screen.h"
 #include "../Engine/State.h"
 #include "../Engine/Unicode.h"
+#include "../Interface/Cursor.h"
 #include "../Interface/Text.h"
 #include "../Menu/PauseState.h"
 #include "../Mod/Mod.h"
@@ -109,6 +110,8 @@ struct ShotMode
 	int linesWidth = 0;
 	SDLKey linesKey = SDLK_UNKNOWN;
 	Language *linesLang = nullptr;
+	SDL_Rect linesRect = {0, 0, 0, 0}; ///< the lines' letters on the frame, 2 pixels larger on every side
+	bool reminderShown = false;        ///< the last frame drew the lines (the mouse was not on them)
 };
 
 ShotMode g_mode;
@@ -730,6 +733,36 @@ void clearShotLines()
 	g_mode.linesWidth = 0;
 	g_mode.linesKey = SDLK_UNKNOWN;
 	g_mode.linesLang = nullptr;
+	g_mode.linesRect = {0, 0, 0, 0};
+	g_mode.reminderShown = false;
+}
+
+/// The box round the letters of a text drawn with color 0 (the font's shades 1-3), from its top-left corner; w 0 when
+/// it has none.
+SDL_Rect letterBox(Text *text)
+{
+	SDL_Rect box = {0, 0, 0, 0};
+	SDL_Surface *s = text->getSurface();
+	if (!s)
+		return box;
+	int x0 = s->w, y0 = s->h, x1 = -1, y1 = -1;
+	for (int y = 0; y < s->h; ++y)
+	{
+		const Uint8 *row = (const Uint8 *)s->pixels + y * s->pitch;
+		for (int x = 0; x < s->w; ++x)
+		{
+			if (row[x] >= 1 && row[x] <= 3)
+			{
+				x0 = std::min(x0, x);
+				x1 = std::max(x1, x);
+				y0 = std::min(y0, y);
+				y1 = std::max(y1, y);
+			}
+		}
+	}
+	if (x1 >= 0)
+		box = {(Sint16)x0, (Sint16)y0, (Uint16)(x1 - x0 + 1), (Uint16)(y1 - y0 + 1)};
+	return box;
 }
 
 /// The frame's pixels as a PNG: an 8-bit frame with @a palette as a palette PNG, a 32-bit frame as a 24-bit RGB PNG.
@@ -924,6 +957,7 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 		const std::string name = keyName(key);
 		const std::string texts[2] = {lang->getString("STR_COOP_FEEDBACK_MODE_TITLE"),
 			lang->getString("STR_COOP_FEEDBACK_MODE_KEYS").arg(name).arg("Shift+" + name)};
+		int x0 = frame->w, y0 = frame->h, x1 = -1, y1 = -1, lineY = 2 + pad;
 		for (const std::string &s : texts)
 		{
 			Text *t = new Text(textW, 40, 0, 0);
@@ -935,13 +969,24 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 			t->setText(s);
 			t->draw();
 			g_mode.lines.push_back(t);
+			const SDL_Rect b = letterBox(t);
+			if (b.w > 0)
+			{
+				x0 = std::min(x0, 2 + pad + b.x);
+				x1 = std::max(x1, 2 + pad + b.x + b.w - 1);
+				y0 = std::min(y0, lineY + b.y);
+				y1 = std::max(y1, lineY + b.y + b.h - 1);
+			}
+			lineY += t->getTextHeight() + 1;
 		}
+		if (x1 >= 0)
+			g_mode.linesRect = {(Sint16)(x0 - 2), (Sint16)(y0 - 2), (Uint16)(x1 - x0 + 5), (Uint16)(y1 - y0 + 5)};
 		g_mode.linesWidth = textW;
 		g_mode.linesKey = key;
 		g_mode.linesLang = lang;
 	}
 	const Uint32 red = SDL_MapRGB(frame->format, 255, 0, 0);
-	const Uint32 dark = SDL_MapRGB(frame->format, 18, 22, 34);
+	const Uint32 outline = SDL_MapRGB(frame->format, 0, 0, 0);
 	// the red frame, 2 pixels round the screen
 	SDL_Rect edges[4] = {
 		{0, 0, (Uint16)frame->w, 2},
@@ -950,18 +995,33 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 		{(Sint16)(frame->w - 2), 0, 2, (Uint16)frame->h}};
 	for (SDL_Rect &r : edges)
 		SDL_FillRect(frame, &r, red);
-	// the reminder on a dark strip along the top edge, as tall as its lines
-	int height = pad;
-	for (Text *t : g_mode.lines)
-		height += t->getTextHeight() + 1;
-	height += pad - 1;
-	SDL_Rect strip = {2, 2, (Uint16)(frame->w - 4), (Uint16)std::min(height, frame->h - 4)};
-	SDL_FillRect(frame, &strip, dark);
-	int y = 2 + pad;
-	for (Text *t : g_mode.lines)
+	// the reminder along the top edge: red letters with a 1-pixel outline in the darkest colour and nothing behind
+	// them, so the screen shows through; not drawn while the mouse is on it, so the player can see what it covers
+	const Cursor *cursor = game->getCursor();
+	const SDL_Rect &r = g_mode.linesRect;
+	g_mode.reminderShown = !(cursor && cursor->getX() >= r.x && cursor->getY() >= r.y && cursor->getX() < r.x + r.w
+		&& cursor->getY() < r.y + r.h);
+	if (!g_mode.reminderShown)
+		return;
+	for (int pass = 0; pass < 2; ++pass)
 	{
-		CoopReport::copyTextFlat(t, frame, 2 + pad, y, red);
-		y += t->getTextHeight() + 1;
+		// every line's outline first, then the letters, so no outline covers a letter of the other line
+		int y = 2 + pad;
+		for (Text *t : g_mode.lines)
+		{
+			if (pass == 0)
+			{
+				for (int dy = -1; dy <= 1; ++dy)
+					for (int dx = -1; dx <= 1; ++dx)
+						if (dx != 0 || dy != 0)
+							CoopReport::copyTextFlat(t, frame, 2 + pad + dx, y + dy, outline);
+			}
+			else
+			{
+				CoopReport::copyTextFlat(t, frame, 2 + pad, y, red);
+			}
+			y += t->getTextHeight() + 1;
+		}
 	}
 }
 
@@ -1136,6 +1196,11 @@ bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &r
 		resp["mode"]["pending"] = g_mode.capturePending;
 		resp["mode"]["reopen"] = g_mode.reopenPending;
 		resp["mode"]["latch"] = (int)g_mode.latch;
+		resp["mode"]["reminder"]["shown"] = g_mode.active && g_mode.reminderShown;
+		resp["mode"]["reminder"]["rect"]["x"] = g_mode.linesRect.x;
+		resp["mode"]["reminder"]["rect"]["y"] = g_mode.linesRect.y;
+		resp["mode"]["reminder"]["rect"]["w"] = g_mode.linesRect.w;
+		resp["mode"]["reminder"]["rect"]["h"] = g_mode.linesRect.h;
 		if (g_mode.last.taken)
 		{
 			const Capture &c = g_mode.last;
