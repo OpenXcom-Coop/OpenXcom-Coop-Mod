@@ -284,6 +284,7 @@
 #include "CoopReport.h" // report_* test hooks
 #include "CoopFeedback.h" // feedback_* test hooks
 #include "CoopTextArea.h" // textarea_* test hooks
+#include "FeedbackIconButton.h" // list_widgets: the pause menu's report buttons
 
 namespace OpenXcom
 {
@@ -16998,6 +16999,23 @@ std::string TestServer::execute(const std::string& line)
 				SDL_PushEvent(&ev);
 				resp["ok"] = true;
 			}
+			else if (kind == "down" || kind == "up")
+			{
+				// coop: TEST-ONLY - one half of a click at window pixel (x, y): "down" presses the mouse button and
+				// keeps it held (a button under it draws pressed), "up" lets it go. Let go over the same control
+				// it is a click; anywhere else the control is released without one. `button` as for "click".
+				const std::string buttonName = req.get("button", "left").asString();
+				const Uint8 button = (buttonName == "right") ? SDL_BUTTON_RIGHT
+					: (buttonName == "middle") ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+				const bool down = kind == "down";
+				ev.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+				ev.button.button = button;
+				ev.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+				ev.button.x = (Uint16)req.get("x", 160).asInt();
+				ev.button.y = (Uint16)req.get("y", 100).asInt();
+				SDL_PushEvent(&ev);
+				resp["ok"] = true;
+			}
 			else if (kind == "modstate")
 			{
 				// latch/clear the modifier ONLY, push no event. The CLEARING
@@ -17072,6 +17090,36 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
+					// pixels read back from the button ('X' where the pixel has that colour), the count of
+					// pixels of that colour in the label's area (inside the button's frame, right of the icon),
+					// and whether the last draw showed the button pressed
+					if (auto* ib = dynamic_cast<FeedbackIconButton*>(s))
+					{
+						const int ix = ib->getIconX(), iy = ib->getIconY(), n = FeedbackIconButton::ICON_SIZE;
+						const Uint8 ic = ib->getIconColor();
+						e["icon"] = ib->getIconName();
+						e["iconRect"]["x"] = ib->getX() + ix;
+						e["iconRect"]["y"] = ib->getY() + iy;
+						e["iconRect"]["w"] = n;
+						e["iconRect"]["h"] = n;
+						e["iconColor"] = (int)ic;
+						Json::Value rows(Json::arrayValue);
+						for (int r = 0; r < n; ++r)
+						{
+							std::string row;
+							for (int c = 0; c < n; ++c)
+								row += ib->getPixel(ix + c, iy + r) == ic ? 'X' : '.';
+							rows.append(row);
+						}
+						e["iconRows"] = rows;
+						int labelPixels = 0;
+						for (int y = 2; y < ib->getHeight() - 2; ++y)
+							for (int x = ix + n + 1; x < ib->getWidth() - 2; ++x)
+								labelPixels += ib->getPixel(x, y) == ic ? 1 : 0;
+						e["iconLabelPixels"] = labelPixels;
+						e["pressed"] = ib->wasDrawnPressed();
+					}
 					arr.append(e);
 				}
 			}

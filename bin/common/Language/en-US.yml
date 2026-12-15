@@ -124,6 +124,8 @@ en-US:
   STR_COOP_FEEDBACK_FULL: "A report holds at most 10 screenshots."
   STR_COOP_FEEDBACK_SENDING: "Sending..."
   STR_COOP_FEEDBACK_CLEAR_QUESTION: "Clear this report? Its text and screenshots are deleted."
+  STR_COOP_FEEDBACK_REPORT_BUG: "REPORT BUG"
+  STR_COOP_FEEDBACK_REQUEST_FEATURE: "REQUEST FEATURE"
   # coop: admission-model deny/cancel string table.
   # Wire carries a machine reason/cause enum only; this is the single client-side
   # enum->STR table, routed through the _txtCoopWait presenter (CoopBattleUi),

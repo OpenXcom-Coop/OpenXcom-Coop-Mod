@@ -117,6 +117,8 @@ allowed as long as its row says so.
 | STR_COOP_FEEDBACK_FULL | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
 | STR_COOP_FEEDBACK_SENDING | WIRED | - | The form's status line while its report is being sent (FeedbackState). |
 | STR_COOP_FEEDBACK_CLEAR_QUESTION | WIRED | - | The question CLEAR asks before it empties the report (FeedbackState). |
+| STR_COOP_FEEDBACK_REPORT_BUG | WIRED | - | The pause menu's button, with a bug icon, that opens the bug report form (PauseState). |
+| STR_COOP_FEEDBACK_REQUEST_FEATURE | WIRED | - | The pause menu's button, with a lightbulb icon, that opens the feature request form (PauseState). |
 | STR_COOP_ORDER_SENT | WIRED | - | The "order sent" IN-FLIGHT indicator: `CoopBattleUi::showOrderSent()`, raised by `CoopArbiter::sendClientIntent()` the moment the `bt_intent` envelope ships and cleared when the round trip ends (an applied `bt_action_end`, or replaced by a deny/pending/timeout). Without it the window between the click and the host's answer shows NOTHING. Its own key because it says something different from `STR_COOP_DENY_BUSY`: *your* order is in flight, not *the host* is busy. |
 | STR_COOP_DENY_BUSY | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Also the fallback wording of the wait banner when the blocking seat cannot be named. |
 | STR_COOP_DENY_PATH_CHANGED | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |

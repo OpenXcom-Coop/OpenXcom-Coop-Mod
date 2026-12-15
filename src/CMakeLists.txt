@@ -158,6 +158,7 @@ set(coopmod_src
   CoopMod/CoopReportUpload.cpp
   CoopMod/CoopFeedback.cpp
   CoopMod/CoopTextArea.cpp
+  CoopMod/FeedbackIconButton.cpp
   CoopMod/FeedbackState.cpp
 
   CoopMod/connectionUDP/connection_lan_discovery.cpp
