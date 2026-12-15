@@ -178,7 +178,7 @@ int g_lastRaisedMode = -1;
 struct NoticeLine
 {
 	Text* text = nullptr;
-	Uint8 color = 0;
+	Uint32 color = 0; ///< in the frame's pixel format
 	int y = 0;
 };
 
@@ -189,7 +189,8 @@ struct Notice
 	Report report;
 	std::vector<std::pair<std::string, int> > lines; ///< text, style (0 normal, 1 warning, 2 hint)
 	std::vector<NoticeLine> drawn;
-	const SDL_Color* builtFor = nullptr; ///< the palette the colors were picked from
+	const SDL_Color* builtFor = nullptr; ///< the palette the colors were picked from (none on a 32-bit frame)
+	int builtBpp = 0;                    ///< the frame's bits per pixel the colors were picked for
 	SDL_Rect rect = {0, 0, 0, 0};
 	bool swallowUp = false;
 };
@@ -202,14 +203,19 @@ void clearDrawn()
 		delete l.text;
 	g_notice.drawn.clear();
 	g_notice.builtFor = nullptr;
+	g_notice.builtBpp = 0;
 }
 
-/// Copies the text's letters onto @a dst in one flat color, so the notice reads on any palette. The text is
-/// drawn with color 0, so each pixel holds the font's own shade: 1-3 are the letter, 4-5 its dark edge (dropped).
-void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint8 color)
+/// Copies the text's letters onto @a dst (an 8-bit or a 32-bit frame) in one flat color, so the notice reads on
+/// any palette. The text is drawn with color 0, so each pixel holds the font's own shade: 1-3 are the letter, 4-5
+/// its dark edge (dropped).
+void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color)
 {
 	SDL_Surface* src = text->getSurface();
 	if (!src || !dst)
+		return;
+	const int bytes = dst->format->BytesPerPixel;
+	if (bytes != 1 && bytes != 4)
 		return;
 	if (SDL_MUSTLOCK(dst)) SDL_LockSurface(dst);
 	for (int y = 0; y < src->h; ++y)
@@ -223,7 +229,12 @@ void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint8 color)
 		{
 			const int tx = dx + x;
 			if (row[x] >= 1 && row[x] <= 3 && tx >= 0 && tx < dst->w)
-				out[tx] = color;
+			{
+				if (bytes == 1)
+					out[tx] = (Uint8)color;
+				else
+					((Uint32*)out)[tx] = color;
+			}
 		}
 	}
 	if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
@@ -253,9 +264,9 @@ void buildNotice(Game* game, SDL_Surface* screen)
 			widest = std::max(widest, nl.text->getTextWidth(i));
 		switch (line.second)
 		{
-		case 1: nl.color = (Uint8)SDL_MapRGB(screen->format, 255, 190, 70); break;
-		case 2: nl.color = (Uint8)SDL_MapRGB(screen->format, 150, 160, 175); break;
-		default: nl.color = (Uint8)SDL_MapRGB(screen->format, 245, 245, 245); break;
+		case 1: nl.color = SDL_MapRGB(screen->format, 255, 190, 70); break;
+		case 2: nl.color = SDL_MapRGB(screen->format, 150, 160, 175); break;
+		default: nl.color = SDL_MapRGB(screen->format, 245, 245, 245); break;
 		}
 		nl.y = y;
 		y += nl.text->getTextHeight() + 1;
@@ -266,6 +277,7 @@ void buildNotice(Game* game, SDL_Surface* screen)
 	g_notice.rect.w = (Uint16)(std::min(widest, maxTextW) + 2 * pad + 1);
 	g_notice.rect.h = (Uint16)(y + pad - 1);
 	g_notice.builtFor = screen->format->palette ? screen->format->palette->colors : nullptr;
+	g_notice.builtBpp = screen->format->BitsPerPixel;
 }
 
 } // namespace
@@ -579,13 +591,13 @@ bool windowOnTop(Game* game)
 
 void drawNotice(Game* game, SDL_Surface* screen)
 {
-	if (!g_notice.visible || !game || !screen || screen->format->BitsPerPixel != 8 || windowOnTop(game))
+	if (!g_notice.visible || !game || !screen || windowOnTop(game))
 		return;
 	const SDL_Color* pal = screen->format->palette ? screen->format->palette->colors : nullptr;
-	if (g_notice.drawn.empty() || g_notice.builtFor != pal)
+	if (g_notice.drawn.empty() || g_notice.builtFor != pal || g_notice.builtBpp != screen->format->BitsPerPixel)
 		buildNotice(game, screen);
-	const Uint8 bg = (Uint8)SDL_MapRGB(screen->format, 18, 22, 34);
-	const Uint8 border = (Uint8)SDL_MapRGB(screen->format, 130, 145, 175);
+	const Uint32 bg = SDL_MapRGB(screen->format, 18, 22, 34);
+	const Uint32 border = SDL_MapRGB(screen->format, 130, 145, 175);
 	SDL_Rect r = g_notice.rect;
 	SDL_FillRect(screen, &r, border);
 	SDL_Rect inner = {(Sint16)(r.x + 1), (Sint16)(r.y + 1), (Uint16)(r.w - 2), (Uint16)(r.h - 2)};

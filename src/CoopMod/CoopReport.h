@@ -101,7 +101,7 @@ std::string cleanReportId(const std::string& id);
 
 /// Per frame (Game::run): delivers finished uploads and expires the corner notice.
 void think(Game* game);
-/// Draws the corner notice over everything but the cursor (Game::run).
+/// Draws the corner notice over everything but the cursor, on an 8-bit or a 32-bit frame (Game::run).
 void drawNotice(Game* game, SDL_Surface* screen);
 /// Routes a click on the corner notice; true when it took the event (Game::run).
 bool handleNotice(Game* game, Action* action);
