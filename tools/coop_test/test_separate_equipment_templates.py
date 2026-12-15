@@ -59,6 +59,9 @@ BATTLE_SLOT = 7
 SAVE = "separate_templates.sav"
 RESUME_PORT = "49097"
 COOP_DLG_CLIENT_RESUME_HOLD = 68
+# The restream row makes a desync on purpose. Under the default report setting (Ask every time) its report window
+# would stay open over both geoscapes and pause them; Never send shows only the corner notice.
+NO_REPORT_WINDOW = {"coopAutoReport": 2}
 # Ground items a soldier is equipped with before a layout save, first that fits.
 DRAGS = (("STR_RIFLE", "right"), ("STR_PISTOL", "left"), ("STR_SMALL_ROCKET", "backpack"),
          ("STR_GRENADE", "belt"))
@@ -390,7 +393,8 @@ def row_reload_rejoin(host, client, state):
 
 
 def main():
-    js = fixture.bring_up("sep_templates", (49796, 49797, 49096))
+    js = fixture.bring_up("sep_templates", (49796, 49797, 49096),
+                          host_options=NO_REPORT_WINDOW, client_options=NO_REPORT_WINDOW)
     host, client = js.host, js.client
     state = {}
     try:
