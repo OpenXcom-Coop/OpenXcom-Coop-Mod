@@ -56,13 +56,14 @@
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
+#include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
 namespace OpenXcom
 {
 
 const double Game::VOLUME_GRADIENT = 10.0;
 
-// coop: is the player typing into a text field of this state (a base name, a save name, a search)?
+// coop: is the player typing into a text field of this state (a base name, a save name, a search, a bug report)?
 static bool coopTextFieldFocused(State* state)
 {
 	if (!state)
@@ -71,6 +72,9 @@ static bool coopTextFieldFocused(State* state)
 	{
 		TextEdit* edit = dynamic_cast<TextEdit*>(surface);
 		if (edit && edit->isFocused() && edit->getVisible())
+			return true;
+		CoopTextArea* area = dynamic_cast<CoopTextArea*>(surface);
+		if (area && area->isFocused() && area->getVisible())
 			return true;
 	}
 	return false;
@@ -441,12 +445,14 @@ void Game::run()
 							// coop
 							// Give one of this machine's soldiers to another player. Ownership,
 							// rather than the active turn, controls access so both peers may gift
-							// different soldiers at the same time.
+							// different soldiers at the same time. While a text field has focus the
+							// key goes to the field (keypad 2 types "2" with Num Lock on).
 							if (_event.key.keysym.sym == Options::giveUnit
 								&& _tcpConnection->getCoopStatic() == true
 								&& _tcpConnection->getCoopGamemode() != 2
 								&& _tcpConnection->getCoopGamemode() != 3
-								&& _save->getSavedBattle())
+								&& _save->getSavedBattle()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								// Do not use SavedBattleGame::selectedUnit here. That selection is
 								// controlled by the active tactical turn and does not follow an
@@ -480,10 +486,10 @@ void Game::run()
 								Options::captureMouse = (SDL_GrabMode)(!Options::captureMouse);
 								SDL_WM_GrabInput(Options::captureMouse);
 							}
-							// "ctrl-n" notes UI
+							// "ctrl-n" notes UI (coop: not while a text field has focus)
 							else if (action.getDetails()->key.keysym.sym == SDLK_n && isCtrlPressed() && !isAltPressed())
 							{
-								if (_save && !containsNotesState())
+								if (_save && !containsNotesState() && !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 								{
 									if (_save->getSavedBattle())
 									{

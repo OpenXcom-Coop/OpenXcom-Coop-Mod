@@ -283,6 +283,7 @@
 #include "../Engine/InteractiveSurface.h"
 #include "CoopReport.h" // report_* test hooks
 #include "CoopFeedback.h" // feedback_* test hooks
+#include "CoopTextArea.h" // textarea_* test hooks
 
 namespace OpenXcom
 {
@@ -8953,6 +8954,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	// coop: bug report and feature request hooks (feedback_state, feedback_set, feedback_add_shot_file,
 	// feedback_remove_shot, feedback_send, feedback_clear, feedback_image_limit)
 	if (cmd.compare(0, 9, "feedback_") == 0 && CoopFeedback::executeTestCommand(_game, cmd, req, resp))
+		return true;
+	// coop: the text box screen (textarea_open, textarea_state, textarea_set, textarea_close)
+	if (cmd.compare(0, 9, "textarea_") == 0 && CoopTextAreaTest::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// open_craft_info takes two request shapes: {craftId, craftType[, base]} is answered below, {base, craft_id}
 	// (a named base, which may be the other player's) by executeShared10.
