@@ -15,7 +15,12 @@ It sends, and prints the relay's answer and the time taken for each:
 It waits --pause seconds between requests (13 by default) to stay under the relay's limit of 5 reports a minute
 from one address, and waits and repeats a request the relay answers with 429 or 503.
 
-Options: --skip-search, --only-search, --low BYTES, --high BYTES, --step BYTES, --pause SECONDS.
+The relay posts the screenshots before it reads the zip, so the rest of the upload waits while Discord takes the
+post. --zip-bytes adds that many random bytes to every request's zip, to time a request as large as the game's,
+whose zip holds a copy of each screenshot. An answer of 200 "post created, bundle not attached" means the post
+was made but its zip was not.
+
+Options: --skip-search, --only-search, --low BYTES, --high BYTES, --step BYTES, --pause SECONDS, --zip-bytes BYTES.
 """
 import argparse
 import http.client
@@ -56,23 +61,27 @@ def make_png(index, size=0):
     return out + chunk(b"IEND", b"")
 
 
-def make_zip():
+def make_zip(filler=0):
+    """a small zip, plus a stored member of `filler` random bytes (the game's zip holds copies of the screenshots)"""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("description.txt", "TEST bundle from the relay live check.\n")
+        if filler:
+            z.writestr("filler.bin", os.urandom(filler), compress_type=zipfile.ZIP_STORED)
     return buf.getvalue()
 
 
 class Sender:
-    def __init__(self, url, pause):
+    def __init__(self, url, pause, zip_filler):
         self.url = urllib.parse.urlsplit(url)
         self.pause = pause
+        self.zip_filler = zip_filler
         self.last = 0.0
 
     def send(self, kind, description, contact, pngs):
         meta = json.dumps({"description": description, "contact": contact,
                            "screens": ["GeoscapeState"] * len(pngs)}, ensure_ascii=False).encode()
-        zip_bytes = make_zip()
+        zip_bytes = make_zip(self.zip_filler)
         body = meta + b"".join(pngs) + zip_bytes
         parts = ",".join(["meta:%d" % len(meta)] + ["png:%d" % len(p) for p in pngs] + ["zip:%d" % len(zip_bytes)])
         headers = {"X-Report-Kind": kind, "X-Game-Version": VERSION, "Content-Type": "application/x-oxc-feedback",
@@ -140,8 +149,9 @@ def main():
     ap.add_argument("--high", type=int, default=25 * 1024 * 1024)
     ap.add_argument("--step", type=int, default=256 * 1024)
     ap.add_argument("--pause", type=float, default=13.0)
+    ap.add_argument("--zip-bytes", type=int, default=0)
     args = ap.parse_args()
-    sender = Sender(args.url, args.pause)
+    sender = Sender(args.url, args.pause, args.zip_bytes)
     ok = True
     if not args.only_search:
         ok &= report("1. bug, no screenshots", sender.send(
