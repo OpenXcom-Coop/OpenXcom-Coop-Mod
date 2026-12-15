@@ -746,9 +746,12 @@ def row_carousel(ctx, results):
         files = [add_shot(g, "bug", png["red"])]
         s = expect(g, "1 shot in the form", lambda s: count_text(s) == T["COUNT"] % 1)
         r.ev["one"] = shown(s)
-        r.cell("CAR-one", "1 shot: %r, no arrows, number 1, the red shot" % (T["COUNT"] % 1),
+        num = preview(s).get("number") or {}
+        r.ev["one"]["number font"] = {k: num.get(k) for k in ("big", "color", "countColor")}
+        r.cell("CAR-one", "1 shot: %r, no arrows, number 1 (big, the count's colour), the red shot" % (T["COUNT"] % 1),
                r.ev["one"]["arrows"] == [False, False] and r.ev["one"]["number"] == "1" and r.ev["one"]["shown"] == 1
-               and r.ev["one"]["file"] == files[0] and dominant(r.ev["one"]["centre"], 0), r.ev["one"])
+               and r.ev["one"]["file"] == files[0] and dominant(r.ev["one"]["centre"], 0) and num.get("big") is True
+               and num.get("color") == num.get("countColor"), r.ev["one"])
         files += [add_shot(g, "bug", png[k]) for k in ("green", "blue")]
         s = expect(g, "3 shots in the form", lambda s: count_text(s) == T["COUNT"] % 3)
         r.ev["three"] = shown(s)
