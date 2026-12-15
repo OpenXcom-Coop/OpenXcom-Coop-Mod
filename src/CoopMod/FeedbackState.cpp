@@ -415,13 +415,13 @@ public:
 };
 
 /**
- * The form's small dialog, at every step as small as that step's text and button allow (a long text wraps), centred
- * on the screen, in the form's colours. Either a message (why an
- * action was refused) with OK, which Enter and Escape also press and which closes only the dialog; or a send's
- * progress: "Preparing..." (drawn at least once before the report is put together and the send starts), "Sending...",
- * then thanks or why it failed, with RETURN TO GAME (also Escape) at every step, which closes the dialog, the form and
- * the pause menu under it. The send never waits for the dialog: closed early, the send goes on and its result shows as
- * a corner notice.
+ * The form's small dialog, centred on the screen, in the form's colours (a long text wraps). Either a message (why an
+ * action was refused) as small as its text and OK allow, which Enter and Escape also press and which closes only the
+ * dialog; or a send's progress: "Preparing..." (drawn at least once before the report is put together and the send
+ * starts), "Sending...", then thanks or why it failed, with RETURN TO GAME (also Escape) at every step, which closes
+ * the dialog, the form and the pause menu under it. A send's dialog keeps one size through its steps: the smallest
+ * that holds every text a send can show. The send never waits for the dialog: closed early, the send goes on and its
+ * result shows as a corner notice.
  */
 class FeedbackDialogState : public State
 {
@@ -435,13 +435,14 @@ public:
 	TextButton *_btnAction;
 	bool _battle, _closing;
 	int _preparingFrames;  ///< frames drawn with "Preparing..." showing
+	std::vector<std::string> _sizeTexts;  ///< the texts the window is sized for
 
 	FeedbackDialogState(FeedbackState *form, const std::string &paletteSource, CoopFeedback::Kind kind, Phase phase,
 		const std::string &message) : _form(form), _kind(kind), _phase(phase), _battle(paletteSource == "battle"),
 		_closing(false), _preparingFrames(0)
 	{
 		_screen = false;
-		// sized and placed by show() for each step
+		// sized and placed by layout()
 		_window = new Window(this, 2 * DIALOG_MARGIN + DIALOG_BUTTON_MIN_W, 2 * DIALOG_MARGIN + BUTTON_H, 0, 0, POPUP_BOTH);
 		_txtMessage = new Text(DIALOG_BUTTON_MIN_W, 8, 0, 0);
 		_btnAction = new TextButton(DIALOG_BUTTON_MIN_W, BUTTON_H, 0, 0);
@@ -462,6 +463,10 @@ public:
 			text = CoopFeedback::statusText(kind, _game->getLanguage());
 		else
 			text = tr(phase == Phase::Preparing ? "STR_COOP_FEEDBACK_PREPARING" : "STR_COOP_FEEDBACK_SENDING");
+		if (phase == Phase::Message)
+			layout({message}, {tr("STR_OK")});
+		else
+			layout(sendTexts(), {tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"), tr("STR_OK")});
 		show(text, phase == Phase::Message ? tr("STR_OK") : tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
 		_btnAction->onMouseClick((ActionHandler)&FeedbackDialogState::btnActionClick);
 		_btnAction->onKeyboardPress((ActionHandler)&FeedbackDialogState::btnActionClick, Options::keyCancel);
@@ -477,13 +482,36 @@ public:
 			_form->dialogOpened();
 	}
 
-	/// Shows @a text over a button with @a caption in the smallest window that holds them, centred on the screen. A
-	/// new size takes effect at once, with no popup animation.
-	void show(const std::string &text, const std::string &caption)
+	/// Every text a send's dialog can show: its steps, the kind's thanks, the too-large message and the failure text
+	/// for each reason (a refusal with the widest 3-digit code the font draws).
+	std::vector<std::string> sendTexts() const
 	{
-		const int buttonW = std::max(DIALOG_BUTTON_MIN_W, measureText(_game, caption, 0).w + 20);
-		const int textW = dialogTextWidth(_game, text, buttonW);
-		const int textH = measureText(_game, text, textW).h;
+		std::string digit = "0";
+		for (char c = '1'; c <= '9'; ++c)
+			if (measureText(_game, std::string(1, c), 0).w > measureText(_game, digit, 0).w)
+				digit = std::string(1, c);
+		return {tr("STR_COOP_FEEDBACK_PREPARING"), tr("STR_COOP_FEEDBACK_SENDING"),
+			tr(_kind == CoopFeedback::Kind::Feature ? "STR_COOP_FEEDBACK_THANKS_FEATURE" : "STR_COOP_FEEDBACK_THANKS_BUG"),
+			tr("STR_COOP_FEEDBACK_TOO_LARGE"),
+			tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_OFFLINE")),
+			tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_BUSY")),
+			tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_REFUSED").arg(digit + digit + digit))};
+	}
+
+	/// Sizes the window for the widest and the tallest of @a texts over a button that holds each of @a captions, and
+	/// centres it on the screen.
+	void layout(const std::vector<std::string> &texts, const std::vector<std::string> &captions)
+	{
+		_sizeTexts = texts;
+		int buttonW = DIALOG_BUTTON_MIN_W;
+		for (const std::string &c : captions)
+			buttonW = std::max(buttonW, measureText(_game, c, 0).w + 20);
+		int textW = buttonW;
+		for (const std::string &t : texts)
+			textW = std::max(textW, dialogTextWidth(_game, t, buttonW));
+		int textH = 0;
+		for (const std::string &t : texts)
+			textH = std::max(textH, measureText(_game, t, textW).h);
 		const int winW = textW + 2 * DIALOG_MARGIN, winH = DIALOG_MARGIN + textH + DIALOG_GAP + BUTTON_H + DIALOG_MARGIN;
 		const int x = (320 - winW) / 2, y = (200 - winH) / 2;
 		const int dx = _game->getScreen()->getDX(), dy = _game->getScreen()->getDY();
@@ -503,11 +531,16 @@ public:
 		}
 		_txtMessage->setX(x + dx + DIALOG_MARGIN);
 		_txtMessage->setY(y + dy + DIALOG_MARGIN);
-		_txtMessage->setText(text);
 		if (_btnAction->getWidth() != buttonW)
 			_btnAction->setWidth(buttonW);
 		_btnAction->setX(x + dx + (winW - buttonW) / 2);
 		_btnAction->setY(y + dy + DIALOG_MARGIN + textH + DIALOG_GAP);
+	}
+
+	/// Shows @a text, centred in the window, over the button with @a caption.
+	void show(const std::string &text, const std::string &caption)
+	{
+		_txtMessage->setText(text);
 		_btnAction->setText(caption);
 	}
 
@@ -1468,6 +1501,17 @@ bool FeedbackState::executeTestCommand(Game *game, const std::string &cmd, const
 			dl["button"]["rect"] = rectOf(dialog->_btnAction);
 			dl["window"] = rectOf(dialog->_window);
 			dl["textInfo"] = textInfo(dialog->_txtMessage);
+			// every text the window is sized for, each measured at the dialog's text width
+			dl["sizeTexts"] = Json::Value(Json::arrayValue);
+			for (const std::string &t : dialog->_sizeTexts)
+			{
+				const TextSize size = measureText(game, t, dialog->_txtMessage->getWidth());
+				Json::Value e(Json::objectValue);
+				e["text"] = t;
+				e["w"] = size.w;
+				e["h"] = size.h;
+				dl["sizeTexts"].append(e);
+			}
 			dl["preparingFrames"] = dialog->_preparingFrames;
 		}
 		resp["ok"] = true;

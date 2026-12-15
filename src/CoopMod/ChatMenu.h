@@ -48,9 +48,6 @@ class ChatMenu
 	void clearMessages();
 	void drawMiniChat(SDL_Surface* screen);
 	void updateMiniChat();
-	// coop: the screen row just under the lowest chat line draw() and drawMiniChat() drew this frame (the open chat
-	// window's bottom edge), 0 when they drew none; draw() starts each frame
-	int getDrawnBottom() const;
 	void update();
 	// coop: read-only view of the chat lines (the synced_options_state probe)
 	const std::vector<ChatMessage>& getMessages() const;
@@ -64,12 +61,10 @@ class ChatMenu
 	Uint32 lastChatClear = 0;
 	Uint32 lastMiniChatClear = 0;
 	Uint32 pingSentTime = 0;
-	int _drawnBottom = 0;
 	std::string inputText;
 	OpenXcom::Font* _font;
 	OpenXcom::Game* _game;
-	// returns the y of the last row of glyphs it drew (the text wraps at maxWidth)
-	int drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth);
+	void drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth);
 	std::string getCurrentTime();
 };
 

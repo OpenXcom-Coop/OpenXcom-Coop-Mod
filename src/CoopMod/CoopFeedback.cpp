@@ -43,12 +43,10 @@
 #include "../Interface/Text.h"
 #include "../Menu/PauseState.h"
 #include "../Mod/Mod.h"
-#include "ChatMenu.h"
 #include "CoopReport.h"
 #include "CoopReportUpload.h"
 #include "FeedbackState.h"
 #include "SharedEcon.h"
-#include "connectionTCP.h"
 
 namespace OpenXcom
 {
@@ -112,9 +110,7 @@ struct ShotMode
 	int linesWidth = 0;
 	SDLKey linesKey = SDLK_UNKNOWN;
 	Language *linesLang = nullptr;
-	SDL_Rect linesBox = {0, 0, 0, 0};  ///< the lines' letters, 2 pixels larger on every side, from the lines' top
-	SDL_Rect linesRect = {0, 0, 0, 0}; ///< linesBox where the last frame put the lines
-	int chatBottom = 0;                ///< the row under the co-op chat's lowest line in the last frame, 0 with none
+	SDL_Rect linesRect = {0, 0, 0, 0}; ///< the lines' letters on the frame, 2 pixels larger on every side
 	bool reminderShown = false;        ///< the last frame drew the lines (the mouse was not on them)
 };
 
@@ -737,9 +733,7 @@ void clearShotLines()
 	g_mode.linesWidth = 0;
 	g_mode.linesKey = SDLK_UNKNOWN;
 	g_mode.linesLang = nullptr;
-	g_mode.linesBox = {0, 0, 0, 0};
 	g_mode.linesRect = {0, 0, 0, 0};
-	g_mode.chatBottom = 0;
 	g_mode.reminderShown = false;
 }
 
@@ -963,7 +957,7 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 		const std::string name = keyName(key);
 		const std::string texts[2] = {lang->getString("STR_COOP_FEEDBACK_MODE_TITLE"),
 			lang->getString("STR_COOP_FEEDBACK_MODE_KEYS").arg(name).arg("Shift+" + name)};
-		int x0 = frame->w, y0 = frame->h, x1 = -1, y1 = -1, lineY = 0;
+		int x0 = frame->w, y0 = frame->h, x1 = -1, y1 = -1, lineY = 2 + pad;
 		for (const std::string &s : texts)
 		{
 			Text *t = new Text(textW, 40, 0, 0);
@@ -986,7 +980,7 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 			lineY += t->getTextHeight() + 1;
 		}
 		if (x1 >= 0)
-			g_mode.linesBox = {(Sint16)(x0 - 2), (Sint16)(y0 - 2), (Uint16)(x1 - x0 + 5), (Uint16)(y1 - y0 + 5)};
+			g_mode.linesRect = {(Sint16)(x0 - 2), (Sint16)(y0 - 2), (Uint16)(x1 - x0 + 5), (Uint16)(y1 - y0 + 5)};
 		g_mode.linesWidth = textW;
 		g_mode.linesKey = key;
 		g_mode.linesLang = lang;
@@ -1002,13 +996,7 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 	for (SDL_Rect &r : edges)
 		SDL_FillRect(frame, &r, red);
 	// the reminder along the top edge: red letters with a 1-pixel outline in the darkest colour and nothing behind
-	// them, so the screen shows through; below the co-op chat's lines while they show at the top left, so they stay
-	// readable; not drawn while the mouse is on it, so the player can see what it covers
-	ChatMenu *chat = game->getCoopMod() ? game->getCoopMod()->getChatMenu() : nullptr;
-	g_mode.chatBottom = chat ? chat->getDrawnBottom() : 0;
-	const int top = std::max(2 + pad, g_mode.chatBottom > 0 ? g_mode.chatBottom + 2 : 0);
-	g_mode.linesRect = g_mode.linesBox;
-	g_mode.linesRect.y = (Sint16)(g_mode.linesBox.y + top);
+	// them, so the screen shows through; not drawn while the mouse is on it, so the player can see what it covers
 	const Cursor *cursor = game->getCursor();
 	const SDL_Rect &r = g_mode.linesRect;
 	g_mode.reminderShown = !(cursor && cursor->getX() >= r.x && cursor->getY() >= r.y && cursor->getX() < r.x + r.w
@@ -1018,7 +1006,7 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 	for (int pass = 0; pass < 2; ++pass)
 	{
 		// every line's outline first, then the letters, so no outline covers a letter of the other line
-		int y = top;
+		int y = 2 + pad;
 		for (Text *t : g_mode.lines)
 		{
 			if (pass == 0)
@@ -1213,7 +1201,6 @@ bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &r
 		resp["mode"]["reminder"]["rect"]["y"] = g_mode.linesRect.y;
 		resp["mode"]["reminder"]["rect"]["w"] = g_mode.linesRect.w;
 		resp["mode"]["reminder"]["rect"]["h"] = g_mode.linesRect.h;
-		resp["mode"]["chatBottom"] = g_mode.chatBottom;
 		if (g_mode.last.taken)
 		{
 			const Capture &c = g_mode.last;
