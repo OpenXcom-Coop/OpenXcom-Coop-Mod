@@ -94,6 +94,29 @@ allowed as long as its row says so.
 | STR_COOP_FEEDBACK_NOTICE_SENT_FEATURE | WIRED | - | The corner notice after a feature request was sent (CoopFeedback::think). |
 | STR_COOP_FEEDBACK_NOTICE_FAILED_BUG | WIRED | - | The corner notice after a bug report's send failed (CoopFeedback::think). |
 | STR_COOP_FEEDBACK_NOTICE_FAILED_FEATURE | WIRED | - | The corner notice after a feature request's send failed (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_TITLE_BUG | WIRED | - | The bug report form's title (FeedbackState). |
+| STR_COOP_FEEDBACK_TITLE_FEATURE | WIRED | - | The feature request form's title (FeedbackState). |
+| STR_COOP_FEEDBACK_DESCRIPTION_BUG | WIRED | - | The bug report form's label above the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_DESCRIPTION_FEATURE | WIRED | - | The feature request form's label above the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_CONTACT_BUG | WIRED | - | The bug report form's label above the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_CONTACT_FEATURE | WIRED | - | The feature request form's label above the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_SCREENSHOTS | WIRED | - | The form's screenshot count above the ten slots; {0} is the number of screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_ADD_SCREENSHOT | WIRED | - | The form's button that adds a screenshot (FeedbackState). |
+| STR_COOP_FEEDBACK_CLEAR | WIRED | - | The form's button that empties the report after a question (FeedbackState). |
+| STR_COOP_FEEDBACK_CLOSE | WIRED | - | The form's button that closes it and keeps the report (FeedbackState). |
+| STR_COOP_FEEDBACK_SEND | WIRED | - | The form's button that sends the report (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_DESCRIPTION | WIRED | - | The form's hint line for the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_CONTACT | WIRED | - | The form's hint line for the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_ADD_SCREENSHOT | WIRED | - | The form's hint line for ADD SCREENSHOT; {0} is the screenshot key, {1} Shift plus it (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_THUMBNAIL | WIRED | - | The form's hint line for a filled screenshot slot (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_SEND | WIRED | - | The form's hint line for SEND (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_CLEAR | WIRED | - | The form's hint line for CLEAR (FeedbackState). |
+| STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with no screenshot key bound, and ADD SCREENSHOT's hint then (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's status line after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's status line after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_FULL | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_SENDING | WIRED | - | The form's status line while its report is being sent (FeedbackState). |
+| STR_COOP_FEEDBACK_CLEAR_QUESTION | WIRED | - | The question CLEAR asks before it empties the report (FeedbackState). |
 | STR_COOP_ORDER_SENT | WIRED | - | The "order sent" IN-FLIGHT indicator: `CoopBattleUi::showOrderSent()`, raised by `CoopArbiter::sendClientIntent()` the moment the `bt_intent` envelope ships and cleared when the round trip ends (an applied `bt_action_end`, or replaced by a deny/pending/timeout). Without it the window between the click and the host's answer shows NOTHING. Its own key because it says something different from `STR_COOP_DENY_BUSY`: *your* order is in flight, not *the host* is busy. |
 | STR_COOP_DENY_BUSY | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Also the fallback wording of the wait banner when the blocking seat cannot be named. |
 | STR_COOP_DENY_PATH_CHANGED | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |

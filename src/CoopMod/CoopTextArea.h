@@ -90,6 +90,10 @@ public:
 	bool isMultiLine() const;
 	/// Calls the handler after every change of the text made by the player (typing, deleting, pasting).
 	void onChange(ActionHandler handler);
+	/// A read-only box ignores typing, deleting and pasting; the caret still moves.
+	void setReadOnly(bool readOnly);
+	/// Is the box read-only?
+	bool isReadOnly() const;
 
 	/// Gives or takes the keyboard. The box is never modal, so `modal` is ignored.
 	void setFocus(bool focus, bool modal = false) override;
@@ -139,7 +143,7 @@ private:
 	size_t _caret, _maxLength;
 	int _firstLine, _scrollX, _goalX;
 	Uint8 _color, _borderColor;
-	bool _multiLine, _blink, _contrast;
+	bool _multiLine, _blink, _contrast, _readOnly;
 	ActionHandler _change;
 
 	/// Can this character go in the box?

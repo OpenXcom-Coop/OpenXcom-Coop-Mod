@@ -39,6 +39,7 @@
 #include "../Menu/PauseState.h"
 #include "CoopReport.h"
 #include "CoopReportUpload.h"
+#include "FeedbackState.h"
 #include "SharedEcon.h"
 
 namespace OpenXcom
@@ -335,7 +336,7 @@ void load(Kind kind)
 	Log(LOG_INFO) << "[coop-feedback] " << kindName(kind) << " draft read: " << d.shots.size() << " screenshots";
 }
 
-/// The screen a report is about: the top screen that is not the pause menu.
+/// The screen a report is about: the top screen that is neither a report form nor the pause menu.
 std::string sessionScreen(Game *game)
 {
 	if (!game)
@@ -343,7 +344,7 @@ std::string sessionScreen(Game *game)
 	const std::list<State *> &states = game->getStates();
 	for (auto it = states.rbegin(); it != states.rend(); ++it)
 	{
-		if (dynamic_cast<PauseState *>(*it) == nullptr)
+		if (dynamic_cast<PauseState *>(*it) == nullptr && dynamic_cast<FeedbackState *>(*it) == nullptr)
 			return SharedEcon::reportScreenName(*it);
 	}
 	return std::string();
@@ -651,7 +652,8 @@ void think(Game *game)
 			if (game && game->getLanguage())
 				line = game->getLanguage()->getString(bug ? "STR_COOP_FEEDBACK_NOTICE_FAILED_BUG" : "STR_COOP_FEEDBACK_NOTICE_FAILED_FEATURE");
 		}
-		if (!line.empty())
+		// the kind's open form shows the result itself; without one a corner notice gives it
+		if (!line.empty() && FeedbackState::find(game, f.kind) == nullptr)
 			CoopReport::showFeedbackNotice(game, bug ? 0 : 1, line, !f.result.ok);
 	}
 	for (Kind kind : {Kind::Bug, Kind::Feature})
@@ -776,6 +778,8 @@ Json::Value describeShot(const std::string &dir, const Shot &s)
 
 bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &req, Json::Value &resp)
 {
+	if (cmd == "feedback_open" || cmd == "feedback_form_state")
+		return FeedbackState::executeTestCommand(game, cmd, req, resp);
 	if (cmd == "feedback_image_limit")
 	{
 		// A lower image limit for tests; bytes 0 restores IMAGE_LIMIT_BYTES.

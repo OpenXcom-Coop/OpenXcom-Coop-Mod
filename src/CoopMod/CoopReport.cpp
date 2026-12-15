@@ -48,6 +48,7 @@
 #include "../Engine/Palette.h"
 #include "../Savegame/SavedGame.h"
 #include "../version.h"
+#include "FeedbackState.h"
 #include "OptionsMultiplayer.h"
 
 namespace OpenXcom
@@ -637,8 +638,7 @@ bool handleNotice(Game* game, Action* action)
 		g_notice.swallowUp = false;
 		return true; // the release of the click that opened the window
 	}
-	if (!g_notice.visible || g_notice.feedback >= 0 || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT
-		|| windowOnTop(game))
+	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game))
 		return false;
 	Screen* screen = game->getScreen();
 	const int x = (int)((ev->button.x - screen->getCursorLeftBlackBand()) / screen->getXScale());
@@ -648,6 +648,15 @@ bool handleNotice(Game* game, Action* action)
 		return false;
 	g_notice.visible = false;
 	g_notice.swallowUp = true;
+	if (g_notice.feedback >= 0)
+	{
+		// a bug report's or feature request's notice opens that kind's form
+		const CoopFeedback::Kind kind = g_notice.feedback == 1 ? CoopFeedback::Kind::Feature : CoopFeedback::Kind::Bug;
+		clearDrawn();
+		Log(LOG_INFO) << "[coop-report] notice clicked: " << (g_notice.feedback == 1 ? "feature" : "bug") << " form";
+		FeedbackState::open(game, kind);
+		return true;
+	}
 	const Report report = g_notice.report;
 	clearDrawn();
 	Log(LOG_INFO) << "[coop-report] notice clicked: " << kindName(report.kind) << " " << outcomeName(report.outcome);

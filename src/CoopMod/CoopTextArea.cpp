@@ -79,7 +79,7 @@ struct PaletteShift
 CoopTextArea::CoopTextArea(int width, int height, int x, int y, bool multiLine) : InteractiveSurface(width, height, x, y),
 	_big(nullptr), _small(nullptr), _font(nullptr), _canvas(nullptr), _timer(nullptr), _caret(0), _maxLength(0),
 	_firstLine(0), _scrollX(0), _goalX(-1), _color(0), _borderColor(0), _multiLine(multiLine), _blink(false),
-	_contrast(false), _change(0)
+	_contrast(false), _readOnly(false), _change(0)
 {
 	_isFocused = false;
 	const SDL_Rect r = getTextRect();
@@ -242,6 +242,16 @@ bool CoopTextArea::isMultiLine() const
 void CoopTextArea::onChange(ActionHandler handler)
 {
 	_change = handler;
+}
+
+void CoopTextArea::setReadOnly(bool readOnly)
+{
+	_readOnly = readOnly;
+}
+
+bool CoopTextArea::isReadOnly() const
+{
+	return _readOnly;
 }
 
 /**
@@ -577,7 +587,9 @@ void CoopTextArea::blink()
 void CoopTextArea::draw()
 {
 	Surface::draw();
-	const Uint8 frame = _borderColor ? _borderColor : _color;
+	// the base colour itself is not one of the widget shades (a game widget draws from base + 1), so the frame
+	// takes the caret's shade unless a border colour is set
+	const Uint8 frame = _borderColor ? _borderColor : (Uint8)(_color + (_contrast ? 3 : 1));
 	const int w = getWidth();
 	const int h = getHeight();
 	drawRect(0, 0, w, 1, frame);
@@ -685,6 +697,7 @@ void CoopTextArea::mousePress(Action *action, State *state)
 /**
  * Typing inserts the key's character; the caret keys move; Backspace and Delete remove; Enter adds a line
  * break in a multi-line box; Ctrl+V (Cmd+V) pastes. Escape and Tab do nothing here: they belong to the screen.
+ * A read-only box takes only the caret keys.
  */
 void CoopTextArea::keyboardPress(Action *action, State *state)
 {
@@ -694,7 +707,7 @@ void CoopTextArea::keyboardPress(Action *action, State *state)
 	bool changed = false;
 	if (key.sym == SDLK_v && command)
 	{
-		changed = paste();
+		changed = !_readOnly && paste();
 		_goalX = -1;
 	}
 	else
@@ -743,7 +756,7 @@ void CoopTextArea::keyboardPress(Action *action, State *state)
 			_goalX = -1;
 			break;
 		case SDLK_BACKSPACE:
-			if (_caret > 0)
+			if (_caret > 0 && !_readOnly)
 			{
 				_value.erase(_caret - 1, 1);
 				--_caret;
@@ -752,7 +765,7 @@ void CoopTextArea::keyboardPress(Action *action, State *state)
 			_goalX = -1;
 			break;
 		case SDLK_DELETE:
-			if (_caret < _value.size())
+			if (_caret < _value.size() && !_readOnly)
 			{
 				_value.erase(_caret, 1);
 				changed = true;
@@ -761,14 +774,14 @@ void CoopTextArea::keyboardPress(Action *action, State *state)
 			break;
 		case SDLK_RETURN:
 		case SDLK_KP_ENTER:
-			if (_multiLine)
+			if (_multiLine && !_readOnly)
 			{
 				changed = insert(UString(1, (UCode)'\n'));
 				_goalX = -1;
 			}
 			break;
 		default:
-			if (key.unicode != 0)
+			if (key.unicode != 0 && !_readOnly)
 			{
 				changed = insert(UString(1, (UCode)key.unicode));
 				_goalX = -1;

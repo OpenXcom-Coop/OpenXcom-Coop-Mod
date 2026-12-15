@@ -1289,6 +1289,9 @@
     <ClCompile Include="CoopMod\CoopTextArea.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\FeedbackState.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\AddServerMenu.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -2890,6 +2893,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopTextArea.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\FeedbackState.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\AddServerMenu.h">

@@ -112,14 +112,15 @@ int httpStatus(Kind kind);
 std::string statusText(Kind kind, Language *lang);
 
 /// Sends the kind's draft: refused while it is sending, when the description is blank, and when the screenshots
-/// pass the image limit. The report's screen is the top screen that is not the pause menu.
+/// pass the image limit. The report's screen is the top screen that is neither a report form nor the pause menu.
 SendResult send(Game *game, Kind kind);
 
 /// Per frame (Game::run): delivers finished sends and writes changed drafts.
 void think(Game *game);
 
 /// Test hooks (TestServer): feedback_state, feedback_set, feedback_add_shot_file, feedback_remove_shot,
-/// feedback_send, feedback_clear, feedback_image_limit. True when @a cmd was one of them and @a resp is filled.
+/// feedback_send, feedback_clear, feedback_image_limit, and the form's feedback_open and feedback_form_state.
+/// True when @a cmd was one of them and @a resp is filled.
 bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &req, Json::Value &resp);
 
 } // namespace CoopFeedback

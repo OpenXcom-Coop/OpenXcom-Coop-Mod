@@ -8952,7 +8952,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// coop: bug report and feature request hooks (feedback_state, feedback_set, feedback_add_shot_file,
-	// feedback_remove_shot, feedback_send, feedback_clear, feedback_image_limit)
+	// feedback_remove_shot, feedback_send, feedback_clear, feedback_image_limit, feedback_open, feedback_form_state)
 	if (cmd.compare(0, 9, "feedback_") == 0 && CoopFeedback::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// coop: the text box screen (textarea_open, textarea_state, textarea_set, textarea_close)
