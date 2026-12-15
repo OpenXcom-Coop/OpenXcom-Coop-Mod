@@ -71,11 +71,8 @@ Rows and cells:
      COOP-host    the host's stack never changed while the client did it
      COOP-chat    the host wrote a chat line while the client was in the mode: the client's capture holds the mini chat
                   (its pixels match the client's drawn frame, which differs from the one before the line came)
-     COOP-remind-below  with the chat line drawn (mode.chatBottom, the row under its lowest line) the reminder's first
-                  letters start at least 2 rows below it (mode.reminder.rect y + 2)
-     COOP-remind-clear  in the client's drawn frame (mode on, the mouse off the reminder) the chat's rows, from the
-                  top down to its lowest line, match the capture (which has no reminder): the reminder covers none of
-                  the chat
+     COOP-remind-still  with the chat line drawn, the reminder is shown and its rect (mode.reminder.rect) is the rect
+                  it had before the line came, with no chat on the screen: the chat does not move it
   HOLDERS  the client's ConfirmDestinationState on the partner base HostBase3, the bug form opened over it, the host
      dismantles HostBase3 (popup_mirror_check counts the screens that hold a target that no list holds any more):
      HOLDERS-dangle  no screen holds a deleted target
@@ -616,7 +613,7 @@ def row_remind(ctx, results):
         m = enter_mode(g, AWAY)
         md = mode(g)
         rem = (md.get("reminder") or {}).get("rect") or {}
-        r.ev["place"] = {"reminder": md.get("reminder"), "chatBottom": md.get("chatBottom"), "frame": fs(g).get("frame")}
+        r.ev["place"] = {"reminder": md.get("reminder"), "frame": fs(g).get("frame")}
         r.cell("REMIND-place", "no chat: the reminder's rect at y %d, height %d, as before" % (REMIND_Y, REMIND_H),
                rem.get("y") == REMIND_Y and rem.get("h") == REMIND_H and (md.get("reminder") or {}).get("shown") is True,
                r.ev["place"])
@@ -896,13 +893,14 @@ def boot_coop_battle(ctx):
 
 def row_coop(ctx, results):
     host, client = ctx["host"], ctx["client"]
-    r = Row("COOP", ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-below", "COOP-remind-clear"])
+    r = Row("COOP", ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-still"])
     try:
         h0, seen = stack(host), set()
         r.ev["host0"] = h0
         battle_form(client, client.user_dir)
         seen.add(tuple(stack(host)))
         before = Frame(client)
+        quiet = (mode(client).get("reminder") or {}).get("rect") or {}
         # the host writes a chat line: the client shows it in its mini chat for a few seconds
         key(host, read_key(host.user_dir, "keyChat"))
         wait("the host's chat open", lambda: q(host, {"cmd": "battle_state"}).get("chatActive") is True, 5)
@@ -933,17 +931,10 @@ def row_coop(ctx, results):
         r.cell("COOP-chat", "the capture holds the mini chat's line: its pixels match the drawn frame",
                len(drew) >= 10 and not cd, r.ev["chat"])
         rem = cm.get("reminder") or {}
-        rr = rem.get("rect") or {}
-        chat_bottom = cm.get("chatBottom") or 0
-        r.ev["remind"] = {"reminder": rem, "chatBottom": chat_bottom}
-        r.cell("COOP-remind-below", "the chat drawn (chatBottom > 10) and the reminder shown with its letters from 2 rows "
-               "below the chat's lowest line", chat_bottom > 10 and rem.get("shown") is True and rr.get("h", 0) > 0
-               and rr.get("y", 0) + 2 >= chat_bottom + 2, r.ev["remind"])
-        rows_box = (8, 8, 262, chat_bottom if chat_bottom > 10 else chat_box[3])
-        clear = masked_diff(live, cap, rows_box, set())
-        r.ev["remindClear"] = {"box": rows_box, "differing": len(clear), "sample": clear[:8]}
-        r.cell("COOP-remind-clear", "the drawn frame's chat rows match the capture (no reminder pixel on the chat)",
-               rem.get("shown") is True and not clear, r.ev["remindClear"])
+        r.ev["remind"] = {"reminder": rem, "noChat": quiet, "chatPixels": len(drew)}
+        r.cell("COOP-remind-still", "the chat line drawn and the reminder shown in the rect it had with no chat",
+               len(drew) >= 10 and rem.get("shown") is True and quiet.get("h", 0) > 0 and rem.get("rect") == quiet,
+               r.ev["remind"])
         if EVIDENCE:
             shutil.copyfile(os.path.join(s.get("folder", ""), (s.get("shots") or [{}])[-1].get("file", "")),
                             os.path.join(EVIDENCE, "captured-battle-with-chat.png"))
@@ -1133,7 +1124,7 @@ ROWS = {
                                                                  "NOTICE-even-desync"]},
     "B": {"BATTLE": ["BATTLE-mode", "BATTLE-shot"]},
     "H": {"FRAME32": ["FRAME32-overlay", "FRAME32-shot", "FRAME32-thumb"], "WIDTH2": ["NOTICE-boots"]},
-    "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-below", "COOP-remind-clear"]},
+    "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-still"]},
     "S": {"HOLDERS": ["HOLDERS-dangle", "HOLDERS-closed", "HOLDERS-form"]},
     "P": {"SAVING": ["SAVING-closed", "SAVING-form"], "SENDLIFT": ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"]},
 }

@@ -95,9 +95,11 @@ Rows and cells:
                              or taller than the text (or YES and NO side by side) and the button need plus the
                              margins, YES and NO under the text inside the window, the window centred on the screen
           LOOK-hint-send     under the send dialog ("Sending...", then the thanks) the hint line is blank
-          LOOK-send-size     the send dialog's window for "Sending..." and for the thanks is narrower than for the
-                             failure text; each step's text inside its window, the window as small as its text and
-                             button allow, centred on the screen
+          LOOK-send-size     the send dialog's window is the same for "Sending...", the thanks and the failure text;
+                             it is sized for every text a send can show (Preparing..., Sending..., the bug thanks, the
+                             too-large text and the failure text for each reason: offline, busy, refused with a
+                             3-digit code), and is as wide and as tall as the widest and the tallest of them (or the
+                             button) need plus the margins; each step's text inside it, the window centred
   no_crash  no new crash_* file and the boot exited 0
 A boot that does not reach its first screen fails every cell of its rows with ONE CAPTURE line. Polls 0.05 s, waits
 bounded. ONE EVIDENCE line per row, one PASS/FAIL line per cell. One run, in the foreground, no skip path; exit 0 iff
@@ -105,6 +107,7 @@ every cell passes, else 2.
 """
 import json
 import os
+import re
 import sys
 import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -144,6 +147,9 @@ T = {  # the form's texts (STR_COOP_FEEDBACK_*, STR_OK)
     "PREPARING": "Preparing...", "SENDING": "Sending...",
     "THANKS_BUG": "Thank you for your report!", "THANKS_FEATURE": "Thank you for the feedback!",
     "FAILED_500": "Could not send: the report server refused it (500). Your report is kept, so you can try again later.",
+    "FAILED": "Could not send: %s. Your report is kept, so you can try again later.",
+    "REASON_OFFLINE": "no connection to the report server", "REASON_BUSY": "too many reports, wait a minute",
+    "REASON_REFUSED": "the report server refused it (%s)",
     "CLEAR_QUESTION": "Clear this report? Its text and screenshots are deleted.",
     "NOTICE_SENT_BUG": "Bug report sent", "NOTICE_SENT_FEATURE": "Feature request sent",
 }
@@ -1303,15 +1309,31 @@ def send_box(s):
     out = {"text": d.get("text"), "window": local_rect(s, w) if w else None,
            "textRect": local_rect(s, info["rect"]) if info.get("rect") else None,
            "textWidth": info.get("textWidth"), "textHeight": info.get("textHeight"),
-           "button": local_rect(s, btn) if btn else None}
+           "button": local_rect(s, btn) if btn else None, "sizeTexts": d.get("sizeTexts")}
     win, tr_, b = out["window"], out["textRect"], out["button"]
     out["inside"] = bool(win and tr_ and b) and text_in(dict(info, rect=tr_), win) and inside(b, win)
-    # as small as the step allows: the text (or the button, when wider) plus the margins, then the button under it
-    out["smallest"] = bool(win and tr_ and b) and (
-        win["w"] <= max(out["textWidth"] + 1, b["w"]) + 2 * DIALOG_MARGIN + 1
-        and win["h"] <= out["textHeight"] + DIALOG_GAP + b["h"] + 2 * DIALOG_MARGIN + 1)
     out["centred"] = bool(win) and centred(win)
     return out
+
+
+def send_texts_ok(texts):
+    """the texts a bug report's send dialog is sized for: Preparing..., Sending..., the bug thanks, the too-large text
+    and the failure text for each reason (refused with some 3-digit code), each once"""
+    want = sorted([T["PREPARING"], T["SENDING"], T["THANKS_BUG"], T["TOO_LARGE"], T["FAILED"] % T["REASON_OFFLINE"],
+                   T["FAILED"] % T["REASON_BUSY"]])
+    refused = re.compile(re.escape(T["FAILED"] % (T["REASON_REFUSED"] % "999")).replace("999", r"\d{3}") + r"\Z")
+    rest = sorted(t for t in texts if not refused.match(t))
+    return rest == want and len(texts) - len(rest) == 1
+
+
+def send_need(box):
+    """the window the send dialog needs for its widest and tallest text (each measured at the window's text width) and
+    its button, plus the margins -> {"w", "h"} or None"""
+    sized, b = box.get("sizeTexts") or [], box.get("button")
+    if not sized or not b:
+        return None
+    return {"w": max(max(t["w"] for t in sized) + 1, b["w"]) + 2 * DIALOG_MARGIN,
+            "h": max(t["h"] for t in sized) + DIALOG_GAP + b["h"] + 2 * DIALOG_MARGIN}
 
 
 def row_look(ctx, results):
@@ -1437,12 +1459,24 @@ def row_look(ctx, results):
         sizes["failed"] = send_box(fail)
         click_dialog_button(g, fail)
         wait_for("the dialog and the form closed", lambda: not ffs(g).get("open") and not dlg(ffs(g)).get("open"))
-        r.ev["sizes"] = sizes
-        ww = {k: (v.get("window") or {}).get("w") for k, v in sizes.items()}
-        r.cell("LOOK-send-size", "Sending... and the thanks in narrower windows than the failure text; every step's text "
-               "inside its window, the window as small as text and button allow, centred",
-               None not in ww.values() and ww["sending"] < ww["failed"] and ww["thanks"] < ww["failed"]
-               and all(v["inside"] and v["smallest"] and v["centred"] for v in sizes.values()), sizes)
+        r.ev["sizes"] = {k: {kk: vv for kk, vv in v.items() if kk != "sizeTexts"} for k, v in sizes.items()}
+        r.ev["sizeTexts"] = sizes["failed"].get("sizeTexts")
+        wins = {k: v.get("window") for k, v in sizes.items()}
+        need = send_need(sizes["failed"])
+        # the steps shown here measured as the window measured them
+        shown = {k: next(((t["w"], t["h"]) for t in v.get("sizeTexts") or [] if t.get("text") == v.get("text")), None)
+                 for k, v in sizes.items() if k != "failed"}
+        look = {"windows": wins, "need": need, "shownMeasured": shown,
+                "texts": {k: send_texts_ok([t.get("text") for t in v.get("sizeTexts") or []]) for k, v in sizes.items()}}
+        r.ev["sendSize"] = look
+        r.cell("LOOK-send-size", "one window for Sending..., the thanks and the failure text, sized for every text a send "
+               "can show (as wide and tall as the widest and tallest need, plus the margins); every step's text inside "
+               "it, centred",
+               None not in wins.values() and wins["sending"] == wins["thanks"] == wins["failed"]
+               and all(look["texts"].values()) and need is not None
+               and (wins["failed"]["w"], wins["failed"]["h"]) == (need["w"], need["h"])
+               and all(shown[k] == (sizes[k]["textWidth"], sizes[k]["textHeight"]) for k in shown)
+               and all(v["inside"] and v["centred"] for v in sizes.values()), look)
         close_forms(g)
         must(g, {"cmd": "feedback_clear", "kind": "bug"})
     except Exception as e:
