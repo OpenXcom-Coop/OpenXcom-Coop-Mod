@@ -18120,10 +18120,13 @@ std::string TestServer::execute(const std::string& line)
 			else
 			{
 				// placeAt pushed BaseNameState (first base); confirm the name.
+				// "confirm": false leaves the naming window open, so a test can type the name and press OK through the
+				// event loop as a player does (the screen under it then thinks once before its init()).
 				BaseNameState* nameState = findState<BaseNameState>(_game);
 				if (nameState)
 				{
-					nameState->setNameAndConfirm(name);
+					if (req.get("confirm", true).asBool())
+						nameState->setNameAndConfirm(name);
 					resp["ok"] = true;
 				}
 				else
