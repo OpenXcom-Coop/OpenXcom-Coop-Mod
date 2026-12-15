@@ -73,7 +73,7 @@ enum class Status
 {
 	Idle,     ///< nothing to say
 	Sending,  ///< the upload is running; the draft cannot change
-	Sent,     ///< the last send succeeded and the draft was deleted
+	Sent,     ///< the last send succeeded and the draft was deleted (the text thanks the player)
 	Failed,   ///< the last send failed (reason()); the draft is kept
 	TooLarge  ///< the last screenshot was refused: the screenshots would pass the image limit
 };
@@ -109,11 +109,15 @@ Status status(Kind kind);
 Reason reason(Kind kind);
 /// The HTTP status of the last answer, 0 when none came.
 int httpStatus(Kind kind);
-/// The status line's text for the kind (empty for Idle and Sending).
+/// The text that says how the kind's last send or screenshot went: thanks for a sent report, why a send failed, or
+/// that the screenshots are too large (empty for Idle and Sending).
 std::string statusText(Kind kind, Language *lang);
+/// Does the kind's draft have a description with more than white space? SEND needs one.
+bool hasDescription(Kind kind);
 
 /// Sends the kind's draft: refused while it is sending, when the description is blank, and when the screenshots
-/// pass the image limit. The report's screen is the top screen that is neither a report form nor the pause menu.
+/// pass the image limit. The report's screen is the top screen that is neither a report form, one of its dialogs,
+/// nor the pause menu.
 SendResult send(Game *game, Kind kind);
 
 /// Per frame (Game::run): delivers finished sends, writes changed drafts and opens the form again after screenshot
@@ -128,6 +132,9 @@ void think(Game *game);
 void beginShotMode(Kind kind);
 void endShotMode();
 bool shotModeActive();
+/// True once after a screenshot taken in screenshot mode for @a kind was refused because the screenshots would pass
+/// the image limit, so the form that opens again can say so.
+bool takeShotTooLarge(Kind kind);
 /// Game::run, first for every event. In screenshot mode it takes the screenshot key and Shift plus it; after either it
 /// also takes that key's repeats and its release, up to the release, so no screen sees them and no screenNNN.png is
 /// written. True when the event was taken.

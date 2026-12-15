@@ -84,12 +84,11 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_NOTICE_CRASH | WIRED | - | The corner notice for a crash under Never send, and its first line when the upload failed. |
 | STR_COOP_REPORT_NOTICE_FAILED | WIRED | - | The corner notice's second line when an upload failed. |
 | STR_COOP_REPORT_NOTICE_CLICK | WIRED | - | The corner notice's last line (a click opens the report window). |
-| STR_COOP_FEEDBACK_SENT | WIRED | - | A bug report's or feature request's status line after its send succeeded (CoopFeedback::statusText). |
-| STR_COOP_FEEDBACK_FAILED | WIRED | - | A bug report's or feature request's status line after its send failed; {0} is one of the REASON keys (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_FAILED | WIRED | - | The send dialog's text after a bug report's or feature request's send failed; {0} is one of the REASON keys (CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_REASON_OFFLINE | WIRED | - | The FAILED line's reason when no answer came (CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_REASON_REFUSED | WIRED | - | The FAILED line's reason when the relay answered an error; {0} is the HTTP status (CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_REASON_BUSY | WIRED | - | The FAILED line's reason when the relay answered 429 (CoopFeedback::statusText). |
-| STR_COOP_FEEDBACK_TOO_LARGE | WIRED | - | A bug report's or feature request's status line after a screenshot was refused for the image limit (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_TOO_LARGE | WIRED | - | The form's dialog after a screenshot was refused for the image limit, or a send refused for it (FeedbackState, CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_NOTICE_SENT_BUG | WIRED | - | The corner notice after a bug report was sent (CoopFeedback::think). |
 | STR_COOP_FEEDBACK_NOTICE_SENT_FEATURE | WIRED | - | The corner notice after a feature request was sent (CoopFeedback::think). |
 | STR_COOP_FEEDBACK_NOTICE_FAILED_BUG | WIRED | - | The corner notice after a bug report's send failed (CoopFeedback::think). |
@@ -100,24 +99,29 @@ allowed as long as its row says so.
 | STR_COOP_FEEDBACK_DESCRIPTION_FEATURE | WIRED | - | The feature request form's label above the description box (FeedbackState). |
 | STR_COOP_FEEDBACK_CONTACT_BUG | WIRED | - | The bug report form's label above the contact box (FeedbackState). |
 | STR_COOP_FEEDBACK_CONTACT_FEATURE | WIRED | - | The feature request form's label above the contact box (FeedbackState). |
-| STR_COOP_FEEDBACK_SCREENSHOTS | WIRED | - | The form's screenshot count above the ten slots; {0} is the number of screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_SCREENSHOTS | WIRED | - | The form's screenshot count above the shown screenshot; {0} is the number of screenshots (FeedbackState). |
 | STR_COOP_FEEDBACK_ADD_SCREENSHOT | WIRED | - | The form's button that adds a screenshot (FeedbackState). |
 | STR_COOP_FEEDBACK_CLEAR | WIRED | - | The form's button that empties the report after a question (FeedbackState). |
 | STR_COOP_FEEDBACK_CLOSE | WIRED | - | The form's button that closes it and keeps the report (FeedbackState). |
 | STR_COOP_FEEDBACK_SEND | WIRED | - | The form's button that sends the report (FeedbackState). |
-| STR_COOP_FEEDBACK_HINT_DESCRIPTION | WIRED | - | The form's hint line for the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_DESCRIPTION | WIRED | - | The bug report form's hint line for the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_DESCRIPTION_FEATURE | WIRED | - | The feature request form's hint line for the description box (FeedbackState). |
 | STR_COOP_FEEDBACK_HINT_CONTACT | WIRED | - | The form's hint line for the contact box (FeedbackState). |
 | STR_COOP_FEEDBACK_HINT_ADD_SCREENSHOT | WIRED | - | The form's hint line for ADD SCREENSHOT; {0} is the screenshot key, {1} Shift plus it (FeedbackState). |
-| STR_COOP_FEEDBACK_HINT_THUMBNAIL | WIRED | - | The form's hint line for a filled screenshot slot (FeedbackState). |
+| STR_COOP_FEEDBACK_DELETE_SHOT | WIRED | - | The strip over the form's shown screenshot while the mouse is on it; a click deletes the screenshot (FeedbackState). |
 | STR_COOP_FEEDBACK_HINT_SEND | WIRED | - | The form's hint line for SEND (FeedbackState). |
 | STR_COOP_FEEDBACK_HINT_CLEAR | WIRED | - | The form's hint line for CLEAR (FeedbackState). |
-| STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with no screenshot key bound, and ADD SCREENSHOT's hint then (FeedbackState). |
-| STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's status line after SEND with a blank description (FeedbackState). |
-| STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's status line after SEND with a blank description (FeedbackState). |
-| STR_COOP_FEEDBACK_FULL | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with no screenshot key bound, and ADD SCREENSHOT's hint then (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's dialog after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's dialog after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_FULL | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
 | STR_COOP_FEEDBACK_MODE_TITLE | WIRED | - | The first line of screenshot mode's reminder along the top edge (CoopFeedback::drawShotMode). |
 | STR_COOP_FEEDBACK_MODE_KEYS | WIRED | - | The second line of screenshot mode's reminder; {0} is the screenshot key, {1} Shift plus it (CoopFeedback::drawShotMode). |
-| STR_COOP_FEEDBACK_SENDING | WIRED | - | The form's status line while its report is being sent (FeedbackState). |
+| STR_COOP_FEEDBACK_PREPARING | WIRED | - | The send dialog's text while the report is put together, before it is sent (FeedbackState). |
+| STR_COOP_FEEDBACK_SENDING | WIRED | - | The send dialog's text while the report is being sent (FeedbackState). |
+| STR_COOP_FEEDBACK_THANKS_BUG | WIRED | - | The send dialog's text after a bug report was sent (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_THANKS_FEATURE | WIRED | - | The send dialog's text after a feature request was sent (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_RETURN_TO_GAME | WIRED | - | The send dialog's one button: closes the dialog, the form and the pause menu under it; the send goes on (FeedbackState). |
 | STR_COOP_FEEDBACK_CLEAR_QUESTION | WIRED | - | The question CLEAR asks before it empties the report (FeedbackState). |
 | STR_COOP_FEEDBACK_REPORT_BUG | WIRED | - | The pause menu's button, with a bug icon, that opens the bug report form (PauseState). |
 | STR_COOP_FEEDBACK_REQUEST_FEATURE | WIRED | - | The pause menu's button, with a lightbulb icon, that opens the feature request form (PauseState). |

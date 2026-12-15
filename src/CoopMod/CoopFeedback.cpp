@@ -102,6 +102,8 @@ struct ShotMode
 	Kind reopenKind = Kind::Bug;
 	SDLKey latch = SDLK_UNKNOWN;  ///< the key whose repeats and release are taken until its release
 	Capture last;
+	bool tooLarge = false;        ///< the last capture was refused for the image limit and the form has not said so
+	Kind tooLargeKind = Kind::Bug;
 	// the reminder's lines, laid out for one frame width, key and language
 	std::vector<Text *> lines;
 	int linesWidth = 0;
@@ -374,7 +376,8 @@ void load(Kind kind)
 	Log(LOG_INFO) << "[coop-feedback] " << kindName(kind) << " draft read: " << d.shots.size() << " screenshots";
 }
 
-/// The screen a report is about: the top screen that is neither a report form nor the pause menu.
+/// The screen a report is about: the top screen that is neither a report form (or one of its dialogs) nor the pause
+/// menu.
 std::string sessionScreen(Game *game)
 {
 	if (!game)
@@ -382,7 +385,7 @@ std::string sessionScreen(Game *game)
 	const std::list<State *> &states = game->getStates();
 	for (auto it = states.rbegin(); it != states.rend(); ++it)
 	{
-		if (dynamic_cast<PauseState *>(*it) == nullptr && dynamic_cast<FeedbackState *>(*it) == nullptr)
+		if (dynamic_cast<PauseState *>(*it) == nullptr && !FeedbackState::isFormScreen(*it))
 			return SharedEcon::reportScreenName(*it);
 	}
 	return std::string();
@@ -538,7 +541,7 @@ std::string statusText(Kind kind, Language *lang)
 	switch (ks.status)
 	{
 	case Status::Sent:
-		return lang->getString("STR_COOP_FEEDBACK_SENT");
+		return lang->getString(kind == Kind::Feature ? "STR_COOP_FEEDBACK_THANKS_FEATURE" : "STR_COOP_FEEDBACK_THANKS_BUG");
 	case Status::TooLarge:
 		return lang->getString("STR_COOP_FEEDBACK_TOO_LARGE");
 	case Status::Failed:
@@ -555,6 +558,11 @@ std::string statusText(Kind kind, Language *lang)
 	default:
 		return std::string();
 	}
+}
+
+bool hasDescription(Kind kind)
+{
+	return !isBlank(draft(kind).description);
 }
 
 // ---- sending ------------------------------------------------------------------------------------------------------
@@ -794,6 +802,7 @@ void beginShotMode(Kind kind)
 	g_mode.kind = kind;
 	g_mode.capturePending = false;
 	g_mode.reopenPending = false;
+	g_mode.tooLarge = false;
 	Log(LOG_INFO) << "[coop-feedback] screenshot mode on (" << kindName(kind) << ")";
 }
 
@@ -810,6 +819,14 @@ void endShotMode()
 bool shotModeActive()
 {
 	return g_mode.active;
+}
+
+bool takeShotTooLarge(Kind kind)
+{
+	if (!g_mode.tooLarge || g_mode.tooLargeKind != kind)
+		return false;
+	g_mode.tooLarge = false;
+	return true;
 }
 
 bool handleShotKey(const SDL_Event &ev)
@@ -870,7 +887,11 @@ void captureShot(Game *game, SDL_Surface *frame)
 		case AddResult::Added: c.result = "added"; break;
 		case AddResult::Sending: c.result = "sending"; break;
 		case AddResult::Full: c.result = "full"; break;
-		case AddResult::TooLarge: c.result = "too_large"; break;
+		case AddResult::TooLarge:
+			c.result = "too_large";
+			g_mode.tooLarge = true;
+			g_mode.tooLargeKind = kind;
+			break;
 		case AddResult::NotPng: c.result = "not_png"; break;
 		default: c.result = "write_failed"; break;
 		}

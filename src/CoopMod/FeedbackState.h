@@ -28,8 +28,10 @@
 namespace OpenXcom
 {
 
+class ArrowButton;
 class CoopTextArea;
-class FeedbackShotSlot;
+class FeedbackShotPreview;
+class FeedbackStrip;
 class Game;
 class Surface;
 class Text;
@@ -39,15 +41,21 @@ class Window;
 /**
  * coop: the bug report or feature request form, one full screen per kind.
  *
- * It shows the kind's draft (CoopFeedback): a description box (focused when the form opens), a one-line contact
- * box, the screenshots as ten slots, the buttons ADD SCREENSHOT, CLEAR, CLOSE and SEND, a status line and, at the
- * bottom, a hint for the control under the mouse (or, with none, for the focused box). Every change of the text
- * goes to the draft at once, which writes it to disk within a second; closing the form keeps the draft.
+ * It shows the kind's draft (CoopFeedback): a description box (focused when the form opens) with, to its right, the
+ * screenshot count, one screenshot at a time (its number over it, arrows at its sides that go through the
+ * screenshots when there are two or more) and ADD SCREENSHOT; under them a one-line contact box, a hint for the
+ * control under the mouse (or, with none, for the focused box), and the buttons CLEAR, SAVE AND CLOSE and SEND in
+ * one row. Every change of the text goes to the draft at once, which writes it to disk within a second; closing
+ * the form keeps the draft.
  *
  * Keys: Tab moves the keyboard between the two boxes, Escape closes the form from anywhere, Enter adds a line break
- * in the description and does nothing in the contact box. A click on a filled slot removes that screenshot. CLEAR
- * asks first. While the kind's draft is being sent the form is read-only and says so; when the send ends a sent
- * draft empties the form and a failed one stays with the reason.
+ * in the description and does nothing in the contact box. With the mouse on the screenshot a strip says that a click
+ * deletes it, and a click does, at once. CLEAR asks first. A refused action (SEND with no description, ADD
+ * SCREENSHOT with a full report or no screenshot key, a screenshot too large to add) says why in a small dialog with
+ * OK. SEND opens a small dialog that follows the send (preparing, sending, then thanks or why it failed) with one
+ * button, RETURN TO GAME, which closes the dialog, the form and the pause menu under it at any time; the send goes
+ * on, and when it ends with no form of its kind open a corner notice gives the result. A sent draft is emptied, a
+ * failed one kept. A form opened while its draft is being sent is read-only and under the same dialog.
  *
  * Colours: the battle palette and theme when a battle is on the screen stack, the geoscape palette when a game is
  * loaded, otherwise the main menu's. The form never needs a loaded game.
@@ -73,12 +81,15 @@ public:
 	void btnAddClick(Action *action);
 	/// Handler for CLEAR: asks first.
 	void btnClearClick(Action *action);
-	/// Handler for CLOSE and Escape.
+	/// Handler for SAVE AND CLOSE and Escape.
 	void btnCloseClick(Action *action);
 	/// Handler for SEND.
 	void btnSendClick(Action *action);
-	/// Handler for a click on a screenshot slot: removes that screenshot.
-	void slotClick(Action *action);
+	/// Handlers for the arrows: the screenshot before or after the shown one (the first follows the last).
+	void btnPreviousClick(Action *action);
+	void btnNextClick(Action *action);
+	/// Handler for a click on the shown screenshot: removes it.
+	void previewClick(Action *action);
 	/// Handler for a change of either box's text.
 	void textChange(Action *action);
 	/// Handlers for the mouse entering and leaving a control with a hint.
@@ -86,9 +97,15 @@ public:
 	void controlOut(Action *action);
 	/// The answer YES to the CLEAR question: empties the draft and the form.
 	void clearConfirmed();
+	/// Shows @a text in a small dialog over the form with one OK button.
+	void showMessage(const std::string &text);
+	/// RETURN TO GAME on the send dialog (already closed): closes the form and a pause menu right under it.
+	void returnToGame();
 
 	/// The form of @a kind on the screen stack, the topmost one; null when there is none.
 	static FeedbackState *find(Game *game, CoopFeedback::Kind kind);
+	/// Is @a state a report form or one of its own dialogs (the CLEAR question, a message, a send's progress)?
+	static bool isFormScreen(const State *state);
 	/// Opens the form of @a kind: nothing when it is on top already; it replaces the other kind's form when that
 	/// is on top.
 	static void open(Game *game, CoopFeedback::Kind kind);
@@ -102,25 +119,31 @@ private:
 	bool _battle, _inited, _closing;
 	std::string _paletteSource;    ///< "battle", "game" or "menu": where the form's colours come from
 	Window *_window;
-	Text *_txtTitle, *_txtDescription, *_txtContact, *_txtShots, *_txtStatus, *_txtHint;
+	Text *_txtTitle, *_txtDescription, *_txtContact, *_txtShots, *_txtHint, *_txtNumber, *_txtStrip;
 	CoopTextArea *_boxDescription, *_boxContact;
-	std::vector<FeedbackShotSlot *> _slots;
+	FeedbackShotPreview *_preview;
+	FeedbackStrip *_strip;
+	ArrowButton *_btnPrevious, *_btnNext;
 	TextButton *_btnAdd, *_btnClear, *_btnClose, *_btnSend;
 	Surface *_hover;
-	std::string _message;          ///< a line the form itself shows on the status line (e.g. a missing description)
 	std::string _seenDescription;  ///< the draft's texts as the form last took them
 	std::string _seenContact;
-	std::vector<std::string> _shownShots;            ///< the screenshot files the slots show, in order
-	std::map<std::string, std::vector<Uint8> > _thumbs; ///< a slot's pixels per screenshot file
+	std::vector<std::string> _shownShots;            ///< the draft's screenshot files as the form last took them
+	int _shown;                                      ///< the index of the screenshot shown, -1 with none
+	std::map<std::string, std::vector<Uint8> > _thumbs; ///< the preview's pixels per screenshot file
 
 	/// Takes the draft's texts and screenshots when they changed, and the send status.
 	void syncFromDraft();
-	/// Builds the thumbnail of a screenshot file in the form's palette.
+	/// Builds the preview of a screenshot file in the form's palette.
 	const std::vector<Uint8> &thumbnail(const std::string &file);
+	/// Shows the screenshot at @a index (-1: none) with its number, the arrows and the delete strip.
+	void showShot(int index);
 	/// The hint for a control; empty when it has none.
 	std::string hintFor(Surface *control) const;
-	/// Updates the hint line and the status line.
+	/// Updates the hint line, the count and the delete strip.
 	void refreshLines();
+	/// The shot number in the count's colour, "Click to delete" in the hint's.
+	void refreshColors();
 	/// The box that has the keyboard, or null.
 	CoopTextArea *focusedBox() const;
 	/// The form's state for the test probe.
