@@ -20,7 +20,7 @@ Rows and their cells:
                    feedback-info.json has report "bug" and a feedback object listing each screenshot's file, screen and
                    time; description.txt holds the kind, the contact and the description
      SEND-deleted  draft.json and both PNGs are gone and the draft is empty
-     SEND-status   status sent, the status text "Sent. Thank you!"
+     SEND-status   status sent, the status text "Thank you for your report!"
      SEND-notice   the corner notice "Bug report sent" (a feedback notice of kind bug)
   FAIL500 (A) a new bug draft with one PNG, the mock answers 500:
      FAIL500-kept    draft.json, the PNG and the draft's fields stay
@@ -77,7 +77,7 @@ POLL, W_BOOT, W_STEP, W_SEND, W_QUIET = 0.25, 60.0, 15.0, 20.0, 2.0
 RACE_DELAY = 4.0
 IMAGE_LIMIT = 20447232
 MENU, GEO, PAUSE = "MainMenuState", "GeoscapeState", "PauseState"
-SENT_TEXT = "Sent. Thank you!"                                              # STR_COOP_FEEDBACK_SENT
+SENT_TEXT = "Thank you for your report!"                                    # STR_COOP_FEEDBACK_THANKS_BUG
 FAILED_TEXT = "Could not send: %s. Your report is kept, so you can try again later."  # STR_COOP_FEEDBACK_FAILED
 R_OFFLINE = "no connection to the report server"                           # STR_COOP_FEEDBACK_REASON_OFFLINE
 R_REFUSED = "the report server refused it (%d)"                            # STR_COOP_FEEDBACK_REASON_REFUSED

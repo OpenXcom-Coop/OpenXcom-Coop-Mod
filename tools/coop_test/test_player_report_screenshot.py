@@ -31,9 +31,9 @@ Rows and cells:
      it (OPTIONS-screen)
   PAUSEEND ADD SCREENSHOT, OPTIONS, REPORT BUG: the mode is over and the form is on top (PAUSEEND-ended)
   NOPAUSE  the form opened over the geoscape with no pause menu, ADD SCREENSHOT: the geoscape stays (NOPAUSE-geo)
-  FULL     10 shots: ADD SCREENSHOT starts no mode and the status line says the report is full (FULL-refused)
+  FULL     10 shots: ADD SCREENSHOT starts no mode and a dialog over the form says the report is full (FULL-refused)
   F12      the form closed and no mode: the key writes a screenNNN.png (F12-writes)
-  NOKEY    no screenshot key bound (set_option): ADD SCREENSHOT starts no mode, the form stays and its status line asks
+  NOKEY    no screenshot key bound (set_option): ADD SCREENSHOT starts no mode, the form stays and a dialog over it asks
      for a key (NOKEY-status)
   BATTLE   the battle pause menu's REPORT BUG, ADD SCREENSHOT, the key:
      BATTLE-mode  the battlescape alone under the mode
@@ -41,7 +41,7 @@ Rows and cells:
   FRAME32  the form over the main menu, ADD SCREENSHOT, the key, with a 32-bit frame:
      FRAME32-overlay  the window shot's outer rows and columns are red in the mode
      FRAME32-shot     one 24-bit shot of the frame's size
-     FRAME32-thumb    the form's first slot is filled
+     FRAME32-thumb    the form's preview shows the shot
   COOP     the client's battle pause menu, REPORT BUG, ADD SCREENSHOT, the key:
      COOP-client  the client's form over its battlescape with one shot
      COOP-host    the host's stack never changed while the client did it
@@ -156,6 +156,20 @@ def form_ready(g):
 
 def wait_form(g, what="the bug form on top", timeout=W_STEP):
     return wait(what, lambda: form_ready(g), timeout) is not None and form_ready(g)
+
+
+def form_dialog(g, text, timeout=W_STEP):
+    """the form's message dialog on top with its button shown and @a text -> the dialog's probe (the last one seen)"""
+    seen = {}
+
+    def ok():
+        seen["d"] = tprf.ffs(g).get("dialog") or {}
+        return seen["d"].get("open") and seen["d"].get("ready") and seen["d"].get("text") == text
+    try:
+        wait("the dialog %r" % text, ok, timeout)
+    except Stop:
+        pass
+    return seen.get("d") or {}
 
 
 def click_add(g):
@@ -393,11 +407,10 @@ def row_full(ctx, results):
             must(g, {"cmd": "feedback_add_shot_file", "kind": "bug", "path": p})
         must(g, {"cmd": "feedback_open", "kind": "bug"})
         click_add(g)
-        time.sleep(0.5)
-        s = form_ready(g) or {}
-        r.ev.update({"stack": stack(g), "mode": mode(g), "status": (s.get("form") or {}).get("status")})
-        r.cell("FULL-refused", "no mode, the form stays, status says full", not r.ev["mode"].get("active")
-               and r.ev["stack"][-1:] == [FORM] and r.ev["status"] == FULL_TEXT, r.ev)
+        dlg = form_dialog(g, FULL_TEXT)
+        r.ev.update({"stack": stack(g), "mode": mode(g), "dialog": dlg})
+        r.cell("FULL-refused", "no mode, the form under a dialog that says full", not r.ev["mode"].get("active")
+               and r.ev["stack"][-2:-1] == [FORM] and dlg.get("text") == FULL_TEXT, r.ev)
         must(g, {"cmd": "feedback_clear", "kind": "bug"})
         escape_to(g, GEO)
     except Stop as e:
@@ -431,11 +444,10 @@ def row_nokey(ctx, results):
         must(g, {"cmd": "set_option", "name": "keyScreenshot", "value": 0})
         must(g, {"cmd": "feedback_open", "kind": "bug"})
         click_add(g)
-        time.sleep(0.5)
-        s = form_ready(g) or {}
-        r.ev.update({"stack": stack(g), "mode": mode(g), "status": (s.get("form") or {}).get("status")})
-        r.cell("NOKEY-status", "no mode, the form stays, status asks for a key", not r.ev["mode"].get("active")
-               and r.ev["stack"][-1:] == [FORM] and r.ev["status"] == NOKEY_TEXT, r.ev)
+        dlg = form_dialog(g, NOKEY_TEXT)
+        r.ev.update({"stack": stack(g), "mode": mode(g), "dialog": dlg})
+        r.cell("NOKEY-status", "no mode, the form under a dialog that asks for a key", not r.ev["mode"].get("active")
+               and r.ev["stack"][-2:-1] == [FORM] and dlg.get("text") == NOKEY_TEXT, r.ev)
     except Stop as e:
         r.end(results, "stopped: %s" % e)
         return
@@ -517,9 +529,9 @@ def row_frame32(ctx, results):
         r.ev["shots"] = shots
         r.cell("FRAME32-shot", "one 24-bit shot of the frame's size", len(shots) == 1 and shots[0].get("depth") == 24
                and shots[0].get("width") == f.get("w") and shots[0].get("height") == f.get("h"), shots)
-        slot = ((tprf.form(g).get("slots") or [{}])[0])
-        r.ev["slot"] = slot
-        r.cell("FRAME32-thumb", "the first slot is filled", slot.get("filled") is True, slot)
+        pv = tprf.form(g).get("preview") or {}
+        r.ev["preview"] = pv
+        r.cell("FRAME32-thumb", "the preview shows shot 1", pv.get("shown") == 1 and bool(pv.get("centre")), pv)
     except Stop as e:
         r.end(results, "stopped: %s" % e)
         return
