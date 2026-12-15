@@ -1,16 +1,21 @@
 """test_player_report_screenshot.py: screenshot mode for bug reports and feature requests.
-ADD SCREENSHOT on the form closes it (and the pause menu under it), a red frame and a two-line reminder show over the
-game, the screenshot key captures the frame at the base resolution and brings the form back with the new shot, and
-Shift plus the key brings it back without one. Also the co-op screens that close a dialog the open form covers: the
-form closes, the dialog closes, and the form opens again on top with the draft kept.
+ADD SCREENSHOT on the form closes it (and the pause menu under it), a red frame and a two-line reminder (red letters
+outlined in black, no background, hidden while the mouse is on it) show over the game, the screenshot key captures
+everything the player sees but the frame and the reminder (the corner notice, the mouse cursor and the chat included)
+at the base resolution and brings the form back with the new shot, and Shift plus the key brings it back without one.
+Also the co-op screens that close a dialog the open form covers: the form and its own dialogs close, the dialog closes,
+and the form (with its send dialog) opens again on top with the draft kept. And the corner notice is as wide as its
+widest line plus its padding.
 Six boots (one run, in the foreground, no skip path):
-  G  solo, user dir player_report_shot_geo: rows CONNECT at the main menu, then on the geoscape ADD, KEY, CANCEL,
-     OPTIONS, PAUSEEND, NOPAUSE, FULL, F12, NOKEY
+  G  solo, user dir player_report_shot_geo, OXC_REPORT_URL = report_relay_mock: rows CONNECT, REMIND and CONTENT at
+     the main menu (it does not move, so frames read apart compare), then on the geoscape ADD, KEY, CANCEL, OPTIONS,
+     PAUSEEND, NOPAUSE, FULL, F12, NOKEY, NOTICE
   B  solo battle (seed SEED), user dir player_report_shot_battle: row BATTLE
-  H  the HQX filter on (a 32-bit frame), main menu, user dir player_report_shot_hqx: row FRAME32
+  H  the HQX filter on (a 32-bit frame), main menu, user dir player_report_shot_hqx: rows FRAME32, WIDTH2
   C  co-op skirmish battle (port COOP_PORT), host and client: row COOP
   S  co-op campaign (key HOLDERS_KEY), host and client, the partner base HostBase3: row HOLDERS
-  P  PvP campaign, the host plays the aliens (key PVP_KEY): row SAVING
+  P  PvP campaign, the host plays the aliens (key PVP_KEY), the client's OXC_REPORT_URL = report_relay_mock: rows
+     SAVING, SENDLIFT
 Rows and cells:
   CONNECT  the server browser (NEW BATTLE, co-op), "Connecting..." over it (coop_push_connecting), the bug form opened
      over that, a join to a port nobody listens on:
@@ -31,10 +36,24 @@ Rows and cells:
      it (OPTIONS-screen)
   PAUSEEND ADD SCREENSHOT, OPTIONS, REPORT BUG: the mode is over and the form is on top (PAUSEEND-ended)
   NOPAUSE  the form opened over the geoscape with no pause menu, ADD SCREENSHOT: the geoscape stays (NOPAUSE-geo)
+  REMIND   the frame drawn with no mode, then in the mode (screen_pixels, the mouse on the menu's background):
+     REMIND-nostrip  every pixel of the reminder's rows that differs from the frame without the mode is a red letter or
+                     a pixel next to one (its outline); the rows without letters match
+     REMIND-hover    the mouse on the reminder: no red letter in its rows, which match the frame without the mode except
+                     under the mouse; the frame round the screen still red (window shot mode-mouse-over-reminder.png)
+     REMIND-back     the mouse moved away: the reminder is drawn again as before
+  CONTENT  in the mode, a desync corner notice shown, the mouse on the background, the frame read, the key; the PNG
+     against the frame, leaving out the red frame and the red letters with the pixels next to them:
+     CONTENT-notice  the notice's pixels match and its edge is the notice's border colour
+     CONTENT-cursor  the mouse cursor's 9x13 pixels match
+     CONTENT-clean   no red frame and no red letter of the reminder in the capture
   FULL     10 shots: ADD SCREENSHOT starts no mode and a dialog over the form says the report is full (FULL-refused)
   F12      the form closed and no mode: the key writes a screenNNN.png (F12-writes)
   NOKEY    no screenshot key bound (set_option): ADD SCREENSHOT starts no mode, the form stays and a dialog over it asks
      for a key (NOKEY-status)
+  NOTICE   bug reports sent through the mock (200, then 500), then a desync notice; the frame's notice pixels:
+     NOTICE-sent / NOTICE-failed  the one-line feedback notice's box ends 3 to 5 pixels after its letters
+     NOTICE-desync                the two-line desync notice's box ends 3 to 5 pixels after its widest line
   BATTLE   the battle pause menu's REPORT BUG, ADD SCREENSHOT, the key:
      BATTLE-mode  the battlescape alone under the mode
      BATTLE-shot  the form over the battlescape with one shot of the battle frame's size, screen BattlescapeState
@@ -42,9 +61,12 @@ Rows and cells:
      FRAME32-overlay  the window shot's outer rows and columns are red in the mode
      FRAME32-shot     one 24-bit shot of the frame's size
      FRAME32-thumb    the form's preview shows the shot
+  WIDTH2   a bug report send that fails (no relay): NOTICE-boots  its notice is as wide as NOTICE-failed's
   COOP     the client's battle pause menu, REPORT BUG, ADD SCREENSHOT, the key:
      COOP-client  the client's form over its battlescape with one shot
      COOP-host    the host's stack never changed while the client did it
+     COOP-chat    the host wrote a chat line while the client was in the mode: the client's capture holds the mini chat
+                  (its pixels match the client's drawn frame, which differs from the one before the line came)
   HOLDERS  the client's ConfirmDestinationState on the partner base HostBase3, the bug form opened over it, the host
      dismantles HostBase3 (popup_mirror_check counts the screens that hold a target that no list holds any more):
      HOLDERS-dangle  no screen holds a deleted target
@@ -54,8 +76,14 @@ Rows and cells:
      opened over it, the stream released:
      SAVING-closed  the client has no CoopState left once the host's save is written
      SAVING-form    the client's top is the reopened form with the draft's text, description focused, caret at its end
-  no_crash  no new crash_* file and every boot exited 0; the one exception is the SAVING row's single "Error in loopData"
-     file (the held save stream's key miss is retried and logged once, as test_save_during_naming counts it)
+  SENDLIFT the SAVING setup again, with the form's send dialog on top (the mock holds the send SEND_HOLD s) when the
+     stream is released:
+     SENDLIFT-closed  the client has no CoopState left once the host's save is written
+     SENDLIFT-top     the form and its send dialog are back on top, still sending, the form holding the draft
+     SENDLIFT-free    RETURN TO GAME after the thanks leaves the client's geoscape alone, the report sent, the draft empty
+  no_crash  no new crash_* file and every boot exited 0; the exceptions are a single "Error in loopData" file in each of
+     the SAVING and SENDLIFT rows (the held save stream's key miss is retried and logged once, as
+     test_save_during_naming counts it)
 A boot that does not reach its first screen fails its rows' cells with ONE CAPTURE line. ONE EVIDENCE line per row,
 one PASS/FAIL line per cell. Exit 0 iff every cell passes, else 2.
 Evidence: OXC_SHOT_EVIDENCE (a folder) gets mode-geoscape.png, mode-battle.png and captured.png when set.
@@ -77,6 +105,7 @@ import test_player_report_form as tprf  # noqa: E402
 import test_removed_base_holders as rbh  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from png_helper import png_palette, read_png  # noqa: E402
+from report_relay_mock import MockRelay  # noqa: E402
 from test_inventory_held import read_key  # noqa: E402
 
 POLL, W_BOOT, W_STEP, W_BATTLE = 0.1, 60.0, 15.0, 180.0
@@ -87,6 +116,9 @@ BUG, CANCEL_TXT, GAME_OPTS = "REPORT BUG", "CANCEL", "GAME OPTIONS"
 FULL_TEXT = "A report holds at most 10 screenshots."                         # STR_COOP_FEEDBACK_FULL
 NOKEY_TEXT = "Set a Screenshot key in the controls options first."           # STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY
 DRAFT = "The craft list shows a craft twice.\nSecond line."
+AWAY, CURSOR_AT = (12, 150), (14, 120)  # the mouse on the main menu's still background, clear of the reminder and
+                                        # the corner notice (the geoscape's globe shading moves as its clock runs)
+SEND_HOLD = 8.0                                # the mock relay holds the send this long
 q, js, short = tcr.q, tcr.js, tcr.short
 Stop, must, Row, wait = tprs.Stop, tprs.must, tprs.Row, tprs.wait
 EVIDENCE = os.environ.get("OXC_SHOT_EVIDENCE")
@@ -220,6 +252,103 @@ def escape_to(g, name, tries=6):
 
 def shot_key(g, d):
     return read_key(d, "keyScreenshot")
+
+
+# ---- the drawn frame and the captured PNG, pixel by pixel ------------------------------------------------------------
+
+class Frame:
+    """the last drawn frame at the base resolution (an 8-bit frame: palette indices, row-major)"""
+    def __init__(self, g):
+        f = fs(g).get("frame") or {}
+        self.w, self.h = f.get("w", 0), f.get("h", 0)
+        self.px = q(g, {"cmd": "screen_pixels", "x": 0, "y": 0, "w": self.w, "h": self.h}).get("pixels") or []
+        if len(self.px) != self.w * self.h or not self.px:
+            raise Stop("screen_pixels: %d pixels for a %dx%d frame" % (len(self.px), self.w, self.h))
+
+    def at(self, x, y):
+        return self.px[y * self.w + x]
+
+    def red(self):
+        """the screenshot mode frame's colour: the top-left pixel while the mode is on"""
+        return self.at(0, 0)
+
+    def near(self, colour, x0, y0, x1, y1):
+        """the pixels of @a colour inside the box and every pixel next to one (8 neighbours)"""
+        out = set()
+        for y in range(max(0, y0), min(self.h, y1)):
+            for x in range(max(0, x0), min(self.w, x1)):
+                if self.at(x, y) == colour:
+                    out.update((x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        return out
+
+
+def band_of(fr, colour):
+    """(top, bottom) rows of the reminder: the rows under the red frame down to two below its last red row"""
+    rows = [y for y in range(2, min(fr.h, 60)) if any(fr.at(x, y) == colour for x in range(2, fr.w - 2))]
+    return (2, rows[-1] + 3) if rows else (2, 2)
+
+
+class Capture:
+    """a captured palette PNG: its palette and pixel(x, y) -> (r, g, b)"""
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            data = f.read()
+        self.w, self.h, self.depth, self.pixel = read_png(data)
+        self.palette, at = [], 8
+        while at < len(data):
+            n = int.from_bytes(data[at:at + 4], "big")
+            if data[at + 4:at + 8] == b"PLTE":
+                body = data[at + 8:at + 8 + n]
+                self.palette = [tuple(body[i:i + 3]) for i in range(0, len(body), 3)]
+            at += 12 + n
+
+    def nearest(self, rgb):
+        """the palette entry SDL_MapRGB picks for @a rgb (the first of the smallest squared distance)"""
+        best, out = None, None
+        for c in self.palette:
+            dist = sum((a - b) ** 2 for a, b in zip(c, rgb))
+            if best is None or dist < best:
+                best, out = dist, c
+        return out
+
+
+def newest_capture(g):
+    s = fs(g)
+    shots = s.get("shots") or []
+    if not shots:
+        raise Stop("no screenshot in the draft")
+    return Capture(os.path.join(s.get("folder", ""), shots[-1].get("file", "")))
+
+
+def masked_diff(live, cap, box, skip):
+    """the pixels in @a box (x0, y0, x1, y1) where the capture differs from the drawn frame, leaving out @a skip and the
+    2-pixel frame round the screen"""
+    x0, y0, x1, y1 = box
+    out = []
+    for y in range(max(2, y0), min(live.h - 2, y1)):
+        for x in range(max(2, x0), min(live.w - 2, x1)):
+            if (x, y) not in skip and cap.palette[live.at(x, y)] != cap.pixel(x, y):
+                out.append((x, y))
+    return out
+
+
+def frame_diff(a, b, box, skip=()):
+    x0, y0, x1, y1 = box
+    return [(x, y) for y in range(y0, y1) for x in range(x0, x1) if (x, y) not in skip and a.at(x, y) != b.at(x, y)]
+
+
+def mouse_to(g, lx, ly):
+    tprf.move_to(g, tprf.ffs(g), lx, ly)
+    time.sleep(0.3)
+
+
+def notice_text_columns(fr, rect):
+    """(first, last) columns of the notice's letters: inside its border, the pixels that are not its background"""
+    x0, y0, x1, y1 = rect["x"] + 1, rect["y"] + 1, rect["x"] + rect["w"] - 1, rect["y"] + rect["h"] - 1
+    inner = [fr.at(x, y) for y in range(y0, y1) for x in range(x0, x1)]
+    bg = max(set(inner), key=inner.count)
+    cols = [x for x in range(x0, x1) if any(fr.at(x, y) != bg for y in range(y0, y1))]
+    return (cols[0], cols[-1]) if cols else (None, None)
 
 
 # ---- boot G ----------------------------------------------------------------------------------------------------------
@@ -456,6 +585,171 @@ def row_nokey(ctx, results):
     r.end(results)
 
 
+def enter_mode(g, away):
+    """the bug form over the main menu, ADD SCREENSHOT, the mouse moved to @a away -> the frame drawn in the mode"""
+    must(g, {"cmd": "feedback_open", "kind": "bug"})
+    click_add(g)
+    wait("the mode", lambda: mode(g).get("active") is True and top(g) == MENU)
+    mouse_to(g, *away)
+    time.sleep(0.3)
+    return Frame(g)
+
+
+def row_remind(ctx, results):
+    g, d = ctx["g"], ctx["d"]
+    r = Row("REMIND", ["REMIND-nostrip", "REMIND-hover", "REMIND-back"])
+    try:
+        q(g, {"cmd": "report_hide_notice"})
+        mouse_to(g, *AWAY)
+        base = Frame(g)
+        m = enter_mode(g, AWAY)
+        red_i = m.red()
+        top_row, bottom = band_of(m, red_i)
+        box = (2, top_row, m.w - 2, bottom)
+        near = m.near(red_i, *box)
+        diff = frame_diff(base, m, box)
+        loose = [p for p in diff if p not in near]
+        text_rows = {y for (_x, y) in near}
+        clean_rows = [y for y in range(top_row, bottom) if y not in text_rows]
+        bad_rows = sorted({y for (_x, y) in diff if y in clean_rows})
+        r.ev["band"] = {"rows": [top_row, bottom], "red": red_i, "differing": len(diff), "awayFromText": len(loose),
+                        "rowsWithoutText": len(clean_rows), "rowsWithoutTextThatDiffer": bad_rows[:20],
+                        "sample": loose[:8]}
+        r.cell("REMIND-nostrip", "in the mode, every pixel of the reminder's rows that differs from the screen without the "
+               "mode is a red letter or the pixel next to one; the rows without letters match", bottom > top_row + 4
+               and near and not loose and not bad_rows, r.ev["band"])
+        xs = [x for (x, _y) in near]
+        ys = [y for (_x, y) in near]
+        over = ((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2) if xs else (160, 10)
+        mouse_to(g, *over)
+        window_shot(g, d, "mode-mouse-over-reminder.png")
+        h = Frame(g)
+        reds = [(x, y) for y in range(top_row, bottom) for x in range(2, h.w - 2) if h.at(x, y) == red_i]
+        cursor = {(over[0] + dx, over[1] + dy) for dx in range(9) for dy in range(13)}
+        rest = frame_diff(base, h, box, cursor)
+        border = [h.at(x, y) for x in range(h.w) for y in (0, 1)]
+        r.ev["hover"] = {"mouse": over, "redInBand": len(reds), "differingBesideCursor": len(rest),
+                         "borderRed": round(border.count(red_i) / float(len(border)), 3)}
+        r.cell("REMIND-hover", "the mouse on the reminder: no red letter in its rows, the rows match the screen without "
+               "the mode except under the mouse, the frame still red", not reds and not rest
+               and r.ev["hover"]["borderRed"] >= 0.9, r.ev["hover"])
+        mouse_to(g, *AWAY)
+        b = Frame(g)
+        back = frame_diff(m, b, box)
+        r.ev["back"] = {"differingFromBefore": len(back)}
+        r.cell("REMIND-back", "the mouse moved away: the reminder is drawn again as before", not back, r.ev["back"])
+        key(g, ctx["key"], mod="shift")
+        wait_form(g, "the form back after Shift plus the key")
+        escape_to(g, MENU)
+    except Stop as e:
+        r.end(results, "stopped: %s" % e)
+        return
+    r.end(results)
+
+
+def row_content(ctx, results):
+    g, d = ctx["g"], ctx["d"]
+    r = Row("CONTENT", ["CONTENT-notice", "CONTENT-cursor", "CONTENT-clean"])
+    try:
+        q(g, {"cmd": "report_hide_notice"})
+        n_before = len(fs(g).get("shots") or [])
+        enter_mode(g, CURSOR_AT)
+        must(g, {"cmd": "report_notice", "kind": "battle", "outcome": "pending", "repaired": True})
+        wait("the desync notice drawn", lambda: tprf.notice(g).get("visible") is True
+             and (tprf.notice(g).get("rect") or {}).get("w", 0) > 0)
+        time.sleep(0.3)
+        live = Frame(g)
+        rect = tprf.notice(g).get("rect") or {}
+        key(g, ctx["key"])
+        wait_form(g, "the form back after the key")
+        if len(fs(g).get("shots") or []) != n_before + 1:
+            raise Stop("no new screenshot: %s" % len(fs(g).get("shots") or []))
+        cap = newest_capture(g)
+        red_i = live.red()
+        skip = live.near(red_i, 0, 0, live.w, live.h)
+        nbox = (rect["x"], rect["y"], rect["x"] + rect["w"], rect["y"] + rect["h"])
+        nd = masked_diff(live, cap, nbox, skip)
+        edge = cap.nearest((130, 145, 175))
+        per = [(x, rect["y"]) for x in range(nbox[0], nbox[2])] + [(x, nbox[3] - 1) for x in range(nbox[0], nbox[2])]
+        per += [(rect["x"], y) for y in range(nbox[1], nbox[3])] + [(nbox[2] - 1, y) for y in range(nbox[1], nbox[3])]
+        per_share = round(sum(1 for p in per if cap.pixel(*p) == edge) / float(len(per)), 3)
+        r.ev["notice"] = {"rect": rect, "differing": len(nd), "sample": nd[:8], "edgeShare": per_share}
+        r.cell("CONTENT-notice", "the capture holds the corner notice: its pixels match the drawn frame and its edge is "
+               "the notice's border colour", not nd and per_share >= 0.9, r.ev["notice"])
+        cx, cy = CURSOR_AT
+        cd = masked_diff(live, cap, (cx, cy, cx + 9, cy + 13), skip)
+        drawn = live.at(cx, cy) == live.at(cx, cy + 12) == live.at(cx + 8, cy + 8) != live.at(cx + 8, cy)
+        r.ev["cursor"] = {"at": CURSOR_AT, "differing": len(cd), "drawnInFrame": drawn,
+                          "captured": [cap.pixel(cx, cy), cap.pixel(cx + 8, cy + 8), cap.pixel(cx + 8, cy)]}
+        r.cell("CONTENT-cursor", "the capture holds the mouse cursor: its 9x13 pixels match the drawn frame", drawn
+               and not cd, r.ev["cursor"])
+        red_rgb = cap.palette[red_i]
+        border = [(x, y) for x in range(cap.w) for y in (0, 1, cap.h - 2, cap.h - 1)]
+        border += [(x, y) for y in range(cap.h) for x in (0, 1, cap.w - 2, cap.w - 1)]
+        top_row, bottom = band_of(live, red_i)
+        in_band = [(x, y) for y in range(top_row, bottom) for x in range(2, cap.w - 2) if cap.pixel(x, y) == red_rgb]
+        r.ev["clean"] = {"redOnBorder": sum(1 for p in border if cap.pixel(*p) == red_rgb), "redInReminderRows": len(in_band),
+                         "band": [top_row, bottom]}
+        r.cell("CONTENT-clean", "the capture holds neither the red frame nor the reminder's letters",
+               r.ev["clean"]["redOnBorder"] == 0 and not in_band and bottom > top_row + 4, r.ev["clean"])
+        if EVIDENCE:
+            shutil.copyfile(os.path.join(fs(g).get("folder", ""), (fs(g).get("shots") or [{}])[-1].get("file", "")),
+                            os.path.join(EVIDENCE, "captured-with-notice-and-cursor.png"))
+        q(g, {"cmd": "report_hide_notice"})
+        must(g, {"cmd": "feedback_clear", "kind": "bug"})
+        escape_to(g, MENU)
+    except Stop as e:
+        r.end(results, "stopped: %s" % e)
+        return
+    r.end(results)
+
+
+def notice_fit(g, d, shot_name):
+    """the corner notice now drawn: its rect and the columns its letters take in the frame"""
+    wait("the corner notice drawn", lambda: tprf.notice(g).get("visible") is True
+         and (tprf.notice(g).get("rect") or {}).get("w", 0) > 0)
+    time.sleep(0.3)
+    n = tprf.notice(g)
+    rect = n.get("rect") or {}
+    first, last = notice_text_columns(Frame(g), rect)
+    window_shot(g, d, shot_name)
+    right = None if last is None else rect["x"] + rect["w"] - 1 - last
+    return {"lines": n.get("lines"), "rect": rect, "letters": [first, last], "rightGap": right,
+            "ok": last is not None and 3 <= right <= 5}
+
+
+def row_notice(ctx, results):
+    g, d, relay = ctx["g"], ctx["d"], ctx["relay"]
+    r = Row("NOTICE", ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync"])
+    try:
+        escape_to(g, GEO)
+        mouse_to(g, *AWAY)
+        q(g, {"cmd": "report_hide_notice"})
+        for cid, status, shot in (("NOTICE-sent", 200, "notice-bug-sent.png"),
+                                  ("NOTICE-failed", 500, "notice-bug-not-sent.png")):
+            relay.status = status
+            must(g, {"cmd": "feedback_set", "kind": "bug", "description": "Notice width."})
+            must(g, {"cmd": "feedback_send", "kind": "bug"})
+            wait("the send's answer", lambda: not fs(g).get("sending"), W_STEP)
+            r.ev[cid] = fit = notice_fit(g, d, shot)
+            r.cell(cid, "one-line feedback notice: the box ends 3-5 pixels after its letters (its text width plus "
+                   "padding)", fit["ok"] and len(fit["lines"] or []) == 1, fit)
+            q(g, {"cmd": "report_hide_notice"})
+            time.sleep(0.3)
+        ctx["failed_w"] = (r.ev["NOTICE-failed"].get("rect") or {}).get("w")
+        must(g, {"cmd": "report_notice", "kind": "battle", "outcome": "pending", "repaired": True})
+        r.ev["NOTICE-desync"] = fit = notice_fit(g, d, "notice-desync.png")
+        r.cell("NOTICE-desync", "the desync notice's box ends 3-5 pixels after its widest line", fit["ok"]
+               and len(fit["lines"] or []) == 2, fit)
+        q(g, {"cmd": "report_hide_notice"})
+    except Stop as e:
+        r.end(results, "stopped: %s" % e)
+        return
+    finally:
+        relay.status = 200
+    r.end(results)
+
+
 # ---- boots B and H ---------------------------------------------------------------------------------------------------
 
 def boot_battle(g, d):
@@ -538,6 +832,28 @@ def row_frame32(ctx, results):
     r.end(results)
 
 
+def row_width2(ctx, results):
+    """the same failed bug report notice on this second boot (no relay: the send fails offline)"""
+    g = ctx["g"]
+    r = Row("WIDTH2", ["NOTICE-boots"])
+    try:
+        escape_to(g, MENU)
+        q(g, {"cmd": "report_hide_notice"})
+        must(g, {"cmd": "feedback_set", "kind": "bug", "description": "Notice width."})
+        must(g, {"cmd": "feedback_send", "kind": "bug"})
+        wait("the failed send's notice drawn", lambda: tprf.notice(g).get("feedback") == "bug"
+             and tprf.notice(g).get("visible") is True and (tprf.notice(g).get("rect") or {}).get("w", 0) > 0)
+        n = tprf.notice(g)
+        r.ev.update({"here": n.get("rect"), "lines": n.get("lines"), "geoscape boot w": ctx.get("failed_w")})
+        r.cell("NOTICE-boots", "the failed bug report notice is as wide on this boot as on the geoscape boot",
+               ctx.get("failed_w") is not None and (n.get("rect") or {}).get("w") == ctx.get("failed_w"), r.ev)
+        q(g, {"cmd": "report_hide_notice"})
+    except Stop as e:
+        r.end(results, "stopped: %s" % e)
+        return
+    r.end(results)
+
+
 # ---- boot C: co-op battle --------------------------------------------------------------------------------------------
 
 def boot_coop_battle(ctx):
@@ -556,11 +872,22 @@ def boot_coop_battle(ctx):
 
 def row_coop(ctx, results):
     host, client = ctx["host"], ctx["client"]
-    r = Row("COOP", ["COOP-client", "COOP-host"])
+    r = Row("COOP", ["COOP-client", "COOP-host", "COOP-chat"])
     try:
         h0, seen = stack(host), set()
         r.ev["host0"] = h0
         battle_form(client, client.user_dir)
+        seen.add(tuple(stack(host)))
+        before = Frame(client)
+        # the host writes a chat line: the client shows it in its mini chat for a few seconds
+        key(host, read_key(host.user_dir, "keyChat"))
+        wait("the host's chat open", lambda: q(host, {"cmd": "battle_state"}).get("chatActive") is True, 5)
+        for ch in "hello":
+            key(host, ord(ch))
+        key(host, 13)
+        key(host, K_ESCAPE)
+        time.sleep(0.8)
+        live = Frame(client)
         seen.add(tuple(stack(host)))
         key(client, shot_key(client, client.user_dir))
         wait_form(client, "the client's form over its battle")
@@ -570,6 +897,18 @@ def row_coop(ctx, results):
         r.cell("COOP-client", "the client's form over its battlescape with one shot",
                st[-2:] == [BATTLE, FORM] and r.ev["shots"] == 1, r.ev)
         r.cell("COOP-host", "the host's stack never changed", seen == {tuple(h0)}, r.ev)
+        cap = newest_capture(client)
+        red_i = live.red()
+        skip = live.near(red_i, 0, 0, live.w, live.h) | before.near(red_i, 0, 0, before.w, before.h)
+        chat_box = (8, 8, 262, 34)
+        drew = frame_diff(before, live, chat_box, skip)
+        cd = masked_diff(live, cap, chat_box, skip)
+        r.ev["chat"] = {"box": chat_box, "chatPixels": len(drew), "differing": len(cd), "sample": cd[:8]}
+        r.cell("COOP-chat", "the capture holds the mini chat's line: its pixels match the drawn frame",
+               len(drew) >= 10 and not cd, r.ev["chat"])
+        if EVIDENCE:
+            shutil.copyfile(os.path.join(s.get("folder", ""), (s.get("shots") or [{}])[-1].get("file", "")),
+                            os.path.join(EVIDENCE, "captured-battle-with-chat.png"))
     except Stop as e:
         r.end(results, "stopped: %s" % e)
         return
@@ -673,6 +1012,61 @@ def row_saving(ctx, results):
     r.end(results)
 
 
+def row_sendlift(ctx, results):
+    h, c, relay = ctx["host"], ctx["client"], ctx["relay"]
+    r = Row("SENDLIFT", ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"])
+    crash0 = tcr.crash_names()
+    try:
+        escape_to(c, GEO)
+        n0 = relay.count()
+        relay.delay = SEND_HOLD
+        on = q(c, {"cmd": "force_stream_key_miss", "on": True})
+        if not on.get("ok"):
+            raise Stop("force_stream_key_miss on: %s" % on)
+        try:
+            must(h, {"cmd": "save_game_ui", "type": "quick"})
+            wait("the client's Saving... (53)", lambda: top(c) == "CoopState" and dialog_code(c) == 53, 20)
+            must(c, {"cmd": "feedback_set", "kind": "bug", "description": DRAFT})
+            must(c, {"cmd": "feedback_open", "kind": "bug"})
+            s = wait_form(c)
+            time.sleep(0.25)
+            tprf.click_rect(c, s, s["form"]["buttons"]["send"]["rect"])
+            wait("the send dialog sending", lambda: (tprf.ffs(c).get("dialog") or {}).get("phase") == "sending"
+                 and relay.count() > n0)
+            r.ev["P0"] = {"client": stack(c), "host": stack(h)}
+        finally:
+            r.ev["off"] = q(c, {"cmd": "force_stream_key_miss", "on": False})
+        wait("the host's save written", lambda: top(h) == GEO, 30)
+        time.sleep(1.5)
+        st, ff = stack(c), tprf.ffs(c)
+        dlg, frm = ff.get("dialog") or {}, ff.get("form") or {}
+        r.ev["P1"] = {"client": st, "dialog": {k: dlg.get(k) for k in ("open", "phase", "text")},
+                      "description": (frm.get("description") or {}).get("text")}
+        r.cell("SENDLIFT-closed", "no CoopState left on the client", "CoopState" not in st, r.ev["P1"])
+        r.cell("SENDLIFT-top", "the form and its send dialog back on top, the dialog in the send's phase (sending, or "
+               "done if the send ended), the form holds the draft", st[-2:] == [FORM, "FeedbackDialogState"]
+               and dlg.get("phase") in ("sending", "done")
+               and r.ev["P1"]["description"] == DRAFT, r.ev["P1"])
+        wait("the thanks", lambda: (tprf.ffs(c).get("dialog") or {}).get("phase") == "done", SEND_HOLD + 15)
+        d2 = tprf.ffs(c)
+        time.sleep(0.25)
+        tprf.click_rect(c, d2, d2["dialog"]["button"]["rect"])
+        wait("back on the geoscape", lambda: top(c) == GEO)
+        time.sleep(0.5)
+        r.ev["P2"] = {"client": stack(c), "status": fs(c).get("status"), "description": fs(c).get("description")}
+        r.cell("SENDLIFT-free", "RETURN TO GAME leaves the client's geoscape alone, the report sent and the draft emptied",
+               r.ev["P2"]["client"] == [GEO] and r.ev["P2"]["status"] == "sent" and r.ev["P2"]["description"] == "",
+               r.ev["P2"])
+    except Stop as e:
+        r.end(results, "stopped: %s" % e)
+        return
+    finally:
+        relay.delay = 0.0
+        ctx["loop_crashes_lift"] = loop_crashes(tcr.crash_names() - crash0)
+        r.ev["loopCrashes"] = ctx["loop_crashes_lift"]
+    r.end(results)
+
+
 def loop_crashes(names):
     """the crash files among @a names whose text holds "Error in loopData": the client's stream thread writes one when the
     held save stream misses its key once (a known log-once retry, not a crash)"""
@@ -690,15 +1084,17 @@ def loop_crashes(names):
 # ---- main ------------------------------------------------------------------------------------------------------------
 
 ROWS = {
-    "G0": {"CONNECT": ["CONNECT-closed", "CONNECT-form"]},
+    "G0": {"CONNECT": ["CONNECT-closed", "CONNECT-form"], "REMIND": ["REMIND-nostrip", "REMIND-hover", "REMIND-back"],
+           "CONTENT": ["CONTENT-notice", "CONTENT-cursor", "CONTENT-clean"]},
     "G": {"ADD": ["ADD-popped", "ADD-mode", "ADD-border"], "KEY": ["KEY-form", "KEY-shot", "KEY-clean", "KEY-noscreen"],
           "CANCEL": ["CANCEL-back"], "OPTIONS": ["OPTIONS-screen"], "PAUSEEND": ["PAUSEEND-ended"],
-          "NOPAUSE": ["NOPAUSE-geo"], "FULL": ["FULL-refused"], "F12": ["F12-writes"], "NOKEY": ["NOKEY-status"]},
+          "NOPAUSE": ["NOPAUSE-geo"], "FULL": ["FULL-refused"],
+          "F12": ["F12-writes"], "NOKEY": ["NOKEY-status"], "NOTICE": ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync"]},
     "B": {"BATTLE": ["BATTLE-mode", "BATTLE-shot"]},
-    "H": {"FRAME32": ["FRAME32-overlay", "FRAME32-shot", "FRAME32-thumb"]},
-    "C": {"COOP": ["COOP-client", "COOP-host"]},
+    "H": {"FRAME32": ["FRAME32-overlay", "FRAME32-shot", "FRAME32-thumb"], "WIDTH2": ["NOTICE-boots"]},
+    "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat"]},
     "S": {"HOLDERS": ["HOLDERS-dangle", "HOLDERS-closed", "HOLDERS-form"]},
-    "P": {"SAVING": ["SAVING-closed", "SAVING-form"]},
+    "P": {"SAVING": ["SAVING-closed", "SAVING-form"], "SENDLIFT": ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"]},
 }
 ALL_CELLS = [c for rows in ROWS.values() for cs in rows.values() for c in cs] + ["no_crash"]
 
@@ -726,19 +1122,24 @@ def main():
     # G: solo, main menu then the geoscape
     t = time.time()
     d = make_user_dir("player_report_shot_geo")
-    g = tprs.spawn("player-report-shot-geo", d, None)
-    if tprs.boot_menu(g, d):
-        ctx = {"g": g, "d": d, "key": shot_key(g, d)}
-        tprs.run_row(row_connect, ctx, results)
-        if tprs.to_geoscape(g):
-            for fn in (row_add, row_key, row_cancel, row_options, row_pauseend, row_nopause, row_full, row_f12, row_nokey):
+    widths = {}
+    with MockRelay() as relay:
+        g = tprs.spawn("player-report-shot-geo", d, relay.url)
+        if tprs.boot_menu(g, d):
+            ctx = {"g": g, "d": d, "key": shot_key(g, d), "relay": relay}
+            for fn in (row_connect, row_remind, row_content):
                 tprs.run_row(fn, ctx, results)
+            if tprs.to_geoscape(g):
+                for fn in (row_add, row_key, row_cancel, row_options, row_pauseend, row_nopause, row_full, row_f12,
+                           row_nokey, row_notice):
+                    tprs.run_row(fn, ctx, results)
+                widths["failed_w"] = ctx.get("failed_w")
+            else:
+                fail_boot("G", results, "the geoscape not reached (see the CAPTURE line)")
         else:
-            fail_boot("G", results, "the geoscape not reached (see the CAPTURE line)")
-    else:
-        fail_boot("G0", results, "the main menu not reached")
-        fail_boot("G", results, "the main menu not reached")
-    tprs.shut(g, rcs)
+            fail_boot("G0", results, "the main menu not reached")
+            fail_boot("G", results, "the main menu not reached")
+        tprs.shut(g, rcs)
     walls["geo"] = round(time.time() - t, 1)
     # B: solo battle
     t = time.time()
@@ -755,7 +1156,9 @@ def main():
     d = make_user_dir("player_report_shot_hqx", options={"useHQXFilter": True})
     g = tprs.spawn("player-report-shot-hqx", d, None)
     if tprs.boot_menu(g, d):
-        tprs.run_row(row_frame32, {"g": g, "d": d}, results)
+        ctx = {"g": g, "d": d, "failed_w": widths.get("failed_w")}
+        tprs.run_row(row_frame32, ctx, results)
+        tprs.run_row(row_width2, ctx, results)
     else:
         fail_boot("H", results, "the main menu not reached")
     tprs.shut(g, rcs)
@@ -789,9 +1192,16 @@ def main():
     # P: the client's Saving... under the form
     t = time.time()
     ctx = two(("shot-pvp-host", "shot-pvp-client"), ("player_report_shot_pvp_host", "player_report_shot_pvp_client"))
+    relay = MockRelay().__enter__()
+    ctx["relay"] = relay
     try:
+        ctx["host"].spawn()
+        os.environ["OXC_REPORT_URL"] = relay.url  # the client's reports go to the mock relay
+        try:
+            ctx["client"].spawn()
+        finally:
+            os.environ.pop("OXC_REPORT_URL", None)
         for gc in (ctx["host"], ctx["client"]):
-            gc.spawn()
             gc.connect(timeout=W_BOOT)
         PF.start_pvp_campaign(ctx["host"], ctx["client"], PVP_KEY, alien_player="host")
         geo.slow_clock(ctx["host"], ctx["client"])
@@ -805,17 +1215,22 @@ def main():
                                             "client": tcr.stack(ctx["client"])}), flush=True)
     if ok:
         tprs.run_row(row_saving, ctx, results)
+        tprs.run_row(row_sendlift, ctx, results)
     else:
         fail_boot("P", results, "the PvP campaign not reached (see the CAPTURE line)")
     shut_all((ctx["client"], ctx["host"]), rcs)
+    relay.__exit__(None, None, None)
     walls["pvp"] = round(time.time() - t, 1)
 
-    loop = ctx.get("loop_crashes") or []
-    expected = set(loop) if len(loop) == 1 else set()
+    expected, loop = set(), []
+    for one in (ctx.get("loop_crashes") or [], ctx.get("loop_crashes_lift") or []):
+        loop += one
+        if len(one) == 1:
+            expected |= set(one)
     new = sorted(tcr.crash_names() - crash0 - expected)
     results["no_crash"] = not new and all(rc == 0 for rc in rcs.values()) and len(rcs) == 9
-    print("%s no_crash: no new crash_* file but the SAVING row's one loopData retry, and every boot exited 0 (seen: new %s, "
-          "loopData in SAVING %s, exit codes %s)" % ("PASS" if results["no_crash"] else "FAIL", new, loop, rcs), flush=True)
+    print("%s no_crash: no new crash_* file but one loopData retry in each of the SAVING and SENDLIFT rows, and every boot exited 0 (seen: new %s, "
+          "loopData in SAVING and SENDLIFT %s, exit codes %s)" % ("PASS" if results["no_crash"] else "FAIL", new, loop, rcs), flush=True)
     for c in ALL_CELLS:
         results.setdefault(c, False)
     failed = [c for c in ALL_CELLS if not results[c]]
