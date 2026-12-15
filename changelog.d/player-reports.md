@@ -8,7 +8,3 @@
   AND CLOSE keeps the report, also after you quit the game, until it is sent
   or cleared, and a report that cannot be sent is kept so you can try again.
   Before, the game sent only desync and crash reports.
-### Fixed
-- Co-op: the desync and crash notice in the top-left corner now shows with
-  OpenGL and with the HQx and xBRZ filters, where it was not drawn, and its
-  box fits its text. The box was often much wider than its text.
