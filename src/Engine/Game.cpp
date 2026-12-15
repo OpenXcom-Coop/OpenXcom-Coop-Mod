@@ -445,7 +445,8 @@ void Game::run()
 								&& _tcpConnection->getCoopStatic() == true
 								&& _tcpConnection->getCoopGamemode() != 2
 								&& _tcpConnection->getCoopGamemode() != 3
-								&& _save->getSavedBattle())
+								// in the lobby the connection is live before any game is loaded
+								&& _save && _save->getSavedBattle())
 							{
 								// Do not use SavedBattleGame::selectedUnit here. That selection is
 								// controlled by the active tactical turn and does not follow an
