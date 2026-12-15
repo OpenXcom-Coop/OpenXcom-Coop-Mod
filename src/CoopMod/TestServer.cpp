@@ -205,6 +205,7 @@
 #include "Profile.h"
 #include "connectionTCP.h"
 #include "ServerList.h"
+#include "DirectConnect.h"
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
 #include "connectionUDP/connection_udp_glue.h" // get_coop udpActive
 #include "connectionUDP/rendezvous_config.h" // set_reported_identity
@@ -14889,6 +14890,27 @@ std::string TestServer::execute(const std::string& line)
 			else
 			{
 				browser->btnDirectConnectClick(nullptr);
+				resp["ok"] = true;
+			}
+		}
+		else if (cmd == "direct_connect_join")
+		{
+			// Drive the real Direct Connect window: type the host's address and port, pick the
+			// network ("tcp" or "udp") and press JOIN.
+			DirectConnect* dc = topState<DirectConnect>(_game);
+			if (!dc)
+			{
+				resp["error"] = "no DirectConnect on top";
+			}
+			else
+			{
+				// the joiner's player name lives in the coop state, not in this window
+				if (req.isMember("player"))
+				{
+					coop->setHostName(req["player"].asString());
+				}
+				dc->testJoinWithFields(req.get("ip", "127.0.0.1").asString(), req.get("port", "").asString(),
+									   req.get("network", "udp").asString() == "udp");
 				resp["ok"] = true;
 			}
 		}

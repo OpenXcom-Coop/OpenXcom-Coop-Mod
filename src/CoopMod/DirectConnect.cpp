@@ -313,6 +313,18 @@ void DirectConnect::cbxNetworkProtocolChange(Action* action)
 
 }
 
+/**
+ * Test hook: type the host's address and port, pick the network and press JOIN, as a player does.
+ */
+void DirectConnect::testJoinWithFields(const std::string& ip, const std::string& port, bool udp)
+{
+	_ipAddress->setText(ip);
+	_port->setText(port);
+	_cbxNetworkProtocol->setSelected(udp ? 1 : 0);
+	cbxNetworkProtocolChange(nullptr);
+	joinTCPGame(nullptr);
+}
+
 void DirectConnect::joinTCPGame(Action* action)
 {
 
