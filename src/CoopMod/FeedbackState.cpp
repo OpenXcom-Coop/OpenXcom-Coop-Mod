@@ -19,6 +19,7 @@
 #include "FeedbackState.h"
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <typeinfo>
 #include <SDL.h>
 #include "../lodepng.h"
@@ -33,6 +34,7 @@
 #include "../Interface/Text.h"
 #include "../Interface/TextButton.h"
 #include "../Interface/Window.h"
+#include "../Menu/PauseState.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
 #include "CoopTextArea.h"
@@ -72,22 +74,6 @@ std::string bareName(const State *s)
 	const std::string prefix = "class OpenXcom::";
 	if (n.compare(0, prefix.size(), prefix) == 0)
 		n = n.substr(prefix.size());
-	return n;
-}
-
-/// A key's name as the controls options show it ("F12", "Print Screen").
-std::string keyName(SDLKey key)
-{
-	std::string n = SDL_GetKeyName(key);
-	if (n.size() >= 3 && n.front() == '[' && n.back() == ']')
-		n = n.substr(1, n.size() - 2); // SDL names the keypad keys "[1]"
-	bool start = true;
-	for (char &c : n)
-	{
-		if (start)
-			c = (char)std::toupper((unsigned char)c);
-		start = (c == ' ');
-	}
 	return n;
 }
 
@@ -243,6 +229,7 @@ public:
 FeedbackState::FeedbackState(CoopFeedback::Kind kind) : _kind(kind), _battle(false), _inited(false), _closing(false),
 	_hover(nullptr)
 {
+	CoopFeedback::endShotMode(); // the form is back, however it was opened
 	const bool bug = kind == CoopFeedback::Kind::Bug;
 	_window = new Window(this, 320, 200, 0, 0);
 	_txtTitle = new Text(FULL_W, 16, LEFT, TITLE_Y);
@@ -553,7 +540,7 @@ std::string FeedbackState::hintFor(Surface *control) const
 	{
 		if (Options::keyScreenshot == SDLK_UNKNOWN)
 			return tr("STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY");
-		const std::string key = keyName(Options::keyScreenshot);
+		const std::string key = CoopFeedback::keyName(Options::keyScreenshot);
 		return tr("STR_COOP_FEEDBACK_HINT_ADD_SCREENSHOT").arg(key).arg("Shift+" + key);
 	}
 	if (control == _btnClear)
@@ -629,8 +616,9 @@ void FeedbackState::textChange(Action *)
 }
 
 /**
- * ADD SCREENSHOT: refused with a line on the status line when the report is full or no screenshot key is bound;
- * otherwise the draft is saved first.
+ * ADD SCREENSHOT: refused with a line on the status line when the report is full or no screenshot key is bound.
+ * Otherwise the draft is saved, screenshot mode starts and the form closes, with the pause menu under it when there is
+ * one, so the player can go to the screen to attach.
  */
 void FeedbackState::btnAddClick(Action *)
 {
@@ -638,12 +626,23 @@ void FeedbackState::btnAddClick(Action *)
 		return;
 	_message.clear();
 	if (CoopFeedback::draft(_kind).shots.size() >= CoopFeedback::MAX_SHOTS)
+	{
 		_message = tr("STR_COOP_FEEDBACK_FULL");
-	else if (Options::keyScreenshot == SDLK_UNKNOWN)
+		refreshLines();
+		return;
+	}
+	if (Options::keyScreenshot == SDLK_UNKNOWN)
+	{
 		_message = tr("STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY");
-	else
-		CoopFeedback::saveDraft(_kind);
-	refreshLines();
+		refreshLines();
+		return;
+	}
+	CoopFeedback::saveDraft(_kind);
+	CoopFeedback::beginShotMode(_kind);
+	_closing = true;
+	_game->popState();
+	if (!_game->getStates().empty() && dynamic_cast<PauseState *>(_game->getStates().back()) != nullptr)
+		_game->popState();
 }
 
 void FeedbackState::btnClearClick(Action *)
@@ -737,6 +736,42 @@ void FeedbackState::open(Game *game, CoopFeedback::Kind kind)
 		}
 	}
 	game->pushState(new FeedbackState(kind));
+}
+
+// ---- lifting the form over a window that closes under it ---------------------------------------------------------
+
+FeedbackLift::FeedbackLift(Game *game, const std::function<bool(State *)> &under) : _game(game), _lifted(false),
+	_kind(CoopFeedback::Kind::Bug)
+{
+	if (!game || game->getStates().size() < 2)
+		return;
+	FeedbackState *form = dynamic_cast<FeedbackState *>(game->getStates().back());
+	if (!form || form->_closing)
+		return;
+	State *below = *std::next(game->getStates().rbegin());
+	if (under && !under(below))
+		return;
+	_kind = form->getKind();
+	form->_closing = true;
+	CoopFeedback::saveDraft(_kind);
+	game->popState();
+	_lifted = true;
+	Log(LOG_INFO) << "[coop-feedback] form closed while " << bareName(below) << " under it closes";
+}
+
+FeedbackLift::~FeedbackLift()
+{
+	if (!_lifted)
+		return;
+	_game->pushState(new FeedbackState(_kind));
+	Log(LOG_INFO) << "[coop-feedback] form opened again on top";
+}
+
+void FeedbackLift::popUnderForm(Game *game)
+{
+	FeedbackLift lift(game, nullptr);
+	if (game && !game->getStates().empty())
+		game->popState();
 }
 
 // ---- test hooks ----------------------------------------------------------------------------------------------------

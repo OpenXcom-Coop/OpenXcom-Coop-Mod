@@ -17,6 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -96,6 +97,7 @@ public:
 	static bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &req, Json::Value &resp);
 
 private:
+	friend class FeedbackLift;
 	CoopFeedback::Kind _kind;
 	bool _battle, _inited, _closing;
 	std::string _paletteSource;    ///< "battle", "game" or "menu": where the form's colours come from
@@ -123,6 +125,35 @@ private:
 	CoopTextArea *focusedBox() const;
 	/// The form's state for the test probe.
 	Json::Value describe();
+};
+
+/**
+ * coop: keeps the player's report form on top while co-op code closes the window under it.
+ *
+ * The player can open the form over any screen, a co-op dialog included. Some co-op messages close a dialog only when
+ * it is the top screen ("Saving...", "Connecting...", a hold, the wait for the second player), some close the popups
+ * that hold a deleted base or craft, and some dialogs close the screen under them as they are built. With the form on
+ * top, those would leave the dialog up or close the form in its place. A lift closes a form that is on top when the
+ * screen right under it is one @a under accepts (any screen when @a under is empty), so the code that follows sees the
+ * screens as they would be without the form; when the lift ends, the form opens again on top with its draft (the
+ * description has the keyboard, the caret at the end of the text). A dialog pushed after that goes over the form.
+ */
+class FeedbackLift
+{
+public:
+	FeedbackLift(Game *game, const std::function<bool(State *)> &under);
+	/// Opens the form again on top when it was closed.
+	~FeedbackLift();
+	FeedbackLift(const FeedbackLift &) = delete;
+	FeedbackLift &operator=(const FeedbackLift &) = delete;
+	/// Did the lift close a form?
+	bool lifted() const { return _lifted; }
+	/// Pops the top screen as if no report form were over it: a form on top closes first and opens again after the pop.
+	static void popUnderForm(Game *game);
+private:
+	Game *_game;
+	bool _lifted;
+	CoopFeedback::Kind _kind;
 };
 
 }

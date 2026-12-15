@@ -370,6 +370,11 @@ void Game::run()
 					FALLTHROUGH;
 				default:
 
+					// coop: screenshot mode takes the screenshot key, and the rest of that press, before anything sees it
+					if (CoopFeedback::handleShotKey(_event))
+					{
+						break;
+					}
 					Action action = Action(&_event, _screen->getXScale(), _screen->getYScale(), _screen->getCursorTopBlackBand(), _screen->getCursorLeftBlackBand());
 					_screen->handle(&action);
 					_cursor->handle(&action);
@@ -572,7 +577,9 @@ void Game::run()
 				{
 					(*i)->blit();
 				}
+				CoopFeedback::captureShot(this, _screen->getSurface()); // coop: the screens alone, before anything is drawn over them
 				CoopReport::drawNotice(this, _screen->getSurface()); // coop: over every screen, under the cursor
+				CoopFeedback::drawShotMode(this, _screen->getSurface()); // coop: screenshot mode's red frame and reminder
 				_fpsCounter->blit(_screen->getSurface());
 				_cursor->blit(_screen->getSurface());
 

@@ -17,7 +17,10 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopFeedback.h"
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <list>
@@ -36,7 +39,9 @@
 #include "../Engine/Screen.h"
 #include "../Engine/State.h"
 #include "../Engine/Unicode.h"
+#include "../Interface/Text.h"
 #include "../Menu/PauseState.h"
+#include "../Mod/Mod.h"
 #include "CoopReport.h"
 #include "CoopReportUpload.h"
 #include "FeedbackState.h"
@@ -72,6 +77,39 @@ struct KindState
 KindState g_kinds[2];
 /// A lower image limit set by a test (feedback_image_limit); 0 when none is set.
 long long g_imageLimitOverride = 0;
+
+/// The last screenshot the screenshot key took, for the test probe.
+struct Capture
+{
+	bool taken = false;
+	std::string screen;   ///< the top screen it shows
+	std::string result;   ///< what addShot answered ("added", "too_large", ...)
+	int width = 0, height = 0;
+	int frameBpp = 0;     ///< the frame's bits per pixel
+	int depth = 0;        ///< the PNG's bits per pixel
+	long long bytes = 0;
+	double encodeMs = 0;  ///< copying the frame and encoding the PNG
+	double totalMs = 0;   ///< and adding it to the draft (the file and draft.json written)
+};
+
+/// Screenshot mode (beginShotMode).
+struct ShotMode
+{
+	bool active = false;
+	Kind kind = Kind::Bug;
+	bool capturePending = false;  ///< the key was pressed: the next drawn frame is captured
+	bool reopenPending = false;   ///< the form opens again in the next think()
+	Kind reopenKind = Kind::Bug;
+	SDLKey latch = SDLK_UNKNOWN;  ///< the key whose repeats and release are taken until its release
+	Capture last;
+	// the reminder's lines, laid out for one frame width, key and language
+	std::vector<Text *> lines;
+	int linesWidth = 0;
+	SDLKey linesKey = SDLK_UNKNOWN;
+	Language *linesLang = nullptr;
+};
+
+ShotMode g_mode;
 
 KindState &kindState(Kind kind)
 {
@@ -662,6 +700,263 @@ void think(Game *game)
 		if (ks.loaded && ks.dirty && !ks.sending && SDL_GetTicks() - ks.dirtySince >= DRAFT_SAVE_MS)
 			writeDraft(ks, kind);
 	}
+	// screenshot mode ended by the key: the form opens again over the screen the player is on
+	if (g_mode.reopenPending && game)
+	{
+		g_mode.reopenPending = false;
+		FeedbackState::open(game, g_mode.reopenKind);
+	}
+}
+
+// ---- screenshot mode ----------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/// Deletes the reminder's laid-out lines.
+void clearShotLines()
+{
+	for (Text *t : g_mode.lines)
+		delete t;
+	g_mode.lines.clear();
+	g_mode.linesWidth = 0;
+	g_mode.linesKey = SDLK_UNKNOWN;
+	g_mode.linesLang = nullptr;
+}
+
+/// The frame's pixels as a PNG: an 8-bit frame with @a palette as a palette PNG, a 32-bit frame as a 24-bit RGB PNG.
+/// Rows are read through the frame's pitch. Empty for any other depth or when encoding fails.
+std::string encodeFrame(SDL_Surface *frame, const SDL_Color *palette)
+{
+	const int w = frame->w, h = frame->h;
+	const int bytes = frame->format->BytesPerPixel;
+	if (w <= 0 || h <= 0 || (bytes != 1 && bytes != 4) || (bytes == 1 && !palette))
+		return std::string();
+	std::vector<unsigned char> raw;
+	lodepng::State state;
+	state.encoder.auto_convert = 0; // the colour type below, whatever the pixels hold
+	if (SDL_MUSTLOCK(frame)) SDL_LockSurface(frame);
+	if (bytes == 1)
+	{
+		raw.resize((size_t)w * h);
+		for (int y = 0; y < h; ++y)
+			memcpy(&raw[(size_t)y * w], (const Uint8 *)frame->pixels + (size_t)y * frame->pitch, (size_t)w);
+		for (int i = 0; i < 256; ++i)
+		{
+			lodepng_palette_add(&state.info_png.color, palette[i].r, palette[i].g, palette[i].b, 255);
+			lodepng_palette_add(&state.info_raw, palette[i].r, palette[i].g, palette[i].b, 255);
+		}
+		state.info_png.color.colortype = LCT_PALETTE;
+		state.info_raw.colortype = LCT_PALETTE;
+	}
+	else
+	{
+		const SDL_PixelFormat *f = frame->format;
+		raw.resize((size_t)w * h * 3);
+		unsigned char *out = raw.data();
+		for (int y = 0; y < h; ++y)
+		{
+			const Uint32 *row = (const Uint32 *)((const Uint8 *)frame->pixels + (size_t)y * frame->pitch);
+			for (int x = 0; x < w; ++x)
+			{
+				const Uint32 p = row[x];
+				*out++ = (unsigned char)(((p & f->Rmask) >> f->Rshift) << f->Rloss);
+				*out++ = (unsigned char)(((p & f->Gmask) >> f->Gshift) << f->Gloss);
+				*out++ = (unsigned char)(((p & f->Bmask) >> f->Bshift) << f->Bloss);
+			}
+		}
+		state.info_png.color.colortype = LCT_RGB;
+		state.info_raw.colortype = LCT_RGB;
+	}
+	if (SDL_MUSTLOCK(frame)) SDL_UnlockSurface(frame);
+	state.info_png.color.bitdepth = 8;
+	state.info_raw.bitdepth = 8;
+	std::vector<unsigned char> png;
+	const unsigned error = lodepng::encode(png, raw, (unsigned)w, (unsigned)h, state);
+	if (error)
+	{
+		Log(LOG_ERROR) << "[coop-feedback] screenshot not encoded: " << lodepng_error_text(error);
+		return std::string();
+	}
+	return std::string(png.begin(), png.end());
+}
+
+double msSince(const std::chrono::steady_clock::time_point &t0)
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+} // namespace
+
+void beginShotMode(Kind kind)
+{
+	g_mode.active = true;
+	g_mode.kind = kind;
+	g_mode.capturePending = false;
+	g_mode.reopenPending = false;
+	Log(LOG_INFO) << "[coop-feedback] screenshot mode on (" << kindName(kind) << ")";
+}
+
+void endShotMode()
+{
+	if (g_mode.active)
+		Log(LOG_INFO) << "[coop-feedback] screenshot mode off";
+	g_mode.active = false;
+	g_mode.capturePending = false;
+	g_mode.reopenPending = false;
+	clearShotLines();
+}
+
+bool shotModeActive()
+{
+	return g_mode.active;
+}
+
+bool handleShotKey(const SDL_Event &ev)
+{
+	if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP)
+		return false;
+	const SDLKey sym = ev.key.keysym.sym;
+	// the rest of a press the mode took: its repeats and its release
+	if (g_mode.latch != SDLK_UNKNOWN && sym == g_mode.latch)
+	{
+		if (ev.type == SDL_KEYUP)
+			g_mode.latch = SDLK_UNKNOWN;
+		return true;
+	}
+	if (!g_mode.active || ev.type != SDL_KEYDOWN || sym == SDLK_UNKNOWN || sym != Options::keyScreenshot)
+		return false;
+	g_mode.latch = sym;
+	if (ev.key.keysym.mod & KMOD_SHIFT)
+	{
+		// back to the report without a screenshot
+		const Kind kind = g_mode.kind;
+		endShotMode();
+		g_mode.reopenKind = kind;
+		g_mode.reopenPending = true;
+	}
+	else
+	{
+		g_mode.capturePending = true;
+	}
+	return true;
+}
+
+void captureShot(Game *game, SDL_Surface *frame)
+{
+	if (!g_mode.active || !g_mode.capturePending || !game || !frame)
+		return;
+	const auto t0 = std::chrono::steady_clock::now();
+	const Kind kind = g_mode.kind;
+	const std::list<State *> &states = game->getStates();
+	Capture c;
+	c.taken = true;
+	c.screen = states.empty() ? std::string() : SharedEcon::reportScreenName(states.back());
+	c.width = frame->w;
+	c.height = frame->h;
+	c.frameBpp = frame->format->BitsPerPixel;
+	const std::string png = encodeFrame(frame, game->getScreen() ? game->getScreen()->getPalette() : nullptr);
+	c.encodeMs = msSince(t0);
+	c.bytes = (long long)png.size();
+	c.depth = png.empty() ? 0 : (frame->format->BytesPerPixel == 1 ? 8 : 24);
+	if (png.empty())
+	{
+		c.result = "not_encoded";
+	}
+	else
+	{
+		switch (addShot(kind, png, c.screen))
+		{
+		case AddResult::Added: c.result = "added"; break;
+		case AddResult::Sending: c.result = "sending"; break;
+		case AddResult::Full: c.result = "full"; break;
+		case AddResult::TooLarge: c.result = "too_large"; break;
+		case AddResult::NotPng: c.result = "not_png"; break;
+		default: c.result = "write_failed"; break;
+		}
+	}
+	c.totalMs = msSince(t0);
+	g_mode.last = c;
+	Log(LOG_INFO) << "[coop-feedback] screenshot of " << c.screen << " " << c.width << "x" << c.height << " at "
+				  << c.frameBpp << " bits: " << c.bytes << " bytes, encoded in " << (int)c.encodeMs << " ms, " << c.result;
+	endShotMode();
+	g_mode.reopenKind = kind;
+	g_mode.reopenPending = true;
+}
+
+void drawShotMode(Game *game, SDL_Surface *frame)
+{
+	if (!g_mode.active || !game || !frame || frame->w < 8 || frame->h < 8)
+		return;
+	const int bytes = frame->format->BytesPerPixel;
+	if (bytes != 1 && bytes != 4)
+		return;
+	const SDLKey key = Options::keyScreenshot;
+	Language *lang = game->getLanguage();
+	const int pad = 3;
+	const int textW = frame->w - 2 * (2 + pad);
+	if (g_mode.lines.empty() || g_mode.linesWidth != textW || g_mode.linesKey != key || g_mode.linesLang != lang)
+	{
+		clearShotLines();
+		Font *big = game->getMod()->getFont("FONT_BIG");
+		Font *small = game->getMod()->getFont("FONT_SMALL");
+		const std::string name = keyName(key);
+		const std::string texts[2] = {lang->getString("STR_COOP_FEEDBACK_MODE_TITLE"),
+			lang->getString("STR_COOP_FEEDBACK_MODE_KEYS").arg(name).arg("Shift+" + name)};
+		for (const std::string &s : texts)
+		{
+			Text *t = new Text(textW, 40, 0, 0);
+			t->initText(big, small, lang);
+			t->setSmall();
+			t->setColor(0);
+			t->setWordWrap(true);
+			t->setAlign(ALIGN_CENTER);
+			t->setText(s);
+			t->draw();
+			g_mode.lines.push_back(t);
+		}
+		g_mode.linesWidth = textW;
+		g_mode.linesKey = key;
+		g_mode.linesLang = lang;
+	}
+	const Uint32 red = SDL_MapRGB(frame->format, 255, 0, 0);
+	const Uint32 dark = SDL_MapRGB(frame->format, 18, 22, 34);
+	// the red frame, 2 pixels round the screen
+	SDL_Rect edges[4] = {
+		{0, 0, (Uint16)frame->w, 2},
+		{0, (Sint16)(frame->h - 2), (Uint16)frame->w, 2},
+		{0, 0, 2, (Uint16)frame->h},
+		{(Sint16)(frame->w - 2), 0, 2, (Uint16)frame->h}};
+	for (SDL_Rect &r : edges)
+		SDL_FillRect(frame, &r, red);
+	// the reminder on a dark strip along the top edge, as tall as its lines
+	int height = pad;
+	for (Text *t : g_mode.lines)
+		height += t->getTextHeight() + 1;
+	height += pad - 1;
+	SDL_Rect strip = {2, 2, (Uint16)(frame->w - 4), (Uint16)std::min(height, frame->h - 4)};
+	SDL_FillRect(frame, &strip, dark);
+	int y = 2 + pad;
+	for (Text *t : g_mode.lines)
+	{
+		CoopReport::copyTextFlat(t, frame, 2 + pad, y, red);
+		y += t->getTextHeight() + 1;
+	}
+}
+
+std::string keyName(SDLKey key)
+{
+	std::string n = SDL_GetKeyName(key);
+	if (n.size() >= 3 && n.front() == '[' && n.back() == ']')
+		n = n.substr(1, n.size() - 2); // SDL names the keypad keys "[1]"
+	bool start = true;
+	for (char &c : n)
+	{
+		if (start)
+			c = (char)std::toupper((unsigned char)c);
+		start = (c == ' ');
+	}
+	return n;
 }
 
 // ---- test hooks -------------------------------------------------------------------------------------------------
@@ -815,7 +1110,25 @@ bool executeTestCommand(Game *game, const std::string &cmd, const Json::Value &r
 		resp["reason"] = reasonName(ks.reason);
 		resp["http"] = ks.http;
 		resp["statusText"] = statusText(kind, game->getLanguage());
-		resp["mode"]["active"] = false;
+		resp["mode"]["active"] = g_mode.active;
+		resp["mode"]["kind"] = kindName(g_mode.kind);
+		resp["mode"]["pending"] = g_mode.capturePending;
+		resp["mode"]["reopen"] = g_mode.reopenPending;
+		resp["mode"]["latch"] = (int)g_mode.latch;
+		if (g_mode.last.taken)
+		{
+			const Capture &c = g_mode.last;
+			Json::Value &lc = resp["mode"]["lastCapture"];
+			lc["screen"] = c.screen;
+			lc["result"] = c.result;
+			lc["width"] = c.width;
+			lc["height"] = c.height;
+			lc["frameBpp"] = c.frameBpp;
+			lc["depth"] = c.depth;
+			lc["bytes"] = (Json::Int64)c.bytes;
+			lc["encodeMs"] = c.encodeMs;
+			lc["totalMs"] = c.totalMs;
+		}
 		SDL_Surface *frame = game->getScreen() ? game->getScreen()->getSurface() : nullptr;
 		if (frame)
 		{

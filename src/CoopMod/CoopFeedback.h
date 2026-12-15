@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <SDL.h>
 #include <json/json.h>
 
 namespace OpenXcom
@@ -115,8 +116,29 @@ std::string statusText(Kind kind, Language *lang);
 /// pass the image limit. The report's screen is the top screen that is neither a report form nor the pause menu.
 SendResult send(Game *game, Kind kind);
 
-/// Per frame (Game::run): delivers finished sends and writes changed drafts.
+/// Per frame (Game::run): delivers finished sends, writes changed drafts and opens the form again after screenshot
+/// mode.
 void think(Game *game);
+
+/// Screenshot mode. ADD SCREENSHOT closes the form and starts it: a red frame and a two-line reminder show over the
+/// game, and the player goes to the screen to attach. The screenshot key (Options::keyScreenshot) captures the frame
+/// as the screens drew it, without the frame, the reminder, the corner notice, the cursor or the chat, adds it to the
+/// kind's draft and opens the form again; Shift plus the key opens the form without a capture. The form opening in any
+/// other way ends the mode too. Outside the mode the screenshot key writes screenNNN.png as always.
+void beginShotMode(Kind kind);
+void endShotMode();
+bool shotModeActive();
+/// Game::run, first for every event. In screenshot mode it takes the screenshot key and Shift plus it; after either it
+/// also takes that key's repeats and its release, up to the release, so no screen sees them and no screenNNN.png is
+/// written. True when the event was taken.
+bool handleShotKey(const SDL_Event &ev);
+/// Game::run, right after the screens are drawn: takes the capture the screenshot key asked for from @a frame (8-bit
+/// frames become 8-bit palette PNGs, 32-bit frames 24-bit RGB PNGs).
+void captureShot(Game *game, SDL_Surface *frame);
+/// Game::run, after the corner notice: the red frame and the reminder while screenshot mode is on.
+void drawShotMode(Game *game, SDL_Surface *frame);
+/// A key's name as the controls options show it ("F12", "Print Screen").
+std::string keyName(SDLKey key);
 
 /// Test hooks (TestServer): feedback_state, feedback_set, feedback_add_shot_file, feedback_remove_shot,
 /// feedback_send, feedback_clear, feedback_image_limit, and the form's feedback_open and feedback_form_state.

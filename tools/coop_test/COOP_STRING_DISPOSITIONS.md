@@ -115,6 +115,8 @@ allowed as long as its row says so.
 | STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's status line after SEND with a blank description (FeedbackState). |
 | STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's status line after SEND with a blank description (FeedbackState). |
 | STR_COOP_FEEDBACK_FULL | WIRED | - | The form's status line when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_MODE_TITLE | WIRED | - | The first line of screenshot mode's reminder along the top edge (CoopFeedback::drawShotMode). |
+| STR_COOP_FEEDBACK_MODE_KEYS | WIRED | - | The second line of screenshot mode's reminder; {0} is the screenshot key, {1} Shift plus it (CoopFeedback::drawShotMode). |
 | STR_COOP_FEEDBACK_SENDING | WIRED | - | The form's status line while its report is being sent (FeedbackState). |
 | STR_COOP_FEEDBACK_CLEAR_QUESTION | WIRED | - | The question CLEAR asks before it empties the report (FeedbackState). |
 | STR_COOP_FEEDBACK_REPORT_BUG | WIRED | - | The pause menu's button, with a bug icon, that opens the bug report form (PauseState). |

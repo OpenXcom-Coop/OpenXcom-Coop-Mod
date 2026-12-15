@@ -113,6 +113,9 @@ void drawNotice(Game* game, SDL_Surface* screen);
 bool handleNotice(Game* game, Action* action);
 /// The first free row below the corner notice, so the mini chat starts under it; 0 when hidden.
 int noticeBottom();
+/// Copies @a text's letters onto @a dst (an 8-bit or a 32-bit frame) at (@a dx, @a dy) in one flat @a color (a pixel
+/// value of @a dst's format), so the text reads on any palette. Draw the text with color 0 first.
+void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color);
 
 /// Shows the corner notice for @a report (its text follows the report's kind and outcome).
 void showNotice(Game* game, const Report& report);

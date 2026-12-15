@@ -213,6 +213,8 @@ void clearDrawn()
 	g_notice.builtBpp = 0;
 }
 
+} // namespace
+
 /// Copies the text's letters onto @a dst (an 8-bit or a 32-bit frame) in one flat color, so the notice reads on
 /// any palette. The text is drawn with color 0, so each pixel holds the font's own shade: 1-3 are the letter, 4-5
 /// its dark edge (dropped).
@@ -246,6 +248,9 @@ void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color)
 	}
 	if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
 }
+
+namespace
+{
 
 /// Lays the notice's lines out for @a screen's palette (the nearest palette entries to fixed colors).
 void buildNotice(Game* game, SDL_Surface* screen)
