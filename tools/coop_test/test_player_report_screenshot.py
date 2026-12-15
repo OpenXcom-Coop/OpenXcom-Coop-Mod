@@ -42,6 +42,8 @@ Rows and cells:
      REMIND-hover    the mouse on the reminder: no red letter in its rows, which match the frame without the mode except
                      under the mouse; the frame round the screen still red (window shot mode-mouse-over-reminder.png)
      REMIND-back     the mouse moved away: the reminder is drawn again as before
+     REMIND-place    with no chat on the screen the reminder's rect (feedback_state mode.reminder) is where it was:
+                     y REMIND_Y, height REMIND_H
   CONTENT  in the mode, a desync corner notice shown, the mouse on the background, the frame read, the key; the PNG
      against the frame, leaving out the red frame and the red letters with the pixels next to them:
      CONTENT-notice  the notice's pixels match and its edge is the notice's border colour
@@ -54,6 +56,8 @@ Rows and cells:
   NOTICE   bug reports sent through the mock (200, then 500), then a desync notice; the frame's notice pixels:
      NOTICE-sent / NOTICE-failed  the one-line feedback notice's box ends 3 to 5 pixels after its letters
      NOTICE-desync                the two-line desync notice's box ends 3 to 5 pixels after its widest line
+     NOTICE-even-sent / -failed / -desync  the letters have as many clear columns inside the box on the left as on
+                                  the right (within 1)
   BATTLE   the battle pause menu's REPORT BUG, ADD SCREENSHOT, the key:
      BATTLE-mode  the battlescape alone under the mode
      BATTLE-shot  the form over the battlescape with one shot of the battle frame's size, screen BattlescapeState
@@ -67,6 +71,11 @@ Rows and cells:
      COOP-host    the host's stack never changed while the client did it
      COOP-chat    the host wrote a chat line while the client was in the mode: the client's capture holds the mini chat
                   (its pixels match the client's drawn frame, which differs from the one before the line came)
+     COOP-remind-below  with the chat line drawn (mode.chatBottom, the row under its lowest line) the reminder's first
+                  letters start at least 2 rows below it (mode.reminder.rect y + 2)
+     COOP-remind-clear  in the client's drawn frame (mode on, the mouse off the reminder) the chat's rows, from the
+                  top down to its lowest line, match the capture (which has no reminder): the reminder covers none of
+                  the chat
   HOLDERS  the client's ConfirmDestinationState on the partner base HostBase3, the bug form opened over it, the host
      dismantles HostBase3 (popup_mirror_check counts the screens that hold a target that no list holds any more):
      HOLDERS-dangle  no screen holds a deleted target
@@ -116,6 +125,8 @@ BUG, CANCEL_TXT, GAME_OPTS = "REPORT BUG", "CANCEL", "GAME OPTIONS"
 FULL_TEXT = "A report holds at most 10 screenshots."                         # STR_COOP_FEEDBACK_FULL
 NOKEY_TEXT = "Set a Screenshot key in the controls options first."           # STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY
 DRAFT = "The craft list shows a craft twice.\nSecond line."
+REMIND_Y, REMIND_H = 4, 19  # the reminder's rect at 320x200 with no chat, as measured with F12: x 39, y 4, w 243, h 19
+CHAT_MOUSE = (160, 120)     # the client's mouse in the co-op battle: off the reminder and off the chat
 AWAY, CURSOR_AT = (12, 150), (14, 120)  # the mouse on the main menu's still background, clear of the reminder and
                                         # the corner notice (the geoscape's globe shading moves as its clock runs)
 SEND_HOLD = 8.0                                # the mock relay holds the send this long
@@ -597,12 +608,18 @@ def enter_mode(g, away):
 
 def row_remind(ctx, results):
     g, d = ctx["g"], ctx["d"]
-    r = Row("REMIND", ["REMIND-nostrip", "REMIND-hover", "REMIND-back"])
+    r = Row("REMIND", ["REMIND-nostrip", "REMIND-hover", "REMIND-back", "REMIND-place"])
     try:
         q(g, {"cmd": "report_hide_notice"})
         mouse_to(g, *AWAY)
         base = Frame(g)
         m = enter_mode(g, AWAY)
+        md = mode(g)
+        rem = (md.get("reminder") or {}).get("rect") or {}
+        r.ev["place"] = {"reminder": md.get("reminder"), "chatBottom": md.get("chatBottom"), "frame": fs(g).get("frame")}
+        r.cell("REMIND-place", "no chat: the reminder's rect at y %d, height %d, as before" % (REMIND_Y, REMIND_H),
+               rem.get("y") == REMIND_Y and rem.get("h") == REMIND_H and (md.get("reminder") or {}).get("shown") is True,
+               r.ev["place"])
         red_i = m.red()
         top_row, bottom = band_of(m, red_i)
         box = (2, top_row, m.w - 2, bottom)
@@ -714,13 +731,17 @@ def notice_fit(g, d, shot_name):
     first, last = notice_text_columns(Frame(g), rect)
     window_shot(g, d, shot_name)
     right = None if last is None else rect["x"] + rect["w"] - 1 - last
-    return {"lines": n.get("lines"), "rect": rect, "letters": [first, last], "rightGap": right,
-            "ok": last is not None and 3 <= right <= 5}
+    # clear columns between the border and the letters, on each side
+    margins = None if last is None else [first - (rect["x"] + 1), rect["x"] + rect["w"] - 2 - last]
+    return {"lines": n.get("lines"), "rect": rect, "letters": [first, last], "rightGap": right, "margins": margins,
+            "ok": last is not None and 3 <= right <= 5,
+            "even": margins is not None and abs(margins[0] - margins[1]) <= 1}
 
 
 def row_notice(ctx, results):
     g, d, relay = ctx["g"], ctx["d"], ctx["relay"]
-    r = Row("NOTICE", ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync"])
+    r = Row("NOTICE", ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync", "NOTICE-even-sent", "NOTICE-even-failed",
+                       "NOTICE-even-desync"])
     try:
         escape_to(g, GEO)
         mouse_to(g, *AWAY)
@@ -734,6 +755,8 @@ def row_notice(ctx, results):
             r.ev[cid] = fit = notice_fit(g, d, shot)
             r.cell(cid, "one-line feedback notice: the box ends 3-5 pixels after its letters (its text width plus "
                    "padding)", fit["ok"] and len(fit["lines"] or []) == 1, fit)
+            r.cell(cid.replace("NOTICE-", "NOTICE-even-"), "the same clear columns left and right of the letters "
+                   "(within 1)", fit["even"], fit)
             q(g, {"cmd": "report_hide_notice"})
             time.sleep(0.3)
         ctx["failed_w"] = (r.ev["NOTICE-failed"].get("rect") or {}).get("w")
@@ -741,6 +764,7 @@ def row_notice(ctx, results):
         r.ev["NOTICE-desync"] = fit = notice_fit(g, d, "notice-desync.png")
         r.cell("NOTICE-desync", "the desync notice's box ends 3-5 pixels after its widest line", fit["ok"]
                and len(fit["lines"] or []) == 2, fit)
+        r.cell("NOTICE-even-desync", "the same clear columns left and right of the letters (within 1)", fit["even"], fit)
         q(g, {"cmd": "report_hide_notice"})
     except Stop as e:
         r.end(results, "stopped: %s" % e)
@@ -872,7 +896,7 @@ def boot_coop_battle(ctx):
 
 def row_coop(ctx, results):
     host, client = ctx["host"], ctx["client"]
-    r = Row("COOP", ["COOP-client", "COOP-host", "COOP-chat"])
+    r = Row("COOP", ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-below", "COOP-remind-clear"])
     try:
         h0, seen = stack(host), set()
         r.ev["host0"] = h0
@@ -886,8 +910,10 @@ def row_coop(ctx, results):
             key(host, ord(ch))
         key(host, 13)
         key(host, K_ESCAPE)
-        time.sleep(0.8)
+        mouse_to(client, *CHAT_MOUSE)
+        time.sleep(0.5)
         live = Frame(client)
+        cm = mode(client)
         seen.add(tuple(stack(host)))
         key(client, shot_key(client, client.user_dir))
         wait_form(client, "the client's form over its battle")
@@ -906,6 +932,18 @@ def row_coop(ctx, results):
         r.ev["chat"] = {"box": chat_box, "chatPixels": len(drew), "differing": len(cd), "sample": cd[:8]}
         r.cell("COOP-chat", "the capture holds the mini chat's line: its pixels match the drawn frame",
                len(drew) >= 10 and not cd, r.ev["chat"])
+        rem = cm.get("reminder") or {}
+        rr = rem.get("rect") or {}
+        chat_bottom = cm.get("chatBottom") or 0
+        r.ev["remind"] = {"reminder": rem, "chatBottom": chat_bottom}
+        r.cell("COOP-remind-below", "the chat drawn (chatBottom > 10) and the reminder shown with its letters from 2 rows "
+               "below the chat's lowest line", chat_bottom > 10 and rem.get("shown") is True and rr.get("h", 0) > 0
+               and rr.get("y", 0) + 2 >= chat_bottom + 2, r.ev["remind"])
+        rows_box = (8, 8, 262, chat_bottom if chat_bottom > 10 else chat_box[3])
+        clear = masked_diff(live, cap, rows_box, set())
+        r.ev["remindClear"] = {"box": rows_box, "differing": len(clear), "sample": clear[:8]}
+        r.cell("COOP-remind-clear", "the drawn frame's chat rows match the capture (no reminder pixel on the chat)",
+               rem.get("shown") is True and not clear, r.ev["remindClear"])
         if EVIDENCE:
             shutil.copyfile(os.path.join(s.get("folder", ""), (s.get("shots") or [{}])[-1].get("file", "")),
                             os.path.join(EVIDENCE, "captured-battle-with-chat.png"))
@@ -1084,15 +1122,18 @@ def loop_crashes(names):
 # ---- main ------------------------------------------------------------------------------------------------------------
 
 ROWS = {
-    "G0": {"CONNECT": ["CONNECT-closed", "CONNECT-form"], "REMIND": ["REMIND-nostrip", "REMIND-hover", "REMIND-back"],
+    "G0": {"CONNECT": ["CONNECT-closed", "CONNECT-form"], "REMIND": ["REMIND-nostrip", "REMIND-hover", "REMIND-back",
+                                                                                         "REMIND-place"],
            "CONTENT": ["CONTENT-notice", "CONTENT-cursor", "CONTENT-clean"]},
     "G": {"ADD": ["ADD-popped", "ADD-mode", "ADD-border"], "KEY": ["KEY-form", "KEY-shot", "KEY-clean", "KEY-noscreen"],
           "CANCEL": ["CANCEL-back"], "OPTIONS": ["OPTIONS-screen"], "PAUSEEND": ["PAUSEEND-ended"],
           "NOPAUSE": ["NOPAUSE-geo"], "FULL": ["FULL-refused"],
-          "F12": ["F12-writes"], "NOKEY": ["NOKEY-status"], "NOTICE": ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync"]},
+          "F12": ["F12-writes"], "NOKEY": ["NOKEY-status"], "NOTICE": ["NOTICE-sent", "NOTICE-failed", "NOTICE-desync",
+                                                                 "NOTICE-even-sent", "NOTICE-even-failed",
+                                                                 "NOTICE-even-desync"]},
     "B": {"BATTLE": ["BATTLE-mode", "BATTLE-shot"]},
     "H": {"FRAME32": ["FRAME32-overlay", "FRAME32-shot", "FRAME32-thumb"], "WIDTH2": ["NOTICE-boots"]},
-    "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat"]},
+    "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-below", "COOP-remind-clear"]},
     "S": {"HOLDERS": ["HOLDERS-dangle", "HOLDERS-closed", "HOLDERS-form"]},
     "P": {"SAVING": ["SAVING-closed", "SAVING-form"], "SENDLIFT": ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"]},
 }

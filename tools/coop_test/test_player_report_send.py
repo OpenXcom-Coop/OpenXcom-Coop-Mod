@@ -15,10 +15,11 @@ Rows and their cells:
      SEND-parts    X-Report-Parts = meta, png, png, zip and adds up to the body
      SEND-meta     meta = {description, contact, screens} as in the draft, written as raw UTF-8 (no \\u escapes)
      SEND-pngs     the two png parts are the files' bytes, in draft order
-     SEND-zip      the zip part = the newest bug zip on disk; members feedback-info.json, description.txt,
-                   screenshots/screen-01.png and -02.png (stored, not compressed, the files' bytes) and openxcom.log;
-                   feedback-info.json has report "bug" and a feedback object listing each screenshot's file, screen and
-                   time; description.txt holds the kind, the contact and the description
+     SEND-zip      the zip part = the newest bug zip on disk; members feedback-info.json, description.txt and
+                   openxcom.log only (no screenshots/ member: the screenshots travel as the png parts);
+                   feedback-info.json has report "bug"; description.txt holds the kind, the contact and the description
+     SEND-ziplist  feedback-info.json's feedback object lists each screenshot by its name in the post (screen-01.png,
+                   screen-02.png) with its screen and time, and description.txt lists the same names, screens and times
      SEND-deleted  draft.json and both PNGs are gone and the draft is empty
      SEND-status   status sent, the status text "Thank you for your report!"
      SEND-notice   the corner notice "Bug report sent" (a feedback notice of kind bug)
@@ -245,8 +246,8 @@ def run_row(fn, ctx, results):
 
 def row_send(ctx, results):
     g, relay, d, png = ctx["g"], ctx["relay"], ctx["d"], ctx["png"]
-    r = Row("SEND", ["SEND-probe", "SEND-headers", "SEND-parts", "SEND-meta", "SEND-pngs", "SEND-zip", "SEND-deleted",
-                     "SEND-status", "SEND-notice"])
+    r = Row("SEND", ["SEND-probe", "SEND-headers", "SEND-parts", "SEND-meta", "SEND-pngs", "SEND-zip", "SEND-ziplist",
+                     "SEND-deleted", "SEND-status", "SEND-notice"])
     try:
         set_draft(g, "bug", SEND_DESC, SEND_CONTACT)
         for k in ("a", "b"):
@@ -294,20 +295,22 @@ def row_send(ctx, results):
         text = (z.get("data") or {}).get("description.txt", b"").decode("utf-8", errors="replace")
         r.ev["zip"] = {"members": z.get("members"), "stored": z.get("stored"), "feedback": fb, "disk": disk,
                        "report": info.get("report"), "description.txt": text[:400], "error": z.get("error")}
-        members = ["description.txt", "feedback-info.json", "openxcom.log", "screenshots/screen-01.png",
-                   "screenshots/screen-02.png"]
-        r.cell("SEND-zip", "zip part = the bug zip on disk; members per the report format, screenshots stored and equal "
-               "to the files; report bug; the feedback object lists both shots; description.txt holds kind, contact "
-               "and description",
-               z.get("members") == members and (z.get("stored") or {}).get("screenshots/screen-01.png") is True
-               and (z.get("stored") or {}).get("screenshots/screen-02.png") is True
-               and z["data"]["screenshots/screen-01.png"] == read(png["a"])
-               and z["data"]["screenshots/screen-02.png"] == read(png["b"])
+        members = ["description.txt", "feedback-info.json", "openxcom.log"]
+        r.cell("SEND-zip", "zip part = the bug zip on disk; members %s, no screenshots/ member; report bug; "
+               "description.txt holds kind, contact and description" % members,
+               z.get("members") == members and not any(m.startswith("screenshots/") for m in z.get("members") or [])
                and len(disk) == 1 and read(disk[0]) == sp["zip"] and info.get("report") == "bug"
-               and [x.get("file") for x in listed] == ["screenshots/screen-01.png", "screenshots/screen-02.png"]
-               and [x.get("screen") for x in listed] == [GEO, GEO] and all(x.get("taken") for x in listed)
                and SEND_DESC in text and SEND_CONTACT in text and "bug" in text.lower()
-               and len(z["data"].get("openxcom.log", b"")) > 0, r.ev["zip"])
+               and len((z.get("data") or {}).get("openxcom.log", b"")) > 0, r.ev["zip"])
+        names = ["screen-01.png", "screen-02.png"]
+        lines = [ln.split() for ln in text.splitlines() if ln.startswith("screen-")]
+        r.ev["ziplist"] = {"listed": listed, "lines": lines}
+        r.cell("SEND-ziplist", "feedback-info.json lists %s with screen %s and a time each; description.txt lists the "
+               "same names, screens and times" % (names, GEO),
+               [x.get("file") for x in listed] == names and [x.get("screen") for x in listed] == [GEO, GEO]
+               and all(x.get("taken") for x in listed)
+               and [ln[:2] for ln in lines] == [[n, GEO] for n in names]
+               and [" ".join(ln[2:]) for ln in lines] == [x.get("taken") for x in listed], r.ev["ziplist"])
         left = files_in(kind_dir(d, "bug"))
         r.cell("SEND-deleted", "draft.json and both PNGs deleted, the draft empty",
                "draft.json" not in left and not any(f in left for f in files) and after.get("description") == ""
@@ -721,7 +724,8 @@ def row_frame32(ctx, results):
 BOOT_A_ROWS = (row_send, row_fail500, row_busy429, row_feature, row_race, row_limits, row_session, row_zips)
 BOOT_B_ROWS = (row_restart, row_load, row_nourl)
 BOOT_C_ROWS = (row_frame32,)
-ALL_CELLS = ["SEND-probe", "SEND-headers", "SEND-parts", "SEND-meta", "SEND-pngs", "SEND-zip", "SEND-deleted",
+ALL_CELLS = ["SEND-probe", "SEND-headers", "SEND-parts", "SEND-meta", "SEND-pngs", "SEND-zip", "SEND-ziplist",
+             "SEND-deleted",
              "SEND-status", "SEND-notice", "FAIL500-kept", "FAIL500-reason", "FAIL500-notice", "BUSY429-reason",
              "FEATURE-header", "FEATURE-separate", "RACE-refused", "RACE-snapshot", "LIMITS-count", "LIMITS-image",
              "SESSION-screen", "ZIPS-newest", "RESTART-draft", "LOAD-sweep", "LOAD-corrupt", "NOURL-failed",

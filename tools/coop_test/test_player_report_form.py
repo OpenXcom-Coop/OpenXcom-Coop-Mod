@@ -80,6 +80,24 @@ Rows and cells:
           REFUSE-large     an image limit of 1 byte (feedback_image_limit), ADD SCREENSHOT and the key: the shot is
                            refused, the form opens again with a dialog "These screenshots are too large ..." over it;
                            Escape closes the dialog, the form on top, no shot added
+  LOOK    (the bug form with 10 screenshots, then sends through the mock: held SEND_DELAY s and 200, then 500)
+          LOOK-outline       the shot number's letters have a 1-pixel outline in the palette's darkest colour: outline
+                             pixels round them and no pixel next to a letter left without it
+          LOOK-arrow         the right arrow is as far from the window's frame (x 315) as the left arrow is from the
+                             description box
+          LOOK-hint-message  the mouse on ADD SCREENSHOT (its hint shown), a click: under the "full" dialog the hint
+                             line is blank; after OK it shows a hint again (ADD SCREENSHOT's, or the focused
+                             description's: the game reads the mouse position again when the form is back on top,
+                             and an injected click does not move it)
+          LOOK-hint-question the mouse on CLEAR (its hint shown), a click: under the CLEAR question the hint line is
+                             blank; after NO it shows a hint again (CLEAR's or the focused description's)
+          LOOK-question      the CLEAR question is in the small font, its text inside its window, the window no wider
+                             or taller than the text (or YES and NO side by side) and the button need plus the
+                             margins, YES and NO under the text inside the window, the window centred on the screen
+          LOOK-hint-send     under the send dialog ("Sending...", then the thanks) the hint line is blank
+          LOOK-send-size     the send dialog's window for "Sending..." and for the thanks is narrower than for the
+                             failure text; each step's text inside its window, the window as small as its text and
+                             button allow, centred on the screen
   no_crash  no new crash_* file and the boot exited 0
 A boot that does not reach its first screen fails every cell of its rows with ONE CAPTURE line. Polls 0.05 s, waits
 bounded. ONE EVIDENCE line per row, one PASS/FAIL line per cell. One run, in the foreground, no skip path; exit 0 iff
@@ -1254,9 +1272,190 @@ def row_refuse(ctx, results):
     r.end(results)
 
 
+FRAME_RIGHT = 315       # the form window's frame starts at this column on the 320x200 screen
+DIALOG_MARGIN = 12      # the form's small dialogs: the margin round their text and buttons
+DIALOG_GAP = 6          # between the text and the buttons
+
+
+def local_rect(s, rc):
+    """a rect of the probe (screen coordinates) on the 320x200 form"""
+    o = (s.get("form") or {}).get("screenOrigin") or {"x": 0, "y": 0}
+    return {"x": rc["x"] - o["x"], "y": rc["y"] - o["y"], "w": rc["w"], "h": rc["h"]}
+
+
+def centred(rc):
+    """is a local rect centred on the 320x200 screen (to the pixel)?"""
+    return abs(2 * rc["x"] + rc["w"] - 320) <= 1 and abs(2 * rc["y"] + rc["h"] - 200) <= 1
+
+
+def text_in(info, window):
+    """the text's place inside the window and the drawn text inside its place"""
+    rc = info.get("rect") or {}
+    return (bool(rc) and inside(rc, window) and 0 < info.get("textWidth", 0) <= rc["w"]
+            and 0 < info.get("textHeight", 0) <= rc["h"])
+
+
+def send_box(s):
+    """the send dialog's window, text and button on the 320x200 form"""
+    d = dlg(s)
+    w, info = d.get("window") or {}, d.get("textInfo") or {}
+    btn = (d.get("button") or {}).get("rect") or {}
+    out = {"text": d.get("text"), "window": local_rect(s, w) if w else None,
+           "textRect": local_rect(s, info["rect"]) if info.get("rect") else None,
+           "textWidth": info.get("textWidth"), "textHeight": info.get("textHeight"),
+           "button": local_rect(s, btn) if btn else None}
+    win, tr_, b = out["window"], out["textRect"], out["button"]
+    out["inside"] = bool(win and tr_ and b) and text_in(dict(info, rect=tr_), win) and inside(b, win)
+    # as small as the step allows: the text (or the button, when wider) plus the margins, then the button under it
+    out["smallest"] = bool(win and tr_ and b) and (
+        win["w"] <= max(out["textWidth"] + 1, b["w"]) + 2 * DIALOG_MARGIN + 1
+        and win["h"] <= out["textHeight"] + DIALOG_GAP + b["h"] + 2 * DIALOG_MARGIN + 1)
+    out["centred"] = bool(win) and centred(win)
+    return out
+
+
+def row_look(ctx, results):
+    g, relay, png = ctx["g"], ctx["relay"], ctx["png"]
+    r = Row("LOOK", ["LOOK-outline", "LOOK-arrow", "LOOK-hint-message", "LOOK-hint-question", "LOOK-question",
+                     "LOOK-hint-send", "LOOK-send-size"])
+    try:
+        close_forms(g)
+        must(g, {"cmd": "feedback_clear", "kind": "bug"})
+        q(g, {"cmd": "report_hide_notice"})
+        while len(shot_files(g, "bug")) < 10:
+            add_shot(g, "bug", png["grey"])
+        s = open_form(g, "bug")
+        s = expect(g, "10 shots, number 10 shown", lambda s: preview(s).get("shown") == 10 and all(arrows(s)))
+        ol = (preview(s).get("number") or {}).get("outline") or {}
+        r.ev["outline"] = ol
+        r.cell("LOOK-outline", "the shot number outlined 1 pixel in the darkest colour: outline pixels round its letters, "
+               "none of its letters' neighbours left bare",
+               ol.get("color") is not None and ol.get("color") == ol.get("darkest") and ol.get("pixels", 0) > 0
+               and ol.get("letters", 0) > 0 and ol.get("bare") == 0, ol)
+        f = s["form"]
+        dsc, al, ar = local_rect(s, f["description"]["rect"]), local_rect(s, f["arrows"]["left"]["rect"]), \
+            local_rect(s, f["arrows"]["right"]["rect"])
+        gaps = {"leftArrowFromBox": al["x"] - (dsc["x"] + dsc["w"]), "rightArrowFromFrame": FRAME_RIGHT - (ar["x"] + ar["w"]),
+                "left": al, "right": ar, "description": dsc}
+        r.ev["arrows"] = gaps
+        r.cell("LOOK-arrow", "the right arrow as far from the frame as the left arrow from the description box",
+               gaps["rightArrowFromFrame"] == gaps["leftArrowFromBox"] and gaps["rightArrowFromFrame"] > 0, gaps)
+
+        # the "full" message over the form, opened with the mouse on ADD SCREENSHOT
+        move_over(g, s, f["buttons"]["add"]["rect"])
+        s = expect(g, "ADD SCREENSHOT's hint", lambda s: (s.get("form") or {}).get("hint", "").startswith("This window"))
+        add_hint = s["form"]["hint"]
+        time.sleep(0.25)
+        click_rect(g, s, f["buttons"]["add"]["rect"])
+        sd = wait_dialog(g, "the full dialog", lambda d: d.get("text") == T["FULL"])
+        time.sleep(0.3)
+        sd = ffs(g)
+        under = (sd.get("form") or {}).get("hint")
+        click_dialog_button(g, sd)
+        s = expect(g, "the form on top again", lambda s: s.get("top") and not dlg(s).get("open"))
+        time.sleep(0.3)
+        back = (ffs(g).get("form") or {}).get("hint")
+        r.ev["message"] = {"before": add_hint, "under": under, "after": back}
+        r.cell("LOOK-hint-message", "the hint line blank under the full dialog, a hint again after OK (ADD SCREENSHOT's "
+               "or the description's)", under == "" and back in (add_hint, T["HINT_DESCRIPTION"]), r.ev["message"])
+
+        # the CLEAR question, opened with the mouse on CLEAR
+        s = ffs(g)
+        move_over(g, s, s["form"]["buttons"]["clear"]["rect"])
+        s = expect(g, "CLEAR's hint", lambda s: (s.get("form") or {}).get("hint") == T["HINT_CLEAR"])
+        time.sleep(0.25)
+        click_rect(g, s, s["form"]["buttons"]["clear"]["rect"])
+        sq = expect(g, "the CLEAR question ready", lambda s: (s.get("question") or {}).get("open")
+                    and (s.get("question") or {}).get("ready"))
+        time.sleep(0.3)
+        sq = ffs(g)
+        qn = sq["question"]
+        under = (sq.get("form") or {}).get("hint")
+        win = local_rect(sq, qn["window"]) if qn.get("window") else None
+        info = qn.get("textInfo") or {}
+        tr_ = local_rect(sq, info["rect"]) if info.get("rect") else None
+        yes, no = local_rect(sq, qn["yes"]["rect"]), local_rect(sq, qn["no"]["rect"])
+        look = {"big": qn.get("big"), "window": win, "textRect": tr_, "textWidth": info.get("textWidth"),
+                "textHeight": info.get("textHeight"), "lines": info.get("lines"), "yes": yes, "no": no}
+        if win and tr_:
+            need_w = max(info.get("textWidth", 0) + 1, yes["w"] + no["w"] + DIALOG_MARGIN)
+            look["fits"] = (text_in(dict(info, rect=tr_), win) and inside(yes, win) and inside(no, win)
+                            and yes["y"] >= tr_["y"] + tr_["h"] and no["y"] == yes["y"] and yes["x"] + yes["w"] <= no["x"]
+                            and win["w"] <= need_w + 2 * DIALOG_MARGIN + 1
+                            and win["h"] <= info.get("textHeight", 0) + DIALOG_GAP + yes["h"] + 2 * DIALOG_MARGIN + 1)
+            look["centred"] = centred(win)
+        r.ev["question"] = look
+        r.cell("LOOK-question", "the CLEAR question in the small font, its window fitted to the text and YES / NO, "
+               "centred", qn.get("big") is False and look.get("fits") is True and look.get("centred") is True, look)
+        click_rect(g, sq, qn["no"]["rect"])
+        s = expect(g, "the form back", lambda s: s.get("top") and not (s.get("question") or {}).get("open"))
+        time.sleep(0.3)
+        back = (ffs(g).get("form") or {}).get("hint")
+        r.ev["questionHint"] = {"under": under, "after": back}
+        r.cell("LOOK-hint-question", "the hint line blank under the CLEAR question, a hint again after NO (CLEAR's or "
+               "the description's)", under == "" and back in (T["HINT_CLEAR"], T["HINT_DESCRIPTION"]),
+               r.ev["questionHint"])
+
+        # a send held by the mock, then thanks
+        close_forms(g)
+        must(g, {"cmd": "feedback_clear", "kind": "bug"})
+        s = open_form(g, "bug")
+        type_text(g, "Look of the send dialog.")
+        s = expect(g, "the text in the box", lambda s: box(s, "description").get("text") == "Look of the send dialog.")
+        move_over(g, s, s["form"]["buttons"]["send"]["rect"])
+        s = expect(g, "SEND's hint", lambda s: (s.get("form") or {}).get("hint") == T["HINT_SEND"])
+        relay.status, relay.delay = 200, SEND_DELAY
+        n0 = relay.count()
+        time.sleep(0.25)
+        click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
+        relay.wait(n0 + 1, timeout=W_SEND)
+        held = wait_dialog(g, "Sending...", lambda d: d.get("text") == T["SENDING"])
+        sizes = {"sending": send_box(held)}
+        hints = {"sending": (held.get("form") or {}).get("hint")}
+        done = wait_dialog(g, "the thanks", lambda d: d.get("text") == T["THANKS_BUG"], W_SEND)
+        time.sleep(0.3)
+        done = ffs(g)
+        sizes["thanks"] = send_box(done)
+        hints["thanks"] = (done.get("form") or {}).get("hint")
+        relay.delay = 0
+        click_dialog_button(g, done)
+        wait_for("the dialog and the form closed", lambda: not ffs(g).get("open") and not dlg(ffs(g)).get("open"))
+        r.ev["sendHint"] = hints
+        r.cell("LOOK-hint-send", "the hint line blank under the send dialog (Sending..., the thanks)",
+               hints["sending"] == "" and hints["thanks"] == "", hints)
+
+        # a send the mock refuses
+        s = open_form(g, "bug")
+        type_text(g, "Refused.")
+        s = expect(g, "the text in the box", lambda s: box(s, "description").get("text") == "Refused.")
+        relay.status = 500
+        click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
+        fail = wait_dialog(g, "the failure", lambda d: d.get("text") == T["FAILED_500"], W_SEND)
+        time.sleep(0.3)
+        fail = ffs(g)
+        relay.status = 200
+        sizes["failed"] = send_box(fail)
+        click_dialog_button(g, fail)
+        wait_for("the dialog and the form closed", lambda: not ffs(g).get("open") and not dlg(ffs(g)).get("open"))
+        r.ev["sizes"] = sizes
+        ww = {k: (v.get("window") or {}).get("w") for k, v in sizes.items()}
+        r.cell("LOOK-send-size", "Sending... and the thanks in narrower windows than the failure text; every step's text "
+               "inside its window, the window as small as text and button allow, centred",
+               None not in ww.values() and ww["sending"] < ww["failed"] and ww["thanks"] < ww["failed"]
+               and all(v["inside"] and v["smallest"] and v["centred"] for v in sizes.values()), sizes)
+        close_forms(g)
+        must(g, {"cmd": "feedback_clear", "kind": "bug"})
+    except Exception as e:
+        relay.status, relay.delay = 200, 0
+        r.ev["stop"] = str(e)
+        r.end(results, "stopped: %s" % e)
+        return
+    r.end(results)
+
+
 MENU_ROWS = (row_menu,)
 GEO_ROWS = (row_titles, row_type, row_contact, row_close, row_hint, row_blank, row_carousel, row_clear, row_send,
-            row_fail, row_back, row_reopen, row_notice, row_refuse)
+            row_fail, row_back, row_reopen, row_notice, row_refuse, row_look)
 ALL_CELLS = ["MENU-open", "MENU-close", "TITLES-bug", "TITLES-feature", "TITLES-layout", "TITLES-fit", "TITLES-hints",
              "TYPE-box", "TYPE-draft", "CONTACT-typed", "CONTACT-limit", "CLOSE-button", "CLOSE-esc-description",
              "CLOSE-esc-contact", "HINT-focus", "HINT-add", "HINT-back", "HINT-each", "BLANK-dialog", "BLANK-ok",
@@ -1264,7 +1463,8 @@ ALL_CELLS = ["MENU-open", "MENU-close", "TITLES-bug", "TITLES-feature", "TITLES-
              "CAR-delete-last", "CLEAR-question", "CLEAR-no", "CLEAR-yes", "SEND-sending", "SEND-thanks",
              "SEND-no-notice", "SEND-return", "SEND-empty", "FAIL-text", "FAIL-return", "FAIL-kept", "BACK-gone",
              "BACK-notice", "BACK-cleared", "REOPEN-covered", "REOPEN-done", "NOTICE-shown", "NOTICE-click",
-             "REFUSE-full", "REFUSE-nokey", "REFUSE-large", "no_crash"]
+             "REFUSE-full", "REFUSE-nokey", "REFUSE-large", "LOOK-outline", "LOOK-arrow", "LOOK-hint-message",
+             "LOOK-hint-question", "LOOK-question", "LOOK-hint-send", "LOOK-send-size", "no_crash"]
 
 
 def main():
