@@ -1,18 +1,23 @@
 """Screenshot every screen of the bug report and feature request form for visual review (not a test).
 
-Each shot is a window screenshot saved as <outdir>/Gnn-<name>.png; <outdir>/INDEX.md gets one line per shot (what it
-shows, how it was staged). Every screenshot attached to a form here was captured in screenshot mode (ADD SCREENSHOT,
-go to the screen, the screenshot key), not written by the script. Sends go to report_relay_mock.MockRelay only.
-Five boots:
-  A  8-bit frame: the main menu (empty forms with no game loaded), then a solo campaign's geoscape: the pause menu, the
-     empty forms, screenshot mode over the geoscape, a base and the options screen, a form with a description, a
-     contact and 3 then 10 screenshots, every hint, the CLEAR question, every status line, a long scrolled description,
-     a clipboard paste (the Windows clipboard is set for the paste and its old text put back) and the corner notices
-  B  8-bit frame, a solo battle: the battle pause menu, the empty forms in the battle palette, screenshot mode
+Each shot is a window screenshot saved as <outdir>/Hnn-<name>.png, or a copy of a captured screenshot file; <outdir>/
+INDEX.md gets one line per shot (what it shows, how it was staged). Every screenshot attached to a form here was
+captured in screenshot mode (ADD SCREENSHOT, go to the screen, the screenshot key), not written by the script. Sends go
+to report_relay_mock.MockRelay only.
+Six boots:
+  A  8-bit frame: the main menu (empty forms with no game loaded), then a solo campaign's geoscape: the empty forms and
+     the message dialogs (no description, no screenshot key), screenshot mode over the geoscape (also with the mouse
+     over the reminder), a base and the options screen, the form with 1, 3 and 10 screenshots, the preview after an
+     arrow click and under the mouse (the delete strip), every hint, the CLEAR question, the full and too-large
+     dialogs, a send (Preparing..., Sending..., the thanks), a failed send, a feature request's thanks, a long scrolled
+     description, a clipboard paste (the Windows clipboard is set for the paste and its old text put back), the corner
+     notices, and a captured file that holds a corner notice and the mouse cursor
+  B  8-bit frame, a solo battle: the empty forms in the battle palette, screenshot mode
   C  the HQX filter (a 32-bit frame), a solo campaign: screenshot mode over the geoscape, a base and the options
      screen, the form with those screenshots, the desync corner notice
   D  the HQX filter, a solo battle: screenshot mode
-  E  a 640x400 base resolution (geoscapeScale 2X, window 1280x800): the pause menu and the form
+  E  a 640x400 base resolution (geoscapeScale 2X, window 1280x800): the form
+  F  a co-op battle, host and client: the client in screenshot mode while the host's chat line shows, and its capture
 A shot that cannot be staged is listed in INDEX.md as not shot, with the reason, and a CAPTURE line prints the stack;
 the rest still run. Exit 0 when every shot was taken, else 1.
 
@@ -30,21 +35,25 @@ import test_player_report_send as tprs  # noqa: E402
 import test_player_report_form as tprf  # noqa: E402
 import test_player_report_screenshot as tps  # noqa: E402
 from harness import make_user_dir  # noqa: E402
+from png_helper import read_png  # noqa: E402
 from report_relay_mock import MockRelay  # noqa: E402
 from test_inventory_held import read_key  # noqa: E402
 
 GEO, PAUSE, FORM, MENU, BATTLE = "GeoscapeState", "PauseState", "FeedbackState", "MainMenuState", "BattlescapeState"
 BUG, FEATURE, CANCEL, GAME_OPTS = "REPORT BUG", "REQUEST FEATURE", "CANCEL", "GAME OPTIONS"
-K_V, WHEEL_LINES = 118, 3
+K_V, K_RETURN, WHEEL_LINES = 118, 13, 3
 SETTLE, POPUP = 0.4, 0.8  # a redraw after a change; a popup window's opening animation
-T = dict(tprf.T, NEED_DESCRIPTION_BUG="Describe the bug first.", FULL=tps.FULL_TEXT, NOKEY=tps.NOKEY_TEXT,
-         TOO_LARGE=tprs.TOO_LARGE, NOTICE_SENT_BUG=tprs.N_SENT_BUG, NOTICE_FAILED_BUG=tprs.N_FAILED_BUG)
+AWAY = tps.AWAY  # the mouse in screenshot mode: on the left of the screen, clear of the reminder and the corner notice
+ON_GLOBE = (120, 120)  # the mouse on the geoscape's globe, where a capture shows it
+FRAMES = 60  # window shots taken one after another after SEND, to find the one frame that shows Preparing...
+T = dict(tprf.T, NEED_DESCRIPTION_BUG="Describe the bug first.", NOTICE_FAILED_BUG=tprs.N_FAILED_BUG)
 DESCRIPTION = ("After loading my autosave the craft list at my base shows the Skyranger twice.\n"
                "I had sent it to a crash site and called it back just before the save.\n"
                "The second Skyranger cannot be selected or sent anywhere.\n"
                "Expected one Skyranger. It happens every time I load that save.")
 CONTACT = "skyranger_pilot"
 FAIL_DESCRIPTION = "The interceptor's fuel bar stays empty after refuelling."
+FEATURE_DESCRIPTION = "Let me rename a craft from the base's craft list."
 NOTICE_DESCRIPTION = "Sent with the form closed."
 LONG_DESCRIPTION = "\n".join([
     "Steps to reproduce:",
@@ -74,73 +83,90 @@ q, js, short = tcr.q, tcr.js, tcr.short
 
 # id, file name, what it shows, how it was staged
 SHOTS = [
-    ("G01", "pause-geoscape", "Pause menu over the geoscape, idle: REPORT BUG and REQUEST FEATURE with their icons",
-     "solo campaign, the geoscape's OPTIONS button"),
-    ("G02", "pause-battle", "Pause menu over a battle, idle", "solo battle (seed 1), the battle options key"),
-    ("G03", "form-bug-empty-geoscape", "Bug form, empty, over the geoscape",
-     "the pause menu's REPORT BUG on an empty draft, the mouse over the title"),
-    ("G04", "form-feature-empty-geoscape", "Feature form, empty, over the geoscape",
-     "the pause menu's REQUEST FEATURE, the mouse over the title"),
-    ("G05", "form-bug-empty-battle", "Bug form, empty, over a battle (battle palette)",
-     "the battle pause menu's REPORT BUG, the mouse over the title"),
-    ("G06", "form-feature-empty-battle", "Feature form, empty, over a battle (battle palette)",
-     "the battle pause menu's REQUEST FEATURE, the mouse over the title"),
-    ("G07", "form-bug-empty-menu", "Bug form, empty, over the main menu with no game loaded",
+    ("H01", "form-bug-empty-menu", "Bug form, empty, over the main menu with no game loaded",
      "feedback_open at the main menu (a click on a feedback corner notice opens it there in play)"),
-    ("G08", "form-feature-empty-menu", "Feature form, empty, over the main menu with no game loaded",
+    ("H02", "form-feature-empty-menu", "Feature form, empty, over the main menu with no game loaded",
      "feedback_open at the main menu"),
-    ("G09", "form-bug-3-shots", "Bug form with a description, a contact and 3 screenshots taken in screenshot mode "
-     "(geoscape, base, options screen)", "text by feedback_set; each screenshot: ADD SCREENSHOT, go to the screen, "
-     "the screenshot key; the mouse over the title"),
-    ("G10", "form-bug-10-shots", "The same bug form with 10 screenshots taken in screenshot mode",
-     "7 more captures: graphs, Ufopaedia, intercept window, soldiers, research, stores, purchase"),
-    ("G11", "form-long-scrolled", "A long description scrolled inside the box: marks for more text above and below",
-     "feedback_set of 18 lines, the form opened (caret at the end), one mouse-wheel step up over the box"),
-    ("G12", "form-clipboard-paste", "Two lines pasted from the Windows clipboard into the empty description",
-     "PowerShell Set-Clipboard with a two-line text (CR LF), Ctrl+V in the description"),
-    ("G13", "clear-question", "The CLEAR question over the form", "CLEAR on the 3-screenshot bug form"),
-    ("G14", "hint-description", "Hint line for the description box (focused, the mouse over no control)",
-     "the 3-screenshot bug form, the mouse over the title"),
-    ("G15", "hint-contact", "Hint line for the contact box", "the mouse over the contact box"),
-    ("G16", "hint-add-screenshot", "Hint line for ADD SCREENSHOT (names both keys)", "the mouse over ADD SCREENSHOT"),
-    ("G17", "hint-send", "Hint line for SEND", "the mouse over SEND"),
-    ("G18", "hint-clear", "Hint line for CLEAR", "the mouse over CLEAR"),
-    ("G19", "hint-thumbnail", "Hint line for a screenshot thumbnail", "the mouse over the first thumbnail"),
-    ("G20", "status-describe-first", "Status line: SEND with an empty description", "SEND on the empty bug form"),
-    ("G21", "status-sending", "Status line: Sending... (the form read-only)",
-     "SEND with 9 screenshots; the mock relay holds its answer 5 s"),
-    ("G22", "status-sent", "Status line: Sent. Thank you! (the form emptied)", "the mock relay answers 200"),
-    ("G23", "status-failed", "Status line: a failed send with its reason",
-     "a new description by feedback_set, SEND, the mock relay answers 500"),
-    ("G24", "status-too-large", "Status line: the screenshots too large to send together",
-     "a thumbnail clicked away (9 left), feedback_image_limit = their bytes + 1, a capture in screenshot mode"),
-    ("G25", "status-full", "Status line: the report full", "ADD SCREENSHOT with 10 screenshots"),
-    ("G26", "status-no-screenshot-key", "Status line (and hint): no screenshot key bound",
-     "set_option keyScreenshot 0, ADD SCREENSHOT on the bug form, the mouse left over the button"),
-    ("G27", "mode-geoscape-8bit", "Screenshot mode over the geoscape, 8-bit frame",
-     "ADD SCREENSHOT on the bug form opened from the pause menu"),
-    ("G28", "mode-base-8bit", "Screenshot mode over a base screen, 8-bit frame",
+    ("H03", "form-bug-empty-geoscape", "Bug form, empty, over the geoscape: the preview with no screenshot (0/10, an "
+     "empty frame, no arrows, no number)", "the pause menu's REPORT BUG on an empty draft, the mouse over the title"),
+    ("H04", "form-feature-empty-geoscape", "Feature form, empty, over the geoscape, with the feature form's "
+     "description hint", "the pause menu's REQUEST FEATURE, the mouse over the title"),
+    ("H05", "dialog-blank-bug", "Message dialog: SEND on the empty bug form", "SEND on the form of H03"),
+    ("H06", "dialog-blank-feature", "Message dialog: SEND on the empty feature form", "SEND on the form of H04"),
+    ("H07", "dialog-no-screenshot-key", "Message dialog: ADD SCREENSHOT with no screenshot key bound",
+     "set_option keyScreenshot 0, ADD SCREENSHOT on the empty bug form"),
+    ("H08", "mode-geoscape-8bit", "Screenshot mode over the geoscape, 8-bit frame",
+     "the bug form from the pause menu with a description and a contact (feedback_set), ADD SCREENSHOT, the mouse on "
+     "the left of the screen"),
+    ("H09", "mode-mouse-over-reminder", "Screenshot mode over the geoscape with the mouse over the reminder: the "
+     "reminder not drawn, the red frame still drawn", "as H08, the mouse moved to the middle of the reminder's "
+     "rectangle (feedback_state mode.reminder)"),
+    ("H10", "form-bug-1-shot", "Bug form with a description, a contact and 1 screenshot: no arrows, number 1",
+     "the screenshot key in the mode of H08, the mouse over the title"),
+    ("H11", "mode-base-8bit", "Screenshot mode over a base screen, 8-bit frame",
      "ADD SCREENSHOT, the geoscape's BASES button"),
-    ("G29", "mode-battle-8bit", "Screenshot mode over a battle, 8-bit frame",
-     "solo battle, the battle pause menu's REPORT BUG, ADD SCREENSHOT"),
-    ("G30", "mode-options-8bit", "Screenshot mode over the options screen, 8-bit frame",
+    ("H12", "mode-options-8bit", "Screenshot mode over the options screen, 8-bit frame",
      "ADD SCREENSHOT, the geoscape's OPTIONS, GAME OPTIONS"),
-    ("G31", "mode-geoscape-32bit", "Screenshot mode over the geoscape, 32-bit frame", "HQX filter; as G27"),
-    ("G32", "mode-base-32bit", "Screenshot mode over a base screen, 32-bit frame", "HQX filter; as G28"),
-    ("G33", "mode-battle-32bit", "Screenshot mode over a battle, 32-bit frame", "HQX filter; as G29"),
-    ("G34", "mode-options-32bit", "Screenshot mode over the options screen, 32-bit frame", "HQX filter; as G30"),
-    ("G35", "notice-sent", "Corner notice: bug report sent", "feedback_send with no form open, the mock relay answers 200"),
-    ("G36", "notice-failed", "Corner notice: bug report not sent",
-     "feedback_send with no form open, the mock relay answers 500"),
-    ("G37", "notice-desync-32bit", "The desync corner notice on a 32-bit frame",
-     "HQX filter, geoscape, report_notice kind world, outcome sent, repaired"),
-    ("G38", "captured-base-8bit", "A captured screenshot file exactly as it is attached (the base screen of G28)",
+    ("H13", "form-bug-3-shots", "Bug form with 3 screenshots (geoscape, base, options screen): both arrows, number 3, "
+     "the newest shown", "the screenshot key in the modes of H11 and H12, the mouse over the title"),
+    ("H14", "form-bug-shot-2-of-3", "The same form after a click on the left arrow: screenshot 2 (the base screen)",
+     "a click on the left arrow, the mouse over the title"),
+    ("H15", "preview-delete-strip", "The mouse over the preview: the delete strip over screenshot 2",
+     "the mouse moved to the middle of the preview"),
+    ("H16", "captured-base-8bit", "A captured screenshot file exactly as it is attached (the base screen of H11)",
      "a copy of the draft's PNG file"),
-    ("G39", "pause-base-640x400", "Pause menu at a 640x400 base resolution", "geoscapeScale 2X, window 1280x800"),
-    ("G40", "form-base-640x400", "Bug form at a 640x400 base resolution with a description, a contact and one "
+    ("H17", "hint-description", "Hint line for the description box (focused, the mouse over no control)",
+     "the 3-screenshot bug form, the mouse over the title"),
+    ("H18", "hint-contact", "Hint line for the contact box", "the mouse over the contact box"),
+    ("H19", "hint-add-screenshot", "Hint line for ADD SCREENSHOT (names both keys)", "the mouse over ADD SCREENSHOT"),
+    ("H20", "hint-send", "Hint line for SEND", "the mouse over SEND"),
+    ("H21", "hint-clear", "Hint line for CLEAR", "the mouse over CLEAR"),
+    ("H22", "clear-question", "The CLEAR question over the form", "CLEAR on the 3-screenshot bug form"),
+    ("H23", "form-bug-10-shots", "The same bug form with 10 screenshots taken in screenshot mode",
+     "7 more captures: graphs, Ufopaedia, intercept window, soldiers, research, stores, purchase"),
+    ("H24", "dialog-full", "Message dialog: ADD SCREENSHOT with 10 screenshots", "ADD SCREENSHOT on the form of H23"),
+    ("H25", "dialog-too-large", "Message dialog over the reopened form: the screenshots too large to send together",
+     "a click on the preview (9 left), feedback_image_limit = their bytes + 1, ADD SCREENSHOT, the key on the geoscape"),
+    ("H26", "dialog-preparing", "Send dialog: Preparing...",
+     "SEND with 9 screenshots, a window shot on every frame after the click; the one with the dialog whole and a text "
+     "other than Sending..."),
+    ("H27", "dialog-sending", "Send dialog: Sending...", "the mock relay holds its answer 5 s"),
+    ("H28", "dialog-thanks-bug", "Send dialog: the bug report's thanks", "the mock relay answers 200"),
+    ("H29", "dialog-failed", "Send dialog: a failed send with its reason",
+     "RETURN TO GAME, a new description by feedback_set, the bug form, SEND, the mock relay answers 500"),
+    ("H30", "dialog-thanks-feature", "Send dialog: the feature request's thanks",
+     "feedback_set on the feature draft, the feature form, SEND, the mock relay answers 200"),
+    ("H31", "form-long-scrolled", "A long description scrolled inside the box: marks for more text above and below",
+     "feedback_set of 18 lines, the form opened (caret at the end), one mouse-wheel step up over the box"),
+    ("H32", "form-clipboard-paste", "Two lines pasted from the Windows clipboard into the empty description",
+     "PowerShell Set-Clipboard with a two-line text (CR LF), Ctrl+V in the description"),
+    ("H33", "notice-sent", "Corner notice: bug report sent", "feedback_send with no form open, the mock relay answers 200"),
+    ("H34", "notice-failed", "Corner notice: bug report not sent",
+     "feedback_send with no form open, the mock relay answers 500"),
+    ("H35", "captured-notice-cursor", "A captured screenshot file with the desync corner notice and the mouse cursor in "
+     "it", "the bug form over the geoscape, ADD SCREENSHOT, the mouse on the globe, report_notice kind world, outcome "
+     "sent, repaired, the screenshot key; a copy of the draft's PNG file"),
+    ("H36", "form-bug-empty-battle", "Bug form, empty, over a battle (battle palette)",
+     "solo battle (seed 1), the battle pause menu's REPORT BUG, the mouse over the title"),
+    ("H37", "form-feature-empty-battle", "Feature form, empty, over a battle (battle palette)",
+     "the battle pause menu's REQUEST FEATURE, the mouse over the title"),
+    ("H38", "mode-battle-8bit", "Screenshot mode over a battle, 8-bit frame",
+     "the battle pause menu's REPORT BUG, ADD SCREENSHOT, the mouse on the left of the screen"),
+    ("H39", "mode-geoscape-32bit", "Screenshot mode over the geoscape, 32-bit frame", "HQX filter; as H08"),
+    ("H40", "mode-base-32bit", "Screenshot mode over a base screen, 32-bit frame", "HQX filter; as H11"),
+    ("H41", "mode-options-32bit", "Screenshot mode over the options screen, 32-bit frame", "HQX filter; as H12"),
+    ("H42", "form-32bit-previews", "Bug form with 3 screenshots taken from a 32-bit frame (24-bit PNGs in the preview)",
+     "HQX filter; the captures of H39, H40 and H41, the mouse over the title"),
+    ("H43", "notice-desync-32bit", "The desync corner notice on a 32-bit frame",
+     "HQX filter, geoscape, report_notice kind world, outcome sent, repaired"),
+    ("H44", "mode-battle-32bit", "Screenshot mode over a battle, 32-bit frame", "HQX filter; as H38"),
+    ("H45", "form-base-640x400", "Bug form at a 640x400 base resolution with a description, a contact and one "
      "screenshot taken in screenshot mode", "geoscapeScale 2X, window 1280x800"),
-    ("G41", "form-32bit-thumbnails", "Bug form with 3 screenshots taken from a 32-bit frame (24-bit PNGs as thumbnails)",
-     "HQX filter; the captures of G31, G32 and G34"),
+    ("H46", "mode-coop-battle-chat", "Screenshot mode over the co-op client's battle while the host's chat line shows",
+     "co-op skirmish battle, the client's battle pause menu, REPORT BUG, ADD SCREENSHOT; the host's chat key, hello, "
+     "Enter"),
+    ("H47", "captured-coop-chat", "A captured screenshot file with the mini chat line in it",
+     "the client's screenshot key in the mode of H46; a copy of the client's PNG file"),
 ]
 SHOT = {s[0]: s for s in SHOTS}
 
@@ -202,6 +228,10 @@ def shots(g, kind="bug"):
     return q(g, {"cmd": "feedback_state", "kind": kind}).get("shots") or []
 
 
+def reminder(g):
+    return tps.mode(g).get("reminder") or {}
+
+
 def off_point(s):
     """a point on the form's title, over no control (logical, the form's own offset included)"""
     r = (s.get("form") or {}).get("description", {}).get("rect") or {"x": 8, "y": 34}
@@ -226,8 +256,31 @@ def mouse_off(g, kind="bug"):
     return tprf.ffs(g)
 
 
-def expect_form(g, what, check, timeout=5.0):
-    return tprf.expect(g, what, lambda s: bool(s.get("form")) and check(s["form"]), timeout)
+def preview_note(s):
+    v = tprf.shown(s)
+    return "count %s, number %s, arrows %s" % (v["count"], v["number"], v["arrows"])
+
+
+def dialog_shot(gal, g, gid, text, timeout=5.0):
+    """wait for the form's dialog with @a text, its button shown, then shoot it -> the probe"""
+    s = tprf.wait_dialog(g, "the dialog %r" % text, lambda d: d.get("text") == text, timeout)
+    time.sleep(SETTLE)
+    d = tprf.dlg(s)
+    gal.shot(g, gid, "%s dialog, window %s, button %r" % (d.get("type"), js(d.get("window")),
+                                                           (d.get("button") or {}).get("text")))
+    return s
+
+
+def dialog_ok(g, s):
+    """OK on a message dialog: the form on top again"""
+    tprf.click_dialog_button(g, s)
+    tprf.expect(g, "the form on top again", lambda s: s.get("top") and not tprf.dlg(s).get("open"))
+
+
+def return_to_game(g, s):
+    """RETURN TO GAME on a send dialog: the dialog and the form closed"""
+    tprf.click_dialog_button(g, s)
+    wait("the dialog and the form closed", lambda: not tprf.ffs(g).get("open") and not tprf.dlg(tprf.ffs(g)).get("open"))
 
 
 def pause_ready(g):
@@ -263,23 +316,65 @@ def open_options(g):
     wait("an options screen", lambda: (tps.top(g) or "").startswith("Options"))
 
 
-def capture(gal, g, k, opener=None, gid=None):
-    """from the bug form on top: ADD SCREENSHOT, back to the geoscape and through opener when one is given, shoot gid in
-    the mode, press the screenshot key, and wait for the form back with one more screenshot -> that screenshot"""
-    n = len(shots(g))
+def enter_mode(g):
     tps.click_add(g)
     wait("the form closed", lambda: FORM not in tps.stack(g))
     wait("screenshot mode", lambda: tps.mode(g).get("active") is True)
+
+
+def capture(gal, g, k, opener=None, gid=None, over_gid=None):
+    """from the bug form on top: ADD SCREENSHOT, back to the geoscape and through opener when one is given, the mouse on
+    the left of the screen, shoot gid in the mode (and over_gid with the mouse over the reminder), press the screenshot
+    key, and wait for the form back with one more screenshot -> that screenshot"""
+    n = len(shots(g))
+    enter_mode(g)
     if opener:
         tps.escape_to(g, GEO)
         opener(g)
+    tps.mouse_to(g, *AWAY)
     time.sleep(POPUP)
     if gid:
-        gal.shot(g, gid, "under the mode: %s" % tps.top(g))
+        wait("the reminder drawn", lambda: reminder(g).get("shown") is True)
+        gal.shot(g, gid, "under the mode: %s, frame %s" % (tps.top(g), js(tps.fs(g).get("frame"))))
+    if over_gid:
+        r = reminder(g).get("rect") or {}
+        tps.mouse_to(g, r["x"] + r["w"] / 2.0, r["y"] + r["h"] / 2.0)
+        wait("the reminder hidden under the mouse", lambda: reminder(g).get("shown") is False)
+        time.sleep(SETTLE)
+        gal.shot(g, over_gid, "reminder rect %s, shown %s" % (js(r), reminder(g).get("shown")))
+        tps.mouse_to(g, *AWAY)
+        wait("the reminder drawn again", lambda: reminder(g).get("shown") is True)
     tps.key(g, k)
     tps.wait_form(g, "the form back after the screenshot key")
     wait("screenshot %d added" % (n + 1), lambda: len(shots(g)) == n + 1)
     return shots(g)[-1]
+
+
+def region_sig(path, s, rect, every=2):
+    """the window shot's pixels inside the logical @a rect, every second one"""
+    with open(path, "rb") as f:
+        w, h, _d, px = read_png(f.read())
+    x0, y0 = tprf.window_xy(s, rect["x"], rect["y"])
+    x1, y1 = tprf.window_xy(s, rect["x"] + rect["w"], rect["y"] + rect["h"])
+    return tuple(px(x, y) for y in range(max(0, y0), min(h, y1), every) for x in range(max(0, x0), min(w, x1), every))
+
+
+def preparing_frame(frames, ref, s):
+    """the window shot among @a frames that shows the send dialog whole (its button drawn as in @a ref, the Sending...
+    shot) with another text -> (path, note) or (None, why)"""
+    d = tprf.dlg(s)
+    text_rect = (d.get("textInfo") or {}).get("rect") or d["window"]
+    btn = d["button"]["rect"]
+    ref_btn, ref_txt = region_sig(ref, s, btn), region_sig(ref, s, text_rect)
+    seen = []
+    for i, p in enumerate(frames):
+        same_btn, same_txt = region_sig(p, s, btn) == ref_btn, region_sig(p, s, text_rect) == ref_txt
+        seen.append("b" if same_btn and not same_txt else ("s" if same_btn else "-"))
+    hits = [i for i, c in enumerate(seen) if c == "b"]
+    note = "frames after the click: %s (- no whole dialog, b another text, s Sending...)" % "".join(seen)
+    if not hits:
+        return None, "no window shot showed it: %s" % note
+    return frames[hits[-1]], "frame %d of %d; %s" % (hits[-1] + 1, len(frames), note)
 
 
 class Clipboard:
@@ -314,7 +409,7 @@ class Clipboard:
 
 def a_menu(gal, c):
     g = c["g"]
-    for gid, kind in (("G07", "bug"), ("G08", "feature")):
+    for gid, kind in (("H01", "bug"), ("H02", "feature")):
         tprf.open_form(g, kind)
         s = mouse_off(g, kind)
         if s.get("save") is not False or s["states"][-2:] != [MENU, FORM]:
@@ -323,25 +418,24 @@ def a_menu(gal, c):
         tprf.close_form(g)
 
 
-def a_pause(gal, c):
+def a_empty(gal, c):
     g = c["g"]
     tps.geo_pause(g)
     pause_ready(g)
-    gal.shot(g, "G01")
     tps.pause_click(g, BUG)
     s = mouse_off(g)
-    if s["form"]["description"]["text"] or s["form"]["filled"]:
-        raise Stop("the bug draft is not empty: %s" % js(s["form"]["description"])[:200])
-    gal.shot(g, "G03", "stack %s" % s["states"])
-    tprf.click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
-    expect_form(g, "the describe-it-first line", lambda f: f.get("status") == T["NEED_DESCRIPTION_BUG"])
-    time.sleep(SETTLE)
-    gal.shot(g, "G20")
+    f = s["form"]
+    if f["description"]["text"] or tprf.count_text(s) != T["COUNT"] % 0:
+        raise Stop("the bug draft is not empty: %s" % js({"text": f["description"]["text"], "count": tprf.count_text(s)}))
+    gal.shot(g, "H03", "stack %s, %s" % (s["states"], preview_note(s)))
+    tprf.click_rect(g, s, f["buttons"]["send"]["rect"])
+    dialog_ok(g, dialog_shot(gal, g, "H05", T["NEED_DESCRIPTION_BUG"]))
     tprf.key(g, tprf.K_ESCAPE, 27)
     tps.pause_click(g, FEATURE)
-    wait_kind_form(g, "feature")
-    mouse_off(g, "feature")
-    gal.shot(g, "G04")
+    s = mouse_off(g, "feature")
+    gal.shot(g, "H04", "hint %r" % s["form"].get("hint"))
+    tprf.click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
+    dialog_ok(g, dialog_shot(gal, g, "H06", T["NEED_DESCRIPTION_FEATURE"]))
     tprf.key(g, tprf.K_ESCAPE, 27)
     tps.pause_click(g, CANCEL)
     wait("the geoscape", lambda: tps.top(g) == GEO)
@@ -351,25 +445,28 @@ def a_nokey(gal, c):
     g = c["g"]
     must(g, {"cmd": "set_option", "name": "keyScreenshot", "value": 0})
     try:
-        tprf.open_form(g, "bug")
-        tps.click_add(g)
-        expect_form(g, "the no-key line", lambda f: f.get("status") == T["NOKEY"])
-        time.sleep(SETTLE)
-        gal.shot(g, "G26")
+        s = tprf.open_form(g, "bug")
+        tprf.move_to(g, s, *off_point(s))
+        tprf.click_rect(g, s, s["form"]["buttons"]["add"]["rect"])
+        dialog_ok(g, dialog_shot(gal, g, "H07", T["NOKEY"]))
     finally:
         q(g, {"cmd": "set_option", "name": "keyScreenshot", "value": c["key"]})
     to_geo(g)
 
 
-def three_captures(gal, c, ids):
+def three_captures(gal, c, ids, one_gid=None, over_gid=None):
     """the bug form from the pause menu with the description and contact, then a capture of the geoscape, a base and
-    the options screen, each shot in the mode under ids[0..2] -> the three screenshots"""
+    the options screen, each shot in the mode under ids[0..2] (one_gid: the form after the first) -> the three
+    screenshots"""
     g, k = c["g"], c["key"]
     to_geo(g)
     must(g, {"cmd": "feedback_set", "kind": "bug", "description": DESCRIPTION, "contact": CONTACT})
     tps.geo_pause(g)
     tps.pause_click(g, BUG)
-    out = [capture(gal, g, k, None, ids[0])]
+    out = [capture(gal, g, k, None, ids[0], over_gid)]
+    if one_gid:
+        s = mouse_off(g)
+        gal.shot(g, one_gid, preview_note(s))
     out.append(capture(gal, g, k, open_click("BASES"), ids[1]))
     out.append(capture(gal, g, k, open_options, ids[2]))
     return out
@@ -377,15 +474,26 @@ def three_captures(gal, c, ids):
 
 def a_three(gal, c):
     g = c["g"]
-    got = three_captures(gal, c, ("G27", "G28", "G30"))
+    got = three_captures(gal, c, ("H08", "H11", "H12"), "H10", "H09")
     s = mouse_off(g)
     f = s["form"]
-    if f["description"]["text"] != DESCRIPTION or f["contact"]["text"] != CONTACT or f["filled"] != 3:
-        raise Stop("the form: %s" % js({k: f.get(k) for k in ("filled", "shotsText")})[:200])
-    gal.shot(g, "G09", "screens %s" % [x.get("screen") for x in got])
+    if f["description"]["text"] != DESCRIPTION or f["contact"]["text"] != CONTACT or len(shots(g)) != 3:
+        raise Stop("the form: %s" % js({"count": tprf.count_text(s), "text": f["description"]["text"][:40]}))
+    gal.shot(g, "H13", "screens %s, %s" % ([x.get("screen") for x in got], preview_note(s)))
+    time.sleep(0.25)
+    tprf.click_rect(g, s, f["arrows"]["left"]["rect"])
+    s = tprf.expect(g, "the left arrow to show 2", lambda s: tprf.preview(s).get("shown") == 2)
+    time.sleep(SETTLE)
+    gal.shot(g, "H14", preview_note(s))
+    tprf.move_over(g, s, tprf.preview(s)["rect"])
+    s = tprf.expect(g, "the strip over the preview", lambda s: (tprf.preview(s).get("strip") or {}).get("visible") is True)
+    time.sleep(SETTLE)
+    strip = tprf.preview(s).get("strip") or {}
+    gal.shot(g, "H15", "strip %s %r, shown %s" % (js(strip.get("rect")), strip.get("text"), tprf.preview(s).get("shown")))
+    tprf.move_to(g, s, *off_point(s))
     st = q(g, {"cmd": "feedback_state", "kind": "bug"})
     base = st["shots"][1]
-    gal.copy("G38", os.path.join(st["folder"], base["file"]), "%dx%d, depth %s, %d bytes, screen %s"
+    gal.copy("H16", os.path.join(st["folder"], base["file"]), "%dx%d, depth %s, %d bytes, screen %s"
              % (base["width"], base["height"], base["depth"], base["bytes"], base["screen"]))
 
 
@@ -393,21 +501,20 @@ def a_hints(gal, c):
     g = c["g"]
     s = form_of(g, "bug") or tprf.open_form(g, "bug")
     f = s["form"]
-    if not f["filled"]:
-        raise Stop("no thumbnail on the form")
     off = off_point(s)
-    for gid, target, want in (("G14", None, T["HINT_DESCRIPTION"]), ("G15", f["contact"]["rect"], T["HINT_CONTACT"]),
-                              ("G16", f["buttons"]["add"]["rect"], T["HINT_ADD_SCREENSHOT"]),
-                              ("G17", f["buttons"]["send"]["rect"], T["HINT_SEND"]),
-                              ("G18", f["buttons"]["clear"]["rect"], T["HINT_CLEAR"]),
-                              ("G19", f["slots"][0]["rect"], T["HINT_THUMBNAIL"])):
+    for gid, target, want in (("H17", None, T["HINT_DESCRIPTION"]), ("H18", f["contact"]["rect"], T["HINT_CONTACT"]),
+                              ("H19", f["buttons"]["add"]["rect"], T["HINT_ADD_SCREENSHOT"]),
+                              ("H20", f["buttons"]["send"]["rect"], T["HINT_SEND"]),
+                              ("H21", f["buttons"]["clear"]["rect"], T["HINT_CLEAR"])):
         tprf.move_to(g, s, *off)
         time.sleep(0.1)
         if target:
             tprf.move_over(g, s, target)
-        expect_form(g, "the hint %r" % want, lambda f, want=want: f.get("hint") == want, 3.0)
+        expect_hint = tprf.expect(g, "the hint %r" % want, lambda s, want=want: (s.get("form") or {}).get("hint") == want,
+                                  3.0)
         time.sleep(SETTLE)
-        gal.shot(g, gid)
+        ht = ((expect_hint["form"].get("texts") or {}).get("hint")) or {}
+        gal.shot(g, gid, "hint lines %s" % ht.get("lines"))
     tprf.move_to(g, s, *off)
 
 
@@ -418,7 +525,7 @@ def a_clear(gal, c):
     sq = tprf.expect(g, "the CLEAR question ready", lambda s: (s.get("question") or {}).get("open")
                      and (s.get("question") or {}).get("ready"))
     time.sleep(SETTLE)
-    gal.shot(g, "G13")
+    gal.shot(g, "H22")
     tprf.click_rect(g, sq, sq["question"]["no"]["rect"])
     tprf.expect(g, "the form back", lambda s: s.get("top") and not (s.get("question") or {}).get("open"))
 
@@ -432,67 +539,95 @@ def a_ten(gal, c):
             break
         capture(gal, g, k, opener)
     s = mouse_off(g)
-    if s["form"]["filled"] != 10:
-        raise Stop("%d thumbnails" % s["form"]["filled"])
-    gal.shot(g, "G10", "screens %s" % [x.get("screen") for x in shots(g)])
+    if len(shots(g)) != 10:
+        raise Stop("%d screenshots" % len(shots(g)))
+    gal.shot(g, "H23", "screens %s, %s" % ([x.get("screen") for x in shots(g)], preview_note(s)))
     tprf.click_rect(g, s, s["form"]["buttons"]["add"]["rect"])
-    expect_form(g, "the full line", lambda f: f.get("status") == T["FULL"])
-    time.sleep(SETTLE)
-    gal.shot(g, "G25")
+    dialog_ok(g, dialog_shot(gal, g, "H24", T["FULL"]))
 
 
 def a_too_large(gal, c):
     g, k = c["g"], c["key"]
-    s = wait_kind_form(g, "bug")
-    tprf.click_rect(g, s, s["form"]["slots"][9]["rect"])
-    expect_form(g, "9 thumbnails", lambda f: f.get("filled") == 9)
+    s = mouse_off(g)
+    pr = tprf.preview(s)["rect"]
+    tprf.move_over(g, s, pr)
+    tprf.expect(g, "the strip over the preview", lambda s: (tprf.preview(s).get("strip") or {}).get("visible") is True)
+    time.sleep(0.25)
+    tprf.click_rect(g, s, pr)
+    tprf.expect(g, "9 screenshots", lambda s: tprf.count_text(s) == T["COUNT"] % 9)
+    tprf.move_to(g, s, *off_point(s))
     st = q(g, {"cmd": "feedback_state", "kind": "bug"})
     must(g, {"cmd": "feedback_image_limit", "bytes": st["imageBytes"] + 1})
     try:
-        tps.click_add(g)
-        wait("screenshot mode", lambda: tps.mode(g).get("active") is True)
+        enter_mode(g)
         tps.escape_to(g, GEO)
+        tps.mouse_to(g, *AWAY)
         time.sleep(SETTLE)
         tps.key(g, k)
-        tps.wait_form(g, "the form back after the screenshot key")
-        expect_form(g, "the too-large line", lambda f: f.get("status") == T["TOO_LARGE"])
-        s = mouse_off(g)
-        gal.shot(g, "G24", "thumbnails %d" % s["form"]["filled"])
+        sd = tprf.wait_dialog(g, "the too-large dialog", lambda d: d.get("text") == T["TOO_LARGE"], 10.0)
+        tprf.move_to(g, sd, *off_point(sd))
+        time.sleep(SETTLE)
+        dialog_ok(g, dialog_shot(gal, g, "H25", T["TOO_LARGE"]))
     finally:
         q(g, {"cmd": "feedback_image_limit", "bytes": 0})
 
 
 def a_send(gal, c):
     g, relay = c["g"], c["relay"]
-    s = wait_kind_form(g, "bug")
+    s = mouse_off(g)
+    n_shots = len(shots(g))
+    tmp = os.path.join(gal.outdir, "_frames")
+    os.makedirs(tmp, exist_ok=True)
     relay.status, relay.delay = 200, 5.0
     try:
         n0 = relay.count()
         tprf.click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
+        frames = []
+        for i in range(FRAMES):
+            frames.append(os.path.join(tmp, "f%02d.png" % i))
+            must(g, {"cmd": "screenshot", "path": frames[-1]})
+        sd = tprf.wait_dialog(g, "Sending... in the dialog", lambda d: d.get("text") == T["SENDING"], 10.0)
         if len(relay.wait(n0 + 1, timeout=20)) < n0 + 1:
             raise Stop("no request at the mock relay")
-        expect_form(g, "Sending... and read-only", lambda f: f.get("status") == T["SENDING"] and f.get("readOnly"))
         time.sleep(SETTLE)
-        gal.shot(g, "G21")
-        expect_form(g, "the sent line", lambda f: f.get("status") == T["SENT"], 20.0)
+        gal.shot(g, "H27", "%d screenshots, window %s" % (n_shots, js(tprf.dlg(sd).get("window"))))
+        prep, note = preparing_frame(frames, gal.path("H27"), sd)
+        if prep:
+            gal.copy("H26", prep, note)
+        else:
+            gal.miss(["H26"], note)
+        sd = tprf.wait_dialog(g, "the thanks", lambda d: d.get("text") == T["THANKS_BUG"], 20.0)
         time.sleep(SETTLE)
-        gal.shot(g, "G22")
+        gal.shot(g, "H28")
+        return_to_game(g, sd)
     finally:
         relay.delay = 0
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def a_failed(gal, c):
     g, relay = c["g"], c["relay"]
+    tprf.close_forms(g)
     must(g, {"cmd": "feedback_set", "kind": "bug", "description": FAIL_DESCRIPTION, "contact": CONTACT})
-    s = expect_form(g, "the new description in the box", lambda f: f["description"]["text"] == FAIL_DESCRIPTION)
+    tprf.open_form(g, "bug")
+    s = mouse_off(g)
     relay.status = 500
     try:
         tprf.click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
-        expect_form(g, "the failed line", lambda f: f.get("status") == T["FAILED_500"], 20.0)
-        time.sleep(SETTLE)
-        gal.shot(g, "G23")
+        return_to_game(g, dialog_shot(gal, g, "H29", T["FAILED_500"], 20.0))
     finally:
         relay.status = 200
+
+
+def a_feature(gal, c):
+    g, relay = c["g"], c["relay"]
+    tprf.close_forms(g)
+    must(g, {"cmd": "feedback_set", "kind": "feature", "description": FEATURE_DESCRIPTION, "contact": ""})
+    tprf.open_form(g, "feature")
+    s = mouse_off(g, "feature")
+    relay.status, relay.delay = 200, 0
+    tprf.click_rect(g, s, s["form"]["buttons"]["send"]["rect"])
+    return_to_game(g, dialog_shot(gal, g, "H30", T["THANKS_FEATURE"], 20.0))
 
 
 def a_long(gal, c):
@@ -506,10 +641,11 @@ def a_long(gal, c):
     r = b["rect"]
     x, y = tprf.window_xy(s, r["x"] + r["w"] / 2.0, r["y"] + r["h"] / 2.0)
     must(g, {"cmd": "inject_input", "kind": "click", "x": x, "y": y, "button": "wheelup"})
-    s = expect_form(g, "one wheel step up", lambda f: f["description"]["firstLine"] == b["firstLine"] - WHEEL_LINES)
+    s = tprf.expect(g, "one wheel step up",
+                    lambda s: s["form"]["description"]["firstLine"] == b["firstLine"] - WHEEL_LINES)
     b2 = s["form"]["description"]
-    s = mouse_off(g)
-    gal.shot(g, "G11", "lines %d, view %d-%d" % (b2["lineCount"], b2["firstLine"] + 1, b2["firstLine"] + b2["visibleLines"]))
+    mouse_off(g)
+    gal.shot(g, "H31", "lines %d, view %d-%d" % (b2["lineCount"], b2["firstLine"] + 1, b2["firstLine"] + b2["visibleLines"]))
 
 
 def a_paste(gal, c):
@@ -519,15 +655,15 @@ def a_paste(gal, c):
     tprf.open_form(g, "bug")
     with Clipboard(PASTE_TEXT):
         tps.key(g, K_V, mod="ctrl")
-        expect_form(g, "the pasted text in the box", lambda f: f["description"]["text"] == PASTE_IN_BOX)
+        tprf.expect(g, "the pasted text in the box", lambda s: s["form"]["description"]["text"] == PASTE_IN_BOX)
     mouse_off(g)
-    gal.shot(g, "G12")
+    gal.shot(g, "H32")
 
 
 def a_notices(gal, c):
     g, relay = c["g"], c["relay"]
     to_geo(g)
-    for gid, status, line in (("G35", 200, T["NOTICE_SENT_BUG"]), ("G36", 500, T["NOTICE_FAILED_BUG"])):
+    for gid, status, line in (("H33", 200, T["NOTICE_SENT_BUG"]), ("H34", 500, T["NOTICE_FAILED_BUG"])):
         q(g, {"cmd": "report_hide_notice"})
         must(g, {"cmd": "feedback_set", "kind": "bug", "description": NOTICE_DESCRIPTION, "contact": ""})
         relay.status = status
@@ -542,11 +678,36 @@ def a_notices(gal, c):
     q(g, {"cmd": "report_hide_notice"})
 
 
-A_MENU = [(("G07", "G08"), a_menu)]
-A_GEO = [(("G01", "G03", "G20", "G04"), a_pause), (("G26",), a_nokey),
-         (("G27", "G28", "G30", "G09", "G38"), a_three), (("G14", "G15", "G16", "G17", "G18", "G19"), a_hints),
-         (("G13",), a_clear), (("G10", "G25"), a_ten), (("G24",), a_too_large), (("G21", "G22"), a_send),
-         (("G23",), a_failed), (("G11",), a_long), (("G12",), a_paste), (("G35", "G36"), a_notices)]
+def a_captured(gal, c):
+    g, k = c["g"], c["key"]
+    to_geo(g)
+    q(g, {"cmd": "report_hide_notice"})
+    n = len(shots(g))
+    tprf.open_form(g, "bug")
+    enter_mode(g)
+    tps.mouse_to(g, *ON_GLOBE)
+    must(g, {"cmd": "report_notice", "kind": "world", "outcome": "sent", "repaired": True})
+    wait("the desync notice drawn", lambda: tprf.notice(g).get("visible") is True
+         and (tprf.notice(g).get("rect") or {}).get("w", 0) > 0)
+    time.sleep(SETTLE)
+    rect = tprf.notice(g).get("rect")
+    tps.key(g, k)
+    tps.wait_form(g, "the form back after the screenshot key")
+    wait("screenshot %d added" % (n + 1), lambda: len(shots(g)) == n + 1)
+    st = q(g, {"cmd": "feedback_state", "kind": "bug"})
+    last = st["shots"][-1]
+    gal.copy("H35", os.path.join(st["folder"], last["file"]), "%dx%d, depth %s, screen %s, notice rect %s, mouse at %s"
+             % (last["width"], last["height"], last["depth"], last["screen"], js(rect), list(ON_GLOBE)))
+    q(g, {"cmd": "report_hide_notice"})
+    tprf.close_forms(g)
+
+
+A_MENU = [(("H01", "H02"), a_menu)]
+A_GEO = [(("H03", "H05", "H04", "H06"), a_empty), (("H07",), a_nokey),
+         (("H08", "H09", "H10", "H11", "H12", "H13", "H14", "H15", "H16"), a_three),
+         (("H17", "H18", "H19", "H20", "H21"), a_hints), (("H22",), a_clear), (("H23", "H24"), a_ten),
+         (("H25",), a_too_large), (("H26", "H27", "H28"), a_send), (("H29",), a_failed), (("H30",), a_feature),
+         (("H31",), a_long), (("H32",), a_paste), (("H33", "H34"), a_notices), (("H35",), a_captured)]
 
 
 def ids_of(steps):
@@ -589,30 +750,28 @@ def boot_a(gal, rcs, relay):
 # ---- boots B and D: a solo battle ------------------------------------------------------------------------------------
 
 def battle_steps(gal, g, d, ids):
-    """ids: the pause menu, the empty bug form, the empty feature form, the mode (None skips a shot)"""
+    """ids: the empty bug form, the empty feature form, the mode (None skips a shot)"""
     def run():
         tps.key(g, read_key(d, "keyBattleOptions"))
         wait("the battle pause menu", lambda: tps.top(g) == PAUSE)
         pause_ready(g)
         if ids[0]:
-            gal.shot(g, ids[0])
-        if ids[1]:
             tps.pause_click(g, BUG)
             s = mouse_off(g)
+            gal.shot(g, ids[0], "palette %s" % s["form"].get("paletteSource"))
+            tprf.key(g, tprf.K_ESCAPE, 27)
+        if ids[1]:
+            tps.pause_click(g, FEATURE)
+            s = mouse_off(g, "feature")
             gal.shot(g, ids[1], "palette %s" % s["form"].get("paletteSource"))
             tprf.key(g, tprf.K_ESCAPE, 27)
-        if ids[2]:
-            tps.pause_click(g, FEATURE)
-            wait_kind_form(g, "feature")
-            s = mouse_off(g, "feature")
-            gal.shot(g, ids[2], "palette %s" % s["form"].get("paletteSource"))
-            tprf.key(g, tprf.K_ESCAPE, 27)
         tps.pause_click(g, BUG)
-        tps.click_add(g)
-        wait("the form closed", lambda: FORM not in tps.stack(g))
-        wait("screenshot mode over the battle", lambda: tps.mode(g).get("active") is True and tps.top(g) == BATTLE)
+        enter_mode(g)
+        wait("screenshot mode over the battle", lambda: tps.top(g) == BATTLE)
+        tps.mouse_to(g, *AWAY)
         time.sleep(POPUP)
-        gal.shot(g, ids[3], "frame %s" % js(q(g, {"cmd": "feedback_state", "kind": "bug"}).get("frame")))
+        wait("the reminder drawn", lambda: reminder(g).get("shown") is True)
+        gal.shot(g, ids[2], "frame %s" % js(tps.fs(g).get("frame")))
     step(gal, [i for i in ids if i], run, g)
 
 
@@ -637,9 +796,9 @@ def c_three(gal, c):
     frame = q(g, {"cmd": "feedback_state", "kind": "bug"}).get("frame") or {}
     if frame.get("bpp") != 32:
         raise Stop("the frame is not 32-bit: %s" % frame)
-    got = three_captures(gal, c, ("G31", "G32", "G34"))
-    mouse_off(g)
-    gal.shot(g, "G41", "depths %s" % [x.get("depth") for x in got])
+    got = three_captures(gal, c, ("H39", "H40", "H41"))
+    s = mouse_off(g)
+    gal.shot(g, "H42", "depths %s, %s" % ([x.get("depth") for x in got], preview_note(s)))
 
 
 def c_desync(gal, c):
@@ -649,11 +808,11 @@ def c_desync(gal, c):
     wait("the desync notice drawn", lambda: tprf.notice(g).get("visible") is True
          and (tprf.notice(g).get("rect") or {}).get("w", 0) > 0)
     time.sleep(SETTLE)
-    gal.shot(g, "G37", "lines %s" % tprf.notice(g).get("lines"))
+    gal.shot(g, "H43", "lines %s, rect %s" % (tprf.notice(g).get("lines"), js(tprf.notice(g).get("rect"))))
     q(g, {"cmd": "report_hide_notice"})
 
 
-C_GEO = [(("G31", "G32", "G34", "G41"), c_three), (("G37",), c_desync)]
+C_GEO = [(("H39", "H40", "H41", "H42"), c_three), (("H43",), c_desync)]
 
 
 def boot_c(gal, rcs):
@@ -682,15 +841,15 @@ def e_large(gal, c):
     must(g, {"cmd": "feedback_set", "kind": "bug", "description": DESCRIPTION, "contact": CONTACT})
     tps.geo_pause(g)
     pause_ready(g)
-    gal.shot(g, "G39", "frame %s, scale %s" % (js(frame), s.get("screen", {}).get("xScale")))
     tps.pause_click(g, BUG)
     got = capture(gal, g, c["key"])
-    mouse_off(g)
-    gal.shot(g, "G40", "screenshot %dx%d" % (got["width"], got["height"]))
+    s = mouse_off(g)
+    gal.shot(g, "H45", "frame %s, scale %s, screenshot %dx%d, %s" % (js(frame), s.get("screen", {}).get("xScale"),
+                                                                     got["width"], got["height"], preview_note(s)))
 
 
 def boot_e(gal, rcs):
-    ids = ["G39", "G40"]
+    ids = ["H45"]
     b = solo(gal, rcs, "player_report_gallery_large", ids,
              options={"displayWidth": 1280, "displayHeight": 800, "geoscapeScale": 2})
     if not b:
@@ -706,6 +865,44 @@ def boot_e(gal, rcs):
         tprs.shut(g, rcs)
 
 
+# ---- boot F: a co-op battle with the host's chat line ----------------------------------------------------------------
+
+def f_chat(gal, host, client):
+    n = len(shots(client))
+    tps.battle_form(client, client.user_dir)
+    wait("screenshot mode over the client's battle", lambda: tps.mode(client).get("active") is True
+         and tps.top(client) == BATTLE)
+    tps.mouse_to(client, *AWAY)
+    tps.key(host, read_key(host.user_dir, "keyChat"))
+    wait("the host's chat open", lambda: q(host, {"cmd": "battle_state"}).get("chatActive") is True, 5)
+    for ch in "hello":
+        tps.key(host, ord(ch))
+    tps.key(host, K_RETURN)
+    tps.key(host, tps.K_ESCAPE)
+    time.sleep(0.8)
+    gal.shot(client, "H46", "client stack %s" % tps.stack(client))
+    tps.key(client, read_key(client.user_dir, "keyScreenshot"))
+    tps.wait_form(client, "the client's form over its battle")
+    wait("the client's screenshot added", lambda: len(shots(client)) == n + 1)
+    st = q(client, {"cmd": "feedback_state", "kind": "bug"})
+    last = st["shots"][-1]
+    gal.copy("H47", os.path.join(st["folder"], last["file"]), "%dx%d, depth %s, screen %s"
+             % (last["width"], last["height"], last["depth"], last["screen"]))
+
+
+def boot_f(gal, rcs):
+    ids = ["H46", "H47"]
+    ctx = tps.two(("player-report-gallery-coop-host", "player-report-gallery-coop-client"),
+                  ("player_report_gallery_coop_host", "player_report_gallery_coop_client"))
+    try:
+        if tps.boot_coop_battle(ctx):
+            step(gal, ids, lambda: f_chat(gal, ctx["host"], ctx["client"]), ctx["client"])
+        else:
+            gal.miss(ids, "the co-op battle not reached (see the CAPTURE line)")
+    finally:
+        tps.shut_all((ctx["client"], ctx["host"]), rcs)
+
+
 # ---- main ------------------------------------------------------------------------------------------------------------
 
 def main(outdir):
@@ -715,10 +912,11 @@ def main(outdir):
                                                                       harness.cpu_load()), flush=True)
     with MockRelay() as relay:
         boot_a(gal, rcs, relay)
-    boot_battle(gal, rcs, "player_report_gallery_battle", ("G02", "G05", "G06", "G29"))
+    boot_battle(gal, rcs, "player_report_gallery_battle", ("H36", "H37", "H38"))
     boot_c(gal, rcs)
-    boot_battle(gal, rcs, "player_report_gallery_battle_hqx", (None, None, None, "G33"), options={"useHQXFilter": True})
+    boot_battle(gal, rcs, "player_report_gallery_battle_hqx", (None, None, "H44"), options={"useHQXFilter": True})
     boot_e(gal, rcs)
+    boot_f(gal, rcs)
     new = sorted(tcr.crash_names() - crash0)
     try:
         sha = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "--short", "HEAD"],
