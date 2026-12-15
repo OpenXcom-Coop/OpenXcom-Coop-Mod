@@ -30,6 +30,7 @@ namespace OpenXcom
 
 class ArrowButton;
 class CoopTextArea;
+class FeedbackShotNumber;
 class FeedbackShotPreview;
 class FeedbackStrip;
 class Game;
@@ -101,6 +102,8 @@ public:
 	void showMessage(const std::string &text);
 	/// RETURN TO GAME on the send dialog (already closed): closes the form and a pause menu right under it.
 	void returnToGame();
+	/// One of the form's own dialogs is now over it: the hint line is blank until the form is on top again.
+	void dialogOpened();
 
 	/// The form of @a kind on the screen stack, the topmost one; null when there is none.
 	static FeedbackState *find(Game *game, CoopFeedback::Kind kind);
@@ -119,7 +122,8 @@ private:
 	bool _battle, _inited, _closing;
 	std::string _paletteSource;    ///< "battle", "game" or "menu": where the form's colours come from
 	Window *_window;
-	Text *_txtTitle, *_txtDescription, *_txtContact, *_txtShots, *_txtHint, *_txtNumber, *_txtStrip;
+	Text *_txtTitle, *_txtDescription, *_txtContact, *_txtShots, *_txtHint, *_txtStrip;
+	FeedbackShotNumber *_txtNumber;
 	CoopTextArea *_boxDescription, *_boxContact;
 	FeedbackShotPreview *_preview;
 	FeedbackStrip *_strip;
@@ -140,9 +144,9 @@ private:
 	void showShot(int index);
 	/// The hint for a control; empty when it has none.
 	std::string hintFor(Surface *control) const;
-	/// Updates the hint line, the count and the delete strip.
+	/// Updates the hint line (blank under the form's own dialogs), the count and the delete strip.
 	void refreshLines();
-	/// The shot number in the count's colour, "Click to delete" in the hint's.
+	/// The shot number in the count's colour with an outline in the darkest one, "Click to delete" in the hint's.
 	void refreshColors();
 	/// The box that has the keyboard, or null.
 	CoopTextArea *focusedBox() const;

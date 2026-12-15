@@ -122,7 +122,7 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 	}
 }
 
-void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)
+int ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)
 {
 	OpenXcom::UString utext = OpenXcom::Unicode::convUtf8ToUtf32(text);
 
@@ -160,6 +160,7 @@ void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int
 		// Move by actual glyph width, not fixed font width
 		posX += crop.w;
 	}
+	return y;
 }
 
 void ChatMenu::drawMiniChat(SDL_Surface* screen)
@@ -173,9 +174,15 @@ void ChatMenu::drawMiniChat(SDL_Surface* screen)
 	for (const auto& msg : miniMessages)
 	{
 		std::string displayText = msg.player + ": " + msg.text;
-		drawText(screen, displayText, x, y, 250);
+		const int last = drawText(screen, displayText, x, y, 250);
+		_drawnBottom = std::max(_drawnBottom, last + _font->getHeight());
 		y += _font->getHeight() + 2;
 	}
+}
+
+int ChatMenu::getDrawnBottom() const
+{
+	return _drawnBottom;
 }
 
 void ChatMenu::updateMiniChat()
@@ -194,10 +201,12 @@ void ChatMenu::update()
 
 void ChatMenu::draw(SDL_Surface* screen)
 {
+	_drawnBottom = 0; // coop: a new frame
 	if (!isActive() || !_font)
 		return;
 
 	SDL_Rect chatBox = CHAT_BOX; // a copy: the blit below may clip it
+	_drawnBottom = CHAT_BOX.y + CHAT_BOX.h;
 
 	// Semi-transparent background
 	SDL_Surface* overlay = SDL_CreateRGBSurface(SDL_SRCALPHA, chatBox.w, chatBox.h, 32,

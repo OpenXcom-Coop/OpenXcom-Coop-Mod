@@ -60,7 +60,8 @@ const int PREVIEW_X = 227;      ///< the screenshot, right of the description bo
 const int PREVIEW_Y = 35;
 const int ARROW_W = 11;         ///< the small arrows lists use
 const int ARROW_H = 8;
-const int ARROW_GAP = 2;        ///< between an arrow and the screenshot
+const int ARROW_GAP = 2;        ///< between the left arrow and the screenshot
+const int FRAME_RIGHT = 315;    ///< the window's frame starts at this column
 const int COUNT_Y = 25;         ///< "n/10", centred over the screenshot
 const int COUNT_W = 40;
 const int ADD_Y = 86;           ///< ADD SCREENSHOT, centred under the screenshot
@@ -143,6 +144,17 @@ Uint8 darkestColor(const SDL_Color *pal)
 		}
 	}
 	return (Uint8)best;
+}
+
+/// The width a small dialog gives @a text: its width on one line, at least @a minWidth; a text wider than
+/// DIALOG_TEXT_MAX_W wraps, and gets the width of its widest wrapped line.
+int dialogTextWidth(Game *game, const std::string &text, int minWidth)
+{
+	// a wrapped Text breaks a line that reaches its width, so one more pixel keeps each line as measured
+	int w = measureText(game, text, 0).w + 1;
+	if (w > DIALOG_TEXT_MAX_W)
+		w = std::min(DIALOG_TEXT_MAX_W, measureText(game, text, DIALOG_TEXT_MAX_W).w + 1);
+	return std::max(minWidth, w);
 }
 
 Json::Value textInfo(const Text *t)
@@ -239,6 +251,85 @@ private:
 	Uint8 _fill;
 };
 
+/**
+ * coop: the shown screenshot's number, with a 1-pixel outline in one colour round its letters (drawn on the clear
+ * pixels next to them, so it lies under the letters), so it reads on a picture of any colour.
+ */
+class FeedbackShotNumber : public Text
+{
+public:
+	FeedbackShotNumber(int width, int height, int x, int y) : Text(width, height, x, y), _outline(0)
+	{
+	}
+	void setOutline(Uint8 color)
+	{
+		_outline = color;
+		_redraw = true;
+	}
+	Uint8 getOutline() const { return _outline; }
+	void draw() override
+	{
+		Text::draw();
+		if (_outline == 0)
+			return;
+		const int w = getWidth(), h = getHeight();
+		std::vector<Uint8> letter(w * h);
+		lock();
+		for (int y = 0; y < h; ++y)
+		{
+			for (int x = 0; x < w; ++x)
+				letter[y * w + x] = getPixel(x, y) != 0;
+		}
+		for (int y = 0; y < h; ++y)
+		{
+			for (int x = 0; x < w; ++x)
+			{
+				if (!letter[y * w + x] && nextToLetter(letter, x, y))
+					setPixel(x, y, _outline);
+			}
+		}
+		unlock();
+	}
+	/// For the test probe: the letters' pixels, the outline's, and the clear pixels next to a letter (none once drawn).
+	void countPixels(int &letters, int &outline, int &bare) const
+	{
+		const int w = getWidth(), h = getHeight();
+		std::vector<Uint8> letter(w * h);
+		letters = outline = bare = 0;
+		for (int y = 0; y < h; ++y)
+		{
+			for (int x = 0; x < w; ++x)
+			{
+				const Uint8 v = getPixel(x, y);
+				letter[y * w + x] = v != 0 && v != _outline;
+				letters += letter[y * w + x];
+				outline += v != 0 && v == _outline;
+			}
+		}
+		for (int y = 0; y < h; ++y)
+		{
+			for (int x = 0; x < w; ++x)
+				bare += getPixel(x, y) == 0 && nextToLetter(letter, x, y);
+		}
+	}
+private:
+	Uint8 _outline;
+	bool nextToLetter(const std::vector<Uint8> &letter, int x, int y) const
+	{
+		const int w = getWidth(), h = getHeight();
+		for (int dy = -1; dy <= 1; ++dy)
+		{
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				const int nx = x + dx, ny = y + dy;
+				if ((dx != 0 || dy != 0) && nx >= 0 && ny >= 0 && nx < w && ny < h && letter[ny * w + nx])
+					return true;
+			}
+		}
+		return false;
+	}
+};
+
 namespace
 {
 
@@ -255,7 +346,8 @@ void setDialogInterface(State *state, Game *game, const std::string &paletteSour
 }
 
 /**
- * The question CLEAR asks: YES empties the draft, NO keeps it. Same colours as the form.
+ * The question CLEAR asks, in the small font in a window sized as the form's message dialogs are: YES empties the
+ * draft, NO keeps it. Same colours as the form.
  */
 class FeedbackClearState : public State
 {
@@ -269,10 +361,18 @@ public:
 	FeedbackClearState(FeedbackState *form, const std::string &paletteSource) : _form(form), _battle(paletteSource == "battle")
 	{
 		_screen = false;
-		_window = new Window(this, 288, 100, 16, 50, POPUP_BOTH);
-		_txtQuestion = new Text(272, 48, 24, 62);
-		_btnYes = new TextButton(70, 18, 64, 122);
-		_btnNo = new TextButton(70, 18, 186, 122);
+		const std::string question = tr("STR_COOP_FEEDBACK_CLEAR_QUESTION");
+		const int buttonW = std::max(DIALOG_BUTTON_MIN_W, std::max(measureText(_game, tr("STR_YES"), 0).w,
+			measureText(_game, tr("STR_NO"), 0).w) + 20);
+		const int textW = dialogTextWidth(_game, question, 2 * buttonW + DIALOG_MARGIN);
+		const int textH = measureText(_game, question, textW).h;
+		const int winW = textW + 2 * DIALOG_MARGIN, winH = DIALOG_MARGIN + textH + DIALOG_GAP + BUTTON_H + DIALOG_MARGIN;
+		const int x = (320 - winW) / 2, y = (200 - winH) / 2;
+		const int buttonY = y + DIALOG_MARGIN + textH + DIALOG_GAP;
+		_window = new Window(this, winW, winH, x, y, POPUP_BOTH);
+		_txtQuestion = new Text(textW, textH, x + DIALOG_MARGIN, y + DIALOG_MARGIN);
+		_btnYes = new TextButton(buttonW, BUTTON_H, x + winW / 2 - DIALOG_MARGIN / 2 - buttonW, buttonY);
+		_btnNo = new TextButton(buttonW, BUTTON_H, x + winW / 2 + DIALOG_MARGIN / 2, buttonY);
 		setDialogInterface(this, _game, paletteSource);
 		add(_window, "confirmDefaults", "optionsMenu");
 		add(_txtQuestion, "confirmDefaults", "optionsMenu");
@@ -282,9 +382,9 @@ public:
 		setWindowBackground(_window, "optionsMenu");
 
 		_txtQuestion->setAlign(ALIGN_CENTER);
-		_txtQuestion->setBig();
+		_txtQuestion->setVerticalAlign(ALIGN_MIDDLE);
 		_txtQuestion->setWordWrap(true);
-		_txtQuestion->setText(tr("STR_COOP_FEEDBACK_CLEAR_QUESTION"));
+		_txtQuestion->setText(question);
 
 		_btnYes->setText(tr("STR_YES"));
 		_btnYes->onMouseClick((ActionHandler)&FeedbackClearState::btnYesClick);
@@ -294,6 +394,12 @@ public:
 		_btnNo->onKeyboardPress((ActionHandler)&FeedbackClearState::btnNoClick, Options::keyCancel);
 		if (_battle)
 			applyBattlescapeTheme("optionsMenu");
+	}
+
+	void init() override
+	{
+		State::init();
+		_form->dialogOpened();
 	}
 
 	void btnYesClick(Action *)
@@ -309,7 +415,8 @@ public:
 };
 
 /**
- * The form's small dialog, as small as its longest text allows, in the form's colours. Either a message (why an
+ * The form's small dialog, at every step as small as that step's text and button allow (a long text wraps), centred
+ * on the screen, in the form's colours. Either a message (why an
  * action was refused) with OK, which Enter and Escape also press and which closes only the dialog; or a send's
  * progress: "Preparing..." (drawn at least once before the report is put together and the send starts), "Sending...",
  * then thanks or why it failed, with RETURN TO GAME (also Escape) at every step, which closes the dialog, the form and
@@ -334,42 +441,10 @@ public:
 		_closing(false), _preparingFrames(0)
 	{
 		_screen = false;
-		const bool bug = kind == CoopFeedback::Kind::Bug;
-		// every text the dialog can show sets its size
-		std::vector<std::string> texts;
-		std::vector<std::string> captions;
-		captions.push_back(tr("STR_OK"));
-		if (phase == Phase::Message)
-		{
-			texts.push_back(message);
-		}
-		else
-		{
-			texts.push_back(tr("STR_COOP_FEEDBACK_PREPARING"));
-			texts.push_back(tr("STR_COOP_FEEDBACK_SENDING"));
-			texts.push_back(tr(bug ? "STR_COOP_FEEDBACK_THANKS_BUG" : "STR_COOP_FEEDBACK_THANKS_FEATURE"));
-			texts.push_back(tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_OFFLINE")));
-			texts.push_back(tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_REFUSED").arg(999)));
-			texts.push_back(tr("STR_COOP_FEEDBACK_FAILED").arg(tr("STR_COOP_FEEDBACK_REASON_BUSY")));
-			texts.push_back(tr("STR_COOP_FEEDBACK_TOO_LARGE"));
-			captions.push_back(tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
-		}
-		int buttonW = DIALOG_BUTTON_MIN_W;
-		for (const std::string &c : captions)
-			buttonW = std::max(buttonW, measureText(_game, c, 0).w + 20);
-		// a wrapped Text breaks a line that reaches its width, so one more pixel keeps a short text on one line
-		int textW = buttonW;
-		for (const std::string &t : texts)
-			textW = std::max(textW, std::min(DIALOG_TEXT_MAX_W, measureText(_game, t, 0).w + 1));
-		int textH = 0;
-		for (const std::string &t : texts)
-			textH = std::max(textH, measureText(_game, t, textW).h);
-		const int winW = textW + 2 * DIALOG_MARGIN, winH = DIALOG_MARGIN + textH + DIALOG_GAP + BUTTON_H + DIALOG_MARGIN;
-		const int x = (320 - winW) / 2, y = (200 - winH) / 2;
-
-		_window = new Window(this, winW, winH, x, y, POPUP_BOTH);
-		_txtMessage = new Text(textW, textH, x + DIALOG_MARGIN, y + DIALOG_MARGIN);
-		_btnAction = new TextButton(buttonW, BUTTON_H, x + (winW - buttonW) / 2, y + DIALOG_MARGIN + textH + DIALOG_GAP);
+		// sized and placed by show() for each step
+		_window = new Window(this, 2 * DIALOG_MARGIN + DIALOG_BUTTON_MIN_W, 2 * DIALOG_MARGIN + BUTTON_H, 0, 0, POPUP_BOTH);
+		_txtMessage = new Text(DIALOG_BUTTON_MIN_W, 8, 0, 0);
+		_btnAction = new TextButton(DIALOG_BUTTON_MIN_W, BUTTON_H, 0, 0);
 		setDialogInterface(this, _game, paletteSource);
 		add(_window, "confirmDefaults", "optionsMenu");
 		add(_txtMessage, "confirmDefaults", "optionsMenu");
@@ -380,18 +455,60 @@ public:
 		_txtMessage->setAlign(ALIGN_CENTER);
 		_txtMessage->setVerticalAlign(ALIGN_MIDDLE);
 		_txtMessage->setWordWrap(true);
+		std::string text;
 		if (phase == Phase::Message)
-			_txtMessage->setText(message);
+			text = message;
 		else if (phase == Phase::Done)
-			_txtMessage->setText(CoopFeedback::statusText(kind, _game->getLanguage()));
+			text = CoopFeedback::statusText(kind, _game->getLanguage());
 		else
-			_txtMessage->setText(tr(phase == Phase::Preparing ? "STR_COOP_FEEDBACK_PREPARING" : "STR_COOP_FEEDBACK_SENDING"));
-		_btnAction->setText(phase == Phase::Message ? tr("STR_OK") : tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
+			text = tr(phase == Phase::Preparing ? "STR_COOP_FEEDBACK_PREPARING" : "STR_COOP_FEEDBACK_SENDING");
+		show(text, phase == Phase::Message ? tr("STR_OK") : tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
 		_btnAction->onMouseClick((ActionHandler)&FeedbackDialogState::btnActionClick);
 		_btnAction->onKeyboardPress((ActionHandler)&FeedbackDialogState::btnActionClick, Options::keyCancel);
 		_btnAction->onKeyboardPress((ActionHandler)&FeedbackDialogState::keyOkPress, Options::keyOk);
 		if (_battle)
 			applyBattlescapeTheme("optionsMenu");
+	}
+
+	void init() override
+	{
+		State::init();
+		if (_form)
+			_form->dialogOpened();
+	}
+
+	/// Shows @a text over a button with @a caption in the smallest window that holds them, centred on the screen. A
+	/// new size takes effect at once, with no popup animation.
+	void show(const std::string &text, const std::string &caption)
+	{
+		const int buttonW = std::max(DIALOG_BUTTON_MIN_W, measureText(_game, caption, 0).w + 20);
+		const int textW = dialogTextWidth(_game, text, buttonW);
+		const int textH = measureText(_game, text, textW).h;
+		const int winW = textW + 2 * DIALOG_MARGIN, winH = DIALOG_MARGIN + textH + DIALOG_GAP + BUTTON_H + DIALOG_MARGIN;
+		const int x = (320 - winW) / 2, y = (200 - winH) / 2;
+		const int dx = _game->getScreen()->getDX(), dy = _game->getScreen()->getDY();
+		if (_window->getWidth() != winW || _window->getHeight() != winH)
+		{
+			_window->setWidth(winW);
+			_window->setHeight(winH);
+		}
+		_window->setX(x + dx);
+		_window->setY(y + dy);
+		_window->setDX(-x); // the background picture stays where the screen has it
+		_window->setDY(-y);
+		if (_txtMessage->getWidth() != textW || _txtMessage->getHeight() != textH)
+		{
+			_txtMessage->setWidth(textW);
+			_txtMessage->setHeight(textH);
+		}
+		_txtMessage->setX(x + dx + DIALOG_MARGIN);
+		_txtMessage->setY(y + dy + DIALOG_MARGIN);
+		_txtMessage->setText(text);
+		if (_btnAction->getWidth() != buttonW)
+			_btnAction->setWidth(buttonW);
+		_btnAction->setX(x + dx + (winW - buttonW) / 2);
+		_btnAction->setY(y + dy + DIALOG_MARGIN + textH + DIALOG_GAP);
+		_btnAction->setText(caption);
 	}
 
 	/// The send starts once "Preparing..." has been on the screen; then the dialog follows it.
@@ -419,14 +536,13 @@ public:
 		if (r == CoopFeedback::SendResult::Started || r == CoopFeedback::SendResult::Sending)
 		{
 			_phase = Phase::Sending;
-			_txtMessage->setText(tr("STR_COOP_FEEDBACK_SENDING"));
+			show(tr("STR_COOP_FEEDBACK_SENDING"), tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
 		}
 		else if (r == CoopFeedback::SendResult::TooLarge)
 		{
 			// nothing was sent: the player can remove a screenshot and send again
 			_phase = Phase::Message;
-			_txtMessage->setText(tr("STR_COOP_FEEDBACK_TOO_LARGE"));
-			_btnAction->setText(tr("STR_OK"));
+			show(tr("STR_COOP_FEEDBACK_TOO_LARGE"), tr("STR_OK"));
 		}
 		else
 		{
@@ -440,7 +556,7 @@ public:
 	void sendEnded()
 	{
 		_phase = Phase::Done;
-		_txtMessage->setText(CoopFeedback::statusText(_kind, _game->getLanguage()));
+		show(CoopFeedback::statusText(_kind, _game->getLanguage()), tr("STR_COOP_FEEDBACK_RETURN_TO_GAME"));
 	}
 
 	/// OK closes the dialog; RETURN TO GAME closes the dialog, the form and the pause menu under it.
@@ -496,8 +612,11 @@ FeedbackState::FeedbackState(CoopFeedback::Kind kind) : _kind(kind), _battle(fal
 	_txtShots = new Text(COUNT_W, 9, previewCentre - COUNT_W / 2, COUNT_Y);
 	_btnPrevious = new ArrowButton(ARROW_SMALL_LEFT, ARROW_W, ARROW_H, PREVIEW_X - ARROW_GAP - ARROW_W, arrowY);
 	_preview = new FeedbackShotPreview(PREVIEW_X, PREVIEW_Y);
-	_btnNext = new ArrowButton(ARROW_SMALL_RIGHT, ARROW_W, ARROW_H, PREVIEW_X + FeedbackShotPreview::W + ARROW_GAP, arrowY);
-	_txtNumber = new Text(FeedbackShotPreview::IMAGE_W, FeedbackShotPreview::IMAGE_H, PREVIEW_X + 1, PREVIEW_Y + 1);
+	// the right arrow as far from the window's frame as the left arrow is from the description box
+	const int arrowClear = PREVIEW_X - ARROW_GAP - ARROW_W - (LEFT + DESC_W);
+	_btnNext = new ArrowButton(ARROW_SMALL_RIGHT, ARROW_W, ARROW_H, FRAME_RIGHT - arrowClear - ARROW_W, arrowY);
+	_txtNumber = new FeedbackShotNumber(FeedbackShotPreview::IMAGE_W, FeedbackShotPreview::IMAGE_H, PREVIEW_X + 1,
+		PREVIEW_Y + 1);
 	_strip = new FeedbackStrip(FeedbackShotPreview::IMAGE_W, stripH, PREVIEW_X + 1,
 		PREVIEW_Y + 1 + (FeedbackShotPreview::IMAGE_H - stripH) / 2);
 	_txtStrip = new Text(FeedbackShotPreview::IMAGE_W, stripH, PREVIEW_X + 1, _strip->getY());
@@ -672,11 +791,12 @@ CoopTextArea *FeedbackState::focusedBox() const
 }
 
 /**
- * The shot number takes the count's colour and "Click to delete" the hint's.
+ * The shot number takes the count's colour, outlined in the palette's darkest, and "Click to delete" the hint's.
  */
 void FeedbackState::refreshColors()
 {
 	_txtNumber->setColor(_txtShots->getColor());
+	_txtNumber->setOutline(darkestColor(getPalette()));
 	_txtStrip->setColor(_txtHint->getColor());
 }
 
@@ -870,13 +990,20 @@ std::string FeedbackState::hintFor(Surface *control) const
 
 /**
  * The hint line: help for the control under the mouse, or for the focused box when the mouse is over nothing with
- * help. The count of screenshots. The delete strip while the mouse is on a shown screenshot.
+ * help; blank while one of the form's own dialogs is over it. The count of screenshots. The delete strip while the
+ * mouse is on a shown screenshot.
  */
 void FeedbackState::refreshLines()
 {
-	std::string hint = hintFor(_hover);
-	if (hint.empty())
-		hint = hintFor(focusedBox());
+	const std::list<State *> &states = _game->getStates();
+	const bool covered = !states.empty() && states.back() != this && isFormScreen(states.back());
+	std::string hint;
+	if (!covered)
+	{
+		hint = hintFor(_hover);
+		if (hint.empty())
+			hint = hintFor(focusedBox());
+	}
 	if (hint != _txtHint->getText())
 		_txtHint->setText(hint);
 
@@ -890,6 +1017,11 @@ void FeedbackState::refreshLines()
 		_strip->setVisible(strip);
 		_txtStrip->setVisible(strip);
 	}
+}
+
+void FeedbackState::dialogOpened()
+{
+	refreshLines();
 }
 
 void FeedbackState::controlIn(Action *action)
@@ -1218,6 +1350,13 @@ Json::Value FeedbackState::describe()
 	p["number"]["color"] = _txtNumber->getColor();
 	p["number"]["countColor"] = _txtShots->getColor();
 	p["number"]["rect"] = rectOf(_txtNumber);
+	int letters = 0, outline = 0, bare = 0;
+	_txtNumber->countPixels(letters, outline, bare);
+	p["number"]["outline"]["color"] = _txtNumber->getOutline();
+	p["number"]["outline"]["darkest"] = darkestColor(getPalette());
+	p["number"]["outline"]["letters"] = letters;
+	p["number"]["outline"]["pixels"] = outline;
+	p["number"]["outline"]["bare"] = bare;
 	p["strip"]["visible"] = _strip->getVisible() && _txtStrip->getVisible();
 	p["strip"]["text"] = _txtStrip->getText();
 	p["strip"]["rect"] = rectOf(_strip);
@@ -1311,6 +1450,9 @@ bool FeedbackState::executeTestCommand(Game *game, const std::string &cmd, const
 			resp["question"]["yes"]["rect"] = rectOf(question->_btnYes);
 			resp["question"]["no"]["text"] = question->_btnNo->getText();
 			resp["question"]["no"]["rect"] = rectOf(question->_btnNo);
+			resp["question"]["window"] = rectOf(question->_window);
+			resp["question"]["textInfo"] = textInfo(question->_txtQuestion);
+			resp["question"]["big"] = question->_txtQuestion->getFont() == game->getMod()->getFont("FONT_BIG");
 		}
 		FeedbackDialogState *dialog = dynamic_cast<FeedbackDialogState *>(top);
 		resp["dialog"]["open"] = dialog != nullptr;

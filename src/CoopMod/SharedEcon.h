@@ -949,9 +949,10 @@ struct FeedbackShot
 
 /// coop: the bundle of a bug report (@a kind "bug") or feature request ("feature"): a zip of feedback-info.json
 /// (the header every report shares, with `report` = @a kind and `session.screen` = @a screen, plus a `feedback`
-/// object listing each screenshot's file, screen and time), description.txt (the kind, @a contact, @a description
-/// and the screenshot list, as typed: not scrubbed), the screenshots as screenshots/screen-NN.png stored without
-/// compression, and the scrubbed openxcom.log tail. Returns the zip's bytes, empty on failure. Also writes it to
+/// object listing each screenshot by the name the report's post gives it, screen-NN.png, with its screen and time),
+/// description.txt (the kind, @a contact, @a description and the screenshot list, as typed: not scrubbed) and the
+/// scrubbed openxcom.log tail. The screenshots themselves are not in the zip: the report sends them as images beside
+/// it. Returns the zip's bytes, empty on failure. Also writes it to
 /// <user folder>/feedback-reports/<kind>-<timestamp>.zip and deletes that kind's older zips there (best-effort: a
 /// failed write still returns the bytes). Never throws.
 std::string writeFeedbackBundle(const char* kind, const std::string& description, const std::string& contact,

@@ -198,6 +198,7 @@ struct Notice
 	const SDL_Color* builtFor = nullptr; ///< the palette the colors were picked from (none on a 32-bit frame)
 	int builtBpp = 0;                    ///< the frame's bits per pixel the colors were picked for
 	SDL_Rect rect = {0, 0, 0, 0};
+	int textX = 0;                       ///< where the lines' texts go, from the rect's left edge
 	bool swallowUp = false;
 	int feedback = -1;                   ///< a bug report's (0) or feature request's (1) notice; -1 for the others
 };
@@ -252,7 +253,31 @@ void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color)
 namespace
 {
 
-/// Lays the notice's lines out for @a screen's palette (the nearest palette entries to fixed colors).
+/// The first and last columns of a text's letters as copyTextFlat draws them (the font's shades 1-3); -1, -1 with none.
+std::pair<int, int> letterColumns(Text* text)
+{
+	std::pair<int, int> cols(-1, -1);
+	SDL_Surface* s = text->getSurface();
+	if (!s)
+		return cols;
+	for (int y = 0; y < s->h; ++y)
+	{
+		const Uint8* row = (const Uint8*)s->pixels + y * s->pitch;
+		for (int x = 0; x < s->w; ++x)
+		{
+			if (row[x] >= 1 && row[x] <= 3)
+			{
+				if (cols.first < 0 || x < cols.first)
+					cols.first = x;
+				cols.second = std::max(cols.second, x);
+			}
+		}
+	}
+	return cols;
+}
+
+/// Lays the notice's lines out for @a screen's palette (the nearest palette entries to fixed colors). The box holds
+/// its letters with the same clear space on the left and on the right.
 void buildNotice(Game* game, SDL_Surface* screen)
 {
 	clearDrawn();
@@ -262,6 +287,7 @@ void buildNotice(Game* game, SDL_Surface* screen)
 	Font* small = game->getMod()->getFont("FONT_SMALL");
 	int y = pad;
 	int widest = 0;
+	int firstColumn = -1, lastColumn = -1;
 	for (const auto& line : g_notice.lines)
 	{
 		NoticeLine nl;
@@ -273,6 +299,12 @@ void buildNotice(Game* game, SDL_Surface* screen)
 		nl.text->setText(line.first);
 		nl.text->draw();
 		widest = std::max(widest, nl.text->getTextWidth(-1)); // the widest of the lines its word wrap made
+		const std::pair<int, int> cols = letterColumns(nl.text);
+		if (cols.first >= 0)
+		{
+			firstColumn = firstColumn < 0 ? cols.first : std::min(firstColumn, cols.first);
+			lastColumn = std::max(lastColumn, cols.second);
+		}
 		switch (line.second)
 		{
 		case 1: nl.color = SDL_MapRGB(screen->format, 255, 190, 70); break;
@@ -285,7 +317,17 @@ void buildNotice(Game* game, SDL_Surface* screen)
 	}
 	g_notice.rect.x = 2;
 	g_notice.rect.y = 2;
-	g_notice.rect.w = (Uint16)(std::min(widest, maxTextW) + 2 * pad + 1);
+	if (lastColumn >= 0)
+	{
+		// a 1-pixel border, pad clear pixels, the letters, pad clear pixels, the border
+		g_notice.rect.w = (Uint16)(lastColumn - firstColumn + 1 + 2 * pad + 2);
+		g_notice.textX = 1 + pad - firstColumn;
+	}
+	else
+	{
+		g_notice.rect.w = (Uint16)(std::min(widest, maxTextW) + 2 * pad + 1);
+		g_notice.textX = 1 + pad;
+	}
 	g_notice.rect.h = (Uint16)(y + pad - 1);
 	g_notice.builtFor = screen->format->palette ? screen->format->palette->colors : nullptr;
 	g_notice.builtBpp = screen->format->BitsPerPixel;
@@ -629,7 +671,7 @@ void drawNotice(Game* game, SDL_Surface* screen)
 	SDL_Rect inner = {(Sint16)(r.x + 1), (Sint16)(r.y + 1), (Uint16)(r.w - 2), (Uint16)(r.h - 2)};
 	SDL_FillRect(screen, &inner, bg);
 	for (const auto& l : g_notice.drawn)
-		copyTextFlat(l.text, screen, r.x + 4, r.y + l.y, l.color);
+		copyTextFlat(l.text, screen, r.x + g_notice.textX, r.y + l.y, l.color);
 }
 
 bool handleNotice(Game* game, Action* action)

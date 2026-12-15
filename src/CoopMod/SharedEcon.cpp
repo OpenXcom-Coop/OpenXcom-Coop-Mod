@@ -10592,19 +10592,18 @@ std::string writeFeedbackBundle(const char* kind, const std::string& description
 		text << "Contact: " << (contact.empty() ? std::string("none given") : contact) << "\n\n";
 		text << description << "\n\n";
 		text << "Screenshots:" << (shots.empty() ? " none" : "") << "\n";
+		// the screenshots are not in the zip: they go with the report as images, named as the post shows them
 		Json::Value list(Json::arrayValue);
-		std::vector<std::string> names;
 		for (size_t i = 0; i < shots.size(); ++i)
 		{
 			char name[40];
-			std::snprintf(name, sizeof(name), "screenshots/screen-%02d.png", (int)i + 1);
-			names.push_back(name);
+			std::snprintf(name, sizeof(name), "screen-%02d.png", (int)i + 1);
 			Json::Value e(Json::objectValue);
-			e["file"] = names.back();
+			e["file"] = name;
 			e["screen"] = shots[i].screen;
 			e["taken"] = shots[i].taken;
 			list.append(e);
-			text << names.back() << "  " << shots[i].screen << "  " << shots[i].taken << "\n";
+			text << name << "  " << shots[i].screen << "  " << shots[i].taken << "\n";
 		}
 		Json::Value feedback(Json::objectValue);
 		feedback["screenshots"] = list;
@@ -10616,8 +10615,6 @@ std::string writeFeedbackBundle(const char* kind, const std::string& description
 		std::vector<ZipMember> members;
 		members.push_back(ZipMember{"feedback-info.json", &infoText, false});
 		members.push_back(ZipMember{"description.txt", &descriptionText, false});
-		for (size_t i = 0; i < shots.size(); ++i)
-			members.push_back(ZipMember{names[i], &shots[i].png, true});
 		if (!logTail.empty())
 			members.push_back(ZipMember{"openxcom.log", &logTail, false});
 		std::string zip;
