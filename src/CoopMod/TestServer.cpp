@@ -4321,6 +4321,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			Options::keyChat = (SDLKey)req.get("value", (int)Options::keyChat).asInt();
 			resp["ok"] = true;
 		}
+		else if (name == "keyScreenshot")
+		{
+			// the screenshot key (an SDLKey number, 0 = none bound). MEMORY ONLY (never Options::save).
+			Options::keyScreenshot = (SDLKey)req.get("value", (int)Options::keyScreenshot).asInt();
+			resp["ok"] = true;
+		}
 		else if (name == "battleAlienSpeed")
 		{
 			Options::battleAlienSpeed = req.get("value", Options::battleAlienSpeed).asInt();
@@ -16962,6 +16968,24 @@ std::string TestServer::execute(const std::string& line)
 			if (kind == "key")
 			{
 				testServerPushKey(req.get("key", (int)Options::keyOk).asInt(), req.get("unicode", -1).asInt()); // shared with battle_arm_key
+				resp["ok"] = true;
+			}
+			else if (kind == "keydown" || kind == "keyup")
+			{
+				// coop: TEST-ONLY - one half of a key press: "keydown" pushes the press alone (sent twice it is a held
+				// key's repeat), "keyup" the release alone. `key`, `unicode` and `mod` as for "key".
+				const int sym = req.get("key", (int)Options::keyOk).asInt();
+				const bool down = kind == "keydown";
+				ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+				ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+				ev.key.keysym.sym = (SDLKey)sym;
+				ev.key.keysym.mod = SDL_GetModState();
+				if (down)
+				{
+					const int unicode = req.get("unicode", -1).asInt();
+					ev.key.keysym.unicode = unicode >= 0 ? (Uint16)unicode : (sym < 128) ? (Uint16)sym : 0;
+				}
+				SDL_PushEvent(&ev);
 				resp["ok"] = true;
 			}
 			else if (kind == "click")
