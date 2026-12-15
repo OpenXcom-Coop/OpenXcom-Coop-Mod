@@ -282,6 +282,7 @@
 #include "../Interface/BattlescapeButton.h" // map_tile_click_pos special-action buttons
 #include "../Engine/InteractiveSurface.h"
 #include "CoopReport.h" // report_* test hooks
+#include "CoopFeedback.h" // feedback_* test hooks
 
 namespace OpenXcom
 {
@@ -8948,6 +8949,10 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
+		return true;
+	// coop: bug report and feature request hooks (feedback_state, feedback_set, feedback_add_shot_file,
+	// feedback_remove_shot, feedback_send, feedback_clear, feedback_image_limit)
+	if (cmd.compare(0, 9, "feedback_") == 0 && CoopFeedback::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// open_craft_info takes two request shapes: {craftId, craftType[, base]} is answered below, {base, craft_id}
 	// (a named base, which may be the other player's) by executeShared10.

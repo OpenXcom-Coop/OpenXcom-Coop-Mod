@@ -91,6 +91,16 @@ en-GB:
   STR_COOP_REPORT_NOTICE_CRASH: "Crash detected"
   STR_COOP_REPORT_NOTICE_FAILED: "Auto-report failed. Please report it manually."
   STR_COOP_REPORT_NOTICE_CLICK: "Click for details"
+  STR_COOP_FEEDBACK_SENT: "Sent. Thank you!"
+  STR_COOP_FEEDBACK_FAILED: "Could not send: {0}. Your report is kept, so you can try again later."
+  STR_COOP_FEEDBACK_REASON_OFFLINE: "no connection to the report server"
+  STR_COOP_FEEDBACK_REASON_REFUSED: "the report server refused it ({0})"
+  STR_COOP_FEEDBACK_REASON_BUSY: "too many reports, wait a minute"
+  STR_COOP_FEEDBACK_TOO_LARGE: "These screenshots are too large to send together. Remove one to add another."
+  STR_COOP_FEEDBACK_NOTICE_SENT_BUG: "Bug report sent"
+  STR_COOP_FEEDBACK_NOTICE_SENT_FEATURE: "Feature request sent"
+  STR_COOP_FEEDBACK_NOTICE_FAILED_BUG: "Your bug report could not be sent."
+  STR_COOP_FEEDBACK_NOTICE_FAILED_FEATURE: "Your feature request could not be sent."
   # coop: admission-model deny/cancel string table.
   # Wire carries a machine reason/cause enum only; this is the single client-side
   # enum->STR table, routed through the _txtCoopWait presenter (CoopBattleUi),

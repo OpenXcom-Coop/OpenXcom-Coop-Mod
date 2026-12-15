@@ -52,6 +52,7 @@
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/TestServer.h" // coop test automation
 #include "../CoopMod/CoopReport.h" // coop: the corner notice of desync and crash reports
+#include "../CoopMod/CoopFeedback.h" // coop: bug reports and feature requests
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
@@ -535,6 +536,7 @@ void Game::run()
 			coopRunDeferredBattleRestart(this); // coop: the battle options' OK rebuilds once the battle is quiet
 			_fpsCounter->think();
 			CoopReport::think(this); // coop: finished report uploads, the corner notice's timer
+			CoopFeedback::think(this); // coop: finished bug report and feature request sends, draft saves
 			if (Options::FPS > 0 && !(Options::useOpenGL && Options::vSyncForOpenGL))
 			{
 				// Update our FPS delay time based on the time of the last draw.

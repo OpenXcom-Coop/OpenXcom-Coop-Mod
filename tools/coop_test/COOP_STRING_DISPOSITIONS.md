@@ -84,6 +84,16 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_NOTICE_CRASH | WIRED | - | The corner notice for a crash under Never send, and its first line when the upload failed. |
 | STR_COOP_REPORT_NOTICE_FAILED | WIRED | - | The corner notice's second line when an upload failed. |
 | STR_COOP_REPORT_NOTICE_CLICK | WIRED | - | The corner notice's last line (a click opens the report window). |
+| STR_COOP_FEEDBACK_SENT | WIRED | - | A bug report's or feature request's status line after its send succeeded (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_FAILED | WIRED | - | A bug report's or feature request's status line after its send failed; {0} is one of the REASON keys (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_OFFLINE | WIRED | - | The FAILED line's reason when no answer came (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_REFUSED | WIRED | - | The FAILED line's reason when the relay answered an error; {0} is the HTTP status (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_BUSY | WIRED | - | The FAILED line's reason when the relay answered 429 (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_TOO_LARGE | WIRED | - | A bug report's or feature request's status line after a screenshot was refused for the image limit (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_NOTICE_SENT_BUG | WIRED | - | The corner notice after a bug report was sent (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_SENT_FEATURE | WIRED | - | The corner notice after a feature request was sent (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_FAILED_BUG | WIRED | - | The corner notice after a bug report's send failed (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_FAILED_FEATURE | WIRED | - | The corner notice after a feature request's send failed (CoopFeedback::think). |
 | STR_COOP_ORDER_SENT | WIRED | - | The "order sent" IN-FLIGHT indicator: `CoopBattleUi::showOrderSent()`, raised by `CoopArbiter::sendClientIntent()` the moment the `bt_intent` envelope ships and cleared when the round trip ends (an applied `bt_action_end`, or replaced by a deny/pending/timeout). Without it the window between the click and the host's answer shows NOTHING. Its own key because it says something different from `STR_COOP_DENY_BUSY`: *your* order is in flight, not *the host* is busy. |
 | STR_COOP_DENY_BUSY | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Also the fallback wording of the wait banner when the blocking seat cannot be named. |
 | STR_COOP_DENY_PATH_CHANGED | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |

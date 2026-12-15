@@ -936,6 +936,27 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 /// settled as repaired and raised once the geoscape is on top (> 0). False when no zip was written.
 bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now);
 
+/// coop: a screen's class name without its namespace ("GeoscapeState"), as reports name screens; empty for null.
+std::string reportScreenName(const State* state);
+
+/// coop: one screenshot of a bug report or feature request.
+struct FeedbackShot
+{
+	std::string screen; ///< the screen it shows
+	std::string taken;  ///< when it was taken, "YYYY-MM-DD HH:MM:SS" local time
+	std::string png;    ///< the PNG file's bytes
+};
+
+/// coop: the bundle of a bug report (@a kind "bug") or feature request ("feature"): a zip of feedback-info.json
+/// (the header every report shares, with `report` = @a kind and `session.screen` = @a screen, plus a `feedback`
+/// object listing each screenshot's file, screen and time), description.txt (the kind, @a contact, @a description
+/// and the screenshot list, as typed: not scrubbed), the screenshots as screenshots/screen-NN.png stored without
+/// compression, and the scrubbed openxcom.log tail. Returns the zip's bytes, empty on failure. Also writes it to
+/// <user folder>/feedback-reports/<kind>-<timestamp>.zip and deletes that kind's older zips there (best-effort: a
+/// failed write still returns the bytes). Never throws.
+std::string writeFeedbackBundle(const char* kind, const std::string& description, const std::string& contact,
+	const std::vector<FeedbackShot>& shots, const std::string& screen);
+
 /// writes @a text as <user folder>/desync-reports/
 /// desync-<timestamp>-<suffix> (the host's own `saveBlob` document for a
 /// peer's `saveBlob` desync report). Best-effort like writeDesyncBundle():

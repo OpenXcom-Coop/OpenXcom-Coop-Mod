@@ -66,6 +66,8 @@ const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
 /// How long the corner notice stays up.
 const Uint32 NOTICE_MS = 5000;
 
+} // namespace
+
 /// Where uploads go. OXC_REPORT_URL overrides it; under the test harness (OXC_TEST_PORT) nothing is
 /// sent unless a test names its own URL, so a test run never posts to the real channel.
 std::string relayUrl()
@@ -84,6 +86,9 @@ std::string reportVersion()
 {
 	return std::string(OPENXCOM_VERSION_LONG) + "-" + OPENXCOM_VERSION_CHANNEL;
 }
+
+namespace
+{
 
 const char* kindHeader(Kind kind)
 {
@@ -193,6 +198,7 @@ struct Notice
 	int builtBpp = 0;                    ///< the frame's bits per pixel the colors were picked for
 	SDL_Rect rect = {0, 0, 0, 0};
 	bool swallowUp = false;
+	int feedback = -1;                   ///< a bug report's (0) or feature request's (1) notice; -1 for the others
 };
 
 Notice g_notice;
@@ -576,11 +582,26 @@ void showNotice(Game* game, const Report& report)
 	}
 	g_notice.lines.push_back(std::make_pair((std::string)lang->getString("STR_COOP_REPORT_NOTICE_CLICK"), 2));
 	g_notice.report = report;
+	g_notice.feedback = -1;
 	g_notice.visible = true;
 	g_notice.shownAt = SDL_GetTicks();
 	clearDrawn();
 	Log(LOG_INFO) << "[coop-report] notice " << kindName(report.kind) << " " << outcomeName(report.outcome)
 				  << ": " << g_notice.lines.front().first;
+}
+
+void showFeedbackNotice(Game* game, int feedbackKind, const std::string& line, bool warning)
+{
+	if (!game || line.empty())
+		return;
+	g_notice.lines.clear();
+	g_notice.lines.push_back(std::make_pair(line, warning ? 1 : 0));
+	g_notice.report = Report();
+	g_notice.feedback = feedbackKind;
+	g_notice.visible = true;
+	g_notice.shownAt = SDL_GetTicks();
+	clearDrawn();
+	Log(LOG_INFO) << "[coop-report] notice " << (feedbackKind == 1 ? "feature" : "bug") << ": " << line;
 }
 
 /// The report window is on top: the notice waits under it (its timer still runs).
@@ -616,7 +637,8 @@ bool handleNotice(Game* game, Action* action)
 		g_notice.swallowUp = false;
 		return true; // the release of the click that opened the window
 	}
-	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game))
+	if (!g_notice.visible || g_notice.feedback >= 0 || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT
+		|| windowOnTop(game))
 		return false;
 	Screen* screen = game->getScreen();
 	const int x = (int)((ev->button.x - screen->getCursorLeftBlackBand()) / screen->getXScale());
@@ -756,6 +778,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 		n["lines"] = lines;
 		n["kind"] = kindName(g_notice.report.kind);
 		n["outcome"] = outcomeName(g_notice.report.outcome);
+		n["feedback"] = g_notice.feedback == 1 ? "feature" : (g_notice.feedback == 0 ? "bug" : "");
 		n["rect"]["x"] = g_notice.rect.x;
 		n["rect"]["y"] = g_notice.rect.y;
 		n["rect"]["w"] = g_notice.rect.w;

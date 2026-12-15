@@ -10405,6 +10405,47 @@ bool writeZipArchive(const std::string& path,
 	return ok;
 }
 
+/// One member of zipInMemory(): `stored` puts it in without compression (data compressed already, as a PNG).
+struct ZipMember
+{
+	std::string name;
+	const std::string* data;
+	bool stored;
+};
+
+/// One zip in memory, as writeZipArchive() writes one, but with a compression choice per member.
+bool zipInMemory(const std::vector<ZipMember>& members, std::string& out)
+{
+	out.clear();
+	if (members.empty())
+		return false;
+	mz_zip_archive zip;
+	std::memset(&zip, 0, sizeof(zip));
+	if (!mz_zip_writer_init_heap(&zip, 0, 256 * 1024))
+		return false;
+
+	bool ok = true;
+	for (size_t i = 0; ok && i < members.size(); ++i)
+	{
+		const ZipMember& m = members[i];
+		ok = (mz_zip_writer_add_mem(&zip, m.name.c_str(), m.data->data(), m.data->size(),
+			m.stored ? MZ_NO_COMPRESSION : MZ_DEFAULT_COMPRESSION) != MZ_FALSE);
+	}
+
+	void* buf = nullptr;
+	size_t size = 0;
+	if (ok)
+		ok = (mz_zip_writer_finalize_heap_archive(&zip, &buf, &size) != MZ_FALSE);
+	if (ok && buf != nullptr && size != 0)
+		out.assign((const char*)buf, size);
+	else
+		ok = false;
+	if (buf)
+		mz_free(buf);
+	mz_zip_writer_end(&zip);
+	return ok;
+}
+
 } // namespace
 
 void noteReportContext(Game* game)
@@ -10529,6 +10570,93 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text)
 		Log(LOG_ERROR) << "[coop-hash] desync text failed";
 		return std::string();
 	}
+}
+
+std::string reportScreenName(const State* state)
+{
+	return state ? reportStateName(state) : std::string();
+}
+
+std::string writeFeedbackBundle(const char* kind, const std::string& description, const std::string& contact,
+	const std::vector<FeedbackShot>& shots, const std::string& screen)
+{
+	try
+	{
+		const std::string kindName = kind ? kind : "bug";
+		Json::Value info(Json::objectValue);
+		addReportContext(info, kindName.c_str());
+		info["session"]["screen"] = screen;
+
+		std::ostringstream text;
+		text << (kindName == "feature" ? "Feature request" : "Bug report") << "\n";
+		text << "Contact: " << (contact.empty() ? std::string("none given") : contact) << "\n\n";
+		text << description << "\n\n";
+		text << "Screenshots:" << (shots.empty() ? " none" : "") << "\n";
+		Json::Value list(Json::arrayValue);
+		std::vector<std::string> names;
+		for (size_t i = 0; i < shots.size(); ++i)
+		{
+			char name[40];
+			std::snprintf(name, sizeof(name), "screenshots/screen-%02d.png", (int)i + 1);
+			names.push_back(name);
+			Json::Value e(Json::objectValue);
+			e["file"] = names.back();
+			e["screen"] = shots[i].screen;
+			e["taken"] = shots[i].taken;
+			list.append(e);
+			text << names.back() << "  " << shots[i].screen << "  " << shots[i].taken << "\n";
+		}
+		Json::Value feedback(Json::objectValue);
+		feedback["screenshots"] = list;
+		info["feedback"] = feedback;
+
+		const std::string infoText = info.toStyledString();
+		const std::string descriptionText = text.str();
+		const std::string logTail = scrubReportText(readLogTail(256 * 1024));
+		std::vector<ZipMember> members;
+		members.push_back(ZipMember{"feedback-info.json", &infoText, false});
+		members.push_back(ZipMember{"description.txt", &descriptionText, false});
+		for (size_t i = 0; i < shots.size(); ++i)
+			members.push_back(ZipMember{names[i], &shots[i].png, true});
+		if (!logTail.empty())
+			members.push_back(ZipMember{"openxcom.log", &logTail, false});
+		std::string zip;
+		if (!zipInMemory(members, zip))
+		{
+			Log(LOG_ERROR) << "[coop-feedback] report bundle: the zip could not be built";
+			return std::string();
+		}
+
+		const std::string dir = Options::getUserFolder() + "feedback-reports/";
+		if (!CrossPlatform::folderExists(dir))
+			CrossPlatform::createFolder(dir);
+		const std::string file = kindName + "-" + desyncTimeString() + ".zip";
+		if (CrossPlatform::writeFile(dir + file, zip))
+		{
+			const std::string prefix = kindName + "-";
+			for (const auto& f : CrossPlatform::getFolderContents(dir, "zip"))
+			{
+				const std::string& other = std::get<0>(f);
+				if (!std::get<1>(f) && other != file && other.compare(0, prefix.size(), prefix) == 0)
+					CrossPlatform::deleteFile(dir + other);
+			}
+			Log(LOG_INFO) << "[coop-feedback] report bundle written to " << dir + file;
+		}
+		else
+		{
+			Log(LOG_ERROR) << "[coop-feedback] report bundle: failed to write " << dir + file;
+		}
+		return zip;
+	}
+	catch (const std::exception& e)
+	{
+		Log(LOG_ERROR) << "[coop-feedback] report bundle failed: " << e.what();
+	}
+	catch (...)
+	{
+		Log(LOG_ERROR) << "[coop-feedback] report bundle failed";
+	}
+	return std::string();
 }
 
 // ===== coop: the next-launch crash reporter. The formatted time string is crashTimeString(const char*) (with the
