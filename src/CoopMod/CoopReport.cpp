@@ -1053,4 +1053,46 @@ void CoopReportState::btnGithubClick(Action*)
 		CrossPlatform::openExplorer(_report.githubUrl);
 }
 
+// ---- CoopReportLift ----------------------------------------------------------------------------------------
+
+size_t CoopReportLift::blockSize(Game* game)
+{
+	size_t n = 0;
+	if (!game)
+		return n;
+	const std::list<State*>& states = game->getStates();
+	for (auto it = states.rbegin(); it != states.rend() && dynamic_cast<CoopReportState*>(*it) != nullptr; ++it)
+		++n;
+	return n;
+}
+
+CoopReportLift::CoopReportLift(Game* game) : _game(game)
+{
+	const size_t block = blockSize(game);
+	if (block == 0)
+		return;
+	const std::list<State*>& states = game->getStates();
+	for (auto it = std::prev(states.end(), (std::ptrdiff_t)block); it != states.end(); ++it)
+	{
+		const CoopReportState* w = static_cast<const CoopReportState*>(*it);
+		_reopen.push_back({w->_report, w->_modeOnOpen});
+	}
+	for (size_t i = 0; i < block; ++i)
+		game->popState();
+	Log(LOG_INFO) << "[coop-report] window closed while the screens under it close";
+}
+
+CoopReportLift::~CoopReportLift()
+{
+	if (_reopen.empty())
+		return;
+	for (const Reopen& r : _reopen)
+	{
+		CoopReportState* w = new CoopReportState(r.report);
+		w->_modeOnOpen = r.modeOnOpen; // a setting changed before the lift is still saved when the window closes
+		_game->pushState(w);
+	}
+	Log(LOG_INFO) << "[coop-report] window opened again on top";
+}
+
 }

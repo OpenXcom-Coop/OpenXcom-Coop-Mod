@@ -41499,8 +41499,9 @@ static void coopDropDogfightsForUfo(Game* game, Ufo* ufo)
 // mission site, alien base, base or craft), every geoscape popup that holds it closes as its CANCEL does and every queued popup that
 // holds it is dropped, so no popup reads or writes the freed object. The popups are popped from the top
 // down to the lowest state holding a doomed pointer, and only when every state from that one to the top is such a popup
-// (GeoscapeState::coopHeldTargets); otherwise nothing is popped and false is returned (the mirror sweep then keeps that object
-// until a later snapshot). Pointers are compared, never dereferenced. Returns true when no state holds a doomed pointer any more.
+// (GeoscapeState::coopHeldTargets) or a report window on top (CoopReportLift: it closes first and opens again on top); otherwise
+// nothing is popped and false is returned (the mirror sweep then keeps that object until a later snapshot). Pointers are compared,
+// never dereferenced. Returns true when no state holds a doomed pointer any more.
 bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // coop: not static - SharedEcon.cpp calls it
 {
 	if (!game || doomed.empty())
@@ -41532,14 +41533,17 @@ bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // c
 	}
 	if (lowest == states.size())
 		return true;
+	const size_t windowAt = states.size() - CoopReportLift::blockSize(game); // the report windows on top close with them
 	index = 0;
 	for (State* st : states)
 	{
 		std::vector<Target*> held;
-		if (index >= lowest && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held)) // coop
+		if (index >= lowest && index < windowAt && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held)) // coop
 			return false; // a screen that is not such a popup sits above it: leave the stack as it is
 		++index;
 	}
+	// coop: a report window on top closes first and opens again on top once the popups are gone
+	CoopReportLift lift(game);
 	for (size_t pops = states.size() - lowest; pops > 0; --pops)
 		game->popState();
 	return true;
