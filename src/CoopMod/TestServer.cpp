@@ -281,6 +281,7 @@
 #include "../Menu/OptionsAdvancedState.h" // the `advanced` view of synced_options_state
 #include "../Interface/BattlescapeButton.h" // map_tile_click_pos special-action buttons
 #include "../Engine/InteractiveSurface.h"
+#include "CoopReport.h" // report_* test hooks
 
 namespace OpenXcom
 {
@@ -2581,44 +2582,6 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		coopTestResyncReadyMismatchArm();
 		resp["armed"] = true;
 		resp["ok"] = true;
-	}
-	else if (cmd == "desync_dialog")
-	{
-		// coop (the reply shape of older versions' desync_dialog, kept for test_crash_reporter): the notice on top (live) and
-		// the statics of the last one raised (they survive its dismissal).
-		resp["ok"] = true;
-		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
-		CoopDesyncNoticeState* dlg = dynamic_cast<CoopDesyncNoticeState*>(top);
-		resp["live"] = (dlg != nullptr);
-		if (dlg)
-		{
-			resp["headline"] = dlg->getHeadlineText();
-			resp["message"] = dlg->getMessageText();
-			resp["reportUrl"] = dlg->getReportUrl();
-			resp["openFolderTarget"] = dlg->getOpenFolderTarget();
-			resp["zipPath"] = dlg->getZipPath();
-			Json::Value btns(Json::arrayValue);
-			for (auto* s : dlg->getSurfaces())
-			{
-				if (auto* tb = dynamic_cast<TextButton*>(s))
-				{
-					Json::Value e;
-					e["text"] = tb->getText();
-					e["visible"] = tb->getVisible();
-					e["interactive"] = (dynamic_cast<InteractiveSurface*>(s) != nullptr);
-					btns.append(e);
-				}
-			}
-			resp["buttons"] = btns;
-		}
-		Json::Value st;
-		st["headline"] = CoopDesyncNoticeState::s_lastHeadline;
-		st["message"] = CoopDesyncNoticeState::s_lastMessage;
-		st["reportUrl"] = CoopDesyncNoticeState::s_lastReportUrl;
-		st["openFolderTarget"] = CoopDesyncNoticeState::s_lastOpenTarget;
-		st["zipPath"] = CoopDesyncNoticeState::s_lastZipPath;
-		st["raiseCount"] = CoopDesyncNoticeState::s_raiseCount;
-		resp["last"] = st;
 	}
 	else
 	{
@@ -8981,6 +8944,10 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 {
 	// the join-check hooks ride this dispatcher so execute()'s own chain does not grow
 	if (executeJoinChecks14(cmd, req, resp))
+		return true;
+	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
+	// report_click_notice, report_state)
+	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// open_craft_info takes two request shapes: {craftId, craftType[, base]} is answered below, {base, craft_id}
 	// (a named base, which may be the other player's) by executeShared10.

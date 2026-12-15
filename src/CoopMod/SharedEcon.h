@@ -922,9 +922,19 @@ void noteReportContext(Game* game);
 /// coop: @a role ("client" | "host") names the machine in desync-info.json and the document member
 /// (`saveBlob-<role>.yaml`); a non-empty @a peerBundlePath (the host's copy of the second player's report path) rides
 /// desync-info.json as `desync.peerBundlePath`. The defaults keep the second player's existing call unchanged.
+/// coop: a non-empty @a reportId (the desync's id, the same in both players' reports) rides desync-info.json as
+/// `desync.reportId`.
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string());
+	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string(),
+	const std::string& reportId = std::string());
+
+/// coop: this machine's report of a campaign desync (issue #253): writes <user folder>/desync-reports/
+/// campaign-desync-<timestamp>.zip (desync-info.json with the battle report's header plus `desync.kind` "campaign",
+/// @a role, @a reportId and @a checksums; the log tail; this machine's campaign save as campaign-<role>.sav) and hands
+/// it to CoopReport: pending until the host's world is adopted (@a now < 0), raised at once as not repaired (0), or
+/// settled as repaired and raised once the geoscape is on top (> 0). False when no zip was written.
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now);
 
 /// writes @a text as <user folder>/desync-reports/
 /// desync-<timestamp>-<suffix> (the host's own `saveBlob` document for a
@@ -934,31 +944,27 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text);
 
 /// coop: next-launch crash reporter. The dying process only writes a
 /// marker (CrossPlatform::crashDump drops crash-pending.json next to the dump);
-/// these run at the NEXT launch, from the main-menu altitude, to offer a one-click
-/// bundle of the previous crash. All best-effort: a broken reporter must never
-/// block startup, so every failure logs and continues. Reuses the desync report's
-/// bundle plumbing (miniz heap zip writer, log tail reader, CoopDesyncNoticeState).
+/// these run at the NEXT launch, from the main-menu altitude. All best-effort: a
+/// broken reporter must never block startup, so every failure logs and continues.
+/// Reuses the desync report's bundle plumbing (miniz heap zip writer, log tail reader).
 ///
 /// Reads <user folder>/crash-pending.json and, if it names a dump + log that both
-/// still exist, pushes the consent dialog over the main menu. A missing, corrupt,
-/// or stale marker (its files gone) is deleted and ignored. Never throws.
+/// still exist, writes the crash report zip and hands it to CoopReport::raise (the
+/// report window, an upload or a corner notice, by the player's setting; issue #253).
+/// A missing, corrupt, or stale marker (its files gone) is deleted and ignored. Never throws.
 void maybeReportPreviousCrash(Game* game);
-/// BUNDLE handler: re-reads + validates the marker at @a markerPath, zips the dump,
-/// the openxcom.log tail and a system-info json into <user folder>/crash-reports/
-/// crash-<ts>.zip, deletes the marker, and raises the result notice (path + OPEN
-/// FOLDER + REPORT ON GITHUB). Returns false and KEEPS the marker on any failure.
+/// Re-reads + validates the marker at @a markerPath, zips the dump, the openxcom.log
+/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip,
+/// deletes the marker, and raises the report. Returns false and KEEPS the marker on any failure.
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath);
-/// NEVER (this crash) handler: delete the marker so this crash is never raised again.
+/// Deletes the marker so this crash is never raised again.
 void deleteCrashMarkerFile(const std::string& markerPath);
 /// Dual-source discovery: the crashed process already writes
 /// crash_<ts>_<seq>.{dmp,log} to <exe>/crashlogs (issue #124 VEH, the robust
 /// catch-all crashDump misses). maybeReportPreviousCrash also scans that dir for
-/// an unseen entry (per-user crash-seen.json ledger dedups). These are the
-/// crashlog-source handlers the consent dialog dispatches to.
+/// an unseen entry (per-user crash-seen.json ledger dedups) and bundles it with this.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath);
-/// NEVER on the classic marker: delete it + mark its paired VEH crashlog seen.
-void declineCrashMarker(const std::string& markerPath);
-/// NEVER on a crashlog: record its .dmp basename in the seen ledger (no zip).
+/// Records a crashlog's .dmp basename in the seen ledger.
 void markCrashlogSeenPath(const std::string& dmpPath);
 /// Called once at startup, before the new session's log replaces openxcom.log (Options::init).
 /// When a crash is waiting to be reported, moves openxcom.log (the crashed session's own log, on

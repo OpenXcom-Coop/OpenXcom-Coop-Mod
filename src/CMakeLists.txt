@@ -154,6 +154,8 @@ set(coopmod_src
   CoopMod/SharedEcon.cpp
   CoopMod/SeparateEcon.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
+  CoopMod/CoopReport.cpp
+  CoopMod/CoopReportUpload.cpp
 
   CoopMod/connectionUDP/connection_lan_discovery.cpp
   CoopMod/connectionUDP/connection_rendezvous_glue.cpp
@@ -680,10 +682,12 @@ if (WIN32)
   # ws2_32 (Winsock) + iphlpapi (GetAdaptersInfo) are needed by SDL_net and the
   # coop networking (connectionTCP/UDP, LAN discovery). MSVC pulls these via
   # #pragma comment(lib,...), which MinGW ignores, so link them explicitly here.
-  set(WIN32_LIBS imagehlp dbghelp ws2_32 iphlpapi)
+  # winhttp: the desync and crash report upload (CoopMod/CoopReportUpload.cpp).
+  set(WIN32_LIBS imagehlp dbghelp ws2_32 iphlpapi winhttp)
 endif(WIN32)
 
-target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net ${WIN32_LIBS} )
+# CMAKE_DL_LIBS: the report upload loads libcurl at run time (CoopMod/CoopReportUpload.cpp).
+target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net ${WIN32_LIBS} ${CMAKE_DL_LIBS} )
 
 # Pack libraries into bundle and link executable appropriately
 if ( APPLE AND CREATE_BUNDLE )

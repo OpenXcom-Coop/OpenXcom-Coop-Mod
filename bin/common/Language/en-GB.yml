@@ -51,25 +51,46 @@ en-GB:
   STR_COOP_WAIT_FOR_PLAYER_ACTION: "Please wait for {0}'s action to finish"
   # coop (PRD-P8): end-turn readiness gate.
   STR_COOP_END_TURN_TALLY: "END TURN {0}/{1}"
-  # coop (PRD-P2 rider): battle desync auto-report bundle. {0} is the full path
-  # of the zip, pre-wrapped onto dialog-width lines by the caller.
-  STR_COOP_DESYNC_REPORT_SAVED: "CO-OP DESYNC REPAIRED{NEWLINE}The two games disagreed and were repaired automatically: the host sent its battle again. A diagnostic report (log, battle data and context) was saved to>{NEWLINE}{0}{NEWLINE}Please attach that file to a new issue at github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues or post it in the Discord, so the developers can reproduce and fix it."
-  # coop (PRD-I4): desync auto-report one-click UX + attribution headline.
+  # coop: the report window's manual buttons (CoopReport.cpp)
   STR_COOP_DESYNC_OPEN_FOLDER: "OPEN FOLDER"
   STR_COOP_DESYNC_REPORT_GITHUB: "REPORT ON GITHUB"
-  # {0}=bucket, {1}=action seq, {2}=action kind
-  STR_COOP_DESYNC_HEADLINE_ACTION: "{0} diverged at action {1}: {2}"
   # {0}=diverged checksum term(s), used when the per-action sync-check is inert
   STR_COOP_DESYNC_HEADLINE_TERM: "battle state diverged: {0}"
-  # coop (PRD-I5): next-launch crash reporter. The consent prompt reuses the desync
-  # result notice (STR_COOP_DESYNC_OPEN_FOLDER / STR_COOP_DESYNC_REPORT_GITHUB) once
-  # a bundle is written. {0} in _SAVED is the zip path, pre-wrapped by the caller.
-  STR_COOP_CRASH_REPORT_PROMPT: "OpenXcom crashed the last time it ran.{NEWLINE}Bundle the crash details (dump, log, system info) for the developers?"
-  STR_COOP_CRASH_REPORT_HEADLINE: "Previous crash detected"
-  STR_COOP_CRASH_REPORT_BUNDLE: "BUNDLE"
-  STR_COOP_CRASH_REPORT_NOT_NOW: "NOT NOW"
-  STR_COOP_CRASH_REPORT_NEVER: "NEVER"
-  STR_COOP_CRASH_REPORT_SAVED: "CRASH REPORT BUNDLED{NEWLINE}A crash report (dump, log and system info) was saved to>{NEWLINE}{0}{NEWLINE}Please attach that file to a new issue at github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues or post it in the Discord, so the developers can diagnose it."
+  # coop: automatic desync and crash reports - the report window, its setting and the corner notice (CoopReport.cpp)
+  STR_COOP_REPORT_TITLE_DESYNC: "DESYNC DETECTED"
+  STR_COOP_REPORT_TITLE_CRASH: "CRASH DETECTED"
+  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about this battle, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED: "The two games disagreed about this battle and the automatic repair did not work, so the battle is halted."
+  STR_COOP_REPORT_STATUS_WORLD_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about the campaign, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED: "The two games disagreed about the campaign and the automatic repair did not work. Ask the host to save and reload the campaign."
+  STR_COOP_REPORT_STATUS_CRASH: "OpenXcom crashed the last time it ran."
+  STR_COOP_REPORT_SEND_QUESTION: "Send a report to the developers?"
+  STR_COOP_REPORT_SENDING: "Sending the report to the developers..."
+  STR_COOP_REPORT_SENT: "The report was sent to the developers. Thank you!"
+  STR_COOP_REPORT_FAILED: "The report could not be sent automatically. Try SEND ONCE, or report it on GitHub."
+  STR_COOP_REPORT_NOT_SENT: "The report was saved on this computer and was not sent."
+  STR_COOP_REPORT_CONTENTS_BATTLE: "A report holds the game version, mod list, options, the end of the game log and this computer's copy of the battle. It does not hold your IP address, folder paths or passwords."
+  STR_COOP_REPORT_CONTENTS_WORLD: "A report holds the game version, mod list, options, the end of the game log and this computer's copy of the campaign. It does not hold your IP address, folder paths or passwords."
+  STR_COOP_REPORT_CONTENTS_CRASH: "A report holds the game version, mod list, options, the end of the game log and a memory dump of the game when it crashed. It holds no other files from your computer."
+  STR_COOP_REPORT_FUTURE: "For future reports:"
+  STR_COOP_REPORT_BUTTON_ASK: "ASK EVERY TIME"
+  STR_COOP_REPORT_BUTTON_ALWAYS: "ALWAYS SEND"
+  STR_COOP_REPORT_BUTTON_NEVER: "NEVER SEND"
+  STR_COOP_REPORT_SEND_ONCE: "SEND ONCE"
+  STR_COOP_REPORT_DONT_SEND: "DON'T SEND"
+  STR_COOP_REPORT_MODE_ASK: "ASK"
+  STR_COOP_REPORT_MODE_ALWAYS: "ALWAYS"
+  STR_COOP_REPORT_MODE_NEVER: "NEVER"
+  STR_COOP_REPORT_OPTION_DESC: "When a desync or crash is detected. Ask: show a window each time. Always: send a report to the developers. Never: keep reports on this computer only."
+  STR_COOP_REPORT_NOTICE_DESYNC_SENT: "Desync detected and automatically reported to developers"
+  STR_COOP_REPORT_NOTICE_CRASH_SENT: "Crash automatically reported to developers"
+  STR_COOP_REPORT_NOTICE_DESYNC_SENT_ONCE: "Desync report sent to developers"
+  STR_COOP_REPORT_NOTICE_CRASH_SENT_ONCE: "Crash report sent to developers"
+  STR_COOP_REPORT_NOTICE_DESYNC_REPAIRED: "Desync detected and repaired"
+  STR_COOP_REPORT_NOTICE_DESYNC: "Desync detected"
+  STR_COOP_REPORT_NOTICE_CRASH: "Crash detected"
+  STR_COOP_REPORT_NOTICE_FAILED: "Auto-report failed. Please report it manually."
+  STR_COOP_REPORT_NOTICE_CLICK: "Click for details"
   # coop: admission-model deny/cancel string table.
   # Wire carries a machine reason/cause enum only; this is the single client-side
   # enum->STR table, routed through the _txtCoopWait presenter (CoopBattleUi),

@@ -47,17 +47,43 @@ allowed as long as its row says so.
 | STR_COOP_ACTION_TIMEOUT | WIRED | - | `CoopBattleUi::showIntentTimeout()`, raised by `CoopArbiter::tickIntentTimeout()` at the pump point when an intent goes unanswered for `Options::coopIntentTimeoutSeconds` (default 10, a real `Options.inc.h` + `Options.cpp` OptionInfo, never a `connectionTCP` static). Firing it RELEASES the one-slot input lock, so a lost intent never locks its unit for the rest of the battle. A late `bt_ack`/`bt_deny` for that iseq is then permanently ignored; a late `bt_action_end` still applies. |
 | STR_COOP_WAIT_FOR_PLAYER_ACTION | WIRED | - | The seat-attributed wait banner: `CoopBattleUi::tick()` + `waitBannerText()`, fed by `CoopArbiter::busyOwnerSeat()`. Shown when the seat blocking this machine is NOT this machine's own (suppressed when the running chain is your own action) and the seat can be NAMED; otherwise the generic `STR_COOP_DENY_BUSY` row is used, so an empty `{0}` can never render. |
 | STR_COOP_END_TURN_TALLY | WIRED | - | Painted onto `_txtCoopEndTurn` via `BattlescapeState::setCoopEndTurnText()`, fed by `src/CoopMod/CoopEndTurn.h`'s readiness-tally engine: `tr("STR_COOP_END_TURN_TALLY").arg(count).arg(needed)` renders exactly `"END TURN {0}/{1}"` (e.g. count 1 of needed 2 -> `"END TURN 1/2"`), hidden (empty string) whenever this machine's own tally count is 0. |
-| STR_COOP_DESYNC_REPORT_SAVED | WIRED | - | The body of `CoopDesyncNoticeState` (CoopState.cpp), raised on each machine after the automatic desync repair by `coopPushDesyncNotice()` (connectionTCP.cpp). The value reads "CO-OP DESYNC REPAIRED ... repaired automatically ..." (older versions said "CO-OP DESYNC DETECTED ..."); {0} = this machine's report zip path, wrapped at 44 columns. |
-| STR_COOP_DESYNC_OPEN_FOLDER | WIRED | - | `CoopDesyncNoticeState`'s OPEN FOLDER button (opens the desync-reports folder). |
-| STR_COOP_DESYNC_REPORT_GITHUB | WIRED | - | `CoopDesyncNoticeState`'s REPORT ON GITHUB button (a prefilled new-issue page; nothing is uploaded). |
-| STR_COOP_DESYNC_HEADLINE_ACTION | WIRED | - | The notice's headline, `{0}` bucket, `{1}` seq, `{2}` ev kind of the desync (connectionTCP.cpp `coopPushDesyncNotice()`). `STR_COOP_DESYNC_HEADLINE_TERM` stays an accounted ORPHAN (the desync check always knows bucket / seq / kind). |
+| STR_COOP_DESYNC_OPEN_FOLDER | WIRED | - | `CoopReportState`'s OPEN FOLDER button (CoopReport.cpp; shows the report zip in its folder). |
+| STR_COOP_DESYNC_REPORT_GITHUB | WIRED | - | `CoopReportState`'s REPORT ON GITHUB button (CoopReport.cpp; a prefilled new-issue page). |
 | STR_COOP_DESYNC_HEADLINE_TERM | ORPHAN | reserved | ACCOUNTED PLACEHOLDER: the attribution headline for the inert sync-check variant. No code shows it; the `.yml` value stays. |
-| STR_COOP_CRASH_REPORT_PROMPT | WIRED | - | The body of `CoopCrashPromptState` (CoopState.cpp), pushed over the main menu at a fresh launch by `SharedEcon::maybeReportPreviousCrash()` (MainMenuState.cpp `GoToMainMenuState::init`) when the previous run left a crash marker or an unseen crash dump. |
-| STR_COOP_CRASH_REPORT_HEADLINE | WIRED | - | The headline of the crash prompt and of its BUNDLE result notice (`CoopDesyncNoticeState`). |
-| STR_COOP_CRASH_REPORT_BUNDLE | WIRED | - | The crash prompt's BUNDLE button (zips the dump, the logs and a system-info json into the user folder's `crash-reports/`). |
-| STR_COOP_CRASH_REPORT_NOT_NOW | WIRED | - | The crash prompt's NOT NOW button (nothing is written; the next launch asks again). |
-| STR_COOP_CRASH_REPORT_NEVER | WIRED | - | The crash prompt's NEVER button (this crash is never offered again; no zip). |
-| STR_COOP_CRASH_REPORT_SAVED | WIRED | - | The body of the BUNDLE result notice (`CoopDesyncNoticeState`, raised by `SharedEcon` `emitCrashBundle()`); {0} = the crash zip's path, wrapped at 44 columns. |
+| STR_COOP_REPORT_TITLE_DESYNC | WIRED | - | The report window's title for a battle or campaign desync (`CoopReportState`, CoopReport.cpp). |
+| STR_COOP_REPORT_TITLE_CRASH | WIRED | - | The report window's title for a crash found at the next launch. |
+| STR_COOP_REPORT_STATUS_BATTLE_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair fixed. |
+| STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair did not fix. |
+| STR_COOP_REPORT_STATUS_WORLD_REPAIRED | WIRED | - | The report window's first line after a campaign (world checksum) desync the automatic resync fixed. |
+| STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED | WIRED | - | The report window's first line after a campaign desync that persisted through the automatic resync. |
+| STR_COOP_REPORT_STATUS_CRASH | WIRED | - | The report window's first line for a crash. |
+| STR_COOP_REPORT_SEND_QUESTION | WIRED | - | The report window's send line while the report waits for the player (Ask every time). |
+| STR_COOP_REPORT_SENDING | WIRED | - | The report window's send line while the upload runs. |
+| STR_COOP_REPORT_SENT | WIRED | - | The report window's send line after the relay accepted the report. |
+| STR_COOP_REPORT_FAILED | WIRED | - | The report window's send line after the upload failed. |
+| STR_COOP_REPORT_NOT_SENT | WIRED | - | The report window's send line for Never send and DON'T SEND. |
+| STR_COOP_REPORT_CONTENTS_BATTLE | WIRED | - | What a battle desync report holds and does not hold. |
+| STR_COOP_REPORT_CONTENTS_WORLD | WIRED | - | What a campaign desync report holds and does not hold. |
+| STR_COOP_REPORT_CONTENTS_CRASH | WIRED | - | What a crash report holds. |
+| STR_COOP_REPORT_FUTURE | WIRED | - | The label over the report window's setting buttons. |
+| STR_COOP_REPORT_BUTTON_ASK | WIRED | - | The report window's Ask every time setting button. |
+| STR_COOP_REPORT_BUTTON_ALWAYS | WIRED | - | The report window's Always send setting button. |
+| STR_COOP_REPORT_BUTTON_NEVER | WIRED | - | The report window's Never send setting button. |
+| STR_COOP_REPORT_SEND_ONCE | WIRED | - | The report window's SEND ONCE button (sends this report, the setting unchanged). |
+| STR_COOP_REPORT_DONT_SEND | WIRED | - | The report window's DON'T SEND button (Ask every time). |
+| STR_COOP_REPORT_MODE_ASK | WIRED | - | The Multiplayer options value of the report setting `coopAutoReport` = 0. |
+| STR_COOP_REPORT_MODE_ALWAYS | WIRED | - | The Multiplayer options value of `coopAutoReport` = 1. |
+| STR_COOP_REPORT_MODE_NEVER | WIRED | - | The Multiplayer options value of `coopAutoReport` = 2. |
+| STR_COOP_REPORT_OPTION_DESC | WIRED | - | The Multiplayer options help line of the report setting (OptionsMultiplayer.cpp). |
+| STR_COOP_REPORT_NOTICE_DESYNC_SENT | WIRED | - | The corner notice after an automatic desync report was sent. |
+| STR_COOP_REPORT_NOTICE_CRASH_SENT | WIRED | - | The corner notice after an automatic crash report was sent. |
+| STR_COOP_REPORT_NOTICE_DESYNC_SENT_ONCE | WIRED | - | The corner notice after SEND ONCE sent a desync report. |
+| STR_COOP_REPORT_NOTICE_CRASH_SENT_ONCE | WIRED | - | The corner notice after SEND ONCE sent a crash report. |
+| STR_COOP_REPORT_NOTICE_DESYNC_REPAIRED | WIRED | - | The corner notice for a repaired desync under Never send. |
+| STR_COOP_REPORT_NOTICE_DESYNC | WIRED | - | The corner notice's first line for a desync that was not repaired, or whose upload failed. |
+| STR_COOP_REPORT_NOTICE_CRASH | WIRED | - | The corner notice for a crash under Never send, and its first line when the upload failed. |
+| STR_COOP_REPORT_NOTICE_FAILED | WIRED | - | The corner notice's second line when an upload failed. |
+| STR_COOP_REPORT_NOTICE_CLICK | WIRED | - | The corner notice's last line (a click opens the report window). |
 | STR_COOP_ORDER_SENT | WIRED | - | The "order sent" IN-FLIGHT indicator: `CoopBattleUi::showOrderSent()`, raised by `CoopArbiter::sendClientIntent()` the moment the `bt_intent` envelope ships and cleared when the round trip ends (an applied `bt_action_end`, or replaced by a deny/pending/timeout). Without it the window between the click and the host's answer shows NOTHING. Its own key because it says something different from `STR_COOP_DENY_BUSY`: *your* order is in flight, not *the host* is busy. |
 | STR_COOP_DENY_BUSY | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Also the fallback wording of the wait banner when the blocking seat cannot be named. |
 | STR_COOP_DENY_PATH_CHANGED | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |

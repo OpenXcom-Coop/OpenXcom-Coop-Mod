@@ -19,7 +19,7 @@ Rows:
      desync-client FIX / desync-host FIX: that machine's desync-info.json holds INFO (below) with its own option value.
      desync-scrub FIX: SCRUB on both zips; the host's desync.peerBundlePath starts "<home>" and ends with the client
      zip's file name.
-     desync-notice FIX: each machine's notice (desync_dialog, polled <= W_NOTICE s) is live and its reportUrl's
+     desync-notice FIX: each machine's report window (report_state, polled <= W_NOTICE s) is up and its githubUrl's
      decoded query names that machine's zip file name and holds neither home path form nor the account name.
      desync-log_tail GUARD: each zip's openxcom.log is the 262144-byte tail (within TAIL_SLACK bytes: the scrub
      shortens paths and addresses) and holds no "Active mods:" or "OpenXcom Version:" line (the issue's condition).
@@ -28,16 +28,16 @@ Rows:
   crash   the desync row's host crashes in its battle: its top state, missionType and turn are read, CRASHED_LINE is
      appended to its log, test_crash_reporter's crash-pending.json marker is planted in its folder (the dump plus the
      marker CrossPlatform::crashDump writes), the game is killed and the client shut down. Its options.cfg then gets
-     battleScrollSpeed NEXT_SCROLL, the folder boots again to the prompt, BUNDLE, wait <= W_ZIP s for the zip.
+     battleScrollSpeed NEXT_SCROLL, the folder boots again to the crash report window, wait <= W_ZIP s for the zip.
      crash-info FIX: crash-info.json holds INFO with the crashed session's values (battleScrollSpeed 11, not
      NEXT_SCROLL).
-     crash-log FIX: the zip's openxcom.log is the crashed session's: it holds CRASHED_LINE and no CoopCrashPromptState
-     line (only the next launch shows the prompt).
+     crash-log FIX: the zip's openxcom.log is the crashed session's: it holds CRASHED_LINE and no "previous crash
+     detected" line (only the next launch writes it).
      crash-context FIX: crash.contextFrom "crashed session"; session role "host", mode MODE, screen / mission / turn =
      the values read before the kill.
      crash-scrub FIX: SCRUB on the zip (the probe line is the one padded into the crashed session's log); crash.dump
      and crash.log start "<home>".
-     crash-notice FIX: as desync-notice, for the crash notice.
+     crash-notice FIX: as desync-notice, for the crash report window.
   parity FIX: desync-info.json (both machines) and crash-info.json have the top-level keys COMMON plus their own report
      object only ("desync" / "crash"), schema 2, report "desync" / "crash", generated "YYYY-MM-DD HH:MM:SS", the same
      build keys, the same option ids and the session keys SESSION_FIELDS; the desync object holds bucket, expect, got,
@@ -226,10 +226,11 @@ def scrub_checks(z, paths):
 
 
 def wait_notice(g, zip_path):
-    """desync_dialog until a live notice names zip_path's file (<= W_NOTICE s) -> the last reply"""
+    """report_state until the report window on top names zip_path's file (<= W_NOTICE s) -> {live, zipPath, reportUrl}"""
     name, d, tz = os.path.basename(zip_path or ""), {}, time.time()
     while time.time() - tz < W_NOTICE:
-        d = tcr.q(g, {"cmd": "desync_dialog"})
+        w = tcr.q(g, {"cmd": "report_state"}).get("window") or {}
+        d = {"live": bool(w), "zipPath": w.get("zipPath"), "reportUrl": w.get("githubUrl")}
         if d.get("live") is True and name and os.path.basename(d.get("zipPath") or "") == name:
             break
         time.sleep(POLL)
@@ -407,9 +408,9 @@ def row_crash(results, walls, infos, x):
         g.spawn()
         g.connect(timeout=tcr.W_BOOT)
         which, seq = tcr.settle(g)
-        if which != "prompt":
-            raise RuntimeError("not reached: the crash prompt (settled %s, tops %s)" % (which, seq))
-        pe = tcr.press(g, "BUNDLE", tcr.PROMPT)
+        if which != "window":
+            raise RuntimeError("not reached: the crash report window (settled %s, tops %s)" % (which, seq))
+        pe = "the zip is written at launch"
         tz = time.time()
         while time.time() - tz < W_ZIP and not tcr.zips(d):
             time.sleep(POLL)
@@ -424,10 +425,10 @@ def row_crash(results, walls, infos, x):
              "+ version) and options (battleScrollSpeed %d, not the next launch's %d), none of the excluded values"
              % (SCROLL["host"], NEXT_SCROLL), ok, ev)
         log = (z.get("texts") or {}).get("openxcom.log") or ""
-        lc = {"crashed line": "[bundle-info-crashed-session]" in log, "prompt line": tcr.PROMPT in log,
+        lc = {"crashed line": "[bundle-info-crashed-session]" in log, "next launch line": tcr.NEXT_LAUNCH_LINE in log,
               "log bytes": len(log)}
         cell(results, "crash-log", "FIX", "the zip's openxcom.log is the crashed session's (its last line before the "
-             "crash, no %s line)" % tcr.PROMPT, lc["crashed line"] and not lc["prompt line"], lc)
+             "crash, no %r line)" % tcr.NEXT_LAUNCH_LINE, lc["crashed line"] and not lc["next launch line"], lc)
         crash = infos["crash"].get("crash") or {}
         ok, ev = session_checks(infos["crash"].get("session"), want)
         ev["contextFrom"] = crash.get("contextFrom")

@@ -27,7 +27,9 @@
 #include "../Engine/Unicode.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
+#include "CoopReport.h" // coop: the mini chat starts below the report corner notice
 #include <ctime>
+#include <algorithm>
 #include <sstream>
 
 namespace OpenXcom
@@ -166,7 +168,7 @@ void ChatMenu::drawMiniChat(SDL_Surface* screen)
 		return;
 
 	int x = 10;
-	int y = 10;
+	int y = std::max(10, CoopReport::noticeBottom() + 2); // coop: below the report corner notice
 
 	for (const auto& msg : miniMessages)
 	{

@@ -361,6 +361,8 @@
     <ClCompile Include="CoopMod\SharedEcon.cpp" />
     <ClCompile Include="CoopMod\SeparateEcon.cpp" />
     <ClCompile Include="CoopMod\SeparateResearchModeWarningState.cpp" />
+    <ClCompile Include="CoopMod\CoopReport.cpp" />
+    <ClCompile Include="CoopMod\CoopReportUpload.cpp" />
     <ClCompile Include="CoopMod\TestServer.cpp" />
     <ClCompile Include="CoopMod\VoteMenu.cpp" />
     <ClCompile Include="CoopMod\connectionTCP.cpp" />
@@ -825,6 +827,8 @@
     <ClInclude Include="CoopMod\SharedEcon.h" />
     <ClInclude Include="CoopMod\SeparateEcon.h" />
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h" />
+    <ClInclude Include="CoopMod\CoopReport.h" />
+    <ClInclude Include="CoopMod\CoopReportUpload.h" />
     <ClInclude Include="CoopMod\TestServer.h" />
     <ClInclude Include="CoopMod\VoteMenu.h" />
     <ClInclude Include="CoopMod\connectionTCP.h" />

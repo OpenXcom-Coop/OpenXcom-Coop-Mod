@@ -136,6 +136,7 @@
 #include "ModCheckMenu.h"
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
+#include "CoopReport.h"
 #include "BattleWire.h"
 #include "BattlePump.h"
 #include "BattleAuthority.h"
@@ -1275,6 +1276,8 @@ static bool g_coopResumedOfferFailed = false;
 // second time (NO partial repair).
 // @a saveBlobYaml = this machine's own battle document on
 // a `saveBlob` mismatch; it rides the bundle (null for every other bucket).
+static void coopSetPendingBattleReport(const std::string& path, const std::string& reportId);
+
 static void coopRaiseBattleDesync(const char* bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
 	const std::string* saveBlobYaml = nullptr)
@@ -1302,13 +1305,18 @@ static void coopRaiseBattleDesync(const char* bucket, const std::string& expect,
 			SharedEcon::computeSaveBlobHash(ownBattle, sbIgnored, &ownYaml);
 		saveBlobYaml = &ownYaml;
 	}
+	// coop: the desync's id - this machine names it, the host's report of it carries it too (issue #253)
+	const std::string reportId = CoopReport::newReportId();
 	const std::string bundlePath = SharedEcon::writeDesyncBundle(bucket, expect, got, seq, kind,
-		saveBlobYaml);
-	g_coopResyncRecord["bundle"] = bundlePath; // coop: the notice names this machine's own report
+		saveBlobYaml, "client", std::string(), reportId);
+	g_coopResyncRecord["bundle"] = bundlePath; // coop: the report names this machine's own zip
+	g_coopResyncRecord["reportId"] = reportId;
+	coopSetPendingBattleReport(bundlePath, reportId);
 
 	Json::Value rep = CoopWire::makeDesync(coopBattleAuthority().battleId.load(), seq,
 		bucket, expect, got);
 	rep["kind"] = kind;
+	rep["reportId"] = reportId;
 	if (!bundlePath.empty())
 		rep["bundlePath"] = bundlePath;
 	CoopEmit::sendBattle(rep);
@@ -22453,9 +22461,12 @@ static void coopHostOnPeerDesync(const Json::Value& report)
 			if (SavedBattleGame* hostBattle = connectionTCP::getStaticBattle())
 				SharedEcon::computeSaveBlobHash(hostBattle, sbIgnored, &hostYaml);
 		}
+		const std::string reportId = CoopReport::cleanReportId(report.get("reportId", "").asString());
 		g_coopResyncRecord["bundle"] = SharedEcon::writeDesyncBundle(report.get("bucket", "").asString(),
 			report.get("expect", "").asString(), report.get("got", "").asString(), report.get("seq", 0u).asUInt(),
-			report.get("kind", "").asString(), &hostYaml, "host", report.get("bundlePath", "").asString());
+			report.get("kind", "").asString(), &hostYaml, "host", report.get("bundlePath", "").asString(), reportId);
+		g_coopResyncRecord["reportId"] = reportId;
+		coopSetPendingBattleReport(g_coopResyncRecord["bundle"].asString(), reportId);
 	}
 	const char* skip = nullptr;
 	if (a.phase.load() != CoopBattlePhase::Active)
@@ -22533,33 +22544,10 @@ int coopResyncTitleState()
 	return g_coopResyncHalted ? 2 : (g_coopResyncInFlight ? 1 : 0);
 }
 
-// ===== coop: the caught-and-repaired notice - older versions' CoopDesyncNoticeState with its
-// text reworded (STR_COOP_DESYNC_REPORT_SAVED); each machine names its own report. Pushed by the handshake and the pump,
-// never from the apply path. No report on disk = no notice. =====
-static std::string coopDesyncWrapPath(const std::string& path)
-{
-	const size_t wrap = 44; // older versions' DESYNC_PATH_WRAP
-	std::string out;
-	size_t start = 0;
-	while (path.size() - start > wrap)
-	{
-		size_t cut = path.find_last_of("/\\", start + wrap - 1);
-		if (cut == std::string::npos || cut <= start)
-			cut = start + wrap - 1;
-		if (!out.empty())
-			out += '\n';
-		out.append(path, start, cut - start + 1);
-		start = cut + 1;
-	}
-	if (start < path.size())
-	{
-		if (!out.empty())
-			out += '\n';
-		out.append(path, start, path.size() - start);
-	}
-	return out.empty() ? path : out;
-}
-
+// ===== coop: this machine's report of a battle desync (issue #253). Every desync writes a report zip on both
+// machines (coopRaiseBattleDesync, coopHostOnPeerDesync) and leaves it pending in CoopReport; the repair's end raises it:
+// repaired where the older desync notice was shown (the handshake under the client's hold, the host's pump after the
+// release), not repaired at a failed repair (the host's pump) or once the battle is over without a repair. =====
 static std::string coopDesyncUrlEncode(const std::string& s)
 {
 	static const char* hex = "0123456789ABCDEF";
@@ -22579,33 +22567,45 @@ static std::string coopDesyncUrlEncode(const std::string& s)
 	return out;
 }
 
-static void coopPushDesyncNotice(Game* game)
+static void coopSetPendingBattleReport(const std::string& path, const std::string& reportId)
 {
-	const std::string path = g_coopResyncRecord.get("bundle", "").asString();
-	if (!game || !game->getLanguage() || path.empty())
+	if (path.empty())
 	{
-		Log(LOG_WARNING) << "[coop-resync] no notice: no report was written on this machine";
+		Log(LOG_WARNING) << "[coop-resync] no report: no zip was written on this machine";
 		return;
 	}
 	const Json::Value last = g_coopResyncRecord.get("last", Json::Value(Json::objectValue));
 	const std::string bucket = last.get("bucket", "").asString();
 	const std::string kind = last.get("kind", "").asString();
-	const int seq = (int)last.get("seq", 0u).asUInt();
-	const std::string headline = game->getLanguage()->getString("STR_COOP_DESYNC_HEADLINE_ACTION").arg(bucket).arg(seq).arg(kind);
+	const unsigned seq = last.get("seq", 0u).asUInt();
+	const std::string headline = bucket + " diverged at action " + std::to_string(seq) + ": " + kind;
 	std::ostringstream body;
-	body << "A co-op battle desync was detected and repaired automatically.\n\n";
+	body << "A co-op battle desync was detected.\n\n";
 	body << "Attribution: " << headline << "\n";
-	body << "  bucket: " << bucket << "  seq: " << seq << "  kind: " << kind << "\n\n";
+	body << "  bucket: " << bucket << "  seq: " << seq << "  kind: " << kind << "\n";
+	if (!reportId.empty())
+		body << "  desync id: " << reportId << "\n";
+	body << "\n";
 	// the file name only: the full path names the player's folders, and this text is posted publicly
 	body << "Please ATTACH the diagnostic zip (do not paste it) to this issue:\n";
 	body << "  desync-reports/" << path.substr(path.find_last_of("/\\") + 1) << "\n\n";
 	body << "(auto-generated by the co-op desync reporter; log, battle data and context are in the zip)\n";
-	const std::string url = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
+	CoopReport::Report r;
+	r.kind = CoopReport::Kind::BattleDesync;
+	r.zipPath = path;
+	r.reportId = reportId;
+	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ coopDesyncUrlEncode("[coop desync] " + headline) + "&body=" + coopDesyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
-	game->pushState(new CoopDesyncNoticeState(
-		game->getLanguage()->getString("STR_COOP_DESYNC_REPORT_SAVED").arg(coopDesyncWrapPath(path)), headline, path, url));
-	coopResyncCount("notices");
+	// over once this machine's battle is torn down (a repair keeps the authority alive)
+	CoopReport::setPending(r, [] { return coopBattleAuthority().phase.load() == CoopBattlePhase::Idle; });
+}
+
+/// The pending battle report, raised as repaired or not; counted as a notice (the repair's record).
+static void coopRaiseBattleReport(Game* game, bool repaired)
+{
+	if (game && CoopReport::raisePending(game, CoopReport::Kind::BattleDesync, repaired))
+		coopResyncCount("notices");
 }
 
 bool coopFatalVoteArm(SavedBattleGame* /*save*/, int wounded, bool endTurnRequested)
@@ -34216,7 +34216,7 @@ void onBlobChunkAppended(Game* game)
 		if (g_pendingClient.resync)
 		{
 			coopResyncCount("loaded"); // coop: the repair's battle is loaded; the hold releases on its own
-			coopPushDesyncNotice(game); // coop: under the hold, shown when it releases
+			coopRaiseBattleReport(game, true); // coop: the report window goes under the hold, shown when it releases
 		}
 		game->pushState(new CoopState(COOP_DLG_CLIENT_RESUME_HOLD));
 		Log(LOG_INFO) << "[coop-handshake] rejoin - held on "
@@ -39485,6 +39485,10 @@ void connectionTCP::updateCoopTask()
 		}
 	}
 
+	// coop: a failed repair - the host's report says the battle could not be repaired (once: raising empties the slot)
+	if (g_coopResyncHalted && getServerOwner())
+		coopRaiseBattleReport(_game, false);
+
 	// coop: the automatic release - the repaired copy was EQUAL (onReady()) and the second player
 	// adopted it (resume_ack): what the host's RESUME press does (CoopState::previous(): sessionLive, campaign_begun, pop).
 	// Waits while another screen sits over the waiting screen; a RESUME pressed first already released it.
@@ -39514,7 +39518,7 @@ void connectionTCP::updateCoopTask()
 				_game->popState();
 			}
 			coopResyncCount("released");
-			coopPushDesyncNotice(_game); // coop: the host's notice, over its repaired battle
+			coopRaiseBattleReport(_game, true); // coop: the host's report, over its repaired battle
 			Log(LOG_INFO) << "[coop-resync] host: the battle is repaired - the pause is released";
 		}
 	}

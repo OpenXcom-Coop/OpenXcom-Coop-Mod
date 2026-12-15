@@ -101,6 +101,9 @@ OPT bool debugMode;
 OPT bool logInfoToFile;
 OPT bool logPacketMessages;
 OPT bool EnableHotseatDebugMode;
+// coop: automatic desync and crash reports (CoopMod/CoopReport.h): 0 ask every time (default), 1 always send,
+// 2 never send. Per player, never synced.
+OPT int coopAutoReport;
 // The "Follow Teammate
 // Actions with Camera" (as in older versions). On: this machine's camera follows the co-op partner's units
 // as it follows an alien on its own side's turn (coopCameraFollowsPartner(), CoopMod/CoopDelta.h). DEFAULT false
