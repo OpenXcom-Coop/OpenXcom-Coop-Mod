@@ -52,16 +52,18 @@
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/TestServer.h" // coop test automation
 #include "../CoopMod/CoopReport.h" // coop: the corner notice of desync and crash reports
+#include "../CoopMod/CoopFeedback.h" // coop: bug reports and feature requests
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
+#include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
 namespace OpenXcom
 {
 
 const double Game::VOLUME_GRADIENT = 10.0;
 
-// coop: is the player typing into a text field of this state (a base name, a save name, a search)?
+// coop: is the player typing into a text field of this state (a base name, a save name, a search, a bug report)?
 static bool coopTextFieldFocused(State* state)
 {
 	if (!state)
@@ -70,6 +72,9 @@ static bool coopTextFieldFocused(State* state)
 	{
 		TextEdit* edit = dynamic_cast<TextEdit*>(surface);
 		if (edit && edit->isFocused() && edit->getVisible())
+			return true;
+		CoopTextArea* area = dynamic_cast<CoopTextArea*>(surface);
+		if (area && area->isFocused() && area->getVisible())
 			return true;
 	}
 	return false;
@@ -365,6 +370,11 @@ void Game::run()
 					FALLTHROUGH;
 				default:
 
+					// coop: screenshot mode takes the screenshot key, and the rest of that press, before anything sees it
+					if (CoopFeedback::handleShotKey(_event))
+					{
+						break;
+					}
 					Action action = Action(&_event, _screen->getXScale(), _screen->getYScale(), _screen->getCursorTopBlackBand(), _screen->getCursorLeftBlackBand());
 					_screen->handle(&action);
 					_cursor->handle(&action);
@@ -440,13 +450,15 @@ void Game::run()
 							// coop
 							// Give one of this machine's soldiers to another player. Ownership,
 							// rather than the active turn, controls access so both peers may gift
-							// different soldiers at the same time.
+							// different soldiers at the same time. While a text field has focus the
+							// key goes to the field (keypad 2 types "2" with Num Lock on).
 							if (_event.key.keysym.sym == Options::giveUnit
 								&& _tcpConnection->getCoopStatic() == true
 								&& _tcpConnection->getCoopGamemode() != 2
 								&& _tcpConnection->getCoopGamemode() != 3
 								// in the lobby the connection is live before any game is loaded
-								&& _save && _save->getSavedBattle())
+								&& _save && _save->getSavedBattle()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								// Do not use SavedBattleGame::selectedUnit here. That selection is
 								// controlled by the active tactical turn and does not follow an
@@ -480,10 +492,10 @@ void Game::run()
 								Options::captureMouse = (SDL_GrabMode)(!Options::captureMouse);
 								SDL_WM_GrabInput(Options::captureMouse);
 							}
-							// "ctrl-n" notes UI
+							// "ctrl-n" notes UI (coop: not while a text field has focus)
 							else if (action.getDetails()->key.keysym.sym == SDLK_n && isCtrlPressed() && !isAltPressed())
 							{
-								if (_save && !containsNotesState())
+								if (_save && !containsNotesState() && !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 								{
 									if (_save->getSavedBattle())
 									{
@@ -536,6 +548,7 @@ void Game::run()
 			coopRunDeferredBattleRestart(this); // coop: the battle options' OK rebuilds once the battle is quiet
 			_fpsCounter->think();
 			CoopReport::think(this); // coop: finished report uploads, the corner notice's timer
+			CoopFeedback::think(this); // coop: finished bug report and feature request sends, draft saves
 			if (Options::FPS > 0 && !(Options::useOpenGL && Options::vSyncForOpenGL))
 			{
 				// Update our FPS delay time based on the time of the last draw.
@@ -579,6 +592,11 @@ void Game::run()
 					_tcpConnection->getChatMenu()->drawMiniChat(_screen->getSurface());
 
 				}
+
+				// coop: a screenshot for a report holds everything the player sees; screenshot mode's red frame and
+				// reminder go over it afterwards
+				CoopFeedback::captureShot(this, _screen->getSurface());
+				CoopFeedback::drawShotMode(this, _screen->getSurface());
 
 				_screen->flip();
 			}

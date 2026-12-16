@@ -37,6 +37,8 @@
 #include "../CoopMod/ServerList.h"
 #include "../CoopMod/HostMenu.h"
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/FeedbackIconButton.h"
+#include "../CoopMod/FeedbackState.h"
 
 namespace OpenXcom
 {
@@ -86,16 +88,20 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 	}
 
 	// Create objects
-	_window = new Window(this, 216, 160, x, 20, POPUP_BOTH);
-	_btnLoad = new TextButton(180, 18, x + 18, 52);
-	_btnSave = new TextButton(180, 18, x + 18, 72);
-	_btnAbandon = new TextButton(180, 18, x + 18, 92);
-	_btnOptions = new TextButton(180, 18, x + 18, 112);
-	_btnCoop = new TextButton(180, 18, x + 18, 132);
-	_btnCancel = new TextButton(180, 18, x + 18, 152);
-	_txtTitle = new Text(206, 17, x + 5, 32);
+	// coop: eight rows with REPORT BUG and REQUEST FEATURE: 16-pixel buttons at an 18-pixel pitch in a 184-pixel
+	// window, the version line inside the window above the title
+	_window = new Window(this, 216, 184, x, 8, POPUP_BOTH);
+	_btnLoad = new TextButton(180, 16, x + 18, 42);
+	_btnSave = new TextButton(180, 16, x + 18, 60);
+	_btnAbandon = new TextButton(180, 16, x + 18, 78);
+	_btnOptions = new TextButton(180, 16, x + 18, 96);
+	_btnCoop = new TextButton(180, 16, x + 18, 114);
+	_btnReportBug = new FeedbackIconButton(CoopFeedback::Kind::Bug, 180, 16, x + 18, 132);
+	_btnRequestFeature = new FeedbackIconButton(CoopFeedback::Kind::Feature, 180, 16, x + 18, 150);
+	_btnCancel = new TextButton(180, 16, x + 18, 168);
+	_txtTitle = new Text(206, 17, x + 5, 24);
 
-	_txtVersion = new Text(216, 9, x, 11);
+	_txtVersion = new Text(216, 9, x, 15);
 
 	// Set palette
 	setInterface("pauseMenu", false, battlePaletteSource(_origin == OPT_BATTLESCAPE));
@@ -106,6 +112,8 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 	add(_btnAbandon, "button", "pauseMenu");
 	add(_btnOptions, "button", "pauseMenu");
 	add(_btnCoop, "button", "pauseMenu");
+	add(_btnReportBug, "button", "pauseMenu");
+	add(_btnRequestFeature, "button", "pauseMenu");
 	add(_btnCancel, "button", "pauseMenu");
 	add(_txtTitle, "text", "pauseMenu");
 	add(_txtVersion, "text", "pauseMenu");
@@ -130,6 +138,13 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 	// COOP
 	_btnCoop->setText("CO-OP");
 	_btnCoop->onMouseClick((ActionHandler)&PauseState::btnCoopClick);
+
+	// coop: the two report buttons show in every mode, turn and session role
+	_btnReportBug->setText(tr("STR_COOP_FEEDBACK_REPORT_BUG"));
+	_btnReportBug->onMouseClick((ActionHandler)&PauseState::btnReportBugClick);
+
+	_btnRequestFeature->setText(tr("STR_COOP_FEEDBACK_REQUEST_FEATURE"));
+	_btnRequestFeature->onMouseClick((ActionHandler)&PauseState::btnRequestFeatureClick);
 
 	_btnCancel->setText(tr("STR_CANCEL_UC"));
 	_btnCancel->onMouseClick((ActionHandler)&PauseState::btnCancelClick);
@@ -371,6 +386,24 @@ void PauseState::btnOptionsClick(Action *)
 void PauseState::btnAbandonClick(Action *)
 {
 	_game->pushState(new AbandonGameState(_origin));
+}
+
+/**
+ * coop: opens the bug report form over this menu.
+ * @param action Pointer to an action.
+ */
+void PauseState::btnReportBugClick(Action *)
+{
+	FeedbackState::open(_game, CoopFeedback::Kind::Bug);
+}
+
+/**
+ * coop: opens the feature request form over this menu.
+ * @param action Pointer to an action.
+ */
+void PauseState::btnRequestFeatureClick(Action *)
+{
+	FeedbackState::open(_game, CoopFeedback::Kind::Feature);
 }
 
 /**

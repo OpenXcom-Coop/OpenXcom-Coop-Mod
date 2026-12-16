@@ -156,6 +156,10 @@ set(coopmod_src
   CoopMod/SeparateResearchModeWarningState.cpp
   CoopMod/CoopReport.cpp
   CoopMod/CoopReportUpload.cpp
+  CoopMod/CoopFeedback.cpp
+  CoopMod/CoopTextArea.cpp
+  CoopMod/FeedbackIconButton.cpp
+  CoopMod/FeedbackState.cpp
 
   CoopMod/connectionUDP/connection_lan_discovery.cpp
   CoopMod/connectionUDP/connection_rendezvous_glue.cpp

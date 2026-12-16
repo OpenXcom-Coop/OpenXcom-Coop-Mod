@@ -85,6 +85,12 @@ void raise(Game* game, const Report& report);
 /// Starts the upload of @a report in the background; the result arrives through think().
 void send(Game* game, const Report& report);
 
+/// Where uploads go: OXC_REPORT_URL when it is set; else nothing under the test harness (OXC_TEST_PORT), so a
+/// test run never posts to the real channel; else the report relay.
+std::string relayUrl();
+/// The game version the relay prints, e.g. "2.0.290.0-nightly" (only [0-9A-Za-z._+-], as the relay accepts).
+std::string reportVersion();
+
 /// A desync report written on this machine whose repair has not finished: one per kind (battle, campaign),
 /// a newer one replaces it. @a over says its battle or campaign ended without a repair: once that has held for
 /// 2 s with the geoscape or the main menu on top, think() raises the report as not repaired. Any thread.
@@ -101,15 +107,21 @@ std::string cleanReportId(const std::string& id);
 
 /// Per frame (Game::run): delivers finished uploads and expires the corner notice.
 void think(Game* game);
-/// Draws the corner notice over everything but the cursor (Game::run).
+/// Draws the corner notice over everything but the cursor, on an 8-bit or a 32-bit frame (Game::run).
 void drawNotice(Game* game, SDL_Surface* screen);
 /// Routes a click on the corner notice; true when it took the event (Game::run).
 bool handleNotice(Game* game, Action* action);
 /// The first free row below the corner notice, so the mini chat starts under it; 0 when hidden.
 int noticeBottom();
+/// Copies @a text's letters onto @a dst (an 8-bit or a 32-bit frame) at (@a dx, @a dy) in one flat @a color (a pixel
+/// value of @a dst's format), so the text reads on any palette. Draw the text with color 0 first.
+void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color);
 
 /// Shows the corner notice for @a report (its text follows the report's kind and outcome).
 void showNotice(Game* game, const Report& report);
+/// Shows the corner notice of a bug report (@a feedbackKind 0) or a feature request (1): the one @a line, in the
+/// warning color when @a warning is set, and no "click" line. Like every notice it replaces one that is showing.
+void showFeedbackNotice(Game* game, int feedbackKind, const std::string& line, bool warning);
 
 /// Test hooks (TestServer): report_show, report_notice, report_state, report_click_notice. True when
 /// @a cmd was one of them and @a resp is filled.
