@@ -17,8 +17,10 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 #include <SDL.h>
 #include <json/json.h>
 #include "../Engine/State.h"
@@ -139,6 +141,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
  */
 class CoopReportState : public State
 {
+	friend class CoopReportLift;
   private:
 	CoopReport::Report _report;
 	Window *_window;
@@ -163,6 +166,34 @@ class CoopReportState : public State
 	void btnGithubClick(Action *action);
 	/// Test hook: how many report windows were opened this process.
 	static int s_openCount;
+};
+
+/**
+ * coop: the report windows on top of the stack close while the screens under them close (the geoscape popups that hold
+ * a base, craft or UFO the host deletes, coopCloseMirrorHolders), and open again on top, with the same report and the
+ * same setting to save, when the lift ends. Only the top of the stack thinks and draws, so the player sees the popups
+ * under the window go and the window stay.
+ */
+class CoopReportLift
+{
+  public:
+	/// Closes the report windows at the top of the stack; nothing when the top is not one.
+	explicit CoopReportLift(Game *game);
+	/// Opens the closed windows again on top.
+	~CoopReportLift();
+	CoopReportLift(const CoopReportLift &) = delete;
+	CoopReportLift &operator=(const CoopReportLift &) = delete;
+	/// How many screens at the top of the stack are report windows; 0 when the top is not one.
+	static size_t blockSize(Game *game);
+  private:
+	/// A closed window: its report and the setting it saves on close when it changed.
+	struct Reopen
+	{
+		CoopReport::Report report;
+		int modeOnOpen;
+	};
+	Game *_game;
+	std::vector<Reopen> _reopen; ///< bottom to top
 };
 
 }
