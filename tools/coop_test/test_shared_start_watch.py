@@ -8,10 +8,11 @@ sits. The globe stays free to rotate and zoom; a click on it places nothing, and
 do nothing. The host's base radar circles follow the host's mouse on the client's globe, and the strip turns the globe's
 radar lines on while it is open, as the host's site pick does. When the host clicks a site, the client gets the same
 base name pop-up over its globe, its field showing what the host types, with no OK button and no way to type; it closes
-when the host confirms. When the host has named the base, the finished world replaces the early one as before: the client
-holds on the resume hold (68) until the host's BEGIN on its wait dialog (62), and its globe keeps the rotation and zoom
-it had (the host's view is neither sent nor changed). With the custom initial base option the host places the access
-lift after naming, and the strip reads "<host> is building the base" meanwhile.
+when the host confirms. Disconnect still works while the pop-up is open. When the host has named the base, the finished
+world replaces the early one as before: the client holds on the resume hold (68) until the host's BEGIN on its wait
+dialog (62), and its globe keeps the rotation and zoom it had (the host's view is neither sent nor changed). With the
+custom initial base option the host places the access lift after naming, and the strip reads "<host> is building the
+base" meanwhile.
 
 Every read is a probe on the machine asked: get_state (the screen stack), coop_dialog_info (the topmost co-op dialog),
 geo_state and get_coop (the world and the session), list_widgets (a screen's controls: type, text, visibility and rect;
@@ -58,6 +59,10 @@ port). Values in capitals are candidates; each row's precondition says what it n
             host served none.
   leave     a second session, brought up the same way to the watch screen: the client clicks Disconnect and reaches the
             main menu within LEAVE_S. What the host shows is printed, not asserted.
+  leave naming  a fourth session, brought up the same way to the watch screen: the host picks a site
+            (place_first_base without confirm) and its base name pop-up opens; once the client's pop-up is open over its
+            strip, a real click on the strip's Disconnect (inject_input at the button's centre) takes the client to the
+            main menu within LEAVE_S. What the host shows is printed, not asserted.
   building  a third session, the host with the custom initial base option on, brought up the same way to the watch
             screen: the host names the base (place_first_base without confirm, the name typed, a real OK click) and gets
             its access lift screen (PlaceLiftState); within FOLLOW_S the client's strip reads BUILD_TEXT and no pop-up
@@ -85,6 +90,7 @@ import test_custom_initial_base as custom_base  # noqa: E402
 PORT = "48289"            # this test's own lobby port, so it can run beside test_shared_start_funds
 LEAVE_PORT = "48290"      # the second session's
 BUILD_PORT = "48293"      # the third session's
+LEAVE_NAMING_PORT = "48295"  # the fourth session's
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"
 BASE_NAME = "HostBase"
 WATCH = "CoopSiteWatchState"
@@ -756,6 +762,51 @@ def run_leave():
         shutdown_clients(host, client)
 
 
+def run_leave_naming():
+    host = GameClient("host", 48295, make_user_dir("shared_watch_leave_naming_host"))
+    client = GameClient("client", 48296, make_user_dir("shared_watch_leave_naming_client"))
+    try:
+        host.spawn()
+        client.spawn()
+        host.connect()
+        client.connect()
+        t_start = lobby_to_start(host, client, LEAVE_NAMING_PORT)
+        ok, secs = wait_watch(host, client, t_start, "leave naming")
+        if not cell("leave naming precondition: the client is on the watch screen", ok,
+                    f"[GeoscapeState, {WATCH}], no dialog", f"{stack(client)[-3:]} after {secs} s"):
+            return
+        r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
+                      "name": BASE_NAME, "confirm": False})
+        if not r.get("ok"):
+            r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
+                          "name": BASE_NAME, "confirm": False})
+        p, secs, held = poll(client, lambda p: p["popup"].get("open") is True, NAMED_S)
+        if not cell("leave naming precondition: the host's base name pop-up is open and so is the client's",
+                    r.get("ok") is True and stack(host)[-1:] == ["BaseNameState"] and held,
+                    "host top BaseNameState, client pop-up open",
+                    {"pick": r.get("ok") or r.get("error"), "host": stack(host)[-3:], "client": p.get("top"),
+                     "after": secs}):
+            return
+        button = first(widgets(client, WATCH).get("widgets", []), "TextButton", "Disconnect")
+        if not cell("leave naming precondition: the strip's Disconnect is visible under the pop-up", button is not None
+                    and button.get("visible") is True and button.get("hidden") is False, "visible, not hidden",
+                    {k: button.get(k) for k in ("text", "visible", "hidden", "x", "y", "w", "h")} if button else None):
+            return
+        x, y = centre_pixel(client, button)
+        r = q(client, {"cmd": "inject_input", "kind": "click", "x": x, "y": y})
+        t0 = time.time()
+        while time.time() - t0 < LEAVE_S and stack(client)[-1:] != ["MainMenuState"]:
+            time.sleep(0.05)
+        cell(f"leave naming Disconnect under the base name pop-up takes the client to the main menu within {LEAVE_S} s",
+             r.get("ok") is True and stack(client)[-1:] == ["MainMenuState"], "click ok, top MainMenuState",
+             f"click {r.get('ok') or r.get('error')} at {[x, y]}, stack {stack(client)}")
+        time.sleep(1.0)
+        print(f"EVIDENCE leave naming host after the client left: stack={stack(host)} dialog={dialog(host)}",
+              flush=True)
+    finally:
+        shutdown_clients(host, client)
+
+
 def record_watch(gc, out, stop):
     """gc's watch strip text at every change, (seconds, text), until its watch screen is gone (text None), `stop` is
     set or BUILD_S passed. A probe that fails (the machine loading a world) is skipped."""
@@ -844,6 +895,7 @@ def main():
     print(f"cpu at start {cpu_text(cpu_load()['cpu'])} %", flush=True)
     run_main()
     run_leave()
+    run_leave_naming()
     run_building()
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)
     if FAILS:
