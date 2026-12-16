@@ -9,8 +9,9 @@ do nothing. The host's base radar circles follow the host's mouse on the client'
 radar lines on while it is open, as the host's site pick does. When the host clicks a site, the client gets the same
 base name pop-up over its globe, its field showing what the host types, with no OK button and no way to type; it closes
 when the host confirms. When the host has named the base, the finished world replaces the early one as before: the client
-holds on the resume hold (68) until the host's BEGIN on its wait dialog (62). With the custom initial base option the
-host places the access lift after naming, and the strip reads "<host> is building the base" meanwhile.
+holds on the resume hold (68) until the host's BEGIN on its wait dialog (62), and its globe keeps the rotation and zoom
+it had (the host's view is neither sent nor changed). With the custom initial base option the host places the access
+lift after naming, and the strip reads "<host> is building the base" meanwhile.
 
 Every read is a probe on the machine asked: get_state (the screen stack), coop_dialog_info (the topmost co-op dialog),
 geo_state and get_coop (the world and the session), list_widgets (a screen's controls: type, text, visibility and rect;
@@ -35,7 +36,11 @@ port). Values in capitals are candidates; each row's precondition says what it n
             client's new-base circles are on at the host's longitude and latitude (within ANGLE_EPS), and the client's
             radar lines option, off in its options file, reads on while the watch screen is open. The host's mouse over
             its side panel (off the planet): the client's circles are off within FOLLOW_S.
-  pick      the host's mouse back on that land point and a real click there: the host's base name pop-up opens; within
+  view      the client clicks its watch screen's zoom in button (zoom out when that changes nothing) and presses its
+            rotate-left button for ROTATE_S at a time until its centre longitude is at least VIEW_APART_DEG from the
+            host's (at most ROTATE_TRIES presses): the client's zoom differs from the host's, its longitude is that far
+            apart, and the host's view does not move. Both views are printed.
+  pick     the host's mouse back on that land point and a real click there: the host's base name pop-up opens; within
             FOLLOW_S the client's top screen holds the pop-up with the host's field text, the title, window and field
             rects of the host's, no OK button and the field without the focus. A click on the client's field and a key
             typed there change neither machine's field after INPUT_S.
@@ -44,7 +49,9 @@ port). Values in capitals are candidates; each row's precondition says what it n
             it (one backspace among them). The host's OK then shows, the client's does not.
   named     the host clicks OK: within FOLLOW_S the client's pop-up is closed. Within NAMED_S the client's world is the
             finished world (the host's base name and location, monthsPassed 0), the watch screen is gone and the client
-            holds on dialog 68; it still holds when the host's dialog 62 shows BEGIN; after BEGIN both machines are on
+            holds on dialog 68; there the client's centre longitude and latitude equal its own from `view` (within
+            ANGLE_EPS) and its zoom is equal, and the host's view is the one it had in `view`; the client still holds
+            when the host's dialog 62 shows BEGIN; after BEGIN both machines are on
             the geoscape with no co-op dialog, with equal Shared checksums and equal worlds, and the client's radar lines
             option is back off.
   repairs   from START to the end of `named`: the client saw no world checksum mismatch and asked for no resync, and the
@@ -64,6 +71,7 @@ Run:  python tools/coop_test/test_shared_start_watch.py
 """
 
 import json
+import math
 import os
 import sys
 import threading
@@ -99,6 +107,10 @@ BEGIN_S = 30.0
 LIVE_S = 10.0
 LEAVE_S = 10.0
 ANGLE_EPS = 1e-6
+VIEW_APART_DEG = 30.0     # the client's centre longitude ends at least this far from the host's
+ROTATE_S = 0.15           # one press of the client's rotate-left button
+ROTATE_TRIES = 8
+SETTLE_S = 0.3            # a click or a release on a globe button has taken effect by then
 
 FAILS = []
 
@@ -424,6 +436,74 @@ def row_hover(host, client):
     return pt
 
 
+def apart_deg(a, b):
+    """The angle between two longitudes in radians, in degrees from 0 to 180."""
+    d = math.degrees(abs(a - b)) % 360.0
+    return min(d, 360.0 - d)
+
+
+def row_view(host, client):
+    """The client turns and zooms its globe on the site pick to a view of its own. (client view, host view) when both
+    differ as the row needs, else None."""
+    if not cell("view precondition: the client is on the watch screen and the host on its site pick",
+                watching(client) and stack(host)[-1:] == ["BuildNewBaseState"],
+                f"client [GeoscapeState, {WATCH}], host top BuildNewBaseState",
+                {"client": stack(client)[-3:], "host": stack(host)[-3:]}):
+        return None
+    ws = [w for w in widgets(client).get("widgets", []) if kind(w) == "InteractiveSurface"]
+
+    def sized(w, h):
+        return [b for b in ws if b.get("w") == w and b.get("h") == h]
+
+    lefts, zoom_in, zoom_out = sized(12, 10), sized(23, 23), sized(13, 17)
+    left = min(lefts, key=lambda w: w.get("x", 0)) if lefts else None
+    if not cell("view precondition: the watch screen's rotate-left, zoom in and zoom out buttons are found",
+                left is not None and len(zoom_in) == 1 and len(zoom_out) == 1,
+                "a 12 x 10 control (the leftmost), one 23 x 23, one 13 x 17",
+                {"left": rect(left), "in": [rect(w) for w in zoom_in], "out": [rect(w) for w in zoom_out]}):
+        return None
+    hv0, cv0 = view(host), view(client)
+    print(f"EVIDENCE view before: client {cv0} host {hv0}", flush=True)
+
+    zooms = []
+    for button, name in ((zoom_in[0], "in"), (zoom_out[0], "out")):
+        x, y = centre_pixel(client, button)
+        r = q(client, {"cmd": "inject_input", "kind": "click", "x": x, "y": y})
+        time.sleep(SETTLE_S)
+        z = view(client).get("zoom")
+        zooms.append({"zoom": name, "click": r.get("ok") or r.get("error"), "after": z})
+        if z != hv0.get("zoom"):
+            break
+
+    presses = []
+    x, y = centre_pixel(client, left)
+    for _ in range(ROTATE_TRIES):
+        cv = view(client)
+        if isinstance(cv.get("cenLon"), (int, float)) and isinstance(hv0.get("cenLon"), (int, float)) \
+                and apart_deg(cv["cenLon"], hv0["cenLon"]) >= VIEW_APART_DEG:
+            break
+        down = q(client, {"cmd": "inject_input", "kind": "down", "x": x, "y": y})
+        time.sleep(ROTATE_S)
+        up = q(client, {"cmd": "inject_input", "kind": "up", "x": x, "y": y})
+        time.sleep(SETTLE_S)
+        presses.append({"down": down.get("ok") or down.get("error"), "up": up.get("ok") or up.get("error"),
+                        "cenLon": view(client).get("cenLon")})
+
+    cv1, hv1 = view(client), view(host)
+    print(f"EVIDENCE view zoom clicks={zooms} rotate presses={presses}\n"
+          f"EVIDENCE view client {cv0} -> {cv1}\nEVIDENCE view host {hv0} -> {hv1}", flush=True)
+    zoomed = cell("view the client's zoom differs from the host's", isinstance(cv1.get("zoom"), int)
+                  and cv1.get("zoom") != hv1.get("zoom"), f"not {hv1.get('zoom')}", cv1.get("zoom"))
+    apart = apart_deg(cv1["cenLon"], hv1["cenLon"]) if isinstance(cv1.get("cenLon"), (int, float)) \
+        and isinstance(hv1.get("cenLon"), (int, float)) else None
+    turned = cell(f"view the client's centre longitude is at least {VIEW_APART_DEG} degrees from the host's",
+                  apart is not None and apart >= VIEW_APART_DEG, f">= {VIEW_APART_DEG}",
+                  {"degrees": round(apart, 2) if apart is not None else None, "client": cv1.get("cenLon"),
+                   "host": hv1.get("cenLon")})
+    cell("view the host's view does not move", hv1 == hv0, hv0, hv1)
+    return (cv1, hv1) if zoomed and turned and watching(client) else None
+
+
 def row_pick(host, client, pt):
     """True when the host's base name pop-up is open."""
     if not cell("pick precondition: the host's land point is known", pt is not None, "a point", pt):
@@ -514,8 +594,8 @@ def row_typing(host, client):
          {"host": hp["popup"].get("okVisible"), "client": cp["popup"].get("okVisible")})
 
 
-def row_named(host, client):
-    """True when the session came up live (BEGIN pressed, both on the geoscape)."""
+def row_named(host, client, views):
+    """True when the session came up live (BEGIN pressed, both on the geoscape). `views` is row_view's result."""
     if stack(host)[-1:] != ["BaseNameState"]:
         # the pop-up did not open from the click: pick the site as the harness does, so the finished world still comes
         r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
@@ -564,6 +644,18 @@ def row_named(host, client):
     cell(f"named the watch screen is gone and the client holds on dialog 68 within {NAMED_S} s", "held" in seen,
          "no watch screen, dialog 68", {"seen": seen, "stack": stack(client)[-3:], "dialog": dialog(client)})
 
+    # the finished world keeps the client's globe view; the host's view is neither sent nor changed
+    cv2, hv2 = view(client), view(host)
+    print(f"EVIDENCE named view on 68: client {cv2} host {hv2}", flush=True)
+    if cell("named precondition: the client turned and zoomed to a view of its own in the view row", views is not None
+            and "held" in seen, "the view row's views, the client on 68", {"views": views, "seen": seen}):
+        cv1, hv1 = views
+        kept = close(cv2.get("cenLon"), cv1.get("cenLon"), ANGLE_EPS) \
+            and close(cv2.get("cenLat"), cv1.get("cenLat"), ANGLE_EPS) and cv2.get("zoom") == cv1.get("zoom")
+        cell("named on dialog 68 the client's globe keeps its own centre and zoom from the view row", kept, cv1,
+             {"client": cv2, "host": hv2})
+        cell("named the host's view is the one it had in the view row", hv2 == hv1, hv1, hv2)
+
     # the host's BEGIN shows on its wait dialog (62 for a Shared host); the client still holds until it is pressed
     shown = {}
 
@@ -600,6 +692,7 @@ def row_named(host, client):
     cell("named equal Shared checksums", hc == cc and bool(hc), hc, cc)
     hw, cw = world(host), world(client)
     cell("named equal worlds", hw == cw and hw.get("monthsPassed") == 0, hw, cw)
+    print(f"EVIDENCE named view after BEGIN: client {view(client)} host {view(host)}", flush=True)
     radar = site(client).get("radarLines")
     cell("named the client's radar lines option is back off with the watch screen gone", radar is False,
          "radarLines false (its options file)", radar)
@@ -628,9 +721,10 @@ def run_main():
         row_inert(client)
         row_globe(host, client)
         pt = row_hover(host, client)
+        views = row_view(host, client)
         if row_pick(host, client, pt):
             row_typing(host, client)
-        row_named(host, client)
+        row_named(host, client, views)
         row_repairs(host, client)
     finally:
         shutdown_clients(host, client)
