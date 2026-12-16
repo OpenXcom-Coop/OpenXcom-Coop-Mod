@@ -85,9 +85,9 @@ after the client's view or zoom changed, with the host's mouse back on the front
   edge_corner   the same at CORNER_DEG, a line that leaves the globe area near its bottom-right corner: `edge`, the
                 direction, the colours, the arrow and the name inside the globe area, the name clear of the arrow.
 An off-planet cursor in the globe area whose spot lands over the receiver's globe moves straight out on the line from
-the globe's centre through the spot: its top-left (the arrow's tip) to TIP_GAP outside the globe's edge, or, where the
-whole 9 x 13 arrow is not inside the globe area there, as far out on that line as the arrow stays inside the globe area
-with EDGE_SPARE px clear of its border. The host goes back to its starting zoom with its mouse in space at the globe
+the globe's centre through the spot: its top-left (the arrow's tip) to TIP_GAP outside the globe's edge. Where the
+whole 9 x 13 arrow is not inside the globe area there, the edge arrow on that line is drawn instead, as for a point out
+of view. The host goes back to its starting zoom with its mouse in space at the globe
 area's top-left + OFF_PUSH_AT (precondition: its own mapping is region `globe` off the planet). Each row reads a frame
 drawn after the client's zoom changed:
   off_no_push   the client at the host's zoom (precondition: the spot outside the client's disc): `off`, the arrow's
@@ -97,9 +97,7 @@ drawn after the client's zoom changed:
                 area): `off`, the tip at the radius + TIP_GAP from the centre (within 1 px), its bearing from the centre
                 the spot's (within EDGE_DIR_EPS degrees), shades 0-3, the name at the arrow + (10, 4).
   off_push_edge the client at ZOOM_MAX (precondition: the spot inside its disc, the moved arrow not inside its globe
-                area): `off`, the whole arrow inside the globe area by EDGE_SPARE px, the tip on the line (within 1 px)
-                and EDGE_SPARE to EDGE_SPARE + 1 px from the border the line leaves through, shades 0-3, the name at the
-                arrow + (10, 4).
+                area): `edge` and the same cells as edge_near, on the line from the centre through the spot.
 OXC_SHOT_EVIDENCE (a folder), when set, gets the client's screen at the front, far and off rows, at edge_far for
 each zoom, at edge_near, off_push_rim and off_push_edge.
 Every row runs after a failure. A precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
@@ -1141,11 +1139,12 @@ def pushed(v, spot):
     return over, (ux, uy), tip, arrow_inside(v.get("globe") or {}, (round_px(tip[0]), round_px(tip[1])), 0)
 
 
-def client_off_at(row, z):
-    """The client at zoom z, then what it draws for the host in a frame after that. (marks for seat 0, view, zooms)"""
+def client_off_at(row, z, kind="off"):
+    """The client at zoom z, then what it draws for the host in a frame after that, waiting for `kind`. (marks for
+    seat 0, view, zooms)"""
     zs = zoom_to(CLIENT, z)
     t0 = time.time()
-    p, secs = watch_marks(CLIENT, 0, drawn_since(t0, "off"))
+    p, secs = watch_marks(CLIENT, 0, drawn_since(t0, kind))
     print(f"EVIDENCE {row} client after {secs}s (zooms {zs}): {json.dumps(p, sort_keys=True)}", flush=True)
     return seat_marks(p, 0), view_of(p), zs
 
@@ -1216,32 +1215,14 @@ def row_off_push():
         shot(CLIENT, "off-push-rim")
 
     row = "off_push_edge"
-    m, v, zs = client_off_at(row, ZOOM_MAX)
+    m, v, zs = client_off_at(row, ZOOM_MAX, "edge")
     spot = off_spot(v, own) if v else (0.0, 0.0)
     over, (ux, uy), tip, fits = pushed(v, spot) if v else (False, (0.0, -1.0), (0.0, 0.0), True)
     if cell(f"{row} client precondition: zoom {ZOOM_MAX}, the spot inside its globe's disc, the arrow moved "
             f"{TIP_GAP} px past the globe's edge not inside its globe area", bool(v) and v.get("zoom") == ZOOM_MAX
             and over and not fits, f"zoom {ZOOM_MAX}, inside, does not fit",
             {"zooms": zs, "view": v, "spot": spot, "moved tip": tip}):
-        at = drawn_at(m) or [0.0, 0.0]
-        g = v.get("globe") or {}
-        cx, cy = v["cenX"], v["cenY"]
-        cell(f"{row} client whole arrow inside the globe area by at least {EDGE_SPARE} px",
-             arrow_inside(g, at, EDGE_SPARE), f"top-left {at} + {ARROW_W} x {ARROW_H} inside {g} by {EDGE_SPARE} px",
-             at)
-        off_line = abs((at[0] - cx) * uy - (at[1] - cy) * ux)
-        along = (at[0] - cx) * ux + (at[1] - cy) * uy
-        cell(f"{row} client arrow's tip on the line from the centre through the spot within {POS_EPS} px",
-             off_line <= POS_EPS and along > 0, f"off the line at most {POS_EPS}, outward",
-             {"off the line": round(off_line, 3), "along": round(along, 3), "tip": at})
-        side, _ = border_gap(v, at, ux, uy)
-        gap = {"left": at[0] - g.get("x", 0), "top": at[1] - g.get("y", 0),
-               "right": g.get("x", 0) + g.get("w", 0) - (at[0] + ARROW_W - 1),
-               "bottom": g.get("y", 0) + g.get("h", 0) - (at[1] + ARROW_H - 1)}[side]
-        cell(f"{row} client arrow {EDGE_SPARE} to {EDGE_SPARE + 1} px from the border the line leaves through",
-             EDGE_SPARE - 1e-6 <= gap <= EDGE_SPARE + 1 + 1e-6, f"{EDGE_SPARE}..{EDGE_SPARE + 1} px",
-             {"border": side, "gap": gap, "tip": at})
-        off_cells(row, m, drawn_at(m) is not None)
+        edge_cells(row, m, v, ux, uy)
         shot(CLIENT, "off-push-edge")
 
 
