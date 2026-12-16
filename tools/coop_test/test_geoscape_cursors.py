@@ -69,7 +69,23 @@ the geoscape palette: the host's shades 0-4 are 7, 7, 8, 8, 8, the client's 245-
   pick          the host opens the destination pick for its own Skyranger (open_select_destination) with its mouse on
                 the front point: the client draws `point` for the host's `destination` screen. The host goes back to
                 the geoscape and opens the Graphs: within RECV_S the client draws `none` for seat 0.
-OXC_SHOT_EVIDENCE (a folder), when set, gets the client's screen at the front, far and off rows.
+A point out of the receiver's view gets an arrow just inside the globe area's border, on the line from the globe's
+centre toward the point's projection, pointing out at the screen's edge (`edge`). Each edge row reads a frame drawn
+after the client's view or zoom changed, with the host's mouse back on the front point:
+  edge_far      the client's view as in `far`, zoomed in (the zoom keys) to each of EDGE_ZOOMS (precondition: the arrow
+                beside the globe is not wholly inside the globe area there): `edge`, the arrow's tip and base inside the
+                globe area by at least EDGE_SPARE px, the tip EDGE_SPARE to EDGE_SPARE + 1 px from the border the line
+                leaves through, farther from the centre than the base's middle (it points out), the direction and the
+                tip's bearing from the centre within EDGE_DIR_EPS degrees of the line, fill in shade 0, base edge in
+                shade 2, the name "HostPlayer" in the host's shades inside the globe area, on the centre's side of the
+                base, its box clear of the arrow's box.
+  edge_near     the client at ZOOM_MAX, its view turned so the host's point is on its visible side NEAR_AWAY globe-area
+                widths from the centre, NEAR_DEG clockwise from the screen's right (precondition: on the visible side,
+                its spot outside the globe area): the same cells, the line from the centre toward the spot.
+  edge_corner   the same at CORNER_DEG, a line that leaves the globe area near its bottom-right corner: `edge`, the
+                direction, the colours, the arrow and the name inside the globe area, the name clear of the arrow.
+OXC_SHOT_EVIDENCE (a folder), when set, gets the client's screen at the front, far and off rows, at edge_far for
+each zoom and at edge_near.
 Every row runs after a failure. A precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_geoscape_cursors.py
@@ -123,6 +139,14 @@ SHOW_OPT = "coopShowPartnerCursors"  # this machine's "Show Other Players' Curso
 KEY_OPT = "keyPartnerCursors"        # the key that flips it
 SYM_H = 104                          # SDLK_h, that key's default
 KEEPALIVE_S = 2.0                    # an unchanged snapshot is re-sent once a second: a sent count rises within this
+EDGE_ZOOMS = (1, ZOOM_MAX)  # zoom 1: the smallest zoom where the arrow beside the globe does not fit; if it does fit
+                            # there, the next zoom where it does not
+EDGE_SPARE = 2              # the edge arrow keeps this many px clear of the globe area's border
+EDGE_DIR_EPS = 1.0
+NEAR_AWAY = 1.5             # the near point's spot, in globe-area widths from the centre: well outside the globe area
+NEAR_DEG = 8.0              # a mostly sideways line, clockwise from the screen's right
+CORNER_DEG = 40.0           # a line that leaves the globe area near its bottom-right corner (the corner of a 256 x 200
+                            # globe area is at 38)
 SHOTS = os.environ.get("OXC_SHOT_EVIDENCE")
 
 FAILS = []
@@ -888,6 +912,187 @@ def row_pick():
     HOST.cmd({"cmd": "close_screens"})
 
 
+def drawn_since(t0, kind):
+    """pred for watch_marks: `kind` drawn in a frame after t0 (time.time()), the probe's round trip aside."""
+    return lambda m, v: (m.get("drawn") == kind and isinstance(m.get("ageMs"), int)
+                         and (time.time() - t0) * 1000.0 > m["ageMs"] + 5)
+
+
+def inside(box, g, spare):
+    """box [x0, y0, x1, y1] inside the rect g with at least `spare` px to each of its borders."""
+    return (box[0] >= g.get("x", 0) + spare and box[2] <= g.get("x", 0) + g.get("w", 0) - spare
+            and box[1] >= g.get("y", 0) + spare and box[3] <= g.get("y", 0) + g.get("h", 0) - spare)
+
+
+def line_of(v, px, py):
+    """The unit line from v's centre toward (px, py), straight up when that is the centre."""
+    dx, dy = px - v["cenX"], py - v["cenY"]
+    length = math.hypot(dx, dy)
+    return (dx / length, dy / length) if length > 1e-9 else (0.0, -1.0)
+
+
+def beside_fits(v, ux, uy):
+    """The arrow beside the globe on the line (ux, uy), its tip TIP_GAP outside the globe's edge, wholly inside v's
+    globe area."""
+    tip = (v["cenX"] + (v["radius"] + TIP_GAP) * ux, v["cenY"] + (v["radius"] + TIP_GAP) * uy)
+    return inside(arrow_box(tip, ux, uy), v.get("globe") or {}, 0)
+
+
+def border_gap(v, tip, ux, uy):
+    """The border of v's globe area that the line from the centre along (ux, uy) leaves through, and tip's distance
+    from it. (border, px)"""
+    g = v.get("globe") or {}
+    cx, cy = v["cenX"], v["cenY"]
+    tx = ((g["x"] + g["w"] - cx) / ux if ux > 0 else (g["x"] - cx) / ux) if abs(ux) > 1e-12 else math.inf
+    ty = ((g["y"] + g["h"] - cy) / uy if uy > 0 else (g["y"] - cy) / uy) if abs(uy) > 1e-12 else math.inf
+    if tx <= ty:
+        return ("right", g["x"] + g["w"] - tip[0]) if ux > 0 else ("left", tip[0] - g["x"])
+    return ("bottom", g["y"] + g["h"] - tip[1]) if uy > 0 else ("top", tip[1] - g["y"])
+
+
+def view_for(lon, lat, r, dx, dy):
+    """The view centre at which (lon, lat) projects to (dx, dy) from the projection centre at radius r (`project`,
+    solved by Newton's method). (centre longitude, centre latitude)"""
+    def off(cl, ct):
+        return (r * math.cos(lat) * math.sin(lon - cl),
+                r * (math.cos(ct) * math.sin(lat) - math.sin(ct) * math.cos(lat) * math.cos(lon - cl)))
+    cl = lon - math.asin(max(-1.0, min(1.0, dx / (r * math.cos(lat)))))
+    ct = lat - math.asin(max(-1.0, min(1.0, dy / r)))
+    for _ in range(30):
+        fx, fy = off(cl, ct)
+        ex, ey = fx - dx, fy - dy
+        if abs(ex) < 1e-7 and abs(ey) < 1e-7:
+            break
+        h = 1e-7
+        (lx, ly), (tx, ty) = off(cl + h, ct), off(cl, ct + h)
+        a, b, c, d = (lx - fx) / h, (tx - fx) / h, (ly - fy) / h, (ty - fy) / h
+        det = a * d - b * c
+        cl -= (ex * d - b * ey) / det
+        ct -= (a * ey - ex * c) / det
+    return cl, ct
+
+
+def edge_cells(row, m, v, ux, uy, at_border=True):
+    """The client's edge arrow for the host, on the line (ux, uy) from its globe's centre, and its name."""
+    cell(f"{row} client draws the host's arrow at the edge of its globe area",
+         m.get("drawn") == "edge" and m.get("screen") == "geoscape", "drawn edge, screen geoscape",
+         [m.get("drawn"), m.get("screen")])
+    if not v:
+        cell(f"{row} client has a view", False, "a view", m)
+        return
+    g = v.get("globe") or {}
+    cx, cy = v["cenX"], v["cenY"]
+    tip = m.get("tip") if isinstance(m.get("tip"), list) and len(m.get("tip")) == 2 else [0.0, 0.0]
+    base = m.get("base") if isinstance(m.get("base"), list) and len(m.get("base")) == 2 else [[0.0, 0.0], [0.0, 0.0]]
+    pts = [tip] + base
+    arrow = [min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts)]
+    cell(f"{row} client arrow inside the globe area by at least {EDGE_SPARE} px", inside(arrow, g, EDGE_SPARE),
+         f"inside {g} by {EDGE_SPARE} px", {"tip": tip, "base": base})
+    if at_border:
+        side, gap = border_gap(v, tip, ux, uy)
+        cell(f"{row} client arrow's tip {EDGE_SPARE} to {EDGE_SPARE + 1} px from the border it points at",
+             EDGE_SPARE - 1e-6 <= gap <= EDGE_SPARE + 1 + 1e-6, f"{EDGE_SPARE}..{EDGE_SPARE + 1} px",
+             {"border": side, "gap": round(gap, 3), "tip": tip})
+    mid = ((base[0][0] + base[1][0]) / 2.0, (base[0][1] + base[1][1]) / 2.0)
+    d_tip, d_base = math.hypot(tip[0] - cx, tip[1] - cy), math.hypot(mid[0] - cx, mid[1] - cy)
+    cell(f"{row} client arrow points out: its tip farther from the centre than its base", d_tip > d_base,
+         "tip farther", {"tip": round(d_tip, 3), "base": round(d_base, 3)})
+    want_dir = math.degrees(math.atan2(uy, ux))
+    direction = m.get("direction") if isinstance(m.get("direction"), (int, float)) else 1e9
+    tip_dir = math.degrees(math.atan2(tip[1] - cy, tip[0] - cx))
+    cell(f"{row} client arrow on the line from the centre toward the point within {EDGE_DIR_EPS} degrees",
+         angle_diff(direction, want_dir) <= EDGE_DIR_EPS and angle_diff(tip_dir, want_dir) <= EDGE_DIR_EPS,
+         round(want_dir, 3), {"direction": direction, "tip bearing": round(tip_dir, 3)})
+    cell(f"{row} client arrow filled in the host's shade 0, its base edge in shade 2",
+         m.get("arrowColours") == shades(0, 0) and m.get("rimColours") == shades(0, 2),
+         [shades(0, 0), shades(0, 2)], [m.get("arrowColours"), m.get("rimColours")])
+    name = m.get("name") or {}
+    size = name.get("size") if isinstance(name.get("size"), list) and len(name.get("size")) == 2 else [0, 0]
+    at = name.get("at") if isinstance(name.get("at"), list) and len(name.get("at")) == 2 else None
+    box = [at[0], at[1], at[0] + size[0], at[1] + size[1]] if at else None
+    cols = name.get("colours") or []
+    cell(f"{row} client name {NAMES[0]} in the host's shades", name.get("text") == NAMES[0] and bool(cols)
+         and set(cols) <= set(SHADES[0]), [NAMES[0], f"a non-empty subset of {sorted(set(SHADES[0]))}"],
+         [name.get("text"), cols])
+    cell(f"{row} client name inside the globe area", bool(box) and size[0] > 0 and inside(box, g, 0),
+         f"inside {g}", box)
+    if box:
+        d_name = math.hypot((box[0] + box[2]) / 2.0 - cx, (box[1] + box[3]) / 2.0 - cy)
+        cell(f"{row} client name on the centre's side of the arrow's base", d_name < d_base,
+             f"nearer the centre than {round(d_base, 3)}", round(d_name, 3))
+    cell(f"{row} client name's box clear of the arrow's box", bool(box) and size[0] > 0
+         and not boxes_overlap(box, arrow), "no overlap", {"name": box, "arrow": [round(c, 2) for c in arrow]})
+
+
+def edge_ready(row):
+    """Both machines on the geoscape, the host's mouse on the front point. The host's mapping there, or None."""
+    if not cell(f"{row} precondition: both machines on the geoscape",
+                wait_top(HOST, "GeoscapeState", 5.0) and wait_top(CLIENT, "GeoscapeState", 5.0), "GeoscapeState",
+                [stack(HOST), stack(CLIENT)]):
+        return None
+    return host_on_front(row)
+
+
+def row_edge_far():
+    own = edge_ready("edge_far")
+    if own is None:
+        return
+    r, v = set_view(CLIENT, own["lon"] + FAR_TURN, -own["lat"])
+    if not cell("edge_far client precondition: the host's point on the far side of the client's globe",
+                bool(v) and behind(v, own["lon"], own["lat"]), "pointBack true", {"globe_point": r, "view": v}):
+        return
+    for z in EDGE_ZOOMS:
+        while True:
+            zs = zoom_to(CLIENT, z)
+            v = view_of(marks(CLIENT))
+            ux, uy = line_of(v, *project(v, own["lon"], own["lat"])[1]) if v else (0.0, -1.0)
+            if not v or not beside_fits(v, ux, uy) or z >= ZOOM_MAX:
+                break
+            print(f"CANDIDATE edge_far zoom {z} -> {z + 1}: the arrow beside the globe fits at zoom {z}", flush=True)
+            z += 1
+        row = f"edge_far zoom {z}"
+        t0 = time.time()
+        if not cell(f"{row} client precondition: zoom {z}, the arrow beside the globe not wholly inside its globe area",
+                    bool(v) and v.get("zoom") == z and not beside_fits(v, ux, uy), f"zoom {z}, does not fit",
+                    {"zooms": zs, "view": v}):
+            continue
+        p, secs = watch_marks(CLIENT, 0, drawn_since(t0, "edge"))
+        m, v = seat_marks(p, 0), view_of(p)
+        print(f"EVIDENCE {row} client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+        edge_cells(row, m, v, ux, uy)
+        shot(CLIENT, f"edge-far-z{z}")
+
+
+def row_edge_near(row, deg, at_border, shot_name=None):
+    own = edge_ready(row)
+    if own is None:
+        return
+    zs = zoom_to(CLIENT, ZOOM_MAX)
+    v0 = view_of(marks(CLIENT))
+    if not cell(f"{row} client precondition: zoom {ZOOM_MAX}", v0.get("zoom") == ZOOM_MAX, ZOOM_MAX, zs):
+        return
+    g = v0.get("globe") or {}
+    away = NEAR_AWAY * g.get("w", 0)
+    cl, ct = view_for(own["lon"], own["lat"], v0["radius"], away * math.cos(math.radians(deg)),
+                      away * math.sin(math.radians(deg)))
+    r, v = set_view(CLIENT, cl, ct)
+    t0 = time.time()
+    (sx, sy), (ex, ey) = project(v, own["lon"], own["lat"]) if v else ((0, 0), (0.0, 0.0))
+    out = not (g.get("x", 0) <= sx < g.get("x", 0) + g.get("w", 0) and g.get("y", 0) <= sy < g.get("y", 0) + g.get("h", 0))
+    if not cell(f"{row} client precondition: the host's point on its visible side, its spot outside the globe area",
+                bool(v) and not behind(v, own["lon"], own["lat"]) and out, "visible side, outside",
+                {"globe_point": r, "view": v, "spot": [sx, sy], "exact": [ex, ey]}):
+        return
+    ux, uy = line_of(v, ex, ey)
+    p, secs = watch_marks(CLIENT, 0, drawn_since(t0, "edge"))
+    m, v = seat_marks(p, 0), view_of(p)
+    print(f"EVIDENCE {row} client after {secs}s (spot {[sx, sy]}, exact {[ex, ey]}): {json.dumps(p, sort_keys=True)}",
+          flush=True)
+    edge_cells(row, m, v, ux, uy, at_border)
+    if shot_name:
+        shot(CLIENT, shot_name)
+
+
 HOST = CLIENT = None
 
 
@@ -923,6 +1128,9 @@ def main():
             row_hotkey()
             row_popup()
             row_pick()
+            row_edge_far()
+            row_edge_near("edge_near", NEAR_DEG, True, "edge-near")
+            row_edge_near("edge_corner", CORNER_DEG, False)
     finally:
         shutdown_clients(HOST, CLIENT)
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)

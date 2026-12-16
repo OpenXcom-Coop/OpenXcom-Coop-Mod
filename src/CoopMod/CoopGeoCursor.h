@@ -77,16 +77,22 @@ typedef std::bitset<256> Colours;
 /// What this machine drew for a partner seat's cursor in one frame of its globe screens.
 struct Drawn
 {
-	enum Kind { DRAWN_NONE = 0, DRAWN_POINT, DRAWN_FAR_SIDE, DRAWN_OFF_PLANET };
+	/// DRAWN_EDGE: the point is out of view (on the far side with no room for the arrow beside the globe, or on this
+	/// side outside the globe area), so an arrow just inside the globe area's border points out toward it.
+	enum Kind { DRAWN_NONE = 0, DRAWN_POINT, DRAWN_FAR_SIDE, DRAWN_OFF_PLANET, DRAWN_EDGE };
 	Kind kind = DRAWN_NONE;
 	Screen screen = SCREEN_NONE;   ///< the partner's globe screen
-	int x = 0;                     ///< the point: the spot; the far side: the arrow's tip, rounded; off the planet: the arrow's top-left
+	int x = 0;                     ///< the point: the spot; the far side and the edge: the arrow's tip, rounded; off the planet: the arrow's top-left
 	int y = 0;
-	double tipX = 0.0;             ///< the far side: the arrow's tip
+	double tipX = 0.0;             ///< the far side and the edge: the arrow's tip
 	double tipY = 0.0;
-	double direction = 0.0;        ///< the far side: from the globe's centre toward the point's projection, degrees clockwise from the screen's right
-	double circleNm = 0.0;         ///< the point: the circle's radius in nautical miles
-	int circlePixels = 0;          ///< the point: the circle's pixels drawn
+	double baseAX = 0.0;           ///< the far side and the edge: the two ends of the arrow's base
+	double baseAY = 0.0;
+	double baseBX = 0.0;
+	double baseBY = 0.0;
+	double direction = 0.0;        ///< the far side and the edge: from the globe's centre toward the point's projection, degrees clockwise from the screen's right
+	double circleNm = 0.0;         ///< the point and the edge on this side: the circle's radius in nautical miles
+	int circlePixels = 0;          ///< the point and the edge on this side: the circle's pixels drawn
 	std::string name;              ///< the name drawn, empty for none
 	int nameX = 0;                 ///< its top-left
 	int nameY = 0;

@@ -282,6 +282,10 @@ void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cu
 	drawn.kind = CoopGeoCursor::Drawn::DRAWN_FAR_SIDE;
 	drawn.tipX = tipX;
 	drawn.tipY = tipY;
+	drawn.baseAX = ax;
+	drawn.baseAY = ay;
+	drawn.baseBX = bx;
+	drawn.baseBY = by;
 	drawn.x = roundToPixel(tipX);
 	drawn.y = roundToPixel(tipY);
 	drawn.direction = std::atan2(uy, ux) * 180.0 / M_PI;

@@ -145,6 +145,7 @@ const char *kindName(Drawn::Kind kind)
 	case Drawn::DRAWN_POINT: return "point";
 	case Drawn::DRAWN_FAR_SIDE: return "far";
 	case Drawn::DRAWN_OFF_PLANET: return "off";
+	case Drawn::DRAWN_EDGE: return "edge";
 	default: return "none";
 	}
 }
@@ -371,10 +372,11 @@ void setDrawn(int seat, const Drawn &drawn)
  * @param game The game.
  * @return localSeat; view (while a geoscape is on the stack: the projection's centre on the screen, the planet's
  * radius in pixels, the longitude and latitude at the centre in radians, the zoom, the globe and side panel rects);
- * seats (per seat other than this machine's: drawn none, point, far or off; the partner's screen; ageMs since that
- * frame; the point's spot, the far arrow's tip or the off-planet arrow's top-left; the far arrow's exact tip and
- * direction in degrees clockwise from the screen's right; the circle's radius in nm, pixels and colours; the colours of
- * the point, the arrow and the far arrow's base edge; the name's text, top-left, size and colours); top.
+ * seats (per seat other than this machine's: drawn none, point, far, off or edge; the partner's screen; ageMs since
+ * that frame; the point's spot, the far or edge arrow's tip or the off-planet arrow's top-left; the far or edge arrow's
+ * exact tip, the two ends of its base and its direction in degrees clockwise from the screen's right; the circle's
+ * radius in nm, pixels and colours; the colours of the point, the arrow and the far or edge arrow's base edge; the
+ * name's text, top-left, size and colours); top.
  */
 Json::Value drawProbe(Game *game)
 {
@@ -413,6 +415,10 @@ Json::Value drawProbe(Game *game)
 			s["screen"] = screenName(d.screen);
 			s["at"] = pair(d.x, d.y);
 			s["tip"] = pair(d.tipX, d.tipY);
+			Json::Value base(Json::arrayValue);
+			base.append(pair(d.baseAX, d.baseAY));
+			base.append(pair(d.baseBX, d.baseBY));
+			s["base"] = base;
 			s["direction"] = d.direction;
 			Json::Value circle(Json::objectValue);
 			circle["nm"] = d.circleNm;

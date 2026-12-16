@@ -13811,8 +13811,9 @@ bool TestServer::executeGeoCursors(const std::string& cmd, const Json::Value& re
 /**
  * Partner geoscape cursor drawing hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  geo_cursor_marks  read-only: what this machine drew for each partner seat's cursor in the last frame of its globe
- *                    screens (none, the point with its circle, the far-side arrow or the off-planet arrow; where; the
- *                    name; the palette positions of each element), with the globe's view it was drawn from.
+ *                    screens (none, the point with its circle, the far-side arrow, the off-planet arrow or the arrow at
+ *                    the globe area's edge; where; the name; the palette positions of each element), with the globe's
+ *                    view it was drawn from.
  * Returns true if @a cmd was ours.
  */
 bool TestServer::executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
