@@ -190,7 +190,7 @@ void CoopSiteWatchState::follow()
 	if (host.step == CoopSharedStart::PLACEMENT_NAMING)
 	{
 		setHover(true, host.lon, host.lat);
-		_game->pushState(new CoopBaseNameWatchState());
+		_game->pushState(new CoopBaseNameWatchState(this));
 		return;
 	}
 	CoopGeoCursor::Snapshot cursor;
@@ -366,6 +366,20 @@ void CoopSiteWatchState::btnDisconnectClick(Action *)
 }
 
 /**
+ * Hands a mouse action to the Disconnect button alone, as if this screen were on top: the base name pop-up over this
+ * screen takes no input of its own, but the second player can still leave.
+ * @param action Pointer to an action.
+ */
+void CoopSiteWatchState::handleDisconnect(Action *action)
+{
+	const Uint8 type = action->getDetails()->type;
+	if (type == SDL_MOUSEBUTTONDOWN || type == SDL_MOUSEBUTTONUP || type == SDL_MOUSEMOTION)
+	{
+		_btnDisconnect->handle(action, this);
+	}
+}
+
+/**
  * Moves the controls when the screen size changes, as the site pick does: the strip stays at the top.
  * @param dX delta of X;
  * @param dY delta of Y;
@@ -385,8 +399,9 @@ void CoopSiteWatchState::resize(int &dX, int &dY)
 /**
  * Creates the pop-up as the host's base name pop-up (BaseNameState) is laid out, without its OK button, the field
  * showing the host's name so far.
+ * @param watch The watch screen under the pop-up, whose Disconnect stays usable.
  */
-CoopBaseNameWatchState::CoopBaseNameWatchState()
+CoopBaseNameWatchState::CoopBaseNameWatchState(CoopSiteWatchState *watch) : _watch(watch)
 {
 	_screen = false;
 
@@ -442,11 +457,13 @@ void CoopBaseNameWatchState::think()
 }
 
 /**
- * Takes no input: a click or a key here changes nothing, only the host names the base.
+ * Takes no input of its own: a click or a key here changes nothing, only the host names the base. A click on the
+ * strip's Disconnect under the pop-up still leaves the session.
  * @param action Pointer to an action.
  */
-void CoopBaseNameWatchState::handle(Action *)
+void CoopBaseNameWatchState::handle(Action *action)
 {
+	_watch->handleDisconnect(action);
 }
 
 }
