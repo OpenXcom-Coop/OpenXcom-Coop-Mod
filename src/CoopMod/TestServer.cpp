@@ -11125,7 +11125,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// READ-ONLY test command - the raw Options globals on THIS machine for each
 		// id in {ids:[...]}, independent of the synced table (so a test has a negative control and the
-		// per-player controls are readable). Reply {ok, values:{id: bool|int|string|null (unknown id)}}.
+		// per-player controls are readable). Reply {ok, values:{id: bool|int|string|null (unknown id)}}; a key option
+		// reads as its SDLKey number.
 		Json::Value valsOV(Json::objectValue);
 		const Json::Value& idsOV = req["ids"];
 		for (Json::ArrayIndex iOV = 0; iOV < idsOV.size(); ++iOV)
@@ -11140,6 +11141,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				valsOV[idOV] = *infoOV->asInt();
 			else if (infoOV && infoOV->type() == OPTION_STRING)
 				valsOV[idOV] = *infoOV->asString();
+			else if (infoOV && infoOV->type() == OPTION_KEY)
+				valsOV[idOV] = (int)*infoOV->asKey();
 			else
 				valsOV[idOV] = Json::Value(Json::nullValue);
 		}

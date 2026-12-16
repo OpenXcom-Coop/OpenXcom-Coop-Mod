@@ -41,8 +41,11 @@ Rows:
   3 base          both open HostBase's soldier list (PAL_BASESCAPE).
   4 inventory     both open the soldier inventory from it (PAL_BATTLESCAPE). pointer: the client's mouse moves on its
                   inventory (test_base_partner_pointer.move) and the host draws the client's pointer in 208-211 with
-                  the name within 208-212; then the host's mouse, read on the client: 48-51, name within 48-52. Then
-                  both close their screens with their OK.
+                  the name within 208-212; then the host's mouse, read on the client: 48-51, name within 48-52.
+                  pointer_hidden: the client turns its "Show Other Players' Cursors" option off (the harness option
+                  setter): within POLL_S it draws neither the host's pointer nor its name while it still hears the
+                  host's pointer (fresh, on); turned on again it draws the pointer at the same spot. Then both close
+                  their screens with their OK.
   5 graphs_pedia  both open the Graphs (PAL_GRAPHS), a craft article (STR_SKYRANGER, PAL_UFOPAEDIA) and an item
                   article (STR_PISTOL, PAL_BATTLEPEDIA), each closed before the next.
   6 partner_left  back on the geoscape, the client leaves through disconnect_to_menu (the in-game "abandon to main
@@ -74,6 +77,8 @@ SPEED_IDS = ["_btn5Secs", "_btn1Min", "_btn5Mins", "_btn30Mins", "_btn1Hour", "_
 CLIENT_SPEED = 2  # 5 Mins; must not be the host's own speed button (else the next one)
 GRAPHS_MARK = 6 + 2  # peer_marks order: six speed buttons, then Intercept, Bases, Graphs, Ufopaedia, Options, Funding
 BUSY_MS = 1000   # a partner whose last time packet is older than this is busy (its speed mark turns yellow)
+SHOW_OPT = "coopShowPartnerCursors"  # this machine's "Show Other Players' Cursors" option, default on
+STALE_MS = 3000  # a partner pointer not heard for this long is hidden whatever the option says
 
 # the game's cursor colour per palette outside a session (Mod.cpp: GEOSCAPE_CURSOR ... BATTLESCAPE_CURSOR)
 STANDARD = {"PAL_GEOSCAPE": 252, "PAL_BASESCAPE": 252, "PAL_GRAPHS": 252, "PAL_UFOPAEDIA": 252,
@@ -312,6 +317,54 @@ def row_pointer(mover, obs):
          f"name {d.get('name')!r} in a non-empty subset of {allowed}", d.get("namePositions"))
 
 
+def show_option(gc, value):
+    """Sets gc's SHOW_OPT through the harness option setter. The reply."""
+    try:
+        return gc.cmd({"cmd": "set_option", "name": SHOW_OPT, "value": value})
+    except Exception as e:  # a dead socket is evidence, not a test error
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def watch_drawn(gc, pred, timeout=POLL_S):
+    """gc's partner overlay draw record until pred holds, at most `timeout`. (record, seconds)"""
+    t0 = time.time()
+    while True:
+        d = partner_pointer.drawn(gc)
+        if pred(d) or time.time() - t0 >= timeout:
+            return d, round(time.time() - t0, 2)
+        time.sleep(0.05)
+
+
+def row_pointer_hidden(mover, obs):
+    """obs turns its option off: it draws neither mover's pointer nor its name while it still hears mover's pointer;
+    turned on again, it draws the pointer at the same spot."""
+    row = f"pointer_hidden {mover.name}"
+    at = partner_pointer.at(obs, POINTER_AT[mover.name])
+    shown = lambda d: d.get("ptr") is True and [d.get("x"), d.get("y")] == at  # noqa: E731
+    d, secs = watch_drawn(obs, shown)
+    if not cell(f"{row} {obs.name} precondition: draws the {mover.name}'s pointer at {at}", shown(d),
+                f"ptr true at {at}", f"ptr {d.get('ptr')} at {[d.get('x'), d.get('y')]}"):
+        return
+    r = show_option(obs, False)
+    print(f"EVIDENCE {row} {obs.name} set_option {SHOW_OPT} false: {r}", flush=True)
+    cell(f"{row} {obs.name} turns its option off through the option setter",
+         r.get("ok") is True and r.get("value") is False, "ok, value false", r)
+    d, secs = watch_drawn(obs, lambda d: d.get("ptr") is False and d.get("nameShown") is False)
+    peer = (partner_pointer.equip(obs).get("presence") or {}).get("peer") or {}
+    print(f"EVIDENCE {row} {obs.name} after {secs}s: drawn {d}; peer {peer}", flush=True)
+    cell(f"{row} {obs.name} draws neither the {mover.name}'s pointer nor its name with its option off",
+         d.get("ptr") is False and d.get("nameShown") is False, "ptr false, nameShown false",
+         [d.get("ptr"), d.get("nameShown")])
+    cell(f"{row} {obs.name} still hears the {mover.name}'s pointer", peer.get("seat") == SEAT[mover.name]
+         and peer.get("on") is True and isinstance(peer.get("ageMs"), int) and 0 <= peer["ageMs"] < STALE_MS,
+         f"seat {SEAT[mover.name]}, on, age under {STALE_MS} ms", [peer.get("seat"), peer.get("on"), peer.get("ageMs")])
+    r = show_option(obs, True)
+    d, secs = watch_drawn(obs, shown)
+    print(f"EVIDENCE {row} {obs.name} option on {r}; after {secs}s: drawn {d}", flush=True)
+    cell(f"{row} {obs.name} draws the {mover.name}'s pointer again with its option on", shown(d), f"ptr true at {at}",
+         f"ptr {d.get('ptr')} at {[d.get('x'), d.get('y')]}")
+
+
 def row_main_menu(host):
     shown = wait_top(host, "MainMenuState")
     if not cell("main_menu host precondition: main menu", shown, "MainMenuState on top", stack(host)):
@@ -338,6 +391,7 @@ def row_base_and_inventory(host, client):
                 seat_cells("inventory", gc, "PAL_BATTLESCAPE")
             row_pointer(client, host)
             row_pointer(host, client)
+            row_pointer_hidden(host, client)
         for gc in (host, client):
             if "InventoryState" in stack(gc):
                 r = gc.cmd({"cmd": "battle_inventory", "action": "ok"})

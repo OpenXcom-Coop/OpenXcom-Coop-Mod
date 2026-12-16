@@ -55,6 +55,14 @@ the geoscape palette: the host's shades 0-4 are 7, 7, 8, 8, 8, the client's 245-
   back          the client's view as in `views`; the client's mouse over a planet point on the host's visible side
                 (the client's globe centre + BACK_AT, same precondition on the host): the host draws `point` in the
                 client's shades, the circle and "ClientPlayer".
+  hide          the client's mouse still on that point, the host turns its "Show Other Players' Cursors" option off
+                (the harness option setter, SHOW_OPT): within RECV_S the host draws `none` for seat 1 in a fresh frame,
+                while both machines keep sending their own cursor (each sent count rises within KEEPALIVE_S) and the
+                host still receives seat 1's snapshot over the planet.
+  hotkey        the key that flips the option is H (option_values KEY_OPT). The host presses H three times on its
+                geoscape (inject_input; precondition: the geoscape on top, it has no text field): the option reads on,
+                off, on; within RECV_S the host draws seat 1's point again, nothing, the point again; after each press
+                the host's options file keeps the new value.
   popup         the host's mouse over the front point again, then the client opens the interception window (a real
                 INTERCEPT click; it changes nothing in the world): the client still draws `point` under it, in a frame
                 newer than FRESH_MS.
@@ -70,6 +78,7 @@ Run:  python tools/coop_test/test_geoscape_cursors.py
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -110,6 +119,10 @@ OFF_NAME = (10, 4)        # the off-planet name from the arrow's top-left
 POS_EPS = 1.0
 DIR_EPS = 3.0
 FRESH_MS = 500
+SHOW_OPT = "coopShowPartnerCursors"  # this machine's "Show Other Players' Cursors" option, default on
+KEY_OPT = "keyPartnerCursors"        # the key that flips it
+SYM_H = 104                          # SDLK_h, that key's default
+KEEPALIVE_S = 2.0                    # an unchanged snapshot is re-sent once a second: a sent count rises within this
 SHOTS = os.environ.get("OXC_SHOT_EVIDENCE")
 
 FAILS = []
@@ -680,8 +693,127 @@ def row_back():
     if there is None:
         return
     own = there.get("own") or {}
+    STATE["back_own"] = own
     p, secs = watch_marks(HOST, 1, point_at(own))
     point_cells("back", HOST, 1, own, p, secs)
+
+
+def show_option(gc, value=None):
+    """gc's live SHOW_OPT through the harness option setter: a pure read without value. The reply."""
+    req = {"cmd": "set_option", "name": SHOW_OPT}
+    if value is not None:
+        req["value"] = value
+    try:
+        return gc.cmd(req)
+    except Exception as e:  # a dead socket is evidence, not a test error
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def kept_option(gc):
+    """SHOW_OPT as gc's options file keeps it ('true' / 'false'), None when the file has no such line."""
+    try:
+        with open(os.path.join(gc.user_dir, "options.cfg"), encoding="utf-8") as f:
+            m = re.search(r"^\s*%s:\s*(\S+)\s*$" % SHOW_OPT, f.read(), re.M)
+    except OSError as e:
+        return f"<{type(e).__name__}: {e}>"
+    return m.group(1) if m else None
+
+
+def wait_option(gc, want, timeout=RECV_S):
+    """gc's live SHOW_OPT read until it is `want`, at most `timeout`. (the last reply, seconds)"""
+    t0 = time.time()
+    while True:
+        r = show_option(gc)
+        if r.get("value") is want or time.time() - t0 >= timeout:
+            return r, round(time.time() - t0, 3)
+        time.sleep(0.02)
+
+
+def sent_after(gc, s0, timeout=KEEPALIVE_S):
+    """gc's geo_cursors sent count once it is above s0, at most `timeout`."""
+    t0 = time.time()
+    while True:
+        s = num(probe(gc), "sent")
+        if s > s0 or time.time() - t0 >= timeout:
+            return s
+        time.sleep(0.05)
+
+
+def drawn_none(m, v):
+    return m.get("drawn") == "none" and fresh(m)
+
+
+def row_hide():
+    own = STATE.get("back_own")
+    if not cell("hide precondition: the back row found the client's point", own is not None, "a point", own):
+        return
+    p, secs = watch_marks(HOST, 1, lambda m, v: point_at(own)(m, v) and fresh(m))
+    m = seat_marks(p, 1)
+    if not cell("hide host precondition: draws seat 1's point now", m.get("drawn") == "point" and fresh(m),
+                "drawn point, fresh", [m.get("drawn"), m.get("ageMs"), secs]):
+        return
+    s_host, s_client = num(probe(HOST), "sent"), num(probe(CLIENT), "sent")
+    r = show_option(HOST, False)
+    print(f"EVIDENCE hide host set_option {SHOW_OPT} false: {r}", flush=True)
+    cell("hide host turns its option off through the option setter", r.get("ok") is True and r.get("value") is False,
+         "ok, value false", r)
+    p, secs = watch_marks(HOST, 1, drawn_none)
+    m = seat_marks(p, 1)
+    print(f"EVIDENCE hide host after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell(f"hide host draws nothing for seat 1 within {RECV_S} s of the option off", drawn_none(m, None),
+         "drawn none in a fresh frame", [m.get("drawn"), m.get("ageMs"), secs])
+    sc, sh = sent_after(CLIENT, s_client), sent_after(HOST, s_host)
+    hp = probe(HOST)
+    snap, age = partner(hp, 1)
+    m = seat_marks(marks(HOST), 1)
+    print(f"EVIDENCE hide sent client {s_client} -> {sc}, host {s_host} -> {sh}; host after: "
+          f"{json.dumps(hp, sort_keys=True)}", flush=True)
+    cell("hide client keeps sending its cursor", sc > s_client, f"sent rises from {s_client}", sc)
+    cell("hide host keeps sending its own cursor", sh > s_host, f"sent rises from {s_host}", sh)
+    cell("hide host still receives seat 1's cursor over the planet", snap.get("on") is True
+         and snap.get("planet") is True and isinstance(age, int) and age < MAX_AGE_MS,
+         f"on, planet, age under {MAX_AGE_MS} ms", [snap.get("on"), snap.get("planet"), age])
+    cell("hide host still draws nothing for seat 1", drawn_none(m, None), "drawn none in a fresh frame",
+         [m.get("drawn"), m.get("ageMs")])
+
+
+def row_hotkey():
+    own = STATE.get("back_own")
+    if not cell("hotkey precondition: the back row found the client's point", own is not None, "a point", own):
+        return
+    try:
+        key = (HOST.cmd({"cmd": "option_values", "ids": [KEY_OPT]}).get("values") or {}).get(KEY_OPT)
+    except Exception as e:
+        key = f"{type(e).__name__}: {e}"
+    cell("hotkey host's key to show or hide other players' cursors is H", key == SYM_H, SYM_H, key)
+    for n, want in enumerate((True, False, True), 1):
+        top = (stack(HOST) or [""])[-1]
+        if not cell(f"hotkey press {n} host precondition: its geoscape on top (no text field)", "GeoscapeState" in top,
+                    "GeoscapeState", stack(HOST)):
+            break
+        r = HOST.cmd({"cmd": "inject_input", "kind": "key", "key": SYM_H, "mod": "none"})
+        got, secs = wait_option(HOST, want)
+        print(f"EVIDENCE hotkey press {n}: inject {r}; option after {secs}s {got}", flush=True)
+        word = "on" if want else "off"
+        cell(f"hotkey press {n} host's option reads {word}", got.get("value") is want, want, got.get("value"))
+        if want:
+            p, secs = watch_marks(HOST, 1, lambda m, v: point_at(own)(m, v) and fresh(m))
+        else:
+            p, secs = watch_marks(HOST, 1, drawn_none)
+        m = seat_marks(p, 1)
+        print(f"EVIDENCE hotkey press {n} host after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+        if want:
+            cell(f"hotkey press {n} host draws seat 1's point again within {RECV_S} s",
+                 point_at(own)(m, view_of(p)) and fresh(m), "drawn point at the client's spot, fresh",
+                 [m.get("drawn"), m.get("at"), m.get("ageMs"), secs])
+        else:
+            cell(f"hotkey press {n} host draws nothing for seat 1 within {RECV_S} s", drawn_none(m, None),
+                 "drawn none in a fresh frame", [m.get("drawn"), m.get("ageMs"), secs])
+        kept = kept_option(HOST)
+        cell(f"hotkey press {n} host's options file keeps {word}", kept == ("true" if want else "false"),
+             f"{SHOW_OPT}: {'true' if want else 'false'}", kept)
+    if show_option(HOST).get("value") is False:  # a row that ended early leaves the cursors shown for the later rows
+        print(f"EVIDENCE hotkey host option back on: {show_option(HOST, True)}", flush=True)
 
 
 def host_on_front(row):
@@ -787,6 +919,8 @@ def main():
             row_far()
             row_off()
             row_back()
+            row_hide()
+            row_hotkey()
             row_popup()
             row_pick()
     finally:
