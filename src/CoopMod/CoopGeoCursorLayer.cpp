@@ -249,8 +249,9 @@ void CoopGeoCursorLayer::drawPoint(int seat, const CoopGeoCursor::Snapshot &curs
  * points at the globe's centre, along the line from the centre toward the point's projection (straight up when the
  * projection is the centre). Its tip is FAR_GAP outside the globe's edge, it is FAR_LENGTH long and twice
  * FAR_HALF_WIDTH wide at its base, filled in shade 0 with the base edge in shade 2. The name sits FAR_NAME_GAP beyond
- * the base, beside the arrow when the direction is mostly sideways and above or below it otherwise; where that is not
- * inside the globe area it is centred FAR_NAME_INSIDE inside the globe's edge on the same line.
+ * the base, beside the arrow when the direction is mostly sideways and above or below it otherwise. Where that is not
+ * inside the globe area it sits FAR_NAME_GAP past the tip on the globe's side instead, so it never covers the arrow.
+ * An arrow that is not wholly inside the globe area keeps its name centred FAR_NAME_INSIDE inside the globe's edge.
  */
 void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
 {
@@ -304,23 +305,41 @@ void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cu
 
 	int w, h;
 	prepareName(seat, connectionTCP::seatName(seat), shades, &w, &h);
-	const double beyond = radius + FAR_GAP + FAR_LENGTH + FAR_NAME_GAP;
-	double tx, ty;
-	if (std::fabs(ux) >= std::fabs(uy))
+	const bool sideways = std::fabs(ux) >= std::fabs(uy);
+	// the name's near end (sideways) or near edge at `dist` from the centre on the arrow's line, on the side away from
+	// the centre (outward) or toward it, centred on the line
+	auto place = [&](double dist, bool outward, int *nx, int *ny)
 	{
-		tx = ux > 0 ? cx + beyond * ux : cx + beyond * ux - w;
-		ty = cy + beyond * uy - h / 2.0;
-	}
-	else
-	{
-		tx = cx + beyond * ux - w / 2.0;
-		ty = uy > 0 ? cy + beyond * uy : cy + beyond * uy - h;
-	}
-	int nx = roundToPixel(tx), ny = roundToPixel(ty);
+		const double lx = cx + dist * ux, ly = cy + dist * uy;
+		double tx, ty;
+		if (sideways)
+		{
+			tx = (ux > 0) == outward ? lx : lx - w;
+			ty = ly - h / 2.0;
+		}
+		else
+		{
+			tx = lx - w / 2.0;
+			ty = (uy > 0) == outward ? ly : ly - h;
+		}
+		*nx = roundToPixel(tx);
+		*ny = roundToPixel(ty);
+	};
+	int nx, ny;
+	place(radius + FAR_GAP + FAR_LENGTH + FAR_NAME_GAP, true, &nx, &ny);
 	if (nx < clip.x || ny < clip.y || nx + w > clip.x + clip.w || ny + h > clip.y + clip.h)
 	{
-		nx = roundToPixel(cx + (radius - FAR_NAME_INSIDE) * ux - w / 2.0);
-		ny = roundToPixel(cy + (radius - FAR_NAME_INSIDE) * uy - h / 2.0);
+		const bool arrowInside = std::min({ tipX, ax, bx }) >= clip.x && std::max({ tipX, ax, bx }) <= clip.x + clip.w
+			&& std::min({ tipY, ay, by }) >= clip.y && std::max({ tipY, ay, by }) <= clip.y + clip.h;
+		if (arrowInside)
+		{
+			place(radius + FAR_GAP - FAR_NAME_GAP, false, &nx, &ny);
+		}
+		else
+		{
+			nx = roundToPixel(cx + (radius - FAR_NAME_INSIDE) * ux - w / 2.0);
+			ny = roundToPixel(cy + (radius - FAR_NAME_INSIDE) * uy - h / 2.0);
+		}
 	}
 	drawName(seat, nx, ny, clip, drawn);
 }

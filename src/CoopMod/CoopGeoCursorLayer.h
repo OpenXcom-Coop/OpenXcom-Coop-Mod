@@ -41,7 +41,7 @@ class CoopPlayerText;
  *   0), a circle around it on the planet (shade 1, along the path of a base's radar circle) and the name at the spot
  *   + (5, -4);
  * - over the planet on the far side: a filled triangle in the space beside the globe that points at the globe's centre
- *   from the direction of the point (shade 0, its base edge shade 2), the name beyond its base;
+ *   from the direction of the point (shade 0, its base edge shade 2), the name beyond its base, else past its tip;
  * - off the planet: the game's cursor arrow (shades 0 to 3) at the same place in the same region, the side panel or
  *   the globe area, and the name at its top-left + (10, 4).
  * Names are the player's name in the small font, glyph value v in shade v - 1. The marks on the planet stay inside the
@@ -56,7 +56,8 @@ private:
 	static const int CIRCLE_SEGMENTS = 48;
 	/// The far-side arrow: its tip this far outside the globe's edge, its length and half its base's width.
 	static constexpr double FAR_GAP = 2.5, FAR_LENGTH = 7.0, FAR_HALF_WIDTH = 4.0;
-	/// The far-side arrow's name: this far beyond the arrow's base, else centred this far inside the globe's edge.
+	/// The far-side arrow's name: this far beyond the arrow's base, else this far past its tip on the globe's side; for
+	/// an arrow not wholly inside the globe area, centred this far inside the globe's edge.
 	static constexpr double FAR_NAME_GAP = 3.0, FAR_NAME_INSIDE = 14.0;
 	/// The name's offset from the point's spot, and from the off-planet arrow's top-left.
 	static const int POINT_NAME_DX = 5, POINT_NAME_DY = -4, ARROW_NAME_DX = 10, ARROW_NAME_DY = 4;
