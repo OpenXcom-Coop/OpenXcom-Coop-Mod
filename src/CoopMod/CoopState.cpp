@@ -38,6 +38,7 @@
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
 #include "CoopState.h"
+#include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateResearchModeWarningState.h"
@@ -744,7 +745,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -769,7 +770,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText("The server is full.\nMaximum allowed is 2 players.");
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -789,7 +790,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 	}
 
 	if (state == 20)
@@ -860,7 +861,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::_coopGamemode = 0;
 		_game->getCoopMod()->disconnectTCP();
 
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -875,7 +876,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::_coopGamemode = 0;
 		_game->getCoopMod()->disconnectTCP();
 
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 	}
 
 	// kick player
