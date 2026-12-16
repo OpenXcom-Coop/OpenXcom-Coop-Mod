@@ -84,8 +84,24 @@ after the client's view or zoom changed, with the host's mouse back on the front
                 its spot outside the globe area): the same cells, the line from the centre toward the spot.
   edge_corner   the same at CORNER_DEG, a line that leaves the globe area near its bottom-right corner: `edge`, the
                 direction, the colours, the arrow and the name inside the globe area, the name clear of the arrow.
+An off-planet cursor in the globe area whose spot lands over the receiver's globe moves straight out on the line from
+the globe's centre through the spot: its top-left (the arrow's tip) to TIP_GAP outside the globe's edge, or, where the
+whole 9 x 13 arrow is not inside the globe area there, as far out on that line as the arrow stays inside the globe area
+with EDGE_SPARE px clear of its border. The host goes back to its starting zoom with its mouse in space at the globe
+area's top-left + OFF_PUSH_AT (precondition: its own mapping is region `globe` off the planet). Each row reads a frame
+drawn after the client's zoom changed:
+  off_no_push   the client at the host's zoom (precondition: the spot outside the client's disc): `off`, the arrow's
+                top-left at the client's globe area + the host's fractions (within 1 px), shades 0-3, the name at the
+                arrow + (10, 4).
+  off_push_rim  the client at PUSH_RIM_ZOOM (precondition: the spot inside its disc, the moved arrow inside its globe
+                area): `off`, the tip at the radius + TIP_GAP from the centre (within 1 px), its bearing from the centre
+                the spot's (within EDGE_DIR_EPS degrees), shades 0-3, the name at the arrow + (10, 4).
+  off_push_edge the client at ZOOM_MAX (precondition: the spot inside its disc, the moved arrow not inside its globe
+                area): `off`, the whole arrow inside the globe area by EDGE_SPARE px, the tip on the line (within 1 px)
+                and EDGE_SPARE to EDGE_SPARE + 1 px from the border the line leaves through, shades 0-3, the name at the
+                arrow + (10, 4).
 OXC_SHOT_EVIDENCE (a folder), when set, gets the client's screen at the front, far and off rows, at edge_far for
-each zoom and at edge_near.
+each zoom, at edge_near, off_push_rim and off_push_edge.
 Every row runs after a failure. A precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_geoscape_cursors.py
@@ -147,6 +163,11 @@ NEAR_AWAY = 1.5             # the near point's spot, in globe-area widths from t
 NEAR_DEG = 8.0              # a mostly sideways line, clockwise from the screen's right
 CORNER_DEG = 40.0           # a line that leaves the globe area near its bottom-right corner (the corner of a 256 x 200
                             # globe area is at 38)
+OFF_PUSH_AT = (45, 36)      # from the globe area's top-left, on SPACE_AT's line nearer the globe: in the host's space at
+                            # its starting zoom (radius 90), inside the client's disc from zoom 1 (SPACE_AT is inside it
+                            # only from zoom 2, where the arrow moved past the globe's edge is off the screen)
+PUSH_RIM_ZOOM = 1           # the spot inside the client's disc, the arrow moved past the globe's edge inside the area
+ARROW_W, ARROW_H = 9, 13    # the off-planet arrow's pixels from its top-left
 SHOTS = os.environ.get("OXC_SHOT_EVIDENCE")
 
 FAILS = []
@@ -578,6 +599,7 @@ def row_views():
     zs = zoom_to(HOST, z)
     hv1, cv = view_of(marks(HOST)), view_of(marks(CLIENT))
     STATE["client_view"] = (lon, lat)
+    STATE["start_zoom"] = hv["zoom"]
     print(f"EVIDENCE views host before {json.dumps(hv, sort_keys=True)}; host zooms {zs}; host after "
           f"{json.dumps(hv1, sort_keys=True)}; client before {json.dumps(cv0, sort_keys=True)}; globe_point {r}; "
           f"client after {json.dumps(cv, sort_keys=True)}", flush=True)
@@ -1093,6 +1115,136 @@ def row_edge_near(row, deg, at_border, shot_name=None):
         shot(CLIENT, shot_name)
 
 
+def round_px(c):
+    return math.floor(c + 0.5)
+
+
+def off_spot(v, own):
+    """The spot of an off-planet cursor in the globe area on view v, unmoved: v's globe area + own's fractions."""
+    g = v.get("globe") or {}
+    return g.get("x", 0) + own["fx"] * g.get("w", 0), g.get("y", 0) + own["fy"] * g.get("h", 0)
+
+
+def arrow_inside(g, at, spare):
+    """The off-planet arrow with its top-left pixel at `at` inside the rect g, `spare` px clear of each border."""
+    return (at[0] >= g.get("x", 0) + spare and at[0] + ARROW_W - 1 <= g.get("x", 0) + g.get("w", 0) - 1 - spare
+            and at[1] >= g.get("y", 0) + spare and at[1] + ARROW_H - 1 <= g.get("y", 0) + g.get("h", 0) - 1 - spare)
+
+
+def pushed(v, spot):
+    """The spot on view v moved out on the line from the centre to TIP_GAP outside the globe's edge.
+    (inside the disc, the line, the moved tip, the whole arrow inside the globe area there)"""
+    ux, uy = line_of(v, *spot)
+    d = v["radius"] + TIP_GAP
+    tip = (v["cenX"] + d * ux, v["cenY"] + d * uy)
+    over = math.hypot(spot[0] - v["cenX"], spot[1] - v["cenY"]) < v["radius"]
+    return over, (ux, uy), tip, arrow_inside(v.get("globe") or {}, (round_px(tip[0]), round_px(tip[1])), 0)
+
+
+def client_off_at(row, z):
+    """The client at zoom z, then what it draws for the host in a frame after that. (marks for seat 0, view, zooms)"""
+    zs = zoom_to(CLIENT, z)
+    t0 = time.time()
+    p, secs = watch_marks(CLIENT, 0, drawn_since(t0, "off"))
+    print(f"EVIDENCE {row} client after {secs}s (zooms {zs}): {json.dumps(p, sort_keys=True)}", flush=True)
+    return seat_marks(p, 0), view_of(p), zs
+
+
+def off_cells(row, m, at_ok):
+    """The client's off-planet arrow for the host: kind, the host's shades 0-3, the name at the arrow + OFF_NAME."""
+    cell(f"{row} client draws the host's off-planet arrow", m.get("drawn") == "off" and m.get("screen") == "geoscape",
+         "drawn off, screen geoscape", [m.get("drawn"), m.get("screen")])
+    cell(f"{row} client arrow in the host's shades 0-3", m.get("arrowColours") == shades(0, 0, 1, 2, 3),
+         shades(0, 0, 1, 2, 3), m.get("arrowColours"))
+    if at_ok:
+        name_cells(row, CLIENT, 0, m, (m["at"][0] + OFF_NAME[0], m["at"][1] + OFF_NAME[1]))
+
+
+def drawn_at(m):
+    at = m.get("at")
+    return at if isinstance(at, list) and len(at) == 2 and all(isinstance(c, (int, float)) for c in at) else None
+
+
+def row_off_push():
+    if not cell("off_push precondition: both machines on the geoscape",
+                wait_top(HOST, "GeoscapeState", 5.0) and wait_top(CLIENT, "GeoscapeState", 5.0), "GeoscapeState",
+                [stack(HOST), stack(CLIENT)]):
+        return
+    z0 = STATE.get("start_zoom")
+    zs = zoom_to(HOST, z0)
+    if not cell(f"off_push host precondition: its starting zoom {z0}", z0 is not None
+                and view_of(marks(HOST)).get("zoom") == z0, z0, zs):
+        return
+    there = pick(HOST, "off_push", lambda p: from_rect(p, "globe", OFF_PUSH_AT))
+    if there is None:
+        return
+    own = there.get("own") or {}
+    if not cell("off_push host precondition: its own mapping is region globe off the planet",
+                own.get("planet") is False and own.get("region") == "globe", "planet false, region globe", own):
+        return
+
+    row = "off_no_push"
+    m, v, zs = client_off_at(row, z0)
+    spot = off_spot(v, own) if v else (0.0, 0.0)
+    if cell(f"{row} client precondition: at the host's zoom {z0}, the spot outside its globe's disc",
+            bool(v) and v.get("zoom") == z0 and not pushed(v, spot)[0], f"zoom {z0}, outside",
+            {"zooms": zs, "view": v, "spot": spot}):
+        at = drawn_at(m)
+        cell(f"{row} client arrow at its own globe area + the host's fractions within {POS_EPS} px",
+             near(at, spot), [round(c, 3) for c in spot], at)
+        off_cells(row, m, near(at, spot))
+
+    row = "off_push_rim"
+    m, v, zs = client_off_at(row, PUSH_RIM_ZOOM)
+    spot = off_spot(v, own) if v else (0.0, 0.0)
+    over, (ux, uy), tip, fits = pushed(v, spot) if v else (False, (0.0, -1.0), (0.0, 0.0), False)
+    if cell(f"{row} client precondition: zoom {PUSH_RIM_ZOOM}, the spot inside its globe's disc, the arrow moved "
+            f"{TIP_GAP} px past the globe's edge inside its globe area", bool(v) and v.get("zoom") == PUSH_RIM_ZOOM
+            and over and fits, f"zoom {PUSH_RIM_ZOOM}, inside, fits",
+            {"zooms": zs, "view": v, "spot": spot, "moved tip": tip}):
+        at = drawn_at(m) or [0.0, 0.0]
+        cx, cy = v["cenX"], v["cenY"]
+        dist = math.hypot(at[0] - cx, at[1] - cy)
+        cell(f"{row} client arrow's tip at the radius + {TIP_GAP} px from the centre within {POS_EPS} px",
+             abs(dist - (v["radius"] + TIP_GAP)) <= POS_EPS, v["radius"] + TIP_GAP, [round(dist, 3), at])
+        want_dir = math.degrees(math.atan2(uy, ux))
+        tip_dir = math.degrees(math.atan2(at[1] - cy, at[0] - cx))
+        cell(f"{row} client arrow's tip on the line from the centre through the spot within {EDGE_DIR_EPS} degrees",
+             angle_diff(tip_dir, want_dir) <= EDGE_DIR_EPS, round(want_dir, 3),
+             {"tip bearing": round(tip_dir, 3), "spot": [round(c, 3) for c in spot]})
+        off_cells(row, m, drawn_at(m) is not None)
+        shot(CLIENT, "off-push-rim")
+
+    row = "off_push_edge"
+    m, v, zs = client_off_at(row, ZOOM_MAX)
+    spot = off_spot(v, own) if v else (0.0, 0.0)
+    over, (ux, uy), tip, fits = pushed(v, spot) if v else (False, (0.0, -1.0), (0.0, 0.0), True)
+    if cell(f"{row} client precondition: zoom {ZOOM_MAX}, the spot inside its globe's disc, the arrow moved "
+            f"{TIP_GAP} px past the globe's edge not inside its globe area", bool(v) and v.get("zoom") == ZOOM_MAX
+            and over and not fits, f"zoom {ZOOM_MAX}, inside, does not fit",
+            {"zooms": zs, "view": v, "spot": spot, "moved tip": tip}):
+        at = drawn_at(m) or [0.0, 0.0]
+        g = v.get("globe") or {}
+        cx, cy = v["cenX"], v["cenY"]
+        cell(f"{row} client whole arrow inside the globe area by at least {EDGE_SPARE} px",
+             arrow_inside(g, at, EDGE_SPARE), f"top-left {at} + {ARROW_W} x {ARROW_H} inside {g} by {EDGE_SPARE} px",
+             at)
+        off_line = abs((at[0] - cx) * uy - (at[1] - cy) * ux)
+        along = (at[0] - cx) * ux + (at[1] - cy) * uy
+        cell(f"{row} client arrow's tip on the line from the centre through the spot within {POS_EPS} px",
+             off_line <= POS_EPS and along > 0, f"off the line at most {POS_EPS}, outward",
+             {"off the line": round(off_line, 3), "along": round(along, 3), "tip": at})
+        side, _ = border_gap(v, at, ux, uy)
+        gap = {"left": at[0] - g.get("x", 0), "top": at[1] - g.get("y", 0),
+               "right": g.get("x", 0) + g.get("w", 0) - (at[0] + ARROW_W - 1),
+               "bottom": g.get("y", 0) + g.get("h", 0) - (at[1] + ARROW_H - 1)}[side]
+        cell(f"{row} client arrow {EDGE_SPARE} to {EDGE_SPARE + 1} px from the border the line leaves through",
+             EDGE_SPARE - 1e-6 <= gap <= EDGE_SPARE + 1 + 1e-6, f"{EDGE_SPARE}..{EDGE_SPARE + 1} px",
+             {"border": side, "gap": gap, "tip": at})
+        off_cells(row, m, drawn_at(m) is not None)
+        shot(CLIENT, "off-push-edge")
+
+
 HOST = CLIENT = None
 
 
@@ -1131,6 +1283,7 @@ def main():
             row_edge_far()
             row_edge_near("edge_near", NEAR_DEG, True, "edge-near")
             row_edge_near("edge_corner", CORNER_DEG, False)
+            row_off_push()
     finally:
         shutdown_clients(HOST, CLIENT)
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)
