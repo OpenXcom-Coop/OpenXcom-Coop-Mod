@@ -43,9 +43,11 @@ class SavedGame;
  * site pick, the base name pop-up, building the base (the custom initial base option: the access lift and the start
  * facilities), and done (the finished world follows). The watch screen shows it.
  *
- * The same holds for a second player that joins again while the host places or names the base, and for a campaign
- * resumed from its START CAMPAIGN save, which puts the host back on its site pick: the host streams the world as it is
- * then, and sends the step it is on (with the name typed so far) as the first step.
+ * The same holds for a second player that joins again while the host places, names or builds the base, and for a
+ * campaign resumed from its START CAMPAIGN save, which puts the host back on its site pick: the host streams the world
+ * as it is then, and sends the step it is on (with the name typed so far) as the first step.
+ *
+ * The second player's game never runs the first month's setup itself: only the host's finished world brings it.
  */
 namespace CoopSharedStart
 {
@@ -69,6 +71,10 @@ bool firstBaseUnplaced(const SavedGame *save);
 /// once the host has picked it (while the base name pop-up is open).
 bool firstBaseUnnamed(const SavedGame *save);
 
+/// A new Shared campaign's world before its first month: month -1 and one base, named or not (the custom initial base
+/// option builds it after naming, before the first month starts).
+bool beforeFirstMonth(const SavedGame *save);
+
 /// True only while the world is written for the second player before the first base is named (at START CAMPAIGN, or
 /// for a second player that joins later): the in-memory world writer then lets the unnamed first base through
 /// (SavedGame::saveCoopToMemory). Every other write still refuses it.
@@ -79,9 +85,9 @@ bool writingEarlyWorld();
 void streamEarlyWorld(Game *game);
 
 /// HOST, a second player asks for the world (`request_load_progress`, it joined again or the campaign was resumed):
-/// when this host still places the first base of a Shared campaign, streams the world as it is now and the second
-/// player watches the placement from the step the host is on. False: the caller streams the world as before. The
-/// streamer must be idle.
+/// when this host still places, names or builds the first base of a Shared campaign (its first month has not begun),
+/// streams the world as it is now and the second player watches the placement from the step the host is on. False:
+/// the caller streams the world as before. The streamer must be idle.
 bool streamWorldWhilePlacing(Game *game);
 
 /// HOST, LobbyMenu::resumeCampaign: true when the resumed world is a Shared campaign saved before its first base was
@@ -105,14 +111,14 @@ void pump(Game *game);
 /// finished world already waits behind it: the acknowledgement opens nothing then.
 bool earlyWorldAckSuperseded(bool adoptedWorld);
 
-/// CLIENT, GeoscapeState::init: true when this machine holds the host's Shared world before the first base is named,
-/// so its geoscape opens the watch screen.
+/// CLIENT, GeoscapeState::init: true when this machine holds the host's Shared world before its first month, so its
+/// geoscape opens the watch screen and skips the first month's setup (the host's finished world brings it).
 bool watchSitePick(Game *game);
 
 /// CLIENT, before a streamed world replaces this machine's (LoadGameState): when it is the host's finished world
-/// replacing the world from before the first base was named, the adopted world takes this machine's globe view (centre
-/// and zoom), so the globe keeps the rotation and zoom the second player had during the placement instead of jumping to
-/// the host's. Any other world keeps the view it carries.
+/// replacing the world from before the first month, the adopted world takes this machine's globe view (centre and
+/// zoom), so the globe keeps the rotation and zoom the second player had during the placement instead of jumping to the
+/// host's. Any other world keeps the view it carries.
 void keepGlobeView(const SavedGame *current, SavedGame *adopted);
 
 /// CLIENT: keeps the host's newest step (`site_watch`).

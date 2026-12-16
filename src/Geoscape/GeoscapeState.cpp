@@ -1486,7 +1486,10 @@ void GeoscapeState::init()
 		// as long as there's a base
 		!_game->getSavedGame()->getBases()->empty() &&
 		// and it has a name (THIS prevents it from running prior to the base being placed.)
-		!_game->getSavedGame()->getBases()->front()->getName().empty())
+		!_game->getSavedGame()->getBases()->front()->getName().empty() &&
+		// coop: the second player of a Shared campaign holds the host's world from before its first month (it joined
+		// again while the host builds the base): only the host's finished world brings the first month
+		!CoopSharedStart::watchSitePick(_game))
 	{
 		_game->getSavedGame()->addMonth();
 		_game->getSavedGame()->increaseDaysPassed();
@@ -1580,8 +1583,8 @@ void GeoscapeState::init()
 		}
 	}
 
-	// coop: the second player of a new Shared campaign holds the host's world before the first base is placed: it
-	// watches the host's site pick on this globe
+	// coop: the second player of a new Shared campaign holds the host's world before its first month: it watches the
+	// host place, name and build the first base on this globe
 	if (CoopSharedStart::watchSitePick(_game) && dynamic_cast<GeoscapeState*>(_game->getStates().back()) == this)
 	{
 		_game->pushState(new CoopSiteWatchState(_globe));

@@ -163,8 +163,13 @@ bool firstBaseUnplaced(const SavedGame *save)
 
 bool firstBaseUnnamed(const SavedGame *save)
 {
+	return beforeFirstMonth(save) && save->getBases()->front()->getName().empty();
+}
+
+bool beforeFirstMonth(const SavedGame *save)
+{
 	return save && save->getCampaignType() == CoopCampaignType::Shared && save->getMonthsPassed() == -1
-		&& save->getBases()->size() == 1 && save->getBases()->front()->getName().empty();
+		&& save->getBases()->size() == 1;
 }
 
 bool writingEarlyWorld()
@@ -195,7 +200,7 @@ void streamEarlyWorld(Game *game)
 bool streamWorldWhilePlacing(Game *game)
 {
 	// the caller answers a busy streamer itself, so the streamer is idle here
-	if (!hostPlacesFirstBase(game) || !firstBaseUnnamed(game->getSavedGame()))
+	if (!hostPlacesFirstBase(game) || !beforeFirstMonth(game->getSavedGame()))
 	{
 		return false;
 	}
@@ -261,13 +266,13 @@ bool earlyWorldAckSuperseded(bool adoptedWorld)
 bool watchSitePick(Game *game)
 {
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
-	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && firstBaseUnnamed(game->getSavedGame());
+	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && beforeFirstMonth(game->getSavedGame());
 }
 
 void keepGlobeView(const SavedGame *current, SavedGame *adopted)
 {
-	if (connectionTCP::getServerOwner() || !adopted || !firstBaseUnnamed(current)
-		|| adopted->getCampaignType() != CoopCampaignType::Shared || firstBaseUnnamed(adopted))
+	if (connectionTCP::getServerOwner() || !adopted || !beforeFirstMonth(current)
+		|| adopted->getCampaignType() != CoopCampaignType::Shared || beforeFirstMonth(adopted))
 	{
 		return;
 	}
