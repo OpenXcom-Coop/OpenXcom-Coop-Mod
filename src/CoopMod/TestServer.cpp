@@ -115,6 +115,7 @@
 #include "../Engine/Palette.h" // (test-only): cursor_colours
 #include "../Geoscape/GraphsState.h" // (test-only): open_graphs
 #include "CoopPlayerColours.h" // (test-only): cursor_colours
+#include "CoopGeoCursor.h" // (test-only): geo_cursors
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -8962,6 +8963,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeGeoCursors(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13776,6 +13779,24 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
 	resp["speedIndex"] = geo->getTimeSpeedIndex();
 	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Geoscape cursor hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  geo_cursors  read-only: the cursor snapshots this machine sent, received and dropped; the last one sent; per partner
+ *               seat the newest one received and its age in ms; what this machine's own mouse maps to now (the
+ *               sender's own mapping), with the mouse, the window scale and the globe and side panel rects it was
+ *               measured in.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "geo_cursors")
+		return false;
+	const Json::Value probe = CoopGeoCursor::probe(_game);
+	for (const std::string& key : probe.getMemberNames())
+		resp[key] = probe[key];
 	return true;
 }
 

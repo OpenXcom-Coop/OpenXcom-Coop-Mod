@@ -5840,6 +5840,16 @@ Globe *GeoscapeState::getGlobe() const
 }
 
 /**
+ * Returns the side panel, the picture behind the toolbar
+ * and speed buttons.
+ * @return Pointer to the side panel.
+ */
+Surface *GeoscapeState::getSidePanel() const
+{
+	return _sidebar;
+}
+
+/**
  * Processes any left-clicks on globe markers,
  * or right-clicks to scroll the globe.
  * @param action Pointer to an action.

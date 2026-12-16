@@ -1286,6 +1286,9 @@
     <ClCompile Include="CoopMod\CoopFeedback.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopGeoCursor.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopPlayerColours.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -2899,6 +2902,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopFeedback.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopGeoCursor.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopPlayerColours.h">

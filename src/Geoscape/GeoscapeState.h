@@ -189,6 +189,8 @@ public:
 	void popup(State *state);
 	/// Gets the Geoscape globe.
 	Globe *getGlobe() const;
+	/// Gets the side panel: the 64 x 200 picture behind the toolbar and speed buttons.
+	Surface *getSidePanel() const;
 	/// Handler for clicking the globe.
 	void globeClick(Action *action);
 	/// Route targets found under one globe click. Public for the co-op harness.
