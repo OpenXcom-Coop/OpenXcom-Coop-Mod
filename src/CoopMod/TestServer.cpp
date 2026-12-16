@@ -111,6 +111,9 @@
 #include "../Battlescape/Explosion.h" // display_rules constants HIT_FRAMES
 #include "../Battlescape/WarningMessage.h" // inventory_view lineText / lineVisible
 #include "../Interface/Cursor.h" // (test-only): battle_state cursorVisible
+#include "../Interface/FpsCounter.h" // (test-only): cursor_colours
+#include "../Engine/Palette.h" // (test-only): cursor_colours
+#include "../Geoscape/GraphsState.h" // (test-only): open_graphs
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -8954,6 +8957,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	// the join-check hooks ride this dispatcher so execute()'s own chain does not grow
 	if (executeJoinChecks14(cmd, req, resp))
 		return true;
+	if (executeCursorColours(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13631,6 +13636,94 @@ static void describeEquipmentTemplates(SavedGame* save, Json::Value& out)
 	}
 	out["layouts"] = layouts;
 	out["crafts"] = crafts;
+}
+
+/**
+ * Own-cursor colour hooks, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  cursor_colours  read-only: whether a partner is connected, this machine's seat, the palette the top screen set
+ *                  (matched against the standard palettes; positions 224-239 are a screen's own background block and
+ *                  are not compared), the four outline colours the cursor has drawn and its last pixel, and the
+ *                  FPS counter's colour.
+ *  open_graphs     pushes the Graphs screen.
+ *  open_article    {id} pushes that Ufopaedia article through Ufopaedia::openArticle (only an available one opens).
+ * Returns true if @a cmd was one of ours.
+ */
+bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "cursor_colours")
+	{
+		const CoopRole role = connectionTCP::session.role;
+		const bool host = role == CoopRole::Host;
+		const bool client = role == CoopRole::Client;
+		resp["role"] = host ? "host" : client ? "client" : "none";
+		resp["clientInLobby"] = connectionTCP::session.clientInLobby;
+		resp["coopStatic"] = connectionTCP::getCoopStatic();
+		// a partner is connected: the host has an attached client, a client is connected to its host
+		resp["live"] = (host && connectionTCP::session.clientInLobby) || (client && connectionTCP::getCoopStatic());
+		resp["localSeat"] = connectionTCP::localSeat();
+
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		resp["top"] = top ? typeid(*top).name() : "";
+		std::string family = "custom";
+		if (top)
+		{
+			const char* names[] = { "PAL_GEOSCAPE", "PAL_BASESCAPE", "PAL_GRAPHS", "PAL_UFOPAEDIA", "PAL_BATTLEPEDIA",
+				"PAL_BATTLESCAPE" };
+			const SDL_Color* own = top->getPalette();
+			for (const char* name : names)
+			{
+				const SDL_Color* standard = _game->getMod()->getPalette(name)->getColors();
+				bool same = true;
+				for (int i = 0; i < 256 && same; ++i)
+				{
+					if (i >= Palette::backPos && i < Palette::backPos + 16)
+						continue;
+					same = own[i].r == standard[i].r && own[i].g == standard[i].g && own[i].b == standard[i].b;
+				}
+				if (same)
+				{
+					family = name;
+					break;
+				}
+			}
+		}
+		resp["family"] = family;
+
+		// Cursor::draw draws outline i from (i, 2 * i) down and along the diagonal, so that pixel holds the outline's
+		// colour; the pixel at (4, 8) is drawn last.
+		Cursor* cursor = _game->getCursor();
+		Json::Value shades(Json::arrayValue);
+		for (int i = 0; i < 4; ++i)
+			shades.append((int)cursor->getPixel(i, 2 * i));
+		resp["shades"] = shades;
+		resp["lastPixel"] = (int)cursor->getPixel(4, 8);
+		resp["fpsColor"] = (int)_game->getFpsCounter()->getColor();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "open_graphs")
+	{
+		_game->pushState(new GraphsState());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "open_article")
+	{
+		const std::string id = req.get("id", "").asString();
+		const size_t before = _game->getStates().size();
+		if (!_game->getSavedGame())
+			resp["error"] = "no save loaded";
+		else
+		{
+			Ufopaedia::openArticle(_game, id);
+			if (_game->getStates().size() > before)
+				resp["ok"] = true;
+			else
+				resp["error"] = "article not available: " + id;
+		}
+		return true;
+	}
+	return false;
 }
 
 /**

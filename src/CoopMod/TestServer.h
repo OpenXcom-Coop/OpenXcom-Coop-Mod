@@ -83,6 +83,9 @@ private:
 	/// Join-check hooks (server browser rows, the incompatible-mods screen, the
 	/// reported build version and mod list). executeIntrospect13 tries it first.
 	bool executeJoinChecks14(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
+	/// the join checks.
+	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;
