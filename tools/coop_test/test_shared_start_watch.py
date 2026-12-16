@@ -89,6 +89,19 @@ port). Values in capitals are candidates; each row's precondition says what it n
             (monthsPassed -1, one base '' at (0, 0)); the strip reads WATCH_TEXT; the host is on its site pick and
             showed no co-op dialog but 62.
   resume named  the same session finishes as `named` does (the view cells left out); `resume repairs` as `repairs`.
+  rejoin building  a seventh session, the host with the custom initial base option on, brought up the same way to the
+            watch screen: the host names the base as in `building` and gets its access lift screen, and the client's
+            strip reads BUILD_TEXT; then the client leaves and joins again as in `rejoin site`. Within REJOIN_S of the
+            join the client is back on the watch screen with no co-op dialog, holding the host's world (monthsPassed -1,
+            the host's funds, one base named BASE_NAME); within FOLLOW_S its strip reads BUILD_TEXT; the host is still on
+            PlaceLiftState and showed no co-op dialog but 62.
+  rejoin building view  as `view`, while the host is on its access lift screen.
+  rejoin building named  the host places the lift and every start facility while the client's strip, monthsPassed
+            and funds are read at every change: the strip reads BUILD_TEXT until the finished world replaces the watch
+            screen, within NAMED_S of the last facility; until then the client's monthsPassed is -1 and its funds are the
+            host's from before its first month, and the next world it holds is the host's finished one (monthsPassed 0,
+            the host's funds). From the finished world on as `named`: dialog 68 with the client's own view kept, BEGIN on
+            62, both live, equal checksums and worlds, radar lines back off; `rejoin building repairs` as `repairs`.
 Every row runs after a failure; a precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_shared_start_watch.py
@@ -112,6 +125,7 @@ BUILD_PORT = "48293"      # the third session's
 LEAVE_NAMING_PORT = "48295"  # the fourth session's
 REJOIN_PORT = "48297"     # the fifth session's
 RESUME_PORT = "48303"     # the sixth session's
+REJOIN_BUILD_PORT = "48305"  # the seventh session's
 AUTOSAVE = "_autogeo_.asav"  # the host's save at START CAMPAIGN, before the first base is placed
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"
 BASE_NAME = "HostBase"
@@ -472,12 +486,13 @@ def apart_deg(a, b):
     return min(d, 360.0 - d)
 
 
-def row_view(host, client):
-    """The client turns and zooms its globe on the site pick to a view of its own. (client view, host view) when both
-    differ as the row needs, else None."""
-    if not cell("view precondition: the client is on the watch screen and the host on its site pick",
-                watching(client) and stack(host)[-1:] == ["BuildNewBaseState"],
-                f"client [GeoscapeState, {WATCH}], host top BuildNewBaseState",
+def row_view(host, client, row="view", host_top="BuildNewBaseState"):
+    """The client turns and zooms its globe on the watch screen to a view of its own, while the host is on `host_top`.
+    (client view, host view) when both differ as the row needs, else None. `row` labels the cells."""
+    where = "its site pick" if host_top == "BuildNewBaseState" else host_top
+    if not cell(f"{row} precondition: the client is on the watch screen and the host on {where}",
+                watching(client) and stack(host)[-1:] == [host_top],
+                f"client [GeoscapeState, {WATCH}], host top {host_top}",
                 {"client": stack(client)[-3:], "host": stack(host)[-3:]}):
         return None
     ws = [w for w in widgets(client).get("widgets", []) if kind(w) == "InteractiveSurface"]
@@ -487,13 +502,13 @@ def row_view(host, client):
 
     lefts, zoom_in, zoom_out = sized(12, 10), sized(23, 23), sized(13, 17)
     left = min(lefts, key=lambda w: w.get("x", 0)) if lefts else None
-    if not cell("view precondition: the watch screen's rotate-left, zoom in and zoom out buttons are found",
+    if not cell(f"{row} precondition: the watch screen's rotate-left, zoom in and zoom out buttons are found",
                 left is not None and len(zoom_in) == 1 and len(zoom_out) == 1,
                 "a 12 x 10 control (the leftmost), one 23 x 23, one 13 x 17",
                 {"left": rect(left), "in": [rect(w) for w in zoom_in], "out": [rect(w) for w in zoom_out]}):
         return None
     hv0, cv0 = view(host), view(client)
-    print(f"EVIDENCE view before: client {cv0} host {hv0}", flush=True)
+    print(f"EVIDENCE {row} before: client {cv0} host {hv0}", flush=True)
 
     zooms = []
     for button, name in ((zoom_in[0], "in"), (zoom_out[0], "out")):
@@ -520,17 +535,17 @@ def row_view(host, client):
                         "cenLon": view(client).get("cenLon")})
 
     cv1, hv1 = view(client), view(host)
-    print(f"EVIDENCE view zoom clicks={zooms} rotate presses={presses}\n"
-          f"EVIDENCE view client {cv0} -> {cv1}\nEVIDENCE view host {hv0} -> {hv1}", flush=True)
-    zoomed = cell("view the client's zoom differs from the host's", isinstance(cv1.get("zoom"), int)
+    print(f"EVIDENCE {row} zoom clicks={zooms} rotate presses={presses}\n"
+          f"EVIDENCE {row} client {cv0} -> {cv1}\nEVIDENCE {row} host {hv0} -> {hv1}", flush=True)
+    zoomed = cell(f"{row} the client's zoom differs from the host's", isinstance(cv1.get("zoom"), int)
                   and cv1.get("zoom") != hv1.get("zoom"), f"not {hv1.get('zoom')}", cv1.get("zoom"))
     apart = apart_deg(cv1["cenLon"], hv1["cenLon"]) if isinstance(cv1.get("cenLon"), (int, float)) \
         and isinstance(hv1.get("cenLon"), (int, float)) else None
-    turned = cell(f"view the client's centre longitude is at least {VIEW_APART_DEG} degrees from the host's",
+    turned = cell(f"{row} the client's centre longitude is at least {VIEW_APART_DEG} degrees from the host's",
                   apart is not None and apart >= VIEW_APART_DEG, f">= {VIEW_APART_DEG}",
                   {"degrees": round(apart, 2) if apart is not None else None, "client": cv1.get("cenLon"),
                    "host": hv1.get("cenLon")})
-    cell("view the host's view does not move", hv1 == hv0, hv0, hv1)
+    cell(f"{row} the host's view does not move", hv1 == hv0, hv0, hv1)
     return (cv1, hv1) if zoomed and turned and watching(client) else None
 
 
@@ -651,22 +666,29 @@ def row_named(host, client, views, row="named", view_row=True):
     p, secs, held = poll(client, lambda p: p["popup"].get("open") is not True, FOLLOW_S)
     cell(f"{row} the client's pop-up closes within {FOLLOW_S} s", held, "no pop-up",
          {"popup": p["popup"], "top": p.get("top"), "after": secs})
+    return row_finished(host, client, t_ok, views, row, view_row)
+
+
+def row_finished(host, client, t0, views, row, view_row=True):
+    """From t0 (the host's OK on the base name, or its last start facility): the finished world reaches the client,
+    which holds on 68 (its own view kept when `view_row`), then BEGIN on 62 and both machines live with equal worlds.
+    True when the session came up live."""
     seen = {}
     last = None
-    while time.time() - t_ok < NAMED_S:
+    while time.time() - t0 < NAMED_S:
         cw, st, d = world(client), stack(client), dialog(client)
         hb = (world(host).get("bases") or [{}])[0]
         key = (tuple(st[-3:]), json.dumps(d), json.dumps(cw.get("bases")), cw.get("monthsPassed"))
         if key != last:
             last = key
-            print(f"EVIDENCE {row} {time.time() - t_ok:6.2f}s host={stack(host)[-3:]} host dialog={dialog(host)} "
+            print(f"EVIDENCE {row} {time.time() - t0:6.2f}s host={stack(host)[-3:]} host dialog={dialog(host)} "
                   f"client={st[-3:]} dialog={d} bases={cw.get('bases')} monthsPassed={cw.get('monthsPassed')}",
                   flush=True)
         finished = (cw.get("monthsPassed") == 0 and cw.get("bases") == [hb] and hb.get("name") == BASE_NAME)
         if finished and "finished" not in seen:
-            seen["finished"] = round(time.time() - t_ok, 2)
+            seen["finished"] = round(time.time() - t0, 2)
         if finished and WATCH not in st and d is not None and d.get("code") == 68:
-            seen["held"] = (round(time.time() - t_ok, 2), st[-3:], d)
+            seen["held"] = (round(time.time() - t0, 2), st[-3:], d)
             break
         time.sleep(0.05)
     cell(f"{row} the client's world is the finished world within {NAMED_S} s", "finished" in seen,
@@ -850,6 +872,49 @@ def record_watch(gc, out, stop):
         time.sleep(0.01)
 
 
+def record_world(gc, out, stop):
+    """gc's watch strip text, monthsPassed and funds at every change, (seconds, text, monthsPassed, funds), until its
+    watch screen is gone and its world is past month -1, `stop` is set or BUILD_S passed. A probe that fails (the
+    machine loading a world) is skipped."""
+    t0 = time.time()
+    last = None
+    while not stop.is_set() and time.time() - t0 < BUILD_S:
+        g = q(gc, {"cmd": "geo_state"})
+        p = site(gc)
+        if p.get("ok") is True and "monthsPassed" in g:
+            text = p["watch"].get("text") if p["watch"].get("open") else None
+            now = (text, g.get("monthsPassed"), g.get("funds"))
+            if now != last:
+                out.append((round(time.time() - t0, 3),) + now)
+                last = now
+            if text is None and now[1] != -1:
+                return
+        time.sleep(0.01)
+
+
+def name_to_lift(host, row):
+    """The host (custom initial base option on) picks a site, types BASE_NAME and clicks OK: True when its access lift
+    screen (PlaceLiftState) is on top. `row` labels the precondition cells."""
+    r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
+                  "name": BASE_NAME, "confirm": False})
+    if not r.get("ok"):
+        r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
+                      "name": BASE_NAME, "confirm": False})
+    if not cell(f"{row} precondition: the host picked a site", r.get("ok") is True, "place_first_base ok", r):
+        return False
+    host.wait_for("base naming", lambda: session.top_state(host) == "BaseNameState" or None)
+    host.wait_for("name field shown", lambda: field_shown(host) or None)
+    for key in BASE_NAME:
+        type_key(host, key)
+    clicked = session.click_widget_ready(host, "OK")
+    t0 = time.time()
+    while time.time() - t0 < NAMED_S and stack(host)[-1:] != ["PlaceLiftState"]:
+        time.sleep(0.05)
+    return cell(f"{row} precondition: the host is on its access lift screen", clicked.get("ok") is True
+                and stack(host)[-1:] == ["PlaceLiftState"], "OK clicked, top PlaceLiftState",
+                {"click": clicked.get("ok") or clicked.get("error"), "stack": stack(host)[-3:]})
+
+
 def run_building():
     host = GameClient("host", 48293, make_user_dir("shared_watch_build_host", options={"customInitialBase": "true"}))
     client = GameClient("client", 48294, make_user_dir("shared_watch_build_client"))
@@ -863,24 +928,7 @@ def run_building():
         if not cell("building precondition: the client is on the watch screen", ok,
                     f"[GeoscapeState, {WATCH}], no dialog", f"{stack(client)[-3:]} after {secs} s"):
             return
-        r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
-                      "name": BASE_NAME, "confirm": False})
-        if not r.get("ok"):
-            r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
-                          "name": BASE_NAME, "confirm": False})
-        if not cell("building precondition: the host picked a site", r.get("ok") is True, "place_first_base ok", r):
-            return
-        host.wait_for("base naming", lambda: session.top_state(host) == "BaseNameState" or None)
-        host.wait_for("name field shown", lambda: field_shown(host) or None)
-        for key in BASE_NAME:
-            type_key(host, key)
-        clicked = session.click_widget_ready(host, "OK")
-        t0 = time.time()
-        while time.time() - t0 < NAMED_S and stack(host)[-1:] != ["PlaceLiftState"]:
-            time.sleep(0.05)
-        if not cell("building precondition: the host is on its access lift screen", clicked.get("ok") is True
-                    and stack(host)[-1:] == ["PlaceLiftState"], "OK clicked, top PlaceLiftState",
-                    {"click": clicked.get("ok") or clicked.get("error"), "stack": stack(host)[-3:]}):
+        if not name_to_lift(host, "building"):
             return
         p, secs, held = poll(client, lambda p: p["watch"].get("text") == BUILD_TEXT
                              and p["popup"].get("open") is not True, FOLLOW_S)
@@ -1105,6 +1153,101 @@ def run_resume():
         shutdown_clients(host, client)
 
 
+def row_back_building(host, client, back, row):
+    """The cells of a client back on the watch screen while the host builds the base: within REJOIN_S, the host's world
+    before its first month, the building line, the host on its access lift screen, no host dialog but 62."""
+    ok, secs, host_dialogs = back
+    cell(f"{row} the client is on [GeoscapeState, {WATCH}] with no co-op dialog within {REJOIN_S} s", ok,
+         f"[GeoscapeState, {WATCH}], no dialog", f"{stack(client)[-3:]}, dialog {dialog(client)}, after {secs} s")
+    hw, cw = world(host), world(client)
+    print(f"EVIDENCE {row} host world={hw}\nEVIDENCE {row} client world={cw}", flush=True)
+    cell(f"{row} the client's world equals the host's", hw == cw and hw.get("saveID") not in (None, 0),
+         f"the host's {hw}", cw)
+    bases = hw.get("bases") or []
+    cell(f"{row} the world is the host's before its first month", hw.get("monthsPassed") == -1
+         and hw.get("difficulty") == 2 and len(bases) == 1 and bases[0].get("name") == BASE_NAME,
+         f"monthsPassed -1, difficulty 2, one base named {BASE_NAME}",
+         {k: hw.get(k) for k in ("monthsPassed", "difficulty", "bases")})
+    p, s, held = poll(client, lambda p: p["watch"].get("open") is True and p["watch"].get("text") == BUILD_TEXT
+                      and p["popup"].get("open") is not True, FOLLOW_S)
+    cell(f"{row} the strip reads the building line within {FOLLOW_S} s, no pop-up open", ok and held,
+         {"text": BUILD_TEXT, "popup": "closed"},
+         {"open": p["watch"].get("open"), "text": p["watch"].get("text"), "popup": p["popup"].get("open"), "after": s})
+    cell(f"{row} the host is on PlaceLiftState", stack(host)[-1:] == ["PlaceLiftState"], "top PlaceLiftState",
+         stack(host)[-3:])
+    cell(f"{row} the host showed no co-op dialog but its wait dialog 62", all(d.get("code") == 62 for d in host_dialogs),
+         "only 62", host_dialogs)
+
+
+def run_rejoin_building():
+    host = GameClient("host", 48305, make_user_dir("shared_watch_rejoin_build_host",
+                                                   options={"customInitialBase": "true"}))
+    # radar lines off in the client's options, as in the main session, for the radar cell after the finished world
+    client = GameClient("client", 48306, make_user_dir("shared_watch_rejoin_build_client",
+                                                       options={"globeRadarLines": "false"}))
+    row = "rejoin building"
+    try:
+        host.spawn()
+        client.spawn()
+        host.connect()
+        client.connect()
+        t_start = lobby_to_start(host, client, REJOIN_BUILD_PORT)
+        ok, secs = wait_watch(host, client, t_start, row)
+        if not cell(f"{row} precondition: the client is on the watch screen", ok,
+                    f"[GeoscapeState, {WATCH}], no dialog", f"{stack(client)[-3:]} after {secs} s"):
+            return
+        if not name_to_lift(host, row):
+            return
+        p, secs, held = poll(client, lambda p: p["watch"].get("text") == BUILD_TEXT, FOLLOW_S)
+        if not cell(f"{row} precondition: the client's strip reads the building line before it leaves", held,
+                    BUILD_TEXT, {"text": p["watch"].get("text"), "after": secs}):
+            return
+        back = rejoin(host, client, REJOIN_BUILD_PORT, row)
+        if back is None:
+            return
+        row_back_building(host, client, back, row)
+        views = row_view(host, client, row=f"{row} view", host_top="PlaceLiftState")
+
+        # the host builds the base while the client's strip and world are read at every change
+        if not cell(f"{row} named precondition: the host is on its access lift screen",
+                    stack(host)[-1:] == ["PlaceLiftState"], "top PlaceLiftState", stack(host)[-3:]):
+            return
+        before = world(host)
+        seen, stop = [], threading.Event()
+        reader = threading.Thread(target=record_world, args=(client, seen, stop), daemon=True)
+        reader.start()
+        try:
+            placed, error = custom_base.place_custom_base(host), None
+        except AssertionError as e:
+            placed, error = 0, str(e)
+        t_done = time.time()
+        reader.join(NAMED_S)
+        stop.set()
+        reader.join(2.0)
+        after = world(host)
+        print(f"EVIDENCE {row} named client strip, monthsPassed, funds={seen} host before={before.get('funds')} "
+              f"after={after.get('funds')} host={stack(host)[-3:]} client={stack(client)[-3:]}", flush=True)
+        if not cell(f"{row} named precondition: the host placed the lift and its start facilities", placed > 0,
+                    "at least one start facility", {"placed": placed, "error": error, "stack": stack(host)[-3:]}):
+            return
+        texts = [t for _, t, _, _ in seen]
+        cell(f"{row} named the strip reads the building line until the finished world replaces it, within {NAMED_S} s "
+             "of the last facility", bool(texts) and texts[0] == BUILD_TEXT and texts[-1] is None
+             and all(t == BUILD_TEXT for t in texts[:-1]), f"{BUILD_TEXT} at every change, then no watch screen",
+             {"texts": texts, "after": round(time.time() - t_done, 2)})
+        worlds = [(mp, funds) for _, _, mp, funds in seen]
+        past = next((i for i, (mp, _f) in enumerate(worlds) if mp != -1), None)
+        cell(f"{row} named until the finished world the client's monthsPassed stays -1 and its funds are the host's "
+             "from before its first month, and the next world it holds is the host's finished one",
+             past is not None and past > 0 and all(w == (-1, before.get("funds")) for w in worlds[:past])
+             and worlds[past] == (0, after.get("funds")),
+             {"until": (-1, before.get("funds")), "then": (0, after.get("funds"))}, worlds)
+        row_finished(host, client, t_done, views, f"{row} named")
+        row_repairs(host, client, row=f"{row} repairs")
+    finally:
+        shutdown_clients(host, client)
+
+
 def main():
     t0 = time.time()
     print(f"cpu at start {cpu_text(cpu_load()['cpu'])} %", flush=True)
@@ -1114,6 +1257,7 @@ def main():
     run_building()
     run_rejoin()
     run_resume()
+    run_rejoin_building()
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)
     if FAILS:
         print(f"FAILED {len(FAILS)} cells: {FAILS}", flush=True)
