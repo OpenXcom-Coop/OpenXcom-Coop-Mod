@@ -159,6 +159,8 @@ set(coopmod_src
   CoopMod/CoopFeedback.cpp
   CoopMod/CoopGeoCursor.cpp
   CoopMod/CoopGeoCursorLayer.cpp
+  CoopMod/CoopSharedStart.cpp
+  CoopMod/CoopSiteWatchState.cpp
   CoopMod/CoopPlayerColours.cpp
   CoopMod/CoopPlayerText.cpp
   CoopMod/CoopTextArea.cpp

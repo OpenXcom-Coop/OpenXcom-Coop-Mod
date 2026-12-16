@@ -38,6 +38,7 @@
 
 #include "HostMenu.h"
 #include "SeparateEcon.h"
+#include "CoopSharedStart.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Battlescape/BattlescapeState.h"
 #include "../Geoscape/Globe.h"
@@ -927,6 +928,8 @@ void LobbyMenu::startCampaign()
 			_game->getSavedGame()->getBases()->back()->setOwnerPlayerName(_game->getCoopMod()->getHostName());
 		_game->getCoopMod()->refreshSeparateBaseOwnership();
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
+		// coop: a Shared partner gets this world now and watches the site pick on its own globe
+		CoopSharedStart::streamEarlyWorld(_game);
 	}
 	else
 	{

@@ -75,6 +75,7 @@
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/BattleAuthority.h"
 #include "../CoopMod/CoopScriptOwner.h" // coop: battle mod scripts read the script owner's research
+#include "../CoopMod/CoopSharedStart.h" // coop: the world streamed at START CAMPAIGN
 #include "Upgrade/SaveUpgrade.h"
 #include "../version.h" // SAVE_SCHEMA_CURRENT
 
@@ -1645,7 +1646,10 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 			found = true;
 		}
 
-		if (base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))
+		// coop: the world a new Shared campaign streams at START CAMPAIGN holds its first base before the host places it.
+		// That write alone lets the unplaced base through; every other write of this world still refuses it.
+		if ((base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))
+			&& !(CoopSharedStart::writingEarlyWorld() && CoopSharedStart::firstBaseUnplaced(this)))
 		{
 			error = true;
 			break;

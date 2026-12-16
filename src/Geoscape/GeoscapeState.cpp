@@ -150,6 +150,8 @@
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
+#include "../CoopMod/CoopSharedStart.h"
+#include "../CoopMod/CoopSiteWatchState.h"
 #include "../Savegame/CraftWeapon.h"
 #include "../Savegame/MissionStatistics.h"
 #include "../Mod/RuleCraftWeapon.h"
@@ -1565,12 +1567,23 @@ void GeoscapeState::init()
 			&& connectionTCP::session.lobbyMode == 1)
 		{
 			connectionTCP::session.resumeAck = false;
-			_game->getCoopMod()->streamSharedWorldToClient();
+			// coop: a Shared world streamed at START CAMPAIGN may still be on its way: this one follows it
+			if (!CoopSharedStart::holdFinishedWorld(_game))
+			{
+				_game->getCoopMod()->streamSharedWorldToClient();
+			}
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
 		}
+	}
+
+	// coop: the second player of a new Shared campaign holds the host's world before the first base is placed: it
+	// watches the host's site pick on this globe
+	if (CoopSharedStart::watchSitePick(_game) && dynamic_cast<GeoscapeState*>(_game->getStates().back()) == this)
+	{
+		_game->pushState(new CoopSiteWatchState(_globe));
 	}
 }
 

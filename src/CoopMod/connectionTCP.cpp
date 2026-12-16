@@ -95,6 +95,7 @@
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
 #include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
 #include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
+#include "CoopSharedStart.h" // coop: the Shared world streamed at START CAMPAIGN
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
 #include "../Battlescape/AIModule.h" // a unitsAdded record's `AI` (load pass 1)
@@ -769,6 +770,7 @@ void CoopSession::lockCustomBattleCraft(int craftId)
 void CoopSession::resetSession()
 {
 	Log(LOG_INFO) << "[coop-session] resetSession";
+	CoopSharedStart::reset(); // no world from START CAMPAIGN is awaited in a later session
 	CoopSyncedOptions::deactivate(); // the player's own synced option values come back
 	SharedEcon::resetSessionQueues(); // nothing drains into the next session
 	SharedEcon::clearEventWindows(); // a geo_event window queued in this session never shows in a later game
@@ -827,6 +829,7 @@ void CoopSession::resetSession()
 void CoopSession::onClientDrop()
 {
 	Log(LOG_INFO) << "[coop-session] onClientDrop";
+	CoopSharedStart::reset(); // the player the world from START CAMPAIGN went to has left
 	coopResyncOnPeerDrop(); // coop: a drop ends every repair state; the pause is the partner-leave pause
 	SharedEcon::onPeerLeft(-1); // the dropped seat leaves every shared screen
 	clientInLobby = false;
@@ -39635,6 +39638,9 @@ void connectionTCP::updateCoopTask()
 		}
 	}
 
+	// coop: a new Shared campaign's finished world, held until the world streamed at START CAMPAIGN is adopted
+	CoopSharedStart::pump(_game);
+
 	// the host's battle ended in a game-ending cutscene, so
 	// no debrief result comes. The end screens are the `cutscene` relay's; until it has replaced the battle
 	// screen only the ambient loop stops (finishBattle's order), then the latch is consumed without the debrief wait.
@@ -42703,7 +42709,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// re-arms part 2 (coopRearmParkedStage()).
 		if (g_coopStageParked != 0)
 			connectionTCP::session.resumeBattlePending = false;
-		if (connectionTCP::session.resumeBattlePending && battleEligible && !combinedBattle)
+		if (getServerOwner() && CoopSharedStart::earlyWorldAckSuperseded(obj.get("adoptedWorld", false).asBool()))
+		{
+			// coop: the world streamed at START CAMPAIGN, adopted after the host named its base. The finished world
+			// follows it, and that world's acknowledgement is the one the host's wait dialog waits for.
+		}
+		else if (connectionTCP::session.resumeBattlePending && battleEligible && !combinedBattle)
 		{
 			connectionTCP::session.resumeBattlePending = false;
 			connectionTCP::session.resumeBattleEligible.clear();

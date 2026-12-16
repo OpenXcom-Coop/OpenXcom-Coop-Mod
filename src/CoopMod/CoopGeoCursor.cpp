@@ -22,6 +22,7 @@
 #include <typeinfo>
 #include "connectionTCP.h"
 #include "CoopPlayerColours.h"
+#include "CoopSiteWatchState.h"
 #include "../Engine/Game.h"
 #include "../Engine/Screen.h"
 #include "../Engine/State.h"
@@ -77,6 +78,9 @@ Screen screenOf(State *state)
 	if (dynamic_cast<GeoscapeState*>(state))
 		return SCREEN_GEOSCAPE;
 	if (dynamic_cast<BuildNewBaseState*>(state))
+		return SCREEN_SITE;
+	// the second player watching the host's site pick on its own globe
+	if (dynamic_cast<CoopSiteWatchState*>(state))
 		return SCREEN_SITE;
 	if (dynamic_cast<SelectDestinationState*>(state))
 		return SCREEN_DESTINATION;

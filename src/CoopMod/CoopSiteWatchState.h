@@ -1,0 +1,90 @@
+#pragma once
+/*
+ * Copyright 2010-2026 OpenXcom Developers.
+ *
+ * This file is part of OpenXcom.
+ *
+ * OpenXcom is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * OpenXcom is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+ */
+#include "../Engine/State.h"
+
+namespace OpenXcom
+{
+
+class Globe;
+class InteractiveSurface;
+class Window;
+class Text;
+class TextButton;
+
+/**
+ * The second player's screen while the host places the first base of a new Shared campaign. It sits over this
+ * player's own geoscape, which holds the host's world, as the host's site pick (BuildNewBaseState) sits over the
+ * host's: the same 256 x 28 strip at the top-left, reading "<host> is selecting a site for the new base", with a
+ * Disconnect button where the host's Cancel button is. The globe turns and zooms as on the host's site pick, but a
+ * click on it places nothing, and the geoscape's own buttons under this screen do nothing. The finished world the host
+ * streams once the base is named replaces this screen with the rest of the stack.
+ */
+class CoopSiteWatchState : public State
+{
+private:
+	Globe *_globe;
+	InteractiveSurface *_btnRotateLeft, *_btnRotateRight, *_btnRotateUp, *_btnRotateDown, *_btnZoomIn, *_btnZoomOut;
+	Window *_window;
+	Text *_txtTitle;
+	TextButton *_btnDisconnect;
+public:
+	/// Creates the watch screen over the geoscape's globe.
+	CoopSiteWatchState(Globe *globe);
+	/// Cleans up the watch screen.
+	~CoopSiteWatchState();
+	/// Takes the globe's mouse from the geoscape.
+	void init() override;
+	/// Runs the globe's rotation.
+	void think() override;
+	/// Hands the mouse to the globe too.
+	void handle(Action *action) override;
+	/// A click on the globe places nothing: only the host places the base.
+	void globeClick(Action *action);
+	/// Handler for pressing the Rotate Left arrow.
+	void btnRotateLeftPress(Action *action);
+	/// Handler for releasing the Rotate Left arrow.
+	void btnRotateLeftRelease(Action *action);
+	/// Handler for pressing the Rotate Right arrow.
+	void btnRotateRightPress(Action *action);
+	/// Handler for releasing the Rotate Right arrow.
+	void btnRotateRightRelease(Action *action);
+	/// Handler for pressing the Rotate Up arrow.
+	void btnRotateUpPress(Action *action);
+	/// Handler for releasing the Rotate Up arrow.
+	void btnRotateUpRelease(Action *action);
+	/// Handler for pressing the Rotate Down arrow.
+	void btnRotateDownPress(Action *action);
+	/// Handler for releasing the Rotate Down arrow.
+	void btnRotateDownRelease(Action *action);
+	/// Handler for left-clicking the Zoom In icon.
+	void btnZoomInLeftClick(Action *action);
+	/// Handler for right-clicking the Zoom In icon.
+	void btnZoomInRightClick(Action *action);
+	/// Handler for left-clicking the Zoom Out icon.
+	void btnZoomOutLeftClick(Action *action);
+	/// Handler for right-clicking the Zoom Out icon.
+	void btnZoomOutRightClick(Action *action);
+	/// Handler for clicking the Disconnect button: leaves the session for the main menu.
+	void btnDisconnectClick(Action *action);
+	/// Moves the controls when the screen size changes.
+	void resize(int &dX, int &dY) override;
+};
+
+}
