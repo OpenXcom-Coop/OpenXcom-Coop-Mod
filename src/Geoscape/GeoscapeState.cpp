@@ -149,6 +149,7 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopPlayerText.h"
+#include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../Savegame/CraftWeapon.h"
 #include "../Savegame/MissionStatistics.h"
 #include "../Mod/RuleCraftWeapon.h"
@@ -564,6 +565,11 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 		_cbxCountry->setVisible(false);
 		_cbxCountry->onChange((ActionHandler)&GeoscapeState::cbxCountryChange);
 	}
+
+	// coop: the partners' geoscape cursors over the whole screen, added last so they draw over the globe and the side
+	// panel; the base-site and destination picks show it under them, and pop-ups cover it
+	_partnerCursors = new CoopGeoCursorLayer(_game, this, _globe, _sidebar, screenWidth, screenHeight);
+	add(_partnerCursors);
 
 	timeDisplay();
 }
@@ -8877,12 +8883,15 @@ void GeoscapeState::resize(int &dX, int &dY)
 
 	for (auto* surface : _surfaces)
 	{
-		if (surface != _globe)
+		if (surface != _globe && surface != _partnerCursors)
 		{
 			surface->setX(surface->getX() + dX);
 			surface->setY(surface->getY() + dY/2);
 		}
 	}
+	// coop: the partners' cursors keep covering the whole screen
+	_partnerCursors->setWidth(_sideLine->getX() + _sideLine->getWidth());
+	_partnerCursors->setHeight(Options::baseYResolution);
 
 	_bg->setX((_globe->getWidth() - _bg->getWidth()) / 2);
 	_bg->setY((_globe->getHeight() - _bg->getHeight()) / 2);

@@ -36,6 +36,7 @@ class TextButton;
 class InteractiveSurface;
 class Text;
 class CoopPlayerText;
+class CoopGeoCursorLayer;
 class ComboBox;
 class Timer;
 class DogfightState;
@@ -71,6 +72,8 @@ private:
 	// Ufopaedia / Options / Funding (shown while the peer is looking at that screen).
 	CoopPlayerText *_peerSpeedMarker[6];
 	CoopPlayerText *_peerScreenMarker[6];
+	// coop: the partners' geoscape cursors, over the globe and the side panel
+	CoopGeoCursorLayer *_partnerCursors;
 	Timer *_gameTimer, *_zoomInEffectTimer, *_zoomOutEffectTimer, *_dogfightStartTimer, *_dogfightTimer;
 	bool _pause, _zoomInEffectDone, _zoomOutEffectDone;
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op

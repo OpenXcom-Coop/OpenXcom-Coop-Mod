@@ -82,8 +82,6 @@ private:
 
 	/// Sets the globe zoom factor.
 	void setZoom(size_t zoom);
-	/// Checks if a point is behind the globe.
-	bool pointBack(double lon, double lat) const;
 	/// Get polygon pointer
 	Polygon* getPolygonFromLonLat(double lon, double lat) const;
 	/// Checks if a target is near a point.
@@ -96,6 +94,8 @@ private:
 	void drawGlobeCircle(double lat, double lon, double radius, int segments, int frac = 1);
 	/// Special "transparent" line.
 	void XuLine(Surface* surface, Surface* src, double x1, double y1, double x2, double y2, int shade);
+	/// Line in one colour over the planet, stepped as XuLine steps.
+	int colourLine(Surface *surface, int dx, int dy, double x1, double y1, double x2, double y2, Uint8 color);
 	/// Draw line on globe surface.
 	void drawVHLine(Surface *surface, double lon1, double lat1, double lon2, double lat2, Uint8 color);
 	/// Draw flight path.
@@ -124,6 +124,10 @@ public:
 	void cartToPolar(Sint16 x, Sint16 y, double *lon, double *lat) const;
 	/// Gets the view: the projection's centre, the planet's radius in pixels and the point at the centre.
 	void getView(Sint16 *cenX, Sint16 *cenY, double *radius, double *lon, double *lat) const;
+	/// Checks if a point is behind the globe.
+	bool pointBack(double lon, double lat) const;
+	/// Draws a circle on the planet in one colour onto another surface, along a radar circle's path.
+	int drawColourCircle(Surface *surface, double lon, double lat, double radius, int segments, Uint8 color);
 	/// Starts rotating the globe left.
 	void rotateLeft();
 	/// Starts rotating the globe right.

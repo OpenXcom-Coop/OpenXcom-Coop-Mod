@@ -365,6 +365,7 @@
     <ClCompile Include="CoopMod\CoopReportUpload.cpp" />
     <ClCompile Include="CoopMod\CoopFeedback.cpp" />
     <ClCompile Include="CoopMod\CoopGeoCursor.cpp" />
+    <ClCompile Include="CoopMod\CoopGeoCursorLayer.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerColours.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerText.cpp" />
     <ClCompile Include="CoopMod\CoopTextArea.cpp" />
@@ -838,6 +839,7 @@
     <ClInclude Include="CoopMod\CoopReportUpload.h" />
     <ClInclude Include="CoopMod\CoopFeedback.h" />
     <ClInclude Include="CoopMod\CoopGeoCursor.h" />
+    <ClInclude Include="CoopMod\CoopGeoCursorLayer.h" />
     <ClInclude Include="CoopMod\CoopPlayerColours.h" />
     <ClInclude Include="CoopMod\CoopPlayerText.h" />
     <ClInclude Include="CoopMod\CoopTextArea.h" />
