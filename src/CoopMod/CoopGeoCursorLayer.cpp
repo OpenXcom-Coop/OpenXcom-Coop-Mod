@@ -23,6 +23,7 @@
 #include "CoopPlayerText.h"
 #include "../fmath.h"
 #include "../Engine/Game.h"
+#include "../Engine/Options.h"
 #include "../Engine/State.h"
 #include "../Geoscape/Globe.h"
 #include "../Mod/Mod.h"
@@ -382,13 +383,13 @@ void CoopGeoCursorLayer::drawOffPlanet(int seat, const CoopGeoCursor::Snapshot &
 /**
  * Draws every partner seat whose cursor is on a globe screen, from the globe's view now, and keeps what was drawn for
  * each partner seat (CoopGeoCursor::setDrawn). Nothing for this machine's own seat, nothing outside a live Shared or
- * Separate session.
+ * Separate session, nothing while this player hides the other players' cursors (Options::coopShowPartnerCursors off).
  */
 void CoopGeoCursorLayer::draw()
 {
 	_redraw = false;
 	const int local = connectionTCP::localSeat();
-	const bool show = CoopPlayerColours::sessionLive() && sharedSession();
+	const bool show = CoopPlayerColours::sessionLive() && sharedSession() && Options::coopShowPartnerCursors;
 	CoopGeoCursor::Snapshot cursors[CoopPlayerColours::SEATS];
 	bool on[CoopPlayerColours::SEATS] = {};
 	bool any = false;

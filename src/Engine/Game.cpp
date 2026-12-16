@@ -487,6 +487,20 @@ void Game::run()
 								break;
 							}
 
+							// coop: the key that shows or hides the other players' cursors on this machine, saved like any
+							// option change. Same guards as the chat key, and not with Ctrl or Alt held (Ctrl+H and
+							// Ctrl+Alt+H are the battle's hit log). The screen below never sees it.
+							if (_event.key.keysym.sym == Options::keyPartnerCursors && Options::keyPartnerCursors != SDLK_UNKNOWN
+								&& (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true)
+								&& !isCtrlPressed() && !isAltPressed()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
+							{
+								Options::coopShowPartnerCursors = !Options::coopShowPartnerCursors;
+								Options::save();
+								Log(LOG_INFO) << "[coop-ui] other players' cursors " << (Options::coopShowPartnerCursors ? "shown" : "hidden");
+								break;
+							}
+
 							// "ctrl-g" grab input
 							if (action.getDetails()->key.keysym.sym == SDLK_g && isCtrlPressed())
 							{

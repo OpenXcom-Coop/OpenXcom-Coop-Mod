@@ -35283,7 +35283,8 @@ static void coopEquipOnPeerPointer(const Json::Value& msg)
 // game's own Cursor arrow at the partner's position on the Inventory surface and the partner's name @a name beside it, in
 // the partner's colour on the screen's palette (the arrow in its four lightest shades, the name in all five). Created on
 // the first fresh pointer and added last to the screen's own surface list (drawn over every widget); hidden when @a show
-// is false or the pointer is off or stale. The base screens' pointer reuses it.
+// is false, when this player hides the other players' cursors (Options::coopShowPartnerCursors off) or the pointer is
+// off or stale. The base screens' pointer reuses it.
 static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool show, const std::string& name)
 {
 	CoopPresence::Peer p;
@@ -35291,7 +35292,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 		p = CoopPresence::g_peer;
 	}
-	const bool fresh = show && p.on && p.seat >= 0 && p.x >= 0 && p.y >= 0
+	const bool fresh = show && Options::coopShowPartnerCursors && p.on && p.seat >= 0 && p.x >= 0 && p.y >= 0
 		&& SDL_GetTicks() - p.heardAt <= (Uint32)CoopPresence::kPtrStaleMs;
 	if (!game || !st || !inv)
 		return;

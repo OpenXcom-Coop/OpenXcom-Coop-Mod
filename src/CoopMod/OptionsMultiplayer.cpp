@@ -670,6 +670,10 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 				desc = "Open the multiplayer chat window.";
 			else if (setting->id() == "giveUnit")
 				desc = "Give the selected soldier to another player in a cooperative campaign or battle.";
+			else if (setting->id() == "coopShowPartnerCursors")
+				desc = "Show where the other players point on the geoscape and on the inventory screens.";
+			else if (setting->id() == "keyPartnerCursors")
+				desc = "Show or hide where the other players point.";
 		}
 	}
 	_txtTooltip->setText(desc);
