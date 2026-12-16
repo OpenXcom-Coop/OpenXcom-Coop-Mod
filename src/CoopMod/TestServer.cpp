@@ -116,6 +116,7 @@
 #include "../Geoscape/GraphsState.h" // (test-only): open_graphs
 #include "CoopPlayerColours.h" // (test-only): cursor_colours
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
+#include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -8967,6 +8968,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
 		return true;
+	if (executeSiteWatch(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13819,6 +13822,99 @@ bool TestServer::executeGeoCursorMarks(const std::string& cmd, const Json::Value
 	const Json::Value probe = CoopGeoCursor::drawProbe(_game);
 	for (const std::string& key : probe.getMemberNames())
 		resp[key] = probe[key];
+	return true;
+}
+
+/**
+ * First base placement hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  site_watch  read-only: what this machine shows while the first base of a new campaign is placed. top: the top
+ *              screen's class. watch: the second player's watch screen (CoopSiteWatchState) on the stack: open, and the
+ *              text of its strip. popup: the top screen when it holds a text field, as the base name pop-up does: open,
+ *              its class, its title, the field's text and rect, whether the field has the keyboard focus, and whether
+ *              an OK button shows (okVisible: a visible TextButton). hover: the geoscape globe's new-base radar circles:
+ *              on, lon, lat (radians). radarLines: the globe radar lines option.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "site_watch")
+		return false;
+	const std::list<State*>& states = _game->getStates();
+	State* top = states.empty() ? nullptr : states.back();
+	resp["top"] = top ? typeid(*top).name() : "";
+
+	Json::Value watch(Json::objectValue);
+	watch["open"] = false;
+	for (State* state : states)
+	{
+		if (!dynamic_cast<CoopSiteWatchState*>(state))
+			continue;
+		watch["open"] = true;
+		for (Surface* surface : state->getSurfaces())
+		{
+			if (Text* text = dynamic_cast<Text*>(surface))
+			{
+				watch["text"] = text->getText();
+				break;
+			}
+		}
+	}
+	resp["watch"] = watch;
+
+	Json::Value popup(Json::objectValue);
+	popup["open"] = false;
+	TextEdit* field = nullptr;
+	Text* title = nullptr;
+	bool okVisible = false;
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			if (TextEdit* edit = dynamic_cast<TextEdit*>(surface))
+			{
+				if (!field)
+					field = edit;
+			}
+			else if (Text* text = dynamic_cast<Text*>(surface))
+			{
+				if (!title)
+					title = text;
+			}
+			else if (TextButton* button = dynamic_cast<TextButton*>(surface))
+			{
+				okVisible = okVisible || button->getVisible();
+			}
+		}
+	}
+	if (field)
+	{
+		popup["open"] = true;
+		popup["state"] = typeid(*top).name();
+		popup["title"] = title ? title->getText() : std::string();
+		popup["field"] = field->getText();
+		popup["focused"] = field->isFocused();
+		popup["okVisible"] = okVisible;
+		Json::Value rect(Json::objectValue);
+		rect["x"] = field->getX();
+		rect["y"] = field->getY();
+		rect["w"] = field->getWidth();
+		rect["h"] = field->getHeight();
+		popup["fieldRect"] = rect;
+	}
+	resp["popup"] = popup;
+
+	Json::Value hover(Json::objectValue);
+	if (GeoscapeState* geo = findState<GeoscapeState>(_game))
+	{
+		double lon = 0.0, lat = 0.0;
+		geo->getGlobe()->getNewBaseHoverPos(&lon, &lat);
+		hover["on"] = geo->getGlobe()->getNewBaseHover();
+		hover["lon"] = lon;
+		hover["lat"] = lat;
+	}
+	resp["hover"] = hover;
+	resp["radarLines"] = Options::globeRadarLines;
+	resp["ok"] = true;
 	return true;
 }
 

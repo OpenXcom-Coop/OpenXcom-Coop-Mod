@@ -216,6 +216,10 @@ public:
 	void setNewBaseHoverPos(double lon, double lat);
 	/// Turns on new base hover mode.
 	void setNewBaseHover(bool hover);
+	/// coop: whether the new base hover (its radar circles) is on.
+	bool getNewBaseHover() const { return _hover; }
+	/// coop: the new base hover's position.
+	void getNewBaseHoverPos(double *lon, double *lat) const { *lon = _hoverLon; *lat = _hoverLat; }
 	/// Sets craft range mode.
 	void setCraftRange(double lon, double lat, double range);
 	/// set the _radarLines variable

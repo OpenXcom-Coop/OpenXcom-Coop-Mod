@@ -5,13 +5,19 @@ The host clicks START CAMPAIGN. The second player sees "Downloading map..." only
 its own geoscape with that world, under the watch screen: the strip the host's site pick shows (a 256 x 28 window at the
 top-left) reading "<host> is selecting a site for the new base", with a Disconnect button where the host's Cancel button
 sits. The globe stays free to rotate and zoom; a click on it places nothing, and the geoscape's buttons under the strip
-do nothing. When the host has named the base, the finished world replaces the early one as before: the client holds on
-the resume hold (68) until the host's BEGIN on its wait dialog (62).
+do nothing. The host's base radar circles follow the host's mouse on the client's globe, and the strip turns the globe's
+radar lines on while it is open, as the host's site pick does. When the host clicks a site, the client gets the same
+base name pop-up over its globe, its field showing what the host types, with no OK button and no way to type; it closes
+when the host confirms. When the host has named the base, the finished world replaces the early one as before: the client
+holds on the resume hold (68) until the host's BEGIN on its wait dialog (62). With the custom initial base option the
+host places the access lift after naming, and the strip reads "<host> is building the base" meanwhile.
 
 Every read is a probe on the machine asked: get_state (the screen stack), coop_dialog_info (the topmost co-op dialog),
 geo_state and get_coop (the world and the session), list_widgets (a screen's controls: type, text, visibility and rect;
-"state" names a covered screen), geo_cursors (the window scale and the partner cursor snapshots), globe_point (the
-globe's view), shared_checksum and shared_resync_stats.
+"state" names a covered screen), geo_cursors (the window scale, the machine's own mouse mapping and the partner cursor
+snapshots), globe_point (the globe's view; a planet point's screen spot and whether it is land), site_watch (the watch
+strip's text, the base name pop-up on top: its field, focus and OK; the globe's new-base circles; the radar lines
+option), shared_checksum and shared_resync_stats.
 
 Rows, after the Shared lobby flow of test_shared_start_funds.bring_up stopped at START CAMPAIGN (this test's own lobby
 port). Values in capitals are candidates; each row's precondition says what it needs.
@@ -24,15 +30,31 @@ port). Values in capitals are candidates; each row's precondition says what it n
             its BASES (the geoscape's side panel, under the watch strip): the client's stack is unchanged after INERT_S.
   globe     the client presses its watch screen's rotate-left button for HOLD_S (inject_input down / up at the
             button's centre): the client's globe longitude changes and the host's view does not.
-  named     the host picks a site and names the base as a player does (place_first_base without confirm, the name
-            typed, a real OK click): within NAMED_S the client's world is the finished world (the host's base name and
-            location, monthsPassed 0), the watch screen is gone and the client holds on dialog 68; it still holds when
-            the host's dialog 62 shows BEGIN; after BEGIN both machines are on the geoscape with no co-op dialog, with
-            equal Shared checksums and equal worlds.
+  hover     the host's globe centred on (SITE_LON, SITE_LAT) and its mouse moved there (inject_input motion;
+            precondition: the host's own mapping is over the planet, on land, on the site screen): within FOLLOW_S the
+            client's new-base circles are on at the host's longitude and latitude (within ANGLE_EPS), and the client's
+            radar lines option, off in its options file, reads on while the watch screen is open. The host's mouse over
+            its side panel (off the planet): the client's circles are off within FOLLOW_S.
+  pick      the host's mouse back on that land point and a real click there: the host's base name pop-up opens; within
+            FOLLOW_S the client's top screen holds the pop-up with the host's field text, the title, window and field
+            rects of the host's, no OK button and the field without the focus. A click on the client's field and a key
+            typed there change neither machine's field after INPUT_S.
+  typing    the host types TYPED one key at a time (inject_input key; precondition: the host's field has the focus and
+            shows): after each key the host's field reads the keys so far and within FOLLOW_S the client's field equals
+            it (one backspace among them). The host's OK then shows, the client's does not.
+  named     the host clicks OK: within FOLLOW_S the client's pop-up is closed. Within NAMED_S the client's world is the
+            finished world (the host's base name and location, monthsPassed 0), the watch screen is gone and the client
+            holds on dialog 68; it still holds when the host's dialog 62 shows BEGIN; after BEGIN both machines are on
+            the geoscape with no co-op dialog, with equal Shared checksums and equal worlds, and the client's radar lines
+            option is back off.
   repairs   from START to the end of `named`: the client saw no world checksum mismatch and asked for no resync, and the
             host served none.
   leave     a second session, brought up the same way to the watch screen: the client clicks Disconnect and reaches the
             main menu within LEAVE_S. What the host shows is printed, not asserted.
+  building  a third session, the host with the custom initial base option on, brought up the same way to the watch
+            screen: the host names the base (place_first_base without confirm, the name typed, a real OK click) and gets
+            its access lift screen (PlaceLiftState); within FOLLOW_S the client's strip reads BUILD_TEXT and no pop-up
+            is open, while the host is still on that screen.
 Every row runs after a failure; a precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_shared_start_watch.py
@@ -49,10 +71,19 @@ import session  # noqa: E402
 
 PORT = "48289"            # this test's own lobby port, so it can run beside test_shared_start_funds
 LEAVE_PORT = "48290"      # the second session's
+BUILD_PORT = "48293"      # the third session's
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"
 BASE_NAME = "HostBase"
 WATCH = "CoopSiteWatchState"
 WATCH_TEXT = HOST_NAME + " is selecting a site for the new base"
+BUILD_TEXT = HOST_NAME + " is building the base"
+BACKSPACE = "\b"
+SYM_BACKSPACE = 8
+TYPED = list("HostBasx") + [BACKSPACE, "e"]  # the host's keys, one at a time; the field ends as BASE_NAME
+FOLLOW_S = 1.0            # the client shows the host's circles, pop-up and typing within this
+INPUT_S = 1.0             # a click or key on the client's pop-up has had any effect by then
+MOTION_S = 1.0            # an injected mouse motion reads back by then
+SITE_LON, SITE_LAT = session.LAND_LON, session.LAND_LAT  # the host's hover and click point: land on the host's globe
 EARLY_S = 10.0
 CURSOR_S = 2.0            # the partner cursor lane re-sends an unchanged snapshot once a second
 INERT_S = 1.0
@@ -147,6 +178,62 @@ def view(gc):
 def watching(gc):
     st = stack(gc)
     return st[-2:] == ["GeoscapeState", WATCH] and dialog(gc) is None
+
+
+def site(gc):
+    """The site_watch probe, with its parts always present."""
+    p = q(gc, {"cmd": "site_watch"})
+    for k in ("watch", "popup", "hover"):
+        if not isinstance(p.get(k), dict):
+            p[k] = {}
+    return p
+
+
+def poll(gc, pred, timeout):
+    """gc's site_watch probe until pred(probe) holds or `timeout` passed. (probe, seconds, held)"""
+    t0 = time.time()
+    while True:
+        p = site(gc)
+        if pred(p):
+            return p, round(time.time() - t0, 3), True
+        if time.time() - t0 >= timeout:
+            return p, round(time.time() - t0, 3), False
+        time.sleep(0.02)
+
+
+def close(a, b, eps):
+    return isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= eps
+
+
+def move(gc, pt):
+    """A real mouse motion to picture point pt on gc, sent again once if the cursor does not read pt. (the geo_cursors
+    probe once the mouse reads pt, else None; every try)"""
+    tries = []
+    for _ in range(2):
+        x, y = window_pixel(gc, *pt)
+        r = q(gc, {"cmd": "inject_input", "kind": "motion", "x": x, "y": y})
+        t0 = time.time()
+        while True:
+            p = q(gc, {"cmd": "geo_cursors"})
+            if p.get("mouse") == list(pt):
+                tries.append({"inject": r.get("ok") or r.get("error"), "waited": round(time.time() - t0, 3)})
+                return p, tries
+            if time.time() - t0 >= MOTION_S:
+                break
+            time.sleep(0.02)
+        tries.append({"inject": r.get("ok") or r.get("error"), "mouse": p.get("mouse")})
+    return None, tries
+
+
+def field_shown(gc):
+    """True when gc's top screen has a text field that shows (a pop-up's window animation hides it at first)."""
+    return any(kind(w) == "TextEdit" and w.get("hidden") is False for w in widgets(gc).get("widgets", []))
+
+
+def type_key(gc, key):
+    if key == BACKSPACE:
+        return q(gc, {"cmd": "inject_input", "kind": "key", "key": SYM_BACKSPACE})
+    return q(gc, {"cmd": "inject_input", "kind": "key", "key": ord(key.lower()), "unicode": ord(key)})
 
 
 def lobby_to_start(host, client, port):
@@ -285,27 +372,168 @@ def row_globe(host, client):
     cell("globe the host's view does not move", hv1 == hv0, hv0, hv1)
 
 
+def row_hover(host, client):
+    """The host's land point (picture coordinates) when the host's mouse is over land on its site pick, else None."""
+    if not cell("hover precondition: the client is on the watch screen and the host on its site pick",
+                watching(client) and stack(host)[-1:] == ["BuildNewBaseState"],
+                f"client [GeoscapeState, {WATCH}], host top BuildNewBaseState",
+                {"client": stack(client)[-3:], "host": stack(host)[-3:]}):
+        return None
+    g = q(host, {"cmd": "globe_point", "centerLon": SITE_LON, "centerLat": SITE_LAT, "lon": SITE_LON, "lat": SITE_LAT})
+    pt = (g.get("globeX", 0) + g.get("x", 0), g.get("globeY", 0) + g.get("y", 0))
+    there, tries = move(host, pt)
+    own = (there or {}).get("own") or {}
+    land = q(host, {"cmd": "globe_point", "lon": own.get("lon"), "lat": own.get("lat")}).get("land") \
+        if own.get("planet") is True else None
+    print(f"EVIDENCE hover host globe_point={g} point={list(pt)} tries={tries} own={own} land={land}", flush=True)
+    if not cell("hover precondition: the host's mouse is over land on its site pick", there is not None
+                and own.get("on") is True and own.get("screen") == "site" and own.get("planet") is True
+                and land is True, "on true, screen site, planet true, land true", {"own": own, "land": land}):
+        return None
+
+    def at_host(p):
+        h = p["hover"]
+        return h.get("on") is True and close(h.get("lon"), own.get("lon"), ANGLE_EPS) \
+            and close(h.get("lat"), own.get("lat"), ANGLE_EPS)
+
+    p, secs, held = poll(client, at_host, FOLLOW_S)
+    print(f"EVIDENCE hover client={json.dumps(p, sort_keys=True)}\nEVIDENCE hover host={json.dumps(site(host), sort_keys=True)}",
+          flush=True)
+    cell(f"hover the client's new-base circles are on at the host's longitude and latitude within {FOLLOW_S} s", held,
+         {"on": True, "lon": own.get("lon"), "lat": own.get("lat")}, {"hover": p["hover"], "after": secs})
+    cell("hover the client's radar lines option reads on while the watch screen is open",
+         p.get("radarLines") is True and p["watch"].get("open") is True, "radarLines true, watch open",
+         {"radarLines": p.get("radarLines"), "watch": p["watch"].get("open")})
+
+    gp = q(host, {"cmd": "geo_cursors"}).get("panel") or {}
+    off_pt = (gp.get("x", 0) + gp.get("w", 0) // 2, gp.get("y", 0) + gp.get("h", 0) // 2)
+    there, tries = move(host, off_pt)
+    off = (there or {}).get("own") or {}
+    if cell("hover precondition: the host's mouse is off the planet on its site pick", there is not None
+            and off.get("on") is True and off.get("screen") == "site" and off.get("planet") is False,
+            f"mouse at {list(off_pt)}, on true, screen site, planet false", {"own": off, "tries": tries}):
+        p, secs, held = poll(client, lambda p: p["hover"].get("on") is False, FOLLOW_S)
+        cell(f"hover off the planet: the client's new-base circles are off within {FOLLOW_S} s", held, "on false",
+             {"hover": p["hover"], "after": secs})
+    return pt
+
+
+def row_pick(host, client, pt):
+    """True when the host's base name pop-up is open."""
+    if not cell("pick precondition: the host's land point is known", pt is not None, "a point", pt):
+        return False
+    there, tries = move(host, pt)
+    x, y = window_pixel(host, *pt)
+    r = q(host, {"cmd": "inject_input", "kind": "click", "x": x, "y": y})
+    t0 = time.time()
+    while time.time() - t0 < NAMED_S and stack(host)[-1:] != ["BaseNameState"]:
+        time.sleep(0.05)
+    if not cell("pick precondition: a click on the host's land point opens its base name pop-up",
+                there is not None and r.get("ok") is True and stack(host)[-1:] == ["BaseNameState"],
+                "top BaseNameState", {"move": tries, "click": r.get("ok") or r.get("error"), "stack": stack(host)[-3:]}):
+        return False
+    hp = site(host)
+    hw = widgets(host).get("widgets", [])
+
+    def shows_host(p):
+        return p["popup"].get("open") is True and p["popup"].get("field") == site(host)["popup"].get("field")
+
+    p, secs, held = poll(client, shows_host, FOLLOW_S)
+    print(f"EVIDENCE pick host={json.dumps(hp, sort_keys=True)}\nEVIDENCE pick client={json.dumps(p, sort_keys=True)}",
+          flush=True)
+    cell(f"pick the client's base name pop-up is open with the host's field text within {FOLLOW_S} s", held,
+         {"open": True, "field": hp["popup"].get("field")},
+         {"open": p["popup"].get("open"), "field": p["popup"].get("field"), "top": p.get("top"), "after": secs})
+    if not p["popup"].get("open"):
+        return True
+    cw = widgets(client).get("widgets", [])
+    for k in ("Window", "Text", "TextEdit"):
+        c, h = first(cw, k), first(hw, k)
+        cell(f"pick the client's pop-up {k} has the rect of the host's", c is not None and h is not None
+             and rect(c) == rect(h), rect(h), rect(c))
+    cell("pick the client's pop-up title is the host's", p["popup"].get("title") == hp["popup"].get("title")
+         and bool(hp["popup"].get("title")), hp["popup"].get("title"), p["popup"].get("title"))
+    cell("pick the client's pop-up has no OK button", p["popup"].get("okVisible") is False, "okVisible false",
+         p["popup"].get("okVisible"))
+    cell("pick the client's field does not have the focus", p["popup"].get("focused") is False, "focused false",
+         p["popup"].get("focused"))
+
+    before = (site(host)["popup"].get("field"), p["popup"].get("field"))
+    fr = p["popup"].get("fieldRect") or {}
+    cx, cy = window_pixel(client, fr.get("x", 0) + fr.get("w", 0) // 2, fr.get("y", 0) + fr.get("h", 0) // 2)
+    rc = q(client, {"cmd": "inject_input", "kind": "click", "x": cx, "y": cy})
+    rk = type_key(client, "q")
+    time.sleep(INPUT_S)
+    hp2, cp2 = site(host), site(client)
+    after = (hp2["popup"].get("field"), cp2["popup"].get("field"))
+    cell("pick a click and a key on the client's field change neither machine's field", rc.get("ok") is True
+         and rk.get("ok") is True and after == before and cp2["popup"].get("focused") is False,
+         {"host, client": before, "client focused": False},
+         {"host, client": after, "client focused": cp2["popup"].get("focused"),
+          "click": rc.get("ok") or rc.get("error"), "key": rk.get("ok") or rk.get("error")})
+    return True
+
+
+def row_typing(host, client):
+    if not cell("typing precondition: the host's base name pop-up is on top", stack(host)[-1:] == ["BaseNameState"],
+                "top BaseNameState", stack(host)[-3:]):
+        return
+    try:
+        host.wait_for("name field shown", lambda: field_shown(host) or None)
+    except TimeoutError:
+        pass
+    hp = site(host)
+    if not cell("typing precondition: the host's field has the focus and shows", hp["popup"].get("focused") is True
+                and field_shown(host), "focused, not hidden", {"focused": hp["popup"].get("focused"),
+                                                                "shown": field_shown(host)}):
+        return
+    expected = hp["popup"].get("field") or ""
+    keys, host_ok, client_ok = [], True, True
+    for key in TYPED:
+        expected = expected[:-1] if key == BACKSPACE else expected + key
+        r = type_key(host, key)
+        hp, hs, hheld = poll(host, lambda p: p["popup"].get("field") == expected, FOLLOW_S)
+        cp, cs, cheld = poll(client, lambda p: p["popup"].get("field") == hp["popup"].get("field"), FOLLOW_S)
+        host_ok = host_ok and r.get("ok") is True and hheld
+        client_ok = client_ok and cheld
+        keys.append({"key": "BACKSPACE" if key == BACKSPACE else key, "host": hp["popup"].get("field"),
+                     "client": cp["popup"].get("field"), "clientAfter": cs})
+        print(f"EVIDENCE typing {keys[-1]}", flush=True)
+    cell("typing the host's field takes each key", host_ok, BASE_NAME, keys[-1]["host"] if keys else None)
+    cell(f"typing after each key the client's field equals the host's within {FOLLOW_S} s", client_ok,
+         "equal after every key", keys)
+    hp, cp = site(host), site(client)
+    cell("typing the host's OK shows and the client has none", hp["popup"].get("okVisible") is True
+         and cp["popup"].get("okVisible") is False, "host true, client false",
+         {"host": hp["popup"].get("okVisible"), "client": cp["popup"].get("okVisible")})
+
+
 def row_named(host, client):
     """True when the session came up live (BEGIN pressed, both on the geoscape)."""
-    r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
-                  "name": BASE_NAME, "confirm": False})
-    if not r.get("ok"):
-        r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
+    if stack(host)[-1:] != ["BaseNameState"]:
+        # the pop-up did not open from the click: pick the site as the harness does, so the finished world still comes
+        r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
                       "name": BASE_NAME, "confirm": False})
-    if not cell("named precondition: the host picked a site", r.get("ok") is True, "place_first_base ok", r):
-        return False
+        if not r.get("ok"):
+            r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
+                          "name": BASE_NAME, "confirm": False})
+        if not cell("named precondition: the host picked a site", r.get("ok") is True, "place_first_base ok", r):
+            return False
     host.wait_for("base naming", lambda: session.top_state(host) == "BaseNameState" or None)
     # the window's popup animation hides the name field, and a hidden field drops the keys
-    host.wait_for("name field shown", lambda: any(
-        str(w.get("type", "")).endswith("::TextEdit") and w.get("hidden") is False
-        for w in host.cmd({"cmd": "list_widgets"}).get("widgets", [])) or None)
-    for ch in BASE_NAME:
-        host.ok({"cmd": "inject_input", "kind": "key", "key": ord(ch.lower()), "unicode": ord(ch)})
+    host.wait_for("name field shown", lambda: field_shown(host) or None)
+    current = site(host)["popup"].get("field") or ""
+    if current != BASE_NAME:
+        for key in [BACKSPACE] * len(current) + list(BASE_NAME):
+            type_key(host, key)
     clicked = session.click_widget_ready(host, "OK")
     if not cell("named precondition: the host clicked OK on the name", clicked.get("ok") is True, "click ok",
                 clicked):
         return False
     t_ok = time.time()
+    p, secs, held = poll(client, lambda p: p["popup"].get("open") is not True, FOLLOW_S)
+    cell(f"named the client's pop-up closes within {FOLLOW_S} s", held, "no pop-up",
+         {"popup": p["popup"], "top": p.get("top"), "after": secs})
     seen = {}
     last = None
     while time.time() - t_ok < NAMED_S:
@@ -366,6 +594,9 @@ def row_named(host, client):
     cell("named equal Shared checksums", hc == cc and bool(hc), hc, cc)
     hw, cw = world(host), world(client)
     cell("named equal worlds", hw == cw and hw.get("monthsPassed") == 0, hw, cw)
+    radar = site(client).get("radarLines")
+    cell("named the client's radar lines option is back off with the watch screen gone", radar is False,
+         "radarLines false (its options file)", radar)
     return live
 
 
@@ -379,7 +610,8 @@ def row_repairs(host, client):
 
 def run_main():
     host = GameClient("host", 48289, make_user_dir("shared_watch_host"))
-    client = GameClient("client", 48290, make_user_dir("shared_watch_client"))
+    # radar lines off in the client's options: the watch screen turns them on while it is open, as the site pick does
+    client = GameClient("client", 48290, make_user_dir("shared_watch_client", options={"globeRadarLines": "false"}))
     try:
         host.spawn()
         client.spawn()
@@ -389,6 +621,9 @@ def run_main():
         row_early(host, client, t_start)
         row_inert(client)
         row_globe(host, client)
+        pt = row_hover(host, client)
+        if row_pick(host, client, pt):
+            row_typing(host, client)
         row_named(host, client)
         row_repairs(host, client)
     finally:
@@ -421,11 +656,56 @@ def run_leave():
         shutdown_clients(host, client)
 
 
+def run_building():
+    host = GameClient("host", 48293, make_user_dir("shared_watch_build_host", options={"customInitialBase": "true"}))
+    client = GameClient("client", 48294, make_user_dir("shared_watch_build_client"))
+    try:
+        host.spawn()
+        client.spawn()
+        host.connect()
+        client.connect()
+        t_start = lobby_to_start(host, client, BUILD_PORT)
+        ok, secs = wait_watch(host, client, t_start, "building")
+        if not cell("building precondition: the client is on the watch screen", ok,
+                    f"[GeoscapeState, {WATCH}], no dialog", f"{stack(client)[-3:]} after {secs} s"):
+            return
+        r = host.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
+                      "name": BASE_NAME, "confirm": False})
+        if not r.get("ok"):
+            r = host.cmd({"cmd": "place_first_base", "lon": session.LAND_LON, "lat": session.LAND_LAT,
+                          "name": BASE_NAME, "confirm": False})
+        if not cell("building precondition: the host picked a site", r.get("ok") is True, "place_first_base ok", r):
+            return
+        host.wait_for("base naming", lambda: session.top_state(host) == "BaseNameState" or None)
+        host.wait_for("name field shown", lambda: field_shown(host) or None)
+        for key in BASE_NAME:
+            type_key(host, key)
+        clicked = session.click_widget_ready(host, "OK")
+        t0 = time.time()
+        while time.time() - t0 < NAMED_S and stack(host)[-1:] != ["PlaceLiftState"]:
+            time.sleep(0.05)
+        if not cell("building precondition: the host is on its access lift screen", clicked.get("ok") is True
+                    and stack(host)[-1:] == ["PlaceLiftState"], "OK clicked, top PlaceLiftState",
+                    {"click": clicked.get("ok") or clicked.get("error"), "stack": stack(host)[-3:]}):
+            return
+        p, secs, held = poll(client, lambda p: p["watch"].get("text") == BUILD_TEXT
+                             and p["popup"].get("open") is not True, FOLLOW_S)
+        host_top = stack(host)[-1:]
+        print(f"EVIDENCE building client={json.dumps(p, sort_keys=True)} host={stack(host)[-3:]}", flush=True)
+        cell(f"building the client's strip reads the building line within {FOLLOW_S} s while the host places its "
+             "access lift", held and host_top == ["PlaceLiftState"] and p["watch"].get("open") is True,
+             {"text": BUILD_TEXT, "popup": "closed", "host": ["PlaceLiftState"]},
+             {"text": p["watch"].get("text"), "popup": p["popup"].get("open"), "after": secs, "host": host_top})
+    finally:
+        shutdown_clients(host, client)
+
+
 def main():
     t0 = time.time()
     print(f"cpu at start {cpu_text(cpu_load()['cpu'])} %", flush=True)
     run_main()
     run_leave()
+    run_building()
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)
     if FAILS:
         print(f"FAILED {len(FAILS)} cells: {FAILS}", flush=True)
