@@ -86,6 +86,8 @@ private:
 	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
 	/// the join checks.
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Geoscape ally-marker hook (peer_marks). executeIntrospect13 tries it after the own-cursor colour hooks.
+	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

@@ -8771,6 +8771,20 @@ int GeoscapeState::getTimeSpeedIndex() const
 }
 
 /**
+ * Gets a co-op ally marker. For the test harness.
+ * @param index 0-5 the speed buttons' markers (5 Secs to 1 Day), 6-11 the toolbar buttons' (Intercept to Funding).
+ * @return The marker, or nullptr for another index.
+ */
+Text *GeoscapeState::getPeerMarker(int index) const
+{
+	if (index >= 0 && index < 6)
+		return _peerSpeedMarker[index];
+	if (index >= 6 && index < 12)
+		return _peerScreenMarker[index - 6];
+	return nullptr;
+}
+
+/**
  * Updates the scale.
  * @param dX delta of X;
  * @param dY delta of Y;

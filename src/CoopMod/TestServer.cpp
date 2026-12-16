@@ -8960,6 +8960,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeCursorColours(cmd, req, resp))
 		return true;
+	if (executePeerMarks(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13725,6 +13727,56 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 		return true;
 	}
 	return false;
+}
+
+/**
+ * Geoscape ally-marker hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  peer_marks  read-only: for each of the twelve '+' markers of the geoscape on the stack (the six speed buttons, 5 Secs
+ *              to 1 Day, then the six toolbar buttons, Intercept to Funding) its text, whether it is visible and every
+ *              colour in its drawn surface; the partner's reported speed button and screen, how long ago its last
+ *              time packet came, and this machine's own selected speed.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "peer_marks")
+		return false;
+	GeoscapeState* geo = findState<GeoscapeState>(_game);
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	resp["top"] = top ? typeid(*top).name() : "";
+	if (!geo)
+	{
+		resp["error"] = "peer_marks: no GeoscapeState on the stack";
+		return true;
+	}
+	Json::Value marks(Json::arrayValue);
+	for (int i = 0; i < 12; ++i)
+	{
+		Text* mark = geo->getPeerMarker(i);
+		Json::Value m(Json::objectValue);
+		m["index"] = i;
+		m["button"] = i < 6 ? "speed" : "screen";
+		m["text"] = mark->getText();
+		m["visible"] = mark->getVisible();
+		bool used[256] = {};
+		for (int y = 0; y < mark->getHeight(); ++y)
+			for (int x = 0; x < mark->getWidth(); ++x)
+				used[mark->getPixel(x, y)] = true;
+		Json::Value positions(Json::arrayValue);
+		for (int c = 1; c < 256; ++c)
+			if (used[c])
+				positions.append(c);
+		m["positions"] = positions;
+		marks.append(m);
+	}
+	resp["marks"] = marks;
+	connectionTCP* coop = _game->getCoopMod();
+	resp["peerSpeed"] = coop ? coop->peerTimeSpeedId : std::string();
+	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
+	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
+	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
 }
 
 /**

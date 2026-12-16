@@ -6818,7 +6818,8 @@ const int kNameDx = 10;           // the name's top-left, relative to the pointe
 const int kNameDy = 4;
 struct Peer { int seat = -1; int x = -1; int y = -1; bool on = false; Uint32 heardAt = 0; };
 struct Drawn { bool ptr = false; int x = -1; int y = -1; bool nameShown = false; int nameX = -1; int nameY = -1; std::string name;
-	int held = -1; int heldX = -1; int heldY = -1; }; // coop: the partner's held item drawn (-1 = none)
+	int held = -1; int heldX = -1; int heldY = -1; // coop: the partner's held item drawn (-1 = none)
+	std::vector<int> ptrShades; std::vector<int> namePositions; }; // the pointer's four outline colours, the name's colours
 struct View { const State* owner = nullptr; Cursor* ptr = nullptr; Text* name = nullptr;
 	Surface* held = nullptr; int heldId = -1; }; // coop: the held item's picture and the item it shows
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
@@ -6918,6 +6919,14 @@ static Json::Value coopEquipPresenceProbe()
 	drawn["held"] = d.held;
 	drawn["heldX"] = d.heldX;
 	drawn["heldY"] = d.heldY;
+	Json::Value ptrShades(Json::arrayValue);
+	for (int c : d.ptrShades)
+		ptrShades.append(c);
+	drawn["ptrShades"] = ptrShades;
+	Json::Value namePositions(Json::arrayValue);
+	for (int c : d.namePositions)
+		namePositions.append(c);
+	drawn["namePositions"] = namePositions;
 	r["drawn"] = drawn;
 	// coop: the hold table and its counters
 	Json::Value holds(Json::objectValue);
@@ -35332,6 +35341,24 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		v.held->setX(inv->getX() + p.x - v.held->getWidth() / 2);
 		v.held->setY(inv->getY() + p.y - v.held->getHeight() / 2);
 	}
+	// coop: the colours as last drawn, for the probe: the pointer's four outlines (Cursor::draw draws outline i from
+	// (i, 2 * i)) and every colour in the name's surface
+	std::vector<int> ptrShades, namePositions;
+	if (fresh)
+	{
+		for (int i = 0; i < 4; ++i)
+			ptrShades.push_back(v.ptr->getPixel(i, 2 * i));
+	}
+	if (named)
+	{
+		bool used[256] = {};
+		for (int y = 0; y < v.name->getHeight(); ++y)
+			for (int x = 0; x < v.name->getWidth(); ++x)
+				used[v.name->getPixel(x, y)] = true;
+		for (int c = 1; c < 256; ++c)
+			if (used[c])
+				namePositions.push_back(c);
+	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 	CoopPresence::g_drawn.ptr = fresh;
 	CoopPresence::g_drawn.x = fresh ? v.ptr->getX() : -1;
@@ -35343,6 +35370,8 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 	CoopPresence::g_drawn.held = heldItem ? heldId : -1; // coop
 	CoopPresence::g_drawn.heldX = heldItem ? v.held->getX() : -1;
 	CoopPresence::g_drawn.heldY = heldItem ? v.held->getY() : -1;
+	CoopPresence::g_drawn.ptrShades = ptrShades;
+	CoopPresence::g_drawn.namePositions = namePositions;
 }
 
 // coop: the first statement of ~InventoryState - the overlay's two surfaces are deleted with the screen's own.

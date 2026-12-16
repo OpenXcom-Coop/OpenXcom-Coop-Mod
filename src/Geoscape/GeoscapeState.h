@@ -328,6 +328,8 @@ public:
 	void setTimeSpeedIndex(int idx);
 	/// the index of the currently selected time-speed button in the same order, or -1. For the test harness.
 	int getTimeSpeedIndex() const;
+	/// Gets a co-op ally marker: 0-5 on the speed buttons, 6-11 on the toolbar buttons, in the same orders. For the test harness.
+	Text *getPeerMarker(int index) const;
 	/// Updates the co-op ally markers on the speed/toolbar buttons.
 	void updatePeerSpeedIndicators();
 	/// Tells the other player which geoscape sub-screen this player navigated to (0..5).
