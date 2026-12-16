@@ -85,6 +85,12 @@ bool earlyWorldAckSuperseded(bool adoptedWorld);
 /// so its geoscape opens the watch screen.
 bool watchSitePick(Game *game);
 
+/// CLIENT, before a streamed world replaces this machine's (LoadGameState): when it is the host's finished world
+/// replacing the early one, the adopted world takes this machine's globe view (centre and zoom), so the globe keeps
+/// the rotation and zoom the second player had during the placement instead of jumping to the host's. Any other world
+/// keeps the view it carries.
+void keepGlobeView(const SavedGame *current, SavedGame *adopted);
+
 /// CLIENT: keeps the host's newest step (`site_watch`).
 void onPlacement(const Json::Value &msg);
 

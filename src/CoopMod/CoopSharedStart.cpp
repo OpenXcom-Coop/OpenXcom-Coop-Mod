@@ -215,6 +215,20 @@ bool watchSitePick(Game *game)
 	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && firstBaseUnplaced(game->getSavedGame());
 }
 
+void keepGlobeView(const SavedGame *current, SavedGame *adopted)
+{
+	if (connectionTCP::getServerOwner() || !adopted || !firstBaseUnplaced(current)
+		|| adopted->getCampaignType() != CoopCampaignType::Shared || firstBaseUnplaced(adopted))
+	{
+		return;
+	}
+	adopted->setGlobeLongitude(current->getGlobeLongitude());
+	adopted->setGlobeLatitude(current->getGlobeLatitude());
+	adopted->setGlobeZoom(current->getGlobeZoom());
+	Log(LOG_INFO) << "[coop-shared] the finished world keeps this player's globe view: lon " << current->getGlobeLongitude()
+		<< " lat " << current->getGlobeLatitude() << " zoom " << current->getGlobeZoom();
+}
+
 void onPlacement(const Json::Value &msg)
 {
 	if (connectionTCP::getServerOwner())
