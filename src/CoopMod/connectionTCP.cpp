@@ -93,6 +93,7 @@
 #include "../Mod/RuleResearch.h" // the research list's names (battle_accept)
 #include "../Interface/Cursor.h" // the ordering client's cursor restore
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
+#include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
 #include "../Battlescape/AIModule.h" // a unitsAdded record's `AI` (load pass 1)
@@ -6820,8 +6821,9 @@ struct Peer { int seat = -1; int x = -1; int y = -1; bool on = false; Uint32 hea
 struct Drawn { bool ptr = false; int x = -1; int y = -1; bool nameShown = false; int nameX = -1; int nameY = -1; std::string name;
 	int held = -1; int heldX = -1; int heldY = -1; // coop: the partner's held item drawn (-1 = none)
 	std::vector<int> ptrShades; std::vector<int> namePositions; }; // the pointer's four outline colours, the name's colours
-struct View { const State* owner = nullptr; Cursor* ptr = nullptr; Text* name = nullptr;
-	Surface* held = nullptr; int heldId = -1; }; // coop: the held item's picture and the item it shows
+struct View { const State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
+	Surface* held = nullptr; int heldId = -1; // coop: the held item's picture and the item it shows
+	int seat = -1; }; // the seat whose colour the pointer and the name are drawn in (-1 = none yet)
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
 static Peer g_peer;
 static Drawn g_drawn;
@@ -35278,8 +35280,9 @@ static void coopEquipOnPeerPointer(const Json::Value& msg)
 
 // coop: the partner's pointer drawn on @a st (a screen whose Inventory is @a inv; nullptr = not the top state): the
 // game's own Cursor arrow at the partner's position on the Inventory surface and the partner's name @a name beside it, in
-// the inventory interface's `weight` colour. Created on the first fresh pointer and added last to the screen's own surface
-// list (drawn over every widget); hidden when @a show is false or the pointer is off or stale. The base screens' pointer reuses it.
+// the partner's colour on the screen's palette (the arrow in its four lightest shades, the name in all five). Created on
+// the first fresh pointer and added last to the screen's own surface list (drawn over every widget); hidden when @a show
+// is false or the pointer is off or stale. The base screens' pointer reuses it.
 static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool show, const std::string& name)
 {
 	CoopPresence::Peer p;
@@ -35296,12 +35299,14 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 	{
 		if (!fresh)
 			return;
+		// the inventory's `weight` colour until the partner's own is set below
 		const Element* weight = game->getMod()->getInterface("inventory")->getElement("weight");
 		const Uint8 color = weight ? (Uint8)weight->color : (Uint8)Mod::BATTLESCAPE_CURSOR;
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new Text(80, 9, 0, 0);
+		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
 		st->add(v.name);
@@ -35310,6 +35315,13 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		v.name->setSmall();
 		v.name->setColor(color);
 		v.name->setHighContrast(true);
+	}
+	Uint8 shades[CoopPlayerColours::SHADES];
+	if (fresh && p.seat != v.seat && st->getPlayerShades(p.seat, shades))
+	{
+		v.seat = p.seat;
+		v.ptr->setShades(shades);
+		v.name->setPlayerShades(shades);
 	}
 	const bool named = fresh && !name.empty();
 	v.ptr->setVisible(fresh);
@@ -47093,6 +47105,13 @@ int connectionTCP::localSeat()
 	if (getServerOwner())
 		return 0;
 	return coop_save_owner_player_id > 0 ? coop_save_owner_player_id : 1;
+}
+
+// the seat of this machine's partner: a client's partner is the host (seat 0); the host's is its one client, seat 1
+// (two seats: every seat but the host's is the one client).
+int connectionTCP::partnerSeat()
+{
+	return getServerOwner() ? 1 : 0;
 }
 
 // active roster size (host + clients). Falls back to the legacy

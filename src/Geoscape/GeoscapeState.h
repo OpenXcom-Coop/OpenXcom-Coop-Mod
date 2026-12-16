@@ -35,6 +35,7 @@ class GeoscapeEvent;
 class TextButton;
 class InteractiveSurface;
 class Text;
+class CoopPlayerText;
 class ComboBox;
 class Timer;
 class DogfightState;
@@ -68,8 +69,8 @@ private:
 	// 0..5 = 5 Secs / 1 Min / 5 Mins / 30 Mins / 1 Hour / 1 Day (shown while the peer is
 	// on the geoscape). _peerScreenMarker is indexed 0..5 = Intercept / Bases / Graphs /
 	// Ufopaedia / Options / Funding (shown while the peer is looking at that screen).
-	Text *_peerSpeedMarker[6];
-	Text *_peerScreenMarker[6];
+	CoopPlayerText *_peerSpeedMarker[6];
+	CoopPlayerText *_peerScreenMarker[6];
 	Timer *_gameTimer, *_zoomInEffectTimer, *_zoomOutEffectTimer, *_dogfightStartTimer, *_dogfightTimer;
 	bool _pause, _zoomInEffectDone, _zoomOutEffectDone;
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op

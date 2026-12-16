@@ -62,7 +62,7 @@ const PaletteColours TABLE[] =
 
 /// What the cursor was last given: the screen's own colour and each seat's shades on the screen's palette.
 Uint8 g_color = 0;
-Uint8 g_shades[SEATS][CURSOR_SHADES];
+Uint8 g_shades[SEATS][SHADES];
 bool g_set = false;
 /// The session and seat the cursor was last drawn for.
 bool g_drawnLive = false;
@@ -90,7 +90,7 @@ void draw(Cursor *cursor)
  * @param shades Shades 0 (lightest) to 4.
  * @return False when the seat or the palette has no colour.
  */
-bool seatShades(int seat, const std::string &palette, Uint8 shades[5])
+bool seatShades(int seat, const std::string &palette, Uint8 shades[SHADES])
 {
 	if (seat < 0 || seat >= SEATS)
 	{
@@ -101,7 +101,7 @@ bool seatShades(int seat, const std::string &palette, Uint8 shades[5])
 		if (palette == entry.palette)
 		{
 			const Colour &c = entry.seats[seat];
-			for (int k = 0; k < 5; ++k)
+			for (int k = 0; k < SHADES; ++k)
 			{
 				shades[k] = (Uint8)std::min(255, c.twoTone ? c.position + (k >= 2 ? 1 : 0) : c.position + k);
 			}
@@ -112,32 +112,30 @@ bool seatShades(int seat, const std::string &palette, Uint8 shades[5])
 }
 
 /**
- * Gets each seat's cursor shades on a screen's palette.
+ * Gets each seat's shades on a screen's palette.
  * @param mod The mod, for the standard palettes.
  * @param palette Name of the screen's standard palette; empty for an image's own palette.
  * @param colors The screen's palette.
  * @param standardPalette The standard palette whose cursor colour the screen uses.
- * @param shades The four cursor shades per seat.
+ * @param shades The five shades per seat.
  */
-void cursorShades(const Mod *mod, const std::string &palette, const SDL_Color *colors, const std::string &standardPalette,
-	Uint8 shades[SEATS][CURSOR_SHADES])
+void playerShades(const Mod *mod, const std::string &palette, const SDL_Color *colors, const std::string &standardPalette,
+	Uint8 shades[SEATS][SHADES])
 {
 	const Palette *standard = mod->getPalette(standardPalette, false);
 	for (int seat = 0; seat < SEATS; ++seat)
 	{
-		Uint8 own[5];
-		if (seatShades(seat, palette, own))
+		if (seatShades(seat, palette, shades[seat]))
 		{
-			std::copy(own, own + CURSOR_SHADES, shades[seat]);
 			continue;
 		}
 		// a palette without a colour of its own: per shade, its nearest colour to that shade on the standard palette
-		Uint8 reference[5];
+		Uint8 reference[SHADES];
 		if (!seatShades(seat, standardPalette, reference))
 		{
 			seatShades(seat, "PAL_BATTLESCAPE", reference);
 		}
-		for (int k = 0; k < CURSOR_SHADES; ++k)
+		for (int k = 0; k < SHADES; ++k)
 		{
 			if (!standard)
 			{
@@ -182,14 +180,14 @@ bool sessionLive()
  * Draws the game's cursor for the screen being shown.
  * @param game The game.
  * @param color The screen's own cursor colour: the cursor draws it and the next three positions outside a session.
- * @param shades The four cursor shades per seat on the screen's palette.
+ * @param shades The five shades per seat on the screen's palette; the cursor draws the first four.
  */
-void setOwnCursor(Game *game, Uint8 color, const Uint8 shades[SEATS][CURSOR_SHADES])
+void setOwnCursor(Game *game, Uint8 color, const Uint8 shades[SEATS][SHADES])
 {
 	g_color = color;
 	for (int seat = 0; seat < SEATS; ++seat)
 	{
-		std::copy(shades[seat], shades[seat] + CURSOR_SHADES, g_shades[seat]);
+		std::copy(shades[seat], shades[seat] + SHADES, g_shades[seat]);
 	}
 	g_set = true;
 	draw(game->getCursor());
@@ -197,21 +195,19 @@ void setOwnCursor(Game *game, Uint8 color, const Uint8 shades[SEATS][CURSOR_SHAD
 
 /**
  * Gets the shades the cursor was last given (the geoscape's before any screen set them).
- * @param shades The four cursor shades per seat.
+ * @param shades The five shades per seat.
  */
-void getOwnCursorShades(Uint8 shades[SEATS][CURSOR_SHADES])
+void getOwnCursorShades(Uint8 shades[SEATS][SHADES])
 {
 	for (int seat = 0; seat < SEATS; ++seat)
 	{
 		if (g_set)
 		{
-			std::copy(g_shades[seat], g_shades[seat] + CURSOR_SHADES, shades[seat]);
+			std::copy(g_shades[seat], g_shades[seat] + SHADES, shades[seat]);
 		}
 		else
 		{
-			Uint8 own[5];
-			seatShades(seat, "PAL_GEOSCAPE", own);
-			std::copy(own, own + CURSOR_SHADES, shades[seat]);
+			seatShades(seat, "PAL_GEOSCAPE", shades[seat]);
 		}
 	}
 }

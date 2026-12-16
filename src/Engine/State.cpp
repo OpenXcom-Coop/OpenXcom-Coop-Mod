@@ -57,7 +57,7 @@ State::State() : _screen(true), _soundPlayed(false), _modal(0), _ruleInterface(0
 	// initialize palette to all black
 	memset(_palette, 0, sizeof(_palette));
 	_cursorColor = _game->getCursor()->getColor();
-	CoopPlayerColours::getOwnCursorShades(_cursorPlayerShades);
+	CoopPlayerColours::getOwnCursorShades(_playerShades);
 }
 
 /**
@@ -311,7 +311,7 @@ void State::init()
 {
 	_game->getScreen()->setPalette(_palette);
 	_game->getCursor()->setPalette(_palette);
-	CoopPlayerColours::setOwnCursor(_game, _cursorColor, _cursorPlayerShades); // coop: the player's colour in a session
+	CoopPlayerColours::setOwnCursor(_game, _cursorColor, _playerShades); // coop: the player's colour in a session
 	_game->getFpsCounter()->setPalette(_palette);
 	_game->getFpsCounter()->setColor(_cursorColor);
 	_game->getFpsCounter()->draw();
@@ -665,7 +665,7 @@ void State::setStandardPalette(const std::string &palette, int backpals)
 		setStatePalette(_game->getMod()->getPalette("BACKPALS.DAT")->getColors(Palette::blockOffset(backpals)), Palette::backPos, 16);
 	// coop: each player's colour on this palette; a palette without one takes the nearest colours to the player's
 	// colour on the palette the cursor color belongs to
-	CoopPlayerColours::cursorShades(_game->getMod(), palette, _palette, cursorPalette, _cursorPlayerShades);
+	CoopPlayerColours::playerShades(_game->getMod(), palette, _palette, cursorPalette, _playerShades);
 	setModPalette(); // delay actual update to the end
 }
 
@@ -680,7 +680,7 @@ void State::setCustomPalette(SDL_Color *colors, const std::string &cursorPalette
 	std::string colorPalette;
 	_cursorColor = standardCursorColor(cursorPalette, colorPalette);
 	// coop: the nearest colours to each player's colour on the palette the cursor color belongs to
-	CoopPlayerColours::cursorShades(_game->getMod(), "", _palette, colorPalette, _cursorPlayerShades);
+	CoopPlayerColours::playerShades(_game->getMod(), "", _palette, colorPalette, _playerShades);
 	setModPalette(); // delay actual update to the end
 }
 
@@ -691,6 +691,22 @@ void State::setCustomPalette(SDL_Color *colors, const std::string &cursorPalette
 SDL_Color *State::getPalette()
 {
 	return _palette;
+}
+
+/**
+ * Gets a co-op player's colors on the state's palette.
+ * @param seat The player's seat.
+ * @param shades The player's colors, lightest first.
+ * @return False when the seat has no colors.
+ */
+bool State::getPlayerShades(int seat, Uint8 shades[CoopPlayerColours::SHADES]) const
+{
+	if (seat < 0 || seat >= CoopPlayerColours::SEATS)
+	{
+		return false;
+	}
+	std::copy(_playerShades[seat], _playerShades[seat] + CoopPlayerColours::SHADES, shades);
+	return true;
 }
 
 /**

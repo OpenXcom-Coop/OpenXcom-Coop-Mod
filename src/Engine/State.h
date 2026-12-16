@@ -63,8 +63,9 @@ protected:
 
 	SDL_Color _palette[256];
 	Uint8 _cursorColor;
-	/// Each co-op player's cursor colors on this state's palette, used while a co-op session is live.
-	Uint8 _cursorPlayerShades[CoopPlayerColours::SEATS][CoopPlayerColours::CURSOR_SHADES];
+	/// Each co-op player's colors on this state's palette, lightest first: the cursor uses them while a co-op
+	/// session is live, a partner's marks always.
+	Uint8 _playerShades[CoopPlayerColours::SEATS][CoopPlayerColours::SHADES];
 	bool _isUDPconnection = false;
   public:
 	/// Creates a new state linked to a game.
@@ -157,6 +158,8 @@ protected:
 
 	/// Gets the state's 8bpp palette.
 	SDL_Color *getPalette();
+	/// Gets a co-op player's colors on the state's palette.
+	bool getPlayerShades(int seat, Uint8 shades[CoopPlayerColours::SHADES]) const;
 
 	/// Let the state know the window has been resized.
 	virtual void resize(int &dX, int &dY);

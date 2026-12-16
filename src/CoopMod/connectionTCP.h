@@ -851,6 +851,7 @@ class connectionTCP
 	void sharedResyncStream();
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
+	static int partnerSeat();               // the seat of this machine's partner
 	static int seatCount();                 // active roster size
 	static std::string seatName(int seat);  // player name for a seat
 	// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,

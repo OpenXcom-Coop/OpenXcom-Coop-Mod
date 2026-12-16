@@ -1289,6 +1289,9 @@
     <ClCompile Include="CoopMod\CoopPlayerColours.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopPlayerText.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopTextArea.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -2899,6 +2902,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopPlayerColours.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopPlayerText.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopTextArea.h">
