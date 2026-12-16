@@ -54,7 +54,10 @@ port). Values in capitals are candidates; each row's precondition says what it n
   building  a third session, the host with the custom initial base option on, brought up the same way to the watch
             screen: the host names the base (place_first_base without confirm, the name typed, a real OK click) and gets
             its access lift screen (PlaceLiftState); within FOLLOW_S the client's strip reads BUILD_TEXT and no pop-up
-            is open, while the host is still on that screen.
+            is open, while the host is still on that screen. The host then places the lift and every start facility
+            (test_custom_initial_base.place_custom_base) and returns to its geoscape: the client's strip, read at every
+            change from then on, reads BUILD_TEXT until the finished world replaces the watch screen, within NAMED_S
+            of the last facility.
 Every row runs after a failure; a precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_shared_start_watch.py
@@ -63,11 +66,13 @@ Run:  python tools/coop_test/test_shared_start_watch.py
 import json
 import os
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, cpu_load, cpu_text, make_user_dir, shutdown_clients  # noqa: E402
 import session  # noqa: E402
+import test_custom_initial_base as custom_base  # noqa: E402
 
 PORT = "48289"            # this test's own lobby port, so it can run beside test_shared_start_funds
 LEAVE_PORT = "48290"      # the second session's
@@ -83,6 +88,7 @@ TYPED = list("HostBasx") + [BACKSPACE, "e"]  # the host's keys, one at a time; t
 FOLLOW_S = 1.0            # the client shows the host's circles, pop-up and typing within this
 INPUT_S = 1.0             # a click or key on the client's pop-up has had any effect by then
 MOTION_S = 1.0            # an injected mouse motion reads back by then
+BUILD_S = 120.0           # the host places the access lift and every start facility within this
 SITE_LON, SITE_LAT = session.LAND_LON, session.LAND_LAT  # the host's hover and click point: land on the host's globe
 EARLY_S = 10.0
 CURSOR_S = 2.0            # the partner cursor lane re-sends an unchanged snapshot once a second
@@ -656,6 +662,23 @@ def run_leave():
         shutdown_clients(host, client)
 
 
+def record_watch(gc, out, stop):
+    """gc's watch strip text at every change, (seconds, text), until its watch screen is gone (text None), `stop` is
+    set or BUILD_S passed. A probe that fails (the machine loading a world) is skipped."""
+    t0 = time.time()
+    last = object()
+    while not stop.is_set() and time.time() - t0 < BUILD_S:
+        p = site(gc)
+        if p.get("ok") is True:
+            text = p["watch"].get("text") if p["watch"].get("open") else None
+            if text != last:
+                out.append((round(time.time() - t0, 3), text))
+                last = text
+            if text is None:
+                return
+        time.sleep(0.01)
+
+
 def run_building():
     host = GameClient("host", 48293, make_user_dir("shared_watch_build_host", options={"customInitialBase": "true"}))
     client = GameClient("client", 48294, make_user_dir("shared_watch_build_client"))
@@ -696,6 +719,28 @@ def run_building():
              "access lift", held and host_top == ["PlaceLiftState"] and p["watch"].get("open") is True,
              {"text": BUILD_TEXT, "popup": "closed", "host": ["PlaceLiftState"]},
              {"text": p["watch"].get("text"), "popup": p["popup"].get("open"), "after": secs, "host": host_top})
+
+        # the building line stays until the finished world replaces the watch screen
+        seen, stop = [], threading.Event()
+        reader = threading.Thread(target=record_watch, args=(client, seen, stop), daemon=True)
+        reader.start()
+        try:
+            placed, error = custom_base.place_custom_base(host), None
+        except AssertionError as e:
+            placed, error = 0, str(e)
+        t_done = time.time()
+        reader.join(NAMED_S)
+        stop.set()
+        reader.join(2.0)
+        print(f"EVIDENCE building strip texts={seen} host={stack(host)[-3:]} client={stack(client)[-3:]}", flush=True)
+        if not cell("building precondition: the host placed the lift and its start facilities", placed > 0,
+                    "at least one start facility", {"placed": placed, "error": error, "stack": stack(host)[-3:]}):
+            return
+        texts = [t for _, t in seen]
+        cell(f"building the strip reads the building line until the finished world replaces it, within {NAMED_S} s "
+             "of the last facility", bool(texts) and texts[-1] is None and all(t == BUILD_TEXT for t in texts[:-1]),
+             f"{BUILD_TEXT} at every change, then no watch screen",
+             {"texts": seen, "after": round(time.time() - t_done, 2)})
     finally:
         shutdown_clients(host, client)
 
