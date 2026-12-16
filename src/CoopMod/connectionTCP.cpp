@@ -43832,11 +43832,16 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// on a base inventory screen (sent on the SNAP_EQUIP_PTR conflation slot; display only, never hashed). Self-guarded.
 		coopBaseOnPeerPointer(_game, obj);
 	}
-	else if (stateString == "geo_cursor")
+	else if (stateString == "geo_cursor" || stateString == "site_watch")
 	{
 		// coop: either direction - the partner's mouse on a globe screen (the SNAP_GEO_CURSOR conflation slot;
 		// display only, never hashed). Self-guarded.
-		CoopGeoCursor::onMessage(obj);
+		// site_watch: host to client, reliable - the step of placing the first base of a new Shared campaign the host
+		// is in, and the name it has typed (CoopSharedStart; display only). Self-guarded.
+		if (stateString == "site_watch")
+			CoopSharedStart::onPlacement(obj);
+		else
+			CoopGeoCursor::onMessage(obj);
 	}
 	else if (stateString == "base_inv_open" || stateString == "base_inv_rec" || stateString == "base_inv_state")
 	{

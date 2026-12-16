@@ -142,6 +142,15 @@ void BaseNameState::setNameAndConfirm(const std::string &name)
 }
 
 /**
+ * coop: the name in the name field, as the player has typed it so far.
+ * @return The text.
+ */
+std::string BaseNameState::getName() const
+{
+	return _edtName->getText();
+}
+
+/**
  * Returns to the previous screen
  * @param action Pointer to an action.
  */

@@ -17,6 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <string>
 #include "../Engine/State.h"
 
 namespace OpenXcom
@@ -27,6 +28,7 @@ class InteractiveSurface;
 class Window;
 class Text;
 class TextButton;
+class TextEdit;
 
 /**
  * The second player's screen while the host places the first base of a new Shared campaign. It sits over this
@@ -35,6 +37,12 @@ class TextButton;
  * Disconnect button where the host's Cancel button is. The globe turns and zooms as on the host's site pick, but a
  * click on it places nothing, and the geoscape's own buttons under this screen do nothing. The finished world the host
  * streams once the base is named replaces this screen with the rest of the stack.
+ *
+ * It follows the host's steps (CoopSharedStart::hostPlacement): on the site pick the host's base radar circles follow
+ * the host's mouse over the planet, with the globe's radar lines on while this screen is open, as on the host's own
+ * site pick; while the host names the base the same base name pop-up shows over this globe (CoopBaseNameWatchState),
+ * the circles on the site the host picked; while the host builds the base (the custom initial base option) the strip
+ * reads "<host> is building the base".
  */
 class CoopSiteWatchState : public State
 {
@@ -44,6 +52,16 @@ private:
 	Window *_window;
 	Text *_txtTitle;
 	TextButton *_btnDisconnect;
+	bool _oldRadarLines;
+	bool _building;
+	bool _hoverOn;
+	double _hoverLon, _hoverLat;
+	/// The host's name, as the strip shows it.
+	std::string hostName() const;
+	/// Shows the host's step: the strip's text, the base radar circles and the base name pop-up.
+	void follow();
+	/// Puts the new base's radar circles on the globe at a planet point, or takes them off.
+	void setHover(bool on, double lon, double lat);
 public:
 	/// Creates the watch screen over the geoscape's globe.
 	CoopSiteWatchState(Globe *globe);
@@ -85,6 +103,29 @@ public:
 	void btnDisconnectClick(Action *action);
 	/// Moves the controls when the screen size changes.
 	void resize(int &dX, int &dY) override;
+};
+
+/**
+ * The host's base name pop-up as the second player sees it while the host names the first base of a new Shared
+ * campaign: the window, title and name field of the host's own (BaseNameState), the field showing what the host has
+ * typed so far, with no OK button. Nothing on it takes input: only the host names the base. It closes when the host has
+ * confirmed the name.
+ */
+class CoopBaseNameWatchState : public State
+{
+private:
+	Window *_window;
+	Text *_txtTitle;
+	TextEdit *_edtName;
+public:
+	/// Creates the pop-up with the host's name so far.
+	CoopBaseNameWatchState();
+	/// Cleans up the pop-up.
+	~CoopBaseNameWatchState();
+	/// Shows the host's newest text, and closes once the host has confirmed the name.
+	void think() override;
+	/// Takes no input.
+	void handle(Action *action) override;
 };
 
 }

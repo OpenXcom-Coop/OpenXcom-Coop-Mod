@@ -18,6 +18,8 @@
  */
 #include "CoopSiteWatchState.h"
 #include "connectionTCP.h"
+#include "CoopGeoCursor.h"
+#include "CoopSharedStart.h"
 #include "../Engine/Action.h"
 #include "../Engine/Game.h"
 #include "../Engine/InteractiveSurface.h"
@@ -27,6 +29,7 @@
 #include "../Geoscape/Globe.h"
 #include "../Interface/Text.h"
 #include "../Interface/TextButton.h"
+#include "../Interface/TextEdit.h"
 #include "../Interface/Window.h"
 #include "../Menu/MainMenuState.h"
 
@@ -37,11 +40,17 @@ namespace OpenXcom
  * Creates the watch screen. Its controls sit where the host's site pick (BuildNewBaseState) has them.
  * @param globe The geoscape's globe.
  */
-CoopSiteWatchState::CoopSiteWatchState(Globe *globe) : _globe(globe)
+CoopSiteWatchState::CoopSiteWatchState(Globe *globe) : _globe(globe), _building(false), _hoverOn(false), _hoverLon(0.0),
+	_hoverLat(0.0)
 {
 	int dx = _game->getScreen()->getDX();
 	int dy = _game->getScreen()->getDY();
 	_screen = false;
+
+	// the radar lines show the host's base radar circles, as on the host's site pick
+	_oldRadarLines = Options::globeRadarLines;
+	if (!_oldRadarLines)
+		Options::globeRadarLines = true;
 
 	// Create objects
 	_btnRotateLeft = new InteractiveSurface(12, 10, 259 + dx * 2, 176 + dy);
@@ -113,20 +122,32 @@ CoopSiteWatchState::CoopSiteWatchState(Globe *globe) : _globe(globe)
 	_btnDisconnect->setText(tr("STR_COOP_DISCONNECT"));
 	_btnDisconnect->onMouseClick((ActionHandler)&CoopSiteWatchState::btnDisconnectClick);
 
-	// on a client the peer is the host: the roster's first seat, else the peer's name from the connection
-	std::string host = connectionTCP::seatName(0);
-	if (host.empty())
-		host = _game->getCoopMod()->getCurrentClientName();
-	_txtTitle->setText(tr("STR_COOP_HOST_SELECTING_BASE_SITE").arg(host));
+	_txtTitle->setText(tr("STR_COOP_HOST_SELECTING_BASE_SITE").arg(hostName()));
 	_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 	_txtTitle->setWordWrap(true);
 }
 
 /**
- * Cleans up the watch screen.
+ * Cleans up the watch screen and gives the radar lines back, as the site pick does.
  */
 CoopSiteWatchState::~CoopSiteWatchState()
 {
+	if (Options::globeRadarLines != _oldRadarLines)
+	{
+		Options::globeRadarLines = false;
+	}
+}
+
+/**
+ * The host's name: on a client the peer is the host, the roster's first seat, else the peer's name from the connection.
+ * @return The name.
+ */
+std::string CoopSiteWatchState::hostName() const
+{
+	std::string host = connectionTCP::seatName(0);
+	if (host.empty())
+		host = _game->getCoopMod()->getCurrentClientName();
+	return host;
 }
 
 /**
@@ -140,12 +161,63 @@ void CoopSiteWatchState::init()
 }
 
 /**
- * Runs the globe rotation timer.
+ * Runs the globe rotation timer and follows the host's step.
  */
 void CoopSiteWatchState::think()
 {
 	State::think();
 	_globe->think();
+	follow();
+}
+
+/**
+ * Shows the host's step. Site pick: the host's base radar circles follow the host's mouse while it is over the planet
+ * on its site pick and recent (the partner cursor). Naming: the base name pop-up opens over this screen, the circles on
+ * the site the host picked, as the host's own globe shows them behind its pop-up. Building the base: the strip reads so,
+ * with no circles. Done: no circles, and the strip keeps its text until the finished world replaces this screen.
+ */
+void CoopSiteWatchState::follow()
+{
+	const CoopSharedStart::Placement &host = CoopSharedStart::hostPlacement();
+	const bool building = host.step == CoopSharedStart::PLACEMENT_BUILDING
+		|| (host.step == CoopSharedStart::PLACEMENT_DONE && _building);
+	if (building != _building)
+	{
+		_building = building;
+		const char *line = building ? "STR_COOP_HOST_BUILDING_BASE" : "STR_COOP_HOST_SELECTING_BASE_SITE";
+		_txtTitle->setText(tr(line).arg(hostName()));
+	}
+	if (host.step == CoopSharedStart::PLACEMENT_NAMING)
+	{
+		setHover(true, host.lon, host.lat);
+		_game->pushState(new CoopBaseNameWatchState());
+		return;
+	}
+	CoopGeoCursor::Snapshot cursor;
+	const bool over = host.step == CoopSharedStart::PLACEMENT_SITE
+		&& CoopGeoCursor::partnerOn(connectionTCP::partnerSeat(), cursor)
+		&& cursor.screen == CoopGeoCursor::SCREEN_SITE && cursor.planet;
+	setHover(over, cursor.lon, cursor.lat);
+}
+
+/**
+ * Puts the new base's radar circles on the globe at a planet point, or takes them off, and redraws the globe when that
+ * changes anything.
+ * @param on Whether the circles show.
+ * @param lon Their centre's longitude (radians).
+ * @param lat Their centre's latitude (radians).
+ */
+void CoopSiteWatchState::setHover(bool on, double lon, double lat)
+{
+	if (on == _hoverOn && (!on || (lon == _hoverLon && lat == _hoverLat)))
+		return;
+	_hoverOn = on;
+	_hoverLon = lon;
+	_hoverLat = lat;
+	if (on)
+		_globe->setNewBaseHoverPos(lon, lat);
+	_globe->setNewBaseHover(on);
+	_globe->invalidate();
 }
 
 /**
@@ -308,6 +380,73 @@ void CoopSiteWatchState::resize(int &dX, int &dY)
 			surface->setY(surface->getY() + dY / 2);
 		}
 	}
+}
+
+/**
+ * Creates the pop-up as the host's base name pop-up (BaseNameState) is laid out, without its OK button, the field
+ * showing the host's name so far.
+ */
+CoopBaseNameWatchState::CoopBaseNameWatchState()
+{
+	_screen = false;
+
+	// Create objects
+	_window = new Window(this, 192, 80, 32, 60, POPUP_BOTH);
+	_txtTitle = new Text(182, 17, 37, 70);
+	_edtName = new TextEdit(this, 127, 16, 59, 94);
+
+	// Set palette
+	setInterface("baseNaming");
+
+	add(_window, "window", "baseNaming");
+	add(_txtTitle, "text", "baseNaming");
+	add(_edtName, "text", "baseNaming");
+
+	centerAllSurfaces();
+
+	// Set up objects
+	setWindowBackground(_window, "baseNaming");
+
+	_txtTitle->setAlign(ALIGN_CENTER);
+	_txtTitle->setBig();
+	_txtTitle->setText(tr("STR_BASE_NAME"));
+
+	// never focused: the host types, this field only shows it
+	_edtName->setBig();
+	_edtName->setText(CoopSharedStart::hostPlacement().name);
+}
+
+/**
+ * Cleans up the pop-up.
+ */
+CoopBaseNameWatchState::~CoopBaseNameWatchState()
+{
+}
+
+/**
+ * Shows the host's newest text, and closes once the host has left the base name pop-up.
+ */
+void CoopBaseNameWatchState::think()
+{
+	State::think();
+	const CoopSharedStart::Placement &host = CoopSharedStart::hostPlacement();
+	if (host.step != CoopSharedStart::PLACEMENT_NAMING)
+	{
+		_game->popState();
+		return;
+	}
+	if (_edtName->getText() != host.name)
+	{
+		_edtName->setText(host.name);
+	}
+}
+
+/**
+ * Takes no input: a click or a key here changes nothing, only the host names the base.
+ * @param action Pointer to an action.
+ */
+void CoopBaseNameWatchState::handle(Action *)
+{
 }
 
 }

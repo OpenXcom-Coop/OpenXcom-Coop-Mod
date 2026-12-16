@@ -17,6 +17,9 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <string>
+
+namespace Json { class Value; }
 
 namespace OpenXcom
 {
@@ -34,9 +37,26 @@ class SavedGame;
  * The world streamer has one slot, so the finished world waits until the second player has adopted the early one: a
  * host that names its base while the early world is still on its way sends the finished world right after it, and that
  * early world's acknowledgement then releases nothing (the host's wait dialog waits for the finished world's).
+ *
+ * While the host places the base, it tells the second player which step it is in, and the name it has typed, whenever
+ * either changes (`site_watch`, on the reliable queue, so the newest step always arrives and never goes stale): the
+ * site pick, the base name pop-up, building the base (the custom initial base option: the access lift and the start
+ * facilities), and done (the finished world follows). The watch screen shows it.
  */
 namespace CoopSharedStart
 {
+
+/// The steps of placing the first base, as the second player watches them.
+enum PlacementStep { PLACEMENT_SITE = 0, PLACEMENT_NAMING, PLACEMENT_BUILDING, PLACEMENT_DONE };
+
+/// The host's step, as the second player last heard it.
+struct Placement
+{
+	PlacementStep step = PLACEMENT_SITE;
+	std::string name;  ///< naming: the text in the host's name field
+	double lon = 0.0;  ///< naming: the site the host picked (radians)
+	double lat = 0.0;
+};
 
 /// A new Shared campaign's world before its first base is placed: month -1 and one base, with no name, at (0, 0).
 bool firstBaseUnplaced(const SavedGame *save);
@@ -53,7 +73,8 @@ void streamEarlyWorld(Game *game);
 /// streamer), in which case pump() streams it. False: stream it now, as before.
 bool holdFinishedWorld(Game *game);
 
-/// HOST, every frame: streams a held finished world once the early world is adopted and the streamer is idle.
+/// HOST, every frame: streams a held finished world once the early world is adopted and the streamer is idle, and
+/// while the early world's base is placed sends the second player the step and the typed name when either changes.
 void pump(Game *game);
 
 /// HOST, on a world acknowledgement (`resume_ack` with adoptedWorld). True when it is the early world's and the
@@ -64,7 +85,14 @@ bool earlyWorldAckSuperseded(bool adoptedWorld);
 /// so its geoscape opens the watch screen.
 bool watchSitePick(Game *game);
 
-/// Forgets the early world and a held finished world (the session ended or the second player left).
+/// CLIENT: keeps the host's newest step (`site_watch`).
+void onPlacement(const Json::Value &msg);
+
+/// CLIENT: the host's newest step; the site pick until the host says otherwise.
+const Placement &hostPlacement();
+
+/// Forgets the early world, a held finished world and the placement steps (the session ended or the second player
+/// left).
 void reset();
 
 }

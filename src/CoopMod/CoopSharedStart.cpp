@@ -20,6 +20,10 @@
 #include "connectionTCP.h"
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
+#include "../Engine/State.h"
+#include "../Geoscape/BaseNameState.h"
+#include "../Geoscape/BuildNewBaseState.h"
+#include "../Geoscape/GeoscapeState.h"
 #include "../Savegame/Base.h"
 #include "../Savegame/SavedGame.h"
 
@@ -38,6 +42,86 @@ bool g_earlyWorldPending = false;
 bool g_finishedWorldHeld = false;
 /// HOST: the early world is being written right now.
 bool g_writingEarlyWorld = false;
+/// HOST: the early world went out and the host has not finished placing its base: the second player watches.
+bool g_placementWatched = false;
+/// HOST: the last step sent to the second player (null = none yet).
+Json::Value g_placementSent;
+/// CLIENT: the host's newest step.
+Placement g_hostPlacement;
+
+const char *stepName(PlacementStep step)
+{
+	switch (step)
+	{
+	case PLACEMENT_NAMING: return "naming";
+	case PLACEMENT_BUILDING: return "building";
+	case PLACEMENT_DONE: return "done";
+	default: return "site";
+	}
+}
+
+/**
+ * HOST: the step of placing the first base this machine is in, from its screens: the base name pop-up, else the site
+ * pick, else (the base named) building the base while the first month has not begun and the geoscape is not on top
+ * (the custom initial base option's access lift, start facilities and base screens), else done.
+ */
+PlacementStep hostStep(Game *game, std::string &name)
+{
+	const SavedGame *save = game->getSavedGame();
+	const Base *base = save->getBases()->front();
+	const BaseNameState *naming = nullptr;
+	bool picking = false;
+	for (State *state : game->getStates())
+	{
+		if (const BaseNameState *n = dynamic_cast<const BaseNameState*>(state))
+			naming = n;
+		else if (dynamic_cast<const BuildNewBaseState*>(state))
+			picking = true;
+	}
+	if (naming)
+	{
+		name = naming->getName();
+		return PLACEMENT_NAMING;
+	}
+	if (picking || base->getName().empty())
+		return PLACEMENT_SITE;
+	const State *top = game->getStates().empty() ? nullptr : game->getStates().back();
+	if (save->getMonthsPassed() == -1 && !dynamic_cast<const GeoscapeState*>(top))
+		return PLACEMENT_BUILDING;
+	return PLACEMENT_DONE;
+}
+
+/**
+ * HOST: sends the second player the step of placing the first base and the typed name when either changed. Stops
+ * once the step is done.
+ */
+void pumpPlacement(Game *game)
+{
+	if (!g_placementWatched || !game || !game->getCoopMod() || !connectionTCP::getServerOwner() || !game->getSavedGame()
+		|| game->getSavedGame()->getBases()->empty())
+	{
+		return;
+	}
+	std::string name;
+	const PlacementStep step = hostStep(game, name);
+	const Base *base = game->getSavedGame()->getBases()->front();
+	Json::Value msg(Json::objectValue);
+	msg["state"] = "site_watch";
+	msg["step"] = stepName(step);
+	msg["name"] = name;
+	msg["lon"] = step == PLACEMENT_NAMING ? base->getLongitude() : 0.0;
+	msg["lat"] = step == PLACEMENT_NAMING ? base->getLatitude() : 0.0;
+	if (msg == g_placementSent)
+		return;
+	if (g_placementSent.get("step", "").asString() != msg["step"].asString())
+	{
+		Log(LOG_INFO) << "[coop-shared] the second player watches the first base being placed: " << stepName(step);
+	}
+	g_placementSent = msg;
+	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	if (step == PLACEMENT_DONE)
+		g_placementWatched = false;
+}
 
 }
 
@@ -62,6 +146,7 @@ void streamEarlyWorld(Game *game)
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
 	g_earlyWorldPending = false;
 	g_finishedWorldHeld = false;
+	g_placementWatched = false;
 	if (!coop || !connectionTCP::getServerOwner() || !coop->isSharedCampaign() || connectionTCP::no_bases
 		|| coop->getCoopGamemode() == 2 || coop->getCoopGamemode() == 3 || !firstBaseUnplaced(game->getSavedGame()))
 	{
@@ -78,6 +163,9 @@ void streamEarlyWorld(Game *game)
 	g_earlyWorldPending = connectionTCP::coopWorldStreamBusy();
 	Log(LOG_INFO) << "[coop-shared] the world goes to the second player while the first base is placed: "
 		<< (g_earlyWorldPending ? "streaming" : "FAILED");
+	// the second player watches the placement from here: the steps go out from the next frame on
+	g_placementWatched = g_earlyWorldPending;
+	g_placementSent = Json::Value();
 }
 
 bool holdFinishedWorld(Game *game)
@@ -96,6 +184,7 @@ bool holdFinishedWorld(Game *game)
 
 void pump(Game *game)
 {
+	pumpPlacement(game);
 	if (!g_finishedWorldHeld || g_earlyWorldPending || !game || !game->getCoopMod() || !connectionTCP::getServerOwner()
 		|| connectionTCP::coopWorldStreamBusy())
 	{
@@ -126,11 +215,31 @@ bool watchSitePick(Game *game)
 	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && firstBaseUnplaced(game->getSavedGame());
 }
 
+void onPlacement(const Json::Value &msg)
+{
+	if (connectionTCP::getServerOwner())
+		return;
+	const std::string step = msg.get("step", "").asString();
+	g_hostPlacement.step = step == "naming" ? PLACEMENT_NAMING : step == "building" ? PLACEMENT_BUILDING
+		: step == "done" ? PLACEMENT_DONE : PLACEMENT_SITE;
+	g_hostPlacement.name = msg.get("name", "").asString();
+	g_hostPlacement.lon = msg.get("lon", 0.0).asDouble();
+	g_hostPlacement.lat = msg.get("lat", 0.0).asDouble();
+}
+
+const Placement &hostPlacement()
+{
+	return g_hostPlacement;
+}
+
 void reset()
 {
 	g_earlyWorldPending = false;
 	g_finishedWorldHeld = false;
 	g_writingEarlyWorld = false;
+	g_placementWatched = false;
+	g_placementSent = Json::Value();
+	g_hostPlacement = Placement();
 }
 
 }

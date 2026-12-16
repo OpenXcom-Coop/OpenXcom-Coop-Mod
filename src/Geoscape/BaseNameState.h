@@ -57,6 +57,8 @@ public:
 	void edtNameChange(Action *action);
 	/// Sets the name and confirms (test automation).
 	void setNameAndConfirm(const std::string &name);
+	/// coop: the name in the name field.
+	std::string getName() const;
 };
 
 }
