@@ -373,13 +373,21 @@ def seat_marks(p, seat):
 
 
 def watch_marks(gc, seat, pred, timeout=RECV_S):
-    """geo_cursor_marks on gc until what it drew for seat meets pred, at most `timeout`. (probe, seconds)"""
+    """geo_cursor_marks on gc until pred(what it drew for seat, its view) holds, at most `timeout`. (probe, seconds)"""
     t0 = time.time()
     while True:
         p = marks(gc)
-        if pred(seat_marks(p, seat)) or time.time() - t0 >= timeout:
+        if pred(seat_marks(p, seat), view_of(p)) or time.time() - t0 >= timeout:
             return p, round(time.time() - t0, 3)
         time.sleep(0.02)
+
+
+def point_at(own):
+    """pred for watch_marks: the point drawn at the receiver's own projection of own's longitude and latitude (a point
+    from an older snapshot, before the mover's newest arrives, does not count)."""
+    def pred(m, v):
+        return m.get("drawn") == "point" and bool(v) and near(m.get("at"), project(v, own["lon"], own["lat"])[0])
+    return pred
 
 
 def project(v, lon, lat):
@@ -436,7 +444,9 @@ def name_cells(row, gc, seat, m, want_at, eps=0.0):
 def point_cells(row, gc, seat, own, p, secs):
     """gc drew seat's point at its own projection of the mover's (lon, lat), the circle and the name."""
     m, v = seat_marks(p, seat), view_of(p)
-    print(f"EVIDENCE {row} {gc.name} after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    snap, age = partner(probe(gc), seat)
+    print(f"EVIDENCE {row} {gc.name} after {secs}s: {json.dumps(p, sort_keys=True)}; its newest snapshot for seat "
+          f"{seat} {json.dumps(snap, sort_keys=True)} age {age}", flush=True)
     cell(f"{row} {gc.name} draws seat {seat}'s point for its geoscape", m.get("drawn") == "point"
          and m.get("screen") == "geoscape", "drawn point, screen geoscape", [m.get("drawn"), m.get("screen")])
     if not v:
@@ -546,7 +556,7 @@ def row_front():
         return
     own = there.get("own") or {}
     STATE["front_pt"], STATE["front_own"] = pt, own
-    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point")
+    p, secs = watch_marks(CLIENT, 0, point_at(own))
     point_cells("front", CLIENT, 0, own, p, secs)
     shot(CLIENT, "front")
 
@@ -579,7 +589,7 @@ def row_far():
     if not cell("far client precondition: the host's point is on the far side of the client's globe",
                 bool(v) and behind(v, own["lon"], own["lat"]), "pointBack true", {"globe_point": r, "view": v}):
         return
-    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "far")
+    p, secs = watch_marks(CLIENT, 0, lambda m, v: m.get("drawn") == "far")
     m, v = seat_marks(p, 0), view_of(p)
     print(f"EVIDENCE far client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
     cell("far client draws the host's far-side arrow", m.get("drawn") == "far" and m.get("screen") == "geoscape",
@@ -620,7 +630,7 @@ def row_off():
                 and close(own.get("fx"), OFF_FRACTIONS[0], FRACTION_EPS)
                 and close(own.get("fy"), OFF_FRACTIONS[1], FRACTION_EPS), ["panel", list(OFF_FRACTIONS)], own):
         return
-    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "off")
+    p, secs = watch_marks(CLIENT, 0, lambda m, v: m.get("drawn") == "off")
     m, v = seat_marks(p, 0), view_of(p)
     print(f"EVIDENCE off client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
     cell("off client draws the host's off-planet arrow", m.get("drawn") == "off" and m.get("screen") == "geoscape",
@@ -645,7 +655,7 @@ def row_back():
     if there is None:
         return
     own = there.get("own") or {}
-    p, secs = watch_marks(HOST, 1, lambda m: m.get("drawn") == "point")
+    p, secs = watch_marks(HOST, 1, point_at(own))
     point_cells("back", HOST, 1, own, p, secs)
 
 
@@ -675,7 +685,7 @@ def row_popup():
         CLIENT.cmd({"cmd": "close_screens"})
         return
     time.sleep(FRESH_MS / 1000.0)  # every frame from here on is drawn with the window on top
-    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point" and fresh(m))
+    p, secs = watch_marks(CLIENT, 0, lambda m, v: point_at(own)(m, v) and fresh(m))
     m = seat_marks(p, 0)
     print(f"EVIDENCE popup client stack {stack(CLIENT)} after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
     cell(f"popup client still draws the host's point under the window, in a frame newer than {FRESH_MS} ms",
@@ -698,7 +708,7 @@ def row_pick():
         HOST.cmd({"cmd": "close_screens"})
         return
     if host_on_front("pick") is not None:
-        p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point" and m.get("screen") == "destination")
+        p, secs = watch_marks(CLIENT, 0, lambda m, v: m.get("drawn") == "point" and m.get("screen") == "destination")
         m = seat_marks(p, 0)
         print(f"EVIDENCE pick client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
         cell("pick client draws the host's point for its destination pick",
@@ -712,7 +722,7 @@ def row_pick():
     if not cell("pick host precondition: the Graphs on top", bool(r.get("ok")) and wait_top(HOST, "GraphsState"),
                 "open_graphs ok and GraphsState on top", f"reply {r}, stack {stack(HOST)}"):
         return
-    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "none")
+    p, secs = watch_marks(CLIENT, 0, lambda m, v: m.get("drawn") == "none")
     m = seat_marks(p, 0)
     print(f"EVIDENCE pick client with the host on the Graphs after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
     cell(f"pick client draws nothing for the host within {RECV_S} s of the Graphs", m.get("drawn") == "none"
