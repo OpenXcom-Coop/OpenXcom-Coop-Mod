@@ -4,9 +4,10 @@
   pick. Over the planet it is a small point with a circle around it and the
   player's name, at the same place on the planet whatever each player's
   rotation and zoom. When that place is on the far side of the globe, an arrow
-  beside the globe points toward it. Off the planet it is the game's arrow at
-  the same spot of the screen. It goes away when the other player leaves the
-  globe. PvP opponents do not see each other's mouse.
+  beside the globe points toward it. When the place is out of your view, an
+  arrow at the edge of the screen points toward it. Off the planet it is the
+  game's arrow at the same spot of the screen. It goes away when the other
+  player leaves the globe. PvP opponents do not see each other's mouse.
 - Co-op: each player has a colour, green for the host and blue for the second
   player. While both are connected, each player's own mouse cursor is drawn in
   their colour on every screen, and so are the other player's cursor and name,

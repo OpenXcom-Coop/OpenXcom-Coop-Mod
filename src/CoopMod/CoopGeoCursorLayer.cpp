@@ -19,6 +19,7 @@
 #include "CoopGeoCursorLayer.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include "connectionTCP.h"
 #include "CoopPlayerText.h"
 #include "../fmath.h"
@@ -60,6 +61,43 @@ bool sharedSession()
 int roundToPixel(double v)
 {
 	return (int)std::floor(v + 0.5);
+}
+
+/// The unit vector along (dx, dy), straight up when (dx, dy) has no length.
+void unitLine(double dx, double dy, double *ux, double *uy)
+{
+	const double length = std::sqrt(dx * dx + dy * dy);
+	if (length > 1e-9)
+	{
+		*ux = dx / length;
+		*uy = dy / length;
+	}
+	else
+	{
+		*ux = 0.0;
+		*uy = -1.0;
+	}
+}
+
+/// The top-left of a w x h name on the line (ux, uy) from (cx, cy): its near end (a mostly sideways line) or its near
+/// edge (otherwise) at `dist` from (cx, cy), on the side away from (cx, cy) when `outward` and toward it otherwise,
+/// centred on the line.
+void placeName(double cx, double cy, double ux, double uy, double dist, bool outward, int w, int h, int *nx, int *ny)
+{
+	const double lx = cx + dist * ux, ly = cy + dist * uy;
+	double tx, ty;
+	if (std::fabs(ux) >= std::fabs(uy))
+	{
+		tx = (ux > 0) == outward ? lx : lx - w;
+		ty = ly - h / 2.0;
+	}
+	else
+	{
+		tx = lx - w / 2.0;
+		ty = (uy > 0) == outward ? ly : ly - h;
+	}
+	*nx = roundToPixel(tx);
+	*ny = roundToPixel(ty);
 }
 
 }
@@ -221,7 +259,8 @@ void CoopGeoCursorLayer::drawName(int seat, int x, int y, const SDL_Rect &clip, 
 
 /**
  * Draws a partner's point over the planet on this machine's visible side: the circle around it on the planet (shade
- * 1), the point (shade 0) and the name at the spot + (5, -4), all inside the globe area.
+ * 1), the point (shade 0) and the name at the spot + (5, -4), all inside the globe area. A spot outside the globe area
+ * gets the part of its circle that is in view and the arrow at the globe area's edge on the line toward it.
  */
 void CoopGeoCursorLayer::drawPoint(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
 {
@@ -229,13 +268,25 @@ void CoopGeoCursorLayer::drawPoint(int seat, const CoopGeoCursor::Snapshot &curs
 	Sint16 sx, sy;
 	_globe->polarToCart(cursor.lon, cursor.lat, &sx, &sy);
 	const int x = clip.x + sx, y = clip.y + sy;
-	drawn.kind = CoopGeoCursor::Drawn::DRAWN_POINT;
-	drawn.x = x;
-	drawn.y = y;
 	drawn.circleNm = _circleNm;
 	drawn.circlePixels = _globe->drawColourCircle(this, cursor.lon, cursor.lat, Nautical(_circleNm), CIRCLE_SEGMENTS, shades[1]);
 	if (drawn.circlePixels > 0)
 		drawn.circleColours.set(shades[1]);
+	if (x < clip.x || y < clip.y || x >= clip.x + clip.w || y >= clip.y + clip.h)
+	{
+		Sint16 cenX, cenY;
+		double radius, lon, lat;
+		_globe->getView(&cenX, &cenY, &radius, &lon, &lat);
+		double px, py;
+		_globe->polarToCart(cursor.lon, cursor.lat, &px, &py);
+		double ux, uy;
+		unitLine(px - cenX, py - cenY, &ux, &uy);
+		drawEdge(seat, clip.x + cenX, clip.y + cenY, ux, uy, shades, drawn);
+		return;
+	}
+	drawn.kind = CoopGeoCursor::Drawn::DRAWN_POINT;
+	drawn.x = x;
+	drawn.y = y;
 	put(x, y - 1, shades[0], clip, drawn.pointColours);
 	put(x - 1, y, shades[0], clip, drawn.pointColours);
 	put(x + 1, y, shades[0], clip, drawn.pointColours);
@@ -246,40 +297,11 @@ void CoopGeoCursorLayer::drawPoint(int seat, const CoopGeoCursor::Snapshot &curs
 }
 
 /**
- * Draws a partner's point that is on the far side of the planet: a filled triangle in the space beside the globe that
- * points at the globe's centre, along the line from the centre toward the point's projection (straight up when the
- * projection is the centre). Its tip is FAR_GAP outside the globe's edge, it is FAR_LENGTH long and twice
- * FAR_HALF_WIDTH wide at its base, filled in shade 0 with the base edge in shade 2. The name sits FAR_NAME_GAP beyond
- * the base, beside the arrow when the direction is mostly sideways and above or below it otherwise. Where that is not
- * inside the globe area it sits FAR_NAME_GAP past the tip on the globe's side instead, so it never covers the arrow.
- * An arrow that is not wholly inside the globe area keeps its name centred FAR_NAME_INSIDE inside the globe's edge.
+ * Draws a filled triangle, every pixel on the triangle's side of all three edges in shade 0 and the base edge (from
+ * (ax, ay) to (bx, by)) in shade 2, each pixel inside @a clip, and keeps its tip and base ends in @a drawn.
  */
-void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
+void CoopGeoCursorLayer::drawTriangle(double tipX, double tipY, double ax, double ay, double bx, double by, const Uint8 shades[CoopPlayerColours::SHADES], const SDL_Rect &clip, CoopGeoCursor::Drawn &drawn)
 {
-	const SDL_Rect clip = globeRect();
-	Sint16 cenX, cenY;
-	double radius, lon, lat;
-	_globe->getView(&cenX, &cenY, &radius, &lon, &lat);
-	double px, py;
-	_globe->polarToCart(cursor.lon, cursor.lat, &px, &py);
-	const double cx = clip.x + cenX, cy = clip.y + cenY;
-	double ux = px - cenX, uy = py - cenY;
-	const double length = std::sqrt(ux * ux + uy * uy);
-	if (length > 1e-9)
-	{
-		ux /= length;
-		uy /= length;
-	}
-	else
-	{
-		ux = 0.0;
-		uy = -1.0;
-	}
-	const double tipX = cx + (radius + FAR_GAP) * ux, tipY = cy + (radius + FAR_GAP) * uy;
-	const double baseX = cx + (radius + FAR_GAP + FAR_LENGTH) * ux, baseY = cy + (radius + FAR_GAP + FAR_LENGTH) * uy;
-	const double ax = baseX - FAR_HALF_WIDTH * uy, ay = baseY + FAR_HALF_WIDTH * ux;
-	const double bx = baseX + FAR_HALF_WIDTH * uy, by = baseY - FAR_HALF_WIDTH * ux;
-	drawn.kind = CoopGeoCursor::Drawn::DRAWN_FAR_SIDE;
 	drawn.tipX = tipX;
 	drawn.tipY = tipY;
 	drawn.baseAX = ax;
@@ -288,9 +310,6 @@ void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cu
 	drawn.baseBY = by;
 	drawn.x = roundToPixel(tipX);
 	drawn.y = roundToPixel(tipY);
-	drawn.direction = std::atan2(uy, ux) * 180.0 / M_PI;
-
-	// every pixel on the triangle's side of all three edges
 	auto edge = [](double x0, double y0, double x1, double y1, double qx, double qy)
 	{
 		return (x1 - x0) * (qy - y0) - (y1 - y0) * (qx - x0);
@@ -307,44 +326,101 @@ void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cu
 		}
 	}
 	line(ax, ay, bx, by, shades[2], clip, drawn.rimColours);
+}
+
+/**
+ * Draws a partner's point that is on the far side of the planet: a filled triangle in the space beside the globe that
+ * points at the globe's centre, along the line from the centre toward the point's projection (straight up when the
+ * projection is the centre). Its tip is FAR_GAP outside the globe's edge, it is FAR_LENGTH long and twice
+ * FAR_HALF_WIDTH wide at its base, filled in shade 0 with the base edge in shade 2. The name sits FAR_NAME_GAP beyond
+ * the base, beside the arrow when the direction is mostly sideways and above or below it otherwise. Where that is not
+ * inside the globe area it sits FAR_NAME_GAP past the tip on the globe's side instead, so it never covers the arrow.
+ * When the triangle is not wholly inside the globe area (zoomed in, the globe's edge on that line is off the screen or
+ * too near it), the arrow at the globe area's edge is drawn instead.
+ */
+void CoopGeoCursorLayer::drawFarSide(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
+{
+	const SDL_Rect clip = globeRect();
+	Sint16 cenX, cenY;
+	double radius, lon, lat;
+	_globe->getView(&cenX, &cenY, &radius, &lon, &lat);
+	double px, py;
+	_globe->polarToCart(cursor.lon, cursor.lat, &px, &py);
+	const double cx = clip.x + cenX, cy = clip.y + cenY;
+	double ux, uy;
+	unitLine(px - cenX, py - cenY, &ux, &uy);
+	const double tipX = cx + (radius + FAR_GAP) * ux, tipY = cy + (radius + FAR_GAP) * uy;
+	const double baseX = cx + (radius + FAR_GAP + FAR_LENGTH) * ux, baseY = cy + (radius + FAR_GAP + FAR_LENGTH) * uy;
+	const double ax = baseX - FAR_HALF_WIDTH * uy, ay = baseY + FAR_HALF_WIDTH * ux;
+	const double bx = baseX + FAR_HALF_WIDTH * uy, by = baseY - FAR_HALF_WIDTH * ux;
+	if (std::min({ tipX, ax, bx }) < clip.x || std::max({ tipX, ax, bx }) > clip.x + clip.w
+		|| std::min({ tipY, ay, by }) < clip.y || std::max({ tipY, ay, by }) > clip.y + clip.h)
+	{
+		drawEdge(seat, cx, cy, ux, uy, shades, drawn);
+		return;
+	}
+	drawn.kind = CoopGeoCursor::Drawn::DRAWN_FAR_SIDE;
+	drawn.direction = std::atan2(uy, ux) * 180.0 / M_PI;
+	drawTriangle(tipX, tipY, ax, ay, bx, by, shades, clip, drawn);
 
 	int w, h;
 	prepareName(seat, connectionTCP::seatName(seat), shades, &w, &h);
-	const bool sideways = std::fabs(ux) >= std::fabs(uy);
-	// the name's near end (sideways) or near edge at `dist` from the centre on the arrow's line, on the side away from
-	// the centre (outward) or toward it, centred on the line
-	auto place = [&](double dist, bool outward, int *nx, int *ny)
-	{
-		const double lx = cx + dist * ux, ly = cy + dist * uy;
-		double tx, ty;
-		if (sideways)
-		{
-			tx = (ux > 0) == outward ? lx : lx - w;
-			ty = ly - h / 2.0;
-		}
-		else
-		{
-			tx = lx - w / 2.0;
-			ty = (uy > 0) == outward ? ly : ly - h;
-		}
-		*nx = roundToPixel(tx);
-		*ny = roundToPixel(ty);
-	};
 	int nx, ny;
-	place(radius + FAR_GAP + FAR_LENGTH + FAR_NAME_GAP, true, &nx, &ny);
+	placeName(cx, cy, ux, uy, radius + FAR_GAP + FAR_LENGTH + FAR_NAME_GAP, true, w, h, &nx, &ny);
 	if (nx < clip.x || ny < clip.y || nx + w > clip.x + clip.w || ny + h > clip.y + clip.h)
 	{
-		const bool arrowInside = std::min({ tipX, ax, bx }) >= clip.x && std::max({ tipX, ax, bx }) <= clip.x + clip.w
-			&& std::min({ tipY, ay, by }) >= clip.y && std::max({ tipY, ay, by }) <= clip.y + clip.h;
-		if (arrowInside)
-		{
-			place(radius + FAR_GAP - FAR_NAME_GAP, false, &nx, &ny);
-		}
-		else
-		{
-			nx = roundToPixel(cx + (radius - FAR_NAME_INSIDE) * ux - w / 2.0);
-			ny = roundToPixel(cy + (radius - FAR_NAME_INSIDE) * uy - h / 2.0);
-		}
+		placeName(cx, cy, ux, uy, radius + FAR_GAP - FAR_NAME_GAP, false, w, h, &nx, &ny);
+	}
+	drawName(seat, nx, ny, clip, drawn);
+}
+
+/**
+ * Draws the arrow for a partner's point out of this machine's view: the far-side arrow's triangle on the line (ux, uy)
+ * from the globe's centre (cx, cy) on this surface, flipped to point out at the screen's edge. Its tip is at the
+ * largest distance from the centre at which every pixel of it stays inside the globe area with EDGE_SPARE pixels clear
+ * of the area's border on every side. The name sits FAR_NAME_GAP past the base on the centre's side, beside the arrow
+ * when the line is mostly sideways and above or below it otherwise, moved inside the globe area when it is not, and
+ * moved on toward the centre a pixel at a time while its box would still touch the arrow's.
+ */
+void CoopGeoCursorLayer::drawEdge(int seat, double cx, double cy, double ux, double uy, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
+{
+	const SDL_Rect clip = globeRect();
+	// the tip and the two base ends relative to the point at `dist` from the centre on the line, the tip being there
+	const double offX[3] = { 0.0, -FAR_LENGTH * ux - FAR_HALF_WIDTH * uy, -FAR_LENGTH * ux + FAR_HALF_WIDTH * uy };
+	const double offY[3] = { 0.0, -FAR_LENGTH * uy + FAR_HALF_WIDTH * ux, -FAR_LENGTH * uy - FAR_HALF_WIDTH * ux };
+	// the first and last pixel the arrow may cover on each axis
+	const double loX = clip.x + EDGE_SPARE, hiX = clip.x + clip.w - 1 - EDGE_SPARE;
+	const double loY = clip.y + EDGE_SPARE, hiY = clip.y + clip.h - 1 - EDGE_SPARE;
+	double dist = std::numeric_limits<double>::max();
+	for (int i = 0; i < 3; ++i)
+	{
+		if (ux > 1e-12)
+			dist = std::min(dist, (hiX - cx - offX[i]) / ux);
+		else if (ux < -1e-12)
+			dist = std::min(dist, (loX - cx - offX[i]) / ux);
+		if (uy > 1e-12)
+			dist = std::min(dist, (hiY - cy - offY[i]) / uy);
+		else if (uy < -1e-12)
+			dist = std::min(dist, (loY - cy - offY[i]) / uy);
+	}
+	const double tipX = cx + dist * ux, tipY = cy + dist * uy;
+	drawn.kind = CoopGeoCursor::Drawn::DRAWN_EDGE;
+	drawn.direction = std::atan2(uy, ux) * 180.0 / M_PI;
+	drawTriangle(tipX, tipY, tipX + offX[1], tipY + offY[1], tipX + offX[2], tipY + offY[2], shades, clip, drawn);
+
+	int w, h;
+	prepareName(seat, connectionTCP::seatName(seat), shades, &w, &h);
+	const double minX = std::min({ tipX, drawn.baseAX, drawn.baseBX }), maxX = std::max({ tipX, drawn.baseAX, drawn.baseBX });
+	const double minY = std::min({ tipY, drawn.baseAY, drawn.baseBY }), maxY = std::max({ tipY, drawn.baseAY, drawn.baseBY });
+	int nx = 0, ny = 0;
+	for (double at = dist - FAR_LENGTH - FAR_NAME_GAP; ; at -= 1.0)
+	{
+		placeName(cx, cy, ux, uy, at, false, w, h, &nx, &ny);
+		nx = std::max<int>(clip.x, std::min<int>(nx, clip.x + clip.w - w));
+		ny = std::max<int>(clip.y, std::min<int>(ny, clip.y + clip.h - h));
+		const bool clear = nx >= maxX || nx + w <= minX || ny >= maxY || ny + h <= minY;
+		if (clear || at <= 0.0)
+			break;
 	}
 	drawName(seat, nx, ny, clip, drawn);
 }
