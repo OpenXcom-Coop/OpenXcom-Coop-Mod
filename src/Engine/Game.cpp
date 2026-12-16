@@ -456,7 +456,8 @@ void Game::run()
 								&& _tcpConnection->getCoopStatic() == true
 								&& _tcpConnection->getCoopGamemode() != 2
 								&& _tcpConnection->getCoopGamemode() != 3
-								&& _save->getSavedBattle()
+								// in the lobby the connection is live before any game is loaded
+								&& _save && _save->getSavedBattle()
 								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								// Do not use SavedBattleGame::selectedUnit here. That selection is
