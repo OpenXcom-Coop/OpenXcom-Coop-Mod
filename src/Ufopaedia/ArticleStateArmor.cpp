@@ -48,7 +48,7 @@ namespace OpenXcom
 		Surface* customArmorSprite = defs->image_id.empty() ? nullptr : _game->getMod()->getSurface(defs->image_id, true);
 		if (defs->customPalette && customArmorSprite)
 		{
-			setCustomPalette(customArmorSprite->getPalette(), Mod::BATTLESCAPE_CURSOR);
+			setCustomPalette(customArmorSprite->getPalette(), "PAL_BATTLESCAPE");
 		}
 		else
 		{

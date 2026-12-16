@@ -33,6 +33,7 @@ class Cursor : public Surface
 {
 private:
 	Uint8 _color;
+	Uint8 _shades[4];
 
 public:
 	/// Creates a new cursor with the specified size and position.
@@ -45,6 +46,8 @@ public:
 	void setColor(Uint8 color) override;
 	/// Gets the cursor's color.
 	Uint8 getColor() const;
+	/// Sets the colors of the cursor's four outlines.
+	void setShades(const Uint8 shades[4]);
 	/// Draws the cursor.
 	void draw() override;
 };

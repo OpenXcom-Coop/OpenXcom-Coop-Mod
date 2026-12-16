@@ -53,7 +53,7 @@ namespace OpenXcom
 		// Set palette
 		if (defs->customPalette)
 		{
-			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), Mod::UFOPAEDIA_CURSOR);
+			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), "PAL_UFOPAEDIA");
 		}
 		else
 		{

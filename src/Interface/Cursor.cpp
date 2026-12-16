@@ -34,7 +34,7 @@ namespace OpenXcom
  * @param x X position in pixels.
  * @param y Y position in pixels.
  */
-Cursor::Cursor(int width, int height, int x, int y) : Surface(width, height, x, y), _color(0)
+Cursor::Cursor(int width, int height, int x, int y) : Surface(width, height, x, y), _color(0), _shades{ 0, 1, 2, 3 }
 {
 }
 
@@ -60,12 +60,17 @@ void Cursor::handle(Action *action)
 }
 
 /**
- * Changes the cursor's base color.
+ * Changes the cursor's base color: its outlines take
+ * that color and the next three.
  * @param color Color value.
  */
 void Cursor::setColor(Uint8 color)
 {
 	_color = color;
+	for (int i = 0; i < 4; ++i)
+	{
+		_shades[i] = (Uint8)(color + i);
+	}
 	_redraw = true;
 }
 
@@ -79,26 +84,39 @@ Uint8 Cursor::getColor() const
 }
 
 /**
+ * Changes the colors of the cursor's four outlines,
+ * outermost first. The base color stays the one
+ * setColor() gave.
+ * @param shades Color values.
+ */
+void Cursor::setShades(const Uint8 shades[4])
+{
+	for (int i = 0; i < 4; ++i)
+	{
+		_shades[i] = shades[i];
+	}
+	_redraw = true;
+}
+
+/**
  * Draws a pointer-shaped cursor graphic.
  */
 void Cursor::draw()
 {
 	Surface::draw();
-	Uint8 color = _color;
 	int x1 = 0, y1 = 0, x2 = getWidth() - 1, y2 = getHeight() - 1;
 
 	lock();
 	for (int i = 0; i < 4; ++i)
 	{
-		drawLine(x1, y1, x1, y2, color);
-		drawLine(x1, y1, x2, getWidth() - 1, color);
+		drawLine(x1, y1, x1, y2, _shades[i]);
+		drawLine(x1, y1, x2, getWidth() - 1, _shades[i]);
 		x1++;
 		y1 += 2;
 		y2--;
 		x2--;
-		color++;
 	}
-	this->setPixel(4, 8, --color);
+	this->setPixel(4, 8, _shades[3]);
 	unlock();
 }
 

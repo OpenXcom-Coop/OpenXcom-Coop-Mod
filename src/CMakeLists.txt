@@ -157,6 +157,7 @@ set(coopmod_src
   CoopMod/CoopReport.cpp
   CoopMod/CoopReportUpload.cpp
   CoopMod/CoopFeedback.cpp
+  CoopMod/CoopPlayerColours.cpp
   CoopMod/CoopTextArea.cpp
   CoopMod/FeedbackIconButton.cpp
   CoopMod/FeedbackState.cpp

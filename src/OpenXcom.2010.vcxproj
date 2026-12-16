@@ -364,6 +364,7 @@
     <ClCompile Include="CoopMod\CoopReport.cpp" />
     <ClCompile Include="CoopMod\CoopReportUpload.cpp" />
     <ClCompile Include="CoopMod\CoopFeedback.cpp" />
+    <ClCompile Include="CoopMod\CoopPlayerColours.cpp" />
     <ClCompile Include="CoopMod\CoopTextArea.cpp" />
     <ClCompile Include="CoopMod\FeedbackIconButton.cpp" />
     <ClCompile Include="CoopMod\FeedbackState.cpp" />
@@ -834,6 +835,7 @@
     <ClInclude Include="CoopMod\CoopReport.h" />
     <ClInclude Include="CoopMod\CoopReportUpload.h" />
     <ClInclude Include="CoopMod\CoopFeedback.h" />
+    <ClInclude Include="CoopMod\CoopPlayerColours.h" />
     <ClInclude Include="CoopMod\CoopTextArea.h" />
     <ClInclude Include="CoopMod\FeedbackIconButton.h" />
     <ClInclude Include="CoopMod\FeedbackState.h" />

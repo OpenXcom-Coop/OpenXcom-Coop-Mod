@@ -21,6 +21,7 @@
 #include <string>
 #include <SDL.h>
 #include "LocalizedText.h"
+#include "../CoopMod/CoopPlayerColours.h"
 
 namespace OpenXcom
 {
@@ -62,6 +63,8 @@ protected:
 
 	SDL_Color _palette[256];
 	Uint8 _cursorColor;
+	/// Each co-op player's cursor colors on this state's palette, used while a co-op session is live.
+	Uint8 _cursorPlayerShades[CoopPlayerColours::SEATS][CoopPlayerColours::CURSOR_SHADES];
 	bool _isUDPconnection = false;
   public:
 	/// Creates a new state linked to a game.
@@ -150,7 +153,7 @@ protected:
 	/// Changes the state's 8bpp palette with certain resources.
 	void setStandardPalette(const std::string &palette, int backpals = -1);
 	/// Changes the state's 8bpp palette with certain resources.
-	void setCustomPalette(SDL_Color *colors, int cursorColor);
+	void setCustomPalette(SDL_Color *colors, const std::string &cursorPalette);
 
 	/// Gets the state's 8bpp palette.
 	SDL_Color *getPalette();

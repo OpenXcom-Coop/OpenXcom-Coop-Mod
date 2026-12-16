@@ -57,6 +57,7 @@ State::State() : _screen(true), _soundPlayed(false), _modal(0), _ruleInterface(0
 	// initialize palette to all black
 	memset(_palette, 0, sizeof(_palette));
 	_cursorColor = _game->getCursor()->getColor();
+	CoopPlayerColours::getOwnCursorShades(_cursorPlayerShades);
 }
 
 /**
@@ -310,8 +311,7 @@ void State::init()
 {
 	_game->getScreen()->setPalette(_palette);
 	_game->getCursor()->setPalette(_palette);
-	_game->getCursor()->setColor(_cursorColor);
-	_game->getCursor()->draw();
+	CoopPlayerColours::setOwnCursor(_game, _cursorColor, _cursorPlayerShades); // coop: the player's colour in a session
 	_game->getFpsCounter()->setPalette(_palette);
 	_game->getFpsCounter()->setColor(_cursorColor);
 	_game->getFpsCounter()->draw();
@@ -622,6 +622,36 @@ void State::setModPalette()
 }
 
 /**
+ * Gets the cursor color of a standard palette.
+ * @param palette String ID of the palette.
+ * @param cursorPalette The standard palette that cursor color belongs to:
+ * the palette itself, or PAL_BATTLESCAPE for the battlescape cursor color.
+ * @return Cursor color.
+ */
+static Uint8 standardCursorColor(const std::string &palette, std::string &cursorPalette)
+{
+	cursorPalette = palette;
+	if (palette == "PAL_GEOSCAPE")
+	{
+		return Mod::GEOSCAPE_CURSOR;
+	}
+	else if (palette == "PAL_BASESCAPE")
+	{
+		return Mod::BASESCAPE_CURSOR;
+	}
+	else if (palette == "PAL_UFOPAEDIA")
+	{
+		return Mod::UFOPAEDIA_CURSOR;
+	}
+	else if (palette == "PAL_GRAPHS")
+	{
+		return Mod::GRAPHS_CURSOR;
+	}
+	cursorPalette = "PAL_BATTLESCAPE";
+	return Mod::BATTLESCAPE_CURSOR;
+}
+
+/**
  * Loads palettes from the game resources into the state.
  * @param palette String ID of the palette to load.
  * @param backpals BACKPALS.DAT offset to use.
@@ -629,40 +659,28 @@ void State::setModPalette()
 void State::setStandardPalette(const std::string &palette, int backpals)
 {
 	setStatePalette(_game->getMod()->getPalette(palette)->getColors(), 0, 256);
-	if (palette == "PAL_GEOSCAPE")
-	{
-		_cursorColor = Mod::GEOSCAPE_CURSOR;
-	}
-	else if (palette == "PAL_BASESCAPE")
-	{
-		_cursorColor = Mod::BASESCAPE_CURSOR;
-	}
-	else if (palette == "PAL_UFOPAEDIA")
-	{
-		_cursorColor = Mod::UFOPAEDIA_CURSOR;
-	}
-	else if (palette == "PAL_GRAPHS")
-	{
-		_cursorColor = Mod::GRAPHS_CURSOR;
-	}
-	else
-	{
-		_cursorColor = Mod::BATTLESCAPE_CURSOR;
-	}
+	std::string cursorPalette;
+	_cursorColor = standardCursorColor(palette, cursorPalette);
 	if (backpals != -1)
 		setStatePalette(_game->getMod()->getPalette("BACKPALS.DAT")->getColors(Palette::blockOffset(backpals)), Palette::backPos, 16);
+	// coop: each player's colour on this palette; a palette without one takes the nearest colours to the player's
+	// colour on the palette the cursor color belongs to
+	CoopPlayerColours::cursorShades(_game->getMod(), palette, _palette, cursorPalette, _cursorPlayerShades);
 	setModPalette(); // delay actual update to the end
 }
 
 /**
 * Loads palettes from the given resources into the state.
 * @param colors Pointer to the set of colors.
-* @param cursorColor Cursor color to use.
+* @param cursorPalette The standard palette whose cursor color to use.
 */
-void State::setCustomPalette(SDL_Color *colors, int cursorColor)
+void State::setCustomPalette(SDL_Color *colors, const std::string &cursorPalette)
 {
 	setStatePalette(colors, 0, 256);
-	_cursorColor = cursorColor;
+	std::string colorPalette;
+	_cursorColor = standardCursorColor(cursorPalette, colorPalette);
+	// coop: the nearest colours to each player's colour on the palette the cursor color belongs to
+	CoopPlayerColours::cursorShades(_game->getMod(), "", _palette, colorPalette, _cursorPlayerShades);
 	setModPalette(); // delay actual update to the end
 }
 

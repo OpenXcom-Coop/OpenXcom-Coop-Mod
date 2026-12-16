@@ -114,6 +114,7 @@
 #include "../Interface/FpsCounter.h" // (test-only): cursor_colours
 #include "../Engine/Palette.h" // (test-only): cursor_colours
 #include "../Geoscape/GraphsState.h" // (test-only): open_graphs
+#include "CoopPlayerColours.h" // (test-only): cursor_colours
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -13659,7 +13660,7 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 		resp["clientInLobby"] = connectionTCP::session.clientInLobby;
 		resp["coopStatic"] = connectionTCP::getCoopStatic();
 		// a partner is connected: the host has an attached client, a client is connected to its host
-		resp["live"] = (host && connectionTCP::session.clientInLobby) || (client && connectionTCP::getCoopStatic());
+		resp["live"] = CoopPlayerColours::sessionLive();
 		resp["localSeat"] = connectionTCP::localSeat();
 
 		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
