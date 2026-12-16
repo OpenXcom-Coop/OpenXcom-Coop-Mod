@@ -94,6 +94,7 @@
 #include "../Interface/Cursor.h" // the ordering client's cursor restore
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
 #include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
+#include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
 #include "../Battlescape/AIModule.h" // a unitsAdded record's `AI` (load pass 1)
@@ -39372,6 +39373,7 @@ void connectionTCP::updateCoopTask()
 	// end, the waiting line. Self-guarded (an open equip phase, or an unconsumed end).
 	coopEquipPump(_game);
 	coopBasePresencePump(_game); // coop: the partner's pointer on a base inventory screen, both ways
+	CoopGeoCursor::pump(_game); // coop: this player's mouse on a globe screen, to the partner
 	coopBaseGearPump(_game); // coop: a base screen's armor reload, and its live gear while both players show the same pile
 
 	// TEST-ONLY STOPGAP (delete once real network
@@ -43817,6 +43819,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// coop: either direction - the co-op partner's pointer
 		// on a base inventory screen (sent on the SNAP_EQUIP_PTR conflation slot; display only, never hashed). Self-guarded.
 		coopBaseOnPeerPointer(_game, obj);
+	}
+	else if (stateString == "geo_cursor")
+	{
+		// coop: either direction - the partner's mouse on a globe screen (the SNAP_GEO_CURSOR conflation slot;
+		// display only, never hashed). Self-guarded.
+		CoopGeoCursor::onMessage(obj);
 	}
 	else if (stateString == "base_inv_open" || stateString == "base_inv_rec" || stateString == "base_inv_state")
 	{

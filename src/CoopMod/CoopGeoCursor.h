@@ -34,9 +34,21 @@ class Game;
  * and the fraction of that region's width and height to the left of and above the mouse, clamped to 0..1, so it lands
  * on the same relative spot of a partner's screen of another size. Positions are in the game's own picture
  * coordinates, not window pixels.
+ *
+ * Each machine sends its own as a `geo_cursor` message on the SNAP_GEO_CURSOR conflation slot (last write wins, never
+ * the reliable queue, never hashed) to Shared and Separate partners, never to a PvP opponent: at most one every
+ * MIN_INTERVAL_MS while it changes, an unchanged one every KEEPALIVE_MS while on a globe screen, and one with on false
+ * when the player leaves the globe screens. The receiver keeps each partner seat's newest.
  */
 namespace CoopGeoCursor
 {
+
+/// At most one snapshot per this many ms while the mouse moves.
+const Uint32 MIN_INTERVAL_MS = 50;
+/// An unchanged snapshot is sent again this often while on a globe screen.
+const Uint32 KEEPALIVE_MS = 1000;
+/// A partner seat not heard for this long is off.
+const Uint32 STALE_MS = 3000;
 
 /// The globe screens.
 enum Screen { SCREEN_NONE = 0, SCREEN_GEOSCAPE, SCREEN_SITE, SCREEN_DESTINATION };
@@ -61,6 +73,15 @@ struct Snapshot
 Snapshot sample(Game *game);
 /// The snapshot as it travels: {seat, on, screen, planet, lon, lat, region, fx, fy}.
 Json::Value toJson(const Snapshot &snapshot);
+/// Sends this machine's snapshot when it is due. Every frame.
+void pump(Game *game);
+/// Keeps a partner's `geo_cursor` snapshot as that seat's newest. Outside a Shared or Separate session, from this
+/// machine's own seat or from no seat it is dropped.
+void onMessage(const Json::Value &msg);
+/// A partner seat's newest snapshot and its age in ms. False when that seat was never heard.
+bool partner(int seat, Snapshot &out, Uint32 &ageMs);
+/// True while a partner seat's cursor is on a globe screen: its newest snapshot is on and younger than STALE_MS.
+bool partnerOn(int seat, Snapshot &out);
 /// TEST-ONLY: the snapshot counts, the last snapshot sent, each partner seat's newest snapshot and its age in ms, and
 /// what this machine's own mouse maps to now with the geometry it was measured in.
 Json::Value probe(Game *game);

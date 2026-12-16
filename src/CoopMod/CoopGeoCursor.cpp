@@ -21,6 +21,7 @@
 #include <string>
 #include <typeinfo>
 #include "connectionTCP.h"
+#include "CoopPlayerColours.h"
 #include "../Engine/Game.h"
 #include "../Engine/Screen.h"
 #include "../Engine/State.h"
@@ -47,8 +48,15 @@ int g_sent = 0;
 int g_received = 0;
 int g_dropped = 0;
 Json::Value g_last(Json::objectValue);  ///< the last snapshot sent ({} = none yet)
+Uint32 g_lastSentAt = 0;                ///< when it was sent (SDL ticks)
 Json::Value g_partner[SEATS];           ///< each partner seat's newest snapshot (null = never heard)
 Uint32 g_heardAt[SEATS] = {};           ///< when it arrived (SDL ticks)
+
+/// True in a session whose partners see the cursor: Shared and Separate, never PvP.
+bool sharedSession()
+{
+	return connectionTCP::_coopGamemode != 2 && connectionTCP::_coopGamemode != 3;
+}
 
 const char *screenName(Screen screen)
 {
@@ -166,6 +174,92 @@ Json::Value toJson(const Snapshot &snapshot)
 	v["fx"] = snapshot.fx;
 	v["fy"] = snapshot.fy;
 	return v;
+}
+
+/**
+ * Sends this machine's snapshot while a Shared or Separate partner is connected: when it changed and the last one
+ * went at least MIN_INTERVAL_MS ago, again every KEEPALIVE_MS while on a globe screen, and once with on false after
+ * the player leaves the globe screens.
+ * @param game The game.
+ */
+void pump(Game *game)
+{
+	if (!game || !game->getCoopMod() || !CoopPlayerColours::sessionLive() || !sharedSession())
+		return;
+	Json::Value msg = toJson(sample(game));
+	msg["state"] = "geo_cursor";
+	const bool on = msg["on"].asBool();
+	const Uint32 now = SDL_GetTicks();
+	const Uint32 since = now - g_lastSentAt;
+	const bool changed = msg != g_last;
+	if (!on && !g_last.get("on", false).asBool())
+		return;
+	if ((changed && since >= MIN_INTERVAL_MS) || (on && since >= KEEPALIVE_MS))
+	{
+		g_last = msg;
+		g_lastSentAt = now;
+		++g_sent;
+		game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_CURSOR, msg.toStyledString());
+	}
+}
+
+/**
+ * Keeps a partner's snapshot as that seat's newest.
+ * @param msg The `geo_cursor` message.
+ */
+void onMessage(const Json::Value &msg)
+{
+	const int seat = msg.get("seat", -1).asInt();
+	if (!sharedSession() || seat < 0 || seat >= SEATS || seat == connectionTCP::localSeat())
+	{
+		++g_dropped;
+		return;
+	}
+	Json::Value snapshot = msg;
+	snapshot.removeMember("state");
+	g_partner[seat] = snapshot;
+	g_heardAt[seat] = SDL_GetTicks();
+	++g_received;
+}
+
+/**
+ * A partner seat's newest snapshot.
+ * @param seat The seat.
+ * @param out The snapshot.
+ * @param ageMs How long ago it arrived.
+ * @return False when that seat was never heard.
+ */
+bool partner(int seat, Snapshot &out, Uint32 &ageMs)
+{
+	if (seat < 0 || seat >= SEATS || g_partner[seat].isNull())
+		return false;
+	const Json::Value &v = g_partner[seat];
+	const std::string screen = v.get("screen", "").asString();
+	out = Snapshot();
+	out.seat = seat;
+	out.on = v.get("on", false).asBool();
+	out.screen = screen == "geoscape" ? SCREEN_GEOSCAPE : screen == "site" ? SCREEN_SITE
+		: screen == "destination" ? SCREEN_DESTINATION : SCREEN_NONE;
+	out.planet = v.get("planet", false).asBool();
+	out.lon = v.get("lon", 0.0).asDouble();
+	out.lat = v.get("lat", 0.0).asDouble();
+	out.region = v.get("region", "").asString() == "panel" ? REGION_PANEL : REGION_GLOBE;
+	out.fx = std::min(1.0, std::max(0.0, v.get("fx", 0.0).asDouble()));
+	out.fy = std::min(1.0, std::max(0.0, v.get("fy", 0.0).asDouble()));
+	ageMs = SDL_GetTicks() - g_heardAt[seat];
+	return true;
+}
+
+/**
+ * Whether a partner seat's cursor is on a globe screen now.
+ * @param seat The seat.
+ * @param out Its newest snapshot.
+ * @return True when that snapshot is on and younger than STALE_MS.
+ */
+bool partnerOn(int seat, Snapshot &out)
+{
+	Uint32 ageMs = 0;
+	return partner(seat, out, ageMs) && out.on && ageMs < STALE_MS;
 }
 
 /**
