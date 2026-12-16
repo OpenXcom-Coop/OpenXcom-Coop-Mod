@@ -15261,6 +15261,7 @@ std::string TestServer::execute(const std::string& line)
 				// the base the geoscape BASES button opens (SavedGame::_selectedBase)
 				resp["selectedBase"] = sg->getBases()->empty() ? std::string() : sg->getSelectedBase()->getName(_game->getLanguage());
 				resp["monthsPassed"] = sg->getMonthsPassed();
+				resp["difficulty"] = static_cast<int>(sg->getDifficulty()); // coop: a client can only have it from the host's world
 				resp["craftLostDogfight"] = sg->getCraftLostDogfight(); // the Statistics screen's crafts lost in dogfights
 				// Campaign model + discovered tech, so ONE geo_state call is a
 				// self-contained world dump for the shared_fixture equality helper (both
@@ -17279,7 +17280,21 @@ std::string TestServer::execute(const std::string& line)
 			// Introspection: dump the top state's child surfaces (type, rect,
 			// visibility, and TextButton caption) so a semantic test can map a
 			// role/caption to a widget instead of hardcoding pixel coords.
+			// coop: "state" (a class name, e.g. "GeoscapeState") lists the topmost state of that class on the stack instead,
+			// so a test can find a control of a screen that another screen covers.
 			State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+			const std::string wantState = req.get("state", "").asString();
+			if (!wantState.empty())
+			{
+				top = nullptr;
+				for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend() && !top; ++it)
+				{
+					const std::string name = typeid(**it).name();
+					const size_t colons = name.rfind("::");
+					if ((colons == std::string::npos ? name : name.substr(colons + 2)) == wantState)
+						top = *it;
+				}
+			}
 			Json::Value arr(Json::arrayValue);
 			if (top)
 			{
