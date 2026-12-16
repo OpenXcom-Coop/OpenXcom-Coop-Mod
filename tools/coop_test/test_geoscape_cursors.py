@@ -48,7 +48,8 @@ the geoscape palette: the host's shades 0-4 are 7, 7, 8, 8, 8, the client's 245-
   far           the client's globe turned so that point is behind it (centred FAR_TURN east of the point, mirrored
                 latitude; precondition: on the client's far side): `far`, the arrow's tip at the radius + 2.5 px from the
                 centre (within 1 px), pointing from the centre toward the point's projection (within 3 degrees), fill in
-                shade 0, base edge in shade 2, no circle, the name placed beyond the arrow's base (within 1 px).
+                shade 0, base edge in shade 2, no circle, the name beyond the arrow's base, else past its tip on the
+                globe side (within 1 px), the name's box clear of the arrow's box.
   off           the host's mouse over the side panel at fractions OFF_FRACTIONS: `off`, the arrow's top-left at the
                 client's panel + those fractions (within 1 px), shades 0-3, the name at the arrow + (10, 4).
   back          the client's view as in `views`; the client's mouse over a planet point on the host's visible side
@@ -103,7 +104,7 @@ BACK_AT = [(-80, 0), (-70, 0), (-90, 0), (-60, 0), (-100, 0), (-50, 0), (-80, 20
 EDGE_PX = 20              # a front point's projection lies this far inside the receiver's disc
 FAR_TURN = math.radians(140)
 OFF_FRACTIONS = (0.5, 0.25)
-TIP_GAP, ARROW_LEN, NAME_GAP, NAME_INSIDE = 2.5, 7, 3, 14
+TIP_GAP, ARROW_LEN, ARROW_WIDTH, NAME_GAP = 2.5, 7, 8, 3
 NAME_DX, NAME_DY = 5, -4  # the point's name from the spot
 OFF_NAME = (10, 4)        # the off-planet name from the arrow's top-left
 POS_EPS = 1.0
@@ -562,23 +563,41 @@ def row_front():
 
 
 def far_name_at(v, ux, uy, w, h):
-    """The far arrow's name: NAME_GAP beyond its base, beside it when the direction is mostly sideways, above or below
-    it otherwise; centred NAME_INSIDE inside the globe's edge where that does not fit on the globe area."""
+    """The far arrow's name (the arrow on the globe area): NAME_GAP beyond its base, beside it when the direction is
+    mostly sideways, above or below it otherwise; where that does not fit on the globe area, NAME_GAP past its tip on
+    the globe side, its near end (sideways) or near edge (above or below) there, centred on the arrow's line."""
     cx, cy, r = v["cenX"], v["cenY"], v["radius"]
-    far = r + TIP_GAP + ARROW_LEN + NAME_GAP
-    if abs(ux) >= abs(uy):
-        tx = cx + far * ux if ux > 0 else cx + far * ux - w
-        ty = cy + far * uy - h / 2
-    else:
-        tx = cx + far * ux - w / 2
-        ty = cy + far * uy if uy > 0 else cy + far * uy - h
-    tx, ty = math.floor(tx + 0.5), math.floor(ty + 0.5)
     g = v.get("globe") or {}
+
+    def place(dist, outward):
+        ax, ay = cx + dist * ux, cy + dist * uy
+        if abs(ux) >= abs(uy):
+            tx = ax if (ux > 0) == outward else ax - w
+            ty = ay - h / 2
+        else:
+            tx = ax - w / 2
+            ty = ay if (uy > 0) == outward else ay - h
+        return math.floor(tx + 0.5), math.floor(ty + 0.5)
+
+    tx, ty = place(r + TIP_GAP + ARROW_LEN + NAME_GAP, True)
     if not (tx >= g.get("x", 0) and tx + w <= g.get("x", 0) + g.get("w", 0) and ty >= g.get("y", 0)
             and ty + h <= g.get("y", 0) + g.get("h", 0)):
-        tx = math.floor(cx + (r - NAME_INSIDE) * ux - w / 2 + 0.5)
-        ty = math.floor(cy + (r - NAME_INSIDE) * uy - h / 2 + 0.5)
+        tx, ty = place(r + TIP_GAP - NAME_GAP, False)
     return tx, ty
+
+
+def arrow_box(tip, ux, uy):
+    """The far arrow's bounding box [x0, y0, x1, y1]: its tip and the two ends of its base, ARROW_LEN out along
+    (ux, uy) and ARROW_WIDTH wide."""
+    bx, by = tip[0] + ARROW_LEN * ux, tip[1] + ARROW_LEN * uy
+    half = ARROW_WIDTH / 2
+    xs = [tip[0], bx - half * uy, bx + half * uy]
+    ys = [tip[1], by + half * ux, by - half * ux]
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def boxes_overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 def row_far():
@@ -614,8 +633,14 @@ def row_far():
     cell("far client arrow filled in the host's shade 0, its base edge in shade 2",
          m.get("arrowColours") == shades(0, 0) and m.get("rimColours") == shades(0, 2),
          [shades(0, 0), shades(0, 2)], [m.get("arrowColours"), m.get("rimColours")])
-    size = (m.get("name") or {}).get("size") or [0, 0]
+    name = m.get("name") or {}
+    size = name.get("size") or [0, 0]
     name_cells("far", CLIENT, 0, m, far_name_at(v, ux, uy, size[0], size[1]), POS_EPS)
+    arrow = arrow_box(tip, ux, uy)
+    at = name.get("at") if isinstance(name.get("at"), list) and len(name.get("at")) == 2 else None
+    box = [at[0], at[1], at[0] + size[0], at[1] + size[1]] if at else None
+    cell("far client name's box clear of the arrow's box", bool(box) and size[0] > 0 and not boxes_overlap(box, arrow),
+         "no overlap", {"name": box, "arrow": [round(c, 2) for c in arrow]})
     shot(CLIENT, "far")
 
 
