@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <bitset>
+#include <string>
 #include <SDL.h>
 
 namespace Json { class Value; }
@@ -69,6 +71,30 @@ struct Snapshot
 	double fy = 0.0;               ///< off the planet: the fraction of the region's height above the mouse, 0..1
 };
 
+/// The palette positions one drawn element used.
+typedef std::bitset<256> Colours;
+
+/// What this machine drew for a partner seat's cursor in one frame of its globe screens.
+struct Drawn
+{
+	enum Kind { DRAWN_NONE = 0, DRAWN_POINT, DRAWN_FAR_SIDE, DRAWN_OFF_PLANET };
+	Kind kind = DRAWN_NONE;
+	Screen screen = SCREEN_NONE;   ///< the partner's globe screen
+	int x = 0;                     ///< the point: the spot; the far side: the arrow's tip, rounded; off the planet: the arrow's top-left
+	int y = 0;
+	double tipX = 0.0;             ///< the far side: the arrow's tip
+	double tipY = 0.0;
+	double direction = 0.0;        ///< the far side: from the globe's centre toward the point's projection, degrees clockwise from the screen's right
+	double circleNm = 0.0;         ///< the point: the circle's radius in nautical miles
+	int circlePixels = 0;          ///< the point: the circle's pixels drawn
+	std::string name;              ///< the name drawn, empty for none
+	int nameX = 0;                 ///< its top-left
+	int nameY = 0;
+	int nameW = 0;                 ///< its width and height
+	int nameH = 0;
+	Colours pointColours, circleColours, arrowColours, rimColours, nameColours;
+};
+
 /// Maps this machine's mouse on its top screen. on is false unless that screen is a globe screen.
 Snapshot sample(Game *game);
 /// The snapshot as it travels: {seat, on, screen, planet, lon, lat, region, fx, fy}.
@@ -85,6 +111,11 @@ bool partnerOn(int seat, Snapshot &out);
 /// TEST-ONLY: the snapshot counts, the last snapshot sent, each partner seat's newest snapshot and its age in ms, and
 /// what this machine's own mouse maps to now with the geometry it was measured in.
 Json::Value probe(Game *game);
+/// Keeps what this machine drew for a partner seat in a frame of its globe screens. Every frame, for every partner seat.
+void setDrawn(int seat, const Drawn &drawn);
+/// TEST-ONLY: what this machine drew for each partner seat in the last frame of its globe screens, with the globe's
+/// view it was drawn from.
+Json::Value drawProbe(Game *game);
 
 }
 

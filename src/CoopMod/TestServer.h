@@ -90,6 +90,8 @@ private:
 	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape cursor hook (geo_cursors). executeIntrospect13 tries it after the ally-marker hook.
 	bool executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Partner geoscape cursor drawing hook (geo_cursor_marks). executeIntrospect13 tries it after the cursor hook.
+	bool executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

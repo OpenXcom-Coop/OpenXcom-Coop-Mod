@@ -115,7 +115,7 @@
 #include "../Engine/Palette.h" // (test-only): cursor_colours
 #include "../Geoscape/GraphsState.h" // (test-only): open_graphs
 #include "CoopPlayerColours.h" // (test-only): cursor_colours
-#include "CoopGeoCursor.h" // (test-only): geo_cursors
+#include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -8965,6 +8965,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
+	if (executeGeoCursorMarks(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13795,6 +13797,23 @@ bool TestServer::executeGeoCursors(const std::string& cmd, const Json::Value& re
 	if (cmd != "geo_cursors")
 		return false;
 	const Json::Value probe = CoopGeoCursor::probe(_game);
+	for (const std::string& key : probe.getMemberNames())
+		resp[key] = probe[key];
+	return true;
+}
+
+/**
+ * Partner geoscape cursor drawing hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  geo_cursor_marks  read-only: what this machine drew for each partner seat's cursor in the last frame of its globe
+ *                    screens (none, the point with its circle, the far-side arrow or the off-planet arrow; where; the
+ *                    name; the palette positions of each element), with the globe's view it was drawn from.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "geo_cursor_marks")
+		return false;
+	const Json::Value probe = CoopGeoCursor::drawProbe(_game);
 	for (const std::string& key : probe.getMemberNames())
 		resp[key] = probe[key];
 	return true;

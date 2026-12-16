@@ -445,6 +445,23 @@ void Globe::cartToPolar(Sint16 x, Sint16 y, double *lon, double *lat) const
 }
 
 /**
+ * Gets the view the globe is drawn from.
+ * @param cenX Pointer to the output X position of the projection's centre on the globe surface.
+ * @param cenY Pointer to the output Y position of the projection's centre on the globe surface.
+ * @param radius Pointer to the output radius of the planet in pixels.
+ * @param lon Pointer to the output longitude at the centre.
+ * @param lat Pointer to the output latitude at the centre.
+ */
+void Globe::getView(Sint16 *cenX, Sint16 *cenY, double *radius, double *lon, double *lat) const
+{
+	*cenX = _cenX;
+	*cenY = _cenY;
+	*radius = _radius;
+	*lon = _cenLon;
+	*lat = _cenLat;
+}
+
+/**
  * Checks if a polar point is on the back-half of the globe,
  * invisible to the player.
  * @param lon Longitude of the point.

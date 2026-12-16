@@ -51,6 +51,8 @@ Json::Value g_last(Json::objectValue);  ///< the last snapshot sent ({} = none y
 Uint32 g_lastSentAt = 0;                ///< when it was sent (SDL ticks)
 Json::Value g_partner[SEATS];           ///< each partner seat's newest snapshot (null = never heard)
 Uint32 g_heardAt[SEATS] = {};           ///< when it arrived (SDL ticks)
+Drawn g_drawn[SEATS];                   ///< what the globe screens drew for each partner seat in their last frame
+Uint32 g_drawnAt[SEATS] = {};           ///< when (SDL ticks, 0 = never)
 
 /// True in a session whose partners see the cursor: Shared and Separate, never PvP.
 bool sharedSession()
@@ -111,6 +113,36 @@ Json::Value rect(const Surface *surface)
 	r["w"] = surface->getWidth();
 	r["h"] = surface->getHeight();
 	return r;
+}
+
+Json::Value colourList(const Colours &colours)
+{
+	Json::Value list(Json::arrayValue);
+	for (int i = 0; i < (int)colours.size(); ++i)
+	{
+		if (colours.test(i))
+			list.append(i);
+	}
+	return list;
+}
+
+Json::Value pair(double a, double b)
+{
+	Json::Value v(Json::arrayValue);
+	v.append(a);
+	v.append(b);
+	return v;
+}
+
+const char *kindName(Drawn::Kind kind)
+{
+	switch (kind)
+	{
+	case Drawn::DRAWN_POINT: return "point";
+	case Drawn::DRAWN_FAR_SIDE: return "far";
+	case Drawn::DRAWN_OFF_PLANET: return "off";
+	default: return "none";
+	}
 }
 
 }
@@ -311,6 +343,92 @@ Json::Value probe(Game *game)
 		r["globe"] = rect(geo->getGlobe());
 		r["panel"] = rect(geo->getSidePanel());
 	}
+	State *top = game && !game->getStates().empty() ? game->getStates().back() : nullptr;
+	r["top"] = top ? typeid(*top).name() : "";
+	r["ok"] = true;
+	return r;
+}
+
+/**
+ * Keeps what this machine drew for a partner seat in a frame of its globe screens.
+ * @param seat The partner seat.
+ * @param drawn What was drawn for it.
+ */
+void setDrawn(int seat, const Drawn &drawn)
+{
+	if (seat < 0 || seat >= SEATS)
+		return;
+	g_drawn[seat] = drawn;
+	g_drawnAt[seat] = SDL_GetTicks();
+}
+
+/**
+ * TEST-ONLY: what this machine drew for each partner seat in the last frame of its globe screens.
+ * @param game The game.
+ * @return localSeat; view (while a geoscape is on the stack: the projection's centre on the screen, the planet's
+ * radius in pixels, the longitude and latitude at the centre in radians, the zoom, the globe and side panel rects);
+ * seats (per seat other than this machine's: drawn none, point, far or off; the partner's screen; ageMs since that
+ * frame; the point's spot, the far arrow's tip or the off-planet arrow's top-left; the far arrow's exact tip and
+ * direction in degrees clockwise from the screen's right; the circle's radius in nm, pixels and colours; the colours of
+ * the point, the arrow and the far arrow's base edge; the name's text, top-left, size and colours); top.
+ */
+Json::Value drawProbe(Game *game)
+{
+	Json::Value r(Json::objectValue);
+	const int local = connectionTCP::localSeat();
+	r["localSeat"] = local;
+	if (GeoscapeState *geo = game ? geoscapeOf(game) : nullptr)
+	{
+		const Globe *globe = geo->getGlobe();
+		Sint16 cenX = 0, cenY = 0;
+		double radius = 0.0, lon = 0.0, lat = 0.0;
+		globe->getView(&cenX, &cenY, &radius, &lon, &lat);
+		Json::Value view(Json::objectValue);
+		view["cenX"] = globe->getX() + cenX;
+		view["cenY"] = globe->getY() + cenY;
+		view["radius"] = radius;
+		view["lon"] = lon;
+		view["lat"] = lat;
+		view["zoom"] = (Json::UInt)globe->getZoom();
+		view["globe"] = rect(globe);
+		view["panel"] = rect(geo->getSidePanel());
+		r["view"] = view;
+	}
+	Json::Value seats(Json::objectValue);
+	const Uint32 now = SDL_GetTicks();
+	for (int seat = 0; seat < SEATS; ++seat)
+	{
+		if (seat == local)
+			continue;
+		const Drawn &d = g_drawn[seat];
+		Json::Value s(Json::objectValue);
+		s["drawn"] = kindName(g_drawnAt[seat] ? d.kind : Drawn::DRAWN_NONE);
+		s["ageMs"] = g_drawnAt[seat] ? Json::Value((Json::UInt)(now - g_drawnAt[seat])) : Json::Value();
+		if (g_drawnAt[seat] && d.kind != Drawn::DRAWN_NONE)
+		{
+			s["screen"] = screenName(d.screen);
+			s["at"] = pair(d.x, d.y);
+			s["tip"] = pair(d.tipX, d.tipY);
+			s["direction"] = d.direction;
+			Json::Value circle(Json::objectValue);
+			circle["nm"] = d.circleNm;
+			circle["pixels"] = d.circlePixels;
+			circle["drawn"] = d.circlePixels > 0;
+			circle["colours"] = colourList(d.circleColours);
+			s["circle"] = circle;
+			s["pointColours"] = colourList(d.pointColours);
+			s["arrowColours"] = colourList(d.arrowColours);
+			s["rimColours"] = colourList(d.rimColours);
+			Json::Value name(Json::objectValue);
+			name["text"] = d.name;
+			name["at"] = pair(d.nameX, d.nameY);
+			name["size"] = pair(d.nameW, d.nameH);
+			name["colours"] = colourList(d.nameColours);
+			s["name"] = name;
+		}
+		seats[std::to_string(seat)] = s;
+	}
+	r["seats"] = seats;
 	State *top = game && !game->getStates().empty() ? game->getStates().back() : nullptr;
 	r["top"] = top ? typeid(*top).name() : "";
 	r["ok"] = true;

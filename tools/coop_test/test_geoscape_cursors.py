@@ -31,12 +31,43 @@ geoscape. A point is a candidate: each row first checks what the mover's own map
   leaving       the host opens the Graphs: within RECV_S the client's newest for seat 0 is `on false`. The host closes
                 them: `on true` again within RECV_S.
   dropped       neither machine dropped a snapshot.
+
+The partner's cursor drawn on the receiver's own globe screens, read with the geo_cursor_marks probe: per partner seat
+what was drawn in the receiver's last frame (`none`, `point`, `far`, `off`), where, the circle, the name and the palette
+positions of each element, with the receiver's own view (projection centre, radius, rotation, zoom, rects). Expected
+places come from the receiver's own view with the game's orthographic projection (Globe::polarToCart). Seat colours on
+the geoscape palette: the host's shades 0-4 are 7, 7, 8, 8, 8, the client's 245-249.
+  views         before these rows the client's globe is centred 90 degrees of longitude east of the host's, at the host's
+                latitude (globe_point centerLon / centerLat), and the host's globe goes one zoom step in (the real zoom
+                keys + / -), so the two zooms differ and the client keeps the starting zoom; both views are logged.
+  front         the host's mouse over a planet point on the client's visible side (the host's globe centre + FRONT_AT,
+                precondition: its projection on the client is inside the client's disc by more than EDGE_PX and inside
+                its globe area): within RECV_S the client draws `point` at its own projection of the host's longitude
+                and latitude (within 1 px), the point in shade 0, the circle drawn at CIRCLE_NM in shade 1, the name
+                "HostPlayer" at the spot + (5, -4) in the host's shades.
+  far           the client's globe turned so that point is behind it (centred FAR_TURN east of the point, mirrored
+                latitude; precondition: on the client's far side): `far`, the arrow's tip at the radius + 2.5 px from the
+                centre (within 1 px), pointing from the centre toward the point's projection (within 3 degrees), fill in
+                shade 0, base edge in shade 2, no circle, the name placed beyond the arrow's base (within 1 px).
+  off           the host's mouse over the side panel at fractions OFF_FRACTIONS: `off`, the arrow's top-left at the
+                client's panel + those fractions (within 1 px), shades 0-3, the name at the arrow + (10, 4).
+  back          the client's view as in `views`; the client's mouse over a planet point on the host's visible side
+                (the client's globe centre + BACK_AT, same precondition on the host): the host draws `point` in the
+                client's shades, the circle and "ClientPlayer".
+  popup         the host's mouse over the front point again, then the client opens the interception window (a real
+                INTERCEPT click; it changes nothing in the world): the client still draws `point` under it, in a frame
+                newer than FRESH_MS.
+  pick          the host opens the destination pick for its own Skyranger (open_select_destination) with its mouse on
+                the front point: the client draws `point` for the host's `destination` screen. The host goes back to
+                the geoscape and opens the Graphs: within RECV_S the client draws `none` for seat 0.
+OXC_SHOT_EVIDENCE (a folder), when set, gets the client's screen at the front, far and off rows.
 Every row runs after a failure. A precondition miss ends its own row. Exit 0 only when every cell passes, else 2.
 
 Run:  python tools/coop_test/test_geoscape_cursors.py
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -61,6 +92,24 @@ MOTION_S = 1.0
 SCREEN_S = 30.0
 ANGLE_EPS = 1e-6
 FRACTION_EPS = 1e-9
+
+NAMES = {0: "HostPlayer", 1: "ClientPlayer"}            # the bring-up's player names
+SHADES = {0: [7, 7, 8, 8, 8], 1: [245, 246, 247, 248, 249]}  # each seat's shades 0-4 on the geoscape palette
+CIRCLE_NM = 565           # one third of the smallest base radar (1695 nm in the loaded rules)
+ZOOM_MAX = 5
+SYM_PLUS, SYM_MINUS = 43, 45
+FRONT_AT = [(80, 0), (70, 0), (90, 0), (60, 0), (100, 0), (50, 0), (80, 20), (80, -20)]  # candidates, first that fits
+BACK_AT = [(-80, 0), (-70, 0), (-90, 0), (-60, 0), (-100, 0), (-50, 0), (-80, 20), (-80, -20)]
+EDGE_PX = 20              # a front point's projection lies this far inside the receiver's disc
+FAR_TURN = math.radians(140)
+OFF_FRACTIONS = (0.5, 0.25)
+TIP_GAP, ARROW_LEN, NAME_GAP, NAME_INSIDE = 2.5, 7, 3, 14
+NAME_DX, NAME_DY = 5, -4  # the point's name from the spot
+OFF_NAME = (10, 4)        # the off-planet name from the arrow's top-left
+POS_EPS = 1.0
+DIR_EPS = 3.0
+FRESH_MS = 500
+SHOTS = os.environ.get("OXC_SHOT_EVIDENCE")
 
 FAILS = []
 
@@ -303,6 +352,375 @@ def row_dropped():
              [p.get("dropped"), f"sent {p.get('sent')}, received {p.get('received')}"])
 
 
+# ---- the partner's cursor drawn on the receiver's own globe screens -------------------------------------------------
+
+STATE = {}  # what later rows reuse: the client's first view, the front point and the host's mapping of it
+
+
+def marks(gc):
+    try:
+        return gc.cmd({"cmd": "geo_cursor_marks"})
+    except Exception as e:  # a dead socket is evidence, not a test error
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def view_of(p):
+    return p.get("view") or {}
+
+
+def seat_marks(p, seat):
+    return (p.get("seats") or {}).get(str(seat)) or {}
+
+
+def watch_marks(gc, seat, pred, timeout=RECV_S):
+    """geo_cursor_marks on gc until what it drew for seat meets pred, at most `timeout`. (probe, seconds)"""
+    t0 = time.time()
+    while True:
+        p = marks(gc)
+        if pred(seat_marks(p, seat)) or time.time() - t0 >= timeout:
+            return p, round(time.time() - t0, 3)
+        time.sleep(0.02)
+
+
+def project(v, lon, lat):
+    """The receiver's own Globe::polarToCart of (lon, lat): the floored pixel and the exact point."""
+    r, cl, ct = v["radius"], v["lon"], v["lat"]
+    dx = r * math.cos(lat) * math.sin(lon - cl)
+    dy = r * (math.cos(ct) * math.sin(lat) - math.sin(ct) * math.cos(lat) * math.cos(lon - cl))
+    return (v["cenX"] + math.floor(dx), v["cenY"] + math.floor(dy)), (v["cenX"] + dx, v["cenY"] + dy)
+
+
+def behind(v, lon, lat):
+    """Globe::pointBack on the receiver's own view."""
+    return math.cos(v["lat"]) * math.cos(lat) * math.cos(lon - v["lon"]) + math.sin(v["lat"]) * math.sin(lat) < 0.0
+
+
+def front_fits(v, lon, lat):
+    """(lon, lat) on v's visible side, its projection inside v's disc by more than EDGE_PX and inside its globe area."""
+    if not v or not isinstance(lon, (int, float)) or not isinstance(lat, (int, float)) or behind(v, lon, lat):
+        return False
+    (x, y), (ex, ey) = project(v, lon, lat)
+    g = v.get("globe") or {}
+    return (math.hypot(ex - v["cenX"], ey - v["cenY"]) < v["radius"] - EDGE_PX
+            and g.get("x", 0) <= x < g.get("x", 0) + g.get("w", 0) and g.get("y", 0) <= y < g.get("y", 0) + g.get("h", 0))
+
+
+def near(a, b, eps=POS_EPS):
+    return (isinstance(a, list) and len(a) == len(b)
+            and all(isinstance(x, (int, float)) and abs(x - y) <= eps for x, y in zip(a, b)))
+
+
+def fresh(m):
+    """What was drawn came from a frame newer than FRESH_MS."""
+    return isinstance(m.get("ageMs"), int) and m.get("ageMs") < FRESH_MS
+
+
+def angle_diff(a, b):
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def shades(seat, *ks):
+    return sorted(set(SHADES[seat][k] for k in ks))
+
+
+def name_cells(row, gc, seat, m, want_at, eps=0.0):
+    nm = m.get("name") or {}
+    cell(f"{row} {gc.name} name {NAMES[seat]} at {list(want_at)}" + (f" within {eps} px" if eps else ""),
+         nm.get("text") == NAMES[seat] and near(nm.get("at"), want_at, eps), [NAMES[seat], list(want_at)],
+         [nm.get("text"), nm.get("at")])
+    cols = nm.get("colours") or []
+    cell(f"{row} {gc.name} name in seat {seat}'s shades", bool(cols) and set(cols) <= set(SHADES[seat]),
+         f"a non-empty subset of {sorted(set(SHADES[seat]))}", cols)
+
+
+def point_cells(row, gc, seat, own, p, secs):
+    """gc drew seat's point at its own projection of the mover's (lon, lat), the circle and the name."""
+    m, v = seat_marks(p, seat), view_of(p)
+    print(f"EVIDENCE {row} {gc.name} after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell(f"{row} {gc.name} draws seat {seat}'s point for its geoscape", m.get("drawn") == "point"
+         and m.get("screen") == "geoscape", "drawn point, screen geoscape", [m.get("drawn"), m.get("screen")])
+    if not v:
+        cell(f"{row} {gc.name} has a view", False, "a view", p.get("error") or p.get("top"))
+        return
+    (x, y), _ = project(v, own.get("lon"), own.get("lat"))
+    cell(f"{row} {gc.name} point at its own projection of seat {seat}'s longitude and latitude within {POS_EPS} px",
+         near(m.get("at"), (x, y)), [x, y], m.get("at"))
+    cell(f"{row} {gc.name} point in seat {seat}'s shade 0", m.get("pointColours") == shades(seat, 0), shades(seat, 0),
+         m.get("pointColours"))
+    circle = m.get("circle") or {}
+    cell(f"{row} {gc.name} circle drawn at {CIRCLE_NM} nm in seat {seat}'s shade 1", circle.get("drawn") is True
+         and close(circle.get("nm"), CIRCLE_NM, 1e-9) and circle.get("colours") == shades(seat, 1),
+         f"drawn, {CIRCLE_NM} nm, colours {shades(seat, 1)}", circle)
+    at = m.get("at") if near(m.get("at"), (x, y)) else [x, y]
+    name_cells(row, gc, seat, m, (at[0] + NAME_DX, at[1] + NAME_DY))
+
+
+def shot(gc, name):
+    if not SHOTS:
+        return
+    os.makedirs(SHOTS, exist_ok=True)
+    path = os.path.join(SHOTS, f"partner-cursor-{name}.png")
+    try:
+        r = gc.cmd({"cmd": "screenshot", "path": path})
+    except Exception as e:
+        r = {"error": f"{type(e).__name__}: {e}"}
+    print(f"EVIDENCE shot {name} {gc.name}: {r}", flush=True)
+
+
+def set_view(gc, lon, lat):
+    """Centres gc's globe on (lon, lat) and waits for its view to show it. (reply, view)"""
+    lon = lon % (2 * math.pi)
+    r = gc.cmd({"cmd": "globe_point", "centerLon": lon, "centerLat": lat})
+    t0, v = time.time(), {}
+    while time.time() - t0 < RECV_S:
+        v = view_of(marks(gc))
+        if close(v.get("lon"), lon, 1e-9) and close(v.get("lat"), lat, 1e-9):
+            break
+        time.sleep(0.02)
+    return r, v
+
+
+def zoom_to(gc, z):
+    """The real zoom keys (+ / -) on gc until its globe's zoom is z. Every zoom read."""
+    zs = [view_of(marks(gc)).get("zoom")]
+    while zs[-1] != z and len(zs) < 9:
+        gc.cmd({"cmd": "inject_input", "kind": "key", "key": SYM_PLUS if (zs[-1] or 0) < z else SYM_MINUS})
+        t0 = time.time()
+        while time.time() - t0 < RECV_S and view_of(marks(gc)).get("zoom") == zs[-1]:
+            time.sleep(0.02)
+        zs.append(view_of(marks(gc)).get("zoom"))
+    return zs
+
+
+def planet_point(row, mover, receiver, offsets):
+    """The mover's mouse on the first of its globe centre + offsets whose planet point fits on the receiver's view
+    (front_fits). (the mover's geo_cursors probe there, the point) or (None, None)."""
+    rv = view_of(marks(receiver))
+    tries = []
+    for off in offsets:
+        mv = view_of(marks(mover))
+        if not mv:
+            tries.append({"offset": list(off), "view": None})
+            break
+        pt = (mv["cenX"] + off[0], mv["cenY"] + off[1])
+        there, moved = move(mover, pt)
+        own = (there or {}).get("own") or {}
+        fits = own.get("planet") is True and front_fits(rv, own.get("lon"), own.get("lat"))
+        tries.append({"offset": list(off), "at": list(pt), "moved": there is not None, "planet": own.get("planet"),
+                      "fits": fits})
+        if fits:
+            if off != offsets[0]:
+                print(f"CANDIDATE {row} {mover.name} offset {list(offsets[0])} -> {list(off)}", flush=True)
+            print(f"EVIDENCE {row} {mover.name} point tries {tries}; receiver view {json.dumps(rv, sort_keys=True)}",
+                  flush=True)
+            return there, pt
+    cell(f"{row} {mover.name} precondition: a planet point on the {receiver.name}'s visible side, inside its disc by "
+         f"more than {EDGE_PX} px", False, "one of the offsets fits", {"tries": tries, "receiver view": rv})
+    return None, None
+
+
+def row_views():
+    hv, cv0 = view_of(marks(HOST)), view_of(marks(CLIENT))
+    if not cell("views precondition: both machines on a geoscape with a globe", bool(hv) and bool(cv0),
+                "a view on both", [hv, cv0]):
+        return False
+    lon, lat = (hv["lon"] + math.pi / 2) % (2 * math.pi), hv["lat"]
+    z = hv["zoom"] + 1 if hv["zoom"] < ZOOM_MAX else hv["zoom"] - 1
+    r, _ = set_view(CLIENT, lon, lat)
+    zs = zoom_to(HOST, z)
+    hv1, cv = view_of(marks(HOST)), view_of(marks(CLIENT))
+    STATE["client_view"] = (lon, lat)
+    print(f"EVIDENCE views host before {json.dumps(hv, sort_keys=True)}; host zooms {zs}; host after "
+          f"{json.dumps(hv1, sort_keys=True)}; client before {json.dumps(cv0, sort_keys=True)}; globe_point {r}; "
+          f"client after {json.dumps(cv, sort_keys=True)}", flush=True)
+    turn = ((cv.get("lon") or 0.0) - (hv1.get("lon") or 0.0)) % (2 * math.pi)
+    return cell("views the client's globe is centred 90 degrees east of the host's, the two at different zooms",
+                close(turn, math.pi / 2, 1e-9) and close(cv.get("lat"), hv1.get("lat"), 1e-9) and hv1.get("zoom") == z
+                and cv.get("zoom") != z, [math.pi / 2, lat, f"host zoom {z}, client another"],
+                [turn, cv.get("lat"), f"host zoom {hv1.get('zoom')}, client zoom {cv.get('zoom')}"])
+
+
+def row_front():
+    there, pt = planet_point("front", HOST, CLIENT, FRONT_AT)
+    if there is None:
+        return
+    own = there.get("own") or {}
+    STATE["front_pt"], STATE["front_own"] = pt, own
+    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point")
+    point_cells("front", CLIENT, 0, own, p, secs)
+    shot(CLIENT, "front")
+
+
+def far_name_at(v, ux, uy, w, h):
+    """The far arrow's name: NAME_GAP beyond its base, beside it when the direction is mostly sideways, above or below
+    it otherwise; centred NAME_INSIDE inside the globe's edge where that does not fit on the globe area."""
+    cx, cy, r = v["cenX"], v["cenY"], v["radius"]
+    far = r + TIP_GAP + ARROW_LEN + NAME_GAP
+    if abs(ux) >= abs(uy):
+        tx = cx + far * ux if ux > 0 else cx + far * ux - w
+        ty = cy + far * uy - h / 2
+    else:
+        tx = cx + far * ux - w / 2
+        ty = cy + far * uy if uy > 0 else cy + far * uy - h
+    tx, ty = math.floor(tx + 0.5), math.floor(ty + 0.5)
+    g = v.get("globe") or {}
+    if not (tx >= g.get("x", 0) and tx + w <= g.get("x", 0) + g.get("w", 0) and ty >= g.get("y", 0)
+            and ty + h <= g.get("y", 0) + g.get("h", 0)):
+        tx = math.floor(cx + (r - NAME_INSIDE) * ux - w / 2 + 0.5)
+        ty = math.floor(cy + (r - NAME_INSIDE) * uy - h / 2 + 0.5)
+    return tx, ty
+
+
+def row_far():
+    own = STATE.get("front_own")
+    if not cell("far precondition: the front row found the host's point", bool(own), "the host's point", own):
+        return
+    r, v = set_view(CLIENT, own["lon"] + FAR_TURN, -own["lat"])
+    if not cell("far client precondition: the host's point is on the far side of the client's globe",
+                bool(v) and behind(v, own["lon"], own["lat"]), "pointBack true", {"globe_point": r, "view": v}):
+        return
+    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "far")
+    m, v = seat_marks(p, 0), view_of(p)
+    print(f"EVIDENCE far client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell("far client draws the host's far-side arrow", m.get("drawn") == "far" and m.get("screen") == "geoscape",
+         "drawn far, screen geoscape", [m.get("drawn"), m.get("screen")])
+    if not v:
+        return
+    _, (px, py) = project(v, own["lon"], own["lat"])
+    dx, dy = px - v["cenX"], py - v["cenY"]
+    length = math.hypot(dx, dy)
+    ux, uy = (dx / length, dy / length) if length > 0 else (0.0, -1.0)
+    want_dir = math.degrees(math.atan2(uy, ux))
+    tip = m.get("tip") if isinstance(m.get("tip"), list) and len(m.get("tip")) == 2 else [0.0, 0.0]
+    dist = math.hypot(tip[0] - v["cenX"], tip[1] - v["cenY"])
+    tip_dir = math.degrees(math.atan2(tip[1] - v["cenY"], tip[0] - v["cenX"]))
+    cell(f"far client arrow's tip at the radius + {TIP_GAP} px from the centre within {POS_EPS} px",
+         abs(dist - (v["radius"] + TIP_GAP)) <= POS_EPS, v["radius"] + TIP_GAP, [round(dist, 3), tip])
+    direction = m.get("direction") if isinstance(m.get("direction"), (int, float)) else 1e9
+    cell(f"far client arrow points from the centre toward the point's projection within {DIR_EPS} degrees",
+         angle_diff(direction, want_dir) <= DIR_EPS and angle_diff(tip_dir, want_dir) <= DIR_EPS,
+         round(want_dir, 3), {"direction": direction, "tip direction": round(tip_dir, 3), "projection": [px, py]})
+    cell("far client draws no circle", not (m.get("circle") or {}).get("drawn"), "no circle", m.get("circle"))
+    cell("far client arrow filled in the host's shade 0, its base edge in shade 2",
+         m.get("arrowColours") == shades(0, 0) and m.get("rimColours") == shades(0, 2),
+         [shades(0, 0), shades(0, 2)], [m.get("arrowColours"), m.get("rimColours")])
+    size = (m.get("name") or {}).get("size") or [0, 0]
+    name_cells("far", CLIENT, 0, m, far_name_at(v, ux, uy, size[0], size[1]), POS_EPS)
+    shot(CLIENT, "far")
+
+
+def row_off():
+    there = pick(HOST, "off", lambda p: from_rect(p, "panel", (int((p.get("panel") or {}).get("w", 0) * OFF_FRACTIONS[0]),
+                                                                int((p.get("panel") or {}).get("h", 0) * OFF_FRACTIONS[1]))))
+    if there is None:
+        return
+    own = there.get("own") or {}
+    if not cell("off host precondition: its own mapping is the side panel at the fractions",
+                own.get("planet") is False and own.get("region") == "panel"
+                and close(own.get("fx"), OFF_FRACTIONS[0], FRACTION_EPS)
+                and close(own.get("fy"), OFF_FRACTIONS[1], FRACTION_EPS), ["panel", list(OFF_FRACTIONS)], own):
+        return
+    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "off")
+    m, v = seat_marks(p, 0), view_of(p)
+    print(f"EVIDENCE off client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell("off client draws the host's off-planet arrow", m.get("drawn") == "off" and m.get("screen") == "geoscape",
+         "drawn off, screen geoscape", [m.get("drawn"), m.get("screen")])
+    panel = v.get("panel") or {}
+    want = (panel.get("x", 0) + OFF_FRACTIONS[0] * panel.get("w", 0), panel.get("y", 0) + OFF_FRACTIONS[1] * panel.get("h", 0))
+    cell(f"off client arrow at its own panel + the fractions within {POS_EPS} px", near(m.get("at"), want), list(want),
+         m.get("at"))
+    cell("off client arrow in the host's shades 0-3", m.get("arrowColours") == shades(0, 0, 1, 2, 3),
+         shades(0, 0, 1, 2, 3), m.get("arrowColours"))
+    at = m.get("at") if near(m.get("at"), want) else [round(want[0]), round(want[1])]
+    name_cells("off", CLIENT, 0, m, (at[0] + OFF_NAME[0], at[1] + OFF_NAME[1]))
+    shot(CLIENT, "off")
+
+
+def row_back():
+    lon, lat = STATE.get("client_view") or (None, None)
+    if not cell("back precondition: the client's first view is known", lon is not None, "a view", lon):
+        return
+    set_view(CLIENT, lon, lat)
+    there, _ = planet_point("back", CLIENT, HOST, BACK_AT)
+    if there is None:
+        return
+    own = there.get("own") or {}
+    p, secs = watch_marks(HOST, 1, lambda m: m.get("drawn") == "point")
+    point_cells("back", HOST, 1, own, p, secs)
+
+
+def host_on_front(row):
+    """The host's mouse on the front row's point again. Its own mapping there, or None."""
+    pt, own0 = STATE.get("front_pt"), STATE.get("front_own") or {}
+    if not cell(f"{row} precondition: the front row found the host's point", pt is not None, "a point", pt):
+        return None
+    there, tries = move(HOST, pt)
+    own = (there or {}).get("own") or {}
+    ok = own.get("planet") is True and close(own.get("lon"), own0.get("lon"), ANGLE_EPS) \
+        and close(own.get("lat"), own0.get("lat"), ANGLE_EPS)
+    if not cell(f"{row} host precondition: its mouse on the front point over the planet", ok,
+                [own0.get("lon"), own0.get("lat")], {"own": own, "tries": tries}):
+        return None
+    return own
+
+
+def row_popup():
+    own = host_on_front("popup")
+    if own is None:
+        return
+    r = session.click_widget_ready(CLIENT, "INTERCEPT")
+    if not cell("popup client precondition: the interception window on top of its geoscape",
+                bool(r.get("ok")) and wait_top(CLIENT, "InterceptState", 5.0), "InterceptState on top",
+                f"click {r}, stack {stack(CLIENT)}"):
+        CLIENT.cmd({"cmd": "close_screens"})
+        return
+    time.sleep(FRESH_MS / 1000.0)  # every frame from here on is drawn with the window on top
+    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point" and fresh(m))
+    m = seat_marks(p, 0)
+    print(f"EVIDENCE popup client stack {stack(CLIENT)} after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell(f"popup client still draws the host's point under the window, in a frame newer than {FRESH_MS} ms",
+         m.get("drawn") == "point" and isinstance(m.get("ageMs"), int) and m.get("ageMs") < FRESH_MS
+         and "InterceptState" in (stack(CLIENT) or [""])[-1], "drawn point, fresh, InterceptState on top",
+         [m.get("drawn"), m.get("ageMs"), (stack(CLIENT) or [""])[-1]])
+    r = CLIENT.cmd({"cmd": "close_screens"})
+    cell("popup client precondition: back on the geoscape", wait_top(CLIENT, "GeoscapeState"), "GeoscapeState",
+         f"reply {r}, stack {stack(CLIENT)}")
+
+
+def row_pick():
+    crafts = HOST.cmd({"cmd": "base_report", "base": shared_start.BASE_NAME}).get("crafts") or []
+    sky = next((c.get("id") for c in crafts if c.get("type") == "STR_SKYRANGER"), None)
+    r = HOST.cmd({"cmd": "open_select_destination", "craft_id": sky, "craft_type": "STR_SKYRANGER"}) \
+        if sky is not None else {}
+    if not cell("pick host precondition: the destination pick for its Skyranger on top",
+                bool(r.get("ok")) and wait_top(HOST, "SelectDestinationState", 5.0), "SelectDestinationState",
+                f"crafts {crafts}, reply {r}, stack {stack(HOST)}"):
+        HOST.cmd({"cmd": "close_screens"})
+        return
+    if host_on_front("pick") is not None:
+        p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "point" and m.get("screen") == "destination")
+        m = seat_marks(p, 0)
+        print(f"EVIDENCE pick client after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+        cell("pick client draws the host's point for its destination pick",
+             m.get("drawn") == "point" and m.get("screen") == "destination", "drawn point, screen destination",
+             [m.get("drawn"), m.get("screen")])
+    r = HOST.cmd({"cmd": "close_screens"})
+    if not cell("pick host precondition: back on the geoscape", wait_top(HOST, "GeoscapeState"), "GeoscapeState",
+                f"reply {r}, stack {stack(HOST)}"):
+        return
+    r = HOST.cmd({"cmd": "open_graphs"})
+    if not cell("pick host precondition: the Graphs on top", bool(r.get("ok")) and wait_top(HOST, "GraphsState"),
+                "open_graphs ok and GraphsState on top", f"reply {r}, stack {stack(HOST)}"):
+        return
+    p, secs = watch_marks(CLIENT, 0, lambda m: m.get("drawn") == "none")
+    m = seat_marks(p, 0)
+    print(f"EVIDENCE pick client with the host on the Graphs after {secs}s: {json.dumps(p, sort_keys=True)}", flush=True)
+    cell(f"pick client draws nothing for the host within {RECV_S} s of the Graphs", m.get("drawn") == "none"
+         and isinstance(m.get("ageMs"), int) and m.get("ageMs") < FRESH_MS, "drawn none in a fresh frame",
+         [m.get("drawn"), m.get("ageMs"), secs])
+    HOST.cmd({"cmd": "close_screens"})
+
+
 HOST = CLIENT = None
 
 
@@ -329,6 +747,13 @@ def main():
         row_keepalive()
         row_leaving()
         row_dropped()
+        if row_views():
+            row_front()
+            row_far()
+            row_off()
+            row_back()
+            row_popup()
+            row_pick()
     finally:
         shutdown_clients(HOST, CLIENT)
     print(f"cpu at end {cpu_text(cpu_load()['cpu'])} %; wall {round(time.time() - t0, 1)} s", flush=True)
