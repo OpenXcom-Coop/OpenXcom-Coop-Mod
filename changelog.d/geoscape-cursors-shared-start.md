@@ -6,8 +6,10 @@
   rotation and zoom. When that place is on the far side of the globe, an arrow
   beside the globe points toward it. When the place is out of your view, an
   arrow at the edge of the screen points toward it. Off the planet it is the
-  game's arrow at the same spot of the screen. It goes away when the other
-  player leaves the globe. PvP opponents do not see each other's mouse.
+  game's arrow at the same spot of the screen. Where that spot is over your
+  planet, the arrow moves out to just past the planet's edge, or to the edge
+  of the screen when you are zoomed in. It goes away when the other player
+  leaves the globe. PvP opponents do not see each other's mouse.
 - Co-op: each player has a colour, green for the host and blue for the second
   player. While both are connected, each player's own mouse cursor is drawn in
   their colour on every screen, and so are the other player's cursor and name,

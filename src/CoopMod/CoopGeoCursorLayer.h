@@ -63,8 +63,11 @@ private:
 	/// The far-side arrow's name: this far beyond the arrow's base, else this far past its tip on the globe's side. The
 	/// edge arrow's name: this far past its base on the centre's side.
 	static constexpr double FAR_NAME_GAP = 3.0;
-	/// The edge arrow keeps this many pixels clear of the globe area's border on every side.
+	/// The edge arrow, and an off-planet arrow moved to the screen's edge, keep this many pixels clear of the globe area's
+	/// border on every side.
 	static constexpr double EDGE_SPARE = 2.0;
+	/// The off-planet arrow's width and height in pixels, from its top-left (the game's cursor arrow).
+	static const int ARROW_W = 9, ARROW_H = 13;
 	/// The name's offset from the point's spot, and from the off-planet arrow's top-left.
 	static const int POINT_NAME_DX = 5, POINT_NAME_DY = -4, ARROW_NAME_DX = 10, ARROW_NAME_DY = 4;
 
@@ -94,6 +97,8 @@ private:
 	void drawEdge(int seat, double cx, double cy, double ux, double uy, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn);
 	/// Draws a filled triangle and its base edge, and keeps its corners.
 	void drawTriangle(double tipX, double tipY, double ax, double ay, double bx, double by, const Uint8 shades[CoopPlayerColours::SHADES], const SDL_Rect &clip, CoopGeoCursor::Drawn &drawn);
+	/// The top-left of a partner's off-planet arrow in the globe area, moved out past the globe's edge when over the globe.
+	void globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, int *x, int *y) const;
 	/// Draws a partner's cursor off the planet: the arrow and the name.
 	void drawOffPlanet(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn);
 	/// The globe area on this surface.
