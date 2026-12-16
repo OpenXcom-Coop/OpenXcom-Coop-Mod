@@ -123,6 +123,31 @@ void pumpPlacement(Game *game)
 		g_placementWatched = false;
 }
 
+/// HOST: a Shared campaign whose first base this machine places itself (not PvP, which has no such base).
+bool hostPlacesFirstBase(Game *game)
+{
+	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
+	return coop && connectionTCP::getServerOwner() && coop->isSharedCampaign() && !connectionTCP::no_bases
+		&& coop->getCoopGamemode() != 2 && coop->getCoopGamemode() != 3;
+}
+
+/**
+ * HOST: streams this world, whose first base is not named yet, to the second player. Its acknowledgement then comes
+ * before the finished world goes out, and the second player watches the placement: the step this host is on goes out
+ * on the next frame, whatever was sent before.
+ * @return True when the world streams.
+ */
+bool streamPlacementWorld(Game *game)
+{
+	g_writingEarlyWorld = true;
+	game->getCoopMod()->streamSharedWorldToClient();
+	g_writingEarlyWorld = false;
+	g_earlyWorldPending = connectionTCP::coopWorldStreamBusy();
+	g_placementWatched = g_earlyWorldPending;
+	g_placementSent = Json::Value();
+	return g_earlyWorldPending;
+}
+
 }
 
 bool firstBaseUnplaced(const SavedGame *save)
@@ -136,6 +161,12 @@ bool firstBaseUnplaced(const SavedGame *save)
 	return base->getName().empty() && base->getLongitude() == 0 && base->getLatitude() == 0;
 }
 
+bool firstBaseUnnamed(const SavedGame *save)
+{
+	return save && save->getCampaignType() == CoopCampaignType::Shared && save->getMonthsPassed() == -1
+		&& save->getBases()->size() == 1 && save->getBases()->front()->getName().empty();
+}
+
 bool writingEarlyWorld()
 {
 	return g_writingEarlyWorld;
@@ -143,12 +174,10 @@ bool writingEarlyWorld()
 
 void streamEarlyWorld(Game *game)
 {
-	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
 	g_earlyWorldPending = false;
 	g_finishedWorldHeld = false;
 	g_placementWatched = false;
-	if (!coop || !connectionTCP::getServerOwner() || !coop->isSharedCampaign() || connectionTCP::no_bases
-		|| coop->getCoopGamemode() == 2 || coop->getCoopGamemode() == 3 || !firstBaseUnplaced(game->getSavedGame()))
+	if (!hostPlacesFirstBase(game) || !firstBaseUnplaced(game->getSavedGame()))
 	{
 		return;
 	}
@@ -157,15 +186,35 @@ void streamEarlyWorld(Game *game)
 		Log(LOG_WARNING) << "[coop-shared] the world is not streamed at START CAMPAIGN: the streamer is busy";
 		return;
 	}
-	g_writingEarlyWorld = true;
-	coop->streamSharedWorldToClient();
-	g_writingEarlyWorld = false;
-	g_earlyWorldPending = connectionTCP::coopWorldStreamBusy();
-	Log(LOG_INFO) << "[coop-shared] the world goes to the second player while the first base is placed: "
-		<< (g_earlyWorldPending ? "streaming" : "FAILED");
 	// the second player watches the placement from here: the steps go out from the next frame on
-	g_placementWatched = g_earlyWorldPending;
-	g_placementSent = Json::Value();
+	const bool streaming = streamPlacementWorld(game);
+	Log(LOG_INFO) << "[coop-shared] the world goes to the second player while the first base is placed: "
+		<< (streaming ? "streaming" : "FAILED");
+}
+
+bool streamWorldWhilePlacing(Game *game)
+{
+	// the caller answers a busy streamer itself, so the streamer is idle here
+	if (!hostPlacesFirstBase(game) || !firstBaseUnnamed(game->getSavedGame()))
+	{
+		return false;
+	}
+	const bool streaming = streamPlacementWorld(game);
+	Log(LOG_INFO) << "[coop-shared] the second player asks for the world while the first base is placed: "
+		<< (streaming ? "streaming" : "FAILED") << "; it watches from the step the host is on";
+	return true;
+}
+
+bool resumesPlacement(Game *game)
+{
+	return hostPlacesFirstBase(game) && firstBaseUnnamed(game->getSavedGame());
+}
+
+bool firstMonthInSession(Game *game)
+{
+	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
+	return connectionTCP::session.lobbyMode == 1
+		|| (connectionTCP::session.lobbyMode == 2 && coop && coop->isSharedCampaign());
 }
 
 bool holdFinishedWorld(Game *game)
@@ -212,13 +261,13 @@ bool earlyWorldAckSuperseded(bool adoptedWorld)
 bool watchSitePick(Game *game)
 {
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
-	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && firstBaseUnplaced(game->getSavedGame());
+	return coop && coop->isCampaignReplica() && coop->isSharedCampaign() && firstBaseUnnamed(game->getSavedGame());
 }
 
 void keepGlobeView(const SavedGame *current, SavedGame *adopted)
 {
-	if (connectionTCP::getServerOwner() || !adopted || !firstBaseUnplaced(current)
-		|| adopted->getCampaignType() != CoopCampaignType::Shared || firstBaseUnplaced(adopted))
+	if (connectionTCP::getServerOwner() || !adopted || !firstBaseUnnamed(current)
+		|| adopted->getCampaignType() != CoopCampaignType::Shared || firstBaseUnnamed(adopted))
 	{
 		return;
 	}

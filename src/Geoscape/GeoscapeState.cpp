@@ -1456,7 +1456,7 @@ void GeoscapeState::init()
 	// SHARED host is asked twice, as solo and every other co-op host.
 	const bool coopSharedStartHoldInit = _game->getSavedGame()->getMonthsPassed() == -1 && !_game->getSavedGame()->getBases()->empty()
 		&& !_game->getSavedGame()->getBases()->front()->getName().empty() && _game->getCoopMod()->isSharedCampaign()
-		&& _game->getCoopMod()->getServerOwner() && connectionTCP::session.lobbyMode == 1;
+		&& _game->getCoopMod()->getServerOwner() && CoopSharedStart::firstMonthInSession(_game);
 	if (_game->getSavedGame()->isIronman() && _game->getSavedGame()->getName().empty()
 		&& _game->getCoopMod()->localSavesAllowed() && !coopSharedStartHoldInit)
 	{
@@ -1562,9 +1562,10 @@ void GeoscapeState::init()
 		// COOP_DLG_WAIT_PLAYERS until the client acks. Separate already showed its
 		// one WAIT_BASES/BEGIN gate, so its adopted-world ack releases the client
 		// automatically instead of showing a second wait/ready dialog to the host.
+		// coop: a Shared campaign resumed from its START CAMPAIGN save gets here once its first base is placed, too.
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 			&& _game->getCoopMod()->getServerOwner()
-			&& connectionTCP::session.lobbyMode == 1)
+			&& CoopSharedStart::firstMonthInSession(_game))
 		{
 			connectionTCP::session.resumeAck = false;
 			// coop: a Shared world streamed at START CAMPAIGN may still be on its way: this one follows it

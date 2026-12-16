@@ -42,6 +42,10 @@ class SavedGame;
  * either changes (`site_watch`, on the reliable queue, so the newest step always arrives and never goes stale): the
  * site pick, the base name pop-up, building the base (the custom initial base option: the access lift and the start
  * facilities), and done (the finished world follows). The watch screen shows it.
+ *
+ * The same holds for a second player that joins again while the host places or names the base, and for a campaign
+ * resumed from its START CAMPAIGN save, which puts the host back on its site pick: the host streams the world as it is
+ * then, and sends the step it is on (with the name typed so far) as the first step.
  */
 namespace CoopSharedStart
 {
@@ -61,13 +65,33 @@ struct Placement
 /// A new Shared campaign's world before its first base is placed: month -1 and one base, with no name, at (0, 0).
 bool firstBaseUnplaced(const SavedGame *save);
 
-/// True only while the world streamed at START CAMPAIGN is written: the in-memory world writer then lets the unplaced
-/// first base through (SavedGame::saveCoopToMemory). Every other write still refuses it.
+/// A new Shared campaign's world before its first base is named: month -1 and one base with no name. Its site is set
+/// once the host has picked it (while the base name pop-up is open).
+bool firstBaseUnnamed(const SavedGame *save);
+
+/// True only while the world is written for the second player before the first base is named (at START CAMPAIGN, or
+/// for a second player that joins later): the in-memory world writer then lets the unnamed first base through
+/// (SavedGame::saveCoopToMemory). Every other write still refuses it.
 bool writingEarlyWorld();
 
 /// HOST, LobbyMenu::startCampaign, once the site pick is open: streams this world to the second player when it is a
 /// new Shared campaign whose first base is unplaced and the streamer is idle.
 void streamEarlyWorld(Game *game);
+
+/// HOST, a second player asks for the world (`request_load_progress`, it joined again or the campaign was resumed):
+/// when this host still places the first base of a Shared campaign, streams the world as it is now and the second
+/// player watches the placement from the step the host is on. False: the caller streams the world as before. The
+/// streamer must be idle.
+bool streamWorldWhilePlacing(Game *game);
+
+/// HOST, LobbyMenu::resumeCampaign: true when the resumed world is a Shared campaign saved before its first base was
+/// named (the START CAMPAIGN save), so the host places the base again.
+bool resumesPlacement(Game *game);
+
+/// HOST, GeoscapeState's first-month setup: true when it runs in this co-op session, so the finished world goes to the
+/// second player: a new campaign, or a resumed Shared campaign (it reaches its first month only when its first base was
+/// placed after the resume).
+bool firstMonthInSession(Game *game);
 
 /// HOST, the first-month setup: true when the finished world must wait for the early world's adoption (or for the
 /// streamer), in which case pump() streams it. False: stream it now, as before.
@@ -81,14 +105,14 @@ void pump(Game *game);
 /// finished world already waits behind it: the acknowledgement opens nothing then.
 bool earlyWorldAckSuperseded(bool adoptedWorld);
 
-/// CLIENT, GeoscapeState::init: true when this machine holds the host's Shared world before the first base is placed,
+/// CLIENT, GeoscapeState::init: true when this machine holds the host's Shared world before the first base is named,
 /// so its geoscape opens the watch screen.
 bool watchSitePick(Game *game);
 
 /// CLIENT, before a streamed world replaces this machine's (LoadGameState): when it is the host's finished world
-/// replacing the early one, the adopted world takes this machine's globe view (centre and zoom), so the globe keeps
-/// the rotation and zoom the second player had during the placement instead of jumping to the host's. Any other world
-/// keeps the view it carries.
+/// replacing the world from before the first base was named, the adopted world takes this machine's globe view (centre
+/// and zoom), so the globe keeps the rotation and zoom the second player had during the placement instead of jumping to
+/// the host's. Any other world keeps the view it carries.
 void keepGlobeView(const SavedGame *current, SavedGame *adopted);
 
 /// CLIENT: keeps the host's newest step (`site_watch`).

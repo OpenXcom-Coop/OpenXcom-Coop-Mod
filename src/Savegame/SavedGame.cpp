@@ -1646,10 +1646,11 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 			found = true;
 		}
 
-		// coop: the world a new Shared campaign streams at START CAMPAIGN holds its first base before the host places it.
-		// That write alone lets the unplaced base through; every other write of this world still refuses it.
+		// coop: the world a new Shared campaign streams to the second player while the host places and names its first
+		// base (at START CAMPAIGN, or to a second player that joins later) holds that base unnamed. That write alone
+		// lets the unnamed base through; every other write of this world still refuses it.
 		if ((base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))
-			&& !(CoopSharedStart::writingEarlyWorld() && CoopSharedStart::firstBaseUnplaced(this)))
+			&& !(CoopSharedStart::writingEarlyWorld() && CoopSharedStart::firstBaseUnnamed(this)))
 		{
 			error = true;
 			break;

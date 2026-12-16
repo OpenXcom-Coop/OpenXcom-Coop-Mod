@@ -43409,7 +43409,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// CURRENT world fresh and stream it as the client's replica. The
 			// client adopts it via the same MAP_RESULT_LOAD_PROGRESS path a
 			// SEPARATE resume uses.
-			streamSharedWorldToClient();
+			// coop: a host still placing the first base of a new Shared campaign streams the world as at START CAMPAIGN,
+			// and the second player watches the placement from the step the host is on now.
+			if (!CoopSharedStart::streamWorldWhilePlacing(_game))
+				streamSharedWorldToClient();
 			if (!sendFileClient)
 			{
 				// serialization refused (unplaced base etc.): let the client retry
