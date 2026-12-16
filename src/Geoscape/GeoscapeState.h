@@ -35,6 +35,8 @@ class GeoscapeEvent;
 class TextButton;
 class InteractiveSurface;
 class Text;
+class CoopPlayerText;
+class CoopGeoCursorLayer;
 class ComboBox;
 class Timer;
 class DogfightState;
@@ -68,8 +70,10 @@ private:
 	// 0..5 = 5 Secs / 1 Min / 5 Mins / 30 Mins / 1 Hour / 1 Day (shown while the peer is
 	// on the geoscape). _peerScreenMarker is indexed 0..5 = Intercept / Bases / Graphs /
 	// Ufopaedia / Options / Funding (shown while the peer is looking at that screen).
-	Text *_peerSpeedMarker[6];
-	Text *_peerScreenMarker[6];
+	CoopPlayerText *_peerSpeedMarker[6];
+	CoopPlayerText *_peerScreenMarker[6];
+	// coop: the partners' geoscape cursors, over the globe and the side panel
+	CoopGeoCursorLayer *_partnerCursors;
 	Timer *_gameTimer, *_zoomInEffectTimer, *_zoomOutEffectTimer, *_dogfightStartTimer, *_dogfightTimer;
 	bool _pause, _zoomInEffectDone, _zoomOutEffectDone;
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
@@ -188,6 +192,8 @@ public:
 	void popup(State *state);
 	/// Gets the Geoscape globe.
 	Globe *getGlobe() const;
+	/// Gets the side panel: the 64 x 200 picture behind the toolbar and speed buttons.
+	Surface *getSidePanel() const;
 	/// Handler for clicking the globe.
 	void globeClick(Action *action);
 	/// Route targets found under one globe click. Public for the co-op harness.
@@ -328,6 +334,8 @@ public:
 	void setTimeSpeedIndex(int idx);
 	/// the index of the currently selected time-speed button in the same order, or -1. For the test harness.
 	int getTimeSpeedIndex() const;
+	/// Gets a co-op ally marker: 0-5 on the speed buttons, 6-11 on the toolbar buttons, in the same orders. For the test harness.
+	Text *getPeerMarker(int index) const;
 	/// Updates the co-op ally markers on the speed/toolbar buttons.
 	void updatePeerSpeedIndicators();
 	/// Tells the other player which geoscape sub-screen this player navigated to (0..5).

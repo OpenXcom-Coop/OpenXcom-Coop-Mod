@@ -148,6 +148,10 @@
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopPlayerText.h"
+#include "../CoopMod/CoopGeoCursorLayer.h"
+#include "../CoopMod/CoopSharedStart.h"
+#include "../CoopMod/CoopSiteWatchState.h"
 #include "../Savegame/CraftWeapon.h"
 #include "../Savegame/MissionStatistics.h"
 #include "../Mod/RuleCraftWeapon.h"
@@ -421,17 +425,17 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	//  - the toolbar button (Intercept/Bases/Graphs/Ufopaedia/Options/Funding)
 	//    they have navigated into. Two allies on the same button -> "++", etc.
 	// Colour/contrast are (re)applied every think() in updatePeerSpeedIndicators():
-	// "red" (blockOffset(15)+5, high contrast) for an active ally, yellow for a busy
-	// one. Added last so they draw on top of the buttons.
+	// the ally's player colour for an active ally, yellow for a busy one. Added last
+	// so they draw on top of the buttons.
 	TextButton* speedButtons[6] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
 	TextButton* screenButtons[6] = { _btnIntercept, _btnBases, _btnGraphs, _btnUfopaedia, _btnOptions, _btnFunding };
 	for (int i = 0; i < 6; ++i)
 	{
-		_peerSpeedMarker[i] = new Text(speedButtons[i]->getWidth() - 2, 9, speedButtons[i]->getX(), speedButtons[i]->getY());
-		_peerScreenMarker[i] = new Text(screenButtons[i]->getWidth() - 2, 9, screenButtons[i]->getX(), screenButtons[i]->getY());
+		_peerSpeedMarker[i] = new CoopPlayerText(speedButtons[i]->getWidth() - 2, 9, speedButtons[i]->getX(), speedButtons[i]->getY());
+		_peerScreenMarker[i] = new CoopPlayerText(screenButtons[i]->getWidth() - 2, 9, screenButtons[i]->getX(), screenButtons[i]->getY());
 
-		Text* markers[2] = { _peerSpeedMarker[i], _peerScreenMarker[i] };
-		for (Text* m : markers)
+		CoopPlayerText* markers[2] = { _peerSpeedMarker[i], _peerScreenMarker[i] };
+		for (CoopPlayerText* m : markers)
 		{
 			add(m, "text", "geoscape");
 			m->setSmall();
@@ -563,6 +567,11 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 		_cbxCountry->setVisible(false);
 		_cbxCountry->onChange((ActionHandler)&GeoscapeState::cbxCountryChange);
 	}
+
+	// coop: the partners' geoscape cursors over the whole screen, added last so they draw over the globe and the side
+	// panel; the base-site and destination picks show it under them, and pop-ups cover it
+	_partnerCursors = new CoopGeoCursorLayer(_game, this, _globe, _sidebar, screenWidth, screenHeight);
+	add(_partnerCursors);
 
 	timeDisplay();
 }
@@ -1447,7 +1456,7 @@ void GeoscapeState::init()
 	// SHARED host is asked twice, as solo and every other co-op host.
 	const bool coopSharedStartHoldInit = _game->getSavedGame()->getMonthsPassed() == -1 && !_game->getSavedGame()->getBases()->empty()
 		&& !_game->getSavedGame()->getBases()->front()->getName().empty() && _game->getCoopMod()->isSharedCampaign()
-		&& _game->getCoopMod()->getServerOwner() && connectionTCP::session.lobbyMode == 1;
+		&& _game->getCoopMod()->getServerOwner() && CoopSharedStart::firstMonthInSession(_game);
 	if (_game->getSavedGame()->isIronman() && _game->getSavedGame()->getName().empty()
 		&& _game->getCoopMod()->localSavesAllowed() && !coopSharedStartHoldInit)
 	{
@@ -1477,7 +1486,10 @@ void GeoscapeState::init()
 		// as long as there's a base
 		!_game->getSavedGame()->getBases()->empty() &&
 		// and it has a name (THIS prevents it from running prior to the base being placed.)
-		!_game->getSavedGame()->getBases()->front()->getName().empty())
+		!_game->getSavedGame()->getBases()->front()->getName().empty() &&
+		// coop: the second player of a Shared campaign holds the host's world from before its first month (it joined
+		// again while the host builds the base): only the host's finished world brings the first month
+		!CoopSharedStart::watchSitePick(_game))
 	{
 		_game->getSavedGame()->addMonth();
 		_game->getSavedGame()->increaseDaysPassed();
@@ -1553,17 +1565,29 @@ void GeoscapeState::init()
 		// COOP_DLG_WAIT_PLAYERS until the client acks. Separate already showed its
 		// one WAIT_BASES/BEGIN gate, so its adopted-world ack releases the client
 		// automatically instead of showing a second wait/ready dialog to the host.
+		// coop: a Shared campaign resumed from its START CAMPAIGN save gets here once its first base is placed, too.
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 			&& _game->getCoopMod()->getServerOwner()
-			&& connectionTCP::session.lobbyMode == 1)
+			&& CoopSharedStart::firstMonthInSession(_game))
 		{
 			connectionTCP::session.resumeAck = false;
-			_game->getCoopMod()->streamSharedWorldToClient();
+			// coop: a Shared world streamed at START CAMPAIGN may still be on its way: this one follows it
+			if (!CoopSharedStart::holdFinishedWorld(_game))
+			{
+				_game->getCoopMod()->streamSharedWorldToClient();
+			}
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
 		}
+	}
+
+	// coop: the second player of a new Shared campaign holds the host's world before its first month: it watches the
+	// host place, name and build the first base on this globe
+	if (CoopSharedStart::watchSitePick(_game) && dynamic_cast<GeoscapeState*>(_game->getStates().back()) == this)
+	{
+		_game->pushState(new CoopSiteWatchState(_globe));
 	}
 }
 
@@ -2577,21 +2601,44 @@ void GeoscapeState::updatePeerSpeedIndicators()
 		}
 	}
 
-	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally ("red"/pink)
+	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally without a player colour ("red"/pink)
 	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
+	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
+	Uint8 allyShades[CoopPlayerColours::SHADES];
+	const bool allyColour = getPlayerShades(connectionTCP::partnerSeat(), allyShades);
+	auto active = [&](CoopPlayerText* m)
+	{
+		if (allyColour)
+		{
+			m->setPlayerShades(allyShades);
+		}
+		else
+		{
+			m->clearPlayerShades();
+			m->setColor(markerRed);
+			m->setHighContrast(true);
+		}
+	};
 
 	for (int i = 0; i < 6; ++i)
 	{
 		_peerSpeedMarker[i]->setText(std::string(speedCounts[i], '+'));
-		_peerSpeedMarker[i]->setColor(speedBusy[i] ? markerYellow : markerRed);
-		// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
-		// close to the base colour instead of jumping to the cyan palette entries that
-		// high contrast's wider shade spread lands on. Active "red" markers keep high contrast.
-		_peerSpeedMarker[i]->setHighContrast(!speedBusy[i]);
+		if (speedBusy[i])
+		{
+			// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
+			// close to the base colour instead of jumping to the cyan palette entries that
+			// high contrast's wider shade spread lands on.
+			_peerSpeedMarker[i]->clearPlayerShades();
+			_peerSpeedMarker[i]->setColor(markerYellow);
+			_peerSpeedMarker[i]->setHighContrast(false);
+		}
+		else
+		{
+			active(_peerSpeedMarker[i]);
+		}
 
 		_peerScreenMarker[i]->setText(std::string(screenCounts[i], '+'));
-		_peerScreenMarker[i]->setColor(markerRed);
-		_peerScreenMarker[i]->setHighContrast(true);
+		active(_peerScreenMarker[i]);
 	}
 }
 
@@ -5816,6 +5863,16 @@ Globe *GeoscapeState::getGlobe() const
 }
 
 /**
+ * Returns the side panel, the picture behind the toolbar
+ * and speed buttons.
+ * @return Pointer to the side panel.
+ */
+Surface *GeoscapeState::getSidePanel() const
+{
+	return _sidebar;
+}
+
+/**
  * Processes any left-clicks on globe markers,
  * or right-clicks to scroll the globe.
  * @param action Pointer to an action.
@@ -8771,6 +8828,20 @@ int GeoscapeState::getTimeSpeedIndex() const
 }
 
 /**
+ * Gets a co-op ally marker. For the test harness.
+ * @param index 0-5 the speed buttons' markers (5 Secs to 1 Day), 6-11 the toolbar buttons' (Intercept to Funding).
+ * @return The marker, or nullptr for another index.
+ */
+Text *GeoscapeState::getPeerMarker(int index) const
+{
+	if (index >= 0 && index < 6)
+		return _peerSpeedMarker[index];
+	if (index >= 6 && index < 12)
+		return _peerScreenMarker[index - 6];
+	return nullptr;
+}
+
+/**
  * Updates the scale.
  * @param dX delta of X;
  * @param dY delta of Y;
@@ -8829,12 +8900,15 @@ void GeoscapeState::resize(int &dX, int &dY)
 
 	for (auto* surface : _surfaces)
 	{
-		if (surface != _globe)
+		if (surface != _globe && surface != _partnerCursors)
 		{
 			surface->setX(surface->getX() + dX);
 			surface->setY(surface->getY() + dY/2);
 		}
 	}
+	// coop: the partners' cursors keep covering the whole screen
+	_partnerCursors->setWidth(_sideLine->getX() + _sideLine->getWidth());
+	_partnerCursors->setHeight(Options::baseYResolution);
 
 	_bg->setX((_globe->getWidth() - _bg->getWidth()) / 2);
 	_bg->setY((_globe->getHeight() - _bg->getHeight()) / 2);

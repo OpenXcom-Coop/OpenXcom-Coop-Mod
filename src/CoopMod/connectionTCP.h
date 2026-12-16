@@ -157,7 +157,8 @@ extern std::atomic<uint64_t> g_txDropCount;
 // update rate (no throttle) while eliminating the backlog.
 // coop: SNAP_EQUIP_PTR = the co-op partner's mouse pointer on
 // the pre-battle equip screen (`bt_equip_ptr`; last write wins, never the FIFO, never hashed).
-enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_COUNT };
+// SNAP_GEO_CURSOR = this player's mouse on a globe screen (`geo_cursor`, CoopGeoCursor; the same rules).
+enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_GEO_CURSOR = 4, SNAP_COUNT };
 
 // Overwrite the conflation slot with the newest snapshot (thread-safe).
 void enqueueSnapshot(CoopSnapSlot slot, std::string&& s);
@@ -851,6 +852,7 @@ class connectionTCP
 	void sharedResyncStream();
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
+	static int partnerSeat();               // the seat of this machine's partner
 	static int seatCount();                 // active roster size
 	static std::string seatName(int seat);  // player name for a seat
 	// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,

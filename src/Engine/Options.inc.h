@@ -158,6 +158,14 @@ OPT std::string CoopTurnMode;
 // gates the DISPLAY side) and moves no hash bucket either way.
 OPT bool coopGhostStepper;
 
+// coop: "Show Other Players' Cursors". Off hides, on this machine only, the partners' geoscape cursors
+// (CoopMod/CoopGeoCursorLayer.h) and the partner's pointer, name and held item on an inventory screen
+// (coopEquipPresenceOverlay, CoopMod/connectionTCP.cpp). It never stops this machine sending its own cursor. DEFAULT
+// true. Per player, never synced. keyPartnerCursors (default H) flips it on any screen while a session is live and
+// saves the options file (Game::run).
+OPT bool coopShowPartnerCursors;
+OPT SDLKey keyPartnerCursors;
+
 OPT bool oxceAlternateCraftEquipmentManagement;
 OPT bool oxceBaseInfoScaleEnabled;
 OPT int oxceResearchScrollSpeed;

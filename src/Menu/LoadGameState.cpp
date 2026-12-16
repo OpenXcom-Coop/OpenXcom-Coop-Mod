@@ -42,6 +42,7 @@
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleUi.h"
+#include "../CoopMod/CoopSharedStart.h"
 #include "../Savegame/Upgrade/SaveUpgrade.h"
 #include "SaveUpgradeDialogState.h"
 #include "SaveUpgradeMessageState.h"
@@ -274,6 +275,14 @@ void LoadGameState::think()
 			{
 				s->copyTemplatesFrom(*_game->getSavedGame());
 				s->getCustomRuleCraftDeployments() = _game->getSavedGame()->getCustomRuleCraftDeployments();
+			}
+
+			// New Shared campaign: when the host's finished world replaces the one it sent while the first base was
+			// placed, this player's globe keeps its own rotation and zoom. The view goes into the adopted world here,
+			// before the new geoscape's globe reads it, so the globe never shows the host's view.
+			if (!_coopKey.empty())
+			{
+				CoopSharedStart::keepGlobeView(_game->getSavedGame(), s);
 			}
 
 			_game->setSavedGame(s);

@@ -445,6 +445,23 @@ void Globe::cartToPolar(Sint16 x, Sint16 y, double *lon, double *lat) const
 }
 
 /**
+ * Gets the view the globe is drawn from.
+ * @param cenX Pointer to the output X position of the projection's centre on the globe surface.
+ * @param cenY Pointer to the output Y position of the projection's centre on the globe surface.
+ * @param radius Pointer to the output radius of the planet in pixels.
+ * @param lon Pointer to the output longitude at the centre.
+ * @param lat Pointer to the output latitude at the centre.
+ */
+void Globe::getView(Sint16 *cenX, Sint16 *cenY, double *radius, double *lon, double *lat) const
+{
+	*cenX = _cenX;
+	*cenY = _cenY;
+	*radius = _radius;
+	*lon = _cenLon;
+	*lat = _cenLat;
+}
+
+/**
  * Checks if a polar point is on the back-half of the globe,
  * invisible to the player.
  * @param lon Longitude of the point.
@@ -1167,6 +1184,78 @@ void Globe::XuLine(Surface* surface, Surface* src, double x1, double y1, double 
 }
 
 /**
+ * Draws a line in one colour onto another surface, only where the planet is drawn. The line is clipped to the globe
+ * and stepped as XuLine steps a radar line.
+ * @param surface The surface to draw on.
+ * @param dx The globe's X position on that surface.
+ * @param dy The globe's Y position on that surface.
+ * @param x1 X of the line's start on the globe.
+ * @param y1 Y of the line's start on the globe.
+ * @param x2 X of the line's end on the globe.
+ * @param y2 Y of the line's end on the globe.
+ * @param color The colour.
+ * @return The pixels drawn.
+ */
+int Globe::colourLine(Surface *surface, int dx, int dy, double x1, double y1, double x2, double y2, Uint8 color)
+{
+	if (_clipper->LineClip(&x1,&y1,&x2,&y2) != 1) return 0; //empty line
+
+	double deltax = x2-x1, deltay = y2-y1;
+	bool inv;
+	double len,x0,y0,SX,SY;
+	if (abs((int)y2-(int)y1) > abs((int)x2-(int)x1))
+	{
+		len=abs((int)y2-(int)y1);
+		inv=false;
+	}
+	else
+	{
+		len=abs((int)x2-(int)x1);
+		inv=true;
+	}
+
+	if (y2 < y1) {
+		SY = -1;
+	}
+	else if (AreSame(deltay, 0.0)) {
+		SY = 0;
+	}
+	else {
+		SY = 1;
+	}
+
+	if (x2 < x1) {
+		SX = -1;
+	}
+	else if (AreSame(deltax, 0.0)) {
+		SX = 0;
+	}
+	else {
+		SX = 1;
+	}
+
+	x0=x1;  y0=y1;
+	if (inv)
+		SY=(deltay/len);
+	else
+		SX=(deltax/len);
+
+	int pixels = 0;
+	while (len>0)
+	{
+		if (getPixel((int)x0,(int)y0))
+		{
+			surface->setPixel((int)x0 + dx,(int)y0 + dy,color);
+			++pixels;
+		}
+		x0+=SX;
+		y0+=SY;
+		len-=1.0;
+	}
+	return pixels;
+}
+
+/**
  * Draws the radar ranges of player bases, player craft, alien bases and UFO hunter-killers on the globe.
  */
 void Globe::drawRadars()
@@ -1340,6 +1429,43 @@ void Globe::drawGlobeCircle(double lat, double lon, double radius, int segments,
 		x2=x; y2=y;
 		i++;
 	}
+}
+
+/**
+ * Draws a circle around a planet point in one colour onto another surface, along the path drawGlobeCircle gives a
+ * radar circle: only its parts on the visible side, only over the planet, clipped to the globe.
+ * @param surface The surface to draw on; the caller locks it.
+ * @param lon Longitude of the circle's centre.
+ * @param lat Latitude of the circle's centre.
+ * @param radius Radius on the planet's surface, in radians (Nautical()).
+ * @param segments Circle segments.
+ * @param color The colour.
+ * @return The pixels drawn.
+ */
+int Globe::drawColourCircle(Surface *surface, double lon, double lat, double radius, int segments, Uint8 color)
+{
+	const int dx = getX() - surface->getX();
+	const int dy = getY() - surface->getY();
+	int pixels = 0;
+	double x, y, x2 = 0, y2 = 0;
+	double lat1, lon1;
+	double seg = M_PI / (static_cast<double>(segments) / 2);
+	for (double az = 0; az <= M_PI*2+0.01; az+=seg)
+	{
+		lat1 = asin(sin(lat) * cos(radius) + cos(lat) * sin(radius) * cos(az));
+		lon1 = lon + atan2(sin(az) * sin(radius) * cos(lat), cos(radius) - sin(lat) * sin(lat1));
+		polarToCart(lon1, lat1, &x, &y);
+		if ( AreSame(az, 0.0) ) //first vertex is for initialization only
+		{
+			x2=x;
+			y2=y;
+			continue;
+		}
+		if (!pointBack(lon1,lat1))
+			pixels += colourLine(surface, dx, dy, x, y, x2, y2, color);
+		x2=x; y2=y;
+	}
+	return pixels;
 }
 
 void Globe::setNewBaseHover(bool hover)

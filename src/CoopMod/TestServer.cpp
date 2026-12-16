@@ -111,6 +111,12 @@
 #include "../Battlescape/Explosion.h" // display_rules constants HIT_FRAMES
 #include "../Battlescape/WarningMessage.h" // inventory_view lineText / lineVisible
 #include "../Interface/Cursor.h" // (test-only): battle_state cursorVisible
+#include "../Interface/FpsCounter.h" // (test-only): cursor_colours
+#include "../Engine/Palette.h" // (test-only): cursor_colours
+#include "../Geoscape/GraphsState.h" // (test-only): open_graphs
+#include "CoopPlayerColours.h" // (test-only): cursor_colours
+#include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
+#include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -8954,6 +8960,16 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	// the join-check hooks ride this dispatcher so execute()'s own chain does not grow
 	if (executeJoinChecks14(cmd, req, resp))
 		return true;
+	if (executeCursorColours(cmd, req, resp))
+		return true;
+	if (executePeerMarks(cmd, req, resp))
+		return true;
+	if (executeGeoCursors(cmd, req, resp))
+		return true;
+	if (executeGeoCursorMarks(cmd, req, resp))
+		return true;
+	if (executeSiteWatch(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -11112,7 +11128,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// READ-ONLY test command - the raw Options globals on THIS machine for each
 		// id in {ids:[...]}, independent of the synced table (so a test has a negative control and the
-		// per-player controls are readable). Reply {ok, values:{id: bool|int|string|null (unknown id)}}.
+		// per-player controls are readable). Reply {ok, values:{id: bool|int|string|null (unknown id)}}; a key option
+		// reads as its SDLKey number.
 		Json::Value valsOV(Json::objectValue);
 		const Json::Value& idsOV = req["ids"];
 		for (Json::ArrayIndex iOV = 0; iOV < idsOV.size(); ++iOV)
@@ -11127,6 +11144,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				valsOV[idOV] = *infoOV->asInt();
 			else if (infoOV && infoOV->type() == OPTION_STRING)
 				valsOV[idOV] = *infoOV->asString();
+			else if (infoOV && infoOV->type() == OPTION_KEY)
+				valsOV[idOV] = (int)*infoOV->asKey();
 			else
 				valsOV[idOV] = Json::Value(Json::nullValue);
 		}
@@ -13634,6 +13653,281 @@ static void describeEquipmentTemplates(SavedGame* save, Json::Value& out)
 }
 
 /**
+ * Own-cursor colour hooks, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  cursor_colours  read-only: whether a partner is connected, this machine's seat, the palette the top screen set
+ *                  (matched against the standard palettes; positions 224-239 are a screen's own background block and
+ *                  are not compared), the four outline colours the cursor has drawn and its last pixel, and the
+ *                  FPS counter's colour.
+ *  open_graphs     pushes the Graphs screen.
+ *  open_article    {id} pushes that Ufopaedia article through Ufopaedia::openArticle (only an available one opens).
+ * Returns true if @a cmd was one of ours.
+ */
+bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "cursor_colours")
+	{
+		const CoopRole role = connectionTCP::session.role;
+		const bool host = role == CoopRole::Host;
+		const bool client = role == CoopRole::Client;
+		resp["role"] = host ? "host" : client ? "client" : "none";
+		resp["clientInLobby"] = connectionTCP::session.clientInLobby;
+		resp["coopStatic"] = connectionTCP::getCoopStatic();
+		// a partner is connected: the host has an attached client, a client is connected to its host
+		resp["live"] = CoopPlayerColours::sessionLive();
+		resp["localSeat"] = connectionTCP::localSeat();
+
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		resp["top"] = top ? typeid(*top).name() : "";
+		std::string family = "custom";
+		if (top)
+		{
+			const char* names[] = { "PAL_GEOSCAPE", "PAL_BASESCAPE", "PAL_GRAPHS", "PAL_UFOPAEDIA", "PAL_BATTLEPEDIA",
+				"PAL_BATTLESCAPE" };
+			const SDL_Color* own = top->getPalette();
+			for (const char* name : names)
+			{
+				const SDL_Color* standard = _game->getMod()->getPalette(name)->getColors();
+				bool same = true;
+				for (int i = 0; i < 256 && same; ++i)
+				{
+					if (i >= Palette::backPos && i < Palette::backPos + 16)
+						continue;
+					same = own[i].r == standard[i].r && own[i].g == standard[i].g && own[i].b == standard[i].b;
+				}
+				if (same)
+				{
+					family = name;
+					break;
+				}
+			}
+		}
+		resp["family"] = family;
+
+		// Cursor::draw draws outline i from (i, 2 * i) down and along the diagonal, so that pixel holds the outline's
+		// colour; the pixel at (4, 8) is drawn last.
+		Cursor* cursor = _game->getCursor();
+		Json::Value shades(Json::arrayValue);
+		for (int i = 0; i < 4; ++i)
+			shades.append((int)cursor->getPixel(i, 2 * i));
+		resp["shades"] = shades;
+		resp["lastPixel"] = (int)cursor->getPixel(4, 8);
+		resp["fpsColor"] = (int)_game->getFpsCounter()->getColor();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "open_graphs")
+	{
+		_game->pushState(new GraphsState());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "open_article")
+	{
+		const std::string id = req.get("id", "").asString();
+		const size_t before = _game->getStates().size();
+		if (!_game->getSavedGame())
+			resp["error"] = "no save loaded";
+		else
+		{
+			Ufopaedia::openArticle(_game, id);
+			if (_game->getStates().size() > before)
+				resp["ok"] = true;
+			else
+				resp["error"] = "article not available: " + id;
+		}
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Geoscape ally-marker hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  peer_marks  read-only: for each of the twelve '+' markers of the geoscape on the stack (the six speed buttons, 5 Secs
+ *              to 1 Day, then the six toolbar buttons, Intercept to Funding) its text, whether it is visible and every
+ *              colour in its drawn surface; the partner's reported speed button and screen, how long ago its last
+ *              time packet came, and this machine's own selected speed.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "peer_marks")
+		return false;
+	GeoscapeState* geo = findState<GeoscapeState>(_game);
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	resp["top"] = top ? typeid(*top).name() : "";
+	if (!geo)
+	{
+		resp["error"] = "peer_marks: no GeoscapeState on the stack";
+		return true;
+	}
+	Json::Value marks(Json::arrayValue);
+	for (int i = 0; i < 12; ++i)
+	{
+		Text* mark = geo->getPeerMarker(i);
+		Json::Value m(Json::objectValue);
+		m["index"] = i;
+		m["button"] = i < 6 ? "speed" : "screen";
+		m["text"] = mark->getText();
+		m["visible"] = mark->getVisible();
+		bool used[256] = {};
+		for (int y = 0; y < mark->getHeight(); ++y)
+			for (int x = 0; x < mark->getWidth(); ++x)
+				used[mark->getPixel(x, y)] = true;
+		Json::Value positions(Json::arrayValue);
+		for (int c = 1; c < 256; ++c)
+			if (used[c])
+				positions.append(c);
+		m["positions"] = positions;
+		marks.append(m);
+	}
+	resp["marks"] = marks;
+	connectionTCP* coop = _game->getCoopMod();
+	resp["peerSpeed"] = coop ? coop->peerTimeSpeedId : std::string();
+	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
+	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
+	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Geoscape cursor hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  geo_cursors  read-only: the cursor snapshots this machine sent, received and dropped; the last one sent; per partner
+ *               seat the newest one received and its age in ms; what this machine's own mouse maps to now (the
+ *               sender's own mapping), with the mouse, the window scale and the globe and side panel rects it was
+ *               measured in.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "geo_cursors")
+		return false;
+	const Json::Value probe = CoopGeoCursor::probe(_game);
+	for (const std::string& key : probe.getMemberNames())
+		resp[key] = probe[key];
+	return true;
+}
+
+/**
+ * Partner geoscape cursor drawing hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  geo_cursor_marks  read-only: what this machine drew for each partner seat's cursor in the last frame of its globe
+ *                    screens (none, the point with its circle, the far-side arrow, the off-planet arrow or the arrow at
+ *                    the globe area's edge; where; the name; the palette positions of each element), with the globe's
+ *                    view it was drawn from.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "geo_cursor_marks")
+		return false;
+	const Json::Value probe = CoopGeoCursor::drawProbe(_game);
+	for (const std::string& key : probe.getMemberNames())
+		resp[key] = probe[key];
+	return true;
+}
+
+/**
+ * First base placement hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  site_watch  read-only: what this machine shows while the first base of a new campaign is placed. top: the top
+ *              screen's class. watch: the second player's watch screen (CoopSiteWatchState) on the stack: open, and the
+ *              text of its strip. popup: the top screen when it holds a text field, as the base name pop-up does: open,
+ *              its class, its title, the field's text and rect, whether the field has the keyboard focus, and whether
+ *              an OK button shows (okVisible: a visible TextButton). hover: the geoscape globe's new-base radar circles:
+ *              on, lon, lat (radians). radarLines: the globe radar lines option. monthsPassed, funds: the world this
+ *              machine holds, as geo_state reports them, read in the same frame as the watch strip (a world load
+ *              replaces the world and closes the watch screen in one frame, so separate geo_state and site_watch
+ *              calls can straddle it).
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "site_watch")
+		return false;
+	const std::list<State*>& states = _game->getStates();
+	State* top = states.empty() ? nullptr : states.back();
+	resp["top"] = top ? typeid(*top).name() : "";
+
+	Json::Value watch(Json::objectValue);
+	watch["open"] = false;
+	for (State* state : states)
+	{
+		if (!dynamic_cast<CoopSiteWatchState*>(state))
+			continue;
+		watch["open"] = true;
+		for (Surface* surface : state->getSurfaces())
+		{
+			if (Text* text = dynamic_cast<Text*>(surface))
+			{
+				watch["text"] = text->getText();
+				break;
+			}
+		}
+	}
+	resp["watch"] = watch;
+
+	Json::Value popup(Json::objectValue);
+	popup["open"] = false;
+	TextEdit* field = nullptr;
+	Text* title = nullptr;
+	bool okVisible = false;
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			if (TextEdit* edit = dynamic_cast<TextEdit*>(surface))
+			{
+				if (!field)
+					field = edit;
+			}
+			else if (Text* text = dynamic_cast<Text*>(surface))
+			{
+				if (!title)
+					title = text;
+			}
+			else if (TextButton* button = dynamic_cast<TextButton*>(surface))
+			{
+				okVisible = okVisible || button->getVisible();
+			}
+		}
+	}
+	if (field)
+	{
+		popup["open"] = true;
+		popup["state"] = typeid(*top).name();
+		popup["title"] = title ? title->getText() : std::string();
+		popup["field"] = field->getText();
+		popup["focused"] = field->isFocused();
+		popup["okVisible"] = okVisible;
+		Json::Value rect(Json::objectValue);
+		rect["x"] = field->getX();
+		rect["y"] = field->getY();
+		rect["w"] = field->getWidth();
+		rect["h"] = field->getHeight();
+		popup["fieldRect"] = rect;
+	}
+	resp["popup"] = popup;
+
+	Json::Value hover(Json::objectValue);
+	if (GeoscapeState* geo = findState<GeoscapeState>(_game))
+	{
+		double lon = 0.0, lat = 0.0;
+		geo->getGlobe()->getNewBaseHoverPos(&lon, &lat);
+		hover["on"] = geo->getGlobe()->getNewBaseHover();
+		hover["lon"] = lon;
+		hover["lat"] = lat;
+	}
+	resp["hover"] = hover;
+	resp["radarLines"] = Options::globeRadarLines;
+	if (SavedGame* save = _game->getSavedGame())
+	{
+		resp["monthsPassed"] = save->getMonthsPassed();
+		resp["funds"] = Json::Value::Int64(save->getFunds());
+	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * Join-check test hooks (server browser rows, the incompatible-mods screen, the
  * reported build version and mod list), a further sub-dispatcher for the same
  * C1061 reason as the others. Returns true if @a cmd was one of ours.
@@ -15072,6 +15366,7 @@ std::string TestServer::execute(const std::string& line)
 				// the base the geoscape BASES button opens (SavedGame::_selectedBase)
 				resp["selectedBase"] = sg->getBases()->empty() ? std::string() : sg->getSelectedBase()->getName(_game->getLanguage());
 				resp["monthsPassed"] = sg->getMonthsPassed();
+				resp["difficulty"] = static_cast<int>(sg->getDifficulty()); // coop: a client can only have it from the host's world
 				resp["craftLostDogfight"] = sg->getCraftLostDogfight(); // the Statistics screen's crafts lost in dogfights
 				// Campaign model + discovered tech, so ONE geo_state call is a
 				// self-contained world dump for the shared_fixture equality helper (both
@@ -17090,7 +17385,21 @@ std::string TestServer::execute(const std::string& line)
 			// Introspection: dump the top state's child surfaces (type, rect,
 			// visibility, and TextButton caption) so a semantic test can map a
 			// role/caption to a widget instead of hardcoding pixel coords.
+			// coop: "state" (a class name, e.g. "GeoscapeState") lists the topmost state of that class on the stack instead,
+			// so a test can find a control of a screen that another screen covers.
 			State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+			const std::string wantState = req.get("state", "").asString();
+			if (!wantState.empty())
+			{
+				top = nullptr;
+				for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend() && !top; ++it)
+				{
+					const std::string name = typeid(**it).name();
+					const size_t colons = name.rfind("::");
+					if ((colons == std::string::npos ? name : name.substr(colons + 2)) == wantState)
+						top = *it;
+				}
+			}
 			Json::Value arr(Json::arrayValue);
 			if (top)
 			{

@@ -59,7 +59,7 @@ namespace OpenXcom
 		// Set palette
 		if (defs->customPalette)
 		{
-			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), Mod::BATTLESCAPE_CURSOR);
+			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), "PAL_BATTLESCAPE");
 		}
 		else
 		{

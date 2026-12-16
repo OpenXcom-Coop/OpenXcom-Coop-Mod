@@ -83,6 +83,17 @@ private:
 	/// Join-check hooks (server browser rows, the incompatible-mods screen, the
 	/// reported build version and mod list). executeIntrospect13 tries it first.
 	bool executeJoinChecks14(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
+	/// the join checks.
+	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Geoscape ally-marker hook (peer_marks). executeIntrospect13 tries it after the own-cursor colour hooks.
+	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Geoscape cursor hook (geo_cursors). executeIntrospect13 tries it after the ally-marker hook.
+	bool executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Partner geoscape cursor drawing hook (geo_cursor_marks). executeIntrospect13 tries it after the cursor hook.
+	bool executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// First base placement hook (site_watch). executeIntrospect13 tries it after the cursor drawing hook.
+	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

@@ -38,6 +38,7 @@
 
 #include "HostMenu.h"
 #include "SeparateEcon.h"
+#include "CoopSharedStart.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Battlescape/BattlescapeState.h"
 #include "../Geoscape/Globe.h"
@@ -802,6 +803,20 @@ void LobbyMenu::resumeCampaign()
 	if (coopPvpResumed)
 		_game->getCoopMod()->coopPvpShowResumedBattle(); // coop: the resumed borrowed battle's screen, under the wait dialog
 
+	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
+	// under the wait dialog, and the second player watches it as at START CAMPAIGN
+	if (CoopSharedStart::resumesPlacement(_game))
+	{
+		GeoscapeState *gs = nullptr;
+		for (auto *s : _game->getStates())
+		{
+			if (auto *g = dynamic_cast<GeoscapeState *>(s))
+				gs = g;
+		}
+		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->front());
+		Log(LOG_INFO) << "[coop-shared] the resumed campaign's first base is not placed: the host places it again";
+	}
+
 	_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 
 }
@@ -927,6 +942,8 @@ void LobbyMenu::startCampaign()
 			_game->getSavedGame()->getBases()->back()->setOwnerPlayerName(_game->getCoopMod()->getHostName());
 		_game->getCoopMod()->refreshSeparateBaseOwnership();
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
+		// coop: a Shared partner gets this world now and watches the site pick on its own globe
+		CoopSharedStart::streamEarlyWorld(_game);
 	}
 	else
 	{

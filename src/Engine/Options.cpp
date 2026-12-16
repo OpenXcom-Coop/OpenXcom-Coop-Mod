@@ -590,6 +590,8 @@ void createAdvancedOptionsOTHER()
 	// The option, row text and position of older versions; default OFF here.
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowPeerActions", &coopFollowPeerActions, false, "Follow Teammate Actions with Camera", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, true, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
+	// coop: the partners' cursors on the globe screens and the inventory screens, shown on this machine (Options.inc.h).
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopShowPartnerCursors", &coopShowPartnerCursors, true, "Show Other Players' Cursors", "STR_AI"));
 	// coop: automatic desync and crash reports; the row shows Ask / Always / Never (OptionsMultiplayer.cpp).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopAutoReport", &coopAutoReport, 0, "Send Desync and Crash Reports", "STR_AI"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "debugMode", &debugMode, true, "Enable Debug Mode (requires restart)", "STR_AI"));
@@ -634,6 +636,7 @@ void createControlsOTHER()
 	// coop
 	_info.push_back(OptionInfo(OPTION_OTHER, "keyChat", &keyChat, SDLK_y, "Toggle Chat", "STR_GENERAL"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "giveUnit", &giveUnit, SDLK_KP2, "Give Unit to Teammate", "STR_GENERAL"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "keyPartnerCursors", &keyPartnerCursors, SDLK_h, "Show or Hide Other Players' Cursors", "STR_GENERAL"));
 
 }
 

@@ -93,6 +93,9 @@
 #include "../Mod/RuleResearch.h" // the research list's names (battle_accept)
 #include "../Interface/Cursor.h" // the ordering client's cursor restore
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
+#include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
+#include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
+#include "CoopSharedStart.h" // coop: the Shared world streamed at START CAMPAIGN
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
 #include "../Battlescape/AIModule.h" // a unitsAdded record's `AI` (load pass 1)
@@ -767,6 +770,7 @@ void CoopSession::lockCustomBattleCraft(int craftId)
 void CoopSession::resetSession()
 {
 	Log(LOG_INFO) << "[coop-session] resetSession";
+	CoopSharedStart::reset(); // no world from START CAMPAIGN is awaited in a later session
 	CoopSyncedOptions::deactivate(); // the player's own synced option values come back
 	SharedEcon::resetSessionQueues(); // nothing drains into the next session
 	SharedEcon::clearEventWindows(); // a geo_event window queued in this session never shows in a later game
@@ -825,6 +829,7 @@ void CoopSession::resetSession()
 void CoopSession::onClientDrop()
 {
 	Log(LOG_INFO) << "[coop-session] onClientDrop";
+	CoopSharedStart::reset(); // the player the world from START CAMPAIGN went to has left
 	coopResyncOnPeerDrop(); // coop: a drop ends every repair state; the pause is the partner-leave pause
 	SharedEcon::onPeerLeft(-1); // the dropped seat leaves every shared screen
 	clientInLobby = false;
@@ -6818,9 +6823,11 @@ const int kNameDx = 10;           // the name's top-left, relative to the pointe
 const int kNameDy = 4;
 struct Peer { int seat = -1; int x = -1; int y = -1; bool on = false; Uint32 heardAt = 0; };
 struct Drawn { bool ptr = false; int x = -1; int y = -1; bool nameShown = false; int nameX = -1; int nameY = -1; std::string name;
-	int held = -1; int heldX = -1; int heldY = -1; }; // coop: the partner's held item drawn (-1 = none)
-struct View { const State* owner = nullptr; Cursor* ptr = nullptr; Text* name = nullptr;
-	Surface* held = nullptr; int heldId = -1; }; // coop: the held item's picture and the item it shows
+	int held = -1; int heldX = -1; int heldY = -1; // coop: the partner's held item drawn (-1 = none)
+	std::vector<int> ptrShades; std::vector<int> namePositions; }; // the pointer's four outline colours, the name's colours
+struct View { const State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
+	Surface* held = nullptr; int heldId = -1; // coop: the held item's picture and the item it shows
+	int seat = -1; }; // the seat whose colour the pointer and the name are drawn in (-1 = none yet)
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
 static Peer g_peer;
 static Drawn g_drawn;
@@ -6918,6 +6925,14 @@ static Json::Value coopEquipPresenceProbe()
 	drawn["held"] = d.held;
 	drawn["heldX"] = d.heldX;
 	drawn["heldY"] = d.heldY;
+	Json::Value ptrShades(Json::arrayValue);
+	for (int c : d.ptrShades)
+		ptrShades.append(c);
+	drawn["ptrShades"] = ptrShades;
+	Json::Value namePositions(Json::arrayValue);
+	for (int c : d.namePositions)
+		namePositions.append(c);
+	drawn["namePositions"] = namePositions;
 	r["drawn"] = drawn;
 	// coop: the hold table and its counters
 	Json::Value holds(Json::objectValue);
@@ -35269,8 +35284,10 @@ static void coopEquipOnPeerPointer(const Json::Value& msg)
 
 // coop: the partner's pointer drawn on @a st (a screen whose Inventory is @a inv; nullptr = not the top state): the
 // game's own Cursor arrow at the partner's position on the Inventory surface and the partner's name @a name beside it, in
-// the inventory interface's `weight` colour. Created on the first fresh pointer and added last to the screen's own surface
-// list (drawn over every widget); hidden when @a show is false or the pointer is off or stale. The base screens' pointer reuses it.
+// the partner's colour on the screen's palette (the arrow in its four lightest shades, the name in all five). Created on
+// the first fresh pointer and added last to the screen's own surface list (drawn over every widget); hidden when @a show
+// is false, when this player hides the other players' cursors (Options::coopShowPartnerCursors off) or the pointer is
+// off or stale. The base screens' pointer reuses it.
 static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool show, const std::string& name)
 {
 	CoopPresence::Peer p;
@@ -35278,7 +35295,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 		p = CoopPresence::g_peer;
 	}
-	const bool fresh = show && p.on && p.seat >= 0 && p.x >= 0 && p.y >= 0
+	const bool fresh = show && Options::coopShowPartnerCursors && p.on && p.seat >= 0 && p.x >= 0 && p.y >= 0
 		&& SDL_GetTicks() - p.heardAt <= (Uint32)CoopPresence::kPtrStaleMs;
 	if (!game || !st || !inv)
 		return;
@@ -35287,12 +35304,14 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 	{
 		if (!fresh)
 			return;
+		// the inventory's `weight` colour until the partner's own is set below
 		const Element* weight = game->getMod()->getInterface("inventory")->getElement("weight");
 		const Uint8 color = weight ? (Uint8)weight->color : (Uint8)Mod::BATTLESCAPE_CURSOR;
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new Text(80, 9, 0, 0);
+		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
 		st->add(v.name);
@@ -35301,6 +35320,13 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		v.name->setSmall();
 		v.name->setColor(color);
 		v.name->setHighContrast(true);
+	}
+	Uint8 shades[CoopPlayerColours::SHADES];
+	if (fresh && p.seat != v.seat && st->getPlayerShades(p.seat, shades))
+	{
+		v.seat = p.seat;
+		v.ptr->setShades(shades);
+		v.name->setPlayerShades(shades);
 	}
 	const bool named = fresh && !name.empty();
 	v.ptr->setVisible(fresh);
@@ -35332,6 +35358,24 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 		v.held->setX(inv->getX() + p.x - v.held->getWidth() / 2);
 		v.held->setY(inv->getY() + p.y - v.held->getHeight() / 2);
 	}
+	// coop: the colours as last drawn, for the probe: the pointer's four outlines (Cursor::draw draws outline i from
+	// (i, 2 * i)) and every colour in the name's surface
+	std::vector<int> ptrShades, namePositions;
+	if (fresh)
+	{
+		for (int i = 0; i < 4; ++i)
+			ptrShades.push_back(v.ptr->getPixel(i, 2 * i));
+	}
+	if (named)
+	{
+		bool used[256] = {};
+		for (int y = 0; y < v.name->getHeight(); ++y)
+			for (int x = 0; x < v.name->getWidth(); ++x)
+				used[v.name->getPixel(x, y)] = true;
+		for (int c = 1; c < 256; ++c)
+			if (used[c])
+				namePositions.push_back(c);
+	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 	CoopPresence::g_drawn.ptr = fresh;
 	CoopPresence::g_drawn.x = fresh ? v.ptr->getX() : -1;
@@ -35343,6 +35387,8 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 	CoopPresence::g_drawn.held = heldItem ? heldId : -1; // coop
 	CoopPresence::g_drawn.heldX = heldItem ? v.held->getX() : -1;
 	CoopPresence::g_drawn.heldY = heldItem ? v.held->getY() : -1;
+	CoopPresence::g_drawn.ptrShades = ptrShades;
+	CoopPresence::g_drawn.namePositions = namePositions;
 }
 
 // coop: the first statement of ~InventoryState - the overlay's two surfaces are deleted with the screen's own.
@@ -39331,6 +39377,7 @@ void connectionTCP::updateCoopTask()
 	// end, the waiting line. Self-guarded (an open equip phase, or an unconsumed end).
 	coopEquipPump(_game);
 	coopBasePresencePump(_game); // coop: the partner's pointer on a base inventory screen, both ways
+	CoopGeoCursor::pump(_game); // coop: this player's mouse on a globe screen, to the partner
 	coopBaseGearPump(_game); // coop: a base screen's armor reload, and its live gear while both players show the same pile
 
 	// TEST-ONLY STOPGAP (delete once real network
@@ -39590,6 +39637,9 @@ void connectionTCP::updateCoopTask()
 				<< " bytes=" << bytes;
 		}
 	}
+
+	// coop: a new Shared campaign's finished world, held until the world streamed at START CAMPAIGN is adopted
+	CoopSharedStart::pump(_game);
 
 	// the host's battle ended in a game-ending cutscene, so
 	// no debrief result comes. The end screens are the `cutscene` relay's; until it has replaced the battle
@@ -42659,7 +42709,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// re-arms part 2 (coopRearmParkedStage()).
 		if (g_coopStageParked != 0)
 			connectionTCP::session.resumeBattlePending = false;
-		if (connectionTCP::session.resumeBattlePending && battleEligible && !combinedBattle)
+		if (getServerOwner() && CoopSharedStart::earlyWorldAckSuperseded(obj.get("adoptedWorld", false).asBool()))
+		{
+			// coop: the world streamed at START CAMPAIGN, adopted after the host named its base. The finished world
+			// follows it, and that world's acknowledgement is the one the host's wait dialog waits for.
+		}
+		else if (connectionTCP::session.resumeBattlePending && battleEligible && !combinedBattle)
 		{
 			connectionTCP::session.resumeBattlePending = false;
 			connectionTCP::session.resumeBattleEligible.clear();
@@ -43354,7 +43409,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// CURRENT world fresh and stream it as the client's replica. The
 			// client adopts it via the same MAP_RESULT_LOAD_PROGRESS path a
 			// SEPARATE resume uses.
-			streamSharedWorldToClient();
+			// coop: a host still placing the first base of a new Shared campaign streams the world as at START CAMPAIGN,
+			// and the second player watches the placement from the step the host is on now.
+			if (!CoopSharedStart::streamWorldWhilePlacing(_game))
+				streamSharedWorldToClient();
 			if (!sendFileClient)
 			{
 				// serialization refused (unplaced base etc.): let the client retry
@@ -43776,6 +43834,17 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// coop: either direction - the co-op partner's pointer
 		// on a base inventory screen (sent on the SNAP_EQUIP_PTR conflation slot; display only, never hashed). Self-guarded.
 		coopBaseOnPeerPointer(_game, obj);
+	}
+	else if (stateString == "geo_cursor" || stateString == "site_watch")
+	{
+		// coop: either direction - the partner's mouse on a globe screen (the SNAP_GEO_CURSOR conflation slot;
+		// display only, never hashed). Self-guarded.
+		// site_watch: host to client, reliable - the step of placing the first base of a new Shared campaign the host
+		// is in, and the name it has typed (CoopSharedStart; display only). Self-guarded.
+		if (stateString == "site_watch")
+			CoopSharedStart::onPlacement(obj);
+		else
+			CoopGeoCursor::onMessage(obj);
 	}
 	else if (stateString == "base_inv_open" || stateString == "base_inv_rec" || stateString == "base_inv_state")
 	{
@@ -47064,6 +47133,13 @@ int connectionTCP::localSeat()
 	if (getServerOwner())
 		return 0;
 	return coop_save_owner_player_id > 0 ? coop_save_owner_player_id : 1;
+}
+
+// the seat of this machine's partner: a client's partner is the host (seat 0); the host's is its one client, seat 1
+// (two seats: every seat but the host's is the one client).
+int connectionTCP::partnerSeat()
+{
+	return getServerOwner() ? 1 : 0;
 }
 
 // active roster size (host + clients). Falls back to the legacy
