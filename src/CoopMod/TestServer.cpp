@@ -282,6 +282,9 @@
 #include "../Interface/BattlescapeButton.h" // map_tile_click_pos special-action buttons
 #include "../Engine/InteractiveSurface.h"
 #include "CoopReport.h" // report_* test hooks
+#include "CoopFeedback.h" // feedback_* test hooks
+#include "CoopTextArea.h" // textarea_* test hooks
+#include "FeedbackIconButton.h" // list_widgets: the pause menu's report buttons
 
 namespace OpenXcom
 {
@@ -4316,6 +4319,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		{
 			// the chat key (an SDLKey number). MEMORY ONLY (never Options::save); Game::run reads it on every key.
 			Options::keyChat = (SDLKey)req.get("value", (int)Options::keyChat).asInt();
+			resp["ok"] = true;
+		}
+		else if (name == "keyScreenshot")
+		{
+			// the screenshot key (an SDLKey number, 0 = none bound). MEMORY ONLY (never Options::save).
+			Options::keyScreenshot = (SDLKey)req.get("value", (int)Options::keyScreenshot).asInt();
 			resp["ok"] = true;
 		}
 		else if (name == "battleAlienSpeed")
@@ -8948,6 +8957,13 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
+		return true;
+	// coop: bug report and feature request hooks (feedback_state, feedback_set, feedback_add_shot_file,
+	// feedback_remove_shot, feedback_send, feedback_clear, feedback_image_limit, feedback_open, feedback_form_state)
+	if (cmd.compare(0, 9, "feedback_") == 0 && CoopFeedback::executeTestCommand(_game, cmd, req, resp))
+		return true;
+	// coop: the text box screen (textarea_open, textarea_state, textarea_set, textarea_close)
+	if (cmd.compare(0, 9, "textarea_") == 0 && CoopTextAreaTest::executeTestCommand(_game, cmd, req, resp))
 		return true;
 	// open_craft_info takes two request shapes: {craftId, craftType[, base]} is answered below, {base, craft_id}
 	// (a named base, which may be the other player's) by executeShared10.
@@ -16954,6 +16970,24 @@ std::string TestServer::execute(const std::string& line)
 				testServerPushKey(req.get("key", (int)Options::keyOk).asInt(), req.get("unicode", -1).asInt()); // shared with battle_arm_key
 				resp["ok"] = true;
 			}
+			else if (kind == "keydown" || kind == "keyup")
+			{
+				// coop: TEST-ONLY - one half of a key press: "keydown" pushes the press alone (sent twice it is a held
+				// key's repeat), "keyup" the release alone. `key`, `unicode` and `mod` as for "key".
+				const int sym = req.get("key", (int)Options::keyOk).asInt();
+				const bool down = kind == "keydown";
+				ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+				ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+				ev.key.keysym.sym = (SDLKey)sym;
+				ev.key.keysym.mod = SDL_GetModState();
+				if (down)
+				{
+					const int unicode = req.get("unicode", -1).asInt();
+					ev.key.keysym.unicode = unicode >= 0 ? (Uint16)unicode : (sym < 128) ? (Uint16)sym : 0;
+				}
+				SDL_PushEvent(&ev);
+				resp["ok"] = true;
+			}
 			else if (kind == "click")
 			{
 				int x = req.get("x", 160).asInt();
@@ -16986,6 +17020,23 @@ std::string TestServer::execute(const std::string& line)
 				ev.button.button = button;
 				ev.button.state = SDL_RELEASED;
 				ev.button.x = (Uint16)x; ev.button.y = (Uint16)y;
+				SDL_PushEvent(&ev);
+				resp["ok"] = true;
+			}
+			else if (kind == "down" || kind == "up")
+			{
+				// coop: TEST-ONLY - one half of a click at window pixel (x, y): "down" presses the mouse button and
+				// keeps it held (a button under it draws pressed), "up" lets it go. Let go over the same control
+				// it is a click; anywhere else the control is released without one. `button` as for "click".
+				const std::string buttonName = req.get("button", "left").asString();
+				const Uint8 button = (buttonName == "right") ? SDL_BUTTON_RIGHT
+					: (buttonName == "middle") ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
+				const bool down = kind == "down";
+				ev.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+				ev.button.button = button;
+				ev.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+				ev.button.x = (Uint16)req.get("x", 160).asInt();
+				ev.button.y = (Uint16)req.get("y", 100).asInt();
 				SDL_PushEvent(&ev);
 				resp["ok"] = true;
 			}
@@ -17063,6 +17114,36 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
+					// pixels read back from the button ('X' where the pixel has that colour), the count of
+					// pixels of that colour in the label's area (inside the button's frame, right of the icon),
+					// and whether the last draw showed the button pressed
+					if (auto* ib = dynamic_cast<FeedbackIconButton*>(s))
+					{
+						const int ix = ib->getIconX(), iy = ib->getIconY(), n = FeedbackIconButton::ICON_SIZE;
+						const Uint8 ic = ib->getIconColor();
+						e["icon"] = ib->getIconName();
+						e["iconRect"]["x"] = ib->getX() + ix;
+						e["iconRect"]["y"] = ib->getY() + iy;
+						e["iconRect"]["w"] = n;
+						e["iconRect"]["h"] = n;
+						e["iconColor"] = (int)ic;
+						Json::Value rows(Json::arrayValue);
+						for (int r = 0; r < n; ++r)
+						{
+							std::string row;
+							for (int c = 0; c < n; ++c)
+								row += ib->getPixel(ix + c, iy + r) == ic ? 'X' : '.';
+							rows.append(row);
+						}
+						e["iconRows"] = rows;
+						int labelPixels = 0;
+						for (int y = 2; y < ib->getHeight() - 2; ++y)
+							for (int x = ix + n + 1; x < ib->getWidth() - 2; ++x)
+								labelPixels += ib->getPixel(x, y) == ic ? 1 : 0;
+						e["iconLabelPixels"] = labelPixels;
+						e["pressed"] = ib->wasDrawnPressed();
+					}
 					arr.append(e);
 				}
 			}
@@ -18120,10 +18201,13 @@ std::string TestServer::execute(const std::string& line)
 			else
 			{
 				// placeAt pushed BaseNameState (first base); confirm the name.
+				// "confirm": false leaves the naming window open, so a test can type the name and press OK through the
+				// event loop as a player does (the screen under it then thinks once before its init()).
 				BaseNameState* nameState = findState<BaseNameState>(_game);
 				if (nameState)
 				{
-					nameState->setNameAndConfirm(name);
+					if (req.get("confirm", true).asBool())
+						nameState->setNameAndConfirm(name);
 					resp["ok"] = true;
 				}
 				else

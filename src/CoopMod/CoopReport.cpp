@@ -48,6 +48,7 @@
 #include "../Engine/Palette.h"
 #include "../Savegame/SavedGame.h"
 #include "../version.h"
+#include "FeedbackState.h"
 #include "OptionsMultiplayer.h"
 
 namespace OpenXcom
@@ -65,6 +66,8 @@ const char* const RELAY_URL = "https://oxc-coop-reports.openxcom-coop.workers.de
 const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
 /// How long the corner notice stays up.
 const Uint32 NOTICE_MS = 5000;
+
+} // namespace
 
 /// Where uploads go. OXC_REPORT_URL overrides it; under the test harness (OXC_TEST_PORT) nothing is
 /// sent unless a test names its own URL, so a test run never posts to the real channel.
@@ -84,6 +87,9 @@ std::string reportVersion()
 {
 	return std::string(OPENXCOM_VERSION_LONG) + "-" + OPENXCOM_VERSION_CHANNEL;
 }
+
+namespace
+{
 
 const char* kindHeader(Kind kind)
 {
@@ -178,7 +184,7 @@ int g_lastRaisedMode = -1;
 struct NoticeLine
 {
 	Text* text = nullptr;
-	Uint8 color = 0;
+	Uint32 color = 0; ///< in the frame's pixel format
 	int y = 0;
 };
 
@@ -189,9 +195,12 @@ struct Notice
 	Report report;
 	std::vector<std::pair<std::string, int> > lines; ///< text, style (0 normal, 1 warning, 2 hint)
 	std::vector<NoticeLine> drawn;
-	const SDL_Color* builtFor = nullptr; ///< the palette the colors were picked from
+	const SDL_Color* builtFor = nullptr; ///< the palette the colors were picked from (none on a 32-bit frame)
+	int builtBpp = 0;                    ///< the frame's bits per pixel the colors were picked for
 	SDL_Rect rect = {0, 0, 0, 0};
+	int textX = 0;                       ///< where the lines' texts go, from the rect's left edge
 	bool swallowUp = false;
+	int feedback = -1;                   ///< a bug report's (0) or feature request's (1) notice; -1 for the others
 };
 
 Notice g_notice;
@@ -202,14 +211,21 @@ void clearDrawn()
 		delete l.text;
 	g_notice.drawn.clear();
 	g_notice.builtFor = nullptr;
+	g_notice.builtBpp = 0;
 }
 
-/// Copies the text's letters onto @a dst in one flat color, so the notice reads on any palette. The text is
-/// drawn with color 0, so each pixel holds the font's own shade: 1-3 are the letter, 4-5 its dark edge (dropped).
-void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint8 color)
+} // namespace
+
+/// Copies the text's letters onto @a dst (an 8-bit or a 32-bit frame) in one flat color, so the notice reads on
+/// any palette. The text is drawn with color 0, so each pixel holds the font's own shade: 1-3 are the letter, 4-5
+/// its dark edge (dropped).
+void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint32 color)
 {
 	SDL_Surface* src = text->getSurface();
 	if (!src || !dst)
+		return;
+	const int bytes = dst->format->BytesPerPixel;
+	if (bytes != 1 && bytes != 4)
 		return;
 	if (SDL_MUSTLOCK(dst)) SDL_LockSurface(dst);
 	for (int y = 0; y < src->h; ++y)
@@ -223,13 +239,45 @@ void copyTextFlat(Text* text, SDL_Surface* dst, int dx, int dy, Uint8 color)
 		{
 			const int tx = dx + x;
 			if (row[x] >= 1 && row[x] <= 3 && tx >= 0 && tx < dst->w)
-				out[tx] = color;
+			{
+				if (bytes == 1)
+					out[tx] = (Uint8)color;
+				else
+					((Uint32*)out)[tx] = color;
+			}
 		}
 	}
 	if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
 }
 
-/// Lays the notice's lines out for @a screen's palette (the nearest palette entries to fixed colors).
+namespace
+{
+
+/// The first and last columns of a text's letters as copyTextFlat draws them (the font's shades 1-3); -1, -1 with none.
+std::pair<int, int> letterColumns(Text* text)
+{
+	std::pair<int, int> cols(-1, -1);
+	SDL_Surface* s = text->getSurface();
+	if (!s)
+		return cols;
+	for (int y = 0; y < s->h; ++y)
+	{
+		const Uint8* row = (const Uint8*)s->pixels + y * s->pitch;
+		for (int x = 0; x < s->w; ++x)
+		{
+			if (row[x] >= 1 && row[x] <= 3)
+			{
+				if (cols.first < 0 || x < cols.first)
+					cols.first = x;
+				cols.second = std::max(cols.second, x);
+			}
+		}
+	}
+	return cols;
+}
+
+/// Lays the notice's lines out for @a screen's palette (the nearest palette entries to fixed colors). The box holds
+/// its letters with the same clear space on the left and on the right.
 void buildNotice(Game* game, SDL_Surface* screen)
 {
 	clearDrawn();
@@ -239,6 +287,7 @@ void buildNotice(Game* game, SDL_Surface* screen)
 	Font* small = game->getMod()->getFont("FONT_SMALL");
 	int y = pad;
 	int widest = 0;
+	int firstColumn = -1, lastColumn = -1;
 	for (const auto& line : g_notice.lines)
 	{
 		NoticeLine nl;
@@ -249,13 +298,18 @@ void buildNotice(Game* game, SDL_Surface* screen)
 		nl.text->setWordWrap(true);
 		nl.text->setText(line.first);
 		nl.text->draw();
-		for (int i = 0; i < 4; ++i)
-			widest = std::max(widest, nl.text->getTextWidth(i));
+		widest = std::max(widest, nl.text->getTextWidth(-1)); // the widest of the lines its word wrap made
+		const std::pair<int, int> cols = letterColumns(nl.text);
+		if (cols.first >= 0)
+		{
+			firstColumn = firstColumn < 0 ? cols.first : std::min(firstColumn, cols.first);
+			lastColumn = std::max(lastColumn, cols.second);
+		}
 		switch (line.second)
 		{
-		case 1: nl.color = (Uint8)SDL_MapRGB(screen->format, 255, 190, 70); break;
-		case 2: nl.color = (Uint8)SDL_MapRGB(screen->format, 150, 160, 175); break;
-		default: nl.color = (Uint8)SDL_MapRGB(screen->format, 245, 245, 245); break;
+		case 1: nl.color = SDL_MapRGB(screen->format, 255, 190, 70); break;
+		case 2: nl.color = SDL_MapRGB(screen->format, 150, 160, 175); break;
+		default: nl.color = SDL_MapRGB(screen->format, 245, 245, 245); break;
 		}
 		nl.y = y;
 		y += nl.text->getTextHeight() + 1;
@@ -263,9 +317,20 @@ void buildNotice(Game* game, SDL_Surface* screen)
 	}
 	g_notice.rect.x = 2;
 	g_notice.rect.y = 2;
-	g_notice.rect.w = (Uint16)(std::min(widest, maxTextW) + 2 * pad + 1);
+	if (lastColumn >= 0)
+	{
+		// a 1-pixel border, pad clear pixels, the letters, pad clear pixels, the border
+		g_notice.rect.w = (Uint16)(lastColumn - firstColumn + 1 + 2 * pad + 2);
+		g_notice.textX = 1 + pad - firstColumn;
+	}
+	else
+	{
+		g_notice.rect.w = (Uint16)(std::min(widest, maxTextW) + 2 * pad + 1);
+		g_notice.textX = 1 + pad;
+	}
 	g_notice.rect.h = (Uint16)(y + pad - 1);
 	g_notice.builtFor = screen->format->palette ? screen->format->palette->colors : nullptr;
+	g_notice.builtBpp = screen->format->BitsPerPixel;
 }
 
 } // namespace
@@ -564,11 +629,26 @@ void showNotice(Game* game, const Report& report)
 	}
 	g_notice.lines.push_back(std::make_pair((std::string)lang->getString("STR_COOP_REPORT_NOTICE_CLICK"), 2));
 	g_notice.report = report;
+	g_notice.feedback = -1;
 	g_notice.visible = true;
 	g_notice.shownAt = SDL_GetTicks();
 	clearDrawn();
 	Log(LOG_INFO) << "[coop-report] notice " << kindName(report.kind) << " " << outcomeName(report.outcome)
 				  << ": " << g_notice.lines.front().first;
+}
+
+void showFeedbackNotice(Game* game, int feedbackKind, const std::string& line, bool warning)
+{
+	if (!game || line.empty())
+		return;
+	g_notice.lines.clear();
+	g_notice.lines.push_back(std::make_pair(line, warning ? 1 : 0));
+	g_notice.report = Report();
+	g_notice.feedback = feedbackKind;
+	g_notice.visible = true;
+	g_notice.shownAt = SDL_GetTicks();
+	clearDrawn();
+	Log(LOG_INFO) << "[coop-report] notice " << (feedbackKind == 1 ? "feature" : "bug") << ": " << line;
 }
 
 /// The report window is on top: the notice waits under it (its timer still runs).
@@ -579,19 +659,19 @@ bool windowOnTop(Game* game)
 
 void drawNotice(Game* game, SDL_Surface* screen)
 {
-	if (!g_notice.visible || !game || !screen || screen->format->BitsPerPixel != 8 || windowOnTop(game))
+	if (!g_notice.visible || !game || !screen || windowOnTop(game))
 		return;
 	const SDL_Color* pal = screen->format->palette ? screen->format->palette->colors : nullptr;
-	if (g_notice.drawn.empty() || g_notice.builtFor != pal)
+	if (g_notice.drawn.empty() || g_notice.builtFor != pal || g_notice.builtBpp != screen->format->BitsPerPixel)
 		buildNotice(game, screen);
-	const Uint8 bg = (Uint8)SDL_MapRGB(screen->format, 18, 22, 34);
-	const Uint8 border = (Uint8)SDL_MapRGB(screen->format, 130, 145, 175);
+	const Uint32 bg = SDL_MapRGB(screen->format, 18, 22, 34);
+	const Uint32 border = SDL_MapRGB(screen->format, 130, 145, 175);
 	SDL_Rect r = g_notice.rect;
 	SDL_FillRect(screen, &r, border);
 	SDL_Rect inner = {(Sint16)(r.x + 1), (Sint16)(r.y + 1), (Uint16)(r.w - 2), (Uint16)(r.h - 2)};
 	SDL_FillRect(screen, &inner, bg);
 	for (const auto& l : g_notice.drawn)
-		copyTextFlat(l.text, screen, r.x + 4, r.y + l.y, l.color);
+		copyTextFlat(l.text, screen, r.x + g_notice.textX, r.y + l.y, l.color);
 }
 
 bool handleNotice(Game* game, Action* action)
@@ -614,6 +694,15 @@ bool handleNotice(Game* game, Action* action)
 		return false;
 	g_notice.visible = false;
 	g_notice.swallowUp = true;
+	if (g_notice.feedback >= 0)
+	{
+		// a bug report's or feature request's notice opens that kind's form
+		const CoopFeedback::Kind kind = g_notice.feedback == 1 ? CoopFeedback::Kind::Feature : CoopFeedback::Kind::Bug;
+		clearDrawn();
+		Log(LOG_INFO) << "[coop-report] notice clicked: " << (g_notice.feedback == 1 ? "feature" : "bug") << " form";
+		FeedbackState::open(game, kind);
+		return true;
+	}
 	const Report report = g_notice.report;
 	clearDrawn();
 	Log(LOG_INFO) << "[coop-report] notice clicked: " << kindName(report.kind) << " " << outcomeName(report.outcome);
@@ -744,6 +833,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 		n["lines"] = lines;
 		n["kind"] = kindName(g_notice.report.kind);
 		n["outcome"] = outcomeName(g_notice.report.outcome);
+		n["feedback"] = g_notice.feedback == 1 ? "feature" : (g_notice.feedback == 0 ? "bug" : "");
 		n["rect"]["x"] = g_notice.rect.x;
 		n["rect"]["y"] = g_notice.rect.y;
 		n["rect"]["w"] = g_notice.rect.w;

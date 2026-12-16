@@ -137,6 +137,7 @@
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
 #include "CoopReport.h"
+#include "FeedbackState.h" // the report form stays on top when a dialog under it closes
 #include "BattleWire.h"
 #include "BattlePump.h"
 #include "BattleAuthority.h"
@@ -34676,9 +34677,13 @@ void onReady(Game* game, const Json::Value& ready)
 	// battle_ready, finds no host wait dialog and releases the player's hold (campaign_begun); the loading flag ends here.
 	if (fromDisk && connectionTCP::session.customBattleResumeLoading)
 	{
-		CoopState* waitDialog = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
-		if (waitDialog && waitDialog->getStateCode() == COOP_DLG_WAIT_PLAYERS)
-			game->popState();
+		{
+			// coop: the player's report form over the wait dialog closes, and opens again on top once it is gone
+			FeedbackLift lift(game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == COOP_DLG_WAIT_PLAYERS; });
+			CoopState* waitDialog = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
+			if (waitDialog && waitDialog->getStateCode() == COOP_DLG_WAIT_PLAYERS)
+				game->popState();
+		}
 		connectionTCP::session.completeCustomBattleResumeLoad();
 	}
 
@@ -38807,12 +38812,18 @@ void connectionTCP::updateCoopTask()
 			// the start-of-game maintenance) fires; copying the host's 0 first skipped
 			// that block on the client. A PvP alien side has no base, never runs it, and
 			// keeps following the host.
+			// coop: the other way round, a world that has started never goes back to -1. The host's -1 comes from a
+			// heartbeat sent before its own run-once block: a click that closes the base naming screens lets the
+			// geoscape think() once before its init(). On a SHARED replica that -1 outlived the host's later 0 (the
+			// rule above keeps a -1), and the replica's init() ran the block again and charged the first base twice.
+			const bool hostWorldUnstarted = connectionTCP::monthsPassed == -1 && _game->getSavedGame()->getMonthsPassed() >= 0;
 			if (!(_game->getSavedGame()->getMonthsPassed() == -1 && connectionTCP::monthsPassed >= 0
-				&& !connectionTCP::no_bases))
+				&& !connectionTCP::no_bases) && !hostWorldUnstarted)
 			{
 				_game->getSavedGame()->setMonthsPassed(connectionTCP::monthsPassed);
 			}
-			_game->getSavedGame()->setDaysPassed(connectionTCP::daysPassed);
+			if (!hostWorldUnstarted)
+				_game->getSavedGame()->setDaysPassed(connectionTCP::daysPassed);
 
 		}
 
@@ -40677,6 +40688,12 @@ void connectionTCP::startTCPHost()
  */
 void connectionTCP::closeConnectingDialog()
 {
+	// coop: the player's report form over "Connecting..." closes, and opens again on top once it is gone
+	FeedbackLift lift(_game, [](State* s)
+	{
+		CoopState* c = dynamic_cast<CoopState*>(s);
+		return (c && c->getStateCode() == 15) || dynamic_cast<PasswordCheckMenu*>(s) != nullptr;
+	});
 	while (!_game->getStates().empty())
 	{
 		State* top = _game->getStates().back();
@@ -41499,7 +41516,8 @@ static void coopDropDogfightsForUfo(Game* game, Ufo* ufo)
 // mission site, alien base, base or craft), every geoscape popup that holds it closes as its CANCEL does and every queued popup that
 // holds it is dropped, so no popup reads or writes the freed object. The popups are popped from the top
 // down to the lowest state holding a doomed pointer, and only when every state from that one to the top is such a popup
-// (GeoscapeState::coopHeldTargets) or a report window on top (CoopReportLift: it closes first and opens again on top); otherwise
+// (GeoscapeState::coopHeldTargets) or a player report form or report window on top (FeedbackLift, CoopReportLift: it closes
+// first and opens again on top); otherwise
 // nothing is popped and false is returned (the mirror sweep then keeps that object until a later snapshot). Pointers are compared,
 // never dereferenced. Returns true when no state holds a doomed pointer any more.
 bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // coop: not static - SharedEcon.cpp calls it
@@ -41533,17 +41551,20 @@ bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // c
 	}
 	if (lowest == states.size())
 		return true;
+	const size_t formAt = states.size() - FeedbackLift::blockSize(game); // the player's report form and its dialogs on top close with them
 	const size_t windowAt = states.size() - CoopReportLift::blockSize(game); // the report windows on top close with them
 	index = 0;
 	for (State* st : states)
 	{
 		std::vector<Target*> held;
-		if (index >= lowest && index < windowAt && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held)) // coop
+		if (index >= lowest && index < formAt && index < windowAt && !GeoscapeState::coopHeldTargets(st, held) && !GeoscapeState::coopHeldCrafts(st, held)) // coop
 			return false; // a screen that is not such a popup sits above it: leave the stack as it is
 		++index;
 	}
-	// coop: a report window on top closes first and opens again on top once the popups are gone
-	CoopReportLift lift(game);
+	// coop: a report form on top closes first and opens again on top once the popups are gone
+	FeedbackLift lift(game, [](State* s) { std::vector<Target*> held; return GeoscapeState::coopHeldTargets(s, held) || GeoscapeState::coopHeldCrafts(s, held); });
+	// coop: and so does a report window on top
+	CoopReportLift windowLift(game);
 	for (size_t pops = states.size() - lowest; pops > 0; --pops)
 		game->popState();
 	return true;
@@ -45188,6 +45209,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// releases it (coopPvpBorrowPump) or the player presses Disconnect.
 		if (!_game->getStates().empty())
 		{
+			// coop: the player's report form over "Saving..." closes, and opens again on top once it is gone
+			FeedbackLift lift(_game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == 53; });
 			CoopState* top = dynamic_cast<CoopState*>(_game->getStates().back());
 			// coop: this reply answers a world push, so it closes only the client's own "Saving..." (53). Any other window on top (a base visit's
 			// "Synchronizing bases." 50, a notice) closes by its own path; the campaign waits and the gm3 hold (3) are spared.
@@ -49206,8 +49229,12 @@ void connectionTCP::coopPvpBorrowPump()
 	{
 		if (!g_coopPvpReleasePending) return;
 		g_coopPvpReleasePending = false;
-		CoopState* hold = _game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(_game->getStates().back());
-		if (hold && hold->getStateCode() == 3) _game->popState();
+		{
+			// coop: the player's report form over the hold closes, and opens again on top once it is gone
+			FeedbackLift lift(_game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == 3; });
+			CoopState* hold = _game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(_game->getStates().back());
+			if (hold && hold->getStateCode() == 3) _game->popState();
+		}
 		if (SavedGame* own = _game->getSavedGame())
 			for (auto* base : *own->getBases())
 				for (auto* craft : *base->getCrafts())
