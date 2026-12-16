@@ -78,7 +78,8 @@ typedef std::bitset<256> Colours;
 struct Drawn
 {
 	/// DRAWN_EDGE: the point is out of view (on the far side with no room for the arrow beside the globe, or on this
-	/// side outside the globe area), so an arrow just inside the globe area's border points out toward it.
+	/// side outside the globe area), or an off-planet cursor over the globe has no room just past the globe's edge, so an
+	/// arrow just inside the globe area's border points out toward it.
 	enum Kind { DRAWN_NONE = 0, DRAWN_POINT, DRAWN_FAR_SIDE, DRAWN_OFF_PLANET, DRAWN_EDGE };
 	Kind kind = DRAWN_NONE;
 	Screen screen = SCREEN_NONE;   ///< the partner's globe screen

@@ -47,7 +47,8 @@ class CoopPlayerText;
  *   globe's centre toward the point, pointing out at the screen's edge, the name past its base on the centre's side;
  *   a point on this side keeps the part of its circle that is in view;
  * - off the planet: the game's cursor arrow (shades 0 to 3) at the same place in the same region, the side panel or
- *   the globe area, and the name at its top-left + (10, 4).
+ *   the globe area, and the name at its top-left + (10, 4); a place over this machine's globe moves out to just past
+ *   the globe's edge, and where the arrow does not fit there the edge arrow on that line is drawn instead.
  * Names are the player's name in the small font, glyph value v in shade v - 1. The marks on the planet stay inside the
  * globe area, as the globe's own markers do.
  *
@@ -63,8 +64,7 @@ private:
 	/// The far-side arrow's name: this far beyond the arrow's base, else this far past its tip on the globe's side. The
 	/// edge arrow's name: this far past its base on the centre's side.
 	static constexpr double FAR_NAME_GAP = 3.0;
-	/// The edge arrow, and an off-planet arrow moved to the screen's edge, keep this many pixels clear of the globe area's
-	/// border on every side.
+	/// The edge arrow keeps this many pixels clear of the globe area's border on every side.
 	static constexpr double EDGE_SPARE = 2.0;
 	/// The off-planet arrow's width and height in pixels, from its top-left (the game's cursor arrow).
 	static const int ARROW_W = 9, ARROW_H = 13;
@@ -98,7 +98,8 @@ private:
 	/// Draws a filled triangle and its base edge, and keeps its corners.
 	void drawTriangle(double tipX, double tipY, double ax, double ay, double bx, double by, const Uint8 shades[CoopPlayerColours::SHADES], const SDL_Rect &clip, CoopGeoCursor::Drawn &drawn);
 	/// The top-left of a partner's off-planet arrow in the globe area, moved out past the globe's edge when over the globe.
-	void globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, int *x, int *y) const;
+	/// False when it moved and the whole arrow is not inside the globe area there.
+	bool globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, int *x, int *y, double *ux, double *uy) const;
 	/// Draws a partner's cursor off the planet: the arrow and the name.
 	void drawOffPlanet(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn);
 	/// The globe area on this surface.

@@ -428,14 +428,15 @@ void CoopGeoCursorLayer::drawEdge(int seat, double cx, double cy, double ux, dou
 /**
  * The top-left of a partner's off-planet arrow in the globe area: the partner's place there on this machine. When that
  * place is over this machine's globe (nearer the globe's centre than its radius), it moves out on the line from the
- * centre through it (straight up from the centre itself) to FAR_GAP outside the globe's edge. When the whole arrow is
- * not inside the globe area there, it goes as far out on that line as every pixel of the arrow stays inside the globe
- * area with EDGE_SPARE pixels clear of the area's border on every side.
+ * centre through it (straight up from the centre itself) to FAR_GAP outside the globe's edge.
  * @param cursor The partner's snapshot, off the planet in the globe area.
  * @param x Gets the arrow's top-left on this surface.
  * @param y Gets the arrow's top-left on this surface.
+ * @param ux Gets the line from the globe's centre through the place, when it moved.
+ * @param uy Gets the line from the globe's centre through the place, when it moved.
+ * @return False when the place moved and the whole arrow is not inside the globe area there.
  */
-void CoopGeoCursorLayer::globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, int *x, int *y) const
+bool CoopGeoCursorLayer::globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, int *x, int *y, double *ux, double *uy) const
 {
 	const SDL_Rect area = globeRect();
 	const double sx = area.x + cursor.fx * area.w, sy = area.y + cursor.fy * area.h;
@@ -446,33 +447,19 @@ void CoopGeoCursorLayer::globeAreaSpot(const CoopGeoCursor::Snapshot &cursor, in
 	_globe->getView(&cenX, &cenY, &radius, &lon, &lat);
 	const double cx = area.x + cenX, cy = area.y + cenY;
 	if (std::hypot(sx - cx, sy - cy) >= radius)
-		return;
-	double ux, uy;
-	unitLine(sx - cx, sy - cy, &ux, &uy);
-	*x = roundToPixel(cx + (radius + FAR_GAP) * ux);
-	*y = roundToPixel(cy + (radius + FAR_GAP) * uy);
-	if (*x >= area.x && *y >= area.y && *x + ARROW_W <= area.x + area.w && *y + ARROW_H <= area.y + area.h)
-		return;
-	// the first and last place the arrow's top-left may take on each axis
-	const double loX = area.x + EDGE_SPARE, hiX = area.x + area.w - ARROW_W - EDGE_SPARE;
-	const double loY = area.y + EDGE_SPARE, hiY = area.y + area.h - ARROW_H - EDGE_SPARE;
-	double dist = std::numeric_limits<double>::max();
-	if (ux > 1e-12)
-		dist = std::min(dist, (hiX - cx) / ux);
-	else if (ux < -1e-12)
-		dist = std::min(dist, (loX - cx) / ux);
-	if (uy > 1e-12)
-		dist = std::min(dist, (hiY - cy) / uy);
-	else if (uy < -1e-12)
-		dist = std::min(dist, (loY - cy) / uy);
-	*x = roundToPixel(cx + dist * ux);
-	*y = roundToPixel(cy + dist * uy);
+		return true;
+	unitLine(sx - cx, sy - cy, ux, uy);
+	*x = roundToPixel(cx + (radius + FAR_GAP) * *ux);
+	*y = roundToPixel(cy + (radius + FAR_GAP) * *uy);
+	return *x >= area.x && *y >= area.y && *x + ARROW_W <= area.x + area.w && *y + ARROW_H <= area.y + area.h;
 }
 
 /**
  * Draws a partner's cursor off the planet: the game's cursor arrow in shades 0 to 3 with its top-left at the partner's
  * place in the same region on this machine (the side panel, else the globe area, moved out past the globe when it is
- * over the globe: globeAreaSpot), and the name at its top-left + (10, 4).
+ * over the globe: globeAreaSpot), and the name at its top-left + (10, 4). When the arrow moved past the globe's edge is
+ * not inside the globe area (zoomed in, that edge is off the screen or too near it), the edge arrow on the same line is
+ * drawn instead.
  */
 void CoopGeoCursorLayer::drawOffPlanet(int seat, const CoopGeoCursor::Snapshot &cursor, const Uint8 shades[CoopPlayerColours::SHADES], CoopGeoCursor::Drawn &drawn)
 {
@@ -489,7 +476,16 @@ void CoopGeoCursorLayer::drawOffPlanet(int seat, const CoopGeoCursor::Snapshot &
 	}
 	else
 	{
-		globeAreaSpot(cursor, &x, &y);
+		double ux, uy;
+		if (!globeAreaSpot(cursor, &x, &y, &ux, &uy))
+		{
+			const SDL_Rect area = globeRect();
+			Sint16 cenX, cenY;
+			double radius, lon, lat;
+			_globe->getView(&cenX, &cenY, &radius, &lon, &lat);
+			drawEdge(seat, area.x + cenX, area.y + cenY, ux, uy, shades, drawn);
+			return;
+		}
 	}
 	drawn.kind = CoopGeoCursor::Drawn::DRAWN_OFF_PLANET;
 	drawn.x = x;
