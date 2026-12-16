@@ -19,7 +19,7 @@ geo_state and get_coop (the world and the session), list_widgets (a screen's con
 "state" names a covered screen), geo_cursors (the window scale, the machine's own mouse mapping and the partner cursor
 snapshots), globe_point (the globe's view; a planet point's screen spot and whether it is land), site_watch (the watch
 strip's text, the base name pop-up on top: its field, focus and OK; the globe's new-base circles; the radar lines
-option), shared_checksum and shared_resync_stats.
+option; monthsPassed and funds, read in the same frame as the strip), shared_checksum and shared_resync_stats.
 
 Rows, after the Shared lobby flow of test_shared_start_funds.bring_up stopped at START CAMPAIGN (this test's own lobby
 port). Values in capitals are candidates; each row's precondition says what it needs.
@@ -874,16 +874,17 @@ def record_watch(gc, out, stop):
 
 def record_world(gc, out, stop):
     """gc's watch strip text, monthsPassed and funds at every change, (seconds, text, monthsPassed, funds), until its
-    watch screen is gone and its world is past month -1, `stop` is set or BUILD_S passed. A probe that fails (the
-    machine loading a world) is skipped."""
+    watch screen is gone and its world is past month -1, `stop` is set or BUILD_S passed. All three come from one
+    site_watch probe, so from one frame: the finished world closes the watch screen in the frame it replaces the world,
+    and a geo_state call before it with a site_watch call after it would pair the old world with no watch screen. A
+    probe that fails (the machine loading a world) is skipped."""
     t0 = time.time()
     last = None
     while not stop.is_set() and time.time() - t0 < BUILD_S:
-        g = q(gc, {"cmd": "geo_state"})
         p = site(gc)
-        if p.get("ok") is True and "monthsPassed" in g:
+        if p.get("ok") is True and "monthsPassed" in p:
             text = p["watch"].get("text") if p["watch"].get("open") else None
-            now = (text, g.get("monthsPassed"), g.get("funds"))
+            now = (text, p.get("monthsPassed"), p.get("funds"))
             if now != last:
                 out.append((round(time.time() - t0, 3),) + now)
                 last = now

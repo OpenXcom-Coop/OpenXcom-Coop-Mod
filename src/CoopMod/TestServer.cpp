@@ -13833,7 +13833,10 @@ bool TestServer::executeGeoCursorMarks(const std::string& cmd, const Json::Value
  *              text of its strip. popup: the top screen when it holds a text field, as the base name pop-up does: open,
  *              its class, its title, the field's text and rect, whether the field has the keyboard focus, and whether
  *              an OK button shows (okVisible: a visible TextButton). hover: the geoscape globe's new-base radar circles:
- *              on, lon, lat (radians). radarLines: the globe radar lines option.
+ *              on, lon, lat (radians). radarLines: the globe radar lines option. monthsPassed, funds: the world this
+ *              machine holds, as geo_state reports them, read in the same frame as the watch strip (a world load
+ *              replaces the world and closes the watch screen in one frame, so separate geo_state and site_watch
+ *              calls can straddle it).
  * Returns true if @a cmd was ours.
  */
 bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp)
@@ -13915,6 +13918,11 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 	}
 	resp["hover"] = hover;
 	resp["radarLines"] = Options::globeRadarLines;
+	if (SavedGame* save = _game->getSavedGame())
+	{
+		resp["monthsPassed"] = save->getMonthsPassed();
+		resp["funds"] = Json::Value::Int64(save->getFunds());
+	}
 	resp["ok"] = true;
 	return true;
 }
