@@ -461,7 +461,8 @@ void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol);
 /// HOST - the craft's destination for the heartbeat craft snapshot; Json::nullValue when it has none.
 Json::Value craftDestJson(Game* game, const Craft* craft);
 /// REPLICA - sets the craft's destination to the host's (from craftDestJson): a dogfight's return to base, an arrival
-/// and an order all land here. A target not on this machine yet leaves the destination as it is.
+/// and an order all land here. A target not on this machine yet leaves the destination as it is, and so does a
+/// waypoint arrival, which patrol_prompt clears.
 void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest);
 /// SHARED, and SEPARATE (this player's own craft; the host refuses another player's) - no-op otherwise; called AFTER
 /// vanilla's local addPilot (CraftPilotSelectState); the host re-checks the seat and broadcasts the craft's pilot list
