@@ -1,0 +1,16 @@
+facilities:
+  - type: STR_DEFENSEAMMOTEST_DEFENSE
+    size: 1
+    spriteShape: 2
+    spriteFacility: 23
+    mapName: XBASE_06
+    buildCost: 1000
+    buildTime: 1
+    monthlyCost: 0
+    defense: 100
+    hitRatio: 50
+    fireSound: 5
+    hitSound: 10
+    ammoMax: 10
+    rearmRate: 2
+    ammoItem: STR_STINGRAY_MISSILES
