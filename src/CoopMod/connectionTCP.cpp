@@ -44504,6 +44504,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 						craft->setLongitude(jc["lon"].asDouble());
 						craft->setLatitude(jc["lat"].asDouble());
 						craft->setStatus(jc["status"].asString());
+						// the host's destination, before the speed: setDestination resets the speed
+						if (jc.isMember("dest")) SharedEcon::applyCraftDest(_game, craft, jc["dest"]);
 						craft->setSpeed(jc["speed"].asInt());
 						// replica-visible craft condition (host-simulated
 						// refuel/repair/rearm progress).
