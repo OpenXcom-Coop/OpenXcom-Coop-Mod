@@ -698,17 +698,25 @@ def row_frame32(ctx, results):
                "hidden", frame.get("bpp") == 32 and rect.get("w", 0) > 0 and shown.get("share", 0) >= 0.5
                and hidden.get("share", 1) < 0.05, r.ev["desync"])
         set_draft(g, "bug", "Notice on a 32-bit frame.", "")
+        rect_before = notice(g).get("rect") or {}
         must(g, {"cmd": "feedback_send", "kind": "bug"})
+
+        def feedback_drawn():
+            # the game lays the notice's rect out when it draws the notice, so until the first frame after the send
+            # the rect is still the desync notice's (two lines high: the one-line feedback notice's rect differs)
+            n = notice(g)
+            rect_now = n.get("rect") or {}
+            return (n.get("feedback") == "bug" and n.get("visible") is True and rect_now.get("w", 0) > 0
+                    and rect_now != rect_before)
         try:
-            wait("the feedback notice drawn", lambda: notice(g).get("feedback") == "bug" and notice(g).get("visible") is True
-                 and (notice(g).get("rect") or {}).get("w", 0) > 0, W_STEP)
+            wait("the feedback notice drawn", feedback_drawn, W_STEP)
         except Stop as e:
             r.ev["wait feedback"] = str(e)
         n2 = notice(g)
         rect2 = n2.get("rect") or {}
         shown2 = shot_notice(g, d, "frame32-feedback", rect2, scale)
         q(g, {"cmd": "report_hide_notice"})
-        r.ev["feedback"] = {"notice": n2, "shown": shown2}
+        r.ev["feedback"] = {"notice": n2, "rect before": rect_before, "shown": shown2}
         r.cell("FRAME32-feedback", "frame bpp 32; the failed send's feedback notice's rect is >= 50 % notice background",
                frame.get("bpp") == 32 and n2.get("feedback") == "bug" and rect2.get("w", 0) > 0
                and shown2.get("share", 0) >= 0.5, r.ev["feedback"])
