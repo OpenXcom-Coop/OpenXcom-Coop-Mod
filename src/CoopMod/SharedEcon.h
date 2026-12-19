@@ -387,6 +387,11 @@ Json::Value productionFxMark(Game* game, Base* base);
 /// HOST, right after that step - sends prod_fx with everything the step changed at the base (new transfers
 /// and crafts as their own YAML); no-op on a null mark or when nothing changed.
 void hostProductionFx(Game* game, Base* base, const std::string& manufacture, const Json::Value& mark);
+/// HOST, right before the clock's craft and base defense upkeep (craft rearm and refuel, base defense rearm) - every
+/// base's stores; Json::nullValue unless this machine is a single-world host.
+Json::Value upkeepMark(Game* game);
+/// HOST, right after that upkeep - sends base_upkeep per base with the store change it made; no-op on a null mark.
+void hostUpkeep(Game* game, const Json::Value& mark);
 /// Manufacture units finished on the host (time1Hour): replica materializes the
 /// @a units this step made (items/crafts, stored, docked or shipped as the host
 /// did). When @a batchDone it also removes the Production (freeing engineers)
@@ -453,6 +458,12 @@ void submitCraftTarget(Game* game, Craft* craft, Target* target); // launch/reta
 void submitCraftPoint(Game* game, Craft* craft, double lon, double lat); // waypoint
 void submitCraftReturn(Game* game, Craft* craft);
 void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol);
+/// HOST - the craft's destination for the heartbeat craft snapshot; Json::nullValue when it has none.
+Json::Value craftDestJson(Game* game, const Craft* craft);
+/// REPLICA - sets the craft's destination to the host's (from craftDestJson): a dogfight's return to base, an arrival
+/// and an order all land here. A target not on this machine yet leaves the destination as it is, and so does a
+/// waypoint arrival, which patrol_prompt clears.
+void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest);
 /// SHARED, and SEPARATE (this player's own craft; the host refuses another player's) - no-op otherwise; called AFTER
 /// vanilla's local addPilot (CraftPilotSelectState); the host re-checks the seat and broadcasts the craft's pilot list
 /// (craft_pilots).

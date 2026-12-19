@@ -2233,9 +2233,11 @@ void GeoscapeState::think()
 						jc["fuel"] = craft->getFuel();
 						jc["damage"] = craft->getDamage();
 						jc["shield"] = craft->getShield();
+						// The destination only the host's sim changes (a dogfight's return to base, an arrival).
+						jc["dest"] = SharedEcon::craftDestJson(_game, craft);
 						// Separate: the airborne status as a text node. The replica holds no
-						// destination, dogfight or fuel simulation to derive it from, and
-						// renders it in its own language.
+						// dogfight or fuel simulation to derive it from, and renders it in its
+						// own language.
 						if (separateWorld)
 							jc["geoStatusText"] = SharedEcon::craftStatusText(_game, craft);
 						jcrafts.append(jc);
@@ -4106,6 +4108,9 @@ void GeoscapeState::time30Minutes()
 		}
 	}
 
+	// coop: a refuel item comes out of the stores on the host only; replicas take the change from base_upkeep
+	const Json::Value upkeepMark = SharedEcon::upkeepMark(_game);
+
 	// Handle craft maintenance and alien base detection
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
@@ -4155,6 +4160,7 @@ void GeoscapeState::time30Minutes()
 			}
 		}
 	}
+	SharedEcon::hostUpkeep(_game, upkeepMark); // coop
 
 	// can be updated by previous loop
 	auto* activeCrafts = updateActiveCrafts();
@@ -4454,8 +4460,9 @@ void GeoscapeState::time1Hour()
 
 	// Replica simulation freeze (see time5Seconds). Craft
 	// repair/rearm/refuel, transfer arrival and production steps are host-only;
-	// the host mirrors transfer arrivals (transfer_arrived) and production
-	// completions (prod_done) to replicas below.
+	// the host mirrors transfer arrivals (transfer_arrived), production
+	// completions (prod_done) and the store change of craft and base defense
+	// rearm (base_upkeep) to replicas below.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
@@ -4474,6 +4481,9 @@ void GeoscapeState::time1Hour()
 		for (size_t i = 0; i < v.size(); ++i) if (v[i] == b) return (int)i;
 		return -1;
 	};
+
+	// coop: craft and base defense rearm take items from the stores on the host only; replicas take the change from base_upkeep
+	const Json::Value upkeepMark = SharedEcon::upkeepMark(_game);
 
 	// Handle craft maintenance
 	for (auto* xbase : *_game->getSavedGame()->getBases())
@@ -4526,6 +4536,7 @@ void GeoscapeState::time1Hour()
 			}
 		}
 	}
+	SharedEcon::hostUpkeep(_game, upkeepMark); // coop
 
 	// Handle transfers
 	bool window = false;

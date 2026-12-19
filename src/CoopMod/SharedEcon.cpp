@@ -4868,6 +4868,24 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 	}
 }
 
+// base_upkeep payload: { stores: { item: delta } }. Host-origin after the clock's craft and base defense upkeep
+// (craft rearm and refuel, base defense rearm) changed this base's stores. Those steps run on the host only, so the
+// replica takes the same change.
+void baseUpkeepApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (connectionTCP::getHost()) return; // the host's step wrote these
+	if (!game || !base || !game->getMod()) return;
+	const Json::Value& stores = payload["stores"];
+	for (const std::string& k : stores.getMemberNames())
+	{
+		RuleItem* rule = game->getMod()->getItem(k, false);
+		if (!rule) continue;
+		const int delta = stores[k].asInt();
+		if (delta > 0) base->getStorageItems()->addItem(rule, delta);
+		else if (delta < 0) base->getStorageItems()->removeItem(rule, -delta);
+	}
+}
+
 // the soldier_fx stats, named as the soldier_training_probe names them (UnitStats::fieldLoop order).
 const std::pair<const char*, UnitStats::Ptr> kSoldierFxStats[] = {
 	{"tu", &UnitStats::tu}, {"stamina", &UnitStats::stamina}, {"health", &UnitStats::health},
@@ -5808,6 +5826,7 @@ void init()
 	registerCmd("fac_done",         &simAccept, &facDoneApply);
 	registerCmd("prod_done",        &simAccept, &prodDoneApply);
 	registerCmd("transfer_arrived", &simAccept, &transferArrivedApply);
+	registerCmd("base_upkeep",      &simAccept, &baseUpkeepApply); // host-origin, replica-only
 	registerCmd("prod_fx",          &simAccept, &prodFxApply); // host-origin, replica-only
 	registerCmd("day_tick",         &simAccept, &dayTickApply);
 	registerCmd("soldier_fx",       &simAccept, &soldierFxApply); // host-origin, replica-only
@@ -7129,6 +7148,51 @@ void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol)
 	submitLocalCmd(game, "craft_patrol", craftBaseIndex(game, craft), p);
 }
 
+Json::Value craftDestJson(Game* game, const Craft* craft)
+{
+	Target* dest = craft ? craft->getDestination() : nullptr;
+	if (!game || !game->getSavedGame() || !dest) return Json::Value(Json::nullValue);
+	Json::Value p;
+	if (auto* w = dynamic_cast<Waypoint*>(dest))
+	{
+		// the order appliers create a waypoint on every machine with the same id
+		p["targetType"] = "waypoint";
+		p["targetId"] = w->getId();
+	}
+	else
+	{
+		describeTarget(game, dest, p);
+	}
+	return p;
+}
+
+void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || !craft) return;
+	Target* target = nullptr;
+	if (!dest.isNull())
+	{
+		if (dest.get("targetType", "").asString() == "waypoint")
+		{
+			const int id = dest.get("targetId", -1).asInt();
+			for (auto* w : *save->getWaypoints())
+				if (w->getId() == id) { target = w; break; }
+		}
+		else
+		{
+			target = resolveOrderTarget(game, dest);
+		}
+		if (!target) return; // not on this machine yet: a later snapshot sets it
+	}
+	if (craft->getDestination() == target) return;
+	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
+	// still follows and then clears it: a snapshot that gets here first leaves that to it.
+	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	craft->setDestination(target);
+	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
+}
+
 int lastCraftOrderSeat(const Craft* craft)
 {
 	if (!craft) return -1;
@@ -8100,6 +8164,40 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 	p["crafts"] = crafts;
 	p["craftsRemoved"] = removed;
 	submitLocalCmd(game, "prod_fx", baseIndex(game, base), p);
+}
+
+// ---- base_upkeep - the host side ----------------------------------------------------------
+Json::Value upkeepMark(Game* game)
+{
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	Json::Value m(Json::arrayValue);
+	for (Base* base : *game->getSavedGame()->getBases()) m.append(geoItemMap(base->getStorageItems()));
+	return m;
+}
+
+void hostUpkeep(Game* game, const Json::Value& mark)
+{
+	if (mark.isNull() || !sharedHost(game) || !game->getSavedGame()) return;
+	const auto& bases = *game->getSavedGame()->getBases();
+	if (bases.size() != mark.size()) return; // the upkeep adds or removes no base
+	for (size_t i = 0; i < bases.size(); ++i)
+	{
+		const Json::Value& before = mark[(Json::ArrayIndex)i];
+		const Json::Value after = geoItemMap(bases[i]->getStorageItems());
+		Json::Value stores(Json::objectValue);
+		std::set<std::string> types;
+		for (const std::string& k : before.getMemberNames()) types.insert(k);
+		for (const std::string& k : after.getMemberNames()) types.insert(k);
+		for (const std::string& k : types)
+		{
+			const int delta = after.get(k, 0).asInt() - before.get(k, 0).asInt();
+			if (delta != 0) stores[k] = delta;
+		}
+		if (stores.empty()) continue;
+		Json::Value p;
+		p["stores"] = stores;
+		submitLocalCmd(game, "base_upkeep", (int)i, p);
+	}
 }
 
 void flushEventWindows(Game* game, GeoscapeState* gs)

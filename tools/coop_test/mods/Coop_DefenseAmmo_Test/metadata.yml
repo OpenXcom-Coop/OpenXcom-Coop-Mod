@@ -1,0 +1,8 @@
+name: "Coop defense ammo probe"
+version: 1.0
+description: "Test-only fixture (Shared craft and facility upkeep). Data only. One facility STR_DEFENSEAMMOTEST_DEFENSE, a base
+  defense with no research requirement that rearms from Stingray missiles in the base stores (the stock missile defense's
+  sprites and map). Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

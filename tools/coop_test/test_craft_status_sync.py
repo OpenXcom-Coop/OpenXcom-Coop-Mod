@@ -276,6 +276,12 @@ def run(host, client):
     # cleared, which is why these were unstable before).
     ic = host.ok({"cmd": "spawn_craft", "type": "STR_INTERCEPTOR", "weapon": "STR_STINGRAY"})
     intercept_id = ic["craft_id"]
+    # spawn_craft adds a craft on one machine only, so the client gets the same craft at the host's base
+    host_base = next(c["base"] for c in crafts_of(host) if c["id"] == transport_id and not c["peer"])
+    icc = client.ok({"cmd": "spawn_craft", "base": host_base, "type": "STR_INTERCEPTOR", "weapon": "STR_STINGRAY"})
+    if icc["craft_id"] != intercept_id:
+        res.record("setup", False, f"interceptor ids differ: host {intercept_id} client {icc['craft_id']}")
+        return res
     print(f"  transport craft id={transport_id}  interceptor id={intercept_id} weapons={ic['weapons']}")
 
     # ---- A-family: base-lifecycle _status (craft stays docked) ----
