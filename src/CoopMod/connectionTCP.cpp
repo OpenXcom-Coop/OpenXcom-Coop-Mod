@@ -44512,6 +44512,23 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 						if (jc.isMember("fuel")) craft->setFuel(jc["fuel"].asInt());
 						if (jc.isMember("damage")) craft->setDamage(jc["damage"].asInt());
 						if (jc.isMember("shield")) craft->setShield(jc["shield"].asInt());
+						// host-simulated rearm progress: each slot's ammo and rearming flag, only while the slot
+						// holds the same weapon as the host's, so a snapshot sent before a weapon change never
+						// lands on the new weapon.
+						if (jc.isMember("weapons"))
+						{
+							auto& weapons = *craft->getWeapons();
+							const Json::Value& jweapons = jc["weapons"];
+							for (Json::ArrayIndex w = 0; w < jweapons.size() && w < weapons.size(); ++w)
+							{
+								CraftWeapon* cw = weapons[w];
+								if (cw && cw->getRules()->getType() == jweapons[w]["rule"].asString())
+								{
+									cw->setAmmo(jweapons[w]["ammo"].asInt());
+									cw->setRearming(jweapons[w]["rearming"].asBool());
+								}
+							}
+						}
 						// Separate: show the host's status (sent only there) in this player's language.
 						if (jc.isMember("geoStatusText") && isSeparateCampaign())
 							craft->setHostGeoStatus(SharedEcon::textRender(_game, jc["geoStatusText"]));

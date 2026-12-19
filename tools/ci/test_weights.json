@@ -374,6 +374,7 @@
   "test_shared_craft_loads": 85.4,
   "test_shared_craft_soldiers_visibility": 4.9,
   "test_shared_craft_upkeep_stores": 33.0,
+  "test_shared_craft_weapon_ammo": 27.7,
   "test_shared_crash_return": 16.4,
   "test_shared_deploy": 7.1,
   "test_shared_disconnect": 14.4,

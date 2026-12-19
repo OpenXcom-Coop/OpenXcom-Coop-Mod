@@ -2233,6 +2233,18 @@ void GeoscapeState::think()
 						jc["fuel"] = craft->getFuel();
 						jc["damage"] = craft->getDamage();
 						jc["shield"] = craft->getShield();
+						// Each weapon slot's ammo and rearming flag: the host's hourly rearm loads them. Replicas
+						// show them, and refund the loaded clips from them when a weapon comes off the craft.
+						Json::Value jweapons(Json::arrayValue);
+						for (auto* cw : *craft->getWeapons())
+						{
+							Json::Value jw;
+							jw["rule"] = cw ? cw->getRules()->getType() : std::string();
+							jw["ammo"] = cw ? cw->getAmmo() : 0;
+							jw["rearming"] = cw && cw->isRearming();
+							jweapons.append(jw);
+						}
+						jc["weapons"] = jweapons;
 						// The destination only the host's sim changes (a dogfight's return to base, an arrival).
 						jc["dest"] = SharedEcon::craftDestJson(_game, craft);
 						// Separate: the airborne status as a text node. The replica holds no
