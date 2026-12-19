@@ -7148,6 +7148,51 @@ void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol)
 	submitLocalCmd(game, "craft_patrol", craftBaseIndex(game, craft), p);
 }
 
+Json::Value craftDestJson(Game* game, const Craft* craft)
+{
+	Target* dest = craft ? craft->getDestination() : nullptr;
+	if (!game || !game->getSavedGame() || !dest) return Json::Value(Json::nullValue);
+	Json::Value p;
+	if (auto* w = dynamic_cast<Waypoint*>(dest))
+	{
+		// the order appliers create a waypoint on every machine with the same id
+		p["targetType"] = "waypoint";
+		p["targetId"] = w->getId();
+	}
+	else
+	{
+		describeTarget(game, dest, p);
+	}
+	return p;
+}
+
+void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || !craft) return;
+	Target* target = nullptr;
+	if (!dest.isNull())
+	{
+		if (dest.get("targetType", "").asString() == "waypoint")
+		{
+			const int id = dest.get("targetId", -1).asInt();
+			for (auto* w : *save->getWaypoints())
+				if (w->getId() == id) { target = w; break; }
+		}
+		else
+		{
+			target = resolveOrderTarget(game, dest);
+		}
+		if (!target) return; // not on this machine yet: a later snapshot sets it
+	}
+	if (craft->getDestination() == target) return;
+	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
+	// still follows and then clears it: a snapshot that gets here first leaves that to it.
+	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	craft->setDestination(target);
+	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
+}
+
 int lastCraftOrderSeat(const Craft* craft)
 {
 	if (!craft) return -1;

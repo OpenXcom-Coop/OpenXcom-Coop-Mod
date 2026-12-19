@@ -2245,9 +2245,11 @@ void GeoscapeState::think()
 							jweapons.append(jw);
 						}
 						jc["weapons"] = jweapons;
+						// The destination only the host's sim changes (a dogfight's return to base, an arrival).
+						jc["dest"] = SharedEcon::craftDestJson(_game, craft);
 						// Separate: the airborne status as a text node. The replica holds no
-						// destination, dogfight or fuel simulation to derive it from, and
-						// renders it in its own language.
+						// dogfight or fuel simulation to derive it from, and renders it in its
+						// own language.
 						if (separateWorld)
 							jc["geoStatusText"] = SharedEcon::craftStatusText(_game, craft);
 						jcrafts.append(jc);
