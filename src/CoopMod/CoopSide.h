@@ -46,6 +46,9 @@ bool peerPlaysAliens(const SavedGame* save);
 /// True when this machine shows the alien player's Geoscape screens. While a mode keeps two worlds those
 /// screens follow the mission role (connectionTCP::getHost()); on one world this equals thisMachinePlaysAliens().
 bool missionRolePlaysAliens(const SavedGame* save);
+/// True while a campaign where the host plays the aliens on one world waits for the X-COM player's first base:
+/// month -1 and no base in the host's world yet.
+bool waitingForFirstXcomBase(const SavedGame* save);
 
 }
 

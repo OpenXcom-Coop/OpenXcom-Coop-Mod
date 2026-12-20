@@ -741,7 +741,7 @@ void LobbyMenu::resumeCampaign()
 	// coop: a resumed gm3 PvP campaign's host is the alien side again, as startCampaign makes it
 	// for a new one - the session reset when hosting began (resetCoopState) cleared the flag the save carried. Not while it borrows
 	// the X-COM player's world for a resumed battle.
-	if (connectionTCP::_coopGamemode == 3 && !connectionTCP::coopPvpParkedWorld())
+	if (connectionTCP::_coopGamemode == 3 && !connectionTCP::coopPvpParkedWorld() && !CoopSide::pvpOneWorldEnabled(3))
 		connectionTCP::no_bases = true;
 
 	// battle save: after the geoscape world ack, stream the battle (2c)
@@ -753,6 +753,24 @@ void LobbyMenu::resumeCampaign()
 	// request_load_progress makes the host serialize the CURRENT world fresh and
 	// stream it (streamSharedWorldToClient). Never build a fresh client world.
 	std::string clientName = _game->getCoopMod()->getCurrentClientName();
+
+	// coop: the host plays the aliens on one world and this save was made before the X-COM player's first base reached it
+	// (the START autosave, or SAVE & QUIT while waiting for that base). Resume it as a new start: the X-COM player places
+	// its base again and month zero runs here after RESUME.
+	if (CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
+	{
+		connectionTCP::session.lobbyMode = 1;
+		Json::Value start = connectionTCP::buildCampaignStartPacket(_game->getSavedGame());
+		_game->getCoopMod()->sendTCPPacketData(start.toStyledString());
+		closeLobby();
+		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
+		return;
+	}
+	// coop: the X-COM player's first base is here but month zero has not run (a drop before RESUME, then SAVE & QUIT):
+	// the world is served as usual and month zero runs and streams after RESUME, as at a new start.
+	if (CoopSide::pvpOneWorld(_game->getSavedGame()) && CoopSide::hostPlaysAliens(CoopSide::gamemode(_game->getSavedGame()))
+		&& _game->getSavedGame()->getMonthsPassed() == -1)
+		connectionTCP::session.lobbyMode = 1;
 
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 		|| connectionTCP::hasPvpClientWorld(clientName))
@@ -853,7 +871,8 @@ void LobbyMenu::startCampaign()
 	// lock players and teams (change_team refuses while locked)
 	connectionTCP::session.campaignStarted();
 
-	if (_game->getCoopMod()->getCoopGamemode() == 3)
+	// coop: a host that plays the aliens on two worlds marks itself baseless; on one world it holds no base at all.
+	if (_game->getCoopMod()->getCoopGamemode() == 3 && !CoopSide::pvpOneWorldEnabled(3))
 		connectionTCP::no_bases = true;
 
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
@@ -876,6 +895,16 @@ void LobbyMenu::startCampaign()
 	_game->getSavedGame()->setCoopPlayers(players);
 	_game->getSavedGame()->setCoopSave(true);
 	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode);
+	// coop: when the host plays the aliens on one world it owns no base. The new game's unplaced starting base leaves
+	// the world before the first save; the X-COM player's first base arrives from the client and month zero waits for it.
+	if (_game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		std::vector<Base*>* bases = _game->getSavedGame()->getBases();
+		for (Base* base : *bases)
+			delete base;
+		bases->clear();
+		_game->getSavedGame()->setSelectedBase(0);
+	}
 
 	// initial save right at START so a crash during base building resumes
 	// into base placement. Direct write: the funnel's client-progress
@@ -917,6 +946,12 @@ void LobbyMenu::startCampaign()
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
 		// coop: a Shared partner gets this world now and watches the site pick on its own globe
 		CoopSharedStart::streamEarlyWorld(_game);
+	}
+	else if (CoopSide::pvpOneWorld(_game->getSavedGame()))
+	{
+		// coop: the host plays the aliens on one world. It places no base and waits for the X-COM player's first base;
+		// once it is in this world the wait turns ready, and the host's RESUME runs month zero here and streams the world.
+		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
 	}
 	else
 	{

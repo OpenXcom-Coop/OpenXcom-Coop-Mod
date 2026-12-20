@@ -471,7 +471,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	// a base; the button turns into RESUME when they have
 	if (state == COOP_DLG_WAIT_BASES)
 	{
-		_btnBack->setText("BEGIN");
+		_btnBack->setText(alienHostBaseWait() ? "RESUME" : "BEGIN");
 	}
 
 	// issues #79/#81: every HOST-side campaign wait blocks on a peer that may
@@ -1095,7 +1095,7 @@ void CoopState::layoutWaitRows(bool withAction)
  */
 std::string CoopState::waitingTitle() const
 {
-	if (global_state == COOP_DLG_WAIT_BASES)
+	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
 	{
 		// same wording as the client's hold dialog (COOP_DLG_CLIENT_HOLD) -
 		// one message, one look, two actors
@@ -1134,8 +1134,19 @@ std::string CoopState::waitingTitle() const
  */
 std::string CoopState::readyTitle() const
 {
+	if (alienHostBaseWait()) return "All players connected";
 	return global_state == COOP_DLG_WAIT_BASES ? "All bases placed."
 											   : "All players connected";
+}
+
+/**
+ * The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses the
+ * words of the player wait.
+ */
+bool CoopState::alienHostBaseWait() const
+{
+	SavedGame* save = _game->getSavedGame();
+	return global_state == COOP_DLG_WAIT_BASES && save && save->pvpOneWorldAlienHere();
 }
 
 /**

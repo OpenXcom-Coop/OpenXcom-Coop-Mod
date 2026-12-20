@@ -43406,6 +43406,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			else
 				streamSkirmishBattleToClient();
 		}
+		else if (_game->getSavedGame() && !sendFileClient && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
+		{
+			// coop: the host plays the aliens and the X-COM player's first base has not reached this world: a rejoining
+			// X-COM player places its base again, as in a new campaign. A world with no base cannot be streamed.
+			Json::Value start = buildCampaignStartPacket(_game->getSavedGame());
+			sendTCPPacketData(start.toStyledString());
+		}
 		else if (_game->getSavedGame() && !sendFileClient && (isSharedCampaign() || isSeparateCampaign()))
 		{
 
@@ -48671,10 +48678,13 @@ void connectionTCP::disconnectTCP(bool isMain)
 				// one already there re-words itself for the drop, so it covers
 				// this case (CoopState::waitingTitle).
 				bool waitDialogPresent = false;
+				// coop: a host waiting for the X-COM player's first base already offers SAVE & QUIT and ABANDON; a drop there adds no second dialog.
 				for (State* st : _game->getStates())
 				{
 					CoopState* cs = dynamic_cast<CoopState*>(st);
-					if (cs && cs->getStateCode() == COOP_DLG_WAIT_PLAYERS)
+					if (cs && (cs->getStateCode() == COOP_DLG_WAIT_PLAYERS
+						|| (cs->getStateCode() == COOP_DLG_WAIT_BASES
+							&& CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))))
 					{
 						waitDialogPresent = true;
 						break;
@@ -48804,7 +48814,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			connectionTCP::session.resetSession();
 		}
 
-		connectionTCP::no_bases = coopPvpAlienHost && coopPvpParkedWorld() == nullptr; // coop: the gm3 alien host keeps its alien role across its partner's drop (false while it borrows the X-COM world)
+		connectionTCP::no_bases = coopPvpAlienHost && !CoopSide::pvpOneWorldEnabled(3) && coopPvpParkedWorld() == nullptr; // coop: the gm3 alien host keeps its alien role across its partner's drop (false while it borrows the X-COM world; never on one world, where the host holds no base)
 
 		gamePaused = 0;
 		// Unpaired certain-event spawns belong to this session only: a new campaign
@@ -49014,42 +49024,46 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
 		const int hostDifficulty = static_cast<int>(_game->getSavedGame()->getDifficulty());
 		const int clientDifficulty = static_cast<int>(coopFile->getDifficulty());
-		separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
-			"difficulty:" + std::to_string(hostDifficulty));
-		separate.setFaction(owner,
-			"difficulty:" + std::to_string(clientDifficulty));
-		auto researchNames = [](const SavedGame* save)
+		// coop: factions, research profiles and template slots belong to a co-op Separate player; a PvP campaign has one research list and the world's template slots.
+		if (isSeparateEconomy())
 		{
-			std::vector<std::string> names;
-			if (save)
-				for (const RuleResearch* rule : save->getDiscoveredResearch())
-					if (rule) names.push_back(rule->getName());
-			return names;
-		};
-		const std::vector<std::string> hostFactionResearch = researchNames(_game->getSavedGame());
-		std::vector<std::string> clientFactionResearch = researchNames(coopFile);
-		separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
-			hostFactionResearch);
-		separate.setFactionResearch(owner, clientFactionResearch);
-		// Faction-start discoveries may exist in the temporary world's global list
-		// or in a profile created before the final network player name was known.
-		// This one-shot world belongs only to the joining client's chosen faction,
-		// so merge every temporary profile into the final owner profile.
-		std::set<std::string> clientCompleted(
-			clientFactionResearch.begin(), clientFactionResearch.end());
-		std::set<std::string> clientDisabled;
-		for (const auto& entry : coopFile->getSeparateCampaign().getPlayers())
-		{
-			clientCompleted.insert(entry.second.completedResearch.begin(),
-				entry.second.completedResearch.end());
-			clientDisabled.insert(entry.second.disabledResearch.begin(),
-				entry.second.disabledResearch.end());
+			separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
+				"difficulty:" + std::to_string(hostDifficulty));
+			separate.setFaction(owner,
+				"difficulty:" + std::to_string(clientDifficulty));
+			auto researchNames = [](const SavedGame* save)
+			{
+				std::vector<std::string> names;
+				if (save)
+					for (const RuleResearch* rule : save->getDiscoveredResearch())
+						if (rule) names.push_back(rule->getName());
+				return names;
+			};
+			const std::vector<std::string> hostFactionResearch = researchNames(_game->getSavedGame());
+			std::vector<std::string> clientFactionResearch = researchNames(coopFile);
+			separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
+				hostFactionResearch);
+			separate.setFactionResearch(owner, clientFactionResearch);
+			// Faction-start discoveries may exist in the temporary world's global list
+			// or in a profile created before the final network player name was known.
+			// This one-shot world belongs only to the joining client's chosen faction,
+			// so merge every temporary profile into the final owner profile.
+			std::set<std::string> clientCompleted(
+				clientFactionResearch.begin(), clientFactionResearch.end());
+			std::set<std::string> clientDisabled;
+			for (const auto& entry : coopFile->getSeparateCampaign().getPlayers())
+			{
+				clientCompleted.insert(entry.second.completedResearch.begin(),
+					entry.second.completedResearch.end());
+				clientDisabled.insert(entry.second.disabledResearch.begin(),
+					entry.second.disabledResearch.end());
+			}
+			separate.replaceCompletedResearch(owner, clientCompleted);
+			separate.setFactionResearch(owner,
+				std::vector<std::string>(clientCompleted.begin(), clientCompleted.end()));
+			for (const std::string& research : clientDisabled)
+				separate.disableResearch(owner, research);
 		}
-		separate.replaceCompletedResearch(owner, clientCompleted);
-		separate.setFactionResearch(owner,
-			std::vector<std::string>(clientCompleted.begin(), clientCompleted.end()));
-		for (const std::string& research : clientDisabled)
-			separate.disableResearch(owner, research);
 		bool alreadyMerged = false;
 		for (Base* base : *_game->getSavedGame()->getBases())
 			if (base && base->isOwnedByPlayer(owner)) { alreadyMerged = true; break; }
@@ -49059,7 +49073,8 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 			// The joining player's saved templates start as a new world's do:
 			// the starting base's templates for that player's difficulty. The
 			// bootstrap world's own template slots are not read.
-			SeparateEcon::setStartingTemplates(_game, owner, clientDifficulty);
+			if (isSeparateEconomy())
+				SeparateEcon::setStartingTemplates(_game, owner, clientDifficulty);
 			auto* source = coopFile->getBases();
 			for (auto it = source->begin(); it != source->end(); )
 			{

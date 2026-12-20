@@ -1500,7 +1500,9 @@ void GeoscapeState::init()
 		!_game->getSavedGame()->getBases()->front()->getName().empty() &&
 		// coop: the second player of a Shared campaign holds the host's world from before its first month (it joined
 		// again while the host builds the base): only the host's finished world brings the first month
-		!CoopSharedStart::watchSitePick(_game))
+		!CoopSharedStart::watchSitePick(_game) &&
+		// coop: a PvP replica takes month zero from the host's stream; it never runs it itself
+		!(CoopSide::pvpOneWorld(_game->getSavedGame()) && _game->getCoopMod()->isCampaignReplica()))
 	{
 		++g_coopMonthZeroRuns;
 		_game->getSavedGame()->addMonth();
@@ -2521,7 +2523,12 @@ void GeoscapeState::think()
 		&& !_game->getCoopMod()->getServerOwner()
 		&& _game->getCoopMod()->isInitialSeparateContributionWorld()
 		&& connectionTCP::session.lobbyMode == 1
-		&& _game->getSavedGame()->getMonthsPassed() == 0
+		&& (_game->getSavedGame()->getMonthsPassed() == 0
+			// coop: a PvP X-COM player's temporary world runs no month zero; it sends its base once the base screens
+			// are closed and the base is named
+			|| (_game->getSavedGame()->getMonthsPassed() == -1 && CoopSide::pvpOneWorld(_game->getSavedGame())
+				&& !_game->getSavedGame()->getBases()->empty()
+				&& !_game->getSavedGame()->getBases()->front()->getName().empty()))
 		&& _popups.empty()
 		&& !_game->getStates().empty()
 		&& _game->getStates().back() == this)
@@ -3052,7 +3059,8 @@ void GeoscapeState::time5Seconds()
 	// player's bases: the campaign is lost only when no player has a base left.
 	// The host judges it; the lose cutscene carries the ending to the client.
 	const bool separateWorld = _game->getCoopMod()->isSeparateCampaign();
-	if (_game->getSavedGame()->getBases()->empty() || (!separateWorld && noNonCoopBases && _game->getCoopMod()->getCoopGamemode() != 2 && _game->getCoopMod()->getCoopGamemode() != 3))
+	// coop: a host that plays the aliens has no base while it waits for the X-COM player's first one.
+	if ((_game->getSavedGame()->getBases()->empty() && !CoopSide::waitingForFirstXcomBase(_game->getSavedGame())) || (!separateWorld && noNonCoopBases && _game->getCoopMod()->getCoopGamemode() != 2 && _game->getCoopMod()->getCoopGamemode() != 3))
 	{
 		_game->getSavedGame()->setEnding(END_LOSE);
 	}

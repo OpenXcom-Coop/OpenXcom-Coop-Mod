@@ -11,8 +11,9 @@ namespace CoopSide
 
 namespace
 {
-// The one-world layout of each PvP game mode: [0] = game mode 2 (the host plays X-COM; on), [1] = game mode 3.
-bool g_pvpOneWorld[2] = { true, false };
+// The one-world layout of each PvP game mode: [0] = game mode 2 (the host plays X-COM), [1] = game mode 3 (the host
+// plays the aliens). Both are on.
+bool g_pvpOneWorld[2] = { true, true };
 }
 
 bool isPvpMode(int gamemode)
@@ -94,6 +95,12 @@ bool missionRolePlaysAliens(const SavedGame* save)
 		return thisMachinePlaysAliens(save);
 	const bool missionHost = connectionTCP::getHost();
 	return (mode == 2 && !missionHost) || (mode == 3 && missionHost);
+}
+
+bool waitingForFirstXcomBase(const SavedGame* save)
+{
+	return save && pvpOneWorld(save) && hostPlaysAliens(gamemode(save))
+		&& save->getMonthsPassed() == -1 && save->getBases()->empty();
 }
 
 }
