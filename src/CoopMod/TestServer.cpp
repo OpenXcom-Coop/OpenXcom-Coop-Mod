@@ -14491,8 +14491,9 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
 			const std::string sectionText = _game->getLanguage()->getString(a->section);
 			e["sectionText"] = sectionText;
 			Json::Value needs(Json::arrayValue);
-			for (const auto& r : a->_requires)
-				needs.append(r);
+			for (const RuleResearch* r : a->_requires)
+				if (r)
+					needs.append(r->getName());
 			e["requires"] = needs;
 		}
 		ids[idV.asString()] = e;
