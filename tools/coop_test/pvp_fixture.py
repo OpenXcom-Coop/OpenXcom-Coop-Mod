@@ -153,6 +153,24 @@ def start_pvp_campaign(host, client, port, alien_player="client"):
 
     Returns gamemode.  Both machines land on the geoscape.
     The alien-controlling player skips base placement (no_bases fix).
+    Runs start_pvp_campaign_steps to its end.
+    """
+    steps = start_pvp_campaign_steps(host, client, port, alien_player)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def start_pvp_campaign_steps(host, client, port, alien_player="client"):
+    """start_pvp_campaign as a generator, so a test can read or interrupt the start between its steps.
+
+    Yields, in order:
+      "started"  the host pressed START CAMPAIGN and the X-COM player's machine shows the base placement screen
+      "named"    the X-COM player placed and named its first base
+      "resumed"  the host pressed BEGIN / RESUME on its wait dialog
+    then waits for both machines on the geoscape and returns gamemode (StopIteration.value).
     """
     host.ok({"cmd": "open_new_game", "mode": "coop"})
     host.wait_for("difficulty", lambda: _has(host, "NewGameState"))
@@ -194,6 +212,7 @@ def start_pvp_campaign(host, client, port, alien_player="client"):
     # XCOM player places base via BuildNewBaseState.
     # The alien player (if host) enters COOP_DLG_WAIT_PLAYERS instead.
     xcom_gc.wait_for("XCOM base placement screen", lambda: _has(xcom_gc, "BuildNewBaseState") or None, timeout=60)
+    yield "started"
     if _has(xcom_gc, "BuildNewBaseState"):
         xcom_gc.wait_for(f"{alien_player} XCOM base placement",
                          lambda gc_=xcom_gc: _has(gc_, "BuildNewBaseState"))
@@ -207,10 +226,12 @@ def start_pvp_campaign(host, client, port, alien_player="client"):
     else:
         # Can't place base (no_bases). Fall through to session-up.
         pass
+    yield "named"
 
     # ---- host clicks BEGIN to release both machines to the geoscape ----
     # Press BEGIN only once a player could (the 60 / 62 dialog shows its button): a press while it is hidden is refused.
     session.press_back_when_shown(host, "host BEGIN", codes=(60, 62))
+    yield "resumed"
 
     time.sleep(2)
     if _has(alien_gc if alien_player == "client" else host, "BuildNewBaseState"):
