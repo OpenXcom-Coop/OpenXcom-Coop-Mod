@@ -44,7 +44,8 @@ Rows and cells (machine):
     no_bases_drop    host noBases false after the drop
     rejoin_after_merge client top GeoscapeState within REJOIN_S with XcomBase in its world
     month_zero_once, one_world as above after the last RESUME
-    no_local_month_zero client alien mission ids = the host's (a month zero on the client rolls other missions)
+    no_local_month_zero the host process ran month zero exactly once and the client process never (month_zero_runs);
+                     client alien mission ids = the host's
   custom_initial_base (key 53317): the client's options.cfg sets customInitialBase; the client names its base, places
     the lift and every start facility through the real screens and closes its base screens
     custom_merged    host XcomBase holds every facility (type, x, y) the client's base held when its base screens
@@ -134,6 +135,21 @@ def soldiers_at(gc, name=BASE):
 def missions(gc):
     r = q(gc, "separate_faction_mission_state")
     return sorted(m.get("id") for m in r.get("alienMissions") or []) if r.get("ok") else None
+
+
+def month_zero_runs(gc):
+    """How many times this process ran month zero, or None when the probe failed."""
+    return q(gc, "month_zero_runs").get("runs")
+
+
+def month_zero_runs_bad(host, client, hm, cm):
+    """(problems, record): the host process ran month zero exactly once, the client process never, and the client's
+    alien mission ids equal the host's."""
+    hr, cr = month_zero_runs(host), month_zero_runs(client)
+    bad = [] if hr == 1 else [f"host ran month zero {hr!r} times (want 1)"]
+    bad += [] if cr == 0 else [f"client ran month zero {cr!r} times (want 0)"]
+    bad += [] if hm and hm == cm else [f"client missions {cm} != host missions {hm}"]
+    return bad, {"hostRuns": hr, "clientRuns": cr, "hostMissions": hm, "clientMissions": cm}
 
 
 def date(g):
@@ -578,9 +594,10 @@ def row_client_drop_after_merge(row):
     if not done:
         raise RuntimeError(f"the host never got back to a clean geoscape (pressed {codes}, stack {stack(host)})")
     ev = after_resume_cells(row, merged, naming)
-    hm, cm = ev["hostMissions"], ev["clientMissions"]
-    row.check("no_local_month_zero", [] if hm and hm == cm else [f"client missions {cm} != host missions {hm}"],
-              f"client alien missions {cm} = the host's")
+    bad, mz = month_zero_runs_bad(host, c, ev["hostMissions"], ev["clientMissions"])
+    row.ev["monthZeroRuns"] = mz
+    row.check("no_local_month_zero", bad, f"host ran month zero {mz['hostRuns']} time, client {mz['clientRuns']}; "
+              f"client alien missions {mz['clientMissions']} = the host's")
 
 
 def states_of(gc):

@@ -311,6 +311,8 @@ public:
 	int harnessDanglingDogfights(bool pending) const;
 	/// coop test-harness: how many such dogfights handleDogfights() has met since the game started (every GeoscapeState).
 	static int harnessDanglingDogfightsSeen();
+	/// coop test-harness: how many times this process ran month zero (every GeoscapeState).
+	static int harnessMonthZeroRuns();
 	/// coop: the pointers a geoscape popup (UfoDetectedState, MissionDetectedState, TargetInfoState, InterceptState,
 	/// ConfirmDestinationState, MultipleTargetsState, UfoTrackerState, GeoscapeCraftState) holds; copied, never dereferenced. Returns
 	/// true when @a state is such a popup, even one that holds nothing.

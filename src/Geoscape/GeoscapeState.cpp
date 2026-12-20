@@ -200,6 +200,15 @@ struct CoopBaseDefense
 	std::string alienRace;
 };
 CoopBaseDefense g_coopBaseDefense;
+
+// coop (test-harness counter): how many times this process ran month zero (the first month's start in init()); read
+// by TestServer "month_zero_runs".
+int g_coopMonthZeroRuns = 0;
+}
+
+int GeoscapeState::harnessMonthZeroRuns()
+{
+	return g_coopMonthZeroRuns;
 }
 
 /**
@@ -1493,6 +1502,7 @@ void GeoscapeState::init()
 		// again while the host builds the base): only the host's finished world brings the first month
 		!CoopSharedStart::watchSitePick(_game))
 	{
+		++g_coopMonthZeroRuns;
 		_game->getSavedGame()->addMonth();
 		_game->getSavedGame()->increaseDaysPassed();
 		determineAlienMissions();

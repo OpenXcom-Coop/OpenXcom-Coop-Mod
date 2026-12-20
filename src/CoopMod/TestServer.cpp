@@ -14438,6 +14438,8 @@ bool TestServer::executeAlienGlobe16(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeHostAliens18(cmd, req, resp))
+		return true;
 	if (cmd != "alien_screens")
 		return false;
 	SavedGame* save = _game->getSavedGame();
@@ -14530,6 +14532,20 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
 	resp["startingSet"] = startingSet;
 	resp["ids"] = ids;
 	resp["techTree"] = techTree;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Month-zero probe (month_zero_runs): how many times this process ran month zero. executeAlienScreens17 tries it
+ * first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	(void)req;
+	if (cmd != "month_zero_runs")
+		return false;
+	resp["runs"] = GeoscapeState::harnessMonthZeroRuns();
 	resp["ok"] = true;
 	return true;
 }

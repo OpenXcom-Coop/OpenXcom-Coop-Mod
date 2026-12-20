@@ -28,16 +28,15 @@ Rows and cells:
     dialog the drop shows; relaunch, resume, the client joins, the host presses through
     month_zero_on_host  host monthsPassed 0; funds = the file's funds minus XcomBase's month-zero charge, once
     client_month      client monthsPassed 0, campaignReplica true
-    missions_equal    client alien mission ids = the host's
+    missions_equal    the relaunched host process ran month zero exactly once and the client process never
+                      (month_zero_runs); client alien mission ids = the host's
     checksum_equal    world checksums equal within CHECKSUM_S
-    no_local_month_zero  client alien mission ids = the host's after the client's adoption (a month zero on the
-                      client rolls other missions)
+    no_local_month_zero  as missions_equal, read again after the checksum wait
   ironman_start (key 53325): ironman host
     ironman_lists     the host pushed ListSaveState exactly IRONMAN_LISTS times, the client never; the host's save
                       folder holds the campaign's files and _autogeo_.asav only
     month_zero_once   as above
-  month_zero_event (only with OXC_ROSIGMA_MOD set; otherwise the row prints NOT RUN and has no cell)
-    month_zero_event  ROSIGMA's month-zero choice window shows on the X-COM client only
+ROSIGMA's month-zero window is checked in test_pvp_host_aliens_rosigma.py (local only: it needs the mods).
 
 One PASS / FAIL line per cell, one EVIDENCE line per row; every row runs after a failure, and a cell whose
 precondition was not reached FAILs "blocked: <why>". No skip path. Exit 0 only when every cell passes, else 2.
@@ -59,8 +58,7 @@ import session  # noqa: E402
 import test_pvp_host_aliens_start as HA  # noqa: E402
 
 KEYS = {"save_quit_before_placement": ("53319", "53320"), "crash_before_placement": ("53321", "53322"),
-        "merged_then_save_quit": ("53323", "53324"), "ironman_start": ("53325", "53326"),
-        "month_zero_event": ("53327", "53328")}
+        "merged_then_save_quit": ("53323", "53324"), "ironman_start": ("53325", "53326")}
 SAVE = "host_aliens_start"
 AUTOSAVE = "_autogeo_.asav"
 IRONMAN_NAME, IRONMAN_LISTS = "IronAliens", 2
@@ -302,14 +300,17 @@ def row_merged_then_save_quit(row):
               ([] if cs["campaignReplica"] is True else [f"client campaignReplica {cs['campaignReplica']!r}"]),
               "client month 0, a replica")
     hm, cm = HA.missions(host), HA.missions(client)
-    row.check("missions_equal", [] if hm and hm == cm else [f"client missions {cm} != host missions {hm}"],
-              f"alien missions {hm} on both")
+    bad, mz = HA.month_zero_runs_bad(host, client, hm, cm)
+    row.ev["monthZeroRuns"] = mz
+    row.check("missions_equal", bad, f"host ran month zero {mz['hostRuns']} time, client {mz['clientRuns']}; alien "
+              f"missions {hm} on both")
     same, s = wait(lambda: HA.checksum(host) == HA.checksum(client) and HA.checksum(host) != {}, HA.CHECKSUM_S, 0.5)
     row.check("checksum_equal", [] if same else [f"world checksums differ after {HA.CHECKSUM_S} s"],
               f"world checksums equal after {s} s")
-    cm2 = HA.missions(client)
-    row.check("no_local_month_zero", [] if hm and hm == cm2 else [f"client missions {cm2} != host missions {hm}"],
-              "no month zero of the client's own")
+    bad, mz = HA.month_zero_runs_bad(host, client, hm, HA.missions(client))
+    row.ev["monthZeroRunsLater"] = mz
+    row.check("no_local_month_zero", bad, f"host ran month zero {mz['hostRuns']} time, client {mz['clientRuns']}: no "
+              "month zero of the client's own")
 
 
 def ironman_start_steps(row, key):
@@ -383,10 +384,6 @@ def row_ironman_start(row):
               f"missions {ev['missions']}")
 
 
-def row_month_zero_event(row):
-    row.cell("month_zero_event", False, "blocked: the ROSIGMA month-zero window drive is not written in this file")
-
-
 ROWS = {
     "save_quit_before_placement": (row_save_quit_before_placement,
                                    ["sq_file", "sq_menu", "resume_placement_client", "resume_placement_host",
@@ -399,13 +396,7 @@ ROWS = {
                                "no_local_month_zero"]),
     "ironman_start": (row_ironman_start, ["ironman_lists", "month_zero_once"]),
 }
-if os.environ.get("OXC_ROSIGMA_MOD"):
-    ROWS["month_zero_event"] = (row_month_zero_event, ["month_zero_event"])
 
 
 if __name__ == "__main__":
-    wanted = sys.argv[1:] or list(ROWS)
-    if not os.environ.get("OXC_ROSIGMA_MOD"):
-        print("NOT RUN month_zero_event: OXC_ROSIGMA_MOD unset", flush=True)
-        wanted = [w for w in wanted if w != "month_zero_event"]
-    HA.run_rows(ROWS, wanted, "host plays the aliens: saves made during the start")
+    HA.run_rows(ROWS, sys.argv[1:] or list(ROWS), "host plays the aliens: saves made during the start")
