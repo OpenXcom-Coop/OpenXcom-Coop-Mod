@@ -17,11 +17,12 @@ deterministically):
     client desync-freezes. The client therefore registers the actor at
     admission, when the host's ack arrives (connectionTCP.cpp).
 
-The restate-mismatch log line names the walk chain's actionId: without it a
-STALE chain from a previous action reads as a matching one ("does not match
-the 2 step ev(s) this machine applied" for a walk that applied none of its
-own). The chain is only reset inside the `walk_step` applier, which a
-zero-step walk never reaches.
+The client's walk chain is reset inside the `walk_step` applier, which a
+zero-step walk never reaches, so the completion restate used to be checked
+against the PREVIOUS walk's steps and logged a false "walk restate ... does not
+match" ERROR. The restate applier now opens the zero-step walk's own empty
+chain first; each phase asserts the client's lastWalk names the host's walk
+and reports agreesWithSteps true.
 
 HOW A ZERO-STEP WALK IS PRODUCED HERE - deterministically, with a test hook,
 and why the hook is needed. `battle_halt_walk` cannot do it: it is consumed in
@@ -97,6 +98,13 @@ def assert_final_landed(host, client, actor_id, tag):
         f"the host on {mism}. No `bt_ev` carried the actor for this action, so the "
         "client could not resolve bt_action_end's `final` and silently dropped it "
         "(connectionTCP.cpp:5717-5729)")
+    hw, cw = W.last_walk(host), W.last_walk(client)
+    cr = cw.get("restate") or {}
+    assert cw.get("actionId") == hw.get("actionId") and cr.get("agreesWithSteps") is True, (
+        f"{tag}: the client checked the zero-step walk's completion restate against walk "
+        f"{cw.get('actionId')} (host walk {hw.get('actionId')}), agreesWithSteps="
+        f"{cr.get('agreesWithSteps')} (want the host's walk and true: this walk applied no step on "
+        "the client, so its empty restate path agrees)")
     assert battle_frozen(host) is False, f"{tag}: the HOST is desync-frozen"
     assert battle_frozen(client) is False, (
         f"{tag}: the CLIENT is desync-frozen - the post-apply hash compare FAILED "

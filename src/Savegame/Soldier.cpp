@@ -190,6 +190,7 @@ void Soldier::load(const YAML::YamlNodeReader& node, const Mod *mod, SavedGame *
 	reader.tryRead("ownerplayerid", _ownerPlayerId);
 
 	reader.tryRead("callsign", _callsign);
+	reader.tryRead("voiceSetID", _voiceSetType);
 	reader.tryRead("nationality", _nationality);
 	if (soldierTemplate)
 	{
@@ -333,6 +334,8 @@ void Soldier::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) cons
 
 	if (!_callsign.empty())
 		writer.write("callsign", _callsign);
+	if (!_voiceSetType.empty())
+		writer.write("voiceSetID", _voiceSetType);
 	writer.write("nationality", _nationality);
 	writer.write("initialStats", _initialStats);
 	writer.write("currentStats", _currentStats);
@@ -392,8 +395,11 @@ void Soldier::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) cons
 		writer.write("personalEquipmentArmor", _personalEquipmentArmor->getType());
 	if (_death != 0)
 		 _death->save(writer["death"]);
-	if (Options::soldierDiaries && (!_diary->getMissionIdList().empty() || !_diary->getSoldierCommendations()->empty() || _diary->getMonthsService() > 0))
+	if (Options::soldierDiaries &&
+		(!_diary->getMissionIdList().empty() || !_diary->getSoldierCommendations()->empty() || _diary->getMonthsService() > 0 || _diary->getUfosShotDown() > 0))
+	{
 		_diary->save(writer["diary"]);
+	}
 	if (_corpseRecovered)
 		writer.write("corpseRecovered", _corpseRecovered);
 	if (!_previousTransformations.empty())
@@ -412,17 +418,18 @@ void Soldier::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) cons
  */
 std::string Soldier::getName(bool statstring, unsigned int maxLength) const
 {
-	if (statstring && !_statString.empty())
+	if (statstring && (!_statString.empty() || !_rules->getPrefix().empty()))
 	{
 		auto nameCodePointLength = Unicode::codePointLengthUTF8(_name);
 		auto statCodePointLength = Unicode::codePointLengthUTF8(_statString);
+		statCodePointLength += _rules->getPrefix().empty() ? 0 : Unicode::codePointLengthUTF8(_rules->getPrefix());
 		if (nameCodePointLength + statCodePointLength > maxLength)
 		{
-			return Unicode::codePointSubstrUTF8(_name, 0, maxLength - statCodePointLength) + "/" + _statString;
+			return _rules->getPrefix() + Unicode::codePointSubstrUTF8(_name, 0, maxLength - statCodePointLength) + (_statString.empty() ? "" : "/") + _statString;
 		}
 		else
 		{
-			return _name + "/" + _statString;
+			return _rules->getPrefix() + _name + (_statString.empty() ? "" : "/") + _statString;
 		}
 	}
 	else
@@ -1723,11 +1730,11 @@ void Soldier::calcStatString(const std::vector<StatString *> &statStrings, bool 
 {
 	if (_rules->getStatStrings().empty())
 	{
-		_statString = StatString::calcStatString(_currentStats, statStrings, psiStrengthEval, _psiTraining);
+		_statString = StatString::calcStatStringWorker(_currentStats, (int)_rank, statStrings, psiStrengthEval, _psiTraining);
 	}
 	else
 	{
-		_statString = StatString::calcStatString(_currentStats, _rules->getStatStrings(), psiStrengthEval, _psiTraining);
+		_statString = StatString::calcStatStringWorker(_currentStats, (int)_rank, _rules->getStatStrings(), psiStrengthEval, _psiTraining);
 	}
 }
 
@@ -2029,6 +2036,12 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 			_rank = RANK_ROOKIE;
 		}
 
+		// reset soldier voice set, if needed
+		if (transformationRule->getResetVoice())
+		{
+			_voiceSetType = "";
+		}
+
 		// change stats
 		_currentStats += calculateStatChanges(mod, transformationRule, sourceSoldier, 0, sourceSoldierType);
 
@@ -2085,9 +2098,9 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 				const auto* rtRule = mod->getSoldierTransformation(remove_transf, false);
 				if (rtRule)
 				{
-					if (!Mod::isEmptyRuleName(rtRule->getSoldierBonusType()))
+					if (rtRule->getSoldierBonus())
 					{
-						auto it2 = _transformationBonuses.find(rtRule->getSoldierBonusType());
+						auto it2 = _transformationBonuses.find(rtRule->getSoldierBonus()->getName());
 						if (it2 != _transformationBonuses.end())
 						{
 							if (it2->second > count)
@@ -2096,7 +2109,7 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 							}
 							else
 							{
-								_transformationBonuses.erase(rtRule->getSoldierBonusType());
+								_transformationBonuses.erase(rtRule->getSoldierBonus()->getName());
 							}
 						}
 					}
@@ -2124,16 +2137,16 @@ void Soldier::transform(const Mod *mod, RuleSoldierTransformation *transformatio
 	}
 
 	// Award a soldier bonus, if defined
-	if (!Mod::isEmptyRuleName(transformationRule->getSoldierBonusType()))
+	if (transformationRule->getSoldierBonus())
 	{
-		auto it2 = _transformationBonuses.find(transformationRule->getSoldierBonusType());
+		auto it2 = _transformationBonuses.find(transformationRule->getSoldierBonus()->getName());
 		if (it2 != _transformationBonuses.end())
 		{
 			it2->second += 1;
 		}
 		else
 		{
-			_transformationBonuses[transformationRule->getSoldierBonusType()] = 1;
+			_transformationBonuses[transformationRule->getSoldierBonus()->getName()] = 1;
 		}
 	}
 }

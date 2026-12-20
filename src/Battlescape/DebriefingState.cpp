@@ -1546,7 +1546,6 @@ void DebriefingState::prepareDebriefing()
 		UnitStatus status = bunit->getStatus();
 		UnitFaction faction = bunit->getFaction();
 		UnitFaction oldFaction = bunit->getOriginalFaction();
-		int value = bunit->getValue();
 		Soldier *soldier = save->getSoldier(bunit->getId());
 
 		if (!bunit->getTile())
@@ -1576,13 +1575,13 @@ void DebriefingState::prepareDebriefing()
 		{ // so this is a dead unit
 			if (oldFaction == FACTION_HOSTILE && bunit->killedBy() == FACTION_PLAYER)
 			{
-				addStat("STR_ALIENS_KILLED", 1, value);
+				addStat("STR_ALIENS_KILLED", 1, bunit->getValueKilled());
 			}
 			else if (oldFaction == FACTION_PLAYER)
 			{
 				if (soldier != 0)
 				{
-					addStat("STR_XCOM_OPERATIVES_KILLED", 1, -value);
+					addStat("STR_XCOM_OPERATIVES_KILLED", 1, -bunit->getValueKilled());
 					bunit->updateGeoscapeStats(soldier);
 
 					// starting conditions: recover armor backup
@@ -1602,7 +1601,7 @@ void DebriefingState::prepareDebriefing()
 				}
 				else
 				{ // non soldier player = tank
-					addStat("STR_TANKS_DESTROYED", 1, -value);
+					addStat("STR_TANKS_DESTROYED", 1, -bunit->getValueKilled());
 					save->increaseVehiclesLost();
 				}
 			}
@@ -1612,14 +1611,14 @@ void DebriefingState::prepareDebriefing()
 				{
 					if (!bunit->isCosmetic())
 					{
-						addStat("STR_CIVILIANS_KILLED_BY_XCOM_OPERATIVES", 1, -bunit->getValue() - (2 * (bunit->getValue() / 3)));
+						addStat("STR_CIVILIANS_KILLED_BY_XCOM_OPERATIVES", 1, -bunit->getValueCivilianKilledByXcom());
 					}
 				}
 				else // if civilians happen to kill themselves XCOM shouldn't get penalty for it
 				{
 					if (!bunit->isCosmetic())
 					{
-						addStat("STR_CIVILIANS_KILLED_BY_ALIENS", 1, -bunit->getValue());
+						addStat("STR_CIVILIANS_KILLED_BY_ALIENS", 1, -bunit->getValueCivilian());
 					}
 				}
 			}
@@ -1681,7 +1680,7 @@ void DebriefingState::prepareDebriefing()
 				}
 				else
 				{ // so game is aborted and unit is not on exit area
-					addStat("STR_XCOM_OPERATIVES_MISSING_IN_ACTION", 1, -value);
+					addStat("STR_XCOM_OPERATIVES_MISSING_IN_ACTION", 1, -bunit->getValueKilled());
 					playersSurvived--;
 					if (soldier != 0)
 					{
@@ -1739,23 +1738,26 @@ void DebriefingState::prepareDebriefing()
 					}
 				}
 			}
-			else if (oldFaction == FACTION_NEUTRAL && !ignoreLivingCivilians)
+			else if (oldFaction == FACTION_NEUTRAL)
 			{
 				// if mission fails, all civilians die
 				if ((aborted && !success) || playersSurvived == 0)
 				{
-					if (!bunit->isResummonedFakeCivilian() && !bunit->isCosmetic())
+					if (!bunit->isResummonedFakeCivilian() && !bunit->isCosmetic() && !ignoreLivingCivilians)
 					{
-						addStat("STR_CIVILIANS_KILLED_BY_ALIENS", 1, -bunit->getValue());
+						addStat("STR_CIVILIANS_KILLED_BY_ALIENS", 1, -bunit->getValueCivilian());
 					}
 				}
 				else
 				{
-					if (!bunit->isResummonedFakeCivilian() && !bunit->isCosmetic())
+					if (!bunit->isResummonedFakeCivilian() && !bunit->isCosmetic() && !ignoreLivingCivilians)
 					{
-						addStat("STR_CIVILIANS_SAVED", 1, bunit->getValue());
+						addStat("STR_CIVILIANS_SAVED", 1, bunit->getValueCivilian());
 					}
-					recoverCivilian(bunit, base, craft);
+					if (!ignoreLivingCivilians || bunit->isResummonedFakeCivilian())
+					{
+						recoverCivilian(bunit, base, craft);
+					}
 				}
 			}
 		}
@@ -2718,6 +2720,25 @@ void DebriefingState::recoverCivilian(BattleUnit *from, Base *base, Craft* craft
 			{
 				s->genName();
 			}
+			// coop: the soldier belongs to a player from the start. Left unowned (999), no player's roster shows it, and
+			// the client later binds it to a player on its own copy only (a world load, and in Separate also an applied
+			// command), so the two machines disagree on its owner and the host refuses changes to it.
+			// Shared: the seat its id gives, the split a loaded world gives (SavedGame::migrateSharedSoldierOwnership).
+			// Separate: the seat of the base it is sent to, as for a spawned soldier (SeparateEcon::spawnedSoldiers) and
+			// the binding a loaded world gives (connectionTCP::refreshSeparateBaseOwnership).
+			if (_game->getCoopMod()->isSharedCampaign())
+			{
+				s->setOwnerPlayerId(s->getId() % 2);
+			}
+			else if (_game->getCoopMod()->isSeparateCampaign() && !base->getOwnerPlayerName().empty())
+			{
+				const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
+				auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
+				if (seat != players.end())
+				{
+					s->setOwnerPlayerId((int)(seat - players.begin()));
+				}
+			}
 			t->setSoldier(s);
 			base->getTransfers()->push_back(t);
 		}
@@ -2848,16 +2869,16 @@ void DebriefingState::recoverAlien(BattleUnit *from, Base *base, Craft* craft)
 		if (research != 0 && !_game->getSavedGame()->isResearched(research))
 		{
 			// more points if it's not researched
-			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, from->getValue() * 2);
+			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, from->getValueCaptured());
 		}
 		else if (_game->getMod()->getGiveScoreAlsoForResearchedArtifacts())
 		{
-			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, from->getValue() * 2);
+			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, from->getValueCaptured());
 		}
 		else
 		{
 			// 10 points for recovery
-			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, 10);
+			addStat(surrendered ? "STR_LIVE_ALIENS_SURRENDERED" : "STR_LIVE_ALIENS_RECOVERED", 1, from->getValueCapturedResearched());
 		}
 
 		addItemsToBaseStores(ruleLiveAlienItem, base, 1, false);

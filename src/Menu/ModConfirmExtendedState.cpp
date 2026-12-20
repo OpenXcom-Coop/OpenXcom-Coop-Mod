@@ -60,7 +60,9 @@ namespace OpenXcom
 
 		_btnYes->setText(tr("STR_YES"));
 		_btnYes->onMouseClick((ActionHandler)&ModConfirmExtendedState::btnYesClick);
-		if (!modInfo->isEngineOk())
+		// A base game that only asks for a newer OXCE than this one still loads at startup (isModNotValid
+		// skips base games), so the player may enable it after this warning. Any other engine stays refused.
+		if (!modInfo->isEngineOk() && !(_isMaster && modInfo->getRequiredExtendedEngine() == OPENXCOM_VERSION_ENGINE))
 		{
 			_btnYes->setVisible(false);
 		}

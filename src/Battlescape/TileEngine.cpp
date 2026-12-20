@@ -1469,6 +1469,13 @@ inline bool TileEngine::inEventVisibilitySector(const Position &toCheck) const
 */
 bool TileEngine::calculateUnitsInFOV(BattleUnit* unit, const Position eventPos, const int eventRadius)
 {
+	// coop: the host decides unit sight. A co-op client computes none: each unit's `visible` flag and its seen and
+	// spotted-this-turn lists arrive in the host's delta (CoopDelta) and are checked by the `sight` hash bucket. The
+	// tile half has the same gate in calculateTilesInFOV below. Single player and the host run vanilla unchanged.
+	if (isCoopBattle() && !coopBattleAuthority().hostSim)
+	{
+		return false;
+	}
 	size_t oldNumVisibleUnits = unit->getUnitsSpottedThisTurn().size();
 	bool useTurretDirection = false;
 	if (Options::strafe && (unit->getTurretType() > -1)) {
@@ -1598,8 +1605,8 @@ void TileEngine::calculateTilesInFOV(BattleUnit *unit, const Position eventPos, 
 	// updateSoldierInfo(checkFOV), and CoopDisplayQueue::onApplied's targeted
 	// per-unit refresh. Placed AFTER the isOut() branch above so that branch's
 	// vanilla clearVisibleTiles() bookkeeping still runs unchanged.
-	// calculateUnitsInFOV (unit visibility) is untouched - per-unit `visible`
-	// stays machine-local and is excluded from saveBlob. Permissive outside a
+	// calculateUnitsInFOV (unit visibility) has the same gate: the host's sight
+	// rides the delta. Permissive outside a
 	// coop battle and on the host sim, so single-player is bit-identical.
 	if (isCoopBattle() && !coopBattleAuthority().hostSim)
 	{
@@ -4897,6 +4904,7 @@ int TileEngine::meleeAttackCalculate(BattleActionAttack::ReadOnly attack, const 
 	BattleActionType type = attack.type;
 	auto* attacker = attack.attacker;
 	auto* weapon = attack.weapon_item;
+	int isSameFaction = (attacker->getFaction() == victim->getFaction()) ? 1 : 0;
 
 	auto rng = RNG::globalRandomState().subSequence();
 
@@ -4906,7 +4914,7 @@ int TileEngine::meleeAttackCalculate(BattleActionAttack::ReadOnly attack, const 
 	meleeAttackResult = ModScript::scriptFunc1<ModScript::TryMeleeAttackItem>(
 		weapon->getRules(),
 		meleeAttackResult,
-		weapon, attacker, victim, attack.skill_rules, attackStrength, defenseStrength, type, &rng, arc, defenseStrengthPenalty,
+		weapon, attacker, victim, isSameFaction, attack.skill_rules, attackStrength, defenseStrength, type, &rng, arc, defenseStrengthPenalty,
 		_save
 	);
 

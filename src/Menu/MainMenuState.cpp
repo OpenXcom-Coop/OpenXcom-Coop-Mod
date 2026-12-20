@@ -45,7 +45,7 @@ namespace OpenXcom
 
 /**
  * Dropdown shown under the main menu's New Game button: the campaign is
- * permanently Solo or Co-op from creation (flow-redesign D1). File-local so
+ * permanently Solo or Co-op from creation. File-local so
  * no new translation unit is needed.
  */
 class NewGameModeState : public State
@@ -93,7 +93,7 @@ public:
 
 		// Literal button text matches the fork's coop-UI convention (no STR_COOP
 		// translation keys exist); SHARED = one shared host-authoritative world and is
-		// listed FIRST, SEPARATE = the older mirrored-economies model (PRD-J01).
+		// listed FIRST, SEPARATE = the older mirrored-economies model.
 		_btnSolo->setText("Solo");
 		_btnSolo->onMouseClick((ActionHandler)&NewGameModeState::btnSoloClick);
 		_btnCoopShared->setText("Co-op (Shared)");

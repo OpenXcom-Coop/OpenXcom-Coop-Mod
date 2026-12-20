@@ -550,8 +550,8 @@ bool coopUnitVisibleHere(const BattleUnit* u);
 /// coop (the PvP model's per-side fog): does
 /// @a faction's side see @a u now? FACTION_HOSTILE only, while a human seat commands it (gm2 / gm3): on the HOST the
 /// union of that side's live units' own visible lists (vanilla's TileEngine::calculateUnitsInFOV keeps them there); on
-/// a CLIENT the list the host's last envelope carried as `seen` (CoopEmit::sendEv), its own lists until the first
-/// one arrives. False for every other faction and outside an active co-op battle. PRESENTATION-ONLY (coopUnitVisibleHere()'s
+/// a CLIENT the list the host's last envelope carried as `seen` (CoopEmit::sendEv), the host-sent lists (the delta)
+/// until the first one arrives. False for every other faction and outside an active co-op battle. PRESENTATION-ONLY (coopUnitVisibleHere()'s
 /// non-player branch and coopHumanKnowsTarget() read it): never a sim, serializer or hash read; in no hash
 /// bucket.
 bool coopSideSeesUnit(int faction, const BattleUnit* u);
@@ -595,7 +595,16 @@ bool coopHiddenMovementActorTerm(const SavedBattleGame* s);
 /// coopBlockWalkArm()'s existing refusal sites so the SAME presenter branch
 /// covers every command-gate refusal in the game. Defined in
 /// connectionTCP.cpp beside coopMayCommand().
+/// It shows STR_COOP_DENY_READY_WAIT instead when this machine's pressed END
+/// TURN (parallel mode, CoopEndTurn::localSeatReadied()) is the failing term.
 bool coopRefuseIfNotMayCommand(const BattleUnit* u, const SavedBattleGame* s);
+
+/// coop: true when this machine's pressed END TURN (parallel mode) is the sole
+/// reason coopMayCommand(u, s) fails; then it shows STR_COOP_DENY_READY_WAIT
+/// through CoopBattleUi::showDeny("ready_wait") and bumps the
+/// coopLocalExecutionBlocks() counter. False (and silent) in every other case,
+/// so a site that refuses other cases silently or with another text keeps that.
+bool coopRefuseIfReadied(const BattleUnit* u, const SavedBattleGame* s);
 
 /// coop selection-cycle predicate: the CoopMod half of the
 /// SavedBattleGame::selectPlayerUnit() filter call (ONE guarded filter call
@@ -946,9 +955,6 @@ bool coopResearchSeparate(Game* game);
 /// list is stored for the seat, it is the live world's answer - unchanged.
 /// Otherwise vanilla's own function on the seat's research-only world.
 bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleResearch*>& req);
-/// the same routing around vanilla's string-list overload
-/// (the psi-strength lines pass Mod::getPsiRequirements(), a name list).
-bool coopSeatIsResearched(Game* game, int seat, const std::vector<std::string>& req);
 
 /// coop: the same routing around vanilla
 /// SavedGame::isManaUnlocked(@a mod) (@a mod = the Mod* the vanilla site
@@ -976,7 +982,6 @@ int coopSeatResearchUnknown(int seat);
 /// the host's admission (coopWeaponUseDeny); @a mod = the Mod* the vanilla
 /// site passes.
 bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<const RuleResearch*>& req);
-bool coopIsResearchedFor(Game* game, const BattleUnit* unit, const std::vector<std::string>& req);
 bool coopIsManaUnlockedFor(Game* game, const BattleUnit* unit, Mod* mod);
 
 /// coopSeatArticleAvailable() for

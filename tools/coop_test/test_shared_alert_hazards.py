@@ -1,4 +1,4 @@
-"""Two SHARED divergence hazards surfaced by the alert audit.
+"""Two SHARED divergence hazards in geoscape alerts.
 
 HAZARD 1 - alien-base discovery was rolled TWICE.
   `time1MonthCoop` is the one monthly handler that is NOT frozen on a replica, so the

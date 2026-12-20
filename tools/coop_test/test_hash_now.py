@@ -89,6 +89,13 @@ import session
 # separately below and do not depend on this count.
 REVEAL_SEQS_AT_T0 = 6
 
+# The battle's map seed, set before the battle is generated. The count above depends on the map: on about one
+# rolled map in twelve the host sends one more `sync` when the battle starts (seq 7). On the map where that was
+# traced, two soldiers saw an alien at entry and the sync carried that sight. Measured, the same on every boot
+# of a seed: seeds 1-10 and 12 give 6, seed 11 gives 7. Replacement rule: the lowest seed whose count at t=0
+# is REVEAL_SEQS_AT_T0 on three boots.
+MAP_SEED = 1
+
 
 def top_state(gc):
     st = [s.replace("class OpenXcom::", "") for s in session.states(gc)]
@@ -145,6 +152,7 @@ def main():
         assert top_state(host) == "NewBattleState", \
             f"host should land on the NEW BATTLE setup screen, stack={session.states(host)}"
 
+        host.ok({"cmd": "set_seed", "seed": MAP_SEED})
         host.ok({"cmd": "newbattle_ok"})
 
         # The coop blob snapshot and the battle_offer go out at PREPARE
@@ -267,10 +275,10 @@ def main():
 
         # --- joint determinism check: hash_now {full:true} equal on both machines ---
         host_h, client_h = session.assert_hash_clean(host, client, full=True, what="t=0 joint determinism")
-        # The sweep is ten buckets: the 7 BattleHashSet members + saveBlob +
-        # revealHostile + synced. assert_hash_clean has already proved the KEY
-        # SETS are identical on both machines, so naming revealHostile and synced
-        # here is what makes the count non-vacuous.
+        # The sweep is eleven buckets: the 7 BattleHashSet members + saveBlob +
+        # revealHostile + synced + sight. assert_hash_clean has already proved the KEY
+        # SETS are identical on both machines, so naming revealHostile, synced and
+        # sight here is what makes the count non-vacuous.
         assert "revealHostile" in host_h, (
             f"hash_now full did not carry the revealHostile bucket ({sorted(host_h)}) - "
             "the hostile reveal storage was unallocated, so hash_now omitted it")
@@ -280,12 +288,12 @@ def main():
         assert "itemIdCtr" in host_h and "itemIdCtr" in client_h, (
             f"itemIdCtr bucket missing from hash_now full: "
             f"host={sorted(host_h)} client={sorted(client_h)}")
-        assert len(host_h) == 10 and "synced" in host_h, (
-            f"hash_now full returned {len(host_h)} buckets, expected 10 ({sorted(host_h)}) - "
+        assert len(host_h) == 11 and "synced" in host_h and "sight" in host_h, (
+            f"hash_now full returned {len(host_h)} buckets, expected 11 ({sorted(host_h)}) - "
             "the bucket set changed under this test")
 
         print("PASS: hash_now full=true EQUAL on both machines at t=0 "
-              f"({len(host_h)}/10 buckets incl. revealHostile, saveBlob UNMASKED over binTiles)")
+              f"({len(host_h)}/11 buckets incl. revealHostile, saveBlob UNMASKED over binTiles)")
         print("HOST   h:", json.dumps(host_h, indent=2, sort_keys=True))
         print("CLIENT h:", json.dumps(client_h, indent=2, sort_keys=True))
 

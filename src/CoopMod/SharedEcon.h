@@ -51,11 +51,11 @@ class EquipmentLayoutItem;
 class ItemContainer;
 
 /**
- * PRD-J03: the generic SHARED economy command protocol.
+ * The generic SHARED economy command protocol.
  *
  * In a SHARED campaign there is a single host-authoritative world; clients hold
- * replicas. Every economy mutation (buy/sell/transfer/research/... - only "buy"
- * is wired here, the rest land in J05-J08) rides this protocol:
+ * replicas. Every economy mutation (buy/sell/transfer/research/... - "buy"
+ * is the reference command, the rest follow its shape) rides this protocol:
  *
  *   shared_cmd   client -> host   "please apply this mutation" (client mutates
  *                                 nothing locally)
@@ -77,7 +77,7 @@ class ItemContainer;
  *
  * Anti-if-chain: shared_* messages are NOT appended to the onTCPMessage if-chain.
  * A single early hook (onMessage) routes them here; per-command behavior lives in
- * this dispatch table. Later PRDs add registerCmd() entries only.
+ * this dispatch table. A new command adds a registerCmd() entry only.
  *
  * Threading: onMessage()/update()/submitLocalCmd() all run on the MAIN thread
  * (onTCPMessage is drained from updateCoopTask, which Game::run calls). The queues
@@ -121,7 +121,7 @@ using CmdApplier = std::function<void(Game* game, Json::Value& payload,
 /// Register (or overwrite) a command's validate + apply callbacks.
 void registerCmd(const std::string& cmd, CmdValidator validate, CmdApplier apply);
 
-// ---- PRD-J10: apply notification (live screen refresh) -----------------------
+// ---- Apply notification (live screen refresh) -----------------------
 // OXCE Basescape/Geoscape states snapshot the world in their constructors, so a
 // shared_apply landing while such a screen is open leaves it stale. There is ONE
 // listener (last-registered-wins, matching the "only the top State cares" rule);
@@ -155,7 +155,7 @@ Base* resolveBaseReference(Game* game, int baseId, int baseKey);
 int baseMoveTarget(Game* game, const Base* base);
 
 /**
- * PRD-J10 screen-refresh binding. A SHARED screen owns one of these, binds it in
+ * Screen-refresh binding. A SHARED screen owns one of these, binds it in
  * init() and polls consume() from think(): the listener only raises a flag, so the
  * screen rebuilds itself at a safe point in its own lifecycle rather than from
  * inside the protocol drain (where a pop+push would fight the deferred deletion of
@@ -163,7 +163,7 @@ int baseMoveTarget(Game* game, const Base* base);
  *
  * A screen that is not on top never gets think(), so a screen covered by a dialog
  * simply defers its rebuild until the dialog closes and init() runs again - that is
- * the PRD's "dialogs mid-command are exempt" rule, for free.
+ * the "dialogs mid-command are exempt" rule, for free.
  */
 class ScreenRefresh
 {
@@ -304,7 +304,7 @@ void onPeerLeft(int seat); // host - the seat (< 0: every other seat) leaves eve
 int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 	const Json::Value& payload, bool separateProtocol, int seat = -1);
 
-/// PRD-J10: THE single "the host rejected your command" dialog. Every J05-J08
+/// THE single "the host rejected your command" dialog. Every command
 /// failure path funnels here (the screens never pop their own): the host's
 /// machine-readable @a reason - an STR_ id where the vanilla rule had one, a bare
 /// sentence otherwise - is shown to the initiator, translated when the language
@@ -312,11 +312,11 @@ int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 void showFail(Game* game, const std::string& reason);
 
 /// Send a built protocol message to every connected peer. Transport is 1:1 today
-/// (PRD-J01 audit) so this degenerates to the single-peer send; N-player only
+/// so this degenerates to the single-peer send; N-player only
 /// changes this body.
 void broadcast(Game* game, const Json::Value& msg);
 
-// ---- PRD-J04: host simulation-result broadcasts ------------------------------
+// ---- Host simulation-result broadcasts ------------------------------
 // In SHARED only the host runs world simulation; replicas are frozen (their
 // timeXxx handlers early-return). Each host-only completion event is therefore
 // mirrored to replicas over the SAME registerCmd/shared_apply channel: the host
@@ -387,6 +387,11 @@ Json::Value productionFxMark(Game* game, Base* base);
 /// HOST, right after that step - sends prod_fx with everything the step changed at the base (new transfers
 /// and crafts as their own YAML); no-op on a null mark or when nothing changed.
 void hostProductionFx(Game* game, Base* base, const std::string& manufacture, const Json::Value& mark);
+/// HOST, right before the clock's craft and base defense upkeep (craft rearm and refuel, base defense rearm) - every
+/// base's stores; Json::nullValue unless this machine is a single-world host.
+Json::Value upkeepMark(Game* game);
+/// HOST, right after that upkeep - sends base_upkeep per base with the store change it made; no-op on a null mark.
+void hostUpkeep(Game* game, const Json::Value& mark);
 /// Manufacture units finished on the host (time1Hour): replica materializes the
 /// @a units this step made (items/crafts, stored, docked or shipped as the host
 /// did). When @a batchDone it also removes the Production (freeing engineers)
@@ -430,17 +435,17 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 /// REPLICA, from its geoscape think - applies every queued craft_lost whose craft no dogfight window holds.
 void flushLostCrafts(Game* game, GeoscapeState* gs);
 
-/// PRD-J07: a base was destroyed by retaliation on the host (it already removed
+/// A base was destroyed by retaliation on the host (it already removed
 /// the base in BaseDestroyedState). Mirror the removal to replicas (they erase the
 /// same base index + pop a popup). @a baseId = the destroyed base's index.
 void hostBaseDestroyed(Game* game, int baseId, const std::string& name, bool missiles = false);
 
-// ---- PRD-J08: shared craft command --------------------------------------------
+// ---- Shared craft command --------------------------------------------
 // Any player commands any craft; orders ride shared_cmd (craft_launch /
 // craft_retarget / craft_return / craft_patrol), the host validates the vanilla
 // fuel/crew/status rules against the authoritative world and applies in ARRIVAL
 // order (last-command-wins - a later order for the same craft simply overrides).
-// Dogfights are PRD-DF01 (shared/replicated): the J08 initiator model is gone -
+// Dogfights are shared and replicated: the old initiator model is gone -
 // the HOST simulates EVERY dogfight in its own DogfightState and both players open
 // a render-only replica fed by df_open (membership) + df_state (per-tick render;
 // the SNAP_DOGFIGHT conflation slot). The outcome the host mutates into its world
@@ -453,6 +458,12 @@ void submitCraftTarget(Game* game, Craft* craft, Target* target); // launch/reta
 void submitCraftPoint(Game* game, Craft* craft, double lon, double lat); // waypoint
 void submitCraftReturn(Game* game, Craft* craft);
 void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol);
+/// HOST - the craft's destination for the heartbeat craft snapshot; Json::nullValue when it has none.
+Json::Value craftDestJson(Game* game, const Craft* craft);
+/// REPLICA - sets the craft's destination to the host's (from craftDestJson): a dogfight's return to base, an arrival
+/// and an order all land here. A target not on this machine yet leaves the destination as it is, and so does a
+/// waypoint arrival, which patrol_prompt clears.
+void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest);
 /// SHARED, and SEPARATE (this player's own craft; the host refuses another player's) - no-op otherwise; called AFTER
 /// vanilla's local addPilot (CraftPilotSelectState); the host re-checks the seat and broadcasts the craft's pilot list
 /// (craft_pilots).
@@ -465,12 +476,12 @@ bool removeOwnCraftPilots(Game* game, Craft* craft);
 /// through the protocol (treat as host-owned -> vanilla local dogfight).
 int lastCraftOrderSeat(const Craft* craft);
 
-/// PRD-J09: assign/remove @a soldier to/from @a craft in the shared world (SHARED
+/// Assign/remove @a soldier to/from @a craft in the shared world (SHARED
 /// only - caller gates). @a onOff = desired final state (true = aboard). Submits
 /// craft_assign; mutates nothing locally (replica applies from shared_apply).
 void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff);
 
-/// PRD-J09 GAP-5: set the ABSOLUTE quantity of @a itemType loaded on @a craft in
+/// Set the ABSOLUTE quantity of @a itemType loaded on @a craft in
 /// the shared world (SHARED only - caller gates). Submits craft_equip; mutates
 /// nothing locally (host validates/clamps + broadcasts, replica applies). Items
 /// only here; an HWP's count goes through craftVehiclesMoved.
@@ -502,14 +513,14 @@ void submitDogfightWeaponDisabled(Game* game, Craft* craft, int slot);
 void submitCraftLoadout(Game* game, Craft* craft, const std::vector<std::string>& listed,
                         const ItemContainer& tmpl, bool onlyAdd);
 
-/// PRD-J09 GAP-5b: mount @a weaponType (empty = dismount) in weapon @a slot of
+/// Mount @a weaponType (empty = dismount) in weapon @a slot of
 /// @a craft in the shared world (SHARED only - caller gates). The launcher + loaded
 /// clips move against the host-authoritative base stores, so a replica must route
 /// this instead of doing it locally. Absolute end-state (which weapon in the slot),
 /// last-write-wins. Submits craft_rearm; mutates nothing locally.
 void submitCraftRearm(Game* game, Craft* craft, int slot, const std::string& weaponType);
 
-/// PRD-J09 GAP-5b: set @a soldier's armor to @a armorType in the shared world
+/// Set @a soldier's armor to @a armorType in the shared world
 /// (SHARED only - caller gates). The old armor's store item is returned + the new
 /// one consumed against the host-authoritative base stores, so a replica must
 /// route this instead of doing it locally. Absolute end-state (which armor the
@@ -581,6 +592,11 @@ std::vector<Soldier*> promotionSoldiers(Game* game, const Soldier* soldier);
 /// absolute end-state, last-write-wins (soldier_nationality).
 void submitSoldierNationality(Game* game, Base* base, Soldier* soldier);
 
+/// As submitSoldierNationality, for the base that holds @a soldier - no-op outside a co-op campaign; called AFTER
+/// SoldierVoiceState's local write; submits the soldier's current voice set as an absolute end-state,
+/// last-write-wins (soldier_voice).
+void submitSoldierVoice(Game* game, Soldier* soldier);
+
 /// SHARED and a real base only - no-op otherwise; called AFTER vanilla's local write
 /// (AllocatePsiTrainingState); submits the soldier's psi training as an absolute end-state. The host
 /// re-checks the psi-lab rules and broadcasts the flag both worlds hold (soldier_psi_training).
@@ -614,17 +630,17 @@ std::string serializeLayout(const std::vector<EquipmentLayoutItem*>& layout);
 /// Rebuilds layout entries from serializeLayout() text; unknown items are skipped.
 std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::string& text);
 
-// ---- PRD-DF01: shared/replicated dogfights -----------------------------------
+// ---- Shared/replicated dogfights -----------------------------------
 /// REPLICA: route a df_state frame set here (SNAP_DOGFIGHT conflation slot, a raw
 /// top-level message, not the shared_apply lane). Epoch-guarded + fanned to the
 /// matching render-only DogfightState windows. No-op on the host. (df_open rides
 /// the shared_apply lane via registerCmd and needs no public entry point.)
 void applyDogfightState(Game* game, const Json::Value& obj);
 
-// ---- PRD-J10: the landing broker (deferred from PRD-J09) --------------------
+// ---- The landing broker -------------------------------------------
 // The host runs the only geoscape simulation, so ConfirmLandingState pops on the
-// HOST even for a craft the CLIENT commanded - J09 shipped it that way and
-// flagged it. This is pure UX routing: battle authority does NOT move (the coop
+// HOST even for a craft the CLIENT commanded.
+// The broker is pure UX routing: battle authority does NOT move (the coop
 // battle is a lockstep parallel sim - both machines load the same "battlehost"
 // blob), only the question "do you want to land?" is re-addressed to the seat
 // that gave the order. Same shape as dogfight_start: host-origin broadcast, a
@@ -685,11 +701,14 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg = "",
                Base* base = nullptr, int craftId = -1,
                const std::vector<std::string>& names = {},
                const std::vector<int>& ids = {}, bool flag = false,
-               const Json::Value& rows = Json::Value(), const Json::Value& text = Json::Value());
+               const Json::Value& rows = Json::Value(), const Json::Value& text = Json::Value(),
+               const std::string& craftType = "");
 /// Co-op text a peer renders in ITS OWN language - a node {t: literal} (a
 /// player-typed or language-neutral string) or {k: key, a: [args]} = tr(k) with each arg (a node, or an integer)
 /// applied in order (vanilla's tr(...).arg(...) chain). hostAlert's @a text, when given, replaces @a msg on the replica.
-void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base = nullptr, int craftId = -1);
+/// @a craftType goes with @a craftId: craft ids count per type, so the replica needs both to find the craft.
+void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base = nullptr, int craftId = -1,
+                   const std::string& craftType = "");
 Json::Value textKey(const std::string& key, std::initializer_list<Json::Value> args = {});
 Json::Value textLiteral(const std::string& text);
 /// A target's name: a base or a custom name as a literal, else its default name's parts (a craft: STR_CRAFTNAME with its
@@ -730,16 +749,16 @@ void broadcastLandClose(Game* game, Craft* craft);
 /// @a yes = land; otherwise @a patrol picks "patrol here" over "return to base".
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 
-// ---- PRD-J04 detect + PRD-J10 repair: world checksum -------------------------
+// ---- Detect + repair: world checksum ---------------------------------
 // The host stamps a lightweight world checksum onto the periodic geoscape `time`
 // heartbeat; the replica compares it against its own world. Fields: funds (exact
 // value) + base / discovered-tech / total-item / soldier / transfer / production
-// counts (GAP-4 widened the original funds+bases+research triple so store, roster,
+// counts (wider than the original funds+bases+research triple so store, roster,
 // transfer and production drift can no longer hide). All are cheap O(bases)
 // aggregates, identical host/replica by construction.
-// J04 shipped log-only detection; J10 upgrades a mismatch to an AUTOMATIC repair:
+// Detection used to be log-only; a mismatch now triggers an AUTOMATIC repair:
 // the replica asks for a fresh world (shared_resync_request), the host re-streams
-// the authoritative world down the J02 bootstrap lane AND releases the client's
+// the authoritative world down the bootstrap lane AND releases the client's
 // resume hold, and the replica adopts it whole behind the existing wait dialog.
 //
 // Throttled: at most one auto-resync per RESYNC_COOLDOWN_MINUTES of GAME time. A
@@ -851,13 +870,18 @@ struct BattleHashSet
 	/// links, fuseEnabled, medikit, droppedOnAlienTurn, xcomProperty, tags;
 	/// battle objectivesDestroyed, moduleMap, bughuntMode, turn, side, tags.
 	std::uint64_t synced;
+	/// Unit sight, which the host alone computes in a co-op battle: per unit its
+	/// id, the `visible` flag, the ids of the units it sees and of the units it
+	/// spotted this turn, both lists in the unit's own order (the second player
+	/// copies the host's order).
+	std::uint64_t sight;
 };
 
 /// How many buckets a BattleHashSet holds.
-const int BATTLE_HASH_BUCKETS = 8;
+const int BATTLE_HASH_BUCKETS = 9;
 /// Wire/introspection name of bucket @a i (0..BATTLE_HASH_BUCKETS-1) - the
 /// same strings as the field names (terrain/fire/smoke/items/unitsCore/unitsStats/
-/// itemIdCtr/synced), used verbatim as the `h` JSON
+/// itemIdCtr/synced/sight), used verbatim as the `h` JSON
 /// object's keys.
 const char* battleHashBucketName(int i);
 /// Value of bucket @a i.
@@ -887,9 +911,17 @@ bool computeSaveBlobHash(SavedBattleGame* battle, std::uint64_t& out, std::strin
 Json::Value equipEndGearRecords(SavedBattleGame* save);
 int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& records);
 
+/// Logs the running game's report header (build, mods, options) and session (co-op role, mode, top
+/// screen, battle mission and turn) as one line each, whenever either changed since the last call.
+/// A crash report, written on the next launch, reads the crashed session's last lines from its
+/// log. Called on every screen push and pop (Game). Never throws.
+void noteReportContext(Game* game);
+
 /// Minimal desync diagnostic bundle - a zip with
-/// desync-info.json (bucket/expect/got/seq/kind + timestamp) and a best-
-/// effort tail of openxcom.log, written to
+/// desync-info.json (the header every report shares: schema, report, generated,
+/// build, active mods, option values and session, read from the running game; plus a
+/// `desync` object: bucket/expect/got/seq/kind/role) and a best-effort tail of
+/// openxcom.log, home folders and IP addresses scrubbed from every text member, written to
 /// <user folder>/desync-reports/desync-<timestamp>.zip. Small by design: this
 /// writer holds no GitHub-issue-prefill UI, crash-marker handling or forced-save
 /// capture. Best-effort:
@@ -900,10 +932,42 @@ int equipEndGearAdopt(Game* game, SavedBattleGame* save, const Json::Value& reco
 /// zip as saveBlob-client.yaml.
 /// coop: @a role ("client" | "host") names the machine in desync-info.json and the document member
 /// (`saveBlob-<role>.yaml`); a non-empty @a peerBundlePath (the host's copy of the second player's report path) rides
-/// desync-info.json as `peerBundlePath`. The defaults keep the second player's existing call unchanged.
+/// desync-info.json as `desync.peerBundlePath`. The defaults keep the second player's existing call unchanged.
+/// coop: a non-empty @a reportId (the desync's id, the same in both players' reports) rides desync-info.json as
+/// `desync.reportId`.
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string());
+	const std::string* saveBlobYaml = nullptr, const char* role = "client", const std::string& peerBundlePath = std::string(),
+	const std::string& reportId = std::string());
+
+/// coop: this machine's report of a campaign desync (issue #253): writes <user folder>/desync-reports/
+/// campaign-desync-<timestamp>.zip (desync-info.json with the battle report's header plus `desync.kind` "campaign",
+/// @a role, @a reportId and @a checksums; the log tail; this machine's campaign save as campaign-<role>.sav) and hands
+/// it to CoopReport: pending until the host's world is adopted (@a now < 0), raised at once as not repaired (0), or
+/// settled as repaired and raised once the geoscape is on top (> 0). False when no zip was written.
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now);
+
+/// coop: a screen's class name without its namespace ("GeoscapeState"), as reports name screens; empty for null.
+std::string reportScreenName(const State* state);
+
+/// coop: one screenshot of a bug report or feature request.
+struct FeedbackShot
+{
+	std::string screen; ///< the screen it shows
+	std::string taken;  ///< when it was taken, "YYYY-MM-DD HH:MM:SS" local time
+	std::string png;    ///< the PNG file's bytes
+};
+
+/// coop: the bundle of a bug report (@a kind "bug") or feature request ("feature"): a zip of feedback-info.json
+/// (the header every report shares, with `report` = @a kind and `session.screen` = @a screen, plus a `feedback`
+/// object listing each screenshot by the name the report's post gives it, screen-NN.png, with its screen and time),
+/// description.txt (the kind, @a contact, @a description and the screenshot list, as typed: not scrubbed) and the
+/// scrubbed openxcom.log tail. The screenshots themselves are not in the zip: the report sends them as images beside
+/// it. Returns the zip's bytes, empty on failure. Also writes it to
+/// <user folder>/feedback-reports/<kind>-<timestamp>.zip and deletes that kind's older zips there (best-effort: a
+/// failed write still returns the bytes). Never throws.
+std::string writeFeedbackBundle(const char* kind, const std::string& description, const std::string& contact,
+	const std::vector<FeedbackShot>& shots, const std::string& screen);
 
 /// writes @a text as <user folder>/desync-reports/
 /// desync-<timestamp>-<suffix> (the host's own `saveBlob` document for a
@@ -913,32 +977,33 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text);
 
 /// coop: next-launch crash reporter. The dying process only writes a
 /// marker (CrossPlatform::crashDump drops crash-pending.json next to the dump);
-/// these run at the NEXT launch, from the main-menu altitude, to offer a one-click
-/// bundle of the previous crash. All best-effort: a broken reporter must never
-/// block startup, so every failure logs and continues. Reuses the desync report's
-/// bundle plumbing (miniz heap zip writer, log tail reader, CoopDesyncNoticeState).
+/// these run at the NEXT launch, from the main-menu altitude. All best-effort: a
+/// broken reporter must never block startup, so every failure logs and continues.
+/// Reuses the desync report's bundle plumbing (miniz heap zip writer, log tail reader).
 ///
 /// Reads <user folder>/crash-pending.json and, if it names a dump + log that both
-/// still exist, pushes the consent dialog over the main menu. A missing, corrupt,
-/// or stale marker (its files gone) is deleted and ignored. Never throws.
+/// still exist, writes the crash report zip and hands it to CoopReport::raise (the
+/// report window, an upload or a corner notice, by the player's setting; issue #253).
+/// A missing, corrupt, or stale marker (its files gone) is deleted and ignored. Never throws.
 void maybeReportPreviousCrash(Game* game);
-/// BUNDLE handler: re-reads + validates the marker at @a markerPath, zips the dump,
-/// the openxcom.log tail and a system-info json into <user folder>/crash-reports/
-/// crash-<ts>.zip, deletes the marker, and raises the result notice (path + OPEN
-/// FOLDER + REPORT ON GITHUB). Returns false and KEEPS the marker on any failure.
+/// Re-reads + validates the marker at @a markerPath, zips the dump, the openxcom.log
+/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip,
+/// deletes the marker, and raises the report. Returns false and KEEPS the marker on any failure.
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath);
-/// NEVER (this crash) handler: delete the marker so this crash is never raised again.
+/// Deletes the marker so this crash is never raised again.
 void deleteCrashMarkerFile(const std::string& markerPath);
 /// Dual-source discovery: the crashed process already writes
 /// crash_<ts>_<seq>.{dmp,log} to <exe>/crashlogs (issue #124 VEH, the robust
 /// catch-all crashDump misses). maybeReportPreviousCrash also scans that dir for
-/// an unseen entry (per-user crash-seen.json ledger dedups). These are the
-/// crashlog-source handlers the consent dialog dispatches to.
+/// an unseen entry (per-user crash-seen.json ledger dedups) and bundles it with this.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath);
-/// NEVER on the classic marker: delete it + mark its paired VEH crashlog seen.
-void declineCrashMarker(const std::string& markerPath);
-/// NEVER on a crashlog: record its .dmp basename in the seen ledger (no zip).
+/// Records a crashlog's .dmp basename in the seen ledger.
 void markCrashlogSeenPath(const std::string& dmpPath);
+/// Called once at startup, before the new session's log replaces openxcom.log (Options::init).
+/// When a crash is waiting to be reported, moves openxcom.log (the crashed session's own log, on
+/// the first launch after the crash) to <user folder>/crash-session-<dump name>.log, where the
+/// crash report reads it, and deletes any other kept log. Never throws.
+void keepCrashedSessionLog();
 
 } // namespace SharedEcon
 

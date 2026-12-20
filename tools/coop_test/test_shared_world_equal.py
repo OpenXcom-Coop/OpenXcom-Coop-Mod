@@ -1,4 +1,4 @@
-"""PRD-J11: the shared world-equality helper itself, and what it can see.
+"""The shared world-equality helper itself, and what it can see.
 
 The helper (shared_fixture.assert_world_equal) is wired into every SHARED test's
 final state, so it has to be trustworthy in BOTH directions: it must pass on an

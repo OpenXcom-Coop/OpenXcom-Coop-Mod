@@ -1,8 +1,8 @@
-"""PRD-J09 GAP-1 - SHARED base defense uses the ownership control split.
+"""SHARED base defense uses the ownership control split.
 
 Base defense (an alien retaliation UFO reaching a base) is a SEPARATE geoscape
 entry point from the craft-landing flow: GeoscapeState::handleBaseDefense, NOT
-ConfirmLandingState. The J09 landing rework stamped the in-battle control split
+ConfirmLandingState. The landing flow stamped the in-battle control split
 from soldier ownership only on the ConfirmLandingState path; the base-defense
 path still took the SEPARATE two-world merge (CoopState(77)/sendCraft/
 loadWorld(111)), which in SHARED forces EVERY shared soldier to host control (its
@@ -29,7 +29,7 @@ battle), and aborting a base defense always LOSES that base
 (DebriefingState: target=="STR_BASE" + aborted -> _destroyBase). So we first
 build a SECOND shared base (via the real SHARED base_new flow): losing the
 attacked base then leaves a savable, non-game-over world, and both machines
-converge on it. The GAP-1 assertion (control split) is checked at battle entry,
+converge on it. The assertion (control split) is checked at battle entry,
 before any of this, so it stands on its own.
 
 Run:  python tools/coop_test/test_shared_base_defense.py
@@ -167,7 +167,7 @@ def main():
             f"host missionType={_battle(host)['missionType']} (expected STR_BASE_DEFENSE)"
         print("PASS entry: BOTH machines entered the SHARED base defense from the shared world")
 
-        # ==== THE GAP-1 ASSERTION: control split = ownership, on BOTH machines =
+        # ==== THE ASSERTION: control split = ownership, on BOTH machines =======
         for tag, gc in (("host", host), ("client", client)):
             dep = _deployed(gc)
             # no phantom/duplicate ids (the SEPARATE merge push_backs new soldiers)
@@ -219,7 +219,7 @@ def main():
             f"attacked base '{base0_name}' should be lost after the aborted base defense"
         print("PASS outcome: attacked base lost on both machines; the spare base survived")
 
-        # PRD-J11 shared final-state assertions: worlds identical + zero-disk.
+        # Shared final-state assertions: worlds identical + zero-disk.
         js.finish()
 
         print("TEST PASSED")

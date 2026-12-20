@@ -45,6 +45,8 @@ public:
 	void setPalette(const SDL_Color *colors, int firstcolor = 0, int ncolors = 256) override;
 	/// Sets the FpsCounter's color.
 	void setColor(Uint8 color) override;
+	/// Gets the FpsCounter's color.
+	Uint8 getColor() const;
 	/// Handles keyboard events.
 	void handle(Action *action);
 	/// Advances frame counter.

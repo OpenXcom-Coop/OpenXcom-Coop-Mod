@@ -1,9 +1,9 @@
-"""PRD-J10: open SHARED screens react to the other player's shared_apply.
+"""Open SHARED screens react to the other player's shared_apply.
 
 OXCE base screens snapshot the world in their CONSTRUCTORS (PurchaseState
 precomputes rows/prices/stock/funds, CraftSoldiersState precomputes the crew
 list). In a SHARED campaign a peer's shared_apply lands underneath an open screen
-and leaves it showing a world that no longer exists. J10 binds each SHARED screen
+and leaves it showing a world that no longer exists. The fix binds each SHARED screen
 to a single apply listener and rebuilds it.
 
 The assertions read CONSTRUCTOR-TIME caches (the FUNDS header text, the row's
@@ -88,7 +88,7 @@ def main():
     host, client = js.host, js.client
     try:
         # Seed an equal shared world: give_items mutates each machine directly
-        # (deterministic, no protocol), the established J05 scaffolding idiom.
+        # (deterministic, no protocol), the established scaffolding idiom.
         # The starting base already ships a couple of rifles, so work relative to
         # whatever is there rather than assuming an empty store.
         for gc in (host, client):
@@ -146,13 +146,13 @@ def main():
         # ================================================================
         # 2) STALE ORDER: the refresh discards an in-progress order, so to prove
         #    the HOST re-validates a stale one we must submit it past the screen.
-        #    Raw shared_cmd lane = the J07 tile-conflict idiom: it is the host
+        #    Raw shared_cmd lane = the tile-conflict idiom: it is the host
         #    validator, not the UI, that is the correctness guard.
         # ================================================================
         host.ok({"cmd": "shared_reset_stats"})
         client.ok({"cmd": "shared_reset_stats"})
         # Both machines: set_funds is per-machine scaffolding and funds are part of
-        # the world checksum, so a host-only value is a real desync that the J10
+        # the world checksum, so a host-only value is a real desync that the
         # auto-repair would fix by re-streaming the world - which replaces the
         # client's whole state stack and would take the open screens with it.
         for gc in (host, client):
@@ -239,7 +239,7 @@ def main():
         print(f"PASS host-side refresh: '{host_funds_text0}' -> '{h1['funds']}' "
               f"after the client's buy")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

@@ -292,12 +292,10 @@ bool coopTileSeenHere(const Tile* t);
 /// half is skipped, so no selection change can author shared fog. FALSE
 /// everywhere else, so SINGLE PLAYER IS BIT-IDENTICAL.
 ///
-/// It suppresses the TILE half only. The UNIT half (`calculateUnitsInFOV`)
-/// still runs, because the very next lines of updateSoldierInfo() paint the
-/// visible-unit indicator buttons from `getVisibleUnits()`; killing that too
-/// would be a visible co-op HUD regression.
-/// Per-unit `visible` is machine-local and excluded from saveBlob, so
-/// keeping it costs no hash coverage.
+/// It suppresses the TILE half only. The UNIT half (`calculateUnitsInFOV`) is
+/// a no-op on a co-op client (the host's sight rides the delta and the `sight`
+/// bucket checks it); the very next lines of updateSoldierInfo() paint the
+/// visible-unit indicator buttons from those host-sent `getVisibleUnits()`.
 bool coopSuppressSelectionTileFov();
 
 /// Hook 2 - the explicit ACTING-UNIT recalc that replaces what the

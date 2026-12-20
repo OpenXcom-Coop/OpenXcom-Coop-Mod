@@ -1,10 +1,10 @@
-"""PRD-DF03 (shared/replicated dogfights): up to 4 concurrent interceptions hold
+"""Shared dogfights: up to 4 concurrent interceptions hold
 the SAME membership set on both machines, and an HK interrupt-all-and-restart
 reshuffle converges both to the new set ATOMICALLY - the membership epoch advances
 in lock-step, no stale window survives, and no old-epoch df_state is applied after
 the reshuffle.
 
-Membership + the epoch guard (README locked decision #4): every membership change
+Membership + the epoch guard: every membership change
 emits a full-set df_open with a monotonically increasing epoch; df_state frames
 carry that epoch and a replica drops any frame that predates its current epoch. That
 guard exists precisely for the HK reshuffle: when a hunter-killer engages, the
@@ -18,7 +18,7 @@ Sequence:
   * 4 armed Avengers + 4 slow scouts clustered near the base (within HK escort
     range); the CLIENT commands each Avenger to intercept a distinct scout -> 4
     concurrent regular dogfights, one membership set on both machines (epoch E1);
-  * per-(craft,ufo) command targeting (the DF03 harness addition): drive ONE fight
+  * per-(craft,ufo) command targeting: drive ONE fight
     aggressive by (craft,ufo) and confirm only that pair changes on both machines;
   * seed an HK scout on the host at craft #1 and make it HUNT craft #1
     (set_ufo_hunt) -> the interrupt-all-and-restart fires; the 4 scout fights are
@@ -233,7 +233,7 @@ def main():
                 break
             time.sleep(0.2)
         assert landed, (
-            "PRD-DF03 FAILED: the HK reshuffle did not converge on both machines "
+            "FAILED: the HK reshuffle did not converge on both machines "
             f"(last host set={sorted(hs)} epoch={he}; client set={sorted(cs)} epoch={ce}; E1={e1})")
         lset, e2 = landed
         assert all(u == hk_id for (_, u) in lset), \

@@ -20,7 +20,7 @@ SCENARIOS
                 (that IS where the host belongs) - the fix is scoped to battles.
   PRE-GAME      the pre-game campaign lobby still offers no RESUME GAME.
 
-The geoscape half of the coop menu (playtest B7) is test_shared_ingame_coop_menu.
+The geoscape half of the coop menu is test_shared_ingame_coop_menu.
 
 Run:  python tools/coop_test/test_resume_game_in_battle.py
 """

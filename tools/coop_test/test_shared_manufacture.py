@@ -1,11 +1,11 @@
-"""PRD-J06: SHARED manufacture start / allocate / cancel via shared_cmd.
+"""SHARED manufacture start / allocate / cancel via shared_cmd.
 
 A SHARED campaign is one host-authoritative world. The manufacture screens mutate
 NOTHING locally: starting a production (first-unit funds + material debit),
-(re)allocating engineers/qty, and cancelling each ride the J03 shared_cmd
+(re)allocating engineers/qty, and cancelling each ride the shared_cmd
 protocol. The host validates against the live world, applies, and broadcasts
 shared_apply (carrying the new authoritative funds); replicas apply ONLY from
-shared_apply. Completion is host-driven (J04 prod_done).
+shared_apply. Completion is host-driven (prod_done).
 
   START     client opens ManufactureInfoState and starts a production (REAL
             screen -> man_start) -> both sides debit the first unit's funds
@@ -18,7 +18,7 @@ shared_apply. Completion is host-driven (J04 prod_done).
   DAYS-LEFT host advances a day -> the replica's production _timeSpent tracks the
             host's (day_tick), so its "days left" column renders current.
   DONE      host advances to completion -> the produced item is delivered on BOTH
-            machines and engineers are freed (J04 prod_done path).
+            machines and engineers are freed (prod_done path).
 
 Run:  python tools/coop_test/test_shared_manufacture.py
 """
@@ -208,7 +208,7 @@ def main():
         # 6) COMPLETION: 1 engineer + seed _timeSpent one hour short on the HOST,
         #    then advance -> the host completes on the very next hourly step and
         #    broadcasts prod_done; the item is delivered on BOTH machines and the
-        #    engineers are freed (J04 path, on a SHARED-started production).
+        #    engineers are freed (on a SHARED-started production).
         #
         #    slow_clock() FIRST: the step-5 skip leaves both clocks at speed 5, where
         #    one 80ms timer tick advances a whole game day (24 hourly steps). Giving
@@ -242,7 +242,7 @@ def main():
         print(f"PASS completion: 1 {LASER} delivered on both; engineers freed back to {eng0}")
 
         # ================================================================
-        # 7) OVERSHOOT (GAP-6): the host caps materialization at getAmountTotal()
+        # 7) OVERSHOOT: the host caps materialization at getAmountTotal()
         #    (Production::step: std::min(getAmountProduced(), _amount)) but the
         #    prod_done broadcast used to carry the raw getAmountProduced(), which is
         #    _timeSpent / manufactureTime and OVERSHOOTS _amount when a single hourly
@@ -302,7 +302,7 @@ def main():
         print(f"PASS overshoot: host+replica each +1 {ALLOYS} despite {OVER_ENG} eng "
               f"(getAmountProduced()={over_units}); chkItems/chkProduction equal")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

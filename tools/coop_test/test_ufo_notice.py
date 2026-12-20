@@ -9,7 +9,7 @@ Two things are validated:
    the matching coop UFO (connectionTCP "ufo_popup" -> GeoscapeState
    show_coop_ufo_popup) - but ONLY once the peer's getDetected() has flipped,
    which rides the throttled best-effort geo snapshot. That flag can be dropped
-   for a UFO's whole lifetime (PRD-J04/J08), so per-UFO detection set-equality is
+   for a UFO's whole lifetime, so per-UFO detection set-equality is
    intermittent by design and is only reported here, never asserted (issue #129).
    Deterministic propagation is asserted by test_shared_ufo_alert / test_shared_sim.
 
@@ -212,7 +212,7 @@ def main():
         # snapshot, a channel independent of UFO-object existence, so a UFO can be
         # fully mirrored on the peer yet never flip `detected` there for its entire
         # lifetime (shared_fixture docstring: "ufos ... snapshot-replicated best-
-        # effort ... PRD-J04/J08 known limits"). Issue #129 RCA reproduced the
+        # effort ... known limits"). Issue #129 RCA reproduced the
         # flake as exactly this: single-side `detected` with the object present on
         # the peer, never closed by a settle-poll, and NOT removed by slowing the
         # clock (a 22h-lived UFO mirrored the whole time still never propagated its
@@ -233,7 +233,7 @@ def main():
                   "(raise the in-game-days arg)")
             sys.exit(0)
         if propagation_gap:
-            print(f"\nnote: best-effort detection tail (NOT gated - PRD-J04/J08): "
+            print(f"\nnote: best-effort detection tail (NOT gated): "
                   f"host-only={host_only} client-only={client_only}")
         print("\nverdict:",
               "OK - parallel acknowledgement observed (no serial freeze)"

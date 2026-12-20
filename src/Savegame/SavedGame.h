@@ -85,7 +85,7 @@ enum GameEnding { END_NONE, END_WIN, END_LOSE };
 
 /**
  * Co-op campaign economy model, chosen at campaign creation and immutable
- * afterwards (PRD-J01). Separate = today's two mirrored economies; Shared =
+ * afterwards. Separate = today's two mirrored economies; Shared =
  * one host-authoritative shared world. Serialized as int key coopCampaignType.
  */
 enum class CoopCampaignType : int { Separate = 0, Shared = 1 };
@@ -179,7 +179,7 @@ private:
 	// coop: the game mode this world is played in, set when it is created, loaded from a file or adopted from the
 	// host (0 when unknown). Not a save key of its own: the body's coop_gamemode is written from CoopSide::gamemode().
 	int _worldGamemode = 0;
-	// SHARED vs SEPARATE economy model (PRD-J01); immutable after campaign start.
+	// SHARED vs SEPARATE economy model; immutable after campaign start.
 	CoopCampaignType _campaignType;
 	std::vector<std::string> _coopPlayers;
 	SeparateEcon::CampaignData _separateCampaign;
@@ -227,8 +227,7 @@ private:
 	int _toggleBrightness;
 	int _monthsPassed;
 	int _daysPassed;
-	int _vehiclesLost;
-	int _craftLostMission;
+	int _vehiclesLost, _craftLostDogfight, _craftLostMission;
 	std::string _graphRegionToggles;
 	std::string _graphCountryToggles;
 	std::string _graphFinanceToggles;
@@ -308,7 +307,7 @@ private:
 	/// coop: the game mode this world is played in (0 when unknown); CoopSide::gamemode() reads it.
 	int getWorldGamemode() const { return _worldGamemode; }
 	void setWorldGamemode(int gamemode) { _worldGamemode = gamemode; }
-	/// SHARED/SEPARATE campaign economy model (PRD-J01). Immutable after start.
+	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
 	/// True only for the cooperative one-world SEPARATE campaign: per-player
@@ -320,7 +319,7 @@ private:
 	/// A Separate campaign on the host's one world: isSeparateCoopCampaign(), or a PvP campaign whose game mode plays
 	/// on one world. Ownership-by-name and single-world rules test this; the per-player economy tests isSeparateCoopCampaign().
 	bool isSeparateSingleWorld() const;
-	/// Playtest B4: in a SHARED campaign every soldier needs an explicit owner (seat).
+	/// In a SHARED campaign every soldier needs an explicit owner (seat).
 	/// Any soldier still left UNOWNED (ownerPlayerId 999) - the starting roster of a
 	/// fresh game, or a save created before the split existed - is assigned a seat by
 	/// a deterministic, machine-consistent rule (id parity). No-op outside SHARED and
@@ -365,6 +364,8 @@ private:
 	/// Has any campaign player researched the topic (private research), or is it
 	/// researched (every other mode)?
 	bool isResearchedByAnyPlayer(const std::string &research) const;
+	/// The same for a rule. A null rule is not researched.
+	bool isResearchedByAnyPlayer(const RuleResearch *research) const;
 	/// The researched topics the isResearched family sees: the research context
 	/// player's profile with private research, else the global list.
 	std::vector<const RuleResearch*> getResearchedTopics(const Mod *mod) const;
@@ -395,7 +396,7 @@ private:
 	void setFunds(int64_t funds);
 	/// Sets new funds WITHOUT booking the delta into the income/expenditure
 	/// graph series (SHARED replica adopts host-authoritative funds + series
-	/// separately; see SharedEcon processApply / GAP-9). HOST/SEPARATE unaffected.
+	/// separately; see SharedEcon processApply). HOST/SEPARATE unaffected.
 	void setFundsRaw(int64_t funds);
 	/// Gets the current globe longitude.
 	double getGlobeLongitude() const;
@@ -454,7 +455,7 @@ private:
 	SavedBattleGame *getSavedBattle();
 	/// Sets the current battle game.
 	void setBattleGame(SavedBattleGame *battleGame);
-	/// Detach the battle WITHOUT deleting it (PRD-09: serialize a geoscape-only
+	/// Detach the battle WITHOUT deleting it (serialize a geoscape-only
 	/// coop snapshot). Returns the detached pointer; pair with reattachBattleGame.
 	SavedBattleGame *detachBattleGame() { SavedBattleGame *b = _battleGame; _battleGame = 0; return b; }
 	/// Reattach a battle previously detached (does not delete any current pointer).
@@ -531,22 +532,27 @@ private:
 	/// Gets if a research still has undiscovered non-disabled "protected unlocks".
 	bool hasUndiscoveredProtectedUnlock(const RuleResearch * r) const;
 	/// Gets if a certain research has been completed.
-	bool isResearched(const std::string &research, bool considerDebugMode = true) const;
-	/// Gets if a certain research has been completed.
 	bool isResearched(const RuleResearch *research, bool considerDebugMode = true) const;
 	/// Gets if a certain list of research topics has been completed.
-	bool isResearched(const std::vector<std::string> &research, bool considerDebugMode = true) const;
+	bool isResearched(const std::vector<const RuleResearch *> &research, bool considerDebugMode = true, bool skipDisabled = false) const;
+	/// Gets if a research topic, given by its name, has been completed. An unknown name answers false.
+	bool isResearchedByName(const std::string &research, bool considerDebugMode = true) const;
 	/// Player-scoped research query for a one-world Separate campaign. Other
 	/// campaign types retain the ordinary global research semantics.
+	/// A null rule is not researched.
 	bool isResearchedForPlayer(const std::string &research, const std::string &playerName,
 		bool considerDebugMode = true) const;
+	bool isResearchedForPlayer(const RuleResearch *research, const std::string &playerName,
+		bool considerDebugMode = true) const;
 	bool isResearchedForPlayer(const std::vector<std::string> &research,
+		const std::string &playerName, bool considerDebugMode = true) const;
+	bool isResearchedForPlayer(const std::vector<const RuleResearch *> &research,
 		const std::string &playerName, bool considerDebugMode = true) const;
 	/// Convenience wrapper using Base::ownerPlayerName as the research owner.
 	bool isResearchedForBase(const std::string &research, const Base *base,
 		bool considerDebugMode = true) const;
-	/// Gets if a certain list of research topics has been completed.
-	bool isResearched(const std::vector<const RuleResearch *> &research, bool considerDebugMode = true, bool skipDisabled = false) const;
+	bool isResearchedForBase(const RuleResearch *research, const Base *base,
+		bool considerDebugMode = true) const;
 	/// Gets if a certain item has been obtained.
 	bool isItemObtained(const std::string &itemType, const Mod* mod) const;
 	/// Gets if a certain facility has been built.
@@ -629,7 +635,11 @@ private:
 	/// Return the vehicles lost counter.
 	int getVehiclesLost() const { return _vehiclesLost; }
 	void increaseVehiclesLost() { _vehiclesLost++; }
-	/// Return the crafts-lost-on-mission counter.
+	/// Return the craft lost in dogfight counter.
+	int getCraftLostDogfight() const { return _craftLostDogfight; }
+	void increaseCraftLostDogfight() { _craftLostDogfight++; }
+	void setCraftLostDogfight(int value) { _craftLostDogfight = value; } // coop: the replica takes the host's total
+	/// Return the craft lost in mission counter.
 	int getCraftLostMission() const { return _craftLostMission; }
 	void increaseCraftLostMission() { _craftLostMission++; }
 	/// Return the GraphRegionToggles.

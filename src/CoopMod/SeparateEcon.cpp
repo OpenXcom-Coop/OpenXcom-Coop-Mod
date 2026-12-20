@@ -420,11 +420,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			for (Json::ArrayIndex i = 0; i < discovered.size(); ++i)
 			{
 				const std::string name = discovered[i].asString();
-				if (!game->getSavedGame()->isResearched(name, false))
+				if (!game->getSavedGame()->isResearchedByName(name, false))
 					if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 					{
-						adoptedArticle = rule->getLookup().empty()
-							? rule->getName() : rule->getLookup();
+						adoptedArticle = !rule->getLookup()
+							? rule->getName() : rule->getLookup()->getName();
 						game->getSavedGame()->addFinishedResearch(
 							rule, game->getMod(), researchBase, true);
 					}
@@ -439,8 +439,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					if (!game->getSavedGame()->isResearchedForPlayer(name, owner, false))
 						if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 						{
-							adoptedArticle = rule->getLookup().empty()
-								? rule->getName() : rule->getLookup();
+							adoptedArticle = !rule->getLookup()
+								? rule->getName() : rule->getLookup()->getName();
 							game->getSavedGame()->addFinishedResearch(
 								rule, game->getMod(), researchBase, true);
 						}
@@ -694,8 +694,7 @@ bool showsHostNotices(Game* game)
 bool consumeSharedResearchItem(Game* game, Base* projectBase,
 	const RuleResearch* research)
 {
-	if (!game || !projectBase || !research || !research->needItem()
-		|| !research->destroyItem())
+	if (!game || !projectBase || !research || !research->isHoldingNeededItem())
 		return false;
 
 	SavedGame* save = game->getSavedGame();
@@ -738,7 +737,7 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote)
 	// Player-facing exceptions agreed for a foreign Separate base. Commands in
 	// the second group are host simulation results, never remote player requests.
 	// A visitor may buy, equip/crew with their own soldiers and vehicles, and
-	// sack, rename, re-armor, train, promote or re-flag their own soldier stationed there (the
+	// sack, rename, re-armor, train, promote, re-flag or re-voice their own soldier stationed there (the
 	// validators check the soldier's owner; armor comes from that base's stores;
 	// training uses that base's gym and psi lab), and equip their own
 	// soldiers there from that base's stores (soldier_layout).
@@ -746,7 +745,7 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote)
 	if (cmd == "buy" || cmd == "craft_equip" || cmd == "craft_assign"
 		|| cmd == "sack" || cmd == "soldier_rename" || cmd == "soldier_armor"
 		|| cmd == "soldier_training" || cmd == "soldier_layout"
-		|| cmd == "soldier_rank" || cmd == "soldier_nationality")
+		|| cmd == "soldier_rank" || cmd == "soldier_nationality" || cmd == "soldier_voice")
 		return true;
 	// A saved equipment template belongs to its player, not to a base: the
 	// command names no base, and no base's owner may refuse it.
@@ -790,7 +789,7 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote,
 bool isHostSimulationResult(const std::string& cmd)
 {
 	return cmd == "research_done" || cmd == "research_effects" || cmd == "world_extras"
-		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "transfer_arrived" || cmd == "base_destroyed"
+		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
 		|| cmd == "patrol_prompt" || cmd == "base_damaged"
 		|| cmd == "alien_base_found" || cmd == "alert" || cmd == "day_tick"
 		|| cmd == "land_prompt" || cmd == "land_close";
@@ -1489,8 +1488,8 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 			for (const RuleResearch* rule : eventRule->getResearchList())
 				if (rule && game->getSavedGame()->isResearched(rule, false))
 				{
-					resolvedResearchName = rule->getLookup().empty()
-						? rule->getName() : rule->getLookup();
+					resolvedResearchName = !rule->getLookup()
+						? rule->getName() : rule->getLookup()->getName();
 					break;
 				}
 	msg["researchName"] = resolvedResearchName;

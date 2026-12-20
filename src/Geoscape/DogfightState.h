@@ -54,7 +54,7 @@ private:
 	InteractiveSurface *_btnMinimize, *_preview, *_weapon[RuleCraft::WeaponMax];
 	ImageButton *_btnStandoff, *_btnCautious, *_btnStandard, *_btnAggressive, *_btnDisengage, *_btnUfo;
 	ImageButton *_mode;
-	/// Playtest B6: the stance button currently drawn INVERTED (highlighted). The
+	/// The stance button currently drawn INVERTED (highlighted). The
 	/// ImageButton radio group tracks its pressed look with a persistent invert()
 	/// applied only in mousePress; a replica adopting a peer's stance via df_state
 	/// bypasses mousePress, so we must move the invert ourselves and remember where
@@ -87,14 +87,14 @@ private:
 	int _pilotAccuracyBonus, _pilotDodgeBonus, _pilotApproachSpeedModifier, _craftAccelerationBonus;
 	bool _firedAtLeastOnce, _experienceAwarded;
 	bool _delayedRecolorDone;
-	// PRD-DF02 SHARED: the UFO's synced attack posture (Ufo::getHuntBehavior()), carried
+	// SHARED: the UFO's synced attack posture (Ufo::getHuntBehavior()), carried
 	// per-tick in df_state so every player renders the same marker. On the host it is
 	// refreshed from the live UFO in animate(); on a replica it is adopted from the frame.
 	int _ufoStance;
-	// PRD-DF02: the status line WITHOUT the stance marker, so the marker can be
+	// The status line WITHOUT the stance marker, so the marker can be
 	// re-composed each frame (refreshStatus) and the streamed statusText stays marker-free.
 	std::string _statusBase;
-	// PRD-DF01 SHARED: a render-only replica of a host-simulated dogfight. Set in the
+	// SHARED: a render-only replica of a host-simulated dogfight. Set in the
 	// ctor = isSharedCampaign() && !host. On a replica update() applies the latest
 	// df_state frame + animate()s and returns - the entire sim body is skipped, no
 	// RNG, no world mutation; the host is the sole authority. Host instances = false.
@@ -109,15 +109,15 @@ private:
 	void endDogfight();
 	bool _tractorLockedOn[RuleCraft::WeaponMax];
 	void updateOceanIndicator();
-	/// PRD-DF01: current mode-button as a wire enum (0..4) for df_state.
+	/// Current mode-button as a wire enum (0..4) for df_state.
 	int modeIndex() const;
-	/// Playtest B6: which stance button is currently INVERTED (highlighted), as the
+	/// Which stance button is currently INVERTED (highlighted), as the
 	/// same 0..4 wire enum. Post-fix this always equals modeIndex(); a mismatch is
 	/// the "buttons not auto-synced / multiple active" desync.
 	int highlightIndex() const;
-	/// PRD-DF02: re-compose the status line = _statusBase + the synced UFO stance marker.
+	/// Re-compose the status line = _statusBase + the synced UFO stance marker.
 	void refreshStatus();
-	/// PRD-DF02 REPLICA: emit a df_cmd (stance/weapon/disengage/selfDestruct) to the host.
+	/// REPLICA: emit a df_cmd (stance/weapon/disengage/selfDestruct) to the host.
 	void emitDfCmd(const std::string& action, int arg = -1);
 
 public:
@@ -217,17 +217,17 @@ public:
 	bool getWaitForAltitude() const;
 	/// Award experience to the pilots.
 	void awardExperienceToPilots();
-	/// PRD-DF01: is this a render-only SHARED replica (renders df_state, never sims)?
+	/// Is this a render-only SHARED replica (renders df_state, never sims)?
 	bool isReplicaView() const { return _isReplicaView; }
 	bool isLocallyVisible() const { return _locallyVisible; }
 	void harnessSetHold(bool hold) { _harnessHold = hold; }
-	/// PRD-DF01 REPLICA: force this render-only window to close (host membership
+	/// REPLICA: force this render-only window to close (host membership
 	/// dropped it); handleDogfights() erases it on the next tick.
 	void closeReplicaWindow() { endDogfight(); }
-	/// PRD-DF01 (HOST): serialize this fight's per-tick render state into one
+	/// HOST: serialize this fight's per-tick render state into one
 	/// df_state frame (the README schema). Reads private fields; funds-free.
 	void buildStateFrame(Json::Value& frame) const;
-	/// PRD-DF01 (REPLICA): adopt a host df_state frame - distance/mode/status, the
+	/// REPLICA: adopt a host df_state frame - distance/mode/status, the
 	/// UFO render bits the geo snapshot does not carry (shield/hitFrame), craft ammo,
 	/// the end flags, and a rebuilt projectile draw set.
 	void applyFrame(const Json::Value& frame);
@@ -237,25 +237,25 @@ public:
 	/// replicas play the same thing. Best-effort: df_state rides the conflation slot, so a
 	/// dropped frame drops its sounds (acceptable for SFX, never for state).
 	void playDfSound(int soundId);
-	/// PRD-DF02 (HOST): apply a replicated stance command (0=standoff..4=disengage) by
+	/// HOST: apply a replicated stance command (0=standoff..4=disengage) by
 	/// setting _mode + running the vanilla Press body (the Simulate*LeftPress lane, but
 	/// visibility-independent so a host-minimized window still obeys a client command).
 	void hostApplyStance(int stanceIdx);
-	/// PRD-DF02 (HOST): apply a replicated weapon toggle for weapon @a idx.
+	/// HOST: apply a replicated weapon toggle for weapon @a idx.
 	void hostToggleWeapon(int idx);
-	/// PRD-DF02 (HOST): apply a replicated self-destruct toggle (defenseless craft only).
+	/// HOST: apply a replicated self-destruct toggle (defenseless craft only).
 	void hostSelfDestruct();
 	/// HOST: minimize like the local button (standoff range only). Separate applies a
 	/// client owner's minimize here, so the world clock treats both seats the same.
 	void hostMinimize();
-	/// Test hooks (PRD-J08): dogfight sim internals for the harness.
+	/// Test hooks: dogfight sim internals for the harness.
 	int harnessCurrentDist() const { return _currentDist; }
 	int harnessTargetDist() const { return _targetDist; }
 	bool harnessEnd() const { return _end; }
 	int harnessUpdateCount() const { return _updateCount; }
-	/// PRD-DF02: current stance as the df_state wire enum (0=standoff..4=disengage).
+	/// Current stance as the df_state wire enum (0=standoff..4=disengage).
 	int harnessMode() const { return modeIndex(); }
-	/// Playtest B6: the currently-highlighted (inverted) stance button as the same
+	/// The currently-highlighted (inverted) stance button as the same
 	/// wire enum. Equals harnessMode() once the highlight tracks the synced stance.
 	int harnessHighlight() const { return highlightIndex(); }
 	/// Playtest: ground-truth count of stance buttons currently drawn inverted (lit).
@@ -264,20 +264,20 @@ public:
 	int harnessLitStanceCount() const;
 	/// Test hook: dogfight SFX raised on THIS machine (see _soundsPlayed).
 	int harnessSoundsPlayed() const { return _soundsPlayed; }
-	/// PRD-DF02: the UFO's synced attack posture for the harness (host reads the live
+	/// The UFO's synced attack posture for the harness (host reads the live
 	/// UFO; a replica returns the value adopted from df_state).
 	int harnessUfoStance() const;
-	/// PRD-DF02: weapon-enabled state for the harness (client weaponToggle assertions).
+	/// Weapon-enabled state for the harness (client weaponToggle assertions).
 	int harnessWeaponCount() const { return _weaponNum; }
 	bool harnessWeaponEnabled(int i) const { return i >= 0 && i < _weaponNum && _weaponEnabled[i]; }
-	/// PRD-DF03: draw-only projectile record count, so a test can assert the replica
+	/// Draw-only projectile record count, so a test can assert the replica
 	/// rebuilt the host's projectile set from df_state (frame agreement).
 	int harnessProjectileCount() const { return (int)_projectiles.size(); }
 	/// toggle weapon @a idx via the correct role lane (replica: df_cmd only, the
 	/// icon follows the host; host: apply directly) - a harness affordance (weaponClick needs a
 	/// widget sender the harness cannot synthesize).
 	void harnessToggleWeapon(int idx);
-	/// PRD-DF03 GAP-7 (HOST): deterministically award dogfight XP to this fight's crew
+	/// HOST: deterministically award dogfight XP to this fight's crew
 	/// (currentStats + the daily dogfight-XP cache), as awardExperienceToPilots would
 	/// on a hit - but ruleset-independent, so the propagation invariant (XP lands on the
 	/// authoritative host Soldier + rides the roster stream; replicas never award) is

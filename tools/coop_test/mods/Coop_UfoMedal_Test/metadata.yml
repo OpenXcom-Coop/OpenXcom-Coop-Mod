@@ -1,0 +1,9 @@
+name: "Coop UFO medal probe"
+version: 1.0
+description: "Test-only fixture (medals). Data only. Two commendations: STR_COOP_UFO_MEDAL_TEST, criteria
+  totalUfosShotDown [1, 3, 7] (earned only by a pilot whose craft shoots down UFOs, as X-Piratez's Airgal and
+  X-Com Files' UFOs Shot Down medal), and STR_COOP_MISSION_MEDAL_TEST, criteria totalMissions [1] (every surviving
+  participant earns it on its first mission, proving the medal check ran)."
+author: coop harness
+
+master: xcom1

@@ -39,6 +39,7 @@
 #include "HostMenu.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
+#include "CoopSharedStart.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Battlescape/BattlescapeState.h"
 #include "../Geoscape/Globe.h"
@@ -120,7 +121,7 @@ struct comparePlayerLatency
 LobbyMenu::LobbyMenu() : _sortable(true)
 {
 
-	// Playtest B7: detect the "opened mid-game" case BEFORE markLobbyOpen flips the
+	// Detect the "opened mid-game" case BEFORE markLobbyOpen flips the
 	// lobby flag - there has to be a running game underneath to return to.
 	//
 	// A tactical map alone is proof enough: a battle cannot exist before a session
@@ -218,10 +219,12 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_btnDisconnect->onMouseClick((ActionHandler)&LobbyMenu::btnDisconnectClick);
 
 	std::string n = SDL_GetKeyName(Options::keyChat);
+	if (n.size() >= 3 && n.front() == '[' && n.back() == ']')
+		n = n.substr(1, n.size() - 2); // SDL names the keypad keys "[1]"
 	if (n.size() == 1)
 		n[0] = (char)std::toupper((unsigned char)n[0]);
 
-	std::string label = std::string(tr("CHAT").c_str()) + " [" + n + "]";
+	std::string label = std::string(tr("CHAT").c_str()) + " (Press " + n + ")";
 	_btnChat->setText(label.c_str());
 	_btnChat->onMouseClick((ActionHandler)&LobbyMenu::btnChatClick);
 
@@ -229,8 +232,8 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_btnCancel->onMouseClick((ActionHandler)&LobbyMenu::btnCancelClick);
 	_btnCancel->onKeyboardPress((ActionHandler)&LobbyMenu::btnCancelClick, Options::keyCancel);
 
-	// Every lobby is host-driven: only the host gets an action button
-	// (flow-redesign D4). Campaign lobbies start/resume a campaign; the
+	// Every lobby is host-driven: only the host gets an action button.
+	// Campaign lobbies start/resume a campaign; the
 	// skirmish lobby (mode 0, NEW BATTLE > COOP) starts the battle.
 	if (connectionTCP::session.lobbyMode != 0)
 	{
@@ -261,7 +264,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		}
 	}
 
-	// Playtest B7: opened mid-game -> RESUME GAME for every player (host and client),
+	// Opened mid-game -> RESUME GAME for every player (host and client),
 	// overriding the lobby gating above. think() re-asserts this each tick.
 	if (_resumeToGame)
 	{
@@ -279,7 +282,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		lobby_title = _game->getCoopMod()->getHostServer();
 	}
 
-	// PRD-J01: read-only campaign economy model so a client sees what it is
+	// Read-only campaign economy model so a client sees what it is
 	// joining before the roster locks. Host reads its own save; a client (no
 	// save yet) uses the type carried in the join handshake.
 	if (connectionTCP::session.lobbyMode != 0)
@@ -475,7 +478,7 @@ void LobbyMenu::updateArrows()
  */
 /**
  * Confirmation dialog for START CAMPAIGN: the player set and teams are
- * locked once the campaign begins (flow-redesign D3). File-local.
+ * locked once the campaign begins. File-local.
  */
 class ConfirmStartCampaignState : public State
 {
@@ -520,7 +523,7 @@ public:
 	{
 		LobbyMenu *lobby = _lobby;
 		_game->popState(); // this dialog
-		// PRD-10 C4: re-check at the commit point - a client may have dropped
+		// Re-check at the commit point - a client may have dropped
 		// while this dialog was open. If so, do NOT start; the lobby underneath
 		// already shows the not-eligible state (START button hidden, the ctor's
 		// "Waiting for players on port X" details). startCampaign() also guards
@@ -538,7 +541,7 @@ public:
 		_game->popState(); // back to the lobby
 	}
 
-	// PRD-10 C4: nothing else pops this dialog when a client drops (only the top
+	// Nothing else pops this dialog when a client drops (only the top
 	// state's think() runs, so the lobby underneath is dormant). Watch
 	// eligibility here and dismiss ourselves the moment the lone client leaves,
 	// so the host never confirms a start into a departed roster. btnOkClick
@@ -606,7 +609,7 @@ public:
 
 bool LobbyMenu::startEligible() const
 {
-	// >= 1 non-host client attached (D3); N=1 transport today. NOT
+	// >= 1 non-host client attached; N=1 transport today. NOT
 	// getCoopStatic(): onConnect==1 merely means the host is listening.
 	return connectionTCP::session.clientInLobby;
 }
@@ -770,6 +773,20 @@ void LobbyMenu::resumeCampaign()
 	if (coopPvpResumed)
 		_game->getCoopMod()->coopPvpShowResumedBattle(); // coop: the resumed borrowed battle's screen, under the wait dialog
 
+	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
+	// under the wait dialog, and the second player watches it as at START CAMPAIGN
+	if (CoopSharedStart::resumesPlacement(_game))
+	{
+		GeoscapeState *gs = nullptr;
+		for (auto *s : _game->getStates())
+		{
+			if (auto *g = dynamic_cast<GeoscapeState *>(s))
+				gs = g;
+		}
+		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->front());
+		Log(LOG_INFO) << "[coop-shared] the resumed campaign's first base is not placed: the host places it again";
+	}
+
 	_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 
 }
@@ -780,7 +797,7 @@ void LobbyMenu::openStartConfirmDialog()
 }
 
 /**
- * Playtest B7: return from the mid-game coop menu to the running game. The lobby was
+ * Return from the mid-game coop menu to the running game. The lobby was
  * opened over a live session; the connection and shared world stay up, so just pop the
  * coop-menu states (this lobby + the pause menu it came from) back down to it.
  * Restores the lobby-closed flag that this menu's ctor cleared.
@@ -824,7 +841,7 @@ bool LobbyMenu::clickStartConfirmOk()
 void LobbyMenu::startCampaign()
 {
 
-	// PRD-10 C4: never start with a departed roster. Every UI path re-checks
+	// Never start with a departed roster. Every UI path re-checks
 	// before reaching here, but guard defensively for any direct caller (the
 	// harness lobby_start_campaign command calls this). No side effects on refusal.
 	if (!startEligible())
@@ -840,7 +857,7 @@ void LobbyMenu::startCampaign()
 		connectionTCP::no_bases = true;
 
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
-	// (fixes C2: a second campaign in the same process must not reuse the first
+	// (a second campaign in the same process must not reuse the first
 	// campaign's ID or serve its stale client world). resumeCampaign keeps the
 	// loaded ID. The campaign_start packet built below carries this fresh ID and
 	// the client adopts it (connectionTCP campaign_start handler); the join-time
@@ -852,7 +869,7 @@ void LobbyMenu::startCampaign()
 		connectionTCP::coopFilesClient.clear();
 	}
 
-	// the locked player list, host first (D4/D6)
+	// the locked player list, host first
 	std::vector<std::string> players;
 	players.push_back(_game->getCoopMod()->getHostName());
 	players.push_back(_game->getCoopMod()->getCurrentClientName());
@@ -861,7 +878,7 @@ void LobbyMenu::startCampaign()
 	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode);
 
 	// initial save right at START so a crash during base building resumes
-	// into base placement (D6). Direct write: the funnel's client-progress
+	// into base placement. Direct write: the funnel's client-progress
 	// pull has nothing to pull yet.
 	try
 	{
@@ -898,6 +915,8 @@ void LobbyMenu::startCampaign()
 			_game->getSavedGame()->getBases()->back()->setOwnerPlayerName(_game->getCoopMod()->getHostName());
 		_game->getCoopMod()->refreshSeparateBaseOwnership();
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
+		// coop: a Shared partner gets this world now and watches the site pick on its own globe
+		CoopSharedStart::streamEarlyWorld(_game);
 	}
 	else
 	{
@@ -921,7 +940,7 @@ void LobbyMenu::startCampaign()
 void LobbyMenu::btnCancelClick(Action*)
 {
 
-	// Playtest B7: opened mid-game -> the button is RESUME GAME. The shared world is
+	// Opened mid-game -> the button is RESUME GAME. The shared world is
 	// already live on every machine, so just return to it (no re-handshake), for the
 	// host and the client alike. Handled before any lobby-start logic.
 	if (_resumeToGame)
@@ -930,7 +949,7 @@ void LobbyMenu::btnCancelClick(Action*)
 		return;
 	}
 
-	// campaign lobby: the button is START/RESUME CAMPAIGN, host only (D3/D4)
+	// campaign lobby: the button is START/RESUME CAMPAIGN, host only
 	if (connectionTCP::session.lobbyMode != 0)
 	{
 		if (connectionTCP::session.lobbyMode == 1
@@ -1028,7 +1047,7 @@ void LobbyMenu::btnCancelClick(Action*)
 void LobbyMenu::pushServerListUnlessPresent()
 {
 	// ServerList's ctor dereferences the SavedGame (getCountries()); a fresh
-	// client that never received a world (F2 lobby, mid-join rejoin) has none,
+	// client that never received a world (new-campaign lobby, mid-join rejoin) has none,
 	// so pushing the browser would crash - land back on the state underneath.
 	if (!_game->getSavedGame())
 	{
@@ -1545,7 +1564,7 @@ void LobbyMenu::think()
 		if (connectionTCP::session.lobbyMode != 0)
 		{
 			// Campaign lobby: host-driven, no ready dance. The host's button
-			// appears once starting is possible (D3/D4).
+			// appears once starting is possible.
 			if (_game->getCoopMod()->getServerOwner() == true && connectionTCP::session.sessionLocked == false)
 			{
 				if (connectionTCP::session.lobbyMode == 1)
@@ -1602,7 +1621,7 @@ void LobbyMenu::think()
 			_btnCancel->setVisible(canOpenEquipCraft());
 		}
 
-		// Playtest B7: mid-game coop menu -> keep RESUME GAME asserted over whatever
+		// Mid-game coop menu -> keep RESUME GAME asserted over whatever
 		// the lobby button logic above chose.
 		if (_resumeToGame)
 		{

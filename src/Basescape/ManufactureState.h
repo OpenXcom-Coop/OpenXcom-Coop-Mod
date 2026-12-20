@@ -56,12 +56,12 @@ public:
 	void onCurrentGlobalProductionClick(Action *action);
 	/// Updates the production list.
 	void init() override;
-	/// Applies a pending PRD-J10 live refresh.
+	/// Applies a pending live refresh.
 	void think() override;
 	/// Handler for the New Production button.
 	void btnNewProductionClick(Action * action);
 	/// Fills the list of base productions.
-	/// PRD-J10: live refresh. A list view holds no pending user input, so it
+	/// Live refresh. A list view holds no pending user input, so it
 	/// rebuilds SILENTLY in place (no pop-and-push, no banner) and takes day_tick
 	/// too - the progress columns it draws are exactly what day_tick carries.
 	SharedEcon::ScreenRefresh _sharedRefresh;

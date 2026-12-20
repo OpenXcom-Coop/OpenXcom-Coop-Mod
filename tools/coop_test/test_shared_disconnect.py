@@ -1,8 +1,8 @@
-"""PRD-J11: a SHARED client dropping mid-session, including with a command in flight.
+"""a SHARED client dropping mid-session, including with a command in flight.
 
 The SHARED world lives on the host, so losing a client must cost nothing: the
 authoritative world is untouched, and a relaunched client re-adopts it whole
-through the ordinary resume path (PRD-J02's streamer).
+through the ordinary resume path (the world streamer).
 
   INFLIGHT   a shared_cmd is submitted and the client is HARD-KILLED microseconds
              later, while the command is on the wire. The host must land on ONE

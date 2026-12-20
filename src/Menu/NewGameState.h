@@ -18,7 +18,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "../Engine/State.h"
-#include "../Savegame/SavedGame.h" // PRD-J01: CoopCampaignType for the ctor
+#include "../Savegame/SavedGame.h" // CoopCampaignType for the ctor
 #include <string>
 #include <vector>
 
@@ -55,7 +55,7 @@ private:
 	// true = creating a co-op campaign: world is created, base placement is
 	// deferred, and the flow continues into the host window + lobby
 	bool _coopCampaign;
-	// PRD-J01: SHARED/SEPARATE economy model, applied to the new save on OK.
+	// SHARED/SEPARATE economy model, applied to the new save on OK.
 	CoopCampaignType _campaignType;
 	bool _clientSeparateStart;
 	std::vector<std::string> _coopPlayers;

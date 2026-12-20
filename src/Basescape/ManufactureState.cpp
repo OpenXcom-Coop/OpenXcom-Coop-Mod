@@ -144,7 +144,7 @@ void ManufactureState::init()
 	State::init();
 	fillProductionList(0);
 
-	// PRD-J10: silent live refresh - see ResearchState::init. day_tick included:
+	// Silent live refresh - see ResearchState::init. day_tick included:
 	// it is what moves this screen's "days left" / progress columns on a replica.
 	_sharedRefresh.bind(_game, this, _base, true /*wantProgress*/);
 
@@ -160,7 +160,7 @@ void ManufactureState::init()
 }
 
 /**
- * Applies a pending PRD-J10 live refresh: refill the list, keep the scroll.
+ * Applies a pending live refresh: refill the list, keep the scroll.
  */
 void ManufactureState::think()
 {
@@ -287,7 +287,7 @@ void ManufactureState::lstManufactureClickMiddle(Action *)
  */
 void ManufactureState::lstManufactureMousePress(Action *action)
 {
-	// PRD-J06 (SHARED): the mouse-wheel shortcut re-allocates engineers by directly
+	// SHARED: the mouse-wheel shortcut re-allocates engineers by directly
 	// mutating the shared world - disabled in SHARED, where allocation is host-
 	// authoritative (open the production and use OK -> man_alloc). SEPARATE untouched.
 	if (_game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))

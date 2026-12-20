@@ -45,20 +45,42 @@
 #include "../Menu/NotesState.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Menu/TestState.h"
-#include <algorithm>
 #include "../fallthrough.h"
 
 #include "../CoopMod/CrashHandler.h" // coop
+#include "../CoopMod/SharedEcon.h" // coop: the report context
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/TestServer.h" // coop test automation
+#include "../CoopMod/CoopReport.h" // coop: the corner notice of desync and crash reports
+#include "../CoopMod/CoopFeedback.h" // coop: bug reports and feature requests
+#include "../CoopMod/CoopPlayerColours.h" // coop: the player's own cursor colour
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/CoopAlienView.h" // coop: the alien player's view (notes closed)
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
+#include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
+#include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
 namespace OpenXcom
 {
 
 const double Game::VOLUME_GRADIENT = 10.0;
+
+// coop: is the player typing into a text field of this state (a base name, a save name, a search, a bug report)?
+static bool coopTextFieldFocused(State* state)
+{
+	if (!state)
+		return false;
+	for (Surface* surface : state->getSurfaces())
+	{
+		TextEdit* edit = dynamic_cast<TextEdit*>(surface);
+		if (edit && edit->isFocused() && edit->getVisible())
+			return true;
+		CoopTextArea* area = dynamic_cast<CoopTextArea*>(surface);
+		if (area && area->isFocused() && area->getVisible())
+			return true;
+	}
+	return false;
+}
 
 /**
  * Starts up all the SDL subsystems,
@@ -187,6 +209,8 @@ void Game::run()
 	Uint32 lastMouseMoveEvent = 0;
 	Sint16 xrel = 0;
 	Sint16 yrel = 0;
+	SDLKey chatClosedByKey = SDLK_UNKNOWN; // coop: its release is swallowed too
+	Uint8 chatClosedByButton = 0; // coop: the mouse button whose press closed the chat; its release is swallowed too
 
 	// coop test automation (active only with OXC_TEST_PORT set)
 	TestServer::instance().startFromEnvironment(this);
@@ -348,19 +372,62 @@ void Game::run()
 					FALLTHROUGH;
 				default:
 
+					// coop: screenshot mode takes the screenshot key, and the rest of that press, before anything sees it
+					if (CoopFeedback::handleShotKey(_event))
+					{
+						break;
+					}
 					Action action = Action(&_event, _screen->getXScale(), _screen->getYScale(), _screen->getCursorTopBlackBand(), _screen->getCursorLeftBlackBand());
 					_screen->handle(&action);
 					_cursor->handle(&action);
 					_fpsCounter->handle(&action);
+					// coop: a click on the report corner notice opens the report window (not with the chat open)
+					if (!(_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
+						&& CoopReport::handleNotice(this, &action))
+					{
+						break;
+					}
 					// coop
+					// the release of the key that closed the chat: the screen below never saw its press
+					if (_event.type == SDL_KEYUP && chatClosedByKey != SDLK_UNKNOWN && _event.key.keysym.sym == chatClosedByKey)
+					{
+						chatClosedByKey = SDLK_UNKNOWN;
+						break;
+					}
+					// the release of the click that closed the chat
+					if (_event.type == SDL_MOUSEBUTTONUP && chatClosedByButton != 0 && _event.button.button == chatClosedByButton)
+					{
+						chatClosedByButton = 0;
+						break;
+					}
 					if (_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
 					{
+						// while the chat is open no click reaches the screen below. A click outside the chat window
+						// (left, middle or right button; not the wheel) closes it.
+						if (_event.type == SDL_MOUSEBUTTONDOWN || _event.type == SDL_MOUSEBUTTONUP)
+						{
+							if (_event.type == SDL_MOUSEBUTTONDOWN && _event.button.button <= SDL_BUTTON_RIGHT)
+							{
+								const double x = (_event.button.x - _screen->getCursorLeftBlackBand()) / _screen->getXScale();
+								const double y = (_event.button.y - _screen->getCursorTopBlackBand()) / _screen->getYScale();
+								if (!_tcpConnection->getChatMenu()->containsPoint(x, y))
+								{
+									_tcpConnection->getChatMenu()->setActive(false);
+									chatClosedByButton = _event.button.button;
+								}
+							}
+							break;
+						}
 						if (_event.type == SDL_KEYDOWN)
 						{
-							// Close chat with Options::keyChat
-							if (_event.key.keysym.sym == Options::keyChat)
+							// Escape closes the chat. So does the chat key when it types no character (F8, say).
+							// A chat key that types a character (the default Y, numpad 1 with Num Lock on) is typed
+							// into the chat's input box, which has the keyboard while the chat is open.
+							const SDLKey sym = _event.key.keysym.sym;
+							if (sym == SDLK_ESCAPE || (sym == Options::keyChat && _event.key.keysym.unicode < 32))
 							{
 								_tcpConnection->getChatMenu()->setActive(false);
+								chatClosedByKey = sym;
 							}
 							else
 							{
@@ -368,8 +435,12 @@ void Game::run()
 								_tcpConnection->getChatMenu()->handleEvent(_event);
 							}
 						}
-
-
+						// while the chat is open every key is the chat's: none reaches the screen below, so typed
+						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen)
+						if (_event.type == SDL_KEYDOWN || _event.type == SDL_KEYUP)
+						{
+							break;
+						}
 					}
 					else
 					{
@@ -381,12 +452,15 @@ void Game::run()
 							// coop
 							// Give one of this machine's soldiers to another player. Ownership,
 							// rather than the active turn, controls access so both peers may gift
-							// different soldiers at the same time.
+							// different soldiers at the same time. While a text field has focus the
+							// key goes to the field (keypad 2 types "2" with Num Lock on).
 							if (_event.key.keysym.sym == Options::giveUnit
 								&& _tcpConnection->getCoopStatic() == true
 								&& _tcpConnection->getCoopGamemode() != 2
 								&& _tcpConnection->getCoopGamemode() != 3
-								&& _save->getSavedBattle())
+								// in the lobby the connection is live before any game is loaded
+								&& _save && _save->getSavedBattle()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								// Do not use SavedBattleGame::selectedUnit here. That selection is
 								// controlled by the active tactical turn and does not follow an
@@ -404,10 +478,28 @@ void Game::run()
 								}
 							}
 
-							// Activate chat with Options::keyChat
-							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu())
+							// Activate chat with Options::keyChat. The key opens the chat only: the screen below never sees it.
+							// While a text field has focus (a base name, a save name, a search) the chat does not open, and
+							// the key goes to the field.
+							if (_event.key.keysym.sym == Options::keyChat && (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true) && _tcpConnection->getChatMenu()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 							{
 								_tcpConnection->getChatMenu()->setActive(true);
+								break;
+							}
+
+							// coop: the key that shows or hides the other players' cursors on this machine, saved like any
+							// option change. Same guards as the chat key, and not with Ctrl or Alt held (Ctrl+H and
+							// Ctrl+Alt+H are the battle's hit log). The screen below never sees it.
+							if (_event.key.keysym.sym == Options::keyPartnerCursors && Options::keyPartnerCursors != SDLK_UNKNOWN
+								&& (_tcpConnection->getCoopStatic() == true || _tcpConnection->getServerOwner() == true)
+								&& !isCtrlPressed() && !isAltPressed()
+								&& !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
+							{
+								Options::coopShowPartnerCursors = !Options::coopShowPartnerCursors;
+								Options::save();
+								Log(LOG_INFO) << "[coop-ui] other players' cursors " << (Options::coopShowPartnerCursors ? "shown" : "hidden");
+								break;
 							}
 
 							// "ctrl-g" grab input
@@ -416,11 +508,11 @@ void Game::run()
 								Options::captureMouse = (SDL_GrabMode)(!Options::captureMouse);
 								SDL_WM_GrabInput(Options::captureMouse);
 							}
-							// "ctrl-n" notes UI
+							// "ctrl-n" notes UI (coop: not while a text field has focus)
 							else if (action.getDetails()->key.keysym.sym == SDLK_n && isCtrlPressed() && !isAltPressed())
 							{
 								// coop: X-COM's notes are not the alien player's
-								if (_save && !containsNotesState() && !CoopAlienView::active(_save))
+								if (_save && !containsNotesState() && !CoopAlienView::active(_save) && !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 								{
 									if (_save->getSavedBattle())
 									{
@@ -470,7 +562,11 @@ void Game::run()
 			coopCloseGoneBaseHolders(); // coop: a dialog closed above a screen whose base is gone - close it before its think()
 			_states.back()->think();
 			coopThinkCoveredBattle(this); // coop: a covered host battle keeps running the partner's action
+			coopRunDeferredBattleRestart(this); // coop: the battle options' OK rebuilds once the battle is quiet
 			_fpsCounter->think();
+			CoopReport::think(this); // coop: finished report uploads, the corner notice's timer
+			CoopFeedback::think(this); // coop: finished bug report and feature request sends, draft saves
+			CoopPlayerColours::think(this); // coop: the cursor changes colour when a session starts or ends
 			if (Options::FPS > 0 && !(Options::useOpenGL && Options::vSyncForOpenGL))
 			{
 				// Update our FPS delay time based on the time of the last draw.
@@ -500,6 +596,7 @@ void Game::run()
 				{
 					(*i)->blit();
 				}
+				CoopReport::drawNotice(this, _screen->getSurface()); // coop: over every screen, under the cursor
 				_fpsCounter->blit(_screen->getSurface());
 				_cursor->blit(_screen->getSurface());
 
@@ -513,6 +610,11 @@ void Game::run()
 					_tcpConnection->getChatMenu()->drawMiniChat(_screen->getSurface());
 
 				}
+
+				// coop: a screenshot for a report holds everything the player sees; screenshot mode's red frame and
+				// reminder go over it afterwards
+				CoopFeedback::captureShot(this, _screen->getSurface());
+				CoopFeedback::drawShotMode(this, _screen->getSurface());
 
 				_screen->flip();
 			}
@@ -625,6 +727,7 @@ void Game::pushState(State *state)
 	// bypass the geoscape popup queue. LOG_INFO because Release runs at LOG_INFO.
 	Log(LOG_INFO) << "[coop-ui] push " << typeid(*state).name()
 		<< " depth=" << _states.size();
+	SharedEcon::noteReportContext(this); // coop: what a crash report of this session says it ran
 	_init = false;
 }
 
@@ -644,6 +747,7 @@ void Game::popState()
 	// the size AFTER the pop - so a pop's depth is its push's depth minus one.
 	Log(LOG_INFO) << "[coop-ui] pop  " << typeid(*popped).name()
 		<< " depth=" << _states.size();
+	SharedEcon::noteReportContext(this); // coop: what a crash report of this session says it ran
 	_init = false;
 }
 

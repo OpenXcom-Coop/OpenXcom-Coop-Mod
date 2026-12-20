@@ -1,9 +1,9 @@
-"""PRD-DF01 (shared/replicated co-op dogfights): a REGULAR (non-HK) interception
+"""Shared co-op dogfights: a REGULAR (non-HK) interception
 is spectated by both machines and resolves to ONE authoritative outcome.
 
 The client commands its craft to intercept a seeded UFO. The host runs the only
 geoscape sim, so the host opens its OWN DogfightState when the craft reaches the
-UFO (vanilla Lane 2, after the DF01 rip-out of the J08 initiator broker); df_open
+UFO (vanilla Lane 2, with the old initiator broker removed); df_open
 makes the client open a render-only replica, and df_state streams the live fight.
 Because the host is the sole sim and the host drives the fight to a shoot-down, the
 UFO crashes on the host and the crash (status + crashId) reaches the client via the
@@ -16,11 +16,11 @@ Sequence:
     client via the position snapshot;
   * the CLIENT commands the craft to intercept the UFO (craft_retarget shared_cmd);
   * advance: the host opens its DogfightState, the client opens a render-only
-    replica; drive the HOST fight aggressive (DF01 replica buttons are inert - DF02
-    wires df_cmd) so it fires;
+    replica; drive the HOST fight aggressive (the host is the sim
+    authority) so it fires;
   * the scout crashes on the host; assert the client mirrors the same crash.
 
-Assertions (PRD-DF01):
+Assertions:
   1. BOTH machines open the dogfight for the same (craftId, ufoId);
   2. the client's rendered currentDist tracks the host's (it renders df_state);
   3. deterministic outcome: host UFO CRASHED with crashId>0; client mirrors the
@@ -130,13 +130,13 @@ def main():
             time.sleep(0.2)
         hn, cn = _df_count(host), _df_count(client)
         print(f"dogfight open: host_df={hn} client_df={cn}")
-        assert both, ("PRD-DF01 FAILED: the interception did not open on BOTH "
+        assert both, ("FAILED: the interception did not open on BOTH "
                       f"machines for (craft {avenger_id}, ufo {ufo_id}) within 120s "
                       f"(host_df={hn}, client_df={cn})")
         print("PASS AC1: both machines opened the interception dogfight")
 
-        # Drive the HOST fight aggressive so it fires (DF01 replica buttons are
-        # inert; the host is the sim authority). Repeat - the window may still be
+        # Drive the HOST fight aggressive so it fires (the replica only sends
+        # requests; the host is the sim authority). Repeat - the window may still be
         # zooming/starting on the first calls.
         for _ in range(6):
             r = host.cmd({"cmd": "dogfight_action", "action": "aggressive"})
@@ -164,7 +164,7 @@ def main():
             time.sleep(0.2)
         if best is not None:
             print(f"currentDist host={best[0]} client={best[1]} (min |delta|={best[2]})")
-            assert converged, (f"PRD-DF01 FAILED: client currentDist never tracked the "
+            assert converged, (f"FAILED: client currentDist never tracked the "
                                f"host within {TOL} (best {best[2]})")
             print("PASS AC2: client currentDist tracks the host (rendering df_state)")
 
@@ -179,7 +179,7 @@ def main():
                 crashed = True
                 break
             time.sleep(0.2)
-        assert crashed, ("PRD-DF01 FAILED: the host never shot the scout down within "
+        assert crashed, ("FAILED: the host never shot the scout down within "
                          "150s (aggressive host dogfight vs a half-hull scout)")
         # settle the crash snapshot onto the replica
         geo.skip_realtime(host, client, 3, speed_idx=0, stuck_timeout=None)
@@ -192,13 +192,13 @@ def main():
         assert uh["status"] == CRASHED and uh["crashId"] > 0, \
             f"host did not record a crash site: {uh}"
         assert uc["status"] == uh["status"], (
-            f"PRD-DF01 FAILED: client UFO status {uc['status']} != host {uh['status']}")
+            f"FAILED: client UFO status {uc['status']} != host {uh['status']}")
         assert uc["crashId"] == uh["crashId"], (
-            f"PRD-DF01 FAILED: client crashId {uc['crashId']} != host {uh['crashId']}")
+            f"FAILED: client crashId {uc['crashId']} != host {uh['crashId']}")
         # world-equal: funds identical on both machines.
         fh = _geo(host)["funds"]
         fc = _geo(client)["funds"]
-        assert fh == fc, f"PRD-DF01 FAILED: funds diverged host={fh} client={fc}"
+        assert fh == fc, f"FAILED: funds diverged host={fh} client={fc}"
         print(f"PASS AC3: identical crash outcome (status={uh['status']} "
               f"crashId={uh['crashId']}) + world-equal (funds={fh})")
 

@@ -65,8 +65,9 @@ class SavedBattleGame;
  * CLIENT AUTHORITY RULE: a thin client MUST NOT compute tile FOV - the ONE thin
  * hook in TileEngine::calculateTilesInFOV suppresses it on hostSim == false, so
  * a client's discovered set is exactly (handshake blob) UNION (applied deltas).
- * calculateUnitsInFOV is untouched (per-unit `visible` stays machine-local and
- * is excluded from saveBlob).
+ * calculateUnitsInFOV has the same client gate: unit sight (`visible`, the
+ * seen and spotted lists) is the host's, rides the delta, and is checked by
+ * the `sight` bucket.
  *
  * With all of the above in force the saveBlob binTiles fog mask
  * (SharedEcon::saveBlobMaskFowBinTiles) is REMOVED: discovered bits are now

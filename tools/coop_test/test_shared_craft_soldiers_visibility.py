@@ -1,4 +1,4 @@
-"""Playtest (P1): the craft-crew assignment screen shows only YOUR soldiers.
+"""Playtest: the craft-crew assignment screen shows only YOUR soldiers.
 
 Same ownership parity as the base roster, for CraftSoldiersState. Each player sees
 only their own soldiers to assign; each loads their own onto the shared craft (a

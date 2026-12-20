@@ -152,7 +152,7 @@ TL_CLOSE_AT = (FACTION_HOSTILE, 1)  # the host's only NextTurnState before the e
 
 # ----- the same values as test_battle_end.py -----
 H_BUCKETS = sorted(["terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr", "synced",
-                    "saveBlob"])
+                    "sight", "saveBlob"])
 DEBRIEF_S = 30        # host DebriefingState after the ending's last step (measured: 0.05 s)
 CLIENT_LEAVE_S = 30   # client end state (CLIENT_END_TOPS) after the host's DebriefingState (measured: 0.05 s)
 ROW_EXPECT = {

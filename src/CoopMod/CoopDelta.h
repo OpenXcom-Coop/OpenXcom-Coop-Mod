@@ -80,6 +80,8 @@ struct Probes
 	int applyUsMax = 0;      ///< [deltaApplyUsMax]
 	int syncEvsEmitted = 0;  ///< [syncEvsEmitted] host: `sync` evs emitted
 	int syncEvsApplied = 0;  ///< [syncEvsApplied] client: `sync` evs applied
+	int sightEvsEmitted = 0; ///< [sightEvsEmitted] host: `sight` evs emitted (emitSight)
+	int sightEvsApplied = 0; ///< [sightEvsApplied] client: `sight` evs applied
 	// The client's light recomputes made by CoopApply::applyDelta.
 	int lightLocalCalls = 0; ///< [lightLocalCalls] client: region (non-whole-map) light recomputes
 	int lightWholeCalls = 0; ///< [lightWholeCalls] client: whole-map light recomputes
@@ -225,11 +227,24 @@ void noteHostInventoryChange(const char* site);
 /// runs (`flushes` when it sent a `sync`, `emptyFlushes` when the delta was empty).
 void flushHostInventoryLatch();
 
+/// HOST, co-op battle, armed: unit sight (each unit's `visible` flag and its seen and spotted-this-turn lists) is the
+/// host's alone; the client computes none and takes it from the delta. When a sight value the players see differs
+/// from the snapshot (`visible` of any unit, or which units a human-commanded unit sees or spotted), sends one
+/// bt_ev{kind:"sight"} with h = unitsStats + synced + sight; its delta carries the change. Also sends after seed(),
+/// which ships every unit's sight once. @a why is logged. Returns true iff it sent one.
+bool emitSight(const char* why);
+
+/// HOST, once per pump pass right after flushHostInventoryLatch(): emitSight("quiescent") when the battle is
+/// quiescent. Self-guarded.
+void flushHostSight();
+
 /// HOST, armed only: a TEST HOOK wrote this object directly;
 /// copy its live values into the snapshot so the write never rides a delta
 /// (a one-machine poke keeps proving detection; a both-machine write stays
 /// equal without a mint race). Bumps `absorbed`. Never called by product code.
-void absorbUnit(const BattleUnit* unit);
+/// absorbUnit keeps the snapshot's sight fields (`vis`, `sees`, `spotted`) unless @a withSight, so a sight change the
+/// host made before the poke still ships.
+void absorbUnit(const BattleUnit* unit, bool withSight = false);
 void absorbTile(const Tile* tile);
 void absorbBattle(SavedBattleGame* battle);
 

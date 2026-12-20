@@ -1,0 +1,24 @@
+name = "oxc-coop-reports"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Largest report file the relay accepts, in bytes. Discord accepts up to
+# 20 MiB per file through a webhook (tested December 2026).
+MAX_UPLOAD_BYTES = "20971520"
+# Largest total of the screenshots in one bug report or feature request, in
+# bytes (6 MiB, the same limit the game applies). It keeps the CPU time the
+# relay spends on one report low for the free Workers plan.
+FEEDBACK_MAX_IMAGE_BYTES = "6291456"
+
+# Reports allowed per player IP address per minute.
+[[ratelimits]]
+name = "REPORT_LIMITER"
+namespace_id = "1001"
+simple = { limit = 5, period = 60 }
+
+# Stored logs stay off: they would keep every player's IP address and
+# location. Use `wrangler tail` for live logs.
+[observability]
+enabled = false

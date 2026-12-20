@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
-#include "../Engine/State.h"
+#include "../Engine/TouchState.h"
 
 namespace OpenXcom
 {
@@ -36,7 +36,7 @@ class InteractiveSurface;
 /**
  * Screen that allows changing of Production settings (assigned engineer, units to build).
  */
-class ManufactureInfoState : public State
+class ManufactureInfoState : public TouchState
 {
 private:
 	Base * _base;
@@ -118,7 +118,7 @@ private:
 	void buildUi();
 	/// Helper to exit the State.
 	void exitState();
-	// PRD-J06 (SHARED): true in a SHARED campaign. The screen edits the shared world
+	// SHARED: true in a SHARED campaign. The screen edits the shared world
 	// live (reusing vanilla's engineer/workshop capping), then on OK/Stop it UNDOES
 	// those edits and submits a man_start/man_alloc/man_cancel shared_cmd. The
 	// _sharedOrig* fields snapshot an EXISTING production so the live edits can be
@@ -136,6 +136,8 @@ public:
 	/// Test harness (SHARED): set engineers (vanilla-capped) + qty and confirm
 	/// (btnOkClick) - exercises the real "start production" submit path.
 	bool harnessStart(int engineers, int qty);
+	/// Resets state.
+	void init() override;
 };
 
 }

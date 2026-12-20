@@ -1,10 +1,10 @@
-"""PRD-J09 GAP-5b: the SIBLING base-screen store mutators GAP-5 deferred must be
+"""The SIBLING base-screen store mutators of CraftEquipmentState must be
 host-authoritative too, so the shared base stores never drift from the host.
 
-GAP-5 routed CraftEquipmentState (loading loose items onto a craft). Three more
+CraftEquipmentState (loading loose items onto a craft) is routed already. Three more
 base screens move items in/out of the same host-authoritative base stores and, on
 a replica, ran ungated - silently dropping/adding to chkItems (= every base's
-ItemContainer::getTotalQuantity(), the GAP-4 checksum), which then trips a
+ItemContainer::getTotalQuantity(), the checksum), which then trips a
 recurring auto-resync that reverts the client's action:
 
   1. CraftWeaponsState  - arm/rearm a craft weapon: the launcher (+ loaded clips)
@@ -35,7 +35,7 @@ HOST-AUTHORITY  the client drives the REAL screen path (a `craft_rearm` /
 NO DRIFT        base stores stay identical on both machines (world equality +
                 chkItems) and NO auto-resync is needed - the drift never existed.
                 Before the fix the replica-local mutation makes chkItems diverge
-                and trips the GAP-4 auto-repair (requests > 0).
+                and trips the auto-repair (requests > 0).
 """
 
 import os
@@ -287,9 +287,9 @@ def main():
     else:
         for name in ("weapon", "armor", "deequip"):
             fn, ports = SECTIONS[name]
-            print(f"\n==== GAP-5b section: {name} ====")
+            print(f"\n==== section: {name} ====")
             fn(ports)
-    print("\nALL SHARED EQUIP2 (GAP-5b) TESTS PASSED")
+    print("\nALL SHARED EQUIP2 TESTS PASSED")
 
 
 if __name__ == "__main__":

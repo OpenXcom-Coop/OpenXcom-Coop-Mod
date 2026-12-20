@@ -1,4 +1,4 @@
-"""PRD-J02: SHARED world bootstrap - the client receives a streamed replica.
+"""SHARED world bootstrap - the client receives a streamed replica.
 
 Host creates a SHARED campaign and places its first base. The client never
 builds its own world: it waits for the host to stream the authoritative world
@@ -112,7 +112,7 @@ def main():
             "host SHARED save must NOT embed a coopClientSaves sequence"
         print("PASS host SHARED save: coopCampaignType 1, no coopClientSaves embed")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

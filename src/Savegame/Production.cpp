@@ -308,6 +308,17 @@ productionProgress_e Production::step(Base * b, SavedGame * g, const Mod *m, Lan
 					}
 				}
 			}
+			// Generate an event (side effect)
+			const std::string choice = _rules->chooseEvent();
+			if (!choice.empty())
+			{
+				RuleEvent* eventToSpawn = m->getEvent(choice, false);
+				if (eventToSpawn)
+				{
+					// coop Separate: the event belongs to the player whose base made the unit
+					g->spawnEvent(eventToSpawn, g->isSeparateCoopCampaign() ? b->getOwnerPlayerName() : std::string());
+				}
+			}
 			if (_rules->getPoints() != 0)
 			{
 				// yes, negative points are allowed too

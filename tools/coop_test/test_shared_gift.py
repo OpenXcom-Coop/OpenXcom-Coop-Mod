@@ -1,4 +1,4 @@
-"""Playtest (P4): gifting a soldier in SHARED transfers ownership and moves it
+"""Playtest: gifting a soldier in SHARED transfers ownership and moves it
 between the players' soldier lists.
 
 Decision: keep the give-unit feature in SHARED. Gifting a soldier changes its owner;

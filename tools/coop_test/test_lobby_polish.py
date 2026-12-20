@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 import session
-import geo  # PRD-13 S7: geo.top_state (safe on empty stack)
+import geo  # Geo.top_state (safe on empty stack)
 
 SAVE = "polish_e2e.sav"
 

@@ -28,6 +28,7 @@
 #include "../Mod/RuleInterface.h"
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/OptionsMultiplayer.h"
+#include "CoopReport.h" // coop: the report setting row
 #include <algorithm>
 #include <sstream>
 
@@ -93,8 +94,15 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 	int yes = text.getTextWidth();
 	text.setText(tr("STR_NO"));
 	int no = text.getTextWidth();
+	// coop: the report setting's values (Ask / Always / Never) share the value column
+	int reportValues = 0;
+	for (int m = 0; m < CoopReport::MODE_COUNT; ++m)
+	{
+		text.setText(tr(CoopReport::modeShortKey((CoopReport::Mode)m)));
+		reportValues = std::max(reportValues, text.getTextWidth());
+	}
 
-	int rightcol = std::max(yes, no) + 2;
+	int rightcol = std::max(std::max(yes, no), reportValues) + 2;
 	int leftcol = _lstOptions->getWidth() - rightcol;
 
 	// Set up objects 2
@@ -346,6 +354,10 @@ void OptionsMultiplayerState::addSettings(const std::vector<OptionInfo>& setting
 		{
 			value = *optionInfo.asBool() ? tr("STR_YES") : tr("STR_NO");
 		}
+		else if (optionInfo.type() == OPTION_INT && optionInfo.asInt() == &Options::coopAutoReport)
+		{
+			value = tr(CoopReport::modeShortKey(CoopReport::mode()));
+		}
 		else if (optionInfo.type() == OPTION_INT)
 		{
 			std::ostringstream ss;
@@ -478,6 +490,13 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 		int* i = setting->asInt();
 
 		int increment = (button == SDL_BUTTON_LEFT) ? 1 : -1; // left-click increases, right-click decreases
+		if (i == &Options::coopAutoReport)
+		{
+			// coop: Ask -> Always -> Never, shown by name
+			*i = (*i + increment + CoopReport::MODE_COUNT) % CoopReport::MODE_COUNT;
+			_lstOptions->setCellText(sel, 1, tr(CoopReport::modeShortKey(CoopReport::mode())));
+			return;
+		}
 		if (i == &Options::changeValueByMouseWheel || i == &Options::FPS || i == &Options::FPSInactive || i == &Options::oxceWoundedDefendBaseIf)
 		{
 			increment *= 10;
@@ -645,10 +664,16 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 				desc = "Play movement sounds made by the other player's soldiers in Battlescape.";
 			else if (setting->id() == "EnableXcomEquipmentAliensPVP")
 				desc = "Allow the alien-side player to use XCOM equipment in PvP battles. Campaign equipment is unaffected.";
+			else if (setting->id() == "coopAutoReport")
+				desc = tr("STR_COOP_REPORT_OPTION_DESC");
 			else if (setting->id() == "keyChat")
-				desc = "Open or close the multiplayer chat window.";
+				desc = "Open the multiplayer chat window.";
 			else if (setting->id() == "giveUnit")
 				desc = "Give the selected soldier to another player in a cooperative campaign or battle.";
+			else if (setting->id() == "coopShowPartnerCursors")
+				desc = "Show where the other players point on the geoscape and on the inventory screens.";
+			else if (setting->id() == "keyPartnerCursors")
+				desc = "Show or hide where the other players point.";
 		}
 	}
 	_txtTooltip->setText(desc);

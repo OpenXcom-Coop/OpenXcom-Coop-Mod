@@ -1,7 +1,7 @@
-"""PRD-J05: SHARED economy UI - sell, hire (with ownership), transfer, containment.
+"""SHARED economy UI - sell, hire (with ownership), transfer, containment.
 
 A SHARED campaign is one host-authoritative world. Every inventory/funds-mutating
-commerce screen routes through the J03 shared_cmd protocol: the client sends a
+commerce screen routes through the shared_cmd protocol: the client sends a
 command, the host re-validates + re-prices against the live world, applies, and
 broadcasts shared_apply (carrying the new authoritative funds). Replicas apply
 ONLY from shared_apply. This test drives the REAL Basescape screens
@@ -262,7 +262,7 @@ def main():
         assert cfh > cf0_h, "containment sell did not credit funds"
         print(f"PASS containment: both {sh2} sectoids left, both funds {cfh} (+{cfh - cf0_h})")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

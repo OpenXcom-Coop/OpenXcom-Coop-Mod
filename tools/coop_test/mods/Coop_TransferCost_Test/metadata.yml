@@ -1,0 +1,6 @@
+name: "Coop transfer cost test"
+version: 1.0
+description: "Test-only fixture (transfer price). Data only. Sets the mod-wide transfer price factor to 1/1000,
+  so every non-empty transfer between nearby bases costs exactly 1. Both machines must load it."
+author: coop harness
+master: xcom1

@@ -267,6 +267,11 @@ void GeoscapeEventState::eventLogic()
 	// Separate: a soldier the event spawns belongs to the event's owner (their
 	// seat), as a hire belongs to its purchaser; without it the soldier stays
 	// unowned (999) and no player's roster shows it.
+	// Shared: it belongs to the seat its id gives, the split a loaded world gives an
+	// unowned soldier (SavedGame::migrateSharedSoldierOwnership). Left unowned, a world
+	// the client loads later makes it the client's while the host keeps it unowned, and
+	// the host refuses the client's changes to it.
+	const bool sharedOwner = _game->getCoopMod()->isSharedCampaign();
 	int spawnedSoldierOwner = -1;
 	if (_game->getCoopMod()->isSeparateCampaign() && !rewardOwner.empty())
 	{
@@ -317,6 +322,8 @@ void GeoscapeEventState::eventLogic()
 					}
 					if (spawnedSoldierOwner >= 0)
 						s->setOwnerPlayerId(spawnedSoldierOwner);
+					else if (sharedOwner)
+						s->setOwnerPlayerId(s->getId() % 2);
 					t->setSoldier(s);
 					hq->getTransfers()->push_back(t);
 				}
@@ -367,6 +374,8 @@ void GeoscapeEventState::eventLogic()
 				}
 				if (spawnedSoldierOwner >= 0)
 					s->setOwnerPlayerId(spawnedSoldierOwner);
+				else if (sharedOwner)
+					s->setOwnerPlayerId(s->getId() % 2);
 				t->setSoldier(s);
 				hq->getTransfers()->push_back(t);
 			}
@@ -551,8 +560,8 @@ void GeoscapeEventState::eventLogic()
 		const RuleResearch *eventResearch = possibilities.at(pickResearch);
 		_coopPickResearch = eventResearch->getName(); // coop: the host sends it with certain_event_fire (GeoscapeState::fireGeoscapeEvent)
 
-		std::string name = eventResearch->getLookup().empty() ? eventResearch->getName() : eventResearch->getLookup();
-		bool alreadyResearched = save->isResearchedForBase(name, hq, false); // this player has seen the pedia article already
+		const RuleResearch *article = eventResearch->getLookup() ? eventResearch->getLookup() : eventResearch;
+		bool alreadyResearched = save->isResearchedForBase(article->getName(), hq, false); // this player has seen the pedia article already
 
 		auto addResearchDiaryEntryForEvent = [&](const RuleResearch* discoveredResearch, DiscoverySourceType sourceType, const RuleEvent* sourceEvent, const RuleResearch* sourceResearch)
 		{
@@ -580,9 +589,8 @@ void GeoscapeEventState::eventLogic()
 		topicsToCheck.push_back(eventResearch);
 		_researchName = alreadyResearched ? "" : eventResearch->getName();
 
-		if (!eventResearch->getLookup().empty())
+		if (const RuleResearch *lookupResearch = eventResearch->getLookup())
 		{
-			const RuleResearch *lookupResearch = mod->getResearch(eventResearch->getLookup(), true);
 			addResearchDiaryEntryForEvent(lookupResearch, DiscoverySourceType::EVENT, &rule, nullptr);
 			save->addFinishedResearch(lookupResearch, mod, hq, true);
 			_researchName = alreadyResearched ? "" : lookupResearch->getName();
@@ -600,9 +608,8 @@ void GeoscapeEventState::eventLogic()
 			topicsToCheck.push_back(bonus);
 			_bonusResearchName = bonus->getName();
 
-			if (!bonus->getLookup().empty())
+			if (const RuleResearch *bonusLookup = bonus->getLookup())
 			{
-				const RuleResearch *bonusLookup = mod->getResearch(bonus->getLookup(), true);
 				addResearchDiaryEntryForEvent(bonusLookup, DiscoverySourceType::FREE_FROM, nullptr, eventResearch);
 				save->addFinishedResearch(bonusLookup, mod, hq, true);
 				_bonusResearchName = bonusLookup->getName();

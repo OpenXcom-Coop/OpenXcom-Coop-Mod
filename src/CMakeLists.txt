@@ -58,6 +58,7 @@ set ( basescape_src
   Basescape/SoldierTransformationState.cpp
   Basescape/SoldierTransformationListState.cpp
   Basescape/SoldierTransformState.cpp
+  Basescape/SoldierVoiceState.cpp
   Basescape/StoresState.cpp
   Basescape/TechTreeSelectState.cpp
   Basescape/TechTreeViewerState.cpp
@@ -138,6 +139,7 @@ set(coopmod_src
   CoopMod/AddServerMenu.cpp
   CoopMod/ChatMenu.cpp
   CoopMod/connectionTCP.cpp
+  CoopMod/CoopConnectFailure.cpp
   CoopMod/CoopState.cpp
   CoopMod/CrashHandler.cpp
   CoopMod/DirectConnect.cpp
@@ -154,6 +156,18 @@ set(coopmod_src
   CoopMod/CoopSide.cpp
   CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
+  CoopMod/CoopReport.cpp
+  CoopMod/CoopReportUpload.cpp
+  CoopMod/CoopFeedback.cpp
+  CoopMod/CoopGeoCursor.cpp
+  CoopMod/CoopGeoCursorLayer.cpp
+  CoopMod/CoopSharedStart.cpp
+  CoopMod/CoopSiteWatchState.cpp
+  CoopMod/CoopPlayerColours.cpp
+  CoopMod/CoopPlayerText.cpp
+  CoopMod/CoopTextArea.cpp
+  CoopMod/FeedbackIconButton.cpp
+  CoopMod/FeedbackState.cpp
 
   CoopMod/connectionUDP/connection_lan_discovery.cpp
   CoopMod/connectionUDP/connection_rendezvous_glue.cpp
@@ -390,6 +404,7 @@ set ( mod_src
   Mod/RuleTerrain.cpp
   Mod/RuleUfo.cpp
   Mod/RuleVideo.cpp
+  Mod/RuleVoiceSet.cpp
   Mod/RuleWeaponSet.cpp
   Mod/SoldierNamePool.cpp
   Mod/SoundDefinition.cpp
@@ -452,6 +467,7 @@ set ( ufopedia_src
   Ufopaedia/ArticleStateCraft.cpp
   Ufopaedia/ArticleStateCraftWeapon.cpp
   Ufopaedia/ArticleStateItem.cpp
+  Ufopaedia/ArticleStateSoldier.cpp
   Ufopaedia/ArticleStateText.cpp
   Ufopaedia/ArticleStateTextImage.cpp
   Ufopaedia/ArticleStateTFTD.cpp
@@ -463,6 +479,7 @@ set ( ufopedia_src
   Ufopaedia/ArticleStateTFTDUso.cpp
   Ufopaedia/ArticleStateTFTDVehicle.cpp
   Ufopaedia/ArticleStateUfo.cpp
+  Ufopaedia/ArticleStateUnit.cpp
   Ufopaedia/ArticleStateVehicle.cpp
   Ufopaedia/StatsForNerdsState.cpp
   Ufopaedia/Ufopaedia.cpp
@@ -678,10 +695,12 @@ if (WIN32)
   # ws2_32 (Winsock) + iphlpapi (GetAdaptersInfo) are needed by SDL_net and the
   # coop networking (connectionTCP/UDP, LAN discovery). MSVC pulls these via
   # #pragma comment(lib,...), which MinGW ignores, so link them explicitly here.
-  set(WIN32_LIBS imagehlp dbghelp ws2_32 iphlpapi)
+  # winhttp: the desync and crash report upload (CoopMod/CoopReportUpload.cpp).
+  set(WIN32_LIBS imagehlp dbghelp ws2_32 iphlpapi winhttp)
 endif(WIN32)
 
-target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} jsoncpp vorbisfile SDL_net ${WIN32_LIBS} )
+# CMAKE_DL_LIBS: the report upload loads libcurl at run time (CoopMod/CoopReportUpload.cpp).
+target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net ${WIN32_LIBS} ${CMAKE_DL_LIBS} )
 
 # Pack libraries into bundle and link executable appropriately
 if ( APPLE AND CREATE_BUNDLE )

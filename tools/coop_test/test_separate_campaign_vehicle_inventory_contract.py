@@ -70,7 +70,7 @@ def main():
     # vehicles go to the first seat, a Separate campaign's keep their owners' seats.
     assert "coopStampCraftSeats(_craft);" in landing
     stamp = read("src/CoopMod/CoopState.cpp").split("void coopStampCraftSeats(Craft* craft)", 1)[1]
-    stamp = stamp.split("CoopDesyncNoticeState", 1)[0]
+    stamp = stamp.split("\n}\n", 1)[0]
     separate_return = stamp.index("if (connectionTCP::isSeparateCampaignStatic())")
     assert "vehicle->setCoop(0);" in stamp[separate_return:]
     assert "unit->setCoopSeat((CoopSeat)v->getCoop());" in generator

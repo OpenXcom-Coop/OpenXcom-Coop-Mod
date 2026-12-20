@@ -37,9 +37,10 @@
 #include "../Geoscape/GeoscapeState.h"
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
-#include "../Engine/CrossPlatform.h" // coop: CoopDesyncNoticeState's OPEN FOLDER / REPORT ON GITHUB
 #include "CoopState.h"
-#include "SharedEcon.h" // PRD-I5: crash-report bundle handlers
+#include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
+#include "CoopConnectFailure.h"
+#include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateResearchModeWarningState.h"
 
 #include "../Basescape/BasescapeState.h"
@@ -143,9 +144,10 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kWaitH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
 	{
-		// PRD-J10: the host's rejection reason is a full sentence (a translated
+		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
+		// The host's rejection reason is a full sentence (a translated
 		// STR_ id or a raw validator message), so give the title room to wrap
 		// instead of the standard one-liner strip.
 		_window = new Window(this, 216, 160, x, 20, POPUP_BOTH);
@@ -237,7 +239,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
 
-		// PRD-11 C13: fresh load-wait dialog, clear any stale busy signal so the
+		// Fresh load-wait dialog, clear any stale busy signal so the
 		// first host reply drives the retry state machine cleanly.
 		connectionTCP::loadProgressBusy = false;
 	}
@@ -253,7 +255,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// PRD-J10: THE single SHARED command-rejection dialog. Every J05-J08 failure
+	// THE single SHARED command-rejection dialog. Every command failure
 	// path reaches this through SharedEcon::showFail, on the replica (from
 	// shared_fail) and on the host (its own command failing validation). The text is
 	// the host validator's reason, already translated by showFail - same
@@ -394,7 +396,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// refused by a join gate (roster / duplicate name, flow-redesign F3)
+	// refused by a join gate (roster / duplicate name)
 	if (state == 63)
 	{
 		_txtTitle->setSmall();
@@ -406,8 +408,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// Host waits on a peer: resuming players finishing their load (flow-redesign
-	// F3) and a mid-session drop waiting for a reconnect (F4/D5) are the SAME
+	// Host waits on a peer: resuming players finishing their load
+	// and a mid-session drop waiting for a reconnect are the SAME
 	// dialog - see COOP_DLG_WAIT_PLAYERS. Wording comes from waitingTitle(), so
 	// it follows the peer instead of the push site; the shared host-wait block
 	// below does the rest.
@@ -417,7 +419,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// non-host player finished early (base placed / world loaded) and holds
-	// with frozen time until the host resumes the campaign (D5)
+	// with frozen time until the host resumes the campaign
 	if (state == COOP_DLG_CLIENT_HOLD || state == COOP_DLG_CLIENT_RESUME_HOLD)
 	{
 		_txtTitle->setSmall();
@@ -440,7 +442,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::session.consumeCampaignBegun();
 	}
 
-	// the host identity is locked to the save (D4)
+	// the host identity is locked to the save
 	if (state == 66)
 	{
 		std::string owner = "its creator";
@@ -455,7 +457,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	// solo campaigns can never be hosted as co-op (flow-redesign D1)
+	// solo campaigns can never be hosted as co-op
 	if (state == 61)
 	{
 		_txtTitle->setSmall();
@@ -466,7 +468,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// new-campaign base building: host waits until every player has placed
-	// a base; the button turns into RESUME when they have (flow-redesign F2)
+	// a base; the button turns into RESUME when they have
 	if (state == COOP_DLG_WAIT_BASES)
 	{
 		_btnBack->setText("BEGIN");
@@ -735,13 +737,29 @@ CoopState::CoopState(int state, int value) : _value(value)
 	if (state == 440)
 	{
 
+		const std::string reason = coopTakeConnectFailure();
 		_txtTitle->setSmall();
-		_txtTitle->setText("Server error.\nConnection closed.");
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(reason.empty() ? "Server error.\nConnection closed." : "Connection closed.\n\n" + reason);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
+	}
+
+	// this machine could not start hosting: the -6 arm (connectionTCP::updateCoopTask) has already left the lobby
+	// the way the host's DISCONNECT does, so this dialog sits over the host window and OK just closes it
+	if (state == COOP_DLG_HOST_FAILED)
+	{
+		const std::string reason = coopTakeConnectFailure();
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
 	}
 
 	// SERVER FULL
@@ -752,16 +770,27 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText("The server is full.\nMaximum allowed is 2 players.");
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
 	if (state == 16)
 	{
-		_txtTitle->setText("Cannot connect to server");
+		const std::string reason = coopTakeConnectFailure();
+		if (reason.empty())
+		{
+			_txtTitle->setText("Cannot connect to server");
+		}
+		else
+		{
+			_txtTitle->setSmall();
+			_txtTitle->setWordWrap(true);
+			_txtTitle->setText("Cannot connect to the host.\n\n" + reason);
+		}
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 	}
 
 	if (state == 20)
@@ -832,7 +861,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::_coopGamemode = 0;
 		_game->getCoopMod()->disconnectTCP();
 
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -847,7 +876,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::_coopGamemode = 0;
 		_game->getCoopMod()->disconnectTCP();
 
-		_game->popState();
+		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 	}
 
 	// kick player
@@ -1229,7 +1258,7 @@ void CoopState::think()
 
 		lastUpdate = now;
 
-		// PRD-11 C13: bounded retry when the host replies "busy" to the client's
+		// Bounded retry when the host replies "busy" to the client's
 		// request_load_progress. Without this the load-wait dialog (52) hangs
 		// forever (no timeout). On the busy signal, wait ~2s then re-send; after
 		// a bounded number of retries, fall back to the disconnect error UX.
@@ -1404,7 +1433,7 @@ void CoopState::previous(Action *)
 		&& _game->getSavedGame()->getSeparateCampaign().haveDifferentFactions();
 
 	// The host clicked RESUME on a waiting dialog: release every non-host
-	// player from their "waiting for players" hold (D5).
+	// player from their "waiting for players" hold.
 	if (isHostWaitDialog(global_state))
 	{
 		connectionTCP::session.sessionLive();
@@ -1448,7 +1477,7 @@ void CoopState::previous(Action *)
 	}
 
 	// disconnect
-	// PRD-11 C13: COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
+	// COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
 	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state)
@@ -1487,7 +1516,7 @@ void CoopState::previous(Action *)
 	{
 		_game->setState(new GoToMainMenuState(false));
 	}
-	// PRD-06 C5: CANCEL on the host "saving..." wait dialog. The user asked for
+	// CANCEL on the host "saving..." wait dialog. The user asked for
 	// a save - honour it NOW with whatever client blob is currently in the store
 	// (same staleness guarantee autosaves already have), then disarm so a late
 	// client blob can't rewrite a possibly-different world.
@@ -2004,241 +2033,6 @@ void coopStampCraftSeats(Craft* craft)
 		if (vehicle)
 			vehicle->setCoop(0);
 	}
-}
-
-// ---- coop: CoopDesyncNoticeState ----------------------------------------------------------------
-
-std::string CoopDesyncNoticeState::s_lastHeadline;
-std::string CoopDesyncNoticeState::s_lastMessage;
-std::string CoopDesyncNoticeState::s_lastReportUrl;
-std::string CoopDesyncNoticeState::s_lastOpenTarget;
-std::string CoopDesyncNoticeState::s_lastZipPath;
-int CoopDesyncNoticeState::s_raiseCount = 0;
-
-CoopDesyncNoticeState::CoopDesyncNoticeState(const std::string &message,
-	const std::string &headline, const std::string &zipPath, const std::string &reportUrl)
-	: _headline(headline), _message(message), _zipPath(zipPath), _reportUrl(reportUrl)
-{
-	// OPEN FOLDER opens the DIRECTORY the zip lives in (the reports folder), through CrossPlatform::openExplorer.
-	size_t slash = zipPath.find_last_of("/\\");
-	_openTarget = (slash == std::string::npos) ? zipPath : zipPath.substr(0, slash);
-
-	s_lastHeadline = _headline;
-	s_lastMessage = _message;
-	s_lastReportUrl = _reportUrl;
-	s_lastOpenTarget = _openTarget;
-	s_lastZipPath = _zipPath;
-	++s_raiseCount;
-
-	buildLayout();
-}
-
-void CoopDesyncNoticeState::buildLayout()
-{
-	_screen = false;
-
-	// Roomier than the notice family's usual 256x88: a full path, a headline AND three buttons.
-	_window = new Window(this, 300, 172, 10, 14, POPUP_BOTH);
-	_txtHeadline = new Text(284, 18, 18, 22);
-	_txtMessage = new Text(284, 104, 18, 42);
-	_btnOk = new TextButton(84, 16, 20, 152);
-	_btnOpenFolder = new TextButton(94, 16, 112, 152);
-	_btnReport = new TextButton(88, 16, 214, 152);
-
-	std::string category = "sackSoldier";
-	std::string textElement = "text";
-	if (_game->getSavedGame() && _game->getSavedGame()->getSavedBattle())
-	{
-		// The co-op lobby's combination in battle: geoscape interface with alterPal, saveMenus colors, battle palette.
-		setInterface("geoscape", true, _game->getSavedGame()->getSavedBattle());
-		category = "saveMenus";
-	}
-	else
-	{
-		// Adopt the palette of the screen underneath (sibling notices skipped).
-		State* context = nullptr;
-		for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend(); ++it)
-		{
-			if (dynamic_cast<CoopDesyncNoticeState*>(*it) == nullptr)
-			{
-				context = *it;
-				break;
-			}
-		}
-		if (context)
-		{
-			setStatePalette(context->getPalette());
-			if (dynamic_cast<GeoscapeState*>(context))
-			{
-				category = "geoManufactureComplete";
-				textElement = "text1";
-			}
-		}
-	}
-
-	add(_window, "window", category);
-	add(_txtHeadline, textElement, category);
-	add(_txtMessage, textElement, category);
-	add(_btnOk, "button", category);
-	add(_btnOpenFolder, "button", category);
-	add(_btnReport, "button", category);
-
-	centerAllSurfaces();
-	setWindowBackground(_window, category);
-	if (_game->getSavedGame() && _game->getSavedGame()->getSavedBattle())
-	{
-		applyBattlescapeTheme(category);
-	}
-
-	_txtHeadline->setAlign(ALIGN_CENTER);
-	_txtHeadline->setWordWrap(true);
-	_txtHeadline->setText(_headline);
-
-	_txtMessage->setAlign(ALIGN_CENTER);
-	_txtMessage->setWordWrap(true);
-	_txtMessage->setText(_message);
-
-	_btnOk->setText(tr("STR_OK"));
-	_btnOk->onMouseClick((ActionHandler)&CoopDesyncNoticeState::btnOkClick);
-	_btnOk->onKeyboardPress((ActionHandler)&CoopDesyncNoticeState::btnOkClick, Options::keyOk);
-	_btnOk->onKeyboardPress((ActionHandler)&CoopDesyncNoticeState::btnOkClick, Options::keyCancel);
-
-	_btnOpenFolder->setText(tr("STR_COOP_DESYNC_OPEN_FOLDER"));
-	_btnOpenFolder->onMouseClick((ActionHandler)&CoopDesyncNoticeState::btnOpenFolderClick);
-
-	_btnReport->setText(tr("STR_COOP_DESYNC_REPORT_GITHUB"));
-	_btnReport->onMouseClick((ActionHandler)&CoopDesyncNoticeState::btnReportClick);
-}
-
-std::string CoopDesyncNoticeState::getMessageText() const
-{
-	return _txtMessage ? _txtMessage->getText() : std::string();
-}
-
-void CoopDesyncNoticeState::btnOkClick(Action *)
-{
-	_game->popState();
-}
-
-void CoopDesyncNoticeState::btnOpenFolderClick(Action *)
-{
-	// No upload - this only opens the local folder.
-	s_lastOpenTarget = _openTarget;
-	if (!_openTarget.empty())
-	{
-		CrossPlatform::openExplorer(_openTarget);
-	}
-}
-
-void CoopDesyncNoticeState::btnReportClick(Action *)
-{
-	// No upload - the player still attaches the zip by hand.
-	s_lastReportUrl = _reportUrl;
-	if (!_reportUrl.empty())
-	{
-		CrossPlatform::openExplorer(_reportUrl);
-	}
-}
-
-// ---- CoopCrashPromptState (PRD-I5) ------------------------------------------
-// coop: the next-launch crash reporter's consent dialog.
-
-int CoopCrashPromptState::s_raiseCount = 0;
-std::string CoopCrashPromptState::s_lastChoice;
-
-CoopCrashPromptState::CoopCrashPromptState(const std::string &message,
-	const std::string &headline, const std::string &markerPath,
-	const std::string &dmpPath, const std::string &logPath)
-	: _headline(headline), _message(message), _markerPath(markerPath),
-	  _dmpPath(dmpPath), _logPath(logPath)
-{
-	++s_raiseCount;
-	buildLayout();
-}
-
-void CoopCrashPromptState::buildLayout()
-{
-	_screen = false;
-
-	// Same roomy geometry as CoopDesyncNoticeState (headline + wrapped body + a row
-	// of buttons). This one always sits over the main menu, so it takes the menu's
-	// interface + palette directly rather than adopting whatever is underneath.
-	_window = new Window(this, 300, 172, 10, 14, POPUP_BOTH);
-	_txtHeadline = new Text(284, 18, 18, 22);
-	_txtMessage = new Text(284, 104, 18, 42);
-	_btnBundle = new TextButton(84, 16, 20, 152);
-	_btnNotNow = new TextButton(94, 16, 112, 152);
-	_btnNever = new TextButton(88, 16, 214, 152);
-
-	setInterface("mainMenu");
-
-	add(_window, "window", "mainMenu");
-	add(_txtHeadline, "text", "mainMenu");
-	add(_txtMessage, "text", "mainMenu");
-	add(_btnBundle, "button", "mainMenu");
-	add(_btnNotNow, "button", "mainMenu");
-	add(_btnNever, "button", "mainMenu");
-
-	centerAllSurfaces();
-	setWindowBackground(_window, "mainMenu");
-
-	_txtHeadline->setAlign(ALIGN_CENTER);
-	_txtHeadline->setWordWrap(true);
-	_txtHeadline->setText(_headline);
-
-	_txtMessage->setAlign(ALIGN_CENTER);
-	_txtMessage->setWordWrap(true);
-	_txtMessage->setText(_message);
-
-	_btnBundle->setText(tr("STR_COOP_CRASH_REPORT_BUNDLE"));
-	_btnBundle->onMouseClick((ActionHandler)&CoopCrashPromptState::btnBundleClick);
-	_btnBundle->onKeyboardPress((ActionHandler)&CoopCrashPromptState::btnBundleClick, Options::keyOk);
-
-	_btnNotNow->setText(tr("STR_COOP_CRASH_REPORT_NOT_NOW"));
-	_btnNotNow->onMouseClick((ActionHandler)&CoopCrashPromptState::btnNotNowClick);
-	_btnNotNow->onKeyboardPress((ActionHandler)&CoopCrashPromptState::btnNotNowClick, Options::keyCancel);
-
-	_btnNever->setText(tr("STR_COOP_CRASH_REPORT_NEVER"));
-	_btnNever->onMouseClick((ActionHandler)&CoopCrashPromptState::btnNeverClick);
-}
-
-std::string CoopCrashPromptState::getMessageText() const
-{
-	return _txtMessage ? _txtMessage->getText() : std::string();
-}
-
-void CoopCrashPromptState::btnBundleClick(Action *)
-{
-	// BUNDLE: pop the prompt FIRST so the result notice lands over the menu (not
-	// over a dying prompt), THEN build the zip. Either bundler deletes/marks its
-	// source on success and raises the CoopDesyncNoticeState result dialog.
-	s_lastChoice = "bundle";
-	Game* g = _game;
-	std::string marker = _markerPath, dmp = _dmpPath, log = _logPath;
-	_game->popState();
-	if (!marker.empty())
-		SharedEcon::bundleCrashReportFromMarker(g, marker);
-	else
-		SharedEcon::bundleCrashReportFromCrashlog(g, dmp, log);
-}
-
-void CoopCrashPromptState::btnNotNowClick(Action *)
-{
-	// NOT NOW: leave the source untouched so the next launch asks again.
-	s_lastChoice = "not_now";
-	_game->popState();
-}
-
-void CoopCrashPromptState::btnNeverClick(Action *)
-{
-	// NEVER (this crash): drop the marker (+ dedup its VEH pair), or mark the
-	// crashlog seen - without bundling.
-	s_lastChoice = "never";
-	if (!_markerPath.empty())
-		SharedEcon::declineCrashMarker(_markerPath);
-	else
-		SharedEcon::markCrashlogSeenPath(_dmpPath);
-	_game->popState();
 }
 
 }

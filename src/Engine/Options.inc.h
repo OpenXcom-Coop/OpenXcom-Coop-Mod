@@ -80,6 +80,7 @@ OPT bool oxceBattleTouchButtonsEnabled;
 OPT bool oxceQuickSearchButton;
 OPT bool oxceHighlightNewTopics;
 OPT bool oxcePediaShowClipSize;
+OPT int oxcePediaSortResistances; // hidden, unhide if becomes popular?
 
 OPT int oxceInterceptTableSize;
 OPT bool oxceEnableSlackingIndicator;
@@ -100,6 +101,9 @@ OPT bool debugMode;
 OPT bool logInfoToFile;
 OPT bool logPacketMessages;
 OPT bool EnableHotseatDebugMode;
+// coop: automatic desync and crash reports (CoopMod/CoopReport.h): 0 ask every time (default), 1 always send,
+// 2 never send. Per player, never synced.
+OPT int coopAutoReport;
 // The "Follow Teammate
 // Actions with Camera" (as in older versions). On: this machine's camera follows the co-op partner's units
 // as it follows an alien on its own side's turn (coopCameraFollowsPartner(), CoopMod/CoopDelta.h). DEFAULT false
@@ -154,6 +158,14 @@ OPT std::string CoopTurnMode;
 // gates the DISPLAY side) and moves no hash bucket either way.
 OPT bool coopGhostStepper;
 
+// coop: "Show Other Players' Cursors". Off hides, on this machine only, the partners' geoscape cursors
+// (CoopMod/CoopGeoCursorLayer.h) and the partner's pointer, name and held item on an inventory screen
+// (coopEquipPresenceOverlay, CoopMod/connectionTCP.cpp). It never stops this machine sending its own cursor. DEFAULT
+// true. Per player, never synced. keyPartnerCursors (default H) flips it on any screen while a session is live and
+// saves the options file (Game::run).
+OPT bool coopShowPartnerCursors;
+OPT SDLKey keyPartnerCursors;
+
 OPT bool oxceAlternateCraftEquipmentManagement;
 OPT bool oxceBaseInfoScaleEnabled;
 OPT int oxceResearchScrollSpeed;
@@ -196,6 +208,7 @@ OPT std::string password;
 
 // OXCE hidden, but moddable via fixedUserOptions and/or recommendedUserOptions
 OPT int oxceStartUpTextMode;
+OPT bool oxceMaximizeCutsceneScreens;
 
 OPT int oxceGeoscapeDebugLogMaxEntries;
 OPT int oxceGeoSlowdownFactor;
@@ -207,8 +220,10 @@ OPT bool oxceGeoGoToNearestBase;
 OPT bool oxceGeoSortCraftByDistanceToTarget;
 
 OPT int oxceBaseInfoDefenseScaleMultiplier;
+OPT int oxceBaseSoldierInfoColumnDefault;
 OPT bool oxceBaseSoldierTransformationShowOnlyEligible;
 OPT bool oxceBaseFilterResearchable;
+OPT bool oxceBaseResearchReorder;
 OPT bool oxceBaseManufactureFallbackButton;
 OPT bool oxceBaseManufactureInfinityButton;
 OPT bool oxceBaseTouchButtons;
@@ -229,6 +244,7 @@ OPT bool oxceShowBurningAsWounded;
 OPT bool oxceDisableInfoOnThrowCursor;
 OPT bool oxceSwapDontReselectActions;
 OPT bool oxceEnableUnitResponseSounds;
+OPT bool oxceResetUnitResponseSoundsOnAvatarChange;
 OPT int oxceHiddenMovementBackgroundChangeFrequency;
 OPT bool oxceInventoryShowUnitSlot;
 OPT bool oxceReplaceNotesLink;

@@ -1,0 +1,9 @@
+id: Coop_OtherEngineMaster_Test
+name: "Coop master that asks for another engine"
+version: "1.0"
+description: "Test-only fixture (Mods menu). A base game on top of xcom1 that asks for an engine other than OXCE. The Mods menu must still refuse it. The string is there because the game skips a mod folder that holds only metadata.yml."
+author: coop harness
+isMaster: true
+master: xcom1
+requiredExtendedEngine: "OtherEngine"
+requiredExtendedVersion: "1.0"

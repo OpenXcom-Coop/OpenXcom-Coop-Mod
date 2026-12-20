@@ -174,6 +174,12 @@ def drive_full_cycle(host, client, turn0, timeout=60, check_client_screen=True):
                 # dismissing it is presentation-only: hash-neutral,
                 # and the battle does not end.
                 # Nine-bucket EQUAL boundary check.
+                # The host's side change sends the aliens hidden (SavedBattleGame::endTurn hides them) and
+                # re-shows the ones its units see in a `sight` ev one frame later, when this screen can already
+                # be up. This host read runs in that later frame at the earliest, so the barrier's host read
+                # after it counts that `sight` ev and waits for the client to apply it.
+                host.cmd({"cmd": "event_state"})
+                session.wait_seq_barrier(host, client)
                 pre, _ = assert_hash_clean(host, client, full=True,
                                             what="client_turn_screen pre-close_nextturn(client)")
                 r = client.cmd({"cmd": "close_nextturn"})

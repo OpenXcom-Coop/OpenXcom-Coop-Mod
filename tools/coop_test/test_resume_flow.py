@@ -1,4 +1,4 @@
-"""End-to-end test of the co-op RESUME flow (F3):
+"""End-to-end test of the co-op RESUME flow:
 
 1. Bring up a fresh campaign (redesigned flow), host saves, both quit.
 2. Host reloads the save from the menu -> host window -> resume lobby.

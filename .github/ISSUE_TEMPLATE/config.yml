@@ -1,0 +1,7 @@
+# New Issue page. Blank issues stay enabled: the game's REPORT ON GITHUB
+# buttons open /issues/new with the title and body already filled in.
+blank_issues_enabled: true
+contact_links:
+  - name: Ask on Discord
+    url: https://discord.com/invite/bdVWN5dsCn
+    about: Questions, help setting up a game, or finding someone to play with.

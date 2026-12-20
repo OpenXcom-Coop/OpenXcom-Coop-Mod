@@ -66,18 +66,7 @@ namespace OpenXcom
 		// Set palette
 		if (defs->customPalette)
 		{
-			if (ruleInterface->getPalette() == "PAL_GEOSCAPE")
-				_cursorColor = Mod::GEOSCAPE_CURSOR;
-			else if (ruleInterface->getPalette() == "PAL_BASESCAPE")
-				_cursorColor = Mod::BASESCAPE_CURSOR;
-			else if (ruleInterface->getPalette() == "PAL_UFOPAEDIA")
-				_cursorColor = Mod::UFOPAEDIA_CURSOR;
-			else if (ruleInterface->getPalette() == "PAL_GRAPHS")
-				_cursorColor = Mod::GRAPHS_CURSOR;
-			else
-				_cursorColor = Mod::BATTLESCAPE_CURSOR;
-
-			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), _cursorColor);
+			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), ruleInterface->getPalette());
 		}
 		else
 		{

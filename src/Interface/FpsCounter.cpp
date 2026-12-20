@@ -76,6 +76,15 @@ void FpsCounter::setColor(Uint8 color)
 }
 
 /**
+ * Returns the text color of the counter.
+ * @return Color value.
+ */
+Uint8 FpsCounter::getColor() const
+{
+	return _text->getColor();
+}
+
+/**
  * Shows / hides the FPS counter.
  * @param action Pointer to an action.
  */

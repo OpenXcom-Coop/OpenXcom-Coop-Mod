@@ -27,7 +27,9 @@
 #include "../Engine/Unicode.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
+#include "CoopReport.h" // coop: the mini chat starts below the report corner notice
 #include <ctime>
+#include <algorithm>
 #include <sstream>
 
 namespace OpenXcom
@@ -45,6 +47,14 @@ void ChatMenu::setActive(bool state)
 bool ChatMenu::isActive() const
 {
 	return active.load();
+}
+
+// Chat window near top-left, slightly bigger for readability (draw() and containsPoint())
+static const SDL_Rect CHAT_BOX = {10, 10, 220, 140};
+
+bool ChatMenu::containsPoint(double x, double y) const
+{
+	return x >= CHAT_BOX.x && x < CHAT_BOX.x + CHAT_BOX.w && y >= CHAT_BOX.y && y < CHAT_BOX.y + CHAT_BOX.h;
 }
 
 std::string ChatMenu::getCurrentTime()
@@ -158,7 +168,7 @@ void ChatMenu::drawMiniChat(SDL_Surface* screen)
 		return;
 
 	int x = 10;
-	int y = 10;
+	int y = std::max(10, CoopReport::noticeBottom() + 2); // coop: below the report corner notice
 
 	for (const auto& msg : miniMessages)
 	{
@@ -187,8 +197,7 @@ void ChatMenu::draw(SDL_Surface* screen)
 	if (!isActive() || !_font)
 		return;
 
-	// Chat window near top-left, slightly bigger for readability
-	SDL_Rect chatBox = {10, 10, 220, 140}; // Increased height for coordinates
+	SDL_Rect chatBox = CHAT_BOX; // a copy: the blit below may clip it
 
 	// Semi-transparent background
 	SDL_Surface* overlay = SDL_CreateRGBSurface(SDL_SRCALPHA, chatBox.w, chatBox.h, 32,

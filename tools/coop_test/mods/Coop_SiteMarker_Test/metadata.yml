@@ -1,0 +1,9 @@
+name: "Coop site marker probe"
+version: 1.0
+description: "Test-only fixture. Data only. Adds a second mission-site deployment with
+  its own marker name, as X-Piratez has many. Mission site ids are counted per marker
+  name, so its first site gets the same id as the first terror site. Both machines in
+  a co-op pair must load it."
+author: coop harness
+
+master: xcom1

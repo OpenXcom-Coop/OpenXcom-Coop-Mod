@@ -77,7 +77,7 @@ private:
 	std::vector<int> _indices;
 	ArmorSort _armorOrder;
 	void updateArrows();
-	/// SHARED (PRD-J09 GAP-5b): set the soldier's armor to @a next - routes
+	/// SHARED: set the soldier's armor to @a next - routes
 	/// soldier_armor in SHARED, mutates the shared stores locally in SEPARATE.
 	void applyArmorSelection(Armor* next);
 public:
@@ -100,7 +100,7 @@ public:
 	void lstArmorClickMiddle(Action *action);
 	/// Handler for clicking the Name arrow.
 	void sortNameClick(Action *action);
-	/// Harness (PRD-J09 GAP-5b): drive the real armor-change store path for one type.
+	/// Harness: drive the real armor-change store path for one type.
 	/// Returns false only when @a armorType is not on the soldier's armor list. With
 	/// @a bypassGate false the client craft-space gate (Craft::validateArmorChange) runs
 	/// first and, if it blocks, fills @a blockedBy with its STR_ error and leaves the

@@ -1,15 +1,15 @@
-"""PRD-DF01 (shared/replicated co-op dogfights): an alien Hunter-Killer (HK)
+"""Shared co-op dogfights: an alien Hunter-Killer (HK)
 attack on a CLIENT-commanded craft is now SPECTATED by both machines.
 
-SUPERSEDES the GAP-2 host-only regression. GAP-2 investigation
-(.agents/prds/shared/session-notes-gap2.md) concluded that "who flies the HK
+SUPERSEDES the host-only regression. An earlier investigation
+concluded that "who flies the HK
 dogfight" was undefined because craft control in SHARED is last-command-wins with
-no per-craft owner. The owner resolved it by building shared/replicated dogfights:
+no per-craft owner. Shared/replicated dogfights resolve it:
 the HOST simulates EVERY dogfight and EVERY player opens a render-only DogfightState
 that renders a per-tick host state stream (df_state), with membership carried by
-df_open. GAP-2 dissolves - there is no exclusive "flyer" to route to.
+df_open. So there is no exclusive "flyer" to route to.
 
-So the assertion that was RED in the GAP-2 repro (host_df=1, client_df=0) and then
+So the assertion that was RED in the repro (host_df=1, client_df=0) and then
 PINNED as "host-flies interim" now FLIPS: after an HK attack BOTH machines open the
 SAME fight (host_df>=1 AND client_df>=1), render the same craft/UFO/currentDist, and
 resolve to the SAME authoritative outcome (the host is the sole sim; the client
@@ -19,15 +19,15 @@ Sequence:
   * spawn an armed Avenger on BOTH machines (ids lock-step, the test_shared_craft
     precedent);
   * the CLIENT commands it to a far waypoint -> craft OUT, last-command seat = the
-    client's seat (>0) - the exact GAP-2 setup that used to route host-only;
+    client's seat (>0) - the exact setup that used to route host-only;
   * seed an HK UFO on the host at the craft's position and make it HUNT the craft
     (set_ufo_hunt: setHunterKiller + setTargetedXcomCraft);
   * advance and observe: the host opens its OWN DogfightState (Lane 1, unchanged),
     df_open/df_state replicate it, and the client opens a render-only replica.
 
-Assertions (PRD-DF01):
+Assertions:
   1. BOTH machines have the fight open (host_df>=1 AND client_df>=1) on the same
-     (craftId, ufoId) - inverting the GAP-2 host-only regression;
+     (craftId, ufoId) - inverting the host-only regression;
   2. the client's rendered currentDist tracks the host's (within tolerance) - it is
      rendering the live df_state stream, not simulating;
   3. the fight resolves to ONE authoritative outcome: after the host's dogfight
@@ -105,7 +105,7 @@ def main():
         print(f"setup: base ({blon:.3f},{blat:.3f}); avenger id {avenger_id}")
 
         # CLIENT commands the craft to a FAR waypoint -> it flies OUT and the
-        # last-command seat becomes the CLIENT's (>0). Exactly the GAP-2 setup.
+        # last-command seat becomes the CLIENT's (>0). Exactly the setup.
         client.ok({"cmd": "craft_order", "order": "target",
                    "craft_id": avenger_id, "craft_type": "STR_AVENGER",
                    "lon": blon + 3.0, "lat": blat})
@@ -155,13 +155,13 @@ def main():
         cn, _ = _dogfights(client)
         print(f"observed after HK attack: host_df={hn} client_df={cn}")
         assert both, (
-            "PRD-DF01 FAILED: the HK dogfight did not open on BOTH machines for "
+            "FAILED: the HK dogfight did not open on BOTH machines for "
             f"the same (craft {avenger_id}, ufo {ufo_id}) within 120s "
             f"(host_df={hn}, client_df={cn}). Expected host_df>=1 AND client_df>=1 "
-            "(the GAP-2 host-only regression is inverted).")
+            "(the host-only regression is inverted).")
         assert hn >= 1 and cn >= 1, f"host_df={hn} client_df={cn}, both must be >=1"
         print(f"PASS AC1: BOTH machines opened the same HK fight "
-              f"(host_df={hn}, client_df={cn}) - GAP-2 inverted")
+              f"(host_df={hn}, client_df={cn})")
 
         # AC2: the client's rendered distance tracks the host's (it renders df_state,
         # it does not simulate). Sample a few ticks; require convergence within
@@ -186,7 +186,7 @@ def main():
         if best is not None:
             print(f"currentDist host={best[0]} client={best[1]} (min |delta|={best[2]})")
             assert converged, (
-                f"PRD-DF01 FAILED: client currentDist never tracked the host within "
+                f"FAILED: client currentDist never tracked the host within "
                 f"{TOL} (best delta {best[2]}) - the client is not rendering df_state")
             print("PASS AC2: client currentDist tracks the host (rendering df_state)")
 
@@ -212,10 +212,10 @@ def main():
         print(f"outcome: host ufo status={uh['status']} crashId={uh['crashId']}; "
               f"client status={uc['status']} crashId={uc['crashId']}")
         assert uh["status"] == uc["status"], (
-            f"PRD-DF01 FAILED: UFO status diverged host={uh['status']} "
+            f"FAILED: UFO status diverged host={uh['status']} "
             f"client={uc['status']} - the client did not mirror the host outcome")
         assert uh["crashId"] == uc["crashId"], (
-            f"PRD-DF01 FAILED: UFO crashId diverged host={uh['crashId']} "
+            f"FAILED: UFO crashId diverged host={uh['crashId']} "
             f"client={uc['crashId']}")
         print("PASS AC3: host and client agree on the UFO outcome "
               "(status + crashId equal) - single authoritative sim, mirrored")

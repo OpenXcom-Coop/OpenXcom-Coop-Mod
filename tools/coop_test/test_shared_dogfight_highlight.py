@@ -1,4 +1,4 @@
-"""Playtest B6: shared-dogfight stance BUTTONS must auto-sync (highlight).
+"""Shared-dogfight stance BUTTONS must auto-sync (highlight).
 
 The stance buttons are an ImageButton radio group; the pressed look is a
 persistent invert() that mousePress moves on a real click. A replica adopts the
@@ -78,11 +78,11 @@ def _assert_synced_stance(client, craft_id, ufo_id, want, host):
     """The client's replica must show highlight == mode == want (one button lit)."""
     df = _wait(client, craft_id, ufo_id, lambda d: d["mode"] == want,
                f"client mode -> {want}", host, client)
-    # mode (the _mode pointer) synced via df_state; the point of B6 is the HIGHLIGHT.
+    # mode (the _mode pointer) synced via df_state; the point here is the HIGHLIGHT.
     df = _wait(client, craft_id, ufo_id, lambda d: d["highlight"] == want,
                f"client HIGHLIGHT -> {want}", host, client)
     assert df["mode"] == want and df["highlight"] == want, \
-        f"stance {want}: mode={df['mode']} highlight={df['highlight']} (B6 desync)"
+        f"stance {want}: mode={df['mode']} highlight={df['highlight']} (highlight desync)"
 
 
 def main():

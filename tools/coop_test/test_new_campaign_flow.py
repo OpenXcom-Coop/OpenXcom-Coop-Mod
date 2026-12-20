@@ -1,4 +1,4 @@
-"""End-to-end smoke test of the redesigned co-op campaign flow (F2):
+"""End-to-end smoke test of the co-op new-campaign flow:
 
 New Game -> Co-op -> host window -> lobby (client has no ready button) ->
 START CAMPAIGN (host, needs >= 1 client) -> both place bases -> host waits
@@ -7,7 +7,7 @@ for every player -> RESUME -> geoscape session.
 Also asserts:
   - the save carries the coop marker + locked player list
   - START is refused with an empty lobby
-  - a solo campaign cannot be hosted (D1)
+  - a solo campaign cannot be hosted
   - the client user dir stays free of save data
 
 Run:  python tools/coop_test/test_new_campaign_flow.py

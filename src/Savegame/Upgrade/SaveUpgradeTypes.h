@@ -21,8 +21,8 @@
 // In-game Save Upgrader - INTERNAL transform types.
 //
 // This header exposes rapidyaml, so only the upgrade module's .cpp files include
-// it. It defines the raw-YAML SaveSet model (PRD 6.1), the SchemaStep interface
-// and registry (PRD 6.2), and small ryml mutation helpers shared by ingest/emit
+// it. It defines the raw-YAML SaveSet model, the SchemaStep interface
+// and registry, and small ryml mutation helpers shared by ingest/emit
 // and the individual steps.
 
 #include <string>
@@ -110,7 +110,7 @@ std::string base64DecodeToString(ryml::csubstr encoded);
 // clears coopUfoId/coopMissionId as cleanup, but they are never DETECTION markers.
 
 ////////////////////////////////////////////////////////////
-//  SaveSet model (PRD 6.1)
+//  SaveSet model
 ////////////////////////////////////////////////////////////
 
 /// One decoded two-document world: header map + body map, each in its own
@@ -157,7 +157,7 @@ struct SaveSet
 };
 
 ////////////////////////////////////////////////////////////
-//  Step registry (PRD 6.2)
+//  Step registry
 ////////////////////////////////////////////////////////////
 
 /// One schema bump. Old steps are frozen; a new format change adds one file.

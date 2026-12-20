@@ -294,7 +294,8 @@ public:
 	/// Add a new ResearchProject to the Base
 	void addResearch(ResearchProject *);
 	/// Remove a ResearchProject from the Base
-	void removeResearch(ResearchProject *);
+	/// coop: @a withoutItems skips every stores change (refund, returned item, kept corpse); a replica adds the host's result itself.
+	void removeResearch(ResearchProject *, bool withoutItems = false);
 	/// Add a new Production to Base
 	void addProduction (Production * p);
 	/// Remove a Base Production's

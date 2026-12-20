@@ -186,6 +186,12 @@ bool pve2OpeningPending();
 /// battle, so SP never does.
 void toggleReady(BattlescapeState* bs);
 
+/// True on this machine while its own player has pressed END TURN in a co-op
+/// battle that is not in traditional turn mode (the live BattlescapeState shows
+/// its END TURN button pressed). The player's orders are refused until they press
+/// END TURN again or the side ends. False outside a co-op battle.
+bool localSeatReadied();
+
 /// Host-inbound: a client's bt_end_turn_ready. HOST-ONLY (self-guarded). A
 /// press whose `turn` does not match the current side-phase counter is
 /// DROPPED and answered with a re-emitted tally to the whole battle -

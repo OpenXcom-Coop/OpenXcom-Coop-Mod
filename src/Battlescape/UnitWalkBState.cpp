@@ -219,7 +219,7 @@ void UnitWalkBState::think()
 			// true ONLY for the test-only battle_halt_walk latch, which stops
 			// the walk here through vanilla's own cancel path. No-op outside an
 			// active co-op battle and off the host sim, so SP is byte-identical.
-			if (coopOnWalkStepFinished(_unit, _action.sneak)) // coop: the walk's sneak rides the step ev
+			if (coopOnWalkStepFinished(_unit, _action.sneak, _pf->getStrafeMove())) // coop: the walk's sneak and the step's strafe ride the step ev
 			{
 				return cancelCurentMove();
 			}
@@ -281,6 +281,7 @@ void UnitWalkBState::think()
 					return cancelCurentMove();
 				}
 			}
+			coopOnWalkSight(_unit); // coop: this step's unit sight (the refresh above and reaction spotting) leaves now (no-op in SP)
 		}
 		else if (onScreen)
 		{
@@ -418,6 +419,7 @@ void UnitWalkBState::think()
 					if (!_falling && unitInMyWay && unitInMyWay != _unit)
 					{
 						_action.clearTU();
+						_unit->increaseAIWalkAbortCounter();
 						return cancelCurentMove();
 					}
 				}
@@ -528,6 +530,7 @@ void UnitWalkBState::think()
 			_unit->abortTurn(); //revert to a standing state.
 			return cancelCurentMove();
 		}
+		coopOnWalkSight(_unit); // coop: this turn's unit sight leaves now (no-op in SP)
 	}
 }
 

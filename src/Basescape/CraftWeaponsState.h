@@ -49,7 +49,7 @@ private:
 	Text *_txtTitle, *_txtArmament, *_txtQuantity, *_txtAmmunition, *_txtCurrentWeapon;
 	TextList *_lstWeapons;
 	std::vector<RuleCraftWeapon*> _weapons;
-	/// SHARED (PRD-J09 GAP-5b): mount @a selRule (0 = dismount) in this slot -
+	/// SHARED: mount @a selRule (0 = dismount) in this slot -
 	/// routes craft_rearm in SHARED, mutates the shared stores locally in SEPARATE.
 	void equipSelectedWeapon(RuleCraftWeapon* selRule);
 public:
@@ -70,7 +70,7 @@ public:
 	/// host can re-check a request whose (possibly stale) replica gate already passed.
 	static std::string equipCapacityError(Mod *mod, Craft *craft,
 		const RuleCraftWeapon *refWeapon, const RuleCraftWeapon *currWeapon);
-	/// Harness (PRD-J09 GAP-5b): drive the real weapon-mount store path for one type.
+	/// Harness: drive the real weapon-mount store path for one type.
 	/// Returns false only when @a weaponType is not a mountable armament here. With
 	/// @a bypassGate false the client capacity gate runs first and, if it blocks, fills
 	/// @a blockedBy with its STR_ error and leaves the mount unmade; bypassGate models a

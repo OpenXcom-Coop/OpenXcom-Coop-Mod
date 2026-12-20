@@ -18,7 +18,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients, LAND_LON, LAND_LAT
 import session
-import geo  # PRD-13 S7: geo.top_state (safe on empty stack)
+import geo  # Geo.top_state (safe on empty stack)
 
 
 def client_clock(gc):
@@ -48,7 +48,7 @@ def main():
         time.sleep(3)
         ls = host.ok({"cmd": "lobby_state"})
         assert not ls["startEligible"], f"BUG1: lone host is start-eligible: {ls}"
-        # Playtest B7 regression: the PRE-game lobby (campaign not started) must NOT
+        # regression: the PRE-game lobby (campaign not started) must NOT
         # show the mid-game RESUME GAME button - that is only for the in-game coop menu.
         assert ls.get("buttonText") != "RESUME GAME", \
             f"B7: pre-game lobby wrongly shows RESUME GAME: {ls}"
@@ -126,7 +126,7 @@ def main():
 
         session.assert_client_zero_disk(client.user_dir)
 
-        # --- C4 (PRD-10): client drop while the confirm dialog is open ---
+        # --- C4: client drop while the confirm dialog is open ---
         # A client leaving after the host opens the START CAMPAIGN confirm
         # dialog must (a) auto-dismiss the dialog and (b) never start the
         # campaign, even if the host clicks OK. Drives the REAL confirm dialog.

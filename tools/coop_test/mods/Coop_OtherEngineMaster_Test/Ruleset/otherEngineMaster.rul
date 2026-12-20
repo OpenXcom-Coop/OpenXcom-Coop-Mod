@@ -1,0 +1,4 @@
+extraStrings:
+  - type: en-US
+    strings:
+      STR_COOP_OTHER_ENGINE_MASTER: "Master that asks for another engine"

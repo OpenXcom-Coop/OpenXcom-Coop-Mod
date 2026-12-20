@@ -127,13 +127,13 @@ void CraftsState::init()
 
 	initList(0);
 
-	// PRD-J10: silent live refresh - the peer's craft_assign / craft orders / buy
+	// Silent live refresh - the peer's craft_assign / craft orders / buy
 	// change the crew counts and statuses this list draws.
 	_sharedRefresh.bind(_game, this, _base, true /*wantProgress*/);
 }
 
 /**
- * Applies a pending PRD-J10 live refresh.
+ * Applies a pending live refresh.
  */
 void CraftsState::think()
 {

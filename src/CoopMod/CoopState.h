@@ -38,7 +38,7 @@ class GeoscapeState;
  * Only the codes that participate in the campaign-wait lifecycle (and the two
  * save/load wait dialogs) are named here so far; the remaining placeholder
  * codes scattered through the coop states are still raw literals pending a
- * future documentation pass (out of scope for PRD-01).
+ * future documentation pass.
  */
 enum CoopDialogCode {
 	COOP_DLG_CLIENT_LOAD_WAIT = 52, // client "loading" wait
@@ -61,12 +61,14 @@ enum CoopDialogCode {
 	// client: the campaign debriefing's OK waits for the host's post-battle world
 	// (connectionTCP::coopDebriefOk). Closes once the client leaves for its geoscape.
 	COOP_DLG_CAMPAIGN_RETURN    = 74,
-	COOP_DLG_SHARED_FAIL       = 556, // PRD-J10: the host rejected a SHARED command
+	COOP_DLG_SHARED_FAIL       = 556, // The host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
+	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
+	COOP_DLG_HOST_FAILED = 560,
 };
 
 /**
@@ -91,7 +93,7 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
-	// PRD-11 C13: retry bookkeeping for the client load-wait dialog (52). When
+	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.
 	int _loadRetries = 0;
@@ -173,95 +175,6 @@ class CoopState : public State
 	}
 	/// Runs the timers and handles popups.
 	void think() override;
-};
-
-/**
- * coop: the caught-and-repaired notice,
- * shaped like the CoopDesyncNoticeState of older versions (OK / OPEN FOLDER / REPORT ON GITHUB). Raised on each machine after the
- * automatic desync repair, naming that machine's own report zip. Its own class rather than a CoopState code: it sits
- * over a live battle, and it holds a full path plus a "where to send it" sentence. Palette handling as in older versions: in battle
- * the co-op lobby's geoscape / saveMenus combination under the battle palette. Nothing is captured here - the report is
- * on disk before this is pushed.
- */
-class CoopDesyncNoticeState : public State
-{
-  private:
-	Window *_window;
-	Text *_txtHeadline;
-	Text *_txtMessage;
-	TextButton *_btnOk;
-	TextButton *_btnOpenFolder;
-	TextButton *_btnReport;
-	std::string _headline;
-	std::string _message;
-	std::string _zipPath;     ///< the report zip
-	std::string _openTarget;  ///< the folder OPEN FOLDER opens (the reports dir)
-	std::string _reportUrl;   ///< the prefilled GitHub new-issue URL
-	void buildLayout();
-  public:
-	/// Message + attribution headline + one-click UX (open folder / prefilled GitHub issue). No upload; the buttons only
-	/// shell out to the OS helper.
-	CoopDesyncNoticeState(const std::string &message, const std::string &headline,
-						  const std::string &zipPath, const std::string &reportUrl);
-	/// Harness introspection: what this notice says / would open.
-	std::string getMessageText() const;
-	std::string getHeadlineText() const { return _headline; }
-	std::string getReportUrl() const { return _reportUrl; }
-	std::string getOpenFolderTarget() const { return _openTarget; }
-	std::string getZipPath() const { return _zipPath; }
-	void btnOkClick(Action *);
-	void btnOpenFolderClick(Action *);
-	void btnReportClick(Action *);
-	/// Test hook: the values the LAST-raised notice would open, kept after it is dismissed.
-	static std::string s_lastHeadline;
-	static std::string s_lastMessage;
-	static std::string s_lastReportUrl;
-	static std::string s_lastOpenTarget;
-	static std::string s_lastZipPath;
-	static int s_raiseCount;
-};
-
-// coop: the next-launch crash reporter's consent dialog.
-/**
- * PRD-I5: next-launch crash-report consent dialog. Raised once over the main menu
- * when crash-pending.json names a dump + log that still exist. Three outcomes:
- *  - BUNDLE:  zip the crash artifacts (SharedEcon::bundleCrashReportFromMarker),
- *             which deletes the marker and raises the CoopDesyncNoticeState result;
- *  - NOT NOW: keep the marker (asks again next launch);
- *  - NEVER:   delete the marker for this crash without bundling.
- * Palette handling mirrors CoopDesyncNoticeState: adopt the screen underneath (the
- * main menu). It only ever fires at the boot main-menu altitude, never in battle.
- */
-class CoopCrashPromptState : public State
-{
-  private:
-	Window *_window;
-	Text *_txtHeadline;
-	Text *_txtMessage;
-	TextButton *_btnBundle;
-	TextButton *_btnNotNow;
-	TextButton *_btnNever;
-	std::string _headline;
-	std::string _message;
-	std::string _markerPath; ///< classic crashDump marker (source 1); empty for a crashlog
-	std::string _dmpPath;    ///< issue #124 VEH crashlog dump (source 2); empty for a marker
-	std::string _logPath;    ///< the paired VEH crash log
-	void buildLayout();
-  public:
-	/// One of {markerPath} (classic) or {dmpPath,logPath} (VEH crashlog) is set.
-	CoopCrashPromptState(const std::string &message, const std::string &headline,
-						 const std::string &markerPath, const std::string &dmpPath,
-						 const std::string &logPath);
-	/// Harness introspection: what this prompt says.
-	std::string getMessageText() const;
-	std::string getHeadlineText() const { return _headline; }
-	void btnBundleClick(Action *);
-	void btnNotNowClick(Action *);
-	void btnNeverClick(Action *);
-	/// Harness introspection: how many prompts were raised this process, and the
-	/// choice the last-dismissed prompt took ("bundle" / "not_now" / "never").
-	static int s_raiseCount;
-	static std::string s_lastChoice;
 };
 
 }

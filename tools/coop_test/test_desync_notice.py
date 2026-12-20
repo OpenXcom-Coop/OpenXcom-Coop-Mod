@@ -1,38 +1,37 @@
 """test_desync_notice.py: after an automatic desync repair BOTH machines have written a report zip and both players see
-the desync notice ("CO-OP DESYNC REPAIRED ...", OK / OPEN FOLDER / REPORT ON GITHUB) naming each machine's own report;
-a held repair writes both reports and raises no notice. One boot (key "48755", dirs desync_notice_host / _client):
-test_delta_core's boot (raw.bring_up_lobby, drive_to_battlescape with set_seed SEED_MAP, MAP_FP, pin_ai_neutral, HASH),
-the pins asserted (a miss = setup failure: ONE CAPTURE line, every row FAILs "boot"). Rows in order (held_repair last:
-the battle halts):
+the desync report window (CoopReportState, the default setting Ask every time) naming each machine's own report and one
+desync id shared by both; a held repair writes both reports and raises no window. Nothing is uploaded (no
+OXC_REPORT_URL). One boot (key "48755", dirs desync_notice_host / _client): test_delta_core's boot (raw.bring_up_lobby,
+drive_to_battlescape with set_seed SEED_MAP, MAP_FP, pin_ai_neutral, HASH), the pins asserted (a miss = setup failure:
+ONE CAPTURE line, every row FAILs "boot"). Rows in order (held_repair last: the battle halts):
   repair_notice (saveBlob) the client pokes H2's reactions (+7, client-only), the host's real-UI kneel of H (its
-     bt_action_end); wait <= 45 s for host RS released +1 and client RS loaded +1, <= 10 s for the notice on top of
-     both; desync_dialog read BEFORE any dismissal. repair_notice-1 FIX client: live, headline "saveBlob diverged at
-     action <seq>: bt_action_end" (<seq> the DESYNC line's; a bt_action_end desync names its kind `bt_action_end`
-     rather than "?"), message "CO-OP DESYNC REPAIRED..." holding its zip, zipPath == RS bundle (written in this row
-     in its own desync-reports), OPEN FOLDER target, GitHub URL, the three buttons. repair_notice-2 FIX the host, its
-     own zip. repair_notice-3 FIX raiseCount +1, RS notices +1 on each. repair_notice-4 FIX OK (click_widget once OK
-     is shown) closes each; a client walk of G to G_DEST applies; HASH.
+     bt_action_end); wait <= 45 s for host RS released +1 and client RS loaded +1, <= 10 s for the window on top of
+     both; report_state read BEFORE any dismissal. repair_notice-1 FIX client: kind battle, repaired, title "DESYNC
+     DETECTED", the status first says the game is fine, a 16-hex desync id, zipPath == RS bundle (written in this row
+     in its own desync-reports), the GitHub issue title "[coop desync] saveBlob diverged at action <seq>:
+     bt_action_end" (<seq> the DESYNC line's) and a body naming the zip and the id, the seven buttons with only ASK
+     EVERY TIME pressed. repair_notice-2 FIX the host, its own zip. repair_notice-3 FIX raiseCount +1, RS notices +1
+     on each. repair_notice-4 FIX DON'T SEND (click_widget once it is shown) closes each; a client walk of G to G_DEST
+     applies; HASH.
   repair_reports (repair_notice's reports) repair_reports-host_zip FIX the host's zip: role host, bucket / seq / kind
      == the client zip's (kind bt_action_end), peerBundlePath, its log, saveBlob-host.yaml. repair_reports-client_zip
      GUARD the client's zip (saveBlob, log, saveBlob-client.yaml) and the host's seq text.
      repair_reports-action_end_kind FIX the client zip's kind and both RS last.kind == bt_action_end.
+     repair_reports-desync_id FIX both zips' desync.reportId and both windows' reportId are one 16-hex id.
   unit_stats_repair (unitsStats) tu_both(KNEELER), client corrupt_bucket (U), the host's kneel of KNEELER; waits as
      repair_notice. unit_stats_repair-client_zip FIX the client's zip holds saveBlob-client.yaml, bucket unitsStats,
-     role client. unit_stats_repair-notice_again FIX a notice on each again (raiseCount / notices +1); OK on each.
+     role client. unit_stats_repair-notice_again FIX a window on each again (raiseCount / notices +1); DON'T SEND on
+     each.
   held_repair (held) host resync_hold on; repair_notice's poke + kneel; wait <= 30 s for desyncs +1 on both.
      held_repair-halt GUARD the halt (client frozen, host held +1, the banner). held_repair-both_reports FIX both
-     machines gained one zip, the host's role host. held_repair-no_notice GUARD no notice within 10 s.
+     machines gained one zip, the host's role host. held_repair-no_notice GUARD no window within 10 s.
   no_crash GUARD no new crash_*.log in this lane's crash folder over the whole run (read after the shutdown).
 Definitions: POLL 0.25 s; RS(gc) = resync_state.resync, counters as deltas from the row's baseline; HASH =
 wait_host_idle + assert_hash_clean(full); unit_stats_repair / held_repair start with NOTICE_OK on both (a no-op when no
-notice is up) and LIVE (client RS frozen false, both tops BattlescapeState), else "not reached"; battle_state only with
+window is up) and LIVE (client RS frozen false, both tops BattlescapeState), else "not reached"; battle_state only with
 a BattlescapeState on top; a WAIT that times out ends the row. EVIDENCE per row (the host's stack and 62 title at each
 repair poll, the walls, both RS, the client's DESYNC line, CPU); a failed row prints ONE CAPTURE line. ONE run in the
 foreground, no skip path; exit 0 iff every cell passes, else 2.
-A build without the notice and the host report, whose bt_action_end desync records kind "?", fails
-repair_notice-1..repair_notice-4, repair_reports-host_zip, repair_reports-action_end_kind, unit_stats_repair-client_zip,
-unit_stats_repair-notice_again and held_repair-both_reports; repair_reports-client_zip, held_repair-halt,
-held_repair-no_notice and no_crash pass on it.
 """
 import ctypes
 import glob
@@ -42,6 +41,7 @@ import re
 import sys
 import time
 import zipfile
+from urllib.parse import parse_qs, urlsplit
 from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
@@ -60,11 +60,13 @@ KIND_END, SEQ_OFFSET = "bt_action_end", 2  # a bt_action_end desync's kind (olde
                                            # seq = s0 + 2 (measured: s0 7 -> seq 9)
 UNIT_STATS_BUCKET, POKE = "unitsStats", 7
 POLL, W_REPAIR, W_NOTICE, W_HELD, W_WALK, W_IDLE = 0.25, 45.0, 10.0, 30.0, 30.0, 30.0
-BS, NOTICE = "BattlescapeState", "CoopDesyncNoticeState"
-REPAIRED_TEXT = "CO-OP DESYNC REPAIRED"      # the notice message's first words
+BS, NOTICE = "BattlescapeState", "CoopReportState"   # NOTICE: the desync report window (Ask every time, the default)
+TITLE = "DESYNC DETECTED"                    # STR_COOP_REPORT_TITLE_DESYNC
+REPAIRED_TEXT = "Your game is fine and you can keep playing."  # STR_COOP_REPORT_STATUS_BATTLE_REPAIRED, its start
 HALTED = "Desync detected - battle halted"   # the client's halt banner
 ISSUE_URL = "https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title="
-BUTTONS = ["OK", "OPEN FOLDER", "REPORT ON GITHUB"]
+BUTTONS = ["ASK EVERY TIME", "ALWAYS SEND", "NEVER SEND", "SEND ONCE", "DON'T SEND", "OPEN FOLDER", "REPORT ON GITHUB"]
+REPORT_ID = re.compile(r"^[0-9a-f]{16}$")    # the desync id the detecting machine makes
 LOG_TAGS = ("[coop-resync]", "[coop-handshake]", "[coop-hash]", "[coop-pump]", "coop-session")
 
 
@@ -123,8 +125,14 @@ def dlg(gc):
     return {k: r.get(k) for k in ("present", "code", "title", "backVisible", "error")}
 
 
-def dd(gc):  # desync_dialog: the notice on top (live) and the statics of the last one raised
-    return q(gc, {"cmd": "desync_dialog"})
+def dd(gc):
+    """report_state: the report window on top (live) and the record of the last report raised"""
+    r = q(gc, {"cmd": "report_state"})
+    w, last = r.get("window") or {}, r.get("last") or {}
+    return {"ok": r.get("ok"), "error": r.get("error"), "live": bool(w), "kind": w.get("kind"), "repaired": w.get("repaired"),
+            "title": w.get("title"), "status": w.get("status"), "reportId": w.get("reportId"), "zipPath": w.get("zipPath"),
+            "reportUrl": w.get("githubUrl"), "buttons": w.get("buttons") or [],
+            "last": {"raiseCount": r.get("raiseCount"), "reportId": last.get("reportId"), "zipPath": last.get("zipPath")}}
 
 
 def raises(d):
@@ -132,7 +140,8 @@ def raises(d):
 
 
 def dd_short(d):
-    out = {k: d.get(k) for k in ("ok", "error", "live", "headline", "message", "zipPath", "openFolderTarget", "buttons")}
+    out = {k: d.get(k) for k in ("ok", "error", "live", "kind", "repaired", "title", "status", "reportId", "zipPath")}
+    out["buttons"] = [[b.get("text"), b.get("pressed")] for b in d.get("buttons") or []]
     out["reportUrl"], out["last.raiseCount"] = (d.get("reportUrl") or "")[:140] or None, raises(d)
     return out
 
@@ -167,8 +176,8 @@ def new_zips(gc, before):
         try:
             with zipfile.ZipFile(z["path"]) as zf:
                 z["members"] = {i.filename: i.file_size for i in zf.infolist()}
-                if "desync-info.json" in z["members"]:
-                    z["info"] = json.loads(zf.read("desync-info.json").decode("utf-8", errors="replace"))
+                if "desync-info.json" in z["members"]:  # the report's own fields sit in its `desync` object
+                    z["info"] = json.loads(zf.read("desync-info.json").decode("utf-8", errors="replace")).get("desync") or {}
         except Exception as e:
             z["error"] = short(e, 200)
         out.append(z)
@@ -277,36 +286,42 @@ def repair_wait(x, rh0, rc0, t_press):
 
 
 def notice_check(gc, d, rsx, want, new_names):
-    """repair_notice-1 / repair_notice-2: the notice on top of gc names this machine's own report -> (ok, evidence)"""
-    z, msg, url, btn = d.get("zipPath") or "", d.get("message") or "", d.get("reportUrl") or "", d.get("buttons") or []
+    """repair_notice-1 / repair_notice-2: the report window on top of gc names this machine's own report -> (ok, evidence)"""
+    z, url, btn = d.get("zipPath") or "", d.get("reportUrl") or "", d.get("buttons") or []
+    qs = parse_qs(urlsplit(url).query)
+    rid = d.get("reportId") or ""
     checks = {
-        "live": d.get("live") is True, "headline": d.get("headline") == want, "message head": msg.startswith(REPAIRED_TEXT),
-        "message holds its zip": bool(z) and z in msg.replace("\n", ""), "zipPath == RS bundle": bool(z) and z == rsx.get("bundle"),
+        "live": d.get("live") is True, "kind battle, repaired": d.get("kind") == "battle" and d.get("repaired") is True,
+        "title": d.get("title") == TITLE, "status first says repaired": (d.get("status") or "").startswith(REPAIRED_TEXT),
+        "desync id": bool(REPORT_ID.match(rid)), "zipPath == RS bundle": bool(z) and z == rsx.get("bundle"),
         "zip in its own desync-reports, written in this row": (bool(z) and os.path.isfile(z) and os.path.basename(z) in new_names
                                                               and npath(os.path.dirname(z)) == npath(os.path.join(gc.user_dir, "desync-reports"))),
-        "openFolderTarget": (d.get("openFolderTarget") or "").endswith("desync-reports"),
-        "reportUrl": url.startswith(ISSUE_URL) and "&body=" in url,
-        "buttons": [b.get("text") for b in btn] == BUTTONS and all(b.get("visible") is True and b.get("interactive") is True for b in btn)}
+        "issue title names the action": (qs.get("title") or [""])[0] == "[coop desync] " + want,
+        "issue body names the zip and the id": os.path.basename(z) in (qs.get("body") or [""])[0]
+        and ("desync id: " + rid) in (qs.get("body") or [""])[0],
+        "reportUrl": url.startswith(ISSUE_URL) and url.endswith("&template=bug_report.md"),
+        "buttons": [b.get("text") for b in btn] == BUTTONS,
+        "only ASK EVERY TIME pressed": [b.get("text") for b in btn if b.get("pressed")] == ["ASK EVERY TIME"]}
     return all(checks.values()), {"failed": [k for k, v in checks.items() if not v], "want headline": want, "RS bundle": rsx.get("bundle"),
                                   "desync_dialog": dd_short(d)}
 
 
 def close_notices(x):
-    """OK on each notice (client first): click_widget {match OK} once OK is shown -> top BattlescapeState <= W_NOTICE -> (ok, evidence)"""
+    """DON'T SEND on each report window (client first): click_widget once it is shown -> top BattlescapeState <= W_NOTICE -> (ok, evidence)"""
     ev = {}
     for gc in (x.client, x.host):
         if top(gc) != NOTICE:
             ev[gc.name] = {"top": top(gc), "click": "not clicked: no notice on top"}
             continue
-        # the notice's POPUP window hides its buttons while it opens (Window::think -> State::hideAll) and a hidden
-        # button drops the click while click_widget still answers ok; wait until OK is shown, then the same one click
+        # the window's POPUP hides its buttons while it opens (Window::think -> State::hideAll) and a hidden
+        # button drops the click while click_widget still answers ok; wait until it is shown, then the same one click
         try:
-            r = session.click_widget_ready(gc, "OK")
+            r = session.click_widget_ready(gc, "DON'T SEND")
         except Exception as e:  # a dead or gone machine is a value
             r = {"error": short(e, 200)}
         ev[gc.name] = {"click": {k: r.get(k) for k in ("ok", "text", "error", "readyS")}}
         try:
-            ev[gc.name]["bs s"] = wait("%s top BattlescapeState after OK" % gc.name, lambda: top(gc) == BS, W_NOTICE)
+            ev[gc.name]["bs s"] = wait("%s top BattlescapeState after DON'T SEND" % gc.name, lambda: top(gc) == BS, W_NOTICE)
         except Stop as e:
             ev[gc.name]["wait"] = str(e)
     return all(isinstance(v["click"], dict) and v["click"].get("ok") is True and "bs s" in v for v in ev.values()), ev
@@ -385,10 +400,11 @@ def row_repair_notice(x, results, walls):
                                       "s0 + 2": (s0 or 0) + SEQ_OFFSET,
                                       "RS host": rh, "RS client": rc, "desync_dialog before": {k: dd_short(v) for k, v in d0.items()},
                                       "host lines": [ln.split("\t")[-1][:160] for ln in log(h)[nh:] if "[coop-resync]" in ln][:8]}), flush=True)
+        x.first_repair["ids"] = {n: d1[n].get("reportId") for n in ("host", "client")}
         ok, ev = notice_check(c, d1["client"], rc, want, [n for n in listing(c) if n not in x.first_repair["lc0"]])
-        r.cell("repair_notice-1", "FIX", "client: the notice on top names its own report (headline %r, %s..., zip, "
-               "OPEN FOLDER, GitHub URL, buttons)"
-               % (want, REPAIRED_TEXT), ok, ev)
+        r.cell("repair_notice-1", "FIX", "client: the report window on top names its own report (%r, status %r..., "
+               "a desync id, its zip, the GitHub issue title %r, the buttons with only ASK EVERY TIME pressed)"
+               % (TITLE, REPAIRED_TEXT, want), ok, ev)
         ok, ev = notice_check(h, d1["host"], rh, want, [n for n in listing(h) if n not in x.first_repair["lh0"]])
         r.cell("repair_notice-2", "FIX", "host: the same with the host's own zip in the host's user dir", ok, ev)
         inc = {n: [(raises(d1[n]) - (raises(d0[n]) or 0)) if raises(d1[n]) is not None else None,
@@ -398,7 +414,7 @@ def row_repair_notice(x, results, walls):
                {"[raiseCount +, notices +] host/client": inc})
         cok, cev = close_notices(x)
         wok, wev = walk(x, G, G_DEST, "repair_notice-4")
-        r.cell("repair_notice-4", "FIX", "OK closes it: click_widget OK on each -> top BattlescapeState <= %.0f s; "
+        r.cell("repair_notice-4", "FIX", "DON'T SEND closes it: click_widget on each -> top BattlescapeState <= %.0f s; "
                "a client walk of G %d to %s applies; "
                "HASH" % (W_NOTICE, G, G_DEST), cok and wok, {"OK": cev, "walk": wev})
     except Exception as e:  # Stop, or a probe that raised: the row ends here
@@ -408,7 +424,7 @@ def row_repair_notice(x, results, walls):
 
 def row_repair_reports(x, results, walls):
     r = Row("repair_reports", ["repair_reports-host_zip", "repair_reports-client_zip",
-                               "repair_reports-action_end_kind"], x)
+                               "repair_reports-action_end_kind", "repair_reports-desync_id"], x)
     h, c = x.host, x.client
     try:
         first_repair = x.first_repair or {"lh0": [], "lc0": [], "seq": None}
@@ -420,10 +436,13 @@ def row_repair_reports(x, results, walls):
                                                   "repair_notice seq": first_repair["seq"]}), flush=True)
         r.cell("repair_reports-host_zip", "FIX", "the host's new zip: desync-info.json role host, bucket / seq == "
                "the client zip's, kind == the client zip's == %s, "
-               "peerBundlePath == the client's zip; openxcom.log; saveBlob-host.yaml non-empty" % KIND_END,
+               "peerBundlePath == the client's zip ('<home>' for the home folder); openxcom.log; saveBlob-host.yaml "
+               "non-empty" % KIND_END,
                bool(hz) and bool(cz) and hinfo.get("role") == "host" and hinfo.get("bucket") == cinfo.get("bucket") == "saveBlob"
                and hinfo.get("seq") == cinfo.get("seq") and hinfo.get("kind") == cinfo.get("kind") == KIND_END
-               and npath(hinfo.get("peerBundlePath")) == npath(czl.get("path")) and "openxcom.log" in hmem
+               and (hinfo.get("peerBundlePath") or "").startswith("<home>") and bool(czl.get("path"))
+               and os.path.basename(hinfo.get("peerBundlePath") or "") == os.path.basename(czl.get("path"))
+               and "openxcom.log" in hmem
                and (hmem.get("saveBlob-host.yaml") or 0) > 0,
                {"host info": hinfo, "host members": hmem, "client zip": czl.get("path"), "client info": cinfo})
         txt = re.compile(r"^desync-\d{8}-\d{6}-host-saveBlob-seq%s\.yaml$" % first_repair["seq"])
@@ -438,6 +457,12 @@ def row_repair_reports(x, results, walls):
         r.cell("repair_reports-action_end_kind", "FIX", "a bt_action_end desync names the action end: the client "
                "zip's kind and both RS last.kind == %s"
                % KIND_END, all(v == KIND_END for v in kinds.values()), kinds)
+        ids = {"host zip": hinfo.get("reportId"), "client zip": cinfo.get("reportId"),
+               "host window": (first_repair.get("ids") or {}).get("host"),
+               "client window": (first_repair.get("ids") or {}).get("client")}
+        r.cell("repair_reports-desync_id", "FIX", "one desync id on both machines: both zips' desync.reportId and both "
+               "report windows' reportId are the same 16 hex digits",
+               len(set(ids.values())) == 1 and bool(REPORT_ID.match(ids["client zip"] or "")), ids)
     except Exception as e:
         r.stop(e)
     r.end(results, walls)
@@ -473,11 +498,11 @@ def row_unit_stats_repair(x, results, walls):
                and cinfo.get("role") == "client",
                {"client new zips": cz})
         each = {n: {"live": d1[n].get("live"), "raiseCount +": (raises(d1[n]) - (raises(d0[n]) or 0)) if raises(d1[n]) is not None else None,
-                    "notices +": delta(rh0 if n == "host" else rc0, rh if n == "host" else rc, "notices"), "headline": d1[n].get("headline")}
+                    "notices +": delta(rh0 if n == "host" else rc0, rh if n == "host" else rc, "notices"), "reportId": d1[n].get("reportId")}
                 for n in ("host", "client")}
         cok, cev = close_notices(x)
-        r.cell("unit_stats_repair-notice_again", "FIX", "a notice on each machine again (live, last.raiseCount +1 "
-               "more, RS notices +1); OK on each -> BattlescapeState",
+        r.cell("unit_stats_repair-notice_again", "FIX", "a report window on each machine again (live, last.raiseCount +1 "
+               "more, RS notices +1); DON'T SEND on each -> BattlescapeState",
                all(v["live"] is True and v["raiseCount +"] == 1 and v["notices +"] == 1 for v in each.values()) and cok, {"each": each, "OK": cev})
     except Exception as e:
         r.stop(e)
@@ -519,7 +544,7 @@ def row_held_repair(x, results, walls):
         d1 = {"host": dd(h), "client": dd(c)}
         same = {n: [raises(d0[n]), raises(d1[n]), delta(rh0 if n == "host" else rc0, rs(h) if n == "host" else rs(c), "notices")]
                 for n in ("host", "client")}
-        r.cell("held_repair-no_notice", "GUARD", "no notice within %.0f s: no %s on either stack; last.raiseCount "
+        r.cell("held_repair-no_notice", "GUARD", "no report window within %.0f s: no %s on either stack; last.raiseCount "
                "and RS notices unchanged on both" % (W_NOTICE, NOTICE),
                not seen and all(v[0] == v[1] and v[2] == 0 for v in same.values()),
                {"notice seen": seen[:6], "[raiseCount before, after, notices +] host/client": same, "stacks": [stack(h), stack(c)]})

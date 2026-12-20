@@ -32,7 +32,13 @@ def main():
         client = set(client_result["topics"])
         assert host, "host research menu unexpectedly empty"
         assert client == host, {"host": sorted(host), "client": sorted(client)}
-        assert any("STRATEGY" in topic for topic in client), sorted(client)
+        # ROSIGMA locks the strategy topics out of the research menu (they
+        # depend on STR_GENERALLOCK, which is never researched) and grants the
+        # strategy through a month-0 arc script instead. Its one starting topic
+        # for a non-Chaos faction is The Emperor Protects, gated on
+        # STR_NOT_CHAOSCULT: seeing it on both machines proves each menu is
+        # the faction's real starting tree.
+        assert "STR_THE_EMPEROR_PROTECTS_RESEARCH" in client, sorted(client)
         forbidden = ("MONTHLY_SCORE", "SEARCHED_THE_GAME", "IMPOSSIBLE")
         assert not any(any(marker in topic for marker in forbidden) for topic in client), sorted(client)
         print("PASS same-faction ROSIGMA Separate profiles start with identical research trees")

@@ -1,0 +1,7 @@
+name: "Coop stat-string probe"
+version: 1.0
+description: "Test-only fixture: one stat string that marks every soldier whose psi strength is shown
+  (the way the XcomUtil stat strings mark psi strength). Used by test_coop_statstring_names.py."
+author: coop harness
+
+master: xcom1

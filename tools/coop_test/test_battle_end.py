@@ -56,8 +56,8 @@ DebriefingState within DEBRIEF_S are reported with the prefix "ending".
 Row verdict:
   host    battleEnd emitted 1, seq > 0, reason / aborted / inExitArea /
           perSeatVerdict / tally as the row expects, actionIdAtEmit 0,
-          evsAfter 0, stageSkips 0, hBuckets = the 9 action-end bucket names
-          (8 structured + saveBlob); quiescentAtEmit is recorded only;
+          evsAfter 0, stageSkips 0, hBuckets = the 10 action-end bucket names
+          (9 structured + saveBlob); quiescentAtEmit is recorded only;
           the host's stack still holds DebriefingState; coopClientBStatePushes
           0 and desyncSeen false. The host hold: sampled every 0.25 s for
           HOST_HOLD_S after the client's end state, the host's top stays
@@ -167,10 +167,10 @@ A_ID = 1000000                   # the only alien: Sectoid Soldier, spawn (27,12
 STATUS_DEAD = 6                  # src/Mod/Unit.h enum UnitStatus
 
 # ----- battle end constants -----
-# The `h` every bt_action_end carries (coopBuildActionEndHash): the 8 structured
+# The `h` every bt_action_end carries (coopBuildActionEndHash): the 9 structured
 # buckets (SharedEcon battleHashBucketName) + saveBlob.
 H_BUCKETS = sorted(["terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr", "synced",
-                    "saveBlob"])
+                    "sight", "saveBlob"])
 DEBRIEF_S = 30        # host DebriefingState after the ending's confirm (observed <= 0.05 s)
 CLIENT_LEAVE_S = 30   # client end state (CLIENT_END_TOPS) after the host's DebriefingState
 ROW_EXPECT = {

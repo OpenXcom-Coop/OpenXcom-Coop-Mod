@@ -1,4 +1,4 @@
-"""PRD-J05 smoke test: equipping and moving soldiers around a SHARED world.
+"""Smoke test: equipping and moving soldiers around a SHARED world.
 
 The SEPARATE suite covers this ground thoroughly (test_coop_peer_equip_screens,
 test_coop_transferred_equipment, test_coop_guest_craft_seat); SHARED had no
@@ -38,7 +38,7 @@ OPT = "oxceAlternateCraftEquipmentManagement"
 # what the host equips on its own crew, by hand
 DRAGS = (("STR_RIFLE", "right"), ("STR_PISTOL", "left"), ("STR_SMALL_ROCKET", "backpack"))
 # A SHARED campaign starts with ONE shared base, so the second base a
-# base->base transfer needs has to be built first (PRD-J07).
+# base->base transfer needs has to be built first.
 DEST_NAME = "Shared Dest"
 LIFT_X, LIFT_Y = 3, 3
 

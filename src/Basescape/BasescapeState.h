@@ -52,10 +52,10 @@ private:
 	// no longer found and would be wrongly deleted -> double free).
 	bool _ownsBase = false;
 	Globe *_globe;
-	/// PRD-J10: live refresh. This screen is the funds header + the facility grid,
+	/// Live refresh. This screen is the funds header + the facility grid,
 	/// and both move under a peer's shared_apply.
 	SharedEcon::ScreenRefresh _sharedRefresh;
-	/// Re-reads the shared world into the funds label / base view (PRD-J10).
+	/// Re-reads the shared world into the funds label / base view.
 	void sharedRefresh();
 	/// Recalculate menu permissions whenever the displayed base changes.
 	void updateBaseAccessButtons();

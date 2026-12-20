@@ -1,4 +1,4 @@
-"""GAP-6b: a SELL-flagged SHARED production must not drift the replica's stores.
+"""a SELL-flagged SHARED production must not drift the replica's stores.
 
 A SHARED campaign is one host-authoritative world. When a production has the
 manufacture "sell produced items" flag set, the host (Production::step) CREDITS
@@ -153,7 +153,7 @@ def main():
         client.wait_for("client applied prod_done (production gone)",
                         lambda: (_prod(client, LASER) is None) or None, timeout=30, interval=0.5)
         assert _storage(client, LASER) == laser0_c, \
-            (f"GAP-6b: replica materialized a SOLD item -> store drift "
+            (f"replica materialized a SOLD item -> store drift "
              f"{laser0_c} -> {_storage(client, LASER)} (host sold it and added nothing)")
 
         # Funds + item checksum converge; the host and replica hold one world.
@@ -172,7 +172,7 @@ def main():
             f"a SELL-flagged production spuriously triggered {_resync_requests(client)} resync(s)"
         print("PASS no-resync: replica requested 0 world restreams (no drift to repair)")
 
-        # PRD-J11: the shared final-state assertions (world equality + zero-disk).
+        # The shared final-state assertions (world equality + zero-disk).
         js.finish()
 
         print("ALL SHARED PRODUCTION-SELL TESTS PASSED")

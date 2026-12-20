@@ -59,7 +59,7 @@ private:
 	std::vector<Soldier *> _viewSoldiers;
 	std::vector<SortFunctor *> _sortFunctors;
 	getStatFn_t _dynGetter;
-	/// PRD-J10: live refresh - two players plausibly edit ONE shared squad at once,
+	/// Live refresh - two players plausibly edit ONE shared squad at once,
 	/// so this is the screen where a stale list is most visible.
 	SharedEcon::ScreenRefresh _sharedRefresh;
 	/// initializes the display list based on the craft soldier's list and the position to display
@@ -77,7 +77,7 @@ public:
 	void btnPreviewClick(Action *action);
 	/// Updates the soldiers list.
 	void init() override;
-	/// Applies a pending PRD-J10 live refresh.
+	/// Applies a pending live refresh.
 	void think() override;
 	/// Handler for clicking the Soldiers reordering button.
 	void lstItemsLeftArrowClick(Action *action);
@@ -98,10 +98,10 @@ public:
 	void btnDeassignCraftSoldiersClick(Action *action);
 	/// coop: routes a de-assign button through the host (one-world campaigns).
 	bool submitOneWorldDeassign(Craft *craft);
-	/// Harness (PRD-J09): toggle a soldier's assignment by id, driving the same
+	/// Harness: toggle a soldier's assignment by id, driving the same
 	/// path as a left-click (SHARED -> craft_assign command; SEPARATE -> local).
 	void harnessToggle(int soldierId);
-	/// Harness (PRD-J10): the "SPACE USED" header this screen is showing. It is
+	/// Harness: the "SPACE USED" header this screen is showing. It is
 	/// written only by initList, so a change proves the live refresh actually ran.
 	std::string harnessUsedText() const;
 	/// Test automation: soldier ids the craft-crew screen displays (own-only in SHARED).

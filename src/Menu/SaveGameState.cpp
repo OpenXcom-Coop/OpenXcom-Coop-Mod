@@ -227,7 +227,7 @@ void SaveGameState::think()
 				// GoToMainMenuState::init, which runs after the popped states are freed.
 				_game->setState(new GoToMainMenuState(false));
 			}
-			// PRD-J02: a SHARED replica must never write to disk. Autosaves stay
+			// a SHARED replica must never write to disk. Autosaves stay
 			// silent (they fire automatically), but a user-initiated save gets an
 			// explicit refusal popup (same UX as the PauseState "cannot save"
 			// dialog) so the player understands nothing was written.
@@ -267,7 +267,7 @@ void SaveGameState::think()
 					connectionTCP::rekeyHostClientBlobs(coopOldSaveID); // a partner who drops before its fresh world lands keeps its world
 				}
 
-				// PRD-06/E1: arm the deferral and SKIP the immediate write. The
+				// Arm the deferral and SKIP the immediate write. The
 				// single write happens once the client's fresh world blob arrives
 				// (MAP_RESULT_SAVE_PROGRESS handler -> writePendingHostSave), so
 				// the .sav is serialized+written once, not twice, and always

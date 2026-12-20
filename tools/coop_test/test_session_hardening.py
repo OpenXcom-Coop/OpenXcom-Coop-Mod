@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT
 import session
-import geo  # PRD-13 S7: geo.top_state (safe on empty stack) + session.states
+import geo  # Geo.top_state (safe on empty stack) + session.states
 
 SAVE = "hardening_e2e.sav"
 # The host's in-memory copy of the one Separate world it streams to the client.
@@ -225,9 +225,9 @@ def main():
         assert hs["open"] and hs["controlsVisible"], f"BUG1: final host window unusable: {session.states(host)}"
         print("PASS bug1: UDP host/disconnect cycles never strand a blank host window")
 
-        # ---------- C1 (PRD-04): a solo save written after a coop session loads ----------
+        # ---------- C1: a solo save written after a coop session loads ----------
         # A coop session leaves connectionTCP::saveID nonzero in-process. Before
-        # PRD-04, a later solo save carried that nonzero saveID with no coop
+        # the fix, a later solo save carried that nonzero saveID with no coop
         # marker, so loading it threw "made on an earlier version". Verify the
         # solo save loads and no foreign host_* blob survives.
         host.shutdown(); client.shutdown()
@@ -269,8 +269,8 @@ def main():
             "solo save: the campaign's streamed world survived the solo load"
         print("PASS C1: solo save after coop loads cleanly, no stale blob")
 
-        # ---------- C2 (PRD-04): a second campaign mints a fresh saveID ----------
-        # Before PRD-04 nothing regenerated saveID or cleared the blob maps, so a
+        # ---------- C2: a second campaign mints a fresh saveID ----------
+        # Before the fix nothing regenerated saveID or cleared the blob maps, so a
         # second campaign in the same process reused the first's ID and served its
         # stale client world.
         host.shutdown(); client.shutdown()
@@ -308,7 +308,7 @@ def main():
             f"second campaign: the client was served a stale world: host={bases(host)} client={bases(client)}"
         print(f"PASS C2: second campaign minted a fresh saveID ({id_1} -> {id_2})")
 
-        # ---------- C7 (PRD-08): host mid-session local load is refused ----------
+        # ---------- C7: host mid-session local load is refused ----------
         # A live coop session forbids local loads for everyone, host included -
         # loading mid-session forks the served world silently (the client keeps
         # its live/now-future world and its next progress push clobbers the

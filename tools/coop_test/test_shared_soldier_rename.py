@@ -1,10 +1,10 @@
-"""Playtest B3: soldier renames must synchronize in a SHARED campaign.
+"""Soldier renames must synchronize in a SHARED campaign.
 
 Renaming a soldier was local-only (SoldierInfoState::edtSoldierChange just called
 Soldier::setName). In one host-authoritative shared world that leaves the two
 machines showing different names for the same soldier. The fix routes the rename
 through a soldier_rename shared_cmd (host applies + broadcasts), exactly like the
-base_rename that J07 already established.
+base_rename command.
 
   CLIENT client renames a soldier by id -> both machines show the new name.
   HOST   host renames a (different) soldier -> both machines agree too.
@@ -60,7 +60,7 @@ def main():
                       lambda: (_name_of(host, sid_client) == NEW_C) or None,
                       timeout=30, interval=0.5)
         assert _name_of(client, sid_client) == NEW_C, "client's own rename not shown locally"
-        assert _name_of(host, sid_client) == NEW_C, "host did not receive the rename (B3)"
+        assert _name_of(host, sid_client) == NEW_C, "host did not receive the rename"
         print(f"PASS client-rename: soldier {sid_client} -> '{NEW_C}' on both")
 
         # ---- HOST renames a different soldier -------------------------------
@@ -71,7 +71,7 @@ def main():
                         lambda: (_name_of(client, sid_host) == NEW_H) or None,
                         timeout=30, interval=0.5)
         assert _name_of(host, sid_host) == NEW_H, "host's own rename not shown locally"
-        assert _name_of(client, sid_host) == NEW_H, "client did not receive the rename (B3)"
+        assert _name_of(client, sid_host) == NEW_H, "client did not receive the rename"
         print(f"PASS host-rename: soldier {sid_host} -> '{NEW_H}' on both")
 
         # the earlier rename must still hold (no clobber)

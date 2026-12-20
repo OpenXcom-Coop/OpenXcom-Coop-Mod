@@ -41,6 +41,8 @@ class ChatMenu
 	void setActive(bool state);
 	bool isActive() const;
 	void handleEvent(const SDL_Event& event);
+	// coop: is this point (the game's screen coordinates, where draw() puts the window) inside the chat window?
+	bool containsPoint(double x, double y) const;
 	void draw(SDL_Surface* screen);
 	void addMessage(std::string time, std::string player, std::string text);
 	void clearMessages();

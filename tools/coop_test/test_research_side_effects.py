@@ -1,8 +1,10 @@
 """A finished research project leaves the same world on both machines in a SHARED campaign: the interrogation corpse,
 the research diary, an obsolete project and its refund, delivered items and research counters (test mod
-Coop_ResearchFx_Test). The interrogation trigger researches STR_SECTOID_SOLDIER; the topic_a trigger completes
-STR_RESFX_A while STR_RESFX_B runs. Per trigger: S0, skip (2 days, speed 5, interest ResearchCompleteState), hit window
-(both windows open, both machines read every ~0.5 s for 3 s), clean (settle + 60 game-min + 4 s). No client dismissal
+Coop_ResearchFx_Test, plus Coop_ResearchSync_Test for its events list topic). The interrogation trigger researches
+STR_SECTOID_SOLDIER; the topic_a trigger completes STR_RESFX_A while STR_RESFX_B runs; the event_list trigger completes
+STR_COOP_RS_EVENT_LIST, whose weighted events list picks STR_COOP_RS_LIST_EVENT (row event_list_ownerless: one pending
+event on both machines, with no owner and no reward player). Per trigger: S0, skip (2 days, speed 5, interest
+ResearchCompleteState), hit window (both windows open, both machines read every ~0.5 s for 3 s), clean (settle + 60 game-min + 4 s). No client dismissal
 while its resync is pending (10 s; a timeout is a FAIL with a dump). Without the fix the first five rows fail on their
 named cells and completion_guard (the guard row) passes; "guard:" cells are guards (CAPTURE on a miss). With the fix
 all pass. Exit 0 only if all pass.
@@ -20,10 +22,12 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_ResearchFx_Test")
+LIST_MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_ResearchSync_Test")
 BOOT = ("research_side_effects", (49294, 49295, 47284), {"retainCorpses": True})   # user-dir tag, ports + lobby key
 HQ, RC, GEO = "HostBase", "ResearchCompleteState", "GeoscapeState"
 LIVE, CORPSE, LOOKUP = "STR_SECTOID_SOLDIER", "STR_SECTOID_CORPSE", "STR_SECTOID"
 A, B, PISTOL, COUNTER = "STR_RESFX_A", "STR_RESFX_B", "STR_PISTOL", "STR_RESFX_COUNTER"
+LIST_TOPIC, LIST_EVENT = "STR_COOP_RS_EVENT_LIST", "STR_COOP_RS_LIST_EVENT"
 NAMES, ITEMS = [LIVE, LOOKUP, A, B], [LIVE, CORPSE, B, PISTOL]
 WINDOW_S, CADENCE_S = 3.0, 0.5      # ~0.5 s per sample of both machines
 CLEAN_S = 4.0                       # > the 3000 ms mismatch debounce and the 3.27 s measured until a repair lands
@@ -112,6 +116,12 @@ def setup_topic_a(x, ph):
     sa = h.cmd({"cmd": "research_start", "topic": A, "scientists": 5}).get("ok")
     ok = wait_until(lambda: listed(h, A) and listed(c, A), 10)
     ph.guard(x, "listedA", sa and ok, f"start {sa}; host {view(h)} / replica {view(c)}")
+def setup_event_list(x, ph):
+    h, c = x.host, x.client
+    st = h.cmd({"cmd": "research_start", "topic": LIST_TOPIC, "scientists": 1}).get("ok")
+    ok = wait_until(lambda: listed(h, LIST_TOPIC) and listed(c, LIST_TOPIC), 10)
+    ph.guard(x, "listed", st and ok, f"start {st}; host {view(h)} / replica {view(c)}")
+    ph.ev["cost"] = h.cmd({"cmd": "set_research_cost", "topic": LIST_TOPIC, "cost": 1}).get("ok")
 def sample(x, t0):
     s = {"t": round(time.time() - t0, 2)}
     for gc, k in ((x.host, "h"), (x.client, "c")):
@@ -272,6 +282,20 @@ def row_completion_guard(r, x):
         rc = [any(RC in str(t) for s in p.samples for t in s[k]["stack"]) for k in "hc"]
         r.cell(f"rcBoth.{p.name}", rc[0] and (rc[1] or any(RC in str(t) for t in dis)), f"stacks {rc} dismissed {dis}")
 
+def list_events(gc):
+    """(owner, reward) of each pending LIST_EVENT on this machine."""
+    return sorted((e["owner"], e["reward"]) for e in gc.cmd({"cmd": "geo_events"}).get("events", [])
+                  if e["name"] == LIST_EVENT and not e["over"])
+def row_event_list_ownerless(r, x):
+    if not phase_ok(r, p := x.event_list):
+        return
+    got = {}
+    wait_until(lambda: got.update(host=list_events(x.host), replica=list_events(x.client)) or
+               got["host"] == got["replica"], 15, 0.5)
+    r.ev["eventList"] = got
+    r.cell("guard:hostEvent", got["host"] == [("", "")], f"{got}")
+    r.cell("replicaEvent", got["replica"] == [("", "")], f"the replica's event differs: {got}")
+
 def run_row(rid, fn, x, results):
     r = Row(rid)
     try:
@@ -285,12 +309,13 @@ def run_row(rid, fn, x, results):
 
 ROWS = (("interrogation_corpse", row_interrogation_corpse), ("research_diary", row_research_diary),
         ("obsolete_project_refund", row_obsolete_project_refund), ("delivered_pistols", row_delivered_pistols),
-        ("research_counter", row_research_counter), ("completion_guard", row_completion_guard))
+        ("research_counter", row_research_counter), ("completion_guard", row_completion_guard),
+        ("event_list_ownerless", row_event_list_ownerless))
 
 def main():
     t0, results, tag, x, js = time.time(), {}, BOOT[0], None, None
     try:
-        js = shared_fixture.bring_up(tag, BOOT[1], mods=(MOD,), host_options=BOOT[2])
+        js = shared_fixture.bring_up(tag, BOOT[1], mods=(MOD, LIST_MOD), host_options=BOOT[2])
     except Exception as e:
         print(f"CAPTURE {tag} (boot miss): {short(e, 1500)}", flush=True)
         for rid, _fn in ROWS:
@@ -299,13 +324,14 @@ def main():
     if js is not None:
         print(f"[test_research_side_effects] {tag} bring-up {boot_s}s", flush=True)
         x = SimpleNamespace(host=js.host, client=js.client, waits=[], interrogation=Phase("interrogation"),
-                            topic_a=Phase("topic_a"))
+                            topic_a=Phase("topic_a"), event_list=Phase("event_list"))
         try:
             guard_client(x)
             x.opt = {gc.name: (gc.cmd({"cmd": "option_values", "ids": ["retainCorpses"]}).get("values") or {})
                      .get("retainCorpses") for gc in (x.host, x.client)}
             run_phase(x, x.interrogation, setup_interrogation)
             run_phase(x, x.topic_a, setup_topic_a)
+            run_phase(x, x.event_list, setup_event_list)
             for rid, fn in ROWS:
                 run_row(rid, fn, x, results)
         finally:
@@ -315,7 +341,7 @@ def main():
                 print(f"[test_research_side_effects] shutdown: {short(e)}", flush=True)
     failed = [rid for rid, _ in ROWS if not results.get(rid)]
     walls = {"boot": boot_s, "interrogation": x and x.interrogation.ev.get("wallS"),
-             "topic_a": x and x.topic_a.ev.get("wallS"), "pendingWaits": x and x.waits}
+             "topic_a": x and x.topic_a.ev.get("wallS"), "event_list": x and x.event_list.ev.get("wallS"), "pendingWaits": x and x.waits}
     print(f"\ntest_research_side_effects: {len(ROWS) - len(failed)}/{len(ROWS)} passed (fail={failed}) walls {walls} "
           f"in {time.time() - t0:.1f}s", flush=True)
     return 0 if not failed else 2

@@ -26,6 +26,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <typeinfo>
+#if defined(__GNUC__)
+#include <cxxabi.h>
+#endif
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -88,7 +93,7 @@
 #include "../Engine/Collections.h"
 #include "../Savegame/BattleItem.h"
 #include "../Savegame/BattleUnit.h"
-// PRD-I0: the sync-check sweep reads tiles (terrain/fire/smoke), inventory slot
+// The sync-check sweep reads tiles (terrain/fire/smoke), inventory slot
 // ids and the TilePart enum directly.
 #include "../Savegame/Tile.h"
 #include "../Mod/MapData.h"
@@ -169,6 +174,7 @@
 
 #include "connectionTCP.h"
 #include "CoopState.h"
+#include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 
@@ -227,11 +233,14 @@ std::atomic<uint64_t> g_unknownN{0}; // shared_cmd naming an unregistered cmd
 std::mutex g_failMx;
 std::string g_lastFail;
 
-// ---- PRD-J10: desync repair bookkeeping --------------------------------------
+// ---- Desync repair bookkeeping --------------------------------------
 std::atomic<uint64_t> g_mismatchN{0};  // checksum mismatches seen (replica)
 std::atomic<uint64_t> g_resyncReqN{0}; // resyncs asked for (replica) / served (host)
 bool g_resyncPending = false;          // replica: a world restream is in flight
 bool g_resyncGaveUp = false;           // replica: throttled out, popup already shown
+std::string g_worldReportId;           // replica: the open campaign desync's id (its report is written and pending)
+std::string g_resyncServeId;           // host: the newest resync request's desync id (under g_mx)
+std::string g_lastServedReportId;      // host: the desync id the host last wrote its own report for
 int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last resync
 // Replica: wall-clock ms of the last sign that a world stream is coming - the
 // resync request, a restream mark or a stream chunk. The in-flight guard and the
@@ -259,7 +268,7 @@ int64_t g_mismatchSinceMs = -1;
 
 bool isHost() { return connectionTCP::getHost(); }
 
-// baseId decision (PRD offered coop_base_id OR index-in-_bases): we use the
+// baseId: of coop_base_id and the index into _bases, we use the
 // INDEX into SavedGame::getBases(). The SHARED world is a byte-faithful streamed
 // replica, so host and every replica hold the same base list in the same order.
 // Base add/remove and base_move also ride shared_apply, keeping the
@@ -559,7 +568,7 @@ void forcedSellRemove(Base* base, const RuleItem* item, int amount)
 	}
 }
 
-// ---- PRD-J10: apply notification (live screen refresh) -----------------------
+// ---- Apply notification (live screen refresh) -----------------------
 // ONE listener, last-registered-wins. `g_listenerOwner` is the identity token that
 // makes the "last-registered-wins" rule safe: OXCE defers deleting a popped state
 // to the top of the NEXT frame, i.e. AFTER the replacement screen's init() has
@@ -575,7 +584,7 @@ void fireApplyListener(const std::string& cmd, int baseId, int seat)
 	if (g_listener) g_listener(cmd, baseId);
 }
 
-// ---- Shared J05 helpers ------------------------------------------------------
+// ---- Shared economy helpers -------------------------------------------------
 
 // Serialize a soldier to a YAML string (same wire form giftSoldier uses), so a
 // host-generated hire can travel INSIDE shared_apply and be reconstructed on the
@@ -663,12 +672,12 @@ Soldier* findSoldier(Base* base, int id)
 	return nullptr;
 }
 
-// PRD-J06: a research project / a production is keyed by its ruleset NAME, which
+// a research project / a production is keyed by its ruleset NAME, which
 // is UNIQUE per base: SavedGame::getAvailableResearchProjects /
 // getAvailableProductions both exclude a rule already running at the base, and
 // the res_start / man_start validators re-run that availability check, so a
 // second start of the same rule is rejected. No per-entity sequence id needed
-// (verified against vanilla; see session notes).
+// (verified against vanilla).
 ResearchProject* findResearchProject(Base* base, const std::string& name)
 {
 	for (auto* p : base->getResearch())
@@ -686,11 +695,11 @@ Production* findProduction(Base* base, const std::string& name)
 // Payload: { items:[ {type:<TransferType int>, rule:"<typeString>", qty:int}, ...],
 //            total:int (client estimate, NOT trusted) }.
 //
-// J03 supports ITEM / SCIENTIST / ENGINEER / CRAFT deterministically (identical
-// transfers on host and replica). SOLDIER hire is deferred to J05: a generated
+// ITEM / SCIENTIST / ENGINEER / CRAFT rows are deterministic (identical
+// transfers on host and replica). A SOLDIER hire is not: a generated
 // soldier carries RNG (nationality/name/stats) that would diverge between host
-// and replica unless serialized into shared_apply; the validator rejects soldier
-// rows so nothing diverges before J05 wires the serialization.
+// and replica, so the host serializes the hired soldier into shared_apply
+// (see serializeSoldier above).
 
 bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                  int64_t& cost, std::string& failReason)
@@ -744,7 +753,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 		}
 		case TRANSFER_SOLDIER:
 		{
-			// PRD-J05: hired soldiers spend the command purchaser's funds; the purchaser owns them
+			// Hired soldiers spend the command purchaser's funds; the purchaser owns them
 			// (setOwnerPlayerId at apply). The host GENERATES them (RNG) at apply
 			// time and serializes each into the shared_apply payload so replicas
 			// reconstruct rather than re-roll.
@@ -934,7 +943,7 @@ void buyApply(Game* game, Json::Value& payload, Base* base, int seat)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "sell" ---------------------------------------------------------
+// ---- "sell" ---------------------------------------------------------
 // Payload: { items:[{rule, qty}], soldiers:[id...], crafts:[{id,type}...],
 //            scientists:int, engineers:int }. baseId = the base being sold from.
 // Vanilla sell is atomic (one OK button, immediate removal + credit). The host
@@ -1063,7 +1072,7 @@ void sellApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "containment" --------------------------------------------------
+// ---- "containment" --------------------------------------------------
 // Payload: { prisoners:[{rule, qty}], sell:bool }. Mirrors
 // ManageAlienContainmentState::dealWithSelectedAliens: remove live aliens from
 // storage; if sell -> credit funds (host-authoritative), else (execute) -> add
@@ -1132,12 +1141,12 @@ void containmentApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J05: "transfer" (intra-world base -> base) --------------------------
+// ---- "transfer" (intra-world base -> base) --------------------------
 // Payload: { toBaseId:int, items:[{rule, qty}], soldiers:[id...],
 //            crafts:[{id,type}...], scientists:int, engineers:int }.
 // baseId = SOURCE base. SHARED transfers are vanilla intra-world moves (cost +
 // travel time), NOT the SEPARATE cross-player syncTrade flow. The created
-// Transfer objects arrive later via the J04 transfer_arrived broadcast, so host
+// Transfer objects arrive later via the host's transfer_arrived broadcast, so host
 // and replica must build them in identical order (they run the same applier).
 
 bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int /*seat*/,
@@ -1233,6 +1242,16 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	incomingPersonnel += sci + eng;
 
+	// the mod-wide transfer price factor, as TransferItemsState::getTotal() shows it:
+	// multiply, then divide, at least 1, and 0 when nothing is selected
+	bool anyRow = sci > 0 || eng > 0 || (soldiers.isArray() && !soldiers.empty())
+		|| (crafts.isArray() && !crafts.empty());
+	if (!anyRow && items.isArray())
+		for (const auto& it : items)
+			if (it.get("qty", 0).asInt() > 0) { anyRow = true; break; }
+	if (anyRow)
+		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
+
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
 	if (Options::storageLimitsEnforced && toBase->storesOverfull(storeAddTo))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
@@ -1290,7 +1309,7 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 					if (s->isInTraining()) s->setReturnToTrainingWhenHealed(true);
 					s->setTraining(false);
 					if (stripLayout) s->clearEquipmentLayout();
-					// Ownership unchanged by a transfer (PRD-J05).
+					// Ownership unchanged by a transfer.
 					Transfer* t = new Transfer(time);
 					t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
 					t->setSoldier(s);
@@ -1354,10 +1373,10 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
-// ---- PRD-J06: research start / allocate / cancel -----------------------------
+// ---- Research start / allocate / cancel -----------------------------
 // A SHARED research screen mutates NOTHING locally; the OK/Start/Cancel buttons
 // emit one of these commands and the host-authoritative world settles via
-// shared_apply. Completion stays host-driven (J04 research_done). Research has no
+// shared_apply. Completion stays host-driven (research_done). Research has no
 // funds cost, so every validator here sets cost 0 (the apply still carries the
 // authoritative funds per the protocol invariant).
 
@@ -1411,7 +1430,7 @@ void resStartApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	ResearchProject* proj = new ResearchProject(rule, projCost);
 	base->addResearch(proj); // 0 scientists (allocation is a separate res_alloc)
 	// Consume the needed item exactly as the vanilla start does (deterministic).
-	if (rule->needItem() && rule->destroyItem())
+	if (rule->isHoldingNeededItem())
 	{
 		if (!SeparateEcon::consumeSharedResearchItem(game, base, rule))
 			base->getStorageItems()->removeItem(rule->getNeededItem(), 1);
@@ -1473,7 +1492,7 @@ void resCancelApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	base->removeResearch(proj);
 }
 
-// ---- PRD-J06: manufacture start / allocate / cancel --------------------------
+// ---- Manufacture start / allocate / cancel --------------------------
 // man_start/man_cancel change funds (first-unit debit / refund); man_alloc does
 // not but carries funds anyway (protocol invariant). The host re-validates funds,
 // materials, engineer pool + workshop space against the live world.
@@ -1627,7 +1646,7 @@ void manCancelApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	base->removeProduction(p); // frees engineers, deletes the Production
 }
 
-// ---- PRD-J07: facilities, rename, sack, new base, base destroyed -------------
+// ---- Facilities, rename, sack, new base, base destroyed -------------
 // Shared-base construction/management via shared_cmd. baseId = index into
 // getBases() (load-bearing: every command routes by it and base add/remove rides
 // shared_apply so host and replicas keep the index in lock-step).
@@ -1919,7 +1938,7 @@ void baseRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*sea
 }
 
 // sack payload: { soldierId }. Policy: ANY player may sack ANY soldier (shared
-// roster management, consistent with J05 sell). No refund (vanilla).
+// roster management, consistent with sell). No refund (vanilla).
 // Separate Campaign: a player acts only on their own soldiers, wherever they are
 // stationed (a visitor may sack or rename their own soldier at another player's
 // base). SHARED keeps its any-player roster policy.
@@ -2032,6 +2051,11 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 		for (auto& ri : rule->getRequiredItems())
 			if (const auto* item = mod->getItem(ri.first))
 				base->getStorageItems()->removeItem(item, ri.second);
+		// the rule's event (vanilla btnStartClick); Separate: it belongs to the requesting player
+		const std::string choice = rule->chooseEvent();
+		if (!choice.empty())
+			if (const RuleEvent* eventToSpawn = mod->getEvent(choice, false))
+				save->spawnEvent(eventToSpawn, save->isSeparateCoopCampaign() ? transferOwner : std::string());
 		{
 			SoldierTransformationState vanilla(rule, base, src, nullptr); // never pushed
 			if (retiring) vanilla.retire(); // deletes src: never touched after this
@@ -2118,7 +2142,7 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 			setItems(cr->getItems(), payload["craft"]["items"]);
 }
 
-// soldier_rename payload: { soldierId, name }. Playtest B3: soldier renames were
+// soldier_rename payload: { soldierId, name }. Soldier renames were
 // local-only; in SHARED they ride the shared_cmd like base_rename (host applies +
 // broadcasts, last-write-wins). ANY player may rename ANY soldier (shared roster,
 // consistent with sack). The soldier is looked up by id at the command's base.
@@ -2188,7 +2212,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 
 // base_new payload: { lon, lat, name, liftType, liftX, liftY } (+ host-resolved
 // coopbaseid). Client-originated creation of a SUBSEQUENT base (the initial
-// campaign base is J02's, host-side pre-stream). baseId is -1 (no existing base);
+// campaign base is made at campaign start, host-side pre-stream). baseId is -1 (no existing base);
 // the applier appends the new base at the SAME index on host and every replica so
 // the index stays in lock-step. Host debits the region base cost once.
 bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int /*seat*/,
@@ -2250,7 +2274,7 @@ void baseNewApply(Game* game, Json::Value& payload, Base* /*base*/, int seat)
 }
 
 // base_destroyed payload: { name } (baseId = index of the destroyed base). Host
-// simulates retaliation (J04) and removes the base in BaseDestroyedState; this
+// simulates retaliation and removes the base in BaseDestroyedState; this
 // mirrors the removal to replicas (applier runs REPLICA-ONLY: the host already
 // erased the base) and pops an informational popup.
 void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -2297,7 +2321,7 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color));
 }
 
-// ---- PRD-J04: host simulation-result commands --------------------------------
+// ---- Host simulation-result commands --------------------------------
 // These mirror a host-only completion to replicas. The host has ALREADY applied
 // the change via vanilla sim, so:
 //   validator : always accept, cost 0 (funds stay host-authoritative; the packet
@@ -2425,7 +2449,7 @@ bool simAccept(Game* /*game*/, const Json::Value& /*payload*/, Base* /*base*/,
 	return true;
 }
 
-// ---- PRD-J08: shared craft command + dogfight coordination --------------------
+// ---- Shared craft command + dogfight coordination --------------------
 // Any player commands any craft. Orders are shared_cmds; the host validates the
 // vanilla fuel/crew/status rules against the authoritative world and applies in
 // ARRIVAL order (last-command-wins - a later order for the same craft simply
@@ -2471,17 +2495,19 @@ Target* resolveOrderTarget(Game* game, const Json::Value& p)
 	if (!save) return nullptr;
 	std::string tt = p.get("targetType", "").asString();
 	int tid = p.get("targetId", -1).asInt();
+	// site and alien base ids are counted per marker name, so those match the marker name too
+	const std::string marker = p.get("targetMarker", "").asString();
 	if (tt == "ufo")
 	{
 		for (auto* u : *save->getUfos()) if (u->getId() == tid) return u;
 	}
 	else if (tt == "site")
 	{
-		for (auto* s : *save->getMissionSites()) if (s->getId() == tid) return s;
+		for (auto* s : *save->getMissionSites()) if (s->getId() == tid && s->getType() == marker) return s;
 	}
 	else if (tt == "abase")
 	{
-		for (auto* b : *save->getAlienBases()) if (b->getId() == tid) return b;
+		for (auto* b : *save->getAlienBases()) if (b->getId() == tid && b->getType() == marker) return b;
 	}
 	else if (tt == "xbase")
 	{
@@ -2636,7 +2662,7 @@ void craftPatrolApply(Game* game, Json::Value& payload, Base* base, int seat)
 	sweepOrphanWaypoints(game->getSavedGame()); // issue #78
 }
 
-// ---- PRD-J09: shared-world squad assembly -----------------------------------
+// ---- Shared-world squad assembly -----------------------------------
 // In SHARED there is ONE base/craft/roster shared by both players, so assigning
 // or removing a soldier to/from a craft is a shared-world mutation and rides the
 // protocol (never mutated locally on a replica). payload:
@@ -2753,14 +2779,14 @@ void craftPilotsApply(Game* game, Json::Value& payload, Base* base, int seat)
 	}
 }
 
-// ---- PRD-J09 GAP-5: shared-world craft equipment loadout ---------------------
+// ---- Shared-world craft equipment loadout ---------------------
 // Equipping a craft at the BASE screen (CraftEquipmentState) moves items between
 // the shared base stores and the craft. Those base stores are host-authoritative
-// (they are exactly what the GAP-4 checksum sums), so a replica must never mutate
+// (they are exactly what the checksum sums), so a replica must never mutate
 // them locally - it routes the move through this command instead. payload:
 //   { craftId, craftType, item, count }   baseId = the craft's home-base index.
 // count = the ABSOLUTE desired quantity of `item` loaded on the craft, so host
-// and replica converge regardless of arrival order (the J08/J09 last-write-wins
+// and replica converge regardless of arrival order (the last-write-wins
 // idiom). A vehicle item (an HWP) counts whole vehicles with their clip ammo (craftEquipVehicles);
 // CraftEquipmentState routes an item move before vanilla's and an HWP move's end-state right after it.
 // Separate Campaign vehicles share this command envelope, but their ownership and
@@ -3033,9 +3059,9 @@ void craftLoadoutApply(Game* game, Json::Value& payload, Base* base, int seat)
 	}
 }
 
-// ---- PRD-J09 GAP-5b: shared-world base-screen store mutators ------------------
-// Same class as GAP-5 (CraftEquipmentState): a base-screen action moves items in
-// and out of the host-authoritative base stores (the exact quantity the GAP-4
+// ---- Shared-world base-screen store mutators ------------------
+// Same class as CraftEquipmentState: a base-screen action moves items in
+// and out of the host-authoritative base stores (the exact quantity the checksum's
 // chkItems sums). On a replica those mutations ran ungated and drifted chkItems
 // from the host; each now routes an ABSOLUTE end-state command instead. The host
 // validates + applies + broadcasts; the applier is pure world-state math run on
@@ -3045,7 +3071,7 @@ void craftLoadoutApply(Game* game, Json::Value& payload, Base* base, int seat)
 // the slot. baseId = the craft's home-base index. End-state = which craft-weapon
 // type is mounted in `slot` (last-write-wins). Mirrors CraftWeaponsState::
 // lstWeaponsClick's launcher/clip store moves; clip rearm-over-time stays host-sim
-// (J04), as does the deferred re-equip-with-loaded-clips case (checksum backstop).
+// only, as does the deferred re-equip-with-loaded-clips case (checksum backstop).
 bool craftRearmValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                         int64_t& cost, std::string& failReason)
 {
@@ -3178,6 +3204,31 @@ void soldierNationalityApply(Game* /*game*/, Json::Value& payload, Base* base, i
 	if (s && nationality >= 0) s->setNationality(nationality);
 }
 
+// soldier_voice payload: { soldierId, voice }. a voice set picked outside a battle (SoldierVoiceState, opened from the
+// soldier screen or the base equipment screen) keeps vanilla's local write and submits the soldier's voice as an
+// absolute end-state; both roles set it (last-write-wins, like soldier_nationality). Own soldiers only; a voice set the
+// mod does not define is refused.
+bool soldierVoiceValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                          int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (!base) { failReason = "base not found"; return false; }
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	if (!s) { failReason = "soldier not found"; return false; }
+	if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	if (game->getSavedGame()->getCampaignType() != CoopCampaignType::Separate && s->getOwnerPlayerId() != seat)
+		{ failReason = "not your soldier"; return false; } // own soldiers only
+	if (!game->getMod()->getVoiceSet(payload.get("voice", "").asString(), false)) { failReason = "unknown voice set"; return false; }
+	return true;
+}
+void soldierVoiceApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base || !game) return;
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	const std::string voice = payload.get("voice", "").asString();
+	if (s && game->getMod()->getVoiceSet(voice, false)) s->setVoiceSetType(voice);
+}
+
 // soldier_psi_training payload: { soldierId, psi }.
 // a psi allocation (AllocatePsiTrainingState)
 // keeps vanilla's local write and submits the soldier's flags as an absolute end-state. The host refuses a
@@ -3222,7 +3273,7 @@ void soldierPsiTrainingApply(Game* game, Json::Value& payload, Base* base, int /
 
 // soldier_armor payload: { soldierId, armor }. baseId = the soldier's base index.
 // End-state = which armor the soldier wears (identity swap, last-write-wins - the
-// J09 "model the payload to the state, not literally a count" adaptation). Mirrors
+// "model the payload to the state, not literally a count" adaptation). Mirrors
 // SoldierArmorState / CraftArmorState: return the old armor's store item + consume
 // the new one against the shared stores.
 // Separate Campaign: a player changes only their own soldier's armor,
@@ -3784,7 +3835,7 @@ void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int sea
 // membership set + epoch on every change; the replica adopts it and reconciles its
 // render-only windows (opens new tuples once their craft + UFO are replicated,
 // closes departed ones). Payload: { epoch, dogfights:[ {craftId, craftType, ufoId,
-// ufoIsAttacking} ] }. This REPLACES the J08 dogfightStartApply (initiator model).
+// ufoIsAttacking} ] }. This REPLACES the old dogfightStartApply (initiator model).
 void dfOpenApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // host owns its own DogfightState set
@@ -3793,7 +3844,7 @@ void dfOpenApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 	gs->sharedApplyDogfightMembership(payload["dogfights"], payload.get("epoch", 0).asInt());
 }
 
-// PRD-DF02: df_cmd applier (HOST only). A replica emits df_cmd on the reliable FIFO
+// df_cmd applier (HOST only). A replica emits df_cmd on the reliable FIFO
 // shared_cmd lane when any player presses a stance / weapon / disengage / self-destruct
 // button on a replica-view dogfight; the host drives its authoritative DogfightState
 // through the SAME lane the local UI uses, arbitrated in g_cmdQ receive-order
@@ -3825,7 +3876,7 @@ void dfCmdApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 	}
 }
 
-// ---- PRD-J10: the landing broker ---------------------------------------------
+// ---- The landing broker ---------------------------------------------
 // land_prompt payload: { craftId, craftType, initiatorSeat, shade }. Host-origin
 // (simAccept; applier replica-only + seat-gated), exactly like dogfight_start:
 // only the seat that ORDERED the craft is asked whether to land. Battle authority
@@ -3908,7 +3959,7 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 //
 // damageFacilities() is RNG-driven (WeightedOptions::choose), so a replica cannot re-roll
 // it; the host sends the resulting layout as an ABSOLUTE end-state and the replica adopts
-// it verbatim (same idiom as the GAP-5 equip commands).
+// it verbatim (same idiom as the equip commands).
 void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -3962,13 +4013,15 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	GeoscapeState* gs = findGeoState(game);
 	if (!save || !gs) return;
 	const int id = payload.get("alienBaseId", -1).asInt();
+	// alien base ids are counted per marker name, so the marker name is matched too
+	const std::string marker = payload.get("type", "").asString();
 	AlienBase* found = nullptr;
 	for (auto* ab : *save->getAlienBases())
 	{
 		// A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
 		// campaign on one world, the position snapshot) while its display id was still 0.
 		const int coopId = payload.get("coopId", 0).asInt();
-		if (ab->getId() == id || (coopId != 0 && ab->_coop_alienbase_id == coopId))
+		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId))
 		{
 			found = ab;
 			break;
@@ -4001,16 +4054,18 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 // is invisible to the clients. Rather than a bespoke shared_cmd per dialog, the host
 // broadcasts ONE `alert` command naming the dialog class plus the ids/rule names needed to
 // rebuild it, and this replica-only applier reconstructs and pops the real dialog.
-// payload: { cls, msg, craftId, baseIdx, names[], ids[], flag }
+// payload: { cls, msg, craftId, craftType, baseIdx, names[], ids[], flag }
 //
 // Only informational dialogs belong here - anything that also MUTATES the shared world
 // (base defense, alien base spawns) needs real state mirroring, not just a popup.
-static Craft* alertCraft(Game* game, int craftId)
+// Craft ids count per craft type (SKYRANGER-1 and INTERCEPTOR-1 share id 1), so the
+// craft is matched by type and id. An empty type (an older host) matches by id only.
+static Craft* alertCraft(Game* game, int craftId, const std::string& craftType)
 {
 	if (craftId < 0 || !game->getSavedGame()) return nullptr;
 	for (auto* b : *game->getSavedGame()->getBases())
 		for (auto* c : *b->getCrafts())
-			if (c->getId() == craftId) return c;
+			if (c->getId() == craftId && (craftType.empty() || c->getRules()->getType() == craftType)) return c;
 	return nullptr;
 }
 
@@ -4061,13 +4116,14 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "DogfightErrorState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
 		if (c) gs->popup(new DogfightErrorState(c, msg));
 	}
 	else if (cls == "LowFuelState")
 	{
-		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt());
-		if (c) gs->popup(new LowFuelState(c, gs));
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
 	}
 	else if (cls == "ItemsArrivingState")
 	{
@@ -4213,7 +4269,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) b->removeResearch(rp);
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change (the host's rides `store`)
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
@@ -4289,7 +4345,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 	showEventWindow(game, findGeoState(game), *rule, picks);
 }
 
-// PRD-DF01: the J08 host-applies-reported-result path is GONE. The host now
+// The old host-applies-reported-result path is GONE. The host now
 // simulates every SHARED dogfight in its own DogfightState::update, which is the
 // SINGLE home for the UFO-downed consequences (country/region score + the
 // retaliation roll) - so hostRollRetaliation + dogfightResultApply are deleted
@@ -4325,18 +4381,20 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	};
 
 	// Remove the base's matching ResearchProject and free its scientists, exactly
-	// as the host's time1Day did. Mark it finished first so removeResearch() does
-	// not take the "cancelled research" branch and refund the needed item (the
-	// replica's frozen project never stepped, so it looks unfinished).
+	// as the host's time1Day did. The stores stay untouched: this copy decides no
+	// item (its own options and its frozen progress are not the host's); the host's
+	// item result is added below.
 	for (auto* proj : base->getResearch())
 	{
 		if (proj->getRules()->getName() == rName)
 		{
-			proj->setSpent(proj->getCost());
-			base->removeResearch(proj);
+			base->removeResearch(proj, true);
 			break;
 		}
 	}
+	// The host's finished project gave its needed item back when the rule returns it.
+	if (research->isHoldingNeededItem() && research->returnItem())
+		base->getStorageItems()->addItem(research->getNeededItem(), 1);
 	// A finished interrogation put the alien's corpse back in the host's stores
 	// (time1Day 3b, the host's retainCorpses option); keep exactly that corpse.
 	if (const RuleItem* corpse = mod->getItem(payload.get("corpse", "").asString(), false))
@@ -4346,21 +4404,21 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	// (RNG) and passed it as `bonus`; addFinishedResearch itself is deterministic,
 	// so applying the host's exact choices keeps the replica identical.
 	h17Diary(research, DiscoverySourceType::BASE, nullptr); // GS 3bb, the topic and its lookup
-	if (RuleResearch* lr = mod->getResearch(research->getLookup(), true))
+	if (const RuleResearch* lr = research->getLookup())
 		h17Diary(lr, DiscoverySourceType::BASE, nullptr);
 	if (bonus)
 	{
 		h17Diary(bonus, DiscoverySourceType::FREE_FROM, research); // GS 3c, the bonus and its lookup
 		save->addFinishedResearch(bonus, mod, base);
-		if (!bonus->getLookup().empty())
+		if (bonus->getLookup())
 		{
-			h17Diary(mod->getResearch(bonus->getLookup(), true), DiscoverySourceType::FREE_FROM, research);
-			save->addFinishedResearch(mod->getResearch(bonus->getLookup(), true), mod, base);
+			h17Diary(bonus->getLookup(), DiscoverySourceType::FREE_FROM, research);
+			save->addFinishedResearch(bonus->getLookup(), mod, base);
 		}
 	}
 	save->addFinishedResearch(research, mod, base);
-	if (!research->getLookup().empty())
-		save->addFinishedResearch(mod->getResearch(research->getLookup(), true), mod, base);
+	if (research->getLookup())
+		save->addFinishedResearch(research->getLookup(), mod, base);
 	// every diary line this apply appended (BASE, FREE_FROM, addFinishedResearch's FREE_AFTER)
 	// carries the host's date, so a replica clock behind the host's midnight cannot date them differently.
 	const Json::Value h17Date = payload.get("date", Json::Value());
@@ -4409,14 +4467,12 @@ void researchEffectsApply(Game* game, Json::Value& payload, Base* base, int /*se
 		ResearchProject* proj = from
 			? findResearchProject(from, r.get("research", "").asString()) : nullptr;
 		if (!proj) continue;
-		// The host decided the needed-item refund from its own progress. Mark the
-		// copy finished so removeResearch() does not decide again, then refund
-		// exactly as the host did.
-		proj->setSpent(proj->getCost());
+		// The host decided the needed-item refund from its own progress. Remove the
+		// copy without any stores change, then refund exactly as the host did.
 		const RuleItem* needed = proj->getRules()->getNeededItem();
 		if (r.get("refund", false).asBool() && needed)
 			from->getStorageItems()->addItem(needed, 1);
-		from->removeResearch(proj);
+		from->removeResearch(proj, true);
 	}
 	if (!base) return;
 	for (const auto& s : payload["transfers"])
@@ -4445,8 +4501,7 @@ void researchFxApply(Game* game, Json::Value& payload, Base* /*base*/, int /*sea
 			for (auto* rp : b->getResearch())
 				if (rp->getRules()->getName() == r.get("name", "").asString())
 				{
-					rp->setSpent(rp->getCost()); // as finished: no replica-side refund (the host's rides `stores`)
-					b->removeResearch(rp);
+					b->removeResearch(rp, true); // no replica-side stores change (the host's rides `stores`)
 					break;
 				}
 	for (const auto& st : payload["stores"]) // the host's quantities of every changed item
@@ -4501,7 +4556,7 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 		for (const auto& n : pr["names"]) keep.insert(n.asString());
 		std::vector<ResearchProject*> gone;
 		for (auto* rp : b->getResearch()) if (!keep.count(rp->getRules()->getName())) gone.push_back(rp);
-		for (auto* rp : gone) { rp->setSpent(rp->getCost()); b->removeResearch(rp); } // as finished: no replica-side refund
+		for (auto* rp : gone) b->removeResearch(rp, true); // no replica-side stores change
 	}
 	for (const auto& e : rs["added"])
 		if (const RuleResearch* r = mod->getResearch(e["name"].asString(), false))
@@ -4578,7 +4633,7 @@ void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	const std::string mName = payload.get("manufacture", "").asString();
 	int units = payload.get("units", 0).asInt();
 	const bool batchDone = payload.get("final", true).asBool();
-	// GAP-6b: the host Production's SELL flag. When set, Production::step() credited
+	// The host Production's SELL flag. When set, Production::step() credited
 	// funds and added NOTHING to stores for the produced items; the authoritative
 	// funds ride this shared_apply as usual, so the replica must skip the storage add
 	// or its item count drifts ABOVE the host. The sell branch lives inside the
@@ -4801,7 +4856,7 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 			else if (match && type == TRANSFER_CRAFT)
 				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule);
 			else if (match && type == TRANSFER_SOLDIER)
-				// PRD-J05: hired/transferred soldiers arrive here too. Match by the
+				// Hired/transferred soldiers arrive here too. Match by the
 				// soldier's rule type (rule may be "" from an older host -> FIFO
 				// falls back to the first pending soldier transfer, still correct
 				// because host and replica built them in identical order).
@@ -4817,6 +4872,24 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 			delete t;
 			break;
 		}
+	}
+}
+
+// base_upkeep payload: { stores: { item: delta } }. Host-origin after the clock's craft and base defense upkeep
+// (craft rearm and refuel, base defense rearm) changed this base's stores. Those steps run on the host only, so the
+// replica takes the same change.
+void baseUpkeepApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (connectionTCP::getHost()) return; // the host's step wrote these
+	if (!game || !base || !game->getMod()) return;
+	const Json::Value& stores = payload["stores"];
+	for (const std::string& k : stores.getMemberNames())
+	{
+		RuleItem* rule = game->getMod()->getItem(k, false);
+		if (!rule) continue;
+		const int delta = stores[k].asInt();
+		if (delta > 0) base->getStorageItems()->addItem(rule, delta);
+		else if (delta < 0) base->getStorageItems()->removeItem(rule, -delta);
 	}
 }
 
@@ -4851,10 +4924,10 @@ Json::Value soldierFxRecord(Soldier* s)
 
 // day_tick payload: { productions:[{item,spent}],
 // day_tick payload: { soldiers:[soldierStepJson], productions:[{item,spent}],
-// research:[{project,spent}] }. PRD-J06: the replica's timeXxx handlers are
+// research:[{project,spent}] }. The replica's timeXxx handlers are
 // frozen, so production _timeSpent and research _spent never advance locally;
 // the host broadcasts the day's progress so the "days left" / "Progress" columns
-// render current on replicas. Display-only (completion is host-driven J04).
+// render current on replicas. Display-only (completion is host-driven).
 // The soldier entries are the host's day/month step results (wounds, training);
 // the replica adopts them exactly and never rolls its own.
 void dayTickApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -4942,7 +5015,8 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		<< baseIndex(game, base);
 }
 
-// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id] } (baseId = the craft's base).
+// craft_lost payload: { craftId, craftType, evacuated: [{id, hours, training, rtwh}], killed: [id], lostDogfight } (baseId = the
+// craft's base). lostDogfight = the host's crafts-lost-in-dogfights total after this loss.
 // host-origin when the host's time5Seconds removes a destroyed craft. The replica queues it and
 // flushLostCrafts applies vanilla's sequence from the replica's own geoscape think, never while one of its dogfight windows still
 // holds the craft. No RNG: the host resolved who escaped.
@@ -5276,7 +5350,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 	else
 	{
 		// The host's own command failed: surface it locally, exactly as a replica
-		// surfaces a shared_fail received from the host (PRD-J10: one helper, one
+		// surfaces a shared_fail received from the host (one helper, one
 		// dialog, both roles).
 		showFail(game, reason);
 		recordResult(pc.seq, reason == "coop_sel_dup" ? 1 : -1); // the host's own awaiting screen stays under the box; a duplicate confirm is a success
@@ -5396,7 +5470,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	apply["payload"] = payload;
 	apply["funds"] = Json::Value::Int64(save->getFunds());
 	if (pc.separateProtocol) apply["fundsPlayer"] = fundsPlayer;
-	// GAP-9: carry the host's authoritative current-month income/expenditure tails
+	// Carry the host's authoritative current-month income/expenditure tails
 	// (read AFTER apply, so they include any gross flow the applier booked, e.g. a
 	// prod_done that both sells and restarts a unit). The replica adopts these
 	// verbatim instead of net-inferring them from setFunds, keeping the Graphs->
@@ -5417,7 +5491,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		++g_okN;
 	}
 
-	// PRD-J10: the host's own open screens are as stale as a replica's after an
+	// The host's own open screens are as stale as a replica's after an
 	// apply (a client's buy moves the host's funds too), so both roles notify.
 	fireApplyListener(pc.cmd, hostBaseId, pc.seat);
 	if (!pc.remote) recordResult(pc.seq, 1); // the host's own awaiting screen closes
@@ -5443,7 +5517,7 @@ void processApply(Game* game, const Json::Value& ap)
 	{
 		if (ap.isMember("incTail") && ap.isMember("expTail"))
 		{
-			// GAP-9: adopt the host's authoritative funds AND its income/expenditure
+			// Adopt the host's authoritative funds AND its income/expenditure
 			// tails verbatim. setFunds() would net-infer the direction from the delta
 			// and drift the Graphs->Finance series (the host reached this value through
 			// gross income AND expenditure, e.g. a prod_done that sells + restarts a
@@ -5486,7 +5560,7 @@ void processApply(Game* game, const Json::Value& ap)
 	if (save && separateApply) save->clearSeparateFundsContext();
 	++g_applyN;
 
-	// PRD-J10: tell the open screen its world just moved under it.
+	// Tell the open screen its world just moved under it.
 	fireApplyListener(cmd, applyBaseId, seat);
 }
 
@@ -5555,7 +5629,7 @@ void registerCmd(const std::string& cmd, CmdValidator validate, CmdApplier apply
 	registry()[cmd] = Handler{ std::move(validate), std::move(apply) };
 }
 
-// ---- PRD-J10: apply notification ---------------------------------------------
+// ---- Apply notification ---------------------------------------------
 void setApplyListener(const void* owner, ApplyListener listener)
 {
 	g_listenerOwner = owner;
@@ -5667,20 +5741,20 @@ void init()
 	if (g_inited) return;
 	g_inited = true;
 	registerCmd("buy", &buyValidate, &buyApply);
-	// PRD-J05 economy commands (client -> host mutation requests).
+	// Economy commands (client -> host mutation requests).
 	registerCmd("sell",        &sellValidate,        &sellApply);
 	registerCmd("containment", &containmentValidate, &containmentApply);
 	registerCmd("transfer",    &transferValidate,    &transferApply);
 	// craft pilot picks (player-origin from either seat; the host resolves the list).
 	registerCmd("craft_pilots", &craftPilotsValidate, &craftPilotsApply);
-	// PRD-J06 research + manufacture commands (client -> host mutation requests).
+	// Research + manufacture commands (client -> host mutation requests).
 	registerCmd("res_start",   &resStartValidate,    &resStartApply);
 	registerCmd("res_alloc",   &resAllocValidate,    &resAllocApply);
 	registerCmd("res_cancel",  &resCancelValidate,   &resCancelApply);
 	registerCmd("man_start",   &manStartValidate,    &manStartApply);
 	registerCmd("man_alloc",   &manAllocValidate,    &manAllocApply);
 	registerCmd("man_cancel",  &manCancelValidate,   &manCancelApply);
-	// PRD-J07 facilities / bases (client -> host mutation requests).
+	// Facilities / bases (client -> host mutation requests).
 	registerCmd("fac_build",     &facBuildValidate,     &facBuildApply);
 	registerCmd("fac_dismantle", &facDismantleValidate, &facDismantleApply);
 	registerCmd("base_rename",   &baseRenameValidate,   &baseRenameApply);
@@ -5690,9 +5764,9 @@ void init()
 	registerCmd("soldier_transform", &soldierTransformValidate, &soldierTransformApply);
 	registerCmd("sack",          &sackValidate,         &sackApply);
 	registerCmd("base_new",      &baseNewValidate,      &baseNewApply);
-	// PRD-J07 base_destroyed: host-originated (retaliation, J04); replica-only apply.
+	// base_destroyed: host-originated (retaliation); replica-only apply.
 	registerCmd("base_destroyed", &simAccept, &baseDestroyedApply);
-	// PRD-J08 craft orders (any player -> host; last-command-wins by arrival order).
+	// Craft orders (any player -> host; last-command-wins by arrival order).
 	registerCmd("craft_launch",   &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_retarget", &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_return",   &craftExistsValidate, &craftReturnApply);
@@ -5701,13 +5775,13 @@ void init()
 	registerCmd("fac_disable",          &facDisableValidate,         &facDisableApply);
 	registerCmd("craft_weapon_disable", &craftWeaponDisableValidate, &craftWeaponDisableApply);
 
-	// PRD-J09: shared-world squad assembly (mixed-owner deployment).
+	// Shared-world squad assembly (mixed-owner deployment).
 	registerCmd("craft_assign",   &craftAssignValidate, &craftAssignApply);
-	// PRD-J09 GAP-5: shared-world craft equipment loadout (base-screen equip).
+	// Shared-world craft equipment loadout (base-screen equip).
 	registerCmd("craft_equip",    &craftEquipValidate,  &craftEquipApply);
 	// A craft equipment template load (the whole loadout as one command).
 	registerCmd("craft_loadout",  &craftLoadoutValidate, &craftLoadoutApply);
-	// PRD-J09 GAP-5b: the sibling base-screen store mutators (arm/rearm a craft
+	// The sibling base-screen store mutators (arm/rearm a craft
 	// weapon; change a soldier's armor - SoldierArmorState + CraftArmorState).
 	registerCmd("craft_rearm",    &craftRearmValidate,  &craftRearmApply);
 	registerCmd("soldier_armor",  &soldierArmorValidate, &soldierArmorApply);
@@ -5717,6 +5791,7 @@ void init()
 	// manual promotion and nationality (player-origin from either seat; the host resolves the rank).
 	registerCmd("soldier_rank",   &soldierRankValidate,   &soldierRankApply);
 	registerCmd("soldier_nationality", &soldierNationalityValidate, &soldierNationalityApply);
+	registerCmd("soldier_voice", &soldierVoiceValidate, &soldierVoiceApply);
 	// psi training allocations (player-origin; own soldiers only, the host resolves the flag).
 	registerCmd("soldier_psi_training", &soldierPsiTrainingValidate, &soldierPsiTrainingApply);
 	// The training screens' flags (martial and psi): the host runs the training.
@@ -5732,15 +5807,15 @@ void init()
 	// that player's profile on the host.
 	registerCmd("equipment_template", &SeparateEcon::validateEquipmentTemplate,
 		&SeparateEcon::applyEquipmentTemplate);
-	// PRD-DF01 shared/replicated dogfights: host-originated membership broadcast
+	// Shared/replicated dogfights: host-originated membership broadcast
 	// (df_open, full set + epoch each change; replica reconciles its render-only
 	// windows). df_state (per-tick render frames) rides the SNAP_DOGFIGHT conflation
 	// slot, NOT this reliable FIFO lane, so it has no registerCmd entry.
 	registerCmd("df_open", &simAccept, &dfOpenApply);
-	// PRD-DF02 replicated control: client->host dogfight command (stance / weapon /
+	// Replicated control: client->host dogfight command (stance / weapon /
 	// disengage / self-destruct). Host applies to the authoritative sim in receive-order.
 	registerCmd("df_cmd", &simAccept, &dfCmdApply);
-	// PRD-J10 landing broker: host-origin prompt (seat-gated replica applier);
+	// Landing broker: host-origin prompt (seat-gated replica applier);
 	// initiator-reported answer (host-only applier).
 	registerCmd("land_prompt", &simAccept, &landPromptApply);
 	registerCmd("land_reply",  &simAccept, &landReplyApply);
@@ -5759,7 +5834,7 @@ void init()
 	// Missile-UFO base bombardment: facilities lost host-side must reach the replica
 	// (shared world), and the "damaged but survived" dialog with it.
 	registerCmd("base_damaged", &simAccept, &baseDamagedApply);
-	// PRD-J04 host simulation-result mirrors (always-accept validator; appliers
+	// Host simulation-result mirrors (always-accept validator; appliers
 	// run replica-side only).
 	registerCmd("research_done",    &simAccept, &researchDoneApply);
 	registerCmd("research_fx", &simAccept, &researchFxApply);
@@ -5769,6 +5844,7 @@ void init()
 	registerCmd("fac_done",         &simAccept, &facDoneApply);
 	registerCmd("prod_done",        &simAccept, &prodDoneApply);
 	registerCmd("transfer_arrived", &simAccept, &transferArrivedApply);
+	registerCmd("base_upkeep",      &simAccept, &baseUpkeepApply); // host-origin, replica-only
 	registerCmd("prod_fx",          &simAccept, &prodFxApply); // host-origin, replica-only
 	registerCmd("day_tick",         &simAccept, &dayTickApply);
 	registerCmd("soldier_fx",       &simAccept, &soldierFxApply); // host-origin, replica-only
@@ -5784,12 +5860,12 @@ void init()
 void broadcast(Game* game, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod()) return;
-	// Transport is strictly 1:1 today (PRD-J01 audit); "broadcast" is a single
+	// Transport is strictly 1:1 today; "broadcast" is a single
 	// peer send. When N-player TCP lands, only this body iterates the client set.
 	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
 }
 
-// PRD-DF01: df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
+// df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
 // conflation slot (a raw top-level message, NOT the shared_apply lane), so
 // connectionTCP::onTCPMessage hands it straight here. The GeoscapeState
 // epoch-guards it against the reshuffle race and routes each frame to the
@@ -5860,13 +5936,16 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "shared_resync_request" || state == "separate_resync_request")
 	{
-		// PRD-J10: a replica's world checksum diverged from ours. Only the host
+		// a replica's world checksum diverged from ours. Only the host
 		// can answer; queue it for the main-thread pump (the restream serializes
 		// the whole SavedGame, which must not race the apply drain).
 		if (isHost())
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			++g_resyncServeQ;
+			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
+			if (!id.empty())
+				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
 		}
 		return true;
 	}
@@ -5934,15 +6013,17 @@ void update(Game* game)
 		recordResult(fail.second, fail.first == "coop_sel_dup" ? 1 : -1); // the awaiting screen stays under the fail box; a duplicate is a success
 	}
 
-	// 4) Host: serve queued resync requests (PRD-J10). Re-stream the authoritative
-	// world down the J02 bootstrap lane; the streamer is single-slot, so if it is
+	// 4) Host: serve queued resync requests. Re-stream the authoritative
+	// world down the bootstrap lane; the streamer is single-slot, so if it is
 	// busy we drop the request - the replica's next mismatching checksum re-asks.
 	for (;;)
 	{
 		bool have = false;
+		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
+			reportId = g_resyncServeId;
 		}
 		if (!have) break;
 		connectionTCP* coop = game->getCoopMod();
@@ -5951,6 +6032,17 @@ void update(Game* game)
 		++g_resyncReqN;
 		Log(LOG_WARNING) << "[SHARED] resync requested by the replica; re-streaming"
 			<< " the authoritative world";
+		// coop: the host's own report of this desync, once per desync id (a re-ask carries the same id). The host's
+		// game is the one the replica adopts, so its report says the game is fine.
+		if (!reportId.empty() && reportId != g_lastServedReportId)
+		{
+			g_lastServedReportId = reportId;
+			Json::Value sums(Json::objectValue);
+			Json::Value mine(Json::objectValue);
+			attachWorldChecksum(game, mine);
+			sums["host"] = mine;
+			reportWorldDesync(game, sums, "host", reportId, 1);
+		}
 		coop->sharedResyncStream();
 	}
 }
@@ -6716,7 +6808,7 @@ void resetStats()
 	g_lastFail.clear();
 }
 
-// ---- PRD-J04 host sim-result broadcasts --------------------------------------
+// ---- Host sim-result broadcasts --------------------------------------
 // All gate on isSharedCampaign() && host; each rides submitLocalCmd (host-origin),
 // which validate(accept)+apply(host no-op)+broadcasts shared_apply to the replica.
 namespace {
@@ -6850,7 +6942,7 @@ void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>&
 			const RuleResearch* rule = proj->getRules();
 			// Base::removeResearch refunds the needed item of an unfinished project.
 			before.push_back({ (int)i, rule->getName(),
-				!proj->isFinished() && rule->needItem() && rule->destroyItem() });
+				!proj->isFinished() && rule->isHoldingNeededItem() });
 		}
 	}
 	const size_t transfersBefore = base->getTransfers()->size();
@@ -6911,7 +7003,7 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 	// The units this step made; the replica removes the Production only when
 	// the batch is done.
 	p["final"] = batchDone;
-	// GAP-6b: carry the host Production's SELL flag so the replica materializes
+	// Carry the host Production's SELL flag so the replica materializes
 	// exactly what the host did (sold -> funds only, nothing to stores).
 	p["sell"] = sell;
 	// the finished production's random-production list, absolute (GeoscapeState removes the production after this call)
@@ -6964,7 +7056,7 @@ void hostBaseDestroyed(Game* game, int baseId, const std::string& name, bool mis
 	submitLocalCmd(game, "base_destroyed", baseId, p);
 }
 
-// ---- PRD-J08 public API --------------------------------------------------------
+// ---- Public API --------------------------------------------------------
 
 namespace {
 
@@ -6995,11 +7087,13 @@ void describeTarget(Game* game, Target* target, Json::Value& p)
 	{
 		p["targetType"] = "site";
 		p["targetId"] = s->getId();
+		p["targetMarker"] = s->getType(); // ids are counted per marker name
 	}
 	else if (auto* ab = dynamic_cast<AlienBase*>(target))
 	{
 		p["targetType"] = "abase";
 		p["targetId"] = ab->getId();
+		p["targetMarker"] = ab->getType(); // ids are counted per marker name
 	}
 	else if (auto* b = dynamic_cast<Base*>(target))
 	{
@@ -7070,6 +7164,51 @@ void submitCraftPatrol(Game* game, Craft* craft, bool autoPatrol)
 	p["craftType"] = craft->getRules()->getType();
 	p["auto"] = autoPatrol;
 	submitLocalCmd(game, "craft_patrol", craftBaseIndex(game, craft), p);
+}
+
+Json::Value craftDestJson(Game* game, const Craft* craft)
+{
+	Target* dest = craft ? craft->getDestination() : nullptr;
+	if (!game || !game->getSavedGame() || !dest) return Json::Value(Json::nullValue);
+	Json::Value p;
+	if (auto* w = dynamic_cast<Waypoint*>(dest))
+	{
+		// the order appliers create a waypoint on every machine with the same id
+		p["targetType"] = "waypoint";
+		p["targetId"] = w->getId();
+	}
+	else
+	{
+		describeTarget(game, dest, p);
+	}
+	return p;
+}
+
+void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || !craft) return;
+	Target* target = nullptr;
+	if (!dest.isNull())
+	{
+		if (dest.get("targetType", "").asString() == "waypoint")
+		{
+			const int id = dest.get("targetId", -1).asInt();
+			for (auto* w : *save->getWaypoints())
+				if (w->getId() == id) { target = w; break; }
+		}
+		else
+		{
+			target = resolveOrderTarget(game, dest);
+		}
+		if (!target) return; // not on this machine yet: a later snapshot sets it
+	}
+	if (craft->getDestination() == target) return;
+	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
+	// still follows and then clears it: a snapshot that gets here first leaves that to it.
+	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	craft->setDestination(target);
+	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
 }
 
 int lastCraftOrderSeat(const Craft* craft)
@@ -7513,6 +7652,20 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier)
 	submitLocalCmd(game, "soldier_nationality", baseIndex(game, base), p);
 }
 
+void submitSoldierVoice(Game* game, Soldier* soldier)
+{
+	if (!game || !soldier || !game->getSavedGame()) return;
+	Base* base = nullptr;
+	for (auto* b : *game->getSavedGame()->getBases())
+		if (!base && std::find(b->getSoldiers()->begin(), b->getSoldiers()->end(), soldier) != b->getSoldiers()->end())
+			base = b;
+	if (!sendsSoldierChange(game, base, soldier)) return;
+	Json::Value p;
+	p["soldierId"] = soldier->getId();
+	p["voice"] = soldier->getVoiceSetType();
+	submitLocalCmd(game, "soldier_voice", baseIndex(game, base), p);
+}
+
 void submitSoldierPsiTraining(Game* game, Base* base, Soldier* soldier)
 {
 	if (!game || !base || !soldier || base->_isForeignBase) return;
@@ -7648,6 +7801,7 @@ void hostAlienBaseFound(Game* game, AlienBase* alienBase)
 	if (!sharedHost(game) || !alienBase) return;
 	Json::Value p;
 	p["alienBaseId"] = alienBase->getId();
+	p["type"] = alienBase->getType(); // the marker name: ids are counted per marker name
 	p["coopId"] = alienBase->_coop_alienbase_id;
 	p["deployment"] = alienBase->getDeployment()->getType();
 	p["startMonth"] = alienBase->getStartMonth();
@@ -7734,13 +7888,15 @@ std::string textRender(Game* game, const Json::Value& node)
 
 void hostAlert(Game* game, const std::string& cls, const std::string& msg,
                Base* base, int craftId, const std::vector<std::string>& names,
-               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text)
+               const std::vector<int>& ids, bool flag, const Json::Value& rows, const Json::Value& text,
+               const std::string& craftType)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
 	p["cls"] = cls;
 	p["msg"] = msg;
 	p["craftId"] = craftId;
+	if (!craftType.empty()) p["craftType"] = craftType;
 	p["flag"] = flag;
 	Json::Value jn(Json::arrayValue);
 	for (const auto& n : names) jn.append(n);
@@ -7754,9 +7910,10 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg,
 	submitLocalCmd(game, "alert", base ? baseIndex(game, base) : 0, p);
 }
 
-void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId)
+void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId,
+                   const std::string& craftType)
 {
-	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text);
+	hostAlert(game, cls, "", base, craftId, {}, {}, false, Json::Value(), text, craftType);
 }
 
 // ---- geo_event - the host side ------------------------------------------------------------
@@ -7909,7 +8066,7 @@ std::vector<std::string> g_grantArticles; // host: the arc articles vanilla open
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
 	if (!research || !sharedCampaignHost(game)) return;
-	g_grantArticles.push_back(research->getLookup().empty() ? research->getName() : research->getLookup());
+	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
@@ -8025,6 +8182,40 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 	p["crafts"] = crafts;
 	p["craftsRemoved"] = removed;
 	submitLocalCmd(game, "prod_fx", baseIndex(game, base), p);
+}
+
+// ---- base_upkeep - the host side ----------------------------------------------------------
+Json::Value upkeepMark(Game* game)
+{
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	Json::Value m(Json::arrayValue);
+	for (Base* base : *game->getSavedGame()->getBases()) m.append(geoItemMap(base->getStorageItems()));
+	return m;
+}
+
+void hostUpkeep(Game* game, const Json::Value& mark)
+{
+	if (mark.isNull() || !sharedHost(game) || !game->getSavedGame()) return;
+	const auto& bases = *game->getSavedGame()->getBases();
+	if (bases.size() != mark.size()) return; // the upkeep adds or removes no base
+	for (size_t i = 0; i < bases.size(); ++i)
+	{
+		const Json::Value& before = mark[(Json::ArrayIndex)i];
+		const Json::Value after = geoItemMap(bases[i]->getStorageItems());
+		Json::Value stores(Json::objectValue);
+		std::set<std::string> types;
+		for (const std::string& k : before.getMemberNames()) types.insert(k);
+		for (const std::string& k : after.getMemberNames()) types.insert(k);
+		for (const std::string& k : types)
+		{
+			const int delta = after.get(k, 0).asInt() - before.get(k, 0).asInt();
+			if (delta != 0) stores[k] = delta;
+		}
+		if (stores.empty()) continue;
+		Json::Value p;
+		p["stores"] = stores;
+		submitLocalCmd(game, "base_upkeep", (int)i, p);
+	}
 }
 
 void flushEventWindows(Game* game, GeoscapeState* gs)
@@ -8281,6 +8472,7 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 			if (d->getId() == id.asInt()) { killed.append(id.asInt()); break; }
 	p["evacuated"] = evacuated;
 	p["killed"] = killed;
+	p["lostDogfight"] = save->getCraftLostDogfight(); // the host's total, this craft counted
 	submitLocalCmd(game, "craft_lost", baseIndex(game, base), p);
 }
 
@@ -8327,13 +8519,15 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 			base->removeCraft(craft, false);
 			delete craft;
 		}
+		if (p.isMember("lostDogfight"))
+			save->setCraftLostDogfight(p["lostDogfight"].asInt());
 		Log(LOG_INFO) << "[SHARED] craft_lost: " << p.get("craftType", "").asString() << " " << p.get("craftId", -1).asInt()
 			<< (craft ? " removed" : " not found") << ", " << moved << " evacuated, " << killedN << " killed, base " << e.first;
 	}
 	g_lostCrafts.swap(keep);
 }
 
-// ---- PRD-J04 detect + PRD-J10 repair: world checksum -------------------------
+// ---- Detect + repair: world checksum ---------------------------------
 const int RESYNC_COOLDOWN_MINUTES = 60; // one game hour between auto-resyncs
 const int RESYNC_DEBOUNCE_MS = 3000;    // a mismatch must survive this to count
 // A resync request whose stream shows no progress (no mark, no chunk) for this
@@ -8363,18 +8557,18 @@ int64_t gameMinutes(SavedGame* save)
 	return days * 24 * 60 + t->getHour() * 60 + t->getMinute();
 }
 
-// GAP-4: the widened checksum's cheap O(bases) integer aggregates. Computed the
+// The widened checksum's cheap O(bases) integer aggregates. Computed the
 // SAME way on host (stamp) and replica (verify) so they are identical BY
 // CONSTRUCTION - both walk the one replicated world - and only real store /
 // roster / transfer / production drift moves them. Counts only: no per-item
-// hashing and no string building, because this rides the ~2 kHz `time` heartbeat
-// (session-notes-10 #1). Deliberately NOT the income/expenditure series: GAP-9
-// made those host-authoritative (the shared_apply carries them, the replica adopts
+// hashing and no string building, because this rides the ~2 kHz `time` heartbeat.
+// Deliberately NOT the income/expenditure series: the host's values are
+// authoritative (the shared_apply carries them, the replica adopts
 // them verbatim), so they are now equal AT REST - but they still take a discrete
 // jump at the monthly roll that host and replica apply a few ticks apart (the same
 // transient funds has, only funds already gates the checksum). Adding them would
 // double the false-positive surface for that roll transient without catching any
-// desync funds/counts don't already catch, so they stay out (GAP-9 decision).
+// desync funds/counts don't already catch, so they stay out.
 void worldAggregates(SavedGame* save, int64_t& items, int64_t& soldiers,
 	int64_t& transfers, int64_t& productions)
 {
@@ -8595,7 +8789,7 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 		msg["chkPlayerResearch"] = playerResearch;
 	}
 
-	// GAP-4: widen past funds/bases/research so store, roster, transfer and
+	// Widen past funds/bases/research so store, roster, transfer and
 	// production drift can no longer hide from the auto-repair (funds is the only
 	// exact-VALUE field; the four below are counts). Stamp and compare MUST stay
 	// in lock-step - both go through worldAggregates().
@@ -8633,6 +8827,8 @@ bool requestResync(Game* game, const std::string& why, bool force)
 	// Separate keeps its own wire namespace (SeparateEcon.h).
 	req["state"] = game->getCoopMod()->isSeparateCampaign()
 		? "separate_resync_request" : "shared_resync_request";
+	if (!g_worldReportId.empty())
+		req["reportId"] = g_worldReportId; // coop: the host's report of this desync carries the same id
 	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
 	return true;
 }
@@ -8644,6 +8840,12 @@ void notifyWorldAdopted()
 	// mismatch that reappears within the window is still treated as unrepairable.
 	g_resyncPending = false;
 	g_resyncGaveUp = false;
+	if (!g_worldReportId.empty())
+	{
+		// coop: the report of the desync this world repaired
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+		g_worldReportId.clear();
+	}
 	g_applyHold = false; // the held shared applies drain onto the adopted world
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
 	if (g_restreamMarks > 0)
@@ -8678,7 +8880,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	int64_t hostFunds = msg["chkFunds"].asInt64();
 	int hostBases = msg.get("chkBases", -1).asInt();
 	int hostResearch = msg.get("chkResearch", -1).asInt();
-	// GAP-4 fields. -1 default => a host that predates this change did not stamp
+	// The widened-checksum fields. -1 default => a host that predates this change did not stamp
 	// them; since every real aggregate is >= 0, a negative host value can ONLY
 	// mean "not sent" and must read as agreement, never a cross-version false
 	// positive. Absent-or-equal, folded into the condition below.
@@ -8735,6 +8937,12 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		g_mismatchSinceMs = -1;
 		g_resyncGaveUp = false;
 		g_lastResyncGameMin = -1;
+		if (!g_worldReportId.empty())
+		{
+			// coop: the games match again: the open desync's report says so
+			CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+			g_worldReportId.clear();
+		}
 		return;
 	}
 
@@ -8779,6 +8987,21 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	const bool cooling = (g_lastResyncGameMin >= 0 && now >= 0
 		&& now - g_lastResyncGameMin < RESYNC_COOLDOWN_MINUTES);
 
+	// coop: both machines' checksum terms, for this machine's report of the desync
+	auto reportSums = [&]()
+	{
+		Json::Value sums(Json::objectValue);
+		Json::Value host(Json::objectValue);
+		for (const std::string& k : msg.getMemberNames())
+			if (k.compare(0, 3, "chk") == 0)
+				host[k] = msg[k];
+		Json::Value mine(Json::objectValue);
+		attachWorldChecksum(game, mine);
+		sums["host"] = host;
+		sums["replica"] = mine;
+		return sums;
+	};
+
 	if (g_resyncPending)
 	{
 		// A restream is already on the wire: every heartbeat until it lands still
@@ -8809,11 +9032,23 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			Log(LOG_ERROR) << "[SHARED] world desync persisted through an auto-resync"
 				<< " (within " << RESYNC_COOLDOWN_MINUTES << " game minutes);"
 				<< " automatic repair disabled - advise the host to save and reload";
-			showFail(game, "Desync repair failed. Ask the host to save and reload the campaign.");
+			// coop: a report of the desync that did not stay repaired. Its window (Ask every time) says what to do;
+			// otherwise the older popup does, beside the corner notice.
+			const bool windowShown = reportWorldDesync(game, reportSums(), "client", CoopReport::newReportId(), 0)
+				&& CoopReport::mode() == CoopReport::MODE_ASK;
+			if (!windowShown)
+				showFail(game, "Desync repair failed. Ask the host to save and reload the campaign.");
 		}
 		return;
 	}
 
+	// coop: the first request of a desync writes this machine's report, pending until the host's world is adopted
+	if (g_worldReportId.empty())
+	{
+		const std::string id = CoopReport::newReportId();
+		if (reportWorldDesync(game, reportSums(), "client", id, -1))
+			g_worldReportId = id;
+	}
 	requestResync(game, "world checksum mismatch");
 }
 
@@ -9213,6 +9448,7 @@ void resetResyncStats()
 	g_mismatchLogged = false;
 	g_mismatchSinceMs = -1;
 	g_lastResyncGameMin = -1;
+	g_worldReportId.clear(); // a still-pending report is raised once its campaign is over (CoopReport)
 }
 
 // ===== battle hash buckets =====
@@ -9277,7 +9513,7 @@ const char* battleHashBucketName(int i)
 	static const char* const kNames[BATTLE_HASH_BUCKETS] =
 	{
 		"terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr",
-		"synced",
+		"synced", "sight",
 	};
 	return (i >= 0 && i < BATTLE_HASH_BUCKETS) ? kNames[i] : "?";
 }
@@ -9294,6 +9530,7 @@ std::uint64_t battleHashBucketValue(const BattleHashSet& h, int i)
 	case 5: return h.unitsStats;
 	case 6: return h.itemIdCtr;
 	case 7: return h.synced;
+	case 8: return h.sight;
 	default: return 0;
 	}
 }
@@ -9303,6 +9540,7 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 	out.terrain = out.fire = out.smoke = out.items = 0;
 	out.unitsCore = out.unitsStats = out.itemIdCtr = 0;
 	out.synced = 0;
+	out.sight = 0;
 	if (!battle)
 		return false;
 
@@ -9503,9 +9741,12 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 		y = mix(y, unit->isLeftHandDisabledForReactions() ? 1 : 0);
 		y = mix(y, unit->isRightHandDisabledForReactions() ? 1 : 0);
 		y = mixSyncedTags(y, unit->coopScriptValuesRaw());
-		// captureUnit's two names (equal on both machines at battle start) - the unit's own stored name and its geoscape Soldier's
-		// raw name ("" without one) - in this function's own string mix.
-		y ^= fnv1a(unit->getName(nullptr));
+		// captureUnit's two names - the unit's own stored name and its geoscape Soldier's raw name ("" without one) - in this
+		// function's own string mix. A unit with a geoscape Soldier mixes "" for its stored name: that name is the Soldier's
+		// raw name plus a stat string each machine works out from its own Soldier record and its own player's psiStrengthEval
+		// option (BattleUnit's constructor, Soldier::getName(true)), display text the battle data does not carry, so the two
+		// machines can legitimately differ there. The raw name below is the synced part.
+		y ^= fnv1a(unit->getGeoscapeSoldier() ? std::string() : unit->getName(nullptr));
 		y *= FNV_PRIME;
 		y ^= fnv1a(unit->getGeoscapeSoldier() ? unit->getGeoscapeSoldier()->getName(false) : std::string());
 		y *= FNV_PRIME;
@@ -9527,6 +9768,21 @@ bool computeBattleHashes(SavedBattleGame* battle, BattleHashSet& out)
 				y = mix(y, sid);
 		}
 		out.synced += y;
+
+		// sight: captureUnit's `vis`, `sees` and `spotted`, the lists in the unit's own order.
+		std::uint64_t v = FNV_OFFSET;
+		v = mix(v, 6);
+		v = mix(v, unit->getId());
+		v = mix(v, unit->getVisible() ? 1 : 0);
+		const std::vector<BattleUnit*>* sees = unit->getVisibleUnits();
+		v = mix(v, (std::int64_t)sees->size());
+		for (const BattleUnit* seen : *sees)
+			v = mix(v, seen ? seen->getId() : -1);
+		const std::vector<BattleUnit*>& spotted = unit->getUnitsSpottedThisTurn();
+		v = mix(v, (std::int64_t)spotted.size());
+		for (const BattleUnit* sp : spotted)
+			v = mix(v, sp ? sp->getId() : -1);
+		out.sight += v;
 	}
 
 	// synced: every node's type.
@@ -9806,6 +10062,410 @@ std::string desyncTimeString()
 	return std::string(buf);
 }
 
+const char* desyncPlatform()
+{
+#ifdef _WIN64
+	return "Windows 64 bit";
+#elif defined(_WIN32)
+	return "Windows 32 bit";
+#elif defined(__APPLE__)
+	return "OSX";
+#elif defined(__ANDROID_API__)
+	return "Android";
+#elif defined(__linux__)
+	return "Linux";
+#else
+	return "Unix-like";
+#endif
+}
+
+/// "20260803-141530". CrossPlatform::now() is dd-MM-yyyy_HH-mm-ss, which does not
+/// sort; a folder of reports wants the sortable form.
+std::string crashTimeString(const char* format)
+{
+	std::time_t t = std::time(0);
+	std::tm local;
+	std::memset(&local, 0, sizeof(local));
+	if (const std::tm* p = std::localtime(&t)) local = *p;
+	char buf[40];
+	std::memset(buf, 0, sizeof(buf));
+	if (std::strftime(buf, sizeof(buf), format, &local) == 0) return "unknown";
+	return buf;
+}
+
+// ----- keeping a public report free of personal data -----
+// Reports are attached to public GitHub issues. Every text member of a report (the values of its
+// report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
+// folder ("C:\Users\<name>", "/home/<name>", "/Users/<name>"; any drive, any case, either separator)
+// becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
+// 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
+
+bool isPathSep(char c)
+{
+	return c == '/' || c == '\\';
+}
+
+// Ends a folder name: a separator, a character Windows forbids in a user name, a quote or a control character.
+bool endsFolderName(char c)
+{
+	return isPathSep(c) || (unsigned char)c < 0x20 || std::strchr("\"'*:<>?|[];,=+", c) != nullptr;
+}
+
+bool equalsNoCase(const std::string& s, size_t at, const char* word)
+{
+	for (size_t k = 0; word[k]; ++k)
+	{
+		if (at + k >= s.size() || std::tolower((unsigned char)s[at + k]) != std::tolower((unsigned char)word[k]))
+			return false;
+	}
+	return true;
+}
+
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/Users/<name>") that starts at `at`, or 0.
+size_t homePathAt(const std::string& s, size_t at)
+{
+	size_t i = at;
+	const unsigned char prev = at > 0 ? (unsigned char)s[at - 1] : ' ';
+	if (std::isalpha((unsigned char)s[i]) && i + 1 < s.size() && s[i + 1] == ':')
+	{
+		if (std::isalnum(prev))
+			return 0;
+		i += 2;
+		if (i >= s.size() || !isPathSep(s[i]))
+			return 0;
+		while (i < s.size() && isPathSep(s[i]))
+			++i;
+		if (!equalsNoCase(s, i, "users"))
+			return 0;
+		i += 5;
+	}
+	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
+	{
+		++i;
+		if (equalsNoCase(s, i, "home"))
+			i += 4;
+		else if (equalsNoCase(s, i, "users"))
+			i += 5;
+		else
+			return 0;
+	}
+	else
+		return 0;
+	if (i >= s.size() || !isPathSep(s[i]))
+		return 0;
+	while (i < s.size() && isPathSep(s[i]))
+		++i;
+	const size_t name = i;
+	while (i < s.size() && !endsFolderName(s[i]))
+		++i;
+	return i > name ? i - at : 0;
+}
+
+// The length of an IPv4 address that starts at `at` (four fields of 0-255, not part of a longer
+// dotted number or a word such as "v1.2.3.4"), or 0. `o` gets the four fields.
+size_t ipv4At(const std::string& s, size_t at, int o[4])
+{
+	if (at > 0)
+	{
+		const unsigned char prev = (unsigned char)s[at - 1];
+		if (std::isalnum(prev) || prev == '.' || prev == '_')
+			return 0;
+	}
+	size_t i = at;
+	for (int k = 0; k < 4; ++k)
+	{
+		if (k > 0)
+		{
+			if (i >= s.size() || s[i] != '.')
+				return 0;
+			++i;
+		}
+		int digits = 0, v = 0;
+		while (i < s.size() && digits < 4 && std::isdigit((unsigned char)s[i]))
+		{
+			v = v * 10 + (s[i] - '0');
+			++i;
+			++digits;
+		}
+		if (digits == 0 || digits > 3 || v > 255)
+			return 0;
+		o[k] = v;
+	}
+	if (i < s.size())
+	{
+		const unsigned char next = (unsigned char)s[i];
+		if (std::isalnum(next) || next == '_' || (next == '.' && i + 1 < s.size() && std::isdigit((unsigned char)s[i + 1])))
+			return 0;
+	}
+	return i - at;
+}
+
+// What replaces an address: null keeps it (loopback, 0.0.0.0).
+const char* ipv4Label(const int o[4])
+{
+	if (o[0] == 127 || (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0))
+		return nullptr;
+	if (o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254))
+		return "<lan-ip>";
+	return "<ip>";
+}
+
+std::string scrubReportText(const std::string& s)
+{
+	static const char ONEDRIVE_ORG[] = "OneDrive - ";
+	const size_t oneDriveLen = sizeof(ONEDRIVE_ORG) - 1;
+	std::string out;
+	out.reserve(s.size());
+	size_t i = 0;
+	while (i < s.size())
+	{
+		const char c = s[i];
+		if (std::isalpha((unsigned char)c) || c == '/')
+		{
+			const size_t n = homePathAt(s, i);
+			if (n)
+			{
+				out += "<home>";
+				i += n;
+				size_t j = i;
+				while (j < s.size() && isPathSep(s[j]))
+					++j;
+				if (j > i && equalsNoCase(s, j, ONEDRIVE_ORG))
+				{
+					size_t end = j + oneDriveLen;
+					while (end < s.size() && !endsFolderName(s[end]))
+						++end;
+					out.append(s, i, j + oneDriveLen - i);
+					out += "<org>";
+					i = end;
+				}
+				continue;
+			}
+		}
+		else if (std::isdigit((unsigned char)c))
+		{
+			int o[4];
+			const size_t n = ipv4At(s, i, o);
+			if (n)
+			{
+				if (const char* label = ipv4Label(o))
+					out += label;
+				else
+					out.append(s, i, n);
+				i += n;
+				continue;
+			}
+		}
+		out += c;
+		++i;
+	}
+	return out;
+}
+
+void scrubReportJson(Json::Value& v)
+{
+	if (v.isString())
+		v = scrubReportText(v.asString());
+	else if (v.isArray() || v.isObject())
+	{
+		for (Json::Value::iterator it = v.begin(); it != v.end(); ++it)
+			scrubReportJson(*it);
+	}
+}
+
+// The header every report's info json shares: `schema`, `report` ("desync" | "crash"), `generated`
+// (local time), `build`, `mods` ([{id, version}], load order), `options` ({id: value}) and
+// `session` (role, mode, screen, mission, turn). Each report adds one object of its own (`desync` or
+// `crash`). A desync report reads them from the running game. A crash report is written on the next
+// launch, so the running game logs its build, mods and options (REPORT_CONTEXT_TAG) and its session
+// (REPORT_SESSION_TAG) whenever they change, and the crash report reads the crashed session's last
+// such lines from that session's own log. Reports are posted publicly, so `options` leaves out key
+// bindings (input only), `password` (a secret) and the folders of `useOpenGLShader` (an absolute
+// path names the user's folders; its file name stays). The options registry holds no player name,
+// address or port.
+const char* const REPORT_CONTEXT_TAG = "[report-context] ";
+const char* const REPORT_SESSION_TAG = "[report-session] ";
+Game* g_reportGame = nullptr; // for the session; set by noteReportContext()
+
+/// `build`, `mods` and `options` of the running game.
+void addReportBuildModsOptions(Json::Value& root)
+{
+	Json::Value build(Json::objectValue);
+	build["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
+	build["engine"] = OPENXCOM_VERSION_ENGINE;
+	build["oxce"] = OPENXCOM_VERSION_OXCE;
+	build["platform"] = desyncPlatform();
+	root["build"] = build;
+
+	Json::Value mods(Json::arrayValue);
+	for (const ModInfo* mi : Options::getActiveMods())
+	{
+		if (!mi)
+			continue;
+		Json::Value m(Json::objectValue);
+		m["id"] = mi->getId();
+		m["version"] = mi->getVersion();
+		mods.append(m);
+	}
+	root["mods"] = mods;
+
+	Json::Value opts(Json::objectValue);
+	for (const OptionInfo& oi : Options::getOptionInfo())
+	{
+		const std::string& id = oi.id();
+		if (id == "password")
+			continue;
+		if (oi.type() == OPTION_BOOL)
+			opts[id] = *oi.asBool();
+		else if (oi.type() == OPTION_INT)
+			opts[id] = *oi.asInt();
+		else if (oi.type() == OPTION_STRING)
+		{
+			std::string value = *oi.asString();
+			if (id == "useOpenGLShader")
+			{
+				const size_t cut = value.find_last_of("/\\");
+				if (cut != std::string::npos)
+					value = value.substr(cut + 1);
+			}
+			opts[id] = value;
+		}
+	}
+	root["options"] = opts;
+}
+
+/// a state's class name without its namespace ("BattlescapeState")
+std::string reportStateName(const State* state)
+{
+	std::string name = typeid(*state).name();
+#if defined(__GNUC__)
+	int status = 0;
+	if (char* plain = abi::__cxa_demangle(name.c_str(), nullptr, nullptr, &status))
+	{
+		if (status == 0)
+			name = plain;
+		std::free(plain);
+	}
+#endif
+	const std::string cls = "class ";
+	if (name.compare(0, cls.size(), cls) == 0)
+		name.erase(0, cls.size());
+	const std::string ns = "OpenXcom::";
+	if (name.compare(0, ns.size(), ns) == 0)
+		name.erase(0, ns.size());
+	return name;
+}
+
+/// the running game's session: this machine's co-op role, the game mode, the top screen, and the
+/// battle's mission and turn (empty and 0 outside a battle)
+Json::Value liveReportSession(Game* game)
+{
+	Json::Value s(Json::objectValue);
+	const CoopRole role = connectionTCP::session.role;
+	s["role"] = role == CoopRole::Host ? "host" : (role == CoopRole::Client ? "client" : "none");
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	const int gameMode = connectionTCP::getCoopGamemode();
+	if (gameMode == 2 || gameMode == 3)
+		s["mode"] = "pvp";
+	else if (save && save->isCoopSave() && !save->getCountries()->empty())
+		s["mode"] = save->getCampaignType() == CoopCampaignType::Shared ? "shared" : "separate";
+	else if (role != CoopRole::None)
+		s["mode"] = "custom battle";
+	else
+		s["mode"] = "single player";
+	s["screen"] = (game && !game->getStates().empty())
+		? reportStateName(game->getStates().back()) : std::string();
+	SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	s["mission"] = battle ? battle->getMissionType() : std::string();
+	s["turn"] = battle ? battle->getTurn() : 0;
+	return s;
+}
+
+/// the session of a crash report whose crashed session left no session line
+Json::Value unknownReportSession()
+{
+	Json::Value s(Json::objectValue);
+	s["role"] = "unknown";
+	s["mode"] = "unknown";
+	s["screen"] = "unknown";
+	s["mission"] = "unknown";
+	s["turn"] = -1;
+	return s;
+}
+
+void addReportContext(Json::Value& root, const char* report)
+{
+	root["schema"] = 2;
+	root["report"] = report;
+	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+	addReportBuildModsOptions(root);
+	root["session"] = liveReportSession(g_reportGame);
+}
+
+std::string compactJson(const Json::Value& v)
+{
+	Json::StreamWriterBuilder b;
+	b["indentation"] = "";
+	return Json::writeString(b, v);
+}
+
+/// The last REPORT_CONTEXT_TAG and REPORT_SESSION_TAG lines a session wrote to its log, parsed
+/// (null when absent or unreadable). Read in pieces: a long session's log can be large. The last
+/// line may be cut short by the crash; it then fails to parse and the line before it stands.
+void readLoggedReportContext(const std::string& path, Json::Value& context, Json::Value& session)
+{
+	context = Json::Value();
+	session = Json::Value();
+	if (path.empty())
+		return;
+	SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "rb");
+	if (!rw)
+		return;
+	const std::string tags[2] = { REPORT_CONTEXT_TAG, REPORT_SESSION_TAG };
+	Json::Value* outs[2] = { &context, &session };
+	// every tagged line ending at or before `end`
+	auto take = [&](const std::string& text, size_t end) {
+		for (int i = 0; i < 2; ++i)
+		{
+			size_t at = 0;
+			while ((at = text.find(tags[i], at)) != std::string::npos && at < end)
+			{
+				const size_t from = at + tags[i].size();
+				size_t eol = text.find('\n', from);
+				if (eol == std::string::npos || eol > end)
+					eol = end;
+				std::string body = text.substr(from, eol - from);
+				if (!body.empty() && body.back() == '\r')
+					body.pop_back();
+				std::istringstream ss(body);
+				Json::CharReaderBuilder b;
+				Json::Value v;
+				std::string errs;
+				if (Json::parseFromStream(b, ss, &v, &errs) && v.isObject())
+					*outs[i] = v;
+				at = eol;
+			}
+		}
+	};
+	std::string text;
+	std::vector<char> chunk(1 << 20);
+	for (;;)
+	{
+		const int n = (int)SDL_RWread(rw, chunk.data(), 1, (int)chunk.size());
+		if (n <= 0)
+			break;
+		text.append(chunk.data(), (size_t)n);
+		const size_t nl = text.find_last_of('\n');
+		if (nl == std::string::npos)
+			continue;
+		take(text, nl);
+		text.erase(0, nl + 1);
+	}
+	take(text, text.size());
+	SDL_RWclose(rw);
+}
+
 // Best-effort, never throws: a capped tail of the log file, or an empty
 // string if unreadable. Plain ifstream (binary) - no new SDL dependency for
 // a 2-3 member bundle.
@@ -9861,11 +10521,80 @@ bool writeZipArchive(const std::string& path,
 	return ok;
 }
 
+/// One member of zipInMemory(): `stored` puts it in without compression (data compressed already, as a PNG).
+struct ZipMember
+{
+	std::string name;
+	const std::string* data;
+	bool stored;
+};
+
+/// One zip in memory, as writeZipArchive() writes one, but with a compression choice per member.
+bool zipInMemory(const std::vector<ZipMember>& members, std::string& out)
+{
+	out.clear();
+	if (members.empty())
+		return false;
+	mz_zip_archive zip;
+	std::memset(&zip, 0, sizeof(zip));
+	if (!mz_zip_writer_init_heap(&zip, 0, 256 * 1024))
+		return false;
+
+	bool ok = true;
+	for (size_t i = 0; ok && i < members.size(); ++i)
+	{
+		const ZipMember& m = members[i];
+		ok = (mz_zip_writer_add_mem(&zip, m.name.c_str(), m.data->data(), m.data->size(),
+			m.stored ? MZ_NO_COMPRESSION : MZ_DEFAULT_COMPRESSION) != MZ_FALSE);
+	}
+
+	void* buf = nullptr;
+	size_t size = 0;
+	if (ok)
+		ok = (mz_zip_writer_finalize_heap_archive(&zip, &buf, &size) != MZ_FALSE);
+	if (ok && buf != nullptr && size != 0)
+		out.assign((const char*)buf, size);
+	else
+		ok = false;
+	if (buf)
+		mz_free(buf);
+	mz_zip_writer_end(&zip);
+	return ok;
+}
+
 } // namespace
+
+void noteReportContext(Game* game)
+{
+	static std::mutex lock;
+	static std::string lastContext, lastSession;
+	std::lock_guard<std::mutex> guard(lock);
+	try
+	{
+		g_reportGame = game;
+		Json::Value c(Json::objectValue);
+		addReportBuildModsOptions(c);
+		const std::string context = compactJson(c);
+		if (context != lastContext)
+		{
+			lastContext = context;
+			Log(LOG_INFO) << REPORT_CONTEXT_TAG << context;
+		}
+		const std::string session = compactJson(liveReportSession(game));
+		if (session != lastSession)
+		{
+			lastSession = session;
+			Log(LOG_INFO) << REPORT_SESSION_TAG << session;
+		}
+	}
+	catch (...)
+	{
+	}
+}
 
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath)
+	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId)
 {
 	try
 	{
@@ -9880,25 +10609,31 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		const std::string path = dir + "desync-" + desyncTimeString() + ".zip";
 
 		Json::Value info(Json::objectValue);
-		info["bucket"] = bucket;
-		info["expect"] = expect;
-		info["got"] = got;
-		info["seq"] = seq;
-		info["kind"] = kind;
-		info["timestamp"] = desyncTimeString();
-		info["role"] = role ? role : "client"; // coop: the reporting machine's role
+		addReportContext(info, "desync");
+		Json::Value d(Json::objectValue);
+		d["bucket"] = bucket;
+		d["expect"] = expect;
+		d["got"] = got;
+		d["seq"] = seq;
+		d["kind"] = kind;
+		d["role"] = role ? role : "client"; // coop: the reporting machine's role
 		if (!peerBundlePath.empty())
-			info["peerBundlePath"] = peerBundlePath;
+			d["peerBundlePath"] = peerBundlePath;
+		if (!reportId.empty())
+			d["reportId"] = reportId; // coop: the desync's id, the same in both players' reports
+		scrubReportJson(d);
+		info["desync"] = d;
 
 		std::vector<std::pair<std::string, std::string>> members;
 		members.push_back(std::make_pair(std::string("desync-info.json"), info.toStyledString()));
 		const std::string logTail = readLogTail(256 * 1024);
 		if (!logTail.empty())
-			members.push_back(std::make_pair(std::string("openxcom.log"), logTail));
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(logTail)));
 		// a `saveBlob` mismatch names no field by itself;
 		// this machine's own battle document goes with the report.
 		if (saveBlobYaml && !saveBlobYaml->empty())
-			members.push_back(std::make_pair(std::string("saveBlob-") + (role ? role : "client") + ".yaml", *saveBlobYaml));
+			members.push_back(std::make_pair(std::string("saveBlob-") + (role ? role : "client") + ".yaml",
+				scrubReportText(*saveBlobYaml)));
 
 		if (!writeZipArchive(path, members))
 		{
@@ -9953,9 +10688,92 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text)
 	}
 }
 
-// ===== coop: the next-launch crash reporter. The formatted time string is crashTimeString(const char*) here (this
-// file's anonymous namespace already holds a no-argument desyncTimeString()), and the zip goes through this file's
-// writeZipArchive() (the miniz heap writer). =====
+std::string reportScreenName(const State* state)
+{
+	return state ? reportStateName(state) : std::string();
+}
+
+std::string writeFeedbackBundle(const char* kind, const std::string& description, const std::string& contact,
+	const std::vector<FeedbackShot>& shots, const std::string& screen)
+{
+	try
+	{
+		const std::string kindName = kind ? kind : "bug";
+		Json::Value info(Json::objectValue);
+		addReportContext(info, kindName.c_str());
+		info["session"]["screen"] = screen;
+
+		std::ostringstream text;
+		text << (kindName == "feature" ? "Feature request" : "Bug report") << "\n";
+		text << "Contact: " << (contact.empty() ? std::string("none given") : contact) << "\n\n";
+		text << description << "\n\n";
+		text << "Screenshots:" << (shots.empty() ? " none" : "") << "\n";
+		// the screenshots are not in the zip: they go with the report as images, named as the post shows them
+		Json::Value list(Json::arrayValue);
+		for (size_t i = 0; i < shots.size(); ++i)
+		{
+			char name[40];
+			std::snprintf(name, sizeof(name), "screen-%02d.png", (int)i + 1);
+			Json::Value e(Json::objectValue);
+			e["file"] = name;
+			e["screen"] = shots[i].screen;
+			e["taken"] = shots[i].taken;
+			list.append(e);
+			text << name << "  " << shots[i].screen << "  " << shots[i].taken << "\n";
+		}
+		Json::Value feedback(Json::objectValue);
+		feedback["screenshots"] = list;
+		info["feedback"] = feedback;
+
+		const std::string infoText = info.toStyledString();
+		const std::string descriptionText = text.str();
+		const std::string logTail = scrubReportText(readLogTail(256 * 1024));
+		std::vector<ZipMember> members;
+		members.push_back(ZipMember{"feedback-info.json", &infoText, false});
+		members.push_back(ZipMember{"description.txt", &descriptionText, false});
+		if (!logTail.empty())
+			members.push_back(ZipMember{"openxcom.log", &logTail, false});
+		std::string zip;
+		if (!zipInMemory(members, zip))
+		{
+			Log(LOG_ERROR) << "[coop-feedback] report bundle: the zip could not be built";
+			return std::string();
+		}
+
+		const std::string dir = Options::getUserFolder() + "feedback-reports/";
+		if (!CrossPlatform::folderExists(dir))
+			CrossPlatform::createFolder(dir);
+		const std::string file = kindName + "-" + desyncTimeString() + ".zip";
+		if (CrossPlatform::writeFile(dir + file, zip))
+		{
+			const std::string prefix = kindName + "-";
+			for (const auto& f : CrossPlatform::getFolderContents(dir, "zip"))
+			{
+				const std::string& other = std::get<0>(f);
+				if (!std::get<1>(f) && other != file && other.compare(0, prefix.size(), prefix) == 0)
+					CrossPlatform::deleteFile(dir + other);
+			}
+			Log(LOG_INFO) << "[coop-feedback] report bundle written to " << dir + file;
+		}
+		else
+		{
+			Log(LOG_ERROR) << "[coop-feedback] report bundle: failed to write " << dir + file;
+		}
+		return zip;
+	}
+	catch (const std::exception& e)
+	{
+		Log(LOG_ERROR) << "[coop-feedback] report bundle failed: " << e.what();
+	}
+	catch (...)
+	{
+		Log(LOG_ERROR) << "[coop-feedback] report bundle failed";
+	}
+	return std::string();
+}
+
+// ===== coop: the next-launch crash reporter. The formatted time string is crashTimeString(const char*) (with the
+// desync report's helpers above), and the zip goes through this file's writeZipArchive() (the miniz heap writer). =====
 namespace {
 
 // SAFETY / bounded work: the log is the only member that can grow without limit,
@@ -9963,42 +10781,6 @@ namespace {
 // tracing and keeps the one-shot compress step to a few hundred ms on the single
 // frame this ever runs.
 const size_t DESYNC_LOG_TAIL_BYTES = 4u * 1024u * 1024u;
-// Hand-wrap width for the path in the notice. The dialog's Text is 284 px of
-// small font and OpenXcom's word wrap only breaks at spaces - a filesystem path
-// has none, so an unwrapped one renders clipped and the player cannot find the
-// file we just asked them to send.
-const size_t DESYNC_PATH_WRAP = 44;
-
-/// "20260803-141530". CrossPlatform::now() is dd-MM-yyyy_HH-mm-ss, which does not
-/// sort; a folder of reports wants the sortable form.
-std::string crashTimeString(const char* format)
-{
-	std::time_t t = std::time(0);
-	std::tm local;
-	std::memset(&local, 0, sizeof(local));
-	if (const std::tm* p = std::localtime(&t)) local = *p;
-	char buf[40];
-	std::memset(buf, 0, sizeof(buf));
-	if (std::strftime(buf, sizeof(buf), format, &local) == 0) return "unknown";
-	return buf;
-}
-
-const char* desyncPlatform()
-{
-#ifdef _WIN64
-	return "Windows 64 bit";
-#elif defined(_WIN32)
-	return "Windows 32 bit";
-#elif defined(__APPLE__)
-	return "OSX";
-#elif defined(__ANDROID_API__)
-	return "Android";
-#elif defined(__linux__)
-	return "Linux";
-#else
-	return "Unix-like";
-#endif
-}
 
 /// Raw byte read, tail-capped, never throwing. CrossPlatform::readFile is wrong
 /// here twice over: it opens in TEXT mode (which mangles a save's bytes on
@@ -10038,28 +10820,6 @@ bool readTailBinary(const std::string& path, size_t maxBytes, std::string& out)
 	return ok;
 }
 
-/// Break a path onto dialog-sized lines, cutting after a directory separator
-/// where one is in reach and mid-token where none is.
-std::string wrapPathForDialog(const std::string& path)
-{
-	std::string out;
-	size_t start = 0;
-	while (path.size() - start > DESYNC_PATH_WRAP)
-	{
-		size_t cut = path.find_last_of("/\\", start + DESYNC_PATH_WRAP - 1);
-		if (cut == std::string::npos || cut <= start) cut = start + DESYNC_PATH_WRAP - 1;
-		if (!out.empty()) out += '\n';
-		out.append(path, start, cut - start + 1);
-		start = cut + 1;
-	}
-	if (start < path.size())
-	{
-		if (!out.empty()) out += '\n';
-		out.append(path, start, path.size() - start);
-	}
-	return out.empty() ? path : out;
-}
-
 /// Percent-encode a string for use as a URL query value (RFC 3986 unreserved raw).
 std::string desyncUrlEncode(const std::string& s)
 {
@@ -10076,44 +10836,45 @@ std::string desyncUrlEncode(const std::string& s)
 	return out;
 }
 
-/// the crash bundle's system-info json. Mirrors buildDesyncInfo's build +
-/// mods block (the same json builder), plus the marker echo
-/// (crash timestamp, exception code, the version recorded AT crash time, and the
-/// dump/log the crash wrote). 'build.version' is the version NOW; 'crash.crash_version'
-/// is the version the crash was written under - normally identical, but distinct if
-/// the player updated between the crash and the next launch.
+/// the crash bundle's system-info json: the header every report shares
+/// (addReportContext), plus the `crash` object: the source, the marker echo
+/// (crash timestamp, exception code, the version recorded AT crash time), the
+/// dump/log the crash wrote and `contextFrom`. With @a sessionLog (the crashed
+/// session's own log) the header's build, mods, options and session are the ones
+/// that session last logged, and `contextFrom` is "crashed session"; without it
+/// the build, mods and options are this launch's ("next launch") and the session
+/// is unknown. 'crash.crash_version' is the version the crash was written under.
 std::string buildCrashInfo(Game* game, const std::string& source, const std::string& dump,
-						   const std::string& log, const std::string& version,
-						   const std::string& exception, const std::string& timestamp)
+						   const std::string& log, const std::string& sessionLog,
+						   const std::string& version, const std::string& exception,
+						   const std::string& timestamp)
 {
 	(void)game;
-	Json::Value root;
-	root["schema"] = 1;
-	root["report"] = "crash";
-	root["source"] = source; // "crashdump-marker" (classic) or "veh-crashlog" (issue #124)
-	root["generated"] = crashTimeString("%Y-%m-%d %H:%M:%S");
+	Json::Value root(Json::objectValue);
+	addReportContext(root, "crash");
+	Json::Value context, session;
+	readLoggedReportContext(sessionLog, context, session);
+	const bool fromCrash = context.isObject() && context.isMember("build")
+		&& context.isMember("mods") && context.isMember("options");
+	if (fromCrash)
+	{
+		root["build"] = context["build"];
+		root["mods"] = context["mods"];
+		root["options"] = context["options"];
+	}
+	// never this launch's own session: it is the crash prompt, not the crash
+	root["session"] = session.isObject() ? session : unknownReportSession();
 
-	Json::Value c;
+	Json::Value c(Json::objectValue);
+	c["source"] = source; // "crashdump-marker" (classic) or "veh-crashlog" (issue #124)
 	c["timestamp"] = timestamp;
 	c["exception"] = exception;
 	c["crash_version"] = version;
 	c["dump"] = dump;
 	c["log"] = log;
+	c["contextFrom"] = fromCrash ? "crashed session" : "next launch";
+	scrubReportJson(c);
 	root["crash"] = c;
-
-	Json::Value v;
-	v["version"] = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
-	v["engine"] = OPENXCOM_VERSION_ENGINE;
-	v["oxce"] = OPENXCOM_VERSION_OXCE;
-	v["platform"] = desyncPlatform();
-	root["build"] = v;
-
-	Json::Value mods(Json::arrayValue);
-	for (const ModInfo* mi : Options::getActiveMods())
-	{
-		if (mi) mods.append(mi->getId() + " ver: " + mi->getVersion());
-	}
-	root["mods"] = mods;
 	return root.toStyledString();
 }
 
@@ -10272,7 +11033,7 @@ bool findNewestUnseenCrashlog(std::string& dmpPath, std::string& logPath, std::s
 	return true;
 }
 
-// Shared tail of both bundle paths: write the zip + raise the I4 result notice.
+// Shared tail of both bundle paths: write the zip, then the report flow (CoopReport::raise) asks, sends or tells.
 bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::string> >& members,
 					 const std::string& tsFile, const std::string& exception,
 					 const std::string& version, const std::string& timestamp)
@@ -10303,20 +11064,153 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 		body << "  version:   " << version << "\n";
 		body << "  exception: " << exception << "\n";
 		body << "  timestamp: " << timestamp << "\n\n";
+		// the file name only: the full path names the player's folders, and this text is posted publicly
 		body << "Please ATTACH the crash zip (do not paste it) to this issue:\n";
-		body << "  " << path << "\n\n";
+		body << "  crash-reports/" << crashBasename(path) << "\n\n";
 		body << "(auto-generated by the co-op crash reporter; dump, log + system info are in the zip)\n";
-		const std::string reportUrl = issueBase + "?title=" + desyncUrlEncode(title) +
-			"&body=" + desyncUrlEncode(body.str());
-		game->pushState(new CoopDesyncNoticeState(
-			game->getLanguage()->getString("STR_COOP_CRASH_REPORT_SAVED").arg(wrapPathForDialog(path)),
-			game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-			path, reportUrl));
+		CoopReport::Report report;
+		report.kind = CoopReport::Kind::Crash;
+		report.zipPath = path;
+		report.githubUrl = issueBase + "?title=" + desyncUrlEncode(title) +
+			"&body=" + desyncUrlEncode(body.str()) +
+			"&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
+		CoopReport::raise(game, report);
 	}
 	return true;
 }
 
+const char* const CRASH_SESSION_LOG_PREFIX = "crash-session-";
+
+/// <user folder>/crash-session-<the dump's file name without its extension>.log
+std::string crashSessionLogPath(const std::string& dmpPath)
+{
+	std::string name = crashBasename(dmpPath);
+	const size_t dot = name.find_last_of('.');
+	if (dot != std::string::npos)
+		name.erase(dot);
+	return Options::getUserFolder() + CRASH_SESSION_LOG_PREFIX + name + ".log";
+}
+
+/// the dump of the crash this launch will offer to report, or empty: the marker's when it names
+/// files that exist, else the newest unseen crash log's (the order maybeReportPreviousCrash uses)
+std::string pendingCrashDump()
+{
+	const std::string markerPath = Options::getUserFolder() + "crash-pending.json";
+	std::string dump, log, version, exception, timestamp;
+	if (CrossPlatform::fileExists(markerPath)
+		&& parseCrashMarker(markerPath, dump, log, version, exception, timestamp)
+		&& !dump.empty() && CrossPlatform::fileExists(dump)
+		&& !log.empty() && CrossPlatform::fileExists(log))
+		return dump;
+	std::string dmpPath, logPath, tsToken;
+	if (findNewestUnseenCrashlog(dmpPath, logPath, tsToken))
+		return dmpPath;
+	return std::string();
+}
+
+/// This machine's campaign save as text, for a campaign desync report (empty when it cannot be written).
+std::string worldSaveTextForReport(Game* game)
+{
+	if (!game || !game->getSavedGame() || !game->getMod())
+		return std::string();
+	const std::string key = "coop_desync_report_world";
+	game->getSavedGame()->saveCoopToMemory(key, game->getMod(), key);
+	std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
+	auto& files = connectionTCP::getServerOwner() ? connectionTCP::coopFilesHost : connectionTCP::coopFilesClient;
+	auto it = files.find(key);
+	if (it == files.end())
+		return std::string();
+	std::string text = std::move(it->second);
+	files.erase(it);
+	return text;
+}
+
+/// <user folder>/desync-reports/campaign-desync-<timestamp>.zip, patterned on writeDesyncBundle; empty on failure.
+std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId)
+{
+	try
+	{
+		const std::string dir = Options::getUserFolder() + "desync-reports/";
+		if (!CrossPlatform::folderExists(dir))
+			CrossPlatform::createFolder(dir);
+		if (!CrossPlatform::folderExists(dir))
+		{
+			Log(LOG_ERROR) << "[SHARED] campaign desync report: cannot create " << dir;
+			return std::string();
+		}
+		const std::string path = dir + "campaign-desync-" + desyncTimeString() + ".zip";
+
+		Json::Value info(Json::objectValue);
+		addReportContext(info, "desync");
+		Json::Value d(Json::objectValue);
+		d["kind"] = "campaign";
+		d["role"] = role ? role : "client";
+		if (!reportId.empty())
+			d["reportId"] = reportId;
+		d["checksums"] = checksums;
+		scrubReportJson(d);
+		info["desync"] = d;
+
+		std::vector<std::pair<std::string, std::string>> members;
+		members.push_back(std::make_pair(std::string("desync-info.json"), info.toStyledString()));
+		const std::string logTail = readLogTail(256 * 1024);
+		if (!logTail.empty())
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(logTail)));
+		const std::string world = worldSaveTextForReport(game);
+		if (!world.empty())
+			members.push_back(std::make_pair(std::string("campaign-") + (role ? role : "client") + ".sav", scrubReportText(world)));
+		else
+			Log(LOG_WARNING) << "[SHARED] campaign desync report: no campaign save (" << path << ")";
+
+		if (!writeZipArchive(path, members))
+		{
+			Log(LOG_ERROR) << "[SHARED] campaign desync report: failed to write " << path;
+			return std::string();
+		}
+		Log(LOG_ERROR) << "[SHARED] campaign desync report written to " << path;
+		return path;
+	}
+	catch (const std::exception& e)
+	{
+		Log(LOG_ERROR) << "[SHARED] campaign desync report failed: " << e.what();
+	}
+	catch (...)
+	{
+		Log(LOG_ERROR) << "[SHARED] campaign desync report failed";
+	}
+	return std::string();
+}
+
 } // namespace
+
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now)
+{
+	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
+	if (path.empty())
+		return false;
+	std::ostringstream body;
+	body << "A co-op campaign desync was detected.\n\n";
+	if (!reportId.empty())
+		body << "  desync id: " << reportId << "\n\n";
+	// the file name only: the full path names the player's folders, and this text is posted publicly
+	body << "Please ATTACH the diagnostic zip (do not paste it) to this issue:\n";
+	body << "  desync-reports/" << crashBasename(path) << "\n\n";
+	body << "(auto-generated by the co-op desync reporter; log, campaign save and context are in the zip)\n";
+	CoopReport::Report r;
+	r.kind = CoopReport::Kind::WorldDesync;
+	r.zipPath = path;
+	r.reportId = reportId;
+	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
+		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
+		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
+	// over once this machine has left the campaign (the main menu)
+	CoopReport::setPending(r, [game] { return game->getSavedGame() == nullptr; });
+	if (now == 0)
+		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false);
+	else if (now > 0)
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+	return true;
+}
 
 // ---- next-launch crash reporter --------------------------------------
 // The dying process wrote only a marker (CrossPlatform::crashDump). These run at
@@ -10338,21 +11232,6 @@ void markCrashlogSeenPath(const std::string& dmpPath)
 	try { crashlogAddSeen(crashBasename(dmpPath)); } catch (...) {}
 }
 
-// NEVER on the classic MARKER: delete it AND mark its paired VEH crashlog (the
-// newest crash_*.dmp, written microseconds earlier by the first-chance handler)
-// seen, so the scan does not re-offer the same crash next launch. Single-crash-
-// since-launch assumption; a rare stale-marker + newer-VEH-crash edge could
-// suppress one prompt - acceptable.
-void declineCrashMarker(const std::string& markerPath)
-{
-	try
-	{
-		deleteCrashMarkerFile(markerPath);
-		crashlogAddSeen(crashlogNewestDmp());
-	}
-	catch (...) {}
-}
-
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 {
 	try
@@ -10371,16 +11250,20 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 			deleteCrashMarkerFile(markerPath);
 			return false;
 		}
+		// the crashed session's own log, kept at this launch's start (keepCrashedSessionLog);
+		// without it, the log the marker names, which this launch has already restarted
+		const std::string kept = crashSessionLogPath(dump);
+		const bool haveKept = CrossPlatform::fileExists(kept);
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
-			buildCrashInfo(game, "crashdump-marker", dump, log, version, exception, timestamp)));
+			buildCrashInfo(game, "crashdump-marker", dump, log, haveKept ? kept : std::string(),
+				version, exception, timestamp)));
 		std::string blob;
 		if (readTailBinary(dump, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dump;
-		// One persistent openxcom.log (never truncated) carries the crash's own trace.
-		if (readTailBinary(log, DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("openxcom.log"), blob));
+		if (readTailBinary(haveKept ? kept : log, DESYNC_LOG_TAIL_BYTES, blob))
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read log " << log;
 
 		const std::string tsFile = timestamp.empty() ? std::string() : timestamp;
@@ -10412,17 +11295,20 @@ bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const
 		const std::string version = std::string(OPENXCOM_VERSION_SHORT) + OPENXCOM_VERSION_GIT;
 		const std::string exception = "(see crash-log.txt)";
 		const std::string tsToken = crashlogTsToken(crashBasename(dmpPath));
+		const std::string kept = crashSessionLogPath(dmpPath); // as in bundleCrashReportFromMarker
+		const bool haveKept = CrossPlatform::fileExists(kept);
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
-			buildCrashInfo(game, "veh-crashlog", dmpPath, logPath, version, exception, tsToken)));
+			buildCrashInfo(game, "veh-crashlog", dmpPath, logPath, haveKept ? kept : std::string(),
+				version, exception, tsToken)));
 		std::string blob;
 		if (readTailBinary(dmpPath, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dmpPath;
 		if (!logPath.empty() && readTailBinary(logPath, DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("crash-log.txt"), blob));
-		if (readTailBinary(CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
-			members.push_back(std::make_pair(std::string("openxcom.log"), blob));
+			members.push_back(std::make_pair(std::string("crash-log.txt"), scrubReportText(blob)));
+		if (readTailBinary(haveKept ? kept : CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
+			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 
 		if (!emitCrashBundle(game, members, tsToken, exception, version, tsToken))
 			return false; // leave it unseen -> retry next launch
@@ -10453,10 +11339,9 @@ void maybeReportPreviousCrash(Game* game)
 			{
 				if (!game || !game->getLanguage()) return; // no UI; leave the marker
 				Log(LOG_INFO) << "[COOP] previous crash detected (marker, " << exception << ")";
-				game->pushState(new CoopCrashPromptState(
-					game->getLanguage()->getString("STR_COOP_CRASH_REPORT_PROMPT"),
-					game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-					markerPath, std::string(), std::string()));
+				// coop: the report zip is written now (the marker is spent with it), then asked, sent or told
+				// by the player's setting (issue #253); a zip that cannot be written leaves the marker for next launch
+				bundleCrashReportFromMarker(game, markerPath);
 				return;
 			}
 			else
@@ -10472,10 +11357,7 @@ void maybeReportPreviousCrash(Game* game)
 		{
 			if (!game || !game->getLanguage()) return;
 			Log(LOG_INFO) << "[COOP] previous crash detected (crashlog " << dmpPath << ")";
-			game->pushState(new CoopCrashPromptState(
-				game->getLanguage()->getString("STR_COOP_CRASH_REPORT_PROMPT"),
-				game->getLanguage()->getString("STR_COOP_CRASH_REPORT_HEADLINE"),
-				std::string(), dmpPath, logPath));
+			bundleCrashReportFromCrashlog(game, dmpPath, logPath); // coop: as the marker's, above
 		}
 	}
 	catch (const std::exception& e)
@@ -10485,6 +11367,37 @@ void maybeReportPreviousCrash(Game* game)
 	catch (...)
 	{
 		Log(LOG_ERROR) << "[COOP] crash reporter startup check failed";
+	}
+}
+
+void keepCrashedSessionLog()
+{
+	try
+	{
+		const std::string dir = Options::getUserFolder();
+		const std::string log = dir + "openxcom.log";
+		const std::string dump = pendingCrashDump();
+		const std::string keep = dump.empty() ? std::string() : crashSessionLogPath(dump);
+		// one kept log at most: any other belongs to a crash already reported, declined or gone
+		const std::string prefix = CRASH_SESSION_LOG_PREFIX;
+		for (const auto& entry : CrossPlatform::getFolderContents(dir, "log"))
+		{
+			const std::string& name = std::get<0>(entry);
+			if (std::get<1>(entry) || name.compare(0, prefix.size(), prefix) != 0 || dir + name == keep)
+				continue;
+			CrossPlatform::deleteFile(dir + name);
+		}
+		// the first launch after the crash still finds the crashed session's log in openxcom.log;
+		// a later one (the player chose NOT NOW) finds it already kept
+		if (keep.empty() || CrossPlatform::fileExists(keep) || !CrossPlatform::fileExists(log))
+			return;
+		if (CrossPlatform::moveFile(log, keep))
+			Log(LOG_INFO) << "[COOP] crash report: kept the crashed session's log as " << keep;
+		else
+			Log(LOG_WARNING) << "[COOP] crash report: could not keep the crashed session's log as " << keep;
+	}
+	catch (...)
+	{
 	}
 }
 

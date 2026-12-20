@@ -5,16 +5,15 @@ sees stays hidden, and a seen one is shown.
 
 Vanilla refreshes sight through the doorway right after a door opens (TileEngine::unitOpensDoor :4240-:4242) and hides
 the acting AI unit, then refreshes sight around it, before each AI action (BattlescapeGame::handleAI :373-:375). The
-second player's machine runs neither: it applies the host's events. Its door apply refreshes sight at each opened door
-tile (radius 1) as well as the door actor's own sight, and at the first applied ev of each action an AI-run unit takes
-on its own side it hides that unit and refreshes sight around it (connectionTCP.cpp coopClientEventSight,
-coopClientAiThinkSight).
+second player's machine runs neither and computes no sight: the host ships each changed `visible` flag and seen-unit
+list in the delta of the event that changed it (connectionTCP.cpp diffSight, applyDelta).
 
-Fixture facts (equal in two boots): after the door opens, the host draws A and lists it in V's seen units; a client
-without the door refresh does not draw A, and V's list stays empty. With SEED_AI_THINK, A's first action is an auto
-shot at W without walking, and the host hides A at its think; a client without the think refresh keeps A drawn through
-the alien side. The door is a normal barn door, not a UFO door: its west-wall part leaves the door census and a
-north-wall part appears when it opens.
+Fixture facts (equal in two boots): after the door opens, the host draws A and lists it in V's seen units; a client that
+neither computes sight nor receives the host's does not draw A, and V's list stays empty. With SEED_AI_THINK, A's first
+action is an auto shot at W without walking. The host hides A at each think (the first ev of each of A's actions ships
+vis false, seq 18 and 25) and draws it again for the short gap after an action that leaves a hit soldier seeing it (the
+bt_action_end at seq 24 and 39 ships vis true, the next ev false). The door is a normal barn door, not a UFO door: its
+west-wall part leaves the door census and a north-wall part appears when it opens.
 
 ONE classic co-op day boot (lobby key 46640, user dirs client_sight_events_host / client_sight_events_client),
 test_client_alien_sight's boot (copied): SEED_ROSTER 1 before open_new_battle, SEED_MAP 1 before newbattle_ok,
@@ -40,15 +39,17 @@ Rows, in order (every row runs after a failure):
       ai_think-pre     while held: side 1 on both; vis true on both; W in host list(A).
       ai_think-host    a host side-1 sample with vis false while A is on THINK_A_TILE (precondition: vanilla's think
                        hid A).
-      ai_think-hidden  here(client) false in every qualifying sample (taken after the client applied the first ev of
-                       A's first action, the client's A on THINK_A_TILE, client side 1), >= 3 qualifying samples.
+      ai_think-hidden  in every qualifying sample (taken after the client applied the first ev of A's first action, the
+                       client's A on THINK_A_TILE, client side 1) here(client) equals A's vis as the host shipped it at
+                       a seq the client had applied while the sample read its state (the host's `[coop-delta]` log
+                       lines); >= 3 qualifying samples in which A is hidden.
   Every row: <row>-common (hash_now full: every bucket EQUAL; event_state.desyncSeen false on both; 0 new crash files).
 "here(gc)" / "vis(gc)" = A's battle_state units[].visibleHere / visible on that machine; "list(gc, U)" = U's
-units[].visibleUnits. The sampler polls battle_state (host, then client) and the client's event_state every 0.25 s
-under test_client_alien_sight's per-GameClient lock.
+units[].visibleUnits. The sampler polls the host's battle_state, then the client's event_state, battle_state and
+event_state again, every 0.25 s under test_client_alien_sight's per-GameClient lock.
 
-A client without the door and think refreshes fails door_reveal-here, door_reveal-list and ai_think-hidden; every
-other cell passes. With them, every cell passes.
+A client that neither computes sight nor receives the host's fails door_reveal-here, door_reveal-list and
+ai_think-hidden; every other cell passes. With the host's sight, every cell passes.
 
 Each row prints one "EVIDENCE <row>:" line, one PASS / FAIL line per cell and "ROW <row>: PASS|FAIL". A bring-up
 failure prints ONE "CAPTURE boot:" line and fails every row "boot"; a staging miss fails that row's cells "staging".
@@ -60,6 +61,7 @@ Run:  python tools/coop_test/test_client_sight_events.py
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -174,14 +176,45 @@ def first_cue(host, seq):
     return None
 
 
+DELTA_LINE = re.compile(r"\[coop-delta\] attached to seq (\d+) kind=\S+ \(\d+ bytes\): (.*)$")
+
+
+def host_vis_shipped(host, uid, seq0):
+    """(seq, vis) for each delta the host shipped after seq0 that sets unit uid's `vis`, read from the host's
+    `[coop-delta] attached to seq N kind=K (B bytes): <json>` log lines, and the seqs whose logged json does not parse
+    (the log keeps the first 1500 characters)."""
+    shipped, unread = [], []
+    try:
+        with open(os.path.join(host.user_dir, "openxcom.log"), "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = DELTA_LINE.search(line)
+                if not m or int(m.group(1)) <= seq0:
+                    continue
+                try:
+                    d = json.loads(m.group(2))
+                except ValueError:
+                    unread.append(int(m.group(1)))
+                    continue
+                for u in d.get("units") or []:
+                    if u.get("id") == uid and "vis" in u:
+                        shipped.append((int(m.group(1)), u["vis"]))
+    except OSError as e:
+        unread.append(short(e, 120))
+    return shipped, unread
+
+
 class Sampler(cas.Sampler):
-    """test_client_alien_sight's sampler plus the client's event_state.lastSeqApplied in each sample."""
+    """test_client_alien_sight's sampler plus the client's event_state.lastSeqApplied read before (cSeq0) and after
+    (cSeq) the client's battle_state in each sample."""
 
     def run(self):
         while not self.stop_ev.is_set():
             ts = time.time()
             try:
-                self.rows.append({"t": round(ts - self.t0, 2), "h": cas.vis(self.host), "c": cas.vis(self.client),
+                h = cas.vis(self.host)
+                c_seq0 = event_state(self.client).get("lastSeqApplied")
+                c = cas.vis(self.client)
+                self.rows.append({"t": round(ts - self.t0, 2), "h": h, "c": c, "cSeq0": c_seq0,
                                   "cSeq": event_state(self.client).get("lastSeqApplied")})
             except Exception as e:  # recorded, never retried
                 self.rows.append({"t": round(ts - self.t0, 2), "error": short(e, 200)})
@@ -263,6 +296,7 @@ def ai_think_cycle(host, client):
         except TimeoutError as e:
             rec["caught"] = short(e, 200)
         rec["held"], rec["heldTop"] = cas.snap(host, client), cas.top(host)
+        rec["heldSeq"] = event_state(host).get("lastSeqEmitted") or 0
         tele_both(host, client, V_ID, V_AWAY, V_AWAY_DIR)
         rec["screens"] = (cas.close_screens(client), cas.close_screens(host))
         deadline = time.time() + 60
@@ -306,11 +340,29 @@ def row_ai_think(host, client):
                   and ua(r["h"]).get("pos") == THINK_A_TILE]
     qual = [r for r in rows if first and (r.get("cSeq") or 0) >= first[0] and r["c"]["side"] == 1
             and ua(r["c"]).get("pos") == THINK_A_TILE]
-    here_q = [ua(r["c"]).get("here") for r in qual]
+    shipped, unread = host_vis_shipped(host, A_ID, rec.get("heldSeq") or 0)
+    held_vis = ua(held["h"]).get("vis")
+
+    def shipped_at(seq):
+        v = held_vis
+        for q, x in shipped:
+            if q <= seq:
+                v = x
+        return v
+    checks = []                                 # (t, cSeq0, cSeq, here(client), the vis values shipped in between)
+    for r in qual:
+        lo, hi = r.get("cSeq0") or 0, r.get("cSeq") or 0
+        checks.append((r["t"], lo, hi, ua(r["c"]).get("here"),
+                       sorted({shipped_at(q) for q in range(min(lo, hi), hi + 1)}, key=str)))
+    mism = [c for c in checks if c[3] not in c[4]]
+    hidden = [c for c in checks if c[4] == [False] and c[3] is False]
+    top_seq = max([c[2] for c in checks] or [0])
+    unread_in = [q for q in unread if not isinstance(q, int) or q <= top_seq]
     ev(f"ai_think: staged {cas.fmt(s)} | held (caught {rec['caught']}, host top {rec['heldTop']}) {cas.fmt(held)} | "
        f"first ev of A's first action {first} cue {first_cue(host, first[0]) if first else None} | A evs {a_evs} | W "
        f"health/out {rec['w']} | samples {len(rows)}, host side-1 false-on-tile {len(host_false)}, qualifying "
-       f"{len(qual)} here(client) {here_q} | sampler errors {rec['errors']} | after {cas.fmt(rec['post'])}")
+       f"{len(qual)} (t, cSeq0, cSeq, here(client), shipped) {checks} | host shipped vis(A) after seq "
+       f"{rec.get('heldSeq')} {shipped} | sampler errors {rec['errors']} | after {cas.fmt(rec['post'])}")
     hv = (ua(held["h"]).get("vis"), ua(held["c"]).get("vis"))
     a_list = ua(held["h"]).get("sees") or []
     sides = (held["h"]["side"], held["c"]["side"])
@@ -321,9 +373,11 @@ def row_ai_think(host, client):
     cell("ai_think-host", len(host_false) >= 1,
          f"host side-1 samples with vis False while A on {THINK_A_TILE}: {len(host_false)} at t {host_false[:6]} "
          f"(precondition >= 1: vanilla's think hid A)")
-    cell("ai_think-hidden", len(qual) >= MIN_Q and all(v is False for v in here_q),
-         f"here(client) in {len(qual)} qualifying samples (after seq {first[0] if first else None}, client A on "
-         f"{THINK_A_TILE}, client side 1): {here_q} (want >= {MIN_Q}, all False)")
+    cell("ai_think-hidden", len(hidden) >= MIN_Q and not mism and not unread_in,
+         f"{len(qual)} qualifying samples (after seq {first[0] if first else None}, client A on {THINK_A_TILE}, "
+         f"client side 1): {len(hidden)} with A hidden, here(client) vs host-shipped vis mismatches "
+         f"(t, cSeq0, cSeq, here, shipped) {mism[:6]}; unread delta lines {unread_in} (want >= {MIN_Q} hidden, no "
+         f"mismatch, none unread)")
     common(host, client, "ai_think")
 
 

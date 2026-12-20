@@ -1,11 +1,11 @@
-"""PRD-J02: SHARED resume - the host re-streams the authoritative world.
+"""SHARED resume - the host re-streams the authoritative world.
 
 1. Bring up a SHARED campaign (client adopts a streamed replica), remember the
    host world (base name/coords + funds), host saves, both quit.
 2. Host reloads the SHARED save from the menu -> resume lobby.
 3. The registered client rejoins with an EMPTY user dir; RESUME makes the host
    serialize its CURRENT world fresh and stream it. The client replica must
-   match the host world again (AC2).
+   match the host world again.
 4. Client user dir stays free of save data throughout.
 
 Run:  python tools/coop_test/test_shared_resume.py
@@ -74,7 +74,7 @@ def main():
         hm = host.ok({"cmd": "save_markers"})
         assert hm.get("campaignType") == SHARED, f"reloaded host not SHARED: {hm}"
 
-        # AC2: the client replica matches the host world again.
+        # The client replica matches the host world again.
         host_after = _world_signature(host.ok({"cmd": "geo_state"}))
         client_after = _world_signature(client.ok({"cmd": "geo_state"}))
         assert host_after == before, \
@@ -93,7 +93,7 @@ def main():
             f"client has mirror bases after resume: {cgeo['bases']}"
         print("PASS replica reports SHARED, intact roster, no mirror bases")
 
-        # PRD-J11: the resumed pair is one shared world, whole - not just the
+        # The resumed pair is one shared world, whole - not just the
         # funds/base signature above (stores, roster + ownership, facilities,
         # transfers, research and craft identity all survived the round trip).
         shared_fixture.assert_world_equal(host, client, "after resume")

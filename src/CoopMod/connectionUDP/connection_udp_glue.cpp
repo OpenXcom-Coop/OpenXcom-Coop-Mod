@@ -16,6 +16,7 @@
 
 #include "connection_udp_glue.h"
 #include "../connectionTCP.h"
+#include "../CoopConnectFailure.h"
 #include "connection_rendezvous_glue.h"
 #include "../BattleAuthority.h"
 #include "../../Engine/Logger.h"
@@ -320,6 +321,10 @@ bool startUdpPeer(const std::string& remoteHost,
 		// sets onConnect -3 at once, which reads in openxcom.log as a partner lost with no cause
 		Log(LOG_INFO) << "[coop-udp] transport start failed: role=" << (isHost ? "host" : "client") << " localPort=" << localPort
 			<< " remote=" << remoteHost << ":" << remotePort << " sdl='" << SDLNet_GetError() << "'";
+		{
+			const std::string why = coopListenFailureText(localPort, true);
+			coopNoteConnectFailure(why.empty() ? std::string("The UDP connection could not be started: ") + SDLNet_GetError() + "." : why);
+		}
 
 		s_connectionUDP.reset();
 		s_udpEnabled = false;

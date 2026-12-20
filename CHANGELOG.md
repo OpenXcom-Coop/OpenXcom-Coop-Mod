@@ -1,14 +1,46 @@
 # Changelog
 
-User-facing release notes for OpenXcom Coop Mod. The release pipeline reads the
-`## [<version>]` section matching a pushed `v<version>` tag and uses it as the
-GitHub release body, so add a section here (and merge it to `main`) before you
-tag a release. Nightlies use auto-generated notes and do not read this file.
+User-facing release notes for OpenXcom Coop Mod. Each pull request adds its
+release note as a new file in [changelog.d/](changelog.d/README.md) and does
+not edit this file. To cut a release, run
+`py -3 tools/release/build_changelog.py --version <version>`: it folds those
+files into a new `## [<version>]` section here. Merge that to `main`, then push
+the `v<version>` tag. The release pipeline publishes that section as the GitHub
+release body. Nightlies use auto-generated notes and do not read this file.
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
 
 ## [Unreleased]
 ### Fixed
+- Co-op battles: the host now decides which enemies the second player's soldiers
+  see. Before, the second player's game worked this out on its own, so the two
+  players could disagree, for example after one of them switched their personal
+  lights off at night, and an alien that walked out of view stayed drawn on the
+  second player's map for one more step. The battle's desync check now covers what
+  each unit sees, and the automatic repair fixes a difference.
+- Co-op: when either player changes the shared "UFO Extender accuracy" option
+  during a battle, the accuracy number on both players' crosshairs now appears
+  or disappears at once. Before, each crosshair kept the old setting until that
+  player pressed OK in their own options, or until the next battle.
+- Co-op SHARED and SEPARATE campaigns: a soldier recovered from a rescued
+  civilian after a battle (mods whose civilians join as recruits) now belongs
+  to a player as soon as it is made. In SEPARATE that is the player whose base
+  it is sent to. Before, no player's soldier list showed these soldiers. Later
+  the second player's game listed some of them as owned (after a rejoin or a
+  desync repair, and in SEPARATE after any command), but the host still treated
+  them as unowned and refused changes to them, such as a new armor.
+- Co-op: when the host presses OK in the battle's options while the other
+  player's soldier is moving, the other player is no longer locked. Before,
+  the host's game dropped that move halfway, and the other player stayed on
+  "Order sent - waiting for the host" with nothing moving and could give no
+  more orders. Now the options screen closes at once and the host's battle
+  screen applies the new options when the move ends.
+- Co-op SHARED campaigns: soldiers that a geoscape event sends now belong to a
+  player as soon as they arrive, so they show in that player's soldier lists.
+  Before, no player owned them until the world was loaded again. After a rejoin
+  or a desync repair the second player saw some of them as their own, but the
+  host still treated them as unowned and refused the second player's changes,
+  such as a new armor.
 - Co-op: joining a lobby is refused when the two players run different builds
   or different mod lists (another mod, another version of a mod, or the same
   mods in another load order), on every join path: the online and LAN server
@@ -40,6 +72,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Newest first.
   option had been dropped from the HOST window when hotseat moved to the New
   Battle screen. Hotseat stays on for the campaign's later battles until you press
   DISABLE HOTSEAT in the same window or return to the main menu.
+- Mods menu: a base game that asks for a newer OXCE than this build, such as
+  X-Piratez, can now be picked in the Base game list. Its warning now reads
+  "This mod requires OXCE v... to run correctly. Enable this mod anyway?" and
+  has a Yes button beside Cancel. Features the mod takes from the newer OXCE do
+  not work on this build. A base game that needs another engine, and any other
+  mod that asks for a newer OXCE, is still refused.
+- Co-op battles: the joining player's unit up/down buttons (and their keys) now
+  move their own soldiers between levels with a flying suit or a grav lift.
+  They had been limited to the host, which showed "Only the host can move a
+  unit between levels".
+- Medals for shooting down UFOs (X-Piratez's "Airgal", X-Com Files' "UFOs Shot
+  Down") are no longer given at their top level to every soldier after any
+  mission. The engine did not know this medal type, so it awarded every level
+  at once. Pilots now earn it when their craft shoots down a UFO, as in newer
+  OXCE. Medals already awarded in existing saves are kept.
+### Changed
+- Crash and desync report screens: OPEN FOLDER opens the reports folder with
+  the report zip already selected (Windows and macOS), ready to drag into the
+  GitHub issue. REPORT ON GITHUB opens the "Report a problem" issue template.
 
 <!-- Template for the next release section (keep this comment ABOVE the newest
      released section: the notes extractor reads from "## [<v>]" until the next

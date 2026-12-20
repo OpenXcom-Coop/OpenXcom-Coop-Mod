@@ -157,6 +157,8 @@ struct CoopCombatIntentArgs
 	int invY = 0;
 	int invWeapon = -1;
 	bool invSwap = false;
+	// The `inv_move` op `voice`: the voice set type picked on the voice screen (no item rides it).
+	std::string voice;
 	// The `rename` order's new name (the name field's whole text).
 	std::string name;
 	// The `gift` order's target seat.
@@ -289,6 +291,11 @@ void endChainArming(bool statesEmpty);
 /// per-step payload at all: CoopEventLog is a fixed POD ring and deliberately
 /// carries no payload (BattlePump.h).
 Json::Value lastWalk();
+
+/// Test/introspection (TestServer event_state `recentWalks`): the walk
+/// records lastWalk held before a walk with another actionId replaced them,
+/// oldest first, at most 8. Empty at the start of a battle.
+Json::Value recentWalks();
 
 /// Test/introspection (TestServer event_state `lastSpot`): the most
 /// recent `spot` ev this machine EMITTED (host) or APPLIED (client), as
@@ -819,6 +826,18 @@ bool coopEquipHeldByOther(const BattleItem* item);
 /// falls and the host's own actions still wait. A no-op everywhere else (single player included).
 void coopThinkCoveredBattle(Game* game);
 
+/// OptionsBaseState::restart()'s battle branch, first. The rebuild deletes the BattlescapeGame and every BState in
+/// it, so an action it holds would never close (its context stays open and the host refuses every later order as
+/// busy). HOST only, in an active co-op battle that is not quiescent: closes every screen above the BattlescapeState,
+/// arms the deferred rebuild and returns TRUE (the caller rebuilds nothing). FALSE everywhere else (single player,
+/// the client, a quiet battle): the caller rebuilds at once, as vanilla.
+bool coopDeferBattleRestart(Game* game);
+
+/// The deferred rebuild above, called by Game::run() once per frame after coopThinkCoveredBattle(). Runs
+/// OptionsBaseState::restart(OPT_BATTLESCAPE) once the battle is quiescent with the BattlescapeState on top; drops
+/// the arm when the battle is gone. A no-op while nothing is armed.
+void coopRunDeferredBattleRestart(Game* game);
+
 /// TEST-ONLY - the fatal-wounds vote's probe record (TestServer event_state
 /// `fatalVote`, both machines). Session-lifetime and zero-valued until the vote writes it; cleared only by
 /// initBattleAuthority(). Never read by game logic, never on the wire. Body: connectionTCP.cpp.
@@ -952,7 +971,7 @@ void coopOnKneelFinished(BattleUnit* unit, bool succeeded);
 /// step boundary" - the vanilla call site turns that into its own
 /// `return cancelCurentMove();`, the same exit every real halt takes. FALSE in
 /// single player, off the host sim, and in every ordinary step.
-bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false); // coop: @a sneak = the walk's own sneak, it rides the step ev
+bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false, bool strafe = false); // coop: @a sneak = the walk's own sneak, @a strafe = this step was a strafe; both ride the step ev
 
 /// THIN HOOK - UnitWalkBState::think()'s STEP-START point, right after BattleUnit::startWalking(). For a walk this
 /// machine streams `walk_step` evs for (the same guards as coopOnWalkStepFinished(): the host sim, the walk chain's
@@ -963,6 +982,12 @@ bool coopOnWalkStepFinished(BattleUnit* unit, bool sneak = false); // coop: @a s
 /// different lengths. Every walker that streams `walk_step` sends it: a seat's soldier, an AI or panicking unit.
 /// No-op in single player and off the host sim.
 void coopOnWalkStepStarted(BattleUnit* unit, bool sneak = false);
+
+/// THIN HOOK - UnitWalkBState::think(), at the end of a finished step (after vanilla's sight refresh and the
+/// reaction-fire check) and at the end of a mid-walk turn: the host sends the unit sight that step or turn changed as
+/// a `sight` ev (CoopDelta::emitSight()), so the client shows an alien appear or vanish on the same step. Sends
+/// nothing when no shown sight value changed. No-op in single player and off the host sim.
+void coopOnWalkSight(BattleUnit* unit);
 
 /// TEST-ONLY walk-sound probe. coopNoteWalkSound()
 /// records one walk-sound decision THIS machine made for @a walker - a step sound past vanilla's own visibility / screen
@@ -1079,9 +1104,8 @@ void coopNoteWalkSpot(BattleUnit* unit);
 /// Test/introspection, like the door counters: how many
 /// `spot` envelopes this machine SENT and how many it APPLIED. They are what
 /// make "both machines agree on the actor's spotted-this-turn set" a DELIVERY
-/// proof rather than a coincidence - a client runs its own
-/// TileEngine::calculateUnitsInFOV (a client suppresses only its TILE half), so
-/// it can reach the same set without any ev ever arriving. Battle-scoped: both
+/// proof rather than a coincidence - the same set also reaches the client as the
+/// delta's `spotted` field. Battle-scoped: both
 /// reset at teardown with the rest of the walk-chain bookkeeping.
 unsigned int coopSpotEvsEmitted();
 unsigned int coopSpotEvsApplied();
@@ -1331,6 +1355,13 @@ bool coopInterceptInvLoad(Inventory* inv, BattleUnit* unit, BattleItem* clip, Ba
 /// else an `inv_move {op unload, item}` order is sent and TRUE (`sent`). The
 /// caller returns false on TRUE (no sound until the answer).
 bool coopInterceptInvUnload(Inventory* inv, BattleUnit* unit, BattleItem* item, BattleActionCost& cost);
+
+/// The VOICE SCREEN's pick in a co-op battle (SoldierVoiceState::lstVoiceClick for a battle unit, the line before
+/// its setUnitAndSoldierVoiceSet(); the screen opens from InventoryState's paper doll and AlienInventoryState);
+/// site `voice`, no item. FALSE outside a co-op battle (vanilla writes). Steps 1-3 above (the HOST: FALSE, vanilla
+/// writes and the inventory latch ships the unit's `voice`); then CLIENT: an `inv_move {op voice, voice}` order is
+/// sent, TU-free, and TRUE (`sent`): the host writes the unit and its delta carries the voice back.
+bool coopInterceptInvVoice(BattleUnit* unit, const std::string& voice);
 
 /// The PRE-BATTLE FUSE execution points - Inventory::mouseClick's right-click default fuse and
 /// unprime (`if (coopInterceptInvFuse(this, _selUnit, item, <value>)) return;`) and PrimeGrenadeState's timer

@@ -105,7 +105,7 @@ def wait_coop_session(gc, timeout=5.0, interval=0.02):
         time.sleep(interval)
 
 
-# PRD-13 S7: public names; the underscore forms are kept as aliases for any
+# Public names; the underscore forms are kept as aliases for any
 # straggler caller and for this module's own internal use below.
 _states = states
 _has_state = has_state
@@ -120,10 +120,10 @@ def can_drive(state):
     battle state gates its packet send on it, so an action driven from the
     passive side runs locally and never reaches the peer.
 
-    Parallel turns (PRD-P5+): `activeSync` stops being the driver predicate and
+    Parallel turns: `activeSync` stops being the driver predicate and
     becomes the EXECUTOR invariant (`_isActivePlayerSync == getHost()`, so host
     true / client false, permanently). A client-side action is forwarded to the
-    host as an intent (PRD-P6) rather than executed locally, so BOTH machines
+    host as an intent rather than executed locally, so BOTH machines
     may drive. `parallelActive` says whether that mode is live.
 
     `parallelActive` is false until P5 lands, so this is exactly `activeSync`
@@ -176,7 +176,7 @@ def new_campaign(host, client, port="47900",
     """Bring up a fresh co-op campaign through the redesigned flow.
 
     campaign_mode selects the New Game dropdown choice: "coop" (SEPARATE,
-    the default, unchanged) or "shared" (PRD-J01 SHARED economy).
+    the default, unchanged) or "shared" (SHARED economy).
 
     transport selects the wire: "tcp" (default, host_tcp/join_tcp) or "udp"
     (host_udp/join_udp - the REAL direct-LAN connectionUDP transport on 127.0.0.1,
@@ -273,7 +273,7 @@ def new_campaign(host, client, port="47900",
         host.ok({"cmd": "place_first_base", "lon": LAND_LON, "lat": LAND_LAT, "name": host_base})
 
     if campaign_mode == "shared":
-        # PRD-J02: a SHARED client never builds its own world - it waits for the
+        # a SHARED client never builds its own world - it waits for the
         # host to stream the authoritative world after the host's base is placed.
         # The host holds in COOP_DLG_WAIT_PLAYERS until the client acks the
         # streamed world loaded, then BEGIN releases both.
@@ -518,7 +518,7 @@ def resume_campaign_battle(host, client, save_file, port="47900",
         f"  client: {_detail(client)}")
 
 
-# ---- PRD-P2: the battlescape drift terms -----------------------------------
+# ---- The battlescape drift terms -----------------------------------
 
 def battle_checksum(gc):
     """One machine's three battle drift terms, read off `battle_state`.
@@ -545,13 +545,13 @@ def battle_checksum(gc):
     b = gc.cmd({"cmd": "battle_state"})
     for key in ("itemIdCounter", "battleCensus", "battleUnitsChecksum"):
         assert key in b, (
-            f"battle_state carries no {key!r} - PRD-P2's harness exposure is "
+            f"battle_state carries no {key!r} - the harness exposure is "
             f"missing, so this assertion would be vacuous: {sorted(b)}")
     return b["itemIdCounter"], b["battleCensus"], b["battleUnitsChecksum"]
 
 
 def assert_battle_synced(host, client, what=""):
-    """PRD-P2's invariant: after every replicated action the two machines hold the
+    """The item invariant: after every replicated action the two machines hold the
     same item-id counter and the same item census.
 
     This is the harness-side reading of the terms the in-game tripwire compares on
@@ -600,10 +600,10 @@ def assert_battle_synced(host, client, what=""):
     return h
 
 
-# ---- PRD-I0: the per-action sync-check -------------------------------------
+# ---- The per-action sync-check -------------------------------------
 
 def sync_check(gc):
-    """One machine's PRD-I0 `syncCheck` block, read off `battle_state`.
+    """One machine's `syncCheck` block, read off `battle_state`.
 
     Keys: lastSeq / lastComparedSeq (the ACTION namespace, which restarts at 0 at
     every side boundary), lastBoundarySeq / lastComparedBoundarySeq (the boundary
@@ -616,12 +616,12 @@ def sync_check(gc):
 
     OPT-IN on the wire (`"sync": true`): the block costs a full-map hash sweep,
     and `battle_state` is the harness' hot poll. Without the flag the response is
-    byte-for-byte what it was before PRD-I0.
+    byte-for-byte what it was before `syncCheck` existed.
     """
     b = gc.cmd({"cmd": "battle_state", "sync": True})
     sc = b.get("syncCheck")
     assert sc is not None, (
-        f"battle_state carries no 'syncCheck' - PRD-I0's introspection is missing, "
+        f"battle_state carries no 'syncCheck' - the introspection is missing, "
         f"so this assertion would be vacuous: {sorted(b)}")
     return sc
 
@@ -635,7 +635,7 @@ def sync_buckets(gc):
     b = gc.cmd({"cmd": "battle_state", "sync": True})
     h = b.get("battleHashes")
     assert h is not None, (
-        f"battle_state carries no 'battleHashes' - PRD-I0's bucket sweep is not "
+        f"battle_state carries no 'battleHashes' - the bucket sweep is not "
         f"exposed: {sorted(b)}")
     return h
 
@@ -678,7 +678,7 @@ def wait_sync_loop_closed(host, timeout=20, interval=0.2):
 
 def assert_sync_clean(host, client, what="", strict=False, allow=(), timeout=30,
                       interval=0.5, quiet=False, latch_aware=False):
-    """PRD-I0's invariant, read off the EXECUTOR: every action seq the host
+    """The sync-check invariant, read off the EXECUTOR: every action seq the host
     recorded has been answered by the peer, and no bucket disagreed.
 
     Two halves, and the difference between them is the whole onboarding
@@ -690,11 +690,11 @@ def assert_sync_clean(host, client, what="", strict=False, allow=(), timeout=30,
       detector is worse than no detector, and the only way to tell the two apart
       is to watch the reports come back.
     * THE BUCKETS AGREE. Asserted for every bucket the build has PROMOTED to
-      ALARM (`buckets[name].alarm`), and only reported for the rest. At I0 birth
+      ALARM (`buckets[name].alarm`), and only reported for the rest. At first
       every bucket is report-only (SharedEcon.cpp BATTLE_HASH_ALARM says why), so
       by default this prints the counts and asserts nothing about them. Pass
       strict=True where the caller genuinely expects a clean battle - which is
-      exactly the burn-in evidence PRD-I3 promotes a bucket on - and name the
+      exactly the burn-in evidence a bucket is promoted on - and name the
       buckets that are NOT clean yet in `allow`, so the exception is written down
       instead of hidden behind a blanket non-strict call.
 
@@ -734,7 +734,7 @@ def assert_sync_clean(host, client, what="", strict=False, allow=(), timeout=30,
     buckets = sc["buckets"]
     bad = {n: b["mismatchCount"] for n, b in buckets.items() if b["mismatchCount"]}
     if latch_aware:
-        # coop (harness alignment, owner ruling 2026-08-30): in the wire-order/latch-aware
+        # coop (harness alignment): in the wire-order/latch-aware
         # path the persistence latch (Increment 8 + the alarm-unmask) is the detector of
         # record - a boundary bucket mismatch PENDS on first sight and only promotes to an
         # alarm on persistence. So here the alarm condition is the LATCH state (desyncSeen OR

@@ -316,7 +316,7 @@ void PlaceFacilityState::viewClick(Action *)
 					return;
 				}
 			}
-			// PRD-J07 SHARED: the shared world is host-authoritative. Placement +
+			// SHARED: the shared world is host-authoritative. Placement +
 			// funds + items pass-checks above ran read-only for immediate UX; here
 			// we mutate NOTHING locally and emit a fac_build shared_cmd. The host
 			// re-validates (the vanilla validity re-check is the tile-conflict

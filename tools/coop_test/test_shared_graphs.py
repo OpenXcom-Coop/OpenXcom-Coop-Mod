@@ -1,4 +1,4 @@
-"""GAP-9: the replica's income/expenditure GRAPH series must match the host's.
+"""The replica's income/expenditure GRAPH series must match the host's.
 
 A SHARED campaign is one host-authoritative world. Funds ride every shared_apply
 (the packet carries the post-mutation getFunds()), so the CURRENT funds stay
@@ -128,11 +128,11 @@ def main():
         # Funds are the number in the checksum - they must be exact regardless.
         assert fh == fc, f"funds diverged (a real regression): host={fh} client={fc}"
 
-        # GAP-9 GREEN: the graph series are host-authoritative and equal on both.
+        # The graph series are host-authoritative and equal on both.
         assert ih == ic, \
-            f"GAP-9 income series drift: host incomeTail={ih} client={ic} (delta {ih - ic})"
+            f"Income series drift: host incomeTail={ih} client={ic} (delta {ih - ic})"
         assert eh == ec, \
-            f"GAP-9 expenditure series drift: host expenditureTail={eh} client={ec} (delta {eh - ec})"
+            f"Expenditure series drift: host expenditureTail={eh} client={ec} (delta {eh - ec})"
         print(f"PASS series: income {ih} and expenditure {eh} equal on host and replica")
 
         # No spurious resync: funds never mismatched, so the checksum never fired.
@@ -140,8 +140,8 @@ def main():
             f"the graph fix spuriously triggered {_resync_requests(client)} resync(s)"
         print("PASS no-resync: replica requested 0 world restreams")
 
-        # PRD-J11 shared final-state assertions (world equality now INCLUDES the
-        # income/expenditure series - the GAP-9 exclusion was removed) + zero-disk.
+        # Shared final-state assertions (world equality now INCLUDES the
+        # income/expenditure series - the exclusion was removed) + zero-disk.
         js.finish()
 
         print("ALL SHARED GRAPH TESTS PASSED")

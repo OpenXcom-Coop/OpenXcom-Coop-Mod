@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, TEST_ROOT, LAND_LON, LAND_LAT
 # Reuse the known-good fresh-coop bring-up from the geoscape-sync test.
-from test_geoscape_sync import bringup, HOST_LON, HOST_LAT  # PRD-13 S7: local `states` removed (was unused here)
+from test_geoscape_sync import bringup, HOST_LON, HOST_LAT  # Local `states` removed (was unused here)
 
 # Mission site + UFO placed FAR from the host base so a dispatched craft is
 # perpetually en route (never arrives -> never triggers ConfirmLanding / a
@@ -276,6 +276,12 @@ def run(host, client):
     # cleared, which is why these were unstable before).
     ic = host.ok({"cmd": "spawn_craft", "type": "STR_INTERCEPTOR", "weapon": "STR_STINGRAY"})
     intercept_id = ic["craft_id"]
+    # spawn_craft adds a craft on one machine only, so the client gets the same craft at the host's base
+    host_base = next(c["base"] for c in crafts_of(host) if c["id"] == transport_id and not c["peer"])
+    icc = client.ok({"cmd": "spawn_craft", "base": host_base, "type": "STR_INTERCEPTOR", "weapon": "STR_STINGRAY"})
+    if icc["craft_id"] != intercept_id:
+        res.record("setup", False, f"interceptor ids differ: host {intercept_id} client {icc['craft_id']}")
+        return res
     print(f"  transport craft id={transport_id}  interceptor id={intercept_id} weapons={ic['weapons']}")
 
     # ---- A-family: base-lifecycle _status (craft stays docked) ----

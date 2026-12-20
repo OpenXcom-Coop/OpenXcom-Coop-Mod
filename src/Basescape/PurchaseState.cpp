@@ -237,7 +237,7 @@ PurchaseState::PurchaseState(Base *base, CannotReequipState *parent) : _base(bas
 			}
 		}
 	}
-	if ((_game->getMod()->getHireScientistsUnlockResearch().empty() || _game->getSavedGame()->isResearched(_game->getMod()->getHireScientistsUnlockResearch(), true))
+	if ((!_game->getMod()->getHireScientistsUnlockResearch() || _game->getSavedGame()->isResearched(_game->getMod()->getHireScientistsUnlockResearch(), true))
 		&& (~providedBaseFunc & _game->getMod()->getHireScientistsRequiresBaseFunc()).none())
 	{
 		TransferRow row = { TRANSFER_SCIENTIST, 0, tr("STR_SCIENTIST"), _game->getMod()->getHireScientistCost(), _base->getTotalScientists(), 0, 0, -3, 0, 0, 0 };
@@ -248,7 +248,7 @@ PurchaseState::PurchaseState(Base *base, CannotReequipState *parent) : _base(bas
 			_cats.push_back(cat);
 		}
 	}
-	if ((_game->getMod()->getHireEngineersUnlockResearch().empty() || _game->getSavedGame()->isResearched(_game->getMod()->getHireEngineersUnlockResearch(), true))
+	if ((!_game->getMod()->getHireEngineersUnlockResearch() || _game->getSavedGame()->isResearched(_game->getMod()->getHireEngineersUnlockResearch(), true))
 		&& (~providedBaseFunc & _game->getMod()->getHireEngineersRequiresBaseFunc()).none())
 	{
 		TransferRow row = { TRANSFER_ENGINEER, 0, tr("STR_ENGINEER"), _game->getMod()->getHireEngineerCost(), _base->getTotalEngineers(), 0, 0, -2, 0, 0, 0 };
@@ -396,7 +396,7 @@ void PurchaseState::init()
 
 	touchComponentsRefresh();
 
-	// PRD-J10: this screen snapshots funds, prices and stock in its constructor, so
+	// This screen snapshots funds, prices and stock in its constructor, so
 	// another player's shared_apply silently staled it. Rebuild on the next think()
 	// instead of leaving an order the host is guaranteed to re-price.
 	// The CannotReequip variant is excluded: it auto-fills a missing-items order in
@@ -416,7 +416,7 @@ void PurchaseState::think()
 {
 	State::think();
 
-	// PRD-J10: pop-and-rebuild is the cheap default for a SHARED command screen -
+	// Pop-and-rebuild is the cheap default for a SHARED command screen -
 	// the constructor IS the refresh (rows, prices, funds, space). Nothing is
 	// mutated, so an in-progress order is the only casualty, and it was about to be
 	// priced against a world that no longer exists.
@@ -813,7 +813,7 @@ void PurchaseState::btnOkClick(Action *)
 		}
 	}
 
-	// COOP SHARED (PRD-J03): a SHARED campaign is one host-authoritative world.
+	// COOP SHARED: a SHARED campaign is one host-authoritative world.
 	// Route the whole purchase through the shared_cmd protocol and mutate NOTHING
 	// locally - funds and incoming transfers arrive via shared_apply. The SEPARATE
 	// cross-player `purchase` packet path below is untouched and SHARED-fenced (a
@@ -1029,7 +1029,7 @@ void PurchaseState::btnOkClick(Action *)
 }
 
 /**
- * Test-harness hook (PRD-J03): drive a purchase of <count> of ITEM <itemType>
+ * Test-harness hook: drive a purchase of <count> of ITEM <itemType>
  * through the real OK path. Sets the matching row's amount, keeps the running
  * totals consistent (harmless for the SHARED branch, which recomputes host-side),
  * and calls btnOkClick - which pops this state. Returns false if no purchasable
@@ -1070,7 +1070,7 @@ bool PurchaseState::harnessBuySoldier(const std::string& soldierType, int count)
 }
 
 /**
- * Test-harness hooks (PRD-J10): the two constructor-time caches the live-refresh
+ * Test-harness hooks: the two constructor-time caches the live-refresh
  * test reads. Both are frozen at construction, so a change in either proves the
  * screen was actually rebuilt rather than merely still showing the right world.
  */
@@ -1315,10 +1315,15 @@ void PurchaseState::increaseByValue(int change)
 			if (ruleS->getMonthlyBuyLimit() > 0)
 			{
 				auto& soldierHireLimitLog = _game->getSavedGame()->getMonthlyPurchaseLimitLog();
-				int maxByLimit = std::max(0, ruleS->getMonthlyBuyLimit() - soldierHireLimitLog[ruleS->getType()] - getRow().amount);
+				int alreadyBought = soldierHireLimitLog[ruleS->getType()];
+				int maxByLimit = std::max(0, ruleS->getMonthlyBuyLimit() - alreadyBought - getRow().amount);
 				if (maxByLimit <= 0)
 				{
-					errorMessage = tr("STR_MONTHLY_SOLDIER_HIRING_LIMIT_EXCEEDED");
+					errorMessage = tr(!ruleS->getMonthlyBuyLimitMessage().empty() ? ruleS->getMonthlyBuyLimitMessage() : "STR_MONTHLY_SOLDIER_HIRING_LIMIT_EXCEEDED")
+						.arg(ruleS->getMonthlyBuyLimit())                 // {0} limit
+						.arg(alreadyBought)                               // {1} already bought
+						.arg(ruleS->getMonthlyBuyLimit() - alreadyBought) // {2} remaining
+						.arg(tr(ruleS->getType()));                       // {3} soldier type
 				}
 			}
 			// fall-through
@@ -1338,10 +1343,15 @@ void PurchaseState::increaseByValue(int change)
 			else if (ruleC->getMonthlyBuyLimit() > 0)
 			{
 				auto& craftPurchaseLimitLog = _game->getSavedGame()->getMonthlyPurchaseLimitLog();
-				int maxByLimit = std::max(0, ruleC->getMonthlyBuyLimit() - craftPurchaseLimitLog[ruleC->getType()] - getRow().amount);
+				int alreadyBought = craftPurchaseLimitLog[ruleC->getType()];
+				int maxByLimit = std::max(0, ruleC->getMonthlyBuyLimit() - alreadyBought - getRow().amount);
 				if (maxByLimit <= 0)
 				{
-					errorMessage = tr("STR_MONTHLY_CRAFT_PURCHASE_LIMIT_EXCEEDED");
+					errorMessage = tr(!ruleC->getMonthlyBuyLimitMessage().empty() ? ruleC->getMonthlyBuyLimitMessage() : "STR_MONTHLY_CRAFT_PURCHASE_LIMIT_EXCEEDED")
+						.arg(ruleC->getMonthlyBuyLimit())                 // {0} limit
+						.arg(alreadyBought)                               // {1} already bought
+						.arg(ruleC->getMonthlyBuyLimit() - alreadyBought) // {2} remaining
+						.arg(tr(ruleC->getType()));                       // {3} craft type
 				}
 			}
 			break;
@@ -1362,10 +1372,15 @@ void PurchaseState::increaseByValue(int change)
 			else if (rule->getMonthlyBuyLimit() > 0)
 			{
 				auto& itemPurchaseLimitLog = _game->getSavedGame()->getMonthlyPurchaseLimitLog();
-				int maxByLimit = std::max(0, rule->getMonthlyBuyLimit() - itemPurchaseLimitLog[rule->getType()] - getRow().amount);
+				int alreadyBought = itemPurchaseLimitLog[rule->getType()];
+				int maxByLimit = std::max(0, rule->getMonthlyBuyLimit() - alreadyBought - getRow().amount);
 				if (maxByLimit <= 0)
 				{
-					errorMessage = tr("STR_MONTHLY_ITEM_PURCHASE_LIMIT_EXCEEDED");
+					errorMessage = tr(!rule->getMonthlyBuyLimitMessage().empty() ? rule->getMonthlyBuyLimitMessage() : "STR_MONTHLY_ITEM_PURCHASE_LIMIT_EXCEEDED")
+						.arg(rule->getMonthlyBuyLimit())                 // {0} limit
+						.arg(alreadyBought)                              // {1} already bought
+						.arg(rule->getMonthlyBuyLimit() - alreadyBought) // {2} remaining
+						.arg(tr(rule->getType()));                       // {3} item type
 				}
 			}
 			break;
@@ -1454,7 +1469,14 @@ void PurchaseState::increaseByValue(int change)
 	{
 		_timerInc->stop();
 		RuleInterface *menuInterface = _game->getMod()->getInterface("buyMenu");
-		_game->pushState(new ErrorMessageState(errorMessage, _palette, menuInterface->getElement("errorMessage")->color, "BACK13.SCR", menuInterface->getElement("errorPalette")->color));
+		_game->pushState(new ErrorMessageState(
+			errorMessage,
+			_palette,
+			menuInterface->getElement("errorMessage")->color,
+			"BACK13.SCR",
+			menuInterface->getElement("errorPalette")->color,
+			menuInterface->getElement("errorMessage")->color2
+		));
 	}
 }
 

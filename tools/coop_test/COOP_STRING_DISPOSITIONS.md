@@ -47,17 +47,84 @@ allowed as long as its row says so.
 | STR_COOP_ACTION_TIMEOUT | WIRED | - | `CoopBattleUi::showIntentTimeout()`, raised by `CoopArbiter::tickIntentTimeout()` at the pump point when an intent goes unanswered for `Options::coopIntentTimeoutSeconds` (default 10, a real `Options.inc.h` + `Options.cpp` OptionInfo, never a `connectionTCP` static). Firing it RELEASES the one-slot input lock, so a lost intent never locks its unit for the rest of the battle. A late `bt_ack`/`bt_deny` for that iseq is then permanently ignored; a late `bt_action_end` still applies. |
 | STR_COOP_WAIT_FOR_PLAYER_ACTION | WIRED | - | The seat-attributed wait banner: `CoopBattleUi::tick()` + `waitBannerText()`, fed by `CoopArbiter::busyOwnerSeat()`. Shown when the seat blocking this machine is NOT this machine's own (suppressed when the running chain is your own action) and the seat can be NAMED; otherwise the generic `STR_COOP_DENY_BUSY` row is used, so an empty `{0}` can never render. |
 | STR_COOP_END_TURN_TALLY | WIRED | - | Painted onto `_txtCoopEndTurn` via `BattlescapeState::setCoopEndTurnText()`, fed by `src/CoopMod/CoopEndTurn.h`'s readiness-tally engine: `tr("STR_COOP_END_TURN_TALLY").arg(count).arg(needed)` renders exactly `"END TURN {0}/{1}"` (e.g. count 1 of needed 2 -> `"END TURN 1/2"`), hidden (empty string) whenever this machine's own tally count is 0. |
-| STR_COOP_DESYNC_REPORT_SAVED | WIRED | - | The body of `CoopDesyncNoticeState` (CoopState.cpp), raised on each machine after the automatic desync repair by `coopPushDesyncNotice()` (connectionTCP.cpp). The value reads "CO-OP DESYNC REPAIRED ... repaired automatically ..." (older versions said "CO-OP DESYNC DETECTED ..."); {0} = this machine's report zip path, wrapped at 44 columns. |
-| STR_COOP_DESYNC_OPEN_FOLDER | WIRED | - | `CoopDesyncNoticeState`'s OPEN FOLDER button (opens the desync-reports folder). |
-| STR_COOP_DESYNC_REPORT_GITHUB | WIRED | - | `CoopDesyncNoticeState`'s REPORT ON GITHUB button (a prefilled new-issue page; nothing is uploaded). |
-| STR_COOP_DESYNC_HEADLINE_ACTION | WIRED | - | The notice's headline, `{0}` bucket, `{1}` seq, `{2}` ev kind of the desync (connectionTCP.cpp `coopPushDesyncNotice()`). `STR_COOP_DESYNC_HEADLINE_TERM` stays an accounted ORPHAN (the desync check always knows bucket / seq / kind). |
+| STR_COOP_DESYNC_OPEN_FOLDER | WIRED | - | `CoopReportState`'s OPEN FOLDER button (CoopReport.cpp; shows the report zip in its folder). |
+| STR_COOP_DESYNC_REPORT_GITHUB | WIRED | - | `CoopReportState`'s REPORT ON GITHUB button (CoopReport.cpp; a prefilled new-issue page). |
 | STR_COOP_DESYNC_HEADLINE_TERM | ORPHAN | reserved | ACCOUNTED PLACEHOLDER: the attribution headline for the inert sync-check variant. No code shows it; the `.yml` value stays. |
-| STR_COOP_CRASH_REPORT_PROMPT | WIRED | - | The body of `CoopCrashPromptState` (CoopState.cpp), pushed over the main menu at a fresh launch by `SharedEcon::maybeReportPreviousCrash()` (MainMenuState.cpp `GoToMainMenuState::init`) when the previous run left a crash marker or an unseen crash dump. |
-| STR_COOP_CRASH_REPORT_HEADLINE | WIRED | - | The headline of the crash prompt and of its BUNDLE result notice (`CoopDesyncNoticeState`). |
-| STR_COOP_CRASH_REPORT_BUNDLE | WIRED | - | The crash prompt's BUNDLE button (zips the dump, the logs and a system-info json into the user folder's `crash-reports/`). |
-| STR_COOP_CRASH_REPORT_NOT_NOW | WIRED | - | The crash prompt's NOT NOW button (nothing is written; the next launch asks again). |
-| STR_COOP_CRASH_REPORT_NEVER | WIRED | - | The crash prompt's NEVER button (this crash is never offered again; no zip). |
-| STR_COOP_CRASH_REPORT_SAVED | WIRED | - | The body of the BUNDLE result notice (`CoopDesyncNoticeState`, raised by `SharedEcon` `emitCrashBundle()`); {0} = the crash zip's path, wrapped at 44 columns. |
+| STR_COOP_REPORT_TITLE_DESYNC | WIRED | - | The report window's title for a battle or campaign desync (`CoopReportState`, CoopReport.cpp). |
+| STR_COOP_REPORT_TITLE_CRASH | WIRED | - | The report window's title for a crash found at the next launch. |
+| STR_COOP_REPORT_STATUS_BATTLE_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair fixed. |
+| STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair did not fix. |
+| STR_COOP_REPORT_STATUS_WORLD_REPAIRED | WIRED | - | The report window's first line after a campaign (world checksum) desync the automatic resync fixed. |
+| STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED | WIRED | - | The report window's first line after a campaign desync that persisted through the automatic resync. |
+| STR_COOP_REPORT_STATUS_CRASH | WIRED | - | The report window's first line for a crash. |
+| STR_COOP_REPORT_SEND_QUESTION | WIRED | - | The report window's send line while the report waits for the player (Ask every time). |
+| STR_COOP_REPORT_SENDING | WIRED | - | The report window's send line while the upload runs. |
+| STR_COOP_REPORT_SENT | WIRED | - | The report window's send line after the relay accepted the report. |
+| STR_COOP_REPORT_FAILED | WIRED | - | The report window's send line after the upload failed. |
+| STR_COOP_REPORT_NOT_SENT | WIRED | - | The report window's send line for Never send and DON'T SEND. |
+| STR_COOP_REPORT_CONTENTS_BATTLE | WIRED | - | What a battle desync report holds and does not hold. |
+| STR_COOP_REPORT_CONTENTS_WORLD | WIRED | - | What a campaign desync report holds and does not hold. |
+| STR_COOP_REPORT_CONTENTS_CRASH | WIRED | - | What a crash report holds. |
+| STR_COOP_REPORT_FUTURE | WIRED | - | The label over the report window's setting buttons. |
+| STR_COOP_REPORT_BUTTON_ASK | WIRED | - | The report window's Ask every time setting button. |
+| STR_COOP_REPORT_BUTTON_ALWAYS | WIRED | - | The report window's Always send setting button. |
+| STR_COOP_REPORT_BUTTON_NEVER | WIRED | - | The report window's Never send setting button. |
+| STR_COOP_REPORT_SEND_ONCE | WIRED | - | The report window's SEND ONCE button (sends this report, the setting unchanged). |
+| STR_COOP_REPORT_DONT_SEND | WIRED | - | The report window's DON'T SEND button (Ask every time). |
+| STR_COOP_REPORT_MODE_ASK | WIRED | - | The Multiplayer options value of the report setting `coopAutoReport` = 0. |
+| STR_COOP_REPORT_MODE_ALWAYS | WIRED | - | The Multiplayer options value of `coopAutoReport` = 1. |
+| STR_COOP_REPORT_MODE_NEVER | WIRED | - | The Multiplayer options value of `coopAutoReport` = 2. |
+| STR_COOP_REPORT_OPTION_DESC | WIRED | - | The Multiplayer options help line of the report setting (OptionsMultiplayer.cpp). |
+| STR_COOP_REPORT_NOTICE_DESYNC_SENT | WIRED | - | The corner notice after an automatic desync report was sent. |
+| STR_COOP_REPORT_NOTICE_CRASH_SENT | WIRED | - | The corner notice after an automatic crash report was sent. |
+| STR_COOP_REPORT_NOTICE_DESYNC_SENT_ONCE | WIRED | - | The corner notice after SEND ONCE sent a desync report. |
+| STR_COOP_REPORT_NOTICE_CRASH_SENT_ONCE | WIRED | - | The corner notice after SEND ONCE sent a crash report. |
+| STR_COOP_REPORT_NOTICE_DESYNC_REPAIRED | WIRED | - | The corner notice for a repaired desync under Never send. |
+| STR_COOP_REPORT_NOTICE_DESYNC | WIRED | - | The corner notice's first line for a desync that was not repaired, or whose upload failed. |
+| STR_COOP_REPORT_NOTICE_CRASH | WIRED | - | The corner notice for a crash under Never send, and its first line when the upload failed. |
+| STR_COOP_REPORT_NOTICE_FAILED | WIRED | - | The corner notice's second line when an upload failed. |
+| STR_COOP_REPORT_NOTICE_CLICK | WIRED | - | The corner notice's last line (a click opens the report window). |
+| STR_COOP_FEEDBACK_FAILED | WIRED | - | The send dialog's text after a bug report's or feature request's send failed; {0} is one of the REASON keys (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_OFFLINE | WIRED | - | The FAILED line's reason when no answer came (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_REFUSED | WIRED | - | The FAILED line's reason when the relay answered an error; {0} is the HTTP status (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_REASON_BUSY | WIRED | - | The FAILED line's reason when the relay answered 429 (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_TOO_LARGE | WIRED | - | The form's dialog after a screenshot was refused for the image limit, or a send refused for it (FeedbackState, CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_NOTICE_SENT_BUG | WIRED | - | The corner notice after a bug report was sent (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_SENT_FEATURE | WIRED | - | The corner notice after a feature request was sent (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_FAILED_BUG | WIRED | - | The corner notice after a bug report's send failed (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_NOTICE_FAILED_FEATURE | WIRED | - | The corner notice after a feature request's send failed (CoopFeedback::think). |
+| STR_COOP_FEEDBACK_TITLE_BUG | WIRED | - | The bug report form's title (FeedbackState). |
+| STR_COOP_FEEDBACK_TITLE_FEATURE | WIRED | - | The feature request form's title (FeedbackState). |
+| STR_COOP_FEEDBACK_DESCRIPTION_BUG | WIRED | - | The bug report form's label above the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_DESCRIPTION_FEATURE | WIRED | - | The feature request form's label above the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_CONTACT_BUG | WIRED | - | The bug report form's label above the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_CONTACT_FEATURE | WIRED | - | The feature request form's label above the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_SCREENSHOTS | WIRED | - | The form's screenshot count above the shown screenshot; {0} is the number of screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_ADD_SCREENSHOT | WIRED | - | The form's button that adds a screenshot (FeedbackState). |
+| STR_COOP_FEEDBACK_CLEAR | WIRED | - | The form's button that empties the report after a question (FeedbackState). |
+| STR_COOP_FEEDBACK_CLOSE | WIRED | - | The form's button that closes it and keeps the report (FeedbackState). |
+| STR_COOP_FEEDBACK_SEND | WIRED | - | The form's button that sends the report (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_DESCRIPTION | WIRED | - | The bug report form's hint line for the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_DESCRIPTION_FEATURE | WIRED | - | The feature request form's hint line for the description box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_CONTACT | WIRED | - | The form's hint line for the contact box (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_ADD_SCREENSHOT | WIRED | - | The form's hint line for ADD SCREENSHOT; {0} is the screenshot key, {1} Shift plus it (FeedbackState). |
+| STR_COOP_FEEDBACK_DELETE_SHOT | WIRED | - | The strip over the form's shown screenshot while the mouse is on it; a click deletes the screenshot (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_SEND | WIRED | - | The form's hint line for SEND (FeedbackState). |
+| STR_COOP_FEEDBACK_HINT_CLEAR | WIRED | - | The form's hint line for CLEAR (FeedbackState). |
+| STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with no screenshot key bound, and ADD SCREENSHOT's hint then (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's dialog after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's dialog after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_FULL | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
+| STR_COOP_FEEDBACK_MODE_TITLE | WIRED | - | The first line of screenshot mode's reminder along the top edge (CoopFeedback::drawShotMode). |
+| STR_COOP_FEEDBACK_MODE_KEYS | WIRED | - | The second line of screenshot mode's reminder; {0} is the screenshot key, {1} Shift plus it (CoopFeedback::drawShotMode). |
+| STR_COOP_FEEDBACK_PREPARING | WIRED | - | The send dialog's text while the report is put together, before it is sent (FeedbackState). |
+| STR_COOP_FEEDBACK_SENDING | WIRED | - | The send dialog's text while the report is being sent (FeedbackState). |
+| STR_COOP_FEEDBACK_THANKS_BUG | WIRED | - | The send dialog's text after a bug report was sent (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_THANKS_FEATURE | WIRED | - | The send dialog's text after a feature request was sent (CoopFeedback::statusText). |
+| STR_COOP_FEEDBACK_RETURN_TO_GAME | WIRED | - | The send dialog's one button: closes the dialog, the form and the pause menu under it; the send goes on (FeedbackState). |
+| STR_COOP_FEEDBACK_CLEAR_QUESTION | WIRED | - | The question CLEAR asks before it empties the report (FeedbackState). |
+| STR_COOP_FEEDBACK_REPORT_BUG | WIRED | - | The pause menu's button, with a bug icon, that opens the bug report form (PauseState). |
+| STR_COOP_FEEDBACK_REQUEST_FEATURE | WIRED | - | The pause menu's button, with a lightbulb icon, that opens the feature request form (PauseState). |
 | STR_COOP_ORDER_SENT | WIRED | - | The "order sent" IN-FLIGHT indicator: `CoopBattleUi::showOrderSent()`, raised by `CoopArbiter::sendClientIntent()` the moment the `bt_intent` envelope ships and cleared when the round trip ends (an applied `bt_action_end`, or replaced by a deny/pending/timeout). Without it the window between the click and the host's answer shows NOTHING. Its own key because it says something different from `STR_COOP_DENY_BUSY`: *your* order is in flight, not *the host* is busy. |
 | STR_COOP_DENY_BUSY | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Also the fallback wording of the wait banner when the blocking seat cannot be named. |
 | STR_COOP_DENY_PATH_CHANGED | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |
@@ -69,6 +136,7 @@ allowed as long as its row says so.
 | STR_COOP_DENY_NOT_YOUR_UNIT | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |
 | STR_COOP_DENY_TURN_OVER | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Keeps its own text. |
 | STR_COOP_DENY_NOT_YOUR_GO | WIRED | - | LOCAL-only refusal reason (never a wire deny) - `kReasonStrTable` row (connectionTCP.cpp), rendered with the baton holder's seat name (`showDeny`'s templated arm) via `coopRefuseIfNotMayCommand()`/`BattlescapeState::btnKneelClick` and the two map refusers (`coopBlockLocalExecution`/`coopBlockWalkArm`). |
+| STR_COOP_DENY_READY_WAIT | WIRED | - | Parallel-mode refusal for a player who has pressed END TURN - `kReasonStrTable` row `ready_wait` (connectionTCP.cpp): LOCAL-only (never a wire deny): shown by `coopRefuseIfNotMayCommand()`, `coopRefuseIfReadied()`, the map refusers and the inventory guard; `CoopBattleUi::tick()` clears it from the banner once the player is no longer readied. |
 | STR_COOP_DENY_CANNOT_USE | WIRED | - | The combat admission deny `cannot_use`, `kReasonStrTable` row. The host denies it when `SavedBattleGame::canUseWeapon()` refuses with no message (AI delay, psi, mana) or the weapon has no configuration for the ordered action; every other combat deny reuses vanilla's own key, so this is the one reason vanilla has no text for. |
 | STR_COOP_WAIT_TURN | WIRED | - | The persistent off-turn banner, DISTINCT from the refusal above: `waitBannerText()`'s first branch (connectionTCP.cpp), painted onto `_txtCoopWait` via `CoopBattleUi::tick()`'s per-frame driver whenever `turnMode==traditional` and `activeSeat != localSeat`. |
 | STR_COOP_CANCEL_ENEMY_SPOTTED | WIRED | - | Cancel table (connectionTCP.cpp). Reused by the walk halt presenter for `reason:"spot"`. |
@@ -84,7 +152,7 @@ allowed as long as its row says so.
 | STR_COOP_ABORT_HOST_ONLY | INERT | - | Retired: either player's ABORT opens vanilla's `AbortMissionState` and its OK asks the unanimous abort vote (`coopAbortVoteRequest()`), so `Control::Abort` and its `controlStrKey()` row do not exist and nothing in `src/` references this key. The `.yml` value STAYS (both files). |
 | STR_COOP_ZERO_TU_HOST_ONLY | WIRED | - | `BattlescapeState::btnZeroTUsClick` -> `BattleUnit::clearTimeUnits()`, a local state mint straight into the `unitsStats` bucket. |
 | STR_COOP_REACTIONS_HOST_ONLY | INERT | - | Retired on the client: the client's hand right-click sends a `reaction_hands` intent the host runs with vanilla's own toggle (`coopInterceptReactionHands()`), so the client never reaches this string. `Control::HandReaction` stays for its HOST ownership term, which shows `STR_COOP_DENY_NOT_YOUR_UNIT`; `controlStrKey()` still maps the value to this key, but only the client-side authority term ever presented it. The `.yml` value STAYS (both files). The toggled fields (`preferredHandForReactions`, `reactionsDisabledFor{Left,Right}Hand`) are serialized (BattleUnit.cpp) and are NOT on `saveBlobExcludedUnitKey`'s list, so a local client toggle diverges saveBlob immediately. |
-| STR_COOP_LEVEL_CHANGE_HOST_ONLY | WIRED | - | `BattlescapeState::btnUnitUpClick` / `btnUnitDownClick` -> `BattlescapeGame::moveUpDown()`, which pushes a `UnitWalkBState` - a LOCAL walk on a client, bypassing every coop gate. Gated via `CoopBattleUi::refuseControl(Control::LevelChange)` on the two buttons; the host's own press routes through `coopInterceptWalkConfirm()` in `moveUpDown()`, the same walk-emit path used elsewhere. |
+| STR_COOP_LEVEL_CHANGE_HOST_ONLY | INERT | - | Retired: a client's unit up/down press (`BattlescapeState::btnUnitUpClick` / `btnUnitDownClick`, gated by `coopRefuseIfNotMayCommand()` like the kneel button) reaches `BattlescapeGame::moveUpDown()`, which sends it as a `walk` order to the tile above or below through `coopInterceptWalkConfirm()`, so `Control::LevelChange` and its `controlStrKey()` row do not exist and nothing in `src/` references this key. The `.yml` value STAYS (both files). |
 | STR_COOP_SPECTATOR_MODE | WIRED | - | The battle-ENTRY spectator notice, raised by `CoopBattleUi::showSpectatorMode()` from `CoopHandshake::selectOwnUnitAtEntry()` when this machine's seat commands no unit at all, so the entry auto-select had nothing to select. A REAL path, not defensive framing: a plain classic "NEW BATTLE > COOP" skirmish never calls `Soldier::setCoop()`, so without the harness's `newbattle_seat_soldier` test command the joining client owns ZERO battle units - which is exactly the fixture `test_input_gating.py`'s spectator scenario drives. Like `STR_COOP_EQUIP_FROZEN` it explains an absence rather than a refused press, and it is an entry notice, not sticky. |
 | STR_COOP_LOCAL_LOAD_BLOCKED | WIRED | - | Two sites: the battlescape quick-load hotkey (`BattlescapeState::handle`, through the `localLoadsAllowed()` wrapper) and `LoadGameState::init`'s own chokepoint. SESSION-scoped, not client-only: `connectionTCP::localLoadsAllowed()` is false for the HOST too while a session is live. Presenter no-ops with no live battle, so a geoscape-side local load stays log-only - stated limit. |
 | STR_COOP_CHAT_SYSTEM | WIRED | - | The player column of a LOCAL system chat line (`ChatMenu::addSystemMessage`, composed by `coopSyncedChat()` in connectionTCP.cpp on every machine, never sent on the wire), distinct from typed chat. Today its one user is the synced-option change line. |
@@ -98,6 +166,9 @@ allowed as long as its row says so.
 | STR_COOP_SHARED | WIRED | - | Separate campaign: the owner name shown by STR_COOP_MISSION_OWNER for a target both players share. |
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
+| STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
+| STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
+| STR_COOP_HOST_BUILDING_BASE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host builds the first base after naming it (the custom initial base option: access lift and start facilities); {0} is the host's name. |
 
 ## Rules for new keys
 

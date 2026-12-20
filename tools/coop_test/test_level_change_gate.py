@@ -1,17 +1,19 @@
 """test_level_change_gate.py: the two
 caption-less unit up/down buttons (`BattlescapeState::btnUnitUpClick` /
-`btnUnitDownClick`) do not bypass the coop gates. CLIENT = REFUSAL via
-`CoopBattleUi::refuseControl(Control::LevelChange, ...)`, the FIRST statement
-of each button (`connectionTCP.cpp:8007`, Term 1 AUTHORITY, `!hostSim`) -
-armor-independent, refused whatever the selected unit is wearing.
+`btnUnitDownClick`) move a flying unit one level on BOTH machines, from either
+seat, without bypassing the coop gates. Each button first passes
+`coopRefuseIfNotMayCommand()` (the kneel button's gate), then reaches
+`BattlescapeGame::moveUpDown()`:
+CLIENT = a `walk` order to the tile above or below, sent through
+`coopInterceptWalkConfirm` before anything local runs - the order a map click
+on that tile sends. The client leg kneels its unit first, so the host's walk
+must stand it up before it flies, and the client must not stand it up locally.
 HOST = the same walk-emit path via `coopInterceptWalkConfirm`, immediately
-before `moveUpDown`'s own `statePushBack(new UnitWalkBState(...))`
-(`BattlescapeGame.cpp:2311`) - so a HOST-origin level change streams to the
-client exactly like any other walk.
+before `moveUpDown`'s own `statePushBack(new UnitWalkBState(...))` - so a
+HOST-origin level change streams to the client exactly like any other walk.
 
-FIXTURE: each leg needs its own flying suit, because the host cannot command
-a seat-1 unit at all (`refuseControl` Term 2 OWNERSHIP refuses it with
-`STR_COOP_DENY_NOT_YOUR_UNIT`, "Not one of your soldiers"). TWO flying suits
+FIXTURE: each leg needs its own flying suit, because a seat cannot command
+the other seat's unit (`coopRefuseIfNotMayCommand` refuses it). TWO flying suits
 (`STR_FLYING_SUIT_UC` - the armors.rul `type:` key, not the store item)
 are seeded in ONE `pre_ok` window on the Lightning roof fixture
 (`repro_ghost_stepper.bring_up_roof_battle`'s `pre_ok=None` keyword):
@@ -30,9 +32,7 @@ real base roster before `pre_ok` fires).
 
 Both units are staged on the SAME lane row, two tiles apart (never onto
 each other's tile) - door-relative tiles where a z+1 level change was
-measured to succeed (the lane start and lane start + 2), which is what makes
-the CLIENT leg's `z`-unchanged assertion NON-vacuous: that unit COULD have
-flown.
+measured to succeed (the lane start and lane start + 2).
 
 `click_widget`'s `match` only matches TextButton captions; the up/down
 buttons are caption-less `BattlescapeButton`s (`BattlescapeState.cpp:155-156`)
@@ -58,7 +58,6 @@ ARMOR = "STR_FLYING_SUIT_UC"
 SEAT_COUNT = 2
 COOP_SEAT_0 = 0
 COOP_SEAT_1 = 1
-REFUSAL_TEXT = "Only the host can move a unit between levels"
 
 
 def resolve_up_down_nth(gc):
@@ -94,6 +93,44 @@ def unit_snapshot(gc, uid):
     u = next((uu for uu in battle_state(gc)["units"] if uu["id"] == uid), None)
     assert u is not None, f"{gc.name}: unit {uid} not found in battle_state"
     return (u["x"], u["y"], u["z"], u["tu"])
+
+
+def unit_kneeled(gc, uid):
+    u = next((uu for uu in battle_state(gc)["units"] if uu["id"] == uid), None)
+    assert u is not None, f"{gc.name}: unit {uid} not found in battle_state"
+    return u["kneeled"]
+
+
+def assert_walk_streamed(host, client, prev_action_id, what):
+    """The newest walk is a NEW one on the host, the client recorded the same
+    actionId, and every walk_step ev the client applied for it carries `h`."""
+    lw_h = event_state(host).get("lastWalk")
+    lw_c = event_state(client).get("lastWalk")
+    assert lw_h and lw_h.get("actionId") != prev_action_id, (
+        f"{what}: the host started no new walk - lastWalk={lw_h}, "
+        f"previous actionId={prev_action_id}")
+    assert lw_c and lw_c.get("actionId") == lw_h.get("actionId"), (
+        f"{what}: lastWalk actionId differs - host={lw_h} client={lw_c}")
+    step_evs = action_events(client, lw_h.get("actionId"))
+    walk_step_evs = [e for e in step_evs if e.get("kind") == "walk_step"]
+    assert walk_step_evs, (
+        f"{what}: no walk_step ev in the client's event_log for actionId "
+        f"{lw_h.get('actionId')}: {[e.get('kind') for e in step_evs]}")
+    without_h = [e for e in walk_step_evs if not e.get("h")]
+    assert not without_h, f"{what}: walk_step ev(s) without h: {without_h}"
+    print(f"[{what}] lastWalk host={lw_h} client={lw_c}; {len(walk_step_evs)} "
+          f"walk_step ev(s), ALL carry h")
+    return lw_h.get("actionId")
+
+
+def client_press_and_settle(host, client, nth, prev_action_id):
+    """Presses the client's up or down button and waits until the host has
+    run the resulting walk and the client has applied all of it."""
+    press = client.cmd({"cmd": "click_widget", "nth": nth})
+    assert press.get("ok"), f"CLIENT leg: click_widget nth={nth} failed: {press}"
+    session.wait_walk_settled(host, client, prev_action_id)
+    session.wait_host_idle(host, client, timeout=30)
+    session.settle_reveal(host, client)
 
 
 def run():
@@ -210,53 +247,69 @@ def run():
             f"CLIENT leg: selectedId is not {client_leg_id}: "
             f"{battle_state(client).get('selectedId')}")
 
+        # Kneel first: the host's walk must stand the unit up before it flies,
+        # and the client must not stand it up on its own copy.
+        client.ok({"cmd": "battle_intent", "kind": "kneel", "actor": client_leg_id,
+                   "kneel": True})
+        client.wait_for(
+            f"CLIENT leg unit {client_leg_id} kneeled on both machines",
+            lambda: (unit_kneeled(host, client_leg_id) is True
+                     and unit_kneeled(client, client_leg_id) is True) or None,
+            timeout=30)
+        session.wait_host_idle(host, client, timeout=30)
+
         before_client = unit_snapshot(client, client_leg_id)
         before_host_view = unit_snapshot(host, client_leg_id)
-        before_lw_h = event_state(host).get("lastWalk")
-        before_lw_c = event_state(client).get("lastWalk")
-        before_desync_h = event_state(host).get("desyncSeen")
-        before_desync_c = event_state(client).get("desyncSeen")
-        before_banner = battle_state(client).get("coopWaitText")
-        print(f"[CLIENT leg] BEFORE: client={before_client} host_view={before_host_view} "
-              f"lastWalk host={before_lw_h} client={before_lw_c} "
-              f"desyncSeen host={before_desync_h} client={before_desync_c} "
-              f"coopWaitText={before_banner!r}")
+        assert before_client == before_host_view, (
+            f"CLIENT leg: the machines disagree before the press - "
+            f"client={before_client} host={before_host_view}")
+        prev_walk = session.walk_action_id(host)
+        print(f"[CLIENT leg] BEFORE: {before_client} kneeled, lastWalk actionId={prev_walk}")
 
-        up_nth_c, _down_nth_c = resolve_up_down_nth(client)
-        press = client.cmd({"cmd": "click_widget", "nth": up_nth_c})
-        assert press.get("ok"), f"CLIENT leg: click_widget UP (nth={up_nth_c}) failed: {press}"
+        # ---- CLIENT UP ----
+        up_nth_c, down_nth_c = resolve_up_down_nth(client)
+        client_press_and_settle(host, client, up_nth_c, prev_walk)
 
-        after_banner = battle_state(client).get("coopWaitText")
-        assert after_banner != before_banner and after_banner == REFUSAL_TEXT, (
-            f"CLIENT leg: coopWaitText did not change to the exact "
-            f"{REFUSAL_TEXT!r} - before={before_banner!r} after={after_banner!r}")
-        print(f"[CLIENT leg] banner BEFORE={before_banner!r} -> AFTER={after_banner!r} "
-              "(the refused up press)")
+        after_up_host = unit_snapshot(host, client_leg_id)
+        after_up_client = unit_snapshot(client, client_leg_id)
+        assert after_up_host[:3] == (before_host_view[0], before_host_view[1],
+                                     before_host_view[2] + 1), (
+            f"CLIENT leg UP: host did not move the unit straight up one level - "
+            f"before={before_host_view} after={after_up_host}")
+        assert after_up_client == after_up_host, (
+            f"CLIENT leg UP: the client's copy does not agree on (x,y,z,tu) - "
+            f"host={after_up_host} client={after_up_client}")
+        assert after_up_host[3] < before_host_view[3], (
+            f"CLIENT leg UP: TU did not drop - before={before_host_view} "
+            f"after={after_up_host}")
+        for gc in (host, client):
+            assert unit_kneeled(gc, client_leg_id) is False, (
+                f"CLIENT leg UP: {gc.name} still shows unit {client_leg_id} kneeled")
+        up_walk = assert_walk_streamed(host, client, prev_walk, "CLIENT leg UP")
+        desync_h = event_state(host).get("desyncSeen")
+        desync_c = event_state(client).get("desyncSeen")
+        assert desync_h is False and desync_c is False, (
+            f"CLIENT leg UP: desyncSeen is not False on both machines: "
+            f"host={desync_h} client={desync_c}")
+        assert_hash_clean(host, client, full=True, what="CLIENT leg after the up press")
+        print(f"[CLIENT leg UP] PASS: stood up, z {before_host_view[2]} -> "
+              f"{after_up_host[2]}, client agrees, all buckets EQUAL")
 
-        after_client = unit_snapshot(client, client_leg_id)
-        after_host_view = unit_snapshot(host, client_leg_id)
-        assert after_client == before_client, (
-            f"CLIENT leg: the refused press MOVED the unit on the client - "
-            f"before={before_client} after={after_client}")
-        assert after_host_view == before_host_view, (
-            f"CLIENT leg: the refused press MOVED the unit on the host's view - "
-            f"before={before_host_view} after={after_host_view}")
-        after_lw_h = event_state(host).get("lastWalk")
-        after_lw_c = event_state(client).get("lastWalk")
-        assert after_lw_h == before_lw_h, (
-            f"CLIENT leg: host event_state.lastWalk CHANGED: {before_lw_h} -> {after_lw_h}")
-        assert after_lw_c == before_lw_c, (
-            f"CLIENT leg: client event_state.lastWalk CHANGED: {before_lw_c} -> {after_lw_c}")
-        after_desync_h = event_state(host).get("desyncSeen")
-        after_desync_c = event_state(client).get("desyncSeen")
-        assert after_desync_h is False and after_desync_c is False, (
-            f"CLIENT leg: desyncSeen is not False on both machines: "
-            f"host={after_desync_h} client={after_desync_c}")
-        assert_hash_clean(host, client, full=True,
-                          what="CLIENT leg after the refused client up press")
-        print(f"[CLIENT leg] PASS: mints nothing - position/TU unchanged on both "
-              f"machines (z stayed {before_client[2]}), lastWalk unchanged, "
-              "desyncSeen False, all buckets EQUAL")
+        # ---- CLIENT DOWN ----
+        client_press_and_settle(host, client, down_nth_c, up_walk)
+
+        after_down_host = unit_snapshot(host, client_leg_id)
+        after_down_client = unit_snapshot(client, client_leg_id)
+        assert after_down_host[:3] == before_host_view[:3], (
+            f"CLIENT leg DOWN: host did not return the unit to "
+            f"{before_host_view[:3]}: {after_down_host}")
+        assert after_down_client == after_down_host, (
+            f"CLIENT leg DOWN: the client's copy does not agree on (x,y,z,tu) - "
+            f"host={after_down_host} client={after_down_client}")
+        assert_walk_streamed(host, client, up_walk, "CLIENT leg DOWN")
+        assert_hash_clean(host, client, full=True, what="CLIENT leg after the down press")
+        print(f"[CLIENT leg DOWN] PASS: z {after_up_host[2]} -> {after_down_host[2]} "
+              f"(back to {before_host_view[2]}), all buckets EQUAL")
 
         # ================= HOST LEG =================
         r = host.cmd({"cmd": "battle_action", "action": "select", "unit": host_leg_id})

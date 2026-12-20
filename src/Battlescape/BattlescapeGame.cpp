@@ -633,7 +633,7 @@ void BattlescapeGame::endTurn()
 				if (!tile && unit && item->getFuseTimer() != -1 && !_allEnemiesNeutralized)
 				{
 					int explodeAnyway = rule->getExplodeInventory(getMod());
-					if (explodeAnyway >= 2 || (explodeAnyway == 1 && item->getSlot()->getType() != INV_HAND))
+					if (explodeAnyway >= 2 || (explodeAnyway == 1 && item->getSlot() && item->getSlot()->getType() != INV_HAND))
 					{
 						tile = unit->getTile();
 					}
@@ -920,6 +920,10 @@ void BattlescapeGame::checkForCasualties(const RuleDamageType *damageType, Battl
 						if (!victim->isCosmetic())
 						{
 							bu->getStatistics()->kills.push_back(new BattleUnitKills(killStat));
+							if (killStat.status == STATUS_DEAD)
+							{
+								bu->addKillCount();
+							}
 							if (victim->getFaction() == FACTION_HOSTILE)
 							{
 								bu->getStatistics()->slaveKills++;
@@ -1995,6 +1999,11 @@ void BattlescapeGame::primaryAction(Position pos)
 			return;
 		}
 
+		if (_currentAction.type != BA_THROW && _currentAction.weapon && _currentAction.weapon->getRules()->isOutOfRange(_currentAction.actor->distance3dToPositionSq(pos)))
+		{
+			_parentState->warning("STR_OUT_OF_RANGE");
+			return;
+		}
 		if (_currentAction.type == BA_LAUNCH)
 		{
 			int maxWaypoints = _currentAction.weapon->getCurrentWaypoints();
@@ -2360,6 +2369,7 @@ void BattlescapeGame::secondaryAction(Position pos)
 	BattleUnit* selected = _save->getSelectedUnit();
 	if (!coopMayCommand(selected, _save))
 	{
+		coopRefuseIfReadied(selected, _save); // coop: the "press END TURN again" text while readied
 		return;
 	}
 
@@ -2505,6 +2515,17 @@ void BattlescapeGame::moveUpDown(BattleUnit *unit, int dir)
 	{
 		_currentAction.target.z--;
 	}
+	// A co-op CLIENT sends the level change as a walk order to the tile above or
+	// below, the order a map click on that tile sends, and changes nothing
+	// locally: the order builder plans its own route, and the host's walk stands
+	// a kneeling unit up first, as it does for any walk. coopInterceptWalkConfirm()
+	// returns true on a client whether or not the order went out, so a client
+	// never reaches the local kneel or walk below.
+	if (isCoopBattle() && !coopBattleAuthority().hostSim)
+	{
+		coopInterceptWalkConfirm(unit, _currentAction.target, false, false, false, false, _save);
+		return;
+	}
 	getMap()->setCursorType(CT_NONE);
 	_parentState->getGame()->getCursor()->setVisible(false);
 	if (_save->getSelectedUnit()->isKneeled())
@@ -2512,12 +2533,9 @@ void BattlescapeGame::moveUpDown(BattleUnit *unit, int dir)
 		kneel(_save->getSelectedUnit());
 	}
 	_save->getPathfinding()->calculate(_currentAction.actor, _currentAction.target, _currentAction.getMoveType());
-	// Host-origin level changes stream like any other
-	// walk. A client never reaches here (the two buttons refuse above), and if
-	// it ever did this returns true and consumes the click - a client never
-	// runs the walk either way. Same 7-parameter call as the walk-confirm arm above
-	// (CoopArbiter.h), with the movement modifiers false: a level change is a
-	// plain walk.
+	// Host-origin level changes stream like any other walk. Same 7-parameter
+	// call as the walk-confirm arm above (CoopArbiter.h), with the movement
+	// modifiers false: a level change is a plain walk.
 	if (coopInterceptWalkConfirm(_currentAction.actor, _currentAction.target,
 		false, false, false, false, _save))
 	{
@@ -2923,35 +2941,35 @@ void BattlescapeGame::tallySummonedVIPs()
 		{
 			if (unit->getStatus() == STATUS_DEAD)
 			{
-				_save->addLostVIP(unit->getValue());
+				_save->addLostVIP(unit->getValueVIP());
 			}
 			else if (escapeType == ESCAPE_EXIT)
 			{
 				if (unit->isInExitArea(END_POINT))
-					_save->addSavedVIP(unit->getValue());
+					_save->addSavedVIP(unit->getValueVIP());
 				else
-					_save->addLostVIP(unit->getValue());
+					_save->addLostVIP(unit->getValueVIP());
 			}
 			else if (escapeType == ESCAPE_ENTRY)
 			{
 				if (unit->isInExitArea(START_POINT))
-					_save->addSavedVIP(unit->getValue());
+					_save->addSavedVIP(unit->getValueVIP());
 				else
-					_save->addLostVIP(unit->getValue());
+					_save->addLostVIP(unit->getValueVIP());
 			}
 			else if (escapeType == ESCAPE_EITHER)
 			{
 				if (unit->isInExitArea(START_POINT) || unit->isInExitArea(END_POINT))
-					_save->addSavedVIP(unit->getValue());
+					_save->addSavedVIP(unit->getValueVIP());
 				else
-					_save->addLostVIP(unit->getValue());
+					_save->addLostVIP(unit->getValueVIP());
 			}
 			else //if (escapeType == ESCAPE_NONE)
 			{
 				if (unit->isInExitArea(START_POINT))
-					_save->addSavedVIP(unit->getValue()); // waiting in craft, saved even if aborted
+					_save->addSavedVIP(unit->getValueVIP()); // waiting in craft, saved even if aborted
 				else
-					_save->addWaitingOutsideVIP(unit->getValue()); // waiting outside, lost if aborted
+					_save->addWaitingOutsideVIP(unit->getValueVIP()); // waiting outside, lost if aborted
 			}
 		}
 	}
@@ -3805,7 +3823,7 @@ void BattlescapeGame::autoEndBattle()
 		if (end)
 		{
 			_save->setSelectedUnit(0);
-			cancelCurrentAction(true);
+			cancelAllActions();
 			requestEndTurn(askForConfirmation);
 		}
 	}

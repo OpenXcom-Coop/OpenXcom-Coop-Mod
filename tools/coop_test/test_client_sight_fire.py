@@ -4,12 +4,12 @@ off-turn view follows vanilla, and an alien no X-COM soldier sees stays hidden.
 
 Vanilla refreshes sight right after a blast's light (TileEngine::explode: calculateFOV(centre, radius + 1), which
 re-checks each viewer's units inside its angle through the blast circle). The second player's machine recomputes the
-same light (applyDelta step (8a)) and then refreshes sight over the box of the changed tiles + 1, which stands in for
-the blast's centre and radius + 1 (connectionTCP.cpp coopClientEventSight).
+same light (applyDelta step (8a)) and computes no sight: the host ships each changed seen-unit list and `visible` flag
+in the delta of the event that changed it (connectionTCP.cpp diffSight, applyDelta).
 
-Fixture facts (equal in two boots): after the blast the host's V sees A; a client without the refresh does not. V_N
-is the first tile of the fixture search that keeps A_N inside V's sight angle through the blast circle (vanilla's
-refresh re-checks only the units inside it) and has a line of sight to A.
+Fixture facts (equal in two boots): after the blast the host's V sees A; a client that neither computes sight nor
+receives the host's does not. V_N is the first tile of the fixture search that keeps A_N inside V's sight angle through
+the blast circle (vanilla's refresh re-checks only the units inside it) and has a line of sight to A.
 
 ONE classic co-op NIGHT boot (lobby key 46642, user dirs client_sight_fire_host / client_sight_fire_client):
 test_client_alien_sight's boot (copied) with test_light_scope's write_night_cfg (darkness 15) in the host's user dir
@@ -30,7 +30,8 @@ T_F facing T_DIR + light_recompute; host set_seed SEED_FIRE; host battle_fire {u
   fire_reveal-list    list(client, V) equal to list(host, V).
   fire_reveal-common  hash_now full (every bucket EQUAL); event_state.desyncSeen false on both; 0 new crash files.
 "vis(gc)" = A's battle_state units[].visible; "list(gc, U)" = U's units[].visibleUnits.
-A client without the blast refresh fails fire_reveal-list; every other cell passes. With it, every cell passes.
+A client that neither computes sight nor receives the host's fails fire_reveal-list; every other cell passes. With the
+host's sight, every cell passes.
 
 One "EVIDENCE fire_reveal:" line, one PASS / FAIL line per cell, "ROW fire_reveal: PASS|FAIL". A bring-up failure
 prints ONE "CAPTURE boot:" line and fails every cell "boot". No skip, no second boot, no other fixture; exit 0 only

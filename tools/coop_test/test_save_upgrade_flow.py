@@ -8,7 +8,7 @@ pair from it (strip the modern co-op fields; decode the embedded client blob int
 a standalone client .sav). Then:
 
   Gate  : load the un-upgraded DUAL host through the real LoadGameState. The
-          schema gate (PRD 4) must intercept it - the SaveUpgradeDialogState is
+          schema gate must intercept it - the SaveUpgradeDialogState is
           pushed and it must NOT load as a solo geoscape. Asserted via the
           TestServer state-stack dump (get_state); the real button-driven dialog
           interaction is not scripted from the harness (see report / un-verified).

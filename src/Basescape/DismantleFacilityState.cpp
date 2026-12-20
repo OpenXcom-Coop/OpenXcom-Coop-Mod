@@ -130,7 +130,7 @@ DismantleFacilityState::~DismantleFacilityState()
  */
 void DismantleFacilityState::btnOkClick(Action *)
 {
-	// PRD-J07 SHARED: shared world is host-authoritative. Emit a fac_dismantle
+	// SHARED: shared world is host-authoritative. Emit a fac_dismantle
 	// shared_cmd (keyed by the facility's grid position) and mutate NOTHING locally;
 	// the host re-validates (facility exists, not in use per vanilla), applies the
 	// refund + removal (or removes the whole base if this is the access lift), and

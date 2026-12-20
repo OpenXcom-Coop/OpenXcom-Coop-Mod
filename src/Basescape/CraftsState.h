@@ -46,7 +46,7 @@ private:
 	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
 	std::vector<int> _displayedCrew;
 
-	/// PRD-J10: live refresh. A list view holds no pending user input, so it
+	/// Live refresh. A list view holds no pending user input, so it
 	/// rebuilds SILENTLY in place (no pop-and-push, no banner) and takes day_tick
 	/// too - the progress columns it draws are exactly what day_tick carries.
 	SharedEcon::ScreenRefresh _sharedRefresh;
@@ -59,7 +59,7 @@ public:
 	~CraftsState();
 	/// Updates the craft info.
 	void init() override;
-	/// Applies a pending PRD-J10 live refresh.
+	/// Applies a pending live refresh.
 	void think() override;
 	/// Handler for clicking the OK button.
 	void btnOkClick(Action *action);

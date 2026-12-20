@@ -387,10 +387,10 @@ void SellState::init()
 
 	touchComponentsRefresh();
 
-	// PRD-J10: rows, sell values, stock and funds are all constructor snapshots -
+	// Rows, sell values, stock and funds are all constructor snapshots -
 	// rebuild when a peer's shared_apply moves this base. The post-battle
 	// (debriefing) variant is excluded: it belongs to DebriefingState's lifecycle
-	// and the J09 world restream heals it wholesale.
+	// and the post-battle world restream heals it wholesale.
 	// coop: in SHARED page 3 refreshes too - the rebuild re-reads the debriefing's counts.
 	if (!_debriefingState || _game->getCoopMod()->isSharedCampaign())
 	{
@@ -407,7 +407,7 @@ void SellState::think()
 	State::think();
 
 	if (SharedEcon::sellScreenShouldClose(_game, _base, _debriefingState != 0, _origin == OPT_BATTLESCAPE)) { _game->popState(); return; } // coop: answered / solved
-	// PRD-J10: same pop-and-rebuild the _reset path above already uses (this screen
+	// Same pop-and-rebuild the _reset path above already uses (this screen
 	// treats "construct again" as its refresh).
 	if (_sharedRefresh.consume())
 	{
@@ -682,7 +682,7 @@ void SellState::updateList()
  */
 void SellState::btnOkClick(Action *)
 {
-	// COOP SHARED (PRD-J05): a SHARED campaign is one host-authoritative world.
+	// COOP SHARED: a SHARED campaign is one host-authoritative world.
 	// Route the whole sell through the "sell" shared_cmd and mutate NOTHING
 	// locally - funds and stores are settled by the host and arrive via
 	// shared_apply. The command is atomic (host re-prices + re-checks quantities;
@@ -972,7 +972,7 @@ void SellState::btnCancelClick(Action *)
 }
 
 /**
- * Test-harness hook (PRD-J05): sell <count> of ITEM <itemType> through the real
+ * Test-harness hook: sell <count> of ITEM <itemType> through the real
  * OK path. Sets the matching row's amount, keeps the running total consistent
  * (harmless for the SHARED branch, which reprices host-side), and calls
  * btnOkClick - which pops this state. Returns false if no sellable ITEM row

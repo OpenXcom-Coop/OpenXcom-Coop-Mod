@@ -137,6 +137,7 @@
 #include "../Mod/AlienDeployment.h"
 #include "../Mod/AlienRace.h"
 #include "../Mod/RuleInterface.h"
+#include "../Mod/RuleSoldier.h"
 #include "../Mod/RuleVideo.h"
 #include "../Mod/Texture.h"
 #include "../fmath.h"
@@ -148,6 +149,10 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopPlayerText.h"
+#include "../CoopMod/CoopGeoCursorLayer.h"
+#include "../CoopMod/CoopSharedStart.h"
+#include "../CoopMod/CoopSiteWatchState.h"
 #include "../Savegame/CraftWeapon.h"
 #include "../Savegame/MissionStatistics.h"
 #include "../Mod/RuleCraftWeapon.h"
@@ -422,17 +427,17 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	//  - the toolbar button (Intercept/Bases/Graphs/Ufopaedia/Options/Funding)
 	//    they have navigated into. Two allies on the same button -> "++", etc.
 	// Colour/contrast are (re)applied every think() in updatePeerSpeedIndicators():
-	// "red" (blockOffset(15)+5, high contrast) for an active ally, yellow for a busy
-	// one. Added last so they draw on top of the buttons.
+	// the ally's player colour for an active ally, yellow for a busy one. Added last
+	// so they draw on top of the buttons.
 	TextButton* speedButtons[6] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
 	TextButton* screenButtons[6] = { _btnIntercept, _btnBases, _btnGraphs, _btnUfopaedia, _btnOptions, _btnFunding };
 	for (int i = 0; i < 6; ++i)
 	{
-		_peerSpeedMarker[i] = new Text(speedButtons[i]->getWidth() - 2, 9, speedButtons[i]->getX(), speedButtons[i]->getY());
-		_peerScreenMarker[i] = new Text(screenButtons[i]->getWidth() - 2, 9, screenButtons[i]->getX(), screenButtons[i]->getY());
+		_peerSpeedMarker[i] = new CoopPlayerText(speedButtons[i]->getWidth() - 2, 9, speedButtons[i]->getX(), speedButtons[i]->getY());
+		_peerScreenMarker[i] = new CoopPlayerText(screenButtons[i]->getWidth() - 2, 9, screenButtons[i]->getX(), screenButtons[i]->getY());
 
-		Text* markers[2] = { _peerSpeedMarker[i], _peerScreenMarker[i] };
-		for (Text* m : markers)
+		CoopPlayerText* markers[2] = { _peerSpeedMarker[i], _peerScreenMarker[i] };
+		for (CoopPlayerText* m : markers)
 		{
 			add(m, "text", "geoscape");
 			m->setSmall();
@@ -564,6 +569,11 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 		_cbxCountry->setVisible(false);
 		_cbxCountry->onChange((ActionHandler)&GeoscapeState::cbxCountryChange);
 	}
+
+	// coop: the partners' geoscape cursors over the whole screen, added last so they draw over the globe and the side
+	// panel; the base-site and destination picks show it under them, and pop-ups cover it
+	_partnerCursors = new CoopGeoCursorLayer(_game, this, _globe, _sidebar, screenWidth, screenHeight);
+	add(_partnerCursors);
 
 	timeDisplay();
 }
@@ -972,7 +982,7 @@ void GeoscapeState::handle(Action *action)
 			else if (action->getDetails()->key.keysym.sym == Options::keyQuickLoad)
 			{
 				// coop: no local load during a live session (client has no local
-				// saves; host mid-session load would fork the world - C7/PRD-08).
+				// saves; host mid-session load would fork the world).
 				if (_game->getCoopMod()->localLoadsAllowed())
 				{
 					popup(new LoadGameState(OPT_GEOSCAPE, SAVE_QUICK, _palette));
@@ -1120,7 +1130,7 @@ void GeoscapeState::init()
 	if ((_game->getCoopMod()->getHost() == true || _game->getCoopMod()->getCoopStatic() == false) && _game->getCoopMod()->coopMissionEnd == true)
 	{
 
-		// PRD-J09: SEPARATE two-world soldier split. In SHARED the roster is shared
+		// SEPARATE two-world soldier split. In SHARED the roster is shared
 		// (client-owned soldiers carry _coop=1 but are legitimate members of the
 		// single world), so this "delete the other player's battle copies" loop
 		// must NOT run - it would erase them. The bare if guards the whole for.
@@ -1170,12 +1180,12 @@ void GeoscapeState::init()
 
 		}
 
-		// PRD-J09: SHARED single-world post-battle merge (the sledgehammer). Both
+		// SHARED single-world post-battle merge (the sledgehammer). Both
 		// machines ran the lockstep battle + debriefing on the shared world, so the
 		// HOST now holds the authoritative post-battle world (funds, recovered items,
 		// casualties gone from the roster, wounds set). Restream it whole so the
 		// replica is byte-identical and the frozen-replica relationship resumes -
-		// same bootstrap channel as J02 (streamSharedWorldToClient -> resume-blob
+		// same bootstrap channel as campaign start (streamSharedWorldToClient -> resume-blob
 		// streamer -> MAP_RESULT_LOAD_PROGRESS -> LoadGameState).
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _game->getCoopMod()->getServerOwner() == true
 			&& !_game->getCoopMod()->coopTakePostBattleWorldSent()) // coop: skipped once the post-battle world went out at the debriefing
@@ -1195,7 +1205,7 @@ void GeoscapeState::init()
 
 	}
 
-	// PRD-J09: SHARED client post-battle. It does NOT run the SEPARATE two-world
+	// SHARED client post-battle. It does NOT run the SEPARATE two-world
 	// blob dance (reload its own geoscape snapshot + merge soldier deltas); it
 	// keeps its lockstep post-battle world and waits for the host's authoritative
 	// world restream (dispatched from the host block above) to reload it whole.
@@ -1403,7 +1413,7 @@ void GeoscapeState::init()
 
 		_game->getCoopMod()->setPlayerTurn(0);
 
-		// PRD-J02: coopFunds is the SEPARATE peer-funds mirror. In SHARED every
+		// coopFunds is the SEPARATE peer-funds mirror. In SHARED every
 		// player runs the one authoritative world (each replica applies the same
 		// deterministic start-of-game maintenance below), so this override would
 		// clobber the replica's funds back to a pre-deduction mirror value. Fence.
@@ -1416,7 +1426,7 @@ void GeoscapeState::init()
 
 		}
 	
-		// PRD-J02: baseRequest is SEPARATE mirror machinery (asks the peer to
+		// baseRequest is SEPARATE mirror machinery (asks the peer to
 		// send its base markers so we can build _coopIcon mirror bases). SHARED
 		// has one shared world - suppress it. It is also unsafe to send here at
 		// SHARED campaign start: the replica has no SavedGame yet and the handler
@@ -1448,7 +1458,7 @@ void GeoscapeState::init()
 	// SHARED host is asked twice, as solo and every other co-op host.
 	const bool coopSharedStartHoldInit = _game->getSavedGame()->getMonthsPassed() == -1 && !_game->getSavedGame()->getBases()->empty()
 		&& !_game->getSavedGame()->getBases()->front()->getName().empty() && _game->getCoopMod()->isSharedCampaign()
-		&& _game->getCoopMod()->getServerOwner() && connectionTCP::session.lobbyMode == 1;
+		&& _game->getCoopMod()->getServerOwner() && CoopSharedStart::firstMonthInSession(_game);
 	if (_game->getSavedGame()->isIronman() && _game->getSavedGame()->getName().empty()
 		&& _game->getCoopMod()->localSavesAllowed() && !coopSharedStartHoldInit)
 	{
@@ -1478,7 +1488,10 @@ void GeoscapeState::init()
 		// as long as there's a base
 		!_game->getSavedGame()->getBases()->empty() &&
 		// and it has a name (THIS prevents it from running prior to the base being placed.)
-		!_game->getSavedGame()->getBases()->front()->getName().empty())
+		!_game->getSavedGame()->getBases()->front()->getName().empty() &&
+		// coop: the second player of a Shared campaign holds the host's world from before its first month (it joined
+		// again while the host builds the base): only the host's finished world brings the first month
+		!CoopSharedStart::watchSitePick(_game))
 	{
 		_game->getSavedGame()->addMonth();
 		_game->getSavedGame()->increaseDaysPassed();
@@ -1545,7 +1558,7 @@ void GeoscapeState::init()
 			}
 		}
 
-		// PRD-J02: host-authoritative campaign start. The host's world is now
+		// Host-authoritative campaign start. The host's world is now
 		// fully initialized (month advanced, start-of-game maintenance charged),
 		// so serialize it and stream it to the waiting client as its replica.
 		// Streaming HERE (not at base naming) means the replica adopts the SETTLED
@@ -1554,17 +1567,29 @@ void GeoscapeState::init()
 		// COOP_DLG_WAIT_PLAYERS until the client acks. Separate already showed its
 		// one WAIT_BASES/BEGIN gate, so its adopted-world ack releases the client
 		// automatically instead of showing a second wait/ready dialog to the host.
+		// coop: a Shared campaign resumed from its START CAMPAIGN save gets here once its first base is placed, too.
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 			&& _game->getCoopMod()->getServerOwner()
-			&& connectionTCP::session.lobbyMode == 1)
+			&& CoopSharedStart::firstMonthInSession(_game))
 		{
 			connectionTCP::session.resumeAck = false;
-			_game->getCoopMod()->streamSharedWorldToClient();
+			// coop: a Shared world streamed at START CAMPAIGN may still be on its way: this one follows it
+			if (!CoopSharedStart::holdFinishedWorld(_game))
+			{
+				_game->getCoopMod()->streamSharedWorldToClient();
+			}
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
 		}
+	}
+
+	// coop: the second player of a new Shared campaign holds the host's world before its first month: it watches the
+	// host place, name and build the first base on this globe
+	if (CoopSharedStart::watchSitePick(_game) && dynamic_cast<GeoscapeState*>(_game->getStates().back()) == this)
+	{
+		_game->pushState(new CoopSiteWatchState(_globe));
 	}
 }
 
@@ -1655,7 +1680,7 @@ void GeoscapeState::think()
 						// time1Day applies a local one - the getOneFree bonus and the topic,
 						// each with its lookup, then the vanilla side effects (obsolete
 						// projects removed, spawned events, counters) - except spawned items,
-						// which go only to the player who did the research (owner ruling).
+						// which go only to the player who did the research.
 						// The article to offer depends on what THIS player already knew,
 						// as in time1Day.
 						Mod* mod = _game->getMod();
@@ -1663,8 +1688,8 @@ void GeoscapeState::think()
 						Base* ownBase = coopResearchBase; // coop: the topics are learned at an own base
 						RuleResearch* bonus = bonus_name.empty() ? nullptr : mod->getResearch(bonus_name);
 
-						const std::string& articleTopic = research->getLookup().empty() ? research->getName() : research->getLookup();
-						const RuleResearch* newResearch = save->isResearched(articleTopic, false) ? nullptr : research;
+						const std::string& articleTopic = !research->getLookup() ? research->getName() : research->getLookup()->getName();
+						const RuleResearch* newResearch = save->isResearchedByName(articleTopic, false) ? nullptr : research;
 
 						bool learnedSomething = false;
 						auto discover = [&](const RuleResearch* r)
@@ -1678,12 +1703,12 @@ void GeoscapeState::think()
 						if (bonus)
 						{
 							discover(bonus);
-							if (!bonus->getLookup().empty())
-								discover(mod->getResearch(bonus->getLookup(), true));
+							if (bonus->getLookup())
+								discover(bonus->getLookup());
 						}
 						discover(research);
-						if (!research->getLookup().empty())
-							discover(mod->getResearch(research->getLookup(), true));
+						if (research->getLookup())
+							discover(research->getLookup());
 
 						std::vector<const RuleResearch*> topicsToCheck = { research };
 						if (bonus)
@@ -1745,7 +1770,7 @@ void GeoscapeState::think()
 			if (_game->getCoopMod()->isSharedReplica())
 			{
 				auto* coop = _game->getCoopMod();
-				std::unordered_set<int> live;
+				std::set<std::pair<std::string, int>> live; // marker name + id
 				bool valid = false;
 				{
 					std::lock_guard<std::mutex> lk(coop->sharedLiveSiteIdsMutex);
@@ -1757,7 +1782,7 @@ void GeoscapeState::think()
 					auto* sites = _game->getSavedGame()->getMissionSites();
 					for (auto it = sites->begin(); it != sites->end(); )
 					{
-						if (live.find((*it)->getId()) == live.end())
+						if (live.find({ (*it)->getType(), (*it)->getId() }) == live.end())
 						{
 							delete *it;
 							it = sites->erase(it);
@@ -1791,12 +1816,18 @@ void GeoscapeState::think()
 			if (_game->getCoopMod()->show_coop_mission_popup != -1)
 			{
 				// issue #78: match the EXACT site the peer detected (SHARED shares
-				// real ids), instead of popping the first detected site.
+				// real ids), instead of popping the first detected site. Ids are
+				// counted per marker name, so the marker name is matched too.
 				int wantedId = _game->getCoopMod()->show_coop_mission_popup;
+				std::string wantedType;
+				{
+					std::lock_guard<std::mutex> lk(_game->getCoopMod()->sharedLiveSiteIdsMutex);
+					wantedType = _game->getCoopMod()->show_coop_mission_popup_type;
+				}
 				MissionSite* match = nullptr;
 				for (auto &site : *_game->getSavedGame()->getMissionSites())
 				{
-					if (site->getId() == wantedId) { match = site; break; }
+					if (site->getId() == wantedId && site->getType() == wantedType) { match = site; break; }
 				}
 				if (match)
 				{
@@ -2157,7 +2188,7 @@ void GeoscapeState::think()
 
 			// send — full-state positional snapshot via the conflation slot
 			// (last-write-wins; never FIFO-queued, so it can't overflow g_txQ).
-			// PRD-J02: this is the SEPARATE-only peer economy/craft mirror. In
+			// This is the SEPARATE-only peer economy/craft mirror. In
 			// SHARED every player already holds the authoritative world, so the
 			// mirror snapshot is suppressed (the receiver fences it too).
 			if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
@@ -2209,9 +2240,23 @@ void GeoscapeState::think()
 						jc["fuel"] = craft->getFuel();
 						jc["damage"] = craft->getDamage();
 						jc["shield"] = craft->getShield();
+						// Each weapon slot's ammo and rearming flag: the host's hourly rearm loads them. Replicas
+						// show them, and refund the loaded clips from them when a weapon comes off the craft.
+						Json::Value jweapons(Json::arrayValue);
+						for (auto* cw : *craft->getWeapons())
+						{
+							Json::Value jw;
+							jw["rule"] = cw ? cw->getRules()->getType() : std::string();
+							jw["ammo"] = cw ? cw->getAmmo() : 0;
+							jw["rearming"] = cw && cw->isRearming();
+							jweapons.append(jw);
+						}
+						jc["weapons"] = jweapons;
+						// The destination only the host's sim changes (a dogfight's return to base, an arrival).
+						jc["dest"] = SharedEcon::craftDestJson(_game, craft);
 						// Separate: the airborne status as a text node. The replica holds no
-						// destination, dogfight or fuel simulation to derive it from, and
-						// renders it in its own language.
+						// dogfight or fuel simulation to derive it from, and renders it in its
+						// own language.
 						if (separateWorld)
 							jc["geoStatusText"] = SharedEcon::craftStatusText(_game, craft);
 						jcrafts.append(jc);
@@ -2260,6 +2305,9 @@ void GeoscapeState::think()
 				{
 					Json::Value jm;
 					jm["id"] = site->getId();
+					// the marker name: ids are counted per marker name, so the replica
+					// matches a site by both
+					jm["type"] = site->getType();
 					jm["deployment"] = site->getDeployment()->getType();
 					jm["rules"] = site->getRules()->getType();
 					jm["race"] = site->getAlienRace();
@@ -2348,8 +2396,8 @@ void GeoscapeState::think()
 			// coop: the ticks this host's own loop has stepped, so a SEPARATE client runs exactly those, once each
 			root["ticks"] = Json::Int64(connectionTCP::_geoTicksStepped);
 
-			// PRD-J04: piggyback a lightweight world checksum (funds + base / tech /
-			// item / soldier / transfer / production counts - GAP-4) on the periodic
+			// Piggyback a lightweight world checksum (funds + base / tech /
+			// item / soldier / transfer / production counts) on the periodic
 			// time heartbeat. The replica logs a warning on mismatch; full desync
 			// repair is a world resync. Separate stamps every player's wallet and
 			// private research count instead of the host's own wallet.
@@ -2423,7 +2471,7 @@ void GeoscapeState::think()
 		if (!_dogfights.empty() || _minimizedDogfights != 0)
 		{
 			// If all dogfights are minimized rotate the globe, etc.
-			// PRD-DF02 dual-clock fix (4): on a SHARED replica the world clock is gated by
+			// Dual-clock fix: on a SHARED replica the world clock is gated by
 			// the HOST's authoritative "any non-minimized window" (_dfHostAnyOpen from
 			// df_state), NOT this machine's local minimize - so a replica un-minimizing to
 			// watch never desyncs its clock from the host. Host + solo keep the vanilla
@@ -2477,7 +2525,7 @@ void GeoscapeState::think()
 		return;
 	}
 
-	// PRD-DF01 shared/replicated SHARED dogfights. HOST: publish the membership
+	// Shared/replicated SHARED dogfights. HOST: publish the membership
 	// set (df_open) + one per-tick render frame (df_state). REPLICA: reconcile
 	// its render-only windows toward the latest df_open set (runs every think so
 	// a window opens the moment its craft + UFO are replicated).
@@ -2608,21 +2656,44 @@ void GeoscapeState::updatePeerSpeedIndicators()
 		}
 	}
 
-	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally ("red"/pink)
+	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally without a player colour ("red"/pink)
 	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
+	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
+	Uint8 allyShades[CoopPlayerColours::SHADES];
+	const bool allyColour = getPlayerShades(connectionTCP::partnerSeat(), allyShades);
+	auto active = [&](CoopPlayerText* m)
+	{
+		if (allyColour)
+		{
+			m->setPlayerShades(allyShades);
+		}
+		else
+		{
+			m->clearPlayerShades();
+			m->setColor(markerRed);
+			m->setHighContrast(true);
+		}
+	};
 
 	for (int i = 0; i < 6; ++i)
 	{
 		_peerSpeedMarker[i]->setText(std::string(speedCounts[i], '+'));
-		_peerSpeedMarker[i]->setColor(speedBusy[i] ? markerYellow : markerRed);
-		// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
-		// close to the base colour instead of jumping to the cyan palette entries that
-		// high contrast's wider shade spread lands on. Active "red" markers keep high contrast.
-		_peerSpeedMarker[i]->setHighContrast(!speedBusy[i]);
+		if (speedBusy[i])
+		{
+			// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
+			// close to the base colour instead of jumping to the cyan palette entries that
+			// high contrast's wider shade spread lands on.
+			_peerSpeedMarker[i]->clearPlayerShades();
+			_peerSpeedMarker[i]->setColor(markerYellow);
+			_peerSpeedMarker[i]->setHighContrast(false);
+		}
+		else
+		{
+			active(_peerSpeedMarker[i]);
+		}
 
 		_peerScreenMarker[i]->setText(std::string(screenCounts[i], '+'));
-		_peerScreenMarker[i]->setColor(markerRed);
-		_peerScreenMarker[i]->setHighContrast(true);
+		active(_peerScreenMarker[i]);
 	}
 }
 
@@ -2922,7 +2993,7 @@ const std::vector<Craft*>* GeoscapeState::updateActiveCrafts()
 void GeoscapeState::time5Seconds()
 {
 
-	// PRD-J04: replica simulation freeze. In SHARED only the host runs world
+	// Replica simulation freeze. In SHARED only the host runs world
 	// simulation; a replica's clock still advances (from the host "time" packet,
 	// applied in updateCoopTask) and its globe still draws, but every timeXxx
 	// handler that MUTATES world state must not run its body on a replica. The
@@ -2946,7 +3017,7 @@ void GeoscapeState::time5Seconds()
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -3232,6 +3303,7 @@ void GeoscapeState::time5Seconds()
 						}
 					}
 				}
+				_game->getSavedGame()->increaseCraftLostDogfight(); // coop: counted before hostCraftLost, which carries the new total
 				SharedEcon::hostCraftLost(_game, xbase, xcraft, h18bCrew); // coop: the replica mirrors the lost craft and its crew
 				_game->getSavedGame()->stopHuntingXcomCraft(xcraft); // craft destroyed in dogfight
 				Craft *craft = *craftIt;
@@ -3320,11 +3392,11 @@ void GeoscapeState::time5Seconds()
 					switch (u->getStatus())
 					{
 					case Ufo::FLYING:
-						// PRD-DF01 SHARED: the initiator model is gone. The host simulates
+						// SHARED: the initiator model is gone. The host simulates
 						// EVERY dogfight (it is the sole geoscape sim), so a craft that any
 						// seat commanded and that reaches a flying UFO falls straight through
 						// to the vanilla path below - the host opens its own DogfightState and
-						// df_open/df_state replicate it to every player. GAP-2 dissolves: there
+						// df_open/df_state replicate it to every player: there
 						// is no exclusive "flyer" to route to.
 						// Not more than 4 interceptions at a time... but hunter-killers are always allowed
 						if (!u->isHunterKiller() && _dogfights.size() + _dogfightsToBeStarted.size() >= 4)
@@ -3394,7 +3466,7 @@ void GeoscapeState::time5Seconds()
 								{
 									if (dogfight->isLocallyVisible())
 										popup(new DogfightErrorState(xcraft, tr("STR_UNABLE_TO_ENGAGE_DEPTH")));
-									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_DEPTH"), nullptr, xcraft->getId()); // coop
+									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_DEPTH"), nullptr, xcraft->getId(), xcraft->getRules()->getType()); // coop
 									dogfight->setMinimized(true);
 									dogfight->setWaitForAltitude(true);
 								}
@@ -3402,7 +3474,7 @@ void GeoscapeState::time5Seconds()
 								{
 									if (dogfight->isLocallyVisible())
 										popup(new DogfightErrorState(xcraft, tr("STR_UNABLE_TO_ENGAGE_AIRBORNE")));
-									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_AIRBORNE"), nullptr, xcraft->getId()); // coop
+									SharedEcon::hostAlertText(_game, "DogfightErrorState", SharedEcon::textKey("STR_UNABLE_TO_ENGAGE_AIRBORNE"), nullptr, xcraft->getId(), xcraft->getRules()->getType()); // coop
 									dogfight->setMinimized(true);
 									dogfight->setWaitForPoly(true);
 								}
@@ -3433,7 +3505,7 @@ void GeoscapeState::time5Seconds()
 								_globe->getPolygonTextureAndShade(u->getLongitude(), u->getLatitude(), &texture, &shade);
 								timerReset();
 								Texture* globeTexture = _game->getMod()->getGlobe()->getTexture(texture);
-								// PRD-J10 landing broker: if another seat commanded this craft, ASK THAT
+								// Landing broker: if another seat commanded this craft, ASK THAT
 								// SEAT instead of popping the dialog here. Battle authority does not move.
 								if (!brokerSharedLanding(xcraft, globeTexture, globeTexture, shade))
 									popup(new ConfirmLandingState(xcraft, globeTexture, globeTexture, shade));
@@ -3486,7 +3558,7 @@ void GeoscapeState::time5Seconds()
 						{
 							missionTexture = globeTexture;
 						}
-						// PRD-J10 landing broker: if another seat commanded this craft, ASK THAT
+						// Landing broker: if another seat commanded this craft, ASK THAT
 						// SEAT instead of popping the dialog here. Battle authority does not move.
 						if (!brokerSharedLanding(xcraft, missionTexture, globeTexture, shade))
 							popup(new ConfirmLandingState(xcraft, missionTexture, globeTexture, shade));
@@ -3506,7 +3578,7 @@ void GeoscapeState::time5Seconds()
 							_globe->getPolygonTextureAndShade(b->getLongitude(), b->getLatitude(), &texture, &shade);
 							timerReset();
 							Texture* globeTexture = _game->getMod()->getGlobe()->getTexture(texture);
-							// PRD-J10 landing broker: if another seat commanded this craft, ASK THAT
+							// Landing broker: if another seat commanded this craft, ASK THAT
 							// SEAT instead of popping the dialog here. Battle authority does not move.
 							if (!brokerSharedLanding(xcraft, globeTexture, globeTexture, shade))
 								popup(new ConfirmLandingState(xcraft, globeTexture, globeTexture, shade));
@@ -3614,13 +3686,13 @@ bool DetectXCOMBase::operator()(const Ufo *ufo) const
 void GeoscapeState::time10Minutes()
 {
 
-	// PRD-J04: replica simulation freeze (see time5Seconds). Fuel burn, base/HK
+	// Replica simulation freeze (see time5Seconds). Fuel burn, base/HK
 	// detection and alien-base hunt-mission generation are host-only.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -3652,8 +3724,12 @@ void GeoscapeState::time10Minutes()
 					xcraft->returnToBase();
 					if (!xcraft->getIsAutoPatrolling())
 					{
-						popup(new LowFuelState(xcraft, this));
-						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId());
+						// coop: Separate shows the notice to the craft owner only (the relay
+						// below reaches a client owner); Shared shows it on every machine.
+						if (SeparateEcon::ownsCraft(_game, xcraft))
+							popup(new LowFuelState(xcraft, this));
+						SharedEcon::hostAlert(_game, "LowFuelState", "", nullptr, xcraft->getId(), {}, {}, false,
+							Json::Value(), Json::Value(), xcraft->getRules()->getType()); // coop: id + type name the craft
 					}
 				}
 
@@ -4016,14 +4092,14 @@ bool GeoscapeState::processMissionSite(MissionSite *site)
 void GeoscapeState::time30Minutes()
 {
 
-	// PRD-J04: replica simulation freeze (see time5Seconds). Alien-mission
+	// Replica simulation freeze (see time5Seconds). Alien-mission
 	// countdowns, UFO detection, mission-site processing and geoscape events are
 	// host-only; the replica sees them via snapshots / mirrored popups.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -4087,6 +4163,9 @@ void GeoscapeState::time30Minutes()
 		}
 	}
 
+	// coop: a refuel item comes out of the stores on the host only; replicas take the change from base_upkeep
+	const Json::Value upkeepMark = SharedEcon::upkeepMark(_game);
+
 	// Handle craft maintenance and alien base detection
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
@@ -4136,6 +4215,7 @@ void GeoscapeState::time30Minutes()
 			}
 		}
 	}
+	SharedEcon::hostUpkeep(_game, upkeepMark); // coop
 
 	// can be updated by previous loop
 	auto* activeCrafts = updateActiveCrafts();
@@ -4299,7 +4379,7 @@ static void playResearchCutscene(Game* game, GeoscapeState* gs, const RuleResear
 void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 {
 	bool interrupted = false;
-	if (!ge->getRules().getInterruptResearch().empty())
+	if (ge->getRules().getInterruptResearch())
 	{
 		// Private Separate research: the event owner's research (any player's
 		// for an event without an owner).
@@ -4395,7 +4475,7 @@ void GeoscapeState::ufoDetection(Ufo* ufo, const std::vector<Craft*>* activeCraf
 			}
 			ufo->setDetected(true);
 			// don't show if player said he doesn't want to see this UFO anymore
-			if (!_game->getSavedGame()->isUfoOnIgnoreList(ufo->getId()) && ufo->getCoop() == false)
+			if (!_game->getSavedGame()->isUfoOnIgnoreList(ufo->getId()) && ufo->getCoop() == false && !ufo->getRules()->isNoAlert())
 			{
 				popup(new UfoDetectedState(ufo, this, true, ufo->getHyperDetected()));
 			}
@@ -4429,28 +4509,32 @@ void GeoscapeState::ufoDetection(Ufo* ufo, const std::vector<Craft*>* activeCraf
 void GeoscapeState::time1Hour()
 {
 
-	// PRD-J04: replica simulation freeze (see time5Seconds). Craft
+	// Replica simulation freeze (see time5Seconds). Craft
 	// repair/rearm/refuel, transfer arrival and production steps are host-only;
-	// the host mirrors transfer arrivals (transfer_arrived) and production
-	// completions (prod_done) to replicas below.
+	// the host mirrors transfer arrivals (transfer_arrived), production
+	// completions (prod_done) and the store change of craft and base defense
+	// rearm (base_upkeep) to replicas below.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
 		return;
 	}
 
-	// PRD-J04: index of a base in the shared list = the SHARED baseId (stable, the
+	// Index of a base in the shared list = the SHARED baseId (stable, the
 	// replica holds the same ordered list). Used by the host sim-result broadcasts.
 	auto sharedBaseId = [&](Base* b) -> int {
 		auto& v = *_game->getSavedGame()->getBases();
 		for (size_t i = 0; i < v.size(); ++i) if (v[i] == b) return (int)i;
 		return -1;
 	};
+
+	// coop: craft and base defense rearm take items from the stores on the host only; replicas take the change from base_upkeep
+	const Json::Value upkeepMark = SharedEcon::upkeepMark(_game);
 
 	// Handle craft maintenance
 	for (auto* xbase : *_game->getSavedGame()->getBases())
@@ -4503,12 +4587,13 @@ void GeoscapeState::time1Hour()
 			}
 		}
 	}
+	SharedEcon::hostUpkeep(_game, upkeepMark); // coop
 
 	// Handle transfers
 	bool window = false;
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
-		// PRD-J04: collect transfers that arrive THIS hour so the host can mirror
+		// Collect transfers that arrive THIS hour so the host can mirror
 		// them to SHARED replicas (whose own transfers are frozen and never tick).
 		Json::Value arrived(Json::arrayValue);
 		for (auto* transfer : *xbase->getTransfers())
@@ -4527,7 +4612,7 @@ void GeoscapeState::time1Hour()
 				else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
 					d["rule"] = transfer->getCraft()->getRules()->getType();
 				else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
-					// PRD-J05: soldier transfers (hires + base->base moves) now arrive
+					// Soldier transfers (hires + base->base moves) now arrive
 					// on replicas too; carry the rule type so the replica matches by it.
 					d["rule"] = transfer->getSoldier()->getRules()->getType();
 				else
@@ -4821,7 +4906,7 @@ void GenerateSupplyMission::operator()(AlienBase *base) const
 void GeoscapeState::time1Day()
 {
 
-	// PRD-J04: replica simulation freeze (see time5Seconds). Research/facility/
+	// Replica simulation freeze (see time5Seconds). Research/facility/
 	// soldier daily progress and the autosave are host-only; the host mirrors
 	// research completions, facility completions (fac_done) and soldier recovery
 	// (day_tick) to replicas below. A replica NEVER autosaves (it holds no disk save).
@@ -4829,7 +4914,7 @@ void GeoscapeState::time1Day()
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -4846,7 +4931,7 @@ void GeoscapeState::time1Day()
 	Mod *mod = _game->getMod();
 	bool psiStrengthEval = (Options::psiStrengthEval && saveGame->isResearched(mod->getPsiRequirements()));
 
-	// PRD-J04: index of a base in the shared list = the SHARED baseId; used by the
+	// Index of a base in the shared list = the SHARED baseId; used by the
 	// host sim-result broadcasts (research/facility/day_tick).
 	auto sharedBaseId = [&](Base* b) -> int {
 		auto& v = *_game->getSavedGame()->getBases();
@@ -4888,7 +4973,7 @@ void GeoscapeState::time1Day()
 				if (facility->getBuildTime() == 0)
 				{
 					finishedFacilities[facility->getRules()] += 1;
-					// PRD-J04: mirror the completed facility (by grid position) to
+					// Mirror the completed facility (by grid position) to
 					// SHARED replicas, which set its buildTime to 0.
 					SharedEcon::hostFacilityDone(_game, sharedBaseId(xbase),
 						facility->getX(), facility->getY(), facility->getRules()->getType());
@@ -4949,9 +5034,9 @@ void GeoscapeState::time1Day()
 			xbase->removeResearch(project);
 			project = nullptr;
 
-			// 3b. handle interrogation
+			// 3b. the corpse Base::removeResearch kept after an interrogation (same rule, stores untouched here)
 			std::string keptCorpse; // coop: mirrored to the replica in research_done
-			if (Options::retainCorpses && research->needItem() && research->destroyItem())
+			if (Options::retainCorpses && research->isHoldingNeededItem() && !research->returnItem() && research->destroyItem())
 			{
 				auto* ruleUnit = mod->getUnit(research->getName(), false); // don't use getNeededItem()
 				if (ruleUnit)
@@ -4959,24 +5044,21 @@ void GeoscapeState::time1Day()
 					auto* ruleCorpse = ruleUnit->getArmor()->getCorpseGeoscape();
 					if (ruleCorpse && ruleCorpse->isRecoverable() && ruleCorpse->isCorpseRecoverable())
 					{
-						xbase->getStorageItems()->addItem(ruleCorpse);
 						keptCorpse = ruleCorpse->getType();
 					}
 				}
 			}
 			// 3bb. add core research to research diary (before the getonefrees)
 			addResearchDiaryEntryForBase(research, DiscoverySourceType::BASE, xbase, nullptr);
-			RuleResearch* lookupResearch = mod->getResearch(research->getLookup(), true);
-			if (lookupResearch)
+			if (const RuleResearch* lookupResearch = research->getLookup())
 				addResearchDiaryEntryForBase(lookupResearch, DiscoverySourceType::BASE, xbase, nullptr);
 			// 3c. handle getonefrees (topic+lookup)
 			if ((bonus = saveGame->selectGetOneFree(research, xbase)))
 			{
 				addResearchDiaryEntryForBase(bonus, DiscoverySourceType::FREE_FROM, nullptr, research);
 				saveGame->addFinishedResearch(bonus, mod, xbase);
-				if (!bonus->getLookup().empty())
+				if (const RuleResearch* bonusLookup = bonus->getLookup())
 				{
-					RuleResearch* bonusLookup = mod->getResearch(bonus->getLookup(), true);
 					addResearchDiaryEntryForBase(bonusLookup, DiscoverySourceType::FREE_FROM, nullptr, research);
 					saveGame->addFinishedResearch(bonusLookup, mod, xbase);
 				}
@@ -4984,16 +5066,16 @@ void GeoscapeState::time1Day()
 			// 3d. determine and remember if the ufopedia article should pop up again or not
 			// Note: because different topics may lead to the same lookup
 			const RuleResearch *newResearch = research;
-			std::string name = research->getLookup().empty() ? research->getName() : research->getLookup();
-			if (saveGame->isResearchedForBase(name, xbase, false))
+			const RuleResearch *article = research->getLookup() ? research->getLookup() : research;
+			if (saveGame->isResearchedForBase(article->getName(), xbase, false))
 			{
 				newResearch = 0;
 			}
 			// 3e. handle core research (topic+lookup)
 			saveGame->addFinishedResearch(research, mod, xbase);
-			if (!research->getLookup().empty())
+			if (research->getLookup())
 			{
-				saveGame->addFinishedResearch(mod->getResearch(research->getLookup(), true), mod, xbase);
+				saveGame->addFinishedResearch(research->getLookup(), mod, xbase);
 			}
 			// 3e. handle cutscene
 			playResearchCutscene(_game, this, research, xbase);
@@ -5004,7 +5086,7 @@ void GeoscapeState::time1Day()
 			// still mirrored below to the owner's replica.
 			if (SeparateEcon::showResearchCompletion(_game, xbase))
 				popup(new ResearchCompleteState(newResearch, bonus, research, xbase));
-			// PRD-J04: mirror this completion to SHARED replicas. Carry the exact
+			// Mirror this completion to SHARED replicas. Carry the exact
 			// discovered topic + the host-selected getOneFree + the popup topic, so
 			// the replica removes the project (freeing scientists) and adds the SAME
 			// tech deterministically (no RNG re-roll). The SEPARATE `research` packet
@@ -5437,7 +5519,7 @@ void GeoscapeState::time1Day()
 void GeoscapeState::time1Month()
 {
 
-	// PRD-J04: replica simulation freeze (see time5Seconds). A SHARED replica never
+	// Replica simulation freeze (see time5Seconds). A SHARED replica never
 	// settles funding locally; it adopts the host's monthly result via the extended
 	// monthly_report packet (applied in time1MonthCoop). Redundant with the coop
 	// serverOwner gate below, but kept explicit.
@@ -5445,7 +5527,7 @@ void GeoscapeState::time1Month()
 		return;
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -5529,7 +5611,7 @@ void GeoscapeState::time1MonthCoop()
 		_game->getCoopMod()->monthlyReportMonthsPassed = -1;
 	}
 
-	// PRD-J04: on a SHARED replica this is the monthly APPLY path (host's time1Month
+	// On a SHARED replica this is the monthly APPLY path (host's time1Month
 	// settled funding and broadcast monthly_report). Skip the host-only alien
 	// mission determination (RNG); missions ride the host's world. The replica's
 	// own monthlyFunding() still rolls the graph vectors below, then the
@@ -5568,7 +5650,7 @@ void GeoscapeState::time1MonthCoop()
 	_game->getSavedGame()->monthlyFunding();
 
 	// (alien-base discovery is deliberately NOT rolled here - see below)
-	// PRD-J04 / GAP-9: overwrite the just-rolled tail with the host's authoritative
+	// Overwrite the just-rolled tail with the host's authoritative
 	// settlement (carried on the extended monthly_report packet). setFundsRaw moves
 	// ONLY _funds.back() (no net-inference nudge of the graph series); the income/
 	// expenditure/maintenance tails are then set from the host's values directly, so
@@ -5842,6 +5924,16 @@ void GeoscapeState::popup(State *state)
 Globe *GeoscapeState::getGlobe() const
 {
 	return _globe;
+}
+
+/**
+ * Returns the side panel, the picture behind the toolbar
+ * and speed buttons.
+ * @return Pointer to the side panel.
+ */
+Surface *GeoscapeState::getSidePanel() const
+{
+	return _sidebar;
 }
 
 /**
@@ -6587,7 +6679,7 @@ void GeoscapeState::startDogfight()
 }
 
 /**
- * PRD-J08 SHARED: opens the interactive dogfight UI on THIS machine for a
+ * SHARED: opens the interactive dogfight UI on THIS machine for a
  * craft/UFO pair - the initiating player's side of a host-brokered engagement
  * (shared_apply{dogfight_start}). Mirrors the vanilla time5Seconds start block:
  * queue the DogfightState, zoom in, start the timers, switch the music.
@@ -6595,7 +6687,7 @@ void GeoscapeState::startDogfight()
  * @param ufo The engaged (replica) UFO.
  */
 /**
- * PRD-J10 landing broker (HOST only). A craft that ANOTHER seat commanded reached
+ * Landing broker (HOST only). A craft that ANOTHER seat commanded reached
  * a landable target. The host runs the only geoscape sim, so it is the only
  * machine that reaches this code - but it is the wrong machine to ask. Broadcast
  * the prompt to the commanding seat and park the craft until it answers.
@@ -6650,7 +6742,7 @@ bool GeoscapeState::brokerSharedLanding(Craft* craft, Texture* missionTexture, T
 }
 
 /**
- * PRD-J10 landing broker (HOST only). The commanding seat answered.
+ * Landing broker (HOST only). The commanding seat answered.
  */
 void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 	bool hostDialogAnswered)
@@ -6740,7 +6832,7 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 	// Yes: generate the battle exactly as the host's own dialog would. Drive the
 	// REAL state rather than duplicating its logic - its SHARED branch stamps the
 	// ownership split onto the geoscape soldiers, runs the generator and ships
-	// "battlehost" (PRD-J09), then pops itself. It must be ON the stack first:
+	// "battlehost", then pops itself. It must be ON the stack first:
 	// that self-pop is what removes it.
 	ConfirmLandingState* cls = new ConfirmLandingState(craft, prompt.missionTexture,
 		prompt.globeTexture, prompt.shade);
@@ -6782,13 +6874,13 @@ void GeoscapeState::startSharedDogfight(Craft* craft, Ufo* ufo, bool ufoIsAttack
 {
 	if (!craft || !ufo || craft->isInDogfight())
 		return;
-	// PRD-DF01: a render-only replica window - the DogfightState ctor sets
+	// a render-only replica window - the DogfightState ctor sets
 	// _isReplicaView from the coop role; it renders the host's df_state stream
 	// and never sims. ufoIsAttacking (from df_open) lets the ctor derive the same
 	// static-per-fight fields (disable flags, initial mode) the host derived.
 	DogfightState* df = new DogfightState(this, craft, ufo, ufoIsAttacking);
 	df->harnessSetHold(harnessHold);
-	// PRD-DF02 presentation policy (3b): a non-commanding seat opens minimized (an
+	// Presentation policy: a non-commanding seat opens minimized (an
 	// icon it can click to spectate/command); the commanding seat opens full. INITIAL
 	// minimize only - a per-machine VIEW choice (4); the world clock is gated by the
 	// host's authoritative hostAnyOpen, never by this local minimize state.
@@ -6809,7 +6901,7 @@ void GeoscapeState::startSharedDogfight(Craft* craft, Ufo* ufo, bool ufoIsAttack
  * Returns the first free dogfight slot.
  * @return free slot
  */
-// ---- PRD-DF01: shared/replicated dogfight transport --------------------------
+// ---- Shared/replicated dogfight transport --------------------------
 
 // HOST: a stable signature of the live membership set { _dogfights U
 // _dogfightsToBeStarted } as sorted (craftType#craftId:ufoId:hk) tuples, so pure
@@ -6843,7 +6935,7 @@ static std::string dfMembershipSignature(const std::list<DogfightState*>& a,
 }
 
 /**
- * PRD-DF01 (HOST): publish this tick's dogfights. df_open (reliable FIFO
+ * HOST: publish this tick's dogfights. df_open (reliable FIFO
  * shared_apply lane) carries the FULL membership set + a monotonically increasing
  * epoch, emitted only on a change (a new fight, an HK reshuffle, a fight ending -
  * all collapse to one df_open with the new set). df_state (the SNAP_DOGFIGHT
@@ -6852,7 +6944,7 @@ static std::string dfMembershipSignature(const std::list<DogfightState*>& a,
  * their render-only windows against the df_open set and render the df_state frames.
  */
 /**
- * PRD-DF03 test-harness: the dogfight membership epoch this machine holds. On the
+ * Test-harness: the dogfight membership epoch this machine holds. On the
  * HOST it is _dfEpoch (the epoch it stamps onto every df_open/df_state); on a
  * REPLICA it is _dfReplicaEpoch (the epoch of the last df_open it adopted, which
  * guards df_state against the reshuffle race). A convergence test asserts the two
@@ -6913,7 +7005,7 @@ void GeoscapeState::sharedBroadcastDogfights()
 		Json::Value root;
 		root["state"] = "df_state";
 		root["epoch"] = _dfEpoch;
-		// host-authoritative "any window non-minimized on the host" (DF02 clock gate).
+		// host-authoritative "any window non-minimized on the host" (the replica clock gate).
 		root["hostAnyOpen"] = (_minimizedDogfights < _dogfights.size());
 		Json::Value frames(Json::arrayValue);
 		for (auto* df : _dogfights)
@@ -6928,7 +7020,7 @@ void GeoscapeState::sharedBroadcastDogfights()
 }
 
 /**
- * PRD-DF01 (REPLICA): adopt a df_open membership set - store it + the epoch (the
+ * REPLICA: adopt a df_open membership set - store it + the epoch (the
  * df_state guard) and reconcile the render-only windows toward it.
  */
 void GeoscapeState::sharedApplyDogfightMembership(const Json::Value& dogfights, int epoch)
@@ -6954,7 +7046,7 @@ void GeoscapeState::sharedApplyDogfightMembership(const Json::Value& dogfights, 
 }
 
 /**
- * PRD-DF01 (REPLICA): make the open render-only window set EQUAL _dfDesired. Opens
+ * REPLICA: make the open render-only window set EQUAL _dfDesired. Opens
  * a window as soon as both the craft and the (flying) UFO are replicated here (the
  * UFO arrives via the geo position snapshot, the craft via the streamed world);
  * closes any window whose tuple left the set (a fight that ended / an HK reshuffle).
@@ -7037,7 +7129,7 @@ void GeoscapeState::sharedReconcileReplicaDogfights()
 		for (auto* u : *save->getUfos())
 			if (u->getId() == m.ufoId) { ufo = u; break; }
 		// Both objects present, UFO still flying, craft free: open the replica window.
-		// PRD-DF02 3b: minimize unless THIS machine is the commanding seat. A host-
+		// Minimize unless THIS machine is the commanding seat. A host-
 		// commanded / HK craft has commandingSeat <= 0 -> the host commands it, so every
 		// client (seat >= 1) opens the minimized icon; the commanding client opens full.
 		if (craft && ufo && ufo->getStatus() == Ufo::FLYING && !craft->isInDogfight())
@@ -7052,9 +7144,9 @@ void GeoscapeState::sharedReconcileReplicaDogfights()
 }
 
 /**
- * PRD-DF01 (REPLICA): adopt a df_state frame set. Epoch-guarded: a frame set that
+ * REPLICA: adopt a df_state frame set. Epoch-guarded: a frame set that
  * predates the replica's current df_open membership is a stale full-set frame
- * racing a reshuffle (locked decision #4) and is dropped. Each surviving frame is
+ * racing a reshuffle and is dropped. Each surviving frame is
  * routed to the matching render-only window by (craftId, craftType, ufoId).
  */
 void GeoscapeState::sharedApplyDogfightState(const Json::Value& root)
@@ -7062,7 +7154,7 @@ void GeoscapeState::sharedApplyDogfightState(const Json::Value& root)
 	int epoch = root.get("epoch", 0).asInt();
 	if (epoch < _dfReplicaEpoch)
 		return; // stale: predates the current membership
-	// PRD-DF02 dual-clock fix: adopt the host's authoritative "any non-minimized window
+	// Dual-clock fix: adopt the host's authoritative "any non-minimized window
 	// open on the host". On a replica this gates the world clock (think()), so a
 	// replica's own local minimize never desyncs its clock from the host.
 	_dfHostAnyOpen = root.get("hostAnyOpen", _dfHostAnyOpen).asBool();
@@ -7089,7 +7181,7 @@ void GeoscapeState::sharedApplyDogfightState(const Json::Value& root)
 }
 
 /**
- * PRD-DF02 (HOST): apply a replicated df_cmd. Finds the authoritative DogfightState for
+ * HOST: apply a replicated df_cmd. Finds the authoritative DogfightState for
  * (craftId,craftType,ufoId) and drives the action through the SAME lane the local UI
  * uses (hostApplyStance / hostToggleWeapon / hostSelfDestruct), so all vanilla side
  * effects fire identically. Called from the g_cmdQ drain in receive-order, so
@@ -7205,6 +7297,12 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 			else
 				SharedEcon::hostBaseDamaged(_game, base, ufo);
 		}
+
+		// continue mayhem?
+		if (ufo->getRules()->getMissileStopChance() > 0 && RNG::percent(ufo->getRules()->getMissileStopChance()))
+		{
+			ufo->getMission()->setInterrupted(true);
+		}
 	}
 	else if (base->getAvailableSoldiers(true, true) > 0 || !base->getVehicles()->empty())
 	{
@@ -7235,9 +7333,9 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				g_coopBaseDefense.missionCustomDeploy = ufo->getCraftStats().missionCustomDeploy;
 				g_coopBaseDefense.alienRace = ufo->getAlienRace();
 
-				// PRD-J09 GAP-1: SHARED base defense. The garrison is the single shared
+				// SHARED base defense. The garrison is the single shared
 				// world's roster, and the HOST (the only machine whose sim reaches this
-				// handler in SHARED - the replica's time sim is frozen, PRD-J04) is the
+				// handler in SHARED - the replica's time sim is frozen) is the
 				// battle authority. Stamp the in-battle control split from soldier
 				// ownership (seat 0/unknown -> host control, any other seat -> client),
 				// then generate the battle host-side and ship "battlehost" via the
@@ -7362,12 +7460,12 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 /**
  * Determine the alien missions to start this month.
  */
-void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eventRules,
+void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_eventRules,
 	const std::string& eventOwnerPlayerName)
 {
 
 	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (B1/B2:
+	// EXCEPT when it is the host, whose sim is the session authority (a
 	// gm3 host=alien must run missions, months, and the clock's consequences).
 	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
 	{
@@ -7402,15 +7500,18 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 			? std::string() : pendingRechecks.front();
 		// An event's mission scripts belong to the event's owner. They take no turn
 		// in the monthly owner rotation and never consume a pending faction recheck.
-		missionOwner = eventRules ? eventOwnerPlayerName
+		missionOwner = p_eventRules ? eventOwnerPlayerName
 			: save->getSeparateCampaign().nextMissionOwner(profileNames);
-		forcedFactionRecheck = !eventRules && !pendingOwner.empty() && pendingOwner == missionOwner;
+		forcedFactionRecheck = !p_eventRules && !pendingOwner.empty() && pendingOwner == missionOwner;
 		missionDifficulty = static_cast<GameDifficulty>(
 			save->getSeparateCampaign().getFactionDifficulty(
 				missionOwner, static_cast<int>(missionDifficulty)));
 	}
-	auto missionResearched = [&](const std::string& topic)
+	auto missionResearched = [&](const RuleResearch* topic)
 	{
+		// A missing rule is not researched.
+		if (!topic)
+			return false;
 		return missionOwner.empty() ? save->isResearched(topic)
 			: save->isResearchedForPlayer(topic, missionOwner, false);
 	};
@@ -7679,21 +7780,22 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 			int arcsEnabled = 0;
 			// level four condition check: check maxArcs (duplicates count, arcs enabled by other commands or in any other way count too!)
 			{
-				for (auto& seqArc : arcCommand->getSequentialArcs())
+				for (auto* seqArc : arcCommand->getSequentialArcs())
 				{
 					if (missionResearched(seqArc))
 						++arcsEnabled;
 					else
-						disabledSeqArcs.push_back(seqArc);
+						disabledSeqArcs.push_back(seqArc->getName());
 				}
 				WeightedOptions tmp = arcCommand->getRandomArcs(); // copy for the iterator, because of getNames()
 				disabledRngArcs = tmp; // copy for us to modify
 				for (auto& rngArc : tmp.getNames())
 				{
-					if (missionResearched(rngArc))
+					auto* research = mod->getResearch(rngArc, true);
+					if (missionResearched(research))
 					{
 						++arcsEnabled;
-						disabledRngArcs.set(rngArc, 0); // delete
+						disabledRngArcs.set(research->getName(), 0); // delete
 					}
 				}
 			}
@@ -7714,16 +7816,16 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 				++arcsEnabled;
 				if (ruleResearchSeq)
 				{
-					if (ruleResearchSeq->getLookup().empty())
+					if (ruleResearchSeq->getLookup())
 					{
+						save->addFinishedResearch(ruleResearchSeq->getLookup(), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
+							Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup()->getName());
 					}
 					else
 					{
-						save->addFinishedResearch(mod->getResearch(ruleResearchSeq->getLookup(), true), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup());
+							Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
 					}
 				}
 			}
@@ -7736,16 +7838,16 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 				++arcsEnabled; // for good measure :)
 				if (ruleResearchRng)
 				{
-					if (ruleResearchRng->getLookup().empty())
+					if (ruleResearchRng->getLookup())
 					{
+						save->addFinishedResearch(ruleResearchRng->getLookup(), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getName());
+							Ufopaedia::openArticle(_game, ruleResearchRng->getLookup()->getName());
 					}
 					else
 					{
-						save->addFinishedResearch(mod->getResearch(ruleResearchRng->getLookup(), true), mod, hq, true);
 						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getLookup());
+							Ufopaedia::openArticle(_game, ruleResearchRng->getName());
 					}
 				}
 			}
@@ -7778,10 +7880,10 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 		if (completedFactionAlreadyRan) continue;
 
 		// level zero condition check: filter adhoc mission scripts by tags
-		if (!isNewMonth && eventRules)
+		if (!isNewMonth && p_eventRules)
 		{
 			bool matchFound = false;
-			for (auto& atag : eventRules->getAdhocMissionScriptTags())
+			for (auto& atag : p_eventRules->getAdhocMissionScriptTags())
 			{
 				for (auto& btag : command->getAdhocMissionScriptTags())
 				{
@@ -7966,6 +8068,10 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 					// least one configured faction (mods such as Rosigma/XCOM Files use
 					// difficulty as their faction selector).
 					bool factionRestricted = false;
+					// The player profiles store topics by name.
+					std::map<std::string, bool> researchTriggerNames;
+					for (const auto& trigger : command->getResearchTriggers())
+						researchTriggerNames[trigger.first ? trigger.first->getName() : std::string()] = trigger.second;
 					for (const auto& playerEntry : initialSeparatePlayers)
 					{
 						const std::string& playerName = playerEntry.first;
@@ -7978,7 +8084,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 							factionRestricted = true;
 							break;
 						}
-						for (const auto& trigger : command->getResearchTriggers())
+						for (const auto& trigger : researchTriggerNames)
 						{
 							const bool initiallyResearched =
 								playerEntry.second.completedResearch.count(trigger.first) != 0;
@@ -7991,7 +8097,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* eve
 						if (factionRestricted) break;
 					}
 					if (!factionRestricted)
-						for (const auto& trigger : command->getResearchTriggers())
+						for (const auto& trigger : researchTriggerNames)
 						{
 							bool first = true;
 							bool expected = false;
@@ -8299,7 +8405,7 @@ bool GeoscapeState::attemptAlienRaceEvolution(int month, AlienBase* ab) const
 {
 	for (const auto& tuple : ab->getDeployment()->getAlienRaceEvolution())
 	{
-		if (std::get<0>(tuple) <= month && std::get<1>(tuple) == ab->getAlienRace())
+		if ((int)std::get<0>(tuple) <= month && std::get<1>(tuple) == ab->getAlienRace())
 		{
 			auto* newRace = _game->getMod()->getAlienRace(std::get<2>(tuple), false);
 			if (newRace)
@@ -8781,6 +8887,20 @@ int GeoscapeState::getTimeSpeedIndex() const
 }
 
 /**
+ * Gets a co-op ally marker. For the test harness.
+ * @param index 0-5 the speed buttons' markers (5 Secs to 1 Day), 6-11 the toolbar buttons' (Intercept to Funding).
+ * @return The marker, or nullptr for another index.
+ */
+Text *GeoscapeState::getPeerMarker(int index) const
+{
+	if (index >= 0 && index < 6)
+		return _peerSpeedMarker[index];
+	if (index >= 6 && index < 12)
+		return _peerScreenMarker[index - 6];
+	return nullptr;
+}
+
+/**
  * Updates the scale.
  * @param dX delta of X;
  * @param dY delta of Y;
@@ -8800,6 +8920,12 @@ void GeoscapeState::resize(int &dX, int &dY)
 	}
 	switch (Options::geoscapeScale)
 	{
+	case SCALE_SCREEN_DIV_10:
+		divisor = 10;
+		break;
+	case SCALE_SCREEN_DIV_8:
+		divisor = 8;
+		break;
 	case SCALE_SCREEN_DIV_6:
 		divisor = 6;
 		break;
@@ -8833,12 +8959,15 @@ void GeoscapeState::resize(int &dX, int &dY)
 
 	for (auto* surface : _surfaces)
 	{
-		if (surface != _globe)
+		if (surface != _globe && surface != _partnerCursors)
 		{
 			surface->setX(surface->getX() + dX);
 			surface->setY(surface->getY() + dY/2);
 		}
 	}
+	// coop: the partners' cursors keep covering the whole screen
+	_partnerCursors->setWidth(_sideLine->getX() + _sideLine->getWidth());
+	_partnerCursors->setHeight(Options::baseYResolution);
 
 	_bg->setX((_globe->getWidth() - _bg->getWidth()) / 2);
 	_bg->setY((_globe->getHeight() - _bg->getHeight()) / 2);
@@ -8866,8 +8995,53 @@ void GeoscapeState::updateSlackingIndicator()
 		int freePsi = 0;
 		for (auto* xcomBase : *_game->getSavedGame()->getBases())
 		{
-			freeGym += xcomBase->getFreeTrainingSpace();
-			freePsi += xcomBase->getFreePsiLabs();
+			int facilityGym = xcomBase->getFreeTrainingSpace();
+			if (facilityGym > 0)
+			{
+				int soldGym = 0;
+				for (auto* soldier : *xcomBase->getSoldiers())
+				{
+					bool isTraining = soldier->isInTraining();
+					bool isQueued = !isTraining && soldier->getReturnToTrainingWhenHealed();
+					bool isDone = soldier->isFullyTrained();
+
+					if (isTraining || isQueued || isDone)
+					{
+						// ignore this guy
+					}
+					else
+					{
+						// can train, or can be queued for training
+						soldGym++;
+					}
+					if (soldGym >= facilityGym) break;
+				}
+				freeGym += soldGym;
+			}
+
+			int facilityPsi = xcomBase->getFreePsiLabs();
+			if (facilityPsi > 0)
+			{
+				int soldPsi = 0;
+				for (auto* soldier : *xcomBase->getSoldiers())
+				{
+					bool isTraining = soldier->isInPsiTraining();
+					bool isDone = soldier->isFullyPsiTrained();
+					bool isNotEligible = soldier->getRules()->getTrainingStatCaps().psiSkill <= 0;
+
+					if (isTraining || isDone || isNotEligible)
+					{
+						// ignore this guy
+					}
+					else
+					{
+						// can train
+						soldPsi++;
+					}
+					if (soldPsi >= facilityPsi) break;
+				}
+				freePsi += soldPsi;
+			}
 		}
 		if (freeGym > 0 || freePsi > 0)
 		{

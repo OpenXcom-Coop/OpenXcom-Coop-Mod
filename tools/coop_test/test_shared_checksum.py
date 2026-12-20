@@ -1,27 +1,27 @@
-"""GAP-4: the desync checksum is widened so store/roster/transfer/production
+"""The desync checksum is widened so store/roster/transfer/production
 drift can no longer hide from the auto-repair.
 
-Before GAP-4 the checksum the host stamps onto the geoscape `time` heartbeat
+The checksum the host stamps onto the geoscape `time` heartbeat first
 hashed only THREE fields - funds + base count + discovered-tech count. Anything
 that left those three untouched (base stores, the soldier roster, in-flight
 transfers, active production) could diverge on a replica FOREVER and the
-auto-repair would never notice: exactly the pre-battle store drift (GAP-5) and
-prod_done overshoot (GAP-6) the design still carries. test_shared_world_equal's
+auto-repair would never notice: exactly the pre-battle store drift and
+prod_done overshoot the design still carries. test_shared_world_equal's
 negative control demonstrated the blind spot; this test proves it is closed.
 
   MISS-THEN-CATCH  perturb ONLY the replica's stores (give_items on the client).
                    The OLD three fields (funds/bases/research) stay identical, so
-                   the pre-GAP-4 checksum would see NOTHING - asserted directly.
+                   the old checksum would see NOTHING - asserted directly.
                    The WIDENED checksum's chkItems now differs between host and
                    replica - also asserted directly.
   AUTO-REPAIR      because the widened checksum differs, the replica notices on
                    its own (no force_resync), asks the host for a fresh world, and
                    the host re-streams it: the injected store drift is healed back
                    to full world-equality, and the replica is released (not stuck
-                   in the J09 resume-hold, dialog 68).
+                   in the resume-hold, dialog 68).
 
 The perturbation is give_items on ONE machine - a real, silent store desync,
-which is precisely the class GAP-4 set out to detect. (set_funds-on-one-machine
+which is precisely the class the wider checksum set out to detect. (set_funds-on-one-machine
 was already caught by the funds field; that path is test_shared_resync.)
 
 Run:  python tools/coop_test/test_shared_checksum.py
@@ -38,7 +38,7 @@ RIFLE = "STR_RIFLE"
 DRIFT = 25
 COOP_DLG_CLIENT_RESUME_HOLD = 68
 
-# The old, narrow checksum - the three fields GAP-4 was too small at.
+# The old, narrow checksum - three fields, which were too few.
 OLD_FIELDS = ("chkFunds", "chkBases", "chkResearch")
 
 
@@ -151,7 +151,7 @@ def main():
         # The whole shared world is equal again - not just chkItems.
         js.assert_world_equal("after auto-resync heal")
 
-        # PRD-J11 shared final-state assertions (world equality + zero-disk).
+        # Shared final-state assertions (world equality + zero-disk).
         js.finish()
 
         print("ALL SHARED CHECKSUM TESTS PASSED")

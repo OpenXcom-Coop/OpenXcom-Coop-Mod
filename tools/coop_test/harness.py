@@ -168,7 +168,7 @@ CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(EXE)), "crashlogs", "s%
 # bound port, and the join commands that must reuse it. cmd() bridges the two,
 # keyed on the (now inert) port literal the test passes to both sides.
 _COOP_HOST_CMDS = frozenset(("host_tcp", "host_udp", "host_menu_host"))
-_COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp"))
+_COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp", "direct_connect_join"))
 # {rendezvous_key -> actual ephemeral coop port}. Process-global: a test's host
 # and client GameClients share it; run_parallel gives each test its own process,
 # so keys never cross runs. Distinct live pairs must use distinct keys (the same
@@ -811,8 +811,8 @@ def _wait_host_listening(host, key, port, joiner):
     """poll the host's get_coop until onConnect is 1 with serverOwner set, then return.
     connectionTCP::startTCPHost sets onConnect 1 right after SDLNet_TCP_Open opened the listener; a fresh process
     reads -1 before it, and a re-host joins the old host thread (whose exit sets -1) before starting the new one.
-    A host that is not running is the caller's business: no wait. onConnect -3 or a 440 dialog on the host (its
-    listener failed) FAILS at once; no report within LISTEN_WAIT_S FAILS. Both failures carry the probe dump."""
+    A host that is not running is the caller's business: no wait. onConnect -3 / -6 or a 440 / 560 dialog on the host
+    (its listener failed) FAILS at once; no report within LISTEN_WAIT_S FAILS. Both failures carry the probe dump."""
     if host.sock is None or (host.proc is not None and host.proc.poll() is not None):
         return
     t0, polls = time.monotonic(), 0
@@ -826,7 +826,7 @@ def _wait_host_listening(host, key, port, joiner):
             _port_file_event("listen_ready", **line)
             print("[harness-listen] " + json.dumps(line), flush=True)
             return
-        if coop.get("onConnect") == -3 or coop.get("coopDialog") == 440:
+        if coop.get("onConnect") in (-3, -6) or coop.get("coopDialog") in (440, 560):
             why = "reported its lobby listener failed (onConnect %s, coopDialog %s)" % (
                 coop.get("onConnect"), coop.get("coopDialog"))
             break
@@ -1051,7 +1051,7 @@ def make_user_dir(name, saves=(), mods=(), options=None):
         _report_port_file_error("user_dir_create_failed", exc, d)
         raise
     _port_file_event("user_dir_created", user_dir=d)
-    # OXC_TEST_EXTRA_MOD (mod-loaded regression, GAP-10): a path - or an os.pathsep-
+    # OXC_TEST_EXTRA_MOD (mod-loaded regression): a path - or an os.pathsep-
     # joined list of paths - to mod folder(s) appended to EVERY instance's mod set,
     # so any existing test can be run with an extra mod active without editing it.
     # The env is process-wide, so both machines in a pair get the same mods (their

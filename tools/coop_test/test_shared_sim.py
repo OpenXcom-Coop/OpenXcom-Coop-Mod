@@ -1,4 +1,4 @@
-"""PRD-J04: host simulation authority + result broadcasts.
+"""Host simulation authority + result broadcasts.
 
 In a SHARED campaign only the HOST runs world simulation (daily/monthly ticks,
 research/production/facility progress, funding). Replicas are simulation-frozen
@@ -167,7 +167,7 @@ def main():
         assert moved or synced, f"replica craft not tracking host: c1={p1} c2={p2} host={hp}"
         print(f"PASS AC3 positions: replica craft {p1[:2]} -> {p2[:2]} tracks host {hp[:2] if hp else None}")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

@@ -40,7 +40,7 @@
 #include "../Savegame/ItemContainer.h"
 #include "../Mod/RuleSoldier.h"
 #include "../Ufopaedia/Ufopaedia.h"
-#include "../CoopMod/SharedEcon.h" // coop (PRD-J09 GAP-5b)
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
@@ -314,7 +314,7 @@ void SoldierArmorState::lstArmorClick(Action *)
  * Applies @a next armor to this screen's soldier, moving the old/new armor store
  * items against the base stores.
  *
- * SHARED (PRD-J09 GAP-5b): the base stores are shared + host-authoritative, so a
+ * SHARED: the base stores are shared + host-authoritative, so a
  * replica must NOT return the old armor's store item / consume the new one locally
  * (that drifts chkItems from the host). Route the change as an absolute end-state
  * (which armor this soldier wears) through soldier_armor; the host validates +
@@ -346,7 +346,7 @@ void SoldierArmorState::applyArmorSelection(Armor* next)
 }
 
 /**
- * Harness (PRD-J09 GAP-5b): set the soldier's armor to @a armorType via the SAME
+ * Harness: set the soldier's armor to @a armorType via the SAME
  * store path a list click drives. Returns false if that armor is not on the list.
  * Does not pop the state.
  */

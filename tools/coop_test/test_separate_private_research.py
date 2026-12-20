@@ -4,7 +4,8 @@ the right player's research, and research is credited to the right player.
 The Separate campaign is one host-owned world. With Shared Research off, each
 player's discoveries live in that player's profile, not in the global list.
 
-Rows (vanilla rules plus the test mod Coop_SeparateResearch_Test):
+Rows (vanilla rules plus the test mods Coop_SeparateResearch_Test and
+Coop_ResearchSync_Test):
   UI gates        each machine's research checks (isResearched, as used by the
                   purchase, facility, armor and other screens) and its Ufopaedia
                   article availability follow the LOCAL player's private research.
@@ -13,7 +14,10 @@ Rows (vanilla rules plus the test mod Coop_SeparateResearch_Test):
   site expiry     a client-owned terror site expires on the host. The research it
                   unlocks (topic plus one getOneFree bonus) goes to the client's
                   profile only, on both machines.
-  option          re-applying the unchanged private option (as every load and
+  events list     the host world completes STR_COOP_RS_EVENT_LIST for ClientBase.
+                  The event its weighted events list picks belongs to the client
+                  player, on both machines.
+  option         re-applying the unchanged private option (as every load and
                   every option sync does) does not copy the global list into the
                   player profiles again.
 
@@ -22,6 +26,7 @@ Rows (vanilla rules plus the test mod Coop_SeparateResearch_Test):
 """
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -29,6 +34,9 @@ import geo  # noqa: E402
 import shared_fixture  # noqa: E402
 
 MOD = os.path.join(HERE, "mods", "Coop_SeparateResearch_Test")
+# Loaded before MOD: both mods set STR_TERROR_MISSION's despawn research, and MOD's must win.
+LIST_MOD = os.path.join(HERE, "mods", "Coop_ResearchSync_Test")
+LIST_TOPIC, LIST_EVENT = "STR_COOP_RS_EVENT_LIST", "STR_COOP_RS_LIST_EVENT"
 DESPAWN = "STR_COOP_SR_DESPAWN_TOPIC"
 FREE = {"STR_COOP_SR_FREE_1", "STR_COOP_SR_FREE_2"}
 
@@ -107,6 +115,25 @@ def row_site_expiry(host, client):
     print(f"PASS site expiry: research went to the site owner only: {host_view}")
 
 
+def row_event_list(host, client):
+    def owners(gc):
+        return sorted(e["owner"] for e in gc.ok({"cmd": "geo_events"})["events"]
+                      if e["name"] == LIST_EVENT and not e["over"])
+
+    done = host.ok({"cmd": "separate_research_side_effects", "base": "ClientBase",
+                    "topic": LIST_TOPIC})
+    assert done["baseOwnerPlayerName"] == "ClientPlayer", ("events list: precondition", done)
+    host_view = owners(host)
+    deadline = time.time() + 15
+    client_view = owners(client)
+    while client_view != host_view and time.time() < deadline:
+        time.sleep(0.5)
+        client_view = owners(client)
+    assert host_view == ["ClientPlayer"], ("events list: host event owners", host_view)
+    assert client_view == ["ClientPlayer"], ("events list: client event owners", client_view)
+    print(f"PASS events list: the picked event belongs to the researcher: {host_view}")
+
+
 def row_option_resync(host):
     topic = "STR_COOP_SR_SHARED_TOPIC"
     host.ok({"cmd": "set_option", "name": "EnableResearchSync", "value": True})
@@ -126,7 +153,7 @@ def row_option_resync(host):
 
 def main():
     js = shared_fixture.bring_up(
-        "sep_private_research", (49061, 49062, 48361), mods=[MOD],
+        "sep_private_research", (49061, 49062, 48361), mods=[LIST_MOD, MOD],
         campaign_mode="coop", host_base="HostBase", client_base="ClientBase")
     host, client = js.host, js.client
     failed = []
@@ -136,6 +163,7 @@ def main():
         rows = (("UI gates", lambda: row_ui_gates(host, client)),
                 ("disables", lambda: row_disables(host, client)),
                 ("site expiry", lambda: row_site_expiry(host, client)),
+                ("events list", lambda: row_event_list(host, client)),
                 ("option", lambda: row_option_resync(host)))
         for name, row in rows:
             try:

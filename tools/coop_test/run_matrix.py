@@ -1,8 +1,8 @@
-"""VALIDATION L2/L3 burn-in matrix runner + per-bucket promotion scoreboard.
+"""Burn-in matrix runner + per-bucket promotion scoreboard.
 
 Drives `test_parallel_soak.py --profile <p>` repeatedly (optionally K lanes at
 once, one per OXC_HARNESS_SLOT, same shift model as run_parallel.py) and scores
-the result against the L3 promotion program:
+the result against the promotion rule:
 
   A bucket promotes when, ON ONE UNCHANGED BUILD: 10 consecutive clean baseline
   soaks + 2 clean runs of every other profile + 0 report-only hits across all of
@@ -51,18 +51,18 @@ NOTE_RE = re.compile(r"report-only sync-check buckets differ:\s*(\{[^}]*\})")
 CLEAN_RE = re.compile(r"ALL PARALLEL SOAK TESTS PASSED")
 FAIL_RE = re.compile(r"^\[FAIL\]\s*(.*)$", re.M)
 
-# Known-residual ledger (VALIDATION / HANDOFF). A report-only hit that matches one
-# of these is a KNOWN signature: logged, does NOT stop the pass, but per L3 still
+# Known residuals. A report-only hit that matches one
+# of these is a KNOWN signature: logged, does NOT stop the pass, but it still
 # resets the affected bucket's streak. Anything else is a NEW seam -> STOP.
 KNOWN_SIGNATURES = {
-    "unitsCombat": "SEAM-7/8 casualty combat-state straddle at blast/casualty seqs",
-    "unitsRegen": "SEAM-7/8 deferred-regen straddle (ai-seq/endturn boundary-allowed)",
-    "smoke": "SEAM-3 smoke_ai ~1/10 mid-side explosion class",
-    "saveBlob": "PRD-I2 whole-save superset: subsumes any report-only bucket at a boundary",
-    "terrain": "SEAM-3 destroy_tile delivery straddle (heals by sidestart)",
-    "items": "SEAM-7/8 casualty item-drop straddle at blast seqs",
-    "unitsCore": "SEAM-7/8 casualty liveness/position straddle at blast seqs",
-    "itemIdCtr": "SEAM-3/7 blast item-id counter straddle at blast seqs",
+    "unitsCombat": "Casualty combat-state straddle at blast/casualty seqs",
+    "unitsRegen": "Deferred-regen straddle (ai-seq/endturn boundary-allowed)",
+    "smoke": "smoke_ai ~1/10 mid-side explosion class",
+    "saveBlob": "Whole-save superset: subsumes any report-only bucket at a boundary",
+    "terrain": "destroy_tile delivery straddle (heals by sidestart)",
+    "items": "Casualty item-drop straddle at blast seqs",
+    "unitsCore": "Casualty liveness/position straddle at blast seqs",
+    "itemIdCtr": "Blast item-id counter straddle at blast seqs",
 }
 
 
@@ -203,7 +203,7 @@ def scoreboard(runs):
 
 
 def promotion_ready(board, runs):
-    """L3: 10 consecutive clean baseline + >=2 clean of every other profile + 0
+    """Promotion rule: 10 consecutive clean baseline + >=2 clean of every other profile + 0
     report-only hits for that bucket across ALL of it."""
     ready = {}
     for b in BUCKETS:
@@ -250,7 +250,7 @@ def main():
     ap.add_argument("--ab-k4", type=int, default=1,
                     help="number of 4-lane K=4 batches in the A/B (default 1 = 4 runs)")
     ap.add_argument("--full", action="store_true",
-                    help="the full L3 program: 10 baseline + 2x each other profile")
+                    help="the full promotion program: 10 baseline + 2x each other profile")
     ap.add_argument("--jobs", help='"profile:count,profile:count,..."')
     ap.add_argument("-k", type=int, default=1, help="concurrent lanes (<=4)")
     ap.add_argument("--turns", type=int, default=None)
@@ -280,12 +280,12 @@ def main():
         prior = saved.get("runs", [])
         if saved.get("build_sha") not in (sha, "unknown"):
             print(f"WARNING: persisted board is build {saved.get('build_sha')} "
-                  f"but HEAD is {sha} - L3 wants ONE unchanged build")
+                  f"but HEAD is {sha} - promotion wants ONE unchanged build")
 
     if args.ab:
         # Bounded A/B: baseline K=1 x3 (serial) vs K=4 x1 batch (4 concurrent lanes).
         # --ab-k4 batches widens the K=4 sample. The parallel soak's ~40% casualty-
-        # straddle census flake (a pre-existing SEAM-7/8 residual) is the dominant
+        # straddle census flake (a pre-existing deferred-regen residual) is the dominant
         # noise, so this measures whether 4-wide CONTENTION worsens the rate, not the
         # absolute rate (which needs a quiet-build seam fix to stabilise).
         nb = args.ab_k4 * 4

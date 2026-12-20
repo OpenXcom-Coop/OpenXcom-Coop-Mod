@@ -78,7 +78,7 @@ void ResearchInfoState::buildUi()
 {
 	_screen = false;
 
-	// PRD-J06: in a SHARED campaign the shared world is host-authoritative. This
+	// In a SHARED campaign the shared world is host-authoritative. This
 	// screen still edits it live (so vanilla's scientist/lab capping works), but
 	// btnOkClick/btnCancelClick reverse those edits and submit a shared_cmd instead.
 	_shared = _game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
@@ -101,6 +101,8 @@ void ResearchInfoState::buildUi()
 	_surfaceScientists = new InteractiveSurface(230, 140, 45, 30);
 	_surfaceScientists->onMouseClick((ActionHandler)&ResearchInfoState::handleWheel, 0);
 
+	touchComponentsCreate(_txtTitle, false, -45, +30, true);
+
 	// Set palette
 	setInterface("allocateResearch");
 
@@ -117,10 +119,14 @@ void ResearchInfoState::buildUi()
 	add(_btnMore, "button1", "allocateResearch");
 	add(_btnLess, "button1", "allocateResearch");
 
+	touchComponentsAdd("button3", "allocateResearch", _window);
+
 	centerAllSurfaces();
 
 	// Set up objects
 	setWindowBackground(_window, "allocateResearch");
+
+	touchComponentsConfigure();
 
 	_txtTitle->setBig();
 
@@ -137,7 +143,7 @@ void ResearchInfoState::buildUi()
 	if (_rule)
 	{
 		_base->addResearch(_project);
-		if (_rule->needItem() && _rule->destroyItem())
+		if (_rule->isHoldingNeededItem())
 		{
 			_base->getStorageItems()->removeItem(_rule->getNeededItem(), 1);
 		}
@@ -188,12 +194,22 @@ ResearchInfoState::~ResearchInfoState()
 }
 
 /**
+ * Resets stuff when coming back from other screens.
+ */
+void ResearchInfoState::init()
+{
+	State::init();
+
+	touchComponentsRefresh();
+}
+
+/**
  * Returns to the previous screen.
  * @param action Pointer to an action.
  */
 void ResearchInfoState::btnOkClick(Action *)
 {
-	// PRD-J06 (SHARED): the local edits (a NEW project was added / scientists were
+	// SHARED: the local edits (a NEW project was added / scientists were
 	// (re)allocated) were only for the vanilla capping UX - reverse them and submit
 	// the authoritative command; the shared world settles from shared_apply.
 	if (_shared)
@@ -242,7 +258,7 @@ void ResearchInfoState::btnOkClick(Action *)
  */
 void ResearchInfoState::btnCancelClick(Action *)
 {
-	// PRD-J06 (SHARED): cancelling an EXISTING project must go through res_cancel
+	// SHARED: cancelling an EXISTING project must go through res_cancel
 	// (host-authoritative). Reverse any live re-allocation first, then submit.
 	if (_shared && !_rule)
 	{
@@ -304,7 +320,7 @@ void ResearchInfoState::handleWheel(Action *action)
  */
 void ResearchInfoState::morePress(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT) _timerMore->start();
+	if (_game->isLeftClick(action, true)) _timerMore->start();
 }
 
 /**
@@ -313,7 +329,7 @@ void ResearchInfoState::morePress(Action *action)
  */
 void ResearchInfoState::moreRelease(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT)
+	if (_game->isLeftClick(action, true))
 	{
 		_timerMore->setInterval(250);
 		_timerMore->stop();
@@ -327,10 +343,10 @@ void ResearchInfoState::moreRelease(Action *action)
  */
 void ResearchInfoState::moreClick(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_RIGHT)
+	if (_game->isRightClick(action, true))
 		moreByValue(INT_MAX);
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT)
-		moreByValue(1);
+	if (_game->isLeftClick(action, true))
+		moreByValue(_game->getScrollStep());
 }
 
 /**
@@ -339,7 +355,7 @@ void ResearchInfoState::moreClick(Action *action)
  */
 void ResearchInfoState::lessPress(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT) _timerLess->start();
+	if (_game->isLeftClick(action, true)) _timerLess->start();
 }
 
 /**
@@ -348,7 +364,7 @@ void ResearchInfoState::lessPress(Action *action)
  */
 void ResearchInfoState::lessRelease(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT)
+	if (_game->isLeftClick(action, true))
 	{
 		_timerLess->setInterval(250);
 		_timerLess->stop();
@@ -362,10 +378,10 @@ void ResearchInfoState::lessRelease(Action *action)
  */
 void ResearchInfoState::lessClick(Action *action)
 {
-	if (action->getDetails()->button.button == SDL_BUTTON_RIGHT)
+	if (_game->isRightClick(action, true))
 		lessByValue(INT_MAX);
-	if (action->getDetails()->button.button == SDL_BUTTON_LEFT)
-		lessByValue(1);
+	if (_game->isLeftClick(action, true))
+		lessByValue(_game->getScrollStep());
 }
 
 /**
@@ -374,7 +390,7 @@ void ResearchInfoState::lessClick(Action *action)
 void ResearchInfoState::more()
 {
 	_timerMore->setInterval(50);
-	moreByValue(1);
+	moreByValue(_game->getScrollStep());
 }
 
 /**
@@ -401,7 +417,7 @@ void ResearchInfoState::moreByValue(int change)
 void ResearchInfoState::less()
 {
 	_timerLess->setInterval(50);
-	lessByValue(1);
+	lessByValue(_game->getScrollStep());
 }
 
 /**

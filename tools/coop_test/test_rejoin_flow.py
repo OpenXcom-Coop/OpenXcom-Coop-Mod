@@ -1,4 +1,4 @@
-"""Mid-session disconnect + rejoin (F4/D5):
+"""Mid-session disconnect + rejoin:
 
 1. Fresh campaign up (redesigned flow).
 2. Client process is HARD-KILLED mid-geoscape.

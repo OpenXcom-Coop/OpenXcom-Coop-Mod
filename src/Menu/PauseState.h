@@ -24,6 +24,7 @@ namespace OpenXcom
 {
 
 class TextButton;
+class FeedbackIconButton;
 class Window;
 class Text;
 class GeoscapeState;
@@ -38,6 +39,7 @@ class PauseState : public State
 private:
 	OptionsOrigin _origin;
 	TextButton *_btnLoad, *_btnSave, *_btnAbandon, *_btnOptions, *_btnCancel, *_btnCoop;
+	FeedbackIconButton *_btnReportBug, *_btnRequestFeature;
 	Window *_window;
 	Text *_txtTitle, *_txtVersion;
 public:
@@ -57,6 +59,10 @@ public:
 	void btnCancelClick(Action *action);
 	/// coop button
 	void btnCoopClick(Action *action);
+	/// Handler for clicking the Report Bug button.
+	void btnReportBugClick(Action *action);
+	/// Handler for clicking the Request Feature button.
+	void btnRequestFeatureClick(Action *action);
 	/// Resets state.
 	void init() override;
 };

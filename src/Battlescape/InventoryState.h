@@ -37,6 +37,7 @@ class BattlescapeState;
 class BattleUnit;
 class BattlescapeButton;
 class Base;
+class Tile;
 
 /**
  * Screen which displays soldier's inventory.
@@ -63,6 +64,14 @@ private:
 	std::map<Soldier*, Craft*> _backup;
 	/// coop: each soldier's personal template (serialized) when the screen opened.
 	std::map<Soldier*, std::string> _personalAtOpen;
+	/// coop: a Separate base screen's partner soldiers that share its pile but are not built on it: soldier id -> the gear
+	/// each carries here (its saved layout until the partner's gear comes).
+	std::map<int, std::string> _coopHiddenGear;
+	/// coop: the items a hidden soldier's gear holds off the pile (no entry: its saved layout's items, still off the pile
+	/// since BattlescapeGenerator built the screen).
+	std::map<int, std::vector<BattleItem*> > _coopHeld;
+	/// coop: puts the items hidden soldier @a id holds back on the pile.
+	void coopReleaseHeld(int id, Tile *groundTile);
 	/// coop: true for a base screen of a one-world campaign (SHARED or Separate).
 	bool oneWorldBaseScreen() const;
 	/// coop: true for a base screen of a Separate single-world campaign.
@@ -82,6 +91,9 @@ private:
 	void _createInventoryTemplate(std::vector<EquipmentLayoutItem*> &inventoryTemplate);
 	/// Helper method for Apply Template button
 	void _applyInventoryTemplate(std::vector<EquipmentLayoutItem*> &inventoryTemplate);
+	/// Fills an emptied unit from the ground to a template; true when an item was missing.
+	bool _fillFromGround(BattleUnit *unit, const std::vector<EquipmentLayoutItem*> &inventoryTemplate, const BattleItem *cursor, bool coopAdopt, bool keepCursor,
+		std::vector<BattleItem*> *hold = nullptr, Tile *holdTile = nullptr, std::vector<EquipmentLayoutItem*> *holdFilled = nullptr);
 public:
 	/// Creates the Inventory state.
 	InventoryState(bool tu, BattlescapeState *parent, Base *base, bool noCraft = false);
@@ -170,6 +182,22 @@ public:
 
 	// test harness only: the inventory view, so the TestServer can select a unit in it
 	Inventory *getInventoryForTest() const { return _inv; }
+
+	/// coop: this screen's battle (its units and its pile).
+	SavedBattleGame *coopBattle() const { return _battleGame; }
+	/// coop: what @a unit carries on this screen, as layout text with its entries sorted.
+	std::string coopGearOf(BattleUnit *unit) const;
+	/// coop: rebuilds each unit's gear, and each hidden soldier's (@a hidden: soldier id, gear), from this screen's pile.
+	void coopAdoptGear(const std::vector<std::pair<BattleUnit*, std::string> > &gear, bool keepCursor,
+		const std::vector<std::pair<int, std::string> > &hidden = std::vector<std::pair<int, std::string> >());
+	/// coop: the partner soldiers a Separate base screen does not build though they share its pile (soldier ids).
+	std::vector<int> coopHiddenSoldiers() const;
+	/// coop: true when soldier @a id is one of coopHiddenSoldiers().
+	bool coopHidesSoldier(int id) const { return _coopHiddenGear.count(id) != 0; }
+	/// coop: the gear hidden soldier @a id carries on this screen, as coopGearOf() text.
+	std::string coopHiddenGearOf(int id) const;
+	/// coop: the shown unit's armor is not its soldier's (an armor change landed while this base screen was open).
+	bool coopArmorStale() const;
 
 private:
 	/// Update the visibility and icons for the template buttons.

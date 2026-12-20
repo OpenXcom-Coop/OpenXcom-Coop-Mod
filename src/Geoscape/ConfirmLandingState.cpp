@@ -269,7 +269,7 @@ std::string ConfirmLandingState::checkStartingCondition()
 void ConfirmLandingState::btnYesClick(Action *)
 {
 
-	// PRD-J10 landing broker: this is the copy shown on the commanding seat's
+	// Landing broker: this is the copy shown on the commanding seat's
 	// machine, which is a REPLICA - it cannot generate the battle and must not
 	// touch the shared world. Report the answer; the host does the rest.
 	if (_sharedBroker)
@@ -543,7 +543,7 @@ void ConfirmLandingState::startCoopMission()
  */
 void ConfirmLandingState::btnNoClick(Action *)
 {
-	// PRD-J10 landing broker: same as btnYesClick - report, mutate nothing. CTRL
+	// Landing broker: same as btnYesClick - report, mutate nothing. CTRL
 	// still means "patrol here" rather than "return to base"; the host applies it.
 	if (_sharedBroker)
 	{

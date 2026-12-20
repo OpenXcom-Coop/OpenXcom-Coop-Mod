@@ -43,7 +43,7 @@ namespace OpenXcom
 		{
 			throw Exception("ArticleStateVehicle: Item " + defs->id + " is missing a vehicle unit definition!");
 		}
-		Armor *armor = unit->getArmor();
+		const Armor *armor = unit->getArmor();
 
 		// add screen elements
 		_txtTitle = new Text(310, 17, 5, 23);
@@ -53,7 +53,7 @@ namespace OpenXcom
 		// Set palette
 		if (defs->customPalette)
 		{
-			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), Mod::UFOPAEDIA_CURSOR);
+			setCustomPalette(_game->getMod()->getSurface(defs->image_id)->getPalette(), "PAL_UFOPAEDIA");
 		}
 		else
 		{

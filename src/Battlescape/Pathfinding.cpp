@@ -1179,6 +1179,28 @@ bool Pathfinding::validateUpDown(const BattleUnit *bu, const Position& startPosi
  */
 bool Pathfinding::previewPath(bool bRemove)
 {
+	if (bRemove && _pathPreviewed)
+	{
+		// coop: clear exactly the tiles the preview marked. _path and _unit may now
+		// belong to the partner's walk (see _previewMarked), so re-walking them would
+		// leave the shown arrows behind and keep _pathPreviewed set, which made the
+		// next click on another tile walk at once instead of previewing.
+		for (const Position& p : _previewMarked)
+		{
+			Tile *tile = _save->getTile(p);
+			if (tile)
+			{
+				tile->setPreview(-1);
+				tile->setTUMarker(-1);
+				tile->setEnergyMarker(-1);
+				tile->setMarkerColor(0);
+			}
+		}
+		_previewMarked.clear();
+		_pathPreviewed = false;
+		return true;
+	}
+
 	if (_path.empty())
 		return false;
 
@@ -1289,9 +1311,11 @@ void Pathfinding::refreshPath()
 						tile->setTUMarker(std::max(0,tus));
 						tile->setEnergyMarker(std::max(0,energy));
 					}
+					_previewMarked.push_back(tile->getPosition()); // coop: see previewPath
 					if (tileAbove && tileAbove->getPreview() == 0 && r.cost.time == 0 && movementType != MT_FLY) //unit fell down, retroactively make the tile above's direction marker to DOWN
 					{
 						tileAbove->setPreview(DIR_DOWN);
+						_previewMarked.push_back(tileAbove->getPosition()); // coop: see previewPath
 					}
 				}
 				else

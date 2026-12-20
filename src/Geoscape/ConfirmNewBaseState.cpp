@@ -106,7 +106,7 @@ ConfirmNewBaseState::~ConfirmNewBaseState()
  */
 void ConfirmNewBaseState::btnOkClick(Action *)
 {
-	// PRD-J07 SHARED: the shared world is host-authoritative. Do NOT debit funds or
+	// SHARED: the shared world is host-authoritative. Do NOT debit funds or
 	// push the base to getBases() here - both happen host-side in the base_new
 	// command that PlaceLiftState submits once the lift is placed. This screen only
 	// gates on cost (pre-check against the replica's authoritative funds) and, if

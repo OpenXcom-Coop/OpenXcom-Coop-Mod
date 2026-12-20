@@ -220,7 +220,7 @@ void BaseDestroyedState::removeBase()
 		Base* xbase = bases->at(i);
 		if (xbase == _base)
 		{
-			// PRD-J07 SHARED: mirror the retaliation removal to replicas so every
+			// SHARED: mirror the retaliation removal to replicas so every
 			// machine erases the same base index (keeps baseId routing in lock-step).
 			// Capture index + name BEFORE erasing; hostBaseDestroyed is a no-op
 			// unless this machine is the SHARED host.

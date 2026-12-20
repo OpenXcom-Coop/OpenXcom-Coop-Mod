@@ -8,7 +8,7 @@ Root cause (crash dump crash_20260730_224017): the arrival raises
 ItemsArrivingState on the replica through SharedEcon::hostAlert (GeoscapeState
 does `popup(new ItemsArrivingState); hostAlert("ItemsArrivingState")` when a
 transfer lands). On a replica the ItemsArrivingState ctor finds NO hour-0
-transfer - a replica's own transfers are frozen (PRD-J04) and the matching one
+transfer - a replica's own transfers are frozen and the matching one
 was already force-delivered + deleted by transfer_arrived - so its `_base` stays
 null. Pressing "Go to Base" (bound to keyOk) then does
 `new BasescapeState(_base=nullptr, ...)`, and the coop mod's ctor block

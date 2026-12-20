@@ -1561,7 +1561,7 @@ std::string nowMillis()
 }
 
 /**
- * I5 next-launch crash reporter: after the dying process has written its dump and
+ * Next-launch crash reporter: after the dying process has written its dump and
  * log, drop a marker naming those files so a HEALTHY next launch can offer to
  * bundle them for the developers. Best-effort and self-contained on purpose - the
  * JSON is hand-rolled (no allocations through jsoncpp inside a crashing process)
@@ -1626,7 +1626,7 @@ static void writeCrashPendingMarker(const std::string &timestamp,
 void crashDump(void *ex, const std::string &err)
 {
 	std::ostringstream error;
-	// I5 crash reporter fields, filled by whichever platform branch runs below.
+	// Crash reporter fields, filled by whichever platform branch runs below.
 	std::string crashDumpPath;      // full path to the .dmp (empty if none written)
 	std::string crashExceptionCode; // human-readable exception code / signal
 	std::string crashTimestamp;     // the dump's timestamp, reused for the marker
@@ -1667,7 +1667,7 @@ void crashDump(void *ex, const std::string &err)
 	if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile, MiniDumpNormal, exception ? &exceptionInformation : NULL, NULL, NULL))
 	{
 		Log(LOG_FATAL) << "Crash dump generated at " << dumpName;
-		crashDumpPath = dumpName; // I5: only mark a dump that was actually written
+		crashDumpPath = dumpName; // only mark a dump that was actually written
 	}
 	else
 	{
@@ -1699,7 +1699,7 @@ void crashDump(void *ex, const std::string &err)
 		crashExceptionCode = ec.str();
 	}
 #endif
-	// I5: next-launch crash reporter marker - written LAST, after the dump and log,
+	// Next-launch crash reporter marker - written LAST, after the dump and log,
 	// so a failure here can never cost us the crash artifacts. Only fired when a
 	// dump was actually written (the POSIX handler writes none, so the reporter is
 	// a Windows path today); a healthy next launch reads this and offers to bundle.
@@ -1737,6 +1737,29 @@ bool openExplorer(const std::string &url)
 #else
 	std::string cmd = "xdg-open \"" + url + "\"";
 	return (system(cmd.c_str()) == 0);
+#endif
+}
+
+/**
+ * Opens the folder holding a file with that file selected (Windows, macOS).
+ * Other platforms open the folder.
+ */
+bool showFileInFolder(const std::string &path)
+{
+#ifdef _WIN32
+	std::string native = path;
+	std::replace(native.begin(), native.end(), '/', '\\');
+	std::wstring args = L"/select,\"" + Unicode::convMbToWc(native, CP_UTF8) + L"\"";
+	HINSTANCE ret = ShellExecuteW(NULL, L"open", L"explorer.exe", args.c_str(), NULL, SW_SHOWNORMAL);
+	return (static_cast<int>(reinterpret_cast<uintptr_t>(ret)) > 32);
+#elif __MOBILE__
+	return false;
+#elif __APPLE__
+	std::string cmd = "open -R \"" + path + "\"";
+	return (system(cmd.c_str()) == 0);
+#else
+	size_t slash = path.find_last_of('/');
+	return openExplorer(slash == std::string::npos ? path : path.substr(0, slash));
 #endif
 }
 

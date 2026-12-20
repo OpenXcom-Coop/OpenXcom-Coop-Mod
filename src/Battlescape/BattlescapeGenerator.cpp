@@ -297,6 +297,11 @@ void BattlescapeGenerator::nextStage()
 	{
 		bu->clearVisibleUnits();
 		bu->clearVisibleTiles();
+		// coop: a unit left out of the next stage never runs prepareNewTurn
+		// again, so its spotted list would keep the previous stage's units
+		// (some of them deleted below). The list is not saved, so the
+		// client's copy of the stage starts empty: clear it here as well.
+		bu->getUnitsSpottedThisTurn().clear();
 
 		if (bu->getStatus() != STATUS_DEAD                              // if they're not dead
 			&& ((bu->getOriginalFaction() == FACTION_PLAYER               // and they're a soldier

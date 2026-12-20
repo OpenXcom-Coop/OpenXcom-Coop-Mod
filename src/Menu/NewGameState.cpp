@@ -184,14 +184,14 @@ void NewGameState::btnOkClick(Action *)
 	save->setIronman(_btnIronman->getPressed());
 	if (_coopCampaign)
 	{
-		// permanent solo/co-op distinction (D1)
+		// permanent solo/co-op distinction
 		save->setCoopSave(true);
-		// PRD-J01: record the chosen economy model (SHARED/SEPARATE), immutable.
+		// Record the chosen economy model (SHARED/SEPARATE), immutable.
 		save->setCampaignType(_campaignType);
 		if (!_coopPlayers.empty())
 			save->setCoopPlayers(_coopPlayers);
 
-		// Playtest B4: a SHARED campaign shares ONE roster, so every soldier needs an
+		// A SHARED campaign shares ONE roster, so every soldier needs an
 		// explicit owner - otherwise the starting soldiers keep the default
 		// _ownerPlayerId 999 ("unowned"), which the battlescape entry treats as
 		// host-side (ConfirmLandingState maps 999 -> coop 0), leaving the client with
@@ -199,7 +199,7 @@ void NewGameState::btnOkClick(Action *)
 		// the starting roster between the two seats here, once, on the host that creates
 		// the world (the client is a pure replica and adopts the streamed, already-split
 		// roster). Same deterministic rule as the on-load migration, so a fresh game and
-		// a loaded save agree. Hires thereafter own themselves (J05 setOwnerPlayerId).
+		// a loaded save agree. Hires thereafter own themselves (setOwnerPlayerId).
 		save->migrateSharedSoldierOwnership();
 	}
 	_game->setSavedGame(save);

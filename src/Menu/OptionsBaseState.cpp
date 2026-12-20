@@ -45,6 +45,7 @@
 
 // coop
 #include "../CoopMod/OptionsMultiplayer.h"
+#include "../CoopMod/CoopArbiter.h" // coop: coopDeferBattleRestart()
 
 namespace OpenXcom
 {
@@ -149,6 +150,11 @@ OptionsBaseState::~OptionsBaseState()
 
 void OptionsBaseState::restart(OptionsOrigin origin)
 {
+	// coop: the battle rebuild below deletes a running action; a co-op host rebuilds once the battle is quiet
+	if (origin == OPT_BATTLESCAPE && coopDeferBattleRestart(_game))
+	{
+		return;
+	}
 
 	// coop
 	if (_game->getSavedGame())

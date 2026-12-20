@@ -1,12 +1,12 @@
-"""PRD-J01: the SHARED/SEPARATE campaign-type flag end to end.
+"""The SHARED/SEPARATE campaign-type flag end to end.
 
 Host creates a SHARED co-op campaign from the New Game dropdown, a client
 joins, and BOTH live saves report campaignType Shared (driven via TestServer,
 mirroring test_new_campaign_flow.py). Also verifies the flag round-trips the
 save YAML: the host's on-disk save carries `coopCampaignType: 1`.
 
-No SHARED behavior is exercised - with PRD-J01 only the flag/label exist, so
-the campaign still *behaves* as SEPARATE. (SEPARATE unchanged is covered by
+No SHARED behavior is exercised - this test covers only the flag/label.
+(SEPARATE unchanged is covered by
 the rest of the suite, e.g. test_new_campaign_flow.py.)
 
 Run:  python tools/coop_test/test_shared_flag.py
@@ -46,7 +46,7 @@ def main():
     host_dir, client_dir = js.host_dir, js.client_dir
     try:
 
-        # AC4: both live saves report campaignType Shared
+        # Both live saves report campaignType Shared
         hm = host.ok({"cmd": "save_markers"})
         cm = client.ok({"cmd": "save_markers"})
         assert hm["coop"] is True, f"host save must be coop-marked: {hm}"
@@ -55,14 +55,14 @@ def main():
         assert cm.get("campaignType") == SHARED, f"client must report SHARED: {cm}"
         print("PASS both worlds report campaignType Shared")
 
-        # AC1: the flag round-trips the save YAML (host on-disk save)
+        # The flag round-trips the save YAML (host on-disk save)
         host.ok({"cmd": "save_game", "file": "shared_check.sav"})
         text = _read_save_text(host_dir, "shared_check.sav")
         assert re.search(r"coopCampaignType:\s*1", text), \
             "host save YAML missing 'coopCampaignType: 1'"
         print("PASS host save YAML carries coopCampaignType: 1")
 
-        # PRD-J11: the shared final-state assertions (world equality +
+        # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).
         js.finish()
 

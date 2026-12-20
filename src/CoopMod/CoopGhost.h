@@ -88,7 +88,7 @@ struct CoopUnitDrawView
 	int  direction         = 0; // body facing 0-7
 	int  turretDirection   = 0; // a death or turn ghost turns it; copied straight through otherwise
 	int  walkPhase         = 0; // raw, same domain as BattleUnit::_walkPhase
-	int  verticalDirection = 0; // copied straight through; a fall ghost draws DIR_DOWN (9)
+	int  verticalDirection = 0; // copied straight through; a fall ghost draws DIR_DOWN (9), a walk step straight up / down its own
 	int  status            = 0; // UnitStatus as int
 	int  fallPhase         = 0; // the collapse frame (a death ghost's, else the unit's own)
 	bool kneeled           = false;

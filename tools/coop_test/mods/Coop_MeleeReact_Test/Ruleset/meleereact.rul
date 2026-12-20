@@ -1,0 +1,16 @@
+# Test-only mod for melee reactions (test_melee_reaction_final.py).
+# Data only. Stock xcom1 leaves extendedMeleeReactions at 0, so a melee attack never
+# draws a reaction (TileEngine::tryReaction: reactionChance 0 for a BA_HIT trigger):
+#   1. constants.extendedMeleeReactions: 2, the X-Piratez value (any side, 100 %).
+#   2. CHRYSSALID_WEAPON: power 1 and no strength bonus (damageBonus replaces the bonus
+#      the stock strengthApplied: true sets) and zombieUnitChance 0 (no conversion on a
+#      hit), so the victim survives several hits and the chryssalid keeps attacking
+#      (aiMeleeHitCount 25).
+constants:
+  extendedMeleeReactions: 2
+items:
+  - type: CHRYSSALID_WEAPON
+    power: 1
+    damageBonus:
+      strength: 0
+    zombieUnitChance: 0

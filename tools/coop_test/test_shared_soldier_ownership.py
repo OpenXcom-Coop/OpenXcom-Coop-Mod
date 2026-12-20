@@ -1,4 +1,4 @@
-"""Playtest B4: SHARED starting soldiers must be split between the two seats.
+"""SHARED starting soldiers must be split between the two seats.
 
 A SHARED campaign is one shared roster. Every soldier carries an explicit owner
 (_ownerPlayerId): host=0, client=1. Left at the default 999 ("unowned"), the
@@ -8,13 +8,13 @@ reported "both players co-own all soldiers, which breaks the battlescape".
 
 The fix splits the newSave starting roster evenly between seats 0 and 1 at
 campaign creation (host-side, before the world is streamed to the replica).
-Thereafter ownership is like SEPARATE: a hire owns itself (J05).
+Thereafter ownership is like SEPARATE: a hire owns itself.
 
   SPLIT   after bootstrap, every starting soldier is owned by seat 0 or 1
           (none left at 999), and the split is even (+/- 1).
   MIRROR  the host and the client agree on every soldier's owner (streamed world).
 
-(Hire ownership - a bought soldier owns the buying seat - is J05 and already
+(Hire ownership - a bought soldier owns the buying seat - is already
 covered by test_shared_purchase.)
 
 Run:  python tools/coop_test/test_shared_soldier_ownership.py

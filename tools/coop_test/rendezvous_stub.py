@@ -69,6 +69,36 @@ class RendezvousStub:
                               and not r["gone"] and r["seq"] > floor and r["room_id"] != after)
             if hits or time.monotonic() >= deadline: return hits[0][1] if hits else None
             time.sleep(0.1)
+    def join_silently(self, room_id, player_name="SilentPartner", timeout=10.0):
+        """Join room_id as its second player the way a game does (JOIN_ROOM, then UDP_REGISTER every 0.3 s until
+        PEER_READY) and then send the host nothing: a partner the server paired whose game never reaches the host.
+        Returns the PEER_READY or ERROR message, else None at timeout. Its sockets stay open until stop()."""
+        pk, sk = self.na.keypair()
+        s, u = socket.create_connection((self.host, self.tcp_port), 5), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.bind((self.host, 0)); s.settimeout(0.3)
+        with self._lock: self._socks.update((s, u))
+        req = {"kind": "JOIN_ROOM", "version": VERSION, "room_id": room_id, "player_name": player_name, "password": "",
+               "game_version": "", "mod_hash": "", "udp_local_port": u.getsockname()[1]}
+        s.sendall(frame_of({"type": "CLIENT_MSG", "version": VERSION, "client_box_pk": b64e(pk),
+                            "sealed": b64e(self.na.seal(canon(req).encode(), self.box_pk))}))
+        buf, joined, deadline = bytearray(), None, time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if joined:
+                d = {"type": "UDP_REGISTER", "version": VERSION, "room": room_id, "player_id": joined["player_id"],
+                     "nonce": b64e(os.urandom(24))}
+                mac = hmac.new(b64d(joined["udp_token"]), canon(d).encode(), hashlib.sha256).digest()
+                u.sendto(canon(dict(d, mac=b64e(mac))).encode(), (self.host, self.udp_port))
+            try: chunk = s.recv(65536)
+            except socket.timeout: chunk = b""
+            buf.extend(chunk)
+            while len(buf) >= 4 and len(buf) >= 4 + struct.unpack(">I", bytes(buf[:4]))[0]:
+                n = struct.unpack(">I", bytes(buf[:4]))[0]; frame = bytes(buf[4:4 + n]); del buf[:4 + n]
+                inner = json.loads(self.na.seal_open(b64d(json.loads(frame)["sealed"]), pk, sk))
+                inner.pop("server_sig", None)
+                if inner.get("kind") == "JOIN_ROOM_OK": joined = inner
+                if inner.get("kind") in ("PEER_READY", "ERROR"):
+                    self.log("silent_join", room=room_id, player=player_name, kind=inner["kind"]); return inner
+        self.log("silent_join", room=room_id, player=player_name, kind=None); return None
     def write_config(self, path):
         cfg = {"servers": [{"name": "HarnessStub", "host": self.host, "tcpPort": self.tcp_port, "udpPort": self.udp_port,
                             "serverBoxPublicKey": b64e(self.box_pk), "serverSignPublicKey": b64e(self.sign_pk)}]}

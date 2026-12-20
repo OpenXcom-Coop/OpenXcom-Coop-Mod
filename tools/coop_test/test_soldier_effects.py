@@ -2,13 +2,15 @@
 (+0.5 hp/day) at (0, 3), index 9; the Avenger with one pilot seat; STR_SOLDIER dogfightExperience 100 %; pilots never
 survive an evacuation. Shared boot (SHARED, one boot): soldier_effect_1 stale day_tick cache (stock), soldier_effect_2
 sick-bay fraction, soldier_effect_3 daily pilot list reset, soldier_effect_4 pilot dogfight award, soldier_effect_5
-crewless lost craft, soldier_effect_6 crewed lost craft (last).
+crewless lost craft (and the Statistics screen's crafts-lost-in-dogfights count, geo_state.craftLostDogfight: host
+C0 + 1, the replica equal), soldier_effect_6 crewed lost craft, soldier_effect_7 the client leaves and rejoins (last):
+the world it loads carries the host's craftLostDogfight.
 Test commands go to the client first. roll = an exact one-day recipe (guard: host day + 1, month unchanged). window =
 both probes every 0.25 s for 3 s; the replica cells read the FIRST sample with the client's requests == R0. hold (the
 lost-craft rows) = host SoldiersState the moment its craft is gone; release = close_screens. clean = wait_resync_clear,
 drain client then host, 4 s after the window / release: requests == R0 through it is a verdict when the replica matched
 at the first sample, else recorded (a repair restream without the fix, never a verdict). Without the fix
-soldier_effect_1..6 fail on the replica's cells. "guard:" = guard (a miss prints one
+soldier_effect_1..7 fail on the replica's cells. "guard:" = guard (a miss prints one
 CAPTURE). EVIDENCE then PASS / FAIL per row; every row runs after a failure; there is no skip path; exit 0 only if all
 pass, else 2.
 """
@@ -31,6 +33,7 @@ AV, SKY, INT = "STR_AVENGER", "STR_SKYRANGER", "STR_INTERCEPTOR"
 CRASHED, HOURS = 2, 72                                # ufo status crashed; xcom1 timePersonnel
 XP0, XP_STAGED = {"firing": 0, "reactions": 0, "bravery": 0}, {"firing": 2, "reactions": 2, "bravery": 20}
 WIN_S, WIN_I, CLEAN_S, GEO = 3.0, 0.25, 4.0, "GeoscapeState"
+RECONNECT = 62                                        # the host's "Waiting for <name> to reconnect..." CoopState code
 
 short = lambda e, n=600: (lambda s: s if len(s) <= n else s[:n] + "...")(f"{type(e).__name__}: {e}")  # noqa: E731
 stack = session.states_stripped
@@ -329,6 +332,7 @@ def release(r, x, st):
 
 
 lost_craft_read = lambda gc: {"crafts": crafts(gc), "tp": tp(gc)}  # noqa: E731
+lost_df = lambda gc: gc.cmd({"cmd": "geo_state"}).get("craftLostDogfight")  # noqa: E731
 
 
 def row_5(r, x, st):  # a crewless craft lost (stock)
@@ -336,16 +340,24 @@ def row_5(r, x, st):  # a crewless craft lost (stock)
     r.ev["geo_set_speed 0"] = [gc.cmd({"cmd": "geo_set_speed", "idx": 0}).get("ok") for gc in (h, c)]
     show(r, "baseline", lost_craft_read, x)
     r.need("craftAtStart", all(has(crafts(gc), 2, INT) for gc in (h, c)), {gc.name: crafts(gc) for gc in (h, c)})
+    n0 = {gc.name: lost_df(gc) for gc in (h, c)}
+    r.need("lostDogfightStart", isinstance(n0["host"], int) and n0["host"] == n0["client"], n0)
     st["r0"] = rs(c)["requests"]
     lose(r, x, st, 2, INT)
     first, end = window(r, x, st, lost_craft_read)
+    n1 = {gc.name: lost_df(gc) for gc in (h, c)}
     release(r, x, st)
     kept, kept_end = has(first["client"]["crafts"], 2, INT), has(end["client"]["crafts"], 2, INT)
     r.ev["INTERCEPTOR-2 listed: host first, client first, client end"] = [has(first["host"]["crafts"], 2, INT), kept, kept_end]
-    st["matched"] = r.cell("craft", not kept, f"a lost craft stays on the replica (still listed at the window's end: {kept_end})")
+    r.ev["craftLostDogfight [before, after the window] host / client"] = [[n0[n], n1[n]] for n in ("host", "client")]
+    c1 = r.cell("craft", not kept, f"a lost craft stays on the replica (still listed at the window's end: {kept_end})")
+    r.need("hostLostDogfight", n1["host"] == n0["host"] + 1, n1)
+    c2 = r.cell("lostDogfight", n1["client"] == n1["host"], f"the replica's crafts lost in dogfights reads {n1['client']}, "
+                f"the host's {n1['host']} (before the loss: {n0['client']} / {n0['host']})")
+    st["matched"] = c1 and c2
 
 
-def row_6(r, x, st):  # a crewed craft lost: evacuation and a pilot killed (last in the shared boot)
+def row_6(r, x, st):  # a crewed craft lost: evacuation and a pilot killed
     h, c = x.host, x.client
     sp = {gc.name: gc.cmd({"cmd": "set_craft_pilots", "craftId": 1, "craftType": SKY, "pilots": [5]}) for gc in (c, h)}
     r.need("pilots", all(v.get("ok") and v.get("pilots") == [5] for v in sp.values()), sp)
@@ -377,6 +389,43 @@ def row_6(r, x, st):  # a crewed craft lost: evacuation and a pilot killed (last
     st["matched"] = c1 and c2 and c3
 
 
+def host_dialog(h):
+    d = h.cmd({"cmd": "coop_dialog_info"})
+    return {k: d.get(k) for k in ("code", "backVisible", "title")}
+
+
+def row_7(r, x, st):  # the client leaves to the main menu and rejoins: the world it loads carries the host's count (last)
+    h, c = x.host, x.client
+    n0 = {gc.name: lost_df(gc) for gc in (h, c)}
+    r.ev["craftLostDogfight before the leave host / client"] = [n0["host"], n0["client"]]
+    r.need("hostCounted", isinstance(n0["host"], int) and n0["host"] >= 1, n0)   # a fresh world's 0 would prove nothing
+    r.ev["disconnect_to_menu"] = c.cmd({"cmd": "disconnect_to_menu"}).get("ok")
+    t0 = time.time()
+    frozen = wait_until(lambda: stack(h)[-1:] == ["CoopState"] and host_dialog(h)["code"] == RECONNECT
+                        and stack(c)[-1:] == ["MainMenuState"], 30, 0.1)
+    r.ev["left s, host dialog, stacks"] = [round(time.time() - t0, 2), host_dialog(h), stack(h), stack(c)]
+    r.need("left", frozen, r.ev["left s, host dialog, stacks"])
+    join, t1 = c.cmd({"cmd": "join_tcp", "ip": "127.0.0.1", "port": str(BOOT_SHARED[1][2]), "player": "ClientPlayer"}), time.time()
+
+    def resume_shown():
+        for gc in (h, c):
+            if session.has_state(gc, "Profile"):      # the Profile popups a join pushes
+                gc.cmd({"cmd": "profile_ok"})
+        d = host_dialog(h)
+        return d["code"] == RECONNECT and d["backVisible"] is True
+    shown = wait_until(resume_shown, 120, 0.2)
+    r.ev["join_tcp, RESUME shown s"] = [join.get("ok"), round(time.time() - t1, 2)]
+    r.need("resumeShown", shown, {"host": [host_dialog(h), stack(h)], "client": stack(c)})
+    r.ev["RESUME"] = session.press_back_when_shown(h, "host RESUME", codes=(RECONNECT,)).get("ok")
+    back = wait_until(lambda: on_geo(h, c), 30, 0.2)
+    r.need("bothGeoscape", back, f"stacks {stack(h)} / {stack(c)}")
+    n1 = {gc.name: lost_df(gc) for gc in (h, c)}
+    r.ev["craftLostDogfight after the rejoin host / client"] = [n1["host"], n1["client"]]
+    r.need("hostKept", n1["host"] == n0["host"], n1)
+    r.cell("lostDogfight", n1["client"] == n1["host"], f"the rejoined client's crafts lost in dogfights reads {n1['client']}, "
+           f"the host's {n1['host']}")
+
+
 def run_row(rid, steps, x, results):
     r, st, t0 = Row(rid, x), {}, time.time()
     for step in steps:                                # the clean runs after a miss too, so the next row starts clean
@@ -401,7 +450,8 @@ def boot_miss(tag, e, rids, results):
 def boot_shared(results, walls):
     (tag, ports), t0 = BOOT_SHARED, time.time()
     rows = (("soldier_effect_1", row_1), ("soldier_effect_2", row_2), ("soldier_effect_3", row_3),
-            ("soldier_effect_4", row_4), ("soldier_effect_5", row_5), ("soldier_effect_6", row_6))
+            ("soldier_effect_4", row_4), ("soldier_effect_5", row_5), ("soldier_effect_6", row_6),
+            ("soldier_effect_7", row_7))
     try:
         js = shared_fixture.bring_up(tag, ports, mods=(MOD,))
     except Exception as e:
@@ -419,7 +469,7 @@ def boot_shared(results, walls):
 def main():
     t0, results, walls = time.time(), {}, {}
     boot_shared(results, walls)
-    order = ["soldier_effect_%d" % n for n in range(1, 7)]
+    order = ["soldier_effect_%d" % n for n in range(1, 8)]
     failed = [n for n in order if not results.get(n)]
     print(f"\ntest_soldier_effects: {len(order) - len(failed)}/{len(order)} passed (fail={failed}) walls {walls} "
           f"in {time.time() - t0:.1f}s", flush=True)

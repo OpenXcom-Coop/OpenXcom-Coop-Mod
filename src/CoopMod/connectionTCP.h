@@ -157,7 +157,8 @@ extern std::atomic<uint64_t> g_txDropCount;
 // update rate (no throttle) while eliminating the backlog.
 // coop: SNAP_EQUIP_PTR = the co-op partner's mouse pointer on
 // the pre-battle equip screen (`bt_equip_ptr`; last write wins, never the FIFO, never hashed).
-enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_COUNT };
+// SNAP_GEO_CURSOR = this player's mouse on a globe screen (`geo_cursor`, CoopGeoCursor; the same rules).
+enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_GEO_CURSOR = 4, SNAP_COUNT };
 
 // Overwrite the conflation slot with the newest snapshot (thread-safe).
 void enqueueSnapshot(CoopSnapSlot slot, std::string&& s);
@@ -223,13 +224,13 @@ enum class CoopRole { None, Host, Client };
  *  - exactly TWO reset paths (resetSession / onClientDrop) - never clear
  *    fields ad hoc;
  *  - mutate through the named transitions where one fits, so every lifecycle
- *    change is searchable and logged (PRD-12 S4: the encoding is the mirrored
+ *    change is searchable and logged (the encoding is the mirrored
  *    booleans below; every multi-field or cross-file write funnels through a
  *    named, logged transition - there is no separate phase enum to drift from);
  *  - mutate on the main thread. The network threads keep signaling through
  *    onConnect and the pump/teardown translate. (The thread-side role writes
  *    and the transport-glue mirrors that predate this struct are kept raw and
- *    commented - see the residual list in the PRD-12 commit.)
+ *    commented.)
  */
 struct CoopSession
 {
@@ -254,7 +255,7 @@ struct CoopSession
 	// that it adopted the combined authoritative world; legacy peers may still
 	// use the separate battle-stream fallback.
 	bool resumeBattlePending = false;
-	// PRD-11 C8: names of clients that were actually SERVED a resume world blob
+	// Names of clients that were actually SERVED a resume world blob
 	// this resume cycle. Only an eligible acker gets the battle stream; a
 	// registered-but-no-blob client (routed through fresh base building) must
 	// not. Cleared together with resumeBattlePending.
@@ -295,10 +296,10 @@ struct CoopSession
 	void clientAttached();   // a client passed every join gate
 	void campaignStarted();  // players/teams locked (START / campaign_start / ready-dance done)
 	void sessionLive();      // waiting dialogs released - play begins/resumes
-	void freeze();           // a registered player dropped mid-session (D5)
+	void freeze();           // a registered player dropped mid-session
 	void setRole(CoopRole r);// main-thread role change (setServerOwner)
 
-	// --- multi-field / cross-file lifecycle writes funnelled here (PRD-12) ---
+	// --- multi-field / cross-file lifecycle writes funnelled here ---
 	void adoptResumeSave();          // a co-op save is loaded for resume (lobbyMode=2, unlock, clear ack)
 	void adoptCustomBattleResume();  // loaded Custom Battle -> HostMenu/lobby, wait for CONTINUE BATTLE
 	void finishCustomBattleResume(); // CONTINUE BATTLE accepted; future joins are live reconnects
@@ -520,7 +521,7 @@ class connectionTCP
 	// chat menu
 	ChatMenu* _chatMenu = nullptr;
 	Game* _game;
-	// PRD-J01: process-single Game handle so the static seat accessors can
+	// Process-single Game handle so the static seat accessors can
 	// read the active roster (SavedGame::_coopPlayers). Set once in the ctor.
 	static Game* _staticGame;
 	Uint32 lastRandomClear = 0;
@@ -712,10 +713,11 @@ class connectionTCP
 	// set rarely changes, so the extra reliable sends do not reintroduce the flood.
 	// The ids are the ones the snapshot's receiver keys on: coop mirror ids in the
 	// legacy mirror snapshot, real ids (UFO unique id, mission site id) in the
-	// Shared/Separate one.
+	// Shared/Separate one. A mission site is keyed by its marker name and id: ids
+	// are counted per marker name, so sites of two markers can share an id.
 	bool geoMembershipChanged(const Json::Value& root);
 	std::set<int> _lastGeoUfoIds;
-	std::set<int> _lastGeoMissionIds;
+	std::set<std::pair<std::string, int>> _lastGeoMissionIds;
 	// How many snapshots geoMembershipChanged() flagged for the reliable resend
 	// (read by the test server).
 	unsigned _geoMembershipChanges = 0;
@@ -757,12 +759,12 @@ class connectionTCP
 	/// machine's, so it never overrides the local role. PvP and
 	/// custom battles use the loaded value as is: it names the battle host.
 	static int loadedSaveOwnerId(int storedOwnerId, bool singleWorldCampaign);
-	// PRD-J01: campaign economy model carried to a joining client during the
+	// Campaign economy model carried to a joining client during the
 	// lobby handshake (before its save exists) so the type label can render.
 	// 0 = Separate, 1 = Shared. Mirrors SavedGame::getCampaignType().
 	static int _lobbyCampaignType;
 	bool getCoopCampaign();
-	// PRD-J01: true when the ACTIVE save is a SHARED co-op campaign. Every later
+	// True when the ACTIVE save is a SHARED co-op campaign. Every later
 	// SHARED-gated behavior tests this; SEPARATE/solo return false.
 	bool isSharedCampaign();
 	// True only for an actual SEPARATE co-op campaign. Do not replace this with
@@ -783,7 +785,7 @@ class connectionTCP
 	/// True when this machine displays a host-authoritative campaign world.
 	/// Shared and schema-3 Separate clients never simulate Geoscape time locally.
 	bool isCampaignReplica();
-	// PRD-J02: serialize the host's authoritative world fresh and hand it to the
+	// Serialize the host's authoritative world fresh and hand it to the
 	// streamer (single-client resume-blob lane) so the connected client adopts
 	// it as its replica. Host only; used at SHARED campaign start and resume.
 	void streamSharedWorldToClient();
@@ -840,7 +842,7 @@ class connectionTCP
 	// HOST - after its post-battle chain, delete the
 	// memorial's SEPARATE guest copies (coopName "coop-origin:"); each guest's death lives in its owner's world.
 	void coopRemoveGuestMemorialCopies();
-	// PRD-J10: serve a replica's shared_resync_request - stream the authoritative
+	// Serve a replica's shared_resync_request - stream the authoritative
 	// world. No-op (the replica re-asks on its next mismatching checksum) if the
 	// single-slot streamer is busy.
 	//
@@ -853,6 +855,7 @@ class connectionTCP
 	void sharedResyncStream();
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
+	static int partnerSeat();               // the seat of this machine's partner
 	static int seatCount();                 // active roster size
 	static std::string seatName(int seat);  // player name for a seat
 	// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,
@@ -862,7 +865,7 @@ class connectionTCP
 	void writeHostMapFile();
 	bool writeHostMapSaveProgressFile();
 	void writeHostMapLoadProgressFile();
-	// PRD-06: write the armed deferred host save exactly once (embedding the
+	// Write the armed deferred host save exactly once (embedding the
 	// current client blob) and disarm. Used by both the completed round-trip
 	// and the wait-dialog CANCEL path. No-op if nothing armed / a battle is live.
 	void writePendingHostSave();
@@ -1096,14 +1099,20 @@ class connectionTCP
 	std::atomic<int> peerFocusScreen{-1};
 
 	int show_coop_mission_popup = -1;
+	// The marker name (MissionSite::getType) of the site show_coop_mission_popup
+	// names: site ids are counted per marker name, so the id alone can match a
+	// site of another marker. Written on the packet-handler thread, so it is read
+	// and written under sharedLiveSiteIdsMutex.
+	std::string show_coop_mission_popup_type;
 
-	// issue #78: authoritative mission-site id set from the last SHARED geoscape
-	// snapshot. Written on the packet-handler thread; the actual despawn of
+	// issue #78: authoritative mission-site set from the last SHARED geoscape
+	// snapshot, keyed by marker name and id (ids are counted per marker name).
+	// Written on the packet-handler thread; the actual despawn of
 	// replica sites absent from this set happens on the main thread
 	// (GeoscapeState::think, which only runs with the geoscape on top, so no
 	// popup can be holding a dangling MissionSite*) - hence the mutex.
 	std::mutex sharedLiveSiteIdsMutex;
-	std::unordered_set<int> sharedLiveSiteIds;
+	std::set<std::pair<std::string, int>> sharedLiveSiteIds;
 	bool sharedLiveSiteIdsValid = false;
 
 	std::string show_coop_ufo_popup_type = "";
@@ -1139,7 +1148,7 @@ class connectionTCP
 	int ratingTotalCoop = -1;
 	int lastMonthsRatingCoop = -1;
 
-	// PRD-J04: authoritative monthly settlement carried on the extended
+	// Authoritative monthly settlement carried on the extended
 	// monthly_report packet (SHARED). A replica overwrites its own recomputed tails
 	// with these in time1MonthCoop, so funds/maintenance never drift from the host.
 	bool sharedMonthlyPending = false;
@@ -1241,15 +1250,15 @@ class connectionTCP
 	// Single authority: may this machine read/write local .sav files right now?
 	// Truth table: solo play -> yes; coop host -> yes; coop client -> no.
 	// Every local save/load gate and Load/Save button-visibility decision must
-	// route through this so the rule lives in one place (PRD-08 tunes the host
-	// case later by editing only this function).
+	// route through this so the rule lives in one place (tune the host
+	// case by editing only this function).
 	static bool localSavesAllowed();
 	// issue #79: the campaign is OVER on this machine (won or lost) - the
 	// active save carries an ending. A peer leaving after that is not a drop
 	// to recover from, it is two players walking away from a finished game, so
 	// every "the other player vanished" notice and freeze is suppressed.
 	static bool campaignEnded();
-	// PRD-08 C7: may this machine LOAD a local save RIGHT NOW? False whenever a
+	// May this machine LOAD a local save RIGHT NOW? False whenever a
 	// live coop session is attached (host OR client) - loading mid-session forks
 	// the served world silently. True when solo / after the session ends (the
 	// lobby resume/rejoin flows are the sanctioned way to change worlds).
@@ -1272,7 +1281,7 @@ class connectionTCP
 	// dialog (CoopState 63).
 	static std::string joinRefusalReason;
 
-	// PRD-J10: already-translated text of the last rejected SHARED command, shown by
+	// Already-translated text of the last rejected SHARED command, shown by
 	// the single failure dialog (CoopState COOP_DLG_SHARED_FAIL). Written only by
 	// SharedEcon::showFail - same idiom as joinRefusalReason above.
 	static std::string sharedFailReason;
@@ -1290,7 +1299,7 @@ class connectionTCP
 	static bool isPlayersReady;
 	static int LobbyFileStatus;
 	static int lobby_timer;
-	// PRD-11 C13: one-shot signal from the network thread that the host replied
+	// One-shot signal from the network thread that the host replied
 	// "busy" to a request_load_progress. The client's load-wait dialog (CoopState
 	// 52) consumes it and schedules a retry.
 	static bool loadProgressBusy;

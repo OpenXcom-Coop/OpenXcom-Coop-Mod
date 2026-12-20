@@ -53,6 +53,9 @@ FASTEST = 5  # geoscape speed index: one game day per 80 ms tick
 BULK_SOLDIERS = 400  # fast clock row: about 1 KB each, so one restream lasts seconds
 STREAM_LINE = "[coop-shared] streaming authoritative world to client"
 BUSY_LINE = "[coop-shared] resync request dropped: streamer busy"
+# Every row makes a desync on purpose. Under the default report setting (Ask every time) each repair's report window
+# would stay open over both geoscapes and pause them; Never send shows only the corner notice.
+NO_REPORT_WINDOW = {"coopAutoReport": 2}
 
 
 def checksum(gc):
@@ -319,6 +322,7 @@ def main():
     # Coop_EventSync_Test supplies the event the events row schedules; with the clock paused
     # none of its scripted events fires.
     js = sep.bring_up("sep_checksum", (49071, 49072, 48371),
+                      host_options=NO_REPORT_WINDOW, client_options=NO_REPORT_WINDOW,
                       mods=[os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "mods", "Coop_EventSync_Test")])
     host, client = js.host, js.client

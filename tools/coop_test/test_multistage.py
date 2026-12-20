@@ -67,7 +67,7 @@ SEATS = {8: 1, 9: 1, 10: 0, 11: 0, 12: 0, 13: 0, 14: 0}     # X-COM id -> coop s
 STAGE2_TILES = 7200                                  # the final assault map, 60x60x2 (measured 3 of 3)
 WALKER = 8                                           # a client (seat 1) soldier
 H_BUCKETS = sorted(["terrain", "fire", "smoke", "items", "unitsCore", "unitsStats", "itemIdCtr", "synced",
-                    "saveBlob"])
+                    "sight", "saveBlob"])
 ENTRY_S = 90          # the client's stage-2 briefing after the host's close
 IDLE_S = 30
 FACTION_PLAYER, FACTION_HOSTILE, STATUS_DEAD = 0, 1, 6

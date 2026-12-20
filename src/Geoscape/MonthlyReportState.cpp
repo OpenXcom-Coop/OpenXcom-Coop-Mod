@@ -690,7 +690,7 @@ void MonthlyReportState::calculateChanges()
 		for (const auto& s : _cancelPactList)
 			root["cancelPactList"].append(s);
 
-		// PRD-J04: in SHARED, carry the host's authoritative monthly settlement so
+		// In SHARED, carry the host's authoritative monthly settlement so
 		// the replica overwrites its own recomputed tails and never drifts. This
 		// state is constructed AFTER SavedGame::monthlyFunding(), so getFunds() is
 		// the settled value and getBaseMaintenance()/getCountryFunding() equal the
@@ -699,7 +699,7 @@ void MonthlyReportState::calculateChanges()
 		{
 			root["sharedFunds"] = Json::Value::Int64(_game->getSavedGame()->getFunds());
 			root["sharedMaintenance"] = Json::Value::Int64(_game->getSavedGame()->getBaseMaintenance());
-			// GAP-9: send the host's ACTUAL just-settled series values, because that is
+			// Send the host's ACTUAL just-settled series values, because that is
 			// exactly what the replica overwrites (_incomes.back()/_expenditures.back()).
 			// getCountryFunding() is NOT that number: calculateChanges() above already ran
 			// country->newMonth(), so it is NEXT month's funding, and whenever a country's
