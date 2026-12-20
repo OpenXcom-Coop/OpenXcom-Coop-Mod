@@ -66,7 +66,7 @@ ALIEN_IDS = [1000000, 1000001, 1000002, 1000003, 1000004]
 GM2_CONVERT = (0, 0, 2, 5, 0, "traditional", "STR_MEDIUM_SCOUT")
 GM2_TURN = (1, 0)
 PVE2_LINE = "[coop-convert] an older version's mid-battle PvE2 campaign save loaded unconverted"
-TITLE_WIN, STUB_FUNDS = resume_gm2.TITLE_WIN, resume_gm2.STUB_FUNDS
+TITLE_WIN, SHOWN_FUNDS = resume_gm2.TITLE_WIN, RR.SHOWN_FUNDS  # the alien player is shown $1000 of the host's one world
 LOAD_S, LOG_S, RESUME_S, PRESS_S, TOPS_S = 30, 10, 180, 60, 60
 ROWS = {"gm2_resumes": ["gm2_load", "gm2_resume", "gm2_mode", "gm2_seats", "gm2_win", "gm2_common"],
         "pve2_refused": ["pve2_refusal"]}
