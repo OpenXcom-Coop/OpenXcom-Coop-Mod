@@ -1,13 +1,16 @@
 """PvP campaign: the X-COM player's later bases survive a drop, the month end and the host's save.
 
-In a PvP campaign the X-COM player builds more bases after the first. A base built
-on the client (host = alien, gamemode 3) lives in the client's own world; the host
-keeps a copy of that world, serves it to the client when the client rejoins after a
-drop, and embeds it in the host's save. A second base must be in that copy, or a
-rejoin or a SAVE & QUIT after a drop brings the X-COM world back without it.
+In a PvP campaign the X-COM player builds more bases after the first. When the client
+runs a world of its own (host = alien, gamemode 3, two worlds), a base built on the
+client lives in that world; the host keeps a copy of it, serves it to the client when
+the client rejoins after a drop, and embeds it in the host's save. On the host's one
+world the client's bases live in the host's world and the client is its replica. Either
+way a second base must survive, or a rejoin or a SAVE & QUIT after a drop brings the
+X-COM world back without it.
 
 Each leg checks both machines after every step: the X-COM machine lists the bases
-as its own, the alien machine shows each one once as the partner's base.
+as its own, the alien machine shows each one once as the partner's base (a display
+copy, or on one world the partner's real base).
 
 gm3 (host alien, client X-COM):
   build SecondBase -> client crashes and rejoins -> month end ->
@@ -55,12 +58,13 @@ def to_geoscape(gc, what):
 
 
 def base_names(gc):
-    """(own, partner) base names on this machine: real bases and the partner's bases shown on the globe."""
+    """(own, partner) base names on this machine: its own bases, and the partner's bases, either shown on the globe as
+    a display copy (coopIcon) or, on the host's one world, held as the partner's real base (coopBase without coopIcon)."""
     own, partner = [], []
     for b in gc.ok({"cmd": "geo_state"}).get("bases", []):
-        if b.get("coopIcon"):
+        if b.get("coopIcon") or b.get("coopBase"):
             partner.append(b.get("name"))
-        elif not b.get("coopBase"):
+        else:
             own.append(b.get("name"))
     return own, partner
 
@@ -113,7 +117,10 @@ class Leg:
 
     def build(self, base):
         name, lon, lat = base
-        copy_before = None if self.xcom_is_host else self.host_copy()
+        # the host keeps a copy of the client's world only while the client runs a world of its own (not a replica of
+        # the host's one world)
+        client_own_world = not self.xcom_is_host and not self.client.ok({"cmd": "get_coop"}).get("campaignReplica")
+        copy_before = self.host_copy() if client_own_world else None
         self.xcom.ok({"cmd": "set_funds", "value": 50000000})
         r = self.xcom.cmd({"cmd": "build_new_base", "lon": lon, "lat": lat, "name": name})
         if not r.get("ok"):
