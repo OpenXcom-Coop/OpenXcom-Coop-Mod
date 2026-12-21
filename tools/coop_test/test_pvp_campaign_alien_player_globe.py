@@ -1,10 +1,19 @@
 """PvP campaign on the host's one world: what the alien player's own globe shows.
 
-The host plays X-COM and the client plays the aliens (game mode 2); both machines turn game mode 2's one-world
-switch on before the campaign starts. The host runs the world: every spawn, base flag, craft move and X-COM detection
-is made there. The client holds the host's world and draws it as the alien player sees it, with no forcing; the host
-draws the same world as X-COM sees it (the control). A host change reaches the client with the world's next snapshot,
-so the client is polled up to SYNC_S.
+Two layouts, one after the other; both machines turn that game mode's one-world switch on before the campaign starts.
+The host runs the world in both: every spawn, base flag, craft move and X-COM detection is made there, and the client
+holds the host's world. A host change reaches the client with the world's next snapshot, so the client is polled up to
+SYNC_S.
+  host_xcom    the host plays X-COM and the client plays the aliens (game mode 2): the client draws the world as the
+               alien player sees it, with no forcing; the host draws the same world as X-COM sees it (the control,
+               "host:" lines);
+  host_aliens  the host plays the aliens and the client plays X-COM (game mode 3): the host draws its own world as the
+               alien player sees it, with no forcing; the client draws its copy as X-COM sees it (the control,
+               "client:" lines). world_flags_kept compares the client's copy with the host's world (the alien
+               machine is the world there), and xcom_base_found_reaches_alien reads the host's own globe. The
+               client's copy holds an alien base only once X-COM has found it, so AB1 is not in it: the client's
+               AB1 control passes when AB1 is not drawn there or not held at all (the line prints which and the
+               alien base ids the client holds).
 
 The rules on the alien player's globe:
   every UFO, every mission site and every alien base is drawn, found by X-COM or not;
@@ -17,7 +26,7 @@ The rules on the alien player's globe:
   when X-COM detects a UFO, both machines show that UFO's window with the same number, the alien player's with the
   hyper-wave details.
 
-Cells (one line per assertion; "host:" lines are the controls on the X-COM machine):
+Cells (one line per assertion; "host:" / "client:" lines are the controls on the X-COM machine):
   ufo_every, world_flags_kept, alien_base_every, no_stand_in, xcom_base_found_reaches_alien, xcom_base_window,
   craft_range, craft_window, site_every, ufo_window_same_ufo.
 
@@ -48,8 +57,9 @@ from test_pvp_campaign_alien_globe_rules import (BASE, CRAFT_C_NM, EVENT_PUSH_MI
                                                  SITE_MARGIN_MIN, STEP_MAX, STEP_NM, SYM_PLUS, UFO, U3_NM, ZOOM_MIN,
                                                  dest)
 
-LAYOUT = "host_xcom"
-KEY = "53244"
+LAYOUTS = {"host_xcom": {"key": "53244", "alien_player": "client", "gamemode": 2, "dirs": "pvp_alien_player_globe"},
+           "host_aliens": {"key": "53347", "alien_player": "host", "gamemode": 3,
+                           "dirs": "pvp_alien_player_globe_aliens"}}
 STAND_IN = "AlienHQ"
 
 OPEN_S = 5.0       # a window opening after a click
@@ -84,9 +94,14 @@ class Stop(Exception):
 
 
 class AlienPlayerGlobe:
-    def __init__(self):
-        self.host = GameClient("host", None, make_user_dir("pvp_alien_player_globe_host", mods=[MOD_DIR]))
-        self.alien = GameClient("client", None, make_user_dir("pvp_alien_player_globe_client", mods=[MOD_DIR]))
+    def __init__(self, layout):
+        self.layout, self.cfg = layout, LAYOUTS[layout]
+        self.host = GameClient("host", None, make_user_dir(self.cfg["dirs"] + "_host", mods=[MOD_DIR]))
+        self.client = GameClient("client", None, make_user_dir(self.cfg["dirs"] + "_client", mods=[MOD_DIR]))
+        # the alien player's machine and X-COM's (the control); the host runs the world in both layouts
+        self.alien_host = self.cfg["alien_player"] == "host"
+        self.alien, self.xcom = (self.host, self.client) if self.alien_host else (self.client, self.host)
+        self.xl = self.xcom.name
         self.fails = []
         self.sc = {}        # machine name -> click affine
         self.obj = {}       # name -> spawn record
@@ -100,13 +115,13 @@ class AlienPlayerGlobe:
 
     def check(self, cell, label, cond, values=""):
         verdict = "PASS" if cond else "FAIL"
-        line = f"{verdict} {LAYOUT} {cell}: {label}" + (f" ({values})" if values != "" else "")
+        line = f"{verdict} {self.layout} {cell}: {label}" + (f" ({values})" if values != "" else "")
         print(line, flush=True)
         if not cond:
             self.fails.append(line)
 
     def evidence(self, msg):
-        print(f"EVIDENCE {LAYOUT} {msg}", flush=True)
+        print(f"EVIDENCE {self.layout} {msg}", flush=True)
 
     # ---- probes ---------------------------------------------------------------------------
 
@@ -136,9 +151,14 @@ class AlienPlayerGlobe:
 
     def alien_until(self, pred, timeout=SYNC_S):
         """Poll the alien machine's globe until pred(globe) holds; (globe, seconds) - the last globe on a miss."""
+        return self.until(self.alien, pred, timeout)
+
+    def until(self, gc, pred, timeout=SYNC_S):
+        """Poll this machine's globe until pred(globe) holds; (globe, seconds, held) - the last globe on a miss. Only
+        for a precondition (an object present, a craft at its point), never for an asserted value."""
         t0, g = time.time(), None
         while True:
-            g = self.gv(self.alien)
+            g = self.gv(gc)
             try:
                 ok = pred(g)
             except (KeyError, TypeError):
@@ -234,40 +254,45 @@ class AlienPlayerGlobe:
     # ---- setup ----------------------------------------------------------------------------
 
     def bring_up(self):
-        print(f"\n--- {LAYOUT}: the host plays X-COM on its one world; the client's globe is the alien player's ---",
-              flush=True)
+        print(f"\n--- {self.layout}: " + ("the host plays the aliens on its one world; the host's globe is the alien "
+                                         "player's" if self.alien_host else
+                                         "the host plays X-COM on its one world; the client's globe is the alien "
+                                         "player's") + " ---", flush=True)
         self.evidence(f"cpu at boot {harness.cpu_load()}")
-        for gc in (self.host, self.alien):
+        mode = self.cfg["gamemode"]
+        for gc in (self.host, self.client):
             gc.spawn()
             gc.connect()
-        for gc in (self.host, self.alien):
-            r = gc.ok({"cmd": "pvp_one_world", "gamemode": 2, "on": True})
-            if r.get("oneWorldHostPlaysXcom") is not True:
+        for gc in (self.host, self.client):
+            r = gc.ok({"cmd": "pvp_one_world", "gamemode": mode, "on": True})
+            if r.get("oneWorldHostPlaysAliens" if self.alien_host else "oneWorldHostPlaysXcom") is not True:
                 raise Stop(f"{gc.name}: one-world switch not on: {r}")
-        gm = pvp_fixture.start_pvp_campaign(self.host, self.alien, KEY, alien_player="client")
-        if gm != 2:
-            raise Stop(f"game mode {gm}, expected 2")
-        geo.slow_clock(self.host, self.alien)
-        for gc in (self.host, self.alien):
+        gm = pvp_fixture.start_pvp_campaign(self.host, self.client, self.cfg["key"],
+                                            alien_player=self.cfg["alien_player"])
+        if gm != mode:
+            raise Stop(f"game mode {gm}, expected {mode}")
+        geo.slow_clock(self.host, self.client)
+        for gc in (self.host, self.client):
             gc.ok({"cmd": "set_seed", "seed": SEED})
             for ev in gc.ok({"cmd": "geo_events"}).get("events", []):
                 if not ev.get("over"):
                     gc.ok({"cmd": "set_event_countdown", "name": ev["name"], "minutes": EVENT_PUSH_MIN})
-        sides = {gc.name: gc.ok({"cmd": "coop_sides"}) for gc in (self.host, self.alien)}
+        sides = {gc.name: gc.ok({"cmd": "coop_sides"}) for gc in (self.host, self.client)}
         hs, cs = sides["host"], sides["client"]
+        xs, als = sides[self.xcom.name], sides[self.alien.name]
         ag = self.gv(self.alien)
         self.evidence(f"sides host {{oneWorld {hs.get('oneWorld')}, playsAliens {hs.get('playsAliens')}}}, client "
-                      f"{{oneWorld {cs.get('oneWorld')}, playsAliens {cs.get('playsAliens')}}}, client globe alienView "
-                      f"{ag.get('alienView')} forced {ag.get('forced')}, seats {cs.get('seats')}")
-        if not (hs.get("oneWorld") is True and hs.get("playsAliens") is False and cs.get("oneWorld") is True
-                and cs.get("playsAliens") is True and ag.get("alienView") is True and ag.get("forced") is False):
-            raise Stop(f"the client is not the alien player on one world: host {hs}, client {cs}, client globe "
-                       f"alienView {ag.get('alienView')} forced {ag.get('forced')}")
-        self.xcom_seat = next((s["name"] for s in cs.get("seats") or [] if s.get("playsAliens") is False), None)
-        for gc in (self.host, self.alien):
+                      f"{{oneWorld {cs.get('oneWorld')}, playsAliens {cs.get('playsAliens')}}}, {self.alien.name} globe "
+                      f"alienView {ag.get('alienView')} forced {ag.get('forced')}, seats {als.get('seats')}")
+        if not (xs.get("oneWorld") is True and xs.get("playsAliens") is False and als.get("oneWorld") is True
+                and als.get("playsAliens") is True and ag.get("alienView") is True and ag.get("forced") is False):
+            raise Stop(f"the {self.alien.name} is not the alien player on one world: host {hs}, client {cs}, "
+                       f"{self.alien.name} globe alienView {ag.get('alienView')} forced {ag.get('forced')}")
+        self.xcom_seat = next((s["name"] for s in als.get("seats") or [] if s.get("playsAliens") is False), None)
+        for gc in (self.host, self.client):
             self.to_geo(gc, "after the bring-up")
-        # the host: INTERCEPT -> CANCEL; the alien machine: INTERCEPT and BASES, which open nothing there
-        self.scale(self.host, "INTERCEPT", "CANCEL", lambda: wait(lambda: top(self.host) == "InterceptState", OPEN_S))
+        # X-COM's machine: INTERCEPT -> CANCEL; the alien machine: INTERCEPT and BASES, which open nothing there
+        self.scale(self.xcom, "INTERCEPT", "CANCEL", lambda: wait(lambda: top(self.xcom) == "InterceptState", OPEN_S))
         self.scale(self.alien, "INTERCEPT", "BASES", lambda: self.to_geo(self.alien, "after INTERCEPT"))
         self.evidence(f"click affine {self.sc}")
 
@@ -342,12 +367,13 @@ class AlienPlayerGlobe:
 
         def replica_holds(ag):
             return (all(self.ufo(ag, self.obj[n]["uniqueId"]) for n in ("U1", "U3"))
-                    and all(self.alien_base(ag, self.obj[n]["id"]) for n in ("AB1", "AB2"))
+                    and all(self.alien_base(ag, self.obj[n]["id"]) for n in (("AB2",) if self.alien_host else ("AB1", "AB2")))
                     and all(self.at(self.craft(ag, k), self.crafts[k]) for k in ("A", "B", "C")))
-        ag, s, ok = self.alien_until(replica_holds)
-        self.evidence(f"setup: the alien machine holds U1, U3, AB1, AB2 and the three parked craft after {s} s: {ok}")
+        ag, s, ok = self.until(self.client, replica_holds)
+        self.evidence(f"setup: the client holds U1, U3, {'AB2' if self.alien_host else 'AB1, AB2'} and the three parked "
+                      f"craft after {s} s: {ok}; its alien bases {[x['id'] for x in ag['alienBases']]}")
         if not ok:
-            raise Stop(f"the alien machine does not hold the placed objects within {SYNC_S} s: ufos "
+            raise Stop(f"the client does not hold the placed objects within {SYNC_S} s: ufos "
                        f"{[u['uniqueId'] for u in ag['ufos']]}, alien bases {[a['id'] for a in ag['alienBases']]}, crafts "
                        f"{[(k['type'], k['id'], k['status'], k['lon'], k['lat']) for k in ag['crafts']]}")
 
@@ -355,10 +381,11 @@ class AlienPlayerGlobe:
 
     def ufo_every(self):
         cell = "ufo_every"
-        a, h = self.gv(self.alien), self.gv(self.host)
+        a = self.gv(self.alien)
+        h, _, _ = self.until(self.xcom, lambda g: self.ufo(g, self.obj["U1"]["uniqueId"]) is not None)
         au, hu = self.ufo(a, self.obj["U1"]["uniqueId"]), self.ufo(h, self.obj["U1"]["uniqueId"])
         self.check(cell, "alien machine: U1 (undetected) drawn", au is not None and au["drawn"] is True, au)
-        self.check(cell, "host: U1 not drawn", hu is not None and hu["drawn"] is False, hu)
+        self.check(cell, f"{self.xl}: U1 not drawn", hu is not None and hu["drawn"] is False, hu)
 
     def world_flags_kept(self):
         cell = "world_flags_kept"
@@ -366,7 +393,8 @@ class AlienPlayerGlobe:
         for i in range(FLAGS_READS):
             if i:
                 time.sleep(FLAGS_GAP_S)
-            h, a = self.gv(self.host), self.gv(self.alien)
+            # the host's world against the client's copy (in host_aliens the alien machine is the world itself)
+            h, a = self.gv(self.host), self.gv(self.client)
             reads += 1
             au = {u["uniqueId"]: (u["detected"], u["hyperDetected"]) for u in a["ufos"]}
             for u in h["ufos"]:
@@ -374,16 +402,24 @@ class AlienPlayerGlobe:
                 if got != (u["detected"], u["hyperDetected"]):
                     diffs.append({"read": i, "uniqueId": u["uniqueId"], "host": (u["detected"], u["hyperDetected"]),
                                   "alien": got})
-        self.check(cell, f"alien machine: every UFO's detected / hyper-wave flags equal the host's ({reads} reads over "
-                   f"{(FLAGS_READS - 1) * FLAGS_GAP_S:.0f} s)", not diffs, diffs[:6] if diffs else f"{len(h['ufos'])} UFOs")
+        who = "client (X-COM)" if self.alien_host else "alien machine"
+        self.check(cell, f"{who}: every UFO's detected / hyper-wave flags equal the host's ({reads} reads over "
+                   f"{(FLAGS_READS - 1) * FLAGS_GAP_S:.0f} s)", not diffs and len(h["ufos"]) > 0,
+                   diffs[:6] if diffs else f"{len(h['ufos'])} UFOs {sorted(u['uniqueId'] for u in h['ufos'])}")
 
     def alien_base_every(self):
         cell = "alien_base_every"
-        a, h = self.gv(self.alien), self.gv(self.host)
+        a = self.gv(self.alien)
+        h = self.gv(self.xcom)
         aa, ha = self.alien_base(a, self.obj["AB1"]["id"]), self.alien_base(h, self.obj["AB1"]["id"])
         self.check(cell, "alien machine: AB1 (not found by X-COM) present and drawn", aa is not None and aa["drawn"] is True,
                    aa)
-        self.check(cell, "host: AB1 not drawn", ha is not None and ha["drawn"] is False, ha)
+        if self.alien_host:
+            self.check(cell, f"{self.xl}: AB1 not drawn (not held, or held and not drawn)",
+                       ha is None or ha["drawn"] is False,
+                       f"{ha or 'not held'}; client alien bases {[x['id'] for x in h['alienBases']]}")
+            return
+        self.check(cell, f"{self.xl}: AB1 not drawn", ha is not None and ha["drawn"] is False, ha)
 
     def no_stand_in(self):
         cell = "no_stand_in"
@@ -415,7 +451,7 @@ class AlienPlayerGlobe:
         g, s, ok = self.alien_until(lambda ag: self.xbase(ag)["drawn"] is True)
         self.evidence(f"XB drawn on the alien machine {s} s after the host flag: {ok}")
         wins = {}
-        for gc in (self.alien, self.host):
+        for gc in (self.alien, self.xcom):
             opened, tries = self.click(gc, *self.xb)
             wins[gc.name] = self.gv(gc)["window"] if opened == "InterceptState" else \
                 {"state": opened or "nothing", "tries": tries}
@@ -423,10 +459,10 @@ class AlienPlayerGlobe:
                 self.close(gc, "CANCEL")
             elif opened:
                 self.to_geo(gc, "after the click on XB")
-        a, h = wins["client"], wins["host"]
+        a, h = wins[self.alien.name], wins[self.xcom.name]
         self.check(cell, "alien machine: XB's window offers Cancel only and lists no craft",
                    a.get("state") == "intercept" and a.get("gotoBase") is False and a.get("crafts") == 0, a)
-        self.check(cell, "host: XB's window offers Go to Base and lists its craft",
+        self.check(cell, f"{self.xl}: XB's window offers Go to Base and lists its craft",
                    h.get("state") == "intercept" and h.get("gotoBase") is True and (h.get("crafts") or 0) >= 1, h)
 
     def craft_range(self):
@@ -452,7 +488,9 @@ class AlienPlayerGlobe:
     def craft_window(self):
         cell = "craft_window"
         wins, b_changed = {}, None
-        for gc in (self.alien, self.host):
+        _, s, held = self.until(self.client, lambda g: self.at(self.craft(g, "A"), self.crafts["A"]))
+        self.evidence(f"craft A at its point on the client after {s} s: {held}")
+        for gc in (self.alien, self.xcom):
             opened, tries = self.click(gc, self.crafts["A"]["lon"], self.crafts["A"]["lat"])
             if opened == "GeoscapeCraftState":
                 wins[gc.name] = gc.ok({"cmd": "geoscape_craft_menu_state"})
@@ -463,11 +501,11 @@ class AlienPlayerGlobe:
                     self.to_geo(gc, "after the click on A")
             if gc is self.alien:
                 b_changed = self.click_nothing(gc, self.crafts["B"]["lon"], self.crafts["B"]["lat"])
-        a, h = wins["client"], wins["host"]
+        a, h = wins[self.alien.name], wins[self.xcom.name]
         self.check(cell, "alien machine: A's window has no orders", a.get("controlButtonsVisible") is False, a)
         self.check(cell, "alien machine: a click on B's point opens nothing", b_changed is None,
                    f"stack became {b_changed}" if b_changed else f"stack unchanged {NOTHING_S}s")
-        self.check(cell, "host: A's window has its orders", h.get("controlButtonsVisible") is True, h)
+        self.check(cell, f"{self.xl}: A's window has its orders", h.get("controlButtonsVisible") is True, h)
 
     def site_every(self):
         cell = "site_every"
@@ -484,14 +522,14 @@ class AlienPlayerGlobe:
         r = self.host.ok({"cmd": "spawn_mission_site", **SITE, "lon": lon, "lat": lat})
         sid = r["site_id"]
         a, s, ok = self.alien_until(lambda ag: self.site(ag, sid) is not None)
-        h = self.gv(self.host)
+        h, _, _ = self.until(self.xcom, lambda g: self.site(g, sid) is not None)
         later = geo.game_minutes(self.host)
         asite, hsite = self.site(a, sid), self.site(h, sid)
         self.evidence(f"S1 spawned at game minute {minute % 60}; on the alien machine after {s} s; read at minute "
                       f"{None if later is None else later % 60}")
         self.check(cell, "alien machine: S1 (undetected) present and drawn",
                    asite is not None and asite["drawn"] is True and asite["detected"] is False, asite)
-        self.check(cell, "host: S1 not drawn, still undetected (read in the hour it was spawned in)",
+        self.check(cell, f"{self.xl}: S1 not drawn, still undetected (read in the hour it was spawned in)",
                    hsite is not None and hsite["drawn"] is False and hsite["detected"] is False
                    and later is not None and later // 60 == minute // 60, f"{hsite}, minute {minute} -> {later}")
 
@@ -512,18 +550,19 @@ class AlienPlayerGlobe:
                    early or "none")
         self.host.ok({"cmd": "xcom_detect_ufo", "unique_id": uid})
         t0 = time.time()
-        wh = wait(lambda: u4_window(self.host), WINDOW_S)
+        wh = wait(lambda: u4_window(self.xcom), WINDOW_S)
         wa = wait(lambda: u4_window(self.alien), max(0.1, WINDOW_S - (time.time() - t0)))
         hu = self.ufo(self.gv(self.host), uid)
-        self.evidence(f"U4 windows {round(time.time() - t0, 2)} s after the detection: host {wh}, alien {wa}; host U4 {hu}")
+        self.evidence(f"U4 windows {round(time.time() - t0, 2)} s after the detection: {self.xl} {wh}, alien {wa}; host "
+                      f"U4 {hu}")
         self.check(cell, "both machines show U4's window with the same nonzero number",
                    bool(wh) and bool(wa) and (wh.get("ufoId") or 0) > 0 and wa.get("ufoId") == wh.get("ufoId"),
-                   f"host {wh}, alien {wa}")
+                   f"{self.xl} {wh}, alien {wa}")
         self.check(cell, "alien machine: U4's window shows the hyper-wave details", bool(wa) and wa.get("hyperwave") is True,
                    wa)
-        self.check(cell, "host: U4's window shows X-COM's own decode (the host's hyper-wave flag)",
+        self.check(cell, f"{self.xl}: U4's window shows X-COM's own decode (the host's hyper-wave flag)",
                    bool(wh) and hu is not None and wh.get("hyperwave") == hu["hyperDetected"], f"window {wh}, U4 {hu}")
-        for gc in (self.alien, self.host):
+        for gc in (self.alien, self.xcom):
             self.to_geo(gc, "after U4's window")
 
     def run(self):
@@ -532,41 +571,44 @@ class AlienPlayerGlobe:
         for row in (self.ufo_every, self.world_flags_kept, self.alien_base_every, self.no_stand_in,
                     self.xcom_base_found_reaches_alien, self.xcom_base_window, self.craft_range, self.craft_window,
                     self.site_every, self.ufo_window_same_ufo):
-            for gc in (self.host, self.alien):
+            for gc in (self.host, self.client):
                 self.to_geo(gc, f"before {row.__name__}")
             try:
                 row()
             except (KeyError, TypeError) as e:
                 self.check(row.__name__, "row ran", False, repr(e))
-                for gc in (self.host, self.alien):
+                for gc in (self.host, self.client):
                     self.to_geo(gc, f"after {row.__name__}")
 
 
 def main():
     t0 = time.time()
-    run = AlienPlayerGlobe()
-    try:
-        run.run()
-    except Exception as e:  # noqa: BLE001 - reported as the run's failure
-        print(f"[ERROR] {LAYOUT}: {e!r}", flush=True)
-        run.fails.append(f"{LAYOUT}: {e!r}")
-        for gc in (run.host, run.alien):
-            try:
-                print(f"CAPTURE {gc.name}: stack {stack(gc)}, coop_sides {gc.cmd({'cmd': 'coop_sides'})}", flush=True)
-            except Exception:  # noqa: BLE001 - the process may be gone
-                pass
-    finally:
+    fails = []
+    for layout in LAYOUTS:
+        run = AlienPlayerGlobe(layout)
         try:
-            harness.shutdown_clients(run.host, run.alien)
-        except RuntimeError as e:
-            run.fails.append(f"{LAYOUT}: {e}")
+            run.run()
+        except Exception as e:  # noqa: BLE001 - reported as the run's failure
+            print(f"[ERROR] {layout}: {e!r}", flush=True)
+            run.fails.append(f"{layout}: {e!r}")
+            for gc in (run.host, run.client):
+                try:
+                    print(f"CAPTURE {gc.name}: stack {stack(gc)}, coop_sides {gc.cmd({'cmd': 'coop_sides'})}", flush=True)
+                except Exception:  # noqa: BLE001 - the process may be gone
+                    pass
+        finally:
+            try:
+                harness.shutdown_clients(run.host, run.client)
+            except RuntimeError as e:
+                run.fails.append(f"{layout}: {e}")
+        fails += run.fails
     print(f"\n==== PvP campaign alien player's globe summary ({time.time() - t0:.1f}s) ====")
-    if run.fails:
-        for f in run.fails:
+    if fails:
+        for f in fails:
             print(f"  {f}")
         sys.exit(1)
-    print("  on the host's one world the alien player's globe shows every UFO, site and alien base, X-COM bases and "
-          "craft once seen, no stand-in, and X-COM's detection window for the same UFO")
+    print("  on the host's one world, in both layouts, the alien player's globe shows every UFO, site and alien base, "
+          "X-COM bases and craft once seen, no stand-in, and X-COM's detection window for the same UFO")
     sys.exit(0)
 
 
