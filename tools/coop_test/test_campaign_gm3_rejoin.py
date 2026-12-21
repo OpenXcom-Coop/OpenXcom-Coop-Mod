@@ -49,7 +49,7 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_rejoin as CR  # noqa: E402
-import test_pvp_borrowed_target as BT  # noqa: E402
+import test_pvp_battle_target as BT  # noqa: E402
 import test_pvp_landing_hold as LH  # noqa: E402
 import test_pvp_gm3 as G3F  # noqa: E402
 

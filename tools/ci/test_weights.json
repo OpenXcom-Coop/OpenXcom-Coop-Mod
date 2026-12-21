@@ -251,7 +251,7 @@
   "test_pve2_resume_refused": 54.1,
   "test_pve2_turns": 31.0,
   "test_pvp_abort_cover": 11.5,
-  "test_pvp_borrowed_target": 22.4,
+  "test_pvp_battle_target": 22.4,
   "test_pvp_camera": 30.6,
   "test_pvp_camera_gm3": 29.2,
   "test_pvp_campaign_battle": 22.7,

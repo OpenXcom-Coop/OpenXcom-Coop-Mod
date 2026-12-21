@@ -47,7 +47,7 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers only)
-import test_pvp_borrowed_target as BT  # noqa: E402
+import test_pvp_battle_target as BT  # noqa: E402
 import test_shared_page3 as P3  # noqa: E402
 
 # ----- pinned values, each measured on two boots -----
