@@ -1,8 +1,12 @@
 """PvP campaign: what the alien player's globe shows, checked on the machine that runs the world.
 
-The host plays X-COM and the client plays the aliens (game mode 2). Every input and every read is on the HOST:
-the alien_view test command shows the host's Geoscape as the alien player sees it (process-wide, never saved),
-so each rule is checked against the world it reads, with X-COM's real detection flags beside it.
+Two layouts, one after the other. Every input and every read is on the HOST, which runs the world in both:
+  host_xcom    the host plays X-COM and the client plays the aliens (game mode 2): the alien_view test command
+               shows the host's Geoscape as the alien player sees it (process-wide, never saved), so each rule is
+               checked against the world it reads, with X-COM's real detection flags beside it;
+  host_aliens  the host plays the aliens and the client plays X-COM (game mode 3), on the host's one world: the
+               host's own Geoscape is the alien player's, with no forcing (setup checks it), so each rule is checked
+               on the alien player's own machine against the world it runs.
 
 The rules, with the view on:
   every UFO and every mission site is drawn and can be clicked, X-COM's detection or not; a UFO's window shows
@@ -17,7 +21,11 @@ The view is draw-only: no row changes a detection flag, a UFO number or the base
 
 Cells (one line per assertion; "off" lines are the controls with the view off):
   ufo_every, ufo_details, site_every, alien_base_every, xcom_base_found, xcom_base_window, craft_range,
-  craft_window, switches, routes_hidden, world_unchanged (after every row).
+  craft_window, switches, routes_hidden, world_unchanged (after every row); host_aliens adds setup.
+The "off" lines show X-COM's own view of the same world on the same machine, so they run in host_xcom only: a
+machine that plays the aliens always shows the alien player's view (the X-COM client's lines of
+test_pvp_campaign_alien_player_globe.py are that layout's controls). In host_aliens, routes_hidden first reads its
+precondition in the world (geo_state): A is in flight with the waypoint fly_craft set as its destination.
 
 Staging, all on the host. P is the antipode of the X-COM base XB. U1 (an undetected UFO) at P, AB1 (an alien
 base X-COM has not found) and AB2 (a found one) 2,000 nm from P, U3 (a UFO X-COM has detected, without hyper-wave
@@ -44,8 +52,8 @@ import pvp_fixture
 import session
 
 MOD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_AlienBaseRadar_Test")
-LAYOUT = "host_xcom"
-KEY = "53281"
+LAYOUTS = {"host_xcom": {"key": "53281", "alien_player": "client", "gamemode": 2, "dirs": "pvp_alien_globe"},
+           "host_aliens": {"key": "53345", "alien_player": "host", "gamemode": 3, "dirs": "pvp_alien_globe_aliens"}}
 BASE = "XcomBase"  # the X-COM player's first base (pvp_fixture)
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90  # pending Geoscape events wait 90 days: past the end of the run
@@ -113,9 +121,11 @@ class Stop(Exception):
 
 
 class AlienGlobe:
-    def __init__(self):
-        self.host = GameClient("host", None, make_user_dir("pvp_alien_globe_host", mods=[MOD_DIR]))
-        self.client = GameClient("client", None, make_user_dir("pvp_alien_globe_client", mods=[MOD_DIR]))
+    def __init__(self, layout):
+        self.layout, self.cfg = layout, LAYOUTS[layout]
+        self.alien_host = self.cfg["alien_player"] == "host"
+        self.host = GameClient("host", None, make_user_dir(self.cfg["dirs"] + "_host", mods=[MOD_DIR]))
+        self.client = GameClient("client", None, make_user_dir(self.cfg["dirs"] + "_client", mods=[MOD_DIR]))
         self.fails = []
         self.sc = None
         self.obj = {}       # name -> spawn record
@@ -128,18 +138,33 @@ class AlienGlobe:
 
     def check(self, cell, label, cond, values=""):
         verdict = "PASS" if cond else "FAIL"
-        line = f"{verdict} {LAYOUT} {cell}: {label}" + (f" ({values})" if values != "" else "")
+        line = f"{verdict} {self.layout} {cell}: {label}" + (f" ({values})" if values != "" else "")
         print(line, flush=True)
         if not cond:
             self.fails.append(line)
 
     def evidence(self, msg):
-        print(f"EVIDENCE {LAYOUT} {msg}", flush=True)
+        print(f"EVIDENCE {self.layout} {msg}", flush=True)
 
     # ---- probes ---------------------------------------------------------------------------
 
     def view(self, **kw):
+        """alien_view on the host. Where the host plays the aliens its view is its own: "on" is never sent, so no
+        forcing is set (the rule switches still are)."""
+        if self.alien_host:
+            kw.pop("on", None)
         return self.host.ok({"cmd": "alien_view", **kw})
+
+    def off_read(self, fn):
+        """The control: fn(globe_view) with the host's view off (X-COM's own view of the same world), or None where
+        the host plays the aliens (its view is never off)."""
+        if self.alien_host:
+            return None
+        self.view(on=False)
+        try:
+            return fn(self.gv())
+        finally:
+            self.view(on=True)
 
     def gv(self):
         return self.host.ok({"cmd": "globe_view"})
@@ -196,14 +221,19 @@ class AlienGlobe:
             self.to_geo(f"after {caption}")
 
     def scale(self):
-        """INTERCEPT -> CANCEL: the window affine for injected globe clicks."""
+        """INTERCEPT -> CANCEL: the window affine for injected globe clicks. On a host that plays the aliens INTERCEPT
+        and BASES open nothing, so the affine comes from those two buttons."""
         def cw(match):
             session.wait_widget_ready(self.host, match, timeout=OPEN_S)
             r = self.host.cmd({"cmd": "click_widget", "match": match})
             return {"base": [r.get("baseX"), r.get("baseY")], "win": [r.get("winX"), r.get("winY")]}
         a = cw("INTERCEPT")
-        wait(lambda: top(self.host) == "InterceptState", OPEN_S)
-        b = cw("CANCEL")
+        if self.alien_host:
+            self.to_geo("after INTERCEPT")
+            b = cw("BASES")
+        else:
+            wait(lambda: top(self.host) == "InterceptState", OPEN_S)
+            b = cw("CANCEL")
         if not wait(lambda: top(self.host) == "GeoscapeState", OPEN_S):
             self.to_geo("after the scale clicks")
         out = [(a["win"][i] - b["win"][i]) / (a["base"][i] - b["base"][i]) if a["base"][i] != b["base"][i] else None
@@ -258,15 +288,26 @@ class AlienGlobe:
     # ---- setup ----------------------------------------------------------------------------
 
     def bring_up(self):
-        print(f"\n--- {LAYOUT}: the host plays X-COM; the host's Geoscape is shown as the alien player sees it ---",
-              flush=True)
+        print(f"\n--- {self.layout}: " + ("the host plays the aliens; the host's own Geoscape is the alien player's"
+                                         if self.alien_host else
+                                         "the host plays X-COM; the host's Geoscape is shown as the alien player sees "
+                                         "it") + " ---", flush=True)
         self.evidence(f"cpu at boot {harness.cpu_load()}")
         for gc in (self.host, self.client):
             gc.spawn()
             gc.connect()
-        gm = pvp_fixture.start_pvp_campaign(self.host, self.client, KEY, alien_player="client")
-        if gm != 2:
-            raise Stop(f"game mode {gm}, expected 2")
+        gm = pvp_fixture.start_pvp_campaign(self.host, self.client, self.cfg["key"],
+                                            alien_player=self.cfg["alien_player"])
+        if gm != self.cfg["gamemode"]:
+            raise Stop(f"game mode {gm}, expected {self.cfg['gamemode']}")
+        if self.alien_host:
+            sides, v = self.host.ok({"cmd": "coop_sides"}), self.view()
+            rec = {"gamemode": sides.get("gamemode"), "oneWorld": sides.get("oneWorld"),
+                   "playsAliens": sides.get("playsAliens"), "alienView": v.get("alienView"), "forced": v.get("forced")}
+            ok = rec == {"gamemode": 3, "oneWorld": True, "playsAliens": True, "alienView": True, "forced": False}
+            self.check("setup", "host: plays the aliens on one world, its view on with no forcing", ok, rec)
+            if not ok:
+                raise Stop(f"the host is not the alien player's machine on one world: {rec}")
         geo.slow_clock(self.host, self.client)
         for gc in (self.host, self.client):
             gc.ok({"cmd": "set_seed", "seed": SEED})
@@ -396,10 +437,11 @@ class AlienGlobe:
         cell = "ufo_every"
         self.view(on=True)
         on = self.ufo(self.gv(), self.obj["U1"]["uniqueId"])
-        self.view(on=False)
-        off = self.ufo(self.gv(), self.obj["U1"]["uniqueId"])
-        self.view(on=True)
+        off = self.off_read(lambda g: self.ufo(g, self.obj["U1"]["uniqueId"]))
         self.check(cell, "on: U1 drawn", on["drawn"] is True, on)
+        if off is None:
+            self.check(cell, "U1 undetected", not on["detected"], on)
+            return
         self.check(cell, "off: U1 not drawn", off["drawn"] is False, off)
         self.check(cell, "U1 undetected both times", not on["detected"] and not off["detected"])
 
@@ -430,6 +472,10 @@ class AlienGlobe:
         self.check(cell, "on: U3's window shows the hyper-wave details",
                    w3.get("state") == "ufo" and w3.get("ufoUniqueId") == self.obj["U3"]["uniqueId"]
                    and w3.get("hyperwave") is True, w3)
+        if self.alien_host:
+            self.check(cell, "U1 and U3 never get X-COM's hyper-wave flag", not u1["hyperDetected"]
+                       and not u3["hyperDetected"], f"U1 {u1}, U3 {u3}")
+            return
         self.view(on=False)
         w3off, u3off = self.ufo_window("U3")
         self.view(on=True)
@@ -443,10 +489,11 @@ class AlienGlobe:
         self.fresh_site()
         self.view(on=True)
         on = self.site(self.gv(), self.obj["S1"]["id"])
-        self.view(on=False)
-        off = self.site(self.gv(), self.obj["S1"]["id"])
-        self.view(on=True)
+        off = self.off_read(lambda g: self.site(g, self.obj["S1"]["id"]))
         self.check(cell, "on: S1 drawn", on["drawn"] is True, on)
+        if off is None:
+            self.check(cell, "S1 undetected", not on["detected"], on)
+            return
         self.check(cell, "off: S1 not drawn", off["drawn"] is False, off)
         self.check(cell, "S1 undetected", not on["detected"] and not off["detected"])
 
@@ -461,14 +508,14 @@ class AlienGlobe:
         elif opened:
             self.to_geo("after the click on AB1")
         after = self.alien_base(self.gv(), self.obj["AB1"]["id"])
-        self.view(on=False)
-        g = self.gv()
-        off1, off2 = self.alien_base(g, self.obj["AB1"]["id"]), self.alien_base(g, self.obj["AB2"]["id"])
-        self.view(on=True)
+        offs = self.off_read(lambda g: (self.alien_base(g, self.obj["AB1"]["id"]), self.alien_base(g, self.obj["AB2"]["id"])))
         self.check(cell, "on: AB1 drawn", on["drawn"] is True, on)
         self.check(cell, "on: AB1's click opens its target window", opened == "TargetInfoState",
                    f"opened {opened or 'nothing'}, tries {tries}")
         self.check(cell, "AB1 still not found by X-COM after its window", after["discovered"] is False, after)
+        if offs is None:
+            return
+        off1, off2 = offs
         self.check(cell, "off: AB1 not drawn, AB2 drawn", off1["drawn"] is False and off2["drawn"] is True,
                    f"AB1 {off1}, AB2 {off2}")
 
@@ -494,7 +541,7 @@ class AlienGlobe:
         self.view(on=True)
         self.set_found(True)
         wins = {}
-        for mode in ("on", "off"):
+        for mode in ("on",) if self.alien_host else ("on", "off"):
             self.view(on=(mode == "on"))
             opened, tries = self.click(*self.xb)
             wins[mode] = self.gv()["window"] if opened == "InterceptState" else {"state": opened or "nothing", "tries": tries}
@@ -503,9 +550,11 @@ class AlienGlobe:
             elif opened:
                 self.to_geo(f"after the click on XB ({mode})")
         self.view(on=True)
-        on, off = wins["on"], wins["off"]
+        on, off = wins["on"], wins.get("off")
         self.check(cell, "on: XB's window offers Cancel only and lists no craft",
                    on.get("state") == "intercept" and on.get("gotoBase") is False and on.get("crafts") == 0, on)
+        if off is None:
+            return
         self.check(cell, "off: XB's window offers Go to Base and lists its craft",
                    off.get("state") == "intercept" and off.get("gotoBase") is True and (off.get("crafts") or 0) >= 1, off)
 
@@ -529,7 +578,7 @@ class AlienGlobe:
     def craft_window(self):
         cell = "craft_window"
         wins = {}
-        for mode in ("on", "off"):
+        for mode in ("on",) if self.alien_host else ("on", "off"):
             self.view(on=(mode == "on"))
             opened, tries = self.click(self.crafts["A"]["lon"], self.crafts["A"]["lat"])
             if opened == "GeoscapeCraftState":
@@ -542,10 +591,12 @@ class AlienGlobe:
             if mode == "on":
                 b_changed = self.click_nothing(self.crafts["B"]["lon"], self.crafts["B"]["lat"])
         self.view(on=True)
-        on, off = wins["on"], wins["off"]
+        on, off = wins["on"], wins.get("off")
         self.check(cell, "on: A's window has no orders", on.get("controlButtonsVisible") is False, on)
         self.check(cell, "on: a click on B's point opens nothing", b_changed is None,
                    f"stack became {b_changed}" if b_changed else f"stack unchanged {NOTHING_S}s")
+        if off is None:
+            return
         self.check(cell, "off: A's window has its orders", off.get("controlButtonsVisible") is True, off)
 
     def switches(self):
@@ -575,12 +626,24 @@ class AlienGlobe:
         cell = "routes_hidden"
         self.view(on=True)
         r = self.host.ok({"cmd": "fly_craft", "base": BASE})
+        route = None
+        if self.alien_host:
+            # the precondition: A is on a route in the world (in flight, its destination the waypoint fly_craft set)
+            c = self.crafts["A"]
+            route = next(({k: x.get(k) for k in ("type", "id", "status", "destKind", "destId")}
+                          for b in self.host.ok({"cmd": "geo_state"}).get("bases") or [] if b.get("name") == BASE
+                          for x in b.get("crafts") or [] if x.get("type") == c["type"] and x.get("id") == c["id"]), None)
+            if not (route and route.get("status") == "STR_OUT" and route.get("destKind") == "other"):
+                self.check(cell, "on: A drawn, its route not drawn", False,
+                           f"blocked: A is not on a route in the world after fly_craft {r} ({route})")
+                return
         on = self.craft(self.gv(), "A")
-        self.view(on=False)
-        off = self.craft(self.gv(), "A")
-        self.view(on=True)
+        off = self.off_read(lambda g: self.craft(g, "A"))
         self.evidence(f"fly_craft sent craft {r.get('craftId')} on a route")
-        self.check(cell, "on: A drawn, its route not drawn", on["drawn"] is True and on["routeDrawn"] is False, on)
+        self.check(cell, "on: A drawn, its route not drawn", on["drawn"] is True and on["routeDrawn"] is False,
+                   on if off is not None else f"{on}; in the world A is on a route {route}")
+        if off is None:
+            return
         self.check(cell, "off: A's route drawn", off["routeDrawn"] is True, off)
 
     def run(self):
@@ -601,28 +664,31 @@ class AlienGlobe:
 
 def main():
     t0 = time.time()
-    run = AlienGlobe()
-    try:
-        run.run()
-    except Exception as e:  # noqa: BLE001 - reported as the run's failure
-        print(f"[ERROR] {LAYOUT}: {e!r}", flush=True)
-        run.fails.append(f"{LAYOUT}: {e!r}")
-    finally:
+    fails = []
+    for layout in LAYOUTS:
+        run = AlienGlobe(layout)
         try:
-            run.host.cmd({"cmd": "alien_view", "on": False})
-        except Exception:  # noqa: BLE001 - the process may be gone
-            pass
-        try:
-            harness.shutdown_clients(run.host, run.client)
-        except RuntimeError as e:
-            run.fails.append(f"{LAYOUT}: {e}")
+            run.run()
+        except Exception as e:  # noqa: BLE001 - reported as the run's failure
+            print(f"[ERROR] {layout}: {e!r}", flush=True)
+            run.fails.append(f"{layout}: {e!r}")
+        finally:
+            try:
+                run.host.cmd({"cmd": "alien_view", "on": False})
+            except Exception:  # noqa: BLE001 - the process may be gone
+                pass
+            try:
+                harness.shutdown_clients(run.host, run.client)
+            except RuntimeError as e:
+                run.fails.append(f"{layout}: {e}")
+        fails += run.fails
     print(f"\n==== PvP campaign alien globe rules summary ({time.time() - t0:.1f}s) ====")
-    if run.fails:
-        for f in run.fails:
+    if fails:
+        for f in fails:
             print(f"  {f}")
         sys.exit(1)
-    print("  the alien player's globe shows every UFO, site and alien base, X-COM bases and craft once seen, "
-          "and changes nothing in the world")
+    print("  in both layouts the alien player's globe shows every UFO, site and alien base, X-COM bases and craft "
+          "once seen, and changes nothing in the world")
     sys.exit(0)
 
 
