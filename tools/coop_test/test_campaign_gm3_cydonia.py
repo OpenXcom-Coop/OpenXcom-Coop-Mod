@@ -1,38 +1,41 @@
-"""test_campaign_gm3_cydonia.py: a gm3 PvP campaign's Cydonia from the X-COM player's craft (host = the aliens,
-client = X-COM). The X-COM player's YES on Cydonia (real play's stack: the destination picker under the confirmation)
-hands it to the alien host, which runs both stages in the X-COM player's borrowed world; both play both stages; the
-X-COM player's stage-2 abort with the alien host's YES ends the campaign as vanilla on both machines (no debriefing, the
-ending, the statistics); both reach the main menu. The pinned values (seed, map fingerprints, bounds) were measured on
-several boots.
+"""test_campaign_gm3_cydonia.py: the final mission in a PvP campaign where the host plays the aliens and the client plays
+X-COM, on the host's one world. The X-COM player's YES on the final mission (real play's stack: the destination picker
+under the confirmation) puts up its wait box; the host starts the mission in its world; both play both parts; the X-COM
+player's part-2 abort with the alien host's YES ends the campaign as vanilla on both machines (no debriefing, the ending,
+the statistics); both reach the main menu.
 
 Boot: gm3, key 48027, dirs campaign_gm3_cydonia_host / _client. Bring-up: PF.start_pvp_campaign(alien_player="host"),
-HOST0 / CLIENT0, gamemode 3 on both / host noBases true / client false as preconditions, geo.slow_clock. Staging: SQ =
-the two lowest-id client base soldiers with recovery 0 alone on the client's Skyranger; the client drained to
-GeoscapeState; open_select_destination then open_cydonia (stack [GeoscapeState, SelectDestinationState,
-ConfirmCydoniaState]); client set_seed 1, confirm_cydonia. A bring-up, staging or abort-step miss is a setup failure:
-ONE "CAPTURE boot:" line (both stacks, battle_state phase / side / turn / missionType, coop_dialog_info, get_coop, the
-last 40 engine log lines) and every remaining cell FAILs "boot".
-Row borrowed_cydonia (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; a cell whose precondition was
-never reached FAILs "blocked: <why>"):
-  hand_off      both inBattle <= ENTRY_S; client pvpBorrow sent / pushed / held +1; host requests / armed / borrowed +1,
-                kind and targetKind "cydonia", craftType / craftId == SKY; 0 new client WARN lines; the spine passed;
-                both missionType STR_MARS_CYDONIA_LANDING.
+HOST0 / CLIENT0, gamemode 3 on both, coop_sides playsAliens host true / client false and oneWorld true on both as
+preconditions, geo.slow_clock. Staging: SQ = the two lowest-id client base soldiers with recovery 0 alone on the
+Skyranger (the client's own craft_assign; both machines list SQ aboard); the client drained to GeoscapeState;
+open_select_destination then open_cydonia (stack [GeoscapeState, SelectDestinationState, ConfirmCydoniaState]); client
+set_seed 1, confirm_cydonia; then the client's stack and co-op dialog sampled every POLL_S until both are in battle. A
+bring-up, staging or abort-step miss is a setup failure: ONE "CAPTURE boot:" line (both stacks, battle_state phase /
+side / turn / missionType, coop_dialog_info, get_coop, the last 40 engine log lines) and every remaining cell FAILs
+"boot".
+Row final_mission (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; a cell whose precondition was never
+reached FAILs "blocked: <why>"):
+  entry         both inBattle <= ENTRY_S; the client's wait between its YES and the entry: at least one sample, every
+                sample's top a CoopState with code 3, or code 73 directly above a CoopState (once 73 shows, 3 is never
+                on top again), and no sample holds SelectDestinationState; 0 new client WARN lines; the spine passed;
+                both missionType STR_MARS_CYDONIA_LANDING; 0 new [coop-pvp] lines on both since the row's start.
   seat_census   census equal on both: faction 0 = SQ on seat 1, faction 1 on seat 0 with hasAI false, no other
-                faction; host pvpBorrow.active true; host noBases false.
+                faction.
   stage_two     (host kill_all faction 1; with no host BriefingState: client END TURN, the host's NextTurnState
                 closed) both stage-2 BriefingState <= STAGE_S; after the spine both BattlescapeState, turn 1,
                 STR_MARS_THE_FINAL_ASSAULT, map and battleId equal (> stage 1's); census as seat_census with faction 0
-                a non-empty subset of SQ; host borrowed unchanged, active true.
-  abort_ending  (client abort, its AbortMissionState OK, abort_vote_yes(host, host); then a poll every POLL_S, never a
-                dismiss) within END_S both ending_state {ending 2, statistics true}; no DebriefingState at any poll;
+                a non-empty subset of SQ.
+  abort_ending  (client abort, its AbortMissionState OK, abort_vote_yes(host, host); then a poll every POLL_END_S, never
+                a dismiss) within END_S both ending_state {ending 2, statistics true}; no DebriefingState at any poll;
                 Slideshow / VideoState seen on both; the client's battleEnd {applied 1, reason abort, gameOver true},
                 hashVerify (else lastHashVerify) = {battle_end, host seq}.
-  main_menu     (host statistics_ok, then client) both [MainMenuState] <= MENU_S; host pvpBorrow active false, dropped
-                +1; host noBases false; both processes alive.
+  main_menu     (host statistics_ok, then client) both [MainMenuState] <= MENU_S; host noBases false; both processes
+                alive.
   no_desync     desyncSeen false on both before the vote; assert_hash_clean(full=True) EQUAL after each spine; 0 new
                 crash files.
-A failure looks like this: exit 2, 0/6 - hand_off FAILs with the client's local Cydonia battle (host never in battle,
-the non-host warning +1, no borrow); seat_census .. no_desync FAIL "blocked: the alien host never borrowed (hand_off)".
+A failure looks like this: exit 2 - entry FAILs when the client's globe or destination picker shows between its YES and
+the battle, or when the host starts no battle (seat_census .. no_desync then FAIL "blocked: both machines never reached
+the stage-1 battlescape (entry)").
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_gm3_cydonia.py
 """
@@ -59,13 +62,14 @@ KEY = "48027"
 SEED = 1                                     # set on the X-COM CLIENT right before confirm_cydonia
 SQUAD = 2
 MISSION_1, MISSION_2 = "STR_MARS_CYDONIA_LANDING", "STR_MARS_THE_FINAL_ASSAULT"
-MAP_FP = {1: -3.7087676953867494e+18, 2: 3.1168362819169787e+18}    # EVIDENCE only; a mismatch never fails
 ROUTE = ["GeoscapeState", "SelectDestinationState", "ConfirmCydoniaState"]
 WARN = "offerBattle() called on a non-host machine - ignoring"
+PVP_LINE = "[coop-pvp]"
+WAIT, DOWNLOAD = 3, 73                       # the client's "Waiting for HostPlayer" box and battle-download dialog
 END_LOSE = 2
-# ----- bounds (s; measured: entry 1.41, stage 2 4.13, AbortMissionState 0.05, ending 0.0, menus 0.1) -----
-ENTRY_S, STAGE_S, ABORT_S, END_S, MENU_S, POLL_S = 60, 30, 30, 30, 30, 0.5
-CELLS = ["hand_off", "seat_census", "stage_two", "abort_ending", "main_menu", "no_desync"]
+# ----- bounds (s) -----
+ENTRY_S, STAGE_S, ABORT_S, END_S, MENU_S, ABOARD_S, POLL_S, POLL_END_S = 60, 30, 30, 30, 30, 10, 0.02, 0.5
+CELLS = ["entry", "seat_census", "stage_two", "abort_ending", "main_menu", "no_desync"]
 RESULTS = []          # (cell, ok, detail)
 
 
@@ -102,10 +106,6 @@ def has(gc, name):
 
 def crash_set():
     return set(glob.glob(os.path.join(harness.CRASH_DIR, "crash_*")))
-
-
-def pvp(gc):
-    return gc.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}
 
 
 def bview(gc):
@@ -149,6 +149,30 @@ def seats_bad(hcen, ccen, sq, subset):
     return bad
 
 
+def wait_bad(samples):
+    """The client's wait over the samples taken before its entry (no BattlescapeState on its stack): [] when there is
+    at least one, every one's top is a CoopState with code 3 (until a 73 shows) or code 73 directly above a CoopState,
+    and none holds SelectDestinationState."""
+    pre = [s for s in samples if not (isinstance(s["stack"], list) and "BattlescapeState" in s["stack"])]
+    if not pre:
+        return ["no client sample between its YES and the entry"]
+    bad, seen73 = [], False
+    for s in pre:
+        st = s["stack"] if isinstance(s["stack"], list) else []
+        top, code = (st or [""])[-1], s["code"]
+        if "SelectDestinationState" in st:
+            bad.append(f"t {s['t']}: SelectDestinationState on the stack {st}")
+        elif top == "CoopState" and code == WAIT and not seen73:
+            pass
+        elif top == "CoopState" and code == DOWNLOAD and len(st) >= 2 and st[-2] == "CoopState":
+            seen73 = True
+        else:
+            bad.append(f"t {s['t']}: top {top or s['stack']} code {code} stack {st[-3:]}")
+        if len(bad) >= 3:
+            break
+    return bad
+
+
 def capture_boot(err, host, client):
     cap = {}
     for gc in (host, client):
@@ -159,7 +183,7 @@ def capture_boot(err, host, client):
             cap[gc.name] = {"stack": stack(gc), "rc": rc(gc),
                             "battle": {k: bs.get(k) for k in ("inBattle", "phase", "side", "turn", "missionType")},
                             "coop_dialog_info": gc.cmd({"cmd": "coop_dialog_info"}), "get_coop": gc.cmd({"cmd": "get_coop"}),
-                            "log_tail": tail}
+                            "coop_sides": gc.cmd({"cmd": "coop_sides"}), "log_tail": tail}
         except Exception as e:  # noqa: BLE001
             cap[gc.name] = f"probe failed: {e!r}"[:300]
     print(f"CAPTURE boot: (missed: {err}): {json.dumps(cap, sort_keys=True, default=str)}", flush=True)
@@ -167,27 +191,29 @@ def capture_boot(err, host, client):
 
 
 def bring_up(host, client, ev):
-    """test_campaign_battle_gm3_end's bring_up with this file's KEY (no HOST_SQ0)."""
+    """test_campaign_battle_gm3_end's bring_up with this file's KEY."""
     host.spawn(); host.connect(); client.spawn(); client.connect()
     try:
         gm = PF.start_pvp_campaign(host, client, KEY, alien_player="host")
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client)
     ch, cc = G3E.coop(host), G3E.coop(client)
+    sh, sc = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
     rp = G3E.probe(host)
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "realBases": G3E.real_bases(hg), "ids": rp.get("ids"),
+    host0 = {"sides": sh, "funds": hg.get("funds"), "bases": G3E.world_bases(hg), "ids": rp.get("ids"),
              "daysPassed": rp.get("daysPassed"), "monthsPassed": rp.get("monthsPassed")}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((c for c in (xb or {}).get("crafts", []) if "SKYRANGER" in c.get("type", "") and not c.get("coop")), None)
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
-    client0 = {"noBases": cc.get("noBases"), "funds": cg.get("funds"), "realBases": G3E.real_bases(cg),
+    client0 = {"sides": sc, "funds": cg.get("funds"), "bases": G3E.world_bases(cg), "base": xb and xb.get("name"),
                "sky": sky and {"type": sky.get("type"), "id": sky.get("id")}, "soldiers": sids}
     ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")])
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is True and cc.get("noBases") is False):
+    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and sh.get("playsAliens") is True
+            and sc.get("playsAliens") is False and sh.get("oneWorld") is True and sc.get("oneWorld") is True):
         capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} (want 3), "
-                     f"noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} (want true / false)", host, client)
+                     f"coop_sides host {sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
     if not xb or not sky or len(sids) < SQUAD:
         capture_boot(f"the client has no real base / Skyranger / {SQUAD} soldiers (base {xb and xb.get('name')}, sky {sky}, "
                      f"soldiers {sids})", host, client)
@@ -195,9 +221,28 @@ def bring_up(host, client, ev):
     return client0
 
 
+def aboard(gc, base, craft_id):
+    return sorted(s["id"] for s in PF._soldiers_in(gc, base) if s.get("craftId") == craft_id and s.get("craft"))
+
+
+def sample_until_both_in(host, client, t0):
+    """A sample every POLL_S until both inBattle (<= ENTRY_S): the client's co-op dialog first, then its stack."""
+    out = []
+    while time.time() - t0 < ENTRY_S:
+        d = client.cmd({"cmd": "coop_dialog_info"})
+        s = stack(client)
+        out.append({"t": round(time.time() - t0, 2), "stack": s, "code": d.get("code") if d.get("present") else None,
+                    "title": d.get("title") if d.get("present") else None})
+        if bview(host).get("inBattle") and bview(client).get("inBattle"):
+            break
+        time.sleep(POLL_S)
+    return out
+
+
 def stage(host, client, client0, ev):
-    """SQ and the route, up to the client's confirm_cydonia. Returns (sq, w0, t_confirm). A miss = setup failure."""
-    sky = client0["sky"]
+    """SQ and the route, the client's confirm_cydonia, the samples up to both inBattle. Returns (sq, w0, pvp0, t_confirm,
+    samples). A miss before the confirm = setup failure."""
+    sky, base = client0["sky"], client0["base"]
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
     recs = {sid: G3E.srec(client, sid) for sid in sids}
@@ -205,82 +250,78 @@ def stage(host, client, client0, ev):
     if len(sq) < SQUAD:
         capture_boot(f"fewer than {SQUAD} client base soldiers with recovery 0: "
                      f"{ {s: (recs[s].get('where'), recs[s].get('recovery')) for s in sids} }", host, client)
-    asg = [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": False}) for sid in sids]
-    asg += [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": True}) for sid in sq]
+    asg = [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": base,
+                       "soldier_id": sid, "on": False}) for sid in sids]
+    asg += [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": base,
+                        "soldier_id": sid, "on": True}) for sid in sq]
     if not all(r.get("ok") for r in asg):
         capture_boot(f"client craft_assign (SQ {sq}): {[r for r in asg if not r.get('ok')][:2]}", host, client)
+    ok, ev["aboardS"] = BES.wait_until(lambda: aboard(host, base, sky["id"]) == sorted(sq)
+                                       and aboard(client, base, sky["id"]) == sorted(sq), ABOARD_S, 0.1)
+    if not ok:
+        capture_boot(f"SQ {sq} not alone on the Skyranger on both within {ABOARD_S} s (host {aboard(host, base, sky['id'])}, "
+                     f"client {aboard(client, base, sky['id'])})", host, client)
     drained, _hit = geo.drain_popups(client)
     if (stack(client) or [None])[-1] != "GeoscapeState":
         capture_boot(f"client top {stack(client)} after drain_popups {drained} (want GeoscapeState)", host, client)
     osd = client.cmd({"cmd": "open_select_destination", "craft_id": sky["id"], "craft_type": "STR_SKYRANGER"})
     oc = client.cmd({"cmd": "open_cydonia", "craft_id": sky["id"]}) if osd.get("ok") else {}
     route = stack(client)
-    ev.update(SQ=sq, drained=drained, openSelectDestination=osd, openCydonia=oc, clientRoute=route, hostStackAtConfirm=stack(host),
-              pvpBefore={"host": pvp(host), "client": pvp(client)})
+    ev.update(SQ=sq, drained=drained, openSelectDestination=osd, openCydonia=oc, clientRoute=route, hostStackAtConfirm=stack(host))
     if not osd.get("ok") or not oc.get("ok") or route != ROUTE:
         capture_boot(f"the route: open_select_destination {osd}, open_cydonia {oc}, client stack {route} (want {ROUTE})",
                      host, client)
     w0 = BES.log_count(client, WARN)
+    pvp0 = [BES.log_count(host, PVP_LINE), BES.log_count(client, PVP_LINE)]
     sd = client.cmd({"cmd": "set_seed", "seed": SEED})
     t_confirm = time.time()
     cf = client.cmd({"cmd": "confirm_cydonia"})
     if not sd.get("ok") or not cf.get("ok"):
         capture_boot(f"client set_seed {sd} / confirm_cydonia {cf}", host, client)
-    ev["stacksAfterConfirm"] = [stack(host), stack(client)]
-    return sq, w0, t_confirm
+    samples = sample_until_both_in(host, client, t_confirm)
+    ev["samples"] = {"n": len(samples), "first": samples[:3], "last": samples[-2:]}
+    return sq, w0, pvp0, t_confirm, samples
 
 
-def check_hand_off(host, client, client0, sq, w0, tc, ev, ctx):
-    p0 = ev["pvpBefore"]
-    ok, _s = BES.wait_until(lambda: bool(bview(host).get("inBattle")) and bool(bview(client).get("inBattle")), ENTRY_S)
+def check_entry(host, client, sq, w0, pvp0, tc, samples, ev, ctx):
+    ok = bool(bview(host).get("inBattle")) and bool(bview(client).get("inBattle"))
     secs = round(time.time() - tc, 2)
-    hb, cb = bview(host), bview(client)
-    ev.update(entryS=secs, stacksAtEntry=[stack(host), stack(client)], localClientBattle=None if hb.get("inBattle") else cb)
+    ev.update(entryS=secs, stacksAtEntry=[stack(host), stack(client)])
+    wait = wait_bad(samples)
     sp_ok, sp_detail = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok else (False, "")
-    hp, cp = pvp(host), pvp(client)
     warn = BES.log_count(client, WARN) - w0
+    pvp = [BES.log_count(host, PVP_LINE) - pvp0[0], BES.log_count(client, PVP_LINE) - pvp0[1]]
     hb, cb = bview(host), bview(client)
-    ev.update(pvpHand={"host": hp, "client": cp}, warnDelta=warn, battle1={"host": hb, "client": cb})
-    d = lambda new, old, k: (new.get(k) or 0) - (old.get(k) or 0)  # noqa: E731
-    bad = [f"client pvpBorrow.{k} +{d(cp, p0['client'], k)} (want +1)" for k in ("sent", "pushed", "held") if d(cp, p0["client"], k) != 1]
-    bad += [f"host pvpBorrow.{k} +{d(hp, p0['host'], k)} (want +1)" for k in ("requests", "armed", "borrowed")
-            if d(hp, p0["host"], k) != 1]
-    sky = client0["sky"]
-    bad += [f"host pvpBorrow.{k} {hp.get(k)!r} (want {w!r})" for k, w in (("kind", "cydonia"), ("craftType", "STR_SKYRANGER"),
-            ("craftId", sky["id"]), ("targetKind", "cydonia")) if hp.get(k) != w]
+    ev.update(warnDelta=warn, pvpLines=pvp, battle1={"host": hb, "client": cb})
+    bad = [f"the client's wait: {'; '.join(wait)}"] if wait else []
     bad += [f"{warn} new client log line(s) '{WARN}' (want 0)"] if warn != 0 else []
-    if cb.get("inBattle") and not hb.get("inBattle"):
-        bad.append(f"the client's local battle: client inBattle true ({cb.get('missionType')}), host inBattle false {secs} s after "
-                   f"the confirm (stacks host {ev['stacksAtEntry'][0]} client {ev['stacksAtEntry'][1]})")
-    elif not ok:
-        bad.append(f"inBattle host/client {[hb.get('inBattle'), cb.get('inBattle')]} {secs} s after the confirm (want both)")
+    bad += [f"new '{PVP_LINE}' lines host / client {pvp} since the row's start (want [0, 0])"] if pvp != [0, 0] else []
+    if not ok:
+        bad.append(f"inBattle host/client {[hb.get('inBattle'), cb.get('inBattle')]} {secs} s after the confirm (want both; "
+                   f"stacks host {ev['stacksAtEntry'][0]} client {ev['stacksAtEntry'][1]})")
     elif not sp_ok:
         bad.append(f"session.briefings_to_battlescape raised {sp_detail} (stacks {[stack(host), stack(client)]})")
     else:
         bad += [f"{nm} missionType {b.get('missionType')!r} (want {MISSION_1!r})" for nm, b in (("host", hb), ("client", cb))
                 if b.get("missionType") != MISSION_1]
-    cell("hand_off", not bad, "; ".join(bad) or f"both inBattle {secs} s after the confirm; client sent / pushed / held +1; host requests / "
-         f"armed / borrowed +1, kind / targetKind cydonia, {sky['type']}-{sky['id']}; 0 non-host warnings; spine passed; {MISSION_1}")
-    if not hb.get("inBattle") or d(hp, p0["host"], "borrowed") != 1:
-        ctx["blocked"] = "the alien host never borrowed (hand_off)"
-    elif not (ok and sp_ok):
-        ctx["blocked"] = "both machines never reached the stage-1 battlescape (hand_off)"
-    return hp
+    pre = len([s for s in samples if not (isinstance(s["stack"], list) and "BattlescapeState" in s["stack"])])
+    cell("entry", not bad, "; ".join(bad) or f"both inBattle {secs} s after the confirm; the client's wait on all {pre} sample(s) "
+         f"between its YES and the entry, never SelectDestinationState; 0 non-host warnings; spine passed; {MISSION_1}; "
+         f"0 new '{PVP_LINE}' lines")
+    if not (ok and sp_ok):
+        ctx["blocked"] = "both machines never reached the stage-1 battlescape (entry)"
 
 
 def check_seats(host, client, sq, ev, ctx):
     hcen, ccen = census(host), census(client)
     ctx["hash"].append(("stage 1",) + attempt(lambda: session.assert_hash_clean(host, client, full=True, what="stage 1"), "EQUAL"))
-    hp, nb = pvp(host), G3E.coop(host).get("noBases")
-    ev.update(census1={"host": hcen, "client": ccen}, mapFp1Pin=MAP_FP[1])
+    ev.update(census1={"host": hcen, "client": ccen})
     bad = seats_bad(hcen, ccen, sq, subset=False)
-    bad += [f"host pvpBorrow.active {hp.get('active')!r} (want true)"] if hp.get("active") is not True else []
-    bad += [f"host get_coop.noBases {nb!r} (want false: the live world is X-COM's)"] if nb is not False else []
     cell("seat_census", not bad, "; ".join(bad) or f"census equal on both ({len(hcen)} units): SQ {sorted(sq)} on seat 1, faction 1 on seat "
-         "0 without AI; host borrows (active), noBases false")
+         "0 without AI")
 
 
-def check_stage_two(host, client, sq, hp_hand, ev, ctx):
+def check_stage_two(host, client, sq, ev, ctx):
     a = {}
     ev["stage1Action"] = a
     b1 = bview(host).get("battleId")
@@ -293,8 +334,8 @@ def check_stage_two(host, client, sq, hp_hand, ev, ctx):
     bad = [] if ok else [f"not both stage-2 BriefingState within {STAGE_S} s (stacks host {stack(host)} client {stack(client)})"]
     sp_ok, sp_detail = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok else (False, "")
     bad += [f"stage-2 briefings_to_battlescape raised {sp_detail} (stacks {[stack(host), stack(client)]})"] if ok and not sp_ok else []
-    hb, cb, hp = bview(host), bview(client), pvp(host)
-    ev.update(battle2={"host": hb, "client": cb}, mapFp2Pin=MAP_FP[2], pvpStage2=hp, battleId1=b1)
+    hb, cb = bview(host), bview(client)
+    ev.update(battle2={"host": hb, "client": cb}, battleId1=b1)
     if ok and sp_ok:
         ctx["hash"].append(("stage 2",) + attempt(lambda: session.assert_hash_clean(host, client, full=True, what="stage 2"), "EQUAL"))
         hcen, ccen = census(host), census(client)
@@ -309,12 +350,8 @@ def check_stage_two(host, client, sq, hp_hand, ev, ctx):
                 and cb.get("battleId") == hb.get("battleId")):
             bad.append(f"battleId host {hb.get('battleId')} client {cb.get('battleId')} (want equal and > stage 1's {b1})")
         bad += seats_bad(hcen, ccen, sq, subset=True)
-    if hp.get("borrowed") != hp_hand.get("borrowed") or hp.get("active") is not True:
-        bad.append(f"host pvpBorrow borrowed {hp.get('borrowed')} (hand_off {hp_hand.get('borrowed')}) active {hp.get('active')!r} "
-                   "(want unchanged, true: one borrow carries both stages)")
     cell("stage_two", not bad, "; ".join(bad) or f"both stage-2 briefings {secs} s; turn 1 {MISSION_2} on both, map and battleId "
-         f"{hb.get('battleId')} (> {b1}) equal; census as seat_census; one borrow "
-         f"(borrowed {hp.get('borrowed')}, active)")
+         f"{hb.get('battleId')} (> {b1}) equal; census as seat_census")
     if not (ok and sp_ok):
         ctx["blocked"] = "both machines never reached the stage-2 battlescape (stage_two)"
 
@@ -348,7 +385,7 @@ def check_ending(host, client, ev, ctx):
                 p["statistics"].setdefault(gc.name, ts)
         if sorted(p["statistics"]) == ["client", "host"] or ts >= END_S:
             break
-        time.sleep(max(0.0, POLL_S - (time.time() - tv - ts)))
+        time.sleep(max(0.0, POLL_END_S - (time.time() - tv - ts)))
     eh, ec = event_state(host), event_state(client)
     hbe, cbe = eh.get("battleEnd") or {}, ec.get("battleEnd") or {}
     hv = cbe.get("hashVerify") if isinstance(cbe.get("hashVerify"), dict) else ec.get("lastHashVerify")
@@ -370,19 +407,15 @@ def check_ending(host, client, ev, ctx):
 
 
 def check_menu(host, client, ev):
-    dropped0 = ev["pvpHand"]["host"].get("dropped") or 0
     m = {"host": host.cmd({"cmd": "statistics_ok"}), "client": client.cmd({"cmd": "statistics_ok"})}
     ok, secs = BES.wait_until(lambda: stack(host) == ["MainMenuState"] and stack(client) == ["MainMenuState"], MENU_S)
-    hp, nb = pvp(host), G3E.coop(host).get("noBases")
-    ev["menus"] = dict(m, secs=secs, stacks=[stack(host), stack(client)], pvpHost=hp, noBases=nb, rc=[rc(host), rc(client)])
+    nb = G3E.coop(host).get("noBases")
+    ev["menus"] = dict(m, secs=secs, stacks=[stack(host), stack(client)], noBases=nb, rc=[rc(host), rc(client)])
     bad = [] if ok else [f"not both [MainMenuState] within {MENU_S} s (stacks host {stack(host)} client {stack(client)}; "
                          f"statistics_ok {m})"]
-    bad += [f"host pvpBorrow.active {hp.get('active')!r} (want false)"] if hp.get("active") is not False else []
-    bad += [f"host pvpBorrow.dropped {hp.get('dropped')!r} (want {dropped0 + 1})"] if (hp.get("dropped") or 0) != dropped0 + 1 else []
     bad += [f"host get_coop.noBases {nb!r} (want false)"] if nb is not False else []
     bad += [f"{gc.name} process exited rc={rc(gc)}" for gc in (host, client) if rc(gc) is not None]
-    cell("main_menu", not bad, "; ".join(bad) or f"both main menus {secs} s after the statistics OKs; host pvpBorrow active false, "
-         f"dropped {dropped0 + 1}, noBases false; both alive")
+    cell("main_menu", not bad, "; ".join(bad) or f"both main menus {secs} s after the statistics OKs; host noBases false; both alive")
 
 
 def check_common(host, client, ctx, crash0):
@@ -400,15 +433,15 @@ def check_common(host, client, ctx, crash0):
 def run_row(host, client, client0, ev):
     ctx = {"blocked": None, "hash": []}
     crash0 = crash_set()
-    sq, w0, tc = stage(host, client, client0, ev)
-    hp_hand = check_hand_off(host, client, client0, sq, w0, tc, ev, ctx)
+    sq, w0, pvp0, tc, samples = stage(host, client, client0, ev)
+    check_entry(host, client, sq, w0, pvp0, tc, samples, ev, ctx)
     for fn in (lambda: check_seats(host, client, sq, ev, ctx),
-               lambda: check_stage_two(host, client, sq, hp_hand, ev, ctx),
+               lambda: check_stage_two(host, client, sq, ev, ctx),
                lambda: check_ending(host, client, ev, ctx), lambda: check_menu(host, client, ev)):
         if ctx["blocked"]:
             break
         fn()
-    if ctx["blocked"] and ctx["blocked"].endswith("(hand_off)"):
+    if ctx["blocked"] and ctx["blocked"].endswith("(entry)"):
         block(CELLS, ctx["blocked"])
         return
     if ctx["blocked"]:
@@ -430,7 +463,7 @@ def main():
                     ev["hostGuestLines"] = [ln.rstrip() for ln in fh if "[coop-guest" in ln]
             except OSError as e:
                 ev["hostGuestLines"] = f"unreadable: {e}"
-            print(f"EVIDENCE borrowed_cydonia: {json.dumps(dict(ev, wall=round(time.time() - t0, 1)), sort_keys=True, default=str)}", flush=True)
+            print(f"EVIDENCE final_mission: {json.dumps(dict(ev, wall=round(time.time() - t0, 1)), sort_keys=True, default=str)}", flush=True)
     except FixtureMiss as e:
         block(CELLS, f"boot ({str(e)[:200]})")
     except Exception as e:  # noqa: BLE001
@@ -442,7 +475,7 @@ def main():
         finally:
             client.shutdown()
     fails = [n for n, ok, _ in RESULTS if not ok]
-    print(f"ROW borrowed_cydonia: {'PASS' if not fails else 'FAIL'}" + (f" ({len(fails)} failing: {fails})" if fails else ""), flush=True)
+    print(f"ROW final_mission: {'PASS' if not fails else 'FAIL'}" + (f" ({len(fails)} failing: {fails})" if fails else ""), flush=True)
     print(f"\n==== test_campaign_gm3_cydonia: {len(RESULTS) - len(fails)}/{len(RESULTS)} cells PASS, "
           f"wall {time.time() - t0:.1f} s ====", flush=True)
     for n in fails:
