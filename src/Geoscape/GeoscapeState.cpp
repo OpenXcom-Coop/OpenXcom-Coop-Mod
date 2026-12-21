@@ -1622,6 +1622,18 @@ void GeoscapeState::think()
 	_zoomOutEffectTimer->think(this, 0);
 	_dogfightStartTimer->think(this, 0);
 
+	// coop: one X-COM battle request that waited for this globe starts now (the X-COM player's drop clears the queue)
+	if (!_xcomBattleRequests.empty() && !_game->getStates().empty() && _game->getStates().back() == this)
+	{
+		const XcomBattleRequest request = _xcomBattleRequests.front();
+		_xcomBattleRequests.erase(_xcomBattleRequests.begin());
+		if (request.cydonia)
+			SeparateEcon::startXcomCydonia(_game, request.craft);
+		else
+			sharedLandingReply(request.craft, request.yes, request.patrol);
+		return;
+	}
+
 	// coop: a co-op base defense waiting for the partner starts again for both once the host's
 	// RESUME made this the top state again (only the top state thinks; the wait dialog pops itself on RESUME).
 	if (_coopRearmBase != -1)
@@ -6799,7 +6811,11 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 {
 	auto it = _sharedLandingPending.find(craft);
 	if (it == _sharedLandingPending.end())
+	{
+		if (yes)
+			SeparateEcon::refuseXcomBattle(_game, "");
 		return; // not ours / already answered (a duplicate reply is a no-op)
+	}
 	SharedLandingPrompt prompt = it->second;
 	_sharedLandingPending.erase(it);
 
@@ -6813,7 +6829,11 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		if (alive) break;
 	}
 	if (!alive)
+	{
+		if (yes)
+			SeparateEcon::refuseXcomBattle(_game, "");
 		return;
+	}
 
 	// Playtest: the landing was answered by ONE seat. Close every OTHER seat's still-
 	// open broker prompt - mark it resolved locally (the host's own copy) and broadcast
@@ -6867,6 +6887,7 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		if (!destAlive)
 		{
 			craft->returnToBase();
+			SeparateEcon::refuseXcomBattle(_game, "");
 			return;
 		}
 	}
@@ -6888,6 +6909,22 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		prompt.globeTexture, prompt.shade);
 	_game->pushState(cls);
 	cls->btnYesClick(nullptr);
+}
+
+void GeoscapeState::queueXcomBattleRequest(Craft* craft, bool cydonia, bool yes, bool patrol)
+{
+	for (const auto& waiting : _xcomBattleRequests)
+		if (waiting.craft == craft && waiting.cydonia == cydonia)
+			return;
+	_xcomBattleRequests.push_back(XcomBattleRequest{ craft, cydonia, yes, patrol });
+	Log(LOG_INFO) << "[coop] host: an X-COM battle request waits for the globe";
+}
+
+void GeoscapeState::clearXcomBattleRequests()
+{
+	if (!_xcomBattleRequests.empty())
+		Log(LOG_INFO) << "[coop] host: an X-COM battle request was dropped (the X-COM player left)";
+	_xcomBattleRequests.clear();
 }
 
 /**

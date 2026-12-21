@@ -49,6 +49,9 @@ bool missionRolePlaysAliens(const SavedGame* save);
 /// True while a campaign where the host plays the aliens on one world waits for the X-COM player's first base:
 /// month -1 and no base in the host's world yet.
 bool waitingForFirstXcomBase(const SavedGame* save);
+/// True on the X-COM player's machine in a campaign where the host plays the aliens on one world: a replica that
+/// writes no save and asks the host for every battle.
+bool xcomReplicaOnOneWorld(const SavedGame* save);
 
 }
 

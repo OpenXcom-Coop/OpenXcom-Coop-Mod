@@ -21143,6 +21143,9 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 	// coop: a gm3 battle in the X-COM player's borrowed world sends the world-bearing
 	// payload (mode "borrowed"): the post-battle world is the X-COM player's own and goes back to it whole.
 	const bool borrowed = campaign && coopPvpBorrowActive();
+	// coop: a battle the host runs while it plays the aliens on one world is the X-COM player's: that player's machine
+	// works the debriefing's page 3 and the screens after it
+	const bool xcomPage3 = campaign && sg->pvpOneWorldAlienHere();
 	const bool separate = campaign && !isSharedCampaign() && !isSeparateCampaign() && !borrowed;
 	const Json::Value rec = CoopDelta::battleEndRecord();
 	if ((!held && rec.get("emitted", 0).asInt() != 1) || rec.get("resultSent", 0).asInt() != 0)
@@ -21447,7 +21450,7 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 		}
 	}
 
-	if (campaign && (isSharedCampaign() || borrowed)) // coop: the X-COM player's page 3 and forced screens too
+	if (campaign && (isSharedCampaign() || borrowed || xcomPage3)) // coop: the X-COM player's page 3 and forced screens too
 	{
 		// the SHARED second player's page 3 - the host's Sell/Transfer
 		// visibility, a destroyed base (vanilla's inert buttons) and the debriefing's base by index in the pushed world.
@@ -21474,6 +21477,8 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 			&& db->_base->storesOverfull(); // record only
 	}
 
+	if (xcomPage3)
+		db->hideSellTransferButtons(); // coop: the alien player never sells or moves X-COM's recovered items
 	// coop: the alien host never works the X-COM base's page 3 - its own Sell / Transfer stay hidden; the
 	// post-battle world is stored now, so the push streams it even if the host's OK comes first.
 	if (borrowed)
@@ -32531,6 +32536,7 @@ static void coopUnwindFailedStart(Game* game, const char* why)
 	}
 	g_coopStageArm = 0;
 	coopUnwindToSafeState(game);
+	SeparateEcon::refuseXcomBattle(game, ""); // coop: an X-COM player waiting for this battle is told it did not start
 	int home = 0;
 	const int marks = coopRestoreWorldAfterFailedStart(game, home);
 	if (game->getSavedGame())
@@ -47035,6 +47041,11 @@ int connectionTCP::loadedSaveOwnerId(int storedOwnerId, bool singleWorldCampaign
 	return session.role == CoopRole::Client ? 1 : 0;
 }
 
+bool connectionTCP::isCampaignReplicaStatic()
+{
+	return _staticGame && _staticGame->getCoopMod() && _staticGame->getCoopMod()->isCampaignReplica();
+}
+
 bool connectionTCP::isSeparateCampaignStatic()
 {
 	SavedGame* save = _staticGame ? _staticGame->getSavedGame() : nullptr;
@@ -48612,7 +48623,14 @@ void connectionTCP::disconnectTCP(bool isMain)
 		if (coopPvpBorrowedAtDrop && coopPvpParkedWorld() == nullptr)
 			deleteAllCoopBases();
 		if (teardownAsHost)
+		{
 			coopPvpPeerDropped(); // coop: a landing request waiting for its world or the host's globe ends with the drop
+			// coop: an X-COM battle request waiting for the alien host's globe ends with the drop; a rejoined X-COM
+			// player is asked again
+			for (State* st : _game->getStates())
+				if (GeoscapeState* gs = dynamic_cast<GeoscapeState*>(st))
+					gs->clearXcomBattleRequests();
+		}
 
 		// issue #93: when the host vanishes the client is TOLD, and leaves when it
 		// says so. CoopState(21) "Server connection lost" is pushed just before
@@ -49213,7 +49231,8 @@ static int coopPvpTexId(Game* game, Texture* tex, bool& isNull) // coop: the key
 bool CoopHandshake::requestPvpLanding(Game* game, Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade)
 {
 	if (!(game && craft && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1))
+		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
+		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
 		return false;
 	const bool pushed = game->getCoopMod()->pushProgressToHostSilently();
 	g_coopPvpRec["sent"] = g_coopPvpRec["sent"].asInt() + 1;
@@ -49266,7 +49285,7 @@ void connectionTCP::coopPvpLandReceived(const Json::Value& obj) // coop: HOST - 
 {
 	if (!getServerOwner()) return;
 	g_coopPvpRec["requests"] = g_coopPvpRec["requests"].asInt() + 1;
-	if (getCoopGamemode() != 3 || !getCoopCampaign())
+	if (getCoopGamemode() != 3 || !getCoopCampaign() || CoopSide::pvpOneWorld(_game ? _game->getSavedGame() : nullptr))
 		return coopPvpRefuse(this, "mode");
 	if (g_coopPvpParked || g_coopPvpLand.pending || coopBattleAuthority().phase.load() != CoopBattlePhase::Idle)
 		return coopPvpRefuse(this, "busy");
@@ -49903,7 +49922,8 @@ bool connectionTCP::coopPvpHostReturn(DebriefingState* db, const char* phaseAtOk
 bool CoopHandshake::requestPvpCydonia(Game* game, Craft* craft)
 {
 	if (!(game && craft && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1))
+		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
+		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
 		return false;
 	const bool pushed = game->getCoopMod()->pushProgressToHostSilently();
 	g_coopPvpRec["sent"] = g_coopPvpRec["sent"].asInt() + 1;
@@ -49932,7 +49952,8 @@ bool CoopHandshake::requestPvpCydonia(Game* game, Craft* craft)
 bool CoopHandshake::requestPvpBaseDefense(Game* game, Base* base, Ufo* ufo)
 {
 	if (!(game && base && ufo && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1))
+		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
+		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
 		return false;
 	std::vector<Base*>* bases = game->getSavedGame()->getBases();
 	const int index = (int)(std::find(bases->begin(), bases->end(), base) - bases->begin());

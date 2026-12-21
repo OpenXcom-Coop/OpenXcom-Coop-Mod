@@ -103,6 +103,11 @@ bool waitingForFirstXcomBase(const SavedGame* save)
 		&& save->getMonthsPassed() == -1 && save->getBases()->empty();
 }
 
+bool xcomReplicaOnOneWorld(const SavedGame* save)
+{
+	return save && pvpOneWorld(save) && hostPlaysAliens(gamemode(save)) && connectionTCP::isCampaignReplicaStatic();
+}
+
 }
 
 }

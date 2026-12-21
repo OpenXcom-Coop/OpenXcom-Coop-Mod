@@ -778,6 +778,7 @@ class connectionTCP
 	static bool isSharedCampaignStatic();
 	// Static mirror of isSeparateCampaign() for the same engine-level callers.
 	static bool isSeparateCampaignStatic();
+	static bool isCampaignReplicaStatic(); // isCampaignReplica() of the running game's connection
 	// True for a client replica in either host-authoritative campaign type.
 	// Shared and Separate have different economy/permission rules, but neither
 	// client owns a second strategic world or writes a campaign save to disk.

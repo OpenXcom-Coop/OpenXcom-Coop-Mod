@@ -1478,7 +1478,8 @@ const std::map<std::string, RuleCraftDeployment>& SavedGame::getCraftDeployments
 {
 	// Separate: the world's own map is this machine's player's; another
 	// player's craft uses the deployments kept in that player's profile.
-	if (craft && craft->getBase() && craft->getBase()->_isForeignBase && isSeparateSingleWorld())
+	// A PvP campaign keeps one set of deployments, the world's own.
+	if (craft && craft->getBase() && craft->getBase()->_isForeignBase && isSeparateCoopCampaign())
 	{
 		static const std::map<std::string, RuleCraftDeployment> none;
 		const SeparateEcon::CampaignData::PlayerState* profile =

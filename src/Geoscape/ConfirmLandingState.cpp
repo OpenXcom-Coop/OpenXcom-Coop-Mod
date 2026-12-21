@@ -52,6 +52,8 @@
 #include "../CoopMod/CoopHandshake.h"
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopState.h"
 
 namespace OpenXcom
 {
@@ -281,6 +283,13 @@ void ConfirmLandingState::btnYesClick(Action *)
 			SharedEcon::submitLandReply(_game, _craft, true, false);
 		else
 			SeparateEcon::submitLandReply(_game, _craft, true, false);
+		// coop: the X-COM player of a campaign where the host plays the aliens waits for the host's battle in the
+		// "Waiting for" box; the battle's start or the host's refusal closes it.
+		if (CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()))
+		{
+			SeparateEcon::clearXcomBattleRefusal();
+			_game->pushState(new CoopState(3));
+		}
 		return;
 	}
 
@@ -300,7 +309,11 @@ void ConfirmLandingState::btnYesClick(Action *)
 		{
 			_craft->returnToBase();
 			_game->popState();
-			_game->pushState(new CraftErrorState(0, message));
+			// coop: the alien player's machine never shows an X-COM craft's error; the X-COM player gets it
+			if (_game->getSavedGame()->pvpOneWorldAlienHere())
+				SeparateEcon::refuseXcomBattle(_game, message);
+			else
+				_game->pushState(new CraftErrorState(0, message));
 			return;
 		}
 

@@ -925,18 +925,22 @@ void DebriefingState::btnOkClick(Action *)
 			if (_game->getCoopMod()->getServerOwner()
 				&& _game->getSavedGame()->canSpawnInstantEvent(_eventToSpawn))
 			{
+				// coop: the alien player's machine never shows the X-COM battle's event; with no owner name it is the X-COM seat's
+				const bool alienHost = _game->getSavedGame()->pvpOneWorldAlienHere();
+				const std::string eventOwner = alienHost && _eventOwnerPlayerName.empty()
+					? connectionTCP::seatName(1) : _eventOwnerPlayerName;
 				GeoscapeEventState* eventState = new GeoscapeEventState(
-					*_eventToSpawn, _eventOwnerPlayerName);
+					*_eventToSpawn, eventOwner);
 				const std::string eventResearch = eventState->getResearchName();
 				const std::string eventBonus = eventState->getBonusResearchName();
 				const GeoscapeEventDisplay eventDisplay = eventState->getDisplay();
-				if (_eventOwnerPlayerName.empty()
-					|| _eventOwnerPlayerName == connectionTCP::seatName(connectionTCP::localSeat()))
+				if (!alienHost && (eventOwner.empty()
+					|| eventOwner == connectionTCP::seatName(connectionTCP::localSeat())))
 					_game->pushState(eventState);
 				else
 					delete eventState;
 				SeparateEcon::hostGeoscapeEvent(_game, _eventToSpawn->getName(),
-					eventResearch, eventBonus, _eventOwnerPlayerName, &eventDisplay);
+					eventResearch, eventBonus, eventOwner, &eventDisplay);
 			}
 		}
 		else if (_eventToSpawn)
@@ -950,21 +954,24 @@ void DebriefingState::btnOkClick(Action *)
 				SharedEcon::hostGeoEvent(_game, *_eventToSpawn, h15Mark, _game->getStates().back()); // the after-battle event reaches the second player
 			}
 		}
-		if (!_deadSoldiersCommended.empty())
+		// coop: the alien player's machine runs the battle's results but shows none of X-COM's after-battle screens;
+		// the X-COM player gets them on its own machine with the post-battle world.
+		const bool coopShowsXcomScreens = !_game->getSavedGame()->pvpOneWorldAlienHere();
+		if (coopShowsXcomScreens && !_deadSoldiersCommended.empty())
 		{
 			_game->pushState(new CommendationLateState(_deadSoldiersCommended));
 		}
-		if (!_soldiersCommended.empty())
+		if (coopShowsXcomScreens && !_soldiersCommended.empty())
 		{
 			_game->pushState(new CommendationState(_soldiersCommended));
 		}
 		if (!_destroyBase)
 		{
-			if (_promotions)
+			if (coopShowsXcomScreens && _promotions)
 			{
 				_game->pushState(new PromotionsState);
 			}
-			if (!_missingItems.empty())
+			if (coopShowsXcomScreens && !_missingItems.empty())
 			{
 				_game->pushState(new CannotReequipState(_missingItems, _base));
 			}
@@ -998,6 +1005,7 @@ void DebriefingState::btnOkClick(Action *)
 
 			for (const auto& pair : _containmentStateInfo)
 			{
+				if (!coopShowsXcomScreens) break;
 				if (pair.second == 2)
 				{
 					_game->pushState(new ManageAlienContainmentState(_base, pair.first, OPT_BATTLESCAPE));
@@ -1014,7 +1022,7 @@ void DebriefingState::btnOkClick(Action *)
 				}
 			}
 
-			if (Options::storageLimitsEnforced && _base->storesOverfull())
+			if (coopShowsXcomScreens && Options::storageLimitsEnforced && _base->storesOverfull())
 			{
 				_game->pushState(new SellState(_base, 0, OPT_BATTLESCAPE));
 				_game->pushState(new ErrorMessageState(tr("STR_STORAGE_EXCEEDED").arg(_base->getName()), _palette, _game->getMod()->getInterface("debriefing")->getElement("errorMessage")->color, "BACK01.SCR", _game->getMod()->getInterface("debriefing")->getElement("errorPalette")->color));

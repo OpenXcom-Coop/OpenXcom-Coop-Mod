@@ -41,6 +41,7 @@
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
+#include "SeparateEcon.h"
 #include "SeparateResearchModeWarningState.h"
 
 #include "../Basescape/BasescapeState.h"
@@ -1210,6 +1211,21 @@ void CoopState::think()
 {
 
 	State::think();
+
+	// coop: the host plays the aliens and started no battle for this X-COM player's request: the "Waiting for" box closes
+	// once it is the top state again and shows the reason, if any
+	if (global_state == 3 && !_game->getStates().empty() && _game->getStates().back() == this)
+	{
+		std::string refusal;
+		if (SeparateEcon::takeXcomBattleRefusal(&refusal))
+		{
+			Log(LOG_INFO) << "[coop] client: the waiting box closes - the host started no battle";
+			_game->popState();
+			if (!refusal.empty())
+				_game->pushState(new CraftErrorState(0, refusal));
+			return;
+		}
+	}
 
 	// coop: the host's "Saving..." (54) waits only while its save is armed (SaveGameState arms it before the push). A write that
 	// ran while another window covered the 54 (the partner's world landing, or the partner's drop) disarmed it but could not pop

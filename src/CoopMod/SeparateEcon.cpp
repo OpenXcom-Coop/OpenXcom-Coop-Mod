@@ -2,6 +2,8 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopSide.h"
+#include "CoopState.h"
 #include "../Engine/Game.h"
 #include "../Engine/Language.h"
 #include "../Engine/Logger.h"
@@ -10,6 +12,7 @@
 #include "../Geoscape/GeoscapeState.h"
 #include "../Geoscape/GeoscapeEventState.h"
 #include "../Geoscape/ConfirmCydoniaState.h"
+#include "../Geoscape/CraftErrorState.h"
 #include "../Savegame/Base.h"
 #include "../Savegame/BaseFacility.h"
 #include "../Savegame/Craft.h"
@@ -61,6 +64,12 @@ GeoscapeState* geo(Game* game)
 		if (GeoscapeState* gs = dynamic_cast<GeoscapeState*>(state)) return gs;
 	return nullptr;
 }
+
+// The X-COM player's machine where the host plays the aliens on one world: a refusal of its battle request that waits
+// for the "Waiting for" box to close, the reason it shows, and the landing answer whose refusal closes the box.
+bool g_xcomRefused = false;
+std::string g_xcomRefusedMessage;
+int g_xcomLandReplySeq = 0;
 }
 
 Craft* resolveCraft(Game* game, const Json::Value& obj)
@@ -520,6 +529,29 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		}
 		return true;
 	}
+	if (state == "separate_battle_refused")
+	{
+		// coop: the host plays the aliens and started no battle for this X-COM player's request. The "Waiting for"
+		// box closes itself once it is on top (a battle-download dialog above it closes itself first) and shows the
+		// reason; with no box up the reason shows at once.
+		if (game && game->getCoopMod() && !game->getCoopMod()->getServerOwner())
+		{
+			const std::string message = obj.get("message", "").asString();
+			bool waiting = false;
+			for (State* st : game->getStates())
+				if (CoopState* cs = dynamic_cast<CoopState*>(st))
+					waiting = waiting || cs->getStateCode() == 3;
+			if (waiting)
+			{
+				g_xcomRefused = true;
+				g_xcomRefusedMessage = message;
+			}
+			else if (!message.empty())
+				game->pushState(new CraftErrorState(0, message));
+			Log(LOG_INFO) << "[coop] client: the host started no battle";
+		}
+		return true;
+	}
 	if (state == "separate_cydonia_request")
 	{
 		// The alien player of a PvP campaign commands no X-COM craft: the host ignores its request.
@@ -532,7 +564,17 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner())
 		{
 			Craft* craft = resolveCraft(game, obj);
-			if (craft && !game->getSavedGame()->getSavedBattle())
+			if (game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
+			{
+				// coop: the host plays the aliens: the X-COM player's final mission starts while the alien player's
+				// globe is on top (its own screens stop the world)
+				GeoscapeState* gs = geo(game);
+				if (craft && gs)
+					gs->queueXcomBattleRequest(craft, true, true, false);
+				else
+					refuseXcomBattle(game, "");
+			}
+			else if (craft && !game->getSavedGame()->getSavedBattle())
 			{
 				ConfirmCydoniaState* confirm = new ConfirmCydoniaState(craft);
 				game->pushState(confirm);
@@ -558,11 +600,11 @@ void setUfopediaRuleStatus(Game* game, const std::string& rule, int status)
 	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
 }
 
-void submitLocalCmd(Game* game, const std::string& cmd, int baseId,
+int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
 	const Json::Value& payload)
 {
-	if (!game || !game->getCoopMod() || game->getCoopMod()->isSharedCampaign()) return;
-	SharedEcon::submitCommandEngine(game, cmd, baseId, payload, true);
+	if (!game || !game->getCoopMod() || game->getCoopMod()->isSharedCampaign()) return 0;
+	return SharedEcon::submitCommandEngine(game, cmd, baseId, payload, true);
 }
 
 int baseIndex(Game* game, const Base* base)
@@ -1448,7 +1490,10 @@ void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol)
 		payload["craftType"] = craft->getRules()->getType();
 		payload["yes"] = yes;
 		payload["patrol"] = patrol;
-		submitLocalCmd(game, "land_reply", findBaseIndex(game, craft->getBase()), payload);
+		const int seq = submitLocalCmd(game, "land_reply", findBaseIndex(game, craft->getBase()), payload);
+		// coop: the host's refusal of this landing answer closes the X-COM player's "Waiting for" box
+		if (yes && CoopSide::xcomReplicaOnOneWorld(game->getSavedGame()))
+			g_xcomLandReplySeq = seq;
 	}
 }
 
@@ -1467,6 +1512,66 @@ void requestCydonia(Game* game, Craft* craft)
 	Json::Value msg = craftMessage("separate_cydonia_request", game, craft);
 	if (game->getCoopMod()->getServerOwner()) onMessage(game, "separate_cydonia_request", msg);
 	else game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+}
+
+void refuseXcomBattle(Game* game, const std::string& message)
+{
+	if (!game || !game->getCoopMod() || !game->getCoopMod()->getServerOwner() || !game->getSavedGame()
+		|| !game->getSavedGame()->pvpOneWorldAlienHere())
+		return;
+	Json::Value msg;
+	msg["state"] = "separate_battle_refused";
+	msg["message"] = message;
+	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	Log(LOG_INFO) << "[coop] host: the X-COM player's battle request started no battle";
+}
+
+void startXcomCydonia(Game* game, Craft* craft)
+{
+	bool alive = false;
+	for (auto* base : *game->getSavedGame()->getBases())
+		for (auto* c : *base->getCrafts())
+			alive = alive || c == craft;
+	if (!alive || game->getSavedGame()->getSavedBattle())
+	{
+		refuseXcomBattle(game, "");
+		return;
+	}
+	// The confirmation is pushed and popped once, as the X-COM player's own pop of it; the alien host's globe stays
+	// under the battle. Seats come from the game mode's faction rule, so the YES handler's seat pass is not needed.
+	ConfirmCydoniaState* confirm = new ConfirmCydoniaState(craft);
+	game->pushState(confirm);
+	game->popState();
+	confirm->startCoopMission();
+	if (!game->getSavedGame()->getSavedBattle())
+		refuseXcomBattle(game, "");
+}
+
+bool takeXcomBattleRefusal(std::string* message)
+{
+	if (!g_xcomRefused)
+		return false;
+	g_xcomRefused = false;
+	if (message)
+		*message = g_xcomRefusedMessage;
+	g_xcomRefusedMessage.clear();
+	return true;
+}
+
+void clearXcomBattleRefusal()
+{
+	g_xcomRefused = false;
+	g_xcomRefusedMessage.clear();
+}
+
+void onCommandFailed(int seq)
+{
+	if (seq == 0 || seq != g_xcomLandReplySeq)
+		return;
+	g_xcomLandReplySeq = 0;
+	g_xcomRefused = true; // the fail box shows the reason; the "Waiting for" box closes once that box is dismissed
+	g_xcomRefusedMessage.clear();
+	Log(LOG_INFO) << "[coop] client: the host started no battle";
 }
 
 void hostGeoscapeEvent(Game* game, const std::string& eventName,

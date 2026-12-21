@@ -3474,9 +3474,11 @@ void craftDeploymentApply(Game* game, Json::Value& payload, Base* /*base*/, int 
 		else
 			data[rule->getType()] = deploy;
 	};
-	if (!separate || seat == connectionTCP::localSeat())
+	// coop: a co-op Separate player keeps its deployments in its profile; a PvP campaign keeps one set, the world's own
+	const bool profiles = sg->isSeparateCoopCampaign();
+	if (!profiles || seat == connectionTCP::localSeat())
 		write(sg->getCustomRuleCraftDeployments());
-	if (separate && seat > 0)
+	if (profiles && seat > 0)
 	{
 		SeparateEcon::CampaignData& campaign = sg->getSeparateCampaign();
 		campaign.ensurePlayers(std::vector<std::string>{ owner });
@@ -3909,6 +3911,11 @@ void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		if (ConfirmLandingState* open = dynamic_cast<ConfirmLandingState*>(state))
 			if (open->getCraft() == craft)
 				return;
+	// coop: the X-COM player already answered and waits in the "Waiting for" box for the host's battle
+	for (State* st : game->getStates())
+		if (CoopState* hold = dynamic_cast<CoopState*>(st))
+			if (hold->getStateCode() == 3)
+				return;
 	// Textures are null on purpose: this dialog only ASKS. It never runs
 	// checkStartingCondition or the battle generator (its broker branch submits
 	// land_reply instead), and the only thing it draws from the host's world is
@@ -3926,9 +3933,23 @@ void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (!connectionTCP::getHost()) return;
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
-	if (!craft || !gs) return;
-	gs->sharedLandingReply(craft, payload.get("yes", false).asBool(),
-		payload.get("patrol", false).asBool());
+	const bool yes = payload.get("yes", false).asBool();
+	const bool patrol = payload.get("patrol", false).asBool();
+	// coop: when the host plays the aliens on one world, an X-COM landing starts while the alien player's globe is on
+	// top (its own screens stop the world); until then the answer waits there. A NO starts nothing and applies now.
+	const bool alienHost = yes && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere();
+	if (!craft || !gs)
+	{
+		if (alienHost)
+			SeparateEcon::refuseXcomBattle(game, "");
+		return;
+	}
+	if (alienHost)
+	{
+		gs->queueXcomBattleRequest(craft, false, yes, patrol);
+		return;
+	}
+	gs->sharedLandingReply(craft, yes, patrol);
 }
 void landCloseApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
@@ -6036,6 +6057,7 @@ void update(Game* game)
 		if (!have) break;
 		showFail(game, fail.first);
 		recordResult(fail.second, fail.first == "coop_sel_dup" ? 1 : -1); // the awaiting screen stays under the fail box; a duplicate is a success
+		SeparateEcon::onCommandFailed(fail.second); // coop: a refused landing answer closes the X-COM player's "Waiting for" box
 	}
 
 	// 4) Host: serve queued resync requests. Re-stream the authoritative

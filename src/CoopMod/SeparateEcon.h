@@ -219,7 +219,8 @@ bool allowsFactionScript(Game* game, const std::string& ownerPlayerName);
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj);
 /// Store a local player's Ufopaedia mark and persist client changes on the host.
 void setUfopediaRuleStatus(Game* game, const std::string& rule, int status);
-void submitLocalCmd(Game* game, const std::string& cmd, int baseId,
+/// Sends a command to the host (the host queues its own); returns its sequence number, 0 when nothing was sent.
+int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
 	const Json::Value& payload);
 int baseIndex(Game* game, const Base* base);
 /// True when a craft belongs to the player using this local game instance.
@@ -302,6 +303,18 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);
 void requestCydonia(Game* game, Craft* craft);
+/// The host plays the aliens on one world and the X-COM player's battle request (a landing or the final mission)
+/// started no battle: tells that player's machine; @a message is the reason it shows (empty: none).
+void refuseXcomBattle(Game* game, const std::string& message);
+/// The host plays the aliens on one world: starts the X-COM player's requested final mission from @a craft.
+void startXcomCydonia(Game* game, Craft* craft);
+/// The X-COM player's machine: hands over a refusal of its battle request once (true) with its reason (empty: none);
+/// its "Waiting for" box closes with it.
+bool takeXcomBattleRefusal(std::string* message);
+/// The X-COM player's machine: a new "Waiting for" box opens; an older refusal no longer applies.
+void clearXcomBattleRefusal();
+/// The X-COM player's machine: the host refused its command @a seq; a refused landing answer closes the "Waiting for" box.
+void onCommandFailed(int seq);
 /// A craft request message (requestCydonia): @a state plus the reference to
 /// @a craft that resolveCraft reads back on the receiving machine.
 Json::Value craftMessage(const char* state, Game* game, Craft* craft);

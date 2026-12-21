@@ -29,6 +29,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "SaveGameState.h"
+#include "../CoopMod/CoopSide.h"
 
 namespace OpenXcom
 {
@@ -109,6 +110,7 @@ void AbandonGameState::btnYesClick(Action *)
 	// the write, as a wait dialog's SAVE & QUIT): after the disconnect the save would name and write the borrowed X-COM world.
 	SavedGame* coopOwner = connectionTCP::coopPvpSaveOwner(_game->getSavedGame());
 	const bool coopIronmanBorrow = coopOwner != _game->getSavedGame() && coopOwner->isIronman();
+	const bool coopXcomReplica = CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()); // coop: read before the disconnect
 
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true && !coopIronmanBorrow)
@@ -122,7 +124,7 @@ void AbandonGameState::btnYesClick(Action *)
 
 	if (_origin == OPT_BATTLESCAPE && _game->getSavedGame()->getSavedBattle()->getAmbientSound() != Mod::NO_SOUND)
 		_game->getMod()->getSoundByDepth(0, _game->getSavedGame()->getSavedBattle()->getAmbientSound())->stopLoop();
-	if (!coopIronmanBorrow && !_game->getSavedGame()->isIronman()) // coop
+	if (!coopIronmanBorrow && (!_game->getSavedGame()->isIronman() || coopXcomReplica)) // coop: the X-COM player's machine writes no save
 	{
 		// issue #82: one chokepoint owns the geoscape rescale AND dropping the world.
 		// Clearing the save here would delete it while the states popped by setState are

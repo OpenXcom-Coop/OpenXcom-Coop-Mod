@@ -131,6 +131,9 @@ private:
 	// dialog needs, which only the host's globe can compute.
 	struct SharedLandingPrompt { Texture* missionTexture; Texture* globeTexture; int shade; Uint32 sentTicks; };
 	std::map<Craft*, SharedLandingPrompt> _sharedLandingPending;
+	// coop: X-COM battle requests waiting for this globe on a host that plays the aliens
+	struct XcomBattleRequest { Craft* craft; bool cydonia; bool yes; bool patrol; };
+	std::vector<XcomBattleRequest> _xcomBattleRequests;
 	/// Broker this landing to the commanding seat instead of asking here.
 	/// True = brokered (the caller must NOT pop its own dialog).
 	bool brokerSharedLanding(Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade);
@@ -288,6 +291,11 @@ public:
 	/// ConfirmLandingState would; otherwise patrol here / return to base.
 	void sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		bool hostDialogAnswered = false);
+	/// coop: queues an X-COM player's battle request (a landing answer or the final mission) until this globe is on top,
+	/// on a host that plays the aliens.
+	void queueXcomBattleRequest(Craft* craft, bool cydonia, bool yes, bool patrol);
+	/// coop: drops the waiting X-COM battle requests (the X-COM player left).
+	void clearXcomBattleRequests();
 	/// SHARED replica: a craft reached its patrol waypoint on the host (patrol_prompt).
 	/// Pops the "reached destination" alert and clears the stale destination line +
 	/// orphan waypoint marker the client's frozen sim never would.
