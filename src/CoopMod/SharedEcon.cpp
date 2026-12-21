@@ -221,6 +221,7 @@ std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
 int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
+std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
 
 // Per-machine monotonic command sequence stamp (protocol `seq`).
 std::atomic<int> g_seqCounter{0};
@@ -4594,8 +4595,16 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 		while (idsNow.at(k) < want) save->increaseCustomCounter(k);
 		while (idsNow.at(k) > want && idsNow.at(k) > 1) save->decreaseCustomCounter(k);
 	}
+	// coop: on a PvP campaign on one world the articles are the X-COM player's: its machine opens each one, and the alien
+	// player's machine opens none
+	const bool pvpArticles = CoopSide::pvpOneWorld(save);
 	for (const auto& a : payload["articles"])
-		Ufopaedia::openArticle(game, a.asString());
+	{
+		if (!pvpArticles)
+			Ufopaedia::openArticle(game, a.asString());
+		else if (SeparateEcon::showsHostNotices(game))
+			Ufopaedia::openArticle(game, a.asString());
+	}
 }
 
 // fac_done payload: { x, y, type }.
@@ -6243,6 +6252,7 @@ void resetSessionQueues()
 	const bool held = g_applyHold;
 	g_applyHold = false;
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
+	g_xcomArticles.clear(); // no article waits into the next session
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -8089,14 +8099,59 @@ void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, St
 
 namespace { // ---- research_grant - the host side ---------------------------------------------
 std::vector<std::string> g_grantArticles; // host: the arc articles vanilla opened since the last research_grant
+
+/// The host of a PvP campaign on one world where the host plays the aliens: it runs X-COM's arc scripts, and their
+/// articles are the X-COM player's.
+bool alienHostRelaysArticles(Game* game)
+{
+	return game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame()
+		&& game->getSavedGame()->pvpOneWorldAlienHere();
+}
+
+/// That host: whether the X-COM client holds this world now, so an article sent now opens over it. The client
+/// acknowledged the last world it was streamed (cleared when it leaves), and this is no month-zero pass: the
+/// month-zero world is streamed to it after the pass, so its articles wait for that world's load.
+bool xcomClientHoldsWorld(Game* game)
+{
+	return connectionTCP::session.resumeAck && game->getSavedGame()->getMonthsPassed() > 0;
+}
+
+/// That host: sends the waiting articles to the X-COM player. Articles only: its replica takes the granted research
+/// with the host's world.
+void sendXcomArticles(Game* game)
+{
+	if (g_xcomArticles.empty()) return;
+	Json::Value p(Json::objectValue), articles(Json::arrayValue);
+	for (const auto& a : g_xcomArticles) articles.append(a);
+	g_xcomArticles.clear();
+	p["source"] = "arc";
+	p["articles"] = articles;
+	Log(LOG_INFO) << "[SHARED] research_grant: " << articles.size() << " arc article(s) sent to the X-COM player";
+	submitLocalCmd(game, "research_grant", -1, p); // the articles belong to no base
+}
 }
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
-	if (!research || !sharedCampaignHost(game)) return;
+	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game))) return;
 	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
+	if (alienHostRelaysArticles(game))
+	{
+		// The host that plays the aliens sends no research: the X-COM player's replica takes it with this world. The
+		// noted articles go to that player once it holds this world.
+		g_xcomArticles.insert(g_xcomArticles.end(), g_grantArticles.begin(), g_grantArticles.end());
+		g_grantArticles.clear();
+		if (g_xcomArticles.empty()) return;
+		if (xcomClientHoldsWorld(game))
+			sendXcomArticles(game);
+		else
+			Log(LOG_INFO) << "[SHARED] research_grant: " << g_xcomArticles.size()
+				<< " arc article(s) wait for the X-COM player's world (month " << game->getSavedGame()->getMonthsPassed()
+				<< ", world acknowledged " << connectionTCP::session.resumeAck << ")";
+		return;
+	}
 	if (mark.isNull() || !sharedCampaignHost(game))
 	{
 		g_grantArticles.clear();
@@ -8148,6 +8203,12 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 	p["ids"] = ids;
 	p["articles"] = articles;
 	submitLocalCmd(game, "research_grant", 0, p);
+}
+
+void sendHeldXcomArticles(Game* game)
+{
+	if (alienHostRelaysArticles(game))
+		sendXcomArticles(game);
 }
 
 // ---- prod_fx - the host side --------------------------------------------------------------
