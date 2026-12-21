@@ -153,10 +153,12 @@ public:
 	}
 };
 
-GoToMainMenuState::GoToMainMenuState(bool updateCheck) : _updateCheck(updateCheck)
+GoToMainMenuState::GoToMainMenuState(bool updateCheck, bool openNewGame) : _updateCheck(updateCheck), _openNewGame(openNewGame)
 {
 	// empty
 }
+
+bool MainMenuState::_openNewGameOnInit = false;
 
 GoToMainMenuState::~GoToMainMenuState()
 {
@@ -183,6 +185,10 @@ void GoToMainMenuState::init()
 
 	Screen::updateScale(Options::geoscapeScale, Options::baseXGeoscape, Options::baseYGeoscape, true);
 	_game->getScreen()->resetDisplay(false);
+	if (_openNewGame)
+	{
+		MainMenuState::openNewGameOnInit(); // coop: a solo campaign's HOTSEAT window's NEW GAME
+	}
 	_game->setState(new MainMenuState(_updateCheck));
 
 	// coop: the next-launch crash reporter. Fires only on the fresh-boot transition
@@ -456,6 +462,13 @@ void MainMenuState::init()
 	// coop
 	_game->getCoopMod()->allow_cutscene = true;
 	_coopInitDone = true; // a join sent from here on is no longer wiped by the reset above
+
+	// coop: a solo campaign's HOTSEAT window's NEW GAME left the campaign for the New Game dropdown
+	if (_openNewGameOnInit)
+	{
+		_openNewGameOnInit = false;
+		_game->pushState(new NewGameModeState);
+	}
 }
 
 /**

@@ -31,8 +31,10 @@ class GoToMainMenuState : public State
 {
 private:
 	bool _updateCheck;
+	bool _openNewGame;
 public:
-	GoToMainMenuState(bool updateCheck = false);
+	/// @param openNewGame coop: the main menu opens its New Game dropdown at once (a solo campaign's HOTSEAT window).
+	GoToMainMenuState(bool updateCheck = false, bool openNewGame = false);
 	~GoToMainMenuState();
 	void init() override;
 };
@@ -49,6 +51,8 @@ private:
 	// coop
 	Text *_txtTitle, *_txtUpdateInfo, *_textCoopVersion;
 	bool _coopInitDone = false;
+	// coop: set by GoToMainMenuState(.., openNewGame): the next init() opens the New Game dropdown
+	static bool _openNewGameOnInit;
 #ifdef _WIN32
 	bool _debugInVisualStudio;
 	std::string _newVersion;
@@ -56,6 +60,8 @@ private:
 public:
 	/// Creates the Main Menu state.
 	MainMenuState(bool updateCheck = false);
+	/// coop: the next main menu opens its New Game dropdown at once.
+	static void openNewGameOnInit() { _openNewGameOnInit = true; }
 	/// Cleans up the Main Menu state.
 	~MainMenuState();
 	/// Handler for clicking the New Game button.

@@ -2,21 +2,26 @@
 
 In a campaign, hotseat only covers the battles: the geoscape stays single player. Player 1 commands X-COM,
 and when X-COM ends its turn player 2 takes the aliens on the same computer; when the aliens' turn ends,
-control returns to X-COM. The campaign's way in is the geoscape's OPTIONS > CO-OP > HOST window, whose
-connection-type combo offers HOTSEAT MODE, then ENABLE HOTSEAT (and the REACTION FIRE toggle). New Battle
+control returns to X-COM. The campaign's way in is the geoscape's OPTIONS > HOTSEAT (the pause menu's CO-OP button,
+renamed in a solo campaign) > HOST window, which opens on HOTSEAT MODE with no online controls: ENABLE HOTSEAT (and
+the REACTION FIRE toggle). New Battle
 has its own HOTSEAT toggle (test_hotseat_start.py); this file covers the campaign.
 
 ONE single-player instance (label 49136, user dir hotseat_campaign), no co-op session.
 
 Bring-up: New Game (solo) > OK > first base > geoscape. Rows (one EVIDENCE line per row, one PASS/FAIL line per
 cell, then the row verdict; a row whose precondition failed FAILs its cells "blocked: <reason>"):
-  entry: OPTIONS and CO-OP clicked on screen; the HOST window is on top (entry-dialog), its combo offers HOTSEAT
-      MODE (entry-offer); picking it shows ENABLE HOTSEAT and ENABLE REACTION FIRE and hides START HOST
-      (entry-pick); clicking ENABLE HOTSEAT arms hotseat and the button reads DISABLE HOTSEAT (entry-arm); CANCEL,
+  entry: OPTIONS and HOTSEAT clicked on screen; the HOST window is on top (entry-dialog), HOTSEAT MODE is offered and
+      already selected (entry-offer); with no pick it shows ENABLE HOTSEAT and ENABLE REACTION FIRE and hides START
+      HOST and the connection-type combo (entry-pick); clicking ENABLE HOTSEAT arms hotseat, the button reads DISABLE HOTSEAT and the solo-campaign note and START NEW CO-OP CAMPAIGN hide (entry-arm); CANCEL,
       CANCEL returns to the geoscape with hotseat still armed (entry-back).
   battle_start: the 3 lowest-id soldiers on the Skyranger, a terror site beside the base, the landing prompt's YES
-      after set_seed SEED, the briefing, the battle-start overlays. battle_start-armed: hotseat armed at the
-      battlescape, turn 1, X-COM's side, no co-op session, every unit on its real faction.
+      after set_seed SEED, the briefing, the battle-start overlays. The two HOTSEAT windows are saved as
+      hotseat-window-geo.png, hotseat-window-geo-armed.png and hotseat-window-battle.png in the user dir (to look at; no cell reads them). battle_start-armed: hotseat armed at the
+      battlescape, turn 1, X-COM's side, no co-op session, every unit on its real faction. battle_start-window: the
+      battle's pause menu (open_pause_coop: a PauseState and its button's click) reads HOTSEAT, and the HOST window it
+      opens is titled HOTSEAT and shows only the "Active" note and CANCEL (hotseat is not changed in a battle; no
+      START HOST; with hotseat on, the solo-campaign note and START NEW CO-OP CAMPAIGN are hidden).
   first_handover: X-COM's END TURN, the aliens' turn screen, close it, settle. -side (the active side reads
       X-COM's, turn 1), -swap (aliens on the player faction, soldiers on the alien one), -select (an alien is
       selected, every live alien selectable, no soldier), -noai (no alien has an AI, none moved or spent TU).
@@ -28,11 +33,13 @@ cell, then the row verdict; a row whose precondition failed FAILs its cells "blo
       on until DISABLE HOTSEAT; a New Battle's debriefing disarms it, test_hotseat_turns.py).
   geoscape: the debriefing's OK, back on the geoscape. -back (geoscape on top, 0 new crash files), -roster (every
       squad soldier is still in the base roster and the roster size is unchanged), -armed (hotseat armed), -window
-      (OPTIONS > CO-OP opens the HOST window with DISABLE HOTSEAT and no ENABLE HOTSEAT; CANCEL, CANCEL back).
+      (OPTIONS > HOTSEAT opens the HOST window with DISABLE HOTSEAT and no ENABLE HOTSEAT; CANCEL, CANCEL back).
   second_battle: the same squad flies to a second terror site, nothing re-armed. -armed (hotseat armed at the
       battlescape, turn 1, X-COM's side), -swap (X-COM's END TURN hands the aliens to player 2: swapped factions,
       an alien selected), then player 2 aborts and the debriefing's OK returns to the geoscape.
-  disable: OPTIONS > CO-OP, DISABLE HOTSEAT. disable-off (hotseat disarmed, the button reads ENABLE HOTSEAT).
+  disable: OPTIONS > HOTSEAT, DISABLE HOTSEAT. disable-off (hotseat disarmed, the button reads ENABLE HOTSEAT).
+  new_game: OPTIONS > HOTSEAT > START NEW CO-OP CAMPAIGN leaves the campaign: new_game-menu (the main menu with its New Game dropdown
+      on top - Solo, Co-op (Shared), Co-op (Separate) - and no world loaded).
   common: campaign-common, 0 new crash files over the whole run.
 On a build without the campaign entry, entry-offer and every later cell FAIL; on a build whose debriefing disarms
 a campaign's hotseat, battle_end-armed and every cell after it FAIL. Exit 0 only when every cell passes, else 2
@@ -54,9 +61,11 @@ LABEL, UDIR = 49136, "hotseat_campaign"
 SEED = 7
 SQUAD = 3
 HOTSEAT_OPTION = "HOTSEAT MODE"
+NEW_BUTTON = "START NEW CO-OP CAMPAIGN"
+SOLO_NOTE = "Online co-op cannot be played in a solo campaign. To play online, start a new co-op campaign."
 CELLS = {
     "entry": ["entry-dialog", "entry-offer", "entry-pick", "entry-arm", "entry-back"],
-    "battle_start": ["battle_start-armed"],
+    "battle_start": ["battle_start-armed", "battle_start-window"],
     "first_handover": ["first_handover-side", "first_handover-swap", "first_handover-select", "first_handover-noai"],
     "handback": ["handback-turn", "handback-real"],
     "second_handover": ["second_handover-swap"],
@@ -64,10 +73,11 @@ CELLS = {
     "geoscape": ["geoscape-back", "geoscape-roster", "geoscape-armed", "geoscape-window"],
     "second_battle": ["second_battle-armed", "second_battle-swap"],
     "disable": ["disable-off"],
+    "new_game": ["new_game-menu"],
     "common": ["campaign-common"],
 }
 ORDER = ["entry", "battle_start", "first_handover", "handback", "second_handover", "battle_end", "geoscape",
-         "second_battle", "disable"]
+         "second_battle", "disable", "new_game"]
 RES = {}
 T0 = time.time()
 
@@ -291,10 +301,10 @@ def land(B, cid, dlat):
 
 
 def open_host_window(B):
-    """OPTIONS, then CO-OP, on screen from the geoscape. -> the top state's visible button captions."""
+    """OPTIONS, then HOTSEAT, on screen from the geoscape. -> the top state's visible button captions."""
     B.click("OPTIONS")
     B.wait("PauseState on top", lambda: B.top() == "PauseState", 10)
-    B.click("CO-OP")
+    B.click("HOTSEAT")
     B.wait("HostMenu on top", lambda: B.top() == "HostMenu", 10)
     session.wait_widget_ready(B.gc, "CANCEL")  # the popup window shows its buttons once it has opened
     return B.buttons()
@@ -324,30 +334,37 @@ def row_entry(B, ctx):
     B.click("OPTIONS")
     B.wait("PauseState on top", lambda: B.top() == "PauseState", 10)
     path.append(B.top())
-    B.click("CO-OP")
+    B.click("HOTSEAT")
     B.wait("a state over PauseState", lambda: B.top() != "PauseState", 10)
     path.append(B.top())
     session.wait_widget_ready(gc, "CANCEL")  # the popup window shows its buttons once it has opened
     hm = gc.cmd({"cmd": "host_menu_state"})
     evidence("entry", path=path, hostMenu=hm, buttons=B.buttons())
     if B.top() != "HostMenu":
-        fail_rest("entry", "blocked: CO-OP opened %s, not the HOST window" % B.top())
+        fail_rest("entry", "blocked: HOTSEAT opened %s, not the HOST window" % B.top())
         return
     cell("entry-dialog", True, "path %s" % path)
     opts = hm.get("visibilityOptions") or []
-    cell("entry-offer", HOTSEAT_OPTION in opts, "combo options %s" % opts)
-    if HOTSEAT_OPTION not in opts:
-        fail_rest("entry", "blocked: the HOST window offers no %s" % HOTSEAT_OPTION)
+    sel = hm.get("visibilitySelected")
+    offered = HOTSEAT_OPTION in opts and sel == opts.index(HOTSEAT_OPTION)
+    cell("entry-offer", offered, "combo options %s, selected %r" % (opts, sel))
+    if not offered:
+        fail_rest("entry", "blocked: the HOST window did not open on %s" % HOTSEAT_OPTION)
         return
-    gc.ok({"cmd": "host_menu_visibility", "label": HOTSEAT_OPTION})
     picked = B.buttons()
-    cell("entry-pick", "ENABLE HOTSEAT" in picked and "ENABLE REACTION FIRE" in picked and "START HOST" not in picked,
-         "buttons %s" % picked)
+    gc.cmd({"cmd": "screenshot", "path": os.path.join(gc.user_dir, "hotseat-window-geo.png")})  # for a look, no cell
+    combo = [w for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", []) if w.get("text") == HOTSEAT_OPTION]
+    shown = B.texts()
+    cell("entry-pick", "ENABLE HOTSEAT" in picked and "ENABLE REACTION FIRE" in picked and NEW_BUTTON in picked
+         and "START HOST" not in picked and not any(w.get("visible") for w in combo)
+         and "HOTSEAT" in shown and "HOST" not in shown and SOLO_NOTE in shown,
+         "buttons %s, combo %s, texts %s" % (picked, combo, shown))
     B.click("ENABLE HOTSEAT")
     armed = B.wait("hotseat armed", lambda: gc.ok({"cmd": "get_coop"}).get("hotseat") is True, 5)
     after = B.buttons()
     evidence("entry_arm", buttons=after, texts=B.texts())
-    cell("entry-arm", armed and "DISABLE HOTSEAT" in after and "ENABLE HOTSEAT" not in after,
+    cell("entry-arm", armed and "DISABLE HOTSEAT" in after and "ENABLE HOTSEAT" not in after
+         and NEW_BUTTON not in after and SOLO_NOTE not in B.texts(),
          "hotseat %r, buttons %s" % (armed, after))
     B.click("CANCEL")
     B.wait("PauseState on top", lambda: B.top() == "PauseState", 10)
@@ -393,6 +410,23 @@ def row_battle_start(B, ctx):
     cell("battle_start-armed", ok, "hotseat %r turn %r side %r coopSession %r mismatch %s live aliens %d"
          % (co.get("hotseat"), b.get("turn"), b.get("side"), b.get("coopSession"), mism, len(live(us, 1))))
     ctx["battle"] = ok
+    gc.ok({"cmd": "open_pause_coop"})
+    hm_top = B.top()
+    if hm_top == "HostMenu":
+        session.wait_widget_ready(gc, "CANCEL")  # the popup window shows its buttons once it has opened
+    hm_buttons, hm_texts = B.buttons(), B.texts()
+    gc.cmd({"cmd": "screenshot", "path": os.path.join(gc.user_dir, "hotseat-window-battle.png")})  # for a look, no cell
+    if hm_top == "HostMenu":
+        gc.ok({"cmd": "pop_state"})
+    pause_caps = [w.get("text") for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+                  if str(w.get("type", "")).endswith("::TextButton") and w.get("visible")]
+    if B.top() == "PauseState":
+        gc.ok({"cmd": "pop_state"})
+    evidence("battle_window", top=hm_top, buttons=hm_buttons, texts=hm_texts, pause=pause_caps, after=B.top())
+    cell("battle_start-window", hm_top == "HostMenu" and hm_buttons == ["CANCEL"]
+         and "HOTSEAT" in pause_caps and "HOTSEAT" in hm_texts and SOLO_NOTE not in hm_texts
+         and any(str(t).startswith("Active:") for t in hm_texts) and B.top() == "BattlescapeState",
+         "top %s, buttons %s, pause %s, after %s" % (hm_top, hm_buttons, pause_caps, B.top()))
 
 
 def row_first_handover(B, ctx):
@@ -522,6 +556,7 @@ def row_geoscape(B, ctx):
         fail_rest("geoscape", "blocked: not on the geoscape")
         return
     shown = open_host_window(B)
+    B.gc.cmd({"cmd": "screenshot", "path": os.path.join(B.gc.user_dir, "hotseat-window-geo-armed.png")})  # for a look
     evidence("geoscape_window", buttons=shown, texts=B.texts())
     cell("geoscape-window", "DISABLE HOTSEAT" in shown and "ENABLE HOTSEAT" not in shown, "buttons %s" % shown)
     back_to_geoscape(B)
@@ -577,10 +612,27 @@ def row_disable(B, ctx):
     cell("disable-off", off and hs is False and "ENABLE HOTSEAT" in after and "DISABLE HOTSEAT" not in after,
          "hotseat %r, buttons %s" % (hs, after))
 
+def row_new_game(B, ctx):
+    if not ctx.get("geo2"):
+        fail_rest("new_game", "blocked: not back on the geoscape (second_battle)")
+        return
+    open_host_window(B)
+    B.click(NEW_BUTTON)
+    B.wait("the New Game dropdown", lambda: B.top() == "NewGameModeState", 15)
+    session.wait_widget_ready(B.gc, "Solo")  # the dropdown shows its buttons once it has opened
+    st = B.states()
+    shown = B.buttons()
+    world = B.gc.cmd({"cmd": "get_coop"})
+    evidence("new_game", stack=st, buttons=shown, coop=world)
+    cell("new_game-menu", st[-2:] == ["MainMenuState", "NewGameModeState"]
+         and all(c in shown for c in ("Solo", "Co-op (Shared)", "Co-op (Separate)")) and world.get("hotseat") is False,
+         "stack %s, buttons %s, hotseat %r" % (st, shown, world.get("hotseat")))
+
 
 ROWS = {"entry": row_entry, "battle_start": row_battle_start, "first_handover": row_first_handover,
         "handback": row_handback, "second_handover": row_second_handover, "battle_end": row_battle_end,
-        "geoscape": row_geoscape, "second_battle": row_second_battle, "disable": row_disable}
+        "geoscape": row_geoscape, "second_battle": row_second_battle, "disable": row_disable,
+        "new_game": row_new_game}
 
 
 def main():
