@@ -111,16 +111,8 @@ class Leg:
             pass  # check() reports what is missing
         self.check(step)
 
-    def host_copy(self):
-        """Hash of the host's copy of the client's world."""
-        return self.host.ok({"cmd": "coop_file_info", "role": "host_copy_of_client"}).get("fnv1a64")
-
     def build(self, base):
         name, lon, lat = base
-        # the host keeps a copy of the client's world only while the client runs a world of its own (not a replica of
-        # the host's one world)
-        client_own_world = not self.xcom_is_host and not self.client.ok({"cmd": "get_coop"}).get("campaignReplica")
-        copy_before = self.host_copy() if client_own_world else None
         self.xcom.ok({"cmd": "set_funds", "value": 50000000})
         r = self.xcom.cmd({"cmd": "build_new_base", "lon": lon, "lat": lat, "name": name})
         if not r.get("ok"):
@@ -128,16 +120,6 @@ class Leg:
         to_geoscape(self.xcom, f"{self.tag}: X-COM machine back on the geoscape after building {name}")
         self.expected.append(name)
         self.wait_shown(f"after building {name}")
-        if copy_before is not None:
-            # The client crashes next. A world still on the wire when the client dies is lost under any rules, so give
-            # one that was sent time to land; a copy that never changes is what the checks after the crash report.
-            try:
-                self.host.wait_for(f"{self.tag}: host copy of the client world after building {name}",
-                                   lambda: self.host_copy() != copy_before or None, timeout=10, interval=0.05)
-                print(f"    {self.tag}: the host's copy of the client world changed after building {name}", flush=True)
-            except TimeoutError:
-                print(f"    {self.tag}: the host's copy of the client world did not change after building {name}",
-                      flush=True)
 
     def crash_client(self):
         """The client process dies (a crash or a lost connection); the host raises its waiting dialog."""

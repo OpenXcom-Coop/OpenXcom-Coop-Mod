@@ -112,11 +112,11 @@ def wait(pred, timeout, interval=0.25):     # a probe that raises is a False sam
 
 def gv(gc):
     c = gc.cmd({"cmd": "get_coop"})
-    return {k: c.get(k) for k in ("gamemode", "noBases", "serverOwner", "lobbyMode", "resumeAck", "localSeat", "clientName", "inBattle")}
+    return {k: c.get(k) for k in ("gamemode", "serverOwner", "lobbyMode", "resumeAck", "localSeat", "clientName", "inBattle")}
 
 def soft_view(gc):     # RR.view without raising (phase one probes a client2 still loading)
     c, g = gc.cmd({"cmd": "get_coop"}), gc.cmd({"cmd": "geo_state"})
-    return {"gamemode": c.get("gamemode"), "noBases": c.get("noBases"), "funds": g.get("funds"), "realBases": RR.rbases(g)}
+    return {"gamemode": c.get("gamemode"), "funds": g.get("funds"), "realBases": RR.rbases(g)}
 
 def roster_size(gc):
     return sum(len(b.get("soldiers", [])) for b in gc.cmd({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag"))

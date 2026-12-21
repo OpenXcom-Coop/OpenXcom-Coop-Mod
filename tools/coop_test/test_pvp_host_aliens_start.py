@@ -5,7 +5,7 @@ the player wait words. The X-COM client places and names its first base in a tem
 once its base screens are closed. The host merges that base into its world (owned by the client's player), and the
 host's RESUME runs month zero once, in the host's world, and streams that world to the client, which is a replica
 from then on and never runs month zero itself. A client that drops before it places rejoins into base placement; a
-client that drops after the merge rejoins into the host's world. A drop never marks the host baseless.
+client that drops after the merge rejoins into the host's world.
 
 Every row boots its own campaign (host HostPlayer, client ClientPlayer, base XcomBase at LAND_LON / LAND_LAT, the
 fixture's fallback land point when that one is refused) through pvp_fixture.start_pvp_campaign_steps(alien_player=
@@ -13,7 +13,7 @@ fixture's fallback land point when that one is refused) through pvp_fixture.star
 
 Rows and cells (machine):
   new_start (key 53311)
-    window_host      host after START, before naming: 0 bases, none named AlienHQ, monthsPassed -1, noBases false,
+    window_host      host after START, before naming: 0 bases, none named AlienHQ, monthsPassed -1,
                      top CoopState 60 titled "Waiting for players to load...", SAVE & QUIT and ABANDON shown, the
                      back button hidden
     window_client    client top BuildNewBaseState, no NewGameState on its stack, its world's difficulty = the host's
@@ -32,16 +32,14 @@ Rows and cells (machine):
     globe_view       client globe centre (globe_point) within GLOBE_RAD of XcomBase
   client_drop_before_placement (key 53313): the client is killed on BuildNewBaseState
     no_freeze        host stack holds exactly one co-op dialog, the 60
-    no_bases_drop    host noBases false
     drop_title       the 60's title contains "to reconnect"
     (a fresh client process with the same name joins)
     rejoin_placement client top BuildNewBaseState within REJOIN_S, no load_progress_busy in its log
     no_early_release client world monthsPassed -1 and no campaign_begun handled by the client before the host's RESUME
     (the client places its base; the host presses through)
-    merged, month_zero_once, one_world as above; no_bases_rejoin host noBases false
+    merged, month_zero_once, one_world as above
   client_drop_after_merge (key 53315): as new_start up to merged; the client is killed; a fresh client joins; the host
     presses through
-    no_bases_drop    host noBases false after the drop
     rejoin_after_merge client top GeoscapeState within REJOIN_S with XcomBase in its world
     month_zero_once, one_world as above after the last RESUME
     no_local_month_zero the host process ran month zero exactly once and the client process never (month_zero_runs);
@@ -175,7 +173,7 @@ def dialogs(gc):
 
 def side(gc):
     c, s, g = q(gc, "get_coop"), q(gc, "coop_sides"), geo(gc)
-    return {"stack": stack(gc), "gamemode": c.get("gamemode"), "noBases": c.get("noBases"),
+    return {"stack": stack(gc), "gamemode": c.get("gamemode"),
             "campaignReplica": c.get("campaignReplica"), "saveID": c.get("saveID"), "oneWorld": s.get("oneWorld"),
             "playsAliens": s.get("playsAliens"), "monthsPassed": g.get("monthsPassed"), "funds": g.get("funds"),
             "worldFunds": g.get("worldFunds"), "date": date(g), "difficulty": g.get("difficulty"),
@@ -473,14 +471,13 @@ def row_new_start(row):
     bad = [] if not hs["bases"] else [f"host holds {len(hs['bases'])} bases {names} (want 0)"]
     bad += [f"a base named {ALIEN_HQ}"] if ALIEN_HQ in names else []
     bad += [] if hs["monthsPassed"] == -1 else [f"monthsPassed {hs['monthsPassed']!r} (want -1)"]
-    bad += [] if hs["noBases"] is False else [f"noBases {hs['noBases']!r} (want false)"]
     bad += [] if hs["stack"][-1:] == ["CoopState"] and d.get("code") == WAIT_BASES else \
         [f"top {hs['stack'][-1:]} code {d.get('code')!r} (want CoopState {WAIT_BASES})"]
     bad += [] if d.get("saveQuitVisible") is True and d.get("abandonVisible") is True and d.get("backVisible") is False \
         else [f"buttons save&quit {d.get('saveQuitVisible')} abandon {d.get('abandonVisible')} back "
               f"{d.get('backVisible')} (want shown, shown, hidden)"]
     bad += [] if d.get("title") == TITLE_WAIT else [f"title {d.get('title')!r} (want {TITLE_WAIT!r})"]
-    row.check("window_host", bad, f"0 bases, month -1, noBases false, the {WAIT_BASES} titled {TITLE_WAIT!r} with "
+    row.check("window_host", bad, f"0 bases, month -1, the {WAIT_BASES} titled {TITLE_WAIT!r} with "
               "SAVE & QUIT and ABANDON, no back button")
     bad = [] if cs["stack"][-1:] == ["BuildNewBaseState"] else [f"client top {cs['stack'][-1:]}"]
     bad += ["NewGameState on the client's stack"] if "NewGameState" in cs["stack"] else []
@@ -528,7 +525,6 @@ def row_client_drop_before_placement(row):
     bad = [] if n.get("all") == 1 and n.get("60") == 1 else [f"host co-op dialogs {n} (want exactly one, the "
                                                               f"{WAIT_BASES})"]
     row.check("no_freeze", bad, f"host holds one co-op dialog, the {WAIT_BASES} ({hs['stack']})")
-    row.check("no_bases_drop", [] if hs["noBases"] is False else [f"host noBases {hs['noBases']!r}"], "host noBases false")
     t = hs["dialog"].get("title") or ""
     row.check("drop_title", [] if RECONNECT in t and hs["dialog"].get("code") == WAIT_BASES else
               [f"host dialog code {hs['dialog'].get('code')!r} title {t!r} (want the {WAIT_BASES} with {RECONNECT!r})"],
@@ -565,8 +561,6 @@ def row_client_drop_before_placement(row):
     if not (done and up):
         raise RuntimeError(f"press through {codes} done {done}; client top {top(c)!r}")
     after_resume_cells(row, merged, naming)
-    nb = q(host, "get_coop").get("noBases")
-    row.check("no_bases_rejoin", [] if nb is False else [f"host noBases {nb!r}"], "host noBases false after the rejoin")
 
 
 def row_client_drop_after_merge(row):
@@ -582,8 +576,6 @@ def row_client_drop_after_merge(row):
     row.ev["drop"] = wait_drop(host)
     hs = side(host)
     row.ev.update(afterDrop=hs, dialogsAfterDrop=dialogs(host))
-    row.check("no_bases_drop", [] if hs["noBases"] is False else [f"host noBases {hs['noBases']!r}"],
-              "host noBases false after the drop")
     c = new_client(row, "rejoin", key)
     codes, done, ps = press_through(host, c)
     up, us = wait(lambda: top(c) == "GeoscapeState" and find_base(geo(c)) is not None, REJOIN_S)
@@ -715,11 +707,10 @@ ROWS = {
     "new_start": (row_new_start, ["window_host", "window_client", "merged", "no_faction", "client_hold",
                                   "month_zero_once", "one_world", "running", "globe_view"]),
     "client_drop_before_placement": (row_client_drop_before_placement,
-                                     ["no_freeze", "no_bases_drop", "drop_title", "rejoin_placement", "no_early_release",
-                                      "merged", "month_zero_once", "one_world", "no_bases_rejoin"]),
+                                     ["no_freeze", "drop_title", "rejoin_placement", "no_early_release",
+                                      "merged", "month_zero_once", "one_world"]),
     "client_drop_after_merge": (row_client_drop_after_merge,
-                                ["no_bases_drop", "rejoin_after_merge", "month_zero_once", "one_world",
-                                 "no_local_month_zero"]),
+                                ["rejoin_after_merge", "month_zero_once", "one_world", "no_local_month_zero"]),
     "custom_initial_base": (row_custom_initial_base, ["custom_merged", "custom_one_send", "month_zero_once",
                                                       "one_world"]),
 }

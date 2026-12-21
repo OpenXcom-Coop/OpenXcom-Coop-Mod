@@ -133,9 +133,9 @@ def rbases(g):
 
 
 def view(gc):
-    """get_coop {gamemode, noBases, localSeat, saveID} + geo_state {funds, real bases}, as printed in EVIDENCE."""
+    """get_coop {gamemode, localSeat, saveID} + geo_state {funds, real bases}, as printed in EVIDENCE."""
     c, g = gc.cmd({"cmd": "get_coop"}), gc.ok({"cmd": "geo_state"})
-    return {"gamemode": c.get("gamemode"), "noBases": c.get("noBases"), "localSeat": c.get("localSeat"), "saveID": c.get("saveID"),
+    return {"gamemode": c.get("gamemode"), "localSeat": c.get("localSeat"), "saveID": c.get("saveID"),
             "funds": g.get("funds"), "realBases": rbases(g)}
 
 

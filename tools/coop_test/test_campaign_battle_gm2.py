@@ -29,7 +29,7 @@ failure unless its precondition was never reached, then each of its cells FAILs 
      loss-hostok.
   Each row's <row>-common cell: event_state.desyncSeen false on both, 0 new crash files in the row, in a battle
      hash_now EQUAL.
-A failure looks like this: the gm2 alien client's noBases flips at the battle-blob load, its entry snapshot fails
+A failure looks like this: at the battle-blob load the gm2 alien client's entry snapshot fails
 (CoopState 995 over its briefing) and its streamer floods crash logs, so the spine stops at the client's briefing:
 entry-gamemode and entry-seats PASS, every other cell FAILs.
 

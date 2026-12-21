@@ -9,9 +9,8 @@
     Game mode 2 plays on the host's one world: the save embeds no world of the
     alien player (no coopClientSaves), and the resumed alien client holds the
     host's world - a replica with exactly the host's bases and wallet (shown
-    $1 000), equal world checksums - and no world of its own (no host copy of
-    the alien player's world on either machine), while the host's own
-    base+roster come back intact.
+    $1 000), equal world checksums - and no world of its own, while the host's
+    own base+roster come back intact.
 
 Run:  python tools/coop_test/test_pvp_campaign_resume.py
 Exit 0 = pass; 2 = failure.
@@ -160,8 +159,7 @@ def _assert_save_one_world(path, fails, tag):
 def _assert_host_world(c2, h2, fails, tag):
     """The resumed alien client holds the host's world and none of its own: it plays
     the aliens on one world as a replica, holds exactly the host's bases and wallet
-    (shown SHOWN_FUNDS), the world checksums are equal, and neither machine holds a
-    host copy of the alien player's own world."""
+    (shown SHOWN_FUNDS) and the world checksums are equal."""
     deadline = time.time() + WORLD_S
     while True:
         cb, hb = _held_bases(_geo(c2)), _held_bases(_geo(h2))
@@ -185,10 +183,6 @@ def _assert_host_world(c2, h2, fails, tag):
         _fail(fails, f"{tag}: client fundsShown {cf.get('fundsShown')!r} (want {SHOWN_FUNDS})")
     if cf.get("funds") is None or cf.get("funds") != hf.get("funds"):
         _fail(fails, f"{tag}: client funds {cf.get('funds')!r} != host funds {hf.get('funds')!r}")
-    for gc, label in ((h2, "host"), (c2, "client")):
-        k = gc.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
-        if not k.get("ok") or k.get("present") is not False:
-            _fail(fails, f"{tag}: {label} holds a world of the alien player's own {k.get('key')!r}: {k}")
 
 def _base_summary(geo):
     return [(b.get("name"), round(b.get("lon", 0.0), 4), round(b.get("lat", 0.0), 4),
@@ -203,8 +197,8 @@ def test_rejoin_no_leak(fails):
     named base + roster; client=alien). The host saves: the save embeds no world
     of the alien player. Fresh processes resume that save; the host streams its
     world to the client. Assert the client is a replica of the host's world
-    (bases, wallet shown as $1 000, equal checksums) with no world of its own on
-    either machine, and the host's own base+roster came back intact."""
+    (bases, wallet shown as $1 000, equal checksums), and the host's own
+    base+roster came back intact."""
     tag = "gm2-geo"
     print(f"\n--- {tag}: geoscape resume: the alien client holds the host's world, none of its own ---")
 

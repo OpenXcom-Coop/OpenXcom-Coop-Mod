@@ -1,6 +1,6 @@
 """PvP campaign on the host's one world: what the alien player's own globe shows.
 
-Two layouts, one after the other; both machines turn that game mode's one-world switch on before the campaign starts.
+Two layouts, one after the other.
 The host runs the world in both: every spawn, base flag, craft move and X-COM detection is made there, and the client
 holds the host's world. A host change reaches the client with the world's next snapshot, so the client is polled up to
 SYNC_S.
@@ -263,10 +263,6 @@ class AlienPlayerGlobe:
         for gc in (self.host, self.client):
             gc.spawn()
             gc.connect()
-        for gc in (self.host, self.client):
-            r = gc.ok({"cmd": "pvp_one_world", "gamemode": mode, "on": True})
-            if r.get("oneWorldHostPlaysAliens" if self.alien_host else "oneWorldHostPlaysXcom") is not True:
-                raise Stop(f"{gc.name}: one-world switch not on: {r}")
         gm = pvp_fixture.start_pvp_campaign(self.host, self.client, self.cfg["key"],
                                             alien_player=self.cfg["alien_player"])
         if gm != mode:

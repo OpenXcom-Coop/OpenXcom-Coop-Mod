@@ -135,7 +135,7 @@ def crash_set():
 
 def coop(gc):
     r = gc.cmd({"cmd": "get_coop"})
-    return {k: r.get(k) for k in ("gamemode", "noBases", "coopDialog", "inBattle", "pvpBorrow")}
+    return {k: r.get(k) for k in ("gamemode", "coopDialog", "inBattle")}
 
 
 def side_flags(gc):

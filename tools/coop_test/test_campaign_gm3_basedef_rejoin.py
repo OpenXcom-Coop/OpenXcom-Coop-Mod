@@ -17,15 +17,15 @@ Row lost_start (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; 
 reached FAILs "blocked: <why>"):
   start_dropped  the window (host phase Handshake, client held true); after the kill: host UNWIND ("[coop-handshake]
                  failed battle start (") +1 reading "(partner dropped)" or "(partner lost)"; at W the host stack ends
-                 [GeoscapeState, CoopState] with dialog 62, no BriefingState / BattlescapeState, inBattle false; host
-                 get_coop.pvpBorrow.borrowed +0; the host's bases by name == HOST0's.
+                 [GeoscapeState, CoopState] with dialog 62, no BriefingState / BattlescapeState, inBattle false; the
+                 host's bases by name == HOST0's.
   start_again    resumeAck true, RESUME pressed; within AGAIN_S of RESUME both phase Active with equal battleId (plain
                  host popups drained meanwhile); both missionType STR_BASE_DEFENSE; the spine passed; client2's faction-0
                  units on seat 1.
   rejoined_end   (the kills, then client2's OK first and the host's OK, as test_campaign_gm3_basedef.py) host title
                  TITLE_WIN; client2's display-only debriefing equal (BES.DEBRIEF_FIELDS); client2 geo_clean <= OK_S,
                  debriefOkBranch "campaign-client-shared", worldAdopted 1; host top GeoscapeState <= HOST_OK_S with none
-                 of X-COM's after-battle screens pushed, bases by name == HOST0's, noBases false, pvpBorrow.active false.
+                 of X-COM's after-battle screens pushed, bases by name == HOST0's.
   no_desync      desyncSeen false on host and client2; 0 new crash files since the row's start (the hard-killed client
                  writes none).
 A failure looks like this (a build where only the host shows the window): exit 2, 0/4 - start_dropped FAILs (the X-COM
@@ -115,15 +115,6 @@ def coop(gc):
     return gc.cmd({"cmd": "get_coop"})
 
 
-def pvp(gc):
-    return coop(gc).get("pvpBorrow") or {}
-
-
-def two_world_starts(p):
-    """get_coop.pvpBorrow.borrowed: the battles the host ran in the other player's world (two worlds); 0 on one world."""
-    return p.get("borrowed") or 0
-
-
 def dlg(gc):
     r = gc.cmd({"cmd": "coop_dialog_info"})
     return {k: r.get(k) for k in ("present", "code", "title", "backVisible")}
@@ -182,17 +173,16 @@ def bring_up(host, client, ev):
     ch, cc = G3E.coop(host), G3E.coop(client)
     sh, sc = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "bases": base_names(hg)}
+    host0 = {"funds": hg.get("funds"), "bases": base_names(hg)}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
-    client0 = {"noBases": cc.get("noBases"), "bases": base_names(cg), "base": xb and xb.get("name")}
+    client0 = {"bases": base_names(cg), "base": xb and xb.get("name")}
     ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")],
               sides={"host": sh, "client": sc})
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is False and cc.get("noBases") is False
+    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3
             and sh.get("playsAliens") is True and sc.get("playsAliens") is False and sh.get("oneWorld") is True
             and sc.get("oneWorld") is True):
         capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} (want 3), "
-                     f"noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} (want false / false), coop_sides host "
-                     f"{sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
+                     f"coop_sides host {sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
     if not xb:
         capture_boot("the client has no X-COM base", host, client)
     geo.slow_clock(host, client)
@@ -209,7 +199,7 @@ def attack(host, client, client0, ev):
     if not gi.get("ok"):
         capture_boot(f"host give_items {TANK} into {base}: {gi} (the item missing = setup failure)", host, client)
     h = client.cmd({"cmd": "hold_battle_ready", "on": True})
-    a.update(hold=h, pvpBefore=pvp(host))
+    a.update(hold=h)
     if h.get("armed") is not True:
         capture_boot(f"client hold_battle_ready {h} (want armed true)", host, client)
     try:
@@ -251,7 +241,6 @@ def no_start(a):
 
 
 def check_start_dropped(host, client, host0, a, ev, ctx):
-    p0 = a["pvpBefore"]
     why_not = no_start(a)
     if why_not:
         ev["noStart"] = {"battle": [bview(host), bview(client)], "stacks": [stack(host), stack(client)]}
@@ -269,7 +258,7 @@ def check_start_dropped(host, client, host0, a, ev, ctx):
             break
         drain_host(host, drained, tw)
         time.sleep(0.2)
-    w.update(ok=ok, s=round(time.time() - tw, 2), drained=drained, stacks=[stack(host), stack(client)], pvp=pvp(host),
+    w.update(ok=ok, s=round(time.time() - tw, 2), drained=drained, stacks=[stack(host), stack(client)],
              battle=bview(host))
     if not ok:
         cell("start_dropped", False, f"no window within {WATCH_S} s of the host's OK: host battle {bview(host)}, client held "
@@ -288,9 +277,8 @@ def check_start_dropped(host, client, host0, a, ev, ctx):
     unw = since(host, n_h, UNWIND)
     why = re.findall(r"\((partner dropped|partner lost)\)", " ".join(unw))
     hst, hd, hb, hco, hg = stack(host), dlg(host), bview(host), coop(host), host.ok({"cmd": "geo_state"})
-    hp = hco.get("pvpBorrow") or {}
     ev["atW"] = {"lossPath": {"Idle": "-2 receive", "Handshake": "-3 send"}.get(first.get("phase"), "?"), "firstPoll": first,
-                 "UNWIND": unw, "stacks": polls, "dialog": hd, "battle": hb, "pvp": hp, "noBases": hco.get("noBases"),
+                 "UNWIND": unw, "stacks": polls, "dialog": hd, "battle": hb,
                  "gamemode": hco.get("gamemode"), "funds": hg.get("funds"), "bases": base_names(hg),
                  "coopPvpLog": since(host, n_h, "[coop-pvp]")}
     bad = [] if len(unw) == 1 and why else [f"host UNWIND lines {unw} (want 1 reading (partner dropped) or (partner lost))"]
@@ -298,11 +286,9 @@ def check_start_dropped(host, client, host0, a, ev, ctx):
         if not isinstance(hst, list) or hst[-2:] != ["GeoscapeState", "CoopState"] or hd.get("code") != LOST_BOX else []
     bad += [f"host stack {hst} holds a battle screen"] if has(host, "BriefingState") or has(host, "BattlescapeState") else []
     bad += [f"host inBattle {hb.get('inBattle')!r} (want false)"] if hb.get("inBattle") is not False else []
-    bad += [f"host pvpBorrow.borrowed +{two_world_starts(hp) - two_world_starts(p0)} (want +0)"] \
-        if two_world_starts(hp) != two_world_starts(p0) else []
     bad += [f"host bases {base_names(hg)} (want HOST0's {host0['bases']})"] if base_names(hg) != host0["bases"] else []
     cell("start_dropped", not bad, "; ".join(bad) or f"window {w['s']} s after the host's OK (Handshake, client held); after the "
-         f"drop UNWIND +1 ({why[0]}); at W [GeoscapeState, CoopState] dialog {LOST_BOX}, inBattle false; no two-world start; "
+         f"drop UNWIND +1 ({why[0]}); at W [GeoscapeState, CoopState] dialog {LOST_BOX}, inBattle false; "
          f"the host's bases {base_names(hg)} == HOST0's")
     if hb.get("inBattle") is not False or hd.get("code") != LOST_BOX:
         ctx["blocked"] = "the host never waited on its globe after the drop (start_dropped)"
@@ -345,8 +331,8 @@ def check_start_again(host, x, ev, ctx):
             break
         drain_host(host, drained, tr)
         time.sleep(0.25)
-    hb, cb, hp = bview(host), bview(c2), pvp(host)
-    g.update(drained=drained, battle={"host": hb, "client2": cb}, pvp=hp, stacks=[stack(host), stack(c2)])
+    hb, cb = bview(host), bview(c2)
+    g.update(drained=drained, battle={"host": hb, "client2": cb}, stacks=[stack(host), stack(c2)])
     bad = [] if "activeS" in g else [f"not both phase Active with equal battleId within {AGAIN_S} s of RESUME (host {hb}, "
                                      f"client2 {cb}; stacks host {stack(host)} client2 {stack(c2)})"]
     sp_ok = False
@@ -399,7 +385,7 @@ def check_end(host, x, host0, ev, ctx):
     gok, gs = BES.wait_until(lambda: BES.geo_clean(c2), max(0.0, OK_S - (time.time() - t_ok)))
     crec = BES.record(c2)
     e["client2Ok"] = {"press": pk, "steps": steps, "geoS": round(time.time() - t_ok, 2), "stack": stack(c2),
-                      "noBases": G3E.coop(c2).get("noBases"), "events": G3E.ui_events(c2, cur_c)[:16],
+                      "events": G3E.ui_events(c2, cur_c)[:16],
                       "battleEnd": {k: crec.get(k) for k in ("debriefOkBranch", "worldAdopted", "applied", "reason")},
                       "bases": base_names(c2.ok({"cmd": "geo_state"}))}
     bad += [] if gok else [f"client2 not on a clean GeoscapeState {OK_S} s after its OK (stack {stack(c2)})"]
@@ -410,19 +396,16 @@ def check_end(host, x, host0, ev, ctx):
     hk = BES.press_ok(host)
     hgok, hgs, pushed = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
     cleanup = None if hgok else G2F.drain_host(host)
-    hco, hg = G3E.coop(host), host.ok({"cmd": "geo_state"})
-    pv = hco.get("pvpBorrow") or {}
+    hg = host.ok({"cmd": "geo_state"})
     e["hostOk"] = {"press": hk, "onGlobe": hgok, "geoS": hgs, "pushed": pushed, "cleanup": cleanup, "stack": stack(host),
-                   "noBases": hco.get("noBases"), "funds": hg.get("funds"), "bases": base_names(hg),
-                   "events": G3E.ui_events(host, cur_h)[:16], "pvpBorrow": pv}
+                   "funds": hg.get("funds"), "bases": base_names(hg),
+                   "events": G3E.ui_events(host, cur_h)[:16]}
     bad += [] if hgok or pushed else [f"host top {(stack(host) or [None])[-1]} {HOST_OK_S} s after its OK (want GeoscapeState)"]
     bad += [f"host pushed {pushed} since its OK (want none of X-COM's after-battle screens)"] if pushed else []
     bad += [f"host bases {base_names(hg)} (want HOST0's {host0['bases']})"] if base_names(hg) != host0["bases"] else []
-    bad += [f"host noBases {hco.get('noBases')!r} (want false)"] if hco.get("noBases") is not False else []
-    bad += [f"host pvpBorrow.active {pv.get('active')!r} (want false)"] if pv.get("active") is not False else []
     cell("rejoined_end", not bad, "; ".join(bad) or f"host title {TITLE_WIN!r} ({secs} s); client2's display-only debriefing equal; client2 "
          f"geo_clean, campaign-client-shared, worldAdopted 1; host on its globe ({hgs} s), no X-COM after-battle screen pushed, "
-         f"bases == HOST0's, noBases false, active false")
+         f"bases == HOST0's")
 
 
 def check_common(host, x, ctx, crash0):

@@ -2,7 +2,7 @@
 and its resume, and across the alien player's drop on the globe and its rejoin. The resumed battle keeps gm2's mode and seats and
 ends with the X-COM win as an unsaved battle does; the rejoining alien player is back on its alien side (no base placement) and the
 host keeps the campaign's mode. The campaign plays on the host's one world: the rejoined alien client is a replica of the host's
-world (its bases, its wallet shown as $1 000, an equal world checksum) and neither machine holds a world of the alien player's own.
+world (its bases, its wallet shown as $1 000, an equal world checksum).
 
 The fixture values below were measured on builds with and without the handling that keeps gm2's mode across the
 resume and the rejoin.
@@ -96,16 +96,6 @@ def capture_boot(err, *machines):
 def gv(gc):
     c, s = gc.cmd({"cmd": "get_coop"}), gc.cmd({"cmd": "coop_sides"})
     return {"gamemode": c.get("gamemode"), "playsAliens": s.get("playsAliens"), "oneWorld": s.get("oneWorld")}
-
-
-def no_own_world(host, c2):
-    """Neither machine holds a world of the alien player's own: the host's copy of the alien player's world
-    (coop_file_info role host_copy_of_client) is absent on the host and on client2. Returns (problems, evidence)."""
-    hk = host.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
-    ck = c2.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
-    bad = [f"{nm} holds {k.get('key')!r}: {k}" for nm, k in (("host", hk), ("client2", ck))
-           if not k.get("ok") or k.get("present") is not False]
-    return bad, {"host": hk, "client2": ck}
 
 
 def dlg(gc):
@@ -416,7 +406,6 @@ def row_alien_rejoin(x, ev):
         probes["afterResume"] = gv(host)
         c2a, hsa = RR.side_view(c2), RR.side_view(host)
         same, chk_s, chk_diff = G2F.checksums_equal(host, c2, G2F.ADOPT_S)
-        own_bad, ev["ownWorldFiles"] = no_own_world(host, c2)
         ev.update(settleS=ss, resumeS=round(t_r - t_j, 2), client2AfterResume=c2a, hostAfterResume=hsa,
                   checksum={"equal": same, "s": chk_s, "diff": chk_diff})
         time.sleep(10.0)
@@ -428,7 +417,6 @@ def row_alien_rejoin(x, ev):
         back += [f"client2 gamemode {c2a['gamemode']!r} (want 2)"] if c2a["gamemode"] != 2 else []
         back += RR.alien_side_bad(c2a, hsa)
         back += [] if same else [f"world checksums differ {G2F.ADOPT_S} s after the settle (host, client2): {chk_diff}"]
-        back += own_bad
         back += [f"client2 10 s later {ev['client2After10s']} (want gamemode 2, playsAliens true, oneWorld true)"] \
             if ev["client2After10s"] != {"gamemode": 2, "playsAliens": True, "oneWorld": True} else []
     ev.update(probes=probes, client2Stacks=seen["stacks"][-8:])
@@ -438,8 +426,7 @@ def row_alien_rejoin(x, ev):
          "; ".join(hbad) or f"host gamemode 2, plays X-COM, one world at every probe ({sorted(probes)})")
     cell("alien_side_back", not back, "; ".join(back) or "client2 never on BuildNewBaseState; clean GeoscapeState after "
          f"RESUME; gamemode 2, one world, plays the aliens, a replica holding the host's bases and wallet, shown "
-         f"{RR.SHOWN_FUNDS}; world checksums equal {chk_s} s after the settle; no world of the alien player's own on "
-         "either machine")
+         f"{RR.SHOWN_FUNDS}; world checksums equal {chk_s} s after the settle")
     if back or not settled:
         block(["rejoined_landing"], "client2 lost its alien side (alien_side_back)")
     else:

@@ -25,9 +25,9 @@ precondition was never reached FAILs its cells "blocked: <why>"):
              is unchanged).
   found      a UFO finds the X-COM base on the host: found_before (no base found yet), found_snapshot (the alien
              machine learns it within FOUND_S).
-  rejoin     the alien client's process dies and a fresh one rejoins: rejoin_replica, rejoin_no_own_world (no world
-             of the alien player's own on either machine), rejoin_save (the host's quick save holds no embedded world
-             and names the X-COM player on every base), rejoin_found (the found base is still found).
+  rejoin     the alien client's process dies and a fresh one rejoins: rejoin_replica, rejoin_save (the host's quick
+             save holds no embedded world and names the X-COM player on every base), rejoin_found (the found base is
+             still found).
   final      the alien client asks the host for the final mission with an X-COM craft: cmd_final_mission (refused,
              no battle starts). Last row of the session: without the refusal it starts a battle.
   reload     a third process menu-loads the host's quick save: reload_funds (at the host window, before START HOST,
@@ -97,7 +97,7 @@ CELLS = ["start_side", "start_replica", "start_checksum", "start_funds", "start_
 CMDS = ["buy", "sell", "transfer", "fac_build", "res_start", "man_start", "craft_pilots", "land_reply", "base_rename"]
 CELLS += [f"cmd_{c}" for c in CMDS] + ["commands_common",
           "found_before", "found_snapshot", "found_common",
-          "rejoin_replica", "rejoin_no_own_world", "rejoin_save", "rejoin_found", "rejoin_common",
+          "rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common",
           "cmd_final_mission", "final_common", "reload_funds"]
 
 ROW_CELLS = {
@@ -106,7 +106,7 @@ ROW_CELLS = {
     "month": ["month_checksum", "month_graph_balance", "month_common"],
     "commands": [f"cmd_{c}" for c in CMDS] + ["commands_common"],
     "found": ["found_before", "found_snapshot", "found_common"],
-    "rejoin": ["rejoin_replica", "rejoin_no_own_world", "rejoin_save", "rejoin_found", "rejoin_common"],
+    "rejoin": ["rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common"],
     "final": ["cmd_final_mission", "final_common"],
     "reload": ["reload_funds"],
 }
@@ -648,7 +648,7 @@ class Run:
     def rejoin(self):
         crash0, cursors = self.row_start()
         h = self.host
-        names = ["rejoin_replica", "rejoin_no_own_world", "rejoin_save", "rejoin_found"]
+        names = ["rejoin_replica", "rejoin_save", "rejoin_found"]
         ev = {}
         try:
             self.client.kill()
@@ -682,20 +682,6 @@ class Run:
         u, s, a, ev["objects"] = self.wait_objects(staged=False)
         cell_bad("rejoin_replica", bad + cbad + u + s + a, "the rejoined alien client is a replica of the host's "
                  "world: bases, checksum, UFOs, sites and alien bases")
-        # The host's copy of the alien player's world, and the client's own world as a two-world start keeps it. The
-        # client's client_ key is the host's world as it streamed in (stored there while no world was loaded yet):
-        # printed, not a world of its own.
-        hk = h.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
-        ck = self.client.cmd({"cmd": "coop_file_info", "role": "host_copy_of_client"})
-        streamed = self.client.cmd({"cmd": "coop_file_info", "role": "own_world"})
-        ev["files"] = {"host": hk, "client": ck, "clientStreamedWorld": streamed}
-        fbad = []
-        if not hk.get("ok") or hk.get("present") is not False:
-            fbad.append(f"host holds {hk.get('key')!r}: {hk}")
-        if not ck.get("ok") or ck.get("present") is not False:
-            fbad.append(f"client holds {ck.get('key')!r}: {ck}")
-        cell_bad("rejoin_no_own_world", fbad, f"no world of the alien player's own: host {hk.get('key')!r} absent, "
-                 f"client {ck.get('key')!r} absent")
         self.save_cell(ev)
         cf, ev["clientFound"] = self.bases_found(self.client)
         if not self.found_set:

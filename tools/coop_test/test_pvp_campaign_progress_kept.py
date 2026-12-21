@@ -289,7 +289,7 @@ class Row:
             raise RuntimeError(f"{self.name}: unexpected game mode {gm}")
         for label, gc, _ in self.machines():
             coop = gc.ok({"cmd": "get_coop"})
-            print(f"    {self.name}: {label} gamemode={coop.get('gamemode')} noBases={coop.get('noBases')} "
+            print(f"    {self.name}: {label} gamemode={coop.get('gamemode')} "
                   f"campaignReplica={coop.get('campaignReplica')}", flush=True)
         geo.slow_clock(self.host, self.client)
         self.buy()

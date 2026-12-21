@@ -150,7 +150,7 @@ def teams(ls, ev):
 
 def coop(gc):
     r = gc.cmd({"cmd": "get_coop"})
-    return {k: r.get(k) for k in ("gamemode", "noBases", "lobbyMode", "sessionLocked")}
+    return {k: r.get(k) for k in ("gamemode", "lobbyMode", "sessionLocked")}
 
 
 def wait_until(pred, timeout, interval=0.1):

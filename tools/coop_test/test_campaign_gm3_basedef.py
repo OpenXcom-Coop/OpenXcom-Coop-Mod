@@ -5,7 +5,7 @@ battle for both; X-COM wins, both see the debriefing and both go back to the glo
 values (title, bounds) were measured on two boots.
 
 Boot: gm3, key 48028, dirs campaign_gm3_basedef_host / _client. Bring-up: PF.start_pvp_campaign(alien_player="host"),
-HOST0 / CLIENT0 (funds, the bases by name, the client's soldier ids); gamemode 3 on both, get_coop.noBases false on both,
+HOST0 / CLIENT0 (funds, the bases by name, the client's soldier ids); gamemode 3 on both,
 coop_sides.playsAliens host true / client false and coop_sides.oneWorld true on both as preconditions; geo.slow_clock.
 The tank: the host's give_items STR_TANK_LASER_CANNON x1 into the X-COM base, TANK0 = the host's base_report storage (a
 test command writes only its own machine, and the client's copy of the world gets the tank with the world after the
@@ -18,22 +18,19 @@ Row base_defense (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line
 reached FAILs "blocked: <why>"):
   defence_start   both tops the base-defence window <= WINDOW_S of the arrival; the client's "Let them in..." -> the
                   client's "Waiting for HostPlayer" box (CoopState 3) and "OK" on the host's window <= BOX_S; the host's
-                  OK -> both inBattle <= ENTRY_S; the spine passed; both missionType STR_BASE_DEFENSE; host
-                  get_coop.pvpBorrow.borrowed +0.
+                  OK -> both inBattle <= ENTRY_S; the spine passed; both missionType STR_BASE_DEFENSE.
   seat_census     census equal on both: faction 0 on seat 1 (soldier ids a non-empty subset of CLIENT0's soldiers plus
-                  one STR_TANK_LASER_CANNON vehicle unit), faction 1 on seat 0 with hasAI false; host pvpBorrow.borrowed
-                  +0.
+                  one STR_TANK_LASER_CANNON vehicle unit), faction 1 on seat 0 with hasAI false.
   host_debrief    (host kill_all faction 1; while no host DebriefingState: client END TURN, the host's NextTurnState
                   closed) host DebriefingState <= DEBRIEF_S, title TITLE_WIN, displayOnly false; its page 3 Sell and
                   Transfer hidden.
   client_debrief  client display-only DebriefingState <= CLIENT_DEBRIEF_S; BES.debrief_view equal on
                   BES.DEBRIEF_FIELDS.
   client_return   (the client's OK first, G3E.client_back) client geo_clean <= OK_S; battleEnd.debriefOkBranch
-                  "campaign-client-shared", worldAdopted 1; the X-COM base present; client noBases false. Its tank
+                  "campaign-client-shared", worldAdopted 1; the X-COM base present. Its tank
                   storage vs TANK0: EVIDENCE.
   alien_home      (the host's OK, G3E.host_back) host top GeoscapeState <= HOST_OK_S with none of X-COM's after-battle
-                  screens pushed; the host's bases by name == HOST0's (the base is saved); host noBases false;
-                  pvpBorrow.active false.
+                  screens pushed; the host's bases by name == HOST0's (the base is saved).
   no_desync       desyncSeen false on both; 0 new crash files since the row's start; assert_hash_clean(full=True)
                   EQUAL before the kills.
 A failure looks like this (a build where only the host shows the window): exit 2, 0/7 - defence_start FAILs (the X-COM
@@ -115,15 +112,6 @@ def crash_set():
     return set(glob.glob(os.path.join(harness.CRASH_DIR, "crash_*")))
 
 
-def pvp(gc):
-    return gc.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}
-
-
-def two_world_starts(p):
-    """get_coop.pvpBorrow.borrowed: the battles the host ran in the other player's world (two worlds); 0 on one world."""
-    return p.get("borrowed") or 0
-
-
 def bview(gc):
     b = battle_state(gc)
     return {"inBattle": b.get("inBattle"), "phase": b.get("phase"), "missionType": b.get("missionType"),
@@ -181,21 +169,20 @@ def bring_up(host, client, ev):
     sh, sc = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
     rp = G3E.probe(host)
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "bases": base_names(hg), "ids": rp.get("ids"),
+    host0 = {"funds": hg.get("funds"), "bases": base_names(hg), "ids": rp.get("ids"),
              "daysPassed": rp.get("daysPassed"), "monthsPassed": rp.get("monthsPassed")}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
-    client0 = {"noBases": cc.get("noBases"), "funds": cg.get("funds"), "bases": base_names(cg),
+    client0 = {"funds": cg.get("funds"), "bases": base_names(cg),
                "base": xb and xb.get("name"), "soldiers": sids}
     ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")],
               sides={"host": sh, "client": sc})
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is False and cc.get("noBases") is False
+    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3
             and sh.get("playsAliens") is True and sc.get("playsAliens") is False and sh.get("oneWorld") is True
             and sc.get("oneWorld") is True):
         capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} (want 3), "
-                     f"noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} (want false / false), coop_sides host "
-                     f"{sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
+                     f"coop_sides host {sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
     if not xb or not sids:
         capture_boot(f"the client has no X-COM base / soldiers (base {xb and xb.get('name')}, soldiers {sids})", host, client)
     geo.slow_clock(host, client)
@@ -209,7 +196,7 @@ def attack(host, client, client0, ev):
     base = client0["base"]
     gi = host.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base})
     st0 = storage(host, base)
-    a.update(giveItems=gi, TANK0=st0["tank"], storageBefore={"host": st0, "client": storage(client, base)}, pvpBefore=pvp(host))
+    a.update(giveItems=gi, TANK0=st0["tank"], storageBefore={"host": st0, "client": storage(client, base)})
     if not gi.get("ok") or st0["name"] != base or st0["tank"] < 1:
         capture_boot(f"host give_items {TANK} into {base}: {gi}, base_report {st0} (the item missing = setup failure)", host, client)
     try:
@@ -257,8 +244,8 @@ def check_start(host, client, a, ev, ctx):
         return
     ok = a.get("entered")
     sp_ok, sp_detail = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok else (False, "")
-    hp, hb, cb = pvp(host), bview(host), bview(client)
-    ev.update(pvpStart=hp, battle={"host": hb, "client": cb})
+    hb, cb = bview(host), bview(client)
+    ev.update(battle={"host": hb, "client": cb})
     if not ok:
         bad.append(f"inBattle host / client {[hb.get('inBattle'), cb.get('inBattle')]} {a.get('entryS')} s after the host's OK "
                    f"(want both; stacks {[stack(host), stack(client)]})")
@@ -267,11 +254,9 @@ def check_start(host, client, a, ev, ctx):
     else:
         bad += [f"{nm} missionType {b.get('missionType')!r} (want {MISSION!r})" for nm, b in (("host", hb), ("client", cb))
                 if b.get("missionType") != MISSION]
-    bad += [f"host pvpBorrow.borrowed +{two_world_starts(hp) - two_world_starts(a['pvpBefore'])} (want +0)"] \
-        if two_world_starts(hp) != two_world_starts(a["pvpBefore"]) else []
     cell("defence_start", not bad, "; ".join(bad) or f"both windows {a['windowsS']} s after the arrival; the client's "
          f"{BDS.LET_IN!r} -> its box {WAIT_BOX} and the host's {BDS.OK!r} ({a['boxS']} s); the host's OK -> both inBattle "
-         f"{a['entryS']} s; spine passed; {MISSION} on both; no two-world start")
+         f"{a['entryS']} s; spine passed; {MISSION} on both")
     if not hb.get("inBattle"):
         ctx["blocked"] = "no base defence (defence_start)"
     elif not (ok and sp_ok):
@@ -281,8 +266,7 @@ def check_start(host, client, a, ev, ctx):
 def check_seats(host, client, client0, a, ev, ctx):
     hcen, ccen = census(host), census(client)
     ctx["hash"] = attempt(lambda: session.assert_hash_clean(host, client, full=True, what="before the kills"), "EQUAL")
-    hp = pvp(host)
-    ev.update(census={"host": hcen, "client": ccen}, pvpInBattle=hp, hash=ctx["hash"][1])
+    ev.update(census={"host": hcen, "client": ccen}, hash=ctx["hash"][1])
     bad = []
     for nm, cen in (("host", hcen), ("client", ccen)):
         f0 = [u for u in cen if u.get("faction") == 0]
@@ -298,10 +282,8 @@ def check_seats(host, client, client0, a, ev, ctx):
                 if u.get("faction") == 1 and (u.get("coop") != 0 or u.get("hasAI") is not False)]
     key = lambda cen: sorted((u["id"], u.get("faction"), u.get("coop"), u.get("hasAI"), u.get("type")) for u in cen)  # noqa: E731
     bad += [f"census host {key(hcen)} != client {key(ccen)}"] if key(hcen) != key(ccen) else []
-    bad += [f"host pvpBorrow.borrowed +{two_world_starts(hp) - two_world_starts(a['pvpBefore'])} (want +0)"] \
-        if two_world_starts(hp) != two_world_starts(a["pvpBefore"]) else []
     cell("seat_census", not bad, "; ".join(bad) or f"census equal on both ({len(hcen)} units): X-COM soldiers and the {TANK} on seat 1, faction 1 "
-         "on seat 0 without AI; no two-world start")
+         "on seat 0 without AI")
 
 
 def check_end(host, client, client0, host0, ev, ctx):
@@ -341,10 +323,10 @@ def check_end(host, client, client0, host0, ev, ctx):
     pk = BES.press_ok(client)
     steps = G3E.client_back(client, timeout=OK_S)
     gok, _gs = BES.wait_until(lambda: BES.geo_clean(client), max(0.0, OK_S - (time.time() - t_ok)))
-    crec, cco, cg = BES.record(client), G3E.coop(client), client.ok({"cmd": "geo_state"})
+    crec, cg = BES.record(client), client.ok({"cmd": "geo_state"})
     cst = storage(client, client0["base"])
     ev["clientOk"] = {"press": pk, "steps": steps, "geoS": round(time.time() - t_ok, 2), "stack": stack(client),
-                      "noBases": cco.get("noBases"), "events": G3E.ui_events(client, cur_c)[:16],
+                      "events": G3E.ui_events(client, cur_c)[:16],
                       "battleEnd": {k: crec.get(k) for k in ("debriefOkBranch", "worldAdopted", "chain", "applied", "reason")},
                       "bases": base_names(cg), "storageAfterReturn": cst, "tankVsTANK0": [cst["tank"], ev["attack"]["TANK0"]],
                       "time": cg.get("time")}
@@ -353,26 +335,22 @@ def check_end(host, client, client0, host0, ev, ctx):
              ("worldAdopted", 1)) if crec.get(k) != w]
     rbad += [f"the client's bases {base_names(cg)} (want its base {client0['base']!r} present)"] \
         if client0["base"] not in base_names(cg) else []
-    rbad += [f"client noBases {cco.get('noBases')!r} (want false)"] if cco.get("noBases") is not False else []
-    cell("client_return", not rbad, "; ".join(rbad) or f"client geo_clean; campaign-client-shared, worldAdopted 1; {client0['base']} present; "
-         f"noBases false (tank {cst['tank']} vs TANK0 {ev['attack']['TANK0']}: EVIDENCE)")
+    cell("client_return", not rbad, "; ".join(rbad) or f"client geo_clean; campaign-client-shared, worldAdopted 1; {client0['base']} present "
+         f"(tank {cst['tank']} vs TANK0 {ev['attack']['TANK0']}: EVIDENCE)")
     # the host's OK: nothing dismissed until its globe is steady or an X-COM after-battle screen is pushed
     cur_h = G3E.log_mark(host)
     hk = BES.press_ok(host)
     hgok, hgs, pushed = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
     cleanup = None if hgok else G2F.drain_host(host)
-    hco, hg = G3E.coop(host), host.ok({"cmd": "geo_state"})
-    pv = hco.get("pvpBorrow") or {}
+    hg = host.ok({"cmd": "geo_state"})
     ev["hostOk"] = {"press": hk, "onGlobe": hgok, "geoS": hgs, "pushed": pushed, "cleanup": cleanup, "stack": stack(host),
-                    "noBases": hco.get("noBases"), "funds": hg.get("funds"), "bases": base_names(hg), "probe": G3E.probe(host),
-                    "time": hg.get("time"), "events": G3E.ui_events(host, cur_h)[:16], "pvpBorrow": pv}
+                    "funds": hg.get("funds"), "bases": base_names(hg), "probe": G3E.probe(host),
+                    "time": hg.get("time"), "events": G3E.ui_events(host, cur_h)[:16]}
     abad = [] if hgok or pushed else [f"host top {(stack(host) or [None])[-1]} {HOST_OK_S} s after its OK (want GeoscapeState)"]
     abad += [f"host pushed {pushed} since its OK (want none of X-COM's after-battle screens)"] if pushed else []
     abad += [f"host bases {base_names(hg)} (want HOST0's {host0['bases']})"] if base_names(hg) != host0["bases"] else []
-    abad += [f"host noBases {hco.get('noBases')!r} (want false)"] if hco.get("noBases") is not False else []
-    abad += [f"host pvpBorrow.active {pv.get('active')!r} (want false)"] if pv.get("active") is not False else []
     cell("alien_home", not abad, "; ".join(abad) or f"host on its globe ({hgs} s), no X-COM after-battle screen pushed; bases "
-         f"{base_names(hg)} == HOST0's; noBases false; active false")
+         f"{base_names(hg)} == HOST0's")
 
 
 def check_common(host, client, ctx, crash0):

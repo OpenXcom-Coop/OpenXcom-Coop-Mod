@@ -29,8 +29,7 @@ reached FAILs "blocked: <why>"):
                 a dismiss) within END_S both ending_state {ending 2, statistics true}; no DebriefingState at any poll;
                 Slideshow / VideoState seen on both; the client's battleEnd {applied 1, reason abort, gameOver true},
                 hashVerify (else lastHashVerify) = {battle_end, host seq}.
-  main_menu     (host statistics_ok, then client) both [MainMenuState] <= MENU_S; host noBases false; both processes
-                alive.
+  main_menu     (host statistics_ok, then client) both [MainMenuState] <= MENU_S; both processes alive.
   no_desync     desyncSeen false on both before the vote; assert_hash_clean(full=True) EQUAL after each spine; 0 new
                 crash files.
 A failure looks like this: exit 2 - entry FAILs when the client's globe or destination picker shows between its YES and
@@ -409,13 +408,11 @@ def check_ending(host, client, ev, ctx):
 def check_menu(host, client, ev):
     m = {"host": host.cmd({"cmd": "statistics_ok"}), "client": client.cmd({"cmd": "statistics_ok"})}
     ok, secs = BES.wait_until(lambda: stack(host) == ["MainMenuState"] and stack(client) == ["MainMenuState"], MENU_S)
-    nb = G3E.coop(host).get("noBases")
-    ev["menus"] = dict(m, secs=secs, stacks=[stack(host), stack(client)], noBases=nb, rc=[rc(host), rc(client)])
+    ev["menus"] = dict(m, secs=secs, stacks=[stack(host), stack(client)], rc=[rc(host), rc(client)])
     bad = [] if ok else [f"not both [MainMenuState] within {MENU_S} s (stacks host {stack(host)} client {stack(client)}; "
                          f"statistics_ok {m})"]
-    bad += [f"host get_coop.noBases {nb!r} (want false)"] if nb is not False else []
     bad += [f"{gc.name} process exited rc={rc(gc)}" for gc in (host, client) if rc(gc) is not None]
-    cell("main_menu", not bad, "; ".join(bad) or f"both main menus {secs} s after the statistics OKs; host noBases false; both alive")
+    cell("main_menu", not bad, "; ".join(bad) or f"both main menus {secs} s after the statistics OKs; both alive")
 
 
 def check_common(host, client, ctx, crash0):
