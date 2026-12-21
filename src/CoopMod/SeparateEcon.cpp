@@ -13,6 +13,7 @@
 #include "../Geoscape/GeoscapeEventState.h"
 #include "../Geoscape/ConfirmCydoniaState.h"
 #include "../Geoscape/CraftErrorState.h"
+#include "../Geoscape/BaseDefenseState.h"
 #include "../Savegame/Base.h"
 #include "../Savegame/BaseFacility.h"
 #include "../Savegame/Craft.h"
@@ -70,6 +71,100 @@ GeoscapeState* geo(Game* game)
 bool g_xcomRefused = false;
 std::string g_xcomRefusedMessage;
 int g_xcomLandReplySeq = 0;
+
+// The base defence both players of a PvP campaign on one world see: the world it belongs to, the window's view and the
+// host's result, this machine's window, and on the host the base, the UFO and which players pressed OK.
+struct BaseDefenseRecord
+{
+	SavedGame* save = nullptr;
+	BaseDefenseView view;
+	BaseDefenseState* window = nullptr;
+	Base* base = nullptr;
+	Ufo* ufo = nullptr;
+	bool hostOk = false, partnerOk = false, start = false, resend = false;
+};
+BaseDefenseRecord g_baseDefense;
+
+// The host's base defence of attack @a attack is open in the loaded world.
+bool recordOpen(Game* game, int attack)
+{
+	return game && g_baseDefense.save && g_baseDefense.save == game->getSavedGame() && g_baseDefense.view.attack == attack;
+}
+
+// A base-defence message: the attack and the host's result, plus the window when @a window.
+Json::Value baseDefenseMessage(const char* state, const BaseDefenseView& view, bool window)
+{
+	Json::Value msg;
+	msg["state"] = state;
+	msg["attack"] = view.attack;
+	if (window)
+	{
+		msg["base"] = view.baseName;
+		msg["ufo"] = view.ufoType;
+		msg["race"] = view.race;
+		msg["mission"] = view.mission;
+		msg["extra"] = view.extraInfo;
+		Json::Value defenses(Json::arrayValue);
+		for (const std::string& type : view.defenseTypes)
+			defenses.append(type);
+		msg["defenses"] = defenses;
+		msg["grav"] = view.gravShields;
+		msg["xcomSeat"] = view.xcomSeat;
+	}
+	msg["rolled"] = view.rolled;
+	msg["skipped"] = view.skipped;
+	msg["destroyed"] = view.destroyed;
+	Json::Value shots(Json::arrayValue);
+	for (const BaseDefenseShot& shot : view.shots)
+	{
+		Json::Value one(Json::arrayValue);
+		one.append(shot.result);
+		one.append(shot.shieldDown);
+		shots.append(one);
+	}
+	msg["shots"] = shots;
+	msg["damage"] = view.ufoDamage;
+	msg["shield"] = view.ufoShield;
+	msg["status"] = view.ufoStatus;
+	return msg;
+}
+
+// The host's result in a base-defence message.
+void readBaseDefenseResult(const Json::Value& obj, BaseDefenseView& view)
+{
+	view.rolled = obj.get("rolled", false).asBool();
+	view.skipped = obj.get("skipped", false).asBool();
+	view.destroyed = obj.get("destroyed", false).asBool();
+	view.shots.clear();
+	for (const Json::Value& one : obj["shots"])
+	{
+		if (!one.isArray() || one.size() < 2)
+			continue;
+		BaseDefenseShot shot = { one[0u].asInt(), one[1u].asBool() };
+		view.shots.push_back(shot);
+	}
+	view.ufoDamage = obj.get("damage", 0).asInt();
+	view.ufoShield = obj.get("shield", 0).asInt();
+	view.ufoStatus = obj.get("status", 0).asInt();
+}
+
+// The window and the host's result in a base_defense_open message.
+BaseDefenseView readBaseDefenseWindow(const Json::Value& obj)
+{
+	BaseDefenseView view;
+	view.attack = obj.get("attack", 0).asInt();
+	view.baseName = obj.get("base", "").asString();
+	view.ufoType = obj.get("ufo", "").asString();
+	view.race = obj.get("race", "").asString();
+	view.mission = obj.get("mission", "").asString();
+	view.extraInfo = obj.get("extra", false).asBool();
+	for (const Json::Value& type : obj["defenses"])
+		view.defenseTypes.push_back(type.asString());
+	view.gravShields = obj.get("grav", 0).asInt();
+	view.xcomSeat = obj.get("xcomSeat", 0).asInt();
+	readBaseDefenseResult(obj, view);
+	return view;
+}
 }
 
 Craft* resolveCraft(Game* game, const Json::Value& obj)
@@ -549,6 +644,110 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			else if (!message.empty())
 				game->pushState(new CraftErrorState(0, message));
 			Log(LOG_INFO) << "[coop] client: the host started no battle";
+		}
+		return true;
+	}
+	if (state == "base_defense_open")
+	{
+		// coop: a PvP campaign on one world - the partner's copy of the host's base-defence window
+		if (game && game->getCoopMod() && !game->getCoopMod()->getServerOwner() && game->getSavedGame() && game->getMod())
+		{
+			const int attack = obj.get("attack", 0).asInt();
+			if (!(g_baseDefense.window && g_baseDefense.view.attack == attack))
+			{
+				g_baseDefense = BaseDefenseRecord();
+				g_baseDefense.save = game->getSavedGame();
+				g_baseDefense.view = readBaseDefenseWindow(obj);
+				GeoscapeState* gs = geo(game);
+				BaseDefenseState* window = new BaseDefenseState(gs, g_baseDefense.view);
+				g_baseDefense.window = window;
+				Log(LOG_INFO) << "[coop] base defence: window opened (chooser " << (window->coopChooser() ? 1 : 0) << ")";
+				if (gs)
+					gs->popup(window);
+				else
+					game->pushState(window);
+			}
+		}
+		return true;
+	}
+	if (state == "base_defense_shots")
+	{
+		// coop: the host's shots (or the X-COM player's "Let them in...") reach the partner's window and its copy of the UFO
+		if (game && game->getCoopMod() && !game->getCoopMod()->getServerOwner() && game->getSavedGame() && game->getMod())
+		{
+			const int attack = obj.get("attack", 0).asInt();
+			if (g_baseDefense.save && g_baseDefense.view.attack == attack)
+			{
+				readBaseDefenseResult(obj, g_baseDefense.view);
+				if (g_baseDefense.view.rolled)
+				{
+					for (Ufo* ufo : *game->getSavedGame()->getUfos())
+					{
+						if (ufo && ufo->getCoopUfoId() == attack)
+						{
+							const int status = g_baseDefense.view.ufoStatus;
+							ufo->setDamage(g_baseDefense.view.ufoDamage, game->getMod());
+							ufo->setShield(g_baseDefense.view.ufoShield);
+							ufo->setStatusCoop(status >= (int)Ufo::FLYING && status <= (int)Ufo::IGNORE_ME
+								? (Ufo::UfoStatus)status : Ufo::IGNORE_ME);
+							break;
+						}
+					}
+				}
+				if (g_baseDefense.window)
+					g_baseDefense.window->coopShots(g_baseDefense.view);
+				Log(LOG_INFO) << "[coop] base defence: shots received (" << g_baseDefense.view.shots.size() << ")";
+			}
+		}
+		return true;
+	}
+	if (state == "base_defense_choice")
+	{
+		// coop: the X-COM partner pressed Fire! or "Let them in..." in the base-defence window
+		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
+		{
+			const int attack = obj.get("attack", 0).asInt();
+			if (game->getSavedGame()->pvpOneWorldAlienPeer())
+			{
+				Log(LOG_INFO) << "[coop] base defence: a choice from the alien player was ignored";
+			}
+			else if (recordOpen(game, attack) && g_baseDefense.window && !g_baseDefense.view.rolled
+				&& !g_baseDefense.view.skipped)
+			{
+				if (obj.get("start", false).asBool())
+				{
+					Log(LOG_INFO) << "[coop] base defence: the partner chose start";
+					g_baseDefense.window->coopRoll();
+				}
+				else
+				{
+					Log(LOG_INFO) << "[coop] base defence: the partner chose skip";
+					g_baseDefense.window->coopSkipped();
+					g_baseDefense.view.skipped = true;
+				}
+			}
+		}
+		return true;
+	}
+	if (state == "base_defense_ok")
+	{
+		// coop: the partner pressed OK on its base-defence window; once both have, the host's globe starts the battle
+		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
+		{
+			const int attack = obj.get("attack", 0).asInt();
+			if (recordOpen(game, attack) && !g_baseDefense.partnerOk)
+			{
+				g_baseDefense.partnerOk = true;
+				Log(LOG_INFO) << "[coop] base defence: the partner pressed OK";
+				if (g_baseDefense.hostOk)
+				{
+					CoopState* box = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
+					if (box && box->getStateCode() == 3)
+						game->popState();
+					g_baseDefense.start = true;
+					Log(LOG_INFO) << "[coop] base defence: both players pressed OK";
+				}
+			}
 		}
 		return true;
 	}
@@ -1524,6 +1723,154 @@ void refuseXcomBattle(Game* game, const std::string& message)
 	msg["message"] = message;
 	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
 	Log(LOG_INFO) << "[coop] host: the X-COM player's battle request started no battle";
+}
+
+bool baseDefenseShared(Game* game)
+{
+	return game && game->getCoopMod() && connectionTCP::getCoopStatic() && game->getCoopMod()->getServerOwner()
+		&& game->getSavedGame() && CoopSide::pvpOneWorld(game->getSavedGame());
+}
+
+void openBaseDefense(Game* game, BaseDefenseState* window, Base* base, Ufo* ufo)
+{
+	if (!game || !game->getCoopMod() || !window)
+		return;
+	g_baseDefense = BaseDefenseRecord();
+	g_baseDefense.save = game->getSavedGame();
+	g_baseDefense.view = window->coopView();
+	g_baseDefense.window = window;
+	g_baseDefense.base = base;
+	g_baseDefense.ufo = ufo;
+	game->getCoopMod()->sendTCPPacketData(baseDefenseMessage("base_defense_open", g_baseDefense.view, true).toStyledString());
+	Log(LOG_INFO) << "[coop] base defence: window sent to the partner";
+}
+
+void sendBaseDefenseShots(Game* game, const BaseDefenseView& view)
+{
+	if (!game || !game->getCoopMod())
+		return;
+	if (recordOpen(game, view.attack))
+	{
+		g_baseDefense.view.rolled = view.rolled;
+		g_baseDefense.view.skipped = view.skipped;
+		g_baseDefense.view.destroyed = view.destroyed;
+		g_baseDefense.view.shots = view.shots;
+		g_baseDefense.view.ufoDamage = view.ufoDamage;
+		g_baseDefense.view.ufoShield = view.ufoShield;
+		g_baseDefense.view.ufoStatus = view.ufoStatus;
+	}
+	game->getCoopMod()->sendTCPPacketData(baseDefenseMessage("base_defense_shots", view, false).toStyledString());
+	if (view.skipped)
+		Log(LOG_INFO) << "[coop] base defence: the X-COM player let them in";
+	else
+		Log(LOG_INFO) << "[coop] base defence: shots rolled (" << view.shots.size() << ", destroyed " << (view.destroyed ? 1 : 0) << ")";
+}
+
+void baseDefenseChoice(Game* game, bool start)
+{
+	if (!game || !game->getCoopMod())
+		return;
+	Json::Value msg;
+	msg["state"] = "base_defense_choice";
+	msg["attack"] = g_baseDefense.view.attack;
+	msg["start"] = start;
+	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+}
+
+void baseDefenseOk(Game* game, bool destroyed)
+{
+	if (!game || !game->getCoopMod())
+		return;
+	if (game->getCoopMod()->getServerOwner())
+	{
+		if (!recordOpen(game, g_baseDefense.view.attack))
+			return;
+		if (destroyed)
+		{
+			g_baseDefense = BaseDefenseRecord();
+			Log(LOG_INFO) << "[coop] base defence: the defences destroyed the UFO";
+			return;
+		}
+		g_baseDefense.hostOk = true;
+		g_baseDefense.window = nullptr;
+		if (g_baseDefense.partnerOk)
+		{
+			g_baseDefense.start = true;
+			Log(LOG_INFO) << "[coop] base defence: both players pressed OK";
+		}
+		else
+		{
+			// the host waits for the partner's OK; that OK closes the box
+			game->pushState(new CoopState(3));
+		}
+		return;
+	}
+	// The partner reads the attack from the window it opened: a new world stream may have replaced its world since.
+	Json::Value msg;
+	msg["state"] = "base_defense_ok";
+	msg["attack"] = g_baseDefense.view.attack;
+	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	g_baseDefense.window = nullptr;
+	if (destroyed)
+	{
+		g_baseDefense = BaseDefenseRecord();
+	}
+	else
+	{
+		clearXcomBattleRefusal();
+		game->pushState(new CoopState(3));
+	}
+}
+
+void baseDefenseWindowGone(BaseDefenseState* window)
+{
+	if (window && g_baseDefense.window == window)
+		g_baseDefense.window = nullptr;
+}
+
+bool takeBaseDefenseStart(Game* game, Base** base, Ufo** ufo)
+{
+	if (!g_baseDefense.start || !game || !game->getSavedGame())
+		return false;
+	SavedGame* save = game->getSavedGame();
+	Base* b = g_baseDefense.base;
+	Ufo* u = g_baseDefense.ufo;
+	const bool sameWorld = g_baseDefense.save == save;
+	g_baseDefense = BaseDefenseRecord();
+	if (!sameWorld
+		|| std::find(save->getBases()->begin(), save->getBases()->end(), b) == save->getBases()->end()
+		|| std::find(save->getUfos()->begin(), save->getUfos()->end(), u) == save->getUfos()->end())
+		return false;
+	*base = b;
+	*ufo = u;
+	return true;
+}
+
+void closePartnerWait(Game* game)
+{
+	if (!game || !game->getCoopMod() || !game->getCoopMod()->getServerOwner())
+		return;
+	Json::Value msg;
+	msg["state"] = "separate_battle_refused";
+	msg["message"] = "";
+	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+}
+
+void baseDefensePartnerLost(Game* game)
+{
+	if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && recordOpen(game, g_baseDefense.view.attack)
+		&& !g_baseDefense.partnerOk)
+		g_baseDefense.resend = true;
+}
+
+void resendBaseDefense(Game* game)
+{
+	if (!game || !game->getCoopMod() || !game->getCoopMod()->getServerOwner() || !g_baseDefense.resend
+		|| !recordOpen(game, g_baseDefense.view.attack))
+		return;
+	g_baseDefense.resend = false;
+	game->getCoopMod()->sendTCPPacketData(baseDefenseMessage("base_defense_open", g_baseDefense.view, true).toStyledString());
+	Log(LOG_INFO) << "[coop] base defence: sent again after the rejoin";
 }
 
 void startXcomCydonia(Game* game, Craft* craft)

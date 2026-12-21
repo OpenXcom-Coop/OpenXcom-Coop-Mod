@@ -19,6 +19,8 @@ class RuleResearch;
 class AlienDeployment;
 class Target;
 struct GeoscapeEventDisplay;
+class BaseDefenseState;
+struct BaseDefenseView;
 
 /** Host-authoritative protocol for the schema-3 SEPARATE campaign.
  *
@@ -306,6 +308,26 @@ void requestCydonia(Game* game, Craft* craft);
 /// The host plays the aliens on one world and the X-COM player's battle request (a landing or the final mission)
 /// started no battle: tells that player's machine; @a message is the reason it shows (empty: none).
 void refuseXcomBattle(Game* game, const std::string& message);
+/// Host: a PvP campaign on one world with the partner connected, where both players see the base-defence window.
+bool baseDefenseShared(Game* game);
+/// Host: @a window opened for @a ufo's attack on @a base; sends the window to the partner.
+void openBaseDefense(Game* game, BaseDefenseState* window, Base* base, Ufo* ufo);
+/// Host: the shots of the open base defence, or the X-COM player's "Let them in..."; sends them to the partner.
+void sendBaseDefenseShots(Game* game, const BaseDefenseView& view);
+/// Partner, the X-COM player: its choice in the base-defence window, Fire! (@a start) or "Let them in...".
+void baseDefenseChoice(Game* game, bool start);
+/// This machine's player pressed OK on the base-defence window; @a destroyed: the shots destroyed the UFO.
+void baseDefenseOk(Game* game, bool destroyed);
+/// A base-defence window is deleted: the open base defence no longer points to it.
+void baseDefenseWindowGone(BaseDefenseState* window);
+/// Host: both players closed the base-defence window; hands out its base and UFO once (false: nothing to start).
+bool takeBaseDefenseStart(Game* game, Base** base, Ufo** ufo);
+/// Host: the base defence started no battle; the partner's "Waiting for" box closes.
+void closePartnerWait(Game* game);
+/// Host: the partner's game was lost; an open base defence it had not closed is sent again after the rejoin.
+void baseDefensePartnerLost(Game* game);
+/// Host, at RESUME: sends an open base defence to the rejoined partner again.
+void resendBaseDefense(Game* game);
 /// The host plays the aliens on one world: starts the X-COM player's requested final mission from @a craft.
 void startXcomCydonia(Game* game, Craft* craft);
 /// The X-COM player's machine: hands over a refusal of its battle request once (true) with its reason (empty: none);

@@ -48630,6 +48630,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			for (State* st : _game->getStates())
 				if (GeoscapeState* gs = dynamic_cast<GeoscapeState*>(st))
 					gs->clearXcomBattleRequests();
+			SeparateEcon::baseDefensePartnerLost(_game); // coop: a base defence the partner had not closed is sent again after the rejoin
 		}
 
 		// issue #93: when the host vanishes the client is TOLD, and leaves when it

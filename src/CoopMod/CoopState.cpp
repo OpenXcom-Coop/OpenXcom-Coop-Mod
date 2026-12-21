@@ -1480,6 +1480,7 @@ void CoopState::previous(Action *)
 			Json::Value root;
 			root["state"] = "campaign_begun";
 			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+			SeparateEcon::resendBaseDefense(_game); // coop: an open base defence reaches the rejoined player again
 		}
 	}
 

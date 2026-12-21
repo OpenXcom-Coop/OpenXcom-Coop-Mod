@@ -1634,6 +1634,19 @@ void GeoscapeState::think()
 		return;
 	}
 
+	// coop: a base defence both players closed starts now that this globe is on top
+	Base* bdBase = nullptr;
+	Ufo* bdUfo = nullptr;
+	if (!_game->getStates().empty() && _game->getStates().back() == this && SeparateEcon::takeBaseDefenseStart(_game, &bdBase, &bdUfo))
+	{
+		const bool battle = bdUfo->getRules()->getMissilePower() == 0
+			&& (bdBase->getAvailableSoldiers(true, true) > 0 || !bdBase->getVehicles()->empty());
+		handleBaseDefense(bdBase, bdUfo);
+		if (!battle)
+			SeparateEcon::closePartnerWait(_game);
+		return;
+	}
+
 	// coop: a co-op base defense waiting for the partner starts again for both once the host's
 	// RESUME made this the top state again (only the top state thinks; the wait dialog pops itself on RESUME).
 	if (_coopRearmBase != -1)
@@ -3216,12 +3229,14 @@ void GeoscapeState::time5Seconds()
 					// would double-apply the consequences. The client gets the alert, and
 					// then the outcome - the battle (battlehost), base_damaged, or
 					// base_destroyed - through its own replicated path.
-					SharedEcon::hostAlertText(_game, "CraftErrorState", // coop
-						SharedEcon::textKey("STR_BASE_UNDER_ATTACK", {SharedEcon::textLiteral(base->getName())}), base); // coop
+					// A PvP campaign on one world sends no alert: both players see the base-defence window instead.
+					if (!SeparateEcon::baseDefenseShared(_game))
+						SharedEcon::hostAlertText(_game, "CraftErrorState", // coop
+							SharedEcon::textKey("STR_BASE_UNDER_ATTACK", {SharedEcon::textLiteral(base->getName())}), base); // coop
 					if (!base->getDefenses()->empty() && !ufo->getMission()->getRules().ignoreBaseDefenses())
 					{
 						bool instaHyper = ufo->getRules()->isInstaHyper() || mission->getRules().isInstaHyper();
-						popup(new BaseDefenseState(base, ufo, this, instaHyper));
+						popup(new BaseDefenseState(base, ufo, this, instaHyper, SeparateEcon::baseDefenseShared(_game)));
 						return; // don't allow multiple simultaneous attacks in the same game tick
 					}
 					else

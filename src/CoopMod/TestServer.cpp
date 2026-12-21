@@ -14634,6 +14634,26 @@ bool TestServer::executeBaseDefense20(const std::string& cmd, const Json::Value&
 	resp["buttons"] = buttons;
 	resp["texts"] = texts;
 	resp["rows"] = rows;
+	// The co-op fields: both players see the window, this machine chooses, the host's result
+	resp["shared"] = bds->coopShared();
+	if (bds->coopShared())
+	{
+		const BaseDefenseView& v = bds->coopView();
+		resp["chooser"] = bds->coopChooser();
+		resp["rolled"] = v.rolled;
+		resp["skipped"] = v.skipped;
+		resp["destroyed"] = v.destroyed;
+		resp["attack"] = v.attack;
+		Json::Value shots(Json::arrayValue);
+		for (const BaseDefenseShot& shot : v.shots)
+		{
+			Json::Value one(Json::arrayValue);
+			one.append(shot.result);
+			one.append(shot.shieldDown);
+			shots.append(one);
+		}
+		resp["shots"] = shots;
+	}
 	return true;
 }
 
