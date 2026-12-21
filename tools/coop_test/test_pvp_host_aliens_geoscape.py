@@ -33,7 +33,8 @@ Rows and cells, in order (machine):
                  of the X-COM notices since the row mark).
   base_lost      the client builds EmptyBase (no soldiers, vehicles or defences); the host sends a base assault at it.
                  lost_world (EmptyBase gone from both worlds), lost_host_hidden (host pushed neither BaseDestroyedState
-                 nor ErrorMessageState), lost_client (client pushed BaseDestroyedState).
+                 nor ErrorMessageState), lost_client (client pushed ErrorMessageState showing the destroyed-base
+                 message, the window the replica's base-destroyed relay opens).
   ufo_window     a UFO inside X-COM's radar: both machines show its UFO window, INTERCEPT hidden on the host and shown
                  on the client.
   ufo_outside_radar  a UFO outside every X-COM radar, 10 s at speed index 1: hidden_host (host never lists it
@@ -72,6 +73,7 @@ import session  # noqa: E402
 KEY = "53331"
 HOST, CLIENT, BASE, ALIEN_HQ = "HostPlayer", "ClientPlayer", "XcomBase", "AlienHQ"
 SECOND, EMPTY = "SecondBase", "EmptyBase"
+LOST_TEXT = "The aliens have destroyed the undefended base " + EMPTY  # STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90
 REFUSED = "alien player command refused"
@@ -591,6 +593,15 @@ def row_base_lost(c, row):
     hm, km = mark(h), mark(k)
     assault = q(h, "spawn_base_assault", base=EMPTY)
     t0, battle = time.time(), None
+    client_errors = []
+
+    def note_client_error():
+        # the client's error window is read before anything closes it
+        if top(k) == "ErrorMessageState":
+            w = window(k)
+            if w["state"] == "ErrorMessageState":
+                client_errors.append(w["texts"])
+
     while time.time() - t0 < LOST_S:
         if not c.base_named(h, EMPTY) and not c.base_named(k, EMPTY):
             break
@@ -599,13 +610,15 @@ def row_base_lost(c, row):
         if battle:
             break
         if top(k) not in ("GeoscapeState", "SaveGameState"):
+            note_client_error()
             q(k, "dismiss_popup")
         c.speed(2)
         time.sleep(0.2)
     geo.slow_clock(h, k)
+    note_client_error()
     hp, kp = pushes(h, hm), pushes(k, km)
     row.ev.update(assault=assault, hostPushes=hp, clientPushes=kp, s=round(time.time() - t0, 2),
-                  hostStack=stack(h), clientStack=stack(k))
+                  hostStack=stack(h), clientStack=stack(k), clientErrorTexts=client_errors)
     if battle:
         row.block(row.cells, f"staging: the assault opened {battle} (host {hp}, client {kp})")
         return
@@ -615,8 +628,10 @@ def row_base_lost(c, row):
     shown = [t for t in hp if t in ("BaseDestroyedState", "ErrorMessageState")]
     row.check("lost_host_hidden", [f"host pushed {shown}"] if shown else [], f"the host showed no lost-base window "
               f"({hp})")
-    row.check("lost_client", [] if "BaseDestroyedState" in kp else [f"client pushed {kp}"],
-              "the client showed BaseDestroyedState")
+    told = any(LOST_TEXT in str(t) for texts in client_errors for t in texts)
+    row.check("lost_client", [] if "ErrorMessageState" in kp and told else
+              [f"client pushed {kp}, error window texts {client_errors} (want ErrorMessageState with '{LOST_TEXT}')"],
+              f"the client showed ErrorMessageState with '{LOST_TEXT}'")
     for gc in c.both():
         c.to_geoscape(gc, 10)
 
