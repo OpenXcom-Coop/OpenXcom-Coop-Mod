@@ -1,10 +1,13 @@
 """PvP dogfight: XCOM player intercepts a UFO, alien player stays on geoscape.
 
 Dogs differs from SHARED: only the combatant (XCOM) sees the dogfight.
-The alien player (no_bases) has no craft -- verifies no crash and geoscape
+The alien player has no craft -- verifies no crash and geoscape
 stays live while the XCOM player's dogfight runs.
 
-Tests both gm2 (host=XCOM) and gm3 (client=XCOM).
+Tests both gm2 (host=XCOM) and gm3 (client=XCOM). Both play on the host's one
+world. In gm3 the UFO is made in the host's world and the X-COM client sends one
+of its base's Interceptors at it: the host holds the fight and does not show it,
+the client shows it (its dogfight_state lists it visible) and drives it.
 
 Run:  python tools/coop_test/test_pvp_dogfight.py
 Exit 0 = pass; 2 = failure.
@@ -71,21 +74,35 @@ def test_dogfight(fails, alien_player, expect_mode):
 		base0 = next(b for b in b0.get("bases",[]) if not b.get("coopBase"))
 		base_lon, base_lat = base0["lon"], base0["lat"]
 
-		sc = xcom_gc.ok({"cmd": "spawn_craft", "type": "STR_INTERCEPTOR",
-		                 "weapon": "STR_STINGRAY"})
-		if not sc.get("ok"):
-			_fail(fails, f"{tag}: spawn_craft failed: {sc}")
-			return
-		interceptor_id = sc["craft_id"]
+		if expect_mode == 3:
+			# The host's world is the only world: the X-COM client is its replica, so the UFO is made on the host
+			# and the client uses an Interceptor its base already holds.
+			icpt = next((c for c in base0.get("crafts", []) if c.get("type") == "STR_INTERCEPTOR" and not c.get("coop")), None)
+			if not icpt:
+				_fail(fails, f"{tag}: the X-COM client's base holds no Interceptor: {base0.get('crafts')}")
+				return
+			interceptor_id = icpt["id"]
+		else:
+			sc = xcom_gc.ok({"cmd": "spawn_craft", "type": "STR_INTERCEPTOR",
+			                 "weapon": "STR_STINGRAY"})
+			if not sc.get("ok"):
+				_fail(fails, f"{tag}: spawn_craft failed: {sc}")
+				return
+			interceptor_id = sc["craft_id"]
 		print(f"    interceptor id={interceptor_id}")
 
-		ufo = xcom_gc.ok({"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT",
-		                  "mission": "STR_ALIEN_RESEARCH",
-		                  "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID",
-		                  "trajectory": "P0", "state": "flying", "speed": 1,
-		                  "lon": base_lon + 0.03, "lat": base_lat})
+		ufo_gc = host if expect_mode == 3 else xcom_gc
+		ufo = ufo_gc.ok(dict({"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT",
+		                      "mission": "STR_ALIEN_RESEARCH",
+		                      "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID",
+		                      "trajectory": "P0", "state": "flying", "speed": 1,
+		                      "lon": base_lon + 0.03, "lat": base_lat},
+		                     **({"detected": True} if expect_mode == 3 else {})))
 		ufo_id = ufo["ufo_id"]
 		print(f"    ufo id={ufo_id}")
+		if expect_mode == 3:
+			xcom_gc.wait_for("the host's UFO on the X-COM client",
+			                 lambda: any(u.get("id") == ufo_id for u in _geo(xcom_gc).get("ufos", [])) or None, timeout=10)
 
 		_pump(host, client, 2)
 		time.sleep(0.5)
@@ -95,19 +112,29 @@ def test_dogfight(fails, alien_player, expect_mode):
 		            "ufo_id": ufo_id})
 		print(f"    intercept commanded")
 
+		def _shown():
+			dfs = _df_state(xcom_gc)
+			return [d for d in dfs if d.get("visible")] if expect_mode == 3 else dfs
 		deadline = time.time() + 120
 		while time.time() < deadline:
 			_pump(host, client, 1)
-			dfs = _df_state(xcom_gc)
-			if dfs:
+			if _shown():
 				break
 			time.sleep(0.2)
-		dfs = _df_state(xcom_gc)
+		dfs = _shown()
 		if not dfs:
-			_fail(fails, f"{tag}: dogfight never opened on XCOM")
+			_fail(fails, f"{tag}: dogfight never opened on XCOM ({xcom_gc.ok({'cmd': 'dogfight_state'}).get('count')} held there)")
 			return
 		df = dfs[0]
 		print(f"PASS {tag}: dogfight open on XCOM (dist={df.get('dist')}, mode={df.get('mode')})")
+		if expect_mode == 3:
+			hd = host.ok({"cmd": "dogfight_state"})
+			if (hd.get("count") or 0) >= 1 and hd.get("visibleCount") == 0:
+				print(f"PASS {tag}: the alien host holds the fight and does not show it "
+				      f"(count {hd.get('count')}, visible {hd.get('visibleCount')})")
+			else:
+				_fail(fails, f"{tag}: host dogfights {hd.get('count')} visible {hd.get('visibleCount')} (want >= 1, 0)")
+				return
 
 		xcom_gc.ok({"cmd": "dogfight_action", "action": "aggressive"})
 		ok = False
