@@ -2308,6 +2308,9 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 	auto* bases = save->getBases();
 	for (auto it = bases->begin(); it != bases->end(); ++it)
 		if (*it == base) { save->stopHuntingXcomCrafts(base); bases->erase(it); delete base; break; }
+	// coop: the alien player of a PvP campaign gets no notice for an X-COM base (its copy of the world still drops it)
+	if (!SeparateEcon::showsHostNotices(game))
+		return;
 	// Match the host's wording: an alien MISSILE strike reads differently from an
 	// undefended base being overrun. (The base is erased immediately rather than when
 	// the player dismisses a dialog, so that every machine drops the same base INDEX at

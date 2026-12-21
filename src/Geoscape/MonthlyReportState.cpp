@@ -332,21 +332,28 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 		const bool inDebt = separate ? _separateDebt
 			: _game->getSavedGame()->getFunds() <= _game->getMod()->getDefeatFunds();
 		const bool wasWarned = separate ? _separateWasWarned : _game->getSavedGame()->getWarned();
+		// coop: the alien player of a PvP campaign is not told X-COM's balance. Its report keeps the verdict (the
+		// warning, the end of the campaign) without the debt words; X-COM's player ends the campaign for both.
+		const bool showsDebt = SeparateEcon::showsHostNotices(_game);
 		if (inDebt)
 		{
 			if (wasWarned)
 			{
-				ss5.str("");
-				ss5 << tr("STR_YOU_HAVE_NOT_SUCCEEDED");
-				_pactList.erase(_pactList.begin(), _pactList.end());
-				_cancelPactList.erase(_cancelPactList.begin(), _cancelPactList.end());
-				_happyList.erase(_happyList.begin(), _happyList.end());
-				_sadList.erase(_sadList.begin(), _sadList.end());
+				if (showsDebt)
+				{
+					ss5.str("");
+					ss5 << tr("STR_YOU_HAVE_NOT_SUCCEEDED");
+					_pactList.erase(_pactList.begin(), _pactList.end());
+					_cancelPactList.erase(_cancelPactList.begin(), _cancelPactList.end());
+					_happyList.erase(_happyList.begin(), _happyList.end());
+					_sadList.erase(_sadList.begin(), _sadList.end());
+				}
 				_gameOver = 2;
 			}
 			else
 			{
-				ss5 << "\n\n" << tr("STR_COUNCIL_REDUCE_DEBTS");
+				if (showsDebt)
+					ss5 << "\n\n" << tr("STR_COUNCIL_REDUCE_DEBTS");
 				_game->getSavedGame()->setWarned(true);
 				resetWarning = false;
 			}
@@ -367,8 +374,9 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	// Give modders some handles on political situation
 	// coop: a campaign replica only displays the report. The host spawns these
 	// events (their countdown is an RNG roll) and its world_extras result carries
-	// them to the replica.
-	const bool spawnPactEvents = !_game->getCoopMod()->isCampaignReplica();
+	// them to the replica. A report that ends the campaign spawns none: vanilla empties its lists first, and the alien
+	// player's report keeps them on screen.
+	const bool spawnPactEvents = !_game->getCoopMod()->isCampaignReplica() && !_gameOver;
 	for (const auto& traitorName : _pactList)
 	{
 		auto traitor = _game->getMod()->getCountry(traitorName, false);
@@ -444,6 +452,12 @@ void MonthlyReportState::btnOkClick(Action *)
 		{
 			_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_AUTO_GEOSCAPE, _palette));
 		}
+	}
+	else if (_gameOver == 2 && !SeparateEcon::showsHostNotices(_game))
+	{
+		// coop: the alien player of a PvP campaign gets no debt failure screen. Its globe waits under X-COM's player's
+		// report, whose failure screen plays the ending for both machines.
+		_game->popState();
 	}
 	else
 	{

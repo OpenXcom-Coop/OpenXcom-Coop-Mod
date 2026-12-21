@@ -79,6 +79,8 @@ private:
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
 	// client's "time" heartbeat asks the host to hold the shared clock while it is set (see think()).
 	bool _coopPopupHold = false;
+	// coop: set at the first lose cutscene; a co-op frame walks several 5-second steps, and each reaches the loss check
+	bool _coopLossCutscenePushed = false;
 	Text *_txtDebug;
 	ComboBox *_cbxRegion, *_cbxZone, *_cbxArea, *_cbxCountry;
 	Text *_txtSlacking;

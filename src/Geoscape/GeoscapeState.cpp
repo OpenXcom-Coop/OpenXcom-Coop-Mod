@@ -3094,6 +3094,11 @@ void GeoscapeState::time5Seconds()
 	}
 	if (_game->getSavedGame()->getEnding() == END_LOSE)
 	{
+		// coop: one lose cutscene per machine. A popup the alien player is not shown does not stop the walk, so the
+		// later steps of the same frame come back here.
+		if (_game->getCoopMod()->getCoopStatic() && _coopLossCutscenePushed)
+			return;
+		_coopLossCutscenePushed = true;
 		_game->pushState(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
 		if (_game->getSavedGame()->isIronman())
 		{
