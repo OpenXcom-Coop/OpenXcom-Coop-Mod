@@ -6,6 +6,9 @@ HOST: the alien_view test command shows the host's screens as the alien player s
 so each rule is checked against the world it reads, with X-COM's real research beside it. The alien_machine row is on
 the CLIENT, which holds the host's one world and shows it as the alien player sees it with no forcing; the host
 (X-COM, view off) is its control.
+A second campaign follows where the host plays the aliens and the client plays X-COM (game mode 3), on the host's one
+world: its alien_host row is the alien_machine row with the roles swapped, the HOST the alien player's own machine
+with no forcing and the client (X-COM, the host's world's copy) the control.
 
 The rules, with the view on:
   the Ufopaedia lists only the articles that need no research (the starting set), whatever X-COM has researched;
@@ -22,7 +25,11 @@ Rows and cells (one line per assertion; "off" lines are the controls with the vi
   alien_machine (the client; "host:" lines are the controls): setup (the client plays the aliens on one world with no
     forcing, and its world releases the article), pedia_starting_set, tech_tree, lists_closed, notes_closed (the
     Geoscape routes), world_unchanged;
-  host_battle (the host's own battle, entered from the campaign): notes_closed.
+  host_battle (the host's own battle, entered from the campaign): notes_closed;
+  alien_host (the second campaign; the host is the alien player's machine, "client:" lines are the controls): setup
+    (the article as in host_world, then the host plays the aliens on one world with no forcing and its world releases
+    the article), pedia_starting_set, tech_tree, lists_closed, notes_closed (the Geoscape routes), world_unchanged.
+    The client's controls wait up to OPEN_S for the host's research to reach its copy of the world.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_alien_info_screens.py
 Exit 0 = pass; 2 = failure.
@@ -39,8 +46,8 @@ import geo
 import pvp_fixture
 import session
 
-LAYOUT = "host_xcom"
-KEY = "53351"
+LAYOUTS = {"host_xcom": {"key": "53351", "alien_player": "client", "gamemode": 2, "dirs": "pvp_alien_info"},
+           "host_aliens": {"key": "53346", "alien_player": "host", "gamemode": 3, "dirs": "pvp_alien_info_aliens"}}
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90  # pending Geoscape events wait 90 days: past the end of the run
 
@@ -86,9 +93,12 @@ class Stop(Exception):
 
 
 class AlienScreens:
-    def __init__(self):
-        self.host = GameClient("host", None, make_user_dir("pvp_alien_info_host"))
-        self.client = GameClient("client", None, make_user_dir("pvp_alien_info_client"))
+    def __init__(self, layout="host_xcom"):
+        self.layout, self.cfg = layout, LAYOUTS[layout]
+        self.host = GameClient("host", None, make_user_dir(self.cfg["dirs"] + "_host"))
+        self.client = GameClient("client", None, make_user_dir(self.cfg["dirs"] + "_client"))
+        # the alien player's own machine and X-COM's (its control)
+        self.am, self.xm = (self.host, self.client) if self.cfg["alien_player"] == "host" else (self.client, self.host)
         self.gc = self.host  # the machine the screen helpers read and press keys on
         self.fails = []
         self.row = "host_world"
@@ -170,15 +180,18 @@ class AlienScreens:
     # ---- setup ----------------------------------------------------------------------------
 
     def bring_up(self):
-        print(f"\n--- {LAYOUT}: the host plays X-COM; the host's screens are shown as the alien player sees them ---",
-              flush=True)
+        print(f"\n--- {self.layout}: " + ("the host plays the aliens on its one world; its screens are the alien "
+                                         "player's own" if self.am is self.host else
+                                         "the host plays X-COM; the host's screens are shown as the alien player sees "
+                                         "them") + " ---", flush=True)
         self.evidence(f"cpu at boot {harness.cpu_load()}")
         for gc in (self.host, self.client):
             gc.spawn()
             gc.connect()
-        gm = pvp_fixture.start_pvp_campaign(self.host, self.client, KEY, alien_player="client")
-        if gm != 2:
-            raise Stop(f"game mode {gm}, expected 2")
+        gm = pvp_fixture.start_pvp_campaign(self.host, self.client, self.cfg["key"],
+                                            alien_player=self.cfg["alien_player"])
+        if gm != self.cfg["gamemode"]:
+            raise Stop(f"game mode {gm}, expected {self.cfg['gamemode']}")
         geo.slow_clock(self.host, self.client)
         for gc in (self.host, self.client):
             gc.ok({"cmd": "set_seed", "seed": SEED})
@@ -357,53 +370,60 @@ class AlienScreens:
 
     # ---- the alien player's own machine ----------------------------------------------------
 
-    def machine_setup(self):
-        """The client plays the aliens on the host's one world: its screens follow the rules with no forcing, and its
-        world holds X-COM's research (the article is released there)."""
-        cell = "setup"
-        self.gc = self.client
-        sides = self.client.ok({"cmd": "coop_sides"})
-        forced = self.client.ok({"cmd": "alien_view"}).get("forced")
+    def released(self, gc):
+        """This machine's screens once its world releases the article (polled up to OPEN_S: a copy of the world gets
+        the research with the next update); the last read on a miss."""
+        self.gc = gc
         t0 = time.time()
         while True:
             s = self.screens()
             if s["ids"][self.article].get("worldReleases") is True or time.time() - t0 > OPEN_S:
-                break
+                return s
             time.sleep(POLL_S)
-        self.check(cell, "client: plays the aliens on one world, its view on with no forcing",
+
+    def machine_setup(self):
+        """The alien player's machine plays the aliens on the host's one world: its screens follow the rules with no
+        forcing, and its world holds X-COM's research (the article is released there)."""
+        cell = "setup"
+        am = self.am.name
+        sides = self.am.ok({"cmd": "coop_sides"})
+        forced = self.am.ok({"cmd": "alien_view"}).get("forced")
+        s = self.released(self.am)
+        self.check(cell, f"{am}: plays the aliens on one world, its view on with no forcing",
                    sides.get("oneWorld") is True and sides.get("playsAliens") is True and s["alienView"] is True
                    and forced is False,
                    f"oneWorld {sides.get('oneWorld')}, playsAliens {sides.get('playsAliens')}, alienView "
                    f"{s['alienView']}, forced {forced}")
-        self.check(cell, "client: the world's research releases the article", s["ids"][self.article].get("worldReleases")
+        self.check(cell, f"{am}: the world's research releases the article", s["ids"][self.article].get("worldReleases")
                    is True, s["ids"][self.article])
 
     def machine_pedia(self):
         cell = "pedia_starting_set"
-        self.gc = self.client
+        am, xm = self.am.name, self.xm.name
+        self.gc = self.am
         s = self.screens()
-        self.gc = self.host
-        h = self.screens()
-        self.check(cell, "client: the article is not listed, no listed article needs research, the list is the "
+        h = self.released(self.xm)
+        self.check(cell, f"{am}: the article is not listed, no listed article needs research, the list is the "
                    "starting set", s["ids"][self.article]["listed"] is False and s["listedNeedingResearch"] == 0
                    and len(s["articles"]) == s["startingSet"],
                    f"listed {s['ids'][self.article]['listed']}, needing research {s['listedNeedingResearch']}, "
                    f"articles {len(s['articles'])}, starting set {s['startingSet']}")
-        self.check(cell, "host: the article is listed, and at least one listed article needs research",
+        self.check(cell, f"{xm}: the article is listed, and at least one listed article needs research",
                    h["ids"][self.article]["listed"] is True and h["listedNeedingResearch"] >= 1,
                    f"listed {h['ids'][self.article]['listed']}, needing research {h['listedNeedingResearch']}, "
                    f"articles {len(h['articles'])}")
 
     def machine_tech_tree(self):
         cell = "tech_tree"
-        self.gc = self.client
+        am, xm = self.am.name, self.xm.name
+        self.gc = self.am
         c = self.screens()["techTree"]
-        self.gc = self.host
+        self.gc = self.xm
         h = self.screens()["techTree"]
-        self.check(cell, "client: no topic researched, no item unlocked, no more productions or craft than the host's",
+        self.check(cell, f"{am}: no topic researched, no item unlocked, no more productions or craft than the {xm}'s",
                    c["research"] == 0 and c["items"] == 0 and c["manufacture"] <= h["manufacture"]
-                   and c["crafts"] <= h["crafts"], f"client {c}, host {h}")
-        self.check(cell, "host: X-COM's research shows (at least one topic)", h["research"] >= 1, h)
+                   and c["crafts"] <= h["crafts"], f"{am} {c}, {xm} {h}")
+        self.check(cell, f"{xm}: X-COM's research shows (at least one topic)", h["research"] >= 1, h)
 
     def machine_lists(self, cell, who, opens):
         """Keys P / C / J / E and the three links on this machine: each opens its list (`opens`) or nothing."""
@@ -447,18 +467,18 @@ class AlienScreens:
 
     def machine_closed(self):
         for cell, fn in (("lists_closed", self.machine_lists), ("notes_closed", self.machine_notes)):
-            for gc, who, opens in ((self.client, "client", False), (self.host, "host", True)):
+            for gc, who, opens in ((self.am, self.am.name, False), (self.xm, self.xm.name, True)):
                 self.gc = gc
                 if not self.back_to("GeoscapeState", f"before {cell} ({who})"):
                     self.check(cell, f"{who}: the Geoscape is on top", False, stack(gc))
                     continue
                 fn(cell, who, opens)
 
-    def alien_machine(self):
-        """The alien player's own machine (the client), no forcing; the host (X-COM) is the control."""
-        self.row = "alien_machine"
+    def alien_machine(self, name="alien_machine"):
+        """The alien player's own machine, no forcing; X-COM's machine is the control."""
+        self.row = name
         self.view(False)
-        for gc in (self.client, self.host):
+        for gc in (self.am, self.xm):
             self.gc = gc
             self.back_to("GeoscapeState", "before the alien machine's rows")
         try:
@@ -472,7 +492,7 @@ class AlienScreens:
             self.client.cmd({"cmd": "set_option", "name": "oxceLinks", "value": False})
             self.host.cmd({"cmd": "set_option", "name": "oxceLinks", "value": False})
             self.back_to("GeoscapeState", "after the alien machine's rows")
-        self.world_unchanged("alien_machine")
+        self.world_unchanged(name)
 
     # ---- battle ---------------------------------------------------------------------------
 
@@ -603,31 +623,44 @@ class AlienScreens:
         except (KeyError, TypeError, IndexError) as e:
             self.check("notes_closed", "row ran", False, repr(e))
 
+    def run_alien_host(self):
+        """The campaign where the host plays the aliens: the article as in host_world, then the alien_machine row with
+        the host as the alien player's machine and the client as X-COM's."""
+        self.row = "alien_host"
+        self.bring_up()
+        self.setup()
+        self.funds = self.world()
+        self.evidence(f"world at start {self.funds}")
+        self.alien_machine("alien_host")
+
 
 def main():
     t0 = time.time()
-    run = AlienScreens()
-    try:
-        run.run()
-    except Exception as e:  # noqa: BLE001 - reported as the run's failure
-        print(f"[ERROR] {run.row}: {e!r}", flush=True)
-        run.fails.append(f"{run.row}: {e!r}")
-    finally:
+    fails = []
+    for layout in LAYOUTS:
+        run = AlienScreens(layout)
         try:
-            run.host.cmd({"cmd": "alien_view", "on": False})
-        except Exception:  # noqa: BLE001 - the process may be gone
-            pass
-        try:
-            harness.shutdown_clients(run.host, run.client)
-        except RuntimeError as e:
-            run.fails.append(f"{LAYOUT}: {e}")
+            run.run() if layout == "host_xcom" else run.run_alien_host()
+        except Exception as e:  # noqa: BLE001 - reported as the run's failure
+            print(f"[ERROR] {run.row}: {e!r}", flush=True)
+            run.fails.append(f"{run.row}: {e!r}")
+        finally:
+            try:
+                run.host.cmd({"cmd": "alien_view", "on": False})
+            except Exception:  # noqa: BLE001 - the process may be gone
+                pass
+            try:
+                harness.shutdown_clients(run.host, run.client)
+            except RuntimeError as e:
+                run.fails.append(f"{layout}: {e}")
+        fails += run.fails
     print(f"\n==== PvP campaign alien information screens summary ({time.time() - t0:.1f}s) ====")
-    if run.fails:
-        for f in run.fails:
+    if fails:
+        for f in fails:
             print(f"  {f}")
         sys.exit(2)
     print("  the alien player's Ufopaedia and tech tree show only what needs no research, Funding stays real, "
-          "X-COM's lists and notes stay closed, and nothing in the world changes")
+          "X-COM's lists and notes stay closed, and nothing in the world changes, in both layouts")
     sys.exit(0)
 
 
