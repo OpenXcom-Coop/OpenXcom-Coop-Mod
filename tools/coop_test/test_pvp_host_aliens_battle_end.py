@@ -85,7 +85,7 @@ import session  # noqa: E402
 from session import battle_state  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 import repro_atom_side_begin as RSB  # noqa: E402
-import test_ironman_borrow as IB  # noqa: E402
+import test_ironman_host_aliens_battle as IB  # noqa: E402
 import test_shared_craft_deployment as SCD  # noqa: E402
 import test_shared_page3 as P3  # noqa: E402
 from test_inventory_held import read_key  # noqa: E402

@@ -107,10 +107,6 @@ def capture_boot(err, *machines):
     raise FixtureMiss(err)
 
 
-def pvp(gc):
-    return gc.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}
-
-
 def logl(gc):
     p = os.path.join(gc.user_dir, "openxcom.log")
     return open(p, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(p) else []

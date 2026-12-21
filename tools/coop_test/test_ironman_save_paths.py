@@ -49,7 +49,7 @@ KEY = "49148"
 NAMES = {"solo": "IronSOLO", "shared": "IronSH", "separate": "IronSEP",
          "alien_host": "IronAlien"}   # every start list of the boot answered with it
 QUITNAME = "QuitSave"                 # a list after the separate boot's SAVE & QUIT (only when broken: it opens one)
-SEED = 1                              # the client's set_seed before its confirm_landing (as test_ironman_borrow)
+SEED = 1                              # the client's set_seed before its confirm_landing (as test_ironman_host_aliens_battle)
 ESC = 27
 QUIET_S = 8.0                         # both machines on GeoscapeState, no stack change (measured: last start event
                                       # <= 3.8 s, longest gap 1.6 s)
@@ -351,7 +351,7 @@ def boot_separate(host, client, ev, crash0):
 
 
 def land(host, client, ev):
-    """test_ironman_borrow's land: BR stage_to_prompt; client set_seed + confirm_landing; briefings; equip; host NTS
+    """test_ironman_host_aliens_battle's land: BR stage_to_prompt; client set_seed + confirm_landing; briefings; equip; host NTS
     OK -> host (1, 0), no Save / CoopState."""
     xb = next((b for b in client.ok({"cmd": "geo_state"}).get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((cr for cr in (xb or {}).get("crafts", []) if "SKYRANGER" in cr.get("type", "") and not cr.get("coop")), None)
