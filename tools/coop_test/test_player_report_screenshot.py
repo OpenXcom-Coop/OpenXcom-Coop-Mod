@@ -4,9 +4,9 @@ outlined in black, no background, hidden while the mouse is on it) show over the
 everything the player sees but the frame and the reminder (the corner notice, the mouse cursor and the chat included)
 at the base resolution and brings the form back with the new shot, and Shift plus the key brings it back without one.
 Also the co-op screens that close a dialog the open form covers: the form and its own dialogs close, the dialog closes,
-and the form (with its send dialog) opens again on top with the draft kept. And the corner notice is as wide as its
-widest line plus its padding.
-Six boots (one run, in the foreground, no skip path):
+and the form opens again on top with the draft kept. And the corner notice is as wide as its widest line plus its
+padding.
+Five boots (one run, in the foreground, no skip path):
   G  solo, user dir player_report_shot_geo, OXC_REPORT_URL = report_relay_mock: rows CONNECT, REMIND and CONTENT at
      the main menu (it does not move, so frames read apart compare), then on the geoscape ADD, KEY, CANCEL, OPTIONS,
      PAUSEEND, NOPAUSE, FULL, F12, NOKEY, NOTICE
@@ -14,8 +14,6 @@ Six boots (one run, in the foreground, no skip path):
   H  the HQX filter on (a 32-bit frame), main menu, user dir player_report_shot_hqx: rows FRAME32, WIDTH2
   C  co-op skirmish battle (port COOP_PORT), host and client: row COOP
   S  co-op campaign (key HOLDERS_KEY), host and client, the partner base HostBase3: row HOLDERS
-  P  PvP campaign, the host plays the aliens (key PVP_KEY), the client's OXC_REPORT_URL = report_relay_mock: rows
-     SAVING, SENDLIFT
 Rows and cells:
   CONNECT  the server browser (NEW BATTLE, co-op), "Connecting..." over it (coop_push_connecting), the bug form opened
      over that, a join to a port nobody listens on:
@@ -78,18 +76,7 @@ Rows and cells:
      HOLDERS-dangle  no screen holds a deleted target
      HOLDERS-closed  the ConfirmDestinationState is gone, the form is on top over SelectDestinationState
      HOLDERS-form    the reopened form holds the draft's text, the description focused with the caret at its end
-  SAVING   the client's stream held (force_stream_key_miss), a host save: the client's "Saving..." (53), the bug form
-     opened over it, the stream released:
-     SAVING-closed  the client has no CoopState left once the host's save is written
-     SAVING-form    the client's top is the reopened form with the draft's text, description focused, caret at its end
-  SENDLIFT the SAVING setup again, with the form's send dialog on top (the mock holds the send SEND_HOLD s) when the
-     stream is released:
-     SENDLIFT-closed  the client has no CoopState left once the host's save is written
-     SENDLIFT-top     the form and its send dialog are back on top, still sending, the form holding the draft
-     SENDLIFT-free    RETURN TO GAME after the thanks leaves the client's geoscape alone, the report sent, the draft empty
-  no_crash  no new crash_* file and every boot exited 0; the exceptions are a single "Error in loopData" file in each of
-     the SAVING and SENDLIFT rows (the held save stream's key miss is retried and logged once, as
-     test_save_during_naming counts it)
+  no_crash  no new crash_* file and every boot exited 0
 A boot that does not reach its first screen fails its rows' cells with ONE CAPTURE line. ONE EVIDENCE line per row,
 one PASS/FAIL line per cell. Exit 0 iff every cell passes, else 2.
 Evidence: OXC_SHOT_EVIDENCE (a folder) gets mode-geoscape.png, mode-battle.png and captured.png when set.
@@ -102,8 +89,6 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness  # noqa: E402
 import session  # noqa: E402
-import geo  # noqa: E402
-import pvp_fixture as PF  # noqa: E402
 import repro_atom_walk as raw  # noqa: E402
 import test_crash_reporter as tcr  # noqa: E402
 import test_player_report_send as tprs  # noqa: E402
@@ -116,7 +101,7 @@ from test_inventory_held import read_key  # noqa: E402
 
 POLL, W_BOOT, W_STEP, W_BATTLE = 0.1, 60.0, 15.0, 180.0
 K_ESCAPE, SEED = 27, 1
-COOP_PORT, HOLDERS_KEY, PVP_KEY, DEAD_PORT = "45371", "45372", "45373", "45374"
+COOP_PORT, HOLDERS_KEY, DEAD_PORT = "45371", "45372", "45374"
 GEO, BATTLE, PAUSE, FORM, MENU = "GeoscapeState", "BattlescapeState", "PauseState", "FeedbackState", "MainMenuState"
 BUG, CANCEL_TXT, GAME_OPTS = "REPORT BUG", "CANCEL", "GAME OPTIONS"
 FULL_TEXT = "A report holds at most 10 screenshots."                         # STR_COOP_FEEDBACK_FULL
@@ -126,7 +111,6 @@ REMIND_Y, REMIND_H = 4, 19  # the reminder's rect at 320x200 with no chat, as me
 CHAT_MOUSE = (160, 120)     # the client's mouse in the co-op battle: off the reminder and off the chat
 AWAY, CURSOR_AT = (12, 150), (14, 120)  # the mouse on the main menu's still background, clear of the reminder and
                                         # the corner notice (the geoscape's globe shading moves as its clock runs)
-SEND_HOLD = 8.0                                # the mock relay holds the send this long
 q, js, short = tcr.q, tcr.js, tcr.short
 Stop, must, Row, wait = tprs.Stop, tprs.must, tprs.Row, tprs.wait
 EVIDENCE = os.environ.get("OXC_SHOT_EVIDENCE")
@@ -1002,114 +986,6 @@ def row_holders(ctx, results):
     r.end(results)
 
 
-# ---- boot P: the client's "Saving..." under the form -----------------------------------------------------------------
-
-def dialog_code(g):
-    return q(g, {"cmd": "coop_dialog_info"}).get("code")
-
-
-def row_saving(ctx, results):
-    h, c = ctx["host"], ctx["client"]
-    r = Row("SAVING", ["SAVING-closed", "SAVING-form"])
-    crash0 = tcr.crash_names()
-    try:
-        on = q(c, {"cmd": "force_stream_key_miss", "on": True})
-        if not on.get("ok"):
-            raise Stop("force_stream_key_miss on: %s" % on)
-        try:
-            must(h, {"cmd": "save_game_ui", "type": "quick"})
-            wait("the client's Saving... (53)", lambda: top(c) == "CoopState" and dialog_code(c) == 53, 20)
-            must(c, {"cmd": "feedback_set", "kind": "bug", "description": DRAFT})
-            must(c, {"cmd": "feedback_open", "kind": "bug"})
-            wait_form(c)
-            r.ev["P0"] = {"client": stack(c), "host": stack(h)}
-        finally:
-            r.ev["off"] = q(c, {"cmd": "force_stream_key_miss", "on": False})
-        wait("the host's save written", lambda: top(h) == GEO, 30)
-        time.sleep(2.0)
-        r.ev["P1"] = {"client": stack(c), "host": stack(h)}
-        r.cell("SAVING-closed", "no CoopState left on the client", "CoopState" not in r.ev["P1"]["client"], r.ev["P1"])
-        r.ev["form"] = ro = reopened_ok(c)
-        r.cell("SAVING-form", "the client's form on top with the draft, description focused, caret at the end",
-               ro["ok"], ro)
-    except Stop as e:
-        r.end(results, "stopped: %s" % e)
-        return
-    finally:
-        ctx["loop_crashes"] = loop_crashes(tcr.crash_names() - crash0)
-        r.ev["loopCrashes"] = ctx["loop_crashes"]
-    r.end(results)
-
-
-def row_sendlift(ctx, results):
-    h, c, relay = ctx["host"], ctx["client"], ctx["relay"]
-    r = Row("SENDLIFT", ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"])
-    crash0 = tcr.crash_names()
-    try:
-        escape_to(c, GEO)
-        n0 = relay.count()
-        relay.delay = SEND_HOLD
-        on = q(c, {"cmd": "force_stream_key_miss", "on": True})
-        if not on.get("ok"):
-            raise Stop("force_stream_key_miss on: %s" % on)
-        try:
-            must(h, {"cmd": "save_game_ui", "type": "quick"})
-            wait("the client's Saving... (53)", lambda: top(c) == "CoopState" and dialog_code(c) == 53, 20)
-            must(c, {"cmd": "feedback_set", "kind": "bug", "description": DRAFT})
-            must(c, {"cmd": "feedback_open", "kind": "bug"})
-            s = wait_form(c)
-            time.sleep(0.25)
-            tprf.click_rect(c, s, s["form"]["buttons"]["send"]["rect"])
-            wait("the send dialog sending", lambda: (tprf.ffs(c).get("dialog") or {}).get("phase") == "sending"
-                 and relay.count() > n0)
-            r.ev["P0"] = {"client": stack(c), "host": stack(h)}
-        finally:
-            r.ev["off"] = q(c, {"cmd": "force_stream_key_miss", "on": False})
-        wait("the host's save written", lambda: top(h) == GEO, 30)
-        time.sleep(1.5)
-        st, ff = stack(c), tprf.ffs(c)
-        dlg, frm = ff.get("dialog") or {}, ff.get("form") or {}
-        r.ev["P1"] = {"client": st, "dialog": {k: dlg.get(k) for k in ("open", "phase", "text")},
-                      "description": (frm.get("description") or {}).get("text")}
-        r.cell("SENDLIFT-closed", "no CoopState left on the client", "CoopState" not in st, r.ev["P1"])
-        r.cell("SENDLIFT-top", "the form and its send dialog back on top, the dialog in the send's phase (sending, or "
-               "done if the send ended), the form holds the draft", st[-2:] == [FORM, "FeedbackDialogState"]
-               and dlg.get("phase") in ("sending", "done")
-               and r.ev["P1"]["description"] == DRAFT, r.ev["P1"])
-        wait("the thanks", lambda: (tprf.ffs(c).get("dialog") or {}).get("phase") == "done", SEND_HOLD + 15)
-        d2 = tprf.ffs(c)
-        time.sleep(0.25)
-        tprf.click_rect(c, d2, d2["dialog"]["button"]["rect"])
-        wait("back on the geoscape", lambda: top(c) == GEO)
-        time.sleep(0.5)
-        r.ev["P2"] = {"client": stack(c), "status": fs(c).get("status"), "description": fs(c).get("description")}
-        r.cell("SENDLIFT-free", "RETURN TO GAME leaves the client's geoscape alone, the report sent and the draft emptied",
-               r.ev["P2"]["client"] == [GEO] and r.ev["P2"]["status"] == "sent" and r.ev["P2"]["description"] == "",
-               r.ev["P2"])
-    except Stop as e:
-        r.end(results, "stopped: %s" % e)
-        return
-    finally:
-        relay.delay = 0.0
-        ctx["loop_crashes_lift"] = loop_crashes(tcr.crash_names() - crash0)
-        r.ev["loopCrashes"] = ctx["loop_crashes_lift"]
-    r.end(results)
-
-
-def loop_crashes(names):
-    """the crash files among @a names whose text holds "Error in loopData": the client's stream thread writes one when the
-    held save stream misses its key once (a known log-once retry, not a crash)"""
-    out = []
-    for n in sorted(names):
-        try:
-            with open(os.path.join(harness.CRASH_DIR, n), "r", encoding="utf-8", errors="replace") as f:
-                if "Error in loopData" in f.read():
-                    out.append(n)
-        except OSError:
-            pass
-    return out
-
-
 # ---- main ------------------------------------------------------------------------------------------------------------
 
 ROWS = {
@@ -1126,7 +1002,6 @@ ROWS = {
     "H": {"FRAME32": ["FRAME32-overlay", "FRAME32-shot", "FRAME32-thumb"], "WIDTH2": ["NOTICE-boots"]},
     "C": {"COOP": ["COOP-client", "COOP-host", "COOP-chat", "COOP-remind-still"]},
     "S": {"HOLDERS": ["HOLDERS-dangle", "HOLDERS-closed", "HOLDERS-form"]},
-    "P": {"SAVING": ["SAVING-closed", "SAVING-form"], "SENDLIFT": ["SENDLIFT-closed", "SENDLIFT-top", "SENDLIFT-free"]},
 }
 ALL_CELLS = [c for rows in ROWS.values() for cs in rows.values() for c in cs] + ["no_crash"]
 
@@ -1221,48 +1096,12 @@ def main():
         fail_boot("S", results, "the co-op campaign not reached (see the CAPTURE line)")
     shut_all((b.client, b.host), rcs)
     walls["holders"] = round(time.time() - t, 1)
-    # P: the client's Saving... under the form
-    t = time.time()
-    ctx = two(("shot-pvp-host", "shot-pvp-client"), ("player_report_shot_pvp_host", "player_report_shot_pvp_client"))
-    relay = MockRelay().__enter__()
-    ctx["relay"] = relay
-    try:
-        ctx["host"].spawn()
-        os.environ["OXC_REPORT_URL"] = relay.url  # the client's reports go to the mock relay
-        try:
-            ctx["client"].spawn()
-        finally:
-            os.environ.pop("OXC_REPORT_URL", None)
-        for gc in (ctx["host"], ctx["client"]):
-            gc.connect(timeout=W_BOOT)
-        PF.start_pvp_campaign(ctx["host"], ctx["client"], PVP_KEY, alien_player="host")
-        geo.slow_clock(ctx["host"], ctx["client"])
-        time.sleep(2.0)
-        for gc in (ctx["host"], ctx["client"]):
-            geo.drain_popups(gc)
-        ok = True
-    except Exception as e:  # noqa: BLE001
-        ok = False
-        print("CAPTURE boot pvp: %s" % js({"error": short(e, 300), "host": tcr.stack(ctx["host"]),
-                                            "client": tcr.stack(ctx["client"])}), flush=True)
-    if ok:
-        tprs.run_row(row_saving, ctx, results)
-        tprs.run_row(row_sendlift, ctx, results)
-    else:
-        fail_boot("P", results, "the PvP campaign not reached (see the CAPTURE line)")
-    shut_all((ctx["client"], ctx["host"]), rcs)
-    relay.__exit__(None, None, None)
-    walls["pvp"] = round(time.time() - t, 1)
+    # (no PvP boot: every campaign save is written on the host at once, so no campaign client shows "Saving..." any more)
 
-    expected, loop = set(), []
-    for one in (ctx.get("loop_crashes") or [], ctx.get("loop_crashes_lift") or []):
-        loop += one
-        if len(one) == 1:
-            expected |= set(one)
-    new = sorted(tcr.crash_names() - crash0 - expected)
-    results["no_crash"] = not new and all(rc == 0 for rc in rcs.values()) and len(rcs) == 9
-    print("%s no_crash: no new crash_* file but one loopData retry in each of the SAVING and SENDLIFT rows, and every boot exited 0 (seen: new %s, "
-          "loopData in SAVING and SENDLIFT %s, exit codes %s)" % ("PASS" if results["no_crash"] else "FAIL", new, loop, rcs), flush=True)
+    new = sorted(tcr.crash_names() - crash0)
+    results["no_crash"] = not new and all(rc == 0 for rc in rcs.values()) and len(rcs) == 7
+    print("%s no_crash: no new crash_* file and every boot exited 0 (seen: new %s, exit codes %s)"
+          % ("PASS" if results["no_crash"] else "FAIL", new, rcs), flush=True)
     for c in ALL_CELLS:
         results.setdefault(c, False)
     failed = [c for c in ALL_CELLS if not results[c]]
