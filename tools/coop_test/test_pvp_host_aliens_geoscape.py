@@ -94,7 +94,8 @@ CMDS = ["buy", "sell", "transfer", "fac_build", "res_start", "man_start", "craft
 UFO = dict(type="STR_SMALL_SCOUT", mission="STR_ALIEN_RESEARCH", region="STR_NORTH_AMERICA", race="STR_SECTOID",
            trajectory="P0", state="flying", speed=1, detected=False)
 RADAR_UFO = "STR_BATTLESHIP"   # inside the starting small radar: the largest UFO, the likeliest to be seen
-UFO_LON_OFF = 0.5              # outside every radar of the starting base
+UFO_LON_OFF = 0.6              # 1796 nmi from the starting base: past its small radar's 1695 (0.5 is 1499,
+                               # inside it, and seen at 7 % per half hour)
 GRID = 6
 XCOM_NOTICES = ("ResearchCompleteState", "NewPossibleResearchState", "NewPossibleManufactureState",
                 "NewPossiblePurchaseState", "NewPossibleCraftState", "NewPossibleFacilityState",
