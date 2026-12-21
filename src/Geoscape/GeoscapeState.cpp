@@ -7815,10 +7815,12 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		// Another player's pass opens none, even when its topics land in the
 		// host's profile: with the same faction, the month-zero pass files them
 		// there to seed both players' starting research. Shared research, PvP,
-		// SHARED and single-player campaigns open every arc article as before.
-		const bool showArcArticles = missionOwner.empty()
+		// SHARED and single-player campaigns open every arc article as before. The alien player of a PvP campaign on one
+		// world opens none: they go to the X-COM player.
+		const bool showArcArticles = (missionOwner.empty()
 			|| !save->usesSeparatePrivateResearch()
-			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat());
+			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
+			&& SeparateEcon::showsHostNotices(_game);
 
 		// start processing command array
 		for (auto* arcCommand : relevantArcScripts)

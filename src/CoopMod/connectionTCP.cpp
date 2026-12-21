@@ -45448,6 +45448,9 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		sendTCPPacketData(root.toStyledString());
 
+		// coop: the X-COM player's arc articles that waited for it to hold this world
+		SharedEcon::sendHeldXcomArticles(_game);
+
 	}
 
 	if (stateString == "MAP_RESULT_SAVE_PROGRESS")
