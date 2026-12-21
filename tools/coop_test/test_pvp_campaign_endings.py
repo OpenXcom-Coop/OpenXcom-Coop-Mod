@@ -5,7 +5,8 @@ Two layouts: host_xcom (game mode 2, the host plays X-COM, the alien player is t
 players see X-COM's cutscene and statistics, and each machine pushes the ending cutscene once. When X-COM is in debt
 the alien player's month report reads as an ordinary month (no debt warning, no failure text), its OK on the failure
 month returns it to its globe, the world waits for X-COM's player, and X-COM's failure screen ends the campaign for
-both. When the aliens destroy X-COM's last base the alien player gets no X-COM base-loss notice.
+both. When the aliens destroy X-COM's last base the alien player gets no X-COM base-loss notice, and the X-COM
+player's ending starts only when it closes its base-loss notice.
 
 Each layout runs two boots, in order debt then no_base. A boot is a fresh pair of processes (lobby keys host_xcom debt
 53381, host_aliens debt 53383, host_xcom no_base 53385, host_aliens no_base 53387; user dirs
@@ -31,12 +32,14 @@ Boot debt (the host's funds set to -100,000,000 first; a miss blocks every row o
           failed"), ending_both (its second OK: both machines ending 2, statistics, no faction name), one_cutscene (per
           machine exactly 1 CutsceneState and 1 StatisticsState, the same lose screen class on both).
 Boot no_base (the host spawns a Battleship assault on XcomBase, then speed index 2; popups are dismissed only on the
-X-COM machine and never an end screen):
+X-COM machine, never an end screen, and in host_aliens never the base-loss notice):
   nuke    base_gone (XcomBase gone from both machines' lists, or the ending reached), ending_both (as above),
           one_cutscene (per machine exactly 1 CutsceneState), same_screens (per machine exactly 1 StatisticsState, the
           same lose screen class on both), alien_quiet (the alien machine pushed no BaseDestroyedState,
-          ErrorMessageState or CommendationState), xcom_notice (host_xcom only: the X-COM host pushed
-          BaseDestroyedState before its CutsceneState). The EVIDENCE line lists both machines' pushes.
+          ErrorMessageState or CommendationState), xcom_notice (host_xcom: the X-COM host pushed
+          BaseDestroyedState before its CutsceneState; host_aliens: the X-COM client shows its base-loss notice
+          ("Alien missiles have destroyed our base XcomBase") with no end screen pushed, still so after 1 s, and
+          its OK starts the ending). The EVIDENCE line lists both machines' pushes.
 Every boot ends with common.no_crash (no new crash file in this lane's crash folder, both processes alive until the
 shutdown).
 
@@ -81,6 +84,8 @@ REPORT_LINES = ("Income", "Maintenance", "Monthly Rating", "Performance Bonus")
 END_SCREENS = ("CutsceneState", "StatisticsState", "SlideshowState", "VideoState")
 LOSE_SCREENS = ("SlideshowState", "VideoState")
 MONTH_S, OK_S, QUIET_S, END_S, NUKE_S, BACK_S = 60, 5, 3, 20, 120, 10
+NOTICE_WORDS = "have destroyed"  # both base-loss notice texts, with the base name
+NOTICE_S, HOLD_S = 10, 1.0  # bound for the notice to come up; how long it must stay up with no end screen
 
 MOD_NAME = "Coop_Pvp_Endings_Test"
 METADATA = ("name: Coop_Pvp_Endings_Test\nversion: 1.0\ndescription: PvP campaign endings test\n"
@@ -309,6 +314,35 @@ def lose_screen(p):
     return next((t for t in p if t in LOSE_SCREENS), None)
 
 
+def base_notice(gc):
+    """The top window when it is the base-loss notice for BASE, else None."""
+    if top(gc) != "ErrorMessageState":
+        return None
+    win = window(gc)
+    return win if any(NOTICE_WORDS in t and BASE in t for t in win["texts"]) else None
+
+
+def notice_first(b, row, marks):
+    """host_aliens: the X-COM client's base-loss notice comes up with no end screen pushed and is still up, with none,
+    after HOLD_S; then its OK. Returns the failures."""
+    x = b.xcom
+    win, s = wait(lambda: base_notice(x), NOTICE_S)
+    held = None
+    if win:
+        time.sleep(HOLD_S)
+        held = bool(base_notice(x))
+    early = [t for t in pushes(x, marks[x.name]) if t in END_SCREENS]
+    ok = safe(lambda: session.click_widget_ready(x, "OK", timeout=OK_S)) if win else None
+    row.ev.update(notice={"texts": [cut(t, 120) for t in win["texts"]] if win else None, "noticeS": s, "held": held,
+                          "endScreensBefore": early, "ok": ok, "stack": stack(x)})
+    bad = [] if win else [f"no base-loss notice on top of the X-COM client within {NOTICE_S} s; stack {stack(x)}"]
+    if early:
+        bad.append(f"X-COM client pushed {early} before its notice closed")
+    if win and not held:
+        bad.append(f"the notice left the top within {HOLD_S} s; stack {stack(x)}")
+    return bad
+
+
 def row_month1(b, row):
     took = b.to_month_end()
     row.ev["monthS"] = took
@@ -422,7 +456,8 @@ def row_nuke(b, row):
         if all(BASE not in n for n in names) or any(ending(gc).get("ending") for gc in b.both()):
             gone = True
             break
-        b.drain(b.xcom)
+        if not (b.layout == "host_aliens" and base_notice(b.xcom)):
+            b.drain(b.xcom)
         b.speed(2)
         time.sleep(0.2)
     row.ev.update(spawn=sp, nukeS=round(time.time() - t0, 1),
@@ -432,6 +467,7 @@ def row_nuke(b, row):
     if not gone:
         row.block(row.cells, "the base was never destroyed")
         return
+    notice = notice_first(b, row, marks) if b.layout == "host_aliens" else None
     bad, s = wait_ending(b, row)
     row.check("ending_both", bad, f"both machines ending 2, statistics, no faction name ({s} s)")
     got = end_pushes(b, row, marks)
@@ -449,10 +485,11 @@ def row_nuke(b, row):
               "the alien machine showed no X-COM base notice")
     if "xcom_notice" in row.cells:
         p = got["X-COM"]
-        ok = "BaseDestroyedState" in p and "CutsceneState" in p and p.index("BaseDestroyedState") < p.index(
-            "CutsceneState")
-        row.check("xcom_notice", [] if ok else [f"X-COM machine pushed {p}"],
-                  "the X-COM host showed the base-destroyed window before its cutscene")
+        first = "ErrorMessageState" if notice is not None else "BaseDestroyedState"
+        ok = first in p and "CutsceneState" in p and p.index(first) < p.index("CutsceneState")
+        bad = (notice or []) + ([] if ok else [f"X-COM machine pushed {p}"])
+        row.check("xcom_notice", bad, "the X-COM client showed the base-loss notice and its ending started after its OK"
+                  if notice is not None else "the X-COM host showed the base-destroyed window before its cutscene")
 
 
 def row_common(b, row):
@@ -470,9 +507,7 @@ def boot_rows(layout, name):
                                         "warned_world"]),
                 ("month2", row_month2, ["xcom_failure_text", "alien_no_failure_text", "alien_ok_quiet",
                                         "world_waits", "xcom_failure_screen", "ending_both", "one_cutscene"])]
-    cells = ["base_gone", "ending_both", "one_cutscene", "same_screens", "alien_quiet"]
-    if layout == "host_xcom":
-        cells.append("xcom_notice")
+    cells = ["base_gone", "ending_both", "one_cutscene", "same_screens", "alien_quiet", "xcom_notice"]
     return [("nuke", row_nuke, cells)]
 
 
