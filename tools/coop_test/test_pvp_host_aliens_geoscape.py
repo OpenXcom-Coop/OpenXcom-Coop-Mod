@@ -24,7 +24,8 @@ Rows and cells, in order (machine):
                  the client date alone, logged).
   alien_refused  each X-COM command of the alien world test, submitted on the host at XcomBase: the host refuses it
                  (failCount +1 within FAIL_S, lastFail "alien player command refused"), its world (checksum, base rows)
-                 and the client's are unchanged. One cell per command.
+                 and the client's are unchanged. One cell per command. The landing reply is a simulation result, so
+                 the host's base-owner check refuses it instead: its lastFail is "foreign base command rejected".
   templates      the client saves the Skyranger's loadout into slot 0 as XcomLoadout. template_host (the host world's
                  craft slot 0 within TEMPLATE_S), template_no_refusal (no 556 window on the client, host lastFail
                  unchanged), template_client (the client's slot 0 still XcomLoadout after 3 s).
@@ -77,6 +78,7 @@ LOST_TEXT = "The aliens have destroyed the undefended base " + EMPTY  # STR_THE_
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90
 REFUSED = "alien player command refused"
+FOREIGN_BASE = "foreign base command rejected"
 COMMAND_FAILED = 556
 ITEM = "STR_ELECTRO_FLARE"
 SELL_PREFER = ("STR_PISTOL", "STR_RIFLE", "STR_GRENADE")
@@ -502,7 +504,8 @@ def row_alien_refused(c, row):
             f"failCount {st0.get('failCount')} -> {st1.get('failCount')} within {FAIL_S} s (okCount "
             f"{st0.get('okCount')} -> {st1.get('okCount')}, applyCount {st0.get('applyCount')} -> "
             f"{st1.get('applyCount')})"]
-        bad += [] if st1.get("lastFail") == REFUSED else [f"lastFail {st1.get('lastFail')!r} (want {REFUSED!r})"]
+        want = FOREIGN_BASE if name == "land_reply" else REFUSED
+        bad += [] if st1.get("lastFail") == want else [f"lastFail {st1.get('lastFail')!r} (want {want!r})"]
         bad += [] if chk1 == chk0 else [f"host checksum changed {diff(chk0, chk1)}"]
         bad += [] if rows1 == rows0 else [f"host base rows changed {rows0} -> {rows1}"]
         bad += [] if kchk1 == kchk0 and krows1 == krows0 else [

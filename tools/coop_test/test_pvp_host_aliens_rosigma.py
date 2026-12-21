@@ -8,10 +8,12 @@ and the topic is finished in the host's world and in the client's replica.
 Local only (local_only_tests.json): it needs the 40K and ROSIGMA mods (OXC_40K_MOD / OXC_ROSIGMA_MOD). Without them it
 exits non-zero with a "needs ... at <path>" message.
 
-Row and cell:
+Row and cells:
   month_zero_event (key 53327)
     month_zero_event  after the host's RESUME, the X-COM client showed the STR_PICK_STRATEGY article at least once and
                       the host never; STR_PICK_STRATEGY is researched on both machines
+    only_release_articles  after the host's RESUME, the X-COM client's article windows are STR_PICK_STRATEGY and no
+                      other article, and the host shows no article window
 
 Every Ufopaedia article and other window that opens on either machine after RESUME is recorded (machine, window,
 article id) and closed with dismiss_popup until both machines are on a clean geoscape (bound SETTLE_S); the record is in
@@ -107,9 +109,16 @@ def row_month_zero_event(row):
     bad += [] if done else [f"no clean geoscape on both machines within {SETTLE_S} s ({stack(host)} / {stack(client)})"]
     row.check("month_zero_event", bad, f"the {CHOICE} article showed {on_client} times on the X-COM client and never on "
               f"the host; researched on both")
+    client_articles = [a for m, w, a in seen if m == "client" and str(w).startswith("Article")]
+    host_articles = [a for m, w, a in seen if m == "host" and str(w).startswith("Article")]
+    bad = [] if set(client_articles) == {CHOICE} else [
+        f"the X-COM client's article windows were {client_articles} (want {CHOICE} only)"]
+    bad += [] if not host_articles else [f"the host's article windows were {host_articles} (want none)"]
+    row.check("only_release_articles", bad, f"the X-COM client's article windows were {client_articles}, the host's "
+              f"none")
 
 
-ROWS = {"month_zero_event": (row_month_zero_event, ["month_zero_event"])}
+ROWS = {"month_zero_event": (row_month_zero_event, ["month_zero_event", "only_release_articles"])}
 
 
 if __name__ == "__main__":
