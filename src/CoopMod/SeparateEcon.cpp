@@ -1038,12 +1038,11 @@ namespace
 /// The marker EquipmentLayoutItem writes for an empty slot in ammoItemSlots.
 const char* const EmptyAmmoSlot = "NONE";
 
-/// Only a Separate client sends its saved templates: the host's own set stays
-/// in its world's template slots.
+/// Only a co-op Separate client sends its saved templates to its own player profile: the host's own set stays in its world's template slots, and a PvP player's templates are the world's slots (SharedEcon).
 bool sendsOwnTemplates(Game* game)
 {
 	return game && game->getSavedGame() && game->getCoopMod()
-		&& game->getCoopMod()->isSeparateCampaign()
+		&& game->getCoopMod()->isSeparateEconomy()
 		&& game->getCoopMod()->isCampaignReplica();
 }
 
