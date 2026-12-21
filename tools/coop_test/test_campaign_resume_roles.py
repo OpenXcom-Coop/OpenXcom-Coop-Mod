@@ -9,7 +9,7 @@ mode and roles.
 Boot gm3_boot (gm3): lobby key 48017, dirs campaign_resume_roles_gm3_host / _client / _client2. Boot gm2_boot (gm2,
 after gm3_boot): key 48017, dirs campaign_resume_roles_gm2_host / _client / _client2. Each boot: bring-up (gm3:
 test_campaign_gm3_drop's bring_up, copied; gm2: PF.start_pvp_campaign alien_player="client"; the mode and the side
-pair are preconditions: gm3 noBases host true / client false, gm2 coop_sides.playsAliens host false / client true);
+pair are preconditions: coop_sides.playsAliens gm3 host true / client false, gm2 host false / client true);
 the host's direct save_game; both processes end; the host respawns on ITS dir and client2 on
 an EMPTY dir; resume_campaign, session.resume_campaign copied with the host's START HOST through host_menu_host
 (visibility 0: HostMenu::hostTCPGame) instead of the host_tcp test command. A bring-up, save, relaunch or staging miss
@@ -17,7 +17,9 @@ is a setup failure: ONE "CAPTURE <boot>:" line and every remaining cell of that 
 not reach its session-up bound is not a setup failure: its row's cells FAIL with the captured state.
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row; a cell whose precondition was never reached
 FAILs "blocked: <why>"):
-  gm3_resume (gm3_boot) gm3 geoscape save + resume, client2's landing: gm3_resume-mode, gm3_resume-role,
+  gm3_resume (gm3_boot) gm3 geoscape save + resume, client2's landing: gm3_resume-mode, gm3_resume-role (one world
+     on both; the host plays the aliens, holds no base of its own and none named AlienHQ, shown $1 000; client2
+     plays X-COM and is a replica holding exactly the host's bases and wallet, its own base == CLIENT0's),
      gm3_resume-land, gm3_resume-seats, gm3_resume-common.
   gm2_resume (gm2_boot) gm2 geoscape save + resume, the host's landing: gm2_resume-mode, gm2_resume-role (one world
      on both; client2 plays the aliens and is a replica holding exactly the host's bases and wallet, shown $1 000; the
@@ -58,8 +60,7 @@ SITE = {"mission": "STR_ALIEN_RESEARCH", "deployment": "STR_MEDIUM_SCOUT", "race
 POINT, CRAFT_AT = (0.35, 0.10), (0.34, 0.10)
 SQUAD = 2
 SAVE = {"gm3_resume": "resume_roles_gm3.sav", "gm2_resume": "resume_roles_gm2.sav"}
-STUB_FUNDS = 1000                                              # gm3: get_coop.noBases's effect on geo_state.funds
-SHOWN_FUNDS = 1000                                             # gm2: the funds the alien player is shown
+SHOWN_FUNDS = 1000                                             # the funds the alien player is shown
 # the cells that fail on a build that does not keep a resumed PvP campaign's mode and roles (the others are guards)
 FIX = {"gm3_resume-mode", "gm3_resume-role", "gm3_resume-land", "gm3_resume-seats",
        "gm2_resume-mode", "gm2_resume-land", "gm2_resume-seats"}
@@ -136,7 +137,7 @@ def view(gc):
 
 
 def side_view(gc):
-    """A game mode 2 machine's side, as printed in EVIDENCE: get_coop {gamemode, campaignReplica}, coop_sides
+    """A PvP machine's side, as printed in EVIDENCE: get_coop {gamemode, campaignReplica}, coop_sides
     {playsAliens, oneWorld}, pvp_funds_shown {funds, fundsShown} and every base it holds but a display copy (on one
     world the alien machine holds X-COM's bases as another player's, coopBase, and they are real). Never raises (a
     machine still loading answers with Nones)."""
@@ -159,6 +160,24 @@ def alien_side_bad(cv, hv, who="client2"):
     bad += [f"{who} funds {cv.get('funds')!r} != host funds {hv.get('funds')!r}"] \
         if cv.get("funds") is None or cv.get("funds") != hv.get("funds") else []
     bad += [f"{who} bases {cv.get('bases')} != host bases {hv.get('bases')}"] if not hv.get("bases") or cv.get("bases") != hv.get("bases") else []
+    return bad
+
+
+def xcom_side_bad(cv, hv, host_real, who="client2"):
+    """The X-COM client of a game mode 3 campaign holds the host's one world: one world on both, the host plays the
+    aliens and it X-COM, it is a replica holding exactly the host's bases and the host's wallet; the host is shown
+    SHOWN_FUNDS and owns no base (host_real: the host's bases that are neither another player's nor a display copy),
+    none named AlienHQ."""
+    bad = [f"{nm} oneWorld {v.get('oneWorld')!r} (want true)" for nm, v in (("host", hv), (who, cv)) if v.get("oneWorld") is not True]
+    bad += [f"host playsAliens {hv.get('playsAliens')!r} (want true)"] if hv.get("playsAliens") is not True else []
+    bad += [f"{who} playsAliens {cv.get('playsAliens')!r} (want false)"] if cv.get("playsAliens") is not False else []
+    bad += [f"{who} campaignReplica {cv.get('campaignReplica')!r} (want true)"] if cv.get("campaignReplica") is not True else []
+    bad += [f"host fundsShown {hv.get('fundsShown')!r} (want {SHOWN_FUNDS})"] if hv.get("fundsShown") != SHOWN_FUNDS else []
+    bad += [f"{who} funds {cv.get('funds')!r} != host funds {hv.get('funds')!r}"] \
+        if cv.get("funds") is None or cv.get("funds") != hv.get("funds") else []
+    bad += [f"{who} bases {cv.get('bases')} != host bases {hv.get('bases')}"] if not hv.get("bases") or cv.get("bases") != hv.get("bases") else []
+    bad += [f"host owns bases {host_real!r} (want none)"] if host_real else []
+    bad += [f"host holds a base named AlienHQ ({hv.get('bases')})"] if any(b.get("name") == "AlienHQ" for b in hv.get("bases") or []) else []
     return bad
 
 
@@ -243,12 +262,9 @@ def bring_up(host, client, gm, ev):
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((c for c in (xb or {}).get("crafts", []) if "SKYRANGER" in c.get("type", "") and not c.get("coop")), None)
     ev.update(lobbyGamemode=lob, HOST0=hv, CLIENT0=dict(cv, sky=sky and {"type": sky.get("type"), "id": sky.get("id")}))
-    if gm == 3:
-        field, pair, want = "noBases", (hv["noBases"], cv["noBases"]), (True, False)
-    else:
-        hs, cs = side_view(host), side_view(client)
-        ev["SIDES0"] = {"host": hs, "client": cs}
-        field, pair, want = "coop_sides.playsAliens", (hs["playsAliens"], cs["playsAliens"]), (False, True)
+    hs, cs = side_view(host), side_view(client)
+    ev["SIDES0"] = {"host": hs, "client": cs}
+    field, pair, want = "coop_sides.playsAliens", (hs["playsAliens"], cs["playsAliens"]), (gm == 3, gm == 2)
     if [hv["gamemode"], cv["gamemode"]] != [gm, gm] or pair != want:
         capture_boot(f"bring-up preconditions: gamemode {[hv['gamemode'], cv['gamemode']]} (want [{gm}, {gm}]), {field} host / "
                      f"client {list(pair)} (want {list(want)})", host, client)
@@ -346,17 +362,19 @@ def mode_role_cells(row, gm, ok_resume, ev, host0, client0):
     hv, cv = ev["afterResume"]["host"], ev["afterResume"]["client2"]
     mbad = [f"{nm} gamemode {v['gamemode']!r} (want {gm})" for nm, v in (("host", hv), ("client2", cv)) if v["gamemode"] != gm]
     cell(f"{row}-mode", not mbad, "; ".join(mbad) or f"get_coop.gamemode {gm} on host and client2 after the resume")
+    sides = ev["afterResumeSides"]
     if gm == 3:
-        want = (("host", hv, "noBases", True), ("host", hv, "funds", STUB_FUNDS), ("host", hv, "realBases", host0["realBases"]),
-                ("client2", cv, "noBases", False), ("client2", cv, "realBases", client0["realBases"]))
-        rbad = [f"{nm} {k} {v[k]!r} (want {w!r})" for nm, v, k, w in want if v[k] != w]
+        rbad = xcom_side_bad(sides["client2"], sides["host"], hv["realBases"])
+        rbad += [f"client2 realBases {cv['realBases']!r} (want CLIENT0's {client0['realBases']!r})"] \
+            if not cv["realBases"] or cv["realBases"] != client0["realBases"] else []
     else:
-        sides = ev["afterResumeSides"]
         rbad = alien_side_bad(sides["client2"], sides["host"])
         rbad += [f"host realBases {hv['realBases']!r} (want HOST0's {host0['realBases']!r})"] \
             if hv["realBases"] != host0["realBases"] else []
-    cell(f"{row}-role", not rbad, "; ".join(rbad) or ("host noBases true, funds 1000, real bases == HOST0's; client2 noBases false, "
-                                                      "real bases == CLIENT0's" if gm == 3 else
+    cell(f"{row}-role", not rbad, "; ".join(rbad) or (f"one world on both; the host plays the aliens, owns no base, none named "
+                                                      f"AlienHQ, shown {SHOWN_FUNDS}; client2 plays X-COM, a replica holding "
+                                                      f"the host's bases {sides['host']['bases']} and wallet, its own base == "
+                                                      "CLIENT0's" if gm == 3 else
                                                       f"one world on both; client2 plays the aliens, a replica holding the "
                                                       f"host's bases and wallet, shown {SHOWN_FUNDS}; the host plays X-COM, "
                                                       "real bases == HOST0's"))
@@ -491,14 +509,17 @@ def row_resume(row, gm, x, ev):
     geo_save(host, client, SAVE[row], ev)
     host, c2 = relaunch(x, ev)
     ok = resume(host, c2, SAVE[row], ev)
-    if ok and gm == 2:
+    if ok:
         ev["afterResumeSides"] = {"host": side_view(host), "client2": side_view(c2)}
     mode_role_cells(row, gm, ok, ev, host0, client0)
     spine, cen = False, None
     if not ok:
         block([f"{row}-land", f"{row}-seats"], "the resume never reached session up")
     else:
-        bad, spine, sq = (gm3_land if gm == 3 else gm2_land)(host, c2, ev)
+        try:
+            bad, spine, sq = (gm3_land if gm == 3 else gm2_land)(host, c2, ev)
+        except FixtureMiss as e:   # a landing that cannot be staged fails the battle cells; the row's common cell still runs
+            bad, spine, sq = [f"blocked: staging ({str(e)[:200]})"], False, []
         cell(f"{row}-land", not bad, "; ".join(bad) or ("client2's prompt without a refusal; its confirm borrowed once (site, mirror); "
                                                        "both inBattle; spine passed" if gm == 3 else
                                                        "both inBattle after the host's confirm; spine passed"))
