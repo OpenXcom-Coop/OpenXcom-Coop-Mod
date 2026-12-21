@@ -1826,9 +1826,11 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	{
 		// Debug hook: force the desync repair without waiting for a
 		// checksum mismatch. On a REPLICA it sends shared_resync_request past the
-		// throttle; on the HOST it pushes the authoritative world down the same
-		// lane the request would have triggered.
-		if (!coop->isSharedCampaign())
+		// throttle (a Separate campaign's replica sends its own separate_resync_request);
+		// on the HOST it pushes the authoritative world down the same
+		// lane the request would have triggered (SHARED only).
+		const bool separateReplica = coop->isSeparateCampaign() && !connectionTCP::getServerOwner();
+		if (!coop->isSharedCampaign() && !separateReplica)
 			resp["error"] = "not a SHARED campaign";
 		else if (connectionTCP::getServerOwner())
 		{
