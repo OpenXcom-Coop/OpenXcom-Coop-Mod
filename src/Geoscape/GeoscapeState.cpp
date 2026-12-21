@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <climits>
 #include <functional>
+#include <typeinfo>
 #include "../Engine/RNG.h"
 #include "../Engine/Game.h"
 #include "../Engine/Action.h"
@@ -2106,7 +2107,9 @@ void GeoscapeState::think()
 
 						ufo->setDetectedCoop(true);
 					}
-					else if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true)
+					// coop: on one world the host's UFO detection is the world's own (as the game mode 2 branch above)
+					else if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true
+						&& !_game->getSavedGame()->pvpOneWorldAlienHere())
 					{
 
 						if (ufo->getDetected() == true)
@@ -4057,7 +4060,9 @@ bool GeoscapeState::processMissionSite(MissionSite *site)
 			const std::string eventResearch = eventState->getResearchName();
 			const std::string eventBonus = eventState->getBonusResearchName();
 			const GeoscapeEventDisplay eventDisplay = eventState->getDisplay();
-			const bool eventShown = eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
+			// coop: an event with no owner is X-COM's; the alien player of a PvP campaign on one world is not shown it
+			const bool eventShown = (eventOwner.empty() && SeparateEcon::showsHostNotices(_game))
+				|| eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
 			if (eventShown)
 				popup(eventState);
 			if (_game->getCoopMod()->isSeparateCampaign())
@@ -4416,7 +4421,8 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
 
-		if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()))
+		// coop: an alien player on two worlds skips events; on one world the host runs X-COM's events and only the X-COM player sees them.
+		if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()) && !CoopSide::pvpOneWorld(_game->getSavedGame()))
 		{
 			interrupted = true;
 		}
@@ -4433,7 +4439,9 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 		const std::string eventResearch = eventState->getResearchName();
 		const std::string eventBonus = eventState->getBonusResearchName();
 		const GeoscapeEventDisplay eventDisplay = eventState->getDisplay();
-		const bool eventShown = eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
+		// coop: an event with no owner is X-COM's; the alien player of a PvP campaign on one world is not shown it
+		const bool eventShown = (eventOwner.empty() && SeparateEcon::showsHostNotices(_game))
+			|| eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
 		if (eventShown)
 			popup(eventState);
 		if (_game->getCoopMod()->isSeparateCampaign())
@@ -5921,6 +5929,23 @@ int GeoscapeState::coopDropQueuedPopupsHolding(const std::vector<Target*>& doome
 	return dropped;
 }
 
+namespace
+{
+// The windows the alien player's machine shows on one world: UFO and mission sightings, the monthly report, saves,
+// the ending, and the two battle starts. X-COM's other notices (a lost base, a found alien base, arrivals, events,
+// craft messages) are not shown there.
+bool alienSidePopupShown(Game* game, State* state)
+{
+	if (SeparateEcon::showsHostNotices(game))
+		return true;
+	return dynamic_cast<UfoDetectedState*>(state) || dynamic_cast<MissionDetectedState*>(state)
+		|| dynamic_cast<MonthlyReportState*>(state) || dynamic_cast<SaveGameState*>(state)
+		|| dynamic_cast<ListSaveState*>(state) || dynamic_cast<LoadGameState*>(state)
+		|| dynamic_cast<CutsceneState*>(state) || dynamic_cast<BaseDefenseState*>(state)
+		|| dynamic_cast<ConfirmLandingState*>(state);
+}
+}
+
 /**
  * Adds a new popup window to the queue
  * (this prevents popups from overlapping)
@@ -5929,6 +5954,13 @@ int GeoscapeState::coopDropQueuedPopupsHolding(const std::vector<Target*>& doome
  */
 void GeoscapeState::popup(State *state)
 {
+	// coop: the alien player on one world sees only its own windows; X-COM's notices go to the X-COM player
+	if (!alienSidePopupShown(_game, state))
+	{
+		Log(LOG_INFO) << "[coop] alien side: " << typeid(*state).name() << " not shown";
+		delete state;
+		return;
+	}
 	_pause = true;
 	_coopPopupHold = true; // coop
 	_popups.push_back(state);

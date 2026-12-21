@@ -418,7 +418,9 @@ void MonthlyReportState::btnOkClick(Action *)
 				}
 			}
 		}
-		if (!_soldiersMedalled.empty())
+		// coop: the medals are earned in the world either way; the alien player of a PvP campaign is not shown
+		// X-COM's soldiers
+		if (!_soldiersMedalled.empty() && SeparateEcon::showsHostNotices(_game))
 		{
 			_game->pushState(new CommendationState(_soldiersMedalled));
 		}
@@ -428,7 +430,8 @@ void MonthlyReportState::btnOkClick(Action *)
 		{
 			psi = psi || xbase->getAvailablePsiLabs();
 		}
-		if (psi && !Options::anytimePsiTraining)
+		// coop: nor X-COM's psi labs
+		if (psi && !Options::anytimePsiTraining && SeparateEcon::showsHostNotices(_game))
 		{
 			_game->pushState(new PsiTrainingState);
 		}

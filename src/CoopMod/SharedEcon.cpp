@@ -20,6 +20,7 @@
 
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopSide.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
 #include "../Menu/CutsceneState.h"
@@ -5379,6 +5380,21 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		return;
 	}
 
+	// The host that plays the aliens never changes the X-COM world from its own screens. Its simulation results
+	// (simAccept: results and screen-selection sync) are not player actions and pass.
+	if (!pc.remote && pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
+		const SimValidator* fn = hit->second.validate.target<SimValidator>();
+		if (!fn || *fn != &simAccept)
+		{
+			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+			setLastFail("alien player command refused");
+			Log(LOG_INFO) << "[SHARED] " << pc.cmd << " refused: the alien player's own screens";
+			return;
+		}
+	}
+
 	// A screen's sel_close may be queued in the teardown frame before the world is dropped.
 	if (!game->getSavedGame() && pc.cmd.compare(0, 4, "sel_") == 0) { Log(LOG_WARNING) << "[SHARED] " << pc.cmd << " dropped: no world"; return; }
 	// The sender named its bases by index in ITS list and by key; this machine's
@@ -7422,10 +7438,21 @@ void baseEquipOk(Game* game, Base* base)
 	submitLocalCmd(game, "soldier_equip", baseIndex(game, base), p);
 }
 
+namespace
+{
+/// The machines whose template saves go to the host world's own slots: every Shared player, and the X-COM player of
+/// a PvP campaign on one world, whose templates are the world's slots.
+bool sendsWorldTemplates(Game* game)
+{
+	return game->getCoopMod()->isSharedCampaign()
+		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica());
+}
+}
+
 // see SharedEcon.h.
 void submitLayoutTemplate(Game* game, Base* base, int index)
 {
-	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !game->getCoopMod()->isSharedCampaign()) return;
+	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !sendsWorldTemplates(game)) return;
 	if (index < 0 || index >= SavedGame::MAX_EQUIPMENT_LAYOUT_TEMPLATES) return;
 	SavedGame* sg = game->getSavedGame();
 	Json::Value p(Json::objectValue);
@@ -7439,7 +7466,7 @@ void submitLayoutTemplate(Game* game, Base* base, int index)
 
 void submitLoadoutTemplate(Game* game, Base* base, int index)
 {
-	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !game->getCoopMod()->isSharedCampaign()) return;
+	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !sendsWorldTemplates(game)) return;
 	if (index < 0 || index >= SavedGame::MAX_CRAFT_LOADOUT_TEMPLATES) return;
 	SavedGame* sg = game->getSavedGame();
 	Json::Value p(Json::objectValue);
