@@ -43344,7 +43344,9 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		allow_cutscene = false;
 
-		_game->pushState(new CutsceneState(cutsceneId));
+		// coop: the X-COM player of a host that plays the aliens closes its base-loss notice before the ending starts
+		if (ending == (int)END_NONE || !SharedEcon::holdEndingForBaseLossNotice(_game, cutsceneId))
+			_game->pushState(new CutsceneState(cutsceneId));
 	}
 
 	// coop: the synced game options' three non-battle kinds. A request is the host's (queued, applied between actions); a table or a set

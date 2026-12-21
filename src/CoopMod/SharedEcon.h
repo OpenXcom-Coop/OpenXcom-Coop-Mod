@@ -265,6 +265,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj);
 /// the waitedTrades drain.
 void update(Game* game);
 
+/// The X-COM player's machine when the host plays the aliens on one world: an ending cutscene that arrives while this
+/// machine's base-loss notice is open waits and plays when the notice closes (update). Applies the queued results
+/// first. True when the ending waits.
+bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId);
+
 /// UI entry point (main thread). On the HOST: queues the command for local
 /// validate+apply+broadcast. On a REPLICA: emits a shared_cmd to the host and
 /// mutates nothing locally. returns the command's seq.

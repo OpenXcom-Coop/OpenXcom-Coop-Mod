@@ -222,6 +222,15 @@ std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reas
 int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
+State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last pushed (compared with the stack, never used)
+std::string g_endingAfterNotice;     // replica: the ending cutscene that waits for that notice to close
+
+bool baseLossNoticeOpen(Game* game)
+{
+	if (!g_baseLossNotice) return false;
+	const std::list<State*>& states = game->getStates();
+	return std::find(states.begin(), states.end(), g_baseLossNotice) != states.end();
+}
 
 // Per-machine monotonic command sequence stamp (protocol `seq`).
 std::atomic<int> g_seqCounter{0};
@@ -2320,10 +2329,12 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
 		: "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE";
 	auto* itf = game->getMod()->getInterface("geoscape");
-	game->pushState(new ErrorMessageState(
+	ErrorMessageState* notice = new ErrorMessageState(
 		game->getLanguage()->getString(msgKey).arg(name),
 		game->getScreen()->getPalette(),
-		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color));
+		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color);
+	game->pushState(notice);
+	g_baseLossNotice = notice; // an ending that arrives while it is open waits for its close
 }
 
 // ---- Host simulation-result commands --------------------------------
@@ -6005,6 +6016,19 @@ void update(Game* game)
 {
 	if (!game) return;
 
+	// Replica: the base-loss notice closed. An ending that waited for it plays now. The host plays its own,
+	// so this machine sends no cutscene back.
+	if (g_baseLossNotice && !baseLossNoticeOpen(game))
+	{
+		g_baseLossNotice = nullptr;
+		if (!g_endingAfterNotice.empty() && game->getSavedGame() && game->getCoopMod())
+		{
+			game->getCoopMod()->allow_cutscene = false;
+			game->pushState(new CutsceneState(g_endingAfterNotice));
+		}
+		g_endingAfterNotice.clear();
+	}
+
 	// 0) Replica: a restream's world was adopted (or its hold timed out). Hand the
 	// results that arrived after its mark to the normal receive path, in arrival
 	// order, ahead of the apply drain below.
@@ -6095,6 +6119,18 @@ void update(Game* game)
 		}
 		coop->sharedResyncStream();
 	}
+}
+
+bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
+{
+	if (!game || !game->getSavedGame() || connectionTCP::getServerOwner()
+		|| !game->getSavedGame()->pvpOneWorldAlienPeer())
+		return false;
+	update(game); // the results the host sent before this ending first, in wire order
+	if (!baseLossNoticeOpen(game))
+		return false;
+	g_endingAfterNotice = cutsceneId;
+	return true;
 }
 
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
