@@ -286,6 +286,7 @@
 #include "../Interface/DisableableComboBox.h"
 #include "../Interface/Text.h"
 #include "../Interface/TextList.h" // the debrief_state probe reads the DebriefingState lists
+#include "../Geoscape/BaseDefenseState.h" // the base_defense_view probe
 #include "../Interface/TextButton.h"
 #include "../Menu/OptionsAdvancedState.h" // the `advanced` view of synced_options_state
 #include "../Interface/BattlescapeButton.h" // map_tile_click_pos special-action buttons
@@ -14175,6 +14176,8 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeBaseDefense20(cmd, req, resp))
+		return true;
 	if (executeHostAliensBattle19(cmd, req, resp))
 		return true;
 	if (executeAlienScreens17(cmd, req, resp))
@@ -14581,6 +14584,56 @@ bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::V
 		}
 	}
 	resp["error"] = "no mission site id";
+	return true;
+}
+
+/**
+ * The base-defence window probe. base_defense_view is a pure read on any machine: the last BaseDefenseState on the
+ * stack ("found"; "top" when it is the top state), each of its TextButtons as caption -> visible ("buttons"), the text
+ * of each visible Text ("texts", in surface order) and the rows of its list, each row the text of its cells ("rows").
+ * Same C1061 reason as the dispatchers above. executeSides15 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeBaseDefense20(const std::string& cmd, const Json::Value& /*req*/, Json::Value& resp)
+{
+	if (cmd != "base_defense_view")
+		return false;
+	BaseDefenseState* bds = nullptr;
+	for (State* s : _game->getStates())
+	{
+		if (auto* found = dynamic_cast<BaseDefenseState*>(s))
+			bds = found;
+	}
+	resp["found"] = bds != nullptr;
+	resp["top"] = bds != nullptr && !_game->getStates().empty() && _game->getStates().back() == bds;
+	resp["ok"] = true;
+	if (!bds)
+		return true;
+	Json::Value buttons(Json::objectValue), texts(Json::arrayValue), rows(Json::arrayValue);
+	for (Surface* s : bds->getSurfaces())
+	{
+		if (!s)
+			continue;
+		if (auto* tb = dynamic_cast<TextButton*>(s))
+			buttons[tb->getText()] = tb->getVisible();
+		else if (auto* tx = dynamic_cast<Text*>(s))
+		{
+			if (tx->getVisible())
+				texts.append(tx->getText());
+		}
+		else if (auto* tl = dynamic_cast<TextList*>(s))
+		{
+			for (size_t r = 0; r < tl->getTexts(); ++r)
+			{
+				Json::Value row(Json::arrayValue);
+				for (size_t c = 0; c < tl->getCellCount(r); ++c)
+					row.append(tl->getCellText(r, c));
+				rows.append(row);
+			}
+		}
+	}
+	resp["buttons"] = buttons;
+	resp["texts"] = texts;
+	resp["rows"] = rows;
 	return true;
 }
 

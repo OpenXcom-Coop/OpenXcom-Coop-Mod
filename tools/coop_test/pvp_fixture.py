@@ -340,3 +340,82 @@ def open_graphs(gc):
         assert time.time() - t0 < 5, f"no GraphsState on top within 5 s ({_states(gc)})"
         time.sleep(0.05)
     return round(time.time() - t0, 2)
+
+
+# ---- base defence on the host's one world -----------------------------------
+
+BASE_DEFENSE_ARRIVAL = ("BaseDefenseState", "CraftErrorState", "BriefingState")
+
+
+def _base_of(gc, name):
+    return next((b for b in gc.ok({"cmd": "geo_state"}).get("bases") or [] if b.get("name") == name), None)
+
+
+def _base_index(gc, name):
+    for i, b in enumerate(gc.ok({"cmd": "geo_state"}).get("bases") or []):
+        if b.get("name") == name:
+            return i
+    return -1
+
+
+def _facility_index(gc, base, ftype, x, y):
+    b = _base_of(gc, base) or {}
+    return next((i for i, f in enumerate(b.get("facilities") or [])
+                 if f.get("type") == ftype and f.get("x") == x and f.get("y") == y), None)
+
+
+def stage_base_defense(host, client, alien_player, ufo_type, facilities, base="XcomBase", arrive_s=10):
+    """A UFO that reaches the defended X-COM base in a PvP campaign on the host's one world.
+
+    alien_player: 'host' (the client plays X-COM) or 'client' (the host plays X-COM), as in start_pvp_campaign.
+    facilities: [(type, x, y), ...], built in order by the X-COM player's machine.
+    1. Both clocks at speed index 0 (geo.slow_clock).
+    2. Each facility: the X-COM machine's fac_build at (x, y) answers ok and both machines' geo_state list it at (x, y)
+       within 8 s; then set_facility_build_time 0 on both (each machine's own base and facility index).
+    3. Plain popups drained on both.
+    4. The host's spawn_base_assault of ufo_type at the base, then both clocks at speed index 1. As soon as either stack
+       shows BaseDefenseState, CraftErrorState or BriefingState, both clocks go to speed index 0 (it works under a
+       popup).
+    Returns {"xcom", "alien" (the machines), "arrive s" (speed 1 to the first such screen), "ufo" (the UFO's co-op id),
+    "host stack", "client stack"}. Raises AssertionError with both stacks when the host shows no BaseDefenseState
+    within arrive_s seconds of speed 1."""
+    xcom = client if alien_player == "host" else host
+    alien = host if alien_player == "host" else client
+    geo.slow_clock(host, client)
+    for ftype, fx, fy in facilities:
+        r = xcom.cmd({"cmd": "fac_build", "facility": ftype, "x": fx, "y": fy, "base": base})
+        assert r.get("ok"), f"{xcom.name} fac_build {ftype} at ({fx}, {fy}): {r}"
+        assert _wait(lambda: _facility_index(host, base, ftype, fx, fy) is not None
+                     and _facility_index(client, base, ftype, fx, fy) is not None, 8), \
+            f"{ftype} at ({fx}, {fy}) not on both machines' {base} within 8 s"
+        for gc in (client, host):
+            r = gc.cmd({"cmd": "set_facility_build_time", "baseId": _base_index(gc, base),
+                        "index": _facility_index(gc, base, ftype, fx, fy), "time": 0})
+            assert r.get("ok") and r.get("buildTime") == 0, f"{gc.name} set_facility_build_time {ftype}: {r}"
+    for gc in (host, client):
+        geo.drain_popups(gc)
+    r = host.cmd({"cmd": "spawn_base_assault", "base": base, "type": ufo_type})
+    assert r.get("ok"), f"host spawn_base_assault {ufo_type}: {r}"
+    ufo = next((u for u in host.ok({"cmd": "geo_state"}).get("ufos") or [] if u.get("id") == r.get("ufo_id")), None)
+    assert ufo and ufo.get("coopId"), f"no co-op id for the host's UFO {r.get('ufo_id')}: {ufo}"
+    for gc in (host, client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 1})
+    t0 = time.time()
+    arrive = None
+    hs, cs = [], []
+    while time.time() - t0 < arrive_s:
+        hs, cs = _states(host), _states(client)
+        if arrive is None and any(n in s for s in hs + cs for n in BASE_DEFENSE_ARRIVAL):
+            arrive = round(time.time() - t0, 2)
+            for gc in (host, client):
+                gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+        if any("BaseDefenseState" in s for s in hs):
+            break
+        time.sleep(0.02)
+    if arrive is None:
+        for gc in (host, client):
+            gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    assert any("BaseDefenseState" in s for s in hs), \
+        f"no BaseDefenseState on the host within {arrive_s} s of speed 1 (host {hs}, client {cs})"
+    return {"xcom": xcom, "alien": alien, "arrive s": arrive, "ufo": ufo["coopId"], "host stack": hs,
+            "client stack": cs}
