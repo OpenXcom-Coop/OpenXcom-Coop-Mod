@@ -56,7 +56,11 @@ Ironman campaign (key 53352; the ironman alien-host test's campaign start, IRONM
     host_ironman_pause   (host) its pause menu on its turn reads SAVE AND ABANDON GAME
     host_offline_ironman (host) with no Host role (its ironman save loaded before hosting) its pause menu still reads
                          SAVE AND ABANDON GAME
-ROSIGMA campaign (only with OXC_ROSIGMA_MOD set; otherwise the row is not run and the run says so):
+ROSIGMA campaign (only with OXC_ROSIGMA_MOD set; otherwise the row is not run and the run says so): the campaign start's
+  steps up to the host's RESUME, then every window on both machines closed until both globes are clean (the X-COM
+  player's month-zero articles included). ROSIGMA's start base has no transport and no soldiers: the host gets a
+  STR_SKYRANGER and two STR_SOLDIER at XcomBase when it has none, and the client's force_resync streams the host's world
+  to it.
   after_event: a landing at a STR_PDF_ASSAULT_SITE mission site (mission STR_SUPPORT_PDF_ASSAULT, its success event
     STR_PDFSUPPORTREWARD at 100 %), the battle won, both OKs, both machines worked down to the globe.
     event_on_xcom   GeoscapeEventState pushed on the client and never on the host (a record, not a bar)
@@ -103,6 +107,9 @@ LEAVE_ALONE = ("SaveGameState", "LoadGameState", "CoopState", "BattlescapeState"
 IRON_SAVE = IB.NAME + ".sav"
 MOD_SITE = {"mission": "STR_SUPPORT_PDF_ASSAULT", "deployment": "STR_PDF_ASSAULT_SITE", "race": "STR_SECTOID",
             "hours": 240}
+# the soldier type ROSIGMA's start event hires; the player id of XcomBase's soldiers
+MOD_SOLDIER, MOD_PLAYER = "STR_SOLDIER", 1
+MOD_STAGING = {}
 W, CONV, BOTH_IN_S, SIDE_S, PEDIA_S, DEBRIEF_S, ADOPT_S, PAGE_S = 6.0, 30, 60, 60, 5, 60, 30, 20
 HOST_GEO_S, STEADY_S, WALK_S, SALE_S, CLEAN_S, MENU_S, LOAD_S, MOD_CONNECT_S = 30, 1.0, 40, 10, 20, 10, 20, 300
 ROWS = {
@@ -604,8 +611,24 @@ def row_ironman(row, host, client, ctx):
 
 
 # ---------------------------------------------------------------- ROSIGMA campaign
+def kill_converted(host, client, passes=5):
+    """ROSIGMA aliens that turn into another unit when they die: kill_units_real again on every live alien until none
+    is left (<= passes). Returns each pass's aliens and the aliens still alive."""
+    out = []
+    for _ in range(passes):
+        aliens = live_aliens(host)
+        if not aliens:
+            break
+        r = q(host, "battle_action", action="kill_units_real", units=aliens)
+        boxes = close_host_boxes(host, 10)
+        safe(lambda: BES.chain_settled(host, client, want_live=0, timeout=30), None)
+        out.append({"aliens": aliens, "resp": {k: r.get(k) for k in ("ok", "error")}, "boxes": boxes})
+    return {"passes": out, "live": live_aliens(host)}
+
+
 def row_after_event(row, host, client, ctx):
     x = ctx["x"]
+    row.ev["staging"] = dict(MOD_STAGING)
     cur = {"host": log_mark(host), "client": log_mark(client)}
     keep = PF.LANDING_SITE
     PF.LANDING_SITE = MOD_SITE
@@ -623,6 +646,7 @@ def row_after_event(row, host, client, ctx):
         capture("after_event entry", host, client)
         return row.block(ROWS["after_event"], f"the battle did not start: {spine}")
     row.ev["kill"] = kill_aliens(host, client)
+    row.ev["killAgain"] = kill_converted(host, client)
     if not to_debriefing(host, client):
         capture("after_event debriefing", host, client)
         return row.block(ROWS["after_event"], f"no host DebriefingState within {DEBRIEF_S} s")
@@ -659,15 +683,54 @@ def bring_up_iron(host, client):
     return check_sides(host, client, q(host, "get_coop").get("gamemode"))
 
 
+def give_mod_force(host, client, rec):
+    """A STR_SKYRANGER and two STR_SOLDIER into the host's XcomBase when it has none, then the client's force_resync
+    (done: its resync no longer pending, both tops GeoscapeState, the craft and the soldiers in the client's
+    XcomBase, <= CONV). Raises on a miss."""
+    hb = next((b for b in q(host, "geo_state").get("bases") or [] if b.get("name") == BASE), None)
+    if not hb:
+        raise RuntimeError(f"no {BASE} on the host")
+    rec["before"] = {"crafts": [c.get("type") for c in hb.get("crafts") or []],
+                     "soldiers": len(PF._soldiers_in(host, BASE))}
+    if not any("SKYRANGER" in (c.get("type") or "") for c in hb.get("crafts") or []):
+        rec["craft"] = q(host, "spawn_craft", base=BASE, type=SKYR, weapon="STR_NONE")
+    n = rec["before"]["soldiers"]
+    if n < 2:
+        rec["soldiers"] = q(host, "spawn_soldier", base=BASE, type=MOD_SOLDIER, owner=MOD_PLAYER, count=2 - n)
+
+    def ready():
+        xb = x_base(client) or {}
+        return (any("SKYRANGER" in (c.get("type") or "") for c in xb.get("crafts") or [])
+                and len(PF._soldiers_in(client, BASE)) >= 2)
+    r0 = q(client, "shared_resync_stats")
+    rec["resync"] = q(client, "force_resync")
+    done, secs = wait(lambda: q(client, "shared_resync_stats").get("pending") is False
+                      and (q(client, "shared_resync_stats").get("requests") or 0) > (r0.get("requests") or 0)
+                      and top(host) == "GeoscapeState" and top(client) == "GeoscapeState" and ready(), CONV, 0.25)
+    rec.update(done=done, secs=secs, stats=[r0, q(client, "shared_resync_stats")],
+               client={"crafts": [c.get("type") for c in (x_base(client) or {}).get("crafts") or []],
+                       "soldiers": len(PF._soldiers_in(client, BASE))})
+    if not done:
+        raise RuntimeError(f"the client's {BASE} has no Skyranger and two soldiers {CONV} s after its force_resync: {rec}")
+
+
 def bring_up_mod(host, client):
     for gc in (host, client):
         gc.spawn()
         gc.connect(timeout=MOD_CONNECT_S)
-    gm = PF.start_pvp_campaign(host, client, KEY_MOD, alien_player="host")
+    steps = PF.start_pvp_campaign_steps(host, client, KEY_MOD, alien_player="host")
+    for want in ("started", "named", "resumed"):
+        got = next(steps)
+        if got != want:
+            raise RuntimeError(f"campaign start step {got!r} (want {want!r})")
     from test_pvp_host_aliens_rosigma import settle
-    settle(host, client)
+    seen, done, secs = settle(host, client)
+    MOD_STAGING.update(windows=seen, settled=done, settleS=secs)
+    if not done:
+        raise RuntimeError(f"no clean globe on both machines {secs} s after the host's RESUME (windows {seen[-8:]})")
     geo.slow_clock(host, client)
-    return check_sides(host, client, gm)
+    give_mod_force(host, client, MOD_STAGING.setdefault("force", {}))
+    return check_sides(host, client, q(host, "get_coop").get("gamemode"))
 
 
 def check_sides(host, client, gm):
