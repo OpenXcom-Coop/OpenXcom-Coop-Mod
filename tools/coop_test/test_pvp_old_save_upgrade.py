@@ -11,7 +11,8 @@ never touches the original, and the upgraded file loads on the host.
   base reached the host becomes the host's new-game world without bases at month -1.
 
 ONE host instance (dir pvp_old_upgrade_host); the resume rows add a client (dir pvp_old_upgrade_client) and the lobby
-(key 53243). First commands: pvp_one_world {gamemode 2, on true} and
+(key 53243); the two alien-host resume rows each start a new X-COM client (dirs pvp_old_upgrade_xcom_client_geo and
+pvp_old_upgrade_xcom_client_start; keys 53348 and 53349). First commands: pvp_one_world {gamemode 2, on true} and
 {gamemode 3, on true}, read back from coop_sides (oneWorldHostPlaysXcom true, oneWorldHostPlaysAliens true). Saves
 folder (xcom1/):
   pvp_xcom_host_geoscape.sav          host plays X-COM, this build's host save at the Geoscape: schema 2, the alien
@@ -116,6 +117,23 @@ EVIDENCE.
                           (name, coopBaseId) == the host's, each owned by the first roster name; world checksums equal
   xcom_host_geo_save      the host's save_game after the resume: saveSchema 4, no coopClientSaves, every base's
                           ownerplayername the first roster name, coop_gamemode 2
+  alien_host_geo_resume   disconnect_to_menu; the host menu-loads the upgraded alien-host Geoscape save (the X-COM
+                          base merged, month -1), the real host window, a new client joins under the file's second
+                          roster name, RESUME, the host presses RESUME on its wait dialog: both on GeoscapeState;
+                          coop_sides game mode 3 and one world on both, the host plays the aliens; host monthsPassed 0,
+                          month zero ran once in the host process during the resume and never in the client's; the
+                          client is a replica (campaignReplica) whose bases (name, coopBaseId, owner) == the host's,
+                          each owned by the second roster name; no AlienHQ on either machine; the host's save_game
+                          then writes saveSchema 4, no coopClientSaves, every base's ownerplayername the second roster
+                          name, coop_gamemode 3
+  alien_host_start_resume disconnect_to_menu; the host menu-loads the upgraded alien-host start save (no base, month
+                          -1), the real host window, a new client joins, RESUME: the client's top is BuildNewBaseState
+                          with no world loaded before it; the host's top is the base wait dialog (60) with RESUME
+                          hidden and no base in its world; the client places its base, the host presses RESUME: one
+                          base in the host's world, owned by the second roster name, the same on the client, which is
+                          a replica (campaignReplica); host
+                          monthsPassed 0, month zero ran once in the host process after the placement and never in
+                          the client's
   common                  0 new crash files; the host (and the client) alive; every placed file's sha256 unchanged;
                           every other file in the saves folder ends in _upgraded.sav, or is the resumed campaign's save
                           or the host window's settings; both one-world switches read back on
@@ -124,7 +142,10 @@ alien_host_borrow_file, alien_host_start_file, alien_host_ironman_file, alien_ho
 alien_host_loads. With it: 18/18. The resume cells need the upgraded Geoscape save and the one world where the host
 plays X-COM: without the upgrade they FAIL "no upgraded file"; with game mode 2's one-world switch off on the client,
 xcom_host_geo_resume FAILs (the client is not on one world and its world checksum differs); with it off on the host
-at the save, xcom_host_geo_save FAILs (saveSchema 2). 20/20 in all.
+at the save, xcom_host_geo_save FAILs (saveSchema 2). The alien-host resume cells need the one world where the host
+plays the aliens: with game mode 3's one-world switch off on the new client, alien_host_geo_resume FAILs (the client
+is not on one world and is no replica) and alien_host_start_resume FAILs (the client is no replica after BEGIN).
+22/22 in all.
 
 One EVIDENCE line per row, one PASS / FAIL line per cell; every row runs after a failure. A boot miss prints ONE
 CAPTURE line and FAILs every cell "boot". ONE run is the result, no skip path; exit 0 only when every cell passes,
@@ -151,6 +172,7 @@ from harness import GameClient, make_user_dir, cpu_load  # noqa: E402
 import session  # noqa: E402
 import synth  # noqa: E402
 import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers: capture, stack, crash_set, wait, alive)
+import test_pvp_host_aliens_start as HA  # noqa: E402  (start helpers: place_base, press_through, dialog, pushes)
 import test_old_battle_resume as OB  # noqa: E402  (CONVERT, CONVERT_RE, REFUSAL)
 from test_old_pvp_battle_resume import GM2_CONVERT  # noqa: E402
 
@@ -188,13 +210,16 @@ TARGET_KINDS = {"ufo": ("ufos", "coopUfoId", "coopDestUfoId"),
 CLIENT_TAG = "pvp_old_upgrade_client"
 KEY = "53243"
 RESUMED = "pvp_xcom_host_resumed.sav"
+A_RESUMED = "pvp_alien_host_resumed.sav"
+A_CLIENT_TAGS = {"geo": "pvp_old_upgrade_xcom_client_geo", "start": "pvp_old_upgrade_xcom_client_start"}
+A_KEYS = {"geo": "53348", "start": "53349"}
 HOST_SETTINGS = "host_address.json"  # the host window keeps its last server, port and password in the saves folder
 LOAD_S, LOG_S, MENU_S, RESUME_S, CHECKSUM_S, SAVE_S = 30, 10, 30, 120, 10, 30
 CELLS = ["xcom_host_detect", "xcom_host_geo_file", "xcom_host_battle_file", "xcom_host_synth_file",
          "xcom_host_stamp_guard", "alien_host_old_battle", "xcom_host_loads", "xcom_host_battle_loads",
          "alien_host_detect", "alien_host_geo_file", "alien_host_borrow_file", "alien_host_start_file",
          "alien_host_ironman_file", "alien_host_refused", "upgrade_summary", "alien_host_loads", "two_world_summary",
-         "xcom_host_geo_resume", "xcom_host_geo_save", "common"]
+         "xcom_host_geo_resume", "xcom_host_geo_save", "alien_host_geo_resume", "alien_host_start_resume", "common"]
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 stack, top, crash_set, wait, alive = RR.stack, RR.top, RR.crash_set, RR.wait, RR.alive
 
@@ -1018,6 +1043,214 @@ def row_geo_save(x, ev):
          f"the resumed campaign's save: schema 4, no embedded world, every base owned by {owner}, game mode 2")
 
 
+def alien_roster(path):
+    """The upgraded alien-host file's roster (host name, X-COM player's name), or None unless it holds two unique
+    names."""
+    h, _ = read_save(path)
+    roster = h.get("coopPlayers") or []
+    return roster if len(roster) == 2 and all(roster) and roster[0] != roster[1] else None
+
+
+def month_zero_counts(host, client):
+    return {"host": HA.month_zero_runs(host), "client": HA.month_zero_runs(client)}
+
+
+def alien_resume(x, up, roster, kind, ev):
+    """The host back at its main menu, a new X-COM client process, the host's menu load of up, the real host window,
+    the client's join under the file's second roster name, the real RESUME button. Returns (client, the client's log
+    mark taken before the join). Raises on a step past its bound."""
+    host = x["host"]
+    old = x.get("client")
+    if old is not None:
+        try:
+            old.shutdown(expected_returncodes=(0, 1, -9, 9, 15, None))
+        except Exception as e:  # noqa: BLE001
+            ev["oldClient"] = f"{type(e).__name__}: {str(e)[:200]}"
+    x["client"] = client = GameClient("client", None, make_user_dir(A_CLIENT_TAGS[kind]))
+    client.spawn()
+    client.connect()
+    ev["runsBefore"] = month_zero_counts(host, client)
+    host.ok({"cmd": "load_save_menu", "file": up})
+    x["loaded"] = True
+    host.wait_for("host window (resume)", lambda: "HostMenu" in stack(host) or None, timeout=LOAD_S)
+    host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": A_KEYS[kind], "player": roster[0]})
+    host.wait_for("resume lobby", lambda: "LobbyMenu" in stack(host) or None)
+    ev["lobbyMode"] = host.cmd({"cmd": "lobby_state"}).get("lobbyMode")
+    mark = HA.log_mark(client)
+    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": A_KEYS[kind], "player": roster[1]})
+    client.wait_for("client resume lobby", lambda: "LobbyMenu" in stack(client) or None, timeout=60)
+
+    def roster_ready():
+        HA.close_profiles(host, client)
+        ls = host.cmd({"cmd": "lobby_state"})
+        return ls if (ls.get("hostRowName", "").strip() and ls.get("clientRowName", "").strip()) else None
+    host.wait_for("resume lobby roster", roster_ready, timeout=30)
+    session.resume_campaign_via_button(host, roster[1])
+    return client, mark
+
+
+def alien_resume_ready(x, src, ev):
+    """(upgraded file name, roster, blocked reason): the upgraded file of src exists, holds two unique names, and the
+    host is back at its main menu."""
+    up = upgraded_name(src)
+    path = os.path.join(x["dir"], up)
+    if not os.path.exists(path):
+        return up, None, f"no upgraded file {up}"
+    roster = alien_roster(path)
+    ev["roster"] = roster
+    if roster is None:
+        return up, None, f"{up} holds no roster of two unique names"
+    bad = to_menu(x, ev, "menu")
+    return up, roster, (bad[0] if bad else None)
+
+
+def row_alien_geo_resume(x, ev):
+    name = "alien_host_geo_resume"
+    host, d = x["host"], x["dir"]
+    up, roster, why = alien_resume_ready(x, A_GEO, ev)
+    if why:
+        cell(name, False, f"blocked: {why}")
+        return
+    owner = roster[1]
+    try:
+        client, _ = alien_resume(x, up, roster, "geo", ev)
+
+        def acked():
+            HA.close_profiles(host, client)
+            return host.cmd({"cmd": "get_coop"}).get("resumeAck") or None
+        _, ack_s = HA.wait(acked, RESUME_S, 0.25)
+        codes, done, ps = HA.press_through(host, client)
+        both, s = HA.wait(lambda: top(host) == "GeoscapeState" and top(client) == "GeoscapeState", RESUME_S, 0.1)
+        ev["resume"] = {"ackS": ack_s, "pressed": codes, "pressDone": done, "pressS": ps, "geoscapeS": s,
+                        "host": stack(host), "client": stack(client)}
+    except Exception as e:  # noqa: BLE001
+        err = f"{type(e).__name__}: {str(e)[:300]}"
+        ev["capture"] = RR.capture(err, host, x.get("client"))
+        cell(name, False, f"resume: {err}")
+        return
+    hs, cs = HA.side(host), HA.side(client)
+    sides = {"host": host.cmd({"cmd": "coop_sides"}), "client": client.cmd({"cmd": "coop_sides"})}
+    hb, cb = base_ids(host), base_ids(client)
+    runs, r0 = month_zero_counts(host, client), ev["runsBefore"]
+    hr = runs["host"] - r0["host"] if isinstance(runs["host"], int) and isinstance(r0["host"], int) else None
+    ev.update(sides={nm: {k: sd.get(k) for k in ("gamemode", "oneWorld", "playsAliens")} for nm, sd in sides.items()},
+              bases={"host": hb, "client": cb}, runs=runs, monthsPassed=[hs["monthsPassed"], cs["monthsPassed"]],
+              replica=cs["campaignReplica"])
+    bad = [f"{nm} top {t!r} (want GeoscapeState)" for nm, t in (("host", top(host)), ("client", top(client)))
+           if t != "GeoscapeState"]
+    for nm, plays in (("host", True), ("client", False)):
+        sd = sides[nm]
+        bad += [] if sd.get("gamemode") == 3 and sd.get("oneWorld") is True and sd.get("playsAliens") is plays else \
+            [f"{nm} coop_sides gamemode {sd.get('gamemode')!r} oneWorld {sd.get('oneWorld')!r} playsAliens "
+             f"{sd.get('playsAliens')!r} (want 3, true, {plays})"]
+    bad += [] if hs["monthsPassed"] == 0 else [f"host monthsPassed {hs['monthsPassed']!r} (want 0)"]
+    bad += [] if hr == 1 else [f"the host ran month zero {hr!r} time(s) in the resume (want 1; runs {r0} -> {runs})"]
+    bad += [] if runs["client"] == 0 else [f"the client ran month zero {runs['client']!r} time(s) (want 0)"]
+    bad += [] if cs["campaignReplica"] is True else [f"client campaignReplica {cs['campaignReplica']!r} (want true)"]
+    bad += [] if hb and all(o == owner for _, _, o in hb) else [f"host bases {hb} (want at least one, each owned "
+                                                               f"by {owner!r})"]
+    bad += [] if cb == hb else [f"client bases (name, coopBaseId, owner) {cb} != host bases {hb}"]
+    bad += [f"{STAND_IN_BASE} on the {nm}" for nm, bl in (("host", hb), ("client", cb))
+            if any(b[0] == STAND_IN_BASE for b in bl)]
+    saved = "not saved: the host is not on the Geoscape"
+    if top(host) == "GeoscapeState":
+        path = os.path.join(d, A_RESUMED)
+        ev["coopSessionS"] = session.wait_coop_session(host)
+        host.ok({"cmd": "save_game", "file": A_RESUMED})
+        x["resumeFiles"].add(A_RESUMED)
+        ok, ws = HA.wait(lambda: os.path.exists(path), SAVE_S, 0.1)
+        if ok:
+            time.sleep(0.2)
+            h, b = read_save(path)
+            owners = [(bb.get("name"), bb.get("ownerplayername")) for bb in b.get("bases") or []]
+            ev["save"] = {"writtenS": ws, "saveSchema": h.get("saveSchema"), "coop_gamemode": b.get("coop_gamemode"),
+                          "embedded": len(b.get("coopClientSaves") or []), "owners": owners}
+            bad += [] if h.get("saveSchema") == 4 else [f"save saveSchema {h.get('saveSchema')!r} (want 4)"]
+            bad += [f"save embeds {len(b.get('coopClientSaves') or [])} player world(s) (coopClientSaves)"] \
+                if "coopClientSaves" in b else []
+            bad += [] if owners and all(o == owner for _, o in owners) else \
+                [f"save base owners {owners} (want each {owner!r})"]
+            bad += [] if b.get("coop_gamemode") == 3 else [f"save coop_gamemode {b.get('coop_gamemode')!r} (want 3)"]
+            saved = f"{A_RESUMED}: schema 4, no embedded world, bases {owners}, game mode 3"
+        else:
+            bad.append(f"{A_RESUMED} not written within {SAVE_S} s (host {stack(host)})")
+    else:
+        bad.append(saved)
+    cell(name, not bad, "; ".join(bad) or
+         f"both on the Geoscape {s} s after RESUME (pressed {codes}); the host plays the aliens on one world at month "
+         f"0, month zero ran {hr} time on the host and {runs['client']} on the client; the client a replica holding "
+         f"exactly the host's bases {hb}, no {STAND_IN_BASE}; {saved}")
+
+
+def row_alien_start_resume(x, ev):
+    name = "alien_host_start_resume"
+    host = x["host"]
+    src = A_START if x["haveStart"] else A_START_SYNTH
+    ev["source"] = src
+    up, roster, why = alien_resume_ready(x, src, ev)
+    if why:
+        cell(name, False, f"blocked: {why}")
+        return
+    owner = roster[1]
+    try:
+        client, mark = alien_resume(x, up, roster, "start", ev)
+    except Exception as e:  # noqa: BLE001
+        err = f"{type(e).__name__}: {str(e)[:300]}"
+        ev["capture"] = RR.capture(err, host, x.get("client"))
+        cell(name, False, f"resume: {err}")
+        return
+
+    def settled():
+        HA.close_profiles(host, client)
+        t = top(client)
+        return t if t in ("BuildNewBaseState", "GeoscapeState") or (
+            t == "CoopState" and HA.dialog(client).get("code") == HA.CLIENT_HOLD) else None
+    t, s = HA.wait(settled, RESUME_S, 0.25)
+    cp = HA.pushes(client, mark)
+    hd, hst, hb0 = HA.dialog(host), stack(host), base_ids(host)
+    before = cp[:cp.index("BuildNewBaseState")] if "BuildNewBaseState" in cp else cp
+    ev["afterResume"] = {"clientTop": t, "s": s, "clientPushes": cp[-20:], "hostStack": hst, "hostDialog": hd,
+                         "hostBases": hb0}
+    bad = [] if t == "BuildNewBaseState" else [f"client top {t!r} within {RESUME_S} s ({stack(client)})"]
+    bad += ["the client loaded a world first (LoadGameState)"] if "LoadGameState" in before else []
+    bad += [] if hst[-1:] == ["CoopState"] and hd.get("code") == HA.WAIT_BASES and hd.get("backVisible") is False \
+        else [f"host top {hst[-1:]} dialog {hd} (want the {HA.WAIT_BASES}, RESUME hidden)"]
+    bad += [f"host holds bases {hb0} before the placement (want none)"] if hb0 else []
+    if t != "BuildNewBaseState":
+        cell(name, False, "; ".join(bad))
+        return
+    HA.place_base(client)
+
+    def merged():
+        hb, dd = base_ids(host), HA.dialog(host)
+        return {"bases": hb, "dialog": dd} if (len(hb) == 1 and hb[0][2] == owner and dd.get("code") == HA.WAIT_BASES
+                                               and dd.get("backVisible") is True) else None
+    m, ms = HA.wait(merged, HA.MERGE_S, 0.25)
+    codes, done, ps = HA.press_through(host, client)
+    geo_up, gs = HA.wait(lambda: top(client) == "GeoscapeState", HA.GEO_S)
+    hs, cs = HA.side(host), HA.side(client)
+    hb, cb = base_ids(host), base_ids(client)
+    runs, r0 = month_zero_counts(host, client), ev["runsBefore"]
+    hr = runs["host"] - r0["host"] if isinstance(runs["host"], int) and isinstance(r0["host"], int) else None
+    ev.update(merged=m, mergedS=ms, pressed=codes, pressDone=done, pressS=ps, clientGeoS=gs,
+              bases={"host": hb, "client": cb}, runs=runs, monthsPassed=[hs["monthsPassed"], cs["monthsPassed"]],
+              replica=cs["campaignReplica"])
+    bad += [] if m else [f"the host never held the client's one base owned by {owner!r} with the "
+                         f"{HA.WAIT_BASES} ready within {HA.MERGE_S} s (bases {base_ids(host)}, dialog {HA.dialog(host)})"]
+    bad += [] if done and geo_up else [f"press through {codes} done {done}; client top {top(client)!r}"]
+    bad += [] if len(hb) == 1 and hb[0][2] == owner else [f"host bases {hb} after BEGIN (want one, owned by {owner!r})"]
+    bad += [] if cb == hb else [f"client bases (name, coopBaseId, owner) {cb} != host bases {hb}"]
+    bad += [] if cs["campaignReplica"] is True else [f"client campaignReplica {cs['campaignReplica']!r} (want true)"]
+    bad += [] if hs["monthsPassed"] == 0 else [f"host monthsPassed {hs['monthsPassed']!r} (want 0)"]
+    bad += [] if hr == 1 else [f"the host ran month zero {hr!r} time(s) after BEGIN (want 1; runs {r0} -> {runs})"]
+    bad += [] if runs["client"] == 0 else [f"the client ran month zero {runs['client']!r} time(s) (want 0)"]
+    cell(name, not bad, "; ".join(bad) or
+         f"{up}: client on BuildNewBaseState {s} s after RESUME with no world loaded first; host in the "
+         f"{HA.WAIT_BASES}, not ready, no base; after the placement and BEGIN (pressed {codes}) the host holds one "
+         f"base {hb}, the client, a replica, the same; month 0, month zero ran {hr} time on the host and "
+         f"{runs['client']} on the client")
+
+
 def row_common(x, ev):
     host, d = x["host"], x["dir"]
     crashes = sorted(crash_set() - x["crash0"])
@@ -1047,6 +1280,7 @@ ROWS = [("detect", row_detect), ("geo_file", row_geo_file), ("battle_file", row_
         ("alien_start_file", row_alien_start_file), ("alien_ironman_file", row_alien_ironman_file),
         ("alien_refused", row_alien_refused), ("summary", row_summary), ("alien_loads", row_alien_loads),
         ("two_world", row_two_world), ("geo_resume", row_geo_resume), ("geo_save", row_geo_save),
+        ("alien_geo_resume", row_alien_geo_resume), ("alien_start_resume", row_alien_start_resume),
         ("common", row_common)]
 ROW_CELL = dict(zip([r for r, _ in ROWS], CELLS))
 
