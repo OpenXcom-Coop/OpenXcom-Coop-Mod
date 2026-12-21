@@ -2,10 +2,9 @@
 short bounded time; a rename that still fails shows vanilla's save error on the machine whose save failed, and the save
 stays in <name>.bak. Vanilla single-player saves are unchanged. Two co-op save paths, three rows each, one fresh boot
 pair per row:
-  deferred_* = the deferred host save (connectionTCP::writePendingHostSave): a PvP campaign host quick save on the
-      geoscape (gm3, the host on the Alien team; save_game_ui quick: SaveGameState arms it, CoopState 54 "Saving...",
-      the partner's world lands, MAP_RESULT_SAVE_PROGRESS writes; a Shared or Separate campaign has one world and its
-      host saves at once);
+  geoscape_* = a campaign host's quick save on the geoscape: a PvP campaign where the host plays the aliens (gm3) on
+      the host's one world (save_game_ui quick: SaveGameState writes at once, as every campaign host saves, with no
+      co-op wait window on either machine);
   battle_* = SaveGameState's own write in co-op: a skirmish host's mid-battle quick save (save_game_ui quick_battle, the
       F5 key's path).
   *_no_lock (control); *_short_lock: a helper process (this file's HELPER, started and killed by the row) holds <name>
@@ -17,9 +16,9 @@ The folder is read only by name listing + os.scandir's cached DirEntry.stat (no 
 the rename). B = the host and client stacks and the host's save folder, read after the placeholder and before the
 trigger.
 Cells (each named <row>_<check>):
-  save_done GUARD (the trigger ok; deferred: armDeferredSave +1 since B; battle: armDeferredSave +0; the save done
-  within W_SAVE: deferred clearDeferredSave +1 and no CoopState on the host stack, battle no SaveGameState and
-  battle_state.coopSavePending false; short and long lock: the helper HELD before the trigger); lock_held GUARD (short
+  save_done GUARD (the trigger ok; the save done within W_SAVE: geoscape SaveGameState pushed and popped once since the
+  trigger (the host log's [coop-ui] lines) and neither SaveGameState nor CoopState on the host stack, battle no
+  SaveGameState and battle_state.coopSavePending false; short and long lock: the helper HELD before the trigger); lock_held GUARD (short
   and long lock: the helper saw <name>.bak while it held <name> and held it LOCK1_S / LOCK2_S more);
   save_file (no lock GUARD, short lock FIX: <name> holds the new save (a save header, mtime newer than the trigger) and
   <name>.bak is gone; long lock GUARD: <name> is still the placeholder and <name>.bak holds the new save);
@@ -29,9 +28,9 @@ Cells (each named <row>_<check>):
   after the helper exits, a second save with no lock lands: <name> a new save, no <name>.bak, B's stack);
   client_unaffected GUARD (the client's stack = its B within W_PARTNER, no ErrorMessageState);
   both_alive GUARD (both alive, no new crash_*.log since B). 38 cells.
-Without the fix: exit 2, failing exactly on deferred_short_lock_save_file, battle_short_lock_save_file,
-deferred_long_lock_error_dialog, deferred_long_lock_ok_closes_error, battle_long_lock_error_dialog and
-battle_long_lock_ok_closes_error (6).
+Without the fix: exit 2, failing exactly on geoscape_short_lock_save_file, battle_short_lock_save_file,
+geoscape_long_lock_error_dialog, geoscape_long_lock_ok_closes_error, battle_long_lock_error_dialog and
+battle_long_lock_ok_closes_error (6). Both paths reach the same final rename in SaveGameState.
 A precondition miss ends its row (cells "not reached"); a boot miss fails the row "boot" with ONE CAPTURE line. ONE
 EVIDENCE line per row, one PASS / FAIL line per cell, the row verdict; exit 0 only when every cell passes, else 2. One
 foreground run per invocation.
@@ -55,7 +54,7 @@ ERROR_TEXT = "Save failed" + "\x02" + "Save backed up in " + BAK
 LOCK1_S, LOCK2_S, HELPER_LIFE_S = 0.3, 4.0, 20.0
 POLL_S, W_SAVE, W_OK, W_PARTNER, STABLE_S, BOOT_S = 0.05, 15.0, 5.0, 5.0, 2.0, 90.0
 RC_OK = (0, 3221226505)
-NEEDLES = {"ARM": "[coop-session] armDeferredSave ('%s')" % NAME, "CLEAR": "[coop-session] clearDeferredSave"}
+NEEDLES = {"PUSH": "[coop-ui] push class OpenXcom::SaveGameState", "POP": "[coop-ui] pop  class OpenXcom::SaveGameState"}
 
 # The lock helper: open <target> "rb" (share read + write, no delete), print HELD, poll the folder's NAMES (os.listdir: no per-file
 # open) every 2 ms for <bak>, hold <hold> s after it shows (or until <life> s when it never does), close, print RELEASED, exit.
@@ -100,10 +99,6 @@ def alive(gc):
 
 def stack(gc):
     return [s.replace("class OpenXcom::", "") for s in q(gc, {"cmd": "get_state"}).get("states", [])]
-
-
-def pending(gc):
-    return q(gc, {"cmd": "get_coop"}).get("pendingHostSaveName")
 
 
 def save_pending(gc):
@@ -233,7 +228,7 @@ class Row:
         x, walls[self.rid] = self.x, round(time.time() - self.t0, 1)
         if self.fails:
             if cap is None:
-                cap = {n: {"stack": stack(gc), "get_coop": q(gc, {"cmd": "get_coop"}).get("pendingHostSaveName"), "top": texts(gc)}
+                cap = {n: {"stack": stack(gc), "top": texts(gc)}
                        for n, gc in (("host", x.host), ("client", x.client)) if alive(gc)}
                 if alive(x.host):
                     cap["host needle deltas"] = counts(x.host, self.n_h)
@@ -257,11 +252,11 @@ def trigger(r, x, label):
     h, path, n0 = x.host, x.path, r.n_h
     c0 = counts(h, n0)
     t, t_ns = time.time(), time.time_ns()
-    rep = q(h, {"cmd": "save_game_ui", "type": "quick" if path == "d" else "quick_battle"})
+    rep = q(h, {"cmd": "save_game_ui", "type": "quick" if path == "g" else "quick_battle"})
     ev = r.ev.setdefault(label, {})
     ev["reply"] = {k: rep.get(k) for k in ("ok", "error")}
-    if path == "d":
-        done = lambda: counts(h, n0)["CLEAR"] > c0["CLEAR"] and "CoopState" not in stack(h) and pending(h) == ""  # noqa: E731
+    if path == "g":
+        done = lambda: counts(h, n0)["POP"] > c0["POP"] and not {"SaveGameState", "CoopState"} & set(stack(h))  # noqa: E731
     else:
         done = lambda: "SaveGameState" not in stack(h) and save_pending(h) is False  # noqa: E731
     try:
@@ -293,13 +288,13 @@ def row(x, results, walls):
             ev["helper start"] = dict(hp.rec)
         t, t_ns, done = trigger(r, x, "save")
         n = ev["save"]["needles"]
-        pre_ok = ev["save"]["reply"].get("ok") is True and done and n["ARM"] == (1 if x.path == "d" else 0)
-        pre_label = "the trigger ok, armDeferredSave +%d, the save done within %.0f s" % (
-            1 if x.path == "d" else 0, W_SAVE)
+        pre_ok = ev["save"]["reply"].get("ok") is True and done and (x.path != "g" or (n["PUSH"], n["POP"]) == (1, 1))
+        pre_label = "the trigger ok, the save done within %.0f s%s" % (W_SAVE, (
+            ": SaveGameState pushed and popped once, no CoopState on the host") if x.path == "g" else "")
         if lvl:
             pre_ok = pre_ok and hp.held_at is not None and hp.held_at <= t  # one clock tick (~15.6 ms, Python 3.12) can give both
             pre_label += ", the helper HELD %s before the trigger" % NAME
-        rd = ev["read"] = {"host": stack(h), "top": texts(h), "files": file_state(h, t_ns), "pending": pending(h)}
+        rd = ev["read"] = {"host": stack(h), "top": texts(h), "files": file_state(h, t_ns)}
         if not pre_ok:
             if hp:
                 ev["helper"] = hp.finish()
@@ -383,16 +378,16 @@ def settle_tops(x, top):
 
 
 def boot(rid, lvl):
-    """deferred rows: spawn, connect, a PvP campaign (port=KEY_CAMPAIGN, gm3), both tops GeoscapeState;
+    """geoscape rows: spawn, connect, a PvP campaign (port=KEY_CAMPAIGN, gm3), both tops GeoscapeState;
     battle rows: repro_atom_walk.bring_up_lobby (KEY_SKIRMISH) + session.drive_to_battlescape(seat_count=2), both tops
     BattlescapeState (else x.err and x.cap)"""
-    path = rid[0]  # the row name's first letter: "d" deferred host save, "b" battle save
+    path = rid[0]  # the row name's first letter: "g" geoscape quick save, "b" battle save
     tag = "save_rename_" + rid.lower()
     x = SimpleNamespace(rid=rid, lvl=lvl, path=path, tag=tag, host=None, client=None, helper=None, err=None, cap=None,
-                        top="GeoscapeState" if path == "d" else "BattlescapeState")
+                        top="GeoscapeState" if path == "g" else "BattlescapeState")
     try:
         x.host, x.client = GameClient("host", None, make_user_dir(tag + "_host")), GameClient("client", None, make_user_dir(tag + "_client"))
-        if path == "d":
+        if path == "g":
             x.host.spawn(); x.client.spawn(); x.host.connect(); x.client.connect()
             PF.start_pvp_campaign(x.host, x.client, KEY_CAMPAIGN, alien_player="host")
         else:
@@ -419,7 +414,7 @@ def shut(x):
     return failed
 
 
-ROWS = (("deferred_no_lock", 0), ("deferred_short_lock", 1), ("deferred_long_lock", 2),
+ROWS = (("geoscape_no_lock", 0), ("geoscape_short_lock", 1), ("geoscape_long_lock", 2),
         ("battle_no_lock", 0), ("battle_short_lock", 1), ("battle_long_lock", 2))
 
 
