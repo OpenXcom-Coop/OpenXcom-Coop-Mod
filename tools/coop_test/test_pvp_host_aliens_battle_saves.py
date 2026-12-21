@@ -24,8 +24,8 @@ Rows and cells (host HostPlayer, client ClientPlayer, X-COM base XcomBase):
                       client's OK, then the host's; both on GeoscapeState <= 60 s after the host's OK; shared_checksum
                       equal <= 20 s after that
   ironman_autosave (key 53366; user dirs host_aliens_saves_ironman_autosave_host / _client): an ironman campaign, IRONMAN
-    clicked on the difficulty screen, the host on the Alien team, every campaign name prompt answered IronAlien; the
-    landing as in resume; at turn 1 both user dirs read.
+    clicked on the difficulty screen, the host on the Alien team, every campaign name prompt answered IronAlien (the
+    host's globe counts only once both prompts are answered); the landing as in resume; at turn 1 both user dirs read.
     ironman_turn1      (host) IronAlien.sav rewritten after the client's confirm_landing (mtime), its header ironman
                        true and no coopPvpBorrowed, its body holds the battle at turn 1; no other save file new or changed
                        in the host's user dir
@@ -64,6 +64,7 @@ TAG = "host_aliens_saves"
 BASE, HOST, CLIENT = "XcomBase", "HostPlayer", "ClientPlayer"
 POINT, SEED = (0.35, 0.10), 1
 IRON_NAME = "IronAlien"
+IRON_LISTS = 2                        # the ironman campaign name prompts after BEGIN (vanilla asks twice)
 IRON_SAVE = IRON_NAME + ".sav"
 WAIT_CODES = (60, 62)
 LEAVE_ALONE = ("SaveGameState", "LoadGameState", "CoopState", "BattlescapeState")
@@ -386,7 +387,8 @@ def widgets_settled(gc, name, timeout):
 
 def start_ironman(host, client, ev):
     """A new ironman campaign: IRONMAN clicked on the difficulty screen, the host on the Alien team, the client's base,
-    the host's BEGIN, every campaign name prompt answered IRON_NAME. Raises on a miss."""
+    the host's BEGIN, every campaign name prompt answered IRON_NAME. The host's globe shows for a few frames between
+    the two prompts, so it counts only once IRON_LISTS prompts are answered. Raises on a miss."""
     host.ok({"cmd": "open_new_game", "mode": "coop"})
     host.wait_for("difficulty", lambda: session.has_state(host, "NewGameState") or None)
     if not widgets_settled(host, "NewGameState", 10):
@@ -424,7 +426,7 @@ def start_ironman(host, client, ev):
             q(host, "list_save_confirm", name=IRON_NAME)
             answered[0] += 1
             time.sleep(0.3)
-        return top(host) == "GeoscapeState" and top(client) == "GeoscapeState" and answered[0] >= 1
+        return top(host) == "GeoscapeState" and top(client) == "GeoscapeState" and answered[0] >= IRON_LISTS
     ok, secs = wait(geo_top, LIST_S, 0.2)
     ev.update(answered=answered[0], geoS=secs)
     if not ok:

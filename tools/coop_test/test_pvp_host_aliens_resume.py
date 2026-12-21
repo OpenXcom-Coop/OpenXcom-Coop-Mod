@@ -355,6 +355,7 @@ def row_ironman_start(row):
     answered = [0]
 
     def geo_top():
+        # the host's globe shows for a few frames between the two name prompts: done only once both are answered
         HA.close_profiles(host, client)
         t = top(host)
         if t == "ListSaveState" and answered[0] < IRONMAN_LISTS + 1:
@@ -363,7 +364,7 @@ def row_ironman_start(row):
                 q(host, "list_save_confirm", name=IRONMAN_NAME)
                 answered[0] += 1
                 time.sleep(0.3)
-        return t == "GeoscapeState" and top(client) == "GeoscapeState"
+        return t == "GeoscapeState" and top(client) == "GeoscapeState" and answered[0] >= IRONMAN_LISTS
     up, s = wait(geo_top, HA.GEO_S, 0.2)
     time.sleep(1.0)
     hl = HA.pushes(host, hmark).count("ListSaveState")

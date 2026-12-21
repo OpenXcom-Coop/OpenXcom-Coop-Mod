@@ -11,10 +11,10 @@ never touches the original, and the upgraded file loads on the host.
   base reached the host becomes the host's new-game world without bases at month -1.
 
 ONE host instance (dir pvp_old_upgrade_host); the resume rows add a client (dir pvp_old_upgrade_client) and the lobby
-(key 53243); the two alien-host resume rows each start a new X-COM client (dirs pvp_old_upgrade_xcom_client_geo and
-pvp_old_upgrade_xcom_client_start; keys 53348 and 53349). First commands: pvp_one_world {gamemode 2, on true} and
-{gamemode 3, on true}, read back from coop_sides (oneWorldHostPlaysXcom true, oneWorldHostPlaysAliens true). Saves
-folder (xcom1/):
+(key 53243); the three alien-host resume rows each start a new X-COM client (dirs pvp_old_upgrade_xcom_client_geo,
+pvp_old_upgrade_xcom_client_start and pvp_old_upgrade_xcom_client_battle; keys 53348, 53349 and 53342). First
+commands: pvp_one_world {gamemode 2, on true} and {gamemode 3, on true}, read back from coop_sides
+(oneWorldHostPlaysXcom true, oneWorldHostPlaysAliens true). Saves folder (xcom1/):
   pvp_xcom_host_geoscape.sav          host plays X-COM, this build's host save at the Geoscape: schema 2, the alien
                                       player's stand-in world embedded (fixtures/)
   pvp_gm2_battle.sav                  an older version's mid-battle save, game mode 2, nothing embedded (fixtures/)
@@ -134,9 +134,19 @@ EVIDENCE.
                           a replica (campaignReplica); host
                           monthsPassed 0, month zero ran once in the host process after the placement and never in
                           the client's
+  alien_host_battle_resume disconnect_to_menu; the host menu-loads the upgraded alien-host mid-battle save, the real
+                          host window, a new client joins under the file's second roster name, the real RESUME
+                          button, the host presses RESUME on its wait dialog: both in the battle and both tops
+                          BattlescapeState within the one-world battle resume's bounds; on both machines the unit
+                          ids, positions and seats == the file's battle units (X-COM units seat 1, aliens seat 0);
+                          the host's battle craft heads for the copied site (destination kind site, the site's id),
+                          and the host's world holds exactly that site (id, co-op id); every alien killed, the
+                          host's debriefing, the client's OK, then the host's: both on GeoscapeState; the site gone
+                          from both machines
   common                  0 new crash files; the host (and the client) alive; every placed file's sha256 unchanged;
-                          every other file in the saves folder ends in _upgraded.sav, or is the resumed campaign's save
-                          or the host window's settings; both one-world switches read back on
+                          every other file in the saves folder ends in _upgraded.sav, or is the resumed campaign's save,
+                          the autosave after the resumed battle (_autogeo_.asav) or the host window's settings; both
+                          one-world switches read back on
 Without the fix (both switches on): exit 2, 10/18 - FAIL alien_host_old_battle, alien_host_geo_file,
 alien_host_borrow_file, alien_host_start_file, alien_host_ironman_file, alien_host_refused, upgrade_summary,
 alien_host_loads. With it: 18/18. The resume cells need the upgraded Geoscape save and the one world where the host
@@ -145,7 +155,8 @@ xcom_host_geo_resume FAILs (the client is not on one world and its world checksu
 at the save, xcom_host_geo_save FAILs (saveSchema 2). The alien-host resume cells need the one world where the host
 plays the aliens: with game mode 3's one-world switch off on the new client, alien_host_geo_resume FAILs (the client
 is not on one world and is no replica) and alien_host_start_resume FAILs (the client is no replica after BEGIN).
-22/22 in all.
+alien_host_battle_resume needs the upgraded alien-host mid-battle save: without the upgrade it FAILs "no upgraded
+file". 23/23 in all.
 
 One EVIDENCE line per row, one PASS / FAIL line per cell; every row runs after a failure. A boot miss prints ONE
 CAPTURE line and FAILs every cell "boot". ONE run is the result, no skip path; exit 0 only when every cell passes,
@@ -175,6 +186,10 @@ import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers: capture, s
 import test_pvp_host_aliens_start as HA  # noqa: E402  (start helpers: place_base, press_through, dialog, pushes)
 import test_old_battle_resume as OB  # noqa: E402  (CONVERT, CONVERT_RE, REFUSAL)
 from test_old_pvp_battle_resume import GM2_CONVERT  # noqa: E402
+import battle_end_helpers as BES  # noqa: E402
+import test_campaign_battle_gm2 as G2F  # noqa: E402  (kill_all)
+import test_campaign_battle_gm3_end as G3E  # noqa: E402  (client_back, host_back, log_mark, ui_events)
+import test_campaign_battle_resume as BR  # noqa: E402  (the one-world battle resume's bounds)
 
 # ----- fixture values -----
 TAG = "pvp_old_upgrade_host"
@@ -211,15 +226,18 @@ CLIENT_TAG = "pvp_old_upgrade_client"
 KEY = "53243"
 RESUMED = "pvp_xcom_host_resumed.sav"
 A_RESUMED = "pvp_alien_host_resumed.sav"
-A_CLIENT_TAGS = {"geo": "pvp_old_upgrade_xcom_client_geo", "start": "pvp_old_upgrade_xcom_client_start"}
-A_KEYS = {"geo": "53348", "start": "53349"}
+A_CLIENT_TAGS = {"geo": "pvp_old_upgrade_xcom_client_geo", "start": "pvp_old_upgrade_xcom_client_start",
+                 "battle": "pvp_old_upgrade_xcom_client_battle"}
+A_KEYS = {"geo": "53348", "start": "53349", "battle": "53342"}
+AFTER_BATTLE_AUTOSAVE = "_autogeo_.asav"  # the host's autosave after a battle's debriefing (Options::autosave)
 HOST_SETTINGS = "host_address.json"  # the host window keeps its last server, port and password in the saves folder
 LOAD_S, LOG_S, MENU_S, RESUME_S, CHECKSUM_S, SAVE_S = 30, 10, 30, 120, 10, 30
 CELLS = ["xcom_host_detect", "xcom_host_geo_file", "xcom_host_battle_file", "xcom_host_synth_file",
          "xcom_host_stamp_guard", "alien_host_old_battle", "xcom_host_loads", "xcom_host_battle_loads",
          "alien_host_detect", "alien_host_geo_file", "alien_host_borrow_file", "alien_host_start_file",
          "alien_host_ironman_file", "alien_host_refused", "upgrade_summary", "alien_host_loads", "two_world_summary",
-         "xcom_host_geo_resume", "xcom_host_geo_save", "alien_host_geo_resume", "alien_host_start_resume", "common"]
+         "xcom_host_geo_resume", "xcom_host_geo_save", "alien_host_geo_resume", "alien_host_start_resume",
+         "alien_host_battle_resume", "common"]
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 stack, top, crash_set, wait, alive = RR.stack, RR.top, RR.crash_set, RR.wait, RR.alive
 
@@ -1083,6 +1101,7 @@ def alien_resume(x, up, roster, kind, ev):
     def roster_ready():
         HA.close_profiles(host, client)
         ls = host.cmd({"cmd": "lobby_state"})
+        ev["lobbyButton"] = ls.get("buttonText")
         return ls if (ls.get("hostRowName", "").strip() and ls.get("clientRowName", "").strip()) else None
     host.wait_for("resume lobby roster", roster_ready, timeout=30)
     session.resume_campaign_via_button(host, roster[1])
@@ -1251,6 +1270,145 @@ def row_alien_start_resume(x, ev):
          f"{runs['client']} on the client")
 
 
+def battle_file_facts(path):
+    """The upgraded mid-battle file's battle units {id: (faction, position, seat)}, the craft in the battle (base, type,
+    id, dest) and the mission site its destination names (id, coopMissionId; None unless exactly one site in battle
+    has that id)."""
+    _h, b = read_save(path)
+    units = {u.get("id"): (u.get("faction"), list(u.get("position") or []), u.get("coop"))
+             for u in (b.get("battleGame") or {}).get("units") or []}
+    base, craft = next(((bb.get("name"), c) for bb in b.get("bases") or [] for c in bb.get("crafts") or []
+                        if c.get("inBattlescape") is True), (None, {}))
+    dest = craft.get("dest") or {}
+    sites = [s for s in b.get("missionSites") or [] if s.get("id") == dest.get("id") and s.get("inBattlescape") is True]
+    return {"units": units, "craft": {"base": base, "type": craft.get("type"), "id": craft.get("id"), "dest": dest},
+            "site": {"id": sites[0].get("id"), "coopId": sites[0].get("coopMissionId")} if len(sites) == 1 else None}
+
+
+def live_units(gc):
+    """This machine's battle units {id: (faction, position, seat)}."""
+    return {u.get("id"): (u.get("faction"), [u.get("x"), u.get("y"), u.get("z")], u.get("coop"))
+            for u in session.battle_state(gc).get("units") or []}
+
+
+def in_battle(gc):
+    return session.battle_state(gc).get("inBattle") is True
+
+
+def craft_dest(gc, craft):
+    """The destination (destKind, destId) of the file's battle craft in this machine's world, or None."""
+    for b in gc.cmd({"cmd": "geo_state"}).get("bases") or []:
+        if b.get("name") != craft["base"]:
+            continue
+        for c in b.get("crafts") or []:
+            if c.get("type") == craft["type"] and c.get("id") == craft["id"]:
+                return {"destKind": c.get("destKind"), "destId": c.get("destId"), "status": c.get("status")}
+    return None
+
+
+def site_entries(gc, site):
+    """This machine's mission sites with the file's site id or its co-op id: (id, coopId, coop)."""
+    return [(m.get("id"), m.get("coopId"), m.get("coop")) for m in gc.cmd({"cmd": "geo_state"}).get("missionSites") or []
+            if m.get("id") == site["id"] or m.get("coopId") == site["coopId"]]
+
+
+def row_alien_battle_resume(x, ev):
+    name = "alien_host_battle_resume"
+    host, d = x["host"], x["dir"]
+    up, roster, why = alien_resume_ready(x, A_BORROW, ev)
+    if why:
+        cell(name, False, f"blocked: {why}")
+        return
+    facts = battle_file_facts(os.path.join(d, up))
+    ev["file"] = {"units": {str(k): v for k, v in facts["units"].items()}, "craft": facts["craft"], "site": facts["site"]}
+    if not facts["units"] or facts["site"] is None or facts["craft"]["type"] is None:
+        cell(name, False, f"blocked: {up} holds no battle units, battle craft or the site its destination names "
+                          f"({ev['file']})")
+        return
+    files0 = set(os.listdir(d))
+    try:
+        client, _ = alien_resume(x, up, roster, "battle", ev)
+        both, in_s = HA.wait(lambda: in_battle(host) and in_battle(client), BR.RESUME_S, 0.25)
+        if not both:
+            raise TimeoutError(f"not both inBattle within {BR.RESUME_S} s of RESUME (host {stack(host)}, client "
+                               f"{stack(client)})")
+        ev["press"] = session.press_back_when_shown(host, "host RESUME", codes=(60, 62), timeout=BR.RESUME_PRESS_S)
+        tops, tops_s = HA.wait(lambda: top(host) == "BattlescapeState" and top(client) == "BattlescapeState",
+                               BR.TOPS_S, 0.1)
+        ev["resume"] = {"inBattleS": in_s, "topsS": tops_s, "host": stack(host), "client": stack(client)}
+    except Exception as e:  # noqa: BLE001
+        err = f"{type(e).__name__}: {str(e)[:300]}"
+        ev["capture"] = RR.capture(err, host, x.get("client"))
+        cell(name, False, f"resume: {err}")
+        return
+    bad = [] if tops else [f"tops host/client {[top(host), top(client)]} (want BattlescapeState on both within "
+                           f"{BR.TOPS_S} s of the host's RESUME)"]
+    want = facts["units"]
+    seats = [f"file unit {i} faction {f} seat {s} (want X-COM seat 1, aliens seat 0)" for i, (f, _p, s) in want.items()
+             if (f, s) not in ((0, 1), (1, 0))]
+    bad += seats
+    live = {"host": live_units(host), "client": live_units(client)}
+    ev["units"] = {nm: {str(k): v for k, v in u.items()} for nm, u in live.items()}
+    for nm, u in live.items():
+        bad += [] if set(u) == set(want) else [f"{nm} unit ids {sorted(u)} (want the file's {sorted(want)})"]
+        bad += [f"{nm} unit {i} (faction, position, seat) {u[i]} (want the file's {want[i]})" for i in sorted(want)
+                if i in u and u[i] != want[i]]
+    site, craft = facts["site"], facts["craft"]
+    hd, cd = craft_dest(host, craft), craft_dest(client, craft)
+    hs, cs = site_entries(host, site), site_entries(client, site)
+    ev["inBattle"] = {"hostCraft": hd, "clientCraft": cd, "hostSites": hs, "clientSites": cs}
+    bad += [] if hd and hd["destKind"] == "site" and hd["destId"] == site["id"] else \
+        [f"host {craft['type']}-{craft['id']} destination {hd} (want the site {site['id']})"]
+    bad += [] if hs == [(site["id"], site["coopId"], False)] else \
+        [f"host mission sites {hs} (want exactly the copied site {(site['id'], site['coopId'], False)})"]
+    if bad:
+        cell(name, False, "; ".join(bad))
+        return
+    # the battle's end, as the one-world battle resume ends it: every alien killed, the debriefings, the client's OK,
+    # then the host's
+    a = ev["end"] = {}
+    G2F.kill_all(host, client, 1, a, "kills")
+    if "DebriefingState" not in stack(host):
+        a["endTurn"] = client.cmd({"cmd": "battle_action", "action": "end_turn_button"})
+        a["closeNext"] = BES.close_host_nextturn(host)
+    deb_ok, deb_s = HA.wait(lambda: "DebriefingState" in stack(host), BR.DEBRIEF_S, 0.25)
+    a["hostDebrief"] = {"s": deb_s, "title": host.cmd({"cmd": "debrief_state"}).get("title")}
+    if not deb_ok:
+        cell(name, False, f"no host DebriefingState within {BR.DEBRIEF_S} s of the kills (host {stack(host)})")
+        return
+    cdeb, cdeb_s = HA.wait(lambda: (lambda r: r.get("shown") is True and r.get("onTop") is True and
+                                    r.get("displayOnly") is True)(client.cmd({"cmd": "debrief_state"})),
+                           BR.CLIENT_DEBRIEF_S, 0.25)
+    adopted, adopt_s = HA.wait(lambda: (BES.record(client).get("worldAdopted") or 0) >= 1, BR.ADOPT_S, 0.25)
+    cur_c = G3E.log_mark(client)
+    a["clientOk"] = BES.press_ok(client)
+    a["clientSteps"] = G3E.client_back(client, timeout=BR.OK_S)
+    cgeo, cgeo_s = HA.wait(lambda: top(client) == "GeoscapeState", BR.OK_S, 0.25)
+    cur_h = G3E.log_mark(host)
+    a["hostOk"] = BES.press_ok(host)
+    hgeo, hgeo_s, pushed = G3E.host_back(host, cur_h, timeout=BR.HOST_OK_S)
+    gone, gone_s = HA.wait(lambda: not site_entries(host, site) and not site_entries(client, site), BR.SITE_S, 0.25)
+    a.update(clientDebrief={"shown": bool(cdeb), "s": cdeb_s}, adopted={"ok": bool(adopted), "s": adopt_s},
+             clientGeo={"ok": bool(cgeo), "s": cgeo_s, "stack": stack(client), "events": G3E.ui_events(client, cur_c)[:16]},
+             hostGeo={"ok": hgeo, "s": hgeo_s, "pushed": pushed, "stack": stack(host)},
+             battleEnd={"host": BES.record(host), "client": BES.record(client)},
+             checksums={"host": checksum(host), "client": checksum(client)},
+             sitesAfter={"host": site_entries(host, site), "client": site_entries(client, site), "s": gone_s})
+    written = sorted(set(os.listdir(d)) - files0)
+    a["written"] = written
+    x["resumeFiles"].update(n for n in written if n == AFTER_BATTLE_AUTOSAVE)
+    bad = [f"{nm} top {t!r} after the OKs (want GeoscapeState)" for nm, t in (("host", top(host)), ("client", top(client)))
+           if t != "GeoscapeState"]
+    bad += [f"the site {site} still on the host {site_entries(host, site)} / the client {site_entries(client, site)} "
+            f"{BR.SITE_S} s after the OKs (want gone from both)"] if not gone else []
+    cell(name, not bad, "; ".join(bad) or
+         f"{up}: both in the battle {in_s} s after RESUME (host RESUME pressed {ev['press'].get('ok')}); units "
+         f"{sorted(want)} at the file's positions and seats on both (X-COM seat 1, aliens seat 0); the host's "
+         f"{craft['type']}-{craft['id']} heads for the copied site {site['id']} (co-op id {site['coopId']}); after the "
+         f"kills, '{a['hostDebrief']['title']}' and both OKs both on the Geoscape (host {hgeo_s} s), the site gone from "
+         f"both ({gone_s} s)")
+
+
 def row_common(x, ev):
     host, d = x["host"], x["dir"]
     crashes = sorted(crash_set() - x["crash0"])
@@ -1281,7 +1439,7 @@ ROWS = [("detect", row_detect), ("geo_file", row_geo_file), ("battle_file", row_
         ("alien_refused", row_alien_refused), ("summary", row_summary), ("alien_loads", row_alien_loads),
         ("two_world", row_two_world), ("geo_resume", row_geo_resume), ("geo_save", row_geo_save),
         ("alien_geo_resume", row_alien_geo_resume), ("alien_start_resume", row_alien_start_resume),
-        ("common", row_common)]
+        ("alien_battle_resume", row_alien_battle_resume), ("common", row_common)]
 ROW_CELL = dict(zip([r for r, _ in ROWS], CELLS))
 
 
