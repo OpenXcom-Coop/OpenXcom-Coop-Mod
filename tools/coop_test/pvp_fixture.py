@@ -10,11 +10,13 @@ Campaign PvP (New Game > Co-op):
 """
 
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import LAND_LON, LAND_LAT
+import geo
 import session
 import test_skirmish_flow as SK
 
@@ -248,3 +250,93 @@ def start_pvp_campaign_steps(host, client, port, alien_player="client"):
                     timeout=120)
     print("PvP campaign session up")
     return gamemode
+
+
+# ---- battles where the host plays the aliens --------------------------------
+
+LANDING_SITE = {"mission": "STR_ALIEN_RESEARCH", "deployment": "STR_MEDIUM_SCOUT", "race": "STR_SECTOID", "hours": 240}
+
+
+def _soldiers_in(gc, base_name):
+    for b in gc.ok({"cmd": "get_soldiers"}).get("bases", []):
+        if b.get("name") == base_name:
+            return b.get("soldiers") or []
+    return []
+
+
+def _wait(pred, timeout, interval=0.1):
+    t0 = time.time()
+    while True:
+        try:
+            v = pred()
+        except Exception:  # noqa: BLE001
+            v = None
+        if v or time.time() - t0 >= timeout:
+            return v
+        time.sleep(interval)
+
+
+def stage_landing_host(host, client, x, point, squad=None):
+    """The X-COM player's landing prompt in a campaign where the host plays the aliens on the host's one world.
+
+    x: the X-COM base (a geo_state base of the client: name, lon, lat, crafts); point: (dlon, dlat) from it.
+    1. Squad: `squad` (soldier ids), else the two lowest-id soldiers of x, alone on its Skyranger, assigned by the
+       client's own craft_assign; both machines' get_soldiers agree within 10 s.
+    2. The target: the host's spawn_mission_site at x + point; the client's copy (same id, coop false) within 10 s.
+    3. The host's craft_force of the Skyranger: STR_OUT at x + point - (0.01, 0) heading for the host's site.
+    4. Both clocks at speed index 2, plain popups drained on both (never the landing prompt) until the client shows
+       ConfirmLandingState (<= 60 s), then speed index 0 on both.
+    Returns {site_id, craft_id, squad}; raises AssertionError on a miss."""
+    sky = next((c for c in x.get("crafts") or [] if "SKYRANGER" in (c.get("type") or "")), None)
+    assert sky, f"no Skyranger at {x.get('name')}"
+    ids = sorted(s["id"] for s in _soldiers_in(client, x["name"]))
+    squad = list(squad) if squad else ids[:2]
+    for sid in ids:
+        if sid not in squad:
+            client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": x["name"],
+                        "soldier_id": sid, "on": False})
+    for sid in squad:
+        r = client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": x["name"],
+                        "soldier_id": sid, "on": True})
+        assert r.get("ok"), f"client craft_assign {sid}: {r}"
+
+    def aboard(gc):
+        return sorted(s["id"] for s in _soldiers_in(gc, x["name"]) if s.get("craftId") == sky["id"] and s.get("craft"))
+    assert _wait(lambda: aboard(host) == sorted(squad) and aboard(client) == sorted(squad), 10), \
+        f"squad {squad} not alone on the Skyranger on both (host {aboard(host)}, client {aboard(client)})"
+    lon, lat = x["lon"] + point[0], x["lat"] + point[1]
+    site = host.cmd(dict(LANDING_SITE, cmd="spawn_mission_site", lon=lon, lat=lat))
+    assert site.get("ok"), f"host spawn_mission_site {site}"
+    sid = site["site_id"]
+    copy = _wait(lambda: next((m for m in client.ok({"cmd": "geo_state"}).get("missionSites") or []
+                               if m.get("id") == sid and not m.get("coop")), None), 10)
+    assert copy, f"no copy of the host's site {sid} on the client within 10 s"
+    cf = host.cmd({"cmd": "craft_force", "craft_id": sky["id"], "craft_type": sky["type"], "status": "STR_OUT",
+                   "lon": lon - 0.01, "lat": lat, "dest": f"site:{sid}", "fuel": 999999, "lowFuel": False})
+    assert cf.get("ok"), f"host craft_force {cf}"
+    t0 = time.time()
+    while not _has(client, "ConfirmLandingState"):
+        assert time.time() - t0 < 60, f"no ConfirmLandingState on the client within 60 s (client {_states(client)})"
+        for gc in (host, client):
+            if not _has(gc, "ConfirmLandingState"):
+                geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
+            gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+        time.sleep(0.1)
+    for gc in (host, client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    return {"site_id": sid, "craft_id": sky["id"], "squad": squad}
+
+
+def open_graphs(gc):
+    """The Geoscape's Graphs through its own key (keyGeoGraphs from this machine's options.cfg); returns the seconds to
+    a top GraphsState (<= 5 s), raises AssertionError on a miss."""
+    with open(os.path.join(gc.user_dir, "options.cfg"), "r", encoding="utf-8") as f:
+        m = re.search(r"^\s*keyGeoGraphs:\s*(-?\d+)\s*$", f.read(), re.M)
+    assert m, f"no keyGeoGraphs in {gc.user_dir}/options.cfg"
+    time.sleep(0.25)
+    gc.cmd({"cmd": "inject_input", "kind": "key", "key": int(m.group(1))})
+    t0 = time.time()
+    while _top(gc) != "GraphsState":
+        assert time.time() - t0 < 5, f"no GraphsState on top within 5 s ({_states(gc)})"
+        time.sleep(0.05)
+    return round(time.time() - t0, 2)

@@ -14173,6 +14173,8 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeHostAliensBattle19(cmd, req, resp))
+		return true;
 	if (executeAlienScreens17(cmd, req, resp))
 		return true;
 	if (executeAlienGlobe16(cmd, req, resp))
@@ -14547,6 +14549,36 @@ bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& 
 		return false;
 	resp["runs"] = GeoscapeState::harnessMonthZeroRuns();
 	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Battle staging where the host plays the aliens. remove_mission_site is TEST-ONLY: it erases the mission site with
+ * id <id> from this machine's world and deletes it (every craft that follows it heads home, Target::~Target). Same
+ * C1061 reason as the dispatchers above. executeSides15 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "remove_mission_site")
+		return false;
+	SavedGame* sg = _game->getSavedGame();
+	const int id = req.get("id", -1).asInt();
+	if (sg)
+	{
+		std::vector<MissionSite*>* sites = sg->getMissionSites();
+		for (auto it = sites->begin(); it != sites->end(); ++it)
+		{
+			if ((*it)->getId() != id)
+				continue;
+			MissionSite* site = *it;
+			sites->erase(it);
+			delete site;
+			resp["removed"] = id;
+			resp["ok"] = true;
+			return true;
+		}
+	}
+	resp["error"] = "no mission site id";
 	return true;
 }
 

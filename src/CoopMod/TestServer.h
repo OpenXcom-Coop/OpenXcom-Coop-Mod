@@ -93,6 +93,8 @@ private:
 	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
+	bool executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
 	/// the join checks.
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
