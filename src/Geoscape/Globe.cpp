@@ -1307,7 +1307,7 @@ void Globe::drawRadars()
 		{
 			baseShown = CoopAlienView::showsXcomBase(_game->getSavedGame(), xbase);
 		}
-		else if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
+		else if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
 		{
 			continue;
 		}
@@ -1673,7 +1673,7 @@ void Globe::drawDetail()
 					continue;
 				}
 			}
-			else if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
+			else if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
 			{
 				continue;
 			}
@@ -1972,7 +1972,7 @@ void Globe::drawMarkers()
 				continue;
 			}
 		}
-		else if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
+		else if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()) && xbase->_isForeignBase == false)
 		{
 			continue;
 		}

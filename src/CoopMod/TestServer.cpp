@@ -14170,9 +14170,8 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 }
 
 /**
- * PvP side and one-world layout probes. coop_sides is a pure read. pvp_one_world is TEST-ONLY: it turns a PvP
- * game mode's one-world layout on or off in this process; set it on both machines before a campaign starts,
- * never during one. Same C1061 reason as the dispatchers above. Returns true if @a cmd was one of ours.
+ * PvP side probes. coop_sides is a pure read. Same C1061 reason as the dispatchers above. Returns true if @a cmd
+ * was one of ours.
  */
 bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -14198,11 +14197,8 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		resp["pvp"] = CoopSide::isPvpMode(mode);
 		resp["hostPlaysAliens"] = CoopSide::hostPlaysAliens(mode);
 		resp["playsAliens"] = CoopSide::thisMachinePlaysAliens(save);
-		resp["missionRolePlaysAliens"] = CoopSide::missionRolePlaysAliens(save);
 		resp["peerPlaysAliens"] = CoopSide::peerPlaysAliens(save);
 		resp["oneWorld"] = CoopSide::pvpOneWorld(save);
-		resp["oneWorldHostPlaysXcom"] = CoopSide::pvpOneWorldEnabled(2);
-		resp["oneWorldHostPlaysAliens"] = CoopSide::pvpOneWorldEnabled(3);
 		resp["separateCampaign"] = coop->isSeparateCampaign();
 		resp["separateEconomy"] = coop->isSeparateEconomy();
 		resp["separateSingleWorld"] = save != nullptr && save->isSeparateSingleWorld();
@@ -14218,20 +14214,6 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 			}
 		}
 		resp["seats"] = seats;
-		return true;
-	}
-	if (cmd == "pvp_one_world")
-	{
-		const int mode = req.get("gamemode", 0).asInt();
-		if (!CoopSide::isPvpMode(mode) || !req.isMember("on"))
-		{
-			resp["error"] = "pvp_one_world needs gamemode 2 or 3 and on";
-			return true;
-		}
-		CoopSide::setPvpOneWorldEnabled(mode, req["on"].asBool());
-		resp["ok"] = true;
-		resp["oneWorldHostPlaysXcom"] = CoopSide::pvpOneWorldEnabled(2);
-		resp["oneWorldHostPlaysAliens"] = CoopSide::pvpOneWorldEnabled(3);
 		return true;
 	}
 	return false;

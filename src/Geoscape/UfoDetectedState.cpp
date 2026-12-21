@@ -133,7 +133,7 @@ UfoDetectedState::UfoDetectedState(Ufo *ufo, GeoscapeState *state, bool detected
 	centerAllSurfaces();
 
 	// coop: the alien player cannot intercept
-	if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()) || CoopSide::missionRolePlaysAliens(_game->getSavedGame()))
+	if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
 	{
 		_btnIntercept->setVisible(false);
 	}

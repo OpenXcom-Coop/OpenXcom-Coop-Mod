@@ -402,7 +402,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 		// the blob, the gm2 alien client took the host world's false at a battle's blob load, wrote it into its own-world
 		// snapshot and came back from the battle with its own geoscape sim running.
 		// On one world (a co-op campaign save of game mode 2) the alien client holds the host's world and no flag.
-		connectionTCP::no_bases = (connectionTCP::_coopGamemode == 2 && !(_coop && CoopSide::pvpOneWorldEnabled(2)));
+		connectionTCP::no_bases = (connectionTCP::_coopGamemode == 2 && !_coop);
 	}
 
 	reader.tryRead("daysPassed", _daysPassed);
@@ -1911,43 +1911,6 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
 	writer.write("no_bases", connectionTCP::no_bases && !CoopSide::pvpOneWorld(this)); // false in every one-world save
-	// A PvP game mode played on two worlds still owns distinct player worlds. Campaign modes (and PvP on one world) do not embed client
-	// worlds: their single host save already contains every base and roster.
-	bool isSidecarWrite = filename.size() >= 5 && filename.compare(filename.size() - 5, 5, ".data") == 0;
-	if (_coop && connectionTCP::saveID != 0 && !isSidecarWrite
-		&& CoopSide::isPvpMode(CoopSide::gamemode(this)) && !CoopSide::pvpOneWorld(this))
-	{
-		// Blob identity comes from the locked roster (host at [0], clients after),
-		// NOT from reverse-parsing map keys: each client's world lives under
-		// pvpHostWorldKey(name) at the current saveID (the store keeps one entry per
-		// client and the saveID is stable within a session). This
-		// removes the fragile filename find/substr + lexicographic-id selection
-		// that could pick the wrong blob. Keyed by exact name, so player
-		// "Bob" can never collide with "Super_Bob".
-		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-		std::vector<std::pair<std::string, const std::string*>> toEmbed; // (key, blob)
-		for (size_t i = 1; i < _coopPlayers.size(); ++i)
-		{
-			// blob matched by exact roster name (any saveID); the embedded key is
-			// normalized to the CURRENT saveID so the reconnect flow finds it
-			// after this save is loaded.
-			const std::string* blob = connectionTCP::findPvpClientWorld(_coopPlayers[i]);
-			if (blob && !blob->empty())
-				toEmbed.emplace_back(connectionTCP::pvpHostWorldKey(_coopPlayers[i]), blob);
-		}
-		if (!toEmbed.empty())
-		{
-			auto seq = writer["coopClientSaves"];
-			seq.setAsSeq();
-			for (const auto& kb : toEmbed)
-			{
-				auto e = seq.write();
-				e.setAsMap();
-				e.write("key", kb.first);
-				e.writeBase64("blob", const_cast<char*>(kb.second->data()), kb.second->size());
-			}
-		}
-	}
 
 	writer.write("monthsPassed", _monthsPassed);
 	writer.write("daysPassed", _daysPassed);

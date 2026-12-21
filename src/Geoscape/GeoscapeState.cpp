@@ -4448,19 +4448,6 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 		}
 	}
 
-	// coop
-	// Interrupt Geoscape events if the player is an alien
-	if (_game->getCoopMod()->getCoopStatic() == true)
-	{
-
-		// coop: an alien player on two worlds skips events; on one world the host runs X-COM's events and only the X-COM player sees them.
-		if (CoopSide::missionRolePlaysAliens(_game->getSavedGame()) && !CoopSide::pvpOneWorld(_game->getSavedGame()))
-		{
-			interrupted = true;
-		}
-
-	}
-
 	if (!interrupted)
 	{
 		timerReset();
@@ -6090,9 +6077,8 @@ void GeoscapeState::btnInterceptClick(Action *)
 {
 	// coop: the alien player's Intercept button does nothing. On one world it does not tell the ally either, so the
 	// X-COM player's clock and ally marker never react to it.
-	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame())
-		|| CoopSide::missionRolePlaysAliens(_game->getSavedGame());
-	if (!alienSide || !CoopSide::pvpOneWorld(_game->getSavedGame()))
+	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (!alienSide)
 		sendCoopFocus(0); // coop: tell the ally we're looking at Intercept
 	if (alienSide)
 	{
@@ -6210,9 +6196,8 @@ void GeoscapeState::btnBasesClick(Action *)
 {
 	// coop: the alien player's Bases button does nothing. On one world it does not tell the ally either, so the
 	// X-COM player's clock and ally marker never react to it.
-	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame())
-		|| CoopSide::missionRolePlaysAliens(_game->getSavedGame());
-	if (!alienSide || !CoopSide::pvpOneWorld(_game->getSavedGame()))
+	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (!alienSide)
 		sendCoopFocus(1); // coop: tell the ally we're looking at Bases
 	if (alienSide)
 	{

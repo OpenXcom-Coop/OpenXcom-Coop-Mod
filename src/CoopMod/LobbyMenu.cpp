@@ -738,12 +738,6 @@ void LobbyMenu::resumeCampaign()
 	// borrowed again before the resume is armed, so it resumes as a battle; false (nothing changed) for every other save.
 	const bool coopPvpResumed = _game->getCoopMod()->coopPvpResumeBorrow();
 
-	// coop: a resumed gm3 PvP campaign's host is the alien side again, as startCampaign makes it
-	// for a new one - the session reset when hosting began (resetCoopState) cleared the flag the save carried. Not while it borrows
-	// the X-COM player's world for a resumed battle.
-	if (connectionTCP::_coopGamemode == 3 && !connectionTCP::coopPvpParkedWorld() && !CoopSide::pvpOneWorldEnabled(3))
-		connectionTCP::no_bases = true;
-
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
 
@@ -871,10 +865,6 @@ void LobbyMenu::startCampaign()
 	// lock players and teams (change_team refuses while locked)
 	connectionTCP::session.campaignStarted();
 
-	// coop: a host that plays the aliens on two worlds marks itself baseless; on one world it holds no base at all.
-	if (_game->getCoopMod()->getCoopGamemode() == 3 && !CoopSide::pvpOneWorldEnabled(3))
-		connectionTCP::no_bases = true;
-
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
 	// (a second campaign in the same process must not reuse the first
 	// campaign's ID or serve its stale client world). resumeCampaign keeps the
@@ -938,36 +928,19 @@ void LobbyMenu::startCampaign()
 	if (!CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
 	{
 		const int gamemode = _game->getCoopMod()->getCoopGamemode();
-		// A PvP campaign on one world names the X-COM player on every base; here the host plays X-COM.
-		if ((gamemode != 2 && gamemode != 3)
-			|| (CoopSide::pvpOneWorldEnabled(gamemode) && !CoopSide::hostPlaysAliens(gamemode)))
+		// A PvP campaign names the X-COM player on every base; here the host plays X-COM.
+		if (!CoopSide::hostPlaysAliens(gamemode))
 			_game->getSavedGame()->getBases()->back()->setOwnerPlayerName(_game->getCoopMod()->getHostName());
 		_game->getCoopMod()->refreshSeparateBaseOwnership();
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
 		// coop: a Shared partner gets this world now and watches the site pick on its own globe
 		CoopSharedStart::streamEarlyWorld(_game);
 	}
-	else if (CoopSide::pvpOneWorld(_game->getSavedGame()))
+	else
 	{
 		// coop: the host plays the aliens on one world. It places no base and waits for the X-COM player's first base;
 		// once it is in this world the wait turns ready, and the host's RESUME runs month zero here and streams the world.
 		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
-	}
-	else
-	{
-		// PvP: the host is the alien side and has no bases.  Push the
-		// wait-the-client dialog so the host can click BEGIN once the
-		// other machine has placed its base and pushed its world blob.
-		// Give the stub base a non-zero location so the geoscape sim
-		// (determineAlienMissions) can find a valid region.
-		Base* stub = _game->getSavedGame()->getBases()->back();
-		if (stub && stub->getLongitude() == 0.0 && stub->getLatitude() == 0.0)
-		{
-			stub->setLongitude(0.7063);
-			stub->setLatitude(-0.5070);
-			stub->setName("AlienHQ");
-		}
-		_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 	}
 
 }

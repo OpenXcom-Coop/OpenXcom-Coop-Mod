@@ -42561,10 +42561,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		int difficulty = obj["difficulty"].asInt();
 		connectionTCP::_coopGamemode = obj["gamemode"].asInt();
-		// The alien player of a game mode played on two worlds keeps a world without bases. On one world it holds
-		// a replica of the host's world instead.
-		if (connectionTCP::_coopGamemode == 2 && !CoopSide::pvpOneWorldEnabled(2))
-			connectionTCP::no_bases = true;
 		connectionTCP::saveID = obj["saveID"].asInt64();
 		connectionTCP::session.campaignStarted();
 		connectionTCP::session.lobbyMode = 1;
@@ -47019,8 +47015,7 @@ bool connectionTCP::isCampaignReplica()
 	// whatever seat value a previous session or a loaded blob left behind.
 	if (getServerOwner())
 		return false;
-	// Only the single-world campaigns have replicas. A PvP campaign on two worlds (its game mode's one-world layout off)
-	// keeps one independent world per player, which each machine simulates.
+	// Only the single-world campaigns have replicas.
 	if (!isSharedCampaign() && !isSeparateCampaign())
 		return false;
 
@@ -48836,7 +48831,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			connectionTCP::session.resetSession();
 		}
 
-		connectionTCP::no_bases = coopPvpAlienHost && !CoopSide::pvpOneWorldEnabled(3) && coopPvpParkedWorld() == nullptr; // coop: the gm3 alien host keeps its alien role across its partner's drop (false while it borrows the X-COM world; never on one world, where the host holds no base)
+		connectionTCP::no_bases = false;
 
 		gamePaused = 0;
 		// Unpaired certain-event spawns belong to this session only: a new campaign

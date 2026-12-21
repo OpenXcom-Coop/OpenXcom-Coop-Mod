@@ -75,7 +75,7 @@ TargetInfoState::TargetInfoState(Target *target, Globe *globe) : _target(target)
 	setWindowBackground(_window, "targetInfo");
 
 	// coop: the alien player cannot intercept
-	if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()) || CoopSide::missionRolePlaysAliens(_game->getSavedGame()))
+	if (CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
 	{
 		_btnIntercept->setVisible(false);
 	}
