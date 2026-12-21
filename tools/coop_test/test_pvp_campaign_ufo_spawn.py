@@ -10,9 +10,12 @@ using spawn_ufo (which force-creates a UFO bypassing the sim).
 Validates (both gm2 host=XCOM and gm3 host=alien):
   1. Natural UFOs appear as time advances (no spawn_ufo involved).
   2. Both machines observe UFOs as the geoscape sim runs.
-  3. On a held host clock, the client holds exactly the host's real UFOs: in gm3 as
-     mirrors (coop true), in gm2 (the host's one world) as replicas (coop false, the
-     host's coop id and unique id).
+  3. On a held host clock, the client holds exactly the host's real UFOs as replicas
+     (coop false, the host's coop id and unique id): both modes play on the host's one
+     world.
+  4. At a held-host check where the host holds at least one UFO, every client UFO is a
+     replica of a host UFO and the client holds none of its own (none is a precondition:
+     the cell fails blocked when no check saw a host UFO).
 
 Both machines load mods/Coop_GlobeRadar_Test: every base's access lift is also
 a radar that covers the whole globe and always detects. The host then detects
@@ -191,18 +194,37 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
         # The globe radar (MOD_DIR) makes the host detect every UFO its sim creates while that UFO is alive, so the
         # first new UFO ends a skip on a held host with the UFO up, and that check is never empty.
         checked = {"nonempty": 0, "bad": None}
+        # The client is a replica of the host's one world in both modes. At each held-host check where the host
+        # holds a UFO: every client UFO is a replica (coop false) with a unique id the host holds, so the client
+        # holds none of its own.
+        owned = {"reads": 0, "bad": None, "last": None}
 
         def _client_set():
-            # gm3: the client's mirrors of the host's UFOs (coop true), by coop id. gm2, the host's one world: every
-            # client UFO, by (coop id, unique id); a display copy (coop true) gets unique id -1 so it never matches.
+            # every client UFO, by (coop id, unique id); a display copy (coop true) gets unique id -1 so it never
+            # matches.
             cu = _geo(client).get("ufos", [])
-            if expect_mode == 3:
-                return {u["coopId"] for u in cu if u["coop"]}
             return {(u["coopId"], u["uniqueId"] if not u["coop"] else -1) for u in cu}
 
         def _host_set():
             hu = [u for u in _geo(host).get("ufos", []) if not u["coop"]]
-            return {u["coopId"] for u in hu} if expect_mode == 3 else {(u["coopId"], u["uniqueId"]) for u in hu}
+            return {(u["coopId"], u["uniqueId"]) for u in hu}
+
+        def _own_check():
+            host_unique = {u["uniqueId"] for u in _geo(host).get("ufos", [])}
+            if not host_unique:
+                return
+            deadline = time.time() + 5.0   # the snapshot's transit; the held host does not change
+            while True:
+                cu = _geo(client).get("ufos", [])
+                own = [(u["id"], u["uniqueId"], u["coop"]) for u in cu
+                       if u["coop"] or u["uniqueId"] not in host_unique]
+                if not own or time.time() > deadline:
+                    break
+                time.sleep(0.25)
+            owned["reads"] += 1
+            owned["last"] = {"host": sorted(host_unique), "client": sorted(u["uniqueId"] for u in cu)}
+            if own and owned["bad"] is None:
+                owned["bad"] = (sorted(host_unique), own)
 
         def _set_check():
             deadline = time.time() + 5.0   # the snapshot's transit; the held host does not change
@@ -217,7 +239,8 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
                     checked["bad"] = (hreal, cmir)
             elif hreal:
                 checked["nonempty"] += 1
-            print(f"    set check: host real {sorted(hreal)} client mirror {sorted(cmir)}")
+            print(f"    set check: host real {sorted(hreal)} client {sorted(cmir)}")
+            _own_check()
 
         ufo_popup = geo.popup("UfoDetectedState")  # a detection holds the clock; harvest it
         _harvest()
@@ -269,32 +292,19 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
             _fail(fails, f"{tag}: no natural UFOs ever observed on client over the window "
                          f"(seen 0, its own sim created 0)")
 
-        # ---- Desync gate: the role-aware no_bases guard must freeze only
-        # the non-host alien machine. Identify the two machines by role:
-        #   gm2 -> alien = client (getHost false, frozen); xcom = host (runs)
-        #   gm3 -> alien = host   (getHost true, runs);     xcom = client (runs)
-        alien_gc = client if alien_player == "client" else host
-
-        # (1) gm2 only: the alien CLIENT (getHost==false) must self-generate ZERO
-        # UFOs. With the guard removed it ran determineAlienMissions on the month
-        # roll and spun up its own alien world -> desync. On the host's one world
-        # every client UFO is a replica of a host UFO: coop false, a unique id the
-        # host holds. A unique id the host never had marks a self-UFO; coop true
-        # marks a display copy, which a replica never holds.
-        if expect_mode == 2:
-            deadline = time.time() + 5.0   # the snapshot's transit
-            while True:
-                host_unique = {u["uniqueId"] for u in _geo(host).get("ufos", [])}
-                self_ufos = [u for u in _geo(alien_gc).get("ufos", [])
-                             if u["coop"] or u["uniqueId"] not in host_unique]
-                if not self_ufos or time.time() > deadline:
-                    break
-                time.sleep(0.25)
-            if self_ufos:
-                _fail(fails, f"{tag}: alien client UFOs that are not replicas of a host UFO: "
-                             f"{[(u['id'], u['uniqueId'], u['coop']) for u in self_ufos]}")
-            else:
-                print(f"PASS {tag}: alien client has zero self-generated UFOs")
+        # (1) both modes: the client (the alien player in gm2, X-COM in gm3) is a replica of the host's one world
+        # and generates no UFO of its own. Read at held-host checks where the host holds at least one UFO
+        # (_own_check): every client UFO is coop false with a unique id the host holds. A unique id the host never
+        # had marks a UFO of the client's own; coop true marks a display copy, which a replica never holds.
+        if owned["bad"] is not None:
+            hu, own = owned["bad"]
+            _fail(fails, f"{tag}: client UFOs that are not replicas of a host UFO: {own} (host unique ids {hu})")
+        elif not owned["reads"]:
+            _fail(fails, f"{tag}: blocked: no held-host check saw the host hold a UFO, so the client's UFOs were "
+                         f"never read against one")
+        else:
+            print(f"PASS {tag}: client has zero self-generated UFOs ({owned['reads']} check(s) with the host "
+                  f"holding a UFO; last: host unique ids {owned['last']['host']}, client {owned['last']['client']})")
 
         # (2) both modes: every real UFO of the host's sim must be held on the client. Checked in the loop
         # above on a held host (_set_check); joined on coopId (gm2: and uniqueId), see _client_set.
