@@ -147,7 +147,8 @@ def reset_cells(host, client, ctx):
         def resume_shown():
             for gc in (host, client):
                 if session.has_state(gc, "Profile"):     # the Profile popups a join pushes
-                    gc.cmd({"cmd": "profile_ok"})
+                    # top: a press while the world loads would close the LoadGameState over the client's Profile
+                    gc.cmd({"cmd": "profile_ok", "top": True})
             d = info()
             return d["code"] == COOP_DLG_WAIT_PLAYERS and d["backVisible"] is True
         ok, secs = wait_until(resume_shown, JOIN_S, 0.2)

@@ -410,7 +410,8 @@ def row_7(r, x, st):  # the client leaves to the main menu and rejoins: the worl
     def resume_shown():
         for gc in (h, c):
             if session.has_state(gc, "Profile"):      # the Profile popups a join pushes
-                gc.cmd({"cmd": "profile_ok"})
+                # top: a press while the world loads would close the LoadGameState over the client's Profile
+                gc.cmd({"cmd": "profile_ok", "top": True})
         d = host_dialog(h)
         return d["code"] == RECONNECT and d["backVisible"] is True
     shown = wait_until(resume_shown, 120, 0.2)

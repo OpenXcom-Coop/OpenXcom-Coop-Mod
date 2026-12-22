@@ -100,7 +100,8 @@ def main():
         # so a fast world load can close it first.
         def rejoined_ack():
             if "Profile" in (session.states(client) or [""])[-1]:
-                client.ok({"cmd": "profile_ok"})
+                # top: a press while the world loads would close the LoadGameState over the client's Profile
+                client.cmd({"cmd": "profile_ok", "top": True})
             return host.cmd({"cmd": "get_coop"}).get("resumeAck") or None
 
         host.wait_for("rejoined client world ack", rejoined_ack, timeout=120, interval=0.25)
