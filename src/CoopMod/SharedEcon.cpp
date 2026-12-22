@@ -8858,6 +8858,13 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		|| !game->getCoopMod()->isSharedReplica()) return;
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host
 	if (g_craftStage.isObject()) { g_mismatchSinceMs = -1; return; } // this machine's own option-ON staging moves its stores until the screen closes
+	// A new Separate client still on its own temporary start world: the host's merged world is on its way, and on a slow link
+	// it takes longer than the debounce. Adopting any streamed world clears both flags (LoadGameState), and so does a disconnect.
+	if (game->getCoopMod()->separateLocalStartWorld || game->getCoopMod()->separateAwaitingFirstWorld)
+	{
+		g_mismatchSinceMs = -1;
+		return;
+	}
 	SavedGame* save = game->getSavedGame();
 	int64_t hostFunds = msg["chkFunds"].asInt64();
 	int hostBases = msg.get("chkBases", -1).asInt();
