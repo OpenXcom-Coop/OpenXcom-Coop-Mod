@@ -4555,7 +4555,7 @@ void GeoscapeState::time1Hour()
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		// Collect transfers that arrive THIS hour so the host can mirror
-		// them to SHARED replicas (whose own transfers are frozen and never tick).
+		// them to replicas (whose transfers show the hours left and never arrive on their own).
 		Json::Value arrived(Json::arrayValue);
 		for (auto* transfer : *xbase->getTransfers())
 		{
@@ -4571,6 +4571,7 @@ void GeoscapeState::time1Hour()
 		}
 		SharedEcon::hostTransferArrived(_game, sharedBaseId(xbase), arrived);
 	}
+	SharedEcon::hostTransfersCounted(_game); // coop: what is ordered from here on counts from this hour
 	if (window)
 	{
 		ItemsArrivingState* ia = new ItemsArrivingState(this);

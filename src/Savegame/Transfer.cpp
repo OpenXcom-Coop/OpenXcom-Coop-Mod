@@ -17,6 +17,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "Transfer.h"
+#include <algorithm>
 #include "Base.h"
 #include "Soldier.h"
 #include "Craft.h"
@@ -32,7 +33,7 @@ namespace OpenXcom
  * Initializes a transfer.
  * @param hours Hours in-transit.
  */
-Transfer::Transfer(int hours) : _hours(hours), _soldier(0), _craft(0), _itemId(0), _itemQty(0), _scientists(0), _engineers(0), _delivered(false)
+Transfer::Transfer(int hours) : _hours(hours), _soldier(0), _craft(0), _itemId(0), _itemQty(0), _scientists(0), _engineers(0), _delivered(false), _arrivalHour(-1)
 {
 }
 
@@ -338,6 +339,29 @@ void Transfer::advance(Base *base)
 		}
 		_delivered = true;
 	}
+}
+
+/**
+ * coop: On the second player's machine only the host delivers a transfer, so
+ * advance() does not run there. The machine keeps the hour the transfer arrives
+ * instead, and countDownTo() derives the hours remaining from it.
+ * @param hour The hour (GameTime::getTotalHours) the current hours remaining belong to.
+ */
+void Transfer::setArrivalHour(int hour)
+{
+	if (_arrivalHour < 0 && _hours > 0)
+		_arrivalHour = hour + _hours;
+}
+
+/**
+ * coop: Sets the hours remaining at an hour of the host's clock. At least 1 is
+ * left: the transfer is on its way until the host says that it arrived.
+ * @param hour The hour (GameTime::getTotalHours).
+ */
+void Transfer::countDownTo(int hour)
+{
+	if (_arrivalHour >= 0 && !_delivered)
+		_hours = std::max(1, _arrivalHour - hour);
 }
 
 /**
