@@ -37,6 +37,12 @@ precondition was never reached FAILs its cells "blocked: <why>"):
   rejoin     the alien client's process dies and a fresh one rejoins: rejoin_replica, rejoin_save (the host's quick
              save holds no embedded world and names the X-COM player on every base), rejoin_found (the found base is
              still found).
+  globe      each change on the host shows on the alien player's globe within GLOBE_S, once while the clock runs and
+             once while it stands (the alien player reads the Ufopaedia, the host stays on its globe): globe_clock (the
+             host's clock ran, then stood, with the host on its globe), globe_ufo (a new undetected UFO), globe_ufo_moves
+             (a UFO's new place; while the clock runs its marker takes at least MOVES places in a second), globe_site (a
+             new undetected mission site), globe_alien_base (a new undiscovered alien base), globe_xcom_base (the X-COM
+             base goes when it is no longer found and comes back when a UFO has found it).
   final      the alien client asks the host for the final mission with an X-COM craft: cmd_final_mission (refused,
              no battle starts). Last row of the session: without the refusal it starts a battle.
   reload     a third process menu-loads the host's quick save: reload_funds (at the host window, before START HOST,
@@ -97,7 +103,12 @@ OBJECTS_S = 15.0
 CHECKSUM_S = 15.0
 MONTH_S = 60.0
 FAIL_S = 5.0
-FOUND_S = 3.0
+FOUND_S = 1.0
+GLOBE_S, GLOBE_WATCH_S = 1.0, 5.0  # the bound for a change to show on the alien player's globe, and how long it is watched
+MOVES = 4  # of the 12 clock steps in a second
+STAND_S = 1.5  # the host's clock stops at most a second after the alien player opened a screen
+GLOBE_LON_OFF = {"running": 1.6, "standing": 2.0}  # radians of longitude from the X-COM base, far outside its radar
+FAST = 3000  # knots: about 50 nautical miles in a second at the 5-second clock
 SAVE_S = 15.0
 FINAL_WATCH_S = 3.0
 BUILD_S = 10.0
@@ -115,7 +126,8 @@ CELLS += [f"cmd_{c}" for c in CMDS] + ["commands_common",
           "lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common",
           "dismantled_world", "dismantled_quiet", "dismantled_common",
           "rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common",
-          "cmd_final_mission", "final_common", "reload_funds"]
+          "globe_clock", "globe_ufo", "globe_ufo_moves", "globe_site", "globe_alien_base", "globe_xcom_base",
+          "globe_common", "cmd_final_mission", "final_common", "reload_funds"]
 
 ROW_CELLS = {
     "start": ["start_side", "start_replica", "start_checksum", "start_funds", "start_common"],
@@ -126,6 +138,8 @@ ROW_CELLS = {
     "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common"],
     "dismantled": ["dismantled_world", "dismantled_quiet", "dismantled_common"],
     "rejoin": ["rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common"],
+    "globe": ["globe_clock", "globe_ufo", "globe_ufo_moves", "globe_site", "globe_alien_base", "globe_xcom_base",
+              "globe_common"],
     "final": ["cmd_final_mission", "final_common"],
     "reload": ["reload_funds"],
 }
@@ -247,6 +261,15 @@ def free_cell(base):
 
 def wrap_lon(lon):
     return lon % (2 * math.pi)
+
+
+def at(row, lon, lat):
+    return abs(row.get("lon", 9.0) - lon) < 1e-6 and abs(row.get("lat", 9.0) - lat) < 1e-6
+
+
+def clock(gc):
+    r = gc.ok({"cmd": "geo_clock"})
+    return [r[k] for k in ("year", "month", "day", "hour", "minute", "second")]
 
 
 class Run:
@@ -893,6 +916,90 @@ class Run:
         cell_bad("rejoin_save", bad, f"the host's quick save holds one world, no embedded player world, every base "
                  f"named for {HOST_NAME}")
 
+    def view(self, kind, match):
+        """The alien player's globe: the object of this kind that matches, None when it is not drawn."""
+        rows = self.client.ok({"cmd": "globe_view"}).get(kind, [])
+        return next((r for r in rows if match(r) and r.get("drawn")), None)
+
+    def shows_after(self, shown):
+        """Seconds until shown() holds on the alien player's machine, None when it did not within GLOBE_WATCH_S."""
+        t0 = time.time()
+        while time.time() - t0 < GLOBE_WATCH_S:
+            if shown():
+                return round(time.time() - t0, 3)
+            time.sleep(0.02)
+        return None
+
+    def globe_pass(self, state, base, took):
+        """One change of each kind on the host while its clock is in this state; the seconds until each shows go to took."""
+        h, lat = self.host, base["lat"]
+        lon = wrap_lon(base["lon"] + GLOBE_LON_OFF[state])
+        ufo = h.ok(dict(UFO, cmd="spawn_ufo", lon=lon, lat=lat, speed=FAST))["unique_id"]
+        mine = lambda r: r.get("uniqueId") == ufo
+        took["ufo"][state] = self.shows_after(lambda: self.view("ufos", mine))
+        host_ufo = lambda: next(u for u in h.ok({"cmd": "globe_view"})["ufos"] if mine(u))
+        if state == "running":
+            places, t0 = set(), time.time()
+            while time.time() - t0 < 1.0:
+                r = self.view("ufos", mine)
+                places.add(r and r["lon"])
+                time.sleep(0.02)
+            took["places"] = len(places)
+            now = host_ufo()["lon"]  # it flies east
+            took["ufo_moves"][state] = self.shows_after(lambda: (self.view("ufos", mine) or {}).get("lon", -9.0) >= now - 1e-6)
+        else:
+            coop_id = next(u["coopId"] for u in geo_state(h)["ufos"] if u.get("uniqueId") == ufo)
+            to = wrap_lon(lon + 0.1)
+            h.ok({"cmd": "move_ufo", "coop_id": coop_id, "lon": to, "lat": lat})
+            took["ufo_moves"][state] = self.shows_after(lambda: self.view("ufos", lambda r: mine(r) and at(r, to, lat)))
+        h.ok(dict(SITE, cmd="spawn_mission_site", lon=lon, lat=lat + 0.2))
+        took["site"][state] = self.shows_after(lambda: self.view("sites", lambda r: at(r, lon, lat + 0.2)))
+        h.ok({"cmd": "spawn_alien_base", "lon": lon, "lat": lat - 0.2, "race": ALIEN_BASE_RACE})
+        took["alien_base"][state] = self.shows_after(lambda: self.view("alienBases", lambda r: at(r, lon, lat - 0.2)))
+        name = lambda r: r.get("name") == base["name"]
+        h.ok({"cmd": "xcom_base_found", "base": base["name"], "on": False})
+        took["xcom_base"][f"{state}, gone"] = self.shows_after(lambda: not self.view("xcomBases", name))
+        h.ok({"cmd": "xcom_base_found", "base": base["name"], "on": True})
+        took["xcom_base"][state] = self.shows_after(lambda: self.view("xcomBases", name))
+
+    def globe(self):
+        crash0, cursors = self.row_start()
+        h, c = self.host, self.client
+        base = base_of(geo_state(h), self.base_id)
+        geo.slow_clock(h, c)
+        took = {k: {} for k in ("ufo", "ufo_moves", "site", "alien_base", "xcom_base")}
+        clocks, tops = {}, set()
+        for state in GLOBE_LON_OFF:
+            if state == "standing":
+                session.click_widget_ready(c, "UFOP")
+                c.wait_for("the Ufopaedia", lambda: top(c) == "UfopaediaStartState" or None, timeout=5, interval=0.02)
+                time.sleep(STAND_S)
+            before = clock(h)
+            tops.add((state, top(h), top(c)))
+            self.globe_pass(state, base, took)
+            clocks[state] = [before, clock(h)]
+            tops.add((state, top(h), top(c)))
+        ev = {"took": took, "clocks": clocks, "tops": sorted(tops), "cpu": harness.cpu_load().get("cpu")}
+        bad = []
+        if clocks["running"][0] == clocks["running"][1]:
+            bad.append(f"the host's clock did not run {clocks['running']}")
+        if clocks["standing"][0] != clocks["standing"][1]:
+            bad.append(f"the host's clock did not stand {clocks['standing']}")
+        if tops != {("running", "GeoscapeState", "GeoscapeState"), ("standing", "GeoscapeState", "UfopaediaStartState")}:
+            bad.append(f"screens (clock, host, client) {sorted(tops)}")
+        cell_bad("globe_clock", bad, f"the host's clock ran {clocks['running']}, then stood at {clocks['standing'][1]}")
+        for name, seconds in took.items():
+            if name == "places":
+                continue
+            bad = [f"{state}: {s} s" for state, s in seconds.items() if s is None or s > GLOBE_S]
+            if name == "ufo_moves" and took["places"] < MOVES:
+                bad.append(f"the marker took {took['places']} places in a second (want {MOVES} or more)")
+            cell_bad(f"globe_{name}", bad and [f"want {GLOBE_S} s at most"] + bad, f"on the alien player's globe after "
+                     f"{seconds} s" + (f", {took['places']} places in a second" if name == "ufo_moves" else ""))
+        evidence("globe", ev)
+        to_geoscape(c)
+        self.common("globe", crash0, cursors)
+
     def final(self):
         crash0, cursors = self.row_start()
         h, c = self.host, self.client
@@ -964,7 +1071,7 @@ class Run:
     def run(self):
         self.boot()
         for row in (self.start, self.objects, self.month, self.commands, self.found, self.lost,
-                    self.dismantled, self.rejoin, self.final, self.reload):
+                    self.dismantled, self.rejoin, self.globe, self.final, self.reload):
             try:
                 row()
             except FixtureMiss:

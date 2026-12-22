@@ -331,7 +331,7 @@ bring-up.
 | test | proves |
 |---|---|
 | `test_shared_campaign_alien_pick_refused.py` | a new Shared campaign lobby refuses every Alien team pick with a dialog; Separate and Custom Battle lobbies keep theirs |
-| `test_pvp_campaign_alien_world.py` | the client plays the aliens: its machine holds the host's one world, its X-COM commands are refused, a rejoin and a save keep it |
+| `test_pvp_campaign_alien_world.py` | the client plays the aliens: its machine holds the host's one world, its X-COM commands are refused, a rejoin and a save keep it; its globe shows every change on the host within a second, also while the clock stands |
 | `test_pvp_campaign_alien_globe_rules.py` | what the alien player's globe shows, checked on the machine that runs the world |
 | `test_pvp_campaign_alien_player_globe.py` | the same rules on the alien player's own globe: every UFO, site and alien base, X-COM bases once found, X-COM craft in detection range |
 | `test_pvp_campaign_alien_player_screens.py` | the alien player's Geoscape screens: dead buttons, UFO and mission windows |
