@@ -418,7 +418,8 @@ def row_fallback_engineers(r, x):
 
 def row_separate_own_step(r, x):
     """SEPARATE steps the client's own production (guard row): the client's own ROCKETS with 2 engineers, quantity 1,
-    progress 8; in the one Separate world the host runs it and both machines hold the unit at ClientBase."""
+    progress 8 on both machines; in the one Separate world the host runs it (its progress decides when the unit is made)
+    and both machines hold the unit at ClientBase."""
     h, c = x.host, x.client
     guard(r, x, "start", wait_until(lambda: top(h) == GEO and top(c) == GEO, S0_S, 0.2)[0], f"stacks {stack(h)} / {stack(c)}")
     r.ev["speed0"] = speed(x, 0)
@@ -428,7 +429,8 @@ def row_separate_own_step(r, x):
     r.ev["client start"] = pick(c.cmd({"cmd": "manufacture_start", "item": ROCKETS, "engineers": 2, "qty": 1}), "ok", "sent", "error")
     guard(r, x, "listed", wait_until(lambda: (prod(pf(c), ROCKETS) or {}).get("assigned") == 2, UI_S)[0], f"client {slim(pf(c), p0)}")
     v = c.cmd({"cmd": "set_production_progress", "item": ROCKETS, "timeSpent": 8})
-    guard(r, x, "progress 8", v.get("found") is True, f"{v}")
+    hv = h.cmd({"cmd": "set_production_progress", "item": ROCKETS, "timeSpent": 8, "base": "ClientBase"})
+    guard(r, x, "progress 8", v.get("found") is True and hv.get("found") is True, f"client {v}, host {hv}")
     r.ev["speed1"], t0 = speed(x, 1), time.time()
     ok = wait_until(lambda: st(pf(c)) >= k0 + 1, ROLL_S, ROLL_I)[0]
     r.ev["roll"], r.ev["speed0 after"] = round(time.time() - t0, 2), speed(x, 0)
