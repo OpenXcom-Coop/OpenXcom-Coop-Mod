@@ -72,8 +72,7 @@ class ItemContainer;
  *   broadcast shared_apply.
  *
  * Every shared_apply carries the post-mutation authoritative getFunds(); replicas
- * setFunds(funds) on apply, so funds self-heal per mutation. The SEPARATE
- * coopFunds peer-mirror is fenced off in SHARED and stays fenced.
+ * setFunds(funds) on apply, so funds self-heal per mutation.
  *
  * Anti-if-chain: shared_* messages are NOT appended to the onTCPMessage if-chain.
  * A single early hook (onMessage) routes them here; per-command behavior lives in

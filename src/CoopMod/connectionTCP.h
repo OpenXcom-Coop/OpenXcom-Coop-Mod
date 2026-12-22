@@ -618,7 +618,6 @@ class connectionTCP
 	void setHostName(std::string playername);
 	void setHostServer(std::string servername);
 	void deleteAllCoopBases();
-	void updateAllCoopBases();
 	void fixCoopSave();
 	// coop
 	// battle states

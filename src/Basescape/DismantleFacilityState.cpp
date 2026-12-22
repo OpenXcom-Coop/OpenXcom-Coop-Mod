@@ -134,8 +134,8 @@ void DismantleFacilityState::btnOkClick(Action *)
 	// shared_cmd (keyed by the facility's grid position) and mutate NOTHING locally;
 	// the host re-validates (facility exists, not in use per vanilla), applies the
 	// refund + removal (or removes the whole base if this is the access lift), and
-	// broadcasts shared_apply. Replaces the SEPARATE dismantle_facility/delete_base
-	// packets below.
+	// broadcasts shared_apply. Replaces the SEPARATE dismantle_facility
+	// packet below.
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _base->_isForeignBase == false)
 	{
 		int baseId = 0;
@@ -281,18 +281,6 @@ void DismantleFacilityState::btnOkClick(Action *)
 		{
 			if (*xbaseIt == _base)
 			{
-
-				// coop (SEPARATE mirror only; SHARED rides fac_dismantle above)
-				if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-				{
-
-					Json::Value root;
-					root["state"] = "delete_base";
-					root["base_id"] = _base->_coop_base_id;
-
-					_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-					
-				}
 
 				_game->getSavedGame()->getBases()->erase(xbaseIt);
 				delete _base;

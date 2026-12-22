@@ -1074,55 +1074,8 @@ void GeoscapeState::init()
 	if ((_game->getCoopMod()->getHost() == true || _game->getCoopMod()->getCoopStatic() == false) && _game->getCoopMod()->coopMissionEnd == true)
 	{
 
-		// SEPARATE two-world soldier split. In SHARED the roster is shared
-		// (client-owned soldiers carry _coop=1 but are legitimate members of the
-		// single world), so this "delete the other player's battle copies" loop
-		// must NOT run - it would erase them. The bare if guards the whole for.
-		if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		for (auto &base : *_game->getSavedGame()->getBases())
-		{
-
-			auto soldiers = base->getSoldiers();
-
-			for (auto it = soldiers->begin(); it != soldiers->end();)
-			{
-				Soldier* soldier = *it;
-
-				if (soldier->getOwnerPlayerId() != 999)
-				{
-
-					soldier->setCoop(soldier->getOwnerPlayerId());
-
-				}
-
-				// coop: permanently transferred soldiers (explicit owner +
-				// stationed here via coopBase) live in this save and must
-				// survive - only the battle-merged copies of the other
-				// player's own soldiers get cleaned up.
-				bool transferredGuest = (soldier->getOwnerPlayerId() != 999 && soldier->getCoopBase() != -1);
-
-				if (soldier->getCoop() != 0 && !transferredGuest)
-				{
-					delete soldier;           // Freeing the soldier object from memory
-					it = soldiers->erase(it); // Remove the pointer from the vector and move to the next one
-				}
-				else
-				{
-					++it; // Remove the pointer from the vector if the soldier is deleted, otherwise move to the next one
-				}
-			}
-
-		}
-
 		if (!_game->getCoopMod()->isSharedCampaign()) _game->getCoopMod()->coopRemoveGuestMemorialCopies(); // coop
 		_game->getCoopMod()->coopMissionEnd = false;
-
-		if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-
-			_game->getCoopMod()->updateAllCoopBases();
-
-		}
 
 		// SHARED single-world post-battle merge (the sledgehammer). Both
 		// machines ran the lockstep battle + debriefing on the shared world, so the
@@ -1182,32 +1135,6 @@ void GeoscapeState::init()
 		_game->getCoopMod()->coopInventory = false;
 
 		_game->getCoopMod()->setPlayerTurn(0);
-
-		// coopFunds is the SEPARATE peer-funds mirror. In SHARED every
-		// player runs the one authoritative world (each replica applies the same
-		// deterministic start-of-game maintenance below), so this override would
-		// clobber the replica's funds back to a pre-deduction mirror value. Fence.
-		if (_game->getCoopMod()->coopFunds != 0 && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-
-			_game->getSavedGame()->setFunds(_game->getCoopMod()->coopFunds);
-
-			_game->getCoopMod()->coopFunds = 0;
-
-		}
-	
-		// baseRequest is SEPARATE mirror machinery (asks the peer to
-		// send its base markers so we can build _coopIcon mirror bases). SHARED
-		// has one shared world - suppress it. It is also unsafe to send here at
-		// SHARED campaign start: the replica has no SavedGame yet and the handler
-		// dereferences it.
-		if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-			Json::Value markers;
-			markers["state"] = "baseRequest";
-
-			_game->getCoopMod()->sendTCPPacketData(markers.toStyledString());
-		}
 
 	}
 

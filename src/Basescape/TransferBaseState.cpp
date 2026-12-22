@@ -47,17 +47,6 @@ namespace OpenXcom
 TransferBaseState::TransferBaseState(Base *base, DebriefingState *debriefingState) : _base(base), _debriefingState(debriefingState)
 {
 
-	// coop (SEPARATE only): a basescape underneath hides the peer's mirror bases;
-	// put them back so the destination list can include them (hidden again by
-	// Cancel below). the one process-wide stash, never _base's, so a
-	// debriefing or a geoscape popup - nothing hidden - leaves the list untouched.
-	// In SHARED every base is already a real shared base in getBases().
-	if (_game->getCoopMod()->getCoopStatic() == true && _base->_isForeignBase == false && _game->getCoopMod()->getCoopCampaign() == true
-		&& !_game->getCoopMod()->isSharedCampaign())
-	{
-		_coopShown = BasescapeState::coopShowMirrors();
-	}
-
 	// Create objects
 	_window = new Window(this, 280, 140, 20, 30);
 	_btnCancel = new TextButton(264, 16, 28, 146);
@@ -142,27 +131,14 @@ TransferBaseState::~TransferBaseState()
  */
 void TransferBaseState::btnCancelClick(Action *)
 {
-
-	// coop: hide the peer's mirrors again when the ctor put them back for a
-	// basescape underneath (never in SP, SHARED, a debriefing or a geoscape popup).
-	if (_coopShown)
-	{
-		BasescapeState::coopHideMirrors();
-	}
-
 	_game->popState();
 }
 
 /**
- * coop: a listed base is gone. As CANCEL: the partner's mirror bases this screen showed (SEPARATE own base view) are hidden
- * again, then the screen closes. The gone base is never read.
+ * coop: a listed base is gone: the screen closes, as CANCEL does. The gone base is never read.
  */
 void TransferBaseState::coopCloseGoneBase()
 {
-	if (_coopShown)
-	{
-		BasescapeState::coopHideMirrors();
-	}
 	_game->popState();
 }
 

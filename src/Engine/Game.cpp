@@ -792,8 +792,8 @@ void State::coopCloseGoneBase()
 }
 
 /**
- * coop: the other player removed a base (SHARED fac_dismantle or base_destroyed,
- * SEPARATE delete_base), or a world reload replaced every base. Every screen on top that still shows such a base closes, top down, before
+ * coop: the other player removed a base (SHARED fac_dismantle or base_destroyed),
+ * or a world reload replaced every base. Every screen on top that still shows such a base closes, top down, before
  * it runs init(), handle() or think() again; the first screen that does not stops it (BasescapeState falls back to the first base itself, a
  * co-op dialog stays). Called right after the co-op drain and right before think().
  */
