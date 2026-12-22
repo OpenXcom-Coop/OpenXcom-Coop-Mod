@@ -4,7 +4,6 @@ project ( ice_check C )
 
 find_package ( Threads REQUIRED )
 
-set ( JUICE_SERVER ON CACHE BOOL "" )
 add_subdirectory ( ../../libs/libjuice libjuice )
 
 add_executable ( ice_check ice_check.c )

@@ -640,7 +640,6 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          sudo ifconfig lo0 alias 127.0.0.2 up
           cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
           cmake --build build-ice
           ./build-ice/ice_check

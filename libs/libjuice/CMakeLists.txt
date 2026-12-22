@@ -2,7 +2,6 @@
 
 # The project that adds this folder calls find_package ( Threads ) first.
 
-option ( JUICE_SERVER "Include the TURN server, for tools/ice_check" OFF )
 
 add_library ( juice STATIC
   src/addr.c
@@ -32,9 +31,7 @@ set_property ( TARGET juice PROPERTY C_STANDARD 11 )
 target_include_directories ( juice PUBLIC include PRIVATE include/juice src )
 target_compile_definitions ( juice PUBLIC JUICE_STATIC PRIVATE USE_NETTLE=0 RELEASE=1 )
 target_link_libraries ( juice PUBLIC Threads::Threads )
-if ( NOT JUICE_SERVER )
-  target_compile_definitions ( juice PRIVATE NO_SERVER )
-endif ()
+target_compile_definitions ( juice PRIVATE NO_SERVER )
 if ( WIN32 )
   target_compile_definitions ( juice PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS )
   target_link_libraries ( juice PUBLIC ws2_32 advapi32 )
