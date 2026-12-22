@@ -31306,8 +31306,8 @@ static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std:
 	return SaveUpgrade::yamlutil::emitNode(ownTree->rootref());
 }
 
-// build a fresh Soldier from @a yaml ("{soldier: {...}}") resolved against @a save (the owner's own
-// world), the coopDeserializeGuestSoldier shape. The caller swaps it into the owner's base and deletes the old object.
+// build a fresh Soldier from @a yaml ("{soldier: {...}}") resolved against @a save (this machine's
+// live world), the coopDeserializeGuestSoldier shape. The caller owns it.
 static Soldier* coopBuildSoldierFromYaml(Game* game, SavedGame* save, const std::string& yaml)
 {
 	YAML::YamlRootNodeReader reader(YAML::YamlString{ yaml }, "sepReturnSoldier");
@@ -40623,8 +40623,8 @@ void connectionTCP::tryStartFactionFinaleVote()
 	broadcastVoteUpdate();
 }
 
-// PvP marker sync: a mirror base has no facilities, so the owner's
-// radar data rides its base marker. The per-facility list goes only
+// Base markers of a session outside a campaign: a marker has no facilities, so
+// the owner's radar data rides it. The per-facility list goes only
 // from the client and the circle range from both machines.
 static void writeMirrorRadar(Json::Value& marker, const Base* base, bool serverOwner)
 {
@@ -41347,9 +41347,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	}
 
 	// --- campaign flow ---------------------------------------------------
-	// Host clicked START CAMPAIGN: build this player's own world with the
-	// host's difficulty (ironman stays host-only) and begin base
-	// placement. The lobby is wiped by setState.
+	// Host clicked START CAMPAIGN: a player that places a first base builds a
+	// start world with the host's difficulty (ironman stays host-only) for it, and
+	// the base then joins the host's world. A SHARED client and an alien player
+	// wait for the host's world instead. The lobby is wiped by setState.
 	if (stateString == "campaign_start" && getServerOwner() == false)
 	{
 
@@ -41480,12 +41481,9 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "resume_ack")
 	{
 
-		// Only stream the battle to a client that was actually served
-		// a resume world blob. A registered-but-no-blob client is routed through
-		// fresh base building and acks too (BaseNameState); streaming the old
-		// battle into its freshly built world would corrupt it. Such an acker is
-		// absent from resumeBattleEligible, so it falls through to the plain
-		// campaign-resume ack.
+		// Only offer the battle to a client that was actually served the
+		// world that holds it (resumeBattleEligible). Any other acker falls
+		// through to the plain campaign-resume ack.
 		std::string acker = _game->getCoopMod()->getCurrentClientName();
 		bool battleEligible = connectionTCP::session.resumeBattleEligible.count(acker) > 0;
 		const bool combinedBattle = obj.get("combinedBattle", false).asBool();
@@ -41667,14 +41665,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			             || _game->getSavedGame()->getSavedBattle()))
 			{
 
-				// Coop battle just ended (or is still tearing down): our live
-				// SavedGame is still the HOST's battle world. Applying the
-				// physical gift now would match the giver's real base in
-				// that throwaway world (coopBase cleared to -1, soldier deleted
-				// by the post-battle cleanup). Defer and let
-				// processPendingSoldierGifts() replay it once our
-				// own world is restored (host base is a mirror there, so the
-				// soldier correctly stays a guest at station_base_id).
+				// Coop battle just ended (or is still tearing down). Applying the
+				// physical gift now would lose it to the post-battle cleanup
+				// (coopBase cleared to -1, soldier deleted). Defer and let
+				// processPendingSoldierGifts() replay it once the battle is
+				// over. No campaign sends one: its geoscape gifts are the
+				// host's soldier_gift command.
 				Log(LOG_INFO) << "[coop-gift] RECV deferred (mission-end swapped world)";
 				_pendingIncomingGifts.push_back(obj);
 
@@ -42156,14 +42152,14 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		else if (_game->getSavedGame() && !sendFileClient)
 		{
 
-			// battle live: after the geoscape world ack, stream the battle
-			// (battle-save resume + mid-battle rejoin share this)
+			// neither a campaign world nor a live skirmish battle: the arms
+			// above serve those, so normally no battle is pending here
 			connectionTCP::session.resumeBattlePending = _game->getSavedGame()->coopHasRealBattle(); // coop: ditto
 
 			{
 
-				// registered player without a stored world: fresh world with
-				// the campaign's difficulty + base building
+				// no world to stream: the client starts a fresh world with
+				// this save's difficulty + base building
 				Json::Value root = buildCampaignStartPacket(_game->getSavedGame());
 
 				sendTCPPacketData(root.toStyledString());
@@ -42212,8 +42208,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	// CHANGE THE BASE NAME
 	if (stateString == "changeBaseName")
 	{
-		// Renames the partner base's _coopIcon mirror (PvP). SHARED and Separate renames
-		// ride the base_rename command.
+		// Renames the partner base's _coopIcon marker in a session outside a campaign.
+		// Campaign renames ride the base_rename command.
 		if (isSharedCampaign())
 		{
 			return;
@@ -44126,8 +44122,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "coopBase" && onTcpHost == true)
 	{
 
-		// SEPARATE-only mirror-base machinery (creates _coopIcon peer
-		// bases). SHARED has one shared world with real bases - never mirror.
+		// Base markers of a session outside a campaign (creates _coopIcon peer
+		// bases). A campaign has one world with real bases - never a marker.
 		if ((isSharedCampaign() || isSeparateCampaign()))
 		{
 			return;
@@ -44279,7 +44275,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "coopBase2" && onTcpHost == false)
 	{
 
-		// SEPARATE-only mirror-base machinery. Never in SHARED.
+		// Base markers of a session outside a campaign. Never in a campaign.
 		if ((isSharedCampaign() || isSeparateCampaign()))
 		{
 			return;
@@ -44552,7 +44548,7 @@ bool connectionTCP::isSeparateCampaign()
 
 // The per-player economy of a co-op Separate campaign: each player's wallet, research profile, faction, score
 // and mission ownership. A PvP campaign is stored as Separate too but keeps one wallet, global research and
-// vanilla score on either layout, so it never has one.
+// vanilla score, so it never has one.
 bool connectionTCP::isSeparateEconomy()
 {
 	SavedGame* save = _game ? _game->getSavedGame() : nullptr;

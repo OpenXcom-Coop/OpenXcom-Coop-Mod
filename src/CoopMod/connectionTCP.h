@@ -255,10 +255,9 @@ struct CoopSession
 	// that it adopted the combined authoritative world; legacy peers may still
 	// use the separate battle-stream fallback.
 	bool resumeBattlePending = false;
-	// Names of clients that were actually SERVED a resume world blob
-	// this resume cycle. Only an eligible acker gets the battle stream; a
-	// registered-but-no-blob client (routed through fresh base building) must
-	// not. Cleared together with resumeBattlePending.
+	// Names of clients that were actually SERVED a world with a live battle
+	// this resume cycle. Only an eligible acker gets the battle offer.
+	// Cleared together with resumeBattlePending.
 	std::set<std::string> resumeBattleEligible;
 	// set on clients when the host begins/resumes the campaign; releases the
 	// "waiting for players" hold (CoopState 65)
@@ -764,7 +763,7 @@ class connectionTCP
 	// custom battles, and before an active co-op save has been installed.
 	bool isSeparateCampaign();
 	// The per-player economy of a co-op Separate campaign (wallets, research profiles, factions, scores, mission
-	// ownership). False for PvP on either layout. isSeparateCampaign() is the wider test: owners by name, replica client.
+	// ownership). False for PvP. isSeparateCampaign() is the wider test: owners by name, replica client.
 	bool isSeparateEconomy();
 	// Static mirror for engine-level callers with no CoopMod instance (Craft capacity).
 	static bool isSharedCampaignStatic();
@@ -993,17 +992,18 @@ class connectionTCP
 	static int monthsPassed;
 	static int daysPassed;
 
-	// coop: the SEPARATE client's geoscape clock. The host counts the 5-second ticks its own
-	// timeAdvance() loop steps (_geoTicksStepped) and sends the count on its "time" heartbeat ("ticks"); a client
-	// whose own world runs the geoscape loops runs exactly those ticks, once each, from its own clock
+	// coop: the geoscape clock of a client whose own world runs the geoscape loops (no campaign client: each displays the
+	// host's world). The host counts the 5-second ticks its own
+	// timeAdvance() loop steps (_geoTicksStepped) and sends the count on its "time" heartbeat ("ticks"); such a client
+	// runs exactly those ticks, once each, from its own clock
 	// (_appliedHostGeoTicks of _hostGeoTicks, for the world _geoTickBase) instead of having its clock assigned past
 	// a boundary its own step has not processed. _hostGeoTicks -1 = the last heartbeat carried no count.
 	static long long _geoTicksStepped;
 	static long long _hostGeoTicks;
 	static long long _appliedHostGeoTicks;
 	static const SavedGame* _geoTickBase;
-	/// TRUE on a co-op client with time sync whose own world runs the geoscape loops (not a SHARED replica, not the
-	/// PvP alien side): GeoscapeState's time5Seconds..time1Day bodies run there.
+	/// TRUE on a co-op client with time sync whose own world runs the geoscape loops: GeoscapeState's
+	/// time5Seconds..time1Day bodies run there. FALSE on every campaign client, a replica of the host's world.
 	bool coopClientOwnClock();
 	/// The host ticks such a client has not run yet (>= 0), or -1 when the old speed span applies (any other machine,
 	/// a heartbeat without a count, or no baseline for the current world).
@@ -1199,10 +1199,10 @@ class connectionTCP
 	// the served world silently. True when solo / after the session ends (the
 	// lobby resume/rejoin flows are the sanctioned way to change worlds).
 	static bool localLoadsAllowed();
-	// One authority for the packet that creates/refreshes a client world
+	// One authority for the packet that starts a client on a new campaign
 	// (fields: state=campaign_start, difficulty, gamemode, saveID, players[]).
-	// Built identically by host lobby start, resume-no-blob, and the
-	// request_load_progress no-blob fallback.
+	// Built identically by host lobby start, and by the resume and
+	// request_load_progress arms that have no world to stream yet.
 	static Json::Value buildCampaignStartPacket(const SavedGame* save);
 	// STATELESS campaign-context check derived from the live save (a co-op
 	// campaign world is loaded). Prefer this over session.lobbyMode for

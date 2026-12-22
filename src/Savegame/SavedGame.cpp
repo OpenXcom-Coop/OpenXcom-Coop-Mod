@@ -113,9 +113,9 @@ bool haveReserchVector(const std::vector<const RuleResearch*> &vec,  const std::
 	return find != vec.end();
 }
 
-/// The saveSchema stamp for a world of this game mode. Only a cooperative
-/// Separate campaign is written at the newest schema; solo, SHARED, PvP and
-/// skirmish worlds keep the schema the previous release reads.
+/// The saveSchema stamp for a world of this game mode: a PvP campaign is written
+/// at SAVE_SCHEMA_CURRENT, a cooperative Separate campaign at SAVE_SCHEMA_SEPARATE,
+/// and solo, SHARED and skirmish worlds at SAVE_SCHEMA_OTHER_MODES.
 int saveSchemaStamp(const SavedGame& save)
 {
 	return SaveUpgrade::schemaForMode(save.isCoopSave(),
@@ -2138,7 +2138,7 @@ int64_t SavedGame::getFunds() const
 bool SavedGame::isSeparateCoopCampaign() const
 {
 	// PvP (game mode 2/3) is stored with the Separate type but keeps one wallet, global research and no player
-	// profiles on either layout.
+	// profiles.
 	const int mode = CoopSide::gamemode(this);
 	return _coop && _campaignType == CoopCampaignType::Separate && mode != 2 && mode != 3;
 }
@@ -2628,11 +2628,11 @@ const std::vector<Base*> *SavedGame::getBases() const
 
 /**
  * coop: the base
- * the game treats as the player's HQ, vanilla's first base. A SEPARATE or PvP world lists the partner's base copies (_isForeignBase and
- * _coopIcon true, never saved) after the bases it loaded, so after a player loses its first base the first base can be a copy; an
- * event's rewards, its stores check and the research cascades then went there and were lost. Returns the first own base (both flags
- * false); else the first base, as before (a partner's view world, where every base is _isForeignBase); nullptr with no base. SHARED, single
- * player and skirmish worlds hold no copy, so this is their first base, as before.
+ * the game treats as the player's HQ, vanilla's first base. A SEPARATE or PvP campaign's one world lists both players' bases (the
+ * partner's are _isForeignBase), so the first base can be the partner's; an event's rewards, its stores check and the research
+ * cascades would then go there. Returns the first own base (_isForeignBase and _coopIcon false); else the first base (a player
+ * with no base of its own, such as the alien player); nullptr with no base. In SHARED, single player and skirmish worlds this is
+ * the first base.
  * @return Pointer to the HQ base, or nullptr.
  */
 Base *SavedGame::getCoopHqBase()

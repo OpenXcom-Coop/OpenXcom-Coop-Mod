@@ -16446,16 +16446,10 @@ std::string TestServer::execute(const std::string& line)
 		{
 			// Campaign co-op battle entry (SEPARATE or
 			// SHARED alike) - the host confirms the pending coop landing.
-			// ConfirmLandingState::btnYesClick does NOT push
-			// CoopState(88)/emit "sendCraft" on this path - that legacy
-			// two-world-merge trigger chain (sendCraft -> sendMissionFile ->
-			// setClientSoldiers -> CoopState::loadWorld 111/765) is UNREACHED
-			// here (left in place as a dead legacy trigger).
-			// Instead, under its own `if (coopLanding)` block,
-			// btnYesClick merges any client-contributed SEPARATE guest onto
-			// this craft (coopMergeGuestContributions(): the
-			// client's battle_roster_contrib census, stored per seat, consumed
-			// here BEFORE generation) and stamps every seated soldier's coop
+			// The campaign's one world already holds both players' soldiers,
+			// so none is merged onto the craft here. Under its own
+			// `if (coopLanding)` block, ConfirmLandingState::btnYesClick
+			// stamps every seated soldier's coop
 			// seat from ownerPlayerId (coopStampCraftSeats()) BEFORE
 			// calling vanilla bgen.run(). This is the SEPARATE and SHARED
 			// analog of the skirmish confirm_landing path alike; it reports

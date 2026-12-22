@@ -208,8 +208,8 @@ void BaseNameState::btnOkClick(Action *)
 
 		}
 
-		// new-campaign flow: the host holds here until every player's world
-		// blob has arrived
+		// new-campaign flow: the host holds here until its world has the other
+		// player's first base (an alien player places none)
 		if (_game->getCoopMod()->getCoopStatic() == true && _first && _game->getCoopMod()->getServerOwner() == true && connectionTCP::session.lobbyMode == 1)
 		{
 			// In SHARED the host neither waits for client base blobs nor

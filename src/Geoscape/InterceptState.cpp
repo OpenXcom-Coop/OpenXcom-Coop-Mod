@@ -190,9 +190,9 @@ InterceptState::InterceptState(Globe *globe, bool useCustomSound, Base *base, Ta
 		if (_game->getCoopMod()->isSeparateCampaign()
 			&& !xbase->isOwnedByPlayer(connectionTCP::seatName(connectionTCP::localSeat())))
 			continue;
-		// coop: SEPARATE hides the peer's mirror bases. SHARED: fenced -
-		// every base is shared and lists for ALL players (a SHARED world has no
-		// _coopIcon mirrors, so this is an explicit no-op safety guard).
+		// coop: hides the peer's base markers. SHARED: fenced - every base is
+		// shared and lists for ALL players. No campaign world has _coopIcon
+		// markers, so this is an explicit no-op safety guard there.
 		if (xbase && !_game->getCoopMod()->isSharedCampaign())
 		{
 			if (xbase->_coopIcon == true)
@@ -527,7 +527,7 @@ void InterceptState::lstCraftsRightClick(Action *)
 		{
 			if (_base != 0 && xbase != _base)
 				continue;
-			// coop: SEPARATE mirror-base skip; fenced in SHARED (see ctor).
+			// coop: base marker skip; fenced in SHARED (see ctor).
 			if (xbase && !_game->getCoopMod()->isSharedCampaign())
 			{
 				if (xbase->_coopIcon == true)

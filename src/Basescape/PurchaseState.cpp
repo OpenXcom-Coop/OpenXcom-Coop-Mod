@@ -813,11 +813,10 @@ void PurchaseState::btnOkClick(Action *)
 		}
 	}
 
-	// COOP SHARED: a SHARED campaign is one host-authoritative world.
-	// Route the whole purchase through the shared_cmd protocol and mutate NOTHING
-	// locally - funds and incoming transfers arrive via shared_apply. The SEPARATE
-	// cross-player `purchase` packet path below is untouched and SHARED-fenced (a
-	// SHARED world has no _isForeignBase mirror bases, so it never fires here anyway).
+	// COOP: every campaign (SHARED, SEPARATE and PvP) is one host-authoritative world.
+	// Route the whole purchase through its command protocol (shared_cmd / separate_cmd)
+	// and mutate NOTHING locally - funds and incoming transfers arrive via the host's
+	// apply. No campaign reaches the cross-player `purchase` packet path below.
 	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		if (SharedEcon::awaiting(SharedEcon::buyKey(_game, _base, _parent != nullptr))) return; // coop

@@ -1860,9 +1860,9 @@ void GeoscapeState::think()
 			{ inDogfight = true; break; }
 		root["geo_focus"] = inDogfight ? 0 : -1;
 		// coop: a client with a popup queued or shown asks the host to hold the shared clock at once; the
-		// host's 1000 ms grace stays the fallback for a lost heartbeat. A client whose own world walks the host's ticks (SEPARATE)
-		// keeps asking after the close until its geoscape has run a step (the catch-up). An open dogfight window keeps
-		// time running, as above.
+		// host's 1000 ms grace stays the fallback for a lost heartbeat. A client whose own world walks the host's ticks (no
+		// campaign client) keeps asking after the close until its geoscape has run a step (the catch-up). An open dogfight
+		// window keeps time running, as above.
 		if (_game->getCoopMod()->getServerOwner() == false)
 			root["hold"] = !_popups.empty() || (_coopPopupHold && !inDogfight && _game->getCoopMod()->coopClientOwnClock());
 
@@ -2328,8 +2328,8 @@ void GeoscapeState::timeAdvance()
 			timeSpan = 0;
 		}
 
-		// coop: a SEPARATE client's own loops run on the ticks the HOST stepped - each once, in
-		// order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
+		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
+		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
 		const int coopPendingTicks = _game->getCoopMod()->coopClientPendingGeoTicks();
 		if (coopPendingTicks >= 0)
 			timeSpan = coopPendingTicks;
@@ -5576,9 +5576,9 @@ void GeoscapeState::btnBasesClick(Action *)
 			_game->getSavedGame()->setSelectedBase(xbaseSorting.front().first);
 		}
 		// coop: BASES never opens
-		// a partner's _coopIcon mirror (BasescapeState shows it as a visit). A lost base leaves the selected index
-		// on the mirror after it (BaseDestroyedState erases without re-pointing) and the nearest-base sort above can pick one: the first own base
-		// opens instead. With no own base left nothing changes.
+		// a partner's _coopIcon marker (BasescapeState shows it as a visit): the first own base opens instead. No campaign world
+		// holds one - the partner's bases of a Separate or PvP campaign are real, and the list above leaves them out. With no own
+		// base left nothing changes.
 		if (_game->getSavedGame()->getSelectedBase()->_coopIcon == true)
 		{
 			std::vector<Base*>* coopBases = _game->getSavedGame()->getBases();
@@ -6748,16 +6748,14 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				g_coopBaseDefense.missionCustomDeploy = ufo->getCraftStats().missionCustomDeploy;
 				g_coopBaseDefense.alienRace = ufo->getAlienRace();
 
-				// SHARED base defense. The garrison is the single shared
+				// Campaign base defense. The garrison is the campaign's one
 				// world's roster, and the HOST (the only machine whose sim reaches this
-				// handler in SHARED - the replica's time sim is frozen) is the
+				// handler - the replica's time sim is frozen) is the
 				// battle authority. Stamp the in-battle control split from soldier
 				// ownership (seat 0/unknown -> host control, any other seat -> client),
 				// then generate the battle host-side and ship "battlehost" via the
-				// existing startCoopMission()/setupCoop() path. This SKIPS the SEPARATE
-				// two-world merge (CoopState(77)/sendCraft/loadWorld(111)), which in
-				// SHARED would force every shared soldier to host control (its coopBase
-				// match never fires) and could duplicate the roster. Mirrors the SHARED
+				// existing startCoopMission() path. The roster already holds both
+				// players' soldiers, so none is merged in first. Mirrors the co-op
 				// branch of ConfirmLandingState::btnYesClick for normal craft landings.
 				if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 				{
@@ -6778,7 +6776,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					return;
 				}
 
-				// SEPARATE-campaign base defense rides the SAME host-builds-and-ships
+				// Every campaign took the arm above. Any other co-op base defense rides the SAME host-builds-and-ships
 				// handshake as every other battle entry (skirmish/mission/Cydonia). Only
 				// the coop server owner (the immutable battle host) generates and offers
 				// the battle; the peer must NOT generate a local copy (that would be a
@@ -6787,8 +6785,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// attacked base already holds BOTH players' garrison soldiers, so the
 				// host generates the full battle with no soldier-transfer step. The
 				// legacy changeHost/craftSoldiers wire messages are quarantined, so no
-				// CoopState(77) two-machine assembly runs; the handshake covers both
-				// campaign types (gamemode 0/1).
+				// CoopState(77) two-machine assembly runs.
 				if (connectionTCP::getServerOwner() == true)
 				{
 					_game->getCoopMod()->setHost(true);

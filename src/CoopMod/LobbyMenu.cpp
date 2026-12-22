@@ -859,7 +859,7 @@ void LobbyMenu::startCampaign()
 
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
 	// (a second campaign in the same process must not reuse the first
-	// campaign's ID or serve its stale client world). resumeCampaign keeps the
+	// campaign's ID or its stored world blobs). resumeCampaign keeps the
 	// loaded ID. The campaign_start packet built below carries this fresh ID and
 	// the client adopts it (connectionTCP campaign_start handler); the join-time
 	// mint (connectionTCP ~7149) remains only as a handshake fallback.
