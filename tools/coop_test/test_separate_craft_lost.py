@@ -98,8 +98,11 @@ def shoot_down(host, client, owner, base, craft):
     ufo = host.ok({"cmd": "spawn_ufo", "type": "STR_MEDIUM_SCOUT", "mission": "STR_ALIEN_RESEARCH",
                    "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID", "trajectory": "P0", "state": "flying",
                    "speed": 1, "lon": site["lon"] + 0.03, "lat": site["lat"]})["ufo_id"]
-    client.wait_for("the UFO on the second player's machine",
-                    lambda: any(u["id"] == ufo for u in sep.geo(client)["ufos"]) or None, timeout=30, interval=0.1)
+
+    def ufo_seen():
+        keep_running(host, client)      # an open popup on the host holds back its position snapshot
+        return any(u["id"] == ufo for u in sep.geo(client)["ufos"]) or None
+    client.wait_for("the UFO on the second player's machine", ufo_seen, timeout=30, interval=0.1)
     now = next(u for u in sep.geo(host)["ufos"] if u["id"] == ufo)
     host.ok({"cmd": "craft_force", "base": base, "craft_id": craft["id"], "craft_type": craft["type"],
              "status": "STR_OUT", "fuel": 999999, "lowFuel": False, "lon": now["lon"], "lat": now["lat"],
