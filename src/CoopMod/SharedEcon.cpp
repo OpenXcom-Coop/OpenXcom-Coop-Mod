@@ -4870,9 +4870,10 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 
 		// Force delivery: advance() delivers exactly once when hours reach 0
 		// and sets _delivered, so the subsequent delete won't free a craft/
-		// soldier now owned by the base.
+		// soldier now owned by the base. A mod can order with 0 hours: like the
+		// host's next full hour, one advance() delivers that transfer too.
 		Transfer* t = *due;
-		while (t->getHours() > 0) t->advance(base);
+		do t->advance(base); while (t->getHours() > 0);
 		transfers.erase(due);
 		delete t;
 	}

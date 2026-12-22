@@ -3,13 +3,16 @@
 Only the host counts a transfer's hours down and delivers it. The second player's machine shows the hours the host's clock
 leaves, never less than 1, and delivers a transfer only when the host says that it arrived.
 
-One boot per campaign type (Separate, then Shared). The client hires HIRES soldiers (72 h) and buys QTY rifle clips (24 h)
-for the destination base. Then the host moves QTY rifle clips there from HostBase, so the list holds two equal stacks and
-the one ordered later arrives first.
-  Separate  destination ClientBase.
-  Shared    destination SecondBase, which the host builds with quarters and stores.
+One boot per campaign type (Separate, then Shared). A small mod sets the transfer time of smoke grenades and interceptors
+to 0 hours: the client buys QTY grenades and one interceptor for the destination base, and they arrive with the next full
+hour. Then the client hires HIRES soldiers (72 h) and buys QTY rifle clips (24 h) for that base, and the host moves QTY
+rifle clips there from HostBase, so the list holds two equal stacks and the one ordered later arrives first.
+  Separate  destination ClientBase, whose owner first sells both interceptors to free the hangars.
+  Shared    destination SecondBase, which the host builds with quarters, stores and a hangar.
 
-Rows per boot, each comparing (kind, rule, quantity, hours) of every transfer in list order:
+Row zero_hours: when the host has delivered the 0-hour transfers, both machines hold QTY more grenades and one more
+interceptor at the base, and the client did not ask for the host's world to get there.
+The other rows per boot each compare (kind, rule, quantity, hours) of every transfer in list order:
   counted   the host's clock runs COUNT_H hours or more, no transfer arrives: same hours on both machines.
   screen    the client's Transfers screen shows the host's hours.
   resync    Shared only: the client loads the host's world again, the clock runs on: same hours again.
@@ -17,7 +20,7 @@ Rows per boot, each comparing (kind, rule, quantity, hours) of every transfer in
   days      the clock runs at one day per step for DAY_H hours or more, so many hours pass at once: same hours again.
   delivered the clock runs until the last transfer has arrived: no transfer left on either machine, equal worlds.
   host_first over the whole run the client never had fewer transfers left than the host had a moment later.
-Without the fix the client shows the hours each transfer was ordered with.
+Without the fixes the client shows the hours each transfer was ordered with, and loses what arrives after 0 hours.
 
 EVIDENCE then PASS / FAIL per row; ONE run; exit 0 only if all rows pass, else 2.
 
@@ -27,6 +30,7 @@ Run:  py -3 tools/coop_test/test_transfer_hours_follow_host.py [separate | share
 import json
 import os
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 
@@ -35,17 +39,44 @@ import geo  # noqa: E402
 import separate_campaign_fixture  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import LAND_LAT, LAND_LON  # noqa: E402
-from test_transfer_arrival_order import GuardMiss, both, geo_base, base_index, wait_until  # noqa: E402
+from test_transfer_arrival_order import (  # noqa: E402
+    INT, NO_REPORT_WINDOW, TRANSFER_CRAFT, GuardMiss, base_index, both, craft_ids, geo_base, stage_separate, wait_until)
 
 BOOT_SEPARATE = ("xferhours_sep", (49377, 49378, 47345))
 BOOT_SHARED = ("xferhours", (49379, 49380, 47346))
-SOLDIER, CLIP = "STR_SOLDIER", "STR_RIFLE_CLIP"
+SOLDIER, CLIP, SMOKE = "STR_SOLDIER", "STR_RIFLE_CLIP", "STR_SMOKE_GRENADE"
 ITEM = 0                       # TransferType
 HIRES, QTY = 2, 4
 FUNDS = 50000000
 COUNT_H, DAY_H = 3, 12
 SETTLE_S = 10.0                # the client's clock and list after the host's
 HALF_HOUR, HOUR, DAY = 3, 4, 5  # geoscape speed index: the game time of one step
+
+METADATA = """\
+name: "Coop zero hour transfers test"
+version: 1.0
+description: "Test-only: smoke grenades and interceptors arrive after 0 hours."
+author: coop harness
+
+master: xcom1
+"""
+RULESET = f"""\
+items:
+  - type: {SMOKE}
+    transferTime: 0
+crafts:
+  - type: {INT}
+    transferTime: 0
+"""
+
+
+def make_mod(root):
+    mod = os.path.join(root, "Coop_Zero_Hour_Transfers_Test")
+    os.makedirs(os.path.join(mod, "Ruleset"))
+    for path, text in (("metadata.yml", METADATA), (os.path.join("Ruleset", "zerohours.rul"), RULESET)):
+        with open(os.path.join(mod, path), "w", encoding="utf-8") as f:
+            f.write(text)
+    return mod
 
 
 def transfers(gc, base):
@@ -69,7 +100,7 @@ def run_clock(x, speed, done, seconds):
         c, h = transfers(x.client, x.dst), transfers(x.host, x.dst)
         if len(c) < len(h):   # read before the host's: the client delivered one the host still has
             x.early.append({"client": c, "host": h})
-        if any(t[3] < 1 for t in c):
+        if any(t[3] < x.least for t in c):
             x.early.append({"client": c})
         if done(h) or time.time() > end:
             break
@@ -120,16 +151,12 @@ def ready(x):
 
 # ---- staging ----------------------------------------------------------------------------------------------------------
 
-def stage_separate(x):
-    x.dst = "ClientBase"
-
-
 def stage_shared(x):
-    """A second shared base with quarters and stores, built at once on both machines."""
+    """A second shared base with quarters, stores and a hangar, built at once on both machines."""
     x.dst = "SecondBase"
     x.host.ok({"cmd": "build_new_base", "lon": LAND_LON, "lat": LAND_LAT, "name": x.dst, "liftX": 2, "liftY": 2})
     both(x, "SecondBase not on both machines", lambda gc: geo_base(gc, x.dst) is not None)
-    for facility, fx, fy in (("STR_LIVING_QUARTERS", 3, 2), ("STR_GENERAL_STORES", 1, 2)):
+    for facility, fx, fy in (("STR_LIVING_QUARTERS", 3, 2), ("STR_GENERAL_STORES", 1, 2), ("STR_HANGAR", 2, 3)):
         def index(gc):
             return next((i for i, f in enumerate(geo_base(gc, x.dst)["facilities"])
                          if (f["type"], f["x"], f["y"]) == (facility, fx, fy)), None)
@@ -137,6 +164,35 @@ def stage_shared(x):
         both(x, f"{facility} at ({fx}, {fy}) not on both machines", lambda gc: index(gc) is not None)
         for gc in (x.client, x.host):
             gc.ok({"cmd": "set_facility_build_time", "baseId": base_index(gc, x.dst), "index": index(gc), "time": 0})
+
+
+def held(gc, base):
+    """What a base holds of the two things the mod delivers after 0 hours."""
+    stores = gc.ok({"cmd": "geo_event_probe", "items": [SMOKE], "names": []})["stores"]
+    return {SMOKE: stores[base][SMOKE], INT: len([1 for t, _ in craft_ids(gc, base) if t == INT])}
+
+
+def zero_hours(x):
+    """The 0-hour transfers from the order to the arrival: (as expected, evidence)."""
+    h, c, dst = x.host, x.client, x.dst
+    before = {gc.name: held(gc, dst) for gc in (h, c)}
+    c.ok({"cmd": "shared_cmd", "jcmd": "buy", "baseId": base_index(c, dst),
+          "payload": {"items": [{"type": ITEM, "rule": SMOKE, "qty": QTY}, {"type": TRANSFER_CRAFT, "rule": INT, "qty": 1}]}})
+    both(x, "the 0-hour transfers are not on the way on both machines", lambda gc: len(transfers(gc, dst)) == 2)
+    ordered = lists(x)
+    if before["host"] != before["client"] or ordered["host"] != ordered["client"] or any(t[3] for t in ordered["host"]):
+        raise GuardMiss(f"want equal bases and two transfers of 0 hours: {before}, {ordered}")
+    asked = c.ok({"cmd": "shared_resync_stats"})["requests"]
+    x.least = 0
+    run_clock(x, HALF_HOUR, lambda left: not left, 30)
+    x.least = 1
+    wait_until(lambda: not transfers(c, dst), SETTLE_S)
+    after = {gc.name: held(gc, dst) for gc in (h, c)}
+    want = {SMOKE: before["host"][SMOKE] + QTY, INT: before["host"][INT] + 1}
+    asked = c.ok({"cmd": "shared_resync_stats"})["requests"] - asked
+    if after["host"] != want:
+        raise GuardMiss(f"the host did not get its 0-hour transfers: {before['host']}, then {after['host']}")
+    return after["client"] == want and asked == 0, {"before": before["host"], "after": after, "client asked for a resync": asked}
 
 
 def order_transfers(x):
@@ -155,12 +211,12 @@ def order_transfers(x):
 
 # ---- one campaign -----------------------------------------------------------------------------------------------------
 
-def boot(spec, mode, stage, results):
+def boot(spec, mode, stage, results, root):
     tag, ports = spec
     name = "separate" if mode == "coop" else "shared"
-    names = ["counted", "screen", "arrived", "days", "delivered", "host_first"]
+    names = ["zero_hours", "counted", "screen", "arrived", "days", "delivered", "host_first"]
     if mode == "shared":
-        names.insert(2, "resync")
+        names.insert(3, "resync")
 
     def verdict(row, ok, evidence, why):
         rid = f"{name}_{row}"
@@ -174,13 +230,17 @@ def boot(spec, mode, stage, results):
 
     js = None
     try:
-        js = shared_fixture.bring_up(tag, ports, campaign_mode=mode)
-        x = SimpleNamespace(host=js.host, client=js.client, early=[])
+        js = shared_fixture.bring_up(tag, ports, campaign_mode=mode, mods=(make_mod(root),),
+                                     host_options=NO_REPORT_WINDOW, client_options=NO_REPORT_WINDOW)
+        x = SimpleNamespace(host=js.host, client=js.client, early=[], least=1)
         geo.slow_clock(x.host, x.client)
         for gc in (x.client, x.host):
             for player in ("HostPlayer", "ClientPlayer") if mode == "coop" else (None,):
                 gc.ok({"cmd": "set_funds", "value": FUNDS, **({"player": player} if player else {})})
         stage(x)
+        ok, v = zero_hours(x)
+        verdict("zero_hours", ok, v, "the client does not hold what arrived after 0 hours")
+        ready(x)
         order_transfers(x)
         count = len(x.start["host"])
         moved_h = x.start["host"][-1][3]
@@ -239,10 +299,11 @@ def boot(spec, mode, stage, results):
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     results = {}
-    if only in ("", "separate"):
-        boot(BOOT_SEPARATE, "coop", stage_separate, results)
-    if only in ("", "shared"):
-        boot(BOOT_SHARED, "shared", stage_shared, results)
+    for name, spec, mode, stage in (("separate", BOOT_SEPARATE, "coop", stage_separate),
+                                    ("shared", BOOT_SHARED, "shared", stage_shared)):
+        if only in ("", name):
+            with tempfile.TemporaryDirectory(prefix="oxc-zero-hours-") as root:
+                boot(spec, mode, stage, results, root)
     bad = [k for k, v in results.items() if not v]
     print(f"SUMMARY: {len(results) - len(bad)}/{len(results)} rows passed" + (f"; failed {bad}" if bad else ""), flush=True)
     sys.exit(0 if results and not bad else 2)

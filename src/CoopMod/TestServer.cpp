@@ -14772,11 +14772,11 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 			Json::Value arrived(Json::arrayValue);
 			for (Transfer* transfer : *target->getTransfers())
 			{
-				while (transfer->getHours() > 0)
+				do // one advance() delivers a transfer of 0 hours too
 				{
 					transfer->advance(target);
 					advanced++;
-				}
+				} while (transfer->getHours() > 0);
 				arrived.append(SharedEcon::arrivedTransfer(transfer));
 			}
 			SharedEcon::hostTransferArrived(
