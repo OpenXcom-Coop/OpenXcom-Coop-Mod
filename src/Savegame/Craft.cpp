@@ -1616,8 +1616,7 @@ int Craft::getSpaceAvailable() const
 
 	}
 	
-	// check if not pvp. A campaign that is still "Separate" here is a PvP one (see above); the session's mode alone
-	// does not tell, it reads co-op after the host disconnected in its running campaign and hosted it again.
+	// check if not pvp. A campaign that is still "Separate" here is a PvP one (see above), whatever the session's mode says.
 	if (!connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true && getMaxUnitsClamped() > 2)
 	{
 		return (getMaxUnitsClamped() / 2) - getSpaceUsed();

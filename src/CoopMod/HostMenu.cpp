@@ -628,21 +628,20 @@ void HostMenu::hostTCPGame(Action* action)
 
 	}
 
-	// coop: a co-op campaign RESUME (lobbyMode 2, derived above from the save's locked roster) keeps the PvP mode the save was
-	// played in - PVP (2) or PVP2 (3) - so the lobby, the world service and every battle read it (older versions' preserveLoadedMode
-	// shape). The kept PvP mode is the save's own (SavedGame::getCoopLoadedGamemode, written only by SavedGame::load), not the
-	// live one: the host's own DISCONNECT in the resume lobby zeroes the live mode (disconnectTCP), so a second START HOST in
-	// the same session would read 0 and resume the PvP campaign as PVE (1) on both machines. Every other host starts as PVE (1)
-	// below.
-	const int coopLoadedMode = (_game->getCoopMod()->inCoopCampaignContext() && connectionTCP::session.lobbyMode == 2)
-		? _game->getSavedGame()->getCoopLoadedGamemode() : 0;
-	const bool coopKeepLoadedPvpMode = coopLoadedMode == 2 || coopLoadedMode == 3;
-	if (coopKeepLoadedPvpMode)
+	// coop: a co-op campaign RESUME (lobbyMode 2, derived above from the save's locked roster) keeps the campaign's PvP mode -
+	// PVP (2) or PVP2 (3) - so the lobby, the world service and every battle read it. The kept mode is the campaign's own
+	// (SavedGame::getWorldGamemode), which START CAMPAIGN and SavedGame::load both write, so a campaign that was never loaded
+	// has it too. It is not the live one: the host's own DISCONNECT zeroes that (disconnectTCP), so START HOST after it would
+	// read 0 and resume the PvP campaign as PVE (1) on both machines. Every other host starts as PVE (1) below.
+	const int coopCampaignMode = (_game->getCoopMod()->inCoopCampaignContext() && connectionTCP::session.lobbyMode == 2)
+		? _game->getSavedGame()->getWorldGamemode() : 0;
+	const bool coopKeepPvpMode = coopCampaignMode == 2 || coopCampaignMode == 3;
+	if (coopKeepPvpMode)
 	{
-		connectionTCP::_coopGamemode = coopLoadedMode;
+		connectionTCP::_coopGamemode = coopCampaignMode;
 	}
 	// coop: as #181 does, also keep the loaded mode for a saved Custom Battle co-op resume.
-	if (!(coopKeepLoadedPvpMode || connectionTCP::session.customBattleResumePending))
+	if (!(coopKeepPvpMode || connectionTCP::session.customBattleResumePending))
 	{
 		connectionTCP::_coopGamemode = 1;
 	}

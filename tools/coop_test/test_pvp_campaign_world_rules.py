@@ -28,6 +28,15 @@ the host's one world, the client holding a replica of it:
     - rejoin, rehost, reload: one soldier gets off the craft and back on after the client process was replaced,
       after the host pressed DISCONNECT in the running campaign and hosted it again, and after both machines
       loaded the host's save.
+  The campaign hosted again was never loaded from a save. It stays PvP (same cell prefix):
+    - rehost-lobby: the host's lobby shows each player's team before RESUME;
+    - rehost-mode: the session and the campaign play the same PvP mode, each player on its own side;
+    - rehost-save: the host's next save holds the mode;
+    - rehost-battle: in the next battle the X-COM player's seat commands the 14 soldiers and the alien player's
+      seat the aliens, none of them run by the AI, on both machines;
+    - rehost-turns: after X-COM's END TURN the alien turn waits for the alien player, whose END TURN starts turn 2.
+  co-op, for comparison (cells "co-op <cell>"): a Separate campaign that goes the same way stays co-op, with both
+  players on X-COM: rehost-lobby, rehost-mode and rehost-save.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_world_rules.py
 Exit 0 = pass, 2 = failure.
@@ -43,12 +52,16 @@ import battle_end_helpers as BES
 import geo
 import pvp_fixture as PVP
 import session
+from repro_atom_side_begin import drive_side_change
+from session import battle_state
+from test_campaign_resume_roles import save_keys
 from test_pvp_host_aliens_battle_saves import both_to_globe
 
 PORT_GM3 = "52190"
 PORT_GM2 = "52191"
 # {game mode: (key of the campaign hosted again, key of the loaded campaign)}
 PORTS_AGAIN = {3: ("53441", "53442"), 2: ("53443", "53444")}
+PORT_COOP, PORT_COOP_AGAIN = "53451", "53452"
 EVENT_MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_GeoEvent_Test")
 BASE, SKYRANGER = "XcomBase", "STR_SKYRANGER"
 PLACES, TANK_PLACES = 14, 4             # a Skyranger's places, and a tank's
@@ -58,6 +71,9 @@ HIRES = 5                               # 8 + 5 + 2 = one soldier more than the 
 NO_SPACE = "STR_NOT_ENOUGH_CRAFT_SPACE"
 REFUSED, WAIT_PLAYERS, HOST_LEFT = 556, 62, 21   # dialogs: an order the host refused, the host's wait, the client's loss
 APPLY_S, GLOBE_S = 5, 60
+SITE_POINT = (0.35, 0.10)               # the landing's site, from the X-COM base (longitude, latitude)
+SEED = 1
+LOBBY_S, LANDING_S, BATTLE_S, TURN_S, HOLD_S = 5, 60, 60, 30, 3
 RADARS = ("STR_SMALL_RADAR_SYSTEM", "STR_LARGE_RADAR_SYSTEM", "STR_HYPERWAVE_DECODER")  # stock radar facilities
 
 
@@ -80,9 +96,76 @@ def _soldiers(gc, base_name):
     return []
 
 
+def join_and_resume(host, client, port, before_resume=None):
+    """The client joins the running or hosted campaign; the host resumes it. before_resume is called once, when the
+    host's RESUME can be pressed."""
+    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
+    todo = [before_resume] if before_resume else []
+
+    def held():
+        close_joined(host, client)
+        if session.has_state(host, "LobbyMenu") and host.ok({"cmd": "lobby_state"}).get("startEligible"):
+            if todo:
+                todo.pop()()
+            host.cmd({"cmd": "lobby_action"})   # RESUME
+        return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
+                and host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
+    client.wait_for("the client loaded the world and waits for the host", held, timeout=60, interval=0.2)
+    session.press_back_when_shown(host, "host RESUME", codes=(60, WAIT_PLAYERS))
+
+
+def close_joined(host, client):
+    """The "player joined" popup on both machines, closed as a player would."""
+    for gc in (host, client):
+        if session.has_state(gc, "Profile"):
+            gc.cmd({"cmd": "profile_ok", "top": True})
+
+
+def host_again(host, client, port, want_teams):
+    """The host disconnects in the running campaign through the pause menu, hosts it again, and the client rejoins.
+    Returns the host's and the client's team in the host's lobby before RESUME, read once they are want_teams or after
+    LOBBY_S (the lobby redraws its rows once a second)."""
+    on_top = lambda gc, name: gc.wait_for(name, lambda: name in session.states(gc)[-1] or None, timeout=30, interval=0.1)
+    for button, screen in (("options", "PauseState"), ("CO-OP", "LobbyMenu"), ("DISCONNECT", "HostMenu")):
+        session.click_widget_ready(host, button)
+        on_top(host, screen)
+    session.press_back_when_shown(client, "client: the host left", codes=(HOST_LEFT,))
+    on_top(client, "MainMenuState")
+    host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": "HostPlayer"})
+    on_top(host, "LobbyMenu")
+    teams = []
+
+    def read_teams():
+        lobby = host.ok({"cmd": "lobby_state"})
+        rows = list(zip(lobby.get("players") or [], lobby.get("playerTeams") or []))
+        teams[:] = [next((team for name, team in rows if name.startswith(player)), None)
+                    for player in ("HostPlayer", "ClientPlayer")]
+        close_joined(host, client)
+        return teams == want_teams
+    join_and_resume(host, client, port, lambda: BES.wait_until(read_teams, LOBBY_S, 0.1))
+    session.click_widget_ready(host, "CANCEL")      # the pause menu the host opened
+    return teams
+
+
+def mode_and_sides(host, client):
+    """[session's mode, campaign's mode, plays the aliens] on the host and on the client."""
+    return [[s["sessionGamemode"], s["worldGamemode"], s["playsAliens"]]
+            for s in (gc.ok({"cmd": "coop_sides"}) for gc in (host, client))]
+
+
+def saved_mode(host, name):
+    """The host saves on the globe; the game mode its file holds."""
+    host.ok({"cmd": "save_game", "file": name})
+    path = os.path.join(host.user_dir, "xcom1", name)
+    host.wait_for(name, lambda: os.path.exists(path) and os.path.getsize(path) > 0 or None, timeout=10, interval=0.1)
+    return [v for k, v in sorted(save_keys(path).items()) if k.startswith("coop_gamemode@")]
+
+
 class XcomCraft:
     """The X-COM player's Skyranger, crew and base in one layout."""
-    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost", "reload")
+    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost-lobby", "rehost-mode", "rehost",
+             "rehost-save", "rehost-battle", "rehost-turns", "reload")
+    SAVE = "whole_craft.sav"
 
     def __init__(self, fails, gm, host, client, port):
         self.fails, self.gm, self.host, self.client, self.port = fails, gm, host, client, port
@@ -234,53 +317,105 @@ class XcomCraft:
                   and crew[0] == crew[1] and places == self.shown(PLACES),
                   f"orders {[r or 'done' for r in said]}, aboard (host, client) {[len(c) for c in crew]}, screens {places}")
 
-    def join(self, port):
-        """The client joins the running or hosted campaign; the host resumes it."""
-        host, client = self.host, self.client
-        client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
-
-        def held():
-            for gc in self.both():      # the "player joined" popup on both, closed as a player would
-                if session.has_state(gc, "Profile"):
-                    gc.cmd({"cmd": "profile_ok", "top": True})
-            if session.has_state(host, "LobbyMenu") and host.ok({"cmd": "lobby_state"}).get("startEligible"):
-                host.cmd({"cmd": "lobby_action"})   # RESUME
-            return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
-                    and host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-        client.wait_for("the client loaded the world and waits for the host", held, timeout=60, interval=0.2)
-        session.press_back_when_shown(host, "host RESUME", codes=(60, WAIT_PLAYERS))
-
     def rejoin(self):
         self.client.kill()
         self.host.wait_for("the host's wait dialog after the client died", lambda: (
             self.host.ok({"cmd": "coop_dialog_info"}).get("code") == WAIT_PLAYERS) or None, timeout=60, interval=0.2)
         self.client = GameClient("client", None, make_user_dir(f"pvp_rules{self.gm}_rejoin", mods=(EVENT_MOD,)))
         self.client.spawn(); self.client.connect()
-        self.join(self.port)
+        join_and_resume(self.host, self.client, self.port)
         self.globe("rejoin")
 
     def rehost(self):
         """The host disconnects in the running campaign, which it never loaded from a save, and hosts it again."""
-        host, client = self.host, self.client
-        on_top = lambda gc, name: gc.wait_for(name, lambda: name in session.states(gc)[-1] or None, timeout=30, interval=0.1)
-        for button, screen in (("options", "PauseState"), ("CO-OP", "LobbyMenu"), ("DISCONNECT", "HostMenu")):
-            session.click_widget_ready(host, button)
-            on_top(host, screen)
-        session.press_back_when_shown(client, "client: the host left", codes=(HOST_LEFT,))
-        on_top(client, "MainMenuState")
-        port = PORTS_AGAIN[self.gm][0]
-        host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": "HostPlayer"})
-        on_top(host, "LobbyMenu")
-        self.join(port)
-        session.click_widget_ready(host, "CANCEL")      # the pause menu the host opened
+        want = ["XCOM", "Alien"] if self.gm == 2 else ["Alien", "XCOM"]
+        teams = host_again(self.host, self.client, PORTS_AGAIN[self.gm][0], want)
         self.globe("rehost")
+        self.cell("rehost-lobby", teams == want, f"teams (host, client) in the host's lobby {teams}, want {want}")
+        modes = mode_and_sides(self.host, self.client)
+        self.cell("rehost-mode", modes == [[self.gm, self.gm, self.gm == 3], [self.gm, self.gm, self.gm == 2]],
+                  f"[session's mode, campaign's mode, plays the aliens] host {modes[0]}, client {modes[1]}, want mode {self.gm}")
+
+    def save(self):
+        mode = saved_mode(self.host, self.SAVE)
+        self.cell("rehost-save", mode == [self.gm], f"the host's save holds the game mode {mode}, want [{self.gm}]")
+
+    @staticmethod
+    def commanders(gc):
+        """Who commands the battle's units on one machine: {"soldiers" / "aliens": {seat, and AI if it plays them: units}}."""
+        out = {}
+        for u in battle_state(gc).get("units") or []:
+            side = out.setdefault({0: "soldiers", 1: "aliens"}.get(u["faction"], "others"), {})
+            who = f"seat {u['coop']}" + (" AI" if u["hasAI"] else "")
+            side[who] = side.get(who, 0) + 1
+        return out
+
+    def turn(self):
+        """[turn, side] on the host and on the client; side 0 is X-COM's, 1 the aliens'."""
+        return [[battle_state(gc).get("turn"), battle_state(gc).get("side")] for gc in self.both()]
+
+    def land(self):
+        """The X-COM player's craft lands with its whole crew at a site; both machines on turn 1."""
+        host, client, x, base = self.host, self.client, self.xcom, _base(self.host, BASE)
+        lon, lat = base["lon"] + SITE_POINT[0], base["lat"] + SITE_POINT[1]
+        site = host.ok(dict(PVP.LANDING_SITE, cmd="spawn_mission_site", lon=lon, lat=lat))["site_id"]
+        client.wait_for("the client's copy of the site", lambda: any(
+            m["id"] == site for m in client.ok({"cmd": "geo_state"}).get("missionSites") or []) or None, timeout=10, interval=0.1)
+        host.ok({"cmd": "craft_force", "craft_id": self.craft, "craft_type": SKYRANGER, "status": "STR_OUT",
+                 "lon": lon - 0.01, "lat": lat, "dest": f"site:{site}", "fuel": 999999, "lowFuel": False})
+
+        def prompt():
+            if session.has_state(x, "ConfirmLandingState"):
+                return True
+            for gc in self.both():
+                geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
+                gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+        x.wait_for("landing prompt", prompt, timeout=LANDING_S, interval=0.1)
+        geo.slow_clock(host, client)
+        host.ok({"cmd": "set_seed", "seed": SEED})
+        x.ok({"cmd": "confirm_landing"})
+        for gc in self.both():
+            gc.wait_for("in the battle", lambda gc=gc: battle_state(gc).get("inBattle") or None, timeout=BATTLE_S, interval=0.1)
+        session.briefings_to_battlescape(host, client)
+
+    def battle(self):
+        """The first battle of the campaign hosted again. It is left by the reload that follows."""
+        try:
+            self.land()
+        except Exception as e:  # noqa: BLE001
+            self.cell("rehost-battle", False, f"no battle on both machines: {str(e)[:300]}; screens "
+                                              f"{[session.states_stripped(gc) for gc in self.both()]}")
+            return
+        alien = 1 - self.seat
+        got, modes = [self.commanders(gc) for gc in self.both()], [battle_state(gc).get("coopGamemode") for gc in self.both()]
+        aliens = sum((got[0].get("aliens") or {}).values())
+        want = {"soldiers": {f"seat {self.seat}": PLACES}, "aliens": {f"seat {alien}": aliens}}
+        self.cell("rehost-battle", aliens > 0 and got == [want, want] and modes == [self.gm, self.gm],
+                  f"units on the host {got[0]}, on the client {got[1]}, X-COM is seat {self.seat}, the battle's mode "
+                  f"(host, client) {modes}")
+
+        players = (self.xcom, self.host if self.gm == 3 else self.client)
+        seen, error = [self.turn()], ""
+        try:
+            players[0].cmd({"cmd": "battle_action", "action": "end_turn_button"})
+            drive_side_change(self.host, self.client, 1, timeout=TURN_S)
+            seen.append(self.turn())
+            time.sleep(HOLD_S)
+            seen.append(self.turn())
+            players[1].cmd({"cmd": "battle_action", "action": "end_turn_button"})
+            drive_side_change(self.host, self.client, 0, want_turn_min=2, timeout=TURN_S)
+        except Exception as e:  # noqa: BLE001
+            error = f"; {type(e).__name__}: {str(e)[:120]}, screens {[session.states_stripped(gc) for gc in self.both()]}"
+        seen.append(self.turn())
+        self.cell("rehost-turns", seen == [[want, want] for want in ([1, 0], [1, 1], [1, 1], [2, 0])],
+                  f"[turn, side] on (host, client): at the start {seen[0]}, after X-COM's END TURN and {HOLD_S} s later "
+                  f"{seen[1:-1]}, after the aliens' {seen[-1]}{error}")
 
     def reload(self):
-        self.host.ok({"cmd": "save_game", "file": "whole_craft.sav"})
         for gc in (self.client, self.host):
             gc.ok({"cmd": "disconnect_to_menu"})
             gc.wait_for("main menu", lambda gc=gc: "MainMenuState" in session.states(gc)[-1] or None, timeout=60, interval=0.2)
-        session.resume_campaign(self.host, self.client, "whole_craft.sav", port=PORTS_AGAIN[self.gm][1])
+        session.resume_campaign(self.host, self.client, self.SAVE, port=PORTS_AGAIN[self.gm][1])
         self.globe("reload")
 
     def run(self):
@@ -296,6 +431,9 @@ class XcomCraft:
             for step in ("rejoin", "rehost", "reload"):
                 getattr(self, step)()
                 self.off_and_on(step, PLACES)
+                if step == "rehost":
+                    self.save()
+                    self.battle()
         finally:
             for name in self.CELLS:
                 if name not in self.done:
@@ -468,16 +606,52 @@ def check_gm2_alien_radar(fails):
         client.shutdown()
 
 
+def check_coop_hosted_again(fails):
+    print("\n--- co-op: a Separate campaign hosted again ---")
+    host = GameClient("host", None, make_user_dir("pvp_rules_coop_host"))
+    client = GameClient("client", None, make_user_dir("pvp_rules_coop_client"))
+
+    def cell(name, ok, detail):
+        print(f"{'PASS' if ok else '  FAIL'} co-op {name}: {detail}", flush=True)
+        if not ok:
+            fails.append(f"co-op {name}: {detail}")
+    try:
+        host.spawn(); host.connect()
+        client.spawn(); client.connect()
+        session.new_campaign(host, client, port=PORT_COOP)
+        geo.slow_clock(host, client)
+        want = ["XCOM", "XCOM"]
+        teams = host_again(host, client, PORT_COOP_AGAIN, want)
+        ok, _s, _closed = both_to_globe(host, client, GLOBE_S)
+        if not ok:
+            raise RuntimeError(f"not both on the globe within {GLOBE_S} s (host {session.states(host)}, client "
+                               f"{session.states(client)})")
+        cell("rehost-lobby", teams == want, f"teams (host, client) in the host's lobby {teams}, want {want}")
+        modes = mode_and_sides(host, client)
+        separate = [gc.ok({"cmd": "coop_sides"})["separateEconomy"] for gc in (host, client)]
+        cell("rehost-mode", all(m[0] == 1 and m[1] in (0, 1) and m[2] is False for m in modes) and separate == [True, True],
+             f"[session's mode, campaign's mode, plays the aliens] host {modes[0]}, client {modes[1]}, Separate {separate}")
+        mode = saved_mode(host, "coop_again.sav")
+        cell("rehost-save", mode == [1], f"the host's save holds the game mode {mode}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[ERROR] co-op: {e!r}")
+        _fail(fails, f"co-op: {e!r}")
+    finally:
+        host.shutdown()
+        client.shutdown()
+
+
 def main():
     fails = []
     check_gm3_client_world(fails)
     check_gm2_alien_radar(fails)
+    check_coop_hosted_again(fails)
     print("\n==== PvP world rules summary ====")
     if fails:
         for f in fails:
             print(f"  FAIL {f}")
         sys.exit(2)
-    print("  PvP world rules hold in both game modes")
+    print("  PvP world rules hold in both game modes, and a co-op campaign hosted again stays co-op")
     sys.exit(0)
 
 
