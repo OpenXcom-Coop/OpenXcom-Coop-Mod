@@ -126,6 +126,16 @@ def _open_fight(host, client, xcom, craft_type, craft_id, half_shot):
 	xcom.wait_for("dogfight window", fight_open, timeout=FIGHT_S, interval=0.1)
 	return ufo
 
+def _clear_sky(host, client, ufo):
+	"""The row's UFO is gone on both machines and every craft is home: a UFO or craft left there joins the next fight, which
+	holds back the removal of a lost craft."""
+	host.ok({"cmd": "set_ufo_damage", "ufo_id": ufo, "damage": FATAL})
+	def clear():
+		_keep_running(host, client)
+		return all(u["id"] != ufo for gc in (host, client) for u in _geo(gc)["ufos"]) \
+			and all(c["status"] != "STR_OUT" for b in _geo(host)["bases"] for c in b["crafts"]) or None
+	host.wait_for("the row's UFO gone and every craft home", clear, timeout=FIGHT_S, interval=0.1)
+
 def _lose_craft(host, client, xcom, craft_type, ev):
 	"""The base's craft of this type is shot down. Returns the host's view the moment the craft is gone there."""
 	start = _craft_view(host)
@@ -133,7 +143,7 @@ def _lose_craft(host, client, xcom, craft_type, ev):
 	craft_id = min(i for t, i in start["crafts"][BASE] if t == craft_type)
 	crew = _crew(host, craft_type, craft_id)
 	assert bool(crew) == (craft_type == SKYRANGER), f"setup: crew {crew} aboard {craft_type} {craft_id}"
-	_open_fight(host, client, xcom, craft_type, craft_id, False)
+	ev["ufo"] = _open_fight(host, client, xcom, craft_type, craft_id, False)
 	host.ok({"cmd": "craft_force", "base": BASE, "craft_id": craft_id, "craft_type": craft_type, "damage": FATAL})
 	def gone():
 		_keep_running(host, client)
@@ -157,7 +167,7 @@ def _win_with_pilot(host, client, xcom, ev):
 		assert _crew(gc, AVENGER, ids[0]) == [pilot], f"setup: crew {_crew(gc, AVENGER, ids[0])} on {gc.name}, want {[pilot]}"
 	start = _pilot_view(host)
 	assert start == _pilot_view(client), f"setup: the machines differ before the fight: {_differences(start, _pilot_view(client))}"
-	ufo = _open_fight(host, client, xcom, AVENGER, ids[0], True)
+	ufo = ev["ufo"] = _open_fight(host, client, xcom, AVENGER, ids[0], True)
 	def gained():
 		xcom.cmd({"cmd": "dogfight_action", "action": "aggressive", "craft_id": ids[0], "ufo_id": ufo})
 		_keep_running(host, client)
@@ -201,6 +211,7 @@ def _base_row(fails, tag, row, host, client, xcom):
 			bad.append("checksum [host, client]: " + json.dumps({k: [v, sums[1].get(k)] for k, v in sums[0].items() if v != sums[1].get(k)}))
 		if any(ev["resync"].values()) or any(ev["reports"].values()):
 			bad.append(f"desync: resync requests {ev['resync']}, reports {ev['reports']} (want none)")
+		_clear_sky(host, client, ev["ufo"])
 	except (AssertionError, TimeoutError, RuntimeError) as e:
 		bad.append(f"{type(e).__name__}: {e}")
 	if any(gc.proc.poll() is not None for gc in (host, client)):
