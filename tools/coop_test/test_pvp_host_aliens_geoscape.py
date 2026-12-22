@@ -36,7 +36,9 @@ Rows and cells, in order (machine):
                  lost_world (EmptyBase gone from both worlds), lost_host_told (since the attack the host pushed exactly
                  one ErrorMessageState, showing the destroyed-base message, and no BaseDestroyedState; counted 1 s
                  after its OK, both clocks running again), lost_client (client pushed ErrorMessageState showing the
-                 destroyed-base message, the window the replica's base-destroyed relay opens).
+                 destroyed-base message, the window the replica's base-destroyed relay opens), lost_client_alerted (the
+                 client's windows since the attack: "EmptyBase under attack!" first, the destroyed-base message after
+                 its OK, then nothing left over its globe; the host pushed no such alert).
   ufo_window     a UFO inside X-COM's radar: both machines show its UFO window, INTERCEPT hidden on the host and shown
                  on the client.
   ufo_outside_radar  a UFO outside every X-COM radar, 10 s at speed index 1: hidden_host (host never lists it
@@ -76,6 +78,7 @@ KEY = "53331"
 HOST, CLIENT, BASE, ALIEN_HQ = "HostPlayer", "ClientPlayer", "XcomBase", "AlienHQ"
 SECOND, EMPTY = "SecondBase", "EmptyBase"
 LOST_TEXT = "The aliens have destroyed the undefended base " + EMPTY  # STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE
+ALERT_TEXT = EMPTY + " under attack!"  # STR_BASE_UNDER_ATTACK
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90
 REFUSED = "alien player command refused"
@@ -105,7 +108,7 @@ XCOM_NOTICES = ("ResearchCompleteState", "NewPossibleResearchState", "NewPossibl
                 "DogfightErrorState")
 ACTION_S, CHECKSUM_S, DAY_S, FAIL_S, TEMPLATE_S, NOTICE_S, LOST_S = 10, 10, 30, 5, 10, 60, 120
 RADAR_S, OUTSIDE_S, FIGHT_S, CLOCK_S, SAVE_S = 60, 10, 60, 8, 15
-TOLD_S = 10  # bound for the host's lost-base window to come up
+TOLD_S = 10  # bound for the host's lost-base window and for each of the client's two windows to come up
 
 RESULTS = []
 
@@ -615,13 +618,19 @@ def row_base_lost(c, row):
         battle = next((t for t in hp + kp if t in ("BaseDefenseState", "BriefingState", "BattlescapeState")), None)
         if battle:
             break
-        if top(k) not in ("GeoscapeState", "SaveGameState"):
+        if top(k) not in ("GeoscapeState", "SaveGameState", "CraftErrorState"):
             note_client_error()
             q(k, "dismiss_popup")
         c.speed(2)
         time.sleep(0.2)
     geo.slow_clock(h, k)
     note_client_error()
+    alert, alert_s = wait(lambda: (lambda w: w if w["state"] == "CraftErrorState" else None)(window(k)), TOLD_S)
+    alert_stack = stack(k)
+    if alert:
+        safe(lambda: session.click_widget_ready(k, "OK"))
+        wait(lambda: top(k) == "ErrorMessageState", TOLD_S)
+        note_client_error()
     hp, kp = pushes(h, hm), pushes(k, km)
     row.ev.update(assault=assault, hostPushes=hp, clientPushes=kp, s=round(time.time() - t0, 2),
                   hostStack=stack(h), clientStack=stack(k), clientErrorTexts=client_errors)
@@ -647,6 +656,21 @@ def row_base_lost(c, row):
     row.check("lost_client", [] if "ErrorMessageState" in kp and told else
               [f"client pushed {kp}, error window texts {client_errors} (want ErrorMessageState with '{LOST_TEXT}')"],
               f"the client showed ErrorMessageState with '{LOST_TEXT}'")
+    q(k, "dismiss_popup") if top(k) == "ErrorMessageState" else None
+    wait(lambda: top(k) == "GeoscapeState", 2)
+    time.sleep(0.5)
+    kp, left = pushes(k, km), stack(k)
+    seen = [t for t in kp if t in ("CraftErrorState", "ErrorMessageState", "BaseDestroyedState")]
+    row.ev.update(clientAlert=alert and alert["texts"], clientAlertS=alert_s, clientAlertStack=alert_stack,
+                  clientPushesAfter=kp, clientStackAfter=left)
+    bad = [] if alert and any(ALERT_TEXT in t for t in alert["texts"]) else [
+        f"no window with '{ALERT_TEXT}' on top of the client within {TOLD_S} s ({alert})"]
+    bad += [f"client pushed {seen} (want CraftErrorState, then ErrorMessageState)"] if seen != [
+        "CraftErrorState", "ErrorMessageState"] else []
+    bad += [f"client stack {left} after both windows closed"] if left != ["GeoscapeState"] else []
+    bad += ["the host pushed CraftErrorState"] if "CraftErrorState" in hp else []
+    row.check("lost_client_alerted", bad, f"the client showed '{ALERT_TEXT}', then the destroyed-base message; the host "
+              "showed no alert")
     for gc in c.both():
         c.to_geoscape(gc, 10)
 
@@ -845,7 +869,7 @@ ROWS = [
     ("alien_refused", row_alien_refused, list(CMDS)),
     ("templates", row_templates, ["template_host", "template_no_refusal", "template_client"]),
     ("notices", row_notices, ["xcom_notices", "research_in_world", "alien_quiet"]),
-    ("base_lost", row_base_lost, ["lost_world", "lost_host_told", "lost_client"]),
+    ("base_lost", row_base_lost, ["lost_world", "lost_host_told", "lost_client", "lost_client_alerted"]),
     ("ufo_window", row_ufo_window, ["ufo_window"]),
     ("ufo_outside_radar", row_ufo_outside_radar, ["hidden_host", "hidden_client", "no_window"]),
     ("dogfight", row_dogfight, ["fight_on_host", "window_on_client", "alien_on_globe"]),

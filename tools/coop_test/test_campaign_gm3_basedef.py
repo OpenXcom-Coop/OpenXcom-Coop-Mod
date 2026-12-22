@@ -1,8 +1,10 @@
 """test_campaign_gm3_basedef.py: an attack on the X-COM player's base in a gm3 PvP campaign on the host's one world
 (host = the aliens, client = X-COM). The host runs the world. The X-COM player's base has one Missile Defenses, a UFO
 reaches it and both players see the base-defence window; the X-COM player lets them in and the host's OK starts the
-battle for both; X-COM wins, both see the debriefing and both go back to the globe with the base saved. The pinned
-values (title, bounds) were measured on two boots.
+battle for both; X-COM wins, both see the debriefing and both go back to the globe with the base saved. Then the same
+base is attacked with no defences left: no window opens, the battle starts by itself and the briefing is the first thing
+the X-COM player can act on. (The "under attack!" alert is for an attack that no battle follows:
+test_pvp_host_aliens_geoscape.py, row base_lost.) The pinned values (title, bounds) were measured on two boots.
 
 Boot: gm3, key 48028, dirs campaign_gm3_basedef_host / _client. Bring-up: PF.start_pvp_campaign(alien_player="host"),
 HOST0 / CLIENT0 (funds, the bases by name, the client's soldier ids); gamemode 3 on both,
@@ -33,9 +35,18 @@ reached FAILs "blocked: <why>"):
                   screens pushed; the host's bases by name == HOST0's (the base is saved).
   no_desync       desyncSeen false on both; 0 new crash files since the row's start; assert_hash_clean(full=True)
                   EQUAL before the kills.
-A failure looks like this (a build where only the host shows the window): exit 2, 0/7 - defence_start FAILs (the X-COM
+Row no_defences, in the same campaign (the X-COM player's machine dismantles the Missile Defenses, then the host's
+spawn_base_assault, both clocks at speed 1; nobody clicks anything until both briefings are up):
+  briefing_first  no base-defence window on either machine and no "under attack!" alert (CraftErrorState) on the host;
+                  before its BriefingState the client pushes only the wait box (CoopState) and the battle under the
+                  briefing (BattlescapeState). The EVIDENCE line holds both machines' screens in order.
+  battle_starts   both briefings <= ENTRY_S with nobody clicking anything; the spine passed; both missionType
+                  STR_BASE_DEFENSE.
+  alert_gone      (X-COM wins again, the client's OK, then the host's) no alert on either stack in the battle's
+                  debriefing, none pushed on the way back to the globe; both stacks only the globe; no crash file.
+A failure looks like this (a build where only the host shows the window): exit 2, 0/10 - defence_start FAILs (the X-COM
 machine shows no window, so nobody lets them in and no battle starts); the other six FAIL "blocked: no base defence
-(defence_start)".
+(defence_start)", and the three of no_defences FAIL "blocked: the base_defense row did not end on both globes".
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_gm3_basedef.py
 """
@@ -74,6 +85,9 @@ WAIT_BOX = 3                                   # the client's "Waiting for HostP
 # the end turn, client 0.02, OKs 0.27 / 1.14
 WINDOW_S, BOX_S, ENTRY_S, DEBRIEF_S, CLIENT_DEBRIEF_S, OK_S, HOST_OK_S = 8, 3, 60, 60, 20, 10, 60
 CELLS = ["defence_start", "seat_census", "host_debrief", "client_debrief", "client_return", "alien_home", "no_desync"]
+NO_DEFENCES_CELLS = ["briefing_first", "battle_starts", "alert_gone"]
+ALERT = "CraftErrorState"                      # the window class of the attack alert
+NO_ANSWER = ("CoopState", "BattlescapeState")  # the wait box (only "Disconnect") and the battle under the briefing
 RESULTS = []          # (cell, ok, detail)
 
 
@@ -380,33 +394,111 @@ def run_row(host, client, host0, client0, ev):
     check_common(host, client, ctx, crash0)
 
 
+def pushed(gc, cur):
+    return [e[1] for e in G3E.ui_events(gc, cur) if e[0] == "push"]
+
+
+def no_defences(host, client, base, ev):
+    """The second attack: no defences, no window. The battle starts by itself, the briefing first."""
+    crash0 = crash_set()
+    ftype, fx, fy = DEFENCE
+    geo.slow_clock(host, client)
+    index = [b.get("name") for b in client.ok({"cmd": "geo_state"}).get("bases", [])].index(base)
+    ev["dismantle"] = client.cmd({"cmd": "shared_cmd", "jcmd": "fac_dismantle", "baseId": index, "payload": {"x": fx, "y": fy}})
+
+    def has_defence(gc):
+        b = next(b for b in gc.ok({"cmd": "geo_state"}).get("bases", []) if b.get("name") == base)
+        return any(f.get("type") == ftype for f in b.get("facilities", []))
+    ok, _ = BES.wait_until(lambda: not has_defence(host) and not has_defence(client), 8)
+    if not ok:
+        block(NO_DEFENCES_CELLS, f"{ftype} still in {base} ({ev['dismantle']})")
+        return
+    for gc in (host, client):
+        geo.drain_popups(gc)
+    cur_h, cur_c = G3E.log_mark(host), G3E.log_mark(client)
+    ev["assault"] = host.cmd({"cmd": "spawn_base_assault", "base": base, "type": UFO_TYPE})
+    for gc in (host, client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 1})
+    entered, secs = BES.wait_until(lambda: has(host, "BriefingState") and has(client, "BriefingState"), ENTRY_S)
+    ph, pc = pushed(host, cur_h), pushed(client, cur_c)
+    ev.update(briefingsS=secs, stacksAtBriefing=[stack(host), stack(client)],
+              screens={"host": G3E.ui_events(host, cur_h), "client": G3E.ui_events(client, cur_c)})
+    first = next((t for t in pc if t not in NO_ANSWER), None)
+    bad = [f"the client's first window to act on is {first} (pushed {pc}; want BriefingState)"] if first != "BriefingState" else []
+    bad += [f"the host pushed {ph} (want no {ALERT})"] if ALERT in ph else []
+    bad += [f"a base-defence window opened (host {ph}, client {pc})"] if "BaseDefenseState" in ph + pc else []
+    cell("briefing_first", not bad, "; ".join(bad) or f"no base-defence window, no alert on the host; the client pushed {pc}")
+    if not entered:
+        cell("battle_starts", False, f"not both on the briefing {ENTRY_S} s after the attack (stacks {ev['stacksAtBriefing']})")
+        block(NO_DEFENCES_CELLS, "no battle (battle_starts)")
+        return
+    sp_ok, sp = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed")
+    kinds = [bview(gc).get("missionType") for gc in (host, client)]
+    bad = [f"session.briefings_to_battlescape raised {sp}"] if not sp_ok else []
+    bad += [f"missionType {kinds} (want {MISSION} on both)"] if kinds != [MISSION, MISSION] else []
+    cell("battle_starts", not bad, "; ".join(bad) or f"both briefings {secs} s after the attack, nothing clicked; spine passed; "
+         f"{MISSION} on both")
+    if not sp_ok:
+        block(NO_DEFENCES_CELLS, "both machines never reached the battlescape (battle_starts)")
+        return
+    a = ev.setdefault("end", {})
+    G2F.kill_all(host, client, 1, a, "kills")
+    if not has(host, "DebriefingState"):
+        client.cmd({"cmd": "battle_action", "action": "end_turn_button"})
+        BES.close_host_nextturn(host)
+    BES.wait_until(lambda: has(host, "DebriefingState") and has(client, "DebriefingState"), DEBRIEF_S)
+    cur_h, cur_c = G3E.log_mark(host), G3E.log_mark(client)
+    deb = a["debriefStacks"] = [stack(host), stack(client)]
+    a["clientOk"] = BES.press_ok(client)
+    a["clientSteps"] = G3E.client_back(client, timeout=OK_S)
+    a["hostOk"] = BES.press_ok(host)
+    a["hostBack"] = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
+    after = a["stacks"] = [stack(host), stack(client)]
+    ph, pc = pushed(host, cur_h), pushed(client, cur_c)
+    a["pushed"] = {"host": ph, "client": pc}
+    bad = [] if all("DebriefingState" in s and ALERT not in s for s in deb) else [f"debriefing stacks {deb} (want no {ALERT})"]
+    bad += [f"{ALERT} pushed after the debriefing (host {ph}, client {pc})"] if ALERT in ph + pc else []
+    bad += [f"stacks {after} (want only the globe on both)"] if after != [["GeoscapeState"], ["GeoscapeState"]] else []
+    new = sorted(crash_set() - crash0)
+    bad += [f"new crash files {[os.path.basename(p) for p in new]}"] if new else []
+    cell("alert_gone", not bad, "; ".join(bad) or "no alert in the debriefing or on the way back; only the globe on both")
+
+
 def main():
     host = GameClient("host", None, make_user_dir("campaign_gm3_basedef_host"))
     client = GameClient("client", None, make_user_dir("campaign_gm3_basedef_client"))
-    t0, ev = time.time(), {}
+    t0, ev, ev2 = time.time(), {}, {}
     try:
         try:
             host0, client0 = bring_up(host, client, ev)
             run_row(host, client, host0, client0, ev)
+            if [stack(host), stack(client)] == [["GeoscapeState"], ["GeoscapeState"]]:
+                no_defences(host, client, client0["base"], ev2)
+            else:
+                block(NO_DEFENCES_CELLS, f"the base_defense row did not end on both globes ({stack(host)} / {stack(client)})")
         finally:
+            print(f"EVIDENCE no_defences: {json.dumps(ev2, sort_keys=True, default=str)}", flush=True)
             print(f"EVIDENCE base_defense: {json.dumps(dict(ev, wall=round(time.time() - t0, 1)), sort_keys=True, default=str)}", flush=True)
     except FixtureMiss as e:
-        block(CELLS, f"boot ({str(e)[:200]})")
+        block(CELLS + NO_DEFENCES_CELLS, f"boot ({str(e)[:200]})")
     except Exception as e:  # noqa: BLE001
         print(f"[ERROR] {type(e).__name__}: {e}", flush=True)
-        block(CELLS, f"error {type(e).__name__}: {str(e)[:200]}")
+        block(CELLS + NO_DEFENCES_CELLS, f"error {type(e).__name__}: {str(e)[:200]}")
     finally:
         try:
             host.shutdown()
         finally:
             client.shutdown()
     fails = [n for n, ok, _ in RESULTS if not ok]
-    print(f"ROW base_defense: {'PASS' if not fails else 'FAIL'}" + (f" ({len(fails)} failing: {fails})" if fails else ""), flush=True)
+    for row, cells in (("base_defense", CELLS), ("no_defences", NO_DEFENCES_CELLS)):
+        failing = [n for n in fails if n in cells]
+        print(f"ROW {row}: {'PASS' if not failing else 'FAIL'}" + (f" ({len(failing)} failing: {failing})" if failing else ""),
+              flush=True)
     print(f"\n==== test_campaign_gm3_basedef: {len(RESULTS) - len(fails)}/{len(RESULTS)} cells PASS, "
           f"wall {time.time() - t0:.1f} s ====", flush=True)
     for n in fails:
         print(f"  FAIL {n}", flush=True)
-    sys.exit(0 if not fails and len(RESULTS) == len(CELLS) else 2)
+    sys.exit(0 if not fails and len(RESULTS) == len(CELLS) + len(NO_DEFENCES_CELLS) else 2)
 
 
 if __name__ == "__main__":

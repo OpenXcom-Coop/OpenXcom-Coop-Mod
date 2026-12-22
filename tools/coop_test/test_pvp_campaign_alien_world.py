@@ -29,7 +29,8 @@ precondition was never reached FAILs its cells "blocked: <why>"):
              windows are closed, the client's lost-base window never before it is read: lost_world (EmptyBase gone from
              both worlds), lost_alien_told (the client shows the destroyed-base message; since the attack it pushed
              exactly one ErrorMessageState and no BaseDestroyedState, counted after its OK and after a repair stream of
-             the world has landed), lost_xcom_window (the host pushed one BaseDestroyedState and no ErrorMessageState).
+             the world has landed), lost_xcom_window (the host pushed one BaseDestroyedState and no ErrorMessageState),
+             lost_no_alert (no "under attack!" alert, a CraftErrorState, on either machine).
   dismantled the host builds SpareBase and dismantles its access lift (the order its dismantle window sends):
              dismantled_world (SpareBase gone from both worlds), dismantled_quiet (the client pushed no window at all
              in the time the lost row's window took plus 2 s).
@@ -111,7 +112,7 @@ CELLS = ["start_side", "start_replica", "start_checksum", "start_funds", "start_
 CMDS = ["buy", "sell", "transfer", "fac_build", "res_start", "man_start", "craft_pilots", "land_reply", "base_rename"]
 CELLS += [f"cmd_{c}" for c in CMDS] + ["commands_common",
           "found_before", "found_snapshot", "found_common",
-          "lost_world", "lost_alien_told", "lost_xcom_window", "lost_common",
+          "lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common",
           "dismantled_world", "dismantled_quiet", "dismantled_common",
           "rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common",
           "cmd_final_mission", "final_common", "reload_funds"]
@@ -122,7 +123,7 @@ ROW_CELLS = {
     "month": ["month_checksum", "month_graph_balance", "month_common"],
     "commands": [f"cmd_{c}" for c in CMDS] + ["commands_common"],
     "found": ["found_before", "found_snapshot", "found_common"],
-    "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_common"],
+    "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert", "lost_common"],
     "dismantled": ["dismantled_world", "dismantled_quiet", "dismantled_common"],
     "rejoin": ["rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common"],
     "final": ["cmd_final_mission", "final_common"],
@@ -709,7 +710,7 @@ class Run:
         geo.slow_clock(h, c)
         ev["built"], why = self.build(EMPTY, EMPTY_LON_OFF)
         if why:
-            block(["lost_world", "lost_alien_told", "lost_xcom_window"], why)
+            block(["lost_world", "lost_alien_told", "lost_xcom_window", "lost_no_alert"], why)
             evidence("lost", ev)
             self.common("lost", crash0, cursors, client_windows=1)
             return
@@ -760,6 +761,8 @@ class Run:
         shown = [t for t in hp if t in ("BaseDestroyedState", "ErrorMessageState")]
         cell_bad("lost_xcom_window", [f"the host pushed {shown} (want one BaseDestroyedState)"]
                  if shown != ["BaseDestroyedState"] else [], "the X-COM host showed its base-destroyed window once")
+        alerts = {n: p.count("CraftErrorState") for n, p in (("host", hp), ("client", cp)) if "CraftErrorState" in p}
+        cell_bad("lost_no_alert", [f"CraftErrorState pushed {alerts}"] if alerts else [], "no attack alert on either machine")
         evidence("lost", ev)
         self.common("lost", crash0, cursors, client_windows=1)
 

@@ -222,14 +222,20 @@ std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reas
 int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
-State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last pushed (compared with the stack, never used)
+State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
 std::string g_endingAfterNotice;     // replica: the ending cutscene that waits for that notice to close
 
+GeoscapeState* findGeoState(Game* game);
+
+// Is that notice on the screen stack, or queued on the geoscape behind the attack alert?
 bool baseLossNoticeOpen(Game* game)
 {
 	if (!g_baseLossNotice) return false;
 	const std::list<State*>& states = game->getStates();
-	return std::find(states.begin(), states.end(), g_baseLossNotice) != states.end();
+	if (std::find(states.begin(), states.end(), g_baseLossNotice) != states.end()) return true;
+	const GeoscapeState* gs = findGeoState(game);
+	return gs && std::find(gs->coopQueuedPopups().begin(), gs->coopQueuedPopups().end(), g_baseLossNotice)
+		!= gs->coopQueuedPopups().end();
 }
 
 // Per-machine monotonic command sequence stamp (protocol `seq`).
@@ -2329,7 +2335,11 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		game->getLanguage()->getString(msgKey).arg(name),
 		game->getScreen()->getPalette(),
 		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color);
-	game->pushState(notice);
+	// The second player of a PvP campaign can have the attack alert open or queued on its geoscape when it plays X-COM:
+	// the notice queues behind it, so the alert is read first.
+	GeoscapeState* gs = save->pvpOneWorldAlienPeer() ? findGeoState(game) : nullptr;
+	if (gs) gs->popup(notice);
+	else game->pushState(notice);
 	g_baseLossNotice = notice; // an ending that arrives while it is open waits for its close
 }
 

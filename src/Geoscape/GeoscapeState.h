@@ -329,7 +329,7 @@ public:
 	/// a patrol, dogfight, landing, Cydonia or pilots notice (in SHARED: the crafts of every base); copied, never dereferenced. Returns
 	/// true when @a state is one of those nine windows, even one that holds nothing.
 	static bool coopHeldCrafts(State* state, std::vector<Target*>& out);
-	/// coop test-harness: the popups queued to open (pushed one per think while the geoscape is on top).
+	/// coop: the popups queued to open (pushed one per think while the geoscape is on top).
 	const std::list<State*>& coopQueuedPopups() const { return _popups; }
 	/// Test-harness: this machine's dogfight membership epoch (host: the
 	/// current _dfEpoch it broadcasts; replica: _dfReplicaEpoch, the epoch of the last

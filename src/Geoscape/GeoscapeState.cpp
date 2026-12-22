@@ -2598,11 +2598,13 @@ void GeoscapeState::time5Seconds()
 					// would double-apply the consequences. The client gets the alert, and
 					// then the outcome - the battle (battlehost), base_damaged, or
 					// base_destroyed - through its own replicated path.
-					// A PvP campaign on one world sends no alert: both players see the base-defence window instead.
-					if (!SeparateEcon::baseDefenseShared(_game))
+					// In a PvP campaign on one world both players see the base-defence window, titled with the
+					// same words, so there the alert is sent only when the window does not open.
+					const bool windowOpens = !base->getDefenses()->empty() && !ufo->getMission()->getRules().ignoreBaseDefenses();
+					if (!windowOpens || !SeparateEcon::baseDefenseShared(_game))
 						SharedEcon::hostAlertText(_game, "CraftErrorState", // coop
 							SharedEcon::textKey("STR_BASE_UNDER_ATTACK", {SharedEcon::textLiteral(base->getName())}), base); // coop
-					if (!base->getDefenses()->empty() && !ufo->getMission()->getRules().ignoreBaseDefenses())
+					if (windowOpens)
 					{
 						bool instaHyper = ufo->getRules()->isInstaHyper() || mission->getRules().isInstaHyper();
 						popup(new BaseDefenseState(base, ufo, this, instaHyper, SeparateEcon::baseDefenseShared(_game)));

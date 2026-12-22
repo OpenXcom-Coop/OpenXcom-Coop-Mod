@@ -13,8 +13,8 @@ then speed 0. Rows:
     both_windows         (both) within 8 s both tops are the base-defence window
     xcom_chooses         (both) the client shows "Fire!" and "Let them in..." with "OK" hidden; the host shows none of
                          the three
-    no_alert             (client) no "XcomBase under attack!" alert (no CraftErrorState push) from the arrival to the
-                         end of the row
+    no_alert             (both) no "XcomBase under attack!" alert (no CraftErrorState push) from the arrival to the
+                         end of the row: the window's title says it
     then the host's set_seed 7 and the client's "Fire!"; "OK" shows on both (<= 6 s)
     same_rows            (both) equal lists, not empty, row 0 = ["Missile Defenses", "FIRING", "HIT!"]
     same_damage          (both) the UFO's damage equal on both and above 0 (<= 2 s)
@@ -388,12 +388,12 @@ def row_alien_host(row, host, client, ctx):
             return row.block(["briefing_after_both"], f"{OK!r} not shown on the host's window ({view(host)})")
         briefing_cell(row, "briefing_after_both", host, client, after=(cur_h, day_s(t_ok)))
     finally:
-        n = pushes(client, cur_c, "CraftErrorState")
+        n = {gc.name: len(pushes(gc, cur, "CraftErrorState")) for gc, cur in ((host, cur_h), (client, cur_c))}
         alerts.append(alert_shown(client))
         row.ev["alert"] = {"pushes": n, "sampled": alerts}
-        row.check("no_alert", ([f"{len(n)} CraftErrorState push(es) on the client since the arrival"] if n else []) +
+        row.check("no_alert", ([f"CraftErrorState pushes since the arrival {n}"] if any(n.values()) else []) +
                   ([f"the alert on top in {alerts.count(True)} sample(s)"] if any(alerts) else []),
-                  "no alert on the client")
+                  "no alert on either machine")
 
 
 def row_xcom_host(row, host, client, ctx):
