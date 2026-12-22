@@ -278,8 +278,8 @@ void Craft::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, c
 		// (Target::saveId persists lon/lat) so the craft keeps heading where it was
 		// going. STR_BASE is already resolved above; STR_CRAFT is relinked later in
 		// finishLoading; both are excluded so their handling is untouched.
-		// coop: a partner's craft mirror gets no interim waypoint - the craft holds with no destination (as a patrolling
-		// craft does) until relinkCoopDestination rebinds it, so it never flies to the stale point or reports reaching a waypoint.
+		// coop: a partner's craft mirror from an older save gets no interim waypoint - the craft holds with no destination
+		// (as a patrolling craft does), so it never flies to the stale point or reports reaching a waypoint.
 		if (getDestination() == 0 && type != "STR_BASE" && type != "STR_CRAFT" && !reader["coopDestCraftBaseId"])
 		{
 			Waypoint* w = new Waypoint();
@@ -290,16 +290,8 @@ void Craft::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, c
 			setDestination(w);
 		}
 	}
-	// coop (issue #28): pending re-link ids for a stripped shared destination.
-	reader.tryRead("coopDestUfoId", _coopDestUfoId);
-	reader.tryRead("coopDestMissionId", _coopDestMissionId);
-	reader.tryRead("coopDestAlienBaseId", _coopDestAlienBaseId); // coop: a mirrored alien-base destination
-	// coop: a partner's craft mirror - its base's coop id; the craft's rule type and id are the saved dest's own
-	if (reader.tryRead("coopDestCraftBaseId", _coopDestCraftBaseId) && _coopDestCraftBaseId != 0 && reader["dest"])
-	{
-		_coopDestCraftType = reader["dest"]["type"].readVal<std::string>();
-		_coopDestCraftId = reader["dest"]["id"].readVal<int>();
-	}
+	// coop: an older save's craft that followed a partner's craft mirror (see finishLoading)
+	reader.tryRead("coopDestCraftBaseId", _coopDestCraftBaseId);
 	reader.tryRead("takeoff", _takeoff);
 	reader.tryRead("inBattlescape", _inBattlescape);
 	reader.tryRead("isAutoPatrolling", _isAutoPatrolling);
@@ -329,7 +321,7 @@ void Craft::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, c
 void Craft::finishLoading(const YAML::YamlNodeReader& reader, SavedGame *save)
 {
 	if (_coopDestCraftBaseId != 0)
-		return; // coop: the dest is the partner's craft mirror (never saved here), rebound by relinkCoopDestination
+		return; // coop: an older save's partner craft mirror (never saved here)
 	if (const auto& dest = reader["dest"])
 	{
 		std::string type = dest["type"].readVal<std::string>();
@@ -350,85 +342,6 @@ void Craft::finishLoading(const YAML::YamlNodeReader& reader, SavedGame *save)
 			}
 		}
 	}
-}
-
-/**
- * coop (issue #28): rebinds this craft's destination to a live coop mirror
- * (UFO or mission site) matching the stored cross-instance coop id, replacing
- * the interim waypoint that Craft::load created because the shared target was
- * stripped from the client-world blob. Runs on the client after the coop
- * targets are re-synced, so a reloaded out-craft keeps chasing the REAL target
- * (live-tracking a moving UFO -> dogfight on arrival; a mission site -> the
- * landing prompt) instead of flying to a stale saved position.
- * @param save The game data (source of the live coop mirrors).
- * @return True if the destination was re-linked.
- */
-bool Craft::relinkCoopDestination(SavedGame* save)
-{
-	if (_coopDestUfoId == 0 && _coopDestMissionId == 0 && _coopDestAlienBaseId == 0 && _coopDestCraftBaseId == 0)
-		return false;
-	// Only rebind while still on the interim waypoint fallback (or with no
-	// destination); never override a destination the player has since chosen.
-	if (_dest != 0 && dynamic_cast<Waypoint*>(_dest) == 0)
-		return false;
-	if (_coopDestUfoId != 0)
-	{
-		for (auto* u : *save->getUfos())
-		{
-			if (u->getCoop() && u->getCoopUfoId() == _coopDestUfoId)
-			{
-				setDestination(u);
-				clearCoopDestPending();
-				return true;
-			}
-		}
-	}
-	if (_coopDestMissionId != 0)
-	{
-		for (auto* ms : *save->getMissionSites())
-		{
-			if (ms->getCoop() && ms->getCoopMissionId() == _coopDestMissionId)
-			{
-				setDestination(ms);
-				clearCoopDestPending();
-				return true;
-			}
-		}
-	}
-	// coop: a mirrored alien base, stripped from every serialized world like a UFO / site mirror, found by the
-	// owner's coop id (kept across the owner's save); the mirror sync rebuilds it with that id before this runs.
-	if (_coopDestAlienBaseId != 0)
-	{
-		for (auto* ab : *save->getAlienBases())
-		{
-			if (ab->_coop && ab->_coop_alienbase_id == _coopDestAlienBaseId)
-			{
-				setDestination(ab);
-				clearCoopDestPending();
-				return true;
-			}
-		}
-	}
-	// coop: the partner's craft mirror sits in the partner's coop-icon base (stripped from every serialized world);
-	// the target_positions mirror sync rebuilds it with the owner's base coop id, craft id and rule type before this runs.
-	if (_coopDestCraftBaseId != 0)
-	{
-		for (auto* b : *save->getBases())
-		{
-			if (!b->_coopIcon || b->_coop_base_id != _coopDestCraftBaseId)
-				continue;
-			for (auto* c : *b->getCrafts())
-			{
-				if (c->coop && c->getId() == _coopDestCraftId && c->getRules()->getType() == _coopDestCraftType)
-				{
-					setDestination(c);
-					clearCoopDestPending();
-					return true;
-				}
-			}
-		}
-	}
-	return false;
 }
 
 /**
@@ -476,21 +389,6 @@ void Craft::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) const
 		writer.write("excessFuel", _excessFuel);
 	writer.write("damage", _damage);
 	writer.write("shield", _shield);
-	// coop (issue #28): if heading to a shared/coop target, persist its
-	// cross-instance coop id. On the client that target is stripped from the
-	// serialized world, so this lets Craft::load + relinkCoopDestination rebind
-	// the destination to the live mirror after a reload instead of losing it.
-	if (_dest)
-	{
-		if (Ufo* du = dynamic_cast<Ufo*>(_dest); du && du->getCoop())
-			writer.write("coopDestUfoId", du->getCoopUfoId());
-		else if (MissionSite* dm = dynamic_cast<MissionSite*>(_dest); dm && dm->getCoop())
-			writer.write("coopDestMissionId", dm->getCoopMissionId());
-		else if (AlienBase* da = dynamic_cast<AlienBase*>(_dest); da && da->_coop) // coop
-			writer.write("coopDestAlienBaseId", da->_coop_alienbase_id);
-		else if (Craft* dc = dynamic_cast<Craft*>(_dest); dc && dc->coop && dc->getBase() && dc->getBase()->_coopIcon) // coop
-			writer.write("coopDestCraftBaseId", dc->getBase()->_coop_base_id);
-	}
 	// coop
 	if (!_coopItems.empty() && _base)
 	{

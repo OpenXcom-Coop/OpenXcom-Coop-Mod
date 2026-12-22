@@ -705,9 +705,8 @@ class connectionTCP
 	// conflation slot silently drops transient spawns/despawns, so the caller also
 	// sends the snapshot on the reliable FIFO lane whenever this returns true. The
 	// set rarely changes, so the extra reliable sends do not reintroduce the flood.
-	// The ids are the ones the snapshot's receiver keys on: coop mirror ids in the
-	// legacy mirror snapshot, real ids (UFO unique id, mission site id) in the
-	// Shared/Separate one. A mission site is keyed by its marker name and id: ids
+	// The ids are the ones the snapshot's receiver keys on: real ids (UFO unique id,
+	// mission site id). A mission site is keyed by its marker name and id: ids
 	// are counted per marker name, so sites of two markers can share an id.
 	bool geoMembershipChanged(const Json::Value& root);
 	std::set<int> _lastGeoUfoIds;

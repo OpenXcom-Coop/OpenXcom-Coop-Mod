@@ -1636,20 +1636,6 @@ void GeoscapeState::think()
 					popup(new MissionDetectedState(match, this, true));
 					_game->getCoopMod()->show_coop_mission_popup = -1;
 				}
-				else if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-				{
-					// SEPARATE: the sender's real id does not exist in this world;
-					// legacy behavior - pop the first detected site.
-					for (auto &site : *_game->getSavedGame()->getMissionSites())
-					{
-						if (site->getDetected() == true)
-						{
-							popup(new MissionDetectedState(site, this, true));
-							_game->getCoopMod()->show_coop_mission_popup = -1;
-							break;
-						}
-					}
-				}
 				// SHARED with no id match yet: keep the flag armed until the site
 				// arrives (snapshot, or the mission_popup payload creates it).
 			}
@@ -1660,26 +1646,17 @@ void GeoscapeState::think()
 			// single type/race slot silently dropped one and could pop the wrong UFO).
 			{
 				auto& alerts = _game->getCoopMod()->coopUfoAlerts;
-				// One host-authoritative world (Shared/Separate campaign): the client's
-				// UFOs are replicas of the host's, updated by the shared snapshot.
-				const bool campaignWorld = _game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign();
 				for (auto it = alerts.begin(); it != alerts.end(); )
 				{
 					Ufo* match = nullptr;
 					for (auto* ufo : *_game->getSavedGame()->getUfos())
 					{
-						// In a campaign world the host runs the one sim and broadcasts
-						// ufo_popup; the client's matching UFO is a byte-faithful replica
-						// of the host's own (getCoop()==false), NOT a legacy mirror
-						// (getCoop()==true). Requiring getCoop()==true swallowed the
-						// alert on every non-host player.
-						bool coopMatch = campaignWorld ? true : (ufo->getCoop() == true);
-						if (!coopMatch || !ufo->getDetected())
+						if (!ufo->getDetected())
 							continue;
 						// Exact match on the peer's ufo id when it travelled (SHARED shares
 						// one world, so ids are identical); otherwise fall back to the
 						// legacy type+race match.
-						if (it->ufoId >= 0 && campaignWorld)
+						if (it->ufoId >= 0)
 						{
 							if (ufo->getId() == it->ufoId) { match = ufo; break; }
 						}
@@ -1695,9 +1672,8 @@ void GeoscapeState::think()
 						// issue #183: in a campaign world the alert carries the host's
 						// hyperwave decode for this detection. The UFO's own flag is left
 						// to the snapshot, which may already be newer than this alert.
-						// Elsewhere (legacy mirror, which forces the flag for the alien
-						// side in PvP) and for an older host, the UFO's flag decides.
-						const bool hyperDetected = (campaignWorld && it->hyperDetected.has_value())
+						// For an older host, the UFO's flag decides.
+						const bool hyperDetected = it->hyperDetected.has_value()
 							? *it->hyperDetected : match->getHyperDetected();
 						// The alien player of a PvP campaign on one world knows its own UFOs completely: its window
 						// carries the hyper-wave details whatever X-COM's radar decoded.
@@ -1717,304 +1693,13 @@ void GeoscapeState::think()
 				}
 			}
 
-			// markers
-			Json::Value root;
-
-			root["state"] = "target_positions";
-
-			// funds
-			int64_t funds = 0;
-			if (_game->getSavedGame() && _game->getSavedGame()->getFunds())
-			{
-				funds = _game->getSavedGame()->getFunds();
-			}
-			root["funds"] = funds;
-
-			int base_count = 0;
-			int craft_count = 0;
-			if (_game->getSavedGame() && _game->getSavedGame()->getBases())
-			{
-				for (auto& base : *_game->getSavedGame()->getBases())
-				{
-					if (base->_isForeignBase == false)
-					{
-
-						for (auto& craft : *base->getCrafts())
-						{
-							craft_count++;
-						}
-
-						base_count++;
-					}
-				}
-			}
-
-			root["base_count"] = base_count;
-			root["craft_count"] = craft_count;
-
-			int craft_index = 0;
-			int base_index = 0;
-
-			// crafts
-			for (auto* base : *_game->getSavedGame()->getBases())
-			{
-
-				if (base->_isForeignBase == false)
-				{
-
-					root["bases"][base_index]["coopbase_id"] = base->_coop_base_id;
-					base_index++;
-
-					for (auto* craft : *base->getCrafts())
-					{
-
-						root["crafts"][craft_index]["craft_id"] = craft->getId();
-						root["crafts"][craft_index]["rule"] = craft->getRules()->getType();
-						root["crafts"][craft_index]["coopbase_id"] = base->_coop_base_id;
-						root["crafts"][craft_index]["lat"] = craft->getLatitude();
-						root["crafts"][craft_index]["lon"] = craft->getLongitude();
-						root["crafts"][craft_index]["status"] = craft->getStatus();
-
-						root["crafts"][craft_index]["fuel"] = craft->getFuel();
-						root["crafts"][craft_index]["damage"] = craft->getDamage();
-						root["crafts"][craft_index]["speed"] = craft->getSpeed();
-
-						int weapon_index = 0;
-
-						for (auto &weapon : *craft->getWeapons())
-						{
-
-							if (weapon && weapon->getRules() && weapon->getAmmo())
-							{
-
-								root["crafts"][craft_index]["weapons"][weapon_index]["type"] = weapon->getRules()->getType();
-								root["crafts"][craft_index]["weapons"][weapon_index]["ammo"] = weapon->getAmmo();
-
-							}
-							else
-							{
-
-								root["crafts"][craft_index]["weapons"][weapon_index]["type"] = "";
-								root["crafts"][craft_index]["weapons"][weapon_index]["ammo"] = -1;
-
-							}
-				
-							weapon_index++;
-
-						}
-
-						// new!
-						root["crafts"][craft_index]["shield"] = craft->getShield();
-						root["crafts"][craft_index]["interceptionOrder"] = craft->getInterceptionOrder();
-						root["crafts"][craft_index]["craft_name"] = craft->getName(_game->getLanguage()) == craft->getDefaultName(_game->getLanguage()) ? std::string() : craft->getName(_game->getLanguage()); // coop: a custom name only - the peer renders a default name in its own language
-						// returning-state flags, so the peer shows the correct craft
-						// status ("LOW FUEL" vs "MISSION COMPLETE" vs "RETURNING")
-						root["crafts"][craft_index]["lowFuel"] = craft->getLowFuel();
-						root["crafts"][craft_index]["mission"] = craft->getMissionComplete();
-						// the owner's airborne status as a text node (its destination / dogfight state is not replicated); the peer
-						// renders it in its own language (coop)
-						root["crafts"][craft_index]["geoStatusText"] = SharedEcon::craftStatusText(_game, craft);
-						// vehciles
-						root["crafts"][craft_index]["num_total_vehicles"] = craft->getNumTotalVehicles();
-						// soldiers
-						root["crafts"][craft_index]["num_total_soldiers"] = craft->getNumTotalSoldiers();
-
-						craft_index++;
-
-					}
-
-				}
-
-			}
-
-			int ufo_index = 0;
-
-			// ufos
-			for (auto* ufo : *_game->getSavedGame()->getUfos())
-			{
-
-				if (ufo->getMission() && ufo->_coop == false)
-				{
-
-					// only pvp
-					if (_game->getCoopMod()->getCoopGamemode() == 2 || _game->getCoopMod()->getCoopGamemode() == 3)
-					{
-
-						if (ufo->DetectedCoopPrevious == 0)
-						{
-							ufo->setDetectedCoop(false);
-							ufo->DetectedCoopPrevious = -1;
-						}
-						else if (ufo->DetectedCoopPrevious == 1)
-						{
-							ufo->setDetectedCoop(true);
-							ufo->DetectedCoopPrevious = -1;
-						}
-
-					}
-
-					root["ufos"][ufo_index]["ufo_id"] = ufo->_coop_ufo_id;
-					root["ufos"][ufo_index]["mission_id"] = ufo->getMission()->getId();
-					root["ufos"][ufo_index]["mission_rule"] = ufo->getMission()->getRules().getType();
-					root["ufos"][ufo_index]["ownerPlayerName"] = ufo->getMission()->getOwnerPlayerName();
-					root["ufos"][ufo_index]["ufo_rule"] = ufo->getRules()->getType();
-					root["ufos"][ufo_index]["race"] = ufo->getMission()->getRace();
-					root["ufos"][ufo_index]["lon"] = ufo->getLongitude();
-					root["ufos"][ufo_index]["lat"] = ufo->getLatitude();
-					root["ufos"][ufo_index]["wave"] = ufo->getMissionWaveNumber();
-					root["ufos"][ufo_index]["region"] = ufo->getMission()->getRegion();
-					root["ufos"][ufo_index]["status"] = _game->getCoopMod()->ufostatusToInt(ufo->getStatus());
-					root["ufos"][ufo_index]["detected"] = ufo->getDetected();
-					root["ufos"][ufo_index]["altitude"] = ufo->getAltitude();
-					root["ufos"][ufo_index]["crash_id"] = ufo->getCrashId();
-					root["ufos"][ufo_index]["land_id"] = ufo->getLandId();
-					root["ufos"][ufo_index]["speed"] = ufo->getSpeed();
-
-					// new !!!
-					root["ufos"][ufo_index]["hyperDetected"] = ufo->getHyperDetected();
-					root["ufos"][ufo_index]["shield"] = ufo->getShield();
-					root["ufos"][ufo_index]["isHunterKiller"] = ufo->isHunterKiller();
-					root["ufos"][ufo_index]["isEscort"] = ufo->isEscort();
-
-					// On one world the alien player's replica keeps the host's detection state (its globe shows every UFO anyway).
-					if (_game->getCoopMod()->getCoopGamemode() == 2 && _game->getCoopMod()->getHost() == false
-						&& !_game->getSavedGame()->pvpOneWorldAlienHere())
-					{
-
-						if (ufo->getDetected() == true)
-						{
-							ufo->DetectedCoopPrevious = 1;
-						}
-						else
-						{
-							ufo->DetectedCoopPrevious = 0;
-						}
-
-						ufo->setDetectedCoop(true);
-					}
-					// coop: on one world the host's UFO detection is the world's own (as the game mode 2 branch above)
-					else if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true
-						&& !_game->getSavedGame()->pvpOneWorldAlienHere())
-					{
-
-						if (ufo->getDetected() == true)
-						{
-							ufo->DetectedCoopPrevious = 1;
-						}
-						else
-						{
-							ufo->DetectedCoopPrevious = 0;
-						}
-
-						ufo->setDetectedCoop(true);
-					}
-	
-					ufo_index++;
-
-				}
-
-
-
-			}
-
-			// _coop_mission_id is a random roll with no allocator, so two of our
-			// own sites can collide - which would collapse them into one entry in
-			// the peer's mirror keep-set (one site silently dropped/mis-updated).
-			// De-dupe before advertising; the peer self-heals via its sweep (old
-			// id vanishes from the keep-set, new id is created next packet). Also
-			// cures collisions baked into saves from the old 1..100000 range.
-			{
-				std::set<int> seenCoopIds;
-				for (auto* mission : *_game->getSavedGame()->getMissionSites())
-				{
-					if (mission->getCoop()) continue;
-					while (mission->_coop_mission_id == 0
-						|| !seenCoopIds.insert(mission->_coop_mission_id).second)
-					{
-						mission->rerollCoopMissionId();
-					}
-				}
-			}
-
-			int mission_index = 0;
-
-			// mission sites
-			for (auto* mission : *_game->getSavedGame()->getMissionSites())
-			{
-
-				if (mission->getCoop() == false)
-				{
-
-					root["missions"][mission_index]["mission_id"] = mission->_coop_mission_id;
-					root["missions"][mission_index]["deployment"] = mission->getDeployment()->getType();
-					root["missions"][mission_index]["rules"] = mission->getRules()->getType();
-					root["missions"][mission_index]["race"] = mission->getAlienRace();
-					root["missions"][mission_index]["city"] = mission->getCity();
-					root["missions"][mission_index]["time"] = Json::UInt64(mission->getSecondsRemaining());
-					root["missions"][mission_index]["lon"] = mission->getLongitude();
-					root["missions"][mission_index]["lat"] = mission->getLatitude();
-					root["missions"][mission_index]["ownerPlayerName"] = mission->getOwnerPlayerName();
-
-					mission_index++;
-
-				}
-
-			}
-
-			int alienbase_index = 0;
-
-			// alien bases
-			for (auto* alien_base : *_game->getSavedGame()->getAlienBases())
-			{
-
-				if (alien_base->_coop == false)
-				{
-
-					root["alienbases"][alienbase_index]["alienbase_id"] = alien_base->_coop_alienbase_id;
-					root["alienbases"][alienbase_index]["deployment"] = alien_base->getDeployment()->getType();
-					root["alienbases"][alienbase_index]["race"] = alien_base->getAlienRace();
-					root["alienbases"][alienbase_index]["pact"] = alien_base->getPactCountry();
-					root["alienbases"][alienbase_index]["discovered"] = alien_base->isDiscovered();
-					root["alienbases"][alienbase_index]["lon"] = alien_base->getLongitude();
-					root["alienbases"][alienbase_index]["lat"] = alien_base->getLatitude();
-					root["alienbases"][alienbase_index]["start_month"] = alien_base->getStartMonth();
-					root["alienbases"][alienbase_index]["ownerPlayerName"] = alien_base->getOwnerPlayerName();
-
-					alienbase_index++;
-
-				}
-
-			}
-
-			// send — full-state positional snapshot via the conflation slot
-			// (last-write-wins; never FIFO-queued, so it can't overflow g_txQ).
-			// This is the SEPARATE-only peer economy/craft mirror. In
-			// SHARED every player already holds the authoritative world, so the
-			// mirror snapshot is suppressed (the receiver fences it too).
-			if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-			{
-				_game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_POSITIONS, root.toStyledString());
-
-				// Positions are conflatable, but UFO/mission spawns and despawns are
-				// not: the conflation slot elides intermediate snapshots, so a UFO
-				// that appears and vanishes between two delivered snapshots would
-				// never reach the client. Whenever the membership set changes, also
-				// send this snapshot on the reliable FIFO lane so no spawn/despawn is
-				// dropped. Membership changes rarely, so this can't reintroduce the
-				// flood the conflation slot was added to prevent.
-				if (_game->getCoopMod()->geoMembershipChanged(root))
-				{
-					_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-				}
-			}
-
 			// SHARED position snapshot. Replicas are simulation-frozen, so
 			// they never move crafts/UFOs themselves; the HOST mirrors the REAL
-			// object positions (keyed by real id, not a _coop mirror id) so replicas
+			// object positions (keyed by real id) so replicas
 			// still SEE movement. Reuses the SNAP_GEO_POSITIONS conflation slot (can't
 			// flood) + a FIFO resend on membership change (so spawns/despawns aren't
 			// elided). The receiver applies it under the `shared` flag to real objects.
-			else if (_game->getCoopMod()->getServerOwner() && _game->getSavedGame())
+			if (_game->getCoopMod()->getServerOwner() && _game->getSavedGame())
 			{
 				Json::Value jroot;
 				jroot["state"] = "target_positions";
