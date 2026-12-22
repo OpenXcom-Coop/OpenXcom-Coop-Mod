@@ -42254,7 +42254,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		else if (_game->getSavedGame() && !sendFileClient && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
 		{
 			// coop: the host plays the aliens and the X-COM player's first base has not reached this world: a rejoining
-			// X-COM player places its base again, as in a new campaign. A world with no base cannot be streamed.
+			// X-COM player places its base again, as in a new campaign. A world that waits for its first base cannot be streamed.
 			Json::Value start = buildCampaignStartPacket(_game->getSavedGame());
 			sendTCPPacketData(start.toStyledString());
 		}

@@ -346,11 +346,13 @@ def new_campaign(host, client, port="47900",
 
 
 def resume_campaign(host, client, save_file, port="47900",
-                    host_name="HostPlayer", client_name="ClientPlayer"):
+                    host_name="HostPlayer", client_name="ClientPlayer", wait_up=True):
     """Resume a co-op campaign save through the redesigned flow: menu load ->
     host window -> resume lobby (gated on the registered roster) -> RESUME ->
     world served -> session up. `host` must be freshly at the main menu with
-    the save in its user dir; `client` freshly at the main menu."""
+    the save in its user dir; `client` freshly at the main menu.
+    wait_up=False returns at the host's RESUME, for a campaign that ends at its
+    first clock step and so leaves the geoscape at once."""
 
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (resume)", lambda: _has_state(host, "HostMenu"))
@@ -398,6 +400,8 @@ def resume_campaign(host, client, save_file, port="47900",
         timeout=120,
     )
     press_back_when_shown(host, "host RESUME", codes=(60, 62))
+    if not wait_up:
+        return
 
     client.wait_for(
         "resume session up",

@@ -1583,7 +1583,11 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 		}
 	}
 
-	if ((error == true || found == false) && connectionTCP::_coopCampaign == true)
+	// coop: a campaign that has begun and lost its last base is written, as vanilla writes it: its next clock step ends the
+	// campaign. Before the first month an empty list means that no base has been placed yet, and that is still refused.
+	const bool lastBaseLost = _bases.empty() && _monthsPassed > -1;
+
+	if ((error == true || (found == false && !lastBaseLost)) && connectionTCP::_coopCampaign == true)
 	{
 		connectionTCP::saveError = true;
 		return;
