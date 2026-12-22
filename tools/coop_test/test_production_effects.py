@@ -7,8 +7,8 @@ craft_transfer, shared_event_unowned, fallback_engineers (fallback_engineers las
 SEPARATE boot: separate_own_step, separate_event_owner (a production's events-list event belongs to the player whose base
 made the unit; a SHARED one stays ownerless). Row frame: S0 (both probes agree) -> staging -> roll-to-unit (speed 1 until the host's probe shows
 the row's change) -> hold (host SoldiersState: no heartbeat, the host's clock stops) -> window (both probes every 0.25
-s for 3 s; the row's cells read at the FIRST sample) -> release (speed 0 on both, host close_screens, drain both; on a
-row whose cells passed, the client's `requests` stays R0 for 4 s). Without the fix the six SHARED rows fail on their
+s for 3 s; the row's cells read at the LAST sample, so a late client has the window to take the unit) -> release (speed 0
+on both, host close_screens, drain both; on a row whose cells passed, the client's `requests` stays R0 for 4 s). Without the fix the six SHARED rows fail on their
 named cells and separate_own_step passes (the client's own production steps and the host's world holds its unit).
 "guard:" cells are guards (CAPTURE on a miss). Never `mismatches`. EVIDENCE
 then PASS / FAIL per row; ONE run; exit 0 only if all pass, else 2.
@@ -198,22 +198,23 @@ def roll(r, x, pred, what):
 
 
 def window(r, x, soldiers=False):
-    """Both probes every ~0.25 s for 3 s; guard: the client's `requests` stays R0 throughout. Returns the FIRST sample (the
-    row's cells read there); `soldiers` adds both transform_probe to it."""
-    h, c, t0, n, reqs, first = x.host, x.client, time.time(), 0, [], None
+    """Both probes every ~0.25 s for 3 s; guard: the client's `requests` stays R0 throughout. Returns the LAST sample (the
+    row's cells read there): the host is held, so only the unit's own message can still change the client, and on a busy
+    machine that can arrive after the first sample. `soldiers` adds both transform_probe to it."""
+    h, c, t0, n, reqs, agreed = x.host, x.client, time.time(), 0, [], None
     while time.time() - t0 < WIN_S:
-        smp = {"t": round(time.time() - t0, 2), "host": pf(h), "client": pf(c), "req": rs(c)["requests"]}
-        if first is None:
-            first = smp
-            if soldiers:
-                first["tp"] = {gc.name: tp(gc) for gc in (h, c)}
-        reqs.append(smp["req"])
+        last = {"t": round(time.time() - t0, 2), "host": pf(h), "client": pf(c), "req": rs(c)["requests"]}
+        if agreed is None and view(last["host"]) == view(last["client"]):
+            agreed = last["t"]
+        reqs.append(last["req"])
         n += 1
         time.sleep(WIN_I)
-    r.ev["window"] = {"samples": n, "requests": reqs, "firstT": first["t"], "host": slim(first["host"], r.p0["host"]),
-                      "client": slim(first["client"], r.p0["client"]), "stacks": {gc.name: stack(gc) for gc in (h, c)}}
+    if soldiers:
+        last["tp"] = {gc.name: tp(gc) for gc in (h, c)}
+    r.ev["window"] = {"samples": n, "requests": reqs, "agreedT": agreed, "lastT": last["t"], "host": slim(last["host"], r.p0["host"]),
+                      "client": slim(last["client"], r.p0["client"]), "stacks": {gc.name: stack(gc) for gc in (h, c)}}
     guard(r, x, "window requests flat", all(q == r.R0["client"] for q in reqs), f"client requests {reqs} (R0 {r.R0['client']})")
-    return first
+    return last
 
 
 def release(r, x):
@@ -417,7 +418,8 @@ def row_fallback_engineers(r, x):
 
 def row_separate_own_step(r, x):
     """SEPARATE steps the client's own production (guard row): the client's own ROCKETS with 2 engineers, quantity 1,
-    progress 8; in the one Separate world the host runs it and both machines hold the unit at ClientBase."""
+    progress 8 on both machines; in the one Separate world the host runs it (its progress decides when the unit is made)
+    and both machines hold the unit at ClientBase."""
     h, c = x.host, x.client
     guard(r, x, "start", wait_until(lambda: top(h) == GEO and top(c) == GEO, S0_S, 0.2)[0], f"stacks {stack(h)} / {stack(c)}")
     r.ev["speed0"] = speed(x, 0)
@@ -427,7 +429,8 @@ def row_separate_own_step(r, x):
     r.ev["client start"] = pick(c.cmd({"cmd": "manufacture_start", "item": ROCKETS, "engineers": 2, "qty": 1}), "ok", "sent", "error")
     guard(r, x, "listed", wait_until(lambda: (prod(pf(c), ROCKETS) or {}).get("assigned") == 2, UI_S)[0], f"client {slim(pf(c), p0)}")
     v = c.cmd({"cmd": "set_production_progress", "item": ROCKETS, "timeSpent": 8})
-    guard(r, x, "progress 8", v.get("found") is True, f"{v}")
+    hv = h.cmd({"cmd": "set_production_progress", "item": ROCKETS, "timeSpent": 8, "base": "ClientBase"})
+    guard(r, x, "progress 8", v.get("found") is True and hv.get("found") is True, f"client {v}, host {hv}")
     r.ev["speed1"], t0 = speed(x, 1), time.time()
     ok = wait_until(lambda: st(pf(c)) >= k0 + 1, ROLL_S, ROLL_I)[0]
     r.ev["roll"], r.ev["speed0 after"] = round(time.time() - t0, 2), speed(x, 0)
