@@ -37,6 +37,7 @@ class Craft;
 class Ufo;
 class Target;
 class Soldier;
+class Transfer;
 class AlienBase;
 class SavedBattleGame;
 class RuleEvent;
@@ -406,8 +407,12 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
                         bool batchDone = true,
                         const std::vector<Soldier*>& soldiers = std::vector<Soldier*>());
 
+/// One transfer the host delivered, as the replica matches it: kind, rule, quantity
+/// and, for a soldier or a craft, its id.
+Json::Value arrivedTransfer(Transfer* transfer);
+
 /// Transfers delivered on the host (time1Hour): replica delivers the matching
-/// pending transfers (items/scientists/engineers/craft) and removes them.
+/// pending transfers and removes them. @a arrived holds arrivedTransfer entries.
 void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived);
 
 /// End-of-day progress on the host (time1Day): production / research progress columns (soldier recovery rides soldier_fx).
