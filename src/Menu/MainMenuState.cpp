@@ -179,7 +179,6 @@ void GoToMainMenuState::init()
 	// already destroyed. Clearing in a constructor would delete the save out from under
 	// states that are still alive.
 	_game->setSavedGame(0);
-	connectionTCP::coopPvpBorrowDrop(); // coop: a parked gm3 alien world goes with the world
 
 	Screen::updateScale(Options::geoscapeScale, Options::baseXGeoscape, Options::baseYGeoscape, true);
 	_game->getScreen()->resetDisplay(false);

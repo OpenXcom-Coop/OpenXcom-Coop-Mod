@@ -734,9 +734,6 @@ void LobbyMenu::resumeCampaign()
 	}
 
 	connectionTCP::session.campaignStarted();
-	// coop: a gm3 battle the alien host saved while it borrowed the X-COM player's world is
-	// borrowed again before the resume is armed, so it resumes as a battle; false (nothing changed) for every other save.
-	const bool coopPvpResumed = _game->getCoopMod()->coopPvpResumeBorrow();
 
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
@@ -782,8 +779,6 @@ void LobbyMenu::resumeCampaign()
 	// close the lobby (popping anything stacked above it) and hold until
 	// every player reports its world loaded
 	closeLobby();
-	if (coopPvpResumed)
-		_game->getCoopMod()->coopPvpShowResumedBattle(); // coop: the resumed borrowed battle's screen, under the wait dialog
 
 	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
 	// under the wait dialog, and the second player watches it as at START CAMPAIGN

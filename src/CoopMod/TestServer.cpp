@@ -3842,7 +3842,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		}
 		else
 		{
-			coop->coopPvpSaveWorld(file); // coop: the save funnel (a borrowed gm3 battle writes the alien host's own world as the body)
+			_game->getSavedGame()->save(file, _game->getMod());
 			resp["ok"] = true;
 		}
 	}
@@ -18408,7 +18408,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["isLoadProgress"] = coop->_isLoadProgress;
 			resp["shared"] = coop->isSharedCampaign();
 			resp["noBases"] = connectionTCP::no_bases; // coop: this machine's PvP alien-side flag, a pure read
-			resp["pvpBorrow"] = connectionTCP::coopPvpBorrowRecord(); // coop: the gm3 hand-off / borrowed-world record, a pure read
 			resp["gamemode"] = connectionTCP::getCoopGamemode();
 			{
 				CoopState* top = findState<CoopState>(_game);

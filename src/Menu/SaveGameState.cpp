@@ -95,7 +95,7 @@ SaveGameState::SaveGameState(OptionsOrigin origin, SaveType type, SDL_Color *pal
 		break;
 	case SAVE_IRONMAN:
 	case SAVE_IRONMAN_END:
-		_filename = CrossPlatform::sanitizeFilename(connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->getName()) + ".sav"; // coop
+		_filename = CrossPlatform::sanitizeFilename(_game->getSavedGame()->getName()) + ".sav"; // coop
 		break;
 	default:
 		break;
@@ -296,7 +296,7 @@ void SaveGameState::think()
 			// coop: a co-op wait dialog's SAVE & QUIT reaches this write with a practice screen open (a preview, a base
 			// equipment screen - vanilla has no save path there): write the world as vanilla holds it once that screen is closed.
 			CoopPracticeBattleHidden coopPracticeHidden(_game->getSavedGame());
-			_game->getCoopMod()->coopPvpSaveWorld(backup); // coop: the live world; while the gm3 alien host borrows, its own world with the X-COM world embedded
+			_game->getSavedGame()->save(backup, _game->getMod());
 			std::string fullPath = Options::getMasterUserFolder() + _filename;
 			std::string bakPath = Options::getMasterUserFolder() + backup;
 
@@ -309,8 +309,8 @@ void SaveGameState::think()
 				throw Exception("Save backed up in " + backup);
 			}
 
-			// coop: a co-op ironman save that quits (a wait dialog's SAVE & QUIT, the borrowed battle's SAVE AND
-			// ABANDON) leaves through quitToMainMenu below, the session's own teardown, as issue #81's SAVE & QUIT does.
+			// coop: a co-op ironman save that quits (a wait dialog's SAVE & QUIT)
+			// leaves through quitToMainMenu below, the session's own teardown, as issue #81's SAVE & QUIT does.
 			if (_type == SAVE_IRONMAN_END && !_quitAfterSave)
 			{
 				// issue #82: the rescale and the world teardown both live in

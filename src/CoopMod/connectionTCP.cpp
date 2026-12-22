@@ -119,10 +119,10 @@
 #include "../Geoscape/GeoscapeState.h"
 #include "../Geoscape/ConfirmCydoniaState.h"
 #include "../Geoscape/Globe.h"
-#include "../Geoscape/ConfirmLandingState.h" // coop: the alien host runs vanilla's landing on the borrowed craft
+#include "../Geoscape/ConfirmLandingState.h" // coop
 #include "../Mod/RuleGlobe.h" // coop: the landing's textures by id
 #include "../Mod/Texture.h" // coop
-#include "../Savegame/MissionSite.h" // coop: the borrowed target
+#include "../Savegame/MissionSite.h" // coop
 #include "../Savegame/AlienBase.h" // coop
 #include "../Geoscape/BaseNameState.h"
 #include "../Geoscape/BuildNewBaseState.h"
@@ -2697,10 +2697,6 @@ static bool g_coopCampaignOkDeferred = false;
 // save. Identity, self-clearing: a guard read that sees a different live pointer clears it. Set at the battle
 // entry, cleared at the return's setSavedGame(own). Main thread only.
 static SavedGame* g_coopSepBattleWorld = nullptr;
-static bool g_coopPvpBorrowedReturn = false; // coop: CLIENT - a borrowed battle's world return is armed
-static bool g_coopPvpWorldStored = false; // coop: HOST - the post-battle world was stored under "shared_world" at the debriefing
-static void coopPvpStorePostBattleWorld(Game* game); // coop: defined before coopAdoptWorldInPlace
-static bool coopPvpTakeStoredWorld(); // coop
 
 namespace CoopPump
 {
@@ -7901,7 +7897,6 @@ void initBattleAuthority(std::uint32_t battleId)
 	// Nor the SHARED return's push, restream skip, hold or deferred OK.
 	g_coopPostBattlePushPending = g_coopPostBattleWorldSent = false;
 	g_coopSharedReturnPending = g_coopPostBattleWorldReady = g_coopPostBattleWorldAdopted = g_coopCampaignOkDeferred = false;
-	g_coopPvpBorrowedReturn = g_coopPvpWorldStored = false; // coop: a new battle never inherits a borrowed return
 	// The equip phase's state and its counters start clear;
 	// the counters are cleared here and nowhere else.
 	coopEquipStateZeros();
@@ -8350,7 +8345,6 @@ static std::string coopSeatResearchPlayer(const SavedGame* live, int seat)
 bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleResearch*>& req)
 {
 	SavedGame* live = game->getSavedGame();
-	if (seat == 0 && connectionTCP::coopPvpBorrowActive()) live = connectionTCP::coopPvpParkedWorld(); // coop: the alien host's own research
 	const std::string player = coopSeatResearchPlayer(live, seat);
 	SeparateResearchScope playerScope(player.empty() ? nullptr : live, player);
 	if (!coopResearchSeparate(game) || seat < 1 || seat > 3 || live->getDebugMode())
@@ -8372,7 +8366,6 @@ bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleRese
 bool coopSeatIsManaUnlocked(Game* game, int seat, Mod* mod)
 {
 	SavedGame* live = game->getSavedGame();
-	if (seat == 0 && connectionTCP::coopPvpBorrowActive()) live = connectionTCP::coopPvpParkedWorld(); // coop: the alien host's own research
 	const std::string player = coopSeatResearchPlayer(live, seat);
 	SeparateResearchScope playerScope(player.empty() ? nullptr : live, player);
 	if (!coopResearchSeparate(game) || seat < 1 || seat > 3 || live->getDebugMode())
@@ -8399,7 +8392,6 @@ bool coopSeatIsManaUnlocked(Game* game, int seat, Mod* mod)
 bool coopSeatArticleAvailable(Game* game, int seat, ArticleDefinition* article)
 {
 	SavedGame* live = game->getSavedGame();
-	if (seat == 0 && connectionTCP::coopPvpBorrowActive()) live = connectionTCP::coopPvpParkedWorld(); // coop: the alien host's own research
 	const std::string player = coopSeatResearchPlayer(live, seat);
 	SeparateResearchScope playerScope(player.empty() ? nullptr : live, player);
 	if (!coopResearchSeparate(game) || seat < 1 || seat > 3 || live->getDebugMode())
@@ -20584,8 +20576,8 @@ static int coopDebriefSendResult(Json::Value& msg)
 	CoopDelta::battleEndRecordSet("resultBytes", bytes);
 	// A SHARED campaign's result arms the post-battle world push
 	// (the pump streams once the streamer is idle: the latch's release never clobbers a stream) and the restream skip.
-	const std::string coopMode = msg.get("debrief", Json::Value()).get("mode", "").asString(); // coop: "borrowed" pushes its world as "shared" does
-	if (coopMode == "shared" || coopMode == "borrowed")
+	const std::string coopMode = msg.get("debrief", Json::Value()).get("mode", "").asString(); // coop
+	if (coopMode == "shared")
 	{
 		g_coopPostBattlePushPending = true;
 		g_coopPostBattleWorldSent = true;
@@ -21140,13 +21132,10 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 	// sends the world-bearing payload (mode "shared" + the world push); a PvP campaign sends a
 	// record-bearing payload (mode "separate" + guests[]). A skirmish leaves the send untouched.
 	const bool campaign = sg->getMonthsPassed() != -1;
-	// coop: a gm3 battle in the X-COM player's borrowed world sends the world-bearing
-	// payload (mode "borrowed"): the post-battle world is the X-COM player's own and goes back to it whole.
-	const bool borrowed = campaign && coopPvpBorrowActive();
 	// coop: a battle the host runs while it plays the aliens on one world is the X-COM player's: that player's machine
 	// works the debriefing's page 3 and the screens after it
 	const bool xcomPage3 = campaign && sg->pvpOneWorldAlienHere();
-	const bool separate = campaign && !isSharedCampaign() && !isSeparateCampaign() && !borrowed;
+	const bool separate = campaign && !isSharedCampaign() && !isSeparateCampaign();
 	const Json::Value rec = CoopDelta::battleEndRecord();
 	if ((!held && rec.get("emitted", 0).asInt() != 1) || rec.get("resultSent", 0).asInt() != 0)
 		return;
@@ -21243,7 +21232,7 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 	debrief["recovered"] = recovered;
 	// The payload's `mode` field. SHARED carries the world;
 	// SEPARATE / PvP carry the guests' record.
-	debrief["mode"] = !campaign ? "skirmish" : (borrowed ? "borrowed" : (separate ? "separate" : "shared")); // coop
+	debrief["mode"] = !campaign ? "skirmish" : (separate ? "separate" : "shared"); // coop
 	if (separate)
 	{
 		// every merged guest copy in the host's
@@ -21450,7 +21439,7 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 		}
 	}
 
-	if (campaign && (isSharedCampaign() || borrowed || xcomPage3)) // coop: the X-COM player's page 3 and forced screens too
+	if (campaign && (isSharedCampaign() || xcomPage3)) // coop: the X-COM player's page 3 and forced screens too
 	{
 		// the SHARED second player's page 3 - the host's Sell/Transfer
 		// visibility, a destroyed base (vanilla's inert buttons) and the debriefing's base by index in the pushed world.
@@ -21479,13 +21468,6 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 
 	if (xcomPage3)
 		db->hideSellTransferButtons(); // coop: the alien player never sells or moves X-COM's recovered items
-	// coop: the alien host never works the X-COM base's page 3 - its own Sell / Transfer stay hidden; the
-	// post-battle world is stored now, so the push streams it even if the host's OK comes first.
-	if (borrowed)
-	{
-		db->hideSellTransferButtons();
-		coopPvpStorePostBattleWorld(_game);
-	}
 	Json::Value msg = CoopWire::makeDebriefResult(a.battleId.load(), debrief);
 	if (held)
 	{
@@ -31576,8 +31558,6 @@ static void coopCampaignClientSharedLeave(Game* game, DebriefingState* db, const
 	CoopDelta::battleEndRecordSet("resetAtOk", 0);
 	Log(LOG_INFO) << "[coop-debrief] client: campaign debriefing OK - phaseAtOk=" << phaseAtOk
 		<< " - its own geoscape on the adopted world";
-	if (g_coopPvpBorrowedReturn)
-		connectionTCP::coopPvpClientLeave(game, db); // coop: vanilla's OK-time writes on the X-COM player's own base
 	game->setState(new GeoscapeState);
 	game->getCoopMod()->coopCampaignFollowupChain(db); // the after-battle screens
 	connectionTCP::coopSharedForcedScreens(game, db); // LAST - the forced screens
@@ -31699,7 +31679,7 @@ void connectionTCP::coopCampaignFollowupChain(DebriefingState* db)
 {
 	const Json::Value msg = CoopDelta::debriefResultCopy();
 	const Json::Value& d = msg["debrief"];
-	const bool shared = d.get("mode", "").asString() == "shared" || d.get("mode", "").asString() == "borrowed"; // coop: the gm3 X-COM player's own base gets CannotReequipState too
+	const bool shared = d.get("mode", "").asString() == "shared";
 	SavedGame* save = _game->getSavedGame();
 	Json::Value chain(Json::arrayValue);
 	auto temps = [&](const Json::Value& rows, std::vector<Soldier*>& out) {
@@ -32178,7 +32158,7 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 	{
 		// a PvP campaign client has no host world to adopt - it returns to its OWN world with the guests' record
 		// applied. A one-world campaign client (SHARED or Separate) adopts the host's post-battle world.
-		if (!isSharedCampaign() && !isSeparateCampaign() && !g_coopPvpBorrowedReturn) // coop: the gm3 X-COM player adopts the post-battle world
+		if (!isSharedCampaign() && !isSeparateCampaign())
 		{
 			coopSeparateReturn(db, phaseAtOk);
 			return true;
@@ -32201,8 +32181,6 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 		coopCampaignClientSharedLeave(_game, db, phaseAtOk);
 		return true;
 	}
-	if (campaign && host && coopPvpBorrowActive())
-		return coopPvpHostReturn(db, phaseAtOk); // coop: the alien host goes home to its own world
 	if (campaign)
 	{
 		// SHARED: vanilla's wounded loop (DebriefingState :924-929, right after this returns false) is the one OK-time
@@ -32243,11 +32221,6 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 	}
 	return false;
 }
-
-// coop: the gm3 borrow's swap back and refusal, defined in the gm3 borrow block before
-// coopAdoptWorldInPlace; the failed-start unwind below (coopUnwindFailedStart) uses them.
-static void coopPvpRefuse(connectionTCP* tcp, const std::string& why);
-static void coopPvpSwapBack(Game* game);
 
 // coop: a battle
 // offer that reaches a SEPARATE machine while it names the new base it has paid for (BaseNameState) or places that base's
@@ -32470,11 +32443,6 @@ static int coopRestoreWorldAfterFailedStart(Game* game, int& home)
 	// is pressed (GeoscapeState::coopRearmBaseDefense()). A refused one never gets here.
 	if (save->getSavedBattle()->getMissionType() == "STR_BASE_DEFENSE")
 	{
-		// coop: a gm3 borrowed base defence waits on the X-COM player's own request - the
-		// borrowed world goes with the swap back (coopUnwindFailedStart) and the alien host's geoscape holds the alien world's
-		// bases, so it never re-arms it; the request borrows the X-COM world again once the player is back and RESUME is pressed.
-		if (connectionTCP::coopPvpParkedWorld())
-			return connectionTCP::coopPvpRearmBaseDefense() ? 1 : 0;
 		GeoscapeState* geo = game->getGeoscapeState();
 		return geo ? geo->coopRearmBaseDefense() : 0;
 	}
@@ -32519,9 +32487,7 @@ static void coopUnwindFailedStart(Game* game, const char* why)
 	// coop: a part 2 whose partner was lost during its offer WAITS instead - no unwind: the host keeps
 	// its screens and the part-2 battle (part 1's results in it), the authority and the offer are dropped, and
 	// coopRearmParkedStage() offers part 2 again once the partner is back and RESUME is pressed. A refused or mismatched part 2
-	// (bug-only) takes the shared unwind below. A gm3 PvP part 2 waits too - the alien host keeps the borrowed X-COM world (the
-	// swap back below never runs for it), part 1's results stay in it, and the re-arm offers part 2 from it to the rejoined X-COM
-	// player (the request re-arm would borrow again the world the player pushed before part 1: part 1 lost).
+	// (bug-only) takes the shared unwind below.
 	const std::string reason(why);
 	if (g_coopStageArm != 0 && (reason == "partner dropped" || reason == "partner lost"))
 	{
@@ -32547,16 +32513,6 @@ static void coopUnwindFailedStart(Game* game, const char* why)
 	g_coopStageOfferPending = false; // coop: the start ended
 	Log(LOG_WARNING) << "[coop-handshake] failed battle start (" << why << ") unwound - battle marks cleared="
 		<< marks << ", crafts sent home=" << home;
-	// coop: a failed gm3 borrowed start - the alien host goes home to its
-	// own world (the borrowed one goes, its battle already dropped above). The X-COM player that refused the battle still holds
-	// on "Waiting for <host>": pvp_land_refused releases it and sends its craft home (the client release). A lost partner
-	// gets no message; after a ready mismatch the X-COM player is past its hold, as the unwind leaves every mismatch.
-	if (connectionTCP::coopPvpParkedWorld())
-	{
-		coopPvpSwapBack(game);
-		if (std::string(why) == "refused")
-			coopPvpRefuse(game->getCoopMod(), why);
-	}
 }
 
 // coop: true on the host while a FRESH battle start is in flight (phase Handshake and a prepared offer that is
@@ -39834,8 +39790,6 @@ void connectionTCP::updateCoopTask()
 	// seat-attributed wait driver. Self-guarded and completely inert outside an
 	// active co-op battle, so it stays a single unconditional call at the same
 	// pump point the reveal flush and the entry auto-select already use.
-	coopPvpBorrowPump(); // coop: the gm3 borrow (host) / the hold release (client), never from the receive path
-
 	CoopBattleUi::tick();
 
 	// coop
@@ -41555,10 +41509,6 @@ bool connectionTCP::legacyBattleMessageDropped(const std::string& state)
 	return true;
 }
 
-// coop: HOST - counts a position snapshot from the X-COM player that
-// arrived while its world is borrowed (onTCPMessage "target_positions"); defined beside the borrow record.
-static void coopPvpNotePositionsSkipped();
-
 // coop: before co-op code deletes a UFO mirror, every
 // dogfight this machine's geoscape holds on it ends and is deleted (GeoscapeState::coopDropDogfightsFor), as vanilla does for a
 // destroyed UFO. The geoscape is found on the state stack; none (e.g. already at the main menu) = no dogfight to end.
@@ -42163,9 +42113,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				// A SHARED campaign's result arms the
 				// in-place return - the host's post-battle world that follows is held, not loaded over the stack.
 				const std::string coopMode = obj.get("debrief", Json::Value()).get("mode", "").asString(); // coop
-				if (coopMode == "borrowed")
-					g_coopPvpBorrowedReturn = true; // the X-COM player's post-battle world comes back whole (the SHARED way)
-				if (coopMode == "shared" || coopMode == "borrowed")
+				if (coopMode == "shared")
 				{
 					g_coopSharedReturnPending = true;
 					CoopDelta::battleEndRecordSet("returnPending", 1);
@@ -44721,16 +44669,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// SEPARATE-only peer economy/craft mirror. A SHARED replica already
 		// holds every base/craft/fund as real data in the streamed world, so
 		// consuming the mirror snapshot would duplicate them. Fence it off.
-		// coop: while the gm3 alien
-		// host runs a battle in the X-COM player's borrowed world, that player's position snapshot describes this very world - its
-		// own objects are real here, and the battle's target is the host's own mirror, which the snapshot never
-		// lists. None of it is applied then (no mirror made, moved or swept; the peer's funds / craft / base counts left as they
-		// are): the target and the craft on it stay as the landing left them. The first snapshot after the host is back on its own
-		// world applies as before.
-		const bool coopPvpBorrowedLive = coopPvpBorrowActive();
-		if (coopPvpBorrowedLive)
-			coopPvpNotePositionsSkipped();
-		if (_game->getSavedGame() && playerInsideCoopBase == false && openMultipleTargetsMenu == false && !isSharedCampaign() && !coopPvpBorrowedLive)
+		if (_game->getSavedGame() && playerInsideCoopBase == false && openMultipleTargetsMenu == false && !isSharedCampaign())
 		if (_game->getSavedGame() && playerInsideCoopBase == false && openMultipleTargetsMenu == false && !(isSharedCampaign() || isSeparateCampaign()))
 		{
 
@@ -45331,18 +45270,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// background pushes don't show the dialog; popping the screen under
 		// it would tear down the geoscape). The campaign wait dialogs
 		// (60/62/64/65) manage their own lifetime - never pop those.
-		// coop: nor the gm3
-		// X-COM player's landing hold, CoopState(3) "Waiting for <host>", pushed only by CoopHandshake::requestPvpLanding.
-		// This reply answers that hand-off's own world push and arrives while the alien host is still preparing the battle;
-		// the hold stays until the battle entry unwinds it (onBlobChunkAppended's coopUnwindToSafeState), the host's refusal
-		// releases it (coopPvpBorrowPump) or the player presses Disconnect.
 		if (!_game->getStates().empty())
 		{
 			// coop: the player's report form over "Saving..." closes, and opens again on top once it is gone
 			FeedbackLift lift(_game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == 53; });
 			CoopState* top = dynamic_cast<CoopState*>(_game->getStates().back());
 			// coop: this reply answers a world push, so it closes only the client's own "Saving..." (53). Any other window on top (a base visit's
-			// "Synchronizing bases." 50, a notice) closes by its own path; the campaign waits and the gm3 hold (3) are spared.
+			// "Synchronizing bases." 50, a notice) closes by its own path; the campaign waits are spared.
 			if (top && top->getStateCode() == 53)
 			{
 				_game->popState();
@@ -45360,7 +45294,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// a SHARED client holds every
 		// shared_apply until this world is adopted (LoadGameState :279 or the in-place adoption: notifyWorldAdopted).
 		// A Separate client's post-battle world is adopted the same way (its results wait in the restream hold).
-		const bool sharedClient = !getServerOwner() && (isSharedCampaign() || isSeparateCampaign() || g_coopPvpBorrowedReturn); // coop: the gm3 X-COM player's world comes back the SHARED way
+		const bool sharedClient = !getServerOwner() && (isSharedCampaign() || isSeparateCampaign());
 		if (sharedClient && isSharedCampaign())
 			SharedEcon::setApplyHold(true);
 		// coop: an armed SHARED return holds the world for the pump's in-place adoption (no LoadGameState).
@@ -45483,7 +45417,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		{
 			// Install the freshest client blob. On validation failure
 			// the store keeps the last-good blob, so the write below stays safe.
-			coopPvpLandBlobStored(writeHostMapSaveProgressFile()); // coop: a waiting gm3 landing arms on its world's arrival
+			writeHostMapSaveProgressFile();
 
 			// The SaveGameState funnel deferred its write to here, so
 			// this is the single emit of the host .sav for this save cycle - and
@@ -46515,8 +46449,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// coop: no answer while this machine's live world is still a SEPARATE co-op battle world (a guest on its display-only debriefing;
 		// coopSepBackgroundHeld). That world is the battle host's: its own bases are the asker's, and a base the asker lost in the battle
 		// (its debriefing erased it) would come back to it as a partner marker. The asker keeps its cached markers and asks again at its
-		// next geoscape init, which this machine answers from its own world. A gm3 borrowed world is this player's own: answered as usual.
-		if (!g_coopPvpBorrowedReturn && coopSepBackgroundHeld(_game))
+		// next geoscape init, which this machine answers from its own world.
+		if (coopSepBackgroundHeld(_game))
 		{
 			Log(LOG_INFO) << "[coop] baseRequest not answered - the live world is the SEPARATE battle world";
 			return;
@@ -46809,12 +46743,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			_game->getSavedGame()->getBases()->push_back(CoopBase);
 		}
 	}
-
-	// coop: the gm3 landing hand-off (host) and its refusal (client) - records and latches only.
-	if (stateString == "pvp_land")
-		coopPvpLandReceived(obj);
-	if (stateString == "pvp_land_refused")
-		coopPvpLandRefusedReceived(obj);
 
 	if (stateString == "SEND_FILE_HOST_TRUE_SAVE_PROGRESS")
 	{
@@ -48599,29 +48527,19 @@ void connectionTCP::disconnectTCP(bool isMain)
 			}
 		}
 
-		// coop: while the gm3 alien host runs a battle in the X-COM player's borrowed world, a drop clears nothing there: the battle's target
-		// (its mirror) and the craft on it stay for the rejoin, and the alien host's own world keeps its marks of that player until the
-		// player's first position snapshot after the battle. A failed borrowed start goes home first (coopUnwindFailedStart); the drop then
-		// clears the alien host's own world as every campaign drop does. A part 2 waiting for that player keeps the borrow as a battle does
-		// (coopUnwindFailedStart parks it, no swap back).
-		const bool coopPvpBorrowedAtDrop = teardownAsHost && coopPvpParkedWorld() != nullptr;
 		// coop: the partner dropped from the host - every geoscape
 		// popup holding one of the mirrors deleteAllCoopBases() deletes below closes first, as its CANCEL does, so none reads or writes
 		// them after RESUME. Other teardowns leave for the main menu or pop their own states.
-		if (teardownAsHost && onConnect == -2 && !coopPvpBorrowedAtDrop)
+		if (teardownAsHost && onConnect == -2)
 			coopCloseMirrorHoldersAtDrop(_game);
-		if (!coopPvpBorrowedAtDrop)
-			deleteAllCoopBases();
+		deleteAllCoopBases();
 
 		if (startLost)
 		{
 			CoopHandshake::coopUnwindFailedStart(_game, "partner dropped");
 		}
-		if (coopPvpBorrowedAtDrop && coopPvpParkedWorld() == nullptr)
-			deleteAllCoopBases();
 		if (teardownAsHost)
 		{
-			coopPvpPeerDropped(); // coop: a landing request waiting for its world or the host's globe ends with the drop
 			// coop: an X-COM battle request waiting for the alien host's globe ends with the drop; a rejoined X-COM
 			// player is asked again
 			for (State* st : _game->getStates())
@@ -48982,7 +48900,7 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 
 	SavedGame* coopFile = new SavedGame();
 	// coop: this load only checks the partner's upload; it must not move the host's saveID. An upload the partner sends on its own (a gift
-	// follow-up, the held push after naming a base, a gm3 hand-off, the battle-entry refresh) carries the id it had when its stream started;
+	// follow-up, the held push after naming a base, the battle-entry refresh) carries the id it had when its stream started;
 	// a host quick or manual save during that stream re-mints the id (SaveGameState; the partner worlds are copied to the new id), and
 	// taking the stream's older id here would store the world under one key and leave the host on another, so a partner who dropped and
 	// rejoined would get a new campaign. The host keeps its id (a partner's own-world load likewise keeps the id the host sent); with no id
@@ -49205,844 +49123,6 @@ bool connectionTCP::coopWorldStreamBusy()
 
 // LoadGameState :250-279's world half for the
 // world held under @a key - sends nothing, pushes no state. False (the live world kept) when it is missing or fails.
-// ===== coop: gm3 PvP campaign battles in the X-COM client's borrowed world =====
-struct CoopPvpLand { bool pending = false, blobReady = false; std::string kind, craftType; int craftId = -1; bool missionTexNull = true, globeTexNull = true; int missionTex = 0, globeTex = 0, shade = 0; int alienBaseCoopId = 0; }; // coop: + the hand-off's alien base
-static CoopPvpLand g_coopPvpLand;             // coop: HOST - the request waiting for its world
-static Json::Value g_coopPvpLandMsg;          // coop: HOST - the request's whole message (a base defence: its base and attack)
-static SavedGame* g_coopPvpParked = nullptr;  // coop: HOST - the parked alien world
-static Json::Value g_coopPvpRec;              // coop: both - the process-lifetime record, never reset
-static bool g_coopPvpReleasePending = false;  // coop: CLIENT - a refusal arrived; the pump releases the hold
-static std::string g_coopPvpClientCraftType;  // coop: CLIENT - the handed-off craft
-static int g_coopPvpClientCraftId = -1;       // coop: CLIENT
-
-static int coopPvpTexId(Game* game, Texture* tex, bool& isNull) // coop: the key of @a tex in the globe's texture table
-{
-	isNull = (tex == nullptr);
-	for (const auto& kv : game->getMod()->getGlobe()->getTexturesRaw())
-		if (!isNull && kv.second == tex)
-			return kv.first;
-	isNull = true;
-	return 0;
-}
-
-// coop: CLIENT - the gm3 X-COM side hands its landing to the alien host (CoopHandshake.h).
-bool CoopHandshake::requestPvpLanding(Game* game, Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade)
-{
-	if (!(game && craft && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
-		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
-		return false;
-	const bool pushed = game->getCoopMod()->pushProgressToHostSilently();
-	g_coopPvpRec["sent"] = g_coopPvpRec["sent"].asInt() + 1;
-	if (pushed) g_coopPvpRec["pushed"] = g_coopPvpRec["pushed"].asInt() + 1;
-	const std::string type = craft->getRules()->getType(); const int id = craft->getId();
-	if (!pushed)
-	{
-		craft->returnToBase();
-		g_coopPvpRec["lastRefuseSeen"] = "push";
-		Log(LOG_WARNING) << "[coop-pvp] client: the landing hand-off could not push this world - craft " << type << "-" << id << " sent home";
-		return true;
-	}
-	bool missionNull = true, globeNull = true;
-	const int missionTex = coopPvpTexId(game, missionTexture, missionNull), globeTex = coopPvpTexId(game, globeTexture, globeNull);
-	Json::Value msg;
-	msg["state"] = "pvp_land"; msg["kind"] = "landing"; msg["craftType"] = type; msg["craftId"] = id; msg["shade"] = shade;
-	msg["missionTex"] = missionNull ? Json::Value() : Json::Value(missionTex);
-	msg["globeTex"] = globeNull ? Json::Value() : Json::Value(globeTex);
-	// coop: an alien base keeps no coop id in the craft save, so the hand-off names it
-	if (AlienBase* ab = dynamic_cast<AlienBase*>(craft->getDestination()); ab && ab->_coop)
-		msg["alienBaseCoopId"] = ab->_coop_alienbase_id;
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
-	g_coopPvpClientCraftType = type; g_coopPvpClientCraftId = id;
-	game->pushState(new CoopState(3));
-	g_coopPvpRec["held"] = g_coopPvpRec["held"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] client: landing handed to the alien host (craft " << type << "-" << id << ") - holding";
-	return true;
-}
-
-static void coopPvpRefuse(connectionTCP* tcp, const std::string& why) // coop: HOST - the X-COM player's hold is released
-{
-	g_coopPvpLand = CoopPvpLand();
-	Json::Value msg;
-	msg["state"] = "pvp_land_refused"; msg["reason"] = why;
-	tcp->sendTCPPacketData(msg.toStyledString());
-	g_coopPvpRec["refusedSent"] = g_coopPvpRec["refusedSent"].asInt() + 1; g_coopPvpRec["lastRefuse"] = why;
-	Log(LOG_WARNING) << "[coop-pvp] host: landing refused (" << why << ")";
-}
-
-static void coopPvpSwapBack(Game* game) // coop: HOST - the parked alien world is live again
-{
-	if (!g_coopPvpParked) return;
-	delete game->swapSavedGame(g_coopPvpParked);
-	g_coopPvpParked = nullptr; connectionTCP::no_bases = true; connectionTCP::coop_save_owner_player_id = 0;
-	g_coopPvpRec["swappedBack"] = g_coopPvpRec["swappedBack"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] host: back on its own world";
-}
-
-void connectionTCP::coopPvpLandReceived(const Json::Value& obj) // coop: HOST - records and latches only; the pump borrows
-{
-	if (!getServerOwner()) return;
-	g_coopPvpRec["requests"] = g_coopPvpRec["requests"].asInt() + 1;
-	if (getCoopGamemode() != 3 || !getCoopCampaign() || CoopSide::pvpOneWorld(_game ? _game->getSavedGame() : nullptr))
-		return coopPvpRefuse(this, "mode");
-	if (g_coopPvpParked || g_coopPvpLand.pending || coopBattleAuthority().phase.load() != CoopBattlePhase::Idle)
-		return coopPvpRefuse(this, "busy");
-	CoopPvpLand& land = g_coopPvpLand;
-	land.kind = obj.get("kind", "").asString(); land.craftType = obj.get("craftType", "").asString(); land.craftId = obj.get("craftId", -1).asInt();
-	land.missionTexNull = obj.get("missionTex", Json::Value()).isNull(); land.missionTex = land.missionTexNull ? 0 : obj["missionTex"].asInt();
-	land.globeTexNull = obj.get("globeTex", Json::Value()).isNull(); land.globeTex = land.globeTexNull ? 0 : obj["globeTex"].asInt();
-	land.shade = obj.get("shade", 0).asInt(); land.pending = true; land.blobReady = false;
-	g_coopPvpLandMsg = obj; // coop: the kind's own fields (a base defence: its base and the attack)
-	land.alienBaseCoopId = obj.get("alienBaseCoopId", 0).asInt(); // coop: the hand-off's alien base, 0 = none
-	Log(LOG_INFO) << "[coop-pvp] host: landing request for craft " << land.craftType << "-" << land.craftId << " - waiting for its world";
-}
-
-void connectionTCP::coopPvpLandRefusedReceived(const Json::Value& obj) // coop: CLIENT - records and latches only
-{
-	if (getServerOwner()) return;
-	g_coopPvpRec["refusedSeen"] = g_coopPvpRec["refusedSeen"].asInt() + 1;
-	g_coopPvpRec["lastRefuseSeen"] = obj["reason"];
-	g_coopPvpReleasePending = true;
-}
-
-void connectionTCP::coopPvpLandBlobStored(bool stored) // coop: HOST - a waiting landing arms on its world's arrival
-{
-	if (!getServerOwner() || !g_coopPvpLand.pending) return;
-	if (!stored) return coopPvpRefuse(this, "blob");
-	g_coopPvpLand.blobReady = true;
-	g_coopPvpRec["armed"] = g_coopPvpRec["armed"].asInt() + 1;
-}
-
-// coop: HOST - the borrowed craft's target in the borrowed world, moved here unchanged from the
-// pump so the RESUME rebuilds it too: the client's blob and every save strip mirrored targets, so the
-// craft loads on an issue-#28 waypoint; its mirror is rebuilt from the host's own live object (the live alien world, before the swap).
-// @a alienBaseCoopId names an alien-base target (an alien base keeps no coop id in the craft save), 0 = none.
-void connectionTCP::coopPvpRebuildTarget(SavedGame* borrowed, Craft* craft, int alienBaseCoopId)
-{
-	// the client's blob strips its mirrored targets, so the craft loaded on an issue-#28 waypoint. Rebuild the
-	// mirror in the borrowed world from the host's own live object with that coop id (the client mirror sync's construction,
-	// onTCPMessage "target_positions"), then relink. No live object = no mirror = refused "target" below.
-	if (craft && craft->getDestination() && craft->getDestination()->getType() == "STR_WAY_POINT"
-		&& (craft->getCoopDestMissionId() != 0 || craft->getCoopDestUfoId() != 0))
-	{
-		Mod* mod = _game->getMod();
-		for (auto* r : *_game->getSavedGame()->getMissionSites())
-		{
-			if (r->getCoop() || craft->getCoopDestMissionId() == 0 || r->_coop_mission_id != craft->getCoopDestMissionId())
-				continue;
-			AlienDeployment* deployment = mod->getDeployment(r->getDeployment()->getType(), true);
-			MissionSite* ms = new MissionSite(mod->getAlienMission(r->getRules()->getType(), true), deployment, nullptr);
-			ms->_coop_mission_id = r->_coop_mission_id;
-			ms->setId(borrowed->getId(deployment->getMarkerName()));
-			borrowed->getMissionSites()->push_back(ms);
-			ms->setLongitude(r->getLongitude()); ms->setLatitude(r->getLatitude());
-			ms->setSecondsRemaining(100000000); ms->setAlienRace(r->getAlienRace()); ms->setDetected(true); ms->setCity(r->getCity());
-			ms->setCoop(true);
-		}
-		for (auto* r : *_game->getSavedGame()->getUfos())
-		{
-			if (!r->getMission() || r->_coop || craft->getCoopDestUfoId() == 0 || r->_coop_ufo_id != craft->getCoopDestUfoId())
-				continue;
-			const int missionId = r->getMission()->getId(), wave = r->getMissionWaveNumber();
-			AlienMission* am = nullptr;
-			for (auto* x : borrowed->getAlienMissions())
-				if (x->getId() == missionId && x->_coop) am = x;
-			const RuleAlienMission* amRule = mod->getAlienMission(r->getMission()->getRules().getType(), false);
-			if (!am && amRule)
-			{
-				am = new AlienMission(*amRule, true);
-				am->setCoop(true); am->setRace(r->getMission()->getRace()); am->setId(missionId);
-				am->setRegion(r->getMission()->getRegion(), *mod);
-				borrowed->getAlienMissions().push_back(am);
-			}
-			RuleUfo* ufoRule = am ? mod->getUfo(wave < 0 ? r->getRules()->getType() : am->getRules().getWave(wave).ufoType, false) : nullptr;
-			if (!ufoRule)
-				continue;
-			Ufo* ufo = new Ufo(ufoRule, r->_coop_ufo_id);
-			ufo->setMissionInfo(am, mod->getUfoTrajectory(UfoTrajectory::RETALIATION_ASSAULT_RUN, true));
-			ufo->getMission()->setId(missionId);
-			ufo->setCoop(true); ufo->_coop_ufo_id = r->_coop_ufo_id;
-			borrowed->getUfos()->push_back(ufo);
-			ufo->setLatitude(r->getLatitude()); ufo->setLongitude(r->getLongitude());
-			ufo->setShield(r->getShield()); ufo->setHunterKiller(r->isHunterKiller()); ufo->setEscort(r->isEscort());
-			ufo->setHyperDetected(r->getHyperDetected()); ufo->setDetectedCoop(r->getDetected());
-			ufo->setStatusCoop(intToUfostatus(ufostatusToInt(r->getStatus()))); ufo->setAltitudeCoop(r->getAltitude());
-			ufo->setLandId(r->getLandId()); ufo->setCrashId(r->getCrashId()); ufo->setSpeed(r->getSpeed());
-			ufo->setSecondsRemaining(100000000);
-		}
-		craft->relinkCoopDestination(borrowed);
-	}
-	// coop: the alien base the hand-off names (an alien base keeps no coop id in the craft save):
-	// its mirror is rebuilt in the borrowed world from the host's own live base, as the client mirror sync builds one (onTCPMessage
-	// "target_positions"), and the craft heads for it. No live base with that id = no mirror = refused "target" below.
-	if (craft && alienBaseCoopId != 0 && craft->getDestination() && craft->getDestination()->getType() == "STR_WAY_POINT")
-	{
-		for (auto* r : *_game->getSavedGame()->getAlienBases())
-		{
-			if (r->_coop || r->_coop_alienbase_id != alienBaseCoopId)
-				continue;
-			AlienBase* ab = new AlienBase(r->getDeployment(), r->getStartMonth());
-			ab->_coop_alienbase_id = r->_coop_alienbase_id;
-			ab->setId(borrowed->getId(r->getDeployment()->getMarkerName()));
-			borrowed->getAlienBases()->push_back(ab);
-			ab->setLongitude(r->getLongitude()); ab->setLatitude(r->getLatitude());
-			ab->setDiscovered(r->isDiscovered()); ab->setPactCountry(r->getPactCountry()); ab->setAlienRace(r->getAlienRace());
-			ab->_coop = true;
-			craft->setDestination(ab);
-			break;
-		}
-	}
-}
-
-// coop: the main-thread pump - the borrow (HOST) / the hold release (CLIENT); never from the receive path.
-void connectionTCP::coopPvpBorrowPump()
-{
-	if (!getServerOwner())
-	{
-		if (!g_coopPvpReleasePending) return;
-		g_coopPvpReleasePending = false;
-		{
-			// coop: the player's report form over the hold closes, and opens again on top once it is gone
-			FeedbackLift lift(_game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == 3; });
-			CoopState* hold = _game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(_game->getStates().back());
-			if (hold && hold->getStateCode() == 3) _game->popState();
-		}
-		if (SavedGame* own = _game->getSavedGame())
-			for (auto* base : *own->getBases())
-				for (auto* craft : *base->getCrafts())
-					if (!base->_isForeignBase && !base->_coopIcon && !craft->coop && craft->getRules()->getType() == g_coopPvpClientCraftType
-						&& craft->getId() == g_coopPvpClientCraftId)
-						craft->returnToBase();
-		g_coopPvpRec["released"] = g_coopPvpRec["released"].asInt() + 1;
-		Log(LOG_INFO) << "[coop-pvp] client: hold released - craft sent home";
-		return;
-	}
-	if (!(g_coopPvpLand.pending && g_coopPvpLand.blobReady && !g_coopPvpParked && getCoopGamemode() == 3 && getCoopCampaign()
-		&& coopBattleAuthority().phase.load() == CoopBattlePhase::Idle && seatCount() >= 2 && !_game->getStates().empty()
-		&& dynamic_cast<GeoscapeState*>(_game->getStates().back())))
-		return; // only on the host's geoscape, no battle in flight, the client connected
-	const std::string key = pvpHostWorldKey(getCurrentClientName()); // (1) the X-COM world, from the host's copy of the client's world
-	SavedGame* borrowed = new SavedGame();
-	try { borrowed->loadCoopSaveFromMemory(key, _game->getMod(), _game->getLanguage(), key); }
-	catch (const std::exception&) { delete borrowed; return coopPvpRefuse(this, "load"); }
-	if (g_coopPvpLand.kind == "baseDefense") // coop: the X-COM player's base under attack - no craft, no target
-		return coopPvpBorrowBaseDefense(borrowed);
-	Craft* craft = nullptr; // (2) the borrowed craft (the client's own, in one of its real bases) and its target
-	for (auto* base : *borrowed->getBases())
-		for (auto* c : *base->getCrafts())
-			if (!base->_isForeignBase && !base->_coopIcon && !c->coop && c->getRules()->getType() == g_coopPvpLand.craftType
-				&& c->getId() == g_coopPvpLand.craftId)
-				craft = c;
-	coopPvpRebuildTarget(borrowed, craft, g_coopPvpLand.alienBaseCoopId); // coop: the target's mirror, a member the RESUME shares
-	Ufo* u = craft ? dynamic_cast<Ufo*>(craft->getDestination()) : nullptr;
-	MissionSite* m = craft ? dynamic_cast<MissionSite*>(craft->getDestination()) : nullptr;
-	AlienBase* b = craft ? dynamic_cast<AlienBase*>(craft->getDestination()) : nullptr;
-	// coop: a Cydonia hand-off (kind "cydonia") needs no target - vanilla's Cydonia
-	// generation reads the craft only (ConfirmCydoniaState::startCoopMission); its record names the kind.
-	const bool cydonia = g_coopPvpLand.kind == "cydonia";
-	if (!craft || (!cydonia && !u && !m && !b)) { delete borrowed; return coopPvpRefuse(this, craft ? "target" : "craft"); }
-	const std::string targetKind = cydonia ? "cydonia" : (u ? "ufo" : (m ? "site" : "alienBase"));
-	const int targetCoopId = cydonia ? 0 : (u ? u->_coop_ufo_id : (m ? m->_coop_mission_id : b->_coop_alienbase_id));
-	const bool targetMirror = cydonia ? false : (u ? u->getCoop() : (m ? m->_coop : b->_coop));
-	SavedGame* alien = _game->getSavedGame(); // (3) the parked (alien) world's view BEFORE the swap (getFunds() with no_bases true)
-	Json::Value parked, realBases(Json::arrayValue), ids(Json::objectValue), jb;
-	for (auto* base : *alien->getBases())
-		if (!base->_isForeignBase && !base->_coopIcon)
-		{
-			jb["name"] = base->getName(); jb["lon"] = base->getLongitude(); jb["lat"] = base->getLatitude();
-			realBases.append(jb);
-		}
-	for (const auto& kv : alien->getAllIds())
-		ids[kv.first] = kv.second;
-	parked["funds"] = Json::Value::Int64(alien->getFunds()); parked["noBases"] = connectionTCP::no_bases;
-	parked["realBases"] = realBases; parked["ids"] = ids;
-	parked["daysPassed"] = alien->getDaysPassed(); parked["monthsPassed"] = alien->getMonthsPassed();
-	g_coopPvpRec["parked"] = parked;
-	g_coopPvpParked = _game->swapSavedGame(borrowed); // (4) the X-COM world live, the alien world parked
-	connectionTCP::coop_save_owner_player_id = 0;
-	connectionTCP::no_bases = false;
-	g_coopPvpLand.pending = g_coopPvpLand.blobReady = false;
-	g_coopPvpRec["borrowed"] = g_coopPvpRec["borrowed"].asInt() + 1;
-	g_coopPvpRec["kind"] = g_coopPvpLand.kind; g_coopPvpRec["craftType"] = g_coopPvpLand.craftType; g_coopPvpRec["craftId"] = g_coopPvpLand.craftId;
-	g_coopPvpRec["targetKind"] = targetKind; g_coopPvpRec["targetCoopId"] = targetCoopId; g_coopPvpRec["targetMirror"] = targetMirror;
-	const RuleGlobe* globe = _game->getMod()->getGlobe(); // (5) the landing's textures by id
-	Texture* mt = g_coopPvpLand.missionTexNull ? nullptr : globe->getTexture(g_coopPvpLand.missionTex);
-	Texture* gt = g_coopPvpLand.globeTexNull ? nullptr : globe->getTexture(g_coopPvpLand.globeTex);
-	Log(LOG_INFO) << "[coop-pvp] host: borrowed the X-COM world for craft " << g_coopPvpLand.craftType << "-" << g_coopPvpLand.craftId
-		<< " (target " << targetKind << " " << targetCoopId << ", mirror " << (targetMirror ? 1 : 0) << ") - generating";
-	// (7) vanilla's landing on the borrowed craft: generation, the coop stamps, offerBattle (gm3 seats), the BriefingState.
-	if (cydonia)
-	{
-		// coop: vanilla's Cydonia generation on the borrowed craft. ConfirmCydoniaState::btnYesClick pops two
-		// states (itself and the destination picker under it), which the host does not have, so its state goes after ONE pop, as
-		// vanilla's own pop-then-startCoopMission: generation, the guest merge (empty here), offerBattle (gm3 seats), the briefing.
-		ConfirmCydoniaState* ccs = new ConfirmCydoniaState(craft);
-		_game->pushState(ccs);
-		_game->popState();
-		ccs->startCoopMission();
-	}
-	else
-	{
-		ConfirmLandingState* cls = new ConfirmLandingState(craft, mt, gt, g_coopPvpLand.shade);
-		_game->pushState(cls);
-		cls->btnYesClick(nullptr);
-	}
-	if (!_game->getSavedGame()->getSavedBattle()) // (8) the host's checkStartingCondition refused: home, the X-COM player released
-	{
-		CoopHandshake::coopUnwindToSafeState(_game);
-		coopPvpSwapBack(_game);
-		coopPvpRefuse(this, "start");
-	}
-}
-
-Json::Value connectionTCP::coopPvpBorrowRecord() // coop: the record plus the live state (get_coop.pvpBorrow), a pure read
-{
-	Json::Value rec = g_coopPvpRec;
-	rec["active"] = g_coopPvpParked != nullptr; rec["pending"] = g_coopPvpLand.pending;
-	return rec;
-}
-
-// coop: HOST - the live world is the borrowed X-COM world / the parked alien world while borrowing.
-bool connectionTCP::coopPvpBorrowActive() { return getServerOwner() && g_coopPvpParked != nullptr; }
-SavedGame* connectionTCP::coopPvpParkedWorld() { return g_coopPvpParked; }
-// coop: the world a save belongs to. While the gm3 alien host borrows the X-COM player's world for a battle, its saves write its own
-// parked world (coopPvpSaveWorld), so the ironman rules and the ironman file name are that world's, as in its own campaign; everywhere
-// else (the client included) the live world.
-SavedGame* connectionTCP::coopPvpSaveOwner(SavedGame* live) { return coopPvpBorrowActive() ? g_coopPvpParked : live; }
-
-static void coopPvpNotePositionsSkipped() // coop: the borrow record's count (get_coop.pvpBorrow.positionsSkipped), nothing else
-{
-	g_coopPvpRec["positionsSkipped"] = g_coopPvpRec["positionsSkipped"].asInt() + 1;
-}
-
-void connectionTCP::coopPvpBorrowDrop() // coop: the main-menu chokepoint - a parked alien world goes with the world
-{
-	if (g_coopPvpParked) g_coopPvpRec["dropped"] = g_coopPvpRec["dropped"].asInt() + 1;
-	delete g_coopPvpParked;
-	g_coopPvpParked = nullptr; g_coopPvpLand = CoopPvpLand(); g_coopPvpReleasePending = false;
-	coopPvpLoadedBorrow = Json::Value(); // coop: a loaded borrowed-battle record goes with the world
-}
-
-void connectionTCP::coopPvpPeerDropped() // coop: HOST - a peer drop ends a landing request still waiting
-{
-	if (!g_coopPvpLand.pending) return; // nothing waits: a borrow clears the request at its swap (coopPvpBorrowPump's step (4))
-	if (g_coopPvpLand.kind == "baseDefense" && g_coopPvpLand.blobReady) return; // coop: an attack on the X-COM player's base waits for the player
-	g_coopPvpLand = CoopPvpLand();
-	g_coopPvpRec["requestDropped"] = g_coopPvpRec["requestDropped"].asInt() + 1;
-	Log(LOG_WARNING) << "[coop-pvp] host: the X-COM player left - its waiting landing request is dropped";
-}
-
-// ===== coop: a gm3 battle saved by the alien host resumes into the borrowed battle =====
-Json::Value connectionTCP::coopPvpSaveMarker;   // coop: set only while the parked world is written (SavedGame::save's header)
-Json::Value connectionTCP::coopPvpLoadedBorrow; // coop: the borrow record of the last menu-loaded save (SavedGame::load)
-
-// coop: the view of @a w that coopPvpBorrowPump's step (3) records (getFunds() as no_bases reads at the call).
-static Json::Value coopPvpResumeView(SavedGame* w)
-{
-	Json::Value view, realBases(Json::arrayValue), ids(Json::objectValue), jb;
-	for (auto* base : *w->getBases())
-		if (!base->_isForeignBase && !base->_coopIcon)
-		{
-			jb["name"] = base->getName(); jb["lon"] = base->getLongitude(); jb["lat"] = base->getLatitude();
-			realBases.append(jb);
-		}
-	for (const auto& kv : w->getAllIds())
-		ids[kv.first] = kv.second;
-	view["funds"] = Json::Value::Int64(w->getFunds()); view["noBases"] = connectionTCP::no_bases;
-	view["realBases"] = realBases; view["ids"] = ids;
-	view["daysPassed"] = w->getDaysPassed(); view["monthsPassed"] = w->getMonthsPassed();
-	return view;
-}
-
-// coop: HOST - every write of the live world to a save file (SaveGameState, the
-// harness save_game). While the gm3 alien host borrows the X-COM player's world for a battle, the file's body is the alien host's own
-// (parked) world and the X-COM world with its battle rides as that player's embedded world (SavedGame::save embeds the host's copy of
-// it: stored here for the write, the previous copy put back after), with the borrow's record and the battle's save-list keys in the
-// header (coopPvpBorrowed); each world carries its own player's owner id and role. Everywhere else: the live world, as before.
-void connectionTCP::coopPvpSaveWorld(const std::string& filename)
-{
-	SavedGame* live = _game->getSavedGame();
-	SavedBattleGame* battle = live ? live->getSavedBattle() : nullptr;
-	if (!coopPvpBorrowActive() || !battle)
-	{
-		live->save(filename, _game->getMod());
-		return;
-	}
-	const std::string key = pvpHostWorldKey(getCurrentClientName());
-	std::string previous;
-	bool hadPrevious = false;
-	{
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		auto it = coopFilesHost.find(key);
-		if (it != coopFilesHost.end())
-		{
-			previous = it->second;
-			hadPrevious = true;
-		}
-	}
-	const int ownerId = coop_save_owner_player_id;
-	const bool noBases = no_bases;
-	const bool saveErrorBefore = saveError;
-	auto restore = [&]()
-	{
-		coopPvpSaveMarker = Json::Value();
-		coop_save_owner_player_id = ownerId; no_bases = noBases; saveError = saveErrorBefore;
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		if (hadPrevious)
-			coopFilesHost[key] = previous;
-		else
-			coopFilesHost.erase(key);
-	};
-	Json::Value marker(Json::objectValue);
-	marker["kind"] = g_coopPvpRec.get("kind", "landing"); marker["craftType"] = g_coopPvpRec.get("craftType", "");
-	marker["craftId"] = g_coopPvpRec.get("craftId", -1); marker["targetKind"] = g_coopPvpRec.get("targetKind", "");
-	marker["targetCoopId"] = g_coopPvpRec.get("targetCoopId", 0); marker["targetMirror"] = g_coopPvpRec.get("targetMirror", false);
-	marker["mission"] = battle->getMissionType(); marker["target"] = battle->getMissionTarget();
-	marker["craftOrBase"] = battle->getMissionCraftOrBase(); marker["turn"] = battle->getTurn();
-	marker["battleId"] = (int)coopBattleAuthority().battleId.load();
-	try
-	{
-		coop_save_owner_player_id = 1; no_bases = false; // the X-COM player's world, as its own pushes write it
-		saveError = false;
-		live->saveCoopToMemory(key, _game->getMod(), key);
-		if (saveError)
-		{
-			g_coopPvpRec["saveStoreFailed"] = g_coopPvpRec["saveStoreFailed"].asInt() + 1;
-			Log(LOG_WARNING) << "[coop-pvp] host: the borrowed X-COM world could not be stored for the save - its last copy is embedded";
-		}
-		coop_save_owner_player_id = 0; no_bases = true; // the alien host's own world, under the name the save was given
-		if (!g_coopPvpParked->isIronman()) // coop: an ironman world keeps its campaign name, the name of its file
-			g_coopPvpParked->setName(live->getName());
-		coopPvpSaveMarker = marker;
-		g_coopPvpParked->save(filename, _game->getMod());
-	}
-	catch (...)
-	{
-		restore();
-		throw;
-	}
-	restore();
-	g_coopPvpRec["savedBorrowed"] = g_coopPvpRec["savedBorrowed"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] host: saved the borrowed battle (turn " << battle->getTurn()
-		<< ") - its own world as the body, the X-COM world with the battle embedded";
-}
-
-// coop: HOST, at the RESUME (LobbyMenu::resumeCampaign) of a save the alien host wrote
-// while it borrowed the X-COM player's world (the header record SavedGame::load kept): that player's embedded world WITH the battle
-// is borrowed again as the landing borrowed it - the alien world parked, the target's mirror rebuilt, the record restored - and nothing
-// is generated: the resume handshake offers the loaded battle (offerResumedBattle). The player's own world is served without the
-// battle (phase one), as every battle resume serves it. False, with nothing changed, for every other resume.
-bool connectionTCP::coopPvpResumeBorrow()
-{
-	if (!coopPvpLoadedBorrow.isObject())
-		return false;
-	const Json::Value rec = coopPvpLoadedBorrow;
-	coopPvpLoadedBorrow = Json::Value();
-	SavedGame* alien = _game->getSavedGame();
-	if (!getServerOwner() || g_coopPvpParked || getCoopGamemode() != 3 || !getCoopCampaign() || !alien || alien->getSavedBattle())
-	{
-		g_coopPvpRec["resumeRefused"] = g_coopPvpRec["resumeRefused"].asInt() + 1;
-		Log(LOG_WARNING) << "[coop-pvp] host: a borrowed-battle save resumed outside a gm3 campaign host - the battle is not resumed";
-		return false;
-	}
-	const std::string key = pvpHostWorldKey(getCurrentClientName());
-	SavedGame* borrowed = new SavedGame();
-	try
-	{
-		borrowed->loadCoopSaveFromMemory(key, _game->getMod(), _game->getLanguage(), key);
-	}
-	catch (const std::exception&)
-	{
-		delete borrowed;
-		borrowed = nullptr;
-	}
-	if (!borrowed || !borrowed->getSavedBattle())
-	{
-		delete borrowed;
-		g_coopPvpRec["resumeRefused"] = g_coopPvpRec["resumeRefused"].asInt() + 1;
-		Log(LOG_WARNING) << "[coop-pvp] host: the X-COM player's embedded world holds no battle - the battle is not resumed";
-		return false;
-	}
-	Craft* craft = nullptr; // the battle's craft: the X-COM player's own, in one of its real bases
-	for (auto* base : *borrowed->getBases())
-		for (auto* c : *base->getCrafts())
-			if (!base->_isForeignBase && !base->_coopIcon && !c->coop && c->getRules()->getType() == rec.get("craftType", "").asString()
-				&& c->getId() == rec.get("craftId", -1).asInt())
-				craft = c;
-	if (craft)
-	{
-		coopPvpRebuildTarget(borrowed, craft, rec.get("targetKind", "").asString() == "alienBase" ? rec.get("targetCoopId", 0).asInt() : 0);
-		if (Ufo* u = dynamic_cast<Ufo*>(craft->getDestination()))
-			u->setInBattlescape(true);
-		else if (MissionSite* m = dynamic_cast<MissionSite*>(craft->getDestination()))
-			m->setInBattlescape(true);
-		else if (AlienBase* b = dynamic_cast<AlienBase*>(craft->getDestination()))
-			b->setInBattlescape(true);
-	}
-	no_bases = true; // the alien host's role while its view is read (getFunds() 1000), as the landing's step (3) reads it
-	g_coopPvpRec["parked"] = coopPvpResumeView(alien);
-	g_coopPvpParked = _game->swapSavedGame(borrowed); // the X-COM world live, the alien world parked
-	coop_save_owner_player_id = 0;
-	no_bases = false;
-	for (const char* k : {"kind", "craftType", "craftId", "targetKind", "targetCoopId", "targetMirror"})
-		g_coopPvpRec[k] = rec[k];
-	g_coopPvpRec["resumeBorrowed"] = g_coopPvpRec["resumeBorrowed"].asInt() + 1;
-	SavedBattleGame* battle = borrowed->detachBattleGame(); // phase one serves the player's world without its battle
-	coop_save_owner_player_id = 1;
-	saveError = false;
-	borrowed->saveCoopToMemory(key, _game->getMod(), key);
-	coop_save_owner_player_id = 0;
-	saveError = false;
-	borrowed->reattachBattleGame(battle);
-	Log(LOG_INFO) << "[coop-pvp] host: resumed the borrowed battle in the X-COM world (craft " << rec.get("craftType", "").asString() << "-"
-		<< rec.get("craftId", -1).asInt() << ", target " << rec.get("targetKind", "").asString() << " " << rec.get("targetCoopId", 0).asInt()
-		<< (craft ? "" : ", no craft") << ") - the alien world parked";
-	return true;
-}
-
-// coop: HOST, at the RESUME once the lobby closed - the resumed borrowed battle's screen, as LoadGameState shows a loaded
-// battle (the body it loaded held none); the host's wait dialog goes on top, as in every battle resume.
-void connectionTCP::coopPvpShowResumedBattle()
-{
-	SavedBattleGame* battle = _game->getSavedGame() ? _game->getSavedGame()->getSavedBattle() : nullptr;
-	if (!coopPvpBorrowActive() || !battle)
-		return;
-	battle->loadMapResources(_game->getMod());
-	Options::baseXResolution = Options::baseXBattlescape;
-	Options::baseYResolution = Options::baseYBattlescape;
-	_game->getScreen()->resetDisplay(false);
-	BattlescapeState* bs = new BattlescapeState;
-	_game->pushState(bs);
-	battle->setBattleState(bs);
-	bs->toggleTouchButtons(false, true);
-}
-
-// ===== coop: a gm3 borrowed battle's return =====
-// coop: HOST - the post-battle X-COM world is stored at the debriefing for the push.
-// The old entry goes first and the flag is set in every case, so the stream never sends a stale world or the (maybe alien) live one.
-static void coopPvpStorePostBattleWorld(Game* game)
-{
-	{
-		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-		connectionTCP::coopFilesHost.erase("shared_world");
-	}
-	connectionTCP::saveError = false;
-	game->getSavedGame()->saveCoopToMemory("shared_world", game->getMod(), "shared_world");
-	g_coopPvpWorldStored = true;
-	if (connectionTCP::saveError)
-	{
-		g_coopPvpRec["worldStoreFailed"] = g_coopPvpRec["worldStoreFailed"].asInt() + 1;
-		Log(LOG_WARNING) << "[coop-pvp] host: the post-battle world could not be stored - nothing will stream";
-		return;
-	}
-	g_coopPvpRec["worldStored"] = g_coopPvpRec["worldStored"].asInt() + 1;
-}
-
-// coop: HOST - true once after a store (the world stream then sends the stored world instead of saving the live one).
-static bool coopPvpTakeStoredWorld()
-{
-	const bool stored = g_coopPvpWorldStored;
-	g_coopPvpWorldStored = false;
-	return stored;
-}
-
-// coop: CLIENT - from the SHARED leave on the adopted world: vanilla's OK-time writes on the X-COM
-// player's own base (DebriefingState::btnOkClick's wounded unassign) and the end of the borrowed return.
-void connectionTCP::coopPvpClientLeave(Game* game, DebriefingState* db)
-{
-	if (db->_base && !db->_destroyBase)
-	{
-		for (auto* soldier : *db->_base->getSoldiers())
-		{
-			if (soldier->getCraft() != nullptr && soldier->isWounded())
-				soldier->setCraftAndMoveEquipment(nullptr, db->_base, false);
-		}
-	}
-	game->getCoopMod()->coopMissionEnd = false; // as coopSeparateReturn
-	game->getCoopMod()->_coopEnd = 1;
-	g_coopSepBattleWorld = nullptr;
-	g_coopPvpBorrowedReturn = false;
-	CoopDelta::battleEndRecordSet("debriefOkBranch", "campaign-client-borrowed");
-	g_coopPvpRec["clientLeft"] = g_coopPvpRec["clientLeft"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] client: back on its own geoscape with the battle's results";
-}
-
-// coop: HOST - the borrowed battle's OK. The target's fate is read on
-// the live (borrowed, post-battle) world BEFORE the swap back and applied on the restored alien world AFTER it. Vanilla's exit never runs
-// here: its follow-up screens, event and forced screens belong to the X-COM player's world, which the swap back deletes.
-bool connectionTCP::coopPvpHostReturn(DebriefingState* db, const char* phaseAtOk)
-{
-	const std::string kind = g_coopPvpRec.get("targetKind", "").asString();
-	const int coopId = g_coopPvpRec.get("targetCoopId", 0).asInt();
-	const bool mirror = g_coopPvpRec.get("targetMirror", false).asBool();
-	bool present = false; // (1) the target (its mirror) still on the post-battle world
-	if (kind == "site")
-	{
-		for (auto* ms : *_game->getSavedGame()->getMissionSites())
-		{
-			if (ms->_coop && ms->_coop_mission_id == coopId)
-				present = true;
-		}
-	}
-	// coop: a UFO or an alien base target - is its mirror still on the post-battle world?
-	if (kind == "ufo")
-	{
-		for (auto* u : *_game->getSavedGame()->getUfos())
-		{
-			if (u->_coop && u->_coop_ufo_id == coopId)
-				present = true;
-		}
-	}
-	else if (kind == "alienBase")
-	{
-		for (auto* ab : *_game->getSavedGame()->getAlienBases())
-		{
-			if (ab->_coop && ab->_coop_alienbase_id == coopId)
-				present = true;
-		}
-	}
-	{
-		// (2) the host's copy of the X-COM player's world is the post-battle world stored at the debriefing
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		auto it = coopFilesHost.find("shared_world");
-		if (it != coopFilesHost.end())
-		{
-			const std::string& world = it->second;
-			coopFilesHost[pvpHostWorldKey(getCurrentClientName())] = world;
-		}
-	}
-	SDL_Color* palette = db->_palette; // (3) captured before the swap back; the ironman flag is the restored world's
-	const bool autosave = Options::autosave;
-	coopPvpSwapBack(_game);
-	SavedGame* home = _game->getSavedGame();
-	const bool ironman = home->isIronman();
-	// the restored world's view, built as the `parked` record is (getFunds() with no_bases true again)
-	Json::Value homeRec, realBases(Json::arrayValue), ids(Json::objectValue), jb;
-	for (auto* base : *home->getBases())
-		if (!base->_isForeignBase && !base->_coopIcon)
-		{
-			jb["name"] = base->getName(); jb["lon"] = base->getLongitude(); jb["lat"] = base->getLatitude();
-			realBases.append(jb);
-		}
-	for (const auto& kv : home->getAllIds())
-		ids[kv.first] = kv.second;
-	homeRec["funds"] = Json::Value::Int64(home->getFunds()); homeRec["noBases"] = connectionTCP::no_bases;
-	homeRec["realBases"] = realBases; homeRec["ids"] = ids;
-	homeRec["daysPassed"] = home->getDaysPassed(); homeRec["monthsPassed"] = home->getMonthsPassed();
-	g_coopPvpRec["home"] = homeRec;
-	std::string action = "untouched"; // (4) the target on the alien world
-	if (kind == "site")
-	{
-		action = !mirror ? "own" : (present ? "kept" : "deleted");
-		if (mirror && !present)
-		{
-			std::vector<MissionSite*>* sites = home->getMissionSites();
-			for (auto msIt = sites->begin(); msIt != sites->end(); ++msIt)
-			{
-				MissionSite* ms = *msIt;
-				if (!ms->_coop && ms->_coop_mission_id == coopId) // vanilla's removal (DebriefingState::prepareDebriefing)
-				{
-					if (ms->getUfo())
-						ms->setUfo(nullptr);
-					delete ms;
-					sites->erase(msIt);
-					break;
-				}
-			}
-		}
-	}
-	// coop: a UFO or an alien base on the alien world by vanilla's rule (DebriefingState::
-	// prepareDebriefing), read from its mirror's fate on the post-battle borrowed world: a UFO whose mirror is gone (X-COM won, or a
-	// crash site) disappears - a landed one interrupts its mission first; a landed UFO whose mirror stayed (X-COM did not secure the
-	// site) takes off; an alien base whose mirror is gone (destroyed) leaves with its links cleared, else it stays.
-	if (kind == "ufo")
-	{
-		action = !mirror ? "own" : (present ? "takeoff" : "deleted");
-		std::vector<Ufo*>* ufos = home->getUfos();
-		for (auto ufoIt = ufos->begin(); mirror && ufoIt != ufos->end(); ++ufoIt)
-		{
-			Ufo* ufo = *ufoIt;
-			if (ufo->_coop || ufo->_coop_ufo_id != coopId)
-				continue;
-			if (present)
-			{
-				ufo->setSecondsRemaining(5);
-			}
-			else
-			{
-				if (ufo->getStatus() == Ufo::LANDED && home->getMonthsPassed() > -1)
-					ufo->setDamage(ufo->getCraftStats().damageMax, _game->getMod());
-				delete ufo;
-				ufos->erase(ufoIt);
-			}
-			break;
-		}
-	}
-	else if (kind == "alienBase")
-	{
-		action = !mirror ? "own" : (present ? "kept" : "deleted");
-		std::vector<AlienBase*>* bases = home->getAlienBases();
-		for (auto abIt = bases->begin(); mirror && !present && abIt != bases->end(); ++abIt)
-		{
-			AlienBase* ab = *abIt;
-			if (ab->_coop || ab->_coop_alienbase_id != coopId)
-				continue;
-			home->clearLinksForAlienBase(ab, _game->getMod());
-			delete ab;
-			bases->erase(abIt);
-			break;
-		}
-	}
-	Json::Value fate;
-	fate["kind"] = kind; fate["coopId"] = coopId; fate["action"] = action;
-	g_coopPvpRec["fate"] = fate;
-	coopMissionEnd = false; // (5) the mission end was the borrowed world's (DebriefingState::init)
-	coopResetBattleScope(); // (6)
-	CoopDelta::debriefReleaseToken(db);
-	CoopDelta::debriefClearCampaign();
-	CoopDelta::battleEndRecordSet("debriefOk", 1);
-	CoopDelta::battleEndRecordSet("debriefOkBranch", "campaign-host-borrowed");
-	CoopDelta::battleEndRecordSet("phaseAtOk", phaseAtOk);
-	CoopDelta::battleEndRecordSet("phaseAfterOk", coopPhaseRecordName(coopBattleAuthority().phase.load()));
-	CoopDelta::battleEndRecordSet("resetAtOk", 1);
-	g_coopPvpRec["restored"] = g_coopPvpRec["restored"].asInt() + 1;
-	_game->setState(new GeoscapeState); // (7) a fresh geoscape on the restored world, then vanilla's autosave (DebriefingState::btnOkClick)
-	if (ironman)
-		_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, palette));
-	else if (autosave)
-		_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_AUTO_GEOSCAPE, palette));
-	Log(LOG_INFO) << "[coop-pvp] host: battle over - home to its own world (target " << kind << " " << action << ")"; // (8)
-	return true;
-}
-
-// ===== coop: gm3 Cydonia in the X-COM client's borrowed world =====
-// CLIENT - the gm3 X-COM side hands Cydonia to the alien host (CoopHandshake.h): requestPvpLanding's hand-off, kind "cydonia".
-bool CoopHandshake::requestPvpCydonia(Game* game, Craft* craft)
-{
-	if (!(game && craft && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
-		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
-		return false;
-	const bool pushed = game->getCoopMod()->pushProgressToHostSilently();
-	g_coopPvpRec["sent"] = g_coopPvpRec["sent"].asInt() + 1;
-	if (pushed) g_coopPvpRec["pushed"] = g_coopPvpRec["pushed"].asInt() + 1;
-	const std::string type = craft->getRules()->getType(); const int id = craft->getId();
-	if (!pushed)
-	{
-		craft->returnToBase();
-		g_coopPvpRec["lastRefuseSeen"] = "push";
-		Log(LOG_WARNING) << "[coop-pvp] client: the Cydonia hand-off could not push this world - craft " << type << "-" << id << " sent home";
-		return true;
-	}
-	Json::Value msg;
-	msg["state"] = "pvp_land"; msg["kind"] = "cydonia"; msg["craftType"] = type; msg["craftId"] = id; msg["shade"] = 0;
-	msg["missionTex"] = Json::Value(); msg["globeTex"] = Json::Value();
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
-	g_coopPvpClientCraftType = type; g_coopPvpClientCraftId = id;
-	game->pushState(new CoopState(3));
-	g_coopPvpRec["held"] = g_coopPvpRec["held"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] client: Cydonia handed to the alien host (craft " << type << "-" << id << ") - holding";
-	return true;
-}
-
-// ===== coop: the X-COM player's base under attack in a gm3 campaign =====
-// CLIENT - the gm3 X-COM side hands the defence of its base to the alien host (CoopHandshake.h); called by handleBaseDefense's peer branch.
-bool CoopHandshake::requestPvpBaseDefense(Game* game, Base* base, Ufo* ufo)
-{
-	if (!(game && base && ufo && connectionTCP::getCoopStatic() && !connectionTCP::getServerOwner() && connectionTCP::getCoopGamemode() == 3
-		&& game->getCoopMod()->getCoopCampaign() && game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1
-		&& !CoopSide::pvpOneWorld(game->getSavedGame())))
-		return false;
-	std::vector<Base*>* bases = game->getSavedGame()->getBases();
-	const int index = (int)(std::find(bases->begin(), bases->end(), base) - bases->begin());
-	base->cleanupDefenses(true); // the tanks Base::setupDefenses rolled out go back to the stores: a pushed world keeps no vehicle list
-	const bool pushed = game->getCoopMod()->pushProgressToHostSilently();
-	g_coopPvpRec["sent"] = g_coopPvpRec["sent"].asInt() + 1;
-	if (pushed) g_coopPvpRec["pushed"] = g_coopPvpRec["pushed"].asInt() + 1;
-	if (!pushed)
-	{
-		g_coopPvpRec["lastRefuseSeen"] = "push";
-		Log(LOG_WARNING) << "[coop-pvp] client: the base defence hand-off could not push this world - the attack on " << base->getName()
-			<< " is lost";
-		return true;
-	}
-	Json::Value msg;
-	msg["state"] = "pvp_land"; msg["kind"] = "baseDefense"; msg["craftType"] = ""; msg["craftId"] = -1; msg["shade"] = 0;
-	msg["missionTex"] = Json::Value(); msg["globeTex"] = Json::Value();
-	msg["baseIndex"] = index; msg["baseName"] = base->getName();
-	msg["missionId"] = ufo->getMission() ? ufo->getMission()->getId() : -1;
-	msg["lon"] = ufo->getLongitude(); msg["lat"] = ufo->getLatitude(); msg["damage"] = ufo->getDamagePercentage();
-	msg["deploy"] = ufo->getCraftStats().missionCustomDeploy; msg["race"] = ufo->getAlienRace();
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
-	g_coopPvpClientCraftType.clear(); g_coopPvpClientCraftId = -1; // no craft: a refusal only releases the hold
-	game->pushState(new CoopState(3));
-	g_coopPvpRec["held"] = g_coopPvpRec["held"].asInt() + 1;
-	Log(LOG_INFO) << "[coop-pvp] client: the defence of base " << base->getName() << " handed to the alien host - holding";
-	return true;
-}
-
-// coop: the view of @a w that coopPvpBorrowPump's step (3) records (getFunds() as no_bases reads now: 1000 on the alien host before the swap).
-static Json::Value coopPvpWorldView(SavedGame* w)
-{
-	Json::Value view, realBases(Json::arrayValue), ids(Json::objectValue), jb;
-	for (auto* base : *w->getBases())
-		if (!base->_isForeignBase && !base->_coopIcon)
-		{
-			jb["name"] = base->getName(); jb["lon"] = base->getLongitude(); jb["lat"] = base->getLatitude();
-			realBases.append(jb);
-		}
-	for (const auto& kv : w->getAllIds())
-		ids[kv.first] = kv.second;
-	view["funds"] = Json::Value::Int64(w->getFunds()); view["noBases"] = connectionTCP::no_bases;
-	view["realBases"] = realBases; view["ids"] = ids;
-	view["daysPassed"] = w->getDaysPassed(); view["monthsPassed"] = w->getMonthsPassed();
-	return view;
-}
-
-// coop: HOST - the borrow for the X-COM player's base under attack (kind "baseDefense"; the pump's
-// step (1) loaded @a borrowed): the base by its index and name, the parked world's view, the swap, then the defence by vanilla's own start
-// (GeoscapeState::coopStartBorrowedBaseDefense). A start that generates nothing goes home and releases the player, as coopPvpBorrowPump's step (8) does.
-void connectionTCP::coopPvpBorrowBaseDefense(SavedGame* borrowed)
-{
-	const int index = g_coopPvpLandMsg.get("baseIndex", -1).asInt();
-	Base* base = (index >= 0 && index < (int)borrowed->getBases()->size()) ? borrowed->getBases()->at(index) : nullptr;
-	if (!base || base->_isForeignBase || base->_coopIcon || base->getName() != g_coopPvpLandMsg.get("baseName", "").asString())
-	{
-		delete borrowed;
-		return coopPvpRefuse(this, "base");
-	}
-	GeoscapeState* geo = dynamic_cast<GeoscapeState*>(_game->getStates().back()); // the pump's precondition: the host's globe on top
-	g_coopPvpRec["parked"] = coopPvpWorldView(_game->getSavedGame()); // the parked (alien) world's view BEFORE the swap
-	g_coopPvpParked = _game->swapSavedGame(borrowed); // the X-COM world live, the alien world parked
-	connectionTCP::coop_save_owner_player_id = 0;
-	connectionTCP::no_bases = false;
-	g_coopPvpLand.pending = g_coopPvpLand.blobReady = false;
-	g_coopPvpRec["borrowed"] = g_coopPvpRec["borrowed"].asInt() + 1;
-	g_coopPvpRec["kind"] = g_coopPvpLand.kind; g_coopPvpRec["craftType"] = ""; g_coopPvpRec["craftId"] = -1;
-	g_coopPvpRec["targetKind"] = "base"; g_coopPvpRec["targetCoopId"] = index; g_coopPvpRec["targetMirror"] = false;
-	Log(LOG_INFO) << "[coop-pvp] host: borrowed the X-COM world for the defence of base " << base->getName() << " - generating";
-	if (!geo || !geo->coopStartBorrowedBaseDefense(g_coopPvpLandMsg) || !_game->getSavedGame()->getSavedBattle())
-	{
-		CoopHandshake::coopUnwindToSafeState(_game);
-		coopPvpSwapBack(_game);
-		coopPvpRefuse(this, "start");
-	}
-}
-
-// coop: HOST - a failed borrowed base-defence start (coopRestoreWorldAfterFailedStart) re-arms its request, kept
-// in g_coopPvpLand / g_coopPvpLandMsg since the borrow: the pump borrows the X-COM world again from the host's copy once the player is
-// connected, the host is on its globe and no battle is in flight (after RESUME). False for every other kind.
-bool connectionTCP::coopPvpRearmBaseDefense()
-{
-	if (g_coopPvpLand.kind != "baseDefense")
-		return false;
-	g_coopPvpLand.pending = g_coopPvpLand.blobReady = true;
-	g_coopPvpRec["rearmed"] = g_coopPvpRec["rearmed"].asInt() + 1;
-	Log(LOG_WARNING) << "[coop-pvp] host: the defence of base " << g_coopPvpLandMsg.get("baseName", "").asString()
-		<< " waits for the X-COM player";
-	return true;
-}
-
 bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 {
 	{
@@ -50068,8 +49148,6 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 	_game->setSavedGame(s);
 	coop_save_owner_player_id = 1;
 	SharedEcon::notifyWorldAdopted();
-	if (g_coopPvpBorrowedReturn)
-		g_coopSepBattleWorld = nullptr; // coop: the battle world is gone (an address reuse must never re-arm the background hold)
 	return true;
 }
 

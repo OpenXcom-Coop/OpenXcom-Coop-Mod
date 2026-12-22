@@ -123,23 +123,6 @@ namespace CoopHandshake
 /// evaluates and sends "busy").
 void offerBattle(Game* game, int gamemode);
 
-/// coop: on a gm3 PvP campaign CLIENT (the X-COM side) only, hands this landing to the alien
-/// host, which runs the battle in this machine's world: pushes this machine's live world to the host (pushProgressToHostSilently),
-/// sends `pvp_land` and holds on CoopState(3). True = handed off (or, if the push failed, the craft sent home): the caller generates
-/// nothing. False on every other machine and mode (the host, gm0 / gm1 / gm2 / gm4, a skirmish, single player).
-bool requestPvpLanding(Game* game, Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade);
-
-/// coop: on a gm3 PvP campaign CLIENT (the X-COM side) only, hands Cydonia to the alien
-/// host, which runs it in this machine's world - requestPvpLanding's hand-off with kind "cydonia" (no target). True = handed off (or,
-/// if the push failed, the craft sent home): the caller generates nothing. False on every other machine and mode.
-bool requestPvpCydonia(Game* game, Craft* craft);
-
-/// coop: on a gm3 PvP campaign CLIENT (the X-COM side) only, hands the defence of @a base,
-/// which @a ufo attacks, to the alien host, which runs it in this machine's world: the base's tanks go back to its stores first (a
-/// pushed world keeps no vehicle list), then the push, `pvp_land` (kind "baseDefense": the base and the attack, as handleBaseDefense
-/// snapshots it) and the CoopState(3) hold. True = handed off (or the push failed: the attack is lost, as before); false elsewhere.
-bool requestPvpBaseDefense(Game* game, Base* base, Ufo* ufo);
-
 // ----- offerBattle() SPLIT into
 // PREPARE and EMIT halves, so the coop blob snapshot (and the battle_offer
 // that advertises it) can move to AFTER the host's SavedBattleGame::

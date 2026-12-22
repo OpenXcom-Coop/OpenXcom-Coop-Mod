@@ -796,30 +796,6 @@ class connectionTCP
 	bool coopTakePostBattleWorldSent();
 	static bool coopWorldStreamBusy();
 	bool coopAdoptWorldInPlace(const std::string& key);
-	// coop: gm3 PvP campaign battles in the
-	// X-COM client's borrowed world.
-	static Json::Value coopPvpBorrowRecord();                 // the process-lifetime record (TestServer get_coop.pvpBorrow)
-	static bool coopPvpBorrowActive();                        // HOST: the live world is the borrowed X-COM world
-	static SavedGame* coopPvpParkedWorld();                   // HOST: the parked alien world while borrowing, else null
-	static SavedGame* coopPvpSaveOwner(SavedGame* live);      // coop: the world a save belongs to (the parked world while borrowing, else live)
-	static void coopPvpBorrowDrop();                          // the main-menu chokepoint: the parked world goes with the world
-	static void coopPvpPeerDropped();                         // coop: HOST - a peer drop ends a waiting landing request
-	// coop: a gm3 battle the alien host saves
-	// while it borrows the X-COM player's world, and its resume.
-	static Json::Value coopPvpSaveMarker;                     // set only while the parked world is written (SavedGame::save's header)
-	static Json::Value coopPvpLoadedBorrow;                   // the borrow record of the last menu-loaded save (SavedGame::load), else null
-	void coopPvpSaveWorld(const std::string& filename);       // HOST: every write of the live world to a save file
-	bool coopPvpResumeBorrow();                               // HOST, at RESUME: the saved battle's X-COM world borrowed again
-	void coopPvpShowResumedBattle();                          // HOST, at RESUME: the resumed borrowed battle's screen
-	void coopPvpRebuildTarget(SavedGame* borrowed, Craft* craft, int alienBaseCoopId); // HOST: the borrowed craft's target mirror
-	void coopPvpLandReceived(const Json::Value& obj);         // HOST: `pvp_land`
-	void coopPvpLandRefusedReceived(const Json::Value& obj);  // CLIENT: `pvp_land_refused`
-	void coopPvpLandBlobStored(bool stored);                  // HOST: after MAP_RESULT_SAVE_PROGRESS's validation
-	void coopPvpBorrowPump();                                 // both: the borrow (host) / the hold release (client)
-	bool coopPvpHostReturn(DebriefingState* db, const char* phaseAtOk);      // coop: HOST, the borrowed battle's OK
-	static void coopPvpClientLeave(Game* game, DebriefingState* db);        // coop: CLIENT, OK-time writes on its own base
-	void coopPvpBorrowBaseDefense(SavedGame* borrowed);       // coop: HOST, the borrow for the X-COM player's base under attack
-	static bool coopPvpRearmBaseDefense();                    // coop: HOST, a failed borrowed base-defence start waits
 	// CLIENT - page 3 live on the adopted world (every adoption);
 	// EVERY machine - a page-3 sell/transfer apply's autosell marks and its open campaign debriefing's counts.
 	void coopDebriefPage3Live(DebriefingState* deb);

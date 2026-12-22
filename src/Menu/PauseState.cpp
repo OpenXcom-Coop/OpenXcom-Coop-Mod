@@ -51,7 +51,7 @@ GeoscapeState *_geostate;
 // The X-COM player's machine in a campaign where the host plays the aliens writes no save and keeps the plain rules.
 static bool coopIronmanWorld(SavedGame *save)
 {
-	return save && connectionTCP::coopPvpSaveOwner(save)->isIronman() && !CoopSide::xcomReplicaOnOneWorld(save);
+	return save && save->isIronman() && !CoopSide::xcomReplicaOnOneWorld(save);
 }
 
 // coop: vanilla's rule for Save in the battle pause menu (the constructor's "ENOUGH!" guard, OXCE 4a6ade5ef),
@@ -178,7 +178,7 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 		applyBattlescapeTheme("pauseMenu");
 	}
 
-	// coop: the ironman rules of the world a save here writes (the alien host's own in a gm3 borrowed battle)
+	// coop: the ironman rules of the world a save here writes
 	if (coopIronmanWorld(_game->getSavedGame()))
 	{
 		_btnLoad->setVisible(false);

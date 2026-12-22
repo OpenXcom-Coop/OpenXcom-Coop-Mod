@@ -1583,9 +1583,9 @@ void CoopState::previous(Action *)
 void CoopState::btnSaveQuitClick(Action *)
 {
 	// coop: a named ironman campaign has one file. Save to it and leave, as
-	// vanilla's SAVE AND ABANDON GAME does (no list: a typed name would start a second file). The world is the save's owner (the alien
-	// host's own while it borrows the X-COM player's world). An unnamed world (the campaign-start waits) keeps the list.
-	SavedGame* owner = connectionTCP::coopPvpSaveOwner(_game->getSavedGame());
+	// vanilla's SAVE AND ABANDON GAME does (no list: a typed name would start a second file).
+	// An unnamed world (the campaign-start waits) keeps the list.
+	SavedGame* owner = _game->getSavedGame();
 	if (owner && owner->isIronman() && !owner->getName().empty())
 	{
 		_game->pushState(new SaveGameState(_origin, SAVE_IRONMAN_END, _palette, 0, true));
