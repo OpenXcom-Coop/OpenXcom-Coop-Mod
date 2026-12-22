@@ -6137,8 +6137,7 @@ std::string baseDestroyedText(Game* game, bool missiles)
 
 bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
 {
-	if (!game || !game->getSavedGame() || connectionTCP::getServerOwner()
-		|| !(game->getSavedGame()->pvpOneWorldAlienPeer() || game->getSavedGame()->pvpOneWorldAlienHere()))
+	if (!game || !game->getSavedGame() || connectionTCP::getServerOwner())
 		return false;
 	update(game); // the results the host sent before this ending first, in wire order
 	if (!baseLossNoticeOpen(game))

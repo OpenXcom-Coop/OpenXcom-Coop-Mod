@@ -264,9 +264,9 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj);
 /// the waitedTrades drain.
 void update(Game* game);
 
-/// The second player's machine in a PvP campaign on one world: an ending cutscene that arrives while this machine's
-/// base-loss notice is open waits and plays when the notice closes (update). Applies the queued results first. True
-/// when the ending waits.
+/// The second player's machine, in every campaign: an ending cutscene that arrives while this machine's base-loss notice
+/// is open or queued waits and plays when the notice closes (update), as in single player. Applies the queued results
+/// first. True when the ending waits.
 bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId);
 
 /// The string id of this machine's message for an X-COM base that alien missiles (or an attack on an undefended base)

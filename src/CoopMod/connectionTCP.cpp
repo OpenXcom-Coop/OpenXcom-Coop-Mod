@@ -42185,7 +42185,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		allow_cutscene = false;
 
-		// coop: the second player of a PvP campaign closes its base-loss notice before the ending starts
+		// coop: the second player closes its base-loss notice before the ending starts
 		if (ending == (int)END_NONE || !SharedEcon::holdEndingForBaseLossNotice(_game, cutsceneId))
 			_game->pushState(new CutsceneState(cutsceneId));
 	}
