@@ -6801,8 +6801,8 @@ bool sharedHost(Game* game)
 		&& game->getCoopMod()->getServerOwner();
 }
 
-// The SHARED host only: research_fx, prod_fx, geo_event, research_grant and soldier_fx. A Separate replica
-// takes the same results from its own commands (research_effects, prod_done, the replicated event window, day_tick).
+// The SHARED host only: research_fx, prod_fx, geo_event and research_grant. A Separate replica takes the same
+// results from its own commands (research_effects, prod_done, the replicated event window).
 bool sharedCampaignHost(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
@@ -8390,7 +8390,7 @@ void hostDayTick(Game* game)
 
 Json::Value soldierFxMark(Game* game)
 {
-	if (!sharedCampaignHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
 	Json::Value m(Json::objectValue);
 	for (auto* base : *game->getSavedGame()->getBases())
 		for (auto* s : *base->getSoldiers())
@@ -8400,7 +8400,7 @@ Json::Value soldierFxMark(Game* game)
 
 void hostSoldierFx(Game* game, const Json::Value& mark)
 {
-	if (mark.isNull() || !sharedCampaignHost(game) || !game->getSavedGame()) return;
+	if (mark.isNull() || !sharedHost(game) || !game->getSavedGame()) return;
 	auto* bases = game->getSavedGame()->getBases();
 	for (int bi = 0; bi < (int)bases->size(); ++bi)
 	{

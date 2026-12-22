@@ -420,8 +420,8 @@ void hostSoldierStepBegin(Game* game, bool keepArmed);
 /// whose step state changed since hostSoldierStepBegin (the replica adopts it
 /// exactly) plus the production and research progress.
 void hostDayTick(Game* game);
-/// HOST, right before a day/month soldier loop - every soldier's training/recovery record keyed by
-/// id; Json::nullValue unless this machine is the SHARED host.
+/// HOST, right before the month's psi training or a dogfight's pilot award - every soldier's training/recovery
+/// record keyed by id; Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
 Json::Value soldierFxMark(Game* game);
 /// HOST, right after the loop - sends soldier_fx per base with the absolute record of every soldier
 /// whose record changed since @a mark; no-op on a null mark.
