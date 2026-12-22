@@ -1536,7 +1536,7 @@ void GeoscapeState::think()
 	}
 
 	// coop: whether the partner gets this pass's snapshots, below
-	const bool coopSnapshots = coopSnapshotsDue();
+	bool coopSnapshots = false;
 
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
@@ -1676,6 +1676,9 @@ void GeoscapeState::think()
 					_game->getCoopMod()->show_coop_ufo_popup_type = "";
 				}
 			}
+
+			// Asked after the windows above: a window opened in this pass must reach the host's clock with this pass.
+			coopSnapshots = coopSnapshotsDue();
 
 			// SHARED position snapshot. Replicas are simulation-frozen, so
 			// they never move crafts/UFOs themselves; the HOST mirrors the REAL

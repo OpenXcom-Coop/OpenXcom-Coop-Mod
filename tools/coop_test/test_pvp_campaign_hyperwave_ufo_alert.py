@@ -1,4 +1,4 @@
-"""PvP campaign: the alien player's UFO window keeps the hyper-wave details (issue #183).
+"""PvP campaign: the alien player's UFO window keeps the hyper-wave details (issue #183) and stops the host's clock.
 
 In game mode 2 the host plays X-COM and the client the aliens, on the host's one world: the alien
 client holds a replica of every host UFO (the same coop id and unique id, not a display copy). The
@@ -9,6 +9,9 @@ UFO on conventional radar only.
 
   ALERT  the X-COM host raises a CONVENTIONAL alert for a UFO the alien client holds
          -> the client's window for that UFO (by coop id) is the hyper-wave one.
+  CLOCK  the same alert again while the clock runs at 1 Min -> the host's clock changes at most once from its last read
+         before the client's window to the end of the hold (test_popup_clock's popup_hold), and runs again after the
+         client closes it.
 
 The UFO is spawned on the X-COM host only, beside its base (inside its radar cover, so the host's
 radar sweep keeps it tracked), and reaches the alien client through the host's world snapshot,
@@ -22,11 +25,13 @@ Run:  python tools/coop_test/test_pvp_campaign_hyperwave_ufo_alert.py
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients
 import geo
 import pvp_fixture
+import test_popup_clock as popup_clock
 import ufo_alert_helpers as UA
 
 KEY = "48392"   # lobby rendezvous key (an in-process label, see harness.py)
@@ -68,6 +73,12 @@ def main():
               flush=True)
 
         client.ok({"cmd": "dismiss_popup"})
+
+        # ---- CLOCK: the alien player's window holds the host's clock at once -------
+        rows = {}
+        popup_clock.run_popup(SimpleNamespace(host=host, client=client), "pvp_ufo",
+                              popup_clock.ufo_trigger(spawned["ufo_id"]), "UfoDetectedState", rows, speed=1, step=1.0)
+        assert rows.get("pvp_ufo_popup_hold") and rows.get("pvp_ufo_after_pop"), f"the alien player's window and the clock: {rows}"
         print("ALL PVP HYPER-WAVE UFO ALERT TESTS PASSED", flush=True)
     finally:
         shutdown_clients(host, client)

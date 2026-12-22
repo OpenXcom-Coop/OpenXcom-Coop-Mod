@@ -10,6 +10,9 @@ game day = 1440 min): a control stretch with no popup, then one client-only popu
 grace), then closed.
   shared: the host's shared_alert UfoLostState (SharedEcon::hostAlert; the host's own copy pops nothing) -> the client's
       alertApply popup (an apply-time popup).
+  shared_ufo: in the same boot, at the 1 Hour speed (one step = 60 min) and without a control: the UFO detected window of
+      the separate scenario. The client opens it in its Geoscape's own pass, right before that pass sends its clock
+      message.
   separate: a landed detected UFO on the host's base (spawn_ufo, STR_POPUPCLOCK_IDLE), the same UFO detected on the
       client (one world), then the host's ufo_alert (the ctor broadcasts ufo_popup; the host shows nothing) -> the client's
       think-time UfoDetectedState.
@@ -17,8 +20,8 @@ Rows / cells (every sample reads the host first, then the client: a sampled lead
   <mode>_control (shared, separate): with no popup on either machine for CONTROL_S, each machine's fast time runs at
        CONTROL_LO..CONTROL_HI game minutes per wall second (the measured spread; measured between the first and the last
        clock change), with >= CONTROL_MIN_STEPS changes; guard: neither machine shows a popup in the window.
-  <mode>_popup_hold (shared, separate): from the host's last read before the client's popup push to the end of the hold,
-       the host's clock advances by at most ONE step (adv <= 1440 min) and changes at most once (steps <= 1). guard: the
+  <mode>_popup_hold (all three): from the host's last read before the client's popup push to the end of the hold,
+       the host's clock advances by at most ONE step (adv <= 1440 min, shared_ufo 60) and changes at most once (steps <= 1). guard: the
        host shows no popup of its own and the client's popup stays on top through the hold. Without the fix: the
        full-speed heartbeat sent with the popup queued credits the host a whole step, then the host walks one tick per
        step until the grace runs out.
@@ -26,11 +29,15 @@ Rows / cells (every sample reads the host first, then the client: a sampled lead
        the host has stepped again), the host's lead over the client never exceeds one step (lead <= 1440 min). Without
        the fix: the stale credit's step, then a second credited step while the client's first step after the pop walks 0
        ticks, before its catch-up.
-  shared_after_pop (run, a guard): the host's clock runs again after the client's pop (the hold ends; passes without
-       the fix too).
+  shared_after_pop, shared_ufo_after_pop (run, a guard): the host's clock runs again after the client's pop (the hold
+       ends; passes without the fix too).
 Without the fix: exit 2, failing exactly shared_popup_hold-adv (1441.0), shared_popup_hold-steps (13),
 separate_popup_hold-adv (1440.917 .. 2880.917), separate_popup_hold-steps (12 .. 13), separate_after_pop-lead (2881.0 ..
 4320.917) (7 runs); every control and guard cell passes (shared_after_pop-run: 41.9 .. 45.4 ms).
+With a client that decides on its clock message before it opens the UFO window: shared_ufo_popup_hold-steps fails (13),
+because the host learns of no hold and goes on in 5 second steps until its 1000 ms grace ends.
+The mission site window has no row: the harness can raise it only through the host's own detection, whose window on the
+host stops the clock by itself.
 EVIDENCE then PASS / FAIL per cell; ONE run; every row runs after a failure; exit 0 only if all pass, else 2.
 Run: py -3 tools/coop_test/test_popup_clock.py
 """
@@ -119,16 +126,13 @@ class Row:
         return ok
 
 
-def set_speed(x, idx):
+def set_speed(x, idx):  # 0..5 = 5 Secs, 1 Min, 5 Mins, 30 Mins, 1 Hour, 1 Day per step
     for gc in (x.host, x.client):
         gc.cmd({"cmd": "geo_set_speed", "idx": idx})
 
 
-def run_scenario(x, mode, trigger, popup_type, results):
-    """The control, then the client-only popup (popup_hold), then its close (after_pop). Rows go to results[rid] =
-    passed."""
-    tag = "shared" if mode == "shared" else "separate"
-    # ---- the control: fast time, no popup
+def run_control(x, tag, results):
+    """Fast time without a popup. The row goes to results[rid] = passed."""
     r0 = Row(f"{tag}_control")
     set_speed(x, SPEED)
     time.sleep(WARM_S)
@@ -148,6 +152,14 @@ def run_scenario(x, mode, trigger, popup_type, results):
                 f"{who} {rt} game min / wall s over {n} changes (want {CONTROL_LO}..{CONTROL_HI}, "
                 f">= {CONTROL_MIN_STEPS} changes)")
     results[r0.rid] = not r0.fails
+
+
+def run_popup(x, tag, trigger, popup_type, results, speed=SPEED, step=STEP_MIN):
+    """The client-only popup (popup_hold) at a speed whose step is `step` game minutes, then its close (after_pop). Rows go
+    to results[rid] = passed."""
+    if speed != SPEED:      # else the control has left both clocks running at it
+        set_speed(x, speed)
+        time.sleep(WARM_S)
     # ---- popup_hold: the client-only popup
     r1 = Row(f"{tag}_popup_hold")
     pre = sample(x)
@@ -189,8 +201,9 @@ def run_scenario(x, mode, trigger, popup_type, results):
     print(f"EVIDENCE {r1.rid}: {json.dumps(r1.ev, sort_keys=True, default=str)}", flush=True)
     r1.cell("guard", host_tops == ["GeoscapeState"] and client_tops == [popup_type],
             f"host tops {host_tops}, client tops from the push {client_tops}")
-    r1.cell("adv", h_max - h_base <= STEP_MIN,
-            f"the host advanced {round(h_max - h_base, 3)} game min from its last read before the push to the hold's end (want <= {STEP_MIN})")
+    adv = round(h_max - h_base, 3)
+    r1.cell("adv", adv <= step,
+            f"the host advanced {adv} game min from its last read before the push to the hold's end (want <= {step})")
     r1.cell("steps", len(host_ch) <= 1, f"the host's clock changed {len(host_ch)} times after that read (want <= 1)")
     results[r1.rid] = not r1.fails
     # ---- the client closes its popup; after_pop until both run again
@@ -217,9 +230,9 @@ def run_scenario(x, mode, trigger, popup_type, results):
     print(f"EVIDENCE {rid2}: {json.dumps(ev2, sort_keys=True, default=str)}", flush=True)
     r2 = Row(rid2)
     r2.cell("run", done_i is not None and on_geo, f"both run again {ev2['bothRunMs']} ms after the pop (popped {d}, geoscape on top {on_geo})")
-    if mode == "separate":
-        r2.cell("lead", peak[1] is not None and peak[1] <= STEP_MIN,
-                f"the host's peak lead over the client from the pop until both run again {ev2['peakLead']} game min (want <= {STEP_MIN})")
+    if tag == "separate":
+        r2.cell("lead", peak[1] is not None and peak[1] <= step,
+                f"the host's peak lead over the client from the pop until both run again {ev2['peakLead']} game min (want <= {step})")
     results[rid2] = not r2.fails
 
 
@@ -247,7 +260,11 @@ def boot_separate():
     return SimpleNamespace(host=host, client=client, shutdown=lambda: shutdown_clients(host, client))
 
 
-def stage_separate(x):
+def ufo_trigger(uid):
+    return lambda x: x.host.cmd({"cmd": "ufo_alert", "ufo_id": uid})
+
+
+def stage_ufo(x, tag):
     """A landed detected UFO on the host's base; wait for the same UFO, detected, on the client (one world). Returns the
     host's ufo id."""
     set_speed(x, 0)
@@ -260,7 +277,7 @@ def stage_separate(x):
     while time.time() - t0 < 15.0:
         cu = [u for u in x.client.cmd({"cmd": "geo_state"}).get("ufos", []) if u.get("id") == r.get("ufo_id") and u.get("detected")]
         if cu:
-            print(f"EVIDENCE separate-stage: "
+            print(f"EVIDENCE {tag}-stage: "
                   f"{json.dumps({'hostUfo': r.get('ufo_id'), 'clientUfo': cu[0], 'waitS': round(time.time() - t0, 2)}, default=str)}",
                   flush=True)
             return r["ufo_id"]
@@ -294,22 +311,25 @@ def boot(name, up, body, rids, results, walls):
 
 
 def body_shared(x, results):
-    run_scenario(x, "shared", shared_trigger, "UfoLostState", results)
+    run_control(x, "shared", results)
+    run_popup(x, "shared", shared_trigger, "UfoLostState", results)
+    # 1 Hour: another second at 1 Day would reach the monthly report, a popup on both machines
+    run_popup(x, "shared_ufo", ufo_trigger(stage_ufo(x, "shared")), "UfoDetectedState", results, speed=4, step=60.0)
 
 
 def body_separate(x, results):
-    uid = stage_separate(x)
-    run_scenario(x, "separate", lambda x: x.host.cmd({"cmd": "ufo_alert", "ufo_id": uid}), "UfoDetectedState", results)
+    uid = stage_ufo(x, "separate")
+    run_control(x, "separate", results)
+    run_popup(x, "separate", ufo_trigger(uid), "UfoDetectedState", results)
 
 
 def main():
     t0, results, walls = time.time(), {}, {}
-    boot("shared", boot_shared, body_shared, ("shared_control", "shared_popup_hold", "shared_after_pop"), results,
-         walls)
-    boot("separate", boot_separate, body_separate, ("separate_control", "separate_popup_hold", "separate_after_pop"),
-         results, walls)
-    order = ("shared_control", "shared_popup_hold", "shared_after_pop", "separate_control", "separate_popup_hold",
-             "separate_after_pop")
+    shared = ("shared_control", "shared_popup_hold", "shared_after_pop", "shared_ufo_popup_hold", "shared_ufo_after_pop")
+    separate = ("separate_control", "separate_popup_hold", "separate_after_pop")
+    boot("shared", boot_shared, body_shared, shared, results, walls)
+    boot("separate", boot_separate, body_separate, separate, results, walls)
+    order = shared + separate
     failed = [rid for rid in order if not results.get(rid)]
     for rid in order:
         print(f"{'PASS' if results.get(rid) else 'FAIL'} {rid}", flush=True)
