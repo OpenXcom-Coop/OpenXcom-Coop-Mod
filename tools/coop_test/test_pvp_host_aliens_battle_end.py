@@ -48,7 +48,8 @@ Ironman campaign (key 53352; the ironman alien-host test's campaign start, IRONM
   ironman_client: land as above (+0.35, +0.10). At (1, 0) the client's pause menu (ESC, read, CANCEL); the client's END
     TURN; at (1, 1) the host's pause menu; both user dirs listed; the host's END TURN; at (2, 0) the client's ABANDON GAME
     and YES (an ironman X-COM client's ABANDON is hidden on the alien turn). Then the host is restarted on its own user
-    dir and loads its ironman save before it hosts.
+    dir and loads its ironman save before it hosts. That save holds the craft at its target, so a landing prompt opens
+    over the globe a moment after the load: it is answered NO before the host's pause menu is read.
     client_pause_plain   (client) ABANDON GAME shown, LOAD / SAVE hidden, no SAVE AND ABANDON GAME
     client_no_autosave   (client) its user dir gained no save file by turn 1
     client_abandon       (both) client MainMenuState <= 10 s with no save file in its user dir; the host shows its
@@ -105,6 +106,7 @@ XCOM_SCREENS = ("CommendationLateState", "CommendationState", "PromotionsState",
                 "ManageAlienContainmentState", "ErrorMessageState", "SellState")
 LEAVE_ALONE = ("SaveGameState", "LoadGameState", "CoopState", "BattlescapeState")
 IRON_SAVE = IB.NAME + ".sav"
+LANDING_PROMPT = "ConfirmLandingState"
 MOD_SITE = {"mission": "STR_SUPPORT_PDF_ASSAULT", "deployment": "STR_PDF_ASSAULT_SITE", "race": "STR_SECTOID",
             "hours": 240}
 # the soldier type ROSIGMA's start event hires; the player id of XcomBase's soldiers
@@ -526,6 +528,21 @@ def client_abandon(client, rec):
     rec["yes"] = q(client, "click_widget", match="yes").get("text")
 
 
+def decline_landing_prompt(host, cur):
+    """The landing prompt of the craft the loaded save holds at its target: its push read from the host's log after cur
+    (so one that is already closed counts too), its NO (the craft flies home; a prompt closed without an answer opens
+    again), then the globe on top STEADY_S with no new prompt. Returns (what went wrong or None, a record)."""
+    opened, secs = wait(lambda: any(e[1:3] == ("push", LANDING_PROMPT) for e in screens(host, cur)), LOAD_S)
+    rec = {"openS": secs}
+    if not opened:
+        return f"no landing prompt opened within {LOAD_S} s of the load (stack {stack(host)})", rec
+    rec["no"], rec["noS"] = wait(lambda: top(host) == LANDING_PROMPT and q(host, "decline_landing").get("ok"), MENU_S)
+    again, rec["globe"] = host_watch(host, log_mark(host), (LANDING_PROMPT,))
+    if not rec["no"] or again or top(host) != "GeoscapeState":
+        return f"the landing prompt is not gone (NO pressed {rec['no']}, opened again {again}, stack {stack(host)})", rec
+    return None, rec
+
+
 def row_ironman(row, host, client, ctx):
     x = ctx["x"]
     files0 = {"host": safe(lambda: IB.files(host), {}), "client": save_files(client)}
@@ -590,10 +607,11 @@ def row_ironman(row, host, client, ctx):
     host = ctx["host"] = GameClient("host", None, host.user_dir)
     host.spawn()
     host.connect(timeout=240)
+    cur = log_mark(host)
     off["load"] = q(host, "load_save", file=IRON_SAVE)
-    ok, _s = wait(lambda: top(host) in ("BattlescapeState", "GeoscapeState", "BriefingState"), LOAD_S, 0.5)
+    ok, _s = wait(lambda: top(host) in ("BattlescapeState", "GeoscapeState", "BriefingState", LANDING_PROMPT), LOAD_S, 0.5)
     for _ in range(10):
-        if top(host) in ("BattlescapeState", "GeoscapeState"):
+        if top(host) in ("BattlescapeState", "GeoscapeState", LANDING_PROMPT):
             break
         q(host, "dismiss_popup")
         time.sleep(0.5)
@@ -602,6 +620,10 @@ def row_ironman(row, host, client, ctx):
     if co.get("serverOwner") is not False or co.get("campaignReplica") is not False or co.get("gamemode") != 3:
         return row.cell("host_offline_ironman", False, f"blocked: the loaded campaign is not an offline game mode 3 "
                                                        f"host ({off['coop']}, stack {off['stack']})")
+    miss, off["prompt"] = decline_landing_prompt(host, cur)
+    if miss:
+        return row.cell("host_offline_ironman", False, f"blocked: {miss}")
+    off["stack"] = stack(host)
     btn, ab = pause_read(host)
     off["pause"] = btn
     bad = ["no PauseState on the host"] if btn is None else []
