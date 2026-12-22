@@ -2,20 +2,20 @@
 gets none of them.
 
 The base's screens are the Sell and Transfer buttons of the debriefing's recovered-items page, and the screens that open
-at the debriefing's OK when the base is over a limit: alien containment and storage. The host refuses a sale or a removal
-at a base the player does not own, so the wrong player can neither solve the base nor leave the screen with a sale.
+at the debriefing's OK: "not enough equipment" for the craft, and alien containment and storage when the base is over a
+limit. The host refuses a sale or a removal at a base the player does not own, so the wrong player cannot solve it.
 
-Rows (one boot each). In both, the base's own Skyranger flies a terror mission, one Sectoid is taken alive into a full
-prison and the base is over its storage limit at the debriefing:
+Rows (one boot each). In both, the base's own Skyranger flies a terror mission, its crew loses its equipment, one Sectoid
+is taken alive into a full prison and the base is over its storage limit at the debriefing:
   client_base   the second player's base. The host's debriefing offers no Sell / Transfer and its OK leads to the
                 geoscape without a base screen. The second player sells a recovered item from its debriefing, then its OK
-                opens the storage and the containment screen. It solves both.
+                opens the three screens. It solves the storage and the containment one.
   host_base     the host's own base: the same, with the players swapped.
 Checks: which machine shows each screen; the owner's sales and removal are in both worlds, the money goes to the owner,
 nothing is refused and both worlds are equal at the end. "setup:" marks a row whose staging did not take.
 
-Without the fix client_base fails: the host is offered Sell / Transfer and gets both screens for the second player's base,
-its sale is refused (dialog 556) and the second player gets nothing. host_base passes.
+Without the fix client_base fails: the host is offered Sell / Transfer and gets the three screens for the second player's
+base, its sale is refused (dialog 556) and the second player gets nothing. host_base passes.
 
   * PASS (exit 0): both rows hold.
   * FAIL (exit 1/2): a row failed or a game process crashed.
@@ -42,7 +42,8 @@ CORPSE_ROOM = 2     # stores the sale frees below the limit: the removed prisone
 STORAGE, CONTAINMENT = "SellState", "ManageAlienContainmentState"
 BOX = "ErrorMessageState"
 STORAGE_BOX, CONTAINMENT_BOX = "STORAGE SPACE EXCEEDED", "ALIEN CONTAINMENT LIMITS EXCEEDED"
-BASE_SCREENS = (STORAGE, CONTAINMENT, BOX, "CannotReequipState")
+REEQUIP = "CannotReequipState"
+BASE_SCREENS = (STORAGE, CONTAINMENT, BOX, REEQUIP)
 # "coopAutoReport" 2 (Never send): a report is still written, but its window does not stay open over the geoscape.
 OPTIONS = {"storageLimitsEnforced": True, "coopAutoReport": 2}
 BATTLE_S = 180      # both machines in the battle after the landing's YES
@@ -102,7 +103,11 @@ def fight(host, client, owner, base):
     for gc in (client, host):
         gc.ok({"cmd": "give_items", "base": base, "item": RIFLE, "count": RIFLES})
     host.ok({"cmd": "set_option", "name": "battleAutoEnd", "value": True})
-    hostiles = [u for u in session.battle_state(host)["units"] if u.get("faction") == 1 and not u.get("isOut")]
+    units = session.battle_state(host)["units"]
+    # The crew's equipment is gone for good, and the base does not hold enough rifle clips to replace it.
+    for u in (u for u in units if u.get("faction") == 0):
+        ending.both(host, client, {"cmd": "battle_strip_unit", "unit": u["id"]})
+    hostiles = [u for u in units if u.get("faction") == 1 and not u.get("isOut")]
     others = [u for u in hostiles if u.get("type") != ALIEN]
     # The Sectoid farthest from the other alien types: a killed Cyberdisc explodes.
     captive = max((u for u in hostiles if u.get("type") == ALIEN),
@@ -206,7 +211,7 @@ def run_row(name):
         ev["screens after the OK"] = screens
         if screens[other.name]:
             fails.append(f"{other.name}'s OK opened {base}'s screens: {screens[other.name]}")
-        if screens[owner.name][-4:] != [CONTAINMENT, BOX, STORAGE, BOX]:
+        if screens[owner.name] != [REEQUIP, CONTAINMENT, BOX, STORAGE, BOX]:
             fails.append(f"{owner.name}'s OK did not open its {base}'s screens: {screens[owner.name]}")
             if STORAGE in screens[other.name]:      # what the other player can do there
                 other.cmd({"cmd": "dismiss_popup"})
@@ -217,6 +222,10 @@ def run_row(name):
         else:
             fails += solve(owner, base, over, ev)
             fails += arrives(host, client, base, ALIEN, PRISON_ROOM, f"{owner.name}'s removal of a prisoner")
+            ending.wait_until(lambda: ending.top(owner) == REEQUIP, SCREEN_S, 0.1)
+            ev["not enough equipment"] = owner.cmd({"cmd": "followup_state"}).get("rows")
+            if not ev["not enough equipment"]:
+                fails.append(f"{owner.name}: the equipment screen lists nothing: {ending.stack(owner)}")
             for gc in (host, client):
                 r = gc.ok({"cmd": "base_report", "base": base})
                 if r["usedStores"] > r["availableStores"]:
