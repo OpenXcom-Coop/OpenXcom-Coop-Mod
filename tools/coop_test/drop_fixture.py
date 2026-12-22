@@ -3,7 +3,6 @@ the host's inbound buffer must not keep a half-sent world through the drop. Ever
 is a NEW GameClient on a fresh dir that joins the same lobby key by name.
 Every function records what it saw in a dict it returns (the test prints it as EVIDENCE); none asserts or exits. Never dismiss_popup,
 coop_dialog_back, leave_base or a base placement: a fresh world is evidence, never built on. one foreground run per invocation."""
-import ctypes
 import glob
 import os
 import time
@@ -11,8 +10,8 @@ import time
 import harness
 import session
 
-QUICK, AUTO = "_quick_.asav", "_autogeo_.asav"
-NEEDLES = ("[coop-session]", "partner world(s) copied", "onClientDrop", "campaign_start", "Network process exception")
+QUICK = "_quick_.asav"
+NEEDLES = ("[coop-session]", "onClientDrop", "campaign_start", "Network process exception")
 
 def now(t0):
     return round(time.time() - t0, 3)
@@ -76,21 +75,6 @@ def cpu():
     """\\Processor(_Total)\\% Processor Time and any Wardogs* process (a game running beside the tests)"""
     c = harness.cpu_load()
     return {"t": time.strftime("%H:%M:%S"), "cpu": harness.cpu_text(c["cpu"], 0), "wardogs": ",".join(c["wardogs"])}
-
-_K32, _NT = ctypes.windll.kernel32, ctypes.windll.ntdll
-
-def _nt(gc, fn):
-    _K32.OpenProcess.restype = ctypes.c_void_p
-    h = _K32.OpenProcess(0x0800, False, gc.proc.pid)  # PROCESS_SUSPEND_RESUME
-    rc = getattr(_NT, fn)(ctypes.c_void_p(h))
-    _K32.CloseHandle(ctypes.c_void_p(h))
-    return rc
-
-def suspend(gc):
-    return _nt(gc, "NtSuspendProcess")
-
-def resume(gc):
-    return _nt(gc, "NtResumeProcess")
 
 def stable_geo(host, client, stable=5.0, timeout=90.0):
     """both tops GeoscapeState and both stacks unchanged for `stable` s"""
@@ -205,15 +189,12 @@ def rejoin(host, gc, port, name, join_s=10.0, ack_s=30.0, at_join=None):
     return c
 
 def resume_and_clear(host):
-    """real_click RESUME; if the host's top is then the stale 54, real_click CANCEL; the host's top after up to 5 s"""
+    """real_click RESUME; the host's top after up to 5 s"""
     c = {"resume": real_click(host, "RESUME", 15.0)}
     t0 = time.time()
     while time.time() - t0 < 2.0 and dlg(host).get("code") == 62:
         time.sleep(0.05)
-    d = dlg(host)
-    c["afterResume"] = {"t": now(t0), "hostStack": stk(host), "dialog": d}
-    if top(host) == "CoopState" and d.get("code") == 54:
-        c["cancel"] = real_click(host, "CANCEL", 15.0)
+    c["afterResume"] = {"t": now(t0), "hostStack": stk(host), "dialog": dlg(host)}
     t1 = time.time()
     while time.time() - t1 < 5.0 and top(host) != "GeoscapeState":
         time.sleep(0.05)

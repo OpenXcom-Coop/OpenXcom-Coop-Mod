@@ -1,16 +1,13 @@
 """PvP campaign: the X-COM player's later bases survive a drop, the month end and the host's save.
 
-In a PvP campaign the X-COM player builds more bases after the first. When the client
-runs a world of its own (host = alien, gamemode 3, two worlds), a base built on the
-client lives in that world; the host keeps a copy of it, serves it to the client when
-the client rejoins after a drop, and embeds it in the host's save. On the host's one
-world the client's bases live in the host's world and the client is its replica. Either
-way a second base must survive, or a rejoin or a SAVE & QUIT after a drop brings the
-X-COM world back without it.
+In a PvP campaign the X-COM player builds more bases after the first. The campaign is
+one world on the host's machine, whichever side the host plays: a base the X-COM client
+builds lives in the host's world, and the client holds a replica of that world. A second
+base must survive, or a rejoin or a SAVE & QUIT after a drop brings the X-COM world back
+without it.
 
 Each leg checks both machines after every step: the X-COM machine lists the bases
-as its own, the alien machine shows each one once as the partner's base (a display
-copy, or on one world the partner's real base).
+as its own, the alien machine holds each one once as the partner's base.
 
 gm3 (host alien, client X-COM):
   build SecondBase -> client crashes and rejoins -> month end ->
@@ -58,8 +55,8 @@ def to_geoscape(gc, what):
 
 
 def base_names(gc):
-    """(own, partner) base names on this machine: its own bases, and the partner's bases, either shown on the globe as
-    a display copy (coopIcon) or, on the host's one world, held as the partner's real base (coopBase without coopIcon)."""
+    """(own, partner) base names on this machine: its own bases, and the partner's bases (coopBase; coopIcon, a display
+    copy, would count as the partner's too)."""
     own, partner = [], []
     for b in gc.ok({"cmd": "geo_state"}).get("bases", []):
         if b.get("coopIcon") or b.get("coopBase"):

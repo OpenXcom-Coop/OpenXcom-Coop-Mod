@@ -27,10 +27,9 @@ machine (the client in game mode 2, the host in game mode 3) holds exactly the
 X-COM machine's bases, each once, each the partner's real base (coopBase, never a
 `_coopIcon` display copy).
 
-NOTE (out of scope): a genuinely-visible WITHIN-campaign duplicate — a
-SEPARATE-mode `_coopIcon` mirror base minted by the coopBase-family handlers
-colliding with a real base of the same name — is a SEPARATE, still-open defect.
-This cross-campaign test does not exercise or fix it.
+No campaign makes a `_coopIcon` display copy any more: SHARED, SEPARATE and PvP
+campaigns drop the messages that add one, so a copy can no longer sit beside the
+real base of the same name.
 
 Run:  python tools/coop_test/test_pvp_duplicate_bases.py
 Exit 0 = pass; 2 = failure (a real duplicate/leak was observed).
@@ -213,8 +212,8 @@ def test_two_campaigns(fails, alien_player, expect_mode):
 
 def main():
     fails=[]
-    test_two_campaigns(fails, "client", 2)   # gm2: client plays aliens (no_bases)
-    test_two_campaigns(fails, "host", 3)     # gm3: host plays aliens (no_bases)
+    test_two_campaigns(fails, "client", 2)   # gm2: client plays aliens
+    test_two_campaigns(fails, "host", 3)     # gm3: host plays aliens
     print("\n==== B3 duplicate bases summary ====")
     if fails:
         for f in fails:print(f"  FAIL {f}")

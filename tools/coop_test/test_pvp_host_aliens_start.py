@@ -76,8 +76,9 @@ FALLBACK = (0.706, -0.507)                 # pvp_fixture's fallback land point
 WAIT_BASES, WAIT_PLAYERS, CLIENT_HOLD = 60, 62, 65
 TITLE_WAIT, TITLE_READY, RECONNECT = "Waiting for players to load...", "All players connected", "to reconnect"
 MERGE_S, DROP_S, REJOIN_S, PRESS_S, CHECKSUM_S, RUN_S, GEO_S = 15, 20, 60, 60, 10, 10, 60
+POPUP_S = 15                               # the host's join popup after the rejoined client is on its placement
 GLOBE_RAD = 0.2
-SEND_LINES = ("[coop-separate] sending initial base contribution to host", "[coop-gift] pushed client progress to host")
+SEND_LINES = ("[coop-separate] sending initial base contribution to host",)
 KEYS = {"new_start": "53311", "client_drop_before_placement": "53313", "client_drop_after_merge": "53315",
         "custom_initial_base": "53317"}
 LIFT = "STR_ACCESS_LIFT"
@@ -270,9 +271,13 @@ def start_steps(row, key):
 
 
 def close_profiles(*gcs):
+    """Press OK on each machine's join popup; returns the machines that had one."""
+    closed = []
     for gc in gcs:
         if gc is not None and safe(lambda gc=gc: session.has_state(gc, "Profile"), False) is True:
-            q(gc, "profile_ok")
+            if q(gc, "profile_ok").get("ok"):
+                closed.append(gc)
+    return closed
 
 
 def place_base(client):
@@ -531,10 +536,15 @@ def row_client_drop_before_placement(row):
               f"the {WAIT_BASES} reads {t!r}")
 
     c = new_client(row, "rejoin", key)
+    popups = []  # the machines whose join popup was closed
 
     def placement():
-        close_profiles(host, c)
+        popups.extend(close_profiles(host, c))
         return top(c) == "BuildNewBaseState"
+
+    def host_popup_closed():
+        popups.extend(close_profiles(host))
+        return host in popups
     on, s = wait(placement, REJOIN_S)
     busy = log_count(c, ["load_progress_busy"])
     row.ev.update(rejoinS=s, rejoinStack=stack(c), rejoinHost=side(host))
@@ -543,6 +553,12 @@ def row_client_drop_before_placement(row):
     row.check("rejoin_placement", bad, f"rejoined client on BuildNewBaseState after {s} s, no load_progress_busy")
     if not on:
         raise RuntimeError("the rejoined client never reached base placement")
+    # The host answers the join first and opens its join popup after that, so the client can be on its placement before
+    # the popup is up. Over the wait dialog the popup keeps the client's base from merging: wait until it was closed.
+    shown, ps = wait(host_popup_closed, POPUP_S)
+    row.ev["hostPopupS"] = ps
+    if not shown:
+        raise RuntimeError(f"the host's join popup did not show within {POPUP_S} s ({stack(host)})")
     place_base(c)
     naming = at_naming(c)
     row.ev["naming"] = naming

@@ -154,7 +154,7 @@ def start_pvp_campaign(host, client, port, alien_player="client"):
     alien_player: 'client' (gamemode 2) or 'host' (gamemode 3).
 
     Returns gamemode.  Both machines land on the geoscape.
-    The alien-controlling player skips base placement (no_bases fix).
+    The alien-controlling player gets no base placement: it has no base of its own.
     Runs start_pvp_campaign_steps to its end.
     """
     steps = start_pvp_campaign_steps(host, client, port, alien_player)
@@ -206,8 +206,8 @@ def start_pvp_campaign_steps(host, client, port, alien_player="client"):
 
     session.start_campaign_via_button(host)
 
-    # gamemode 2: host=XCOM (places base), client=Alien (no_bases)
-    # gamemode 3: host=Alien (no_bases), client=XCOM (places base)
+    # gamemode 2: host=XCOM (places base), client=Alien (no base)
+    # gamemode 3: host=Alien (no base), client=XCOM (places base)
     xcom_gc = host if alien_player == "client" else client
     alien_gc = client if alien_player == "client" else host
 
@@ -226,7 +226,7 @@ def start_pvp_campaign_steps(host, client, port, alien_player="client"):
                             "lon": 0.706, "lat": -0.507,
                             "name": "XcomBase"})
     else:
-        # Can't place base (no_bases). Fall through to session-up.
+        # No base placement on this machine. Fall through to session-up.
         pass
     yield "named"
 
@@ -238,7 +238,7 @@ def start_pvp_campaign_steps(host, client, port, alien_player="client"):
     time.sleep(2)
     if _has(alien_gc if alien_player == "client" else host, "BuildNewBaseState"):
         print(f"WARNING: {alien_player} (alien player) was prompted to place "
-              f"a base (no_bases not set)")
+              f"a base")
 
     for gc in (host, client):
         # Session is up when the player sees the geoscape globe with

@@ -67,12 +67,11 @@ REFUSED = "alien player command refused"
 FINAL_REFUSED = "final mission request refused"
 RESYNC_LINE = "resync requested"
 WAIT_PLAYERS = 62  # the host's "waiting for players" dialog
-HOST_SAVE_WAIT = 54  # the host's "Saving..." dialog
 COMMAND_FAILED = 556  # the window that tells a player the host refused its command
 
 UFO = dict(type="STR_SMALL_SCOUT", mission="STR_ALIEN_RESEARCH", region="STR_NORTH_AMERICA", race="STR_SECTOID",
            trajectory="P0", state="flying", speed=1, detected=False)
-UFO_LON_OFF = 0.5  # radians of longitude from the X-COM base: outside every radar of the starting base
+UFO_LON_OFF = 0.6  # radians of longitude from the X-COM base: 1796 nmi, past its small radar's 1695 (0.5 is 1499, inside it)
 SITE = dict(mission="STR_ALIEN_TERROR", deployment="STR_TERROR_MISSION", race="STR_SECTOID", hours=240, detected=False)
 ALIEN_BASE_RACE = "STR_SECTOID"
 ALIEN_BASE_LON_OFF = (1.0, -1.0)
@@ -699,20 +698,14 @@ class Run:
             os.remove(path)
         ev["coopSessionS"] = session.wait_coop_session(h)
         funds = h.cmd({"cmd": "pvp_funds_shown"}).get("funds", geo_state(h).get("funds"))
-        t0, saw54 = time.time(), False
+        t0 = time.time()
         h.ok({"cmd": "save_game_ui", "type": "quick"})
         while time.time() - t0 < SAVE_S and not os.path.exists(path):
-            if h.cmd({"cmd": "coop_dialog_info"}).get("code") == HOST_SAVE_WAIT:
-                saw54 = True
             time.sleep(0.05)
         written = os.path.exists(path)
         bad = []
         if not written:
             bad.append(f"the quick save was not written within {SAVE_S} s (host {stack(h)})")
-            if h.cmd({"cmd": "coop_dialog_info"}).get("code") == HOST_SAVE_WAIT:
-                h.cmd({"cmd": "coop_dialog_back"})
-        if saw54:
-            bad.append("the host showed its Saving... dialog (CoopState 54)")
         to_geoscape(h)
         if written:
             time.sleep(0.2)

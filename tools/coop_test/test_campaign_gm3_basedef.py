@@ -263,7 +263,7 @@ def check_start(host, client, a, ev, ctx):
         ctx["blocked"] = "both machines never reached the battlescape (defence_start)"
 
 
-def check_seats(host, client, client0, a, ev, ctx):
+def check_seats(host, client, client0, ev, ctx):
     hcen, ccen = census(host), census(client)
     ctx["hash"] = attempt(lambda: session.assert_hash_clean(host, client, full=True, what="before the kills"), "EQUAL")
     ev.update(census={"host": hcen, "client": ccen}, hash=ctx["hash"][1])
@@ -373,7 +373,7 @@ def run_row(host, client, host0, client0, ev):
     if ctx["blocked"]:
         block(CELLS, ctx["blocked"])
         return
-    check_seats(host, client, client0, a, ev, ctx)
+    check_seats(host, client, client0, ev, ctx)
     check_end(host, client, client0, host0, ev, ctx)
     if ctx["blocked"]:
         block(CELLS[:-1], ctx["blocked"])

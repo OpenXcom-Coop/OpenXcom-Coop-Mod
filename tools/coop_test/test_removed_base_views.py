@@ -65,7 +65,7 @@ KEY_1, ZOOM_MIN, SYM_PLUS = 49, 3, 43
 W_LEAVE, W_POP = 5.0, 2.0
 DEL_SETTLE, RT_SETTLE, W_END, W_BACK = 3.0, 3.0, 15.0, 30.0
 W_VISIT, BOOT_S = 20.0, 60.0
-LOGN = ("[coop] removed base: ", "[coop] coopBase3 marker", "the host's own world", "[coop-session]", "coop-ui] push", "coop-ui] pop")
+LOGN = ("[coop] removed base: ", "[coop-session]", "coop-ui] push", "coop-ui] pop")
 ENDS = ("CutsceneState", "StatisticsState", "SlideshowState")
 WIN = {"build_facilities": "BuildFacilitiesState", "alien_containment": "ManageAlienContainmentState",
        "new_research": "NewResearchListState"}

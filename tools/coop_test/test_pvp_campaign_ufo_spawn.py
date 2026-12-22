@@ -130,9 +130,8 @@ def test_natural_ufo_spawn(fails, alien_player, expect_mode):
         print(f"    baseline UFOs: host={hufos0} client={cufos0}")
 
         # ---- advance time to let alien missions spawn ----
-        # Roll the month first (triggers determineAlienMissions for month 1).
-        # In gm3, no_bases blocked the initial month-0 mission generation.
-        # After the month rolls with our fix, missions should appear.
+        # Roll the month first (triggers determineAlienMissions for month 1), so new
+        # missions start inside the window in both modes.
         print("    rolling month to trigger mission generation...")
         mp0 = _geo(host).get("monthsPassed", -1)
         geo.slow_clock(host, client)

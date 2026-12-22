@@ -297,7 +297,7 @@ def row_host_tcp(x, results, walls):
         if rj["t68"] is None or rj["ack"] is None:
             raise Stop("tcp_rejoin failed: the resume is not reached")
         rc = F.resume_and_clear(h)
-        ev["resume"] = {"ok": rc.get("ok"), "click": rc["resume"].get("click"), "cancel": "cancel" in rc, "end": rc.get("end")}
+        ev["resume"] = {"ok": rc.get("ok"), "click": rc["resume"].get("click"), "end": rc.get("end")}
         ev["client2 geo s"] = geo = wait(lambda: top(x.c2) == "GeoscapeState", W_GEO)
         r.cell("tcp_resume", rc.get("ok") and geo is not None, "resume_and_clear ok %s; client2's top GeoscapeState "
                "within %.0f s: %s" % (rc.get("ok"), W_GEO, geo))

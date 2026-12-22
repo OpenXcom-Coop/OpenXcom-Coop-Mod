@@ -78,8 +78,8 @@ def main():
 
         session.start_campaign_via_button(host)
 
-        # Host places base (host=alien, no_bases -> skips via WAIT_PLAYERS)
-        # Client places base (client=XCOM)
+        # The host (alien) places no base: it waits in its dialog.
+        # The client (XCOM) places the first base.
         host.wait_for("host wait", lambda: _has(host, "CoopState") or _has(host, "GeoscapeState"), timeout=60)
         if _has(host, "CoopState"):
             # BEGIN should be visible; click it once client places base

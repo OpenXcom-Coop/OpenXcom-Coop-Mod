@@ -141,16 +141,10 @@ EVIDENCE.
   common                  0 new crash files; the host (and the client) alive; every placed file's sha256 unchanged;
                           every other file in the saves folder ends in _upgraded.sav, or is the resumed campaign's save,
                           the autosave after the resumed battle (_autogeo_.asav) or the host window's settings
-Without the fix: exit 2, 9/17 - FAIL alien_host_old_battle, alien_host_geo_file,
-alien_host_borrow_file, alien_host_start_file, alien_host_ironman_file, alien_host_refused, upgrade_summary,
-alien_host_loads. With it: 17/17. The resume cells need the upgraded Geoscape save and the one world where the host
-plays X-COM: without the upgrade they FAIL "no upgraded file"; with game mode 2's one-world switch off on the client,
-xcom_host_geo_resume FAILs (the client is not on one world and its world checksum differs); with it off on the host
-at the save, xcom_host_geo_save FAILs (saveSchema 2). The alien-host resume cells need the one world where the host
-plays the aliens: with game mode 3's one-world switch off on the new client, alien_host_geo_resume FAILs (the client
-is not on one world and is no replica) and alien_host_start_resume FAILs (the client is no replica after BEGIN).
-alien_host_battle_resume needs the upgraded alien-host mid-battle save: without the upgrade it FAILs "no upgraded
-file". 22/22 in all.
+Without the upgrade of the saves where the host plays the aliens, alien_host_old_battle, alien_host_geo_file,
+alien_host_borrow_file, alien_host_start_file, alien_host_ironman_file, alien_host_refused, upgrade_summary and
+alien_host_loads FAIL. The resume cells of both layouts load the upgraded saves: without the upgrade they FAIL
+"no upgraded file". 22 cells in all.
 
 One EVIDENCE line per row, one PASS / FAIL line per cell; every row runs after a failure. A boot miss prints ONE
 CAPTURE line and FAILs every cell "boot". ONE run is the result, no skip path; exit 0 only when every cell passes,

@@ -215,8 +215,7 @@ def start(host, client, boot, ev):
 
 def drive(host, client, ev, plan, name):
     """Place bases; answer every ListSaveState at once with `name`, counted per machine; dismiss a client 123
-    (counted; the client's "Saving..." 53 is never touched); BEGIN on the host's 60 / 62; done when both tops are
-    GeoscapeState with no stack change for QUIET_S."""
+    (counted); BEGIN on the host's 60 / 62; done when both tops are GeoscapeState with no stack change for QUIET_S."""
     t0, last = time.time(), time.time()
     rec = ev["drive"] = {"stacks": {"host": [], "client": []}, "lists": [], "coop": [], "actions": []}
     placed = {w: not plan[w] for w in ("host", "client")}
