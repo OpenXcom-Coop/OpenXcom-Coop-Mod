@@ -2458,8 +2458,8 @@ void GeoscapeState::time5Seconds()
 	}
 	if (_game->getSavedGame()->getEnding() == END_LOSE)
 	{
-		// coop: one lose cutscene per machine. A popup the alien player is not shown does not stop the walk, so the
-		// later steps of the same frame come back here.
+		// coop: one lose cutscene per machine. Pushing it does not stop the walk, so the later steps of the same
+		// frame come back here.
 		if (_game->getCoopMod()->getCoopStatic() && _coopLossCutscenePushed)
 			return;
 		_coopLossCutscenePushed = true;
@@ -5274,8 +5274,8 @@ int GeoscapeState::coopDropQueuedPopupsHolding(const std::vector<Target*>& doome
 namespace
 {
 // The windows the alien player's machine shows on one world: UFO and mission sightings, the monthly report, saves,
-// the ending, and the two battle starts. X-COM's other notices (a lost base, a found alien base, arrivals, events,
-// craft messages) are not shown there.
+// the ending, and the two battle starts. X-COM's other notices (a found alien base, arrivals, events, craft messages)
+// are not shown there. The window of an X-COM base its forces destroyed is its own (popup's forAlienSide).
 bool alienSidePopupShown(Game* game, State* state)
 {
 	if (SeparateEcon::showsHostNotices(game))
@@ -5293,11 +5293,12 @@ bool alienSidePopupShown(Game* game, State* state)
  * (this prevents popups from overlapping)
  * and pauses the game timer respectively.
  * @param state Pointer to popup state.
+ * @param forAlienSide coop: the alien player of a PvP campaign sees it too.
  */
-void GeoscapeState::popup(State *state)
+void GeoscapeState::popup(State *state, bool forAlienSide)
 {
 	// coop: the alien player on one world sees only its own windows; X-COM's notices go to the X-COM player
-	if (!alienSidePopupShown(_game, state))
+	if (!forAlienSide && !alienSidePopupShown(_game, state))
 	{
 		Log(LOG_INFO) << "[coop] alien side: " << typeid(*state).name() << " not shown";
 		delete state;
@@ -6846,6 +6847,9 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
  * once (its owner's replica gets base_destroyed and shows the loss), so the loss
  * never waits for the host to click OK; the host gets the same notice a replica
  * shows. Everyone else gets the vanilla dialog, which removes the base on OK.
+ * A host that plays the aliens owns no base, so it takes the first way: it is told
+ * that its forces destroyed the base, and the ending after X-COM's last one opens
+ * when it closes that window.
  */
 void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 {
@@ -6856,11 +6860,22 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 		destroyed->removeBase();
 		delete destroyed;
 		const RuleInterface* itf = _game->getMod()->getInterface("geoscape");
+		SavedGame* save = _game->getSavedGame();
+		const bool alienHere = save->pvpOneWorldAlienHere();
 		popup(new ErrorMessageState(
-			tr(missiles ? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
-				: "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE").arg(baseName),
+			tr(SharedEcon::baseDestroyedText(_game, missiles)).arg(baseName),
 			_palette, itf->getElement("genericWindow")->color, "BACK01.SCR",
-			itf->getElement("palette")->color));
+			itf->getElement("palette")->color), alienHere);
+		if (alienHere && save->getBases()->empty())
+		{
+			// The loss check in time5Seconds() runs on the clock, and the clock stands while the X-COM player still has a
+			// window open. This player's ending depends on its own window only, so it is queued behind it here.
+			save->setEnding(END_LOSE);
+			_coopLossCutscenePushed = true;
+			if (save->isIronman())
+				popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
+			popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
+		}
 		return;
 	}
 	popup(new BaseDestroyedState(base, ufo, missiles, false));

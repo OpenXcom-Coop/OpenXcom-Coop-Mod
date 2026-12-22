@@ -190,8 +190,9 @@ public:
 	void time1MonthCoop();
 	/// Resets the timer to minimum speed.
 	void timerReset();
-	/// Displays a popup window.
-	void popup(State *state);
+	/// Displays a popup window. coop: @a forAlienSide also shows it to a PvP campaign's alien player, whose machine
+	/// otherwise shows only its own windows.
+	void popup(State *state, bool forAlienSide = false);
 	/// Gets the Geoscape globe.
 	Globe *getGlobe() const;
 	/// Gets the side panel: the 64 x 200 picture behind the toolbar and speed buttons.

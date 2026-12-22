@@ -14,6 +14,9 @@
 - PvP campaigns: both players now see the base defence screen, with the same
   shots and the same result. The X-COM player presses the buttons. Before, the
   alien player did not see it.
+- PvP campaigns: the alien player now gets a message when its forces destroy an
+  X-COM base with an attack on an undefended base or with missiles. Before, the
+  base disappeared from its globe without a message.
 - PvP campaigns saved with an older version are upgraded when the host loads
   them and confirms, and the original file is kept. A campaign that version 2.0.6
   or older saved in the middle of a battle while the host played the aliens is

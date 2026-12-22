@@ -2317,17 +2317,13 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 	auto* bases = save->getBases();
 	for (auto it = bases->begin(); it != bases->end(); ++it)
 		if (*it == base) { save->stopHuntingXcomCrafts(base); bases->erase(it); delete base; break; }
-	// coop: the alien player of a PvP campaign gets no notice for an X-COM base (its copy of the world still drops it)
-	if (!SeparateEcon::showsHostNotices(game))
-		return;
 	// Match the host's wording: an alien MISSILE strike reads differently from an
-	// undefended base being overrun. (The base is erased immediately rather than when
+	// undefended base being overrun. The alien player of a PvP campaign is told too, in
+	// its own words. (The base is erased immediately rather than when
 	// the player dismisses a dialog, so that every machine drops the same base INDEX at
 	// the same moment - baseId is the protocol's routing key - which is why this is a
 	// message rather than the full BaseDestroyedState dialog.)
-	const std::string msgKey = payload.get("missiles", false).asBool()
-		? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
-		: "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE";
+	const std::string msgKey = baseDestroyedText(game, payload.get("missiles", false).asBool());
 	auto* itf = game->getMod()->getInterface("geoscape");
 	ErrorMessageState* notice = new ErrorMessageState(
 		game->getLanguage()->getString(msgKey).arg(name),
@@ -6121,10 +6117,18 @@ void update(Game* game)
 	}
 }
 
+std::string baseDestroyedText(Game* game, bool missiles)
+{
+	if (!missiles)
+		return "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE";
+	return SeparateEcon::showsHostNotices(game) ? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
+		: "STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE";
+}
+
 bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
 {
 	if (!game || !game->getSavedGame() || connectionTCP::getServerOwner()
-		|| !game->getSavedGame()->pvpOneWorldAlienPeer())
+		|| !(game->getSavedGame()->pvpOneWorldAlienPeer() || game->getSavedGame()->pvpOneWorldAlienHere()))
 		return false;
 	update(game); // the results the host sent before this ending first, in wire order
 	if (!baseLossNoticeOpen(game))
