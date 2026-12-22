@@ -1238,7 +1238,7 @@ def row_alien_start_resume(x, ev):
 
 def battle_file_facts(path):
     """The upgraded mid-battle file's battle units {id: (faction, position, seat)}, the craft in the battle (base, type,
-    id, dest) and the mission site its destination names (id, coopMissionId; None unless exactly one site in battle
+    id, dest) and the mission site its destination names (id; None unless exactly one site in battle
     has that id)."""
     _h, b = read_save(path)
     units = {u.get("id"): (u.get("faction"), list(u.get("position") or []), u.get("coop"))
@@ -1248,7 +1248,7 @@ def battle_file_facts(path):
     dest = craft.get("dest") or {}
     sites = [s for s in b.get("missionSites") or [] if s.get("id") == dest.get("id") and s.get("inBattlescape") is True]
     return {"units": units, "craft": {"base": base, "type": craft.get("type"), "id": craft.get("id"), "dest": dest},
-            "site": {"id": sites[0].get("id"), "coopId": sites[0].get("coopMissionId")} if len(sites) == 1 else None}
+            "site": {"id": sites[0].get("id")} if len(sites) == 1 else None}
 
 
 def live_units(gc):
@@ -1273,9 +1273,9 @@ def craft_dest(gc, craft):
 
 
 def site_entries(gc, site):
-    """This machine's mission sites with the file's site id or its co-op id: (id, coopId, coop)."""
-    return [(m.get("id"), m.get("coopId"), m.get("coop")) for m in gc.cmd({"cmd": "geo_state"}).get("missionSites") or []
-            if m.get("id") == site["id"] or m.get("coopId") == site["coopId"]]
+    """This machine's mission sites with the file's site id: (id, coop)."""
+    return [(m.get("id"), m.get("coop")) for m in gc.cmd({"cmd": "geo_state"}).get("missionSites") or []
+            if m.get("id") == site["id"]]
 
 
 def row_alien_battle_resume(x, ev):
@@ -1325,8 +1325,8 @@ def row_alien_battle_resume(x, ev):
     ev["inBattle"] = {"hostCraft": hd, "clientCraft": cd, "hostSites": hs, "clientSites": cs}
     bad += [] if hd and hd["destKind"] == "site" and hd["destId"] == site["id"] else \
         [f"host {craft['type']}-{craft['id']} destination {hd} (want the site {site['id']})"]
-    bad += [] if hs == [(site["id"], site["coopId"], False)] else \
-        [f"host mission sites {hs} (want exactly the copied site {(site['id'], site['coopId'], False)})"]
+    bad += [] if hs == [(site["id"], False)] else \
+        [f"host mission sites {hs} (want exactly the copied site {(site['id'], False)})"]
     if bad:
         cell(name, False, "; ".join(bad))
         return
@@ -1370,7 +1370,7 @@ def row_alien_battle_resume(x, ev):
     cell(name, not bad, "; ".join(bad) or
          f"{up}: both in the battle {in_s} s after RESUME (host RESUME pressed {ev['press'].get('ok')}); units "
          f"{sorted(want)} at the file's positions and seats on both (X-COM seat 1, aliens seat 0); the host's "
-         f"{craft['type']}-{craft['id']} heads for the copied site {site['id']} (co-op id {site['coopId']}); after the "
+         f"{craft['type']}-{craft['id']} heads for the copied site {site['id']}; after the "
          f"kills, '{a['hostDebrief']['title']}' and both OKs both on the Geoscape (host {hgeo_s} s), the site gone from "
          f"both ({gone_s} s)")
 

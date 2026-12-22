@@ -20,8 +20,7 @@ never reached FAILs each of its cells "blocked: <why>"):
      of each machine before the hash), keeps_target-dest (every sample of the host AND the client: SKY's destKind
      "site", destId == SITE), keeps_target-site (every sample of each machine: exactly one site with id SITE),
      keeps_target-common (desyncSeen false on both, 0 new crash files since the confirm, hash_now full EQUAL).
-     The site's id is its identity on both machines; each site's coopId is EVIDENCE (the client's copy carries its
-     own until it adopts the host's world at the battle start).
+     The site's id is its identity on both machines.
   mission_ending: the battle ends as the mission's. Host G2F.kill_all faction 1; while the host has no DebriefingState:
      client END TURN + BES.close_host_nextturn(host). mission_ending-end (the host's DebriefingState <= 60 s,
      displayOnly false; the client's display-only one <= 20 s), mission_ending-title (host title == TITLE_WIN, client ==
@@ -177,20 +176,14 @@ def sample(gc, xb_name, sky, t_c):
             craft = next((c for c in b.get("crafts", []) if c.get("type") == sky["type"] and c.get("id") == sky["id"]), craft)
     return {"t": round(time.time() - t_c, 2), "present": craft is not None, "destKind": craft and craft.get("destKind"),
             "destId": craft and craft.get("destId"), "status": craft and craft.get("status"),
-            "sites": [{"id": m.get("id"), "coopId": m.get("coopId")} for m in g.get("missionSites", []) if not m.get("coop")]}
-
-
-def site_coop_id(gc, site_id):
-    """The coopId of the world's mission site `site_id` (coop false) on this machine, or None."""
-    return next((m.get("coopId") for m in gc.ok({"cmd": "geo_state"}).get("missionSites", [])
-                 if not m.get("coop") and m.get("id") == site_id), None)
+            "sites": [{"id": m.get("id")} for m in g.get("missionSites", []) if not m.get("coop")]}
 
 
 def row_keeps_target(host, client, xb, client0, ev, ctx):
     names = ["keeps_target-entry", "keeps_target-dest", "keeps_target-site", "keeps_target-common"]
     sky = client0["sky"]
     site = ev.get("siteHost")
-    ev.update(site=site, coopIdAtStart={"host": site_coop_id(host, site), "client": site_coop_id(client, site)})
+    ev.update(site=site)
     crash0 = crash_set()
     cur_h, cur_c = G3B.log_mark(host), G3B.log_mark(client)
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
@@ -256,7 +249,6 @@ def row_keeps_target(host, client, xb, client0, ev, ctx):
                 seq[nm].append([m["destKind"], 0])
             seq[nm][-1][1] += 1
     ev.update(samples={k: len(v) for k, v in mon.items()}, destKindSeq=seq, pvpLines=pvp,
-              coopIdSeq={k: [[x["coopId"] for x in m["sites"] if x["id"] == site] for m in v] for k, v in mon.items()},
               siteCounts={k: sorted({len(m["sites"]) for m in v}) for k, v in mon.items()},
               first={k: v[0] if v else None for k, v in mon.items()}, last={k: v[-1] if v else None for k, v in mon.items()},
               turn=[bh.get("turn"), bc.get("turn")], mapFingerprint=[bh.get("mapFingerprint"), bc.get("mapFingerprint")])
