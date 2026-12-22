@@ -110,6 +110,7 @@
 #include "../Battlescape/Camera.h"
 #include "../Battlescape/Explosion.h" // display_rules constants HIT_FRAMES
 #include "../Battlescape/WarningMessage.h" // inventory_view lineText / lineVisible
+#include "../Interface/Bar.h" // (test-only): battle_script_values
 #include "../Interface/Cursor.h" // (test-only): battle_state cursorVisible
 #include "../Interface/FpsCounter.h" // (test-only): cursor_colours
 #include "../Engine/Palette.h" // (test-only): cursor_colours
@@ -8966,6 +8967,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
+	if (executeBattleScriptValues(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -13912,6 +13915,91 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 		resp["monthsPassed"] = save->getMonthsPassed();
 		resp["funds"] = Json::Value::Int64(save->getFunds());
 	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * battle_script_values, read-only: the battle values that only mod scripts change during a battle, as this machine holds
+ * them. Same C1061 reason as the dispatchers above.
+ *  units  id -> stats (the 12 maximum stats in UnitStats field order), moveType, moveCost (base, fly, climb, normal, each
+ *         as time then energy), armorMax (per side), noIndicators.
+ *  items  id -> type, invCost (the inventory move cost percent as the item's saved record holds it; a record without one
+ *         means the item type's own percent).
+ *  battle alienItemLevel, reinfItemLevel.
+ *  bars   the bars of the top screen in the order they were added to it, each as [maximum, value]. The battle screen's are
+ *         time units, energy, health, morale and mana.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeBattleScriptValues(const std::string& cmd, const Json::Value& /*req*/, Json::Value& resp)
+{
+	if (cmd != "battle_script_values")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	if (!battle)
+	{
+		resp["error"] = "no battle";
+		return true;
+	}
+	Json::Value units(Json::objectValue);
+	for (const BattleUnit* unit : *battle->getUnits())
+	{
+		Json::Value u(Json::objectValue);
+		Json::Value stats(Json::arrayValue);
+		const UnitStats* base = unit->getBaseStats();
+		UnitStats::fieldLoop([&](UnitStats::Ptr stat) { stats.append((int)(base->*stat)); });
+		u["stats"] = stats;
+		u["moveType"] = (int)unit->getMovementType();
+		Json::Value moveCost(Json::arrayValue);
+		for (const ArmorMoveCost& cost : { unit->getMoveCostBase(), unit->getMoveCostBaseFly(), unit->getMoveCostBaseClimb(),
+			unit->getMoveCostBaseNormal() })
+		{
+			moveCost.append(cost.TimePercent);
+			moveCost.append(cost.EnergyPercent);
+		}
+		u["moveCost"] = moveCost;
+		Json::Value armorMax(Json::arrayValue);
+		for (int side = 0; side < (int)SIDE_MAX; ++side)
+			armorMax.append(unit->getMaxArmor((UnitSide)side));
+		u["armorMax"] = armorMax;
+		u["noIndicators"] = !unit->indicatorsAreEnabled();
+		units[std::to_string(unit->getId())] = u;
+	}
+	resp["units"] = units;
+
+	Json::Value items(Json::objectValue);
+	for (const BattleItem* item : *battle->getItems())
+	{
+		YAML::YamlRootNodeWriter writer;
+		item->save(writer.toBase(), _game->getMod()->getScriptGlobal());
+		YAML::YamlRootNodeReader record(writer.emit(), "battle_script_values");
+		Json::Value i(Json::objectValue);
+		i["type"] = item->getRules()->getType();
+		i["invCost"] = record["inventoryMoveCost"]["basePercent"].readVal(item->getRules()->getInventoryMoveCostPercent());
+		items[std::to_string(item->getId())] = i;
+	}
+	resp["items"] = items;
+
+	resp["battle"]["alienItemLevel"] = battle->getAlienItemLevel();
+	resp["battle"]["reinfItemLevel"] = battle->getReinforcementsItemLevel();
+
+	Json::Value bars(Json::arrayValue);
+	const std::list<State*>& states = _game->getStates();
+	if (!states.empty())
+	{
+		for (Surface* surface : states.back()->getSurfaces())
+		{
+			if (const Bar* bar = dynamic_cast<Bar*>(surface))
+			{
+				Json::Value b(Json::arrayValue);
+				b.append(bar->getMax());
+				b.append(bar->getValue());
+				bars.append(b);
+			}
+		}
+	}
+	resp["bars"] = bars;
 	resp["ok"] = true;
 	return true;
 }

@@ -108,6 +108,8 @@ private:
 	bool executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// First base placement hook (site_watch). executeIntrospect13 tries it after the cursor drawing hook.
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
+	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;
