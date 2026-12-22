@@ -4554,12 +4554,6 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 					for (auto* u : *sg->getUfos())
 						if (u->getId() == id) { craft->setDestination(u); break; }
 				}
-				else if (dest.rfind("ufoCoop:", 0) == 0) // coop (TEST-ONLY): a coop mirror UFO by its coop id (a mirror's Target id is 0)
-				{
-					int coopId = std::atoi(dest.c_str() + 8);
-					for (auto* u : *sg->getUfos())
-						if (u->getCoop() && u->getCoopUfoId() == coopId) { craft->setDestination(u); break; }
-				}
 				else if (dest.rfind("alienBaseCoop:", 0) == 0) // coop (TEST-ONLY): a coop mirror alien base by its coop id
 				{
 					int coopId = std::atoi(dest.c_str() + 14);
@@ -9659,11 +9653,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base" | "save"} (default
+			// coop: {on: true, scope: "blob" | "base"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
 			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "save" ? 2 : scope == "upload" ? 3 : 0);
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
 			if (!on && cleared > 0)
 			{

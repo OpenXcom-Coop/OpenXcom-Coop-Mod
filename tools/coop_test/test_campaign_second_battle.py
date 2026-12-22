@@ -217,7 +217,7 @@ def cell_adopted2(host, client, ctx2):
     ctx2["adopt"] = {"waited": secs, "entry": {"worldAdopted": a0, "worldPushed": p0},
                      "client": {k: crec.get(k) for k in ("returnPending", "worldHeld", "worldAdopted",
                                                          "heldAppliesAtAdopt", "okDeferred")},
-                     "host": {k: hrec.get(k) for k in ("worldPushed", "worldPushBytes", "worldPushDeferredPasses")}}
+                     "host": {k: hrec.get(k) for k in ("worldPushed", "worldPushDeferredPasses")}}
     f = []
     if crec.get("worldAdopted") != 1:
         f.append(f"client battleEnd.worldAdopted={crec.get('worldAdopted')!r} after {secs}s (want 1: entry {a0} + one "

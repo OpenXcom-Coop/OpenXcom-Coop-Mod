@@ -312,9 +312,9 @@ private:
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
 	/// True only for the cooperative one-world SEPARATE campaign: per-player
 	/// wallets, private research profiles and named base ownership. PvP campaigns
-	/// (game mode 2/3) are stored with the Separate type too, but keep the
-	/// two-world rules, so every Separate-only rule must test this, never the
-	/// campaign type alone.
+	/// (game mode 2/3) are stored with the Separate type too, but keep one
+	/// wallet and global research, so every Separate-only rule must test this, never
+	/// the campaign type alone.
 	bool isSeparateCoopCampaign() const;
 	/// A Separate campaign on the host's one world: isSeparateCoopCampaign(), or a PvP campaign whose game mode plays
 	/// on one world. Ownership-by-name and single-world rules test this; the per-player economy tests isSeparateCoopCampaign().

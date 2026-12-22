@@ -264,8 +264,6 @@ public:
 	void setCoop(bool state);
 	int _coop_ufo_id = 0;
 	bool _playerShotDownUfo = false;
-	int lastPlayerUfoDamage = 0;
-	int originalCoopSpeed = 0;
 };
 
 }

@@ -210,8 +210,7 @@ void SaveGameState::think()
 		}
 
 		// Host-save authority: a coop client never writes save data to disk -
-		// the host save (with the embedded client world) is the single
-		// authority. Swallow the save silently; UI states were popped above.
+		// the host save is the single authority. Swallow the save silently; UI states were popped above.
 		if (!_game->getCoopMod()->localSavesAllowed())
 		{
 			// issue #81: a machine that may not write locally has nothing to

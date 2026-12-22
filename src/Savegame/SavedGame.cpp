@@ -1458,7 +1458,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	if (!git_sha.empty() && git_sha[0] == '.')
 		git_sha.erase(0, 1);
 	headerWriter.write("build", git_sha);
-	// Schema stamp: every save (the host .sav AND every embedded client blob, which
+	// Schema stamp: every save (the host .sav AND every in-memory world blob, which
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
 	// See src/Savegame/Upgrade/.
@@ -1738,7 +1738,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	if (!git_sha.empty() && git_sha[0] == '.')
 		git_sha.erase(0, 1);
 	headerWriter.write("build", git_sha);
-	// Schema stamp: every save (the host .sav AND every embedded client blob, which
+	// Schema stamp: every save (the host .sav AND every in-memory world blob, which
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
 	// See src/Savegame/Upgrade/.
@@ -2166,7 +2166,7 @@ std::string SavedGame::getSeparateFundsContextPlayer() const
 bool SavedGame::usesSeparatePrivateResearch() const
 {
 	// The single place that decides whether research is private. PvP (coop
-	// game modes 2 and 3) keeps its two worlds and the global list.
+	// game modes 2 and 3) keeps the global list.
 	if (!_coop || _campaignType != CoopCampaignType::Separate)
 		return false;
 	if (CoopSide::isPvpMode(CoopSide::gamemode(this)))

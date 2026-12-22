@@ -579,14 +579,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	if (state == 979)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Cannot connect to server.\nClick OK to return to the main menu.");
-		_game->getCoopMod()->disconnectTCP();
-		_btnBack->setVisible(true);
-	}
-
 	// coop: the host's battle streaming in (an accepted battle_offer) - think() shows the received share
 	if (state == COOP_DLG_BATTLE_DOWNLOAD)
 	{
@@ -1482,12 +1474,6 @@ void CoopState::previous(Action *)
 		}
 
 	}
-	// main menu
-	else if (global_state == 979)
-	{
-
-		_game->setState(new GoToMainMenuState(false));
-	}
 	// issue #93: "Server connection lost". The host is gone, so there is no
 	// session left to return to - and a client sitting in a co-op battle must not
 	// be handed a solo game to carry on with. OK is an acknowledgement, and the
@@ -1501,7 +1487,7 @@ void CoopState::previous(Action *)
 	// 440 / 444 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
 	// disconnectTCP() has already replaced the whole stack with GoToMainMenuState (issue #82), so that pop removed it and the dialog
 	// became the only state. Popping it here emptied the stack and Game::run crashed reading it. The only state leaves through
-	// GoToMainMenuState instead, as 979 and 21 do; every other dialog pops exactly as before.
+	// GoToMainMenuState instead, as 21 does; every other dialog pops exactly as before.
 	else if (_game->getStates().size() == 1 && _game->getStates().back() == this)
 	{
 		_game->setState(new GoToMainMenuState(false));
@@ -1915,8 +1901,8 @@ void coopMergeGuestContributions(Game* game, Craft* craft)
 			}
 
 			// Tag the merged copy's coopName with the owner's SEAT and its OWN soldier id (soldier->getId() is still the
-			// contributed id here, before setId below). The SEPARATE return reads the seat/id back out to match and
-			// apply the record to the owner's own soldier; the tag survives a disk resume (coopname is saved).
+			// contributed id here, before setId below). coopRemoveGuestMemorialCopies()
+			// finds a dead copy by this tag; the tag survives a disk resume (coopname is saved).
 			const int originId = soldier->getId();
 			soldier->setCoopNameTag("coop-origin:" + std::to_string(seat) + ":" + std::to_string(originId));
 			soldier->setId(lastId + 1);

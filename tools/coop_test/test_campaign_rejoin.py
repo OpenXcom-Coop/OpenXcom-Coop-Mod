@@ -53,10 +53,9 @@ KEY_SHARED, KEY_HOST_LEAVES, KEY_POPUP = "48597", "48598", "48599"
 BS, CS, MENU, PROFILE = "BattlescapeState", "CoopState", "MainMenuState", "Profile"
 OFFER, REFUSED = "rejoin battle_offer sent (battleId=", "offerResumedBattle() called outside a disk resume"
 GUARD, RELEASE = "offerRejoinBattle() called while the battle is not ", "restream adopted; released the client hold"
-RESTASH = "F3 battle resume: stashed geoscape-only coop_geoscape_return"
 SHARED_STREAM, CLIENT_ACTIVE = "[coop-shared] streaming authoritative world to client (", "CLIENT phase Active (battleId="
 RETRY = "[coop] load progress retry "
-NEEDLES = {"OFFER": OFFER, "REFUSED": REFUSED, "GUARD": GUARD, "RELEASE": RELEASE, "RESTASH": RESTASH, "SHARED_STREAM": SHARED_STREAM}
+NEEDLES = {"OFFER": OFFER, "REFUSED": REFUSED, "GUARD": GUARD, "RELEASE": RELEASE, "SHARED_STREAM": SHARED_STREAM}
 
 class Stop(Exception):
     """a WAIT timed out or a fixture precondition missed: the row ends here"""

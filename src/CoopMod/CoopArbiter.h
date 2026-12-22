@@ -708,7 +708,7 @@ bool coopTestHoldSaveReplyArmed();
 bool coopTestHoldSaveReplyHeld();
 
 /// coop: TEST-ONLY `hold_blob_ack` scope: 0 "blob", 1 "base"
-/// (also while a CoopState 50 is on this machine's stack), 2 "save". Set by the
+/// (also while a CoopState 50 is on this machine's stack). Set by the
 /// TestServer command only. Never called by game logic.
 /// coop: scope 3 "upload" (on the host, every world chunk while armed).
 void coopTestHoldBlobAckSetScope(int scope);

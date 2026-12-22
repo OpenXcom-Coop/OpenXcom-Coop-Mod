@@ -9019,8 +9019,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 {
 	// Both single-world campaigns repair here. Separate's wallets are views of
 	// the local player, so its funds and research terms are every player's
-	// profile (separateChecksumTerms), never this machine's own wallet. PvP keeps
-	// two worlds and is not a replica.
+	// profile (separateChecksumTerms), never this machine's own wallet.
 	if (!game || !game->getSavedGame() || !game->getCoopMod()
 		|| !game->getCoopMod()->isSharedReplica()) return;
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host

@@ -236,9 +236,9 @@ void coopDropMergedGuestVehicles(Game* game);
 
 /**
  * DebriefingState's tank credit, on the HOST of a co-op session - true for a SEPARATE
- * partner's tank (BattleUnit::getCoopGuestTank() not empty) that vanilla is about to recover: it is marked survived for
- * the debrief payload's guestTanks rows and the caller skips vanilla's store credit (the tank and its ammo), because
- * the tank goes home to the partner's world. False for every other unit (vanilla credits it). Body in connectionTCP.cpp.
+ * partner's tank (BattleUnit::getCoopGuestTank() not empty) that vanilla is about to recover: the caller skips
+ * vanilla's store credit (the tank and its ammo), because the tank is the partner's, not the host's. False for every
+ * other unit (vanilla credits it). Body in connectionTCP.cpp.
  */
 bool coopGuestTankRecovered(BattleUnit* unit);
 

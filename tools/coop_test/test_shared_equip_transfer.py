@@ -49,7 +49,7 @@ def _has(gc, n):
 
 # CoopState codes whose back/OK button tears the session down rather than just
 # popping the dialog (see CoopState::previous) - never click those.
-_TEARDOWN_CODES = {1, 3, 4, 15, 50, 52, 53, 88, 979}
+_TEARDOWN_CODES = {1, 3, 4, 15, 50, 52, 53, 88}
 
 
 def run_clock(host, client, seconds, until=None):

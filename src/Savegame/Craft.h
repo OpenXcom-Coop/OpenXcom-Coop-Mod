@@ -159,7 +159,6 @@ public:
 	std::string getStatus() const;
 	/// Sets the craft's status.
 	void setStatus(const std::string &status);
-	void setCoopStatus(const std::string& status);
 	/// Gets the craft's altitude.
 	std::string getAltitude() const;
 	/// Sets the craft's destination.
@@ -210,8 +209,6 @@ public:
 	int getFuel() const;
 	/// Sets the craft's amount of fuel.
 	void setFuel(int fuel);
-	// coop
-	void setFuelCoop(int fuel);
 	/// Gets the craft's percentage of fuel.
 	int getFuelPercentage() const;
 	/// Gets the craft's max amount of damage.
@@ -402,7 +399,7 @@ public:
 	bool coop = false;
 	int coop_total_vehicles = -1;
 	int coop_total_soldiers = -1;
-	/// coop: synced pre-localized geoscape status string for a peer's craft.
+	/// coop: the host's geoscape status string for this craft, adopted by setHostGeoStatus().
 	std::string _coopGeoStatus;
 	/// coop: a Separate replica shows the host's status string for this craft
 	/// (the replica holds no destination/dogfight/fuel simulation of its own).
@@ -415,12 +412,8 @@ public:
 	/// otherwise the locally-computed one. Shared by the UI and the test server
 	/// so host and client always render identical text.
 	std::string getDisplayStatus(Language* lang) const;
-	/// coop: sets the synced geoscape status string (peer craft only).
-	void setCoopGeoStatus(const std::string& status) { _coopGeoStatus = status; }
 	/// coop: adopts the host's status string on a Separate replica.
 	void setHostGeoStatus(const std::string& status) { _coopGeoStatus = status; _hostGeoStatus = true; }
-	/// coop: gets the synced geoscape status string (peer craft only).
-	const std::string& getCoopGeoStatus() const { return _coopGeoStatus; }
 
 };
 

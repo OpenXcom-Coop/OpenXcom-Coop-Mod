@@ -269,10 +269,9 @@ void Craft::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, c
 				}
 			}
 		}
-		// coop (issue #28): a client's out-craft may be heading to a shared/coop
-		// target (UFO or mission site) that is stripped from the client's own-world
-		// blob on serialize, so the typed lookup above finds nothing when the world
-		// is served back from the host save. Rather than silently drop the
+		// coop (issue #28): a craft of an older save may be heading to a partner's
+		// target (UFO or mission site) that the save does not hold, so the typed
+		// lookup above finds nothing. Rather than silently drop the
 		// destination - which leaves the craft OUT but PATROLLING, abandoning its
 		// mission - fall back to a waypoint at the destination's saved coordinates
 		// (Target::saveId persists lon/lat) so the craft keeps heading where it was
@@ -554,11 +553,6 @@ void Craft::setStatus(const std::string &status)
 		_status = status;
 	}
 
-}
-
-void Craft::setCoopStatus(const std::string& status)
-{
-	_status = status;
 }
 
 /**
@@ -894,11 +888,6 @@ void Craft::setFuel(int fuel)
 	{
 		_fuel = 0;
 	}
-}
-
-void Craft::setFuelCoop(int fuel)
-{
-	_fuel = fuel;
 }
 
 /**

@@ -909,7 +909,6 @@ class connectionTCP
 	int unitstatusToInt(UnitStatus status);
 	UnitStatus intToUnitstatus(int status);
 	int ufostatusToInt(Ufo::UfoStatus status);
-	Ufo::UfoStatus intToUfostatus(int status);
 	int ItemDamageRandomTypeToInt(ItemDamageRandomType type);
 	ItemDamageRandomType intToItemDamageRandomType(int type);
 	int ItemDamageTypeToInt(ItemDamageType type);
@@ -1149,8 +1148,6 @@ class connectionTCP
 	bool _coop_promotions = false;
 
 	int _hasHitUnit = -1;
-
-	bool openMultipleTargetsMenu = false;
 
 	// hotseat
 	static bool _isHotseatActive;

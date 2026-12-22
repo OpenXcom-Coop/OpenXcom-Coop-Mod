@@ -3403,7 +3403,6 @@ static Json::Value battleEndZeros()
 	r["campaign"] = false;            // client: the latch armed for a campaign (SHARED) ending
 	r["debriefCampaign"] = 0;         // either machine: the campaign debriefing flag was set
 	r["worldPushed"] = 0;             // host: the post-battle world push streamed
-	r["worldPushBytes"] = 0;          // host: the pushed blob's bytes
 	r["worldPushDeferredPasses"] = 0; // host: pump passes the push waited for a busy streamer
 	r["fenceDeferredPasses"] = 0;     // host: SharedEcon update passes that deferred queued commands
 	r["unassignWoundedIds"] = Json::Value(Json::arrayValue); // host: the unassign_wounded ids submitted at its OK
@@ -7603,7 +7602,7 @@ static bool coopTestHoldSaveReplyStash()
 
 // coop: TEST-ONLY hold_blob_ack
 // scope, either machine. 0 "blob": only while a battle-handshake blob is awaited; 1 "base": also while a CoopState 50
-// ("Synchronizing bases...") is on this machine's stack, so a base answer's chunk acks are held; 2 "save". Set by the test
+// ("Synchronizing bases...") is on this machine's stack, so a base answer's chunk acks are held. Set by the test
 // command; inert unless armed.
 // coop: 3 "upload": also, on the host, every world chunk while armed, so a partner's unasked upload parks after its
 // first chunk before a host save starts.
@@ -8201,77 +8200,28 @@ void coopTagGuestVehicleUnit(const Vehicle* v, BattleUnit* unit)
 	}
 }
 
-// ===== coop: the battle's end (the surviving tank returns to
-// the client's world; no lasting gift). coopGuestTanksScan() (coopHostBattleEnd, a real end)
-// lists the battle's partner tanks; coopGuestTankRecovered() is DebriefingState's tank credit (vanilla's own recovery
-// decision): a partner tank vanilla would put into the host's stores is marked survived and NOT credited
-// (nor its ammo); coopDebriefHostSend's guestTanks rows tell the partner which of its tanks were lost.
-// A gift never changes where a tank goes home. =====
-namespace
-{
-	struct CoopGuestTankRow
-	{
-		int unitId;
-		std::string type;
-		std::string tag;
-		bool survived;
-	};
-	// Main thread only: filled by coopGuestTanksScan() / coopGuestTankRecovered(), sent and cleared by coopDebriefHostSend().
-	std::vector<CoopGuestTankRow> g_coopGuestTankRows;
-}
-
-// "coop-guest-tank:<seat>:<host base coop id>:<craft id>:<craft type>" (the type is the rest of the string).
-static bool coopParseGuestTankTag(const std::string& tag, int& seat, int& baseId, int& craftId, std::string& craftType)
-{
-	static const std::string prefix = "coop-guest-tank:";
-	if (tag.compare(0, prefix.size(), prefix) != 0)
-		return false;
-	size_t p = prefix.size();
-	int v[3] = { -1, -1, -1 };
-	for (int i = 0; i < 3; ++i)
-	{
-		const size_t c = tag.find(':', p);
-		if (c == std::string::npos)
-			return false;
-		v[i] = std::atoi(tag.substr(p, c - p).c_str());
-		p = c + 1;
-	}
-	seat = v[0];
-	baseId = v[1];
-	craftId = v[2];
-	craftType = tag.substr(p);
-	return seat >= 0 && !craftType.empty();
-}
-
+// ===== coop: a partner's tank at the battle's end. coopGuestTanksScan() (coopHostBattleEnd, a real end) logs how many
+// partner tanks the battle has; coopGuestTankRecovered() is DebriefingState's tank credit (vanilla's own recovery
+// decision): a partner tank vanilla would put into the host's stores is NOT credited (nor its ammo).
+// A gift never changes whose tank it is. =====
 static void coopGuestTanksScan(SavedBattleGame* save)
 {
-	g_coopGuestTankRows.clear();
 	if (!save)
 		return;
+	int tanks = 0;
 	for (BattleUnit* u : *save->getUnits())
 	{
 		if (u && !u->getCoopGuestTank().empty())
-			g_coopGuestTankRows.push_back(CoopGuestTankRow{ u->getId(), u->getType(), u->getCoopGuestTank(), false });
+			++tanks;
 	}
-	if (!g_coopGuestTankRows.empty())
-		Log(LOG_INFO) << "[coop-guest-tank] host: battle end - " << g_coopGuestTankRows.size() << " partner tank(s) in the battle";
+	if (tanks > 0)
+		Log(LOG_INFO) << "[coop-guest-tank] host: battle end - " << tanks << " partner tank(s) in the battle";
 }
 
 bool coopGuestTankRecovered(BattleUnit* unit)
 {
 	if (!unit || unit->getCoopGuestTank().empty() || !connectionTCP::getCoopStatic() || !connectionTCP::getServerOwner())
 		return false;
-	bool found = false;
-	for (CoopGuestTankRow& r : g_coopGuestTankRows)
-	{
-		if (r.unitId == unit->getId())
-		{
-			r.survived = true;
-			found = true;
-		}
-	}
-	if (!found)
-		g_coopGuestTankRows.push_back(CoopGuestTankRow{ unit->getId(), unit->getType(), unit->getCoopGuestTank(), true });
 	Log(LOG_INFO) << "[coop-guest-tank] host: partner tank unit " << unit->getId() << " survived - not credited to the host's "
 		"stores (" << unit->getCoopGuestTank() << ")";
 	return true;
@@ -20326,7 +20276,7 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 		return;
 	}
 
-	// the partner tanks of this battle, for the debrief's guestTanks rows (coopDebriefHostSend).
+	// the partner tanks of this battle, for the log.
 	coopGuestTanksScan(save);
 
 	// 3. vanilla's own tally (stock data writes nothing).
@@ -20706,8 +20656,8 @@ bool connectionTCP::coopDebriefClientFinish(DebriefingState* db)
 }
 
 // the host tags every merged guest copy's coopName
-// "coop-origin:<ownerSeat>:<ownerId>" (CoopState.cpp's coopMergeGuestContributions). The SEPARATE payload sent at the end of DebriefingState::init reads the
-// seat and the owner's own id back out of it; the return matches the owner's soldier by that id. Serializing a guest
+// "coop-origin:<ownerSeat>:<ownerId>" (CoopState.cpp's coopMergeGuestContributions). coopRemoveGuestMemorialCopies()
+// finds a dead copy by this tag and logs the seat and the owner's own id. Serializing a guest
 // soldier for the wire is coopSerializeGuestSoldier (defined beside the census below; the same Soldier::save() YAML).
 static bool coopParseOriginTag(const std::string& tag, int& seat, int& id)
 {
@@ -20763,30 +20713,6 @@ static std::string coopSerializeCommendedRecord(Game* game, Soldier* soldier)
 		++i;
 	}
 	return marked ? SaveUpgrade::yamlutil::emitNode(tree->rootref()) : yaml;
-}
-
-// an id no soldier of @a save holds, from
-// the world's own counter (SavedGame::getId, vanilla's genSoldier source), skipping any id a living, travelling or dead
-// soldier already has (a merged copy's battle id, lastId + 1, never advanced the counter). For a soldier that changes
-// worlds after a SEPARATE battle (a kept copy on the host, a received soldier on the partner).
-static int coopFreshSoldierId(SavedGame* save)
-{
-	for (;;)
-	{
-		const int id = save->getId("STR_SOLDIER");
-		bool used = false;
-		for (auto* base : *save->getBases())
-		{
-			for (auto* s : *base->getSoldiers())
-				used = used || s->getId() == id;
-			for (auto* t : *base->getTransfers())
-				used = used || (t->getSoldier() && t->getSoldier()->getId() == id);
-		}
-		for (auto* s : *save->getDeadSoldiers())
-			used = used || s->getId() == id;
-		if (!used)
-			return id;
-	}
 }
 
 // The host's page-2 name site (DebriefingState :1587) records each row's raw name,
@@ -20860,8 +20786,7 @@ bool connectionTCP::coopPromotionRows(TextList* list)
 	return true;
 }
 
-static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std::string& copyYaml, int hostMissionId,
-	int newMissionId);
+static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std::string& copyYaml);
 static Soldier* coopBuildSoldierFromYaml(Game* game, SavedGame* save, const std::string& yaml);
 
 // The HOST of a one-world Separate campaign, from DebriefingState::init once the battle is
@@ -20945,7 +20870,7 @@ void connectionTCP::coopSeparateBattleEndRoster(DebriefingState* db)
 			return nullptr;
 		}
 		Soldier* fresh = coopBuildSoldierFromYaml(_game, sg, coopOverlayGuestRecord(coopSerializeSoldierRecord(_game, own),
-			coopSerializeCommendedRecord(_game, copy), -1, -1));
+			coopSerializeCommendedRecord(_game, copy)));
 		if (!fresh || (fresh->getDeath() != nullptr) != dead)
 		{
 			Log(LOG_ERROR) << "[coop-roster] Separate: the battle copy's record could not be given to soldier "
@@ -21042,14 +20967,12 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 	SavedGame* sg = _game->getSavedGame();
 	if (!sg)
 		return;
-	// A one-world campaign (SHARED or Separate)
-	// sends the world-bearing payload (mode "shared" + the world push); a PvP campaign sends a
-	// record-bearing payload (mode "separate" + guests[]). A skirmish leaves the send untouched.
+	// Every campaign (SHARED, Separate or PvP) is one world on the host, so it sends the world-bearing
+	// payload (mode "shared" + the world push). A skirmish leaves the send untouched.
 	const bool campaign = sg->getMonthsPassed() != -1;
 	// coop: a battle the host runs while it plays the aliens on one world is the X-COM player's: that player's machine
 	// works the debriefing's page 3 and the screens after it
 	const bool xcomPage3 = campaign && sg->pvpOneWorldAlienHere();
-	const bool separate = campaign && !isSharedCampaign() && !isSeparateCampaign();
 	const Json::Value rec = CoopDelta::battleEndRecord();
 	if ((!held && rec.get("emitted", 0).asInt() != 1) || rec.get("resultSent", 0).asInt() != 0)
 		return;
@@ -21144,143 +21067,8 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 		recovered.append(e);
 	}
 	debrief["recovered"] = recovered;
-	// The payload's `mode` field. SHARED carries the world;
-	// SEPARATE / PvP carry the guests' record.
-	debrief["mode"] = !campaign ? "skirmish" : (separate ? "separate" : "shared"); // coop
-	if (separate)
-	{
-		// every merged guest copy in the host's
-		// bases (coopName tagged "coop-origin:<seat>:<id>", seat != the host's). originId is the owner's own soldier id;
-		// the return matches by it. The memorial's
-		// tagged copies too (dead:true - this battle's KIA/MIA, moved there by prepareDebriefing's killSoldier; the YAML
-		// carries the death), every row with its host-world id (hostSoldierId, the mission's injuryList key), and this
-		// mission's statistics record (pushed into the host world at DebriefingState :608) for the owner's world.
-		const int hostSeat = local;
-		Json::Value guests(Json::arrayValue);
-		auto addGuest = [&](Soldier* s, bool dead) {
-			int gseat = -1, gid = -1;
-			if (!coopParseOriginTag(s->getCoopName(), gseat, gid) || gseat == hostSeat)
-				return;
-			Json::Value g(Json::objectValue);
-			g["originId"] = gid;
-			g["ownerSeat"] = gseat;
-			g["rawName"] = s->getName();
-			g["dead"] = dead;
-			g["hostSoldierId"] = s->getId();
-			g["soldierYaml"] = coopSerializeSoldierRecord(_game, s); // diaries forced on
-			// A living copy given during the battle (coopApplyGift wrote
-			// the receiver into its owner) - its origin seat removes its own soldier at the return.
-			if (!dead && s->getOwnerPlayerId() != gseat && s->getOwnerPlayerId() >= 0 && s->getOwnerPlayerId() <= 3)
-				g["giftedTo"] = s->getOwnerPlayerId();
-			guests.append(g);
-		};
-		for (auto* base : *sg->getBases())
-		{
-			for (auto* s : *base->getSoldiers())
-				addGuest(s, false);
-		}
-		for (auto* s : *sg->getDeadSoldiers())
-			addGuest(s, true);
-		// A
-		// soldier given during this battle belongs to its receiver afterwards. coopApplyGift wrote the receiver into the
-		// soldier's owner, and GeoscapeState's post-battle cleanup sets coop = owner, keeps a soldier of the host's seat and
-		// deletes one of a partner seat (coopBase -1). (a) A living copy the host's seat owns now (giftedTo above) is adopted:
-		// no origin tag, no guest craft seat, an id from this world's counter, its injury entry of this mission re-keyed.
-		// (b) A living soldier a partner seat owns that is not that seat's own copy - exactly what the cleanup deletes
-		// beyond the copies whose records go home - goes to that seat as a giftsIn row: its record and its station (this
-		// base's co-op id, its craft). (c) A soldier who died after being given stays in the giver's memorial: a dead
-		// untagged soldier a partner seat owns (a host soldier) is the host's again.
-		Json::Value giftsIn(Json::arrayValue);
-		for (auto* base : *sg->getBases())
-		{
-			for (auto* s : *base->getSoldiers())
-			{
-				int oseat = -1, oid = -1;
-				const bool isCopy = coopParseOriginTag(s->getCoopName(), oseat, oid) && oseat != hostSeat;
-				const int owner = s->getOwnerPlayerId();
-				if (isCopy && owner == hostSeat)
-				{
-					const int oldId = s->getId();
-					s->setCoopNameTag(s->getName());
-					s->setCoopCraft(-1);
-					s->setCoopCraftType("");
-					s->setId(coopFreshSoldierId(sg));
-					if (db->_missionStatistics)
-					{
-						std::map<int, int>& injuries = db->_missionStatistics->injuryList;
-						auto inj = injuries.find(oldId);
-						if (inj != injuries.end())
-						{
-							const int days = inj->second;
-							injuries.erase(inj);
-							injuries[s->getId()] = days;
-						}
-					}
-					Log(LOG_INFO) << "[coop-gift] host: SEPARATE gift kept - soldier '" << s->getName() << "' (seat " << oseat
-						<< ", owner's id " << oid << ") is the host's now, id " << oldId << " -> " << s->getId();
-					continue;
-				}
-				if (owner < 1 || owner > 3 || owner == hostSeat || (isCopy && owner == oseat) || s->getCoopBase() != -1)
-					continue;
-				Json::Value r(Json::objectValue);
-				r["ownerSeat"] = owner;
-				r["fromSeat"] = isCopy ? oseat : hostSeat;
-				r["rawName"] = s->getName();
-				r["hostSoldierId"] = s->getId();
-				r["stationBaseId"] = base->_coop_base_id;
-				r["craftId"] = s->getCraft() ? s->getCraft()->getId() : -1;
-				r["craftType"] = s->getCraft() ? s->getCraft()->getRules()->getType() : std::string();
-				r["soldierYaml"] = coopSerializeSoldierRecord(_game, s);
-				giftsIn.append(r);
-				Log(LOG_INFO) << "[coop-gift] host: SEPARATE gift sent - soldier '" << s->getName() << "' id " << s->getId()
-					<< " goes to seat " << owner << " (a guest at base " << base->_coop_base_id << ")";
-			}
-		}
-		for (auto* s : *sg->getDeadSoldiers())
-		{
-			int oseat = -1, oid = -1;
-			const int owner = s->getOwnerPlayerId();
-			if (!coopParseOriginTag(s->getCoopName(), oseat, oid) && owner >= 1 && owner <= 3 && owner != hostSeat)
-			{
-				s->setOwnerPlayerId(999);
-				s->setCoop(0);
-			}
-		}
-		debrief["giftsIn"] = giftsIn;
-		debrief["guests"] = guests;
-		// every partner tank of this battle - its owner seat, the host base / craft it was
-		// parked on, its type and whether it was lost (vanilla did not recover it: destroyed, or left behind on an abort).
-		Json::Value guestTanks(Json::arrayValue);
-		for (const CoopGuestTankRow& r : g_coopGuestTankRows)
-		{
-			int tseat = -1, tbase = -1, tcraft = -1;
-			std::string tcraftType;
-			if (!coopParseGuestTankTag(r.tag, tseat, tbase, tcraft, tcraftType))
-				continue;
-			Json::Value t(Json::objectValue);
-			t["ownerSeat"] = tseat;
-			t["baseId"] = tbase;
-			t["craftId"] = tcraft;
-			t["craftType"] = tcraftType;
-			t["type"] = r.type;
-			t["unitId"] = r.unitId;
-			t["lost"] = !r.survived;
-			guestTanks.append(t);
-		}
-		debrief["guestTanks"] = guestTanks;
-		CoopDelta::battleEndRecordSet("guestTanks", guestTanks);
-		g_coopGuestTankRows.clear();
-		if (db->_missionStatistics)
-		{
-			YAML::YamlRootNodeWriter mw;
-			mw.setAsMap();
-			db->_missionStatistics->save(mw["mission"]);
-			Json::Value mission(Json::objectValue);
-			mission["hostId"] = db->_missionStatistics->id;
-			mission["statisticsYaml"] = mw.emit().yaml;
-			debrief["mission"] = mission;
-		}
-	}
+	// The payload's `mode` field. "shared" (every campaign): the host's world follows.
+	debrief["mode"] = campaign ? "shared" : "skirmish"; // coop
 
 	if (campaign)
 	{
@@ -31494,23 +31282,9 @@ static void coopCopyRecordNode(ryml::NodeRef dstParent, ryml::ConstNodeRef src)
 // "{soldier: {...}}" YAML. Everything else (id, armor, nationality, coopname, initialStats) stays the owner's. No
 // vanilla setters; loading a fresh Soldier from this applies the record.
 // the keys gain `diary` (with the host's
-// commendations) and `death` (a dead row). The copy's diary is the owner's own diary as contributed plus this
-// battle's entries, which name the host's mission id: each entry past the owner's own counts equal to @a hostMissionId
-// gets @a newMissionId (missionIdList; killList's mission, its turn += (new - host) * 300 keeping makeTurnUnique's
-// turn + mission * 300). The owner's earlier entries keep their own-world ids even when one equals the host's.
-static long long coopYamlScalarInt(ryml::csubstr v, long long def)
-{
-	try
-	{
-		return v.len ? std::stoll(std::string(v.str, v.len)) : def;
-	}
-	catch (...)
-	{
-		return def;
-	}
-}
-static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std::string& copyYaml, int hostMissionId,
-	int newMissionId)
+// commendations) and `death` (a dead row). The copy's diary is the owner's own diary plus this battle's entries;
+// both are in one world, so its mission ids stay as they are.
+static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std::string& copyYaml)
 {
 	static const char* const kKeys[] = { "name", "currentStats", "rank", "missions", "kills", "stuns",
 		"recovery", "manaMissing", "healthMissing", "improvement", "psiStrImprovement", "diary", "death", "tags" }; // coop: + the soldier's mod script tags
@@ -31518,15 +31292,6 @@ static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std:
 	auto copyTree = SaveUpgrade::yamlutil::parseMap(copyYaml);
 	ryml::NodeRef ownS = ownTree->rootref()["soldier"];
 	ryml::ConstNodeRef copyS = copyTree->crootref()["soldier"];
-	auto seqLen = [](ryml::ConstNodeRef map, const char* k) -> size_t {
-		if (map.invalid() || !map.is_map())
-			return 0;
-		ryml::ConstNodeRef c = map.find_child(ryml::to_csubstr(k));
-		return (c.invalid() || !c.is_seq()) ? 0 : (size_t)c.num_children();
-	};
-	const ryml::ConstNodeRef ownDiary = ownS.find_child(ryml::to_csubstr("diary"));
-	const size_t ownIds = seqLen(ownDiary, "missionIdList");
-	const size_t ownKills = seqLen(ownDiary, "killList");
 	for (const char* k : kKeys)
 	{
 		ryml::csubstr key = ryml::to_csubstr(k);
@@ -31536,34 +31301,6 @@ static std::string coopOverlayGuestRecord(const std::string& ownYaml, const std:
 			ryml::ConstNodeRef src = copyS.find_child(key);
 			if (!src.invalid())
 				coopCopyRecordNode(ownS, src);
-		}
-	}
-	ryml::NodeRef diary = ownS.find_child(ryml::to_csubstr("diary"));
-	if (hostMissionId >= 0 && newMissionId >= 0 && !diary.invalid() && diary.is_map())
-	{
-		ryml::NodeRef ids = diary.find_child(ryml::to_csubstr("missionIdList"));
-		if (!ids.invalid() && ids.is_seq())
-		{
-			size_t i = 0;
-			for (ryml::NodeRef id : ids.children())
-			{
-				if (i++ >= ownIds && id.has_val() && coopYamlScalarInt(id.val(), -1) == hostMissionId)
-					id.set_val_serialized(newMissionId);
-			}
-		}
-		ryml::NodeRef kills = diary.find_child(ryml::to_csubstr("killList"));
-		if (!kills.invalid() && kills.is_seq())
-		{
-			size_t i = 0;
-			for (ryml::NodeRef kill : kills.children())
-			{
-				if (i++ < ownKills || !kill.is_map()
-					|| SaveUpgrade::yamlutil::getInt(kill, ryml::to_csubstr("mission"), -1) != hostMissionId)
-					continue;
-				const long long turn = SaveUpgrade::yamlutil::getInt(kill, ryml::to_csubstr("turn"), 0);
-				SaveUpgrade::yamlutil::setInt(kill, ryml::to_csubstr("mission"), newMissionId);
-				SaveUpgrade::yamlutil::setInt(kill, ryml::to_csubstr("turn"), turn + (long long)(newMissionId - hostMissionId) * 300);
-			}
 		}
 	}
 	return SaveUpgrade::yamlutil::emitNode(ownTree->rootref());
@@ -38712,17 +38449,8 @@ void connectionTCP::updateCoopTask()
 			g_coopPostBattlePushPending = false;
 			streamSharedWorldToClient();
 			const bool pushed = sendFileClient;
-			int bytes = 0;
-			{
-				std::lock_guard<std::mutex> lock(coopFilesMutex);
-				auto it = coopFilesHost.find("shared_world");
-				if (pushed && it != coopFilesHost.end())
-					bytes = (int)it->second.size();
-			}
 			CoopDelta::battleEndRecordSet("worldPushed", pushed ? 1 : 0);
-			CoopDelta::battleEndRecordSet("worldPushBytes", bytes);
-			Log(LOG_INFO) << "[coop-debrief] host: post-battle world push " << (pushed ? "streaming" : "FAILED")
-				<< " bytes=" << bytes;
+			Log(LOG_INFO) << "[coop-debrief] host: post-battle world push " << (pushed ? "streaming" : "FAILED");
 		}
 	}
 
@@ -40698,8 +40426,9 @@ bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed) // c
 	return true;
 }
 
-// coop: the partner dropped from the host (connectionTCP::disconnectTCP) - every mirror deleteAllCoopBases()
-// deletes next (the partner's bases and their crafts, its mission sites, UFOs and alien bases) is doomed; their popups close first.
+// coop: the partner dropped from the host (connectionTCP::disconnectTCP) - every object deleteAllCoopBases()
+// deletes next (a base marker with its crafts, and a mission site, UFO or alien base with its _coop flag set) is doomed;
+// their popups close first.
 static void coopCloseMirrorHoldersAtDrop(Game* game)
 {
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
@@ -42431,24 +42160,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// (battle-save resume + mid-battle rejoin share this)
 			connectionTCP::session.resumeBattlePending = _game->getSavedGame()->coopHasRealBattle(); // coop: ditto
 
-			// Battle-save resume in a fresh process. Unlike the
-			// live mission-start path (SEND_FILE_CLIENT_TRUE stashes
-			// coop_geoscape_return before dispatching the mission), nothing
-			// regenerates that snapshot on resume - so the server owner's
-			// mission-end restore would keep the peer-derived battle world as its
-			// campaign. Stash the loaded world's geoscape now, while
-			// getServerOwner() is true (so it lands in coopFilesHost where the
-			// restore reads it). Detach the battle first: coop_geoscape_return
-			// must be a PURE geoscape - the restore reloads it as the continuation
-			// world and re-entering it must not resurrect the just-finished battle.
-			if (connectionTCP::session.resumeBattlePending && getServerOwner() == true && _game->getCoopMod()->getCoopCampaign() == true)
-			{
-				SavedBattleGame* keepBattle = _game->getSavedGame()->detachBattleGame();
-				_game->getSavedGame()->saveCoopToMemory("coop_geoscape_return", _game->getMod(), "coop_geoscape_return");
-				_game->getSavedGame()->reattachBattleGame(keepBattle);
-				Log(LOG_INFO) << "[coop] F3 battle resume: stashed geoscape-only coop_geoscape_return for mission-end restore";
-			}
-
 			{
 
 				// registered player without a stored world: fresh world with
@@ -43427,8 +43138,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				// altitude but STR_GROUND would turn a crashed UFO, or a destroyed
 				// one still at flight altitude, back to FLYING on the replica).
 				ufo->setAltitudeCoop(ju["altitude"].asString());
-				// Exact status: intToUfostatus maps 3 to IGNORE_ME, and the host's
-				// DESTROYED UFO is 3 on this wire.
+				// Exact status: the enum's own number (the host's DESTROYED UFO is 3 on
+				// this wire); a number outside the enum becomes IGNORE_ME.
 				const int status = ju["status"].asInt();
 				ufo->setStatusCoop(status >= (int)Ufo::FLYING && status <= (int)Ufo::IGNORE_ME
 					? (Ufo::UfoStatus)status : Ufo::IGNORE_ME);
@@ -45397,21 +45108,6 @@ int connectionTCP::ufostatusToInt(Ufo::UfoStatus status)
 	return 4;
 }
 
-Ufo::UfoStatus connectionTCP::intToUfostatus(int status)
-{
-	if (status == 0)
-		return Ufo::FLYING;
-	if (status == 1)
-		return Ufo::LANDED;
-	if (status == 2)
-		return Ufo::CRASHED;
-	if (status == 4)
-		return Ufo::DESTROYED;
-	if (status == 4)
-		return Ufo::IGNORE_ME;
-	return Ufo::IGNORE_ME;
-}
-
 int connectionTCP::ItemDamageRandomTypeToInt(ItemDamageRandomType type)
 {
 
@@ -45733,10 +45429,8 @@ void connectionTCP::deleteAllCoopBases()
 				}
 			}
 
-			// issue #78 audit: a dropped session also strands the SEPARATE-mode
-			// _coop mirror objects; without this they linger as immortal ghosts
-			// (pinned secondsRemaining, no sweep) until the player quits to the
-			// menu. Order matters: UFOs before their alien missions.
+			// issue #78 audit: an object with its _coop flag set does not outlive the
+			// session. Order matters: UFOs before their alien missions.
 			auto& sites = *sg->getMissionSites();
 			for (auto it = sites.begin(); it != sites.end();)
 			{
@@ -46315,7 +46009,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		}
 
 		// coop: the partner dropped from the host - every geoscape
-		// popup holding one of the mirrors deleteAllCoopBases() deletes below closes first, as its CANCEL does, so none reads or writes
+		// popup holding one of the objects deleteAllCoopBases() deletes below closes first, as its CANCEL does, so none reads or writes
 		// them after RESUME. Other teardowns leave for the main menu or pop their own states.
 		if (teardownAsHost && onConnect == -2)
 			coopCloseMirrorHoldersAtDrop(_game);

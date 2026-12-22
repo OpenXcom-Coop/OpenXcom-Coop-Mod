@@ -101,7 +101,6 @@ public:
 	int getUfoUniqueId() const { return _ufoUniqueId; }
 	// coop
 	bool _coop = false;
-	void setCoop(bool coop);
 	bool getCoop();
 };
 
