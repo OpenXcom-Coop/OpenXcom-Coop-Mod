@@ -243,55 +243,6 @@ void SaveGameState::think()
 		try
 		{
 
-			// host-save authority: a host geoscape save pulls fresh client progress
-			// before writing, so the embedded client world is current. Ironman-end
-			// is excluded (it needs the immediate write + MainMenu transition below).
-			// issue #81: NEVER defer a "save and quit". The deferral waits on a
-			// fresh client blob, and this button exists precisely for the case
-			// where the client is gone - the wait would never end. Write now
-			// with whatever blob is in the store (same staleness guarantee the
-			// autosaves and the COOP_DLG_HOST_SAVE_WAIT cancel already have).
-			// coop: nor in a PvP campaign whose client plays the aliens (gamemode 2). That client has no world of its own
-			// to send (only an unplaced stand-in base, so it never answers the request) and the save embeds a stand-in
-			// world for it, so write now.
-			bool deferHostSave = false;
-			if (!_quitAfterSave && (_game->getCoopMod()->isCoopSession() == true && _game->getCoopMod()->getServerOwner() == true && _game->getSavedGame() && !_game->getSavedGame()->getSavedBattle()) && _game->getCoopMod()->coopMissionEnd == false && _type != SAVE_IRONMAN_END
-				&& !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
-				&& connectionTCP::_coopGamemode != 2)
-			{
-
-				if (_type != SAVE_AUTO_GEOSCAPE && _type != SAVE_AUTO_BATTLESCAPE)
-				{
-					const long long coopOldSaveID = connectionTCP::saveID; // coop
-					connectionTCP::saveID = _game->getCoopMod()->getDateTimeCoop();
-					connectionTCP::rekeyHostClientBlobs(coopOldSaveID); // a partner who drops before its fresh world lands keeps its world
-				}
-
-				// Arm the deferral and SKIP the immediate write. The
-				// single write happens once the client's fresh world blob arrives
-				// (MAP_RESULT_SAVE_PROGRESS handler -> writePendingHostSave), so
-				// the .sav is serialized+written once, not twice, and always
-				// embeds the freshest client world instead of a round-trip-stale one.
-				connectionTCP::session.armDeferredSave(_filename);
-
-				CoopState* coopWindow = new CoopState(COOP_DLG_HOST_SAVE_WAIT);
-				_game->pushState(coopWindow);
-
-				deferHostSave = true;
-			}
-
-			if (deferHostSave)
-			{
-				// deferred: the handler writes it. Clear the impatient-user input
-				// queue and return without an immediate emit.
-				SDL_Event e;
-				while (SDL_PollEvent(&e))
-				{
-					// do nothing
-				}
-				return;
-			}
-
 			std::string backup = _filename + ".bak";
 			// coop: a co-op wait dialog's SAVE & QUIT reaches this write with a practice screen open (a preview, a base
 			// equipment screen - vanilla has no save path there): write the world as vanilla holds it once that screen is closed.

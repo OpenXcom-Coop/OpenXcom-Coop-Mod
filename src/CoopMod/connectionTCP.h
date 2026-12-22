@@ -286,9 +286,6 @@ struct CoopSession
 	// the client until the host presses it. The first battle of a skirmish loads
 	// the very same blob key ("battleclient") and must not do either.
 	bool skirmishRejoinPending = false;
-	// host .sav awaiting a re-save once the fresh client blob arrives
-	// (stale-embed race fix)
-	std::string pendingHostSaveName;
 
 	// --- named transitions (each logs; the log line is the lifecycle trace) ---
 	void beginHosting();     // main menu/new game -> hosting a lobby
@@ -308,8 +305,6 @@ struct CoopSession
 	void armResumeHandshake(bool hasBattle); // resume/rejoin: clear ack, arm battle phase-two if a battle is loaded
 	void markLobbyOpen();            // the lobby UI opened (lobbyClosed=false)
 	void markLobbyClosed();          // the lobby UI dismissed (lobbyClosed=true)
-	void armDeferredSave(const std::string& name); // host save deferred until the fresh client blob arrives
-	void clearDeferredSave();        // deferred host save consumed/cleared
 	void signalCampaignBegun();      // host began/resumed: release the client hold (campaignBegun=true)
 	void consumeCampaignBegun();     // client consumed the release / cleared a stale one (campaignBegun=false)
 	void lockCustomBattleCraft(int craftId); // freeze Custom Battle craft choice and unlock equipment UI
@@ -650,7 +645,6 @@ class connectionTCP
 	void sendMissionFile();
 	/// issue #93: stream the RUNNING skirmish battle to a rejoining client.
 	void streamSkirmishBattleToClient();
-	void sendSaveProgressFile();
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
 	bool cancel_connect = false;
 	int getCurrentTurn();
@@ -842,10 +836,6 @@ class connectionTCP
 	void writeHostMapFile();
 	bool writeHostMapSaveProgressFile();
 	void writeHostMapLoadProgressFile();
-	// Write the armed deferred host save exactly once (embedding the
-	// current client blob) and disarm. Used by both the completed round-trip
-	// and the wait-dialog CANCEL path. No-op if nothing armed / a battle is live.
-	void writePendingHostSave();
 	bool inventory_battle_window = true; // Do not use inventory if another player joins a saved game
 	static bool getServerOwner();
 	// Minimal static accessor to the
@@ -865,7 +855,6 @@ class connectionTCP
 	// _staticGame handle itself. Returns false for a null bs.
 	static bool isBattlescapeStateLive(BattlescapeState* bs);
 	bool ready_coop_battle = false; // notify the other player that the co-op mission is starting
-	bool ready_coop_save_progress = false; // Notify the other player that progress saving is starting
 	std::vector<Soldier*> coopSoldiers;
 	std::string current_base_name = "";
 	int64_t coopFunds = 0; // Stores the current player’s funds
@@ -1221,9 +1210,6 @@ class connectionTCP
 	// CALLER MUST HOLD coopFilesMutex; the returned pointer is valid only while
 	// that lock is held.
 	static const std::string* findPvpClientWorld(const std::string& clientName);
-	// coop: a host save re-mints saveID; copy every host_<oldSaveID>_<name>.data blob to the current id (a blob already
-	// under the new id is kept). Takes coopFilesMutex itself.
-	static void rekeyHostClientBlobs(long long oldSaveID);
 	// Single authority: may this machine read/write local .sav files right now?
 	// Truth table: solo play -> yes; coop host -> yes; coop client -> no.
 	// Every local save/load gate and Load/Save button-visibility decision must

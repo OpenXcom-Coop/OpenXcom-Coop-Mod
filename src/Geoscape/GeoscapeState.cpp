@@ -1062,16 +1062,6 @@ void GeoscapeState::init()
 
 	}
 
-	// If a client player is inside another player's base when progress saving should start (special case)
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_save_progress == true)
-	{
-
-		_game->getCoopMod()->sendSaveProgressFile();
-
-		_game->getCoopMod()->ready_coop_save_progress = false;
-
-	}
-
 	// coop: complete queued in-battle soldier transfers before the cleanup
 	// below deletes other-player soldiers (the queue still references them).
 	if (_game->getCoopMod()->coopMissionEnd == true)

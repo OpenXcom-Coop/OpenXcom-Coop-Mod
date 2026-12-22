@@ -18400,7 +18400,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["separateWorld"] = _game->getSavedGame() != nullptr
 				&& _game->getSavedGame()->isSeparateCoopCampaign();
 			resp["factionFinale"] = coop->factionFinaleStateForTest();
-			resp["pendingHostSaveName"] = connectionTCP::session.pendingHostSaveName;
 			resp["rxBufferBytes"] = (Json::UInt64)mapData.size(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;

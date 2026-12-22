@@ -738,18 +738,6 @@ void CoopSession::markLobbyClosed()
 	Log(LOG_INFO) << "[coop-session] markLobbyClosed (lobbyClosed=1)";
 }
 
-void CoopSession::armDeferredSave(const std::string& name)
-{
-	pendingHostSaveName = name;
-	Log(LOG_INFO) << "[coop-session] armDeferredSave ('" << name << "')";
-}
-
-void CoopSession::clearDeferredSave()
-{
-	pendingHostSaveName.clear();
-	Log(LOG_INFO) << "[coop-session] clearDeferredSave";
-}
-
 void CoopSession::signalCampaignBegun()
 {
 	campaignBegun = true;
@@ -793,7 +781,6 @@ void CoopSession::resetSession()
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
 	skirmishRejoinPending = false;
-	pendingHostSaveName.clear();
 
 	// Full teardown returns the process to a pristine coop identity so a later
 	// solo save (or a second campaign) does not inherit this session's saveID or
@@ -839,7 +826,6 @@ void CoopSession::onClientDrop()
 	resumeBattlePending = false;
 	resumeBattleEligible.clear();
 	campaignBegun = false;
-	pendingHostSaveName.clear();
 	// coop: the inbound blob buffer can
 	// hold the dropped partner's half-sent upload; the rejoined partner's next upload would be appended to it and never parse.
 	mapData.clear();
@@ -2693,8 +2679,8 @@ static bool g_coopPostBattleWorldAdopted = false;
 static bool g_coopCampaignOkDeferred = false;
 // coop: a SEPARATE guest battle's live world, remembered at battle entry. While the client's live SavedGame is
 // still this pointer (the battle, then the debrief window after the battle is dropped), the per-tick background tasks
-// must not run on it - they would upload the host's world as the client blob or embed it in a deferred host
-// save. Identity, self-clearing: a guard read that sees a different live pointer clears it. Set at the battle
+// must not run on it - they would upload the host's world as the client blob.
+// Identity, self-clearing: a guard read that sees a different live pointer clears it. Set at the battle
 // entry, cleared at the return's setSavedGame(own). Main thread only.
 static SavedGame* g_coopSepBattleWorld = nullptr;
 
@@ -7630,10 +7616,10 @@ static bool coopTestHoldSaveReplyStash()
 
 // coop: TEST-ONLY hold_blob_ack
 // scope, either machine. 0 "blob": only while a battle-handshake blob is awaited; 1 "base": also while a CoopState 50
-// ("Synchronizing bases...") is on this machine's stack, so a base answer's chunk acks are held; 2 "save": also, on the host, while a save
-// waits for the partner's world (session.pendingHostSaveName set), so a save-progress stream's are. Set by the test command; inert unless armed.
+// ("Synchronizing bases...") is on this machine's stack, so a base answer's chunk acks are held; 2 "save". Set by the test
+// command; inert unless armed.
 // coop: 3 "upload": also, on the host, every world chunk while armed, so a partner's unasked upload parks after its
-// first chunk before a host save starts ("save" holds only once the save is pending, after that chunk).
+// first chunk before a host save starts.
 static std::atomic<int> g_coopTestHoldBlobAckScope{0};
 
 void coopTestHoldBlobAckSetScope(int scope)
@@ -36610,28 +36596,6 @@ const std::string* connectionTCP::findPvpClientWorld(const std::string& clientNa
 	return best;
 }
 
-// coop: a host manual or quick
-// save re-mints saveID (SaveGameState) before the partner's fresh world arrives. Each partner world stored under the old id is copied
-// to the new id, so every exact-key reader (the rejoin, the gm2 stub check, the gm3 PvP readers) still finds it when the partner drops
-// first; the partner's next blob replaces the copy and prunes the old key (eraseStaleBlobEntries), as before.
-void connectionTCP::rekeyHostClientBlobs(long long oldSaveID)
-{
-	if (oldSaveID == saveID)
-		return;
-	const std::string oldPrefix = "host_" + std::to_string(oldSaveID) + "_";
-	const std::string newPrefix = "host_" + std::to_string(saveID) + "_";
-	std::vector<std::pair<std::string, std::string>> copies;
-	std::lock_guard<std::mutex> lock(coopFilesMutex);
-	for (const auto& kv : coopFilesHost)
-	{
-		if (!kv.second.empty() && kv.first.compare(0, oldPrefix.size(), oldPrefix) == 0)
-			copies.emplace_back(newPrefix + kv.first.substr(oldPrefix.size()), kv.second);
-	}
-	for (auto& c : copies)
-		coopFilesHost.emplace(std::move(c.first), std::move(c.second)); // a blob already stored under the new id is kept
-	Log(LOG_INFO) << "[coop] " << copies.size() << " partner world(s) copied from saveID " << oldSaveID << " to " << saveID;
-}
-
 bool connectionTCP::hasPvpClientWorld(const std::string& clientName)
 {
 	std::lock_guard<std::mutex> lock(coopFilesMutex);
@@ -38232,99 +38196,6 @@ void connectionTCP::resetGiftSessionState()
 	_seenGiftPacketIds.clear();
 	_giftedAwaySoldierIds.clear();
 
-	// A different world is being loaded - abort any armed deferred
-	// host save so a late client blob cannot rewrite the (now stale) named save.
-	if (!session.pendingHostSaveName.empty())
-	{
-		Log(LOG_INFO) << "[coop] world switch aborts armed deferred host save (" << session.pendingHostSaveName << ")";
-		session.pendingHostSaveName.clear();
-	}
-
-}
-
-// coop: the partner
-// dropped while the host's deferred save waited for its world (SaveGameState armed it and pushed CoopState 54 "Saving...").
-// CoopSession::onClientDrop() disarms that save unwritten, so write it now with the partner's last landed world (the store keeps
-// it across a drop) and close the 54, as the 54's CANCEL does (CoopState::previous). Only while the 54 is the top state;
-// writePendingHostSave() keeps its battle / no-save guard. Called just before a drop's wait dialog is pushed.
-static void coopWriteArmedSaveOnPeerDrop(Game* game)
-{
-	if (connectionTCP::session.pendingHostSaveName.empty() || game->getStates().empty())
-		return;
-	CoopState* top = dynamic_cast<CoopState*>(game->getStates().back());
-	// coop: another window (a gift
-	// notice, "Items received") can cover the 54 while it waits, and the drop disarms the save all the same: write it wherever the 54
-	// is on the stack. Pop the 54 only while it is the top state; a 54 under another window stays where it is.
-	bool saveWaitOnStack = false;
-	for (State* st : game->getStates())
-	{
-		CoopState* cs = dynamic_cast<CoopState*>(st);
-		if (cs && cs->getStateCode() == COOP_DLG_HOST_SAVE_WAIT)
-		{
-			saveWaitOnStack = true;
-			break;
-		}
-	}
-	if (!saveWaitOnStack)
-		return;
-	Log(LOG_INFO) << "[coop] the partner dropped during the host's deferred save - it is written now ("
-		<< connectionTCP::session.pendingHostSaveName << ")";
-	// coop: the 54 closes first, so a save error that writePendingHostSave() opens stays on top.
-	if (top && top->getStateCode() == COOP_DLG_HOST_SAVE_WAIT)
-		game->popState();
-	game->getCoopMod()->writePendingHostSave();
-}
-
-void connectionTCP::writePendingHostSave()
-{
-
-	if (session.pendingHostSaveName.empty())
-	{
-		return;
-	}
-
-	// A battle started (or the save vanished) since the request: the live world
-	// is no longer the one the save captured - disarm without writing.
-	if (!_game->getSavedGame() || _game->getSavedGame()->getSavedBattle())
-	{
-		session.pendingHostSaveName.clear();
-		return;
-	}
-
-	std::string failedBackup; // coop: the rename failed, the save stays here
-	try
-	{
-		// same atomic dance as SaveGameState: backup, then rename
-		std::string backup = session.pendingHostSaveName + ".bak";
-		_game->getSavedGame()->save(backup, _game->getMod());
-		// coop: retried while another process holds the file
-		if (!CrossPlatform::moveFileRetry(Options::getMasterUserFolder() + backup,
-										Options::getMasterUserFolder() + session.pendingHostSaveName))
-		{
-			failedBackup = backup;
-		}
-	}
-	catch (const std::exception& e)
-	{
-		Log(LOG_ERROR) << "[coop] deferred host save write failed: " << e.what();
-	}
-
-	session.clearDeferredSave();
-
-	// coop: a rename that still failed shows vanilla's save error on the host, the box and text
-	// SaveGameState::error shows for a geoscape save (this write never runs in a battle). The partner sees nothing new.
-	if (!failedBackup.empty())
-	{
-		const std::string msg = "Save backed up in " + failedBackup;
-		Log(LOG_ERROR) << msg;
-		std::ostringstream error;
-		error << _game->getLanguage()->getString("STR_SAVE_UNSUCCESSFUL") << Unicode::TOK_NL_SMALL << msg;
-		SDL_Color* palette = _game->getStates().empty() ? _game->getScreen()->getPalette() : _game->getStates().back()->getPalette();
-		_game->pushState(new ErrorMessageState(error.str(), palette,
-			_game->getMod()->getInterface("errorMessages")->getElement("geoscapeColor")->color, "BACK01.SCR",
-			_game->getMod()->getInterface("errorMessages")->getElement("geoscapePalette")->color));
-	}
-
 }
 
 void connectionTCP::sendSoldierGiftPacket(Soldier* soldier, int newOwnerId)
@@ -38517,12 +38388,6 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
-// coop: a client whose OWN world holds a
-// base the memory save refuses (SavedGame::saveCoopToMemory: an empty name or 0 / 0 coordinates, i.e. the new base while its
-// BaseNameState is open) holds its answer to the host's save request (sendSaveProgressFile) and sends it as soon as the base
-// is named (updateCoopTask). Partner-base mirrors (_isForeignBase) are not looked at here.
-static bool g_coopSaveAnswerHeld = false;
-
 static bool coopOwnBaseUnnamed(Game* game)
 {
 	if (!game || !game->getSavedGame())
@@ -38667,8 +38532,8 @@ bool coopTestEquipHoldsDeferred()
 
 // coop: true
 // when no world stream is set up or running on this machine. A handler or a release sets these flags on the main thread (a
-// base answer at once; a save-progress stream only when the host's reply arrives, one round trip after a push or a save
-// answer asked for it); loopData clears them only after it has queued the stream's end marker. loopData picks a stream's
+// base answer at once; a save-progress stream only when the host's reply arrives, one round trip after a push
+// asked for it); loopData clears them only after it has queued the stream's end marker. loopData picks a stream's
 // key when the stream starts and its end marker when it ends, so a release while this is false can change both.
 static bool coopStreamIdle()
 {
@@ -38704,7 +38569,7 @@ static bool coopTestHoldBlobAckApplies(Game* game)
 	}
 	if (scope == 3) // coop (TEST-ONLY): "upload" - the host, every chunk while armed
 		return connectionTCP::getServerOwner();
-	return scope == 2 && connectionTCP::getServerOwner() && !connectionTCP::session.pendingHostSaveName.empty();
+	return false;
 }
 
 void connectionTCP::updateCoopTask()
@@ -38754,22 +38619,15 @@ void connectionTCP::updateCoopTask()
 	}
 
 	// coop: a battle blob onAccept() deferred starts on the
-	// first frame the streamer is idle, before the held-answer release below can set up another world stream.
+	// first frame the streamer is idle, before a release below can set up another world stream.
 	if (coopStreamIdle())
 		CoopHandshake::coopStartDeferredBlob();
 
 	// coop: a push held while the own new base was unnamed goes out
-	// once it is named, once, and only while no world stream is set up or running here (coopStreamIdle). A held push is
-	// covered by a held save answer that is released just below (the same world, the same key), so it is dropped then
-	// instead of streaming the world twice.
+	// once it is named, once, and only while no world stream is set up or running here (coopStreamIdle).
 	if (g_coopPushHeld && getCoopStatic() && !coopOwnBaseUnnamed(_game) && coopStreamIdle())
 	{
 		g_coopPushHeld = false;
-		if (g_coopSaveAnswerHeld && !getServerOwner())
-		{
-			Log(LOG_INFO) << "[coop-gift] held push dropped: the held save answer carries the world";
-		}
-		else
 		{
 			Log(LOG_INFO) << "[coop-gift] held push released";
 			pushProgressToHostSilently();
@@ -38787,17 +38645,8 @@ void connectionTCP::updateCoopTask()
 		sendProgressSaveFileToHost = true;
 	}
 
-	// coop: the held answer to the host's save request goes out once the own new base is named.
-	if (g_coopSaveAnswerHeld && !getServerOwner() && getCoopStatic() && !coopOwnBaseUnnamed(_game)
-		&& coopStreamIdle()) // coop: after a released base answer's stream has ended
-	{
-		g_coopSaveAnswerHeld = false;
-		Log(LOG_INFO) << "[coop-save] held save answer released";
-		sendSaveProgressFile();
-	}
-
 	// coop: the held battle offer is accepted once this machine has named its new base and placed its
-	// lift; the entry then runs as usual (snapshot, refresh, briefing). Independent of the held save and base answers: the
+	// lift; the entry then runs as usual (snapshot, refresh, briefing). Independent of the held base answers: the
 	// offer sends only battle_accept.
 	if (g_coopNamingOfferStash.isObject() && !getServerOwner() && getCoopStatic() && !coopNewBaseFlowOpen(_game))
 	{
@@ -39026,7 +38875,6 @@ void connectionTCP::updateCoopTask()
 			}
 			if (!waitDialogPresent)
 			{
-				coopWriteArmedSaveOnPeerDrop(_game); // coop: as at the canonical drop (disconnectTCP)
 				connectionTCP::session.freeze();
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
@@ -40066,9 +39914,8 @@ void resetCoopState(bool isHost)
 	sendProgressSaveFileToHost = false;
 	sendFileHost = false;
 	sendFileSave = false;
-	g_coopSaveAnswerHeld = false; // coop: a new connection starts with no held save answer
 	g_coopPushHeld = false;        // coop: nor a held push
-	g_coopProgressReplyHeld = false; // coop: nor a held save-progress go-ahead
+	g_coopProgressReplyHeld = false; // coop: a new connection starts with no held save-progress go-ahead
 
 	mapData.clear();
 
@@ -43476,22 +43323,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	}
 
-	if (stateString == "sendProgressSaveRequest")
-	{
-		// Schema-3 campaigns save the host's one authoritative world directly;
-		// there is no client world to request or embed.
-		if ((isSharedCampaign() || isSeparateCampaign()))
-		{
-			return;
-		}
-
-		long long saveID = obj["saveID"].asInt64();
-		connectionTCP::saveID = saveID;
-
-		sendSaveProgressFile();
-
-	}
-
 	if (stateString == "sendCraft")
 	{
 
@@ -45263,28 +45094,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		isWaitMap = true;
 	}
 
-	if (stateString == "close_save_progress")
-	{
-
-		// Closing save progress popup - only if one is actually open (silent
-		// background pushes don't show the dialog; popping the screen under
-		// it would tear down the geoscape). The campaign wait dialogs
-		// (60/62/64/65) manage their own lifetime - never pop those.
-		if (!_game->getStates().empty())
-		{
-			// coop: the player's report form over "Saving..." closes, and opens again on top once it is gone
-			FeedbackLift lift(_game, [](State* s) { CoopState* c = dynamic_cast<CoopState*>(s); return c && c->getStateCode() == 53; });
-			CoopState* top = dynamic_cast<CoopState*>(_game->getStates().back());
-			// coop: this reply answers a world push, so it closes only the client's own "Saving..." (53). Any other window on top (a base visit's
-			// "Synchronizing bases." 50, a notice) closes by its own path; the campaign waits are spared.
-			if (top && top->getStateCode() == 53)
-			{
-				_game->popState();
-			}
-		}
-
-	}
-
 	if (stateString == "MAP_RESULT_LOAD_PROGRESS")
 	{
 		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
@@ -45395,36 +45204,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
 
-		std::string jsonData333 = "{\"state\" : \"close_save_progress\"}";
-		sendTCPPacketData(jsonData333);
-
-		// Closing save progress popup - only if one is actually open (silent
-		// background pushes don't show the dialog). The campaign wait dialogs
-		// (60/62/64/65) manage their own lifetime - never pop those.
-		if (!_game->getStates().empty())
-		{
-			CoopState* top = dynamic_cast<CoopState*>(_game->getStates().back());
-			// coop: close only the host's own "Saving..." (54). Another window on top (the partner's "Items received" 150 over a covered 54, a
-			// base visit's "Synchronizing bases." 50) closes by its own path; a 54 left under it closes once it is on top again (CoopState::think).
-			if (top && top->getStateCode() == COOP_DLG_HOST_SAVE_WAIT)
-			{
-				_game->popState();
-			}
-		}
-
 		// WRITE THE FILE RECEIVED FROM THE CLIENT TO THE HOST
 		if (_game->getSavedGame())
 		{
 			// Install the freshest client blob. On validation failure
-			// the store keeps the last-good blob, so the write below stays safe.
+			// the store keeps the last-good blob.
 			writeHostMapSaveProgressFile();
-
-			// The SaveGameState funnel deferred its write to here, so
-			// this is the single emit of the host .sav for this save cycle - and
-			// it embeds the client world that just arrived. (No longer gated on
-			// the blob being fresh: even a rejected blob leaves a valid last-good
-			// one to embed, and the user asked for a save.)
-			writePendingHostSave();
 		}
 
 	}
@@ -47383,60 +47168,6 @@ void connectionTCP::streamSkirmishBattleToClient()
 		<< _game->getCoopMod()->getCurrentClientName();
 }
 
-void connectionTCP::sendSaveProgressFile()
-{
-
-	if (_game->getCoopMod()->playerInsideCoopBase == true && _game->getCoopMod()->getCoopCampaign() == true)
-	{
-
-		// Go to the Geoscape to begin saving progress.
-			
-		_game->getCoopMod()->playerInsideCoopBase = false;
-
-		_game->getCoopMod()->ready_coop_save_progress = true;
-
-		CoopState* coopWindow = new CoopState(67);
-		_game->pushState(coopWindow);
-			
-	}
-	else if (coopOwnBaseUnnamed(_game))
-	{
-		// coop: the own new base is still unnamed, so its world would be refused (a false 995) and nothing
-		// would reach the host, whose "Saving..." would never close. Hold the answer; updateCoopTask sends it once the base is named.
-		g_coopSaveAnswerHeld = true;
-		Log(LOG_INFO) << "[coop-save] save request held: own base unnamed";
-	}
-	else
-	{
-
-		CoopState* coopWindow = new CoopState(53);
-		_game->pushState(coopWindow);
-
-		// saving files
-		std::string filename = pvpClientWorldKey(_game->getCoopMod()->getHostName());
-
-		// skip ONLY the live-world serialize while the live world is still the
-		// SEPARATE battle world - it would overwrite the own-world blob with the host's world. The host's deferred save
-		// still receives the earlier stored blob through the SEND below and never hangs.
-		if (!coopSepBackgroundHeld(_game))
-		{
-			_game->getSavedGame()->saveCoopToMemory(filename, _game->getMod(), filename);
-			{
-				std::lock_guard<std::mutex> lock(coopFilesMutex);
-				eraseStaleBlobEntries(coopFilesClient, "client_", _game->getCoopMod()->getHostName(), filename);
-			}
-		}
-
-		_game->getCoopMod()->load_state = "Saving";
-
-		Json::Value obj;
-		obj["state"] = "SEND_FILE_HOST_TRUE_SAVE_PROGRESS";
-
-		_game->getCoopMod()->sendTCPPacketData(obj.toStyledString());
-	}
-	
-}
-
 int connectionTCP::getCurrentTurn()
 {
 	// Always the "no battle" sentinel: no caller of this wrapper remains in
@@ -48656,7 +48387,6 @@ void connectionTCP::disconnectTCP(bool isMain)
 				}
 				else if (!waitDialogPresent)
 				{
-					coopWriteArmedSaveOnPeerDrop(_game); // coop: write the deferred save this drop disarms, close the 54
 					connectionTCP::session.freeze();
 					_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 				}
@@ -48901,7 +48631,6 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 	SavedGame* coopFile = new SavedGame();
 	// coop: this load only checks the partner's upload; it must not move the host's saveID. An upload the partner sends on its own (a gift
 	// follow-up, the held push after naming a base, the battle-entry refresh) carries the id it had when its stream started;
-	// a host quick or manual save during that stream re-mints the id (SaveGameState; the partner worlds are copied to the new id), and
 	// taking the stream's older id here would store the world under one key and leave the host on another, so a partner who dropped and
 	// rejoined would get a new campaign. The host keeps its id (a partner's own-world load likewise keeps the id the host sent); with no id
 	// yet (0) the upload's is taken.

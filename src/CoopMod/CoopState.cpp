@@ -492,34 +492,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 		setWaitAction(waitSatisfied());
 	}
 
-	// host-save cycle (host)
-	if (state == COOP_DLG_HOST_SAVE_WAIT)
-	{
-		
-		_game->getCoopMod()->load_state = "Saving";
-		_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-
-		Json::Value obj;
-		obj["state"] = "sendProgressSaveRequest";
-		obj["saveID"] = static_cast<Json::Int64>(connectionTCP::saveID);
-		_game->getCoopMod()->sendTCPPacketData(obj.toStyledString());
-
-		_btnBack->setText(tr("STR_CANCEL_UC"));
-		_btnBack->setVisible(true);
-
-	}
-
-	// host-save cycle (client)
-	if (state == 53)
-	{
-		_game->getCoopMod()->load_state = "Saving";
-
-		_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-
-		_btnBack->setText("Disconnect");
-		_btnBack->setVisible(true);
-	}
-
 	// Main campaign base defense
 	if (state == 77)
 	{
@@ -604,13 +576,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setText("Go to Geoscape to begin the co-op mission.");
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 67)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Go to Geoscape to begin saving progress.");
 		_btnBack->setVisible(true);
 	}
 
@@ -1227,17 +1192,6 @@ void CoopState::think()
 		}
 	}
 
-	// coop: the host's "Saving..." (54) waits only while its save is armed (SaveGameState arms it before the push). A write that
-	// ran while another window covered the 54 (the partner's world landing, or the partner's drop) disarmed it but could not pop
-	// it: close it as soon as it is the top state again (pop only the top state).
-	if (global_state == COOP_DLG_HOST_SAVE_WAIT && connectionTCP::session.pendingHostSaveName.empty()
-		&& !_game->getStates().empty() && _game->getStates().back() == this)
-	{
-		Log(LOG_INFO) << "[coop] the host's save wait (54) closes - nothing is armed";
-		_game->popState();
-		return;
-	}
-
 	// coop: the battle-download dialog lives exactly as long as the battle arrives. Once the blob has
 	// loaded (the client's unwind normally removes this dialog first), was refused (corrupt) or the
 	// handshake was torn down, it closes itself; while it arrives the title shows the received share.
@@ -1345,7 +1299,7 @@ void CoopState::think()
 			}
 
 		}
-		else if (global_state == 4 || global_state == COOP_DLG_HOST_SAVE_WAIT || global_state == 53 || isWorldDownloadDialog(global_state))
+		else if (global_state == 4 || isWorldDownloadDialog(global_state))
 		{
 
 			// coop: the share of the world arriving on this machine, while a stream with a known size arrives
@@ -1508,7 +1462,7 @@ void CoopState::previous(Action *)
 	// COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
-	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state)
+	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || isWorldDownloadDialog(global_state)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
@@ -1543,16 +1497,6 @@ void CoopState::previous(Action *)
 	else if (global_state == 21)
 	{
 		_game->setState(new GoToMainMenuState(false));
-	}
-	// CANCEL on the host "saving..." wait dialog. The user asked for
-	// a save - honour it NOW with whatever client blob is currently in the store
-	// (same staleness guarantee autosaves already have), then disarm so a late
-	// client blob can't rewrite a possibly-different world.
-	else if (global_state == COOP_DLG_HOST_SAVE_WAIT)
-	{
-		// coop: the 54 closes first, so a save error that writePendingHostSave() opens stays on top.
-		_game->popState();
-		_game->getCoopMod()->writePendingHostSave();
 	}
 	// coop: the constructors of
 	// 440 / 444 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,

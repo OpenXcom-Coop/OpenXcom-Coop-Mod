@@ -367,7 +367,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 		// coop: a "client_" key is
 		// this machine's own world (connectionTCP::pvpClientWorldKey; only a client loads one): the world the host serves at a rejoin or a resume
 		// (MAP_RESULT_LOAD_PROGRESS -> LoadGameState), the battle-entry snapshot, the guest-craft sync, a SHARED adoption. The host may serve a stored world whose saveID
-		// is older than the one it sent at the join (the host's stored copy after a drop during a host save; a resumed save's embedded world); taking
+		// is older than the one it sent at the join (a resumed save's embedded world); taking
 		// it made this machine's next upload move the host's saveID back and erase the key a later rejoin looks up, and the partner got a new
 		// campaign. The id the host sent stays; with no id yet (0) the blob's is taken, as before.
 		if (key.compare(0, 7, "client_") == 0 && connectionTCP::saveID != 0)

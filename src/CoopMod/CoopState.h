@@ -35,14 +35,13 @@ class GeoscapeState;
  * dialog selected by a raw int passed to its constructor. Explicit values so
  * nothing renumbers (the ints appear in logs and harness tests).
  *
- * Only the codes that participate in the campaign-wait lifecycle (and the two
- * save/load wait dialogs) are named here so far; the remaining placeholder
+ * Only the codes that participate in the campaign-wait lifecycle (and the
+ * load wait dialog) are named here so far; the remaining placeholder
  * codes scattered through the coop states are still raw literals pending a
  * future documentation pass.
  */
 enum CoopDialogCode {
 	COOP_DLG_CLIENT_LOAD_WAIT = 52, // client "loading" wait
-	COOP_DLG_HOST_SAVE_WAIT   = 54, // host "saving" wait
 	COOP_DLG_WAIT_BASES       = 60, // host waits for every client to place a base
 	// Host waits on a peer to be ready: either loading a streamed world or gone
 	// and expected back. These used to be two codes (62 resume-ack, 64 freeze)
