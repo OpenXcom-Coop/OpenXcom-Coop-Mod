@@ -33,6 +33,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geo  # noqa: E402
+import separate_campaign_fixture  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import LAND_LAT, LAND_LON  # noqa: E402
 
@@ -144,9 +145,16 @@ def order_transfers(x):
           "payload": {"items": [{"type": TRANSFER_CRAFT, "rule": INT, "qty": 1}]}})
     both(x, "the new interceptor is not on the way on both machines", lambda gc: transit(gc, dst)[1] == 1)
 
-    x.moved = [s["id"] for s in roster(h, "HostBase") if s["craftId"] in (-1, None)][:MOVES]
+    # the host's own soldiers; the starting squad sits on the Skyranger, and a seated soldier cannot be moved
+    squad = [(s["id"], s["craftId"]) for s in roster(h, "HostBase") if s["owner"] == 0][:MOVES]
+    x.moved = [sid for sid, _ in squad]
     if len(x.moved) != MOVES:
-        raise GuardMiss(f"not {MOVES} soldiers without a craft at HostBase: {roster(h, 'HostBase')}")
+        raise GuardMiss(f"not {MOVES} host-owned soldiers at HostBase: {roster(h, 'HostBase')}")
+    for sid, cid in squad:
+        if cid != -1:
+            h.ok({"cmd": "craft_assign", "base": "HostBase", "craft_id": cid, "soldier_id": sid, "on": False})
+    both(x, f"soldiers {x.moved} still seated", lambda gc: all(s["craftId"] == -1 for s in roster(gc, "HostBase")
+                                                               if s["id"] in x.moved))
     for n, sid in enumerate(x.moved, 1):
         h.ok({"cmd": "shared_transfer", "soldier_id": sid, "fromBase": "HostBase", "toBase": dst})
         both(x, f"soldier {sid} not on the way on both machines", lambda gc: len(transit(gc, dst)[0]) == HIRES + n)
@@ -227,6 +235,10 @@ def boot(spec, mode, stage, results):
             raise GuardMiss(f"the hires arrived with the moved soldiers on the host: {v['host']}")
         verdict(rows[0], v["host"] == v["client"], v, "the client delivered other transfers than the host")
 
+        # an open arrival window stops the host's heartbeat, and with it the checksum the client compares
+        for gc in (x.host, x.client):
+            geo.drain_popups(gc)
+        geo.wait_both_ready(x.host, x.client, timeout=20, interval=0.1)
         time.sleep(QUIET_S)
         r = {gc.name: resync(gc) for gc in (x.host, x.client)}
         verdict(rows[1], r["client"]["requests"] == 0, r,
@@ -235,7 +247,10 @@ def boot(spec, mode, stage, results):
         v = arrival(x, x.hired, 2, 90)
         verdict(rows[2], v["host"] == v["client"] and not v["host"]["soldiersOnTheWay"], v,
                 "the client's base differs from the host's after the last arrival")
-        js.finish()
+        if mode == "coop":
+            separate_campaign_fixture.assert_same_world(x.host, x.client, "final Separate world")
+        else:
+            js.finish()
     except Exception as e:  # noqa: BLE001
         print(f"FAIL {name}: {type(e).__name__}: {str(e)[:1500]}", flush=True)
         results[f"{name}_boot"] = False
