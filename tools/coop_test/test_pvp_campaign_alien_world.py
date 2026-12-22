@@ -819,7 +819,8 @@ class Run:
             def held():
                 for gc in (h, c):
                     if session.has_state(gc, "Profile"):
-                        gc.ok({"cmd": "profile_ok"})
+                        # top: a press while the world loads would close the LoadGameState over the client's Profile
+                        gc.cmd({"cmd": "profile_ok", "top": True})
                 return (session.has_state(c, "CoopState") and not session.has_state(h, "Profile")
                         and h.ok({"cmd": "get_coop"}).get("resumeAck")) or None
             c.wait_for("rejoined client holds for the host", held, timeout=60, interval=0.2)

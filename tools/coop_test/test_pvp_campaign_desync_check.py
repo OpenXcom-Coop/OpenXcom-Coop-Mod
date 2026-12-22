@@ -227,7 +227,8 @@ class Layout:
         def held():
             for gc in (self.host, c):  # the "player joined" popup on both, closed as a player would
                 if session.has_state(gc, "Profile"):
-                    gc.ok({"cmd": "profile_ok"})
+                    # top: a press while the world loads would close the LoadGameState over the client's Profile
+                    gc.cmd({"cmd": "profile_ok", "top": True})
             return (session.has_state(c, "CoopState") and not session.has_state(self.host, "Profile")
                     and self.host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
         c.wait_for("the new client loaded the world and waits for the host", held, timeout=60, interval=0.2)
