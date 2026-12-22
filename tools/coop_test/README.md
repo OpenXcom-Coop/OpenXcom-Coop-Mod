@@ -345,6 +345,7 @@ bring-up.
 | `test_pvp_old_save_upgrade.py` | older PvP saves upgrade to one world in both layouts, the original file untouched, and resume |
 | `test_pvp_host_aliens_start.py` | the host plays the aliens: the start, with drops before and after the X-COM player's first base |
 | `test_pvp_host_aliens_resume.py` | the host plays the aliens: saves made during the start resume |
+| `test_pvp_dogfight.py` | the X-COM player's dogfight in both layouts: a craft shot down in it is gone on both machines with its crew's return, a pilot's experience reaches the X-COM client, only the X-COM player sees the fight |
 | `test_pvp_host_aliens_geoscape.py` | the host plays the aliens: X-COM's actions, notices, radar, dogfight and save on the host's Geoscape |
 | `test_pvp_host_aliens_month.py` | the host plays the aliens: autosaves, an event and the month end with one wallet |
 | `test_pvp_host_aliens_notices.py` | the host plays the aliens: X-COM's notice of a found alien base reaches the X-COM player only |
