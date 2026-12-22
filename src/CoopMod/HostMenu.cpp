@@ -19,6 +19,7 @@
  */
 
 #include "HostMenu.h"
+#include "../Menu/AbandonGameState.h"
 #include "../Menu/SaveGameState.h"
 #include "../Menu/LoadGameState.h"
 #include "../Menu/MainMenuState.h"
@@ -554,6 +555,18 @@ void HostMenu::cbxRegionChange(Action*)
 void HostMenu::hostTCPGame(Action* action)
 {
 
+	// Solo campaigns can never be hosted as co-op:
+	// co-op campaigns are created from the New Game menu or resumed from a
+	// co-op save. One-off battles (no countries) are unaffected. The window
+	// hides START HOST in a solo campaign; this holds however the call came.
+	if (_game->getSavedGame()
+		&& !_game->getSavedGame()->getCountries()->empty()
+		&& !_game->getSavedGame()->isCoopSave())
+	{
+		_game->pushState(new CoopState(61));
+		return;
+	}
+
 	// Legacy-save migration: the synthesized roster leaves the host slot
 	// blank (pre-redesign saves carry no host name). Whoever re-hosts the
 	// migrated save claims the slot - from then on the lock applies as usual.
@@ -869,15 +882,17 @@ void HostMenu::updateHotseatControls()
 	_hotseatTooltip->setText(armed ? "Active: In this machine, players swap turns.\nAll locally (no internet)."
 		: "Hotseat is off. It is turned on\nfrom the Geoscape, between battles.");
 	_hotseatTooltip->setVisible(armed || (picked && inBattle));
-	// once hotseat is on, the way to online co-op is not offered: the note and START NEW CO-OP CAMPAIGN hide
-	_txtSoloOnline->setVisible(picked && !armed);
-	_btnNewGame->setVisible(picked && !armed);
+	// the way to online co-op is offered on the geoscape only, and not once hotseat is on: otherwise the note and
+	// START NEW CO-OP CAMPAIGN hide
+	_txtSoloOnline->setVisible(picked && !armed && !inBattle);
+	_btnNewGame->setVisible(picked && !armed && !inBattle);
 	updateTurnModeButton();
 }
 
 void HostMenu::btnNewGameClick(Action*)
 {
-	_game->setState(new GoToMainMenuState(false, true));
+	// the same question, and the same save in an ironman campaign, as the pause menu's ABANDON GAME
+	_game->pushState(new AbandonGameState(OPT_GEOSCAPE, true));
 }
 
 void HostMenu::startHotseat(Action*)

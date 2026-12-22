@@ -146,9 +146,9 @@ class HostMenu : public State
 	/// Options::CoopTurnMode and its visibility in sync with the rest of the
 	/// hosting controls (hidden once a session is live).
 	void updateTurnModeButton();
-	/// coop: true in a single-player campaign (no co-op save, no session) - the only place the
-	/// HOTSEAT MODE option is offered, and the window then shows only hotseat (never START HOST).
-	/// Over the geoscape it can be armed and disarmed; over a battle it only shows whether it is on.
+	/// coop: true where the HOTSEAT MODE option is offered (hotseatOfferedFor()'s rule): the window then shows
+	/// only hotseat, never START HOST. Over a solo campaign's geoscape it can be armed and disarmed; over a
+	/// battle the window only shows whether it is on.
 	bool hotseatOffered() const;
 public:
 	/// coop: hotseatOffered() for any screen (PauseState names its CO-OP button HOTSEAT and opens this window
@@ -158,7 +158,8 @@ public:
 private:
 	/// coop: shows the hotseat controls for the current pick and arm state.
 	void updateHotseatControls();
-	/// coop: START NEW CO-OP CAMPAIGN - leave the solo campaign for the main menu's New Game dropdown.
+	/// coop: START NEW CO-OP CAMPAIGN - ask as ABANDON GAME does, then leave the solo campaign for the main
+	/// menu's New Game dropdown.
 	void btnNewGameClick(Action* action);
 	/// coop: ENABLE HOTSEAT / DISABLE HOTSEAT.
 	void startHotseat(Action* action);

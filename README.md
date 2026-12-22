@@ -110,9 +110,9 @@ Hotseat plays on one machine. Player 1 commands X-Com and Player 2 the aliens.
 
 - Custom battle: on **New Battle**, press **HOTSEAT**, then **OK**.
   **REACT FIRE** turns on reaction fire between the players.
-- Campaign: on the Geoscape, press **OPTIONS** > **CO-OP**. Set the visibility
-  list to **HOTSEAT MODE** and press **ENABLE HOTSEAT**. The same button then
-  reads **DISABLE HOTSEAT** to turn it off.
+- Solo campaign: on the Geoscape, press **OPTIONS** > **HOTSEAT**, then
+  **ENABLE HOTSEAT**. The same button then reads **DISABLE HOTSEAT** to turn it
+  off.
 
 ## Help and bug reports
 

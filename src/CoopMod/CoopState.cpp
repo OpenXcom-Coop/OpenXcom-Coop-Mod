@@ -457,6 +457,16 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	// solo campaigns can never be hosted as co-op
+	if (state == 61)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setText("This is a solo campaign. Co-op campaigns are created from the New Game menu.");
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
 	// new-campaign base building: host waits until every player has placed
 	// a base; the button turns into RESUME when they have
 	if (state == COOP_DLG_WAIT_BASES)

@@ -38,8 +38,18 @@ cell, then the row verdict; a row whose precondition failed FAILs its cells "blo
       battlescape, turn 1, X-COM's side), -swap (X-COM's END TURN hands the aliens to player 2: swapped factions,
       an alien selected), then player 2 aborts and the debriefing's OK returns to the geoscape.
   disable: OPTIONS > HOTSEAT, DISABLE HOTSEAT. disable-off (hotseat disarmed, the button reads ENABLE HOTSEAT).
-  new_game: OPTIONS > HOTSEAT > START NEW CO-OP CAMPAIGN leaves the campaign: new_game-menu (the main menu with its New Game dropdown
-      on top - Solo, Co-op (Shared), Co-op (Separate) - and no world loaded).
+  host_refused: a START HOST in the solo campaign's HOST window (host_menu_host: the window's own handler, whose
+      button is hidden here). host_refused-notice (the "This is a solo campaign" notice, no lobby, no server started).
+  new_game: OPTIONS > HOTSEAT > START NEW CO-OP CAMPAIGN. new_game-ask (the ABANDON GAME? question is on top and the
+      campaign is still loaded), new_game-no (NO goes back to the HOTSEAT window), new_game-menu (YES leaves the
+      campaign: the main menu with its New Game dropdown on top - Solo, Co-op (Shared), Co-op (Separate) - and
+      hotseat disarmed).
+  ironman_leave: the dropdown's Solo, a new campaign with IRONMAN on, the clock run on past its first save, then START
+      NEW CO-OP CAMPAIGN and YES. ironman_leave-saved (the campaign's own save file was rewritten on the way out),
+      ironman_leave-menu (the New Game dropdown on top).
+  battle_off: the dropdown's Solo, a new campaign that never turns hotseat on, a battle beside the base.
+      battle_off-window (the HOTSEAT window over it shows only that hotseat is off, and CANCEL: no solo-campaign note,
+      no START NEW CO-OP CAMPAIGN).
   common: campaign-common, 0 new crash files over the whole run.
 On a build without the campaign entry, entry-offer and every later cell FAIL; on a build whose debriefing disarms
 a campaign's hotseat, battle_end-armed and every cell after it FAIL. Exit 0 only when every cell passes, else 2
@@ -48,6 +58,7 @@ a campaign's hotseat, battle_end-armed and every cell after it FAIL. Exit 0 only
 Run: python tools/coop_test/test_hotseat_campaign.py
 """
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -63,6 +74,8 @@ SQUAD = 3
 HOTSEAT_OPTION = "HOTSEAT MODE"
 NEW_BUTTON = "START NEW CO-OP CAMPAIGN"
 SOLO_NOTE = "Online co-op cannot be played in a solo campaign. To play online, start a new co-op campaign."
+REFUSED = "This is a solo campaign."
+IRONMAN_NAME = "HotseatIronman"
 CELLS = {
     "entry": ["entry-dialog", "entry-offer", "entry-pick", "entry-arm", "entry-back"],
     "battle_start": ["battle_start-armed", "battle_start-window"],
@@ -73,11 +86,14 @@ CELLS = {
     "geoscape": ["geoscape-back", "geoscape-roster", "geoscape-armed", "geoscape-window"],
     "second_battle": ["second_battle-armed", "second_battle-swap"],
     "disable": ["disable-off"],
-    "new_game": ["new_game-menu"],
+    "host_refused": ["host_refused-notice"],
+    "new_game": ["new_game-ask", "new_game-no", "new_game-menu"],
+    "ironman_leave": ["ironman_leave-saved", "ironman_leave-menu"],
+    "battle_off": ["battle_off-window"],
     "common": ["campaign-common"],
 }
 ORDER = ["entry", "battle_start", "first_handover", "handback", "second_handover", "battle_end", "geoscape",
-         "second_battle", "disable", "new_game"]
+         "second_battle", "disable", "host_refused", "new_game", "ironman_leave", "battle_off"]
 RES = {}
 T0 = time.time()
 
@@ -612,15 +628,62 @@ def row_disable(B, ctx):
     cell("disable-off", off and hs is False and "ENABLE HOTSEAT" in after and "DISABLE HOTSEAT" not in after,
          "hotseat %r, buttons %s" % (hs, after))
 
-def row_new_game(B, ctx):
-    if not ctx.get("geo2"):
-        fail_rest("new_game", "blocked: not back on the geoscape (second_battle)")
+
+def row_host_refused(B, ctx):
+    if B.top() != "GeoscapeState":
+        fail_rest("host_refused", "blocked: not on the geoscape (%s)" % B.top())
         return
     open_host_window(B)
+    B.gc.cmd({"cmd": "host_menu_host", "visibility": 0, "port": "0"})
+    B.wait("a state over the HOST window", lambda: B.top() != "HostMenu", 10)
+    st, texts = B.states(), B.texts()
+    co = B.gc.ok({"cmd": "get_coop"})
+    evidence("host_refused", stack=st, texts=texts, coopStatic=co.get("coopStatic"), serverOwner=co.get("serverOwner"))
+    cell("host_refused-notice", st[-2:] == ["HostMenu", "CoopState"] and any(REFUSED in str(x) for x in texts)
+         and "LobbyMenu" not in st and not co.get("coopStatic") and not co.get("serverOwner"),
+         "stack %s, texts %s, coopStatic %r, serverOwner %r" % (st, texts, co.get("coopStatic"), co.get("serverOwner")))
+    if B.top() != "CoopState":
+        raise Blocked("no notice to close (stack %s)" % st)
+    B.click("OK")
+    B.wait("HostMenu on top", lambda: B.top() == "HostMenu", 10)
+    back_to_geoscape(B)
+
+
+def ask_to_leave(B):
+    """START NEW CO-OP CAMPAIGN in the HOTSEAT window. -> True when the ABANDON GAME? question came up."""
     B.click(NEW_BUTTON)
+    B.wait("a state over the HOTSEAT window", lambda: B.top() != "HostMenu", 10)
+    if B.top() != "AbandonGameState":
+        return False
+    session.wait_widget_ready(B.gc, "NO")
+    return True
+
+
+def wait_dropdown(B):
     B.wait("the New Game dropdown", lambda: B.top() == "NewGameModeState", 15)
     session.wait_widget_ready(B.gc, "Solo")  # the dropdown shows its buttons once it has opened
-    st = B.states()
+    return B.states()
+
+
+def row_new_game(B, ctx):
+    if B.top() != "GeoscapeState":
+        fail_rest("new_game", "blocked: not on the geoscape (%s)" % B.top())
+        return
+    open_host_window(B)
+    asked = ask_to_leave(B)
+    st, texts = B.states(), B.texts()
+    evidence("new_game_ask", stack=st, texts=texts)
+    cell("new_game-ask", asked and "GeoscapeState" in st, "stack %s, texts %s" % (st, texts))
+    if asked:
+        B.click("NO")
+        B.wait("the question closed", lambda: B.top() != "AbandonGameState", 10)
+        st = B.states()
+        cell("new_game-no", st[-1] == "HostMenu" and "GeoscapeState" in st, "stack %s" % st)
+        ask_to_leave(B)
+        B.click("YES")
+    else:
+        cell("new_game-no", False, "blocked: no question")
+    st = wait_dropdown(B)
     shown = B.buttons()
     world = B.gc.cmd({"cmd": "get_coop"})
     evidence("new_game", stack=st, buttons=shown, coop=world)
@@ -629,10 +692,98 @@ def row_new_game(B, ctx):
          "stack %s, buttons %s, hotseat %r" % (st, shown, world.get("hotseat")))
 
 
+def solo_from_dropdown(B, ironman):
+    """The New Game dropdown's Solo, IRONMAN clicked when asked, OK, the first base, the geoscape on top with the
+    clock at its slowest. An ironman campaign asks for its save's name on the way: IRONMAN_NAME."""
+    gc = B.gc
+    B.click("Solo")
+    B.wait("NewGameState", lambda: B.top() == "NewGameState", 30)
+    if ironman:
+        B.click("IRONMAN")
+    gc.ok({"cmd": "newgame_ok"})
+    B.wait("BuildNewBaseState", lambda: session.has_state(gc, "BuildNewBaseState"), 60)
+    if not gc.cmd({"cmd": "place_first_base", "lon": session.HOST_LON, "lat": session.HOST_LAT,
+                   "name": "HotseatBase"}).get("ok"):
+        gc.ok({"cmd": "place_first_base", "lon": harness.LAND_LON, "lat": harness.LAND_LAT, "name": "HotseatBase"})
+
+    def on_geoscape():
+        if B.top() == "GeoscapeState":
+            return True
+        if B.top() == "ListSaveState":
+            session.wait_widget_ready(gc, "CANCEL", timeout=2)
+            gc.cmd({"cmd": "list_save_confirm", "name": IRONMAN_NAME})
+        else:
+            B.drain_one(keep=("ListSaveState",))
+        return None
+    B.wait("geoscape on top", on_geoscape, 30, 0.5)
+    gc.ok({"cmd": "geo_set_speed", "idx": 0})
+
+
+def ironman_saves(B):
+    """{file name: content hash} of the ironman campaign's saves in the user dir."""
+    out = {}
+    for path in glob.glob(os.path.join(B.gc.user_dir, "**", IRONMAN_NAME + "*.sav"), recursive=True):
+        with open(path, "rb") as f:
+            out[os.path.basename(path)] = hashlib.sha256(f.read()).hexdigest()[:12]
+    return out
+
+
+def clock(B):
+    c = B.gc.ok({"cmd": "geo_state"}).get("time") or {}
+    return [c.get(k) for k in ("year", "month", "day", "hour", "minute")]
+
+
+def row_ironman_leave(B, ctx):
+    if B.top() != "NewGameModeState":
+        fail_rest("ironman_leave", "blocked: no New Game dropdown (%s)" % B.top())
+        return
+    solo_from_dropdown(B, True)
+    B.gc.ok({"cmd": "geo_set_speed", "idx": 3})
+    t0 = clock(B)
+
+    def two_hours_on():
+        B.drain_one()
+        c = clock(B)
+        return c[:3] != t0[:3] or c[3] >= t0[3] + 2
+    B.wait("two game hours", two_hours_on, 30)
+    B.gc.ok({"cmd": "geo_set_speed", "idx": 0})
+    B.wait("geoscape on top", lambda: B.top() == "GeoscapeState" or B.drain_one(), 10)
+    before = ironman_saves(B)
+    open_host_window(B)
+    left_at = clock(B)
+    asked = ask_to_leave(B)
+    if asked:
+        B.click("YES")
+    st = wait_dropdown(B)
+    after = ironman_saves(B)
+    evidence("ironman_leave", asked=asked, started=t0, leftAt=left_at, before=before, after=after, stack=st)
+    cell("ironman_leave-saved", bool(before) and after != before, "saves %s -> %s" % (before, after))
+    cell("ironman_leave-menu", st[-2:] == ["MainMenuState", "NewGameModeState"], "stack %s" % st)
+
+
+def row_battle_off(B, ctx):
+    if B.top() != "NewGameModeState":
+        fail_rest("battle_off", "blocked: no New Game dropdown (%s)" % B.top())
+        return
+    solo_from_dropdown(B, False)
+    land(B, skyranger(B.gc)["id"], 0.10)
+    hs = B.gc.ok({"cmd": "get_coop"}).get("hotseat")
+    B.gc.ok({"cmd": "open_pause_coop"})
+    top = B.top()
+    if top == "HostMenu":
+        session.wait_widget_ready(B.gc, "CANCEL")  # the popup window shows its buttons once it has opened
+    buttons, texts = B.buttons(), B.texts()
+    evidence("battle_off", top=top, hotseat=hs, buttons=buttons, texts=texts)
+    cell("battle_off-window", hs is False and top == "HostMenu" and buttons == ["CANCEL"] and "HOTSEAT" in texts
+         and any(str(x).startswith("Hotseat is off.") for x in texts) and SOLO_NOTE not in texts,
+         "top %s, hotseat %r, buttons %s, texts %s" % (top, hs, buttons, texts))
+
+
 ROWS = {"entry": row_entry, "battle_start": row_battle_start, "first_handover": row_first_handover,
         "handback": row_handback, "second_handover": row_second_handover, "battle_end": row_battle_end,
         "geoscape": row_geoscape, "second_battle": row_second_battle, "disable": row_disable,
-        "new_game": row_new_game}
+        "host_refused": row_host_refused, "new_game": row_new_game, "ironman_leave": row_ironman_leave,
+        "battle_off": row_battle_off}
 
 
 def main():

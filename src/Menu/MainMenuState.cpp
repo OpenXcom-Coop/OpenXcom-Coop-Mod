@@ -187,7 +187,7 @@ void GoToMainMenuState::init()
 	_game->getScreen()->resetDisplay(false);
 	if (_openNewGame)
 	{
-		MainMenuState::openNewGameOnInit(); // coop: a solo campaign's HOTSEAT window's NEW GAME
+		MainMenuState::openNewGameOnInit(); // coop: the HOTSEAT window's START NEW CO-OP CAMPAIGN
 	}
 	_game->setState(new MainMenuState(_updateCheck));
 
@@ -463,7 +463,7 @@ void MainMenuState::init()
 	_game->getCoopMod()->allow_cutscene = true;
 	_coopInitDone = true; // a join sent from here on is no longer wiped by the reset above
 
-	// coop: a solo campaign's HOTSEAT window's NEW GAME left the campaign for the New Game dropdown
+	// coop: the HOTSEAT window's START NEW CO-OP CAMPAIGN left a solo campaign for the New Game dropdown
 	if (_openNewGameOnInit)
 	{
 		_openNewGameOnInit = false;
