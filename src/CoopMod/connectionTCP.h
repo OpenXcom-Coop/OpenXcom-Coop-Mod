@@ -808,7 +808,7 @@ class connectionTCP
 	// EVERY machine - a page-3 sell/transfer apply's autosell marks and its open campaign debriefing's counts.
 	void coopDebriefPage3Live(DebriefingState* deb);
 	static void coopDebriefRecoveredSold(Game* game, const Json::Value& payload, bool sell);
-	// CLIENT, SHARED - the campaign OK's last step: vanilla's forced
+	// CLIENT, SHARED or its own base in Separate - the campaign OK's last step: vanilla's forced
 	// containment / storage screens on the adopted world for whatever is still over its limit.
 	static void coopSharedForcedScreens(Game* game, DebriefingState* db);
 	// `[Player] Name` for another seat's soldier

@@ -983,7 +983,8 @@ void DebriefingState::btnOkClick(Action *)
 			{
 				_game->pushState(new PromotionsState);
 			}
-			if (coopShowsXcomScreens && !_missingItems.empty())
+			const bool baseScreens = SeparateEcon::showBaseNotification(_game, _base); // coop: Separate - only the base's owner gets its screens; a second player opens them at its own OK
+			if (baseScreens && !_missingItems.empty())
 			{
 				_game->pushState(new CannotReequipState(_missingItems, _base));
 			}
@@ -995,6 +996,7 @@ void DebriefingState::btnOkClick(Action *)
 					soldier->setCraftAndMoveEquipment(nullptr, _base, _game->getSavedGame()->getMonthsPassed() == -1);
 				}
 			}
+			if (!baseScreens) return; // coop: only the base's screens follow
 
 			// refresh! (we may have sold some prisoners in the meantime; directly from Debriefing)
 			for (const auto& pair : _containmentStateInfo)
@@ -1017,7 +1019,6 @@ void DebriefingState::btnOkClick(Action *)
 
 			for (const auto& pair : _containmentStateInfo)
 			{
-				if (!coopShowsXcomScreens) break;
 				if (pair.second == 2)
 				{
 					_game->pushState(new ManageAlienContainmentState(_base, pair.first, OPT_BATTLESCAPE));
@@ -1034,7 +1035,7 @@ void DebriefingState::btnOkClick(Action *)
 				}
 			}
 
-			if (coopShowsXcomScreens && Options::storageLimitsEnforced && _base->storesOverfull())
+			if (Options::storageLimitsEnforced && _base->storesOverfull())
 			{
 				_game->pushState(new SellState(_base, 0, OPT_BATTLESCAPE));
 				_game->pushState(new ErrorMessageState(tr("STR_STORAGE_EXCEEDED").arg(_base->getName()), _palette, _game->getMod()->getInterface("debriefing")->getElement("errorMessage")->color, "BACK01.SCR", _game->getMod()->getInterface("debriefing")->getElement("errorPalette")->color));

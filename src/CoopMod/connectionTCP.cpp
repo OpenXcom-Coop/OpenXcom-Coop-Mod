@@ -21200,7 +21200,9 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 		}
 	}
 
-	if (campaign && (isSharedCampaign() || xcomPage3)) // coop: the X-COM player's page 3 and forced screens too
+	// coop: Separate - the mission's base is the second player's own, so page 3 and the forced screens are its, not the host's.
+	const bool partnerBase = campaign && !db->_destroyBase && !SeparateEcon::showBaseNotification(_game, db->_base);
+	if (campaign && (isSharedCampaign() || xcomPage3 || partnerBase)) // coop: the X-COM player's page 3 and forced screens too
 	{
 		// the SHARED second player's page 3 - the host's Sell/Transfer
 		// visibility, a destroyed base (vanilla's inert buttons) and the debriefing's base by index in the pushed world.
@@ -21227,8 +21229,10 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 			&& db->_base->storesOverfull(); // record only
 	}
 
-	if (xcomPage3)
-		db->hideSellTransferButtons(); // coop: the alien player never sells or moves X-COM's recovered items
+	// coop: the alien player never sells or moves X-COM's recovered items, and a Separate host never those at the second
+	// player's base.
+	if (xcomPage3 || partnerBase)
+		db->hideSellTransferButtons();
 	Json::Value msg = CoopWire::makeDebriefResult(a.battleId.load(), debrief);
 	if (held)
 	{
@@ -31482,7 +31486,7 @@ static Soldier* coopBuildSoldierFromYaml(Game* game, SavedGame* save, const std:
 // The campaign CLIENT's after-battle screens over
 // its new GeoscapeState, in vanilla's order (DebriefingState :905-921), from the payload: the medal screens on temporary
 // Soldiers (owner = the row's seat; deleted after both constructors, the states keep strings only), PromotionsState, and
-// SHARED only CannotReequipState over the adopted base (db->_base). No autosave, no event. Record `chain`.
+// CannotReequipState over the adopted base (db->_base: SHARED, or its own base in Separate). No autosave, no event. Record `chain`.
 // The alien player of a PvP campaign is shown none of them: they are X-COM's, and it goes straight to its globe.
 void connectionTCP::coopCampaignFollowupChain(DebriefingState* db)
 {
@@ -46836,7 +46840,7 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 		<< " showSell=" << deb->_showSellButton << " destroyBase=" << deb->_destroyBase;
 }
 
-// CLIENT, SHARED - the campaign OK's LAST step: vanilla's forced
+// CLIENT, SHARED or its own base in Separate - the campaign OK's LAST step: vanilla's forced
 // screens (DebriefingState :913, :933-975) on the adopted world, with the payload's limitsEnforced / containment as
 // _limitsEnforced / _containmentStateInfo and vanilla's refresh rule on the LIVE world, so whatever the host already
 // solved never shows. Vanilla's strings, colours, background and the debriefing's palette (setState only queued it).
