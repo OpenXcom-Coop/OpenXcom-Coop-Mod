@@ -40526,6 +40526,7 @@ void connectionTCP::startTCPHost()
 	SDLNet_TCP_AddSocket(socketSet, listening);
 
 	TCPsocket clientSock = nullptr;
+	TCPsocket waitingSock = nullptr; // a new connection that arrived while clientSock is still attached
 	std::vector<char> recvBuffer;
 	recvBuffer.reserve(4096);
 
@@ -40577,20 +40578,17 @@ void connectionTCP::startTCPHost()
 		// The new connection waits in the listen queue until the teardown sets onConnect to 1.
 		if (onConnect != -2)
 		{
-			if (TCPsocket newClient = SDLNet_TCP_Accept(listening))
+			// With a client attached the new connection waits for the receive step below. It can be
+			// that client's own password retry, and its first connection's close is not read yet.
+			if (!waitingSock)
+				waitingSock = SDLNet_TCP_Accept(listening);
+			if (waitingSock && !clientSock)
 			{
-				if (!clientSock)
-				{
-					clientSock = newClient;
-					SDLNet_TCP_AddSocket(socketSet, clientSock);
-					DebugLog("Host: client connected\n");
-					onConnect = 1;
-				}
-				else
-				{
-					// Only 1 client supported -> close extra connection silently
-					SDLNet_TCP_Close(newClient);
-				}
+				clientSock = waitingSock;
+				waitingSock = nullptr;
+				SDLNet_TCP_AddSocket(socketSet, clientSock);
+				DebugLog("Host: client connected\n");
+				onConnect = 1;
 			}
 		}
 
@@ -40706,6 +40704,13 @@ void connectionTCP::startTCPHost()
 				}
 			}
 		}
+		else if (waitingSock && clientSock)
+		{
+			// The attached client sent nothing, so it did not close either: this is another player.
+			// Only 1 client supported -> close extra connection silently
+			SDLNet_TCP_Close(waitingSock);
+			waitingSock = nullptr;
+		}
 
 		if (clientSock)
 			hostMaybeSendPing();
@@ -40725,6 +40730,8 @@ void connectionTCP::startTCPHost()
 		SDLNet_TCP_DelSocket(socketSet, clientSock);
 		SDLNet_TCP_Close(clientSock);
 	}
+	if (waitingSock)
+		SDLNet_TCP_Close(waitingSock);
 	SDLNet_TCP_DelSocket(socketSet, listening);
 	SDLNet_TCP_Close(listening);
 	SDLNet_FreeSocketSet(socketSet);
