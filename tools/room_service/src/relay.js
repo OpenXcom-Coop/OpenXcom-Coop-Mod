@@ -5,7 +5,9 @@
 //
 // The object may sleep between messages. That keeps the sockets open and
 // costs no run time, but clears the memory, so the count of messages is
-// attached to the sockets.
+// attached to the sockets. The storage holds two values: "since", the time up
+// to which the pair's playing time is not reported yet, and "began", so that a
+// pair that connects again is not counted as another game.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -29,6 +31,8 @@ export class Relay extends DurableObject {
 		this.maxMessages = num("RELAY_MAX_MESSAGES_PER_MINUTE");
 		this.maxBytes = num("RELAY_MAX_BYTES_PER_MINUTE");
 		this.reportEvery = num("RELAY_REPORT_EVERY_MESSAGES");
+		this.ticketMs = num("RELAY_TICKET_MS");
+		this.kv = ctx.storage.kv;
 		this.minute = { since: 0, messages: 0, bytes: 0 };
 		// Answered without waking the object, and free.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -62,7 +66,13 @@ export class Relay extends DurableObject {
 			await this.ctx.storage.deleteAlarm();
 			partner.send(partnerIs(true));
 			server.send(partnerIs(true));
+			if (!this.kv.get("since")) this.kv.put("since", Date.now());
+			if (!this.kv.get("began")) {
+				this.kv.put("began", true);
+				this.ctx.waitUntil(this.report(0, true));
+			}
 		} else {
+			this.kv.delete("since"); // left over when both connections were cut at once
 			await this.ctx.storage.setAlarm(Date.now() + this.aloneMs);
 		}
 		return new Response(null, { status: 101, webSocket: client });
@@ -101,28 +111,29 @@ export class Relay extends DurableObject {
 		ws.serializeAttachment(0);
 		if (!this.socketOf(side)) { // else the player already connected again
 			const partner = this.partnerOf(side);
-			if (partner) {
-				partner.send(partnerIs(false));
-				await this.ctx.storage.setAlarm(Date.now() + this.aloneMs);
-			} else {
-				await this.ctx.storage.deleteAll();
-			}
+			partner?.send(partnerIs(false));
+			// Alone too long, or nobody left and the tickets run out.
+			await this.ctx.storage.setAlarm(Date.now() + (partner ? this.aloneMs : this.ticketMs));
 		}
-		if (unreported) await this.report(unreported);
+		if (unreported || this.kv.get("since")) await this.report(unreported);
 	}
 
-	// A player waited too long for the other one.
 	async alarm() {
 		const waiting = ["host", "joiner"].map((side) => this.socketOf(side)).filter(Boolean);
 		if (waiting.length === 1) this.close(waiting[0], "no_partner");
+		if (!waiting.length) await this.ctx.storage.deleteAll();
 	}
 
-	// Tells the room service what this pair used. It answers whether the day's
-	// requests are nearly gone.
-	async report(messages) {
+	// Tells the room service what this pair used since the last report. It
+	// answers whether the day's requests are nearly gone.
+	async report(messages, began = false) {
+		const now = Date.now();
+		const seconds = (now - (this.kv.get("since") ?? now)) / 1000;
+		if (this.socketOf("host") && this.socketOf("joiner")) this.kv.put("since", now);
+		else this.kv.delete("since");
 		try {
 			const rooms = this.env.ROOMS.get(this.env.ROOMS.idFromName("rooms"));
-			if (await rooms.relayUsed(messages)) this.closeBoth("daily_limit");
+			if (await rooms.relayUsed({ messages, seconds, began })) this.closeBoth("daily_limit");
 		} catch (err) {
 			console.warn(`relay report failed: ${err.name}`);
 		}

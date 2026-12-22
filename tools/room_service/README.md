@@ -19,7 +19,8 @@ the rendezvous server.
    It sends one offer: its network addresses.
 4. The host gets the offer and its own ticket with its next poll and sends
    one answer. The joiner gets it with its next poll, and both connect.
-5. If they cannot connect directly, both open the relay with their tickets.
+5. When they are connected directly, the host says so (`connected`), for the
+   daily totals. If they cannot, both open the relay with their tickets.
 
 So neither player's address leaves the service before the checks pass, and
 then only the other player in that join gets it.
@@ -35,6 +36,7 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 | `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `version`, `modHash`, `salt`, `passwordProof`, `hostKey` | `roomId`, `hostToken`, `pollMs` |
 | `/v1/rooms/poll` | `hostToken` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
 | `/v1/rooms/answer` | `hostToken`, `joinId`, `answer` | `{}` |
+| `/v1/rooms/connected` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/close` | `hostToken` | `{}` |
 | `/v1/joins/create` | `roomId`, `player`, `version`, `modHash`, `passwordProof` | `joinId`, `joinToken`, `hostKey`, `hostName`, `pollMs`, `relay` |
 | `/v1/joins/offer` | `joinToken`, `offer`, `joinerKey` | `{}` |
@@ -97,6 +99,33 @@ both players together. That is 4,000 requests an hour.
 If Cloudflare turns out to count each message on the free plan, set
 `RELAY_MESSAGES_PER_REQUEST` to `"1"`.
 
+## Daily totals
+
+The service keeps one row per UTC day, for good:
+
+- rooms opened (campaign, single battle) and the most open at once
+- joins accepted, and joins refused by reason
+- games connected directly, as the host's game reports them
+- games that used the relay, the hours played on it and its messages
+- the game versions that opened rooms
+- the requests used
+
+They are totals only, without names or addresses. A game that lost its
+direct connection and is joined again counts again. LAN games, joins by IP
+address and hotseat never reach the service, so they are not in the totals.
+
+A little after midnight UTC the service posts the day before to Discord,
+unless nobody played. It also warns, once a day, when more than half of the
+day's requests are used. Both need a webhook:
+
+```powershell
+npx wrangler@4 secret put DISCORD_USAGE_WEBHOOK_URL
+```
+
+It asks for the webhook's URL (Discord: channel settings > Integrations >
+Webhooks > Copy Webhook URL). Without it the totals are still kept, and the
+last week's are posted once it is there.
+
 ## Refusals
 
 The answer is `{"error": "<code>"}`.
@@ -119,8 +148,8 @@ The answer is `{"error": "<code>"}`.
 
 ## What is stored
 
-One Durable Object holds all rooms. Its storage keeps the rooms, two daily
-counters, the key that signs the relay's tickets and nothing about joins, so
+One Durable Object holds all rooms. Its storage keeps the rooms, the daily
+totals, the key that signs the relay's tickets and nothing about joins, so
 players' addresses are never stored. Cloudflare's stored logs are off for
 the same reason. Each pair on the relay has an object of its own, which
 stores none of the messages.
@@ -134,11 +163,12 @@ npx wrangler@4 login
 npx wrangler@4 deploy
 ```
 
-There is nothing else to set up. All settings are in `wrangler.toml`.
+Nothing else has to be set up. All settings are in `wrangler.toml`.
 `RELAY_ENABLED = "false"` switches the relay off for new pairs.
 
 ## Checking
 
 `py -3 check_local.py` runs the service under `wrangler dev` and checks every
-call, the refusals, the time limits, a restart, the relay and the daily
-limits. It takes less than a minute and sends nothing outside this computer.
+call, the refusals, the time limits, a restart, the relay, the daily limits
+and totals, and the Discord messages against a mock webhook.
+It takes less than a minute and sends nothing outside this computer.

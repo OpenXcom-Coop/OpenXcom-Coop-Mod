@@ -14,6 +14,7 @@
 
 import { createHmac } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
+import { DailyTotals, countVersion, postToDiscord, summaryText, warningText, wasPlayed } from "./totals.js";
 
 export { Relay } from "./relay.js";
 
@@ -93,6 +94,7 @@ const CALLS = {
 		method: "answerJoin",
 		fields: { hostToken: token, joinId: match(ID_RE), answer: description },
 	},
+	"/v1/rooms/connected": { method: "connectedDirectly", fields: { hostToken: token, joinId: match(ID_RE) } },
 	"/v1/rooms/close": { method: "closeRoom", fields: { hostToken: token } },
 	"/v1/joins/create": {
 		method: "createJoin",
@@ -183,6 +185,11 @@ export default {
 		const { status, body } = await rooms.handle(call.method, out);
 		return reply(status, body);
 	},
+
+	// Once a day, see the cron trigger in wrangler.toml.
+	async scheduled(controller, env) {
+		await env.ROOMS.get(env.ROOMS.idFromName("rooms")).postDays();
+	},
 };
 
 // ----------------------------------------------------------- Durable Object
@@ -199,8 +206,6 @@ function sameSecret(a, b) {
 	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
 	return diff === 0;
 }
-
-const today = (now) => new Date(now).toISOString().slice(0, 10);
 
 export class Rooms extends DurableObject {
 	constructor(ctx, env) {
@@ -219,20 +224,19 @@ export class Rooms extends DurableObject {
 		this.relayStopAbove = num("RELAY_STOP_ABOVE_REQUESTS");
 		this.messagesPerRequest = num("RELAY_MESSAGES_PER_REQUEST");
 		this.ticketMs = num("RELAY_TICKET_MS");
+		this.dailyRequests = num("DAILY_REQUESTS");
+		this.warnAbove = num("WARN_ABOVE_REQUESTS");
+		this.webhook = env.DISCORD_USAGE_WEBHOOK_URL;
 
 		this.sql = ctx.storage.sql;
 		this.sql.exec(
 			"CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, data TEXT NOT NULL, seen INTEGER NOT NULL) WITHOUT ROWID;" +
-				"CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, day TEXT NOT NULL, value INTEGER NOT NULL) WITHOUT ROWID;" +
 				"CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
 		);
 		// Signs the relay's tickets, so none has to be stored.
 		this.sql.exec("INSERT OR IGNORE INTO secrets (name, value) VALUES ('ticket', ?)", randomText(32));
 		this.ticketKey = this.sql.exec("SELECT value FROM secrets WHERE name = 'ticket'").one().value;
-		this.counters = { requests: { day: "", value: 0 }, relayed: { day: "", value: 0 } };
-		for (const row of this.sql.exec("SELECT name, day, value FROM counters")) {
-			this.counters[row.name] = { day: row.day, value: row.value };
-		}
+		this.totals = new DailyTotals(this.sql);
 		// The time of a host's last poll is saved only now and then. A room that
 		// can still be alive by the saved time counts as just polled, so a
 		// restart hides no waiting host. An older one is a host that went away.
@@ -252,29 +256,43 @@ export class Rooms extends DurableObject {
 	}
 
 	countRequest(now) {
-		this.count("requests", now, 1);
-		if (this.counters.requests.value % 100 === 0) this.saveCounter("requests");
+		const totals = this.totals.today(now);
+		totals.requests++;
+		if (totals.requests % 100 === 0) this.totals.save();
+		this.warn(now, totals);
 	}
 
-	count(name, now, amount) {
-		const counter = this.counters[name];
-		const day = today(now);
-		if (counter.day !== day) Object.assign(counter, { day, value: 0 });
-		counter.value += amount;
-	}
-
-	saveCounter(name) {
-		const { day, value } = this.counters[name];
-		this.sql.exec("INSERT OR REPLACE INTO counters (name, day, value) VALUES (?, ?, ?)", name, day, value);
-	}
-
-	// What the free plan counts today: the calls to this object, and the relay's
+	// What the free plan counts: the calls to this object, and the relay's
 	// messages at their own rate.
+	used(totals) {
+		const relay = totals.relayMessages / this.messagesPerRequest;
+		return { relay, all: totals.requests + relay };
+	}
+
 	usedToday(now) {
-		const { requests, relayed } = this.counters;
-		const of = ({ day, value }) => (day === today(now) ? value : 0);
-		const relay = of(relayed) / this.messagesPerRequest;
-		return { relay, all: of(requests) + relay };
+		return this.used(this.totals.today(now));
+	}
+
+	// Tells the maintainers once a day when much of it is gone.
+	warn(now, totals) {
+		const used = this.used(totals).all;
+		if (!this.webhook || totals.warned || used <= this.warnAbove) return;
+		totals.warned = true;
+		this.totals.save();
+		this.ctx.waitUntil(postToDiscord(this.webhook, warningText(now, used, this.dailyRequests)));
+	}
+
+	// Posts each finished day once. A day that Discord did not take is tried
+	// again the next day.
+	async postDays() {
+		const now = Date.now();
+		this.countRequest(now);
+		if (!this.webhook) return;
+		for (const { day, totals } of this.totals.unposted(now)) {
+			const text = summaryText(day, totals, this.used(totals).all, this.dailyRequests);
+			if (wasPlayed(totals) && !(await postToDiscord(this.webhook, text))) return;
+			this.totals.setPosted(day);
+		}
 	}
 
 	hostPollMs() {
@@ -356,14 +374,18 @@ export class Rooms extends DurableObject {
 		return now > Number(validUntil) ? null : { id, side, full: !this.relayOpen(now) };
 	}
 
-	// A pair reports its messages. True when it has to stop, because the day's
-	// requests are nearly gone and the room list needs the rest.
-	relayUsed(messages) {
+	// A pair reports its messages, the time played, and once that it began. True
+	// when it has to stop, because the day's requests are nearly gone and the
+	// room list needs the rest.
+	relayUsed({ messages, seconds, began }) {
 		const now = Date.now();
+		const totals = this.totals.today(now);
+		totals.relayMessages += messages;
+		totals.relaySeconds += seconds;
+		if (began) totals.relayed++;
 		this.countRequest(now);
-		this.count("relayed", now, messages);
-		this.saveCounter("relayed");
-		return this.usedToday(now).all > this.relayStopAbove;
+		this.totals.save();
+		return this.used(totals).all > this.relayStopAbove;
 	}
 
 	// ---- calls
@@ -399,6 +421,11 @@ export class Rooms extends DurableObject {
 		const data = { ...input, hostToken: `${id}.${randomText(24)}` };
 		this.rooms.set(id, this.liveRoom(id, data, now, now));
 		this.sql.exec("INSERT INTO rooms (id, data, seen) VALUES (?, ?, ?)", id, JSON.stringify(data), now);
+		const totals = this.totals.today(now);
+		totals[input.campaign ? "campaignRooms" : "battleRooms"]++;
+		totals.mostOpen = Math.max(totals.mostOpen, this.rooms.size);
+		countVersion(totals.versions, input.version);
+		this.totals.save();
 		return { status: 200, body: { roomId: id, hostToken: data.hostToken, pollMs: this.hostPollMs() } };
 	}
 
@@ -431,6 +458,19 @@ export class Rooms extends DurableObject {
 		return { status: 200, body: {} };
 	}
 
+	// The host's game says that this joiner is connected without the relay. The
+	// service cannot see that. It counts once per join.
+	connectedDirectly({ hostToken, joinId }, now) {
+		const join = this.hostRoom(hostToken)?.joins.get(joinId);
+		if (!join?.answer) return refuse(404, "join_not_found");
+		if (!join.direct) {
+			join.direct = true;
+			this.totals.today(now).direct++;
+			this.totals.save();
+		}
+		return { status: 200, body: {} };
+	}
+
 	closeRoom({ hostToken }) {
 		const room = this.hostRoom(hostToken);
 		if (!room) return refuse(404, "room_not_found");
@@ -442,16 +482,22 @@ export class Rooms extends DurableObject {
 		const room = this.rooms.get(roomId);
 		if (!room) return refuse(404, "room_not_found");
 		const { data, wrong } = room;
-		if (data.version !== version) return refuse(403, "incompatible_version");
-		if (data.modHash !== modHash) return refuse(403, "incompatible_mods");
+		const totals = this.totals.today(now);
+		const turnAway = (status, error) => {
+			totals.refused[error] = (totals.refused[error] ?? 0) + 1;
+			return refuse(status, error);
+		};
+		if (data.version !== version) return turnAway(403, "incompatible_version");
+		if (data.modHash !== modHash) return turnAway(403, "incompatible_mods");
 		if (now - wrong.since > 60000) Object.assign(wrong, { since: now, count: 0 });
-		if (wrong.count >= this.maxWrongPasswords) return refuse(429, "too_many_tries");
+		if (wrong.count >= this.maxWrongPasswords) return turnAway(429, "too_many_tries");
 		if (!sameSecret(data.passwordProof, passwordProof)) {
 			// Asking a locked room without a password is how the game learns that it needs one.
-			if (passwordProof) wrong.count++;
-			return refuse(403, "wrong_password");
+			if (!passwordProof) return refuse(403, "wrong_password");
+			wrong.count++;
+			return turnAway(403, "wrong_password");
 		}
-		if (this.places(room) < 1) return refuse(409, "room_full");
+		if (this.places(room) < 1) return turnAway(409, "room_full");
 
 		const joinId = randomText(9);
 		const join = {
@@ -463,8 +509,11 @@ export class Rooms extends DurableObject {
 			joinerKey: "",
 			answer: "",
 			hostRelay: null,
+			direct: false,
 		};
 		room.joins.set(joinId, join);
+		totals.joins++;
+		this.totals.save();
 		let relay = null;
 		if (this.relayOpen(now)) {
 			const id = randomText(18);

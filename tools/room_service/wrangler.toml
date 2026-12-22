@@ -22,6 +22,10 @@ JOIN_LIFE_MS = "60000"
 # How often a waiting host's last sign of life is written to storage.
 SAVE_SEEN_MS = "60000"
 MAX_ROOMS = "500"
+# The free plan's requests a day, and when to warn on Discord. The messages
+# go to the DISCORD_USAGE_WEBHOOK_URL secret, and none are sent without it.
+DAILY_REQUESTS = "100000"
+WARN_ABOVE_REQUESTS = "50000"
 WRONG_PASSWORDS_PER_MINUTE = "10"
 # The relay, for players who cannot connect directly. It shares the free
 # plan's 100,000 requests a day with the rooms, and
@@ -60,6 +64,10 @@ new_sqlite_classes = ["Rooms"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Relay"]
+
+# Posts the day before to Discord, a little after midnight UTC.
+[triggers]
+crons = ["5 0 * * *"]
 
 # Requests allowed per player IP address per minute: all calls, and those
 # that create a room or a join or open the relay.

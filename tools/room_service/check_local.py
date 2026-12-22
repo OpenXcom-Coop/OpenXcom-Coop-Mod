@@ -11,11 +11,13 @@ Exit status 0 when every row passes, 1 otherwise.
 import base64
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -159,6 +161,32 @@ class Player:
         self.sock.close()
 
 
+# ---------------------------------------------------------------- mock Discord
+
+class MockDiscord:
+    """Keeps the messages posted to its webhook, and can be told to refuse them."""
+
+    def __init__(self):
+        self.posts, self.refuse = [], False
+        mock = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                if not mock.refuse:
+                    mock.posts.append(body)
+                self.send_response(500 if mock.refuse else 204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d/webhook" % self._server.server_address[1]
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+
 # ---------------------------------------------------------------- wrangler dev
 
 class Service:
@@ -237,6 +265,26 @@ class Service:
         expect_eq((got, body.get("error")), (status, error), name)
         return body
 
+    def cron(self):
+        status, text = self.raw("GET", "/cdn-cgi/handler/scheduled", b"")
+        expect_eq(status, 200, "cron trigger (answer %r)" % text)
+
+    def rows_of_days(self, change=None):
+        """The stored days as {day: (totals, posted)}, after running the SQL in `change`. Only while the service is stopped."""
+        for folder, _, names in os.walk(os.path.join(self.dir, self.label)):
+            for name in names:
+                if name.endswith(".sqlite"):
+                    db = sqlite3.connect(os.path.join(folder, name))
+                    try:
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'days'").fetchone():
+                            for sql in change or ():
+                                db.execute(*sql)
+                            db.commit()
+                            return {d: (json.loads(v), p) for d, v, p in db.execute("SELECT day, totals, posted FROM days")}
+                    finally:
+                        db.close()
+        raise Fail("no stored days")
+
     # the calls most rows make
     def host(self, **fields):
         room = dict(name="Room", hostName="Host player", region="EU", version=VERSION, modHash=MODS, hostKey=HOST_KEY)
@@ -299,7 +347,11 @@ def row_join(s):
         expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"])["joins"], want, "joins after the offer")
     expect_eq(s.ok("rooms/poll", hostToken=other["hostToken"])["joins"], [], "another host's joins")
     s.refused(404, "join_not_found", "rooms/answer", hostToken=other["hostToken"], joinId=join["joinId"], answer="x")
-    s.ok("rooms/answer", hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    of_join = dict(hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "rooms/connected", **of_join)
+    s.ok("rooms/answer", answer=ANSWER, **of_join)
+    s.ok("rooms/connected", **of_join)
+    s.refused(404, "join_not_found", "rooms/connected", hostToken=other["hostToken"], joinId=join["joinId"])
     expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"])["joins"], [], "joins after the answer")
     for _ in range(2):  # a lost reply can be asked for again
         expect_eq(s.ok("joins/poll", joinToken=join["joinToken"]), {"answer": ANSWER}, "poll after the answer")
@@ -584,6 +636,91 @@ def row_relay_sleep(s):
     play(joiner, host, 3)
 
 
+def days_ago(count):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400 * count))
+
+
+def row_totals(s):
+    """a day's totals are counted, kept, and posted to Discord once after the day is over"""
+    # Two campaign rooms and one single battle, all open at once. One join connects directly.
+    room = s.host(campaign=True, salt=SALT, passwordProof=PROOF)
+    s.host(campaign=True, version="2.0.301.0")
+    odd = s.host(version="@everyone")
+    for error, fields in (("wrong_password", {}), ("wrong_password", dict(passwordProof="d3Jvbmc=")),
+                          ("wrong_password", dict(passwordProof="d3Jvbmc=")), ("incompatible_version", dict(version="2.0.1")),
+                          ("incompatible_mods", dict(modHash="other"))):
+        s.refused(403, error, "joins/create", **s.join_fields(room, **fields))
+    join = s.ok("joins/create", **s.join_fields(room, passwordProof=PROOF))
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room, passwordProof=PROOF))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    s.ok("rooms/answer", hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    for _ in range(2):  # counted once
+        s.ok("rooms/connected", hostToken=room["hostToken"], joinId=join["joinId"])
+    for r in (room, odd):
+        s.ok("rooms/close", hostToken=r["hostToken"])
+    # One game over the relay, for 2 seconds, then 3 seconds alone, then 1 second after both connected again.
+    tickets = s.tickets()
+    for seconds in (2, 1):
+        host, joiner = Player(s, tickets[0]), Player(s, tickets[1])
+        expect_eq((host.get(), joiner.get()), (HERE, HERE), "first messages")
+        play(host, joiner, 10)
+        time.sleep(seconds)
+        joiner.close()
+        expect_eq(host.get(), GONE, "after the joiner left")
+        time.sleep(seconds + 0.5)
+        host.close()
+    time.sleep(0.5)
+
+    s.stop()
+    (today, (totals, posted)), = s.rows_of_days().items()
+    seconds, requests = totals.pop("relaySeconds"), totals.pop("requests")
+    expect(3 <= seconds < 4.5, "%.1f seconds on the relay" % seconds)
+    expect_eq((totals, posted), ({
+        "relayMessages": 20, "campaignRooms": 2, "battleRooms": 2, "mostOpen": 3, "joins": 2, "direct": 1, "relayed": 1,
+        "refused": {"wrong_password": 2, "incompatible_version": 1, "incompatible_mods": 1, "room_full": 1},
+        "versions": {VERSION: 2, "2.0.301.0": 1, "other": 1}, "warned": False}, 0), "stored totals")
+    totals.update(requests=1200, relayMessages=78000, relaySeconds=12600)
+    old, quiet = dict(totals, joins=99), {"requests": 7}
+    s.rows_of_days([("DELETE FROM days",)] + [("INSERT INTO days (day, totals) VALUES (?, ?)", (day, json.dumps(row))) for day, row in (
+        (days_ago(30), old), (days_ago(2), quiet), (days_ago(1), totals), (days_ago(0), dict(totals, joins=55)))])
+    s.start()
+    s.discord.refuse = True
+    s.cron()
+    s.discord.refuse = False
+    for _ in range(2):  # posted at the second try, and not again
+        s.cron()
+    expect_eq(s.discord.posts, [{"allowed_mentions": {"parse": []}, "content": "\n".join((
+        "**Public rooms on %s**" % days_ago(1),
+        "Rooms opened: 4 (campaign 2, single battle 2), most open at once: 3",
+        "Joins accepted: 2, refused: 5 (wrong password 2, other game version 1, other mods 1, room full 1)",
+        "Connected directly: 1, over the relay: 1 (3.5 hours played)",
+        "Game versions: %s 2, 2.0.301.0 1, other 1" % VERSION,
+        "Free requests used: 5,100 of 100,000 (5%)"))}], "Discord posts")
+    s.stop()
+    days = s.rows_of_days()
+    expect_eq({day: posted for day, (_, posted) in days.items()}, {days_ago(30): 0, days_ago(2): 1, days_ago(1): 1, days_ago(0): 0},
+              "posted days")
+    expect_eq(days[days_ago(1)][0]["joins"], 2, "joins kept for the finished day")
+
+
+def row_warning(s):
+    """Discord is told once a day when many of the day's requests are used"""
+    for _ in range(10):
+        s.listed()
+    expect_eq(s.discord.posts, [], "posts at the mark")
+    s.listed()
+    until(lambda: s.discord.posts, "no warning")
+    for _ in range(5):
+        s.listed()
+    s.stop()
+    s.start()
+    s.listed()
+    time.sleep(0.5)
+    expect_eq(len(s.discord.posts), 1, "posts")
+    text = s.discord.posts[0]["content"]
+    expect("today's free requests are going fast" in text and "11 of 20 (55%) at " in text, "the warning says %r" % text)
+
+
 def row_relay_off(s):
     """nobody gets a ticket while the relay is switched off"""
     expect_eq(s.tickets(), (None, None), "tickets")
@@ -656,14 +793,17 @@ GROUPS = {
     "sleep": (dict(LONG, RELAY_MESSAGES_PER_REQUEST=1, RELAY_REPORT_EVERY_MESSAGES=3, RELAY_REQUESTS_PER_DAY=3,
                    RELAY_ALONE_MS=60000), [row_relay_sleep]),
     "off": (dict(LONG, RELAY_ENABLED="false"), [row_relay_off]),
+    "totals": (dict(LONG, RELAY_ALONE_MS=60000), [row_totals]),
+    "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
 
 
 def run_group(work_dir, label, results):
     settings, rows = GROUPS[label]
-    service = None
+    service, discord = None, MockDiscord()
     try:
-        service = Service(work_dir, label, **settings)
+        service = Service(work_dir, label, DISCORD_USAGE_WEBHOOK_URL=discord.url, **settings)
+        service.discord = discord
         for row in rows:
             title = "%s: %s" % (label, row.__doc__.strip())
             try:
