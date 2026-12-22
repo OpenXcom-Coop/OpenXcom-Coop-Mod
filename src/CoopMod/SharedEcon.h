@@ -795,6 +795,11 @@ bool applyHoldOn(); // read-only, TestServer shared_stats.applyHold
 /// keeps them.
 void noteWorldStreamProgress();
 
+/// REPLICA: its battle's result arrived, so the host's post-battle world is on its way. Until that world is adopted,
+/// verifyWorldChecksum does not compare this machine's world, which is still the one from before the result. The wait
+/// ends by itself when the stream shows no progress, so the check still repairs a world that never came.
+void awaitPostBattleWorld();
+
 /// HOST: send the restream mark right after a resync restream took its snapshot
 /// (connectionTCP::sharedResyncStream). It rides the same message order as the
 /// host's results, so the replica can tell which results the snapshot holds.
