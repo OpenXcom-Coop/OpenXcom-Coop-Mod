@@ -472,6 +472,7 @@
   "test_thin_client_tripwire": 33.9,
   "test_tile_click": 27.5,
   "test_transfer_arrival_order": 39.4,
+  "test_transfer_hours_follow_host": 14.8,
   "test_turn_baton": 36.1,
   "test_turn_cues": 93.6,
   "test_turn_mode": 61.2,

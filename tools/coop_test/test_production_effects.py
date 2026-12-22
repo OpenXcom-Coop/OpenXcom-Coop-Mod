@@ -66,14 +66,13 @@ def st(p, k=SR): return (p.get("stores") or {}).get(k, 0)  # noqa: E704
 def ids(p): return {k: (p.get("ids") or {}).get(k) for k in IDS}  # noqa: E704
 def client_base_items(gc): return next((b.get("items") or {} for b in gc.cmd({"cmd": "geo_state"}).get("bases") or [] if b.get("name") == "ClientBase"), {})  # noqa: E704,E501
 def prod(p, name): return ([q for q in p.get("productions") or [] if q.get("name") == name] or [None])[0]  # noqa: E704
-def trs(p, hours=True): return [t if hours else {k: v for k, v in t.items() if k != "hours"} for t in p.get("transfers") or []]  # noqa: E704,E501
+def trs(p): return p.get("transfers") or []  # noqa: E704
 def new_tr(p0, p): return trs(p)[len(p0.get("transfers") or []):]  # noqa: E704
 
 
 def view(p):
-    """What S0 compares: funds, stores, transfers WITHOUT hours (the replica's transfer hours never advance), crafts,
-    engineers, the production counters."""
-    return {"funds": p.get("funds"), "stores": p.get("stores"), "transfers": trs(p, False), "crafts": p.get("crafts"),
+    """What S0 compares: funds, stores, transfers with their hours, crafts, engineers, the production counters."""
+    return {"funds": p.get("funds"), "stores": p.get("stores"), "transfers": trs(p), "crafts": p.get("crafts"),
             "engineers": p.get("engineers"), "ids": ids(p)}
 
 
