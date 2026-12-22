@@ -119,11 +119,14 @@ def day_step(x):
     """One step of a day, or less when a window stops the clock: slow again as soon as the host's hours have moved."""
     ready(x)
     before = transfers(x.host, x.dst)
-    for gc in (x.client, x.host):
-        gc.ok({"cmd": "geo_set_speed", "idx": DAY})
-    moved = wait_until(lambda: transfers(x.host, x.dst) != before, 20, 0)
+    end = time.time() + 20
+    while not (moved := transfers(x.host, x.dst) != before) and time.time() < end:
+        for gc in (x.client, x.host):   # a UFO can be detected at any step: its window stops the clock
+            if not geo.on_geoscape(gc):
+                geo.drain_popups(gc)
+            gc.cmd({"cmd": "geo_set_speed", "idx": DAY})
     for gc in (x.host, x.client):
-        gc.ok({"cmd": "geo_set_speed", "idx": 0})
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
     if not moved:
         raise GuardMiss(f"the host's clock made no step of a day: {before}")
 
@@ -144,9 +147,13 @@ def host_hours(x):
 
 
 def ready(x):
-    for gc in (x.host, x.client):
-        geo.drain_popups(gc)
-    geo.wait_both_ready(x.host, x.client, timeout=30, interval=0.1)
+    """Both machines on the geoscape, with every window closed."""
+    def settle():
+        for gc in (x.host, x.client):
+            geo.drain_popups(gc)
+        return geo.both_ready(x.host, x.client)
+    if not wait_until(settle, 30, 0.1):
+        raise GuardMiss(f"not on the geoscape: {[geo.top_state(gc) for gc in (x.host, x.client)]}")
 
 
 # ---- staging ----------------------------------------------------------------------------------------------------------
