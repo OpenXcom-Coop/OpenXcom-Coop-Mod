@@ -31097,6 +31097,9 @@ bool noteReportDropOnce()
 static std::mutex g_snapMx;
 static std::array<std::string, SNAP_COUNT> g_snap;
 static std::array<bool, SNAP_COUNT> g_snapDirty{}; // value-init -> all false
+// What sendCoopSnapshotOnChange() last handed to each slot, and when ("" = nothing in this session).
+static std::array<std::string, SNAP_COUNT> g_snapLast;
+static std::array<Uint32, SNAP_COUNT> g_snapLastAt{};
 
 void enqueueSnapshot(CoopSnapSlot slot, std::string&& s)
 {
@@ -31157,6 +31160,7 @@ static void clearSnapshotSlots()
 	{
 		g_snap[i].clear();
 		g_snapDirty[i] = false;
+		g_snapLast[i].clear();
 	}
 }
 
@@ -31169,13 +31173,18 @@ static inline uint64_t now_ms()
 		.count();
 }
 
-// Optional sugar: serialize JSON and enqueue via sendTCPPacketStaticData (no direct socket send).
-static inline void sendJSONNoLock(const Json::Value& v)
+// JSON without whitespace, for messages that are sent often.
+static inline std::string compactJson(const Json::Value& v)
 {
 	Json::StreamWriterBuilder wb;
 	wb["indentation"] = "";
-	std::string s = Json::writeString(wb, v);
-	sendTCPPacketStaticData(std::move(s));
+	return Json::writeString(wb, v);
+}
+
+// Optional sugar: serialize JSON and enqueue via sendTCPPacketStaticData (no direct socket send).
+static inline void sendJSONNoLock(const Json::Value& v)
+{
+	sendTCPPacketStaticData(compactJson(v));
 }
 
 bool enqueueTx(std::string&& s)
@@ -38358,6 +38367,7 @@ void connectionTCP::updateCoopTask()
 	coopEquipPump(_game);
 	coopBasePresencePump(_game); // coop: the partner's pointer on a base inventory screen, both ways
 	CoopGeoCursor::pump(_game); // coop: this player's mouse on a globe screen, to the partner
+	coopGeoHeartbeatPump(); // coop: tells the partner's clock at once that this player left the geoscape
 	coopBaseGearPump(_game); // coop: a base screen's armor reload, and its live gear while both players show the same pile
 
 	// TEST-ONLY STOPGAP (delete once real network
@@ -39475,6 +39485,7 @@ void connectionTCP::startTCPHost()
 	SDLNet_TCP_AddSocket(socketSet, listening);
 
 	TCPsocket clientSock = nullptr;
+	TCPsocket waitingSock = nullptr; // a new connection that arrived while clientSock is still attached
 	std::vector<char> recvBuffer;
 	recvBuffer.reserve(4096);
 
@@ -39526,20 +39537,17 @@ void connectionTCP::startTCPHost()
 		// The new connection waits in the listen queue until the teardown sets onConnect to 1.
 		if (onConnect != -2)
 		{
-			if (TCPsocket newClient = SDLNet_TCP_Accept(listening))
+			// With a client attached the new connection waits for the receive step below. It can be
+			// that client's own password retry, and its first connection's close is not read yet.
+			if (!waitingSock)
+				waitingSock = SDLNet_TCP_Accept(listening);
+			if (waitingSock && !clientSock)
 			{
-				if (!clientSock)
-				{
-					clientSock = newClient;
-					SDLNet_TCP_AddSocket(socketSet, clientSock);
-					DebugLog("Host: client connected\n");
-					onConnect = 1;
-				}
-				else
-				{
-					// Only 1 client supported -> close extra connection silently
-					SDLNet_TCP_Close(newClient);
-				}
+				clientSock = waitingSock;
+				waitingSock = nullptr;
+				SDLNet_TCP_AddSocket(socketSet, clientSock);
+				DebugLog("Host: client connected\n");
+				onConnect = 1;
 			}
 		}
 
@@ -39655,6 +39663,13 @@ void connectionTCP::startTCPHost()
 				}
 			}
 		}
+		else if (waitingSock && clientSock)
+		{
+			// The attached client sent nothing, so it did not close either: this is another player.
+			// Only 1 client supported -> close extra connection silently
+			SDLNet_TCP_Close(waitingSock);
+			waitingSock = nullptr;
+		}
 
 		if (clientSock)
 			hostMaybeSendPing();
@@ -39674,6 +39689,8 @@ void connectionTCP::startTCPHost()
 		SDLNet_TCP_DelSocket(socketSet, clientSock);
 		SDLNet_TCP_Close(clientSock);
 	}
+	if (waitingSock)
+		SDLNet_TCP_Close(waitingSock);
 	SDLNet_TCP_DelSocket(socketSet, listening);
 	SDLNet_TCP_Close(listening);
 	SDLNet_FreeSocketSet(socketSet);
@@ -42684,20 +42701,23 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		}
 
-		std::string time_speed = obj["time_speed"].asString();
-		other_time_speed_coop = time_speed;
-		// Persistent copy for the geoscape ally-speed indicator (other_time_speed_coop
-		// is cleared every timeAdvance, so it can't drive the UI on its own).
-		peerTimeSpeedId = time_speed;
-		// A "time" packet is emitted every geoscape think() and carries where on the
-		// geoscape the sender is: -1 = normal (ally marker tracks their speed), 0 = an
-		// open dogfight window (marker -> Intercept). Navigating to a sub-screen stops
-		// these packets, so the last dedicated geo_focus value sticks instead.
-		peerFocusScreen = obj.get("geo_focus", -1).asInt();
-		// Peer heartbeat (both sides): note when we last heard from the peer on the
-		// geoscape. The host's timeAdvance() freezes the shared clock when this goes
-		// stale, and both sides dim the ally marker to yellow when it does.
-		lastPeerTimePacketMs = SDL_GetTicks();
+		// For the geoscape ally-speed indicator and, while the peer is on the geoscape, the shared clock.
+		peerTimeSpeedId = obj["time_speed"].asString();
+		// The last packet before another screen covers the peer's geoscape is marked "away": the clock stops
+		// counting on the peer's speed at once.
+		peerGeoAway = obj.get("away", false).asBool();
+		if (!peerGeoAway)
+		{
+			// A "time" packet from the geoscape carries where on it the sender is: -1 = normal
+			// (ally marker tracks their speed), 0 = an open dogfight window (marker ->
+			// Intercept). Navigating to a sub-screen ends these packets, so the last
+			// dedicated geo_focus value sticks instead.
+			peerFocusScreen = obj.get("geo_focus", -1).asInt();
+			// Peer heartbeat (both sides): note when we last heard from the peer on the
+			// geoscape. The host's timeAdvance() freezes the shared clock when this goes
+			// stale, and both sides dim the ally marker to yellow when it does.
+			lastPeerTimePacketMs = SDL_GetTicks();
+		}
 		peerGeoHold = obj.get("hold", false).asBool(); // coop: only a client's heartbeat carries it
 
 	}
@@ -45916,6 +45936,57 @@ void connectionTCP::sendCoopSnapshot(int slot, std::string data)
 	enqueueSnapshot(static_cast<CoopSnapSlot>(slot), std::move(data));
 }
 
+void connectionTCP::sendCoopSnapshotOnChange(int slot, const Json::Value& snapshot, Uint32 keepaliveMs)
+{
+	if (slot < 0 || slot >= SNAP_COUNT)
+		return;
+	std::string data = compactJson(snapshot);
+	const Uint32 now = SDL_GetTicks();
+	{
+		std::lock_guard<std::mutex> lk(g_snapMx);
+		if (data == g_snapLast[slot] && now - g_snapLastAt[slot] < keepaliveMs)
+			return;
+		g_snapLast[slot] = data;
+		g_snapLastAt[slot] = now;
+	}
+	sendCoopSnapshot(slot, std::move(data));
+}
+
+void connectionTCP::sendCoopGeoHeartbeat(const Json::Value& heartbeat)
+{
+	_geoHeartbeat = heartbeat;
+	_geoHeartbeatLive = true;
+	sendCoopSnapshot(SNAP_GEO_TIME, compactJson(heartbeat));
+}
+
+void connectionTCP::coopGeoHeartbeatPump()
+{
+	if (!_geoHeartbeatLive || !_game || _game->getStates().empty()
+		|| dynamic_cast<GeoscapeState*>(_game->getStates().back()))
+		return;
+	_geoHeartbeatLive = false;
+	if (!getCoopStatic())
+		return;
+	// The whole last heartbeat goes again, because this one may replace it unsent in the slot. Only its world
+	// checksum is left out: the world can have changed since.
+	Json::Value away(Json::objectValue);
+	for (const std::string& key : _geoHeartbeat.getMemberNames())
+		if (key.compare(0, 3, "chk") != 0)
+			away[key] = _geoHeartbeat[key];
+	away["away"] = true;
+	sendCoopSnapshot(SNAP_GEO_TIME, compactJson(away));
+}
+
+std::string connectionTCP::coopPeerClockSpeed() const
+{
+	// Three missed heartbeats. Without the limit a partner whose game hangs would let the clock run on at full
+	// speed until the 1000 ms freeze in GeoscapeState::timeAdvance().
+	const Uint32 lateMs = 300;
+	if (peerGeoAway || SDL_GetTicks() - lastPeerTimePacketMs.load() > lateMs)
+		return "";
+	return peerTimeSpeedId;
+}
+
 bool connectionTCP::geoMembershipChanged(const Json::Value& root)
 {
 	// Compare the set of UFO/mission ids in this snapshot to the last one.
@@ -45995,6 +46066,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// coop: clear the cached teammate geoscape speed/focus so a stale '+' marker
 		// doesn't linger after disconnect.
 		peerTimeSpeedId = "";
+		peerGeoAway = false;
 		peerFocusScreen = -1;
 		connectionTCP::lobby_timer = -1;
 		connectionTCP::isPlayerReady = false;

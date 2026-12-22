@@ -33,6 +33,7 @@ class Surface;
 class Globe;
 class GeoscapeEvent;
 class TextButton;
+class SavedGame;
 class InteractiveSurface;
 class Text;
 class CoopPlayerText;
@@ -81,6 +82,20 @@ private:
 	bool _coopPopupHold = false;
 	// coop: set at the first lose cutscene; a co-op frame walks several 5-second steps, and each reaches the loss check
 	bool _coopLossCutscenePushed = false;
+	// coop: what coopSnapshotsDue() saw when it last said yes, and when.
+	struct CoopSnapshotMark
+	{
+		const SavedGame *save = nullptr;
+		int64_t clock = 0;
+		const TextButton *speed = nullptr;
+		bool popups = false, popupHold = false, dogfight = false;
+		Uint32 at = 0;
+	};
+	CoopSnapshotMark _coopSnapshotMark;
+	/// coop: is a dogfight window open (not minimized) on this machine?
+	bool coopDogfightOpen() const;
+	/// coop: does the partner need this pass's geoscape snapshots?
+	bool coopSnapshotsDue();
 	Text *_txtDebug;
 	ComboBox *_cbxRegion, *_cbxZone, *_cbxArea, *_cbxCountry;
 	Text *_txtSlacking;

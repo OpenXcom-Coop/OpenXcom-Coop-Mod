@@ -153,8 +153,9 @@ extern std::atomic<uint64_t> g_txDropCount;
 // The two GeoscapeState::think() heartbeats are full-state, last-write-wins
 // snapshots. Instead of FIFO-queuing every per-frame copy onto g_txQ (which
 // overflows on a slow link), each channel keeps a single overwrite slot; the
-// send thread emits the freshest one at whatever rate the link drains. Preserves
-// update rate (no throttle) while eliminating the backlog.
+// send thread emits the freshest one at whatever rate the link drains, so a slow
+// link never builds a backlog. The senders hand over a snapshot when it changed
+// (or its keepalive is due), not once per main-loop pass.
 // coop: SNAP_EQUIP_PTR = the co-op partner's mouse pointer on
 // the pre-battle equip screen (`bt_equip_ptr`; last write wins, never the FIFO, never hashed).
 // SNAP_GEO_CURSOR = this player's mouse on a globe screen (`geo_cursor`, CoopGeoCursor; the same rules).
@@ -698,6 +699,19 @@ class connectionTCP
 	// Send a full-state geoscape snapshot via the conflation slot (last-write-wins,
 	// never queued FIFO). slot is a CoopSnapSlot. Used by GeoscapeState::think().
 	void sendCoopSnapshot(int slot, std::string data);
+	// The same for a snapshot that is built often and seldom changes: hands it over only when it differs from
+	// the last one this slot got, or when that one is at least keepaliveMs old. Main thread only.
+	void sendCoopSnapshotOnChange(int slot, const Json::Value& snapshot, Uint32 keepaliveMs);
+	// The geoscape heartbeat ("time"), sent by GeoscapeState::think() while the geoscape is the top screen.
+	void sendCoopGeoHeartbeat(const Json::Value& heartbeat);
+	// True from a heartbeat until the player leaves the geoscape.
+	bool isCoopGeoHeartbeatLive() const { return _geoHeartbeatLive; }
+	// Once per main-loop pass: when another screen covers the geoscape, sends the last heartbeat again marked
+	// "away", so the partner's clock stops counting on this player's speed at once.
+	void coopGeoHeartbeatPump();
+	// The geoscape speed the partner plays at right now, for the shared clock: "" while the partner is off the
+	// geoscape or its heartbeat is late.
+	std::string coopPeerClockSpeed() const;
 	// Reliable geoscape lifecycle: returns true (and updates the tracked set) when
 	// the UFO/mission membership in the snapshot changed since the last call. The
 	// conflation slot silently drops transient spawns/despawns, so the caller also
@@ -1037,14 +1051,19 @@ class connectionTCP
 
 	bool pve2_init = false;
 
-	std::string other_time_speed_coop = "";
 	// coop: teammate's last-reported geoscape time-speed id ("_btn5Secs".."_btn1Day"),
-	// "" if unknown. Unlike other_time_speed_coop (consumed/cleared every timeAdvance),
-	// this persists so the geoscape UI can show which speed the ally has selected.
+	// "" if unknown. It persists while the teammate is on another screen, so the
+	// geoscape UI can show which speed the ally has selected; the clock reads
+	// coopPeerClockSpeed() instead.
 	std::string peerTimeSpeedId = "";
+	// coop: the teammate's last heartbeat said it left the geoscape.
+	bool peerGeoAway = false;
+	// coop: this machine's last heartbeat, and whether the geoscape it came from is still the top screen.
+	Json::Value _geoHeartbeat;
+	bool _geoHeartbeatLive = false;
 	// coop: wall-clock ms of the last "time" heartbeat received from the peer,
-	// updated on both sides. A "time" packet is emitted every GeoscapeState::think()
-	// the peer spends on the geoscape; if it goes stale the peer is away
+	// updated on both sides. The peer sends one after every clock step and at least
+	// every 100 ms while it is on the geoscape; if it goes stale the peer is away
 	// (base/options/popup/etc.). The host uses this to freeze the shared clock, and
 	// both sides use it to dim the ally marker to yellow. Written on the packet-handler
 	// thread, read on the main thread, hence atomic.
@@ -1055,7 +1074,7 @@ class connectionTCP
 	// coop: which geoscape location the teammate is looking at, for the ally marker.
 	// -1 = on the geoscape (use peerTimeSpeedId); 0..5 = a toolbar sub-screen index
 	// (Intercept/Bases/Graphs/Ufopaedia/Options/Funding). Reset to -1 whenever a
-	// "time" packet arrives (those are only sent from the geoscape).
+	// "time" packet arrives from the geoscape (one marked "away" leaves it alone).
 	std::atomic<int> peerFocusScreen{-1};
 
 	int show_coop_mission_popup = -1;

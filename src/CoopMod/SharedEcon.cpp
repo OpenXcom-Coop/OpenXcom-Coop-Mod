@@ -273,16 +273,20 @@ bool g_postBattleWorldAwaited = false; // replica: its battle is over and the ho
 int g_restreamMarks = 0;    // marks whose world is not adopted yet
 bool g_releaseHeld = false; // adopted: re-dispatch g_heldResults on the next update
 std::deque<std::pair<std::string, Json::Value>> g_heldResults;
-// The checksum rides the geoscape `time` heartbeat, which the host emits at LINK
-// RATE (~2000/s). Log a mismatch ONCE per episode, not once per heartbeat: a
-// per-heartbeat log is thousands of fopen/fwrite/fclose per second on the
-// replica's main thread, which starves the very world-restream that repairs it -
-// the repair then never lands and the desync looks unfixable. (Measured: the
-// restream degrades from <1s to >4s per 3KB chunk, then stalls.)
+// The checksum rides the geoscape `time` heartbeat, about ten per second. Log a
+// mismatch ONCE per episode, not once per heartbeat.
 bool g_mismatchLogged = false;
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
+
+// The streak belongs to one world of one session. Without this, a session that ends (or a world that is replaced)
+// before the next heartbeat leaves its start time behind, and a later first mismatch counts as an old one at once.
+void endMismatchStreak()
+{
+	g_mismatchSinceMs = -1;
+	g_mismatchLogged = false;
+}
 
 bool isHost() { return connectionTCP::getHost(); }
 
@@ -6345,6 +6349,7 @@ void resetSessionQueues()
 	}
 	const bool held = g_applyHold;
 	g_applyHold = false;
+	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
 	g_xcomArticles.clear(); // no article waits into the next session
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
@@ -8766,7 +8771,7 @@ int64_t gameMinutes(SavedGame* save)
 // SAME way on host (stamp) and replica (verify) so they are identical BY
 // CONSTRUCTION - both walk the one replicated world - and only real store /
 // roster / transfer / production drift moves them. Counts only: no per-item
-// hashing and no string building, because this rides the ~2 kHz `time` heartbeat.
+// hashing and no string building, because this rides the `time` heartbeat (about ten per second).
 // Deliberately NOT the income/expenditure series: the host's values are
 // authoritative (the shared_apply carries them, the replica adopts
 // them verbatim), so they are now equal AT REST - but they still take a discrete
@@ -9045,6 +9050,7 @@ void notifyWorldAdopted()
 	// mismatch that reappears within the window is still treated as unrepairable.
 	g_resyncPending = false;
 	g_resyncGaveUp = false;
+	g_mismatchSinceMs = -1; // the adopted world is compared from scratch
 	if (!g_worldReportId.empty())
 	{
 		// coop: the report of the desync this world repaired
@@ -9171,8 +9177,8 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// the checksum and the shared_apply that moves it are separate packets, so any
 	// in-flight mutation shows up here as a brief skew that closes by itself a
 	// frame or two later. Only a mismatch that SURVIVES is worth a multi-megabyte
-	// world restream (which also replaces the replica's whole state stack). At the
-	// heartbeat's ~2 kHz this still detects a real desync in a couple of seconds.
+	// world restream (which also replaces the replica's whole state stack). With about
+	// ten heartbeats per second a real desync still shows in a few seconds.
 	const int64_t nowMs = steadyMs();
 	if (g_mismatchSinceMs < 0) g_mismatchSinceMs = nowMs;
 	if (nowMs - g_mismatchSinceMs < RESYNC_DEBOUNCE_MS) return;
