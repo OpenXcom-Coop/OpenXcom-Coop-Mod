@@ -1,0 +1,57 @@
+name = "oxc-coop-rooms"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# How often a waiting host asks for joiners, in milliseconds. The game takes
+# the interval from the service, so it can change without a game release.
+# Above SLOW_POLL_ABOVE_REQUESTS requests in a day the slow one is used, to
+# stay inside the free plan's 100,000 a day.
+POLL_MS = "3000"
+SLOW_POLL_MS = "10000"
+SLOW_POLL_ABOVE_REQUESTS = "50000"
+# How often a joiner asks for the host's answer.
+JOIN_POLL_MS = "1000"
+# A room whose host has not asked for this long is gone, and so is a joiner
+# who stops asking before it has an answer.
+ROOM_ALIVE_MS = "20000"
+# A join gives its place back after this long, whatever happened to it. A
+# host that connected closes its room before that.
+JOIN_LIFE_MS = "60000"
+# How often a waiting host's last sign of life is written to storage.
+SAVE_SEEN_MS = "60000"
+MAX_ROOMS = "500"
+WRONG_PASSWORDS_PER_MINUTE = "10"
+# Relay credentials for players who cannot connect directly. Off until the
+# TURN_KEY_ID and TURN_KEY_API_TOKEN secrets are set and this is "true".
+# RELAY_PER_DAY caps the joins that get them.
+RELAY_ENABLED = "false"
+RELAY_PER_DAY = "200"
+RELAY_TTL_SECONDS = "86400"
+RELAY_API = "https://rtc.live.cloudflare.com"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Rooms"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Rooms"]
+
+# Requests allowed per player IP address per minute: all calls, and the two
+# calls that create a room or a join.
+[[ratelimits]]
+name = "REQUEST_LIMITER"
+namespace_id = "1002"
+simple = { limit = 180, period = 60 }
+
+[[ratelimits]]
+name = "CREATE_LIMITER"
+namespace_id = "1003"
+simple = { limit = 20, period = 60 }
+
+# Stored logs stay off: they would keep every player's IP address and
+# location. Use `wrangler tail` for live logs.
+[observability]
+enabled = false
