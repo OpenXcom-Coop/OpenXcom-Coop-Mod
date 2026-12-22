@@ -224,6 +224,8 @@ private:
     uint64_t _nextPunchMs = 0;
     uint64_t _nextKeepAliveMs = 0;
     uint64_t _nextAckMs = 0;
+    // Reliable data arrived since the last general ACK packet.
+    bool _ackDue = false;
     uint64_t _lastRxMs = 0;
     uint64_t _lastTxMs = 0;
 

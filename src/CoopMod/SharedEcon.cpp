@@ -256,16 +256,20 @@ bool g_postBattleWorldAwaited = false; // replica: its battle is over and the ho
 int g_restreamMarks = 0;    // marks whose world is not adopted yet
 bool g_releaseHeld = false; // adopted: re-dispatch g_heldResults on the next update
 std::deque<std::pair<std::string, Json::Value>> g_heldResults;
-// The checksum rides the geoscape `time` heartbeat, which the host emits at LINK
-// RATE (~2000/s). Log a mismatch ONCE per episode, not once per heartbeat: a
-// per-heartbeat log is thousands of fopen/fwrite/fclose per second on the
-// replica's main thread, which starves the very world-restream that repairs it -
-// the repair then never lands and the desync looks unfixable. (Measured: the
-// restream degrades from <1s to >4s per 3KB chunk, then stalls.)
+// The checksum rides the geoscape `time` heartbeat, about ten per second. Log a
+// mismatch ONCE per episode, not once per heartbeat.
 bool g_mismatchLogged = false;
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
+
+// The streak belongs to one world of one session. Without this, a session that ends (or a world that is replaced)
+// before the next heartbeat leaves its start time behind, and a later first mismatch counts as an old one at once.
+void endMismatchStreak()
+{
+	g_mismatchSinceMs = -1;
+	g_mismatchLogged = false;
+}
 
 bool isHost() { return connectionTCP::getHost(); }
 
@@ -4825,7 +4829,10 @@ void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		<< payload["transfers"].size() << " transfer(s), " << payload["crafts"].size() << " craft(s)";
 }
 
-// transfer_arrived payload: { arrived: [ {type, rule, qty} ] }.
+// transfer_arrived payload: { arrived: [ {type, rule, qty, id?} ] }, id = the soldier's or the craft's (arrivedTransfer).
+// Both machines list a base's transfers in the order they were made, but a later one can arrive first: a move from another
+// base takes hours, a hire days. A soldier and a craft are therefore matched by id. Equal stacks of one item and equal
+// groups of scientists or engineers are interchangeable, so the first one that fits is delivered.
 void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -4839,6 +4846,7 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 		int type = d.get("type", -1).asInt();
 		std::string rule = d.get("rule", "").asString();
 		int qty = d.get("qty", 0).asInt();
+		const int id = d.get("id", -1).asInt(); // -1: an older host sends no id, the first of the type is delivered
 		for (auto it = transfers.begin(); it != transfers.end(); ++it)
 		{
 			Transfer* t = *it;
@@ -4848,14 +4856,12 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 			else if (match && (type == TRANSFER_SCIENTIST || type == TRANSFER_ENGINEER))
 				match = (t->getQuantity() == qty);
 			else if (match && type == TRANSFER_CRAFT)
-				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule);
+				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule
+					&& (id < 0 || t->getCraft()->getId() == id));
 			else if (match && type == TRANSFER_SOLDIER)
-				// Hired/transferred soldiers arrive here too. Match by the
-				// soldier's rule type (rule may be "" from an older host -> FIFO
-				// falls back to the first pending soldier transfer, still correct
-				// because host and replica built them in identical order).
-				match = (t->getSoldier() && (rule.empty()
-					|| t->getSoldier()->getRules()->getType() == rule));
+				// rule may be "" from an older host
+				match = (t->getSoldier() && (id >= 0 ? t->getSoldier()->getId() == id
+					: rule.empty() || t->getSoldier()->getRules()->getType() == rule));
 			if (!match) continue;
 
 			// Force delivery: advance() delivers exactly once when hours reach 0
@@ -5024,7 +5030,7 @@ void craftLostApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 }
 
 // unassign_wounded payload: { ids: [soldier id] } (baseId = the debriefing base).
-// Host-origin at a SHARED campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
+// Host-origin at a SHARED or Separate campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
 void unassignWoundedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's vanilla loop already did it
@@ -6209,6 +6215,7 @@ void resetSessionQueues()
 	}
 	const bool held = g_applyHold;
 	g_applyHold = false;
+	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
@@ -7017,6 +7024,29 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 		p["soldiers"] = spawned;
 	}
 	submitLocalCmd(game, "prod_done", baseId, p);
+}
+
+Json::Value arrivedTransfer(Transfer* transfer)
+{
+	Json::Value d;
+	d["type"] = transfer->getType();
+	d["rule"] = "";
+	d["qty"] = transfer->getQuantity();
+	if (transfer->getType() == TRANSFER_ITEM && transfer->getItems())
+	{
+		d["rule"] = transfer->getItems()->getType();
+	}
+	else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
+	{
+		d["rule"] = transfer->getCraft()->getRules()->getType();
+		d["id"] = transfer->getCraft()->getId();
+	}
+	else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
+	{
+		d["rule"] = transfer->getSoldier()->getRules()->getType();
+		d["id"] = transfer->getSoldier()->getId();
+	}
+	return d;
 }
 
 void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived)
@@ -8544,7 +8574,7 @@ int64_t gameMinutes(SavedGame* save)
 // SAME way on host (stamp) and replica (verify) so they are identical BY
 // CONSTRUCTION - both walk the one replicated world - and only real store /
 // roster / transfer / production drift moves them. Counts only: no per-item
-// hashing and no string building, because this rides the ~2 kHz `time` heartbeat.
+// hashing and no string building, because this rides the `time` heartbeat (about ten per second).
 // Deliberately NOT the income/expenditure series: the host's values are
 // authoritative (the shared_apply carries them, the replica adopts
 // them verbatim), so they are now equal AT REST - but they still take a discrete
@@ -8823,6 +8853,7 @@ void notifyWorldAdopted()
 	// mismatch that reappears within the window is still treated as unrepairable.
 	g_resyncPending = false;
 	g_resyncGaveUp = false;
+	g_mismatchSinceMs = -1; // the adopted world is compared from scratch
 	if (!g_worldReportId.empty())
 	{
 		// coop: the report of the desync this world repaired
@@ -8950,8 +8981,8 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// the checksum and the shared_apply that moves it are separate packets, so any
 	// in-flight mutation shows up here as a brief skew that closes by itself a
 	// frame or two later. Only a mismatch that SURVIVES is worth a multi-megabyte
-	// world restream (which also replaces the replica's whole state stack). At the
-	// heartbeat's ~2 kHz this still detects a real desync in a couple of seconds.
+	// world restream (which also replaces the replica's whole state stack). With about
+	// ten heartbeats per second a real desync still shows in a few seconds.
 	const int64_t nowMs = steadyMs();
 	if (g_mismatchSinceMs < 0) g_mismatchSinceMs = nowMs;
 	if (nowMs - g_mismatchSinceMs < RESYNC_DEBOUNCE_MS) return;
