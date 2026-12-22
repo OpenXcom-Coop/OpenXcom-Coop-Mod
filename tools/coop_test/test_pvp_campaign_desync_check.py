@@ -1,8 +1,12 @@
-"""PvP campaign: a real desync is still reported and repaired, in both layouts.
+"""PvP campaign: a real desync is still reported and repaired, and a battle's wounded soldier makes none, in both layouts.
 
 The second player's machine compares its world with the checksum on the host's heartbeat. It holds that check back while
 a new campaign is on its way to it and, after a battle, until the world the host sends then has arrived. Both waits must
 end in a PvP campaign, or no desync would be noticed for the rest of it.
+
+The battle also checks a change the host makes after it has sent that world: its debriefing OK takes the wounded soldiers
+off their craft, and with "Alternate craft equipment management" on (set here) their equipment goes back to the base
+stores. One soldier of the landing craft carries equipment and is wounded in the battle.
 
 Layouts (one boot each):
   host_xcom    the host plays X-COM, the client plays the aliens (game mode 2)
@@ -19,6 +23,10 @@ Cells per point:
   <point>-repaired  the client asked once, the host sent its world once, both worlds are equal and both players are on
                     the globe again
   <point>-reports   each machine wrote exactly one report
+Cell of the battle, before its other cells:
+  battle-wounded    after the host's debriefing OK the wounded soldier is off the craft and its equipment is in the base
+                    stores on the host, and the client has the same without a repair. host_xcom: the client has loaded the
+                    world after the battle before that OK. host_aliens: it has received that world and not loaded it.
 A PvP save is never a hotseat campaign:
   hotseat-window    the window the loaded save opens hosts online and offers no hotseat
   hotseat-pause     in the resumed campaign the host's pause menu has CO-OP and no HOTSEAT button
@@ -34,11 +42,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import battle_end_helpers as BES  # noqa: E402
 import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
+import separate_campaign_fixture as sep  # noqa: E402
 import session  # noqa: E402
 import test_campaign_battle_gm2 as GM2  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from test_pvp_host_aliens_battle_saves import both_to_globe, kill_aliens  # noqa: E402
 from test_separate_world_checksum import NO_REPORT_WINDOW, STREAM_LINE, checksum, released, resync  # noqa: E402
+from test_separate_wounded_leave_craft import GEAR, SKYRANGER, WOUND_HP, give_gear, moved, view  # noqa: E402
 from test_slow_link_no_false_desync import log_times, reports  # noqa: E402
 
 # layout: (game mode, the player on the aliens, lobby key, reload key)
@@ -48,10 +58,12 @@ POINT = (0.35, 0.10)        # the landing site, from the X-COM base
 SEED = 1
 BOGUS_FUNDS = 12345
 SAVE = "pvp_desync_check.sav"
+OPTIONS = dict(NO_REPORT_WINDOW, oxceAlternateCraftEquipmentManagement=True)
+BASE = "XcomBase"
 WAIT_PLAYERS = 62           # the host's "waiting for players" dialog
-NOTICE_S, REPAIR_S, REPORT_S, GLOBE_S = 15, 30, 10, 60
+NOTICE_S, REPAIR_S, REPORT_S, GLOBE_S, APPLY_S = 15, 30, 10, 60, 10
 CELLS = [f"{p}-{c}" for p in ("start", "battle", "rejoin", "resume") for c in ("quiet", "noticed", "repaired", "reports")]
-CELLS += ["hotseat-window", "hotseat-pause"]
+CELLS += ["battle-wounded", "hotseat-window", "hotseat-pause"]
 
 
 class Layout:
@@ -65,7 +77,7 @@ class Layout:
     def boot(self, who):
         # Never send: a report is still written, but its window does not stay open over the globe.
         name = who.split("_")[0]
-        return GameClient(name, None, make_user_dir(f"pvp_desync_{self.name}_{who}", options=NO_REPORT_WINDOW))
+        return GameClient(name, None, make_user_dir(f"pvp_desync_{self.name}_{who}", options=OPTIONS))
 
     def cell(self, name, ok, detail):
         self.done[name] = bool(ok)
@@ -135,13 +147,17 @@ class Layout:
         self.seen = 0, 0
 
     def battle(self):
-        """X-COM lands with two soldiers, every alien dies, X-COM ends its turn; both debriefings closed."""
+        """X-COM lands with two soldiers, one is wounded, every alien dies, X-COM ends its turn; both debriefings closed,
+        the host's first."""
         host, client = self.host, self.client
         xcom = host if self.alien == "client" else client
+        x = next(b for b in xcom.ok({"cmd": "geo_state"})["bases"] if b.get("name") == BASE)
+        craft = next(c["id"] for c in x["crafts"] if c["type"] == SKYRANGER)
+        self.land_two(xcom, craft)
+        sid = give_gear(host, client, xcom, BASE, craft)
         if xcom is host:
             GM2.to_battle(host, client, POINT[0], SEED, {}, boot=False)
         else:
-            x = next(b for b in client.ok({"cmd": "geo_state"})["bases"] if b.get("name") == "XcomBase")
             PF.stage_landing_host(host, client, x, POINT)
             client.ok({"cmd": "set_seed", "seed": SEED})
             client.ok({"cmd": "confirm_landing"})
@@ -149,16 +165,55 @@ class Layout:
                 gc.wait_for("in battle", lambda gc=gc: session.battle_state(gc).get("inBattle") or None, timeout=60,
                             interval=0.1)
         session.briefings_to_battlescape(host, client)
+        unit = next((u for u in session.battle_state(host)["units"] if u.get("soldierId") == sid), None)
+        if not unit:
+            raise RuntimeError(f"battle: soldier {sid}, who carries the equipment, did not land")
+        BES.both(host, client, {"cmd": "battle_set_unit_state", "unit": unit["id"], "health": unit["health"] - WOUND_HP})
+        early = xcom is client      # the host presses its OK while the client still holds the world it has received
+        if early:
+            client.ok({"cmd": "hold_world_adopt", "on": True})
         killed = kill_aliens(host, client)
         xcom.ok({"cmd": "battle_action", "action": "end_turn_button"})
         BES.close_host_nextturn(host)
         if not BES.wait_until(lambda: "DebriefingState" in BES.stack(host), BES.DEBRIEF_S)[0]:
             raise RuntimeError(f"battle: no debriefing on the host (stack {BES.stack(host)}, {killed})")
-        if not BES.wait_until(lambda: BES.record(client).get("worldAdopted"), 60, 0.1)[0]:
+        if not BES.wait_until(lambda: BES.record(client).get("worldHeld" if early else "worldAdopted"), 60, 0.1)[0]:
             raise RuntimeError(f"battle: the client never got the world after the battle ({BES.record(client)})")
-        for gc in (client, host):
-            BES.wait_until(lambda gc=gc: BES.press_ok(gc)["pressed"], 20)
+        self.host_ok_wounded(craft, sid, early)
+        BES.wait_until(lambda: BES.press_ok(client)["pressed"], 20)
         self.globe("battle")
+
+    def land_two(self, xcom, craft):
+        """Only the two soldiers with the lowest ids stay aboard, on both machines."""
+        def aboard(gc):
+            return sorted(s["id"] for s in sep.soldiers_at(gc, BASE) if s.get("craft") == SKYRANGER and s["craftId"] == craft)
+        crew = aboard(xcom)
+        for sid in crew[2:]:
+            xcom.ok({"cmd": "craft_assign", "base": BASE, "craft_id": craft, "craft_type": SKYRANGER, "soldier_id": sid,
+                     "on": False})
+        for gc in (self.host, self.client):
+            gc.wait_for("two soldiers aboard", lambda gc=gc: aboard(gc) == crew[:2] or None, timeout=30, interval=0.1)
+
+    def host_ok_wounded(self, craft, sid, early):
+        """The host's debriefing OK, and what it changes for the wounded soldier on both machines."""
+        host, client = self.host, self.client
+        before = view(host, BASE, craft, sid)
+        pressed = BES.wait_until(lambda: BES.press_ok(host)["pressed"], 20)[0]
+        after = view(host, BASE, craft, sid)
+        if early:
+            time.sleep(1.0)     # the host's message reaches the client while the world still waits there
+            if BES.record(client).get("worldAdopted"):
+                raise RuntimeError("battle: the client loaded the world during the hold")
+            client.ok({"cmd": "hold_world_adopt", "on": False})
+        same, secs = BES.wait_until(lambda: BES.record(client).get("worldAdopted")
+                                    and view(client, BASE, craft, sid) == after, APPLY_S, 0.05)
+        got, asked = view(client, BASE, craft, sid), resync(client)["requests"]
+        put = moved(before["stores"], after["stores"])
+        self.cell("battle-wounded", pressed and before["seat"] == craft and after["seat"] == -1 and put == GEAR
+                  and same and asked == 0,
+                  f"soldier {sid} on the host: craft {before['seat']} -> {after['seat']}, stores {put}; on the client after "
+                  f"{secs} s: craft {got['seat']}, stores vs host {moved(after['stores'], got['stores'])}, craft items vs host "
+                  f"{moved(after['craft'], got['craft'])}, repairs {asked}")
 
     def rejoin(self):
         self.client.kill()
@@ -239,7 +294,8 @@ def main():
     if failed:
         print("FAIL: " + ", ".join(failed))
         sys.exit(2)
-    print("PASS: in both layouts a real desync is reported and repaired at every point, and a PvP save is no hotseat campaign")
+    print("PASS: in both layouts a real desync is reported and repaired at every point, a wounded soldier leaves its craft on "
+          "both machines, and a PvP save is no hotseat campaign")
 
 
 if __name__ == "__main__":

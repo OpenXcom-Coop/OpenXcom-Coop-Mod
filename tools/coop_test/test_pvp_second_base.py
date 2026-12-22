@@ -99,11 +99,13 @@ class Leg:
             print(f"PASS {self.tag} {step}: X-COM owns {own}, alien shows {shown}", flush=True)
 
     def wait_shown(self, step):
-        """The partner's globe learns a new base from the builder's marker: wait for it before checking."""
+        """A new base is made in the host's world and reaches the client a moment later, whichever of them built it:
+        wait until both machines list it before checking."""
+        def listed():
+            own, shown = base_names(self.xcom)[0], base_names(self.alien)[1]
+            return all(n in own and n in shown for n in self.expected) or None
         try:
-            self.alien.wait_for(f"{self.tag} {step}: alien machine shows the new base",
-                                lambda: all(n in base_names(self.alien)[1] for n in self.expected) or None,
-                                timeout=10, interval=0.1)
+            self.host.wait_for(f"{self.tag} {step}: both machines list every base", listed, timeout=10, interval=0.1)
         except TimeoutError:
             pass  # check() reports what is missing
         self.check(step)
