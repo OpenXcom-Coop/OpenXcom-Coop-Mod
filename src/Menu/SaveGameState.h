@@ -42,11 +42,13 @@ private:
 	/// Issue #81: leave for the main menu once this file is written, instead of
 	/// falling back to whatever pushed the save list ("save and quit").
 	bool _quitAfterSave;
+	/// coop: SAVE_IRONMAN_END leads to the main menu with its New Game dropdown open.
+	bool _openNewGame = false;
 public:
 	/// Creates the Save Game state.
 	SaveGameState(OptionsOrigin origin, const std::string &filename, SDL_Color *palette, bool quitAfterSave = false);
 	/// Creates the Load Game state.
-	SaveGameState(OptionsOrigin origin, SaveType type, SDL_Color *palette, int currentTurn = 0, bool quitAfterSave = false); // coop: quitAfterSave
+	SaveGameState(OptionsOrigin origin, SaveType type, SDL_Color *palette, int currentTurn = 0, bool quitAfterSave = false, bool openNewGame = false); // coop: quitAfterSave, openNewGame
 	/// Cleans up the Save Game state.
 	~SaveGameState();
 	/// Creates the interface.

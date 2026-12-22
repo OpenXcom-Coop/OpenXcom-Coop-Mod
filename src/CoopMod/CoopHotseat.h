@@ -58,6 +58,11 @@ bool coopHotseatBattle();
 /// True during player 2's turn (factions swapped, the side reading FACTION_PLAYER).
 bool coopHotseatAlienTurn();
 
+/// True between player 1's END TURN and the hand-over to player 2 (side FACTION_HOSTILE, factions not yet
+/// swapped). BattlescapeGame::think() runs no alien AI then: the frame in which a key or click closes the
+/// aliens' turn screen runs BattlescapeState::think() before BattlescapeState::init() hands the battle over.
+bool coopHotseatAwaitsPlayer2(const SavedBattleGame* s);
+
 /// BattlescapeState's constructor: a battle (or a mission stage) starts on player 1's turn, no stash.
 void coopHotseatOnBattleStart(SavedBattleGame* s);
 

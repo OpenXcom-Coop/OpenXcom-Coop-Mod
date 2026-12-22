@@ -446,6 +446,12 @@ bool coopHotseatAlienTurn()
 	return coopHotseatBattle() && g_coopHotseatPhase == CoopHotseatPhase::Player2;
 }
 
+bool coopHotseatAwaitsPlayer2(const SavedBattleGame* s)
+{
+	return s && !s->isPreview() && coopHotseatBattle() && s->getSide() == FACTION_HOSTILE
+		&& g_coopHotseatPhase == CoopHotseatPhase::Player1;
+}
+
 static bool g_coopHotseatLoaded = false; // set by coopLoadHotseat(), consumed by the next battle start
 
 void coopHotseatOnBattleStart(SavedBattleGame* s)
