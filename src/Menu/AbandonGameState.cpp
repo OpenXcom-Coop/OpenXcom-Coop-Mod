@@ -38,8 +38,9 @@ namespace OpenXcom
  * Initializes all the elements in the Abandon Game screen.
  * @param game Pointer to the core game.
  * @param origin Game section that originated this state.
+ * @param openNewGame coop: YES leads to the main menu with its New Game dropdown open.
  */
-AbandonGameState::AbandonGameState(OptionsOrigin origin) : _origin(origin)
+AbandonGameState::AbandonGameState(OptionsOrigin origin, bool openNewGame) : _origin(origin), _openNewGame(openNewGame)
 {
 	_screen = false;
 
@@ -124,11 +125,11 @@ void AbandonGameState::btnYesClick(Action *)
 		// issue #82: one chokepoint owns the geoscape rescale AND dropping the world.
 		// Clearing the save here would delete it while the states popped by setState are
 		// still queued for destruction; GoToMainMenuState::init runs after that flush.
-		_game->setState(new GoToMainMenuState(false));
+		_game->setState(new GoToMainMenuState(false, _openNewGame));
 	}
 	else
 	{
-		_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN_END, _palette));
+		_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN_END, _palette, 0, false, _openNewGame));
 	}
 }
 

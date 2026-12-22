@@ -19,6 +19,7 @@
  */
 
 #include "HostMenu.h"
+#include "../Menu/AbandonGameState.h"
 #include "../Menu/SaveGameState.h"
 #include "../Menu/LoadGameState.h"
 #include "../Menu/MainMenuState.h"
@@ -66,6 +67,10 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	_lblPassword = new Text(108, 18, x + 18, 132);
 
 	_hotseatTooltip = new Text(200, 18, x + 18, 72);
+	// a solo campaign's window: the note and START NEW CO-OP CAMPAIGN at the bottom, over CANCEL (the hotseat
+	// controls move to the top: updateHotseatControls())
+	_txtSoloOnline = new Text(224, 18, x + 18, 128);
+	_btnNewGame = new TextButton(224, 18, x + 18, 148);
 
 	_port = new TextEdit(this, 116, 18, x + 126, 92);
 	_serverName = new TextEdit(this, 116, 18, x + 126, 72);
@@ -90,6 +95,8 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 
 	add(_window, "window", "pauseMenu");
 	add(_hotseatTooltip, "text", "pauseMenu");
+	add(_txtSoloOnline, "text", "pauseMenu");
+	add(_btnNewGame, "button", "pauseMenu");
 	add(_lblServerName, "text", "pauseMenu");
 	add(_lblPort, "text", "pauseMenu");
 	add(_lblPassword, "text", "pauseMenu");
@@ -136,8 +143,16 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	_txtTitle->setText(hostTitle);
 
 	_hotseatTooltip->setBorderColor(color);
-	_hotseatTooltip->setText("Active: In this machine, players swap turns.\nAll locally (no internet).");
-	_hotseatTooltip->setVisible(false);
+	_hotseatTooltip->setVisible(false); // its text: updateHotseatControls()
+
+	_txtSoloOnline->setSmall();
+	_txtSoloOnline->setWordWrap(true);
+	_txtSoloOnline->setText("Online co-op cannot be played in a solo campaign. To play online, start a new co-op campaign.");
+	_txtSoloOnline->setVisible(false);
+
+	_btnNewGame->setText("START NEW CO-OP CAMPAIGN");
+	_btnNewGame->onMouseClick((ActionHandler)&HostMenu::btnNewGameClick);
+	_btnNewGame->setVisible(false);
 
 	// labels
 	_lblServerName->setBig();
@@ -199,7 +214,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	_visibilityTypes.push_back("VISIBILITY: PUBLIC (UDP)");
 	// Hotseat is not a networked visibility. A New Battle arms it on the New
 	// Battle screen (NewBattleState); a single-player campaign arms it here,
-	// over its geoscape, for its battles.
+	// over its geoscape, for its battles (over a battle the window shows it, unchangeable).
 	if (hotseatOffered())
 	{
 		_hotseatOption = (int)_visibilityTypes.size();
@@ -207,6 +222,18 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	}
 	_cbxVisibility->setOptions(_visibilityTypes, false);
 	_cbxVisibility->onChange((ActionHandler)&HostMenu::cbxVisibilityChange);
+	// a solo campaign is never hosted online: its window opens on the hotseat controls
+	// (updateHotseatControls() hides the connection-type combo and every hosting control)
+	if (_hotseatOption >= 0)
+	{
+		_cbxVisibility->setSelected(_hotseatOption);
+		_txtTitle->setText("HOTSEAT");
+		// the hotseat controls at the top, under the title: ENABLE / DISABLE HOTSEAT, then REACTION FIRE or the note
+		const int top = _window->getY() + 30;
+		_btnStartHotseat->setY(top);
+		_btnReactionFire->setY(top + 20);
+		_hotseatTooltip->setY((_game->getSavedGame()->getSavedBattle() ? top : top + 22));
+	}
 
 	_regionTypes.push_back("NORTH AMERICA");
 	_regionTypes.push_back("ARCTIC");
@@ -530,7 +557,8 @@ void HostMenu::hostTCPGame(Action* action)
 
 	// Solo campaigns can never be hosted as co-op:
 	// co-op campaigns are created from the New Game menu or resumed from a
-	// co-op save. One-off battles (no countries) are unaffected.
+	// co-op save. One-off battles (no countries) are unaffected. The window
+	// hides START HOST in a solo campaign; this holds however the call came.
 	if (_game->getSavedGame()
 		&& !_game->getSavedGame()->getCountries()->empty()
 		&& !_game->getSavedGame()->isCoopSave())
@@ -809,9 +837,17 @@ bool HostMenu::hostControlsVisible() const
 
 bool HostMenu::hotseatOffered() const
 {
-	SavedGame* save = _game->getSavedGame();
-	return save && !save->getCountries()->empty() && !save->isCoopSave() && !save->getSavedBattle()
-		&& !_game->getCoopMod()->getCoopStatic();
+	return hotseatOfferedFor(_game);
+}
+
+bool HostMenu::hotseatOfferedFor(Game* game)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || save->isCoopSave() || game->getCoopMod()->getCoopStatic())
+		return false;
+	if (!save->getCountries()->empty())
+		return true; // a solo campaign: never hosted online
+	return save->getSavedBattle() && connectionTCP::_isHotseatActive; // a hotseat New Battle
 }
 
 /**
@@ -826,7 +862,7 @@ void HostMenu::updateHotseatControls()
 	if (picked)
 	{
 		_cbxVisibility->setSelected(_hotseatOption);
-		_cbxVisibility->setVisible(!armed);
+		_cbxVisibility->setVisible(false); // a solo campaign has no online connection type to pick
 		_tcpButtonHost->setVisible(false);
 		_port->setVisible(false);
 		_lblPort->setVisible(false);
@@ -837,12 +873,26 @@ void HostMenu::updateHotseatControls()
 		_cbxMaxPlayers->setVisible(false);
 		_cbxRegions->setVisible(false);
 	}
+	// hotseat is armed and disarmed between battles only: over a battle the window just says whether it is on
+	const bool inBattle = _game->getSavedGame() && _game->getSavedGame()->getSavedBattle();
 	_btnStartHotseat->setText(armed ? "DISABLE HOTSEAT" : "ENABLE HOTSEAT");
-	_btnStartHotseat->setVisible(picked);
+	_btnStartHotseat->setVisible(picked && !inBattle);
 	_btnReactionFire->setText(connectionTCP::_isHotseatReactionFireEnabled ? "DISABLE REACTION FIRE" : "ENABLE REACTION FIRE");
-	_btnReactionFire->setVisible(picked && !armed);
-	_hotseatTooltip->setVisible(armed);
+	_btnReactionFire->setVisible(picked && !armed && !inBattle);
+	_hotseatTooltip->setText(armed ? "Active: In this machine, players swap turns.\nAll locally (no internet)."
+		: "Hotseat is off. It is turned on\nfrom the Geoscape, between battles.");
+	_hotseatTooltip->setVisible(armed || (picked && inBattle));
+	// the way to online co-op is offered on the geoscape only, and not once hotseat is on: otherwise the note and
+	// START NEW CO-OP CAMPAIGN hide
+	_txtSoloOnline->setVisible(picked && !armed && !inBattle);
+	_btnNewGame->setVisible(picked && !armed && !inBattle);
 	updateTurnModeButton();
+}
+
+void HostMenu::btnNewGameClick(Action*)
+{
+	// the same question, and the same save in an ironman campaign, as the pause menu's ABANDON GAME
+	_game->pushState(new AbandonGameState(OPT_GEOSCAPE, true));
 }
 
 void HostMenu::startHotseat(Action*)

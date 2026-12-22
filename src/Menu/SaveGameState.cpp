@@ -57,7 +57,7 @@ SaveGameState::SaveGameState(OptionsOrigin origin, const std::string &filename, 
  * @param type Type of auto-save being used.
  * @param palette Parent state palette.
  */
-SaveGameState::SaveGameState(OptionsOrigin origin, SaveType type, SDL_Color *palette, int currentTurn, bool quitAfterSave) : _firstRun(0), _origin(origin), _type(type), _quitAfterSave(quitAfterSave) // coop
+SaveGameState::SaveGameState(OptionsOrigin origin, SaveType type, SDL_Color *palette, int currentTurn, bool quitAfterSave, bool openNewGame) : _firstRun(0), _origin(origin), _type(type), _quitAfterSave(quitAfterSave), _openNewGame(openNewGame) // coop
 {
 	switch (type)
 	{
@@ -224,7 +224,7 @@ void SaveGameState::think()
 			{
 				// issue #82: the rescale and the world teardown both live in
 				// GoToMainMenuState::init, which runs after the popped states are freed.
-				_game->setState(new GoToMainMenuState(false));
+				_game->setState(new GoToMainMenuState(false, _openNewGame));
 			}
 			// a SHARED replica must never write to disk. Autosaves stay
 			// silent (they fire automatically), but a user-initiated save gets an
@@ -265,7 +265,7 @@ void SaveGameState::think()
 			{
 				// issue #82: the rescale and the world teardown both live in
 				// GoToMainMenuState::init, which runs after the popped states are freed.
-				_game->setState(new GoToMainMenuState(false));
+				_game->setState(new GoToMainMenuState(false, _openNewGame));
 			}
 
 			// Clear the SDL event queue (i.e. ignore input from impatient users)

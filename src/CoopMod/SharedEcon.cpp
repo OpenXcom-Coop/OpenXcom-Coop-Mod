@@ -264,6 +264,7 @@ int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last
 // result hold live while this is recent (RESYNC_PENDING_TIMEOUT_MS), however fast
 // the game clock runs.
 int64_t g_streamProgressMs = -1;
+bool g_postBattleWorldAwaited = false; // replica: its battle is over and the host's post-battle world is not adopted yet
 // Replica: host results held while a resync restream is in flight. Right after it
 // snapshots its world for a restream, the host sends a restream mark in the same
 // message order as its results: every result before the mark is in that snapshot,
@@ -9026,6 +9027,7 @@ void notifyWorldAdopted()
 		g_worldReportId.clear();
 	}
 	g_applyHold = false; // the held shared applies drain onto the adopted world
+	g_postBattleWorldAwaited = false;
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
 	if (g_restreamMarks > 0)
 	{
@@ -9054,6 +9056,20 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		|| !game->getCoopMod()->isSharedReplica()) return;
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host
 	if (g_craftStage.isObject()) { g_mismatchSinceMs = -1; return; } // this machine's own option-ON staging moves its stores until the screen closes
+	// A new Separate client still on its own temporary start world: the host's merged world is on its way, and on a slow link
+	// it takes longer than the debounce. Adopting any streamed world clears both flags (LoadGameState), and so does a disconnect.
+	if (game->getCoopMod()->separateLocalStartWorld || game->getCoopMod()->separateAwaitingFirstWorld)
+	{
+		g_mismatchSinceMs = -1;
+		return;
+	}
+	// The same after a battle: the host can be back on its geoscape while its post-battle world is still on its way here. A world
+	// that shows no progress for this long failed, and then the check and its repair run again.
+	if (g_postBattleWorldAwaited && steadyMs() - g_streamProgressMs < RESYNC_PENDING_TIMEOUT_MS)
+	{
+		g_mismatchSinceMs = -1;
+		return;
+	}
 	SavedGame* save = game->getSavedGame();
 	int64_t hostFunds = msg["chkFunds"].asInt64();
 	int hostBases = msg.get("chkBases", -1).asInt();
@@ -9516,7 +9532,13 @@ void noteWorldStreamProgress()
 	// A chunk of a world stream arrived. A large world takes many seconds to
 	// stream; the in-flight resync guard and the result hold live while chunks
 	// keep coming.
-	if (g_resyncPending || g_restreamMarks > 0) g_streamProgressMs = steadyMs();
+	if (g_resyncPending || g_restreamMarks > 0 || g_postBattleWorldAwaited) g_streamProgressMs = steadyMs();
+}
+
+void awaitPostBattleWorld()
+{
+	g_postBattleWorldAwaited = true;
+	g_streamProgressMs = steadyMs();
 }
 
 void sendRestreamMark(Game* game)
@@ -9604,6 +9626,7 @@ void resetRestreamHold()
 	g_restreamMarks = 0;
 	g_releaseHeld = false;
 	g_heldResults.clear();
+	g_postBattleWorldAwaited = false;
 }
 
 ResyncStats resyncStats()

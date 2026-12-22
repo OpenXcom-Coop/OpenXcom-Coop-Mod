@@ -35,12 +35,14 @@ class AbandonGameState : public State
 {
 private:
 	OptionsOrigin _origin;
+	bool _openNewGame; // coop
 	TextButton *_btnYes, *_btnNo;
 	Window *_window;
 	Text *_txtTitle;
 public:
 	/// Creates the Abandon Game state.
-	AbandonGameState(OptionsOrigin origin);
+	/// @param openNewGame coop: YES leads to the main menu with its New Game dropdown open.
+	AbandonGameState(OptionsOrigin origin, bool openNewGame = false);
 	/// Cleans up the Abandon Game state.
 	~AbandonGameState();
 	/// Handler for clicking the Yes button.

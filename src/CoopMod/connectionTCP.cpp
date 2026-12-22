@@ -446,6 +446,12 @@ bool coopHotseatAlienTurn()
 	return coopHotseatBattle() && g_coopHotseatPhase == CoopHotseatPhase::Player2;
 }
 
+bool coopHotseatAwaitsPlayer2(const SavedBattleGame* s)
+{
+	return s && !s->isPreview() && coopHotseatBattle() && s->getSide() == FACTION_HOSTILE
+		&& g_coopHotseatPhase == CoopHotseatPhase::Player1;
+}
+
 static bool g_coopHotseatLoaded = false; // set by coopLoadHotseat(), consumed by the next battle start
 
 void coopHotseatOnBattleStart(SavedBattleGame* s)
@@ -38737,6 +38743,8 @@ void connectionTCP::updateCoopTask()
 	// (never from the receive/apply path); the held shared applies then drain onto it. A deferred OK runs right after.
 	if (g_coopPostBattleWorldReady && g_coopSharedReturnPending && !getServerOwner())
 	{
+		if (!g_coopPostBattleWorldAdopted)
+			SharedEcon::noteWorldStreamProgress(); // the world is here: the wait for it does not run out while the battle still plays
 		DebriefingState* deb = coopCampaignDisplayDebrief(_game);
 		// a SECOND world (a resync) is adopted only while the
 		// debriefing is the top state - an open page-3 screen keeps its Base* (the held applies wait with the world).
@@ -41111,6 +41119,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				if (coopMode == "shared")
 				{
 					g_coopSharedReturnPending = true;
+					SharedEcon::awaitPostBattleWorld();
 					CoopDelta::battleEndRecordSet("returnPending", 1);
 				}
 			}
