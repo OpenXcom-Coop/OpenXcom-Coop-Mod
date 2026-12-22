@@ -39772,6 +39772,8 @@ void connectionTCP::updateCoopTask()
 	// (never from the receive/apply path); the held shared applies then drain onto it. A deferred OK runs right after.
 	if (g_coopPostBattleWorldReady && g_coopSharedReturnPending && !getServerOwner())
 	{
+		if (!g_coopPostBattleWorldAdopted)
+			SharedEcon::noteWorldStreamProgress(); // the world is here: the wait for it does not run out while the battle still plays
 		DebriefingState* deb = coopCampaignDisplayDebrief(_game);
 		// a SECOND world (a resync) is adopted only while the
 		// debriefing is the top state - an open page-3 screen keeps its Base* (the held applies wait with the world).
@@ -42157,6 +42159,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				if (coopMode == "shared" || coopMode == "borrowed")
 				{
 					g_coopSharedReturnPending = true;
+					SharedEcon::awaitPostBattleWorld();
 					CoopDelta::battleEndRecordSet("returnPending", 1);
 				}
 			}
