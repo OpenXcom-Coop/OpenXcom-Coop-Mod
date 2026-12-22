@@ -4083,7 +4083,9 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 		found = new AlienBase(deployment, payload.get("startMonth", 0).asInt());
 		found->setId(id);
 		found->_coop_alienbase_id = payload.get("coopId", 0).asInt();
-		found->_coop = true;
+		// The alien player of a PvP campaign holds every alien base as a real one. The position snapshot brings
+		// them, but a base found right after it appeared can be reported here first.
+		found->_coop = !save->pvpOneWorldAlienHere();
 		save->getAlienBases()->push_back(found);
 	}
 	found->setLongitude(payload.get("lon", 0.0).asDouble());
