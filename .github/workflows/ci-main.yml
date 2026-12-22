@@ -226,18 +226,20 @@ jobs:
   # protection requires that check by name - a matrix job would publish as
   # "coop-shard (1)" and the required check would never report.
   coop-tests:
-    needs: coop-shard
+    needs: [shard-plan, coop-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       # A matrix job's aggregate result is 'success' only when every leg passed.
-      # 'skipped' means an upstream job failed - that already blocks publish, and
-      # failing here too would just add noise.
+      # 'skipped' with a shard plan means the build failed - that already blocks
+      # publish, and failing here too would just add noise. Every other result
+      # fails, 'abandoned' (no runner took a shard) included. So does a missing
+      # shard plan, which skips the shards but does not block publish itself.
       - name: Gate on every shard
-        if: needs.coop-shard.result == 'failure' || needs.coop-shard.result == 'cancelled'
+        if: needs.shard-plan.result != 'success' || (needs.coop-shard.result != 'success' && needs.coop-shard.result != 'skipped')
         run: |
-          echo "::error::coop-shard: ${{ needs.coop-shard.result }}"
+          echo "::error::shard-plan: ${{ needs.shard-plan.result }}, coop-shard: ${{ needs.coop-shard.result }}"
           exit 1
 
       - uses: actions/checkout@v4
