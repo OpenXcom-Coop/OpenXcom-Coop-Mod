@@ -264,18 +264,68 @@ def route(client, uid, dest):
     return (battle_state(client).get("previewTiles") or []) if clicked.get("clicked") else []
 
 
+def on_both(host, client, command):
+    """One test command on the second machine first, then on the host."""
+    for gc in (client, host):
+        gc.ok(dict(command))
+
+
+def beside(host, client, uid, other):
+    """Stand unit @a uid one plain step away from unit @a other, on the same level, on both machines. Without such a tile (the
+    soldiers start packed in their craft) unit @a other first moves to open ground that has one."""
+    def open_tiles(length):
+        occupied = {session.pos_of(u) for u in battle_state(host)["units"] if not u.get("isOut")}
+        return [run[1][-1] for run in session.straight_runs(host, session.unit_of(host, other), occupied, length=length,
+                                                            min_alien_dist=0)]
+
+    def one_step():
+        level = session.unit_of(host, other)["z"]
+        return [t for t in open_tiles(1) if t[2] == level
+                and host.ok({"cmd": "path_probe", "unit": other, "x": t[0], "y": t[1], "z": t[2]}).get("steps") == 1]
+
+    def stand(unit, t):
+        session.place_deterministic(host, client, [{"cmd": "battle_teleport_unit", "unit": unit, "x": t[0], "y": t[1],
+                                                    "z": t[2], "dir": 0}], what="unit %s on %s" % (unit, t))
+
+    spots = one_step()
+    for tile in [] if spots else [t for length in (3, 4, 5, 6) for t in open_tiles(length)]:
+        stand(other, tile)
+        spots = one_step()
+        if spots:
+            break
+    assert spots, "no open tile beside unit %s" % other
+    stand(uid, spots[0])
+
+
+def arm(host, client, uid):
+    """Give the soldier a loaded rifle and a sure aim, on both machines."""
+    on_both(host, client, {"cmd": "battle_give", "unit": uid, "item": "STR_RIFLE", "ammo": "STR_RIFLE_CLIP", "clear_hands": True})
+    on_both(host, client, {"cmd": "battle_action", "action": "set_stat", "unit": uid, "stat": "firing", "value": 120})
+
+
+def shoot(host, client, row, when, shooter, target):
+    """The host's soldier gets all its time units and fires one aimed shot at the unit beside it."""
+    on_both(host, client, {"cmd": "battle_set_unit_state", "unit": shooter, "tu": 200})
+    seq = event_state(host)["lastSeqEmitted"]
+    fired = host.ok({"cmd": "battle_fire", "unit": shooter, "mode": "aimed", "target": target})
+    check(at_rest(host, client, lambda: any(e["kind"] == "bt_action_end" and e["seq"] > seq for e in session.event_log(host)),
+                  when, timeout=30), "%s, %s: over" % (row, when), {k: fired.get(k) for k in ("tuCost", "tuHave")})
+
+
 def shared_hit():
     row = "shared_hit"
     js = shared.bring_up("script_values_hit", PORTS, mods=(HIT_MOD,), client_options=PREVIEW)
     host, client = js.host, js.client
     try:
         session.bring_up_shared_mixed_battle(js, {0: 0, 1: 1})
-        alien, (mine, theirs), item = pick(host)
+        alien, (mine, theirs), _ = pick(host)
         session.pin_ai_neutral(host, client, tag=row)
+        arm(host, client, mine)
+        item = min(values(host)["items"], key=int)      # the soldier's own weapon left the battle when it got the rifle
         hit = ["unit %d " + n for n in ("reactions", "movement type", "base time cost")]
+        beside(host, client, alien, mine)
         before = values(host)
-        host.ok({"cmd": "battle_action", "action": "kill_units_real", "units": [alien]})
-        check(at_rest(host, client, lambda: True, "the hit"), "%s, the hit: over" % row)
+        shoot(host, client, row, "the hit", mine, alien)
         check_same(row, "the hit", host, client, before, [alien], item, [n % alien for n in hit])
         notes = []
         was, now, _ = hcv.host_kneel(host, client, mine, notes)
@@ -283,6 +333,7 @@ def shared_hit():
         at_rest(host, client, lambda: True, "the kneel")
         check_same(row, "the kneel", host, client, before, [alien], item, [n % alien for n in hit])
 
+        beside(host, client, mine, theirs)
         assert hcv.tab_select(client, theirs), "TAB did not reach the second player's soldier %s" % theirs
         occupied = {session.pos_of(u) for u in battle_state(host)["units"] if not u.get("isOut")}
         soldier, shown, dest, other = session.unit_of(host, theirs), [], None, None
@@ -299,8 +350,7 @@ def shared_hit():
         assert dest and other, "no two routes to show for the soldier at %s" % (session.pos_of(soldier),)
         shown = route(client, theirs, dest)
         before = values(host)
-        host.ok({"cmd": "battle_action", "action": "kill_units_real", "units": [theirs]})
-        check(at_rest(host, client, lambda: True, "the soldier's hit"), "%s, the soldier's hit: over" % row)
+        shoot(host, client, row, "the soldier's hit", mine, theirs)
         check_same(row, "the soldier's hit", host, client, before, [theirs], item, [n % theirs for n in hit])
         after = battle_state(client).get("previewTiles") or []
         route(client, theirs, other)
