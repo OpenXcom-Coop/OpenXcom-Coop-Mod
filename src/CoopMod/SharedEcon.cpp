@@ -6801,7 +6801,7 @@ bool sharedHost(Game* game)
 		&& game->getCoopMod()->getServerOwner();
 }
 
-// The SHARED host only: research_fx, prod_fx, geo_event, research_grant, soldier_fx and craft_lost. A Separate replica
+// The SHARED host only: research_fx, prod_fx, geo_event, research_grant and soldier_fx. A Separate replica
 // takes the same results from its own commands (research_effects, prod_done, the replicated event window, day_tick).
 bool sharedCampaignHost(Game* game)
 {
@@ -8424,7 +8424,7 @@ void hostSoldierFx(Game* game, const Json::Value& mark)
 // ---- craft_lost ----------------------------------------------------------------------------
 Json::Value craftLostMark(Game* game, Base* base, Craft* craft)
 {
-	if (!sharedCampaignHost(game) || !base || !craft || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	if (!sharedHost(game) || !base || !craft || !game->getSavedGame()) return Json::Value(Json::nullValue);
 	Json::Value m(Json::objectValue), crew(Json::arrayValue);
 	for (auto* s : *base->getSoldiers())
 		if (s->getCraft() == craft) crew.append(s->getId());
@@ -8435,7 +8435,7 @@ Json::Value craftLostMark(Game* game, Base* base, Craft* craft)
 
 void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark)
 {
-	if (mark.isNull() || !sharedCampaignHost(game) || !base || !craft) return;
+	if (mark.isNull() || !sharedHost(game) || !base || !craft) return;
 	SavedGame* save = game->getSavedGame();
 	Json::Value p(Json::objectValue), evacuated(Json::arrayValue), killed(Json::arrayValue);
 	p["craftId"] = craft->getId();

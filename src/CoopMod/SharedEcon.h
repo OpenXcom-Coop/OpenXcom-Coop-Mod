@@ -427,7 +427,7 @@ Json::Value soldierFxMark(Game* game);
 /// whose record changed since @a mark; no-op on a null mark.
 void hostSoldierFx(Game* game, const Json::Value& mark);
 /// HOST, right before vanilla evacuates a destroyed craft - the crew aboard and the base's transfer count;
-/// Json::nullValue unless this machine is the SHARED host.
+/// Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
 Json::Value craftLostMark(Game* game, Base* base, Craft* craft);
 /// HOST, right before the destroyed craft is removed - sends craft_lost (the evacuated crew with their transfer
 /// hours and flags, the killed crew); no-op on a null mark.
