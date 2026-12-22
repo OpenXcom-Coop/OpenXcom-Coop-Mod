@@ -957,6 +957,18 @@ void DebriefingState::btnOkClick(Action *)
 		// coop: the alien player's machine runs the battle's results but shows none of X-COM's after-battle screens;
 		// the X-COM player gets them on its own machine with the post-battle world.
 		const bool coopShowsXcomScreens = !_game->getSavedGame()->pvpOneWorldAlienHere();
+		if (!coopShowsXcomScreens)
+		{
+			// coop: the medal and promotion screens mark what they list as shown. Marked here in their place, or the
+			// X-COM player would be shown the same medals and promotions again after a later battle.
+			CommendationState::coopMarkShown(_deadSoldiersCommended);
+			CommendationState::coopMarkShown(_soldiersCommended);
+			if (_promotions && !_destroyBase)
+			{
+				for (auto* soldier : _game->getSavedGame()->getAllActiveSoldiers())
+					soldier->isPromoted(); // clears the mark
+			}
+		}
 		if (coopShowsXcomScreens && !_deadSoldiersCommended.empty())
 		{
 			_game->pushState(new CommendationLateState(_deadSoldiersCommended));

@@ -432,6 +432,11 @@ void MonthlyReportState::btnOkClick(Action *)
 		{
 			_game->pushState(new CommendationState(_soldiersMedalled));
 		}
+		else
+		{
+			// coop: the X-COM player's own report shows them; they are not new again after its next battle
+			CommendationState::coopMarkShown(_soldiersMedalled);
+		}
 
 		bool psi = false;
 		for (auto* xbase : *_game->getSavedGame()->getBases())

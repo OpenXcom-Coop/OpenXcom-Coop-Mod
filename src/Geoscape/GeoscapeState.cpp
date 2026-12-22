@@ -4151,6 +4151,12 @@ void GeoscapeState::time1Hour()
 					int prisonType = pair.first;
 					if (xbase->getUsedContainment(prisonType) > xbase->getAvailableContainment(prisonType))
 					{
+						if (!SeparateEcon::showsHostNotices(_game))
+						{
+							// coop: the host plays the aliens; the X-COM player gets the message and the screen
+							SharedEcon::hostAlert(_game, "ContainmentExceeded", "", xbase, -1, {}, { prisonType });
+							break;
+						}
 						timerReset();
 						popup(new ErrorMessageState(
 							trAlt("STR_CONTAINMENT_EXCEEDED", prisonType).arg(xbase->getName()),

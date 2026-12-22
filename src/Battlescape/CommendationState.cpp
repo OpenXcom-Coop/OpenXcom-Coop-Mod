@@ -175,6 +175,17 @@ CommendationState::~CommendationState()
 {
 }
 
+/**
+ * coop: marks the soldiers' new medals as shown, as the medal screens' constructors do.
+ * @param soldiers List of soldiers with medals.
+ */
+void CommendationState::coopMarkShown(const std::vector<Soldier*>& soldiers)
+{
+	for (auto* soldier : soldiers)
+		for (auto* soldierComm : *soldier->getDiary()->getSoldierCommendations())
+			soldierComm->makeOld();
+}
+
 /*
 *
 */

@@ -1,0 +1,7 @@
+en-GB:
+  STR_COOP_MEDAL_FIRST: "First Mission Medal"
+  STR_COOP_MEDAL_FIRST_DESC: "Test-only commendation: awarded on a soldier's first mission."
+  STR_COOP_MEDAL_MONTH: "Month Service Medal"
+  STR_COOP_MEDAL_MONTH_DESC: "Test-only commendation: awarded after a soldier's first month of service."
+  STR_COOP_MEDAL_SECOND: "Second Mission Medal"
+  STR_COOP_MEDAL_SECOND_DESC: "Test-only commendation: awarded on a soldier's second mission."

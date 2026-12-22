@@ -1,13 +1,19 @@
 """PvP campaign where the host plays the aliens (game mode 3): after a battle on the host's one world the X-COM
 player gets X-COM's after-battle screens and the alien host shows none of them.
 
-One battle leaves a promotion, a missing item and a full alien containment. The alien host's debriefing OK takes it
-straight back to its globe; the X-COM player's OK shows the promotion, the cannot-re-equip list and the forced
-containment screen, which closes once one alien is removed.
+The first battle leaves a medal, a promotion, a missing item and a full alien containment. The alien host's debriefing
+OK takes it straight back to its globe; the X-COM player's OK shows the medal, the promotion, the cannot-re-equip list
+and the forced containment screen, which closes once one alien is removed. After the month end's service medals a second
+battle earns a new medal and another promotion and loses a soldier: the X-COM player is shown those, and nothing it was
+shown before. A campaign loaded with a prison over its limit tells the X-COM player so in its first game hour, and the
+alien host nothing.
 
-One campaign (key 53353, host HostPlayer, client ClientPlayer, X-COM base XcomBase) through
-pvp_fixture.start_pvp_campaign(alien_player="host") with storageLimitsEnforced on both user dirs, then
-geo.slow_clock. Staging on the globe:
+One campaign (key 53353, resumed on key 53411, host HostPlayer, client ClientPlayer, X-COM base XcomBase) through
+pvp_fixture.start_pvp_campaign(alien_player="host") with storageLimitsEnforced and the test mod Coop_Medals_Test on both
+user dirs (one medal for a soldier's first mission, one for its second, one for its first month of service), then
+geo.slow_clock. Rows run in order in that one campaign.
+
+Row followups. Staging on the globe:
   containment  the client's fac_build of STR_ALIEN_CONTAINMENT at (0, 3) in XcomBase; buildTime 0 on both;
                give_items STR_SECTOID_SOLDIER 10 into XcomBase on both (client first): the prison is full.
   missing item the client sells XcomBase's stock of every Skyranger loadout type to 0; squad[0] gets RIFLE_SET and
@@ -23,14 +29,42 @@ Then the client's OK (after its display-only debriefing adopted the world), the 
 after-battle screens read on top and worked down to its globe (rows by followup_state, the containment box by its
 text, the containment screen by screen_rows; one alien removed with Remove Selected).
   followups
-    host_no_followups          (host) after its OK: top GeoscapeState <= 30 s and no push of PromotionsState,
-                               CannotReequipState, ManageAlienContainmentState or ErrorMessageState since its OK
+    host_no_followups          (host) after its OK: top GeoscapeState <= 30 s and no push of a medal screen,
+                               PromotionsState, CannotReequipState, ManageAlienContainmentState or ErrorMessageState
+                               since its OK
+    client_medals              (client) after its OK: CommendationState lists the first-mission medal for both soldiers
+                               and no other medal
     client_promotion           (client) after its OK: PromotionsState lists the shooter
     client_cannot_reequip      (client) CannotReequipState lists the missing Rifle of SKYRANGER-1
     client_containment_screen  (client) ErrorMessageState with the containment-exceeded text naming XcomBase over
                                ManageAlienContainmentState; removing one alien closes the screen <= 10 s
     followups_clean            (both) shared_checksum equal <= 20 s once both are back on the globe after both OKs;
                                no new crash file
+
+Row second_battle. The client hires three soldiers (enough for a second sergeant once one soldier is lost); the host's
+date goes to the 31st and the clock runs until both monthly reports show; the client's OK, its service medal window, the
+host's OK. Then squad[0] is made a squaddie on both, and squad[0], squad[1] (the first battle's sergeant) and a third
+soldier land at XcomBase + (-0.35, 0.10). In battle the host kills the third soldier, then every alien. This time the
+host presses its debriefing OK first.
+    month_medals               (client) after its report's OK: CommendationState lists the service medal and no other
+    second_medals_first_battle (client) CommendationState does not list the first battle's medal again
+    second_medals_month_end    (client) neither CommendationState nor CommendationLateState lists the month end's medal
+                               again
+    second_medals_new          (client) CommendationState lists the second-mission medal for squad[0] and squad[1];
+                               CommendationLateState lists the dead soldier with its first-mission medal
+    second_promotion           (client) PromotionsState lists squad[0] as sergeant, alone
+    second_host_quiet          (host) no X-COM screen pushed at the month end or after its debriefing OK
+    second_clean               as followups_clean
+
+Row resumed_prison. Two aliens over the limit on both machines, then session.save_and_resume; both clocks at speed index
+2 until the host's next game hour.
+    prison_client_screens      (client) ErrorMessageState with the containment-exceeded text naming XcomBase, then
+                               ManageAlienContainmentState
+    prison_host_quiet          (host) no X-COM screen pushed since the resume, and its clock keeps its speed
+    prison_removed             (client, then host) removing two aliens closes the screen <= 10 s; both machines' stock
+                               is at the limit <= 10 s
+    prison_once                (client) with the prison over its limit again, the next game hour shows no screen
+    prison_clean               as followups_clean
 
 One PASS / FAIL line per cell, one EVIDENCE and one ROW line per row; a cell whose precondition was never reached
 FAILs "blocked: <why>". A bring-up miss prints one CAPTURE boot line and FAILs every cell "boot". No skip path. Exit
@@ -47,12 +81,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, cpu_load  # noqa: E402
 import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
+import session  # noqa: E402
 from session import battle_state  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 from test_pvp_host_aliens_landing import (safe, stack, top, q, in_battle, crash_set, checksum, log_mark, screens,  # noqa: E402
-                                          capture, briefings, Row, RESULTS)
+                                          capture, briefings, home, sky_of, Row, RESULTS)
 
-KEY = "53353"
+KEY, RESUME_KEY = "53353", "53411"
 BASE = "XcomBase"
 OPTS = {"storageLimitsEnforced": True}
 POINT = (0.35, 0.10)
@@ -68,13 +103,25 @@ CONT_MARK = "ALIEN CONTAINMENT LIMITS EXCEEDED"   # en-US STR_CONTAINMENT_EXCEED
 CONT_OK = "Remove Selected"
 LIVE_ROW = "LIVE ALIENS RECOVERED"
 MACS = "ManageAlienContainmentState"
-XCOM_SCREENS = ("PromotionsState", "CannotReequipState", MACS, "ErrorMessageState")
 FOLLOWUPS = BES.FOLLOWUPS
+XCOM_SCREENS = FOLLOWUPS + (MACS, "ErrorMessageState")
+MEDALS_MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Medals_Test")
+FIRST_MEDAL, SECOND_MEDAL, MONTH_MEDAL = "First Mission Medal", "Second Mission Medal", "Month Service Medal"
+SOLDIER, HIRED = "STR_SOLDIER", 3    # 8 + 3 - 1 lost = 10 soldiers: two sergeants, no captain
+SQUADDIE, SERGEANT = 1, "Sergeant"
+POINT2 = (-0.35, 0.10)
+SAVE = "after_battle_prison.sav"
+OVER = 2                             # aliens over the prison's limit when the campaign is loaded
 LEAVE_ALONE = ("SaveGameState", "LoadGameState", "CoopState", "BattlescapeState")
 BOTH_IN_S, BUSY_S, UNIT_S, DEBRIEF_S, ADOPT_S = 60, 30, 10, 60, 20
 OK_S, HOST_GEO_S, STEADY_S, WALK_S, PAGE_S, SCREEN_S, CLEAN_S = 10, 30, 1.0, 40, 5, 10, 20
-ROWS = {"followups": ["host_no_followups", "client_promotion", "client_cannot_reequip", "client_containment_screen",
-                      "followups_clean"]}
+MONTH_S, HOME_S, HOUR_S, KILL_S = 60, 30, 30, 45
+ROWS = {"followups": ["host_no_followups", "client_medals", "client_promotion", "client_cannot_reequip",
+                      "client_containment_screen", "followups_clean"],
+        "second_battle": ["month_medals", "second_medals_first_battle", "second_medals_month_end", "second_medals_new",
+                          "second_promotion", "second_host_quiet", "second_clean"],
+        "resumed_prison": ["prison_client_screens", "prison_host_quiet", "prison_removed", "prison_once",
+                           "prison_clean"]}
 
 
 # ---------------------------------------------------------------- reads (never raise)
@@ -129,6 +176,56 @@ def err_text(gc):
 
 def clean_name(name):
     return BES.strip_prefix(name or "").strip(". ")
+
+
+def medal_rows(rows):
+    """CommendationState's rows as {medal title: [soldier names]} (a title row has an empty second cell)."""
+    out, title = {}, None
+    for r in rows or []:
+        if len(r) >= 2 and r[0] and not r[1]:
+            title = r[0]
+            out[title] = []
+        elif r and r[0] and title:
+            out[title].append(clean_name(r[0]))
+    return out
+
+
+def late_rows(rows):
+    """CommendationLateState's rows as {soldier name: [medal titles]} (a soldier row has a rank in its second cell)."""
+    out, name = {}, None
+    for r in rows or []:
+        if len(r) >= 2 and r[0] and r[1]:
+            name = clean_name(r[0])
+            out[name] = []
+        elif r and r[0] and name:
+            out[name].append(r[0])
+    return out
+
+
+def pushed_since(gc, cur):
+    """The X-COM screens this machine opened since the log mark."""
+    return [e[2] for e in screens(gc, cur) if e[1] == "push" and e[2] in XCOM_SCREENS]
+
+
+def marks(gc, sids):
+    """Each soldier's {rank, medals {type: isNew}, dead} in this machine's world."""
+    out = {}
+    for sid in sids:
+        r = safe(lambda sid=sid: BES.soldier_rec(gc, sid=sid), {})
+        out[sid] = {"rank": r.get("rankString"), "dead": r.get("dead"),
+                    "medals": {c.get("type"): c.get("isNew") for c in (r.get("diary") or {}).get("commendations") or []}}
+    return out
+
+
+def clean_cell(row, name, host, client, crash0):
+    """Both machines on the globe with equal world checksums and no new crash file."""
+    on_globe, gsecs = wait(lambda: top(host) == "GeoscapeState" and top(client) == "GeoscapeState", 10, 0.25)
+    same, csecs = wait(lambda: checksum(host) and checksum(host) == checksum(client), CLEAN_S, 0.5)
+    new = sorted(crash_set() - crash0)
+    bad = [] if on_globe else [f"not both on the globe (host {stack(host)}, client {stack(client)})"]
+    bad += [] if same else [f"checksums differ host {checksum(host)} client {checksum(client)}"]
+    bad += [f"{len(new)} new crash file(s) {new}"] if new else []
+    row.check(name, bad, f"checksums equal {csecs} s after both are on the globe; 0 new crash files")
 
 
 def close_host_boxes(host, secs):
@@ -294,8 +391,8 @@ def drain_host(host, rec):
     rec["hostDrain"] = {"screens": seen, "stack": stack(host)}
 
 
-def work_containment(client, rec):
-    """The client's top ManageAlienContainmentState: its totals, then one alien removed with Remove Selected; the
+def work_containment(client, rec, amount=1):
+    """The client's top ManageAlienContainmentState: its totals, then `amount` aliens removed with Remove Selected; the
     screen gone from the stack <= SCREEN_S. Returns the failures."""
     ok, _s = wait(lambda: top(client) == MACS and len(q(client, "screen_rows").get("rows") or []) > 0, PAGE_S)
     r = q(client, "screen_rows")
@@ -303,17 +400,17 @@ def work_containment(client, rec):
     cr["texts"], cr["rows"] = r.get("texts"), [row.get("cells") for row in r.get("rows") or []]
     if not ok:
         return [f"the containment screen never listed its aliens (stack {stack(client)})"]
-    a = q(client, "screen_set_amount", item=LIVE, amount=1)
+    a = q(client, "screen_set_amount", item=LIVE, amount=amount)
     cr["set"] = {k: a.get(k) for k in ("ok", "after", "okVisible", "error")}
-    if not (a.get("ok") and a.get("after") == 1):
-        return [f"screen_set_amount {LIVE} 1: {cr['set']}"]
+    if not (a.get("ok") and a.get("after") == amount):
+        return [f"screen_set_amount {LIVE} {amount}: {cr['set']}"]
     c = q(client, "click_widget", match=CONT_OK)
     cr["click"] = {k: c.get(k) for k in ("ok", "text", "error")}
     gone, secs = wait(lambda: MACS not in stack(client), SCREEN_S)
     cr["closed"], cr["closeS"] = gone, secs
     if not gone:
         q(client, "dismiss_popup")
-        return [f"the containment screen stayed {SCREEN_S} s after removing one alien (stack {stack(client)})"]
+        return [f"the containment screen stayed {SCREEN_S} s after removing {amount} (stack {stack(client)})"]
     return []
 
 
@@ -354,6 +451,7 @@ def row_followups(row, host, client, ctx):
     crash0 = crash_set()
     try:
         squad, names = setup_globe(host, client, x, row.ev)
+        ctx.update(squad=squad, names=names)
         setup_battle(host, client, x, squad, row.ev)
     except Exception as e:  # noqa: BLE001
         capture("followups staging", host, client)
@@ -385,9 +483,13 @@ def row_followups(row, host, client, ctx):
     rec["clientRecord"] = {k: v for k, v in safe(lambda: BES.record(client), {}).items()
                            if k in ("chain", "page3", "forced", "debriefOkBranch", "worldAdopted")}
     if not rec["clientOk"].get("pressed"):
-        row.block(["client_promotion", "client_cannot_reequip", "client_containment_screen"],
+        row.block(["client_medals", "client_promotion", "client_cannot_reequip", "client_containment_screen"],
                   rec["clientOk"].get("note"))
     else:
+        got, want = medal_rows(rows.get("CommendationState")), sorted(clean_name(names[s]) for s in squad)
+        row.check("client_medals", [] if list(got) == [FIRST_MEDAL] and sorted(got[FIRST_MEDAL]) == want else
+                  [f"the medal window lists {got} (want {FIRST_MEDAL!r} for {want})"],
+                  f"CommendationState lists {FIRST_MEDAL!r} for {want}")
         pr = rows.get("PromotionsState")
         names_pr = [clean_name(r[0]) for r in pr or [] if r]
         row.check("client_promotion", [] if shooter in names_pr else
@@ -413,13 +515,250 @@ def row_followups(row, host, client, ctx):
             bad += cont_bad
         row.check("client_containment_screen", bad, f"the box names {BASE} over the containment screen; one "
                                                     f"removal closed it in {(rec.get('containment') or {}).get('closeS')} s")
-    on_globe, gsecs = wait(lambda: top(host) == "GeoscapeState" and top(client) == "GeoscapeState", 10, 0.25)
-    same, csecs = wait(lambda: checksum(host) and checksum(host) == checksum(client), CLEAN_S, 0.5)
-    new = sorted(crash_set() - crash0)
-    bad = [] if on_globe else [f"not both on the globe (host {stack(host)}, client {stack(client)})"]
-    bad += [] if same else [f"checksums differ host {checksum(host)} client {checksum(client)}"]
-    bad += [f"{len(new)} new crash file(s) {new}"] if new else []
-    row.check("followups_clean", bad, f"checksums equal {csecs} s after both are on the globe; 0 new crash files")
+    clean_cell(row, "followups_clean", host, client, crash0)
+
+
+# ---------------------------------------------------------------- the second battle
+def to_globe(host, client, keep=()):
+    """One pass: each machine's top screen dismissed unless it is the globe or in `keep`."""
+    for gc in (host, client):
+        if top(gc) not in ("GeoscapeState",) + LEAVE_ALONE + tuple(keep):
+            q(gc, "dismiss_popup")
+
+
+def month_end(host, client, ev):
+    """The month end: three soldiers hired by the client, the clock to both monthly reports, the client's OK with its
+    medal window read, the host's OK. Returns the client's medal window rows; raises on a miss."""
+    hire = q(client, "buy", kind="soldier", item=SOLDIER, count=HIRED, base=BASE)
+    hired = lambda gc: sum(1 for t in (x_base(gc)[1] or {}).get("transfers") or [] if SOLDIER in str(t))
+    ok, secs = wait(lambda: hired(host) and hired(client), 10, 0.25)
+    ev["hire"] = {"resp": {k: hire.get(k) for k in ("ok", "error")}, "s": secs,
+                  "transfers": [(x_base(gc)[1] or {}).get("transfers") for gc in (host, client)]}
+    if not ok:
+        raise RuntimeError(f"the hired soldiers are not on their way on both within 10 s: {ev['hire']}")
+    q(host, "set_geo_day", day=31, hour=12)
+    t0 = time.time()
+    while time.time() - t0 < MONTH_S and not all(top(gc) == "MonthlyReportState" for gc in (host, client)):
+        to_globe(host, client, keep=("MonthlyReportState",))
+        for gc in (host, client):
+            if top(gc) == "GeoscapeState":
+                q(gc, "geo_set_speed", idx=4)
+        time.sleep(0.2)
+    ev["reports"] = {"s": round(time.time() - t0, 1), "tops": [top(gc) for gc in (host, client)]}
+    if not all(top(gc) == "MonthlyReportState" for gc in (host, client)):
+        raise RuntimeError(f"no monthly report on both within {MONTH_S} s: {ev['reports']}")
+    session.click_widget_ready(client, "OK")
+    wait(lambda: top(client) != "MonthlyReportState", 5)
+    ok, secs = wait(lambda: top(client) == "CommendationState", 5)
+    fu = q(client, "followup_state")
+    ev["clientMonthMedals"] = {"s": secs, "state": fu.get("state"), "rows": fu.get("rows")}
+    session.click_widget_ready(host, "OK")
+    wait(lambda: top(host) != "MonthlyReportState", 5)
+    t0 = time.time()
+    while time.time() - t0 < 20 and not all(top(gc) == "GeoscapeState" for gc in (host, client)):
+        to_globe(host, client)
+        time.sleep(0.3)
+    geo.slow_clock(host, client)
+    return fu.get("rows") if ok else None
+
+
+def second_battle(host, client, squad, ev):
+    """The second landing and battle to both debriefings: squad[2] killed, then every alien. Raises on a miss."""
+    ranks = [q(gc, "set_soldier_rank", soldierId=squad[0], rank=SQUADDIE).get("rank") for gc in (client, host)]
+    if ranks != [SQUADDIE, SQUADDIE]:
+        raise RuntimeError(f"set_soldier_rank {squad[0]}: {ranks}")
+    x = x_base(client)[1]
+    craft = next(c["id"] for c in x["crafts"] if "SKYRANGER" in c["type"])
+    ok, secs = wait(lambda: all((sky_of(gc, craft) or {}).get("status") not in (None, "STR_OUT") for gc in (host, client)),
+                    HOME_S, 0.25)
+    ev["skyranger"] = {"s": secs, "states": [sky_of(gc, craft) for gc in (host, client)]}
+    if not ok:
+        raise RuntimeError(f"the Skyranger is not at its base on both: {ev['skyranger']}")
+    ev["landing"] = PF.stage_landing_host(host, client, x, POINT2, squad)
+    q(client, "set_seed", seed=1)
+    ev["confirm"] = q(client, "confirm_landing")
+    ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
+    if not ok:
+        raise RuntimeError(f"not both inBattle within {BOTH_IN_S} s")
+    spine = briefings(host, client)
+    if spine is not True:
+        raise RuntimeError(f"briefings: {spine}")
+    uid = {u.get("soldierId"): u["id"] for u in battle_state(host).get("units") or [] if u.get("faction") == 0}
+    ev["units"] = uid
+    r = q(host, "battle_action", action="kill_unit_real", unit=uid.get(squad[2]))
+    boxes = close_host_boxes(host, BUSY_S)
+    settled_ = BES.chain_settled(host, client, stable=1.0, timeout=KILL_S)[:2]
+    ev["soldierKill"] = {"ok": r.get("ok"), "boxes": boxes, "settled": settled_,
+                         "status": [unit_of(gc, uid.get(squad[2])).get("status") for gc in (host, client)]}
+    if ev["soldierKill"]["status"] != [BES.STATUS_DEAD] * 2:
+        raise RuntimeError(f"soldier {squad[2]} not dead on both: {ev['soldierKill']}")
+    aliens = live_aliens(host)
+    r = q(host, "battle_action", action="kill_units_real", units=aliens)
+    settled_ = BES.chain_settled(host, client, stable=1.0, timeout=KILL_S, want_live=0)[:2]
+    ev["alienKills"] = {"units": aliens, "ok": r.get("ok"), "settled": settled_, "live": live_aliens(host)}
+    if live_aliens(host) and in_battle(host):
+        raise RuntimeError(f"aliens left: {ev['alienKills']}")
+    ev["endTurn"] = q(client, "battle_action", action="end_turn_button")
+    t0 = time.time()
+    while time.time() - t0 < DEBRIEF_S and "DebriefingState" not in stack(host):
+        if top(host) in ("NextTurnState", "InfoboxOKState"):
+            q(host, "dismiss_popup")
+        time.sleep(0.2)
+    if not q(host, "debrief_state").get("shown"):
+        raise RuntimeError(f"no host DebriefingState within {DEBRIEF_S} s (stack {stack(host)})")
+    ok, secs = wait(lambda: q(client, "debrief_state").get("shown") and q(client, "debrief_state").get("displayOnly"),
+                    ADOPT_S, 0.25)
+    adopted, asecs = wait(lambda: safe(lambda: BES.record(client), {}).get("worldAdopted") == 1, ADOPT_S, 0.25)
+    ev["clientDebrief"] = {"displayOnly": ok, "adopted": adopted, "adoptS": asecs}
+    if not (ok and adopted):
+        raise RuntimeError(f"the client's debriefing: {ev['clientDebrief']} (stack {stack(client)})")
+
+
+def row_second_battle(row, host, client, ctx):
+    crash0, rec = crash_set(), row.ev
+    names = dict(ctx["names"])
+    third = min(s for s in names if s not in ctx["squad"])
+    squad = ctx["squad"] + [third]
+    who = [clean_name(names[s]) for s in squad]
+    rec["squad"] = dict(zip(squad, who))
+    rec["hostMarksAfterFirst"] = marks(host, squad)
+    cur_h = log_mark(host)
+    try:
+        month = month_end(host, client, rec)
+        rec["hostMarksAfterMonth"] = marks(host, squad)
+        got = medal_rows(month)
+        row.check("month_medals", [] if list(got) == [MONTH_MEDAL] and set(who) <= set(got[MONTH_MEDAL]) else
+                  [f"the client's month-end medal window lists {got} (want {MONTH_MEDAL!r} alone, for {who} among others)"],
+                  f"CommendationState lists {MONTH_MEDAL!r} for {len(got.get(MONTH_MEDAL) or [])} soldiers")
+        month_pushed = pushed_since(host, cur_h)
+        second_battle(host, client, squad, rec)
+    except Exception as e:  # noqa: BLE001
+        capture("second_battle staging", host, client)
+        row.block(ROWS["second_battle"], f"staging: {type(e).__name__}: {str(e)[:300]}")
+        return
+    rec["hostMarksBeforeOk"] = marks(host, squad)
+    cur_h, cur_c = log_mark(host), log_mark(client)
+    rec["hostOk"] = BES.press_ok(host)
+    pushed = host_after_ok(host, rec, cur_h)
+    drain_host(host, rec)
+    rec["clientOk"] = BES.press_ok(client)
+    client_settle(client, rec)
+    rows, _boxes, _bad = walk_client(client, rec)
+    rec["hostMarksAfterOk"] = marks(host, squad)
+    rec["clientEvents"] = [e[1:] for e in screens(client, cur_c)][:24]
+    rec["rows"] = rows
+    if not (rec["hostOk"].get("pressed") and rec["clientOk"].get("pressed")):
+        row.block(ROWS["second_battle"], f"{rec['hostOk'].get('note')}; {rec['clientOk'].get('note')}")
+        return
+    medals, late = medal_rows(rows.get("CommendationState")), late_rows(rows.get("CommendationLateState"))
+    row.check("second_medals_first_battle", [f"the medal window lists {FIRST_MEDAL!r} again, for {medals[FIRST_MEDAL]}"]
+              if FIRST_MEDAL in medals else [], "the first battle's medal is not listed again")
+    again = [f"the medal window lists {MONTH_MEDAL!r} again, for {medals[MONTH_MEDAL]}"] if MONTH_MEDAL in medals else []
+    again += [f"the lost-in-service window lists {MONTH_MEDAL!r} again, for {n}" for n, ms in late.items()
+              if MONTH_MEDAL in ms]
+    row.check("second_medals_month_end", again, "the month end's medal is not listed again")
+    bad = [] if sorted(medals.get(SECOND_MEDAL) or []) == sorted(who[:2]) else [
+        f"the medal window lists {medals} (want {SECOND_MEDAL!r} for {who[:2]})"]
+    bad += [] if FIRST_MEDAL in (late.get(who[2]) or []) and list(late) == [who[2]] else [
+        f"the lost-in-service window lists {late} (want {who[2]} alone, with {FIRST_MEDAL!r})"]
+    row.check("second_medals_new", bad, f"{SECOND_MEDAL!r} for {who[:2]}; {who[2]} lost in service with {FIRST_MEDAL!r}")
+    promo = [[clean_name(r[0])] + r[1:] for r in rows.get("PromotionsState") or [] if r]
+    want = [[who[0], SERGEANT, BASE]]
+    row.check("second_promotion", [] if promo == want else [f"the promotion window lists {promo} (want {want})"],
+              f"PromotionsState lists {want}")
+    bad = [f"pushed {month_pushed} at the month end"] if month_pushed else []
+    bad += [f"pushed {pushed} after its OK"] if pushed else []
+    bad += [] if top(host) == "GeoscapeState" else [f"top {top(host)}"]
+    row.check("second_host_quiet", bad, "no X-COM screen on the host at the month end or after its OK")
+    clean_cell(row, "second_clean", host, client, crash0)
+
+
+# ---------------------------------------------------------------- a prison over its limit after a load
+def fill_prison(host, client):
+    """The base's live aliens brought to the limit + OVER on both (client first); raises on a miss."""
+    got = {}
+    for gc in (client, host):
+        q(gc, "give_items", item=LIVE, count=LIVE_FILL + OVER - stock(gc).get(LIVE, 0), base=BASE)
+        got[gc.name] = stock(gc).get(LIVE, 0)
+    if set(got.values()) != {LIVE_FILL + OVER}:
+        raise RuntimeError(f"live aliens {got} (want {LIVE_FILL + OVER} on both)")
+    return got
+
+
+def run_hour(host, client, rec):
+    """Both clocks at speed index 2 (set once) until the host's hour changes or the client opens a prison screen
+    (<= HOUR_S), then 1.5 s more; other notices are closed on the way."""
+    h0 = geo.game_minutes(host) // 60
+    for gc in (host, client):
+        q(gc, "geo_set_speed", idx=2)
+    t0, hour_at = time.time(), None
+    while time.time() - t0 < HOUR_S:
+        if top(client) in ("ErrorMessageState", MACS):
+            break
+        if hour_at is None and geo.game_minutes(host) // 60 != h0:
+            hour_at = time.time()
+        if hour_at and time.time() - hour_at >= 1.5:
+            break
+        to_globe(host, client, keep=("ErrorMessageState", MACS))
+        time.sleep(0.1)
+    time.sleep(0.5)
+    rec.update(hours=[h0, geo.game_minutes(host) // 60], secs=round(time.time() - t0, 1),
+               hostSpeed=q(host, "geo_state").get("timeSpeedIndex"), tops=[top(host), top(client)])
+    return rec["hours"][1] != h0
+
+
+def row_resumed_prison(row, host, client, ctx):
+    crash0, rec = crash_set(), row.ev
+    try:
+        rec["prison"] = fill_prison(host, client)
+        cur_h, cur_c = log_mark(host), log_mark(client)
+        session.save_and_resume(host, client, SAVE, RESUME_KEY)
+        geo.slow_clock(host, client)
+        rec["afterResume"] = {"live": [stock(gc).get(LIVE) for gc in (host, client)],
+                              "stacks": [stack(host), stack(client)]}
+        if rec["afterResume"]["live"] != [LIVE_FILL + OVER] * 2:
+            raise RuntimeError(f"live aliens after the resume {rec['afterResume']}")
+        passed = run_hour(host, client, rec.setdefault("firstHour", {}))
+    except Exception as e:  # noqa: BLE001
+        capture("resumed_prison staging", host, client)
+        row.block(ROWS["resumed_prison"], f"staging: {type(e).__name__}: {str(e)[:300]}")
+        return
+    if not passed:
+        capture("resumed_prison hour", host, client)
+        row.block(ROWS["resumed_prison"], f"the host's hour never changed: {rec['firstHour']}")
+        return
+    text = err_text(client)
+    if text is not None:
+        q(client, "dismiss_popup")
+    opened, _s = wait(lambda: top(client) == MACS, PAGE_S)
+    rec["clientScreens"] = {"box": text, "containment": opened, "pushed": pushed_since(client, cur_c)}
+    bad = [] if text and CONT_MARK in text and BASE in text else [f"no containment-exceeded message (text {text!r})"]
+    bad += [] if opened else [f"no {MACS} after it (stack {stack(client)})"]
+    row.check("prison_client_screens", bad, f"the message names {BASE}, then the containment screen")
+    pushed, speed = pushed_since(host, cur_h), rec["firstHour"]["hostSpeed"]
+    others = [e[2] for e in screens(host, cur_h) if e[1] == "push" and e[2] == "UfoDetectedState"]
+    rec["hostPushed"] = {"xcom": pushed, "ufo": others}
+    bad = [f"the host pushed {pushed}"] if pushed else []
+    bad += [f"the host's clock went to speed index {speed} (want 2)"] if speed != 2 and not others else []
+    row.check("prison_host_quiet", bad, f"no X-COM screen on the host, its clock at speed index {speed}")
+    if not opened:
+        row.block(["prison_removed", "prison_once"], "the client has no containment screen")
+    else:
+        bad = work_containment(client, rec, OVER)
+        level, secs = wait(lambda: [stock(gc).get(LIVE) for gc in (host, client)] == [LIVE_FILL] * 2, SCREEN_S)
+        bad += [] if level else [f"live aliens {[stock(gc).get(LIVE) for gc in (host, client)]} (want {LIVE_FILL} on both)"]
+        row.check("prison_removed", bad, f"{OVER} removed: the screen closed, {LIVE_FILL} on both machines after {secs} s")
+        rec["prisonAgain"] = safe(lambda: fill_prison(host, client))
+        cur_c2 = log_mark(client)
+        passed = run_hour(host, client, rec.setdefault("secondHour", {}))
+        again = pushed_since(client, cur_c2)
+        bad = [] if passed else [f"the host's hour never changed: {rec['secondHour']}"]
+        bad += [f"the client opened {again} in the next hour"] if again else []
+        row.check("prison_once", bad, "the next game hour opened no screen on the client")
+    geo.slow_clock(host, client)
+    walk_client(client, rec)
+    drain_host(host, rec)
+    clean_cell(row, "prison_clean", host, client, crash0)
 
 
 def bring_up(host, client):
@@ -442,26 +781,25 @@ def bring_up(host, client):
 
 
 def main():
-    host = GameClient("host", None, make_user_dir("pvp_ha_after_battle_host", options=OPTS))
-    client = GameClient("client", None, make_user_dir("pvp_ha_after_battle_client", options=OPTS))
+    host = GameClient("host", None, make_user_dir("pvp_ha_after_battle_host", mods=(MEDALS_MOD,), options=OPTS))
+    client = GameClient("client", None, make_user_dir("pvp_ha_after_battle_client", mods=(MEDALS_MOD,), options=OPTS))
     t0 = time.time()
     ctx = {}
     try:
         ctx["x"] = bring_up(host, client)
     except Exception as e:  # noqa: BLE001
         capture("boot", host, client)
-        row = Row("followups", ROWS["followups"])
-        row.block(ROWS["followups"], f"boot: {type(e).__name__}: {str(e)[:300]}")
-        row.finish()
-        ctx = None
-    if ctx is not None:
-        row = Row("followups", ROWS["followups"])
-        t_row, err = time.time(), None
-        try:
-            row_followups(row, host, client, ctx)
-        except Exception as e:  # noqa: BLE001
-            err = f"{type(e).__name__}: {str(e)[:400]}"
-            capture("followups", host, client)
+        ctx["boot"] = f"boot: {type(e).__name__}: {str(e)[:300]}"
+    for name, fn in (("followups", row_followups), ("second_battle", row_second_battle),
+                     ("resumed_prison", row_resumed_prison)):
+        row = Row(name, ROWS[name])
+        t_row, err = time.time(), ctx.get("boot")
+        if not err:
+            try:
+                fn(row, host, client, ctx)
+            except Exception as e:  # noqa: BLE001
+                err = f"{type(e).__name__}: {str(e)[:400]}"
+                capture(name, host, client)
         row.ev["wallS"] = round(time.time() - t_row, 1)
         row.finish(err)
     for gc in (host, client):

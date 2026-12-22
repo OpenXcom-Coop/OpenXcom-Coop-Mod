@@ -4204,6 +4204,23 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 			"BACK13.SCR", itf->getElement("errorPalette")->color));
 		gs->popup(new SellState(base, nullptr));
 	}
+	else if (cls == "ContainmentExceeded")
+	{
+		// From a host who plays the aliens, in the first hour after a load: the
+		// prison type in ids is over its limit at this player's base.
+		const Json::Value& ids = payload["ids"];
+		if (!base || ids.empty() || !SeparateEcon::showBaseNotification(game, base))
+			return;
+		const int prisonType = ids[0u].asInt();
+		const std::string key = prisonType > 0
+			? "STR_CONTAINMENT_EXCEEDED_" + std::to_string(prisonType) : "STR_CONTAINMENT_EXCEEDED";
+		auto* itf = mod->getInterface("geoscape");
+		gs->popup(new ErrorMessageState(
+			game->getLanguage()->getString(key).arg(base->getName()),
+			game->getScreen()->getPalette(), itf->getElement("errorMessage")->color,
+			"BACK01.SCR", itf->getElement("errorPalette")->color));
+		gs->popup(new ManageAlienContainmentState(base, prisonType, OPT_GEOSCAPE));
+	}
 	else if (cls == "ResearchRequiredState")
 	{
 		if (RuleItem* it = mod->getItem(msg, false)) gs->popup(new ResearchRequiredState(it));
