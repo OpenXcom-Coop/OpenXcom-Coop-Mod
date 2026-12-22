@@ -44776,6 +44776,11 @@ bool connectionTCP::isSeparateCampaignStatic()
 		&& (CoopSide::gamemode(save) == 0 || CoopSide::gamemode(save) == 1 || CoopSide::pvpOneWorld(save));
 }
 
+bool connectionTCP::isSeparateEconomyStatic()
+{
+	return _staticGame && _staticGame->getCoopMod() && _staticGame->getCoopMod()->isSeparateEconomy();
+}
+
 // coop: see connectionTCP.h. The predicate mirrors GeoscapeState's time5Seconds..time1Day
 // returns (isSharedReplica()).
 bool connectionTCP::coopClientOwnClock()

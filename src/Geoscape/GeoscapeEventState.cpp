@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <map>
 #include "../Basescape/SellState.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../Engine/Game.h"
 #include "../Engine/LocalizedText.h"
@@ -271,12 +272,14 @@ void GeoscapeEventState::eventLogic()
 	// unowned soldier (SavedGame::migrateSharedSoldierOwnership). Left unowned, a world
 	// the client loads later makes it the client's while the host keeps it unowned, and
 	// the host refuses the client's changes to it.
+	// PvP: the event names no player, so it belongs to the X-COM player, who owns the base it goes to.
 	const bool sharedOwner = _game->getCoopMod()->isSharedCampaign();
+	const std::string& soldierOwner = rewardOwner.empty() && CoopSide::pvpOneWorld(save) ? hq->getOwnerPlayerName() : rewardOwner;
 	int spawnedSoldierOwner = -1;
-	if (_game->getCoopMod()->isSeparateCampaign() && !rewardOwner.empty())
+	if (_game->getCoopMod()->isSeparateCampaign() && !soldierOwner.empty())
 	{
 		const std::vector<std::string>& players = save->getCoopPlayers();
-		auto seat = std::find(players.begin(), players.end(), rewardOwner);
+		auto seat = std::find(players.begin(), players.end(), soldierOwner);
 		if (seat != players.end())
 			spawnedSoldierOwner = (int)(seat - players.begin());
 	}

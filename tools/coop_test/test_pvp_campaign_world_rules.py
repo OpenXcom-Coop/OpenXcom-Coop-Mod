@@ -16,6 +16,18 @@ the host's one world, the client holding a replica of it:
     - the alien client's copy of the X-COM base is the real base with X-COM's
       facilities, its finished radar among them, so the alien side's radar
       circle for that base is X-COM's (drawn once the base is shown to it).
+  both, for the X-COM player (class XcomCraft, cells "gm2 <cell>" / "gm3 <cell>"): the whole Skyranger is
+  X-COM's, 14 places and not one half per player as in a co-op Separate campaign. Every order goes through the
+  X-COM machine's own screens and every result is read on both machines.
+    - crew: one of the 8 starting soldiers gets off and back on;
+    - base-info: the soldier count on the base information screen includes the hires still on their way;
+    - soldier-owners: hired soldiers and the soldiers of an event belong to the X-COM player, whose crew
+      screen lists them;
+    - tank: a tank (4 places) goes on the craft with 10 soldiers aboard;
+    - full: 14 soldiers get on, the 15th is refused;
+    - rejoin, rehost, reload: one soldier gets off the craft and back on after the client process was replaced,
+      after the host pressed DISCONNECT in the running campaign and hosted it again, and after both machines
+      loaded the host's save.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_world_rules.py
 Exit 0 = pass, 2 = failure.
@@ -27,11 +39,25 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
+import battle_end_helpers as BES
 import geo
 import pvp_fixture as PVP
+import session
+from test_pvp_host_aliens_battle_saves import both_to_globe
 
 PORT_GM3 = "52190"
 PORT_GM2 = "52191"
+# {game mode: (key of the campaign hosted again, key of the loaded campaign)}
+PORTS_AGAIN = {3: ("53441", "53442"), 2: ("53443", "53444")}
+EVENT_MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_GeoEvent_Test")
+BASE, SKYRANGER = "XcomBase", "STR_SKYRANGER"
+PLACES, TANK_PLACES = 14, 4             # a Skyranger's places, and a tank's
+TANK, SHELLS, SHELL_COUNT = "STR_TANK_CANNON", "STR_HWP_CANNON_SHELLS", 30  # one tank and its full load
+EVENT, EVENT_SOLDIERS = "STR_GEOEV_EV_TRANSFER", 2
+HIRES = 5                               # 8 + 5 + 2 = one soldier more than the craft holds
+NO_SPACE = "STR_NOT_ENOUGH_CRAFT_SPACE"
+REFUSED, WAIT_PLAYERS, HOST_LEFT = 556, 62, 21   # dialogs: an order the host refused, the host's wait, the client's loss
+APPLY_S, GLOBE_S = 5, 60
 RADARS = ("STR_SMALL_RADAR_SYSTEM", "STR_LARGE_RADAR_SYSTEM", "STR_HYPERWAVE_DECODER")  # stock radar facilities
 
 
@@ -54,10 +80,233 @@ def _soldiers(gc, base_name):
     return []
 
 
+class XcomCraft:
+    """The X-COM player's Skyranger, crew and base in one layout."""
+    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost", "reload")
+
+    def __init__(self, fails, gm, host, client, port):
+        self.fails, self.gm, self.host, self.client, self.port = fails, gm, host, client, port
+        self.seat = 0 if gm == 2 else 1
+        self.done = set()
+
+    @property
+    def xcom(self):
+        return self.host if self.gm == 2 else self.client
+
+    def both(self):
+        return self.host, self.client
+
+    def cell(self, name, ok, detail):
+        self.done.add(name)
+        print(f"{'PASS' if ok else '  FAIL'} gm{self.gm} {name}: {detail}", flush=True)
+        if not ok:
+            self.fails.append(f"gm{self.gm} {name}: {detail}")
+
+    # ---- reads -------------------------------------------------------------------------
+    def aboard(self, gc):
+        return sorted(s["id"] for s in _soldiers(gc, BASE) if s.get("craft") == SKYRANGER)
+
+    def refusals(self):
+        r = self.xcom.ok({"cmd": "shared_stats"})
+        return r["failCount"], r["lastFail"]
+
+    def places(self):
+        """What the X-COM player's screens show of the craft: [crew screen used, free], [equipment screen crew, used,
+        free], [craft list crew]."""
+        x, out = self.xcom, []
+        x.ok({"cmd": "open_screen", "screen": "craft_soldiers", "base": BASE, "craft_id": self.craft})
+        st = x.ok({"cmd": "screen_state"})
+        out.append([st["usedNum"], st["availableNum"]])
+        self.listed = st["displayed"]
+        x.ok({"cmd": "pop_state"})
+        x.ok({"cmd": "open_craft_equipment", "base": BASE, "craft_id": self.craft})
+        st = x.ok({"cmd": "craft_equipment_state"})
+        out.append([st["crew"], st["used"], st["available"]])
+        x.ok({"cmd": "craft_equipment_ok"})
+        x.ok({"cmd": "open_screen", "screen": "crafts", "base": BASE})
+        out.append([x.ok({"cmd": "crafts_state", "craft_id": self.craft})["crew"]])
+        x.ok({"cmd": "pop_state"})
+        return out
+
+    @staticmethod
+    def shown(soldiers, tanks=0):
+        used = soldiers + tanks * TANK_PLACES
+        return [[used, PLACES - used], [soldiers, used, PLACES - used], [soldiers]]
+
+    def tanks(self):
+        """How many tanks the craft carries on each machine."""
+        return [next(c for c in gc.ok({"cmd": "base_report", "base": BASE})["crafts"]
+                     if c["type"] == SKYRANGER)["vehicles"].get(TANK, 0) for gc in self.both()]
+
+    # ---- the X-COM player's orders -----------------------------------------------------
+    def assign(self, soldier, on):
+        """One soldier on or off the craft. Returns "" when both machines show it, else what happened."""
+        n = self.refusals()[0]
+        sent = self.xcom.cmd({"cmd": "craft_assign", "base": BASE, "craft_id": self.craft, "craft_type": SKYRANGER,
+                              "soldier_id": soldier, "on": on})
+        if not sent.get("ok"):
+            return sent.get("error")
+        done = lambda: all((soldier in self.aboard(gc)) == on for gc in self.both())
+        BES.wait_until(lambda: done() or self.refusals()[0] != n, APPLY_S, 0.05)
+        count, reason = self.refusals()
+        if count != n:      # the refusal's message box, closed as a player would
+            session.press_back_when_shown(self.xcom, "refused order", codes=(REFUSED,), timeout=10)
+            return reason
+        return "" if done() else f"not on both machines after {APPLY_S} s: {[self.aboard(gc) for gc in self.both()]}"
+
+    def off_and_on(self, name, count):
+        """A soldier of the crew of @a count gets off and back on."""
+        crew = self.aboard(self.xcom)
+        off = self.assign(crew[0], False)
+        free = self.places()
+        on = self.assign(crew[0], True)
+        now, places = [self.aboard(gc) for gc in self.both()], self.places()
+        self.cell(name, len(crew) == count and not off and not on and now == [crew, crew]
+                  and free == self.shown(count - 1) and places == self.shown(count),
+                  f"{len(crew)} of {count} aboard, soldier {crew[0]} off: {off or 'done'}, screens {free}; back on: {on or 'done'}, "
+                  f"aboard (host, client) {[len(c) for c in now]}, screens {places}")
+
+    def globe(self, what):
+        ok, _s, _closed = both_to_globe(self.host, self.client, GLOBE_S)
+        if not ok:
+            raise RuntimeError(f"gm{self.gm} {what}: not both on the globe within {GLOBE_S} s "
+                               f"(host {session.states(self.host)}, client {session.states(self.client)})")
+        modes = [gc.ok({"cmd": "coop_sides"})["gamemode"] for gc in self.both()]
+        if modes != [self.gm, self.gm]:
+            raise RuntimeError(f"gm{self.gm} {what}: the campaign's game mode is {modes} (host, client)")
+
+    # ---- the cells, in the order they run -------------------------------------------------
+    def soldiers(self):
+        """Hires and an event's soldiers: counted while on their way, the X-COM player's once there."""
+        x, start = self.xcom, {s["id"] for s in _soldiers(self.host, BASE)}
+        x.ok({"cmd": "buy", "item": "STR_SOLDIER", "count": HIRES, "kind": "soldier", "base": BASE})
+        coming = lambda gc: gc.ok({"cmd": "incoming_transfers", "base": BASE})["soldiers"]
+        for gc in self.both():
+            gc.wait_for("the hires are on their way", lambda gc=gc: coming(gc) == HIRES or None, timeout=30, interval=0.1)
+        x.ok({"cmd": "open_screen", "screen": "basescape", "base": BASE})
+        session.click_widget_ready(x, "BASE INFORMATION")
+        x.wait_for("base information", lambda: "BaseInfoState" in session.states(x)[-1] or None, timeout=10, interval=0.1)
+        texts = [w["text"] for w in x.ok({"cmd": "list_widgets"})["widgets"] if w.get("text")]
+        count = texts[texts.index("Soldiers") + 1]
+        self.cell("base-info", count.split(":")[-1] == str(len(start) + HIRES),
+                  f"soldiers {count!r} with {len(start)} at the base and {HIRES} on their way")
+        self.globe("base information closed")
+
+        self.host.ok({"cmd": "spawn_event", "name": EVENT})     # comes up one hour from now
+        geo.skip_ingame_time(self.host, self.client, 100, speed_idx=2)
+        geo.settle(self.host, self.client)
+        self.host.ok({"cmd": "force_transfer_arrivals", "base": BASE})
+        new = lambda gc: {s["id"]: s["owner"] for s in _soldiers(gc, BASE) if s["id"] not in start}
+        for gc in self.both():
+            gc.wait_for("the new soldiers are at the base", lambda gc=gc: len(new(gc)) == HIRES + EVENT_SOLDIERS or None,
+                        timeout=30, interval=0.1)
+        self.globe("arrivals closed")
+        geo.slow_clock(self.host, self.client)
+        self.places()
+        want = {i: self.seat for i in new(self.host)}
+        missing = sorted((start | set(want)) - set(self.listed))
+        self.cell("soldier-owners", new(self.host) == want and new(self.client) == want and not missing,
+                  f"owners of {HIRES} hires and {EVENT_SOLDIERS} event soldiers: host {new(self.host)}, client "
+                  f"{new(self.client)} (X-COM's seat {self.seat}); not in the crew screen's list: {missing}")
+
+    def tank(self):
+        waiting = sorted({s["id"] for s in _soldiers(self.host, BASE)} - set(self.aboard(self.host)))
+        said = [self.assign(i, True) for i in waiting[:PLACES - TANK_PLACES - len(self.aboard(self.host))]]
+        for gc in (self.client, self.host):
+            for item, n in ((TANK, 1), (SHELLS, SHELL_COUNT)):
+                gc.ok({"cmd": "give_items", "item": item, "count": n, "base": BASE})
+        move = lambda n: self.xcom.ok({"cmd": "craft_equip", "item": TANK, "count": n, "base": BASE, "craft_id": self.craft})
+        move(1)
+        BES.wait_until(lambda: self.tanks() == [1, 1], APPLY_S, 0.05)
+        crew, tanks, places = [len(self.aboard(gc)) for gc in self.both()], self.tanks(), self.places()
+        want = PLACES - TANK_PLACES
+        self.cell("tank", crew == [want, want] and tanks == [1, 1] and places == self.shown(want, 1),
+                  f"soldiers aboard (host, client) {crew} (orders {[r or 'done' for r in said]}), tanks {tanks}, screens {places}")
+        if tanks != [0, 0]:
+            move(-1)
+            self.host.wait_for("the tank is off the craft", lambda: self.tanks() == [0, 0] or None, timeout=10, interval=0.1)
+
+    def full(self):
+        waiting = sorted({s["id"] for s in _soldiers(self.host, BASE)} - set(self.aboard(self.host)))
+        said = [self.assign(i, True) for i in waiting]
+        crew, places = [self.aboard(gc) for gc in self.both()], self.places()
+        self.cell("full", said == [""] * (len(waiting) - 1) + [NO_SPACE] and [len(c) for c in crew] == [PLACES, PLACES]
+                  and crew[0] == crew[1] and places == self.shown(PLACES),
+                  f"orders {[r or 'done' for r in said]}, aboard (host, client) {[len(c) for c in crew]}, screens {places}")
+
+    def join(self, port):
+        """The client joins the running or hosted campaign; the host resumes it."""
+        host, client = self.host, self.client
+        client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
+
+        def held():
+            for gc in self.both():      # the "player joined" popup on both, closed as a player would
+                if session.has_state(gc, "Profile"):
+                    gc.cmd({"cmd": "profile_ok", "top": True})
+            if session.has_state(host, "LobbyMenu") and host.ok({"cmd": "lobby_state"}).get("startEligible"):
+                host.cmd({"cmd": "lobby_action"})   # RESUME
+            return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
+                    and host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
+        client.wait_for("the client loaded the world and waits for the host", held, timeout=60, interval=0.2)
+        session.press_back_when_shown(host, "host RESUME", codes=(60, WAIT_PLAYERS))
+
+    def rejoin(self):
+        self.client.kill()
+        self.host.wait_for("the host's wait dialog after the client died", lambda: (
+            self.host.ok({"cmd": "coop_dialog_info"}).get("code") == WAIT_PLAYERS) or None, timeout=60, interval=0.2)
+        self.client = GameClient("client", None, make_user_dir(f"pvp_rules{self.gm}_rejoin", mods=(EVENT_MOD,)))
+        self.client.spawn(); self.client.connect()
+        self.join(self.port)
+        self.globe("rejoin")
+
+    def rehost(self):
+        """The host disconnects in the running campaign, which it never loaded from a save, and hosts it again."""
+        host, client = self.host, self.client
+        on_top = lambda gc, name: gc.wait_for(name, lambda: name in session.states(gc)[-1] or None, timeout=30, interval=0.1)
+        for button, screen in (("options", "PauseState"), ("CO-OP", "LobbyMenu"), ("DISCONNECT", "HostMenu")):
+            session.click_widget_ready(host, button)
+            on_top(host, screen)
+        session.press_back_when_shown(client, "client: the host left", codes=(HOST_LEFT,))
+        on_top(client, "MainMenuState")
+        port = PORTS_AGAIN[self.gm][0]
+        host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": "HostPlayer"})
+        on_top(host, "LobbyMenu")
+        self.join(port)
+        session.click_widget_ready(host, "CANCEL")      # the pause menu the host opened
+        self.globe("rehost")
+
+    def reload(self):
+        self.host.ok({"cmd": "save_game", "file": "whole_craft.sav"})
+        for gc in (self.client, self.host):
+            gc.ok({"cmd": "disconnect_to_menu"})
+            gc.wait_for("main menu", lambda gc=gc: "MainMenuState" in session.states(gc)[-1] or None, timeout=60, interval=0.2)
+        session.resume_campaign(self.host, self.client, "whole_craft.sav", port=PORTS_AGAIN[self.gm][1])
+        self.globe("reload")
+
+    def run(self):
+        """Every cell; one that is not reached fails."""
+        t0 = time.time()
+        try:
+            geo.slow_clock(self.host, self.client)
+            self.craft = next(c["id"] for c in _base(self.xcom, BASE)["crafts"] if c["type"] == SKYRANGER)
+            self.off_and_on("crew", 8)
+            self.soldiers()
+            self.tank()
+            self.full()
+            for step in ("rejoin", "rehost", "reload"):
+                getattr(self, step)()
+                self.off_and_on(step, PLACES)
+        finally:
+            for name in self.CELLS:
+                if name not in self.done:
+                    self.cell(name, False, "not reached")
+            print(f"    gm{self.gm} craft checks: {time.time() - t0:.1f} s", flush=True)
+
+
 def check_gm3_client_world(fails):
     print("\n--- gm3: host = aliens, client = X-COM ---")
-    host = GameClient("host", 52890, make_user_dir("pvp_rules3_host"))
-    client = GameClient("client", 52891, make_user_dir("pvp_rules3_client"))
+    host = GameClient("host", 52890, make_user_dir("pvp_rules3_host", mods=(EVENT_MOD,)))
+    client = GameClient("client", 52891, make_user_dir("pvp_rules3_client", mods=(EVENT_MOD,)))
     try:
         host.spawn(); host.connect()
         client.spawn(); client.connect()
@@ -114,7 +363,8 @@ def check_gm3_client_world(fails):
                              f"{report.get('playerFunds')}")
 
         # ---- X-COM research runs in the host's world -----------------------
-        topics = client.ok({"cmd": "available_research", "base": "XcomBase"})["topics"]
+        topics = [t for t in client.ok({"cmd": "available_research", "base": "XcomBase"})["topics"]
+                  if "GEOEV" not in t]      # the event mod's own topics
         if not topics:
             _fail(fails, "gm3 client has no available research topic")
             return
@@ -156,6 +406,11 @@ def check_gm3_client_world(fails):
 
         # The alien host holds the X-COM client's real base in its one world, so no mirror radar is left to read.
         # The alien player owns no base in the one world, so the X-COM client's base list holds no alien copy to hide.
+        craft = XcomCraft(fails, 3, host, client, PORT_GM3)
+        try:
+            craft.run()
+        finally:
+            client = craft.client
     except Exception as e:
         print(f"[ERROR] gm3: {e!r}")
         _fail(fails, repr(e))
@@ -166,8 +421,8 @@ def check_gm3_client_world(fails):
 
 def check_gm2_alien_radar(fails):
     print("\n--- gm2: host = X-COM, client = aliens ---")
-    host = GameClient("host", 52892, make_user_dir("pvp_rules2_host"))
-    client = GameClient("client", 52893, make_user_dir("pvp_rules2_client"))
+    host = GameClient("host", 52892, make_user_dir("pvp_rules2_host", mods=(EVENT_MOD,)))
+    client = GameClient("client", 52893, make_user_dir("pvp_rules2_client", mods=(EVENT_MOD,)))
     try:
         host.spawn(); host.connect()
         client.spawn(); client.connect()
@@ -200,6 +455,11 @@ def check_gm2_alien_radar(fails):
                          f"{real.get('coopBaseId')}) facilities {facilities(copy)} (host {facilities(real)})")
         else:
             print("PASS gm2 radar: the alien side's copy of the X-COM base holds X-COM's radar")
+        craft = XcomCraft(fails, 2, host, client, PORT_GM2)
+        try:
+            craft.run()
+        finally:
+            client = craft.client
     except Exception as e:
         print(f"[ERROR] gm2: {e!r}")
         _fail(fails, repr(e))

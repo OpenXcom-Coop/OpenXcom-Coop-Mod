@@ -769,6 +769,9 @@ class connectionTCP
 	static bool isSharedCampaignStatic();
 	// Static mirror of isSeparateCampaign() for the same engine-level callers.
 	static bool isSeparateCampaignStatic();
+	// Static mirror of isSeparateEconomy() for the same engine-level callers. It also decides whether the players share
+	// a craft's places: in a PvP campaign the X-COM player has the whole craft.
+	static bool isSeparateEconomyStatic();
 	static bool isCampaignReplicaStatic(); // isCampaignReplica() of the running game's connection
 	// True for a client replica in either host-authoritative campaign type.
 	// Shared and Separate have different economy/permission rules, but neither

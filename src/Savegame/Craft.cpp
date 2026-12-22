@@ -1587,7 +1587,8 @@ int Craft::getSpaceAvailable() const
 	// SEPARATE uses equal per-player quotas on that one physical craft. With the
 	// currently supported two-player campaign a 14-place Skyranger gives each
 	// player seven places; the peer's crew does not consume the local quota.
-	if (connectionTCP::isSeparateCampaignStatic())
+	// PvP: the X-COM player has the whole craft, so this does not apply.
+	if (connectionTCP::isSeparateEconomyStatic())
 	{
 		const int capacity = getMaxUnitsClamped();
 		// Round an odd per-player quota up, otherwise a one-seat mod craft gets
@@ -1615,8 +1616,9 @@ int Craft::getSpaceAvailable() const
 
 	}
 	
-	// check if not pvp
-	if (connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true && getMaxUnitsClamped() > 2)
+	// check if not pvp. A campaign that is still "Separate" here is a PvP one (see above); the session's mode alone
+	// does not tell, it reads co-op after the host disconnected in its running campaign and hosted it again.
+	if (!connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true && getMaxUnitsClamped() > 2)
 	{
 		return (getMaxUnitsClamped() / 2) - getSpaceUsed();
 	}
@@ -2544,7 +2546,7 @@ CraftPlacementErrors Craft::validateAddingSoldier(int space, const Soldier* s) c
 int Craft::validateAddingVehicles(int totalSize, int ownerSeat) const
 {
 	int available = getSpaceAvailable();
-	if (connectionTCP::isSeparateCampaignStatic() && ownerSeat >= 0)
+	if (connectionTCP::isSeparateEconomyStatic() && ownerSeat >= 0)
 	{
 		const int capacity = getMaxUnitsClamped();
 		const int ownerAvailable = (capacity + 1) / 2

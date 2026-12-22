@@ -88,7 +88,7 @@ def main():
     assert "save->getBases()->size() >= 8" in econ
     assert "getBases()->size() < MiniBaseView::MAX_BASES" in basescape
     assert "SharedEcon::ownsSoldier(_game, soldier)" in craft_info
-    separate_capacity = craft.split("if (connectionTCP::isSeparateCampaignStatic())", 1)[1]
+    separate_capacity = craft.split("if (connectionTCP::isSeparateEconomyStatic())", 1)[1]
     separate_capacity = separate_capacity.split("// coop", 1)[0]
     assert "(capacity + 1) / 2" in separate_capacity
     assert "std::min(ownerAvailable, physicalAvailable)" in separate_capacity

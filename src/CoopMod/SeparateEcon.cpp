@@ -1067,11 +1067,16 @@ bool validateCraftAssign(Game* game, const Json::Value& payload, Base* base,
 	{
 		if (!soldier->hasFullHealth())
 			{ failReason = "STR_SOLDIER_NOT_APPROVED"; return false; }
-		const int capacity = craft->getMaxUnitsClamped();
-		const int ownerAvailable = (capacity + 1) / 2
-			- craft->getSpaceUsedByOwner(seat);
-		const int physicalAvailable = capacity - craft->getSpaceUsed();
-		const int space = std::max(0, std::min(ownerAvailable, physicalAvailable));
+		int space = craft->getSpaceAvailable();
+		if (connectionTCP::isSeparateEconomyStatic())
+		{
+			// The requesting player's share, not the host's own.
+			const int capacity = craft->getMaxUnitsClamped();
+			const int ownerAvailable = (capacity + 1) / 2
+				- craft->getSpaceUsedByOwner(seat);
+			const int physicalAvailable = capacity - craft->getSpaceUsed();
+			space = std::max(0, std::min(ownerAvailable, physicalAvailable));
+		}
 		if (craft->validateAddingSoldier(space, soldier) != CPE_None)
 			{ failReason = "STR_NOT_ENOUGH_CRAFT_SPACE"; return false; }
 	}
