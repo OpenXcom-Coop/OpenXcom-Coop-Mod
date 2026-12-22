@@ -338,7 +338,7 @@ bring-up.
 | `test_pvp_campaign_alien_info_screens.py` | the alien player's Ufopaedia, tech tree, lists and notes show nothing of X-COM's; the Funding screen shows X-COM's real funding |
 | `test_pvp_campaign_progress_kept.py` | the X-COM player's funds, purchase, research and facility survive a client rejoin and a host reload |
 | `test_pvp_campaign_desync_check.py` | a changed fund on the client is reported once per machine and repaired after the start, a battle, a rejoin and a reload; after a battle the wounded soldier leaves its craft on both machines without a desync; a loaded PvP save offers no hotseat |
-| `test_pvp_campaign_world_rules.py` | X-COM's soldiers, wallet, research and radar in both layouts; the X-COM player fills the whole craft, also after a rejoin, a second hosting and a reload; hired and event soldiers are the X-COM player's; a running campaign that the host leaves and hosts again stays PvP, its next battle included, and a co-op one stays co-op |
+| `test_pvp_campaign_world_rules.py` | X-COM's soldiers, wallet, research and radar in both layouts; the X-COM player fills the whole craft, also after a rejoin, a second hosting and a reload; hired and event soldiers are the X-COM player's; a running campaign that the host leaves and hosts again stays PvP, its next battle and both players' lobbies included, and a co-op one stays co-op |
 | `test_pvp_campaign_endings.py` | both players see X-COM's ending; the alien player's report in X-COM's debt months |
 | `test_pvp_campaign_final_mission.py` | the final mission's endings, won and lost |
 | `test_pvp_base_defense_screen.py` | both players see the base-defence window with the same shots; only the X-COM player presses its buttons |

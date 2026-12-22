@@ -29,14 +29,16 @@ the host's one world, the client holding a replica of it:
       after the host pressed DISCONNECT in the running campaign and hosted it again, and after both machines
       loaded the host's save.
   The campaign hosted again was never loaded from a save. It stays PvP (same cell prefix):
-    - rehost-lobby: the host's lobby shows each player's team before RESUME;
+    - rehost-lobby: both players' lobbies show each player's team before RESUME, the joining player's from the
+      first moment;
+    - rehost-leave: once the joining player leaves that lobby, no game mode is left on its machine; it joins again;
     - rehost-mode: the session and the campaign play the same PvP mode, each player on its own side;
     - rehost-save: the host's next save holds the mode;
     - rehost-battle: in the next battle the X-COM player's seat commands the 14 soldiers and the alien player's
       seat the aliens, none of them run by the AI, on both machines;
     - rehost-turns: after X-COM's END TURN the alien turn waits for the alien player, whose END TURN starts turn 2.
   co-op, for comparison (cells "co-op <cell>"): a Separate campaign that goes the same way stays co-op, with both
-  players on X-COM: rehost-lobby, rehost-mode and rehost-save.
+  players on X-COM: rehost-lobby, rehost-leave, rehost-mode and rehost-save.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_world_rules.py
 Exit 0 = pass, 2 = failure.
@@ -122,9 +124,11 @@ def close_joined(host, client):
 
 
 def host_again(host, client, port, want_teams):
-    """The host disconnects in the running campaign through the pause menu, hosts it again, and the client rejoins.
-    Returns the host's and the client's team in the host's lobby before RESUME, read once they are want_teams or after
-    LOBBY_S (the lobby redraws its rows once a second)."""
+    """The host disconnects in the running campaign through the pause menu and hosts it again. The client joins, leaves
+    the lobby, joins again, and the host resumes.
+    Returns {"first": the teams in the client's lobby when it first shows them, on each join; "resume": the teams in the
+    host's and in the client's lobby before RESUME, read once both are want_teams or after LOBBY_S (a lobby redraws its
+    rows once a second); "left": the client's session mode after it left}."""
     on_top = lambda gc, name: gc.wait_for(name, lambda: name in session.states(gc)[-1] or None, timeout=30, interval=0.1)
     for button, screen in (("options", "PauseState"), ("CO-OP", "LobbyMenu"), ("DISCONNECT", "HostMenu")):
         session.click_widget_ready(host, button)
@@ -133,18 +137,33 @@ def host_again(host, client, port, want_teams):
     on_top(client, "MainMenuState")
     host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": "HostPlayer"})
     on_top(host, "LobbyMenu")
-    teams = []
+    seen = {}
+    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
+    seen["first"] = [PVP.first_teams(client)]
+    session.click_widget_ready(client, "DISCONNECT")
+    on_top(client, "MainMenuState")
+    seen["left"] = client.ok({"cmd": "coop_sides"})["sessionGamemode"]
+    host.wait_for("the host's lobby without the client", lambda: close_joined(host, client) or (
+        PVP.lobby_teams(host)[1] is None) or None, timeout=30, interval=0.1)
 
     def read_teams():
-        lobby = host.ok({"cmd": "lobby_state"})
-        rows = list(zip(lobby.get("players") or [], lobby.get("playerTeams") or []))
-        teams[:] = [next((team for name, team in rows if name.startswith(player)), None)
-                    for player in ("HostPlayer", "ClientPlayer")]
+        if len(seen["first"]) == 1:
+            seen["first"].append(PVP.first_teams(client))
+        seen["resume"] = [PVP.lobby_teams(gc) for gc in (host, client)]
         close_joined(host, client)
-        return teams == want_teams
+        return seen["resume"] == [want_teams, want_teams]
     join_and_resume(host, client, port, lambda: BES.wait_until(read_teams, LOBBY_S, 0.1))
     session.click_widget_ready(host, "CANCEL")      # the pause menu the host opened
-    return teams
+    return seen
+
+
+def lobby_cells(cell, seen, want):
+    """rehost-lobby and rehost-leave from what host_again returned."""
+    cell("rehost-lobby", seen["first"] == [want, want] and seen["resume"] == [want, want],
+         f"teams [host, client]: the client's lobby shows first {seen['first'][0]}, after it joined again "
+         f"{seen['first'][-1]}; before RESUME the host's lobby {seen['resume'][0]}, the client's {seen['resume'][1]}; "
+         f"want {want}")
+    cell("rehost-leave", seen["left"] == 0, f"the client's session mode after it left the lobby: {seen['left']}, want 0")
 
 
 def mode_and_sides(host, client):
@@ -163,8 +182,8 @@ def saved_mode(host, name):
 
 class XcomCraft:
     """The X-COM player's Skyranger, crew and base in one layout."""
-    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost-lobby", "rehost-mode", "rehost",
-             "rehost-save", "rehost-battle", "rehost-turns", "reload")
+    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost-lobby", "rehost-leave",
+             "rehost-mode", "rehost", "rehost-save", "rehost-battle", "rehost-turns", "reload")
     SAVE = "whole_craft.sav"
 
     def __init__(self, fails, gm, host, client, port):
@@ -329,9 +348,9 @@ class XcomCraft:
     def rehost(self):
         """The host disconnects in the running campaign, which it never loaded from a save, and hosts it again."""
         want = ["XCOM", "Alien"] if self.gm == 2 else ["Alien", "XCOM"]
-        teams = host_again(self.host, self.client, PORTS_AGAIN[self.gm][0], want)
+        seen = host_again(self.host, self.client, PORTS_AGAIN[self.gm][0], want)
         self.globe("rehost")
-        self.cell("rehost-lobby", teams == want, f"teams (host, client) in the host's lobby {teams}, want {want}")
+        lobby_cells(self.cell, seen, want)
         modes = mode_and_sides(self.host, self.client)
         self.cell("rehost-mode", modes == [[self.gm, self.gm, self.gm == 3], [self.gm, self.gm, self.gm == 2]],
                   f"[session's mode, campaign's mode, plays the aliens] host {modes[0]}, client {modes[1]}, want mode {self.gm}")
@@ -621,12 +640,12 @@ def check_coop_hosted_again(fails):
         session.new_campaign(host, client, port=PORT_COOP)
         geo.slow_clock(host, client)
         want = ["XCOM", "XCOM"]
-        teams = host_again(host, client, PORT_COOP_AGAIN, want)
+        seen = host_again(host, client, PORT_COOP_AGAIN, want)
         ok, _s, _closed = both_to_globe(host, client, GLOBE_S)
         if not ok:
             raise RuntimeError(f"not both on the globe within {GLOBE_S} s (host {session.states(host)}, client "
                                f"{session.states(client)})")
-        cell("rehost-lobby", teams == want, f"teams (host, client) in the host's lobby {teams}, want {want}")
+        lobby_cells(cell, seen, want)
         modes = mode_and_sides(host, client)
         separate = [gc.ok({"cmd": "coop_sides"})["separateEconomy"] for gc in (host, client)]
         cell("rehost-mode", all(m[0] == 1 and m[1] in (0, 1) and m[2] is False for m in modes) and separate == [True, True],

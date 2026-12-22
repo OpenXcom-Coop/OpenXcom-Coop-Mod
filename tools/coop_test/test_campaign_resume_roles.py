@@ -17,7 +17,8 @@ is a setup failure: ONE "CAPTURE <boot>:" line and every remaining cell of that 
 not reach its session-up bound is not a setup failure: its row's cells FAIL with the captured state.
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row; a cell whose precondition was never reached
 FAILs "blocked: <why>"):
-  gm3_resume (gm3_boot) gm3 geoscape save + resume, client2's landing: gm3_resume-mode, gm3_resume-role (one world
+  gm3_resume (gm3_boot) gm3 geoscape save + resume, client2's landing: gm3_resume-lobby (client2's lobby shows the
+     host on the alien team and client2 on the X-COM team as soon as it has rows), gm3_resume-mode, gm3_resume-role (one world
      on both; the host plays the aliens, holds no base of its own and none named AlienHQ, shown $1 000; client2
      plays X-COM and is a replica holding exactly the host's bases and wallet, its own base == CLIENT0's),
      gm3_resume-land (pvp_fixture.stage_landing_host: the host's site at X + POINT, client2's copy of it, the host's
@@ -25,12 +26,13 @@ FAILs "blocked: <why>"):
      the host's one world: both inBattle, the spine, 0 [coop-pvp] log lines on the host and client2 since the
      relaunch), gm3_resume-seats (census as gm2, X-COM seat 1, the aliens seat 0 without AI; coop_sides.playsAliens
      host true / client2 false in the battle), gm3_resume-common.
-  gm2_resume (gm2_boot) gm2 geoscape save + resume, the host's landing: gm2_resume-mode, gm2_resume-role (one world
+  gm2_resume (gm2_boot) gm2 geoscape save + resume, the host's landing: gm2_resume-lobby (the host on the X-COM team,
+     client2 on the alien team), gm2_resume-mode, gm2_resume-role (one world
      on both; client2 plays the aliens and is a replica holding exactly the host's bases and wallet, shown $1 000; the
      host plays X-COM with HOST0's bases), gm2_resume-land, gm2_resume-seats, gm2_resume-common.
-A build without that handling passes 3/10: gm3_resume-mode, gm3_resume-role, gm3_resume-land (client2's landing is
-refused), gm2_resume-mode and gm2_resume-land FAIL, and gm3_resume-seats and gm2_resume-seats are blocked. With it,
-10/10 pass.
+A build without that handling passes 3/12: gm3_resume-mode, gm3_resume-role, gm3_resume-land (client2's landing is
+refused), gm2_resume-mode, gm2_resume-land and both -lobby cells FAIL, and gm3_resume-seats and gm2_resume-seats are
+blocked. With it, 12/12 pass.
 
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_resume_roles.py
@@ -66,15 +68,15 @@ SQUAD = 2
 SAVE = {"gm3_resume": "resume_roles_gm3.sav", "gm2_resume": "resume_roles_gm2.sav"}
 SHOWN_FUNDS = 1000                                             # the funds the alien player is shown
 # the cells that fail on a build that does not keep a resumed PvP campaign's mode and roles (the others are guards)
-FIX = {"gm3_resume-mode", "gm3_resume-role", "gm3_resume-land", "gm3_resume-seats",
+FIX = {"gm3_resume-lobby", "gm2_resume-lobby", "gm3_resume-mode", "gm3_resume-role", "gm3_resume-land", "gm3_resume-seats",
        "gm2_resume-mode", "gm2_resume-land", "gm2_resume-seats"}
 # ----- bounds -----
 SAVE_S = 10
 LANDING_S = 180
 BOTH_IN = {"gm3_resume": 60, "gm2_resume": 180}
-ROWS = {"gm3_resume": ["gm3_resume-mode", "gm3_resume-role", "gm3_resume-land", "gm3_resume-seats",
+ROWS = {"gm3_resume": ["gm3_resume-lobby", "gm3_resume-mode", "gm3_resume-role", "gm3_resume-land", "gm3_resume-seats",
                        "gm3_resume-common"],
-        "gm2_resume": ["gm2_resume-mode", "gm2_resume-role", "gm2_resume-land", "gm2_resume-seats",
+        "gm2_resume": ["gm2_resume-lobby", "gm2_resume-mode", "gm2_resume-role", "gm2_resume-land", "gm2_resume-seats",
                        "gm2_resume-common"]}
 BOOT = {"tag": "gm3_boot"}
 
@@ -327,9 +329,9 @@ def relaunch(x, ev):
 
 
 def resume_campaign(host, client, save_file, port, host_name="HostPlayer", client_name="ClientPlayer"):
-    """session.resume_campaign copied with ONE change: the host's START HOST goes through the real host window
-    (host_menu_host visibility 0 -> HostMenu::hostTCPGame), not the host_tcp test command, which keeps a loaded save's
-    mode and so never reaches the host window's handling of that mode."""
+    """session.resume_campaign copied with the host's START HOST through the real host window (host_menu_host visibility
+    0 -> HostMenu::hostTCPGame), not the host_tcp test command, which keeps a loaded save's mode and so never reaches the
+    host window's handling of that mode. Returns the teams the client's lobby shows first."""
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (resume)", lambda: session.has_state(host, "HostMenu"))
     host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": host_name})
@@ -338,18 +340,20 @@ def resume_campaign(host, client, save_file, port, host_name="HostPlayer", clien
     assert ls["lobbyMode"] == 2, f"expected resume lobby, got {ls}"
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
     client.wait_for("client resume lobby", lambda: session.has_state(client, "LobbyMenu"))
+    teams = PF.first_teams(client)
     session.resume_campaign_via_button(host, client_name)
     host.wait_for("client world ack", lambda: host.cmd({"cmd": "get_coop"}).get("resumeAck") or None, timeout=120)
     session.press_back_when_shown(host, "host RESUME", codes=(60, 62))
     client.wait_for("resume session up", lambda: "GeoscapeState" in session.states(client)[-1] if session.states(client) else None,
                     timeout=120)
+    return teams
 
 
 def resume(host, c2, name, ev):
     """resume_campaign (the copy above) on KEY. Returns True, or False with the captured state (the row's cells FAIL)."""
     t0 = time.time()
     try:
-        resume_campaign(host, c2, name, port=KEY)
+        ev["client2Lobby"] = resume_campaign(host, c2, name, port=KEY)
     except Exception as e:  # noqa: BLE001
         ev.update(resumeError=f"{type(e).__name__}: {str(e)[:300]}", resumeCapture=capture("resume", host, c2))
         return False
@@ -360,8 +364,10 @@ def resume(host, c2, name, ev):
 
 def mode_role_cells(row, gm, ok_resume, ev, host0, client0):
     if not ok_resume:
-        block([f"{row}-mode", f"{row}-role"], f"the resume never reached session up ({ev.get('resumeError')})")
+        block([f"{row}-lobby", f"{row}-mode", f"{row}-role"], f"the resume never reached session up ({ev.get('resumeError')})")
         return
+    want = ["Alien", "XCOM"] if gm == 3 else ["XCOM", "Alien"]
+    cell(f"{row}-lobby", ev["client2Lobby"] == want, f"client2's lobby shows the teams [host, client2] {ev['client2Lobby']} first (want {want})")
     hv, cv = ev["afterResume"]["host"], ev["afterResume"]["client2"]
     mbad = [f"{nm} gamemode {v['gamemode']!r} (want {gm})" for nm, v in (("host", hv), ("client2", cv)) if v["gamemode"] != gm]
     cell(f"{row}-mode", not mbad, "; ".join(mbad) or f"get_coop.gamemode {gm} on host and client2 after the resume")

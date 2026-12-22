@@ -51,6 +51,24 @@ def row_for(gc, name_substring):
 # ---- skirmish PvP -----------------------------------------------------------
 
 
+def lobby_teams(gc):
+    """[the host's team, the client's team] in the lobby this machine shows, None for a player without a row."""
+    lobby = gc.ok({"cmd": "lobby_state"})
+    rows = list(zip(lobby.get("players") or [], lobby.get("playerTeams") or []))
+    return [next((team for name, team in rows if name.startswith(player)), None)
+            for player in ("HostPlayer", "ClientPlayer")]
+
+
+def first_teams(client):
+    """The teams the joining player's lobby shows first (it draws its rows once the join popup is closed)."""
+    def read():
+        if session.has_state(client, "Profile"):
+            client.cmd({"cmd": "profile_ok", "top": True})
+        teams = lobby_teams(client)
+        return teams if None not in teams else None
+    return client.wait_for("the rows of the client's lobby", read, timeout=30, interval=0.1)
+
+
 def start_pvp_skirmish_lobby(host, client, port, alien_player="client"):
     """Skirmish lobby with one player on the Alien team.
 

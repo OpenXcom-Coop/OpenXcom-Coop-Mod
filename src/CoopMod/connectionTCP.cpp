@@ -43650,6 +43650,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		if (!campaignStarted)
 		{
 			connectionTCP::session.lobbyMode = obj.get("lobby_mode", 1).asInt();
+			// The lobby takes both players' teams from the game mode, and a resumed
+			// PvP campaign has its teams already. An older host does not send it.
+			if (obj.isMember("gamemode"))
+			{
+				connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+			}
 			connectionTCP::forceCloseCoopStateMenu = true;
 			connectionTCP::forceClosePasswordCheckMenu = true;
 			_game->pushState(new LobbyMenu());
@@ -43895,6 +43901,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			root["rejoin"] = skirmishBattleJoin
 				|| (connectionTCP::session.lobbyMode != 0 && connectionTCP::session.lobbyClosed == true);
 			root["lobby_mode"] = connectionTCP::session.lobbyMode;
+			// the joining player's lobby shows the teams of this game mode
+			root["gamemode"] = connectionTCP::_coopGamemode;
 			// tell the joining client the campaign economy model now,
 			// before its save exists, so the lobby type label can render.
 			root["campaignType"] = _game->getSavedGame()
