@@ -5024,7 +5024,7 @@ void craftLostApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 }
 
 // unassign_wounded payload: { ids: [soldier id] } (baseId = the debriefing base).
-// Host-origin at a SHARED campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
+// Host-origin at a SHARED or Separate campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
 void unassignWoundedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's vanilla loop already did it

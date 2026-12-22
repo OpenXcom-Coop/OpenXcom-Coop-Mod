@@ -776,7 +776,7 @@ bool isHostSimulationResult(const std::string& cmd)
 		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
 		|| cmd == "patrol_prompt" || cmd == "base_damaged"
 		|| cmd == "alien_base_found" || cmd == "alert" || cmd == "day_tick"
-		|| cmd == "land_prompt" || cmd == "land_close";
+		|| cmd == "land_prompt" || cmd == "land_close" || cmd == "unassign_wounded";
 }
 
 bool validateCraftAssign(Game* game, const Json::Value& payload, Base* base,
