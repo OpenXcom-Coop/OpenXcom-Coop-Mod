@@ -30,7 +30,6 @@ def main():
     craft_info = source("src/Basescape/CraftInfoState.cpp")
     craft = source("src/Savegame/Craft.cpp")
     cmake = source("src/CMakeLists.txt")
-    save_ui = source("src/Menu/SaveGameState.cpp")
 
     assert "bool connectionTCP::isSeparateCampaign()" in tcp
     assert "bool isSeparateCampaign();" in tcp_header
@@ -133,7 +132,6 @@ def main():
     assert "sendInitialSeparateBaseToHost" not in source("src/Geoscape/BaseNameState.cpp")
     assert "isInitialSeparateContributionWorld()" in geo
     assert "sendInitialSeparateBaseToHost();" in geo
-    assert "!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())" in save_ui
 
     soldier = source("src/Savegame/Soldier.cpp")
     assert "base->_isForeignBase == true && base->getOwnerPlayerName().empty()" in soldier

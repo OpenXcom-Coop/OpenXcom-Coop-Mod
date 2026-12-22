@@ -89,10 +89,8 @@ def click_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S):
 
 def wait_coop_session(gc, timeout=5.0, interval=0.02):
     """wait until `gc`'s get_coop coopSession is true; returns the seconds waited, or None when it stayed false for
-    `timeout` (the caller goes on and its own check reports the miss). A host save shows its "Saving..." (CoopState 54) only
-    in a live session (SaveGameState's deferral needs isCoopSession()); after a rejoin the host logs sessionLive first and
-    sets the flag only when the partner's COOP_READY_CLIENT or the battle handshake's battle_ready lands, so a save sent at once
-    writes with no 54."""
+    `timeout` (the caller goes on and its own check reports the miss). After a rejoin the host logs sessionLive first and
+    sets the flag only when the partner's COOP_READY_CLIENT or the battle handshake's battle_ready lands."""
     t0 = time.time()
     while True:
         try:

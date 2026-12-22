@@ -304,9 +304,9 @@ def row_host_tcp(x, results, walls):
         if not (rc.get("ok") and geo is not None):
             raise Stop("tcp_resume failed: the save is not reached")
         sv = F.quick_save(h)
-        ev["save"] = {k: sv.get(k) for k in ("ok", "seen54", "written", "t", "trigger")} | {"last trail": (sv.get("trail") or [None])[-1]}
-        r.cell("tcp_save", sv.get("ok"), "quick_save ok %s (the 54 seen %s, _quick_.asav written %s)"
-               % (sv.get("ok"), sv.get("seen54"), sv.get("written")))
+        ev["save"] = {k: sv.get(k) for k in ("ok", "written", "t", "trigger")} | {"last trail": (sv.get("trail") or [None])[-1]}
+        r.cell("tcp_save", sv.get("ok"), "quick_save ok %s (_quick_.asav written %s)"
+               % (sv.get("ok"), sv.get("written")))
     except Stop as e:
         stop = str(e)
     except Exception as e:  # noqa: BLE001 - a probe that raised ends the row like a precondition miss

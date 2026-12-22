@@ -239,7 +239,7 @@ def row_client_return(ev, res, host, client, st):
     copy, kctx = st["copy"], {}
     ok1, at_geo, secs = client_ok_through_followups(client, kctx, "ret")
     ev["ok"] = {"press": ok1, "geoClean": at_geo, "secs": secs, "chain": (kctx.get("ret") or {}).get("clientChain"),
-                "stack": stack(client), "sepReturn": record(client).get("sepReturn")}
+                "stack": stack(client)}
     res["client_return_ok_closes"] = None if ok1.get("pressed") is True and at_geo else (
         f"the client's OK {ok1} -> geo_clean {at_geo} after {secs} s (stack {stack(client)})")
     owns = soldier_recs(client, sid=st["ctx"]["guestId"])[0]   # its own world exists only after its OK
