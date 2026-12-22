@@ -345,8 +345,6 @@ bool connectionTCP::coopInventory = false;
 
 bool connectionTCP::moveCoopItems = false;
 
-bool connectionTCP::no_bases = false;
-
 
 bool connectionTCP::_isHotseatActive = false;
 
@@ -37967,15 +37965,13 @@ void connectionTCP::updateCoopTask()
 			// A new SEPARATE client world sits at monthsPassed -1 until its own
 			// GeoscapeState::init run-once block (the game-start mission/event roll and
 			// the start-of-game maintenance) fires; copying the host's 0 first skipped
-			// that block on the client. A PvP alien side has no base, never runs it, and
-			// keeps following the host.
+			// that block on the client.
 			// coop: the other way round, a world that has started never goes back to -1. The host's -1 comes from a
 			// heartbeat sent before its own run-once block: a click that closes the base naming screens lets the
 			// geoscape think() once before its init(). On a SHARED replica that -1 outlived the host's later 0 (the
 			// rule above keeps a -1), and the replica's init() ran the block again and charged the first base twice.
 			const bool hostWorldUnstarted = connectionTCP::monthsPassed == -1 && _game->getSavedGame()->getMonthsPassed() >= 0;
-			if (!(_game->getSavedGame()->getMonthsPassed() == -1 && connectionTCP::monthsPassed >= 0
-				&& !connectionTCP::no_bases) && !hostWorldUnstarted)
+			if (!(_game->getSavedGame()->getMonthsPassed() == -1 && connectionTCP::monthsPassed >= 0) && !hostWorldUnstarted)
 			{
 				_game->getSavedGame()->setMonthsPassed(connectionTCP::monthsPassed);
 			}
@@ -39215,7 +39211,6 @@ void resetCoopState(bool isHost)
 	onTcpHost = isHost;
 	connectionTCP::session.role = isHost ? CoopRole::Host : CoopRole::Client;
 	onConnect = -1;
-	connectionTCP::no_bases = false;
 	connectionTCP::session.sessionLocked = false;
 	connectionTCP::isPlayerReady = false;
 	connectionTCP::isPlayersReady = false;
@@ -45143,7 +45138,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		markers["base_count"] = base_count2;
 		markers["craft_count"] = craft_count2;
 
-		if (connectionTCP::no_bases == false)
 		{
 
 			int index = 0;
@@ -45513,7 +45507,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			}
 		}
 
-		if (getHost() == false && connectionTCP::no_bases == false)
+		if (getHost() == false)
 		{
 
 			markers["state"] = "coopBase3";
@@ -46007,7 +46001,7 @@ bool connectionTCP::isSeparateCampaignStatic()
 }
 
 // coop: see connectionTCP.h. The predicate mirrors GeoscapeState's time5Seconds..time1Day
-// returns (isSharedReplica(); no_bases on a non-host machine).
+// returns (isSharedReplica()).
 bool connectionTCP::coopClientOwnClock()
 {
 	return getCoopStatic() && !getServerOwner() && !isSharedReplica() && !(CoopSide::thisMachinePlaysAliens(_game ? _game->getSavedGame() : nullptr) && !getHost());
@@ -47331,8 +47325,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		const bool coopPvpAlienHost = !isMain && onConnect == -2 && session.role == CoopRole::Host && connectionTCP::_coopCampaign
 			&& connectionTCP::_coopGamemode == 3;
 		// coop: the X-COM host of a gm2 PvP campaign whose alien player dropped keeps the campaign's mode too, so the rejoined alien player
-		// gets its alien side back (the world service and the lobby status carry the mode); its no_bases stays false (the no_bases reset below
-		// keys on the gm3 alien host only).
+		// gets its alien side back (the world service and the lobby status carry the mode).
 		const bool coopPvpXcomHost = !isMain && onConnect == -2 && session.role == CoopRole::Host && connectionTCP::_coopCampaign
 			&& connectionTCP::_coopGamemode == 2;
 		// A campaign host keeps its world through a peer drop too, and the game
@@ -47542,7 +47535,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// defeat/victory statistics screen with their own OK button; yanking
 		// them to the main menu because the other side closed the game first
 		// is exactly the "one player's exit affects the other" bug.
-		// A no_bases host (PvP alien side) must NOT be sent to the main menu
+		// A host (PvP alien side) must NOT be sent to the main menu
 		// here — the freeze dialog handles the reconnection flow, and ripping
 		// the world out from under it breaks rejoin entirely.
 		if (!teardownAsHost && !isMain
@@ -47722,8 +47715,6 @@ void connectionTCP::disconnectTCP(bool isMain)
 		{
 			connectionTCP::session.resetSession();
 		}
-
-		connectionTCP::no_bases = false;
 
 		gamePaused = 0;
 		// Unpaired certain-event spawns belong to this session only: a new campaign

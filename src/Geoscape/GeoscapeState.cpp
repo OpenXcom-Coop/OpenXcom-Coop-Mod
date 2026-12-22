@@ -2821,14 +2821,6 @@ void GeoscapeState::time5Seconds()
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	// If in "slow mode", handle UFO hunting and escorting logic every 5 seconds, not only every 10 minutes
 	if ((_timeSpeed == _btn5Secs || _timeSpeed == _btn1Min) && _game->getMod()->getHunterKillerFastRetarget())
 	{
@@ -3504,14 +3496,6 @@ void GeoscapeState::time10Minutes()
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		// Fuel consumption for XCOM craft.
@@ -3912,14 +3896,6 @@ void GeoscapeState::time30Minutes()
 	// host-only; the replica sees them via snapshots / mirrored popups.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// Decrease mission countdowns
 	for (auto* am : _game->getSavedGame()->getAlienMissions())
@@ -4322,14 +4298,6 @@ void GeoscapeState::time1Hour()
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	// Index of a base in the shared list = the SHARED baseId (stable, the
 	// replica holds the same ordered list). Used by the host sim-result broadcasts.
 	auto sharedBaseId = [&](Base* b) -> int {
@@ -4522,8 +4490,7 @@ void GeoscapeState::time1Hour()
 			}
 		}
 
-		// coop fix
-		if (Options::storageLimitsEnforced && connectionTCP::no_bases == false)
+		if (Options::storageLimitsEnforced)
 		{
 			if (xbase->storesOverfull())
 			{
@@ -4717,14 +4684,6 @@ void GeoscapeState::time1Day()
 	// (day_tick) to replicas below. A replica NEVER autosaves (it holds no disk save).
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// coop host: snapshot the soldiers before the day step changes them, so
 	// hostDayTick carries every change (kept when time1Month armed it).
@@ -5330,14 +5289,6 @@ void GeoscapeState::time1Month()
 	// serverOwner gate below, but kept explicit.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// coop
 	if (!_game->getCoopMod()->getCoopStatic() || _game->getCoopMod()->getServerOwner())
@@ -7312,14 +7263,6 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_eventRules,
 	const std::string& eventOwnerPlayerName)
 {
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	SavedGame *save = _game->getSavedGame();
 	AlienStrategy &strategy = save->getAlienStrategy();

@@ -1154,8 +1154,6 @@ class connectionTCP
 
 	bool openMultipleTargetsMenu = false;
 
-	static bool no_bases;
-
 	// hotseat
 	static bool _isHotseatActive;
 	static bool _isHotseatReactionFireEnabled;

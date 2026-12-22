@@ -382,15 +382,6 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 		_separateCampaign.reconcilePlayerNames(_coopPlayers);
 		_separateCampaign.ensurePlayers(_coopPlayers);
 	}
-	if (connectionTCP::getServerOwner() == false)
-	{
-		// coop: a client's PvP alien-side flag is its
-		// machine's role, not the loaded world's - the gm2 client is the alien side, every other client is not. Read from
-		// the blob, the gm2 alien client took the host world's false at a battle's blob load, wrote it into its own-world
-		// snapshot and came back from the battle with its own geoscape sim running.
-		// On one world (a co-op campaign save of game mode 2) the alien client holds the host's world and no flag.
-		connectionTCP::no_bases = (connectionTCP::_coopGamemode == 2 && !_coop);
-	}
 
 	reader.tryRead("daysPassed", _daysPassed);
 	reader.tryRead("vehiclesLost", _vehiclesLost);
@@ -984,10 +975,6 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 		_separateCampaign.reconcilePlayerNames(_coopPlayers);
 		_separateCampaign.ensurePlayers(_coopPlayers);
 	}
-	if (connectionTCP::getServerOwner() == false)
-	{
-		reader.tryRead("no_bases", connectionTCP::no_bases);
-	}
 
 	reader.tryRead("daysPassed", _daysPassed);
 	reader.tryRead("vehiclesLost", _vehiclesLost);
@@ -1524,7 +1511,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
-	writer.write("no_bases", connectionTCP::no_bases && !CoopSide::pvpOneWorld(this)); // false in every one-world save
+	writer.write("no_bases", false); // false in every one-world save
 
 	writer.write("monthsPassed", _monthsPassed);
 	writer.write("daysPassed", _daysPassed);
@@ -1596,7 +1583,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 		}
 	}
 
-	if ((error == true || found == false) && connectionTCP::no_bases == false && connectionTCP::_coopCampaign == true)
+	if ((error == true || found == false) && connectionTCP::_coopCampaign == true)
 	{
 		connectionTCP::saveError = true;
 		return;
@@ -1820,7 +1807,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
-	writer.write("no_bases", connectionTCP::no_bases && !CoopSide::pvpOneWorld(this)); // false in every one-world save
+	writer.write("no_bases", false); // false in every one-world save
 
 	writer.write("monthsPassed", _monthsPassed);
 	writer.write("daysPassed", _daysPassed);
@@ -2089,7 +2076,7 @@ void SavedGame::setIronman(bool ironman)
 /**
  * Returns the funds this machine's player is shown.
  * coop: the alien player of a PvP campaign on one world holds X-COM's wallet in its copy of the world, but is
- * shown a fixed balance, as on two worlds.
+ * shown a fixed balance.
  * @return Funds to display.
  */
 int64_t SavedGame::getFundsShown() const
@@ -2138,14 +2125,6 @@ bool SavedGame::pvpOneWorldAlienPeer() const
  */
 int64_t SavedGame::getFunds() const
 {
-
-	// coop
-	// The alien side of a PvP campaign on two worlds holds a world without a wallet. On one world it holds X-COM's
-	// wallet, which the world checksum compares, and only the funds it is shown are fixed (getFundsShown).
-	if (CoopSide::thisMachinePlaysAliens(this) && !pvpOneWorldAlienHere())
-	{
-		return 1000;
-	}
 
 	if (isSeparateCoopCampaign())
 	{
