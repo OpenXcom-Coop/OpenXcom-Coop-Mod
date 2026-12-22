@@ -705,9 +705,9 @@ jobs:
   # Required check for the macOS build. When GitHub has no free macOS runner it
   # cancels the job after 15 minutes without starting it. That says nothing about
   # the PR, so this check passes with a warning, and ci-main builds macOS again
-  # after the merge. A macOS build that did start must succeed. The reason comes
-  # from GitHub's message on the job, because needs.<job>.result is "cancelled"
-  # for a cancelled run too.
+  # after the merge. A macOS build that did start must succeed. GitHub's message on
+  # the job decides, not needs.<job>.result: that is "abandoned" when no runner took
+  # the job, a value GitHub does not document.
   build-macos:
     needs: build-macos-app
     if: always()
@@ -724,14 +724,14 @@ jobs:
         run: |
           echo "build-macos-app: $RESULT"
           [ "$RESULT" = "success" ] && exit 0
-          if [ "$RESULT" = "cancelled" ]; then
-            read -r job steps <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "build-macos-app") | "\(.id) \(.steps | length)"')"
-            echo "steps run: $steps"
+          read -r job steps <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build-macos-app") | "\(.id) \(.steps | length)"')"
+          echo "steps run: $steps"
+          if [ "$steps" = "0" ]; then
             # The message can land a moment after the job ends.
             for try in 1 2 3; do
               messages="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message')"
-              if [ "$steps" = "0" ] && grep -qF "not acquired by Runner of type hosted" <<< "$messages"; then
+              if grep -qF "not acquired by Runner of type hosted" <<< "$messages"; then
                 echo "::warning::GitHub had no macOS runner, so this PR was not built on macOS. ci-main builds it after the merge."
                 exit 0
               fi
