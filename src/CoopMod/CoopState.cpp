@@ -97,7 +97,7 @@ const int kWaitCenterY = 100;  // the dialogs stay centered on this line
 const int kHoldGiveUpTicks = 40;
 // The peer counts as "on the geoscape" if its `time` heartbeat is this fresh. Same
 // grace the host uses to freeze the shared clock on a quiet peer
-// (GeoscapeState::timeAdvance), and comfortably above the per-frame heartbeat gap.
+// (GeoscapeState::timeAdvance), and comfortably above the 100 ms heartbeat gap.
 const Uint32 kPeerLiveGraceMs = 1000;
 
 // padding, title, one button row, padding. ONE row is all these dialogs ever
@@ -1361,7 +1361,7 @@ void CoopState::think()
 			// no timeout - so a release that never comes freezes the client for good
 			// while the host plays on. We can tell the two apart: only the TOP state
 			// thinks, so a host still deliberating behind its own wait dialog emits no
-			// `time` heartbeat, while a host that has moved on heartbeats every frame.
+			// `time` heartbeat, while a host that has moved on sends one every 100 ms.
 			// Heartbeats arriving WHILE we are held mean no RESUME click is coming and
 			// waiting longer cannot help - so stop waiting and let the player leave.
 			// Only the streamed-world hold (68) qualifies: the base-placing hold (65)
