@@ -32202,10 +32202,10 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 		return coopPvpHostReturn(db, phaseAtOk); // coop: the alien host goes home to its own world
 	if (campaign)
 	{
-		// SHARED: vanilla's wounded loop (DebriefingState :924-929, right after this returns false) is the one OK-time
-		// world write the replica does not see - mirrored by the host-origin unassign_wounded command.
+		// SHARED or Separate: vanilla's wounded loop (DebriefingState::btnOkClick, right after this returns false) is the
+		// one OK-time world write the replica does not see - mirrored by the host-origin unassign_wounded command.
 		Json::Value ids(Json::arrayValue);
-		if (isSharedCampaign() && !db->_destroyBase && db->_base)
+		if ((isSharedCampaign() || isSeparateCampaign()) && !db->_destroyBase && db->_base)
 		{
 			for (auto* soldier : *db->_base->getSoldiers())
 			{
@@ -39631,6 +39631,10 @@ void connectionTCP::updateCoopTask()
 			g_coopPostBattlePushPending = false;
 			streamSharedWorldToClient();
 			const bool pushed = sendFileClient;
+			// A Separate client has no apply hold (MAP_RESULT_LOAD_PROGRESS): the mark makes it keep every result sent after
+			// this snapshot until it has adopted this world. A result it applied to its old world would be lost.
+			if (pushed && isSeparateCampaign())
+				SharedEcon::sendRestreamMark(_game);
 			int bytes = 0;
 			{
 				std::lock_guard<std::mutex> lock(coopFilesMutex);

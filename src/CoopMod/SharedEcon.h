@@ -800,8 +800,8 @@ void noteWorldStreamProgress();
 /// ends by itself when the stream shows no progress, so the check still repairs a world that never came.
 void awaitPostBattleWorld();
 
-/// HOST: send the restream mark right after a resync restream took its snapshot
-/// (connectionTCP::sharedResyncStream). It rides the same message order as the
+/// HOST: send the restream mark right after a resync restream (connectionTCP::sharedResyncStream) or a Separate
+/// campaign's post-battle world push took its snapshot. It rides the same message order as the
 /// host's results, so the replica can tell which results the snapshot holds.
 void sendRestreamMark(Game* game);
 
