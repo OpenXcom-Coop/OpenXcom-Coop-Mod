@@ -3990,6 +3990,14 @@ struct UnitSnap
 	bool vis = false;
 	std::vector<int> sees;
 	std::vector<int> spotted;
+	/// The values only a mod script changes during a battle, and only the host runs those scripts: the 12 maximum stats
+	/// (UnitStats::fieldLoop order), the movement type, the move costs (base, fly, climb, normal, each as time then
+	/// energy), the maximum armor per side and the flag that turns the unit's indicators off.
+	int stats[12] = {};
+	int moveType = 0;
+	int moveCost[8] = {};
+	int armorMax[SIDE_MAX] = {};
+	bool noIndicators = false;
 };
 
 /// `tiles[]`: one tile (index = SavedBattleGame::getTileIndex order,
@@ -4018,6 +4026,9 @@ struct BattleSnap
 	/// The reinforcement waves' counters
 	/// (SavedBattleGame::getReinforcementsMemory), {wave type: count}.
 	std::map<std::string, int> reinforcementsMemory;
+	/// The item levels of the aliens and of their reinforcements, which only mod scripts change during a battle.
+	int alienItemLevel = 0;
+	int reinfItemLevel = 0;
 };
 
 /// `items[]`: every field the delta carries for one
@@ -4047,6 +4058,7 @@ struct ItemSnap
 	bool droppedOnAlienTurn = false;
 	bool xcomProperty = false;
 	std::vector<int> tags;
+	int invCost = 0; ///< the inventory move cost percent, which only mod scripts change
 };
 
 std::mutex g_snapMutex;
@@ -4167,6 +4179,10 @@ void keepSight(const UnitSnap& from, UnitSnap& to)
 // read - in a legacy bucket, in `synced` or (the sight fields) in `sight`, with these exact getters. A field
 // added to UnitSnap/TileSnap/ItemSnap/BattleSnap joins one of them in the same
 // commit (and test_hash_coverage.py's table gains its row).
+// The values that only mod scripts change (UnitSnap's `stats` to `noIndicators`, the two item levels, `invCost`) are the
+// exception and join none: two different builds can play together, and a bucket that only one of them fills with these
+// fields would differ on every message. The `saveBlob` hash, which every build computes, already covers them, except the
+// maximum armor of a unit linked to a geoscape soldier, which no save holds.
 UnitSnap captureUnit(const BattleUnit* u)
 {
 	UnitSnap s;
@@ -4208,6 +4224,20 @@ UnitSnap captureUnit(const BattleUnit* u)
 	s.seat = (int)u->getCoopSeat(); // the seat tag (a gift)
 	s.voice = u->getUnitVoiceSet() ? u->getUnitVoiceSet()->getType() : std::string();
 	captureSight(u, s);
+	const UnitStats* base = u->getBaseStats();
+	int k = 0;
+	UnitStats::fieldLoop([&](UnitStats::Ptr stat) { s.stats[k++] = base->*stat; });
+	s.moveType = (int)u->getMovementType();
+	k = 0;
+	for (const ArmorMoveCost& cost : { u->getMoveCostBase(), u->getMoveCostBaseFly(), u->getMoveCostBaseClimb(),
+		u->getMoveCostBaseNormal() })
+	{
+		s.moveCost[k++] = cost.TimePercent;
+		s.moveCost[k++] = cost.EnergyPercent;
+	}
+	for (int side = 0; side < (int)SIDE_MAX; ++side)
+		s.armorMax[side] = u->getMaxArmor((UnitSide)side);
+	s.noIndicators = !u->indicatorsAreEnabled();
 	return s;
 }
 
@@ -4237,6 +4267,8 @@ BattleSnap captureBattle(SavedBattleGame* b)
 	s.side = (int)b->getSide();
 	s.tags = stripTags(b->coopScriptValuesRaw());
 	s.reinforcementsMemory = b->getReinforcementsMemory();
+	s.alienItemLevel = b->getAlienItemLevel();
+	s.reinfItemLevel = b->getReinforcementsItemLevel();
 	return s;
 }
 
@@ -4272,6 +4304,7 @@ ItemSnap captureItem(const BattleItem* it)
 	s.droppedOnAlienTurn = it->getTurnFlag();
 	s.xcomProperty = it->getXCOMProperty();
 	s.tags = stripTags(it->coopScriptValuesRaw());
+	s.invCost = it->coopGetInventoryMoveCostPercent();
 	return s;
 }
 
@@ -4391,6 +4424,23 @@ bool diffUnit(const UnitSnap& w, const UnitSnap& n, Json::Value& e)
 		any = true;
 	}
 	any = diffSight(w, n, e, false) || any;
+	if (!std::equal(std::begin(w.stats), std::end(w.stats), std::begin(n.stats)))
+	{
+		e["stats"] = intsJson(n.stats, (int)std::size(n.stats));
+		any = true;
+	}
+	putIfChanged(e, "moveType", w.moveType, n.moveType, any);
+	if (!std::equal(std::begin(w.moveCost), std::end(w.moveCost), std::begin(n.moveCost)))
+	{
+		e["moveCost"] = intsJson(n.moveCost, (int)std::size(n.moveCost));
+		any = true;
+	}
+	if (!std::equal(std::begin(w.armorMax), std::end(w.armorMax), std::begin(n.armorMax)))
+	{
+		e["armorMax"] = intsJson(n.armorMax, (int)SIDE_MAX);
+		any = true;
+	}
+	putIfChanged(e, "noIndicators", w.noIndicators, n.noIndicators, any);
 	return any;
 }
 
@@ -4473,6 +4523,8 @@ bool diffBattle(const BattleSnap& w, const BattleSnap& n, Json::Value& e)
 		e["reinforcementsMemory"] = m;
 		any = true;
 	}
+	putIfChanged(e, "alienItemLevel", w.alienItemLevel, n.alienItemLevel, any);
+	putIfChanged(e, "reinfItemLevel", w.reinfItemLevel, n.reinfItemLevel, any);
 	return any;
 }
 
@@ -4549,6 +4601,7 @@ bool diffItem(const ItemSnap& w, const ItemSnap& n, Json::Value& e, bool& unsupp
 		e["tags"] = intsJson(n.tags);
 		any = true;
 	}
+	putIfChanged(e, "invCost", w.invCost, n.invCost, any);
 	return any;
 }
 
@@ -23544,6 +23597,19 @@ static bool coopItemLightPos(SavedBattleGame* save, const BattleItem* item, Posi
 	return false;
 }
 
+/// The host changed the movement type or the move costs of @a unit: shows the route on this player's screen again if it is
+/// that unit's, with the time units and energy it now takes.
+static void coopRedrawRoute(SavedBattleGame* save, const BattleUnit* unit)
+{
+	BattlescapeGame* bg = save->getBattleState() ? save->getBattleGame() : nullptr;
+	Pathfinding* pf = save->getPathfinding();
+	if (!bg || !pf || !pf->isPathPreviewed())
+		return;
+	const BattleAction* action = bg->getCurrentAction();
+	if (action->actor == unit && save->getSelectedUnit() == unit && !unit->isOut())
+		pf->coopRedrawPreview(action->actor, action->target, action->getMoveType());
+}
+
 void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 {
 	if (!save)
@@ -23713,6 +23779,16 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			for (const std::string& k : rm.getMemberNames())
 				m[k] = rm[k].asInt();
 			save->getReinforcementsMemory() = m;
+			++fields;
+		}
+		if (b.isMember("alienItemLevel"))
+		{
+			save->setAlienItemLevel(b["alienItemLevel"].asInt());
+			++fields;
+		}
+		if (b.isMember("reinfItemLevel"))
+		{
+			save->setReinforcementsItemLevel(b["reinfItemLevel"].asInt());
 			++fields;
 		}
 	}
@@ -23941,6 +24017,52 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			if (ue.isMember("faction"))
 			{
 				u->convertToFaction((UnitFaction)CoopHandshake::coopWireStringToFaction(ue["faction"].asString()));
+				++fields;
+			}
+			// What the host's mod scripts wrote. The stats come before the time units and energy, whose setters stop at the
+			// maximum stat, and the maximum armor before the armor, whose setter stops at that maximum. The movement type and
+			// costs come before the position: setTile() reads the movement type to decide whether a unit without a floor
+			// under it flies, and the status and `floating` of the host follow it.
+			if (ue.isMember("stats"))
+			{
+				const Json::Value& a = ue["stats"];
+				UnitStats* base = u->getBaseStats();
+				Json::ArrayIndex k2 = 0;
+				UnitStats::fieldLoop([&](UnitStats::Ptr stat)
+				{
+					if (k2 < a.size())
+						base->*stat = (UnitStats::Type)a[k2].asInt();
+					++k2;
+				});
+				++fields;
+			}
+			if (ue.isMember("moveType"))
+			{
+				u->setMovementType((MovementType)ue["moveType"].asInt());
+				++fields;
+			}
+			if (ue.isMember("moveCost") && ue["moveCost"].size() == 8)
+			{
+				const Json::Value& a = ue["moveCost"];
+				auto cost = [&](Json::ArrayIndex i) { return ArmorMoveCost{ a[i].asInt(), a[i + 1].asInt() }; };
+				u->coopSetMoveCosts(cost(0), cost(2), cost(4), cost(6));
+				++fields;
+			}
+			if (ue.isMember("armorMax"))
+			{
+				// Only a side that differs is written. setMaxArmor() keeps a value in the range a script can write.
+				const Json::Value& a = ue["armorMax"];
+				for (Json::ArrayIndex side = 0; side < a.size() && side < (Json::ArrayIndex)SIDE_MAX; ++side)
+				{
+					if (u->getMaxArmor((UnitSide)side) != a[side].asInt())
+						u->setMaxArmor(a[side].asInt(), (UnitSide)side);
+				}
+				++fields;
+			}
+			if (ue.isMember("noIndicators"))
+			{
+				if (ue["noIndicators"].asBool()) // nothing turns them on again during a battle
+					u->disableIndicators();
 				++fields;
 			}
 			if (ue.isMember("tu"))
@@ -24287,6 +24409,9 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 					}
 					e["droppedOnAlienTurn"] = r["droppedOnAlienTurn"].readVal(false);
 					e["xcomProperty"] = r["XCOMProperty"].readVal(false);
+					// a record holds this cost only when it is not the item type's own
+					if (const RuleItem* recordRule = mod->getItem(type))
+						e["invCost"] = r["inventoryMoveCost"]["basePercent"].readVal(recordRule->getInventoryMoveCostPercent());
 					convertedEntries.push_back(e);
 					continue;
 				}
@@ -24480,7 +24605,7 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 	// (7b) per entry: type, owner, previousOwner (after moveToOwner, which
 	// overwrites it), slot/slotX/slotY, tile, unit link, ammoQty, fuse then
 	// fuseEnabled (setFuseTimer rewrites fuseEnabled), medikit,
-	// droppedOnAlienTurn, xcomProperty, tags.
+	// droppedOnAlienTurn, xcomProperty, tags, invCost.
 	for (const std::pair<BattleItem*, const Json::Value*>& ie : itemEntries)
 	{
 		BattleItem* item = ie.first;
@@ -24638,6 +24763,11 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 			item->coopSetScriptValuesRaw(tagsFromJson(e["tags"]));
 			++fields;
 		}
+		if (e.isMember("invCost"))
+		{
+			item->coopSetInventoryMoveCostPercent(e["invCost"].asInt());
+			++fields;
+		}
 	}
 
 	// (8) display refresh - machine-local presentation, in no hash bucket: the
@@ -24766,6 +24896,18 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				const std::pair<Position, int> box = coopLightBox(lightItemPos);
 				coopClientLight(tileEngine, ev, LL_ITEMS, box.first, box.second, false);
 			}
+		}
+	}
+
+	// (9) The route this player is looking at.
+	if (d.isMember("units"))
+	{
+		for (const Json::Value& ue : d["units"])
+		{
+			if (!ue.isMember("moveType") && !ue.isMember("moveCost"))
+				continue;
+			if (const BattleUnit* unit = CoopIdMaps::unit(ue["id"].asInt()))
+				coopRedrawRoute(save, unit);
 		}
 	}
 

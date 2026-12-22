@@ -1022,6 +1022,14 @@ public:
 	ArmorMoveCost getMoveCostBaseClimb() const { return _moveCostBaseClimb; }
 	/// Multiplier of normal move cost.
 	ArmorMoveCost getMoveCostBaseNormal() const { return _moveCostBaseNormal; }
+	/// coop: sets the four multipliers the host's mod scripts changed.
+	void coopSetMoveCosts(ArmorMoveCost base, ArmorMoveCost fly, ArmorMoveCost climb, ArmorMoveCost normal)
+	{
+		_moveCostBase = base;
+		_moveCostBaseFly = fly;
+		_moveCostBaseClimb = climb;
+		_moveCostBaseNormal = normal;
+	}
 };
 
 } //namespace OpenXcom

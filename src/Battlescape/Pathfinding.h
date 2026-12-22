@@ -267,6 +267,8 @@ public:
 	bool removePreview();
 	/// Refresh the path preview.
 	void refreshPath();
+	/// coop: finds the previewed path again and shows it, after the unit's movement type or move costs changed.
+	void coopRedrawPreview(BattleUnit *unit, Position target, BattleActionMove bam);
 
 	/// Sets _unit in order to abuse low-level pathfinding functions from outside the class.
 	void setUnit(BattleUnit *unit);
