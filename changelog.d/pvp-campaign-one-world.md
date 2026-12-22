@@ -15,9 +15,9 @@
   shots and the same result. The X-COM player presses the buttons. Before, the
   alien player did not see it.
 - PvP campaigns saved with an older version are upgraded when the host loads
-  them and confirms, and the original file is kept. One kind is still refused: a
-  campaign that version 2.0.6 or older saved in the middle of a battle while the
-  host played the aliens.
+  them and confirms, and the original file is kept. A campaign that version 2.0.6
+  or older saved in the middle of a battle while the host played the aliens is
+  still refused.
 - A SHARED campaign lobby no longer accepts the Alien team. Start a SEPARATE
   campaign to play as the aliens.
 
