@@ -31468,8 +31468,15 @@ static Soldier* coopBuildSoldierFromYaml(Game* game, SavedGame* save, const std:
 // its new GeoscapeState, in vanilla's order (DebriefingState :905-921), from the payload: the medal screens on temporary
 // Soldiers (owner = the row's seat; deleted after both constructors, the states keep strings only), PromotionsState, and
 // SHARED only CannotReequipState over the adopted base (db->_base). No autosave, no event. Record `chain`.
+// The alien player of a PvP campaign is shown none of them: they are X-COM's, and it goes straight to its globe.
 void connectionTCP::coopCampaignFollowupChain(DebriefingState* db)
 {
+	if (_game->getSavedGame() && _game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		CoopDelta::battleEndRecordSet("chain", Json::Value(Json::arrayValue));
+		Log(LOG_INFO) << "[coop-debrief] client: after-battle follow-ups not shown - this player plays the aliens";
+		return;
+	}
 	const Json::Value msg = CoopDelta::debriefResultCopy();
 	const Json::Value& d = msg["debrief"];
 	const bool shared = d.get("mode", "").asString() == "shared";

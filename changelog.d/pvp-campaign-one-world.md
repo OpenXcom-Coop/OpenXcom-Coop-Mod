@@ -11,6 +11,8 @@
 - PvP campaigns: the alien player no longer has a base of its own, and the
   window of an X-COM base on its globe has only Cancel. Before, "Go to Base" in
   that window opened a base of the alien player's own.
+- PvP campaigns: the alien player no longer gets X-COM's "Lost in service",
+  medal and promotion windows after a battle.
 - PvP campaigns: both players now see the base defence screen, with the same
   shots and the same result. The X-COM player presses the buttons. Before, the
   alien player did not see it.
