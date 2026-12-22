@@ -22,9 +22,10 @@ without this feature).
   partner_lift       the client picks PILE_TYPE's cell; the host: pile_count_drops (count one lower within W_PTR),
                      host_draws_held_item (draws its held.local under the client's pointer); the host picks the same cell
                      and right-clicks: host_picks_other_copy (guard: a PILE_TYPE item other than held.local)
-  partner_put        the client drops its cursor item on C's belt cell BELT: pile_count_back (the host's count back to its
-                     value before partner_lift within W_PTR, pile_count_drops seen first), held_drawing_ends (guard: the
-                     host's drawn.held -1 within W_PTR)
+  partner_put        the client drops its cursor item on C's belt cell BELT: pile_count_back (the host shows the item
+                     again within W_PTR, pile_count_drops seen first: its count plus a PILE_TYPE on its own C's BELT is
+                     the count before partner_lift; the item is back in the pile for some milliseconds, then the belt
+                     drop arrives), held_drawing_ends (guard: the host's drawn.held -1 within W_PTR)
   soldier_item_lift  the client NEXTs to H (a soldier the client does not own: a read-only view); the host lifts ITEM_H
                      from H's left hand, then right-clicks: paperdoll_hides_item (the client's drawnSlots lacks its ITEM_H
                      id while held), client_draws_held_item (the client draws it under the host's pointer),
@@ -384,11 +385,13 @@ def row_partner_put(x, r):
     r.ev["landed"] = carries(c, x.ids["C"], x.pile, BELT_SLOT, x.belt)
     if r.ev["landed"] != held:
         raise Stop(f"precondition: {held} not on C's belt {x.belt} on the client ({r.ev['landed']}; cursor {cur(c)})")
-    first = r.ev["first true (s)"] = seen({"back": lambda: count(h, hc) == x.n0, "off": lambda: bpp.drawn(h).get("held") == -1}, W_PTR)
-    r.ev["host"], r.ev["hostCount"] = show(h), count(h, hc)
+    on_belt = lambda: carries(h, x.ids["C"], x.pile, BELT_SLOT, x.belt) is not None  # noqa: E731
+    first = r.ev["first true (s)"] = seen({"back": lambda: count(h, hc) + on_belt() == x.n0,
+                                           "off": lambda: bpp.drawn(h).get("held") == -1}, W_PTR)
+    r.ev["host"], r.ev["hostCount"], r.ev["hostBelt"] = show(h), count(h, hc), on_belt()
     r.cell("pile_count_back", x.lift_drop_seen and first["back"] is not None,
-           f"the host's count at {hc} {r.ev['hostCount']} (want back to {x.n0} within {W_PTR} s of the belt drop, after pile_count_drops "
-           f"{'seen' if x.lift_drop_seen else 'NOT seen'}; first {first['back']})")
+           f"the host's count at {hc} {r.ev['hostCount']}, on its C's belt {r.ev['hostBelt']} (want {x.n0} together within {W_PTR} s of the "
+           f"belt drop, after pile_count_drops {'seen' if x.lift_drop_seen else 'NOT seen'}; first {first['back']})")
     r.cell("held_drawing_ends", first["off"] is not None,
            f"the host's drawn.held {r.ev['host']['drawn']['held']} (want -1 within {W_PTR} s)")
     ends(x, r)
