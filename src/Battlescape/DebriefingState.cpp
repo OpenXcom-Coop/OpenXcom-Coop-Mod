@@ -964,7 +964,8 @@ void DebriefingState::btnOkClick(Action *)
 			{
 				_game->pushState(new PromotionsState);
 			}
-			if (!_missingItems.empty())
+			const bool baseScreens = SeparateEcon::showBaseNotification(_game, _base); // coop: Separate - only the base's owner gets its screens; a second player opens them at its own OK
+			if (baseScreens && !_missingItems.empty())
 			{
 				_game->pushState(new CannotReequipState(_missingItems, _base));
 			}
@@ -976,6 +977,7 @@ void DebriefingState::btnOkClick(Action *)
 					soldier->setCraftAndMoveEquipment(nullptr, _base, _game->getSavedGame()->getMonthsPassed() == -1);
 				}
 			}
+			if (!baseScreens) return; // coop: only the base's screens follow
 
 			// refresh! (we may have sold some prisoners in the meantime; directly from Debriefing)
 			for (const auto& pair : _containmentStateInfo)
