@@ -752,7 +752,7 @@ void connectionUDP::rememberCompleted(uint32_t seq)
 void connectionUDP::updateAckState(uint32_t completedSeq)
 {
     rememberCompleted(completedSeq);
-    _nextAckMs = 0; // force quick ACK
+    _ackDue = true;
 }
 
 void connectionUDP::handleFragNack(const WireHeader& hdr, const std::string& plain, uint64_t now)
@@ -905,7 +905,7 @@ void connectionUDP::deliverOrdered()
         rememberCompleted(_recvNext);
         _orderedReady.erase(it);
         ++_recvNext;
-        _nextAckMs = 0;
+        _ackDue = true;
     }
 }
 
@@ -948,16 +948,15 @@ void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
 
     if (hdr.flags & F_PUNCH)
     {
-        sendAuthOnly(F_PUNCH | F_ACK, _peer);
+        // The peer still looks for us: any authenticated packet tells it that it got through. Never answer
+        // with another punch, or two connected peers answer each other's punches for the whole session.
+        sendAuthOnly(F_KEEPALIVE, _peer);
         return;
     }
 
+    // Not answered: the peer gets our own keepalive, and every packet carries an ACK.
     if (hdr.flags & F_KEEPALIVE)
-    {
-        if (now >= _nextAckMs)
-            sendAckNow();
         return;
-    }
 
     if (hdr.flags & F_FRAG_NACK)
     {
@@ -1157,6 +1156,7 @@ void connectionUDP::threadMain()
     _nextPunchMs = 0;
     _nextKeepAliveMs = 0;
     _nextAckMs = 0;
+    _ackDue = false;
     _lastRxMs = nowMs();
 
     while (!_stop.load())
@@ -1172,9 +1172,12 @@ void connectionUDP::threadMain()
         deliverOrdered();
         checkReassemblyNacks(now);
 
-        if (_hasPeer && now >= _nextAckMs)
+        // Each completed message was already acknowledged on its own (sendAckFor). This general ACK repairs a
+        // lost one, so it is only owed after data arrived. While nothing arrives, the keepalive carries it.
+        if (_hasPeer && _ackDue && now >= _nextAckMs)
         {
             _nextAckMs = now + kAckIntervalMs;
+            _ackDue = false;
             sendAckNow();
         }
 
