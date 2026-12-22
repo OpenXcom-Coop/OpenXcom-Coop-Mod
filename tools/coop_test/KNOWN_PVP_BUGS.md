@@ -1,6 +1,7 @@
 # Known PvP Bugs
 
-Found while manually testing PvP campaign flows. Not yet reproduced in automated tests.
+PvP campaign bugs found in manual testing, with their state today and the tests
+that cover them. None of them is open.
 
 ## B1: No alien events spawned when host is alien (gamemode 3)
 
@@ -8,25 +9,28 @@ Found while manually testing PvP campaign flows. Not yet reproduced in automated
 activity — no flying UFOs, landed UFOs, terror missions, or alien bases. The XCOM
 player has nothing to intercept or fight.
 
-**Likely cause:** Alien mission generation is gated on the XCOM-side player's base
-radar detection or on `GeoscapeState` time advancement. In PvP with host=alien,
-the host (alien side) may not be advancing the simulation clock, or alien
-missions require a human presence (`FACTION_PLAYER` bases) that the alien host
-lacks.
+**Status:** FIXED. A PvP campaign is one world that the host runs, whichever side
+the host plays: the host starts the alien missions and creates the UFOs, and the
+XCOM player's game holds a copy of that world.
 
-**Status:** Logged, not investigated.
+**Tests:** `test_pvp_campaign_ufo_spawn.py` runs both modes past a month end. It
+never spawns a UFO itself: the host's own simulation must create one, and the
+client must hold exactly the host's UFOs. `test_pvp_host_aliens_start.py` (cells
+`month_zero_once`) checks that the host's world has alien missions from the first
+day.
 
 ## B2: No end-of-month report when host is alien (gamemode 3)
 
 **Symptoms:** Month-end rolls without showing the monthly financial/summary report
 to the XCOM player.
 
-**Likely cause:** The end-of-month report is triggered by `GeoscapeState::think()`
-when time reaches month-end. In gamemode 3, the host is the alien side and may
-not be advancing time properly, or the monthly report popup is gated on a
-condition the alien host doesn't satisfy.
+**Status:** FIXED. The host runs the month end of the one world and both players
+get the report. The XCOM player's shows the real balance, the alien player's shows
+$1,000.
 
-**Status:** Logged, not investigated.
+**Tests:** `test_pvp_host_aliens_month.py` (row `month_funds`) waits until both
+machines show the report and reads both balances. `test_pvp_campaign_month.py`
+rolls the month in both modes.
 
 ## B3: "Duplicate bases from a previous campaign" — MIS-DIAGNOSED (no cross-campaign leak)
 
@@ -69,21 +73,18 @@ every campaign), with no carry-over.
 **Status:** RESOLVED as a repro/classifier defect — no engine change was needed
 for the cross-campaign story.
 
-### Still open (separate, in-scope for a future fix): within-campaign `_coopIcon` self-mirror
+### Within-campaign `_coopIcon` self-mirror: no campaign can show it
 
-A genuinely-visible *within-campaign* duplicate exists and is NOT this bug: a
-SEPARATE-mode `_coopIcon` mirror base minted by the `coopBase`-family handlers can
-collide with a real base of the same name on the same machine. That is a distinct,
-still-open defect; the cross-campaign repro above does not exercise or fix it.
+A `_coopIcon` display copy of the partner's base could sit beside a real base of
+the same name on the same machine. Two places set the flag today, the handlers of
+the `coopBase` and `coopBase2` messages (connectionTCP.cpp). In a SHARED, SEPARATE
+or PvP campaign the join does not send these messages and both handlers return at
+once. Only a Custom Battle session still runs them, and a Custom Battle has no
+geoscape to show a copy on.
 
 ### Optional engine hardening (deferred)
 
-The coop mirror statics `playersBases` / `playersFunds` (lobby detail text) and
-`j_markers` / `onceTime` (marker sync) are reset only by the sync handshake, not
-by `resetSession()`. Clearing them in `resetSession()` (and calling
-`resetSession()` from the coop branch of `NewGameState::btnOkClick` before
-`lobbyMode=1`) would make the same-process new-campaign path pristine without a
-menu visit. This is pure belt-and-suspenders — there is no failing case, since
-these statics are display/marker state, not base-list state, and the assertion
-repro is already green without it — so it was deferred rather than adding rebuild
-risk to marker-sync statics on an already-clean teardown path.
+`playersBases` and `playersFunds` (lobby detail text) are set by the join handshake
+and are not reset by `resetSession()`. They are display values, not base-list state,
+and there is no failing case, so clearing them there is optional. The marker state
+`j_markers` and `onceTime` is cleared when a session ends.
