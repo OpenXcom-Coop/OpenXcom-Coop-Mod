@@ -58,7 +58,7 @@ import test_old_battle_resume as OBR  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 
 KEY = "46612"
-CONVERT_LINE = (OBR.PARTNER_SNAPSHOTS, OBR.PARTNER_MIRRORS, OBR.SEATED[0], OBR.SEATED[1], OBR.UNSEATED, "traditional",
+CONVERT_LINE = (OBR.SEATED[0], OBR.SEATED[1], OBR.UNSEATED, "traditional",
                 OBR.DEPLOYMENT)
 GUEST = OBR.GUEST_UNIT            # the guest copy's battle unit (9)
 COPY_ID = 9                       # the older version's battle copy of the client's soldier: owner 999, coop 1

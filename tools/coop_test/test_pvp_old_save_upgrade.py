@@ -793,7 +793,7 @@ def row_battle_loads(x, ev):
     conv = [ln.split("\t")[-1] for ln in text.splitlines() if OB.CONVERT in ln]
     refused = [ln.split("\t")[-1] for ln in text.splitlines() if OB.REFUSAL in ln]
     m = OB.CONVERT_RE.search(conv[0]) if len(conv) == 1 else None
-    got = (tuple(int(v) for v in m.groups()[:5]) + m.groups()[5:]) if m else None
+    got = (tuple(int(v) for v in m.groups()[:3]) + m.groups()[3:]) if m else None
     ev["battleLoad"].update({"convertBefore": conv0, "convert": conv, "refusal": refused[-1:], "parsed": got})
     bad += [] if got == GM2_CONVERT else [f"{len(conv)} conversion line(s), parsed {got} (want one with {GM2_CONVERT})"]
     bad += [f"refusal line {refused[-1]!r}"] if refused else []

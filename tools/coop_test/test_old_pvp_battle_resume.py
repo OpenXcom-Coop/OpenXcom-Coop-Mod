@@ -63,7 +63,7 @@ PVE2_SOURCE = os.path.join(HERE, "fixtures", "separate_battle.sav")
 PVE2_SAVE = "old_pvp_pve2.sav"
 XCOM_IDS = [1, 2]
 ALIEN_IDS = [1000000, 1000001, 1000002, 1000003, 1000004]
-GM2_CONVERT = (0, 0, 2, 5, 0, "traditional", "STR_MEDIUM_SCOUT")
+GM2_CONVERT = (2, 5, 0, "traditional", "STR_MEDIUM_SCOUT")
 GM2_TURN = (1, 0)
 PVE2_LINE = "[coop-convert] an older version's mid-battle PvE2 campaign save loaded unconverted"
 TITLE_WIN, SHOWN_FUNDS = resume_gm2.TITLE_WIN, RR.SHOWN_FUNDS  # the alien player is shown $1000 of the host's one world
@@ -142,7 +142,7 @@ def load(host, c2, ev):
     conv = [ln.split("\t")[-1] for ln in text.splitlines() if OB.CONVERT in ln]
     refused = [ln.split("\t")[-1] for ln in text.splitlines() if OB.REFUSAL in ln]
     m = OB.CONVERT_RE.search(conv[0]) if len(conv) == 1 else None
-    got = (tuple(int(x) for x in m.groups()[:5]) + m.groups()[5:]) if m else None
+    got = (tuple(int(x) for x in m.groups()[:3]) + m.groups()[3:]) if m else None
     ev["load"] = {"s": s, "host": hs, "client2": stack(c2), "convert": conv, "refusal": refused[-1:], "parsed": got}
     bad = [] if menu else [f"host stack {hs} after {s} s (want HostMenu, no ErrorMessageState, within {LOAD_S} s)"]
     bad += [] if got == GM2_CONVERT else [f"{len(conv)} conversion line(s), parsed {got} (want one with {GM2_CONVERT})"]

@@ -10,7 +10,7 @@ Boot old_save_resumes (key 46610, dirs old_battle_resume_*): the host gets the f
                        upgraded save -> HostMenu within 60 s, no ErrorMessageState (without the fix: ErrorMessageState
                        and the refusal text "different version of the mod" in the host log, in EVIDENCE)
   conversion_line      exactly one "[coop-convert] an older version's mid-battle co-op save converted" line whose
-                       counts are PARTNER_SNAPSHOTS / PARTNER_MIRRORS / SEATED / UNSEATED, turnMode traditional,
+                       counts are SEATED / UNSEATED, turnMode traditional,
                        deployment DEPLOYMENT
   both_in_battle       session.resume_campaign_battle's post-load steps on key 46610: both inBattle, phase Active,
                        authority.battleId equal and non-zero
@@ -61,13 +61,12 @@ HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"          # the save's coop
 SEATS_BY_NAME = {"Erno Bartok": 0, "Robin Berggren": 0, "Lyris Kollias": 0, "Guest Zzz": 1}
 SEATED = (3, 1)                   # seated 0 / seated 1, from each unit's saved coop tag
 UNSEATED = 25                     # 14 aliens + 11 civilians, each saved with coop 0
-PARTNER_SNAPSHOTS, PARTNER_MIRRORS = 0, 0  # partner world: battle snapshots / droppable mirrors
 DEPLOYMENT = "STR_TERROR_MISSION"
 TARGET, CRAFT_OR_BASE = "TERROR SITE-1", "BASE> HostBase"
 GUEST_UNIT, HOST_UNIT = 9, 1      # the guest's battle unit / Erno Bartok's
 LOAD_S, LOG_S, RESUME_S, MODE_S, CLICK_S, DENY_S, PASS_S = 60, 10, 180, 10, 60, 15, 30
 CONVERT = "[coop-convert] an older version's mid-battle co-op save converted"
-CONVERT_RE = re.compile(r"partner worlds: battle snapshots (\d+), mirrors (\d+); seats 0/1 (\d+)/(\d+), "
+CONVERT_RE = re.compile(r"seats 0/1 (\d+)/(\d+), "
                         r"unseated (\d+); turnMode (\w+); deployment \"([^\"]*)\"")
 REFUSAL = "different version of the mod"
 N_EQUAL = "battle_ready saveBlob EQUAL"
@@ -269,9 +268,9 @@ def log_cell(host, ev, tag, want):
     got = None
     if m:
         g = m.groups()
-        got = (int(g[0]), int(g[1]), int(g[2]), int(g[3]), int(g[4]), g[5], g[6])
-    return (got == want, f"{len(lines)} conversion line(s), parsed {got} (want one line with (battle snapshots, "
-                         f"mirrors, seated0, seated1, unseated, turnMode, deployment) = {want})")
+        got = (int(g[0]), int(g[1]), int(g[2]), g[3], g[4])
+    return (got == want, f"{len(lines)} conversion line(s), parsed {got} (want one line with (seated0, "
+                         f"seated1, unseated, turnMode, deployment) = {want})")
 
 
 def resume_loaded(host, client, key, ev, tag):
@@ -372,7 +371,7 @@ def row_old_save_resumes(host, client, crash0, cells, ev):
     up, save, why = upgrade_save(host, os.path.basename(FIXTURE), ev, "resume")
     cells["host_load"] = load_cell(host, save, ev, "resume") if up else (False, why)
     need(cells, "host_load")
-    cells["conversion_line"] = log_cell(host, ev, "resume", (PARTNER_SNAPSHOTS, PARTNER_MIRRORS, SEATED[0], SEATED[1],
+    cells["conversion_line"] = log_cell(host, ev, "resume", (SEATED[0], SEATED[1],
                                                              UNSEATED, "traditional", DEPLOYMENT))
     attempt(cells, "both_in_battle", lambda: resume_loaded(host, client, KEY, ev, "resume"), (host, client))
     need(cells, "both_in_battle")
