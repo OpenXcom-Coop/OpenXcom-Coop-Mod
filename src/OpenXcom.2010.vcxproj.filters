@@ -1083,6 +1083,72 @@
     <ClCompile Include="Menu\ModConfirmExtendedState.cpp">
       <Filter>Menu</Filter>
     </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\addr.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\agent.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\base64.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_mux.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_poll.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_thread.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\const_time.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\crc32.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\hash.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\hmac.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\ice.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\juice.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\log.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\random.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\server.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\stun.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\tcp.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\timestamp.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\turn.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\udp.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\win_compat.c">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClCompile>
     <ClCompile Include="..\libs\miniz\miniz.c" />
     <ClCompile Include="Basescape\GlobalManufactureState.cpp">
       <Filter>Basescape</Filter>
@@ -2499,6 +2565,81 @@
     <ClInclude Include="Menu\ModConfirmExtendedState.h">
       <Filter>Menu</Filter>
     </ClInclude>
+    <ClInclude Include="..\libs\libjuice\include\juice\juice.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\addr.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\agent.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\base64.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\conn.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\conn_mux.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\conn_poll.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\conn_thread.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\const_time.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\crc32.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\hash.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\hmac.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\ice.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\log.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\picohash.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\random.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\server.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\socket.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\stun.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\tcp.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\thread.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\timestamp.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\turn.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\udp.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
+    <ClInclude Include="..\libs\libjuice\src\win_compat.h">
+      <Filter>CoopMod\libjuice</Filter>
+    </ClInclude>
     <ClInclude Include="..\libs\miniz\miniz.h" />
     <ClInclude Include="Basescape\GlobalManufactureState.h">
       <Filter>Basescape</Filter>
@@ -3064,6 +3205,9 @@
     </Filter>
     <Filter Include="CoopMod">
       <UniqueIdentifier>{b0c71ac9-bbfe-407f-ad22-69039e71e471}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="CoopMod\libjuice">
+      <UniqueIdentifier>{7c5a4d0e-3b1f-4f6e-9a57-2d8e61b0c4f3}</UniqueIdentifier>
     </Filter>
     <Filter Include="CoopMod\clipboard">
       <UniqueIdentifier>{72e954b9-16a8-46de-896d-1f537b9f2f20}</UniqueIdentifier>

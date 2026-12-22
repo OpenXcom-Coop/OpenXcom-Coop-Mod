@@ -90,7 +90,10 @@
   <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Label="UserMacros">
+    <JuiceIncludes>$(ProjectDir)..\libs\libjuice\include;$(ProjectDir)..\libs\libjuice\include\juice;$(ProjectDir)..\libs\libjuice\src</JuiceIncludes>
+    <JuiceDefinitions>JUICE_STATIC;NO_SERVER;USE_NETTLE=0;RELEASE=1;WIN32_LEAN_AND_MEAN;NOMINMAX;_CRT_SECURE_NO_WARNINGS</JuiceDefinitions>
+  </PropertyGroup>
   <PropertyGroup>
     <_ProjectFileVersion>10.0.30319.1</_ProjectFileVersion>
     <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">$(ProjectDir)..\bin\$(Platform)\$(Configuration)\</OutDir>
@@ -386,6 +389,116 @@
     <ClCompile Include="..\deps\src\jsoncpp\json_reader.cpp" />
     <ClCompile Include="..\deps\src\jsoncpp\json_value.cpp" />
     <ClCompile Include="..\deps\src\jsoncpp\json_writer.cpp" />
+    <ClCompile Include="..\libs\libjuice\src\addr.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\agent.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\base64.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_mux.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_poll.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\conn_thread.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\const_time.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\crc32.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\hash.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\hmac.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\ice.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\juice.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\log.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\random.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\server.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\stun.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\tcp.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\timestamp.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\turn.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\udp.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\libs\libjuice\src\win_compat.c">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuiceDefinitions);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(IntDir)libjuice\</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="..\libs\miniz\miniz.c" />
     <ClCompile Include="..\libs\rapidyaml\c4\base64.cpp" />
     <ClCompile Include="..\libs\rapidyaml\c4\char_traits.cpp" />
@@ -858,6 +971,31 @@
     <ClInclude Include="CoopMod\connectionUDP\connection_udp_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_config.h" />
+    <ClInclude Include="..\libs\libjuice\include\juice\juice.h" />
+    <ClInclude Include="..\libs\libjuice\src\addr.h" />
+    <ClInclude Include="..\libs\libjuice\src\agent.h" />
+    <ClInclude Include="..\libs\libjuice\src\base64.h" />
+    <ClInclude Include="..\libs\libjuice\src\conn.h" />
+    <ClInclude Include="..\libs\libjuice\src\conn_mux.h" />
+    <ClInclude Include="..\libs\libjuice\src\conn_poll.h" />
+    <ClInclude Include="..\libs\libjuice\src\conn_thread.h" />
+    <ClInclude Include="..\libs\libjuice\src\const_time.h" />
+    <ClInclude Include="..\libs\libjuice\src\crc32.h" />
+    <ClInclude Include="..\libs\libjuice\src\hash.h" />
+    <ClInclude Include="..\libs\libjuice\src\hmac.h" />
+    <ClInclude Include="..\libs\libjuice\src\ice.h" />
+    <ClInclude Include="..\libs\libjuice\src\log.h" />
+    <ClInclude Include="..\libs\libjuice\src\picohash.h" />
+    <ClInclude Include="..\libs\libjuice\src\random.h" />
+    <ClInclude Include="..\libs\libjuice\src\server.h" />
+    <ClInclude Include="..\libs\libjuice\src\socket.h" />
+    <ClInclude Include="..\libs\libjuice\src\stun.h" />
+    <ClInclude Include="..\libs\libjuice\src\tcp.h" />
+    <ClInclude Include="..\libs\libjuice\src\thread.h" />
+    <ClInclude Include="..\libs\libjuice\src\timestamp.h" />
+    <ClInclude Include="..\libs\libjuice\src\turn.h" />
+    <ClInclude Include="..\libs\libjuice\src\udp.h" />
+    <ClInclude Include="..\libs\libjuice\src\win_compat.h" />
     <ClInclude Include="..\libs\miniz\miniz.h" />
     <ClInclude Include="..\libs\rapidyaml\c4\allocator.hpp" />
     <ClInclude Include="..\libs\rapidyaml\c4\base64.hpp" />

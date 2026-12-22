@@ -241,5 +241,9 @@ if ( NOT WIN32 OR NOT CPACK_GENERATOR STREQUAL "7Z" ) # FIXME: that's to exclude
     DESTINATION "${CMAKE_INSTALL_FULL_DATAROOTDIR}/icons/hicolor/scalable/apps")
 endif ()
 
+# libjuice finds the network path between two players
+find_package ( Threads REQUIRED )
+add_subdirectory ( libs/libjuice )
+
 add_subdirectory ( docs )
 add_subdirectory ( src )
