@@ -6,10 +6,10 @@ crewless lost craft (and the Statistics screen's crafts-lost-in-dogfights count,
 C0 + 1, the replica equal), soldier_effect_6 crewed lost craft, soldier_effect_7 the client leaves and rejoins (last):
 the world it loads carries the host's craftLostDogfight.
 Test commands go to the client first. roll = an exact one-day recipe (guard: host day + 1, month unchanged). window =
-both probes every 0.25 s for 3 s; the replica cells read the FIRST sample with the client's requests == R0. hold (the
+both probes every 0.25 s for 3 s; the replica cells read the LAST sample with the client's requests == R0. hold (the
 lost-craft rows) = host SoldiersState the moment its craft is gone; release = close_screens. clean = wait_resync_clear,
 drain client then host, 4 s after the window / release: requests == R0 through it is a verdict when the replica matched
-at the first sample, else recorded (a repair restream without the fix, never a verdict). Without the fix
+at that sample, else recorded (a repair restream without the fix, never a verdict). Without the fix
 soldier_effect_1..7 fail on the replica's cells. "guard:" = guard (a miss prints one
 CAPTURE). EVIDENCE then PASS / FAIL per row; every row runs after a failure; there is no skip path; exit 0 only if all
 pass, else 2.
@@ -147,7 +147,8 @@ def roll(r, x, tag):  # the exact one-day roll: host set_geo_day {today, 23}; sk
     r.need(tag, days == 1 and d2["host"][1] == d1["host"][1] and not sk.get("timed_out"), r.ev[tag])
 
 
-# both probes every 0.25 s for 3 s; the replica cells read the FIRST sample (client requests == R0)
+# both probes every 0.25 s for 3 s; the replica cells read the LAST sample before any client request: on a busy machine the
+# host's message can arrive after the first sample, and a sample after a request could show a repair instead
 def window(r, x, st, read):
     samples, t0 = [], time.time()
     while True:
@@ -162,7 +163,7 @@ def window(r, x, st, read):
             print(f"PROBE {r.rid} {tag} t={s['t']} {n}: {json.dumps(s[n], sort_keys=True, default=str)}", flush=True)
     r.ev["window [t, client requests]"] = [[s["t"], s["req"]] for s in samples]
     r.need("requestsFirst", samples[0]["req"] == st["r0"], f"client requests {samples[0]['req']} at the first sample, R0 {st['r0']}")
-    return samples[0], samples[-1]
+    return [s for s in samples if s["req"] == st["r0"]][-1], samples[-1]
 
 
 def stage_recovery(r, x, sid, days):  # set_soldier_recovery client then host; both probes read it back (guard)
@@ -210,8 +211,8 @@ def row_1(r, x, st):  # a healed one-day wound (stock)
     show(r, "baseline", lambda gc: recs(fx(gc, [3])), x)
     st["r0"] = rs(c)["requests"]
     roll(r, x, "roll")
-    first, _end = window(r, x, st, lambda gc: recs(fx(gc, [3])))
-    hf, cf = first["host"][3], first["client"][3]
+    seen, _end = window(r, x, st, lambda gc: recs(fx(gc, [3])))
+    hf, cf = seen["host"][3], seen["client"][3]
     r.ev["id 3 [recovery, recoveryExact, daysToHeal] host / client"] = [[hf[k], cf[k]] for k in ("recovery", "recoveryExact", "daysToHeal")]
     r.need("hostHealed", hf["recoveryExact"] == 0 and hf["daysToHeal"] == 0, hf)
     st["matched"] = r.cell("recovery", [cf["recoveryExact"], cf["daysToHeal"]] == [0, 0],
@@ -233,8 +234,8 @@ def row_2(r, x, st):  # sick-bay fraction (mod)
     show(r, "baseline", lambda gc: recs(fx(gc, [4])), x)
     st["r0"] = rs(c)["requests"]
     roll(r, x, "roll")
-    first, _end = window(r, x, st, lambda gc: recs(fx(gc, [4])))
-    hf, cf = first["host"][4], first["client"][4]
+    seen, _end = window(r, x, st, lambda gc: recs(fx(gc, [4])))
+    hf, cf = seen["host"][4], seen["client"][4]
     ex = lambda s: [round(s["recoveryExact"], 4), s["daysToHeal"]]  # noqa: E731
     r.ev["id 4 [recoveryExact, daysToHeal] host / client"] = [ex(hf), ex(cf)]
     r.need("hostFraction", ex(hf) == [1.5, 1], hf)
@@ -252,8 +253,8 @@ def row_3(r, x, st):  # the daily pilot list reset (mod)
     show(r, "baseline", lambda gc: recs(fx(gc, [7])), x)
     st["r0"] = rs(c)["requests"]
     roll(r, x, "roll")
-    first, _end = window(r, x, st, lambda gc: recs(fx(gc, [7])))
-    hx, cx = first["host"][7]["dogfightXp"], first["client"][7]["dogfightXp"]
+    seen, _end = window(r, x, st, lambda gc: recs(fx(gc, [7])))
+    hx, cx = seen["host"][7]["dogfightXp"], seen["client"][7]["dogfightXp"]
     r.ev["id 7 dogfightXp host / client"] = [hx, cx]
     r.need("hostReset", hx == XP0, hx)
     st["matched"] = r.cell("dogfightXp", cx == hx, "the replica keeps yesterday's pilot experience" if cx == XP_STAGED else f"client {cx}")
@@ -302,8 +303,8 @@ def row_4(r, x, st):  # pilot experience (mod): the test_shared_dogfight_dest cr
             time.sleep(0.2)
     r.ev["crash [s, aggressive iterations]"] = [round(time.time() - t2, 1), n]
     r.need("crash", crashed, ufo(h, uid))
-    first, _end = window(r, x, st, lambda gc: recs(fx(gc, [1])))     # speed 0, right after the crash
-    hf, cf = first["host"][1], first["client"][1]
+    seen, _end = window(r, x, st, lambda gc: recs(fx(gc, [1])))     # speed 0, right after the crash
+    hf, cf = seen["host"][1], seen["client"][1]
     r.ev["id 1 [firing, reactions, bravery] + dogfightXp: baseline host, host, baseline client, client"] = [
         [key(s), s["dogfightXp"]] for s in (s0["host"], hf, s0["client"], cf)]
     r.need("hostAward", [a - b for a, b in zip(key(hf), key(s0["host"]))] == [1, 1, 10]
@@ -344,11 +345,11 @@ def row_5(r, x, st):  # a crewless craft lost (stock)
     r.need("lostDogfightStart", isinstance(n0["host"], int) and n0["host"] == n0["client"], n0)
     st["r0"] = rs(c)["requests"]
     lose(r, x, st, 2, INT)
-    first, end = window(r, x, st, lost_craft_read)
+    seen, end = window(r, x, st, lost_craft_read)
     n1 = {gc.name: lost_df(gc) for gc in (h, c)}
     release(r, x, st)
-    kept, kept_end = has(first["client"]["crafts"], 2, INT), has(end["client"]["crafts"], 2, INT)
-    r.ev["INTERCEPTOR-2 listed: host first, client first, client end"] = [has(first["host"]["crafts"], 2, INT), kept, kept_end]
+    kept, kept_end = has(seen["client"]["crafts"], 2, INT), has(end["client"]["crafts"], 2, INT)
+    r.ev["INTERCEPTOR-2 listed: host, client, client end"] = [has(seen["host"]["crafts"], 2, INT), kept, kept_end]
     r.ev["craftLostDogfight [before, after the window] host / client"] = [[n0[n], n1[n]] for n in ("host", "client")]
     c1 = r.cell("craft", not kept, f"a lost craft stays on the replica (still listed at the window's end: {kept_end})")
     r.need("hostLostDogfight", n1["host"] == n0["host"] + 1, n1)
@@ -371,15 +372,15 @@ def row_6(r, x, st):  # a crewed craft lost: evacuation and a pilot killed
     want = [[i, HOURS] for i in crew["host"] if i != 5]
     st["r0"] = rs(c)["requests"]
     lose(r, x, st, 1, SKY)
-    first, end = window(r, x, st, lost_craft_read)
+    seen, end = window(r, x, st, lost_craft_read)
     release(r, x, st)
-    hp, cp = first["host"], first["client"]
+    hp, cp = seen["host"], seen["client"]
     where = lambda p: {s[0]: s[1] for s in p["tp"]["soldiers"]}  # noqa: E731
     hw, cw = where(hp), where(cp)
-    r.ev["first sample [SKYRANGER-1 listed, id 5 where, soldier transfers] host / client"] = [
+    r.ev["seen sample [SKYRANGER-1 listed, id 5 where, soldier transfers] host / client"] = [
         [has(p["crafts"], 1, SKY), w.get(5), p["tp"]["transfers"]] for p, w in ((hp, hw), (cp, cw))]
     r.need("hostOutcome", not has(hp["crafts"], 1, SKY) and hw.get(5) == "dead" and hp["tp"]["transfers"] == want,
-           {"want transfers": want, "host": r.ev["first sample [SKYRANGER-1 listed, id 5 where, soldier transfers] host / client"][0]})
+           {"want transfers": want, "host": r.ev["seen sample [SKYRANGER-1 listed, id 5 where, soldier transfers] host / client"][0]})
     sky = has(cp["crafts"], 1, SKY)
     c1 = r.cell("craft", not sky, "the lost craft and its crew stay on the replica: SKYRANGER-1 still listed")
     c2 = r.cell("crew", cp["tp"]["transfers"] == hp["tp"]["transfers"] and all(cw.get(i) == hw.get(i) for i in crew["host"]),
@@ -410,7 +411,8 @@ def row_7(r, x, st):  # the client leaves to the main menu and rejoins: the worl
     def resume_shown():
         for gc in (h, c):
             if session.has_state(gc, "Profile"):      # the Profile popups a join pushes
-                gc.cmd({"cmd": "profile_ok"})
+                # top: a press while the world loads would close the LoadGameState over the client's Profile
+                gc.cmd({"cmd": "profile_ok", "top": True})
         d = host_dialog(h)
         return d["code"] == RECONNECT and d["backVisible"] is True
     shown = wait_until(resume_shown, 120, 0.2)

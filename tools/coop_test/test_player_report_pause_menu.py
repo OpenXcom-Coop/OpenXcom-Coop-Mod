@@ -8,7 +8,8 @@ Boots, rows and cells:
   geo     solo campaign on the geoscape, clock at its slowest (user dir player_report_pause_geo); the menu opened by a
           click on the geoscape's OPTIONS
     GEO    GEO-layout    window 216x184 at (20, 8); eight 180x16 buttons 18 pixels apart, 18 in from the window's left
-                         edge, top to bottom LOAD GAME, SAVE GAME, ABANDON GAME, GAME OPTIONS, CO-OP, REPORT BUG,
+                         edge, top to bottom LOAD GAME, SAVE GAME, ABANDON GAME, GAME OPTIONS, HOTSEAT (a solo campaign's
+                         CO-OP button; CO-OP over a battle), REPORT BUG,
                          REQUEST FEATURE, CANCEL, all inside the 5-pixel frame; the version line and the title inside
                          the frame above the first button, one above the other
            GEO-buttons   REPORT BUG and REQUEST FEATURE visible and shown, icons "bug" and "lightbulb"
@@ -170,6 +171,8 @@ def layout(m, origin):
     wx, wy, ww, wh = (w.get(k) for k in ("x", "y", "w", "h"))
     caps = [b.get("text") for b in bs]
     want = [SAA if (c == ABANDON and SAA in caps) else c for c in ORDER]
+    if origin == "geo":
+        want = ["HOTSEAT" if c == "CO-OP" else c for c in want]  # a solo campaign's geoscape offers only hotseat
     seen = {"window": [wx, wy, ww, wh], "captions": caps,
             "rects": [[b.get(k) for k in ("x", "y", "w", "h")] for b in bs]}
     ok = (wx, wy, ww, wh) == (WINDOW_X[origin], WINDOW_Y, WINDOW_W, WINDOW_H) and caps == want
@@ -363,7 +366,7 @@ def row_geo(ctx, results):
         ok, seen = layout(m, "geo")
         r.cell("GEO-layout", "window %dx%d at (%d, %d); eight %dx%d buttons %d apart in order %s inside the frame; "
                "version line and title above them" % (WINDOW_W, WINDOW_H, WINDOW_X["geo"], WINDOW_Y, BUTTON_W, BUTTON_H,
-                                                       PITCH, ORDER), ok, seen)
+                                                       PITCH, ["HOTSEAT" if c == "CO-OP" else c for c in ORDER]), ok, seen)
         r.cell("GEO-buttons", "%s and %s visible and shown, icons bug and lightbulb" % (BUG, FEATURE), buttons_ok(m),
                icons_ev(m))
         r.cell("GEO-icons", "each icon box 4 in from the left, centred; pixels = its mask; the label holds its colour",

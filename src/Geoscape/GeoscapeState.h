@@ -33,6 +33,7 @@ class Surface;
 class Globe;
 class GeoscapeEvent;
 class TextButton;
+class SavedGame;
 class InteractiveSurface;
 class Text;
 class CoopPlayerText;
@@ -79,6 +80,20 @@ private:
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
 	// client's "time" heartbeat asks the host to hold the shared clock while it is set (see think()).
 	bool _coopPopupHold = false;
+	// coop: what coopSnapshotsDue() saw when it last said yes, and when.
+	struct CoopSnapshotMark
+	{
+		const SavedGame *save = nullptr;
+		int64_t clock = 0;
+		const TextButton *speed = nullptr;
+		bool popups = false, popupHold = false, dogfight = false;
+		Uint32 at = 0;
+	};
+	CoopSnapshotMark _coopSnapshotMark;
+	/// coop: is a dogfight window open (not minimized) on this machine?
+	bool coopDogfightOpen() const;
+	/// coop: does the partner need this pass's geoscape snapshots?
+	bool coopSnapshotsDue();
 	Text *_txtDebug;
 	ComboBox *_cbxRegion, *_cbxZone, *_cbxArea, *_cbxCountry;
 	Text *_txtSlacking;

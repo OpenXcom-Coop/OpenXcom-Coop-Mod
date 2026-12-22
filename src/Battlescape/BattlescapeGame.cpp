@@ -262,6 +262,10 @@ int BattlescapeGame::think()
 				}
 				return ret;
 			}
+			if (coopHotseatAwaitsPlayer2(_save))
+			{
+				return ret; // coop: hotseat - the aliens' side waits for the hand-over to player 2, no AI
+			}
 			auto sideBackup = _save->getSide();
 			_save->resetUnitHitStates();
 			if (!_debugPlay)

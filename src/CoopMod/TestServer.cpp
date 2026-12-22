@@ -609,31 +609,43 @@ void TestServer::ioThread(int port)
 	}
 	// Ephemeral control socket (OXC_TEST_PORT=0): ask the OS for a free port now
 	// that winsock is up, then bind SDL_net on that concrete port so we know it.
-	if (port == 0)
+	// The probed port can be gone by the time it is opened, so an ephemeral
+	// request probes again; each failed port is logged to look its holder up by.
+	const bool ephemeral = (port == 0);
+	const int maxTries = ephemeral ? 5 : 1;
+	TCPsocket listening = nullptr;
+	for (int attempt = 1; !listening && attempt <= maxTries; ++attempt)
 	{
-		port = probeEphemeralPort(SOCK_STREAM);
-		if (port <= 0)
+		if (ephemeral)
+		{
+			port = probeEphemeralPort(SOCK_STREAM);
+			if (port <= 0)
+			{
+				logPortFileCleanup(portFilePath, cleanupStamp, cleanupRc, cleanupErrno, cleanupNativeError);
+				Log(LOG_ERROR) << "[testserver] could not probe an ephemeral port";
+				SDLNet_Quit();
+				return;
+			}
+		}
+		IPaddress ip;
+		// NULL host = listen (SDL_net semantics; a concrete address would mean
+		// an outbound connect). Test-only server, gated by OXC_TEST_PORT.
+		if (SDLNet_ResolveHost(&ip, nullptr, (Uint16)port) != 0)
 		{
 			logPortFileCleanup(portFilePath, cleanupStamp, cleanupRc, cleanupErrno, cleanupNativeError);
-			Log(LOG_ERROR) << "[testserver] could not probe an ephemeral port";
-			SDLNet_Quit();
+			Log(LOG_ERROR) << "[testserver] resolve failed: " << SDLNet_GetError();
 			return;
 		}
+		listening = SDLNet_TCP_Open(&ip);
+		if (!listening)
+		{
+			Log(LOG_ERROR) << "[testserver] open failed on port " << port
+				<< " (try " << attempt << " of " << maxTries << "): " << SDLNet_GetError();
+		}
 	}
-	IPaddress ip;
-	// NULL host = listen (SDL_net semantics; a concrete address would mean
-	// an outbound connect). Test-only server, gated by OXC_TEST_PORT.
-	if (SDLNet_ResolveHost(&ip, nullptr, (Uint16)port) != 0)
-	{
-		logPortFileCleanup(portFilePath, cleanupStamp, cleanupRc, cleanupErrno, cleanupNativeError);
-		Log(LOG_ERROR) << "[testserver] resolve failed: " << SDLNet_GetError();
-		return;
-	}
-	TCPsocket listening = SDLNet_TCP_Open(&ip);
 	if (!listening)
 	{
 		logPortFileCleanup(portFilePath, cleanupStamp, cleanupRc, cleanupErrno, cleanupNativeError);
-		Log(LOG_ERROR) << "[testserver] open failed: " << SDLNet_GetError();
 		return;
 	}
 	SDLNet_SocketSet set = SDLNet_AllocSocketSet(2);
@@ -1131,9 +1143,8 @@ void TestServer::pump()
 
 /**
  * The rule name a pending Transfer carries, for the geo_state dump. Items
- * and crafts name their rule; a soldier transfer names its RuleSoldier type (the
- * key SharedEcon's transferArrivedApply matches on); scientists/engineers are
- * anonymous headcount and have none.
+ * and crafts name their rule; a soldier transfer names its RuleSoldier type;
+ * scientists/engineers are anonymous headcount and have none.
  */
 static std::string transferRuleName(Transfer* t)
 {
@@ -14744,18 +14755,7 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 					transfer->advance(target);
 					advanced++;
 				}
-				Json::Value d;
-				d["type"] = transfer->getType();
-				if (transfer->getType() == TRANSFER_ITEM && transfer->getItems())
-					d["rule"] = transfer->getItems()->getType();
-				else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
-					d["rule"] = transfer->getCraft()->getRules()->getType();
-				else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
-					d["rule"] = transfer->getSoldier()->getRules()->getType();
-				else
-					d["rule"] = "";
-				d["qty"] = transfer->getQuantity();
-				arrived.append(d);
+				arrived.append(SharedEcon::arrivedTransfer(transfer));
 			}
 			SharedEcon::hostTransferArrived(
 				_game, SharedEcon::baseIndex(_game, target), arrived);

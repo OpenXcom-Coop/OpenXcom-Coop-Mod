@@ -14,9 +14,13 @@ Rows and cells (one EVIDENCE line per row, one PASS/FAIL line per cell, then the
 failure; a row whose precondition failed FAILs its cells "blocked: <reason>"):
   common: turns-common, 0 new crash files (this harness slot's crash folder); battle_state.coopSession false.
   setup: setup-armed (hotseat true at the battlescape, turn 1, side 0), setup-real (faction == originalFaction for
-      every unit; >= 3 live aliens, 0 civilians).
+      every unit; >= 3 live aliens, 0 civilians), setup-pause (the battle's pause menu - open_pause_coop: a PauseState
+      and its button's click - reads HOTSEAT, not CO-OP, and the window it opens is titled HOTSEAT and shows only the
+      "Active" note and CANCEL: nothing to host; saved as hotseat-window-newbattle.png in the user dir).
   first_handover: the hand-over to player 2: S_WALK's real-UI walk to S_DEST, END TURN, the "Side: Aliens" screen
-      (FX_STASH = X-COM's map, every alien's x/y/z/direction/tu), close it, settle (<= 10 s, isBusy false, no
+      (FX_STASH = X-COM's map, every alien's x/y/z/direction/tu), close it with a real SPACE key press (a key
+      or click closes the screen in the frame before BattlescapeState::init() hands the battle over, so without the fix
+      the AI moves an alien there; the test server's close_nextturn does not reach that frame), settle (<= 10 s, isBusy false, no
       NextTurnState). first_handover-side, -swap, -noai, -select, -ai, -fog, -shown, -hidden. A settle that times out
       FAILs every first_handover cell "not settled" (no vacuous pass).
   alien_orders: player 2 commands an alien: A's real-UI walk to A_DEST, a primed fuse-0 grenade dropped on G_TILE.
@@ -54,11 +58,11 @@ S_WALK, S_HOME, S_DIR, S_DEST = 1, (24, 19, 0), 4, (24, 18, 0)
 A, A_DEST, G_TILE = 1000004, (16, 36, 0), (20, 0, 0)
 LABEL, UDIR = 49111, "hotseat_turns"
 
-SDLK_HOME, SDLK_TAB = 278, 9
+SDLK_HOME, SDLK_TAB, SDLK_SPACE = 278, 9, 32
 STATUS_DEAD, START_POINT, END_POINT = 6, 1, 13
 CELLS = {
     "common": ["turns-common"],
-    "setup": ["setup-armed", "setup-real"],
+    "setup": ["setup-armed", "setup-real", "setup-pause"],
     "first_handover": ["first_handover-side", "first_handover-swap", "first_handover-noai", "first_handover-select",
                        "first_handover-ai", "first_handover-fog", "first_handover-shown", "first_handover-hidden"],
     "alien_orders": ["alien_orders-walk"],
@@ -306,6 +310,26 @@ def row_setup(B, ctx):
          "hotseat %r turn %r side %r" % (hs, b.get("turn"), b.get("side")))
     cell("setup-real", not mism and len(al) >= 3 and not civ,
          "mismatch %s, live aliens %d, civilians %d" % (mism, len(al), len(civ)))
+    B.gc.ok({"cmd": "open_pause_coop"})
+    top = B.top()
+    if top == "HostMenu":
+        session.wait_widget_ready(B.gc, "CANCEL")  # the popup window shows its buttons once it has opened
+    widgets = B.gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+    buttons = [w.get("text") for w in widgets if str(w.get("type", "")).endswith("::TextButton")
+               and w.get("visible") and not w.get("hidden") and w.get("text")]
+    texts = [w.get("text") for w in widgets if w.get("visible") and w.get("text")]
+    B.gc.cmd({"cmd": "screenshot", "path": os.path.join(B.gc.user_dir, "hotseat-window-newbattle.png")})
+    if top == "HostMenu":
+        B.gc.ok({"cmd": "pop_state"})
+    pause = [w.get("text") for w in B.gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+             if str(w.get("type", "")).endswith("::TextButton") and w.get("visible")]
+    if B.top() == "PauseState":
+        B.gc.ok({"cmd": "pop_state"})
+    evidence("setup_pause", top=top, buttons=buttons, texts=texts, pause=pause, after=B.top())
+    cell("setup-pause", top == "HostMenu" and buttons == ["CANCEL"] and "HOTSEAT" in texts
+         and any(str(t).startswith("Active:") for t in texts) and "HOTSEAT" in pause and "CO-OP" not in pause
+         and B.top() == "BattlescapeState",
+         "top %s, buttons %s, pause %s, after %s" % (top, buttons, pause, B.top()))
 
 
 def row_first_handover(B, ctx):
@@ -333,7 +357,7 @@ def row_first_handover(B, ctx):
                 break
     ctx["TX"] = tx
     nts_txt = B.texts()
-    B.gc.ok({"cmd": "close_nextturn"})
+    B.gc.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_SPACE})  # the real key, not close_nextturn
     settled, b, st = B.settle(10)
     us = {u["id"]: u for u in b.get("units", [])}
     p2 = B.bits() if b.get("inBattle") else ""

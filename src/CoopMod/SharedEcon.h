@@ -37,6 +37,7 @@ class Craft;
 class Ufo;
 class Target;
 class Soldier;
+class Transfer;
 class AlienBase;
 class SavedBattleGame;
 class RuleEvent;
@@ -406,8 +407,12 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
                         bool batchDone = true,
                         const std::vector<Soldier*>& soldiers = std::vector<Soldier*>());
 
+/// One transfer the host delivered, as the replica matches it: kind, rule, quantity
+/// and, for a soldier or a craft, its id.
+Json::Value arrivedTransfer(Transfer* transfer);
+
 /// Transfers delivered on the host (time1Hour): replica delivers the matching
-/// pending transfers (items/scientists/engineers/craft) and removes them.
+/// pending transfers and removes them. @a arrived holds arrivedTransfer entries.
 void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived);
 
 /// End-of-day progress on the host (time1Day): production / research progress columns (soldier recovery rides soldier_fx).
@@ -795,8 +800,13 @@ bool applyHoldOn(); // read-only, TestServer shared_stats.applyHold
 /// keeps them.
 void noteWorldStreamProgress();
 
-/// HOST: send the restream mark right after a resync restream took its snapshot
-/// (connectionTCP::sharedResyncStream). It rides the same message order as the
+/// REPLICA: its battle's result arrived, so the host's post-battle world is on its way. Until that world is adopted,
+/// verifyWorldChecksum does not compare this machine's world, which is still the one from before the result. The wait
+/// ends by itself when the stream shows no progress, so the check still repairs a world that never came.
+void awaitPostBattleWorld();
+
+/// HOST: send the restream mark right after a resync restream (connectionTCP::sharedResyncStream) or a Separate
+/// campaign's post-battle world push took its snapshot. It rides the same message order as the
 /// host's results, so the replica can tell which results the snapshot holds.
 void sendRestreamMark(Game* game);
 

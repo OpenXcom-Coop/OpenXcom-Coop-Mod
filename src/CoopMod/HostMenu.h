@@ -93,6 +93,9 @@ class HostMenu : public State
 	// _hotseatOption is its index, -1 when it is not offered.
 	TextButton *_btnStartHotseat, *_btnReactionFire;
 	Text *_hotseatTooltip;
+	// coop: a solo campaign's window says online co-op needs a new campaign, and START NEW CO-OP CAMPAIGN goes there
+	Text *_txtSoloOnline;
+	TextButton *_btnNewGame;
 	int _hotseatOption = -1;
 	TextList *_lstSaves;
 	TextEdit *_serverName, *_port, *_password;
@@ -143,11 +146,21 @@ class HostMenu : public State
 	/// Options::CoopTurnMode and its visibility in sync with the rest of the
 	/// hosting controls (hidden once a session is live).
 	void updateTurnModeButton();
-	/// coop: true over a single-player campaign's geoscape (no battle, no co-op
-	/// save, no session) - the only place the HOTSEAT MODE option is offered.
+	/// coop: true where the HOTSEAT MODE option is offered (hotseatOfferedFor()'s rule): the window then shows
+	/// only hotseat, never START HOST. Over a solo campaign's geoscape it can be armed and disarmed; over a
+	/// battle the window only shows whether it is on.
 	bool hotseatOffered() const;
+public:
+	/// coop: hotseatOffered() for any screen (PauseState names its CO-OP button HOTSEAT and opens this window
+	/// as a hotseat window): a single-player campaign, or a hotseat New Battle (armed on the New Battle screen)
+	/// over its battle. Never in a co-op save or session.
+	static bool hotseatOfferedFor(Game* game);
+private:
 	/// coop: shows the hotseat controls for the current pick and arm state.
 	void updateHotseatControls();
+	/// coop: START NEW CO-OP CAMPAIGN - ask as ABANDON GAME does, then leave the solo campaign for the main
+	/// menu's New Game dropdown.
+	void btnNewGameClick(Action* action);
 	/// coop: ENABLE HOTSEAT / DISABLE HOTSEAT.
 	void startHotseat(Action* action);
 	/// coop: ENABLE REACTION FIRE / DISABLE REACTION FIRE for hotseat battles.

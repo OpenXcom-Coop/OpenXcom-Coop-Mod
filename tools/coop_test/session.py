@@ -2867,7 +2867,8 @@ def assemble_separate_guest_squad(host, client):
     return host_base_name, cid, host_squad, guest_id
 
 
-def bring_up_separate_guest_battle(host, client, port="47900", pre_mission_start=None, pre_landing=None, staged=True):
+def bring_up_separate_guest_battle(host, client, port="47900", pre_mission_start=None, pre_landing=None, staged=True,
+                                   start_campaign=True):
     """The SEPARATE guest battle fixture: SEPARATE campaign (one world), mixed-ownership
     squad - 3 of the host's own soldiers plus a CLIENT guest seated on the host's
     craft (the client's spare soldier is renamed "Guest Zzz", the client transfers
@@ -2897,11 +2898,14 @@ def bring_up_separate_guest_battle(host, client, port="47900", pre_mission_start
     machines hold the same values as the slow path except the geoscape clock (about 3 game minutes earlier). A caller
     whose checks read the flight, the notice, the clock or the landing prompt passes staged=False (the full flight).
 
+    `start_campaign` (default True): False when the caller's own fresh new_campaign is already up.
+
     Returns (host_squad, guest_id): host_squad is the 3 host soldier ids
     (coop==0 in battle); guest_id is the soldier id of "Guest Zzz" (the same on
     both machines in one world). Callers identify the guest's battle unit by
     name."""
-    new_campaign(host, client, port=port)
+    if start_campaign:
+        new_campaign(host, client, port=port)
 
     host_base_name, cid, host_squad, guest_id = assemble_separate_guest_squad(host, client)
 

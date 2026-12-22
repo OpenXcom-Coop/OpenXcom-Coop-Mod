@@ -138,6 +138,12 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 	// COOP
 	_btnCoop->setText("CO-OP");
 	_btnCoop->onMouseClick((ActionHandler)&PauseState::btnCoopClick);
+	// coop: a solo campaign (on the geoscape and over its battles) and a hotseat New Battle are never hosted
+	// online - their HOST window offers only hotseat - so the button says so
+	if (HostMenu::hotseatOfferedFor(_game))
+	{
+		_btnCoop->setText("HOTSEAT");
+	}
 
 	// coop: the two report buttons show in every mode, turn and session role
 	_btnReportBug->setText(tr("STR_COOP_FEEDBACK_REPORT_BUG"));
@@ -300,6 +306,12 @@ void PauseState::btnSaveClick(Action *)
 // Opens COOP view
 void PauseState::btnCoopClick(Action *)
 {
+	// coop: a solo campaign or a hotseat New Battle - the HOST window as a hotseat window, nothing to host
+	if (HostMenu::hotseatOfferedFor(_game))
+	{
+		_game->pushState(new HostMenu());
+		return;
+	}
 	// A locally loaded Custom Battle follows the campaign-resume presentation:
 	// configure hosting first, keep both players in a lobby, and stream the
 	// existing tactical world only after the host presses CONTINUE BATTLE.
