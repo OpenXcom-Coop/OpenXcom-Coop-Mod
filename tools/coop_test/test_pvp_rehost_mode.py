@@ -125,7 +125,7 @@ def profile_press(host, c2, rec, t0):
     """CR.rejoin's guard: profile_ok only on a top-state Profile; client2's only once its load wait 52 is gone."""
     for gc in (host, c2):
         if top(gc) == "Profile" and (gc is host or dlg(c2).get("code") != 52):
-            rec.append([gc.name, round(time.time() - t0, 2), gc.cmd({"cmd": "profile_ok"}).get("ok")])
+            rec.append([gc.name, round(time.time() - t0, 2), gc.cmd({"cmd": "profile_ok", "top": True}).get("ok")])
 
 def bring_up(host, client, gm, ev):
     """RR.bring_up copied with KEY: mode [g, g], the side pair and (gm3) the client's real base + Skyranger are

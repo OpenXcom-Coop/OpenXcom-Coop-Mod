@@ -3992,20 +3992,7 @@ void GeoscapeState::time1Hour()
 				{
 					window = true;
 				}
-				Json::Value d;
-				d["type"] = transfer->getType();
-				if (transfer->getType() == TRANSFER_ITEM && transfer->getItems())
-					d["rule"] = transfer->getItems()->getType();
-				else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
-					d["rule"] = transfer->getCraft()->getRules()->getType();
-				else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
-					// Soldier transfers (hires + base->base moves) now arrive
-					// on replicas too; carry the rule type so the replica matches by it.
-					d["rule"] = transfer->getSoldier()->getRules()->getType();
-				else
-					d["rule"] = "";
-				d["qty"] = transfer->getQuantity();
-				arrived.append(d);
+				arrived.append(SharedEcon::arrivedTransfer(transfer));
 			}
 		}
 		SharedEcon::hostTransferArrived(_game, sharedBaseId(xbase), arrived);

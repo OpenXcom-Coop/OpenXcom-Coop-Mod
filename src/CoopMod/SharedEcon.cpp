@@ -4900,7 +4900,10 @@ void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		<< payload["transfers"].size() << " transfer(s), " << payload["crafts"].size() << " craft(s)";
 }
 
-// transfer_arrived payload: { arrived: [ {type, rule, qty} ] }.
+// transfer_arrived payload: { arrived: [ {type, rule, qty, id?} ] }, id = the soldier's or the craft's (arrivedTransfer).
+// Both machines list a base's transfers in the order they were made, but a later one can arrive first: a move from another
+// base takes hours, a hire days. A soldier and a craft are therefore matched by id. Equal stacks of one item and equal
+// groups of scientists or engineers are interchangeable, so the first one that fits is delivered.
 void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -4914,6 +4917,7 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 		int type = d.get("type", -1).asInt();
 		std::string rule = d.get("rule", "").asString();
 		int qty = d.get("qty", 0).asInt();
+		const int id = d.get("id", -1).asInt(); // -1: an older host sends no id, the first of the type is delivered
 		for (auto it = transfers.begin(); it != transfers.end(); ++it)
 		{
 			Transfer* t = *it;
@@ -4923,14 +4927,12 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 			else if (match && (type == TRANSFER_SCIENTIST || type == TRANSFER_ENGINEER))
 				match = (t->getQuantity() == qty);
 			else if (match && type == TRANSFER_CRAFT)
-				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule);
+				match = (t->getCraft() && t->getCraft()->getRules()->getType() == rule
+					&& (id < 0 || t->getCraft()->getId() == id));
 			else if (match && type == TRANSFER_SOLDIER)
-				// Hired/transferred soldiers arrive here too. Match by the
-				// soldier's rule type (rule may be "" from an older host -> FIFO
-				// falls back to the first pending soldier transfer, still correct
-				// because host and replica built them in identical order).
-				match = (t->getSoldier() && (rule.empty()
-					|| t->getSoldier()->getRules()->getType() == rule));
+				// rule may be "" from an older host
+				match = (t->getSoldier() && (id >= 0 ? t->getSoldier()->getId() == id
+					: rule.empty() || t->getSoldier()->getRules()->getType() == rule));
 			if (!match) continue;
 
 			// Force delivery: advance() delivers exactly once when hours reach 0
@@ -5099,7 +5101,7 @@ void craftLostApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 }
 
 // unassign_wounded payload: { ids: [soldier id] } (baseId = the debriefing base).
-// Host-origin at a SHARED campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
+// Host-origin at a SHARED or Separate campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
 void unassignWoundedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's vanilla loop already did it
@@ -7152,6 +7154,29 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 		p["soldiers"] = spawned;
 	}
 	submitLocalCmd(game, "prod_done", baseId, p);
+}
+
+Json::Value arrivedTransfer(Transfer* transfer)
+{
+	Json::Value d;
+	d["type"] = transfer->getType();
+	d["rule"] = "";
+	d["qty"] = transfer->getQuantity();
+	if (transfer->getType() == TRANSFER_ITEM && transfer->getItems())
+	{
+		d["rule"] = transfer->getItems()->getType();
+	}
+	else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
+	{
+		d["rule"] = transfer->getCraft()->getRules()->getType();
+		d["id"] = transfer->getCraft()->getId();
+	}
+	else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
+	{
+		d["rule"] = transfer->getSoldier()->getRules()->getType();
+		d["id"] = transfer->getSoldier()->getId();
+	}
+	return d;
 }
 
 void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived)

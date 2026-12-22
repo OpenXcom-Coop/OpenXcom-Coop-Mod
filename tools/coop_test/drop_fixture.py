@@ -159,7 +159,7 @@ def rejoin(host, gc, port, name, join_s=10.0, ack_s=30.0, at_join=None):
     def poll():
         for m in (host, gc):
             if top(m) == "Profile" and (m is host or dlg(gc).get("code") != 52):
-                c["profile_ok"].append([m.name, now(tj), q(m, {"cmd": "profile_ok"}).get("ok")])
+                c["profile_ok"].append([m.name, now(tj), q(m, {"cmd": "profile_ok", "top": True}).get("ok")])
         cp = coop(host)
         s = {"rj": stk(gc), "rjCode": dlg(gc).get("code"), "host": stk(host), "hostCode": dlg(host).get("code"),
              "resumeAck": cp.get("resumeAck"), "onConnect": cp.get("onConnect")}

@@ -376,7 +376,7 @@ def row_alien_rejoin(x, ev):
         st2 = look()
         for gc in (host, c2):
             if top(gc) == "Profile" and (gc is host or dlg(c2).get("code") != 52):
-                pok.append([gc.name, round(time.time() - t_j, 2), gc.cmd({"cmd": "profile_ok"}).get("ok")])
+                pok.append([gc.name, round(time.time() - t_j, 2), gc.cmd({"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(host)
         return "BuildNewBaseState" in st2 or (top(host) == "CoopState" and d.get("code") == 62 and d.get("backVisible") is True)
     ok, rs = wait(ready, REJOIN_S)
