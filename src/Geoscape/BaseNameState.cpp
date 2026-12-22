@@ -184,9 +184,7 @@ void BaseNameState::btnOkClick(Action *)
 
 			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
 
-			// campaign flow: ship the freshly built world to the host so its
-			// "all players placed bases" gate can open; on a resume or
-			// rejoin this also reports us loaded (stray acks with no
+			// campaign flow: on a resume or rejoin this reports us loaded (stray acks with no
 			// waiting dialog are ignored). Then hold with frozen time until
 			// the host resumes the campaign.
 			if (connectionTCP::session.lobbyMode != 0)
@@ -200,8 +198,6 @@ void BaseNameState::btnOkClick(Action *)
 					// has completed.
 					return;
 				}
-				else
-					_game->getCoopMod()->pushProgressToHostSilently();
 
 				Json::Value ack;
 				ack["state"] = "resume_ack";

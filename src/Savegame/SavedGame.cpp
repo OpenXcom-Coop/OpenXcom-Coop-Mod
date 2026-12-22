@@ -364,20 +364,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	{
 		long long blobSaveId = connectionTCP::saveID;
 		reader.tryRead("saveID", blobSaveId);
-		// coop: a "client_" key is
-		// this machine's own world (connectionTCP::pvpClientWorldKey; only a client loads one): the world the host serves at a rejoin or a resume
-		// (MAP_RESULT_LOAD_PROGRESS -> LoadGameState), the battle-entry snapshot, the guest-craft sync, a SHARED adoption. The host may serve a stored world whose saveID
-		// is older than the one it sent at the join (a resumed save's embedded world); taking
-		// it made this machine's next upload move the host's saveID back and erase the key a later rejoin looks up, and the partner got a new
-		// campaign. The id the host sent stays; with no id yet (0) the blob's is taken, as before.
-		if (key.compare(0, 7, "client_") == 0 && connectionTCP::saveID != 0)
-		{
-			if (blobSaveId != connectionTCP::saveID)
-				Log(LOG_INFO) << "[coop] own world \"" << key << "\" loaded - saveID stays " << connectionTCP::saveID
-					<< " (the blob's is " << blobSaveId << ")";
-		}
-		else
-			connectionTCP::saveID = blobSaveId;
+		connectionTCP::saveID = blobSaveId;
 	}
 	reader.tryRead("coop_gamemode", connectionTCP::_coopGamemode);
 	_worldGamemode = 0;
@@ -997,39 +984,6 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 		_separateCampaign.reconcilePlayerNames(_coopPlayers);
 		_separateCampaign.ensurePlayers(_coopPlayers);
 	}
-	// Only adversarial PvP keeps distinct player worlds. Shared and Separate
-	// campaigns always load one authoritative host world and never restore
-	// player-world blobs.
-	// Single-authority: a PvP host save embeds every client-world blob captured
-	// at save time. Restore them as the served copies (memory only - the
-	// reconnect flow streams from these), so a rolled-back save rolls every
-	// client back too. The load defines the full served set: stale host blobs
-	// from another campaign/session are dropped first, so a solo or different
-	// save never serves (or re-embeds) a foreign client world.
-	if (connectionTCP::_coopGamemode == 2 || connectionTCP::_coopGamemode == 3)
-	{
-		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-		for (auto it = connectionTCP::coopFilesHost.begin(); it != connectionTCP::coopFilesHost.end();)
-		{
-			if (it->first.compare(0, 5, "host_") == 0)
-				it = connectionTCP::coopFilesHost.erase(it);
-			else
-				++it;
-		}
-		if (reader["coopClientSaves"])
-		{
-			for (const auto& entry : reader["coopClientSaves"].children())
-			{
-				std::string key;
-				entry.tryRead("key", key);
-				if (key.empty() || !entry["blob"])
-					continue;
-				std::vector<char> blob = entry["blob"].readValBase64();
-				connectionTCP::coopFilesHost[key] = std::string(blob.begin(), blob.end());
-				Log(LOG_INFO) << "[coop-transfer] restored embedded client blob '" << key << "' (" << blob.size() << " bytes)";
-			}
-		}
-	}
 	if (connectionTCP::getServerOwner() == false)
 	{
 		reader.tryRead("no_bases", connectionTCP::no_bases);
@@ -1361,8 +1315,8 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 		coopOlderBattle = true;
 	}
 
-	// coop: an older version's mid-battle co-op save (the gate above) - convert its battle, the
-	// partner worlds this load restored and the battle mirrors (BattleAuthority.h).
+	// coop: an older version's mid-battle co-op save (the gate above) - convert its battle and
+	// the battle mirrors (BattleAuthority.h).
 	if (coopOlderBattle && _battleGame)
 	{
 		coopConvertOlderBattleSave(this, mod, reader);

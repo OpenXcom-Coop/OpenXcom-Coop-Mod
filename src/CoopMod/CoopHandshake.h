@@ -87,8 +87,7 @@ class Ufo;
  * once accumulated bytes reach the offered blobBytes, verify blobSha
  * (libsodium) BEFORE loading - a mismatch refuses {reason:"corrupt"} and
  * returns cleanly (nothing was ever loaded, so there is nothing to unwind);
- * on a match, load into a fresh SavedGame (the SavedGame::
- * loadCoopSaveFromMemory precedent at connectionTCP.cpp's writeHostMapFile()),
+ * on a match, load into a fresh SavedGame (SavedGame::loadCoopSaveFromMemory),
  * rebuild CoopIdMaps, stamp authority {hostSim:false, localSeat, phase:Active},
  * compute its own saveBlob bucket, and enter the battle: unwind the client's
  * pre-battle MENU stack to the nearest safe state (coopUnwindToSafeState() -

@@ -797,11 +797,6 @@ class connectionTCP
 	// CLIENT, SHARED - the campaign OK's last step: vanilla's forced
 	// containment / storage screens on the adopted world for whatever is still over its limit.
 	static void coopSharedForcedScreens(Game* game, DebriefingState* db);
-	// CLIENT - snapshot the live own world at a PvP campaign battle entry (true iff taken), and at the OK load it, apply each
-	// guest row's record by the owner's own id, return to the own geoscape in place and push the own world to the host (no
-	// own-world blob -> main menu).
-	bool coopOwnWorldEntrySnapshot();
-	bool coopSeparateReturn(DebriefingState* db, const char* phaseAtOk);
 	// `[Player] Name` for another seat's soldier
 	// on every co-op debrief (else the plain name); the host's page-2 name site; PromotionsState's row hook (the client's
 	// chain only, true = rows filled); CLIENT - the after-battle follow-up screens at its campaign OK.
@@ -833,7 +828,6 @@ class connectionTCP
 	static int getCoopGamemode();
 	void createCoopMenu();
 	static void sendTCPPacketStaticData2(std::string data);
-	void writeHostMapFile();
 	bool writeHostMapSaveProgressFile();
 	void writeHostMapLoadProgressFile();
 	bool inventory_battle_window = true; // Do not use inventory if another player joins a saved game
@@ -1185,9 +1179,8 @@ class connectionTCP
 	// LOAD_PROGRESS
 	bool _isLoadProgress = false;
 
-	// Transport scratch for battles, authoritative campaign-world streams and
-	// the distinct player worlds used by PvP. Shared/Separate campaign saves
-	// never persist entries from these maps.
+	// Transport scratch for battles and authoritative campaign-world streams.
+	// Shared/Separate campaign saves never persist entries from these maps.
 	// Stores coop files in a hash map instead of separate files in the host folders
 	static std::unordered_map<std::string, std::string> coopFilesHost;
 	// Stores coop files in a hash map instead of separate files in the client folders
@@ -1197,19 +1190,6 @@ class connectionTCP
 	// blob out before any long work.
 	static std::mutex coopFilesMutex;
 	static bool hasCoopFile(const std::string& key);
-	/// True when the host has any valid stored PvP world for this exact player name.
-	static bool hasPvpClientWorld(const std::string& clientName);
-	// PvP-only player-world keys, scoped by the current saveID:
-	// host_<saveID>_<clientName>.data / client_<saveID>_<hostName>.data
-	static std::string pvpHostWorldKey(const std::string& clientName);
-	static std::string pvpClientWorldKey(const std::string& hostName);
-	// Newest stored PvP world for a given client, matched by EXACT player-name
-	// field across any saveID (the host re-mints saveID on every save, so the
-	// stored key's id can lag the current one). Returns nullptr if none. Blob
-	// identity comes from the caller's roster, never from reverse-parsing keys.
-	// CALLER MUST HOLD coopFilesMutex; the returned pointer is valid only while
-	// that lock is held.
-	static const std::string* findPvpClientWorld(const std::string& clientName);
 	// Single authority: may this machine read/write local .sav files right now?
 	// Truth table: solo play -> yes; coop host -> yes; coop client -> no.
 	// Every local save/load gate and Load/Save button-visibility decision must
@@ -1355,13 +1335,6 @@ class connectionTCP
 	// soldier would vanish on both machines. Replayed once our world is back.
 	std::vector<Json::Value> _pendingIncomingGifts;
   public:
-	// Single-authority model: the HOST's .sav embeds the latest client-world
-	// blob (see SavedGame::save/load), so loading a host save atomically
-	// restores BOTH players' rosters; the client re-fetches its world from
-	// the host on reconnect. To keep the embedded blob fresh, the client
-	// silently pushes its progress to the host after every soldier gift.
-	// returns true iff it actually serialized and sent (the SEPARATE return reports `pushed`).
-	bool pushProgressToHostSilently();
 	// New SEPARATE campaign only: contribute the client's freshly placed first
 	// base to the host world once. The transient transfer is discarded after
 	// merge and is never embedded as a player-world save.
@@ -1373,8 +1346,6 @@ class connectionTCP
 	// rejoin) and a base lost in month zero are not that start.
 	bool separateLocalStartWorld = false;
 	bool separateAwaitingFirstWorld = false;
-	// Legacy multi-world PvP helper. Campaigns never call this path.
-	void syncOwnWorldGuestCraft(int coopBaseId, const std::map<std::string, std::pair<int, std::string>>& assignments);
 	// Clears session gift state (pending queues, dedup ids, away-ids)
 	// after a save load - stale in-memory state must never outlive the save
 	// that is now the authority.

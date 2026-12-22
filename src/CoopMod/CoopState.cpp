@@ -1134,8 +1134,7 @@ bool CoopState::waitSatisfied() const
 				if (base && base->isOwnedByPlayer(owner)) return true;
 			return false;
 		}
-		return connectionTCP::hasPvpClientWorld(
-			_game->getCoopMod()->getCurrentClientName());
+		return false;
 	}
 	// coop: never RESUME over a refused or mismatched rejoin / repair - admission stays closed.
 	return connectionTCP::session.resumeAck && !coopResumedOfferFailed();

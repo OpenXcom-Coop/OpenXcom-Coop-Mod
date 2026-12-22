@@ -4239,10 +4239,6 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	}
 	else if (cmd == "pvp_world_state")
 	{
-		const std::string player = req.get("player",
-			_game->getCoopMod()->getCurrentClientName()).asString();
-		resp["player"] = player;
-		resp["present"] = connectionTCP::hasPvpClientWorld(player);
 		resp["saveID"] = Json::Value::Int64(connectionTCP::saveID);
 		{
 			std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
@@ -12971,18 +12967,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// (has_coop_file reports presence only.) TEST INTROSPECTION
 		// ONLY - read-only. One in-memory coop blob in the map hasCoopFile() reads (the host's map on the host, the
-		// client's on a client): {key}, or {role} "own_world" = pvpClientWorldKey(getHostName()) (a client's own-world blob)
-		// or "host_copy_of_client" = pvpHostWorldKey(getCurrentClientName()) (the host's copy of the client's world).
+		// client's on a client): {key}.
 		// Response {ok, key, present, bytes, fnv1a64 (16 hex digits of the blob's FNV-1a 64 hash; "" when absent)}.
-		connectionTCP* coopFI = _game->getCoopMod();
 		std::string key = req.get("key", "").asString();
-		const std::string role = req.get("role", "").asString();
-		if (key.empty() && role == "own_world")
-			key = connectionTCP::pvpClientWorldKey(coopFI->getHostName());
-		else if (key.empty() && role == "host_copy_of_client")
-			key = connectionTCP::pvpHostWorldKey(coopFI->getCurrentClientName());
 		if (key.empty())
-			resp["error"] = "coop_file_info: give key or role (own_world | host_copy_of_client)";
+			resp["error"] = "coop_file_info: give key";
 		else
 		{
 			bool present = false;

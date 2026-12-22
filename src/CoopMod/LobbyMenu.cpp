@@ -738,12 +738,10 @@ void LobbyMenu::resumeCampaign()
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
 
-	// Campaign modes always serve the host's one authoritative world. PvP keeps
-	// its distinct player-world resume path below. Always take campaign_resume
+	// Campaign modes always serve the host's one authoritative world. Always take campaign_resume
 	// for Shared/Separate: the client's
 	// request_load_progress makes the host serialize the CURRENT world fresh and
 	// stream it (streamSharedWorldToClient). Never build a fresh client world.
-	std::string clientName = _game->getCoopMod()->getCurrentClientName();
 
 	// coop: the host plays the aliens on one world and this save was made before the X-COM player's first base reached it
 	// (the START autosave, or SAVE & QUIT while waiting for that base). Resume it as a new start: the X-COM player places
@@ -763,8 +761,7 @@ void LobbyMenu::resumeCampaign()
 		&& _game->getSavedGame()->getMonthsPassed() == -1)
 		connectionTCP::session.lobbyMode = 1;
 
-	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
-		|| connectionTCP::hasPvpClientWorld(clientName))
+	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		Json::Value root;
 		root["state"] = "campaign_resume";

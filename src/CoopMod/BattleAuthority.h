@@ -170,8 +170,6 @@ void coopLoadBuiltValues(const YAML::YamlNodeReader& reader, BattleUnit* unit);
 /// SHARED co-op (0 / 1) and PvP gm2 (2) are converted, a PvE2 (4) campaign save loads unconverted (its RESUME is refused);
 /// every other unstamped battle save is refused. coopConvertOlderBattleSave()
 /// runs on the HOST's menu load right after the battle block loads (@a body = the save's body document):
-///  (0) every partner world the load restored (coopFilesHost "host_" entries): its battle snapshot stripped and its mirrors
-///      of the host's soldiers dropped, as older versions' save upgrader treats a legacy partner world (SchemaStep1to2);
 ///  (1) seat tags - older versions write `coop` 0 / 1 on EVERY unit, the key this build reads as the seat tag: a unit of
 ///      another original faction is unseated, a player-side unit with a soldier keeps seat 0 / 1, any other player-side
 ///      unit is the host's;

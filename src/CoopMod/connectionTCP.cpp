@@ -2679,9 +2679,8 @@ static bool g_coopPostBattleWorldAdopted = false;
 static bool g_coopCampaignOkDeferred = false;
 // coop: a SEPARATE guest battle's live world, remembered at battle entry. While the client's live SavedGame is
 // still this pointer (the battle, then the debrief window after the battle is dropped), the per-tick background tasks
-// must not run on it - they would upload the host's world as the client blob.
-// Identity, self-clearing: a guard read that sees a different live pointer clears it. Set at the battle
-// entry, cleared at the return's setSavedGame(own). Main thread only.
+// must not run on it.
+// Identity, self-clearing: a guard read that sees a different live pointer clears it. Set at the battle entry. Main thread only.
 static SavedGame* g_coopSepBattleWorld = nullptr;
 
 namespace CoopPump
@@ -3417,17 +3416,7 @@ static Json::Value battleEndZeros()
 	r["okDeferred"] = 0;              // client: 1 once an OK pressed before the adoption was deferred
 	// the SEPARATE campaign
 	// return's keys - zeros here, filled in later (record only, never read by game logic).
-	Json::Value sepReturn(Json::objectValue);
-	sepReturn["ownLoaded"] = 0;       // client: 1 once its own-world blob loaded at the return
-	sepReturn["guestsApplied"] = 0;   // client: guest rows whose record was applied to the own soldier by origin id
-	sepReturn["guestsMissing"] = 0;   // client: guest rows with no matching own soldier
-	sepReturn["pushed"] = 0;          // client: 1 once pushProgressToHostSilently ran after the return
-	// SEPARATE deaths + diary keys - zeros here, filled in later.
-	sepReturn["deadApplied"] = 0;     // client: dead guest rows applied to the owner's world
-	sepReturn["missionCopied"] = 0;   // client: 1 once this mission's statistics were copied into the owner's world
-	r["sepReturn"] = sepReturn;
 	r["sepGuardSkips"] = 0;           // client: background-task calls skipped while the live world was the battle world
-	r["sepSnapshot"] = 0;             // client: 1 once the battle-entry own-world snapshot was taken, after initBattleAuthority
 	r["memorialRemoved"] = 0;         // host: dead-guest memorial copies removed at its OK (coopRemoveGuestMemorialCopies)
 	// Zero here, filled in later (record only).
 	r["chain"] = Json::Value(Json::arrayValue); // client: the follow-up states its campaign OK pushed, class names bottom to top
@@ -8218,8 +8207,8 @@ void coopTagGuestVehicleUnit(const Vehicle* v, BattleUnit* unit)
 // the client's world; no lasting gift). coopGuestTanksScan() (coopHostBattleEnd, a real end)
 // lists the battle's partner tanks; coopGuestTankRecovered() is DebriefingState's tank credit (vanilla's own recovery
 // decision): a partner tank vanilla would put into the host's stores is marked survived and NOT credited
-// (nor its ammo); coopDebriefHostSend's guestTanks rows tell the partner which of its tanks were lost, and
-// coopSeparateReturn removes those from its own world. A gift never changes where a tank goes home. =====
+// (nor its ammo); coopDebriefHostSend's guestTanks rows tell the partner which of its tanks were lost.
+// A gift never changes where a tank goes home. =====
 namespace
 {
 	struct CoopGuestTankRow
@@ -9061,65 +9050,6 @@ void coopConvertOlderBattleSave(SavedGame* save, Mod* mod, const YAML::YamlNodeR
 		return;
 	}
 
-	// (0) the partner worlds
-	int partnerBattles = 0, partnerMirrors = 0;
-	{
-		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-		for (auto& kv : connectionTCP::coopFilesHost)
-		{
-			if (kv.first.compare(0, 5, "host_") != 0 || kv.second.empty())
-				continue;
-			try
-			{
-				SaveUpgrade::SaveWorld world;
-				world.ingestStream(kv.second);
-				ryml::NodeRef worldHeader = world.header();
-				ryml::NodeRef worldBody = world.body();
-				bool changed = false;
-				if (SaveUpgrade::yamlutil::hasKey(worldBody, ryml::to_csubstr("battleGame")))
-				{
-					SaveUpgrade::yamlutil::removeKey(worldBody, ryml::to_csubstr("battleGame"));
-					for (const char* key : { "mission", "target", "craftOrBase", "turn" })
-						SaveUpgrade::yamlutil::removeKey(worldHeader, ryml::to_csubstr(key));
-					partnerBattles++;
-					changed = true;
-				}
-				ryml::NodeRef bases = worldBody.find_child(ryml::to_csubstr("bases"));
-				if (!bases.invalid() && bases.is_seq())
-				{
-					for (ryml::NodeRef base : bases.children())
-					{
-						if (!base.is_map())
-							continue;
-						ryml::NodeRef soldiers = base.find_child(ryml::to_csubstr("soldiers"));
-						if (soldiers.invalid() || !soldiers.is_seq())
-							continue;
-						std::vector<size_t> mirrors;
-						for (ryml::NodeRef soldier : soldiers.children())
-						{
-							if (!soldier.is_map() || SaveUpgrade::yamlutil::getInt(soldier, ryml::to_csubstr("coop"), 0) == 0)
-								continue;
-							const bool durableGuest = SaveUpgrade::yamlutil::getInt(soldier, ryml::to_csubstr("ownerplayerid"), 999) != 999
-								&& SaveUpgrade::yamlutil::getInt(soldier, ryml::to_csubstr("coopbase"), -1) != -1;
-							if (!durableGuest)
-								mirrors.push_back(soldier.id());
-						}
-						for (size_t id : mirrors)
-							soldiers.tree()->remove(id);
-						partnerMirrors += (int)mirrors.size();
-						changed = changed || !mirrors.empty();
-					}
-				}
-				if (changed)
-					kv.second = world.emit();
-			}
-			catch (...)
-			{
-				Log(LOG_ERROR) << "[coop-convert] partner world '" << kv.first << "' could not be read - left as saved";
-			}
-		}
-	}
-
 	// coop: an older version's gm3 host
 	// saved its battle in its own local swap (the X-COM soldiers HOSTILE, its aliens PLAYER); a soldier unit whose
 	// original faction is HOSTILE marks it. The swap is undone (faction and original faction, PLAYER <-> HOSTILE; civilians as
@@ -9317,8 +9247,8 @@ void coopConvertOlderBattleSave(SavedGame* save, Mod* mod, const YAML::YamlNodeR
 			CoopHandshake::adoptCarriedDeployment(deploymentType);
 	}
 
-	Log(LOG_INFO) << "[coop-convert] an older version's mid-battle co-op save converted - partner worlds: battle snapshots "
-		<< partnerBattles << ", mirrors " << partnerMirrors << "; seats 0/1 " << seated0 << "/" << seated1 << ", unseated "
+	Log(LOG_INFO) << "[coop-convert] an older version's mid-battle co-op save converted - seats 0/1 "
+		<< seated0 << "/" << seated1 << ", unseated "
 		<< unseated << "; turnMode " << coopTurnModeName(coopBattleAuthority().turnMode) << "; deployment \"" << deploymentType << "\"";
 }
 
@@ -31732,353 +31662,10 @@ void connectionTCP::coopCampaignFollowupChain(DebriefingState* db)
 		<< d.get("mode", "").asString();
 }
 
-// this mission's statistics record from the host's YAML
-// ("{mission: {...}}"); null when absent or unreadable (the return then copies no mission and remaps no diary entry).
-static MissionStatistics* coopBuildMissionFromYaml(const std::string& yaml)
-{
-	if (yaml.empty())
-		return nullptr;
-	std::unique_ptr<MissionStatistics> ms(new MissionStatistics());
-	try
-	{
-		YAML::YamlRootNodeReader reader(YAML::YamlString{ yaml }, "sepReturnMission");
-		ms->load(reader["mission"]);
-	}
-	catch (const std::exception& e)
-	{
-		Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - mission statistics unreadable: " << e.what();
-		return nullptr;
-	}
-	return ms.release();
-}
-
-// remove ONE of this world's parked tanks whose vehicle unit is @a type (the battle unit's
-// type) and that waits at the peer base @a baseId on its craft @a craftId / @a craftType (CraftInfoState / SoldiersState OK
-// tag them on this world's crafts). True when one was removed.
-static bool coopRemoveParkedTank(SavedGame* own, int baseId, int craftId, const std::string& craftType, const std::string& type)
-{
-	for (auto* base : *own->getBases())
-	{
-		if (base->_isForeignBase || base->_coopIcon)
-			continue;
-		for (auto* craft : *base->getCrafts())
-		{
-			std::vector<Vehicle*>& list = *craft->getVehicles();
-			for (auto it = list.begin(); it != list.end(); ++it)
-			{
-				Vehicle* v = *it;
-				if (v->getCoopBase() == baseId && v->getCoopCraft() == craftId && v->getCoopCraftType() == craftType
-					&& v->getRules()->getVehicleUnit() && v->getRules()->getVehicleUnit()->getType() == type)
-				{
-					list.erase(it);
-					delete v;
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-// the SEPARATE campaign client's OK. Load its OWN world, apply each guest row's record (by the owner's own id) onto the
-// owner's soldier, return to its own geoscape IN PLACE (no CoopState / LoadGameState), and push the updated own
-// world to the host. Its own-world blob missing (never expected) -> the main menu (the issue #82 chokepoint).
-bool connectionTCP::coopSeparateReturn(DebriefingState* db, const char* phaseAtOk)
-{
-	const std::string key = pvpClientWorldKey(getHostName());
-	bool haveBlob = false;
-	{
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		auto it = coopFilesClient.find(key);
-		haveBlob = it != coopFilesClient.end() && !it->second.empty();
-	}
-	Json::Value sep(Json::objectValue);
-	sep["ownLoaded"] = 0;
-	sep["guestsApplied"] = 0;
-	sep["guestsMissing"] = 0;
-	sep["pushed"] = 0;
-	sep["deadApplied"] = 0;   // the object replaces the record's whole sepReturn, so the dead-row keys live here too
-	sep["missionCopied"] = 0;
-	sep["giftedAway"] = 0;     // own soldiers given away in the battle, removed here
-	sep["giftedIn"] = 0;       // soldiers given to this seat in the battle, added as guests at the host's base
-	sep["giftedInFailed"] = 0; // giftsIn rows of this seat not added (never expected)
-	int giftedAway = 0, giftedIn = 0, giftedInFailed = 0;
-	SavedGame* own = nullptr;
-	if (haveBlob)
-	{
-		own = new SavedGame();
-		try
-		{
-			own->loadCoopSaveFromMemory(key, _game->getMod(), _game->getLanguage(), key);
-		}
-		catch (const std::exception& e)
-		{
-			Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - own world '" << key << "' failed to load: " << e.what();
-			delete own;
-			own = nullptr;
-		}
-	}
-	if (!own)
-	{
-		// No own world to return to (never expected). Record it and leave via the main-menu chokepoint.
-		Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - no own-world blob '" << key << "' - going to the main menu";
-		CoopDelta::battleEndRecordSet("sepReturn", sep);
-		CoopDelta::debriefReleaseToken(db);
-		CoopDelta::debriefClearCampaign();
-		g_coopSepBattleWorld = nullptr;
-		CoopDelta::battleEndRecordSet("debriefOk", 1);
-		CoopDelta::battleEndRecordSet("debriefOkBranch", "campaign-client-separate-missing");
-		CoopDelta::battleEndRecordSet("phaseAtOk", phaseAtOk);
-		_game->setState(new GoToMainMenuState(false));
-		return true;
-	}
-	sep["ownLoaded"] = 1;
-
-	// Apply the guest rows this seat owns: an alive row overwrites the owner's soldier, a dead row moves it to the
-	// owner's memorial with the host's death; both carry this mission's diary entries.
-	const Json::Value msg = CoopDelta::debriefResultCopy();
-	const Json::Value& guests = msg["debrief"]["guests"];
-	const int seat = localSeat();
-	// this mission's statistics record, appended to the owner's
-	// world under its own id (vanilla's id = the list's size, DebriefingState :607); its injuryList keeps only this
-	// seat's guests, re-keyed from their host-world ids to the owner's ids.
-	const Json::Value& mission = msg["debrief"]["mission"];
-	const int hostMissionId = mission.isObject() ? mission.get("hostId", -1).asInt() : -1;
-	int newMissionId = -1;
-	if (hostMissionId >= 0)
-	{
-		if (MissionStatistics* ms = coopBuildMissionFromYaml(mission.get("statisticsYaml", "").asString()))
-		{
-			std::map<int, int> injuries;
-			if (guests.isArray())
-			{
-				for (const Json::Value& g : guests)
-				{
-					auto it = ms->injuryList.find(g.get("hostSoldierId", -1).asInt());
-					if (g.get("ownerSeat", -1).asInt() == seat && it != ms->injuryList.end())
-						injuries[g.get("originId", -1).asInt()] = it->second;
-				}
-			}
-			ms->injuryList = injuries;
-			newMissionId = (int)own->getMissionStatistics()->size();
-			ms->id = newMissionId;
-			own->getMissionStatistics()->push_back(ms);
-			sep["missionCopied"] = 1;
-		}
-	}
-	int applied = 0, missing = 0, deadApplied = 0;
-	if (guests.isArray())
-	{
-		for (const Json::Value& g : guests)
-		{
-			if (g.get("ownerSeat", -1).asInt() != seat)
-				continue;
-			const bool dead = g.get("dead", false).asBool();
-			const int originId = g.get("originId", -1).asInt();
-			Soldier* ownS = nullptr;
-			std::vector<Soldier*>* vec = nullptr;
-			size_t idx = 0;
-			Base* ownBase = nullptr;
-			int baseIdx = 0;
-			for (auto* base : *own->getBases())
-			{
-				auto& sol = *base->getSoldiers();
-				for (size_t i = 0; i < sol.size(); ++i)
-				{
-					if (sol[i]->getId() == originId && !sol[i]->getDeath())
-					{
-						ownS = sol[i];
-						vec = &sol;
-						idx = i;
-						ownBase = base;
-						break;
-					}
-				}
-				if (ownS)
-					break;
-				++baseIdx;
-			}
-			if (!ownS)
-			{
-				++missing;
-				Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - no own soldier id=" << originId
-					<< " for guest seat=" << seat;
-				continue;
-			}
-			// This seat gave the soldier away during the battle - it is
-			// the receiver's now (the host kept its copy, or the receiving seat adds it from giftsIn), so it leaves here.
-			const int giftedTo = g.get("giftedTo", -1).asInt();
-			if (!dead && giftedTo >= 0 && giftedTo != seat)
-			{
-				vec->erase(vec->begin() + idx);
-				Log(LOG_INFO) << "[coop-roster] SEPARATE return: soldier " << ownS->getId() << " '" << ownS->getName()
-					<< "' given to seat " << giftedTo << " in the battle - removed from base " << baseIdx << " '"
-					<< ownBase->getName() << "'";
-				delete ownS;
-				++giftedAway;
-				continue;
-			}
-			const std::string ownSoldierYaml = coopSerializeGuestSoldier(_game, ownS);
-			const std::string merged = coopOverlayGuestRecord(ownSoldierYaml, g.get("soldierYaml", "").asString(),
-				hostMissionId, newMissionId);
-			Soldier* fresh = coopBuildSoldierFromYaml(_game, own, merged);
-			if (!fresh || (dead && !fresh->getDeath()))
-			{
-				++missing;
-				Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - rebuild failed for own soldier id=" << originId
-					<< (fresh ? " (a dead row without a death)" : "");
-				delete fresh;
-				continue;
-			}
-			// A wounded returning guest loses its seat on the host's craft in its own world (re-seated when healed).
-			if (fresh->getWoundRecoveryInt() > 0)
-			{
-				fresh->setCoopCraft(-1);
-				fresh->setCoopCraftType("");
-			}
-			fresh->calcStatString(_game->getMod()->getStatStrings(), false);
-			if (dead)
-			{
-				// The guest died in the host's battle - it leaves
-				// its base for the owner's memorial with the host's death time and cause (the YAML). Not killSoldier (the
-				// death already happened), so this logs its own [coop-roster] line.
-				// Buried in the default armor, as vanilla's SavedGame::killSoldier(true)
-				fresh->setArmor(fresh->getRules()->getDefaultArmor());
-				fresh->setReplacedArmor(0);
-				fresh->setTransformedArmor(0);
-				vec->erase(vec->begin() + idx);
-				own->getDeadSoldiers()->push_back(fresh);
-				++deadApplied;
-				Log(LOG_INFO) << "[coop-roster] SEPARATE return death: soldier " << fresh->getId() << " '" << fresh->getName()
-					<< "' owner " << fresh->getOwnerPlayerId() << " removed from base " << baseIdx << " '"
-					<< ownBase->getName() << "' to the dead list; cause SEPARATE return";
-			}
-			else
-			{
-				(*vec)[idx] = fresh;
-			}
-			delete ownS;
-			++applied;
-		}
-	}
-	// The surviving tank returns to the client's world (whoever held it at the end):
-	// this seat's tanks that fought on the host's craft. A lost one leaves this world; a surviving one needs nothing (the
-	// parked tank never left it, with the ammo it was parked with).
-	int tanksLost = 0, tanksMissing = 0;
-	const Json::Value& tanks = msg["debrief"]["guestTanks"];
-	if (tanks.isArray())
-	{
-		for (const Json::Value& t : tanks)
-		{
-			if (t.get("ownerSeat", -1).asInt() != seat || !t.get("lost", false).asBool())
-				continue;
-			if (coopRemoveParkedTank(own, t.get("baseId", -1).asInt(), t.get("craftId", -1).asInt(),
-				t.get("craftType", "").asString(), t.get("type", "").asString()))
-			{
-				++tanksLost;
-				Log(LOG_INFO) << "[coop-roster] SEPARATE return: parked tank " << t.get("type", "").asString() << " at peer base "
-					<< t.get("baseId", -1).asInt() << " craft " << t.get("craftId", -1).asInt() << " lost in the battle - removed";
-			}
-			else
-			{
-				++tanksMissing;
-				Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - no parked tank " << t.get("type", "").asString()
-					<< " at peer base " << t.get("baseId", -1).asInt() << " craft " << t.get("craftId", -1).asInt();
-			}
-		}
-	}
-	sep["tanksLost"] = tanksLost;
-	sep["tanksMissing"] = tanksMissing;
-	sep["guestsApplied"] = applied;
-	sep["guestsMissing"] = missing;
-	sep["deadApplied"] = deadApplied;
-	// Every soldier given to this seat during the battle (the giftSoldier receive shape) joins this world as a guest at
-	// the host's base - in the first own base, owner and coop this seat, coopBase its station, a fresh id from this
-	// world's counter, its seat on the host's craft kept unless it came back wounded.
-	const Json::Value& giftsIn = msg["debrief"]["giftsIn"];
-	Base* firstOwn = nullptr;
-	for (auto* base : *own->getBases())
-	{
-		if (!base->_isForeignBase && !base->_coopIcon)
-		{
-			firstOwn = base;
-			break;
-		}
-	}
-	if (giftsIn.isArray())
-	{
-		for (const Json::Value& r : giftsIn)
-		{
-			if (r.get("ownerSeat", -1).asInt() != seat)
-				continue;
-			Soldier* given = nullptr;
-			try
-			{
-				if (firstOwn)
-					given = coopBuildSoldierFromYaml(_game, own, r.get("soldierYaml", "").asString());
-			}
-			catch (const std::exception& e)
-			{
-				Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - given soldier unreadable: " << e.what();
-			}
-			if (!given)
-			{
-				++giftedInFailed;
-				Log(LOG_ERROR) << "[coop-debrief] client: SEPARATE return - given soldier '" << r.get("rawName", "").asString()
-					<< "' not added (" << (firstOwn ? "no soldier built" : "no own base") << ")";
-				continue;
-			}
-			const int hostId = given->getId();
-			given->setId(coopFreshSoldierId(own));
-			given->setCoopNameTag(given->getName());
-			given->setOwnerPlayerId(seat);
-			given->setCoop(seat);
-			given->setCoopBase(r.get("stationBaseId", -1).asInt());
-			const bool seated = given->getWoundRecoveryInt() <= 0 && r.get("craftId", -1).asInt() >= 0;
-			given->setCoopCraft(seated ? r.get("craftId", -1).asInt() : -1);
-			given->setCoopCraftType(seated ? r.get("craftType", "").asString() : std::string());
-			given->calcStatString(_game->getMod()->getStatStrings(), false);
-			firstOwn->getSoldiers()->push_back(given);
-			++giftedIn;
-			Log(LOG_INFO) << "[coop-roster] SEPARATE return: soldier '" << given->getName() << "' given by seat "
-				<< r.get("fromSeat", -1).asInt() << " in the battle - added to base '" << firstOwn->getName() << "' as id "
-				<< given->getId() << " (host id " << hostId << "), a guest at peer base " << given->getCoopBase();
-		}
-	}
-	sep["giftedAway"] = giftedAway;
-	sep["giftedIn"] = giftedIn;
-	sep["giftedInFailed"] = giftedInFailed;
-
-	// Return to the own geoscape in place. coopMissionEnd = false makes the legacy SEPARATE mission-end reload (
-	// GeoscapeState.cpp) dead for the returning client - the record is applied here, not by the old blob dance - and
-	// unblocks the own-world push below. setSavedGame(own) clears the coopSepBackgroundHeld guard (live world is now the own world).
-	coopMissionEnd = false;
-	_coopEnd = 1;
-	_game->setSavedGame(own);
-	g_coopSepBattleWorld = nullptr;
-	g_coopSharedReturnPending = g_coopPostBattleWorldReady = g_coopPostBattleWorldAdopted = g_coopCampaignOkDeferred = false;
-	CoopDelta::debriefReleaseToken(db);
-	CoopDelta::debriefClearCampaign();
-	CoopDelta::battleEndRecordSet("debriefOk", 1);
-	CoopDelta::battleEndRecordSet("debriefOkBranch", "campaign-client-separate");
-	CoopDelta::battleEndRecordSet("phaseAtOk", phaseAtOk);
-	CoopDelta::battleEndRecordSet("phaseAfterOk", coopPhaseRecordName(coopBattleAuthority().phase.load()));
-	CoopDelta::battleEndRecordSet("resetAtOk", 0);
-	_game->setState(new GeoscapeState);
-	coopCampaignFollowupChain(db); // the host's after-battle screens, over the own geoscape
-	const bool pushed = pushProgressToHostSilently();
-	sep["pushed"] = pushed ? 1 : 0;
-	CoopDelta::battleEndRecordSet("sepReturn", sep);
-	Log(LOG_INFO) << "[coop-debrief] client: SEPARATE return - own world loaded, guests applied=" << applied
-		<< " missing=" << missing << " dead=" << deadApplied << " mission=" << newMissionId << " pushed=" << (pushed ? 1 : 0)
-		<< " - its own geoscape";
-	return true;
-}
-
 // the HOST, from GeoscapeState::init's
 // post-battle block once its follow-up chain closed (CommendationLateState held these pointers): erase and delete every
 // memorial entry that is a SEPARATE guest's merged copy (coopName "coop-origin:<seat>:<id>") - the guest's death lives
-// in its owner's world (the return's dead row). One [coop-roster] line per copy; record memorialRemoved = the count.
+// in its owner's world. One [coop-roster] line per copy; record memorialRemoved = the count.
 void connectionTCP::coopRemoveGuestMemorialCopies()
 {
 	SavedGame* sg = _game->getSavedGame();
@@ -32142,13 +31729,6 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 	const bool campaign = CoopDelta::debriefIsCampaign();
 	if (campaign && client)
 	{
-		// a PvP campaign client has no host world to adopt - it returns to its OWN world with the guests' record
-		// applied. A one-world campaign client (SHARED or Separate) adopts the host's post-battle world.
-		if (!isSharedCampaign() && !isSeparateCampaign())
-		{
-			coopSeparateReturn(db, phaseAtOk);
-			return true;
-		}
 		// The SHARED client. An OK before the world adoption (or while a newer held world waits) is remembered,
 		// repeated presses are no-ops; the pump runs it after the adoption.
 		if (g_coopSharedReturnPending && (!g_coopPostBattleWorldAdopted || g_coopPostBattleWorldReady))
@@ -32211,8 +31791,7 @@ bool connectionTCP::coopDebriefOk(DebriefingState* db)
 // coop: a battle
 // offer that reaches a SEPARATE machine while it names the new base it has paid for (BaseNameState) or places that base's
 // access lift (PlaceLiftState) waits until both screens are closed (g_coopNamingOfferStash holds it, onAccept accepts it). The battle entry's unwind
-// would close them: unnamed, the own-world snapshot refuses the base (a 995) and the return loads the world from before the
-// build; without its lift, the base keeps no facility and the partner never gets its marker. Neither screen has a cancel:
+// would close them: without its lift, the base keeps no facility and the partner never gets its marker. Neither screen has a cancel:
 // their only exits are OK and the lift click. Main thread only (onOffer runs from updateCoopTask's pump).
 static Json::Value g_coopNamingOfferStash; // the held battle_offer (null = none)
 
@@ -33959,8 +33538,6 @@ void onBlobChunkAppended(Game* game)
 		connectionTCP::coopFilesClient[kKey] = blob;
 	}
 
-	// The client_save->loadCoopSaveFromMemory precedent (connectionTCP.cpp's
-	// writeHostMapFile()).
 	SavedGame* newSave = new SavedGame();
 	newSave->loadCoopSaveFromMemory(kKey, game->getMod(), game->getLanguage(), kKey);
 
@@ -33988,11 +33565,6 @@ void onBlobChunkAppended(Game* game)
 
 	// a SEPARATE client's battle entry (the battle world is marked below).
 	const bool sepGuestEntry = newSave->getCampaignType() == CoopCampaignType::Separate && !connectionTCP::getServerOwner();
-	// A PvP campaign client returns to its own world at its debriefing OK (coopSeparateReturn): store the live own world
-	// under its own-world key now, before setSavedGame replaces it with the battle world. A Separate campaign client
-	// adopts the host's post-battle world instead. Recorded (sepSnapshot) after initBattleAuthority, which resets the record.
-	const bool ownWorldSnapshot = sepGuestEntry && !game->getCoopMod()->isSeparateCampaign()
-		&& game->getCoopMod()->coopOwnWorldEntrySnapshot();
 
 	// As in LoadGameState.cpp, a SHARED client adopts the
 	// host's streamed world as its own replica, then re-asserts its own seat
@@ -34024,7 +33596,6 @@ void onBlobChunkAppended(Game* game)
 	if (sepGuestEntry)
 	{
 		g_coopSepBattleWorld = newSave;
-		CoopDelta::battleEndRecordSet("sepSnapshot", ownWorldSnapshot ? 1 : 0);
 	}
 	coopApplySeatMap(g_pendingClient.seatMap); // re-apply the REAL seatMap onOffer() already validated
 	// Same re-apply for the turn mode, same reason - the initBattleAuthority()
@@ -36524,11 +36095,6 @@ bool connectionTCP::hasCoopFile(const std::string& key)
 	return coopFiles.find(key) != coopFiles.end();
 }
 
-std::string connectionTCP::pvpHostWorldKey(const std::string& clientName)
-{
-	return "host_" + std::to_string(connectionTCP::saveID) + "_" + clientName + ".data";
-}
-
 // Single authority for "may this machine touch local saves". coopSession is the
 // file-scope global behind isCoopSession(); getCoopStatic()/getServerOwner() are
 // static. Solo (no session, not connected) or the host may use local .sav files;
@@ -36556,52 +36122,6 @@ bool connectionTCP::localLoadsAllowed()
 	return !coopSession && !getCoopStatic();
 }
 
-
-std::string connectionTCP::pvpClientWorldKey(const std::string& hostName)
-{
-	return "client_" + std::to_string(connectionTCP::saveID) + "_" + hostName + ".data";
-}
-
-const std::string* connectionTCP::findPvpClientWorld(const std::string& clientName)
-{
-	// Keys look like host_<saveID>_<clientName>.data. Match the EXACT name field
-	// (so "Bob" never matches "Super_Bob") and, among matches, keep the newest
-	// saveID (datetime ids are equal-width, so lexicographic compare orders
-	// them). Parsing lives here, not in SavedGame::save.
-	static const std::string prefix = "host_";
-	static const std::string ext = ".data";
-	const std::string* best = nullptr;
-	std::string bestId;
-	for (const auto& kv : coopFilesHost)
-	{
-		const std::string& k = kv.first;
-		if (kv.second.empty()
-			|| k.size() < prefix.size() + ext.size()
-			|| k.compare(0, prefix.size(), prefix) != 0
-			|| k.compare(k.size() - ext.size(), ext.size(), ext) != 0)
-			continue;
-		size_t idEnd = k.find('_', prefix.size());
-		if (idEnd == std::string::npos || k.size() < idEnd + 1 + ext.size())
-			continue;
-		std::string name = k.substr(idEnd + 1, k.size() - (idEnd + 1) - ext.size());
-		if (name != clientName)
-			continue;
-		std::string id = k.substr(prefix.size(), idEnd - prefix.size());
-		if (!best || id > bestId)
-		{
-			best = &kv.second;
-			bestId = id;
-		}
-	}
-	return best;
-}
-
-bool connectionTCP::hasPvpClientWorld(const std::string& clientName)
-{
-	std::lock_guard<std::mutex> lock(coopFilesMutex);
-	return findPvpClientWorld(clientName) != nullptr;
-}
-
 // One authority for the campaign_start packet (see header). Reads the player
 // roster from the save (host lobby start sets it just before calling this, so
 // save->getCoopPlayers() equals the freshly-built list).
@@ -36627,43 +36147,6 @@ bool connectionTCP::inCoopCampaignContext() const
 	return _game->getSavedGame()
 		&& !_game->getSavedGame()->getCountries()->empty()
 		&& _game->getSavedGame()->isCoopSave();
-}
-
-// Drop world-blob captures that key the same player under an older saveID, so
-// the maps hold one entry per player instead of growing with every saveID
-// regeneration. Matches the EXACT player-name field of the key
-// (<prefix><saveID>_<playerName>.data), never a suffix: the old "ends with
-// _<name>.data" test also matched a DIFFERENT player whose name ended in the
-// stored name (storing "Bob" erased "Super_Bob"'s world - confirmed data
-// loss). Names are compared field-for-field so no such collision is possible.
-static void eraseStaleBlobEntries(std::unordered_map<std::string, std::string>& files,
-								  const std::string& prefix,
-								  const std::string& playerName,
-								  const std::string& keepKey)
-{
-	for (auto it = files.begin(); it != files.end();)
-	{
-		const std::string& k = it->first;
-		bool stale = false;
-		if (k != keepKey
-			&& k.size() >= 5
-			&& k.compare(0, prefix.size(), prefix) == 0
-			&& k.compare(k.size() - 5, 5, ".data") == 0)
-		{
-			// player-name field: everything between the saveID's trailing
-			// underscore and the ".data" extension.
-			size_t idEnd = k.find('_', prefix.size());
-			if (idEnd != std::string::npos && k.size() >= idEnd + 1 + 5)
-			{
-				std::string name = k.substr(idEnd + 1, k.size() - (idEnd + 1) - 5);
-				stale = (name == playerName);
-			}
-		}
-		if (stale)
-			it = files.erase(it);
-		else
-			++it;
-	}
 }
 
 namespace {
@@ -36831,9 +36314,7 @@ void connectionTCP::loopData()
 
 				if (sendProgressSaveFileToHost)
 				{
-					filepath = isSeparateCampaign()
-						? "separate_initial_base_transfer"
-						: pvpClientWorldKey(_game->getCoopMod()->getHostName());
+					filepath = "separate_initial_base_transfer";
 				}
 				else if (sendFileSave)
 				{
@@ -37234,7 +36715,7 @@ bool coopApplyGift(BattleUnit* unit, int giverSeat, int target, std::uint32_t is
 		// #126: no physical hand-off), a skirmish discards it, the stage-2 pass re-seats soldiers by it; and
 		// a SEPARATE campaign too - the host's debrief payload and its post-battle
 		// cleanup read it, so the soldier lives in its receiver's world after the battle (coopDebriefHostSend,
-		// coopSeparateReturn, GeoscapeState's cleanup).
+		// GeoscapeState's cleanup).
 		soldier->setOwnerPlayerId(target);
 		soldier->setCoop(target);
 	}
@@ -37495,15 +36976,14 @@ void connectionTCP::giftSoldier(Soldier* soldier, int newOwnerId, bool broadcast
 			return;
 		}
 		_giftedAwaySoldierIds.insert(soldier->getId());
-		pushProgressToHostSilently();
 	}
 }
 
 // true while a SEPARATE guest's
 // live world is still the battle world (g_coopSepBattleWorld). The per-tick background tasks must not run on it - after
-// the battle is dropped it has no SavedBattle, so their own getSavedBattle() guard no longer protects, and a gift / census
-// / progress push would upload the HOST's world as the client blob. Identity, self-clearing: a different live pointer
-// means the return already swapped the own world in, so the pause is lifted. Each held call is counted (sepGuardSkips).
+// the battle is dropped it has no SavedBattle, so their own getSavedBattle() guard no longer protects.
+// Identity, self-clearing: a different live pointer means the return already swapped the world, so the pause is lifted.
+// Each held call is counted (sepGuardSkips).
 static bool coopSepBackgroundHeld(Game* game)
 {
 	if (!g_coopSepBattleWorld)
@@ -37680,18 +37160,7 @@ void connectionTCP::processPendingSoldierGifts()
 
 	_pendingSoldierGifts.clear();
 
-	// transfers happened while our world was busy - sync the blob now
-	pushProgressToHostSilently();
-
 }
-
-// coop: while this player's
-// OWN world holds a base the memory save refuses (coopOwnBaseUnnamed: the new base while its BaseNameState is open), a
-// serialisation of that world for the partner waits until the base is named and then answers once: the silent push to
-// the host (e.g. after a host gift). Without the wait it would refuse: a
-// false 995, and an older world (the stored blob) would reach the partner.
-static bool coopOwnBaseUnnamed(Game* game); // defined below
-static bool g_coopPushHeld = false;         // a push held while the own base is unnamed
 
 // coop: a partner's base
 // request that reaches the host while a co-op battle is being handed over (phase Handshake: from the host's YES, prepareBattleOffer(), to the
@@ -37719,64 +37188,6 @@ static bool coopDropBaseResultInHandOff()
 	mapData.clear();
 	Log(LOG_INFO) << "[coop-visit] base answer dropped: a battle hand-off is in flight";
 	return true;
-}
-
-bool connectionTCP::pushProgressToHostSilently()
-{
-
-	// Client only: serialize the current world and stream it to the host so
-	// the host's next save embeds an up-to-date client blob. Never while the
-	// world is swapped out - a base visit, an active battle, or the mission-end
-	// window before the own-world reload (GeoscapeState::init) has run. In all
-	// of those the live save is the PEER's world; uploading it would overwrite
-	// our own-world blob with the host's world and destroy our roster.
-	// coop: a no_bases client (the PvP alien side) owns only a stub world, which the host rejects (994).
-	if (connectionTCP::no_bases && !getServerOwner())
-		return false;
-	// nor while the live world is still the SEPARATE battle world.
-	if (coopSepBackgroundHeld(_game))
-		return false;
-	if (getServerOwner() || !getCoopStatic() || connectionTCP::saveID == 0)
-	{
-		return false;
-	}
-	// a SHARED replica has no world of its own to push - the host's
-	// single authoritative save is the whole truth. No-op.
-	if (isSharedReplica())
-	{
-		return false;
-	}
-	State* topStatePush = _game->getStates().empty() ? nullptr : _game->getStates().back();
-	if (!_game->getSavedGame() || _game->getSavedGame()->getSavedBattle()
-	    || _game->getCoopMod()->playerInsideCoopBase
-	    || _game->getCoopMod()->coopMissionEnd
-	    || (dynamic_cast<LoadGameState*>(topStatePush) != nullptr))
-	{
-		return false;
-	}
-	// coop: the own new base is unnamed, so this world would be refused (a false 995) and
-	// the host would keep an older copy. Hold the push; updateCoopTask sends it once the base is named.
-	if (coopOwnBaseUnnamed(_game))
-	{
-		g_coopPushHeld = true;
-		Log(LOG_INFO) << "[coop-gift] push held: own base unnamed";
-		return false;
-	}
-
-	std::string filename = pvpClientWorldKey(_game->getCoopMod()->getHostName());
-	_game->getSavedGame()->saveCoopToMemory(filename, _game->getMod(), filename);
-	{
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		eraseStaleBlobEntries(coopFilesClient, "client_", _game->getCoopMod()->getHostName(), filename);
-	}
-
-	Json::Value obj;
-	obj["state"] = "SEND_FILE_HOST_TRUE_SAVE_PROGRESS";
-	sendTCPPacketData(obj.toStyledString());
-
-	Log(LOG_INFO) << "[coop-gift] pushed client progress to host (" << filename << ")";
-	return true;
-
 }
 
 bool connectionTCP::isInitialSeparateContributionWorld()
@@ -37816,99 +37227,6 @@ void connectionTCP::sendInitialSeparateBaseToHost()
 	separateLocalStartWorld = false;
 	separateAwaitingFirstWorld = true;
 	Log(LOG_INFO) << "[coop-separate] sending initial base contribution to host";
-}
-
-// A PvP campaign client's battle-entry snapshot. Writes the client's LIVE own world (with the pre-mission marker that
-// only exists in memory) under its own-world key, so the return at its OK restores it. Only when the live world holds
-// no battle; called before setSavedGame() swaps in the battle world. Returns true iff the snapshot was taken.
-bool connectionTCP::coopOwnWorldEntrySnapshot()
-{
-	SavedGame* live = _game->getSavedGame();
-	// coop: a practice screen (a preview, a base equipment screen) leaves the own world live - take the snapshot,
-	// written as vanilla holds the world once that screen is closed (CoopPracticeBattleHidden).
-	if (!live || live->coopHasRealBattle())
-		return false;
-	CoopPracticeBattleHidden coopPracticeHidden(live);
-	const std::string filename = pvpClientWorldKey(getHostName());
-	live->saveCoopToMemory(filename, _game->getMod(), filename);
-	{
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		eraseStaleBlobEntries(coopFilesClient, "client_", getHostName(), filename);
-	}
-	Log(LOG_INFO) << "[coop-debrief] client: battle-entry own-world snapshot taken (" << filename << ")";
-	return true;
-}
-
-void connectionTCP::syncOwnWorldGuestCraft(int coopBaseId, const std::map<std::string, std::pair<int, std::string>>& assignments)
-{
-
-	// Client only. Durably mirror the client's guest->host-craft
-	// assignments into the client's OWN-world blob (client_<saveID>_<host>.data),
-	// which is exactly what GeoscapeState::init reloads at mission end. The real
-	// mirror-base UI (SoldiersState::btnOkClick) only writes CoopCraft into the
-	// peer-world copy, so without this the
-	// guest's CoopCraft reverts to its stale value and the soldier is unassigned
-	// from the skyranger after every battle.
-	//
-	// Unlike pushProgressToHostSilently() this deliberately NEVER serializes or
-	// uploads the LIVE save and does NOT send SEND_FILE_HOST_TRUE_SAVE_PROGRESS:
-	// this runs while the client is inside the mirror base, where the live save
-	// is the swapped-in HOST world. That packet round-trips and drives the client
-	// to upload its live (host) world as the client blob - the exact corruption
-	// to avoid. We only edit the in-memory own-world blob, which is all the
-	// mission-end reload needs.
-	if (getServerOwner() || !getCoopStatic() || connectionTCP::saveID == 0)
-	{
-		return;
-	}
-	if (assignments.empty())
-	{
-		return;
-	}
-
-	std::string filename = pvpClientWorldKey(_game->getCoopMod()->getHostName());
-	if (!hasCoopFile(filename))
-	{
-		return;
-	}
-
-	SavedGame* ownWorld = new SavedGame();
-	ownWorld->loadCoopSaveFromMemory(filename, _game->getMod(), _game->getLanguage(), filename);
-
-	bool changed = false;
-	for (auto* base : *ownWorld->getBases())
-	{
-		for (auto* s : *base->getSoldiers())
-		{
-			// Only the client's own guests live in this blob; matching by the
-			// peer base id + coop name skips any unrelated soldiers. Soldier ids
-			// differ across worlds, so coopName is the stable cross-world key.
-			if (s->getCoopBase() != coopBaseId)
-			{
-				continue;
-			}
-			auto it = assignments.find(s->getCoopName());
-			if (it == assignments.end())
-			{
-				continue;
-			}
-			if (s->getCoopCraft() != it->second.first || s->getCoopCraftType() != it->second.second)
-			{
-				s->setCoopCraft(it->second.first);
-				s->setCoopCraftType(it->second.second);
-				changed = true;
-			}
-		}
-	}
-
-	if (changed)
-	{
-		ownWorld->saveCoopToMemory(filename, _game->getMod(), filename);
-		Log(LOG_INFO) << "[coop-gift] synced guest craft assignments into own-world blob (" << filename << ")";
-	}
-
-	delete ownWorld;
-
 }
 
 // Last census actually put on the wire, so an unchanged tally costs nothing.
@@ -38388,18 +37706,6 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
-static bool coopOwnBaseUnnamed(Game* game)
-{
-	if (!game || !game->getSavedGame())
-		return false;
-	for (Base* base : *game->getSavedGame()->getBases())
-	{
-		if (!base->_isForeignBase && (base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0)))
-			return true;
-	}
-	return false;
-}
-
 // this client's display-only CAMPAIGN DebriefingState on the stack, or null.
 static DebriefingState* coopCampaignDisplayDebrief(Game* game)
 {
@@ -38623,17 +37929,6 @@ void connectionTCP::updateCoopTask()
 	if (coopStreamIdle())
 		CoopHandshake::coopStartDeferredBlob();
 
-	// coop: a push held while the own new base was unnamed goes out
-	// once it is named, once, and only while no world stream is set up or running here (coopStreamIdle).
-	if (g_coopPushHeld && getCoopStatic() && !coopOwnBaseUnnamed(_game) && coopStreamIdle())
-	{
-		g_coopPushHeld = false;
-		{
-			Log(LOG_INFO) << "[coop-gift] held push released";
-			pushProgressToHostSilently();
-		}
-	}
-
 	// coop: the host's save-progress go-ahead
 	// held while another world stream ran starts this machine's progress stream once the streamer is idle (after a base answer released above).
 	if (g_coopProgressReplyHeld && !getServerOwner() && coopStreamIdle())
@@ -38646,7 +37941,7 @@ void connectionTCP::updateCoopTask()
 	}
 
 	// coop: the held battle offer is accepted once this machine has named its new base and placed its
-	// lift; the entry then runs as usual (snapshot, refresh, briefing). Independent of the held base answers: the
+	// lift; the entry then runs as usual (refresh, briefing). Independent of the held base answers: the
 	// offer sends only battle_accept.
 	if (g_coopNamingOfferStash.isObject() && !getServerOwner() && getCoopStatic() && !coopNewBaseFlowOpen(_game))
 	{
@@ -39605,8 +38900,7 @@ void connectionTCP::updateCoopTask()
 			const int heldApplies = SharedEcon::applyQueueDepth();
 			g_coopPostBattleWorldReady = false;
 			// the key writeHostMapLoadProgressFile() stored the streamed world under
-			const std::string heldKey = (isSharedCampaign() || isSeparateCampaign())
-				? std::string("authoritative_campaign_world") : pvpClientWorldKey(getHostName());
+			const std::string heldKey = std::string("authoritative_campaign_world");
 			if (coopAdoptWorldInPlace(heldKey))
 			{
 				g_coopPostBattleWorldAdopted = true;
@@ -39914,7 +39208,6 @@ void resetCoopState(bool isHost)
 	sendProgressSaveFileToHost = false;
 	sendFileHost = false;
 	sendFileSave = false;
-	g_coopPushHeld = false;        // coop: nor a held push
 	g_coopProgressReplyHeld = false; // coop: a new connection starts with no held save-progress go-ahead
 
 	mapData.clear();
@@ -42431,22 +41724,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				refreshSeparateBaseOwnership();
 				beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
 			}
-			else
-			{
-				// PvP on two worlds: the alien side has no bases. This writes the client's world into its OWN
-				// process-local coopFilesClient map (getServerOwner()==false here); that blob never reaches the host.
-				// The WAIT_BASES dialog always shows BEGIN for this mode (CoopState::waitSatisfied).
-				std::string blobKey = pvpHostWorldKey(_game->getCoopMod()->getCurrentClientName());
-				try
-				{
-					_game->getSavedGame()->saveCoopToMemory(blobKey, _game->getMod(), blobKey);
-				}
-				catch (const std::exception &e)
-				{
-					Log(LOG_ERROR) << "[coop] no_bases client blob failed: " << e.what();
-				}
-				_game->pushState(new CoopState(COOP_DLG_CLIENT_HOLD));
-			}
 		}
 
 	}
@@ -42685,13 +41962,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			{
 
 				// Coop battle just ended (or is still tearing down): our live
-				// SavedGame is still the HOST's battle world - the own-world
-				// reload (GeoscapeState::init) has not run yet. Applying the
+				// SavedGame is still the HOST's battle world. Applying the
 				// physical gift now would match the giver's real base in
 				// that throwaway world (coopBase cleared to -1, soldier deleted
-				// by the post-battle cleanup) and the follow-up client-progress
-				// push would upload the host world as our own-world blob. Defer
-				// and let processPendingSoldierGifts() replay it once our
+				// by the post-battle cleanup). Defer and let
+				// processPendingSoldierGifts() replay it once our
 				// own world is restored (host base is a mirror there, so the
 				// soldier correctly stays a guest at station_base_id).
 				Log(LOG_INFO) << "[coop-gift] RECV deferred (mission-end swapped world)";
@@ -42823,10 +42098,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 							Log(LOG_INFO) << "[coop-gift] RECV added soldier '" << soldier->getName()
 							              << "' id=" << soldier->getId() << " to base '" << targetBase->getName()
 							              << "' coopBase=" << soldier->getCoopBase();
-
-							// keep the host-side client blob fresh (no-op on
-							// the host itself)
-							pushProgressToHostSilently();
 
 							// Tell the new owner (skip if the deferred path
 							// already notified during a base visit). The
@@ -43270,21 +42541,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				Log(LOG_INFO) << "[coop] F3 battle resume: stashed geoscape-only coop_geoscape_return for mission-end restore";
 			}
 
-			std::string filename = pvpHostWorldKey(_game->getCoopMod()->getCurrentClientName());
-
-			bool blobFound = false;
-			{
-				std::lock_guard<std::mutex> lock(coopFilesMutex);
-				auto it = coopFilesHost.find(filename);
-				if (it != coopFilesHost.end() && !it->second.empty())
-				{
-					// found! snapshot the blob for the streamer thread
-					sendProgressLoadBlob = it->second;
-					blobFound = true;
-				}
-			}
-
-			if (!blobFound)
 			{
 
 				// registered player without a stored world: fresh world with
@@ -43292,19 +42548,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				Json::Value root = buildCampaignStartPacket(_game->getSavedGame());
 
 				sendTCPPacketData(root.toStyledString());
-
-			}
-			else
-			{
-
-				// This client is being served a real resume world;
-				// mark it eligible for the follow-up battle stream. The no-blob
-				// campaign_start branch above deliberately does NOT.
-				connectionTCP::session.resumeBattleEligible.insert(
-					_game->getCoopMod()->getCurrentClientName());
-
-				sendFileClient = true;
-				sendProgressLoadFileToClient = filename;
 
 			}
 
@@ -45118,9 +44361,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			_isLoadProgress = true;
 
 			// Load the streamed world. A campaign replica adopts the host's one authoritative world from a fixed transient
-			// transfer slot (a PvP campaign client the world stored under the host's name), never from a player-keyed store.
-			const std::string worldKey = (isSharedCampaign() || isSeparateCampaign())
-				? std::string("authoritative_campaign_world") : pvpClientWorldKey(getHostName());
+			// transfer slot, never from a player-keyed store.
+			const std::string worldKey = std::string("authoritative_campaign_world");
 			SDL_Color* palette = _game->getStates().empty() ? _game->getScreen()->getPalette()
 				: _game->getStates().back()->getPalette();
 			_game->pushState(new LoadGameState(OPT_GEOSCAPE, worldKey, palette, worldKey, true));
@@ -48558,67 +47800,15 @@ void connectionTCP::setHostServer(std::string servername)
 	sendTcpServerName = servername;
 }
 
-void connectionTCP::writeHostMapFile()
-{
-
-	if (mapData.empty())
-		return;
-
-	if (connectionTCP::getServerOwner() == true)
-	{
-
-		std::string filename = "battleclient";
-
-		{
-			std::lock_guard<std::mutex> lock(coopFilesMutex);
-			connectionTCP::coopFilesHost[filename] = std::move(mapData);
-		}
-
-		// RECEIVE CLIENT DATA
-		SavedGame* client_save = new SavedGame();
-
-		client_save->loadCoopSaveFromMemory(filename, _game->getMod(), _game->getLanguage(), filename);
-
-		if (client_save && _game->getCoopMod()->getCoopCampaign() == true && _game->getCoopMod()->getServerOwner() == true)
-		{
-
-			std::string filename = pvpHostWorldKey(_game->getCoopMod()->getCurrentClientName());
-
-			// served copy lives in memory only; the host .sav embed persists it
-			client_save->saveCoopToMemory(filename, _game->getMod(), filename);
-			{
-				std::lock_guard<std::mutex> lock(coopFilesMutex);
-				eraseStaleBlobEntries(coopFilesHost, "host_", _game->getCoopMod()->getCurrentClientName(), filename);
-			}
-
-		}
-
-		delete client_save;
-
-	}
-	else
-	{
-		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		connectionTCP::coopFilesClient["battleclient"] = std::move(mapData);
-	}
-
-	// the map data must be reset for the next use (fix)
-	mapData = "";
-}
-
 bool connectionTCP::writeHostMapSaveProgressFile()
 {
-	const bool campaignBootstrap = _game->getCoopMod()->isSeparateCampaign()
-		&& connectionTCP::session.lobbyMode == 1;
-	std::string filename = campaignBootstrap
-		? "separate_initial_base_transfer"
-		: pvpHostWorldKey(_game->getCoopMod()->getCurrentClientName());
+	std::string filename = "separate_initial_base_transfer";
 
 	if (mapData.empty())
 		return false;
 
 	// Validate the incoming blob BEFORE it touches the store. The
-	// previous order installed (and pruned siblings) first, so a blob that
+	// previous order installed first, so a blob that
 	// failed validation had already displaced the last-good one. Here we parse
 	// a throwaway COPY under a scratch key, leaving mapData and the real entry
 	// untouched; only a blob that passes every check is installed.
@@ -48629,11 +47819,8 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 	}
 
 	SavedGame* coopFile = new SavedGame();
-	// coop: this load only checks the partner's upload; it must not move the host's saveID. An upload the partner sends on its own (a gift
-	// follow-up, the held push after naming a base, the battle-entry refresh) carries the id it had when its stream started;
-	// taking the stream's older id here would store the world under one key and leave the host on another, so a partner who dropped and
-	// rejoined would get a new campaign. The host keeps its id (a partner's own-world load likewise keeps the id the host sent); with no id
-	// yet (0) the upload's is taken.
+	// coop: this load only checks the partner's upload; it must not move the host's saveID. An upload carries the id it had when its
+	// stream started. The host keeps its id; with no id yet (0) the upload's is taken.
 	const long long hostSaveId = connectionTCP::saveID;
 	coopFile->loadCoopSaveFromMemory(scratchKey, _game->getMod(), _game->getLanguage(), scratchKey);
 	if (hostSaveId != 0 && connectionTCP::saveID != hostSaveId)
@@ -48802,12 +47989,10 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		return false;
 	}
 
-	// Success: install the validated blob + prune stale siblings. The served
-	// copy lives in memory only; persistence is the blob embedded in the host .sav.
+	// Success: install the validated blob. The served copy lives in memory only.
 	{
 		std::lock_guard<std::mutex> lock(coopFilesMutex);
 		connectionTCP::coopFilesHost[filename] = std::move(mapData);
-		eraseStaleBlobEntries(coopFilesHost, "host_", _game->getCoopMod()->getCurrentClientName(), filename);
 	}
 
 	// the map data must be reset for the next use (fix)
@@ -48818,9 +48003,7 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 
 void connectionTCP::writeHostMapLoadProgressFile()
 {
-	std::string filename = (isSharedCampaign() || isSeparateCampaign())
-		? "authoritative_campaign_world"
-		: pvpClientWorldKey(_game->getCoopMod()->getHostName());
+	std::string filename = "authoritative_campaign_world";
 
 	if (mapData.empty())
 		return;
@@ -48828,7 +48011,6 @@ void connectionTCP::writeHostMapLoadProgressFile()
 	{
 		std::lock_guard<std::mutex> lock(coopFilesMutex);
 		connectionTCP::coopFilesClient[filename] = std::move(mapData);
-		eraseStaleBlobEntries(coopFilesClient, "client_", _game->getCoopMod()->getHostName(), filename);
 	}
 
 	// the map data must be reset for the next use (fix)
