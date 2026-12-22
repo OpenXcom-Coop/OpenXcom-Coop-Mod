@@ -5,11 +5,13 @@ Two layouts: host_xcom (game mode 2, the host plays X-COM, the alien player is t
 players see X-COM's cutscene and statistics, and each machine pushes the ending cutscene once. When X-COM is in debt
 the alien player's month report reads as an ordinary month (no debt warning, no failure text), its OK on the failure
 month returns it to its globe, the world waits for X-COM's player, and X-COM's failure screen ends the campaign for
-both. When the aliens destroy X-COM's last base the alien player gets no X-COM base-loss notice, and the X-COM
-player's ending starts only when it closes its base-loss notice.
+both. When the aliens destroy X-COM's last base each player is told in a window of its own, and each player's ending
+starts only when it closes that window.
 
-Each layout runs two boots, in order debt then no_base. A boot is a fresh pair of processes (lobby keys host_xcom debt
-53381, host_aliens debt 53383, host_xcom no_base 53385, host_aliens no_base 53387; user dirs
+host_xcom runs two boots, debt then no_base; host_aliens runs a third, no_base_alien_first, in which the alien player
+closes its window before the X-COM player does (in no_base the X-COM player is first). A campaign ends once, so each
+closing order needs a campaign of its own. A boot is a fresh pair of processes (lobby keys host_xcom debt 53381,
+host_aliens debt 53383, host_xcom no_base 53385, host_aliens no_base 53387, no_base_alien_first 53405; user dirs
 pvp_endings_<layout>_<boot>_host / _client), both machines with the test mod Coop_Pvp_Endings_Test made at run time in
 a temp dir (performanceBonusFactor 100, so the bonus line shows; a Battleship with missilePower -1, which destroys a
 base with no battle): pvp_fixture.start_pvp_campaign, the clock at its slowest step, set_seed 241 on both machines and
@@ -31,15 +33,22 @@ Boot debt (the host's funds set to -100,000,000 first; a miss blocks every row o
           alien's OK while the X-COM report is open), xcom_failure_screen (OK on the X-COM machine shows "You have
           failed"), ending_both (its second OK: both machines ending 2, statistics, no faction name), one_cutscene (per
           machine exactly 1 CutsceneState and 1 StatisticsState, the same lose screen class on both).
-Boot no_base (the host spawns a Battleship assault on XcomBase, then speed index 2; popups are dismissed only on the
-X-COM machine, never an end screen, and in host_aliens never the base-loss notice):
+Boots no_base and no_base_alien_first (the host spawns a Battleship assault on XcomBase, then speed index 2; popups are
+dismissed only on the X-COM machine, never an end screen, and in host_aliens never the base-loss notice):
   nuke    base_gone (XcomBase gone from both machines' lists, or the ending reached), ending_both (as above),
           one_cutscene (per machine exactly 1 CutsceneState), same_screens (per machine exactly 1 StatisticsState, the
-          same lose screen class on both), alien_quiet (the alien machine pushed no BaseDestroyedState,
-          ErrorMessageState or CommendationState), xcom_notice (host_xcom: the X-COM host pushed
+          same lose screen class on both), alien_notice (the alien machine shows "Alien missiles have destroyed the
+          X-COM base XcomBase" with no end screen pushed, still so after 1 s, and its OK starts its ending; since the
+          attack it pushed exactly one ErrorMessageState, before its CutsceneState, and no BaseDestroyedState or
+          CommendationState), close_order (host_xcom: the X-COM host's CutsceneState is pushed while the alien
+          player's window is still open; host_aliens no_base: after the X-COM player's OK it waits on its globe, the
+          host's date stands still and neither machine pushes an end screen until the alien player's OK; host_aliens
+          no_base_alien_first: the alien player's OK starts its ending while the X-COM player's window is still open
+          with no end screen pushed on the X-COM machine), xcom_notice (host_xcom: the X-COM host pushed
           BaseDestroyedState before its CutsceneState; host_aliens: the X-COM client shows its base-loss notice
           ("Alien missiles have destroyed our base XcomBase") with no end screen pushed, still so after 1 s, and
-          its OK starts the ending). The EVIDENCE line lists both machines' pushes.
+          its OK starts the ending), xcom_text (host_aliens: that notice reads exactly so).
+          The EVIDENCE line lists both machines' pushes.
 Every boot ends with common.no_crash (no new crash file in this lane's crash folder, both processes alive until the
 shutdown).
 
@@ -68,7 +77,9 @@ import session  # noqa: E402
 
 LAYOUTS = ("host_xcom", "host_aliens")
 KEYS = {("host_xcom", "debt"): "53381", ("host_aliens", "debt"): "53383",
-        ("host_xcom", "no_base"): "53385", ("host_aliens", "no_base"): "53387"}
+        ("host_xcom", "no_base"): "53385", ("host_aliens", "no_base"): "53387",
+        ("host_aliens", "no_base_alien_first"): "53405"}
+BOOTS = {"host_xcom": ("debt", "no_base"), "host_aliens": ("debt", "no_base", "no_base_alien_first")}
 BASE = "XcomBase"
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90
@@ -85,6 +96,8 @@ END_SCREENS = ("CutsceneState", "StatisticsState", "SlideshowState", "VideoState
 LOSE_SCREENS = ("SlideshowState", "VideoState")
 MONTH_S, OK_S, QUIET_S, END_S, NUKE_S, BACK_S = 60, 5, 3, 20, 120, 10
 NOTICE_WORDS = "have destroyed"  # both base-loss notice texts, with the base name
+ALIEN_TEXT = "Alien missiles have destroyed the X-COM base " + BASE
+XCOM_TEXT = "Alien missiles have destroyed our base " + BASE
 NOTICE_S, HOLD_S = 10, 1.0  # bound for the notice to come up; how long it must stay up with no end screen
 
 MOD_NAME = "Coop_Pvp_Endings_Test"
@@ -446,6 +459,73 @@ def row_month2(b, row):
     row.check("one_cutscene", bad, f"1 CutsceneState and 1 StatisticsState per machine, {screens['X-COM']} on both")
 
 
+def end_screens(b, gc, marks):
+    return [t for t in pushes(gc, marks[gc.name]) if t in END_SCREENS]
+
+
+def alien_window(b, row, marks):
+    """The alien machine's base-loss window comes up with no end screen pushed and is still up, with none, after HOLD_S.
+    Returns the failures (its OK is not pressed here)."""
+    a = b.alien
+    win, s = wait(lambda: base_notice(a), NOTICE_S)
+    if win:
+        time.sleep(HOLD_S)
+    held, early = bool(win and base_notice(a)), end_screens(b, a, marks)
+    row.ev["alienWindow"] = {"texts": win["texts"] if win else None, "windowS": s, "held": held, "endScreensBefore": early,
+                             "stack": stack(a)}
+    if not win:
+        return [f"no base-loss window on the alien machine within {NOTICE_S} s; stack {stack(a)}, pushed "
+                f"{pushes(a, marks[a.name])}"]
+    bad = [] if any(ALIEN_TEXT in t for t in win["texts"]) else [f"the window reads {win['texts']} (want {ALIEN_TEXT!r})"]
+    bad += [f"the window left the top within {HOLD_S} s; stack {stack(a)}"] if not held else []
+    bad += [f"the alien machine pushed {early} before its window closed"] if early else []
+    return bad
+
+
+def alien_ok(b, row, marks):
+    """The alien machine's OK; its ending starts. Returns the failures."""
+    a = b.alien
+    ok = safe(lambda: session.click_widget_ready(a, "OK", timeout=OK_S))
+    started, s = wait(lambda: "CutsceneState" in end_screens(b, a, marks), OK_S)
+    row.ev["alienOk"] = {"ok": ok, "endingS": s, "stack": stack(a)}
+    return [] if started else [f"no ending on the alien machine {OK_S} s after its OK ({ok}); stack {stack(a)}"]
+
+
+def close_both(b, row, marks):
+    """The base-loss windows are closed in this boot's order. Returns (X-COM notice failures or None, alien window
+    failures, order failures)."""
+    h, a, x = b.host, b.alien, b.xcom
+    if b.layout == "host_xcom":
+        alien = alien_window(b, row, marks)
+        started, s = wait(lambda: "CutsceneState" in end_screens(b, x, marks), OK_S)
+        still = bool(base_notice(a))
+        row.ev["order"] = {"xcomEndingS": s, "alienWindowStillOpen": still, "xcomEndScreens": end_screens(b, x, marks)}
+        order = [] if started else [f"the X-COM host pushed no CutsceneState within {OK_S} s; stack {stack(x)}"]
+        order += [] if still else [f"the alien player's window was not open then; stack {stack(a)}"]
+        return None, alien + ([] if alien else alien_ok(b, row, marks)), order
+    if b.name == "no_base":
+        notice = notice_first(b, row, marks)
+        d0 = date(h)
+        alien = alien_window(b, row, marks)
+        d1, ends = date(h), {b.role(gc): end_screens(b, gc, marks) for gc in b.both()}
+        row.ev["order"] = {"dates": [d0, d1], "endScreensWaiting": ends, "xcomStack": stack(x)}
+        order = [f"end screens pushed before the alien player's OK: {ends}"] if any(ends.values()) else []
+        order += [f"the host's date moved {d0} -> {d1} while the alien player's window was open"] if d0 != d1 else []
+        order += [f"the X-COM client is not waiting on its globe; stack {stack(x)}"] if top(x) != "GeoscapeState" else []
+        return notice, alien + ([] if alien else alien_ok(b, row, marks)), order
+    alien = alien_window(b, row, marks)
+    x_open, _ = wait(lambda: base_notice(x), NOTICE_S)
+    alien += [] if alien else alien_ok(b, row, marks)
+    still, early = bool(base_notice(x)), end_screens(b, x, marks)
+    row.ev["order"] = {"xcomWindow": bool(x_open), "xcomWindowStillOpen": still, "xcomEndScreens": early,
+                       "alienEndScreens": end_screens(b, a, marks)}
+    order = [] if x_open and still else [f"the X-COM player's window was not open when the alien player closed its own; stack "
+                                         f"{stack(x)}"]
+    order += [f"X-COM client pushed {early} while its window was open"] if early else []
+    order += alien[:1] if alien else []
+    return notice_first(b, row, marks), alien, order
+
+
 def row_nuke(b, row):
     h, k = b.host, b.client
     marks = {h.name: mark(h), k.name: mark(k)}
@@ -467,7 +547,7 @@ def row_nuke(b, row):
     if not gone:
         row.block(row.cells, "the base was never destroyed")
         return
-    notice = notice_first(b, row, marks) if b.layout == "host_aliens" else None
+    notice, alien, order = close_both(b, row, marks)
     bad, s = wait_ending(b, row)
     row.check("ending_both", bad, f"both machines ending 2, statistics, no faction name ({s} s)")
     got = end_pushes(b, row, marks)
@@ -480,9 +560,17 @@ def row_nuke(b, row):
     if None in screens.values() or len(set(screens.values())) != 1:
         bad.append(f"lose screens {screens}")
     row.check("same_screens", bad, f"1 StatisticsState per machine, {screens['X-COM']} on both")
-    notices = [t for t in got["alien"] if t in ("BaseDestroyedState", "ErrorMessageState", "CommendationState")]
-    row.check("alien_quiet", [f"alien machine pushed {notices}"] if notices else [],
-              "the alien machine showed no X-COM base notice")
+    p = got["alien"]
+    windows = [t for t in p if t in ("BaseDestroyedState", "ErrorMessageState", "CommendationState")]
+    once = windows == ["ErrorMessageState"] and "CutsceneState" in p and p.index(windows[0]) < p.index("CutsceneState")
+    row.check("alien_notice", alien + ([] if once else [f"alien machine pushed {p} (want one ErrorMessageState, then the "
+                                                        "CutsceneState)"]),
+              f"the alien machine showed '{ALIEN_TEXT}' once and its ending started after its OK")
+    row.check("close_order", order, {
+        "host_xcom": "the X-COM host's ending started while the alien player's window was open",
+        "no_base": "the X-COM client waited on its globe with the clock stopped until the alien player's OK",
+        "no_base_alien_first": "the alien host's ending started while the X-COM player's window was open"}[
+            b.layout if b.layout == "host_xcom" else b.name])
     if "xcom_notice" in row.cells:
         p = got["X-COM"]
         first = "ErrorMessageState" if notice is not None else "BaseDestroyedState"
@@ -490,6 +578,10 @@ def row_nuke(b, row):
         bad = (notice or []) + ([] if ok else [f"X-COM machine pushed {p}"])
         row.check("xcom_notice", bad, "the X-COM client showed the base-loss notice and its ending started after its OK"
                   if notice is not None else "the X-COM host showed the base-destroyed window before its cutscene")
+    if "xcom_text" in row.cells:
+        texts = (row.ev.get("notice") or {}).get("texts") or []
+        row.check("xcom_text", [] if any(XCOM_TEXT in t for t in texts) else [f"the X-COM client's window reads {texts} (want {XCOM_TEXT!r})"],
+                  f"the X-COM client's window reads '{XCOM_TEXT}'")
 
 
 def row_common(b, row):
@@ -507,8 +599,8 @@ def boot_rows(layout, name):
                                         "warned_world"]),
                 ("month2", row_month2, ["xcom_failure_text", "alien_no_failure_text", "alien_ok_quiet",
                                         "world_waits", "xcom_failure_screen", "ending_both", "one_cutscene"])]
-    cells = ["base_gone", "ending_both", "one_cutscene", "same_screens", "alien_quiet", "xcom_notice"]
-    return [("nuke", row_nuke, cells)]
+    cells = ["base_gone", "ending_both", "one_cutscene", "same_screens", "alien_notice", "close_order", "xcom_notice"]
+    return [("nuke", row_nuke, cells + (["xcom_text"] if layout == "host_aliens" else []))]
 
 
 def run_boot(layout, name, mod):
@@ -567,7 +659,7 @@ def main():
     try:
         mod = make_mod(tmp)
         for layout in layouts:
-            for name in ("debt", "no_base"):
+            for name in BOOTS[layout]:
                 run_boot(layout, name, mod)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

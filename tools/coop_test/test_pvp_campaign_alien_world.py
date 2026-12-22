@@ -25,6 +25,14 @@ precondition was never reached FAILs its cells "blocked: <why>"):
              is unchanged).
   found      a UFO finds the X-COM base on the host: found_before (no base found yet), found_snapshot (the alien
              machine learns it within FOUND_S).
+  lost       the host builds EmptyBase (no soldiers, vehicles or defences) and a base assault reaches it; the host's
+             windows are closed, the client's lost-base window never before it is read: lost_world (EmptyBase gone from
+             both worlds), lost_alien_told (the client shows the destroyed-base message; since the attack it pushed
+             exactly one ErrorMessageState and no BaseDestroyedState, counted after its OK and after a repair stream of
+             the world has landed), lost_xcom_window (the host pushed one BaseDestroyedState and no ErrorMessageState).
+  dismantled the host builds SpareBase and dismantles its access lift (the order its dismantle window sends):
+             dismantled_world (SpareBase gone from both worlds), dismantled_quiet (the client pushed no window at all
+             in the time the lost row's window took plus 2 s).
   rejoin     the alien client's process dies and a fresh one rejoins: rejoin_replica, rejoin_save (the host's quick
              save holds no embedded world and names the X-COM player on every base), rejoin_found (the found base is
              still found).
@@ -32,8 +40,8 @@ precondition was never reached FAILs its cells "blocked: <why>"):
              no battle starts). Last row of the session: without the refusal it starts a battle.
   reload     a third process menu-loads the host's quick save: reload_funds (at the host window, before START HOST,
              the loaded world holds the wallet the host saved, not the $1,000 the alien player is shown).
-  Each row's <row>_common cell: 0 new crash files, both machines alive, no error window pushed in the row, the alien
-  client never pushed the base placement screen.
+  Each row's <row>_common cell: 0 new crash files, both machines alive, no error window pushed in the row (one on the
+  client in the lost row), the alien client never pushed the base placement screen.
 
 Without the one-world layout the alien client holds a world of its own with an empty base at 0/0 and display copies
 of the host's objects: every start, objects, month, rejoin and found cell FAILs. Without the host's refusal the
@@ -62,6 +70,9 @@ import session  # noqa: E402
 KEY = "53291"
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"
 BASE = "XcomBase"  # the X-COM player's first base (pvp_fixture)
+EMPTY, SPARE = "EmptyBase", "SpareBase"
+LOST_TEXT = "The aliens have destroyed the undefended base " + EMPTY  # STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE
+EMPTY_LON_OFF, SPARE_LON_OFF = 0.10, 0.05  # radians of longitude from the X-COM base's land point, both on land
 SHOWN_FUNDS = 1000
 REFUSED = "alien player command refused"
 FINAL_REFUSED = "final mission request refused"
@@ -88,6 +99,10 @@ FAIL_S = 5.0
 FOUND_S = 3.0
 SAVE_S = 15.0
 FINAL_WATCH_S = 3.0
+BUILD_S = 10.0
+LOST_S = 60.0
+TOLD_S = 10.0
+QUIET_EXTRA_S = 2.0
 POLL_S = 0.1
 
 CELLS = ["start_side", "start_replica", "start_checksum", "start_funds", "start_common",
@@ -96,6 +111,8 @@ CELLS = ["start_side", "start_replica", "start_checksum", "start_funds", "start_
 CMDS = ["buy", "sell", "transfer", "fac_build", "res_start", "man_start", "craft_pilots", "land_reply", "base_rename"]
 CELLS += [f"cmd_{c}" for c in CMDS] + ["commands_common",
           "found_before", "found_snapshot", "found_common",
+          "lost_world", "lost_alien_told", "lost_xcom_window", "lost_common",
+          "dismantled_world", "dismantled_quiet", "dismantled_common",
           "rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common",
           "cmd_final_mission", "final_common", "reload_funds"]
 
@@ -105,6 +122,8 @@ ROW_CELLS = {
     "month": ["month_checksum", "month_graph_balance", "month_common"],
     "commands": [f"cmd_{c}" for c in CMDS] + ["commands_common"],
     "found": ["found_before", "found_snapshot", "found_common"],
+    "lost": ["lost_world", "lost_alien_told", "lost_xcom_window", "lost_common"],
+    "dismantled": ["dismantled_world", "dismantled_quiet", "dismantled_common"],
     "rejoin": ["rejoin_replica", "rejoin_save", "rejoin_found", "rejoin_common"],
     "final": ["cmd_final_mission", "final_common"],
     "reload": ["reload_funds"],
@@ -240,6 +259,7 @@ class Run:
         self.loader = None
         self.base_id = None  # the X-COM base's coop id, read on the host at the start
         self.saved = None  # (path, the host's wallet when it saved)
+        self.told_s = TOLD_S  # the seconds the alien client's lost-base window took in the lost row
 
     def both(self):
         return (self.host, self.client)
@@ -378,7 +398,8 @@ class Run:
                 return b.get("found"), r
         return None, r
 
-    def common(self, row, crash0, cursors):
+    def common(self, row, crash0, cursors, client_windows=0):
+        """client_windows: the error windows this row's alien client must have pushed, exactly."""
         bad = []
         new = sorted(crash_set() - crash0)
         if new:
@@ -387,12 +408,13 @@ class Run:
             if not gc.proc or gc.proc.poll() is not None:
                 bad.append(f"{gc.name} not running (rc {gc.proc.poll() if gc.proc else None})")
             errors = [t for t in pushes(gc, cursors.get(gc.name, 0)) if t == "ErrorMessageState"]
-            if errors:
+            if len(errors) != (client_windows if gc is self.client else 0):
                 bad.append(f"{gc.name} pushed {errors}")
         if "BuildNewBaseState" in pushes(self.client, 0):
             bad.append("the alien client pushed BuildNewBaseState")
-        cell_bad(f"{row}_common", bad, "0 new crash files, both running, no error window, no base placement on the "
-                 "alien client")
+        cell_bad(f"{row}_common", bad, "0 new crash files, both running, "
+                 f"{f'{client_windows} error window on the alien client only' if client_windows else 'no error window'}, "
+                 "no base placement on the alien client")
 
     def row_start(self):
         return set(crash_set()), {gc.name: geo._log_cursor(gc) for gc in self.both()}
@@ -644,6 +666,136 @@ class Run:
         to_geoscape(c)
         self.common("found", crash0, cursors)
 
+    def named(self, gc, name):
+        return next((b for b in geo_state(gc).get("bases", []) if b.get("name") == name), None)
+
+    def build(self, name, lon_off):
+        """The host builds a base (an access lift only) and both worlds list it. Returns the evidence, "" or why not."""
+        to_geoscape(self.host)
+        built = self.host.cmd({"cmd": "build_new_base", "lon": harness.LAND_LON + lon_off, "lat": harness.LAND_LAT,
+                               "name": name})
+        t0 = time.time()
+        while time.time() - t0 < BUILD_S:
+            if all(self.named(gc, name) for gc in self.both()):
+                return built, ""
+            time.sleep(POLL_S)
+        return built, f"{name} not in both worlds after {BUILD_S} s ({built})"
+
+    def gone(self, name, bound, each=None):
+        """Wait until neither world lists @name (each() runs in every pass). Returns (the worlds that still do, s)."""
+        t0 = time.time()
+        while True:
+            left = [gc.name for gc in self.both() if self.named(gc, name)]
+            if not left or time.time() - t0 > bound:
+                return left, round(time.time() - t0, 2)
+            if each:
+                each()
+            time.sleep(POLL_S)
+
+    def lost_window(self):
+        """The alien client's top window's texts when it is the lost-base message, else None."""
+        c = self.client
+        if top(c) != "ErrorMessageState":
+            return None
+        texts = [str(w.get("text")) for w in c.cmd({"cmd": "list_widgets"}).get("widgets") or []
+                 if w.get("text") and w.get("visible") is True]
+        return texts if any(LOST_TEXT in t for t in texts) else None
+
+    def lost(self):
+        crash0, cursors = self.row_start()
+        h, c = self.host, self.client
+        ev = {}
+        to_geoscape(c)
+        geo.slow_clock(h, c)
+        ev["built"], why = self.build(EMPTY, EMPTY_LON_OFF)
+        if why:
+            block(["lost_world", "lost_alien_told", "lost_xcom_window"], why)
+            evidence("lost", ev)
+            self.common("lost", crash0, cursors, client_windows=1)
+            return
+        marks = {gc.name: geo._log_cursor(gc) for gc in self.both()}
+        ev["assault"] = h.cmd({"cmd": "spawn_base_assault", "base": EMPTY})
+
+        def step():
+            # the host's windows are closed; the client's too, but never its lost-base window
+            for gc in self.both():
+                t = top(gc)
+                if t == "GeoscapeState":
+                    gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+                elif t != "SaveGameState" and not (gc is c and self.lost_window()):
+                    gc.cmd({"cmd": "dismiss_popup"})
+        left, ev["goneS"] = self.gone(EMPTY, LOST_S, each=step)
+        t0, texts = time.time(), None
+        while time.time() - t0 < TOLD_S and not texts:
+            texts = self.lost_window()
+            time.sleep(0.02)
+        if texts:
+            self.told_s = round(time.time() - t0, 2)
+        geo.slow_clock(h, c)
+        ev.update(clientTexts=texts, toldS=self.told_s, stacks=[stack(h), stack(c)])
+        bad = [f"{EMPTY} still in the {left} world after {LOST_S} s"] if left else []
+        bad += [f"a battle started: {p}" for p in (pushes(h, marks["host"]),) if "BriefingState" in p]
+        cell_bad("lost_world", bad, f"{EMPTY} gone from both worlds ({ev['goneS']} s)")
+        # the client's OK, then a repair stream of the host's world: the message does not come back with it
+        ev["ok"] = session.click_widget_ready(c, "OK") if texts else None
+        to_geoscape(c, timeout=10)
+        st0 = c.cmd({"cmd": "shared_resync_stats"})
+        ev["resync"] = c.cmd({"cmd": "force_resync"})
+        t0, st1 = time.time(), st0
+        while time.time() - t0 < OBJECTS_S:
+            st1 = c.cmd({"cmd": "shared_resync_stats"})
+            if st1.get("requests", 0) > st0.get("requests", 0) and st1.get("pending") is False \
+                    and top(c) == "GeoscapeState" and "LoadGameState" in pushes(c, marks["client"]):
+                break
+            time.sleep(POLL_S)
+        time.sleep(1.0)
+        cp, hp = pushes(c, marks["client"]), pushes(h, marks["host"])
+        ev.update(resyncStats=[st0, st1], resyncS=round(time.time() - t0, 2), clientPushes=cp, hostPushes=hp)
+        shown = [t for t in cp if t in ("BaseDestroyedState", "ErrorMessageState")]
+        bad = [] if texts else [f"no window with '{LOST_TEXT}' on the alien client within {TOLD_S} s"]
+        bad += [f"the alien client pushed {shown} (want one ErrorMessageState)"] if shown != ["ErrorMessageState"] else []
+        bad += [f"staging: no repair stream landed ({ev['resync']}, {st0} -> {st1})"] if "LoadGameState" not in cp else []
+        cell_bad("lost_alien_told", bad, f"the alien client showed '{LOST_TEXT}' once, {self.told_s} s after the base was "
+                 "gone, and not again after a repair stream")
+        shown = [t for t in hp if t in ("BaseDestroyedState", "ErrorMessageState")]
+        cell_bad("lost_xcom_window", [f"the host pushed {shown} (want one BaseDestroyedState)"]
+                 if shown != ["BaseDestroyedState"] else [], "the X-COM host showed its base-destroyed window once")
+        evidence("lost", ev)
+        self.common("lost", crash0, cursors, client_windows=1)
+
+    def dismantled(self):
+        crash0, cursors = self.row_start()
+        h, c = self.host, self.client
+        ev = {}
+        to_geoscape(c)
+        geo.slow_clock(h, c)
+        ev["built"], why = self.build(SPARE, SPARE_LON_OFF)
+        base = self.named(h, SPARE) or {}
+        lift = (base.get("facilities") or [{}])[0]
+        if why or len(base.get("facilities") or []) != 1:
+            block(["dismantled_world", "dismantled_quiet"], why or f"{SPARE} holds {base.get('facilities')}")
+            evidence("dismantled", ev)
+            self.common("dismantled", crash0, cursors)
+            return
+        index = [b.get("name") for b in geo_state(h).get("bases", [])].index(SPARE)
+        mark = geo._log_cursor(c)
+        ev["order"] = h.cmd({"cmd": "shared_cmd", "jcmd": "fac_dismantle", "baseId": index,
+                             "payload": {"x": lift.get("x"), "y": lift.get("y")}})
+        left, ev["goneS"] = self.gone(SPARE, BUILD_S)
+        cell_bad("dismantled_world", [f"{SPARE} still in the {left} world after {BUILD_S} s ({ev['order']}, lift {lift})"]
+                 if left else [], f"{SPARE} gone from both worlds ({ev['goneS']} s)")
+        if left:
+            block(["dismantled_quiet"], f"{SPARE} was not dismantled")
+        else:
+            watch = self.told_s + QUIET_EXTRA_S
+            time.sleep(watch)
+            cp = pushes(c, mark)
+            ev.update(watchS=watch, clientPushes=cp, clientStack=stack(c))
+            cell_bad("dismantled_quiet", [f"the alien client pushed {cp}"] if cp else [],
+                     f"no window on the alien client in {watch} s")
+        evidence("dismantled", ev)
+        self.common("dismantled", crash0, cursors)
+
     def rejoin(self):
         crash0, cursors = self.row_start()
         h = self.host
@@ -807,7 +959,8 @@ class Run:
 
     def run(self):
         self.boot()
-        for row in (self.start, self.objects, self.month, self.commands, self.found, self.rejoin, self.final, self.reload):
+        for row in (self.start, self.objects, self.month, self.commands, self.found, self.lost,
+                    self.dismantled, self.rejoin, self.final, self.reload):
             try:
                 row()
             except FixtureMiss:

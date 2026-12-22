@@ -2,7 +2,7 @@
 
 The X-COM client is a replica of the host's world and acts only through its own screens, whose commands the host
 applies. The host shows only its own windows (UFO and mission sightings, the monthly report, saves, the ending, the
-battle starts); X-COM's notices go to the X-COM client. The host's own player commands to the X-COM base are refused,
+battle starts, an X-COM base its forces destroyed); X-COM's notices go to the X-COM client. The host's own player commands to the X-COM base are refused,
 its simulation results pass. The host's UFO detection is the world's own (no UFO outside X-COM's radar is marked
 detected). The X-COM client's craft loadout templates are saved into the host world's template slots.
 
@@ -33,9 +33,10 @@ Rows and cells, in order (machine):
                  and ItemsArrivingState), research_in_world (host: the topic researched), alien_quiet (host pushed none
                  of the X-COM notices since the row mark).
   base_lost      the client builds EmptyBase (no soldiers, vehicles or defences); the host sends a base assault at it.
-                 lost_world (EmptyBase gone from both worlds), lost_host_hidden (host pushed neither BaseDestroyedState
-                 nor ErrorMessageState), lost_client (client pushed ErrorMessageState showing the destroyed-base
-                 message, the window the replica's base-destroyed relay opens).
+                 lost_world (EmptyBase gone from both worlds), lost_host_told (since the attack the host pushed exactly
+                 one ErrorMessageState, showing the destroyed-base message, and no BaseDestroyedState; counted 1 s
+                 after its OK, both clocks running again), lost_client (client pushed ErrorMessageState showing the
+                 destroyed-base message, the window the replica's base-destroyed relay opens).
   ufo_window     a UFO inside X-COM's radar: both machines show its UFO window, INTERCEPT hidden on the host and shown
                  on the client.
   ufo_outside_radar  a UFO outside every X-COM radar, 10 s at speed index 1: hidden_host (host never lists it
@@ -104,6 +105,7 @@ XCOM_NOTICES = ("ResearchCompleteState", "NewPossibleResearchState", "NewPossibl
                 "DogfightErrorState")
 ACTION_S, CHECKSUM_S, DAY_S, FAIL_S, TEMPLATE_S, NOTICE_S, LOST_S = 10, 10, 30, 5, 10, 60, 120
 RADAR_S, OUTSIDE_S, FIGHT_S, CLOCK_S, SAVE_S = 60, 10, 60, 8, 15
+TOLD_S = 10  # bound for the host's lost-base window to come up
 
 RESULTS = []
 
@@ -629,9 +631,18 @@ def row_base_lost(c, row):
     gone = [n for n, gc in (("host", h), ("client", k)) if c.base_named(gc, EMPTY)]
     row.check("lost_world", [f"{EMPTY} still in the {gone} world after {LOST_S} s"] if gone else [],
               f"{EMPTY} gone from both worlds")
+    host_win, host_s = wait(lambda: (lambda w: w if any(LOST_TEXT in t for t in w["texts"]) else None)(window(h))
+                            if top(h) == "ErrorMessageState" else None, TOLD_S)
+    c.to_geoscape(h, 10)
+    c.speed(2)
+    time.sleep(1.0)
+    geo.slow_clock(h, k)
+    hp = pushes(h, hm)
     shown = [t for t in hp if t in ("BaseDestroyedState", "ErrorMessageState")]
-    row.check("lost_host_hidden", [f"host pushed {shown}"] if shown else [], f"the host showed no lost-base window "
-              f"({hp})")
+    row.ev.update(hostWindow=host_win and host_win["texts"], hostWindowS=host_s, hostPushesAfter=hp)
+    bad = [] if host_win else [f"no window with '{LOST_TEXT}' on the host within {TOLD_S} s"]
+    bad += [f"host pushed {shown} (want one ErrorMessageState)"] if shown != ["ErrorMessageState"] else []
+    row.check("lost_host_told", bad, f"the host showed '{LOST_TEXT}' once ({hp})")
     told = any(LOST_TEXT in str(t) for texts in client_errors for t in texts)
     row.check("lost_client", [] if "ErrorMessageState" in kp and told else
               [f"client pushed {kp}, error window texts {client_errors} (want ErrorMessageState with '{LOST_TEXT}')"],
@@ -834,7 +845,7 @@ ROWS = [
     ("alien_refused", row_alien_refused, list(CMDS)),
     ("templates", row_templates, ["template_host", "template_no_refusal", "template_client"]),
     ("notices", row_notices, ["xcom_notices", "research_in_world", "alien_quiet"]),
-    ("base_lost", row_base_lost, ["lost_world", "lost_host_hidden", "lost_client"]),
+    ("base_lost", row_base_lost, ["lost_world", "lost_host_told", "lost_client"]),
     ("ufo_window", row_ufo_window, ["ufo_window"]),
     ("ufo_outside_radar", row_ufo_outside_radar, ["hidden_host", "hidden_client", "no_window"]),
     ("dogfight", row_dogfight, ["fight_on_host", "window_on_client", "alien_on_globe"]),
