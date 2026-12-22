@@ -187,6 +187,11 @@ static std::vector<int> sharedAlertSoldierIds(const std::vector<Soldier*>& v)
 // dereference the (possibly freed) UFO later.
 namespace
 {
+// coop: an unchanged geoscape snapshot goes again after this long, so a partner that missed one (it was loading the
+// world) catches up. A dogfight frame repeats sooner: a replica drops the frames that arrive before the fight's window list.
+const Uint32 COOP_POSITIONS_KEEPALIVE_MS = 1000;
+const Uint32 COOP_DOGFIGHT_KEEPALIVE_MS = 100;
+
 struct CoopBaseDefense
 {
 	bool pending = false;   // a coop base defense is armed, not yet consumed
@@ -1592,6 +1597,55 @@ void GeoscapeState::init()
 }
 
 /**
+ * Is a dogfight window open on this machine? One that this player does not see or has minimized does not count.
+ */
+bool GeoscapeState::coopDogfightOpen() const
+{
+	for (auto* dfs : _dogfights)
+		if (dfs->isLocallyVisible() && !dfs->isMinimized())
+			return true;
+	return false;
+}
+
+/**
+ * The geoscape snapshots for the partner ("time", "target_positions") are built when something in them can have
+ * changed: on the first pass on the geoscape, after a step of the host's clock, and when the speed, a popup or a dogfight
+ * window changed, which the partner's clock must hear at once. Everything else in them waits for the next heartbeat, at
+ * most REFRESH_MS later. The world only moves with the clock (every Options::geoClockSpeed ms), while think() runs
+ * hundreds of times per second.
+ */
+bool GeoscapeState::coopSnapshotsDue()
+{
+	const Uint32 REFRESH_MS = 100;
+	connectionTCP* coop = _game->getCoopMod();
+	SavedGame* save = _game->getSavedGame();
+	if (!coop->getCoopStatic() || !save || !save->getTime())
+		return false;
+
+	CoopSnapshotMark mark;
+	mark.save = save;
+	if (coop->getServerOwner()) // only the host's snapshots carry the clock
+	{
+		const GameTime* t = save->getTime();
+		mark.clock = ((((t->getYear() * int64_t(12) + t->getMonth()) * 31 + t->getDay()) * 24 + t->getHour()) * 60
+			+ t->getMinute()) * 60 + t->getSecond();
+	}
+	mark.speed = _timeSpeed;
+	mark.popups = !_popups.empty();
+	mark.popupHold = _coopPopupHold;
+	mark.dogfight = coopDogfightOpen();
+	mark.at = SDL_GetTicks();
+
+	const CoopSnapshotMark& last = _coopSnapshotMark;
+	if (coop->isCoopGeoHeartbeatLive() && mark.at - last.at < REFRESH_MS && mark.save == last.save
+		&& mark.clock == last.clock && mark.speed == last.speed && mark.popups == last.popups
+		&& mark.popupHold == last.popupHold && mark.dogfight == last.dogfight)
+		return false;
+	_coopSnapshotMark = mark;
+	return true;
+}
+
+/**
  * Runs the game timer and handles popups.
  */
 void GeoscapeState::think()
@@ -1753,6 +1807,9 @@ void GeoscapeState::think()
 		time1MonthCoop();
 
 	}
+
+	// coop: whether the partner gets this pass's snapshots, below
+	const bool coopSnapshots = coopSnapshotsDue();
 
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
@@ -2186,7 +2243,7 @@ void GeoscapeState::think()
 			// mirror snapshot is suppressed (the receiver fences it too).
 			if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 			{
-				_game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_POSITIONS, root.toStyledString());
+				_game->getCoopMod()->sendCoopSnapshotOnChange(SNAP_GEO_POSITIONS, root, COOP_POSITIONS_KEEPALIVE_MS);
 
 				// Positions are conflatable, but UFO/mission spawns and despawns are
 				// not: the conflation slot elides intermediate snapshots, so a UFO
@@ -2207,7 +2264,7 @@ void GeoscapeState::think()
 			// still SEE movement. Reuses the SNAP_GEO_POSITIONS conflation slot (can't
 			// flood) + a FIFO resend on membership change (so spawns/despawns aren't
 			// elided). The receiver applies it under the `shared` flag to real objects.
-			else if (_game->getCoopMod()->getServerOwner() && _game->getSavedGame())
+			else if (coopSnapshots && _game->getCoopMod()->getServerOwner() && _game->getSavedGame())
 			{
 				Json::Value jroot;
 				jroot["state"] = "target_positions";
@@ -2316,7 +2373,7 @@ void GeoscapeState::think()
 				}
 				jroot["missions"] = jsites;
 
-				_game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_POSITIONS, jroot.toStyledString());
+				_game->getCoopMod()->sendCoopSnapshotOnChange(SNAP_GEO_POSITIONS, jroot, COOP_POSITIONS_KEEPALIVE_MS);
 				if (_game->getCoopMod()->geoMembershipChanged(jroot))
 				{
 					_game->getCoopMod()->sendTCPPacketData(jroot.toStyledString());
@@ -2330,7 +2387,7 @@ void GeoscapeState::think()
 
 	// coop
 	// TIME SYNCHRONIZATION SO THAT PLAYERS CAN PROGRESS IN THE GAME
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getSavedGame() && _game->getSavedGame()->getTime())
+	if (coopSnapshots)
 	{
 
 		GameTime* current_time = _game->getSavedGame()->getTime();
@@ -2401,10 +2458,7 @@ void GeoscapeState::think()
 		// (marker on the speed button); 0 = an open dogfight window (marker -> Intercept).
 		// Dogfights deliberately keep time running, so we report focus here rather than
 		// freezing. Sub-screens stop these packets, so their dedicated geo_focus sticks.
-		bool inDogfight = false;
-		for (auto* dfs : _dogfights)
-			if (dfs->isLocallyVisible() && !dfs->isMinimized())
-			{ inDogfight = true; break; }
+		const bool inDogfight = coopDogfightOpen();
 		root["geo_focus"] = inDogfight ? 0 : -1;
 		// coop: a client with a popup queued or shown asks the host to hold the shared clock at once; the
 		// host's 1000 ms grace stays the fallback for a lost heartbeat. A client whose own world walks the host's ticks (SEPARATE)
@@ -2414,7 +2468,7 @@ void GeoscapeState::think()
 			root["hold"] = !_popups.empty() || (_coopPopupHold && !inDogfight && _game->getCoopMod()->coopClientOwnClock());
 
 		// time/focus heartbeat via the conflation slot (last-write-wins).
-		_game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_TIME, root.toStyledString());
+		_game->getCoopMod()->sendCoopGeoHeartbeat(root);
 	}
 
 	// coop: refresh the ally time-speed markers on the speed buttons.
@@ -2769,7 +2823,8 @@ void GeoscapeState::timeAdvance()
 
 		timeSpan = 1;
 
-		if (_game->getCoopMod()->other_time_speed_coop == "_btn5Secs")
+		const std::string peerSpeed = _game->getCoopMod()->coopPeerClockSpeed();
+		if (peerSpeed == "_btn5Secs")
 		{
 			if (_timeSpeed == _btn5Secs)
 				timeSpan = 1;
@@ -2781,7 +2836,7 @@ void GeoscapeState::timeAdvance()
 			}
 
 		}
-		else if (_game->getCoopMod()->other_time_speed_coop == "_btn1Min")
+		else if (peerSpeed == "_btn1Min")
 		{
 			if (_timeSpeed == _btn1Min)
 				timeSpan = 12;
@@ -2792,7 +2847,7 @@ void GeoscapeState::timeAdvance()
 				_timeSpeed = _btn1Min;
 			}
 		}
-		else if (_game->getCoopMod()->other_time_speed_coop == "_btn5Mins")
+		else if (peerSpeed == "_btn5Mins")
 		{
 			if (_timeSpeed == _btn5Mins)
 				timeSpan = 12 * 5;
@@ -2803,7 +2858,7 @@ void GeoscapeState::timeAdvance()
 				_timeSpeed = _btn5Mins;
 			}
 		}
-		else if (_game->getCoopMod()->other_time_speed_coop == "_btn30Mins")
+		else if (peerSpeed == "_btn30Mins")
 		{
 			if (_timeSpeed == _btn30Mins)
 				timeSpan = 12 * 5 * 6;
@@ -2814,7 +2869,7 @@ void GeoscapeState::timeAdvance()
 				_timeSpeed = _btn30Mins;
 			}
 		}
-		else if (_game->getCoopMod()->other_time_speed_coop == "_btn1Hour")
+		else if (peerSpeed == "_btn1Hour")
 		{
 			if (_timeSpeed == _btn1Hour)
 				timeSpan = 12 * 5 * 6 * 2;
@@ -2825,7 +2880,7 @@ void GeoscapeState::timeAdvance()
 				_timeSpeed = _btn1Hour;
 			}
 		}
-		else if (_game->getCoopMod()->other_time_speed_coop == "_btn1Day")
+		else if (peerSpeed == "_btn1Day")
 		{
 			if (_timeSpeed == _btn1Day)
 				timeSpan = 12 * 5 * 6 * 2 * 24;
@@ -2836,8 +2891,6 @@ void GeoscapeState::timeAdvance()
 				_timeSpeed = _btn1Day;
 			}
 		}
-
-		_game->getCoopMod()->other_time_speed_coop = "";
 
 		// Freeze either local simulation while the peer is away from the geoscape
 		// (base, options, ufopaedia, intercept, popups, post-debrief screens, etc.).
@@ -2850,7 +2903,7 @@ void GeoscapeState::timeAdvance()
 		// popup hold. In SHARED and PvP the host freezes on a stale client heartbeat, or on the client's popup
 		// hold. A SHARED client's open dogfight window reports focus 0 while it stays on the geoscape, and time
 		// keeps running through it.
-		const Uint32 grace = 1000; // ms; comfortably above the per-frame heartbeat gap
+		const Uint32 grace = 1000; // ms; comfortably above the 100 ms heartbeat gap
 		const bool peerStale =
 			SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace;
 		if (_game->getCoopMod()->isSeparateCampaign())
@@ -6950,7 +7003,7 @@ void GeoscapeState::sharedBroadcastDogfights()
 		SharedEcon::submitLocalCmd(_game, "df_open", -1, payload);
 	}
 
-	// 2) df_state: one combined full-set frame per tick on the conflation slot.
+	// 2) df_state: one combined full-set frame per change on the conflation slot.
 	if (!_dogfights.empty())
 	{
 		Json::Value root;
@@ -6966,7 +7019,7 @@ void GeoscapeState::sharedBroadcastDogfights()
 			frames.append(frame);
 		}
 		root["frames"] = frames;
-		coop->sendCoopSnapshot(SNAP_DOGFIGHT, root.toStyledString());
+		coop->sendCoopSnapshotOnChange(SNAP_DOGFIGHT, root, COOP_DOGFIGHT_KEEPALIVE_MS);
 	}
 }
 
