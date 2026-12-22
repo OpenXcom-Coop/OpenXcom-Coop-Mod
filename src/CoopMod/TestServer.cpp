@@ -1131,9 +1131,8 @@ void TestServer::pump()
 
 /**
  * The rule name a pending Transfer carries, for the geo_state dump. Items
- * and crafts name their rule; a soldier transfer names its RuleSoldier type (the
- * key SharedEcon's transferArrivedApply matches on); scientists/engineers are
- * anonymous headcount and have none.
+ * and crafts name their rule; a soldier transfer names its RuleSoldier type;
+ * scientists/engineers are anonymous headcount and have none.
  */
 static std::string transferRuleName(Transfer* t)
 {
@@ -14744,18 +14743,7 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 					transfer->advance(target);
 					advanced++;
 				}
-				Json::Value d;
-				d["type"] = transfer->getType();
-				if (transfer->getType() == TRANSFER_ITEM && transfer->getItems())
-					d["rule"] = transfer->getItems()->getType();
-				else if (transfer->getType() == TRANSFER_CRAFT && transfer->getCraft())
-					d["rule"] = transfer->getCraft()->getRules()->getType();
-				else if (transfer->getType() == TRANSFER_SOLDIER && transfer->getSoldier())
-					d["rule"] = transfer->getSoldier()->getRules()->getType();
-				else
-					d["rule"] = "";
-				d["qty"] = transfer->getQuantity();
-				arrived.append(d);
+				arrived.append(SharedEcon::arrivedTransfer(transfer));
 			}
 			SharedEcon::hostTransferArrived(
 				_game, SharedEcon::baseIndex(_game, target), arrived);
