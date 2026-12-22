@@ -1,27 +1,31 @@
-// Room service: lists public co-op rooms and introduces a joining player to
-// the host. It never carries game traffic.
+// Room service: lists public co-op rooms, introduces a joining player to the
+// host, and lets the two into the relay (relay.js) when they cannot connect
+// directly.
 //
-// Every call is a POST with a JSON body (see README.md). The Worker checks
-// the request and passes it to one Durable Object that holds every room.
-// There is exactly one object: the free plan's run time covers one that is
-// awake all day, not two.
+// Every call is a POST with a JSON body (see README.md), except the relay's
+// WebSocket. The Worker checks the request and passes it to one Durable
+// Object that holds every room. There is exactly one such object: the free
+// plan's run time covers one that is awake all day, not two.
 //
 // Rooms are kept in memory and written to the object's storage, so they
 // survive a restart. Joins stay in memory only. They last a minute at most,
 // and the offers and answers in them carry players' network addresses, which
 // are never written to storage.
 
+import { createHmac } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
+
+export { Relay } from "./relay.js";
 
 const MAX_BODY_BYTES = 20 * 1024;
 const MAX_LISTED = 128;
 const MAX_PLAYERS = 4;
-const RELAY_TIMEOUT_MS = 3000;
 
 const KEY_RE = /^[A-Za-z0-9+/_-]{43}=?$/; // 32 bytes in base64
 const SECRET_RE = /^[A-Za-z0-9+/_=-]{1,128}$/;
 const TOKEN_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const BEARER_RE = /^Bearer ([A-Za-z0-9_.-]{1,200})$/;
 
 class BadField extends Error {}
 
@@ -133,51 +137,35 @@ function readFields(fields, input) {
 	return { out };
 }
 
-// Credentials for Cloudflare's relay, for one join. Null when they cannot be
-// had: the join goes on without a relay.
-async function mintRelay(env) {
-	const ttl = Number(env.RELAY_TTL_SECONDS);
-	try {
-		const response = await fetch(
-			`${env.RELAY_API}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
-			{
-				method: "POST",
-				headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" },
-				body: JSON.stringify({ ttl }),
-				signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-			},
-		);
-		if (!response.ok) {
-			console.warn(`relay credentials refused: ${response.status}`);
-			return null;
-		}
-		const { iceServers } = await response.json();
-		const turn = iceServers.find((server) => server.username && server.credential);
-		// The game relays over UDP only.
-		const servers = turn.urls
-			.map((url) => /^turn:([^:?]+):(\d+)\?transport=udp$/.exec(url))
-			.filter(Boolean)
-			.map(([, host, port]) => ({ host, port: Number(port) }));
-		if (!servers.length) return null;
-		return { servers, username: turn.username, password: turn.credential, ttlSeconds: ttl };
-	} catch (err) {
-		console.warn(`relay credentials failed: ${err.name}`);
-		return null;
+// Opens a player's WebSocket to the relay. The ticket comes in a header, not in
+// the address, because addresses end up in logs.
+async function openRelay(request, env, rooms) {
+	if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+		return reply(426, { error: "websocket_only" }, { Upgrade: "websocket" });
 	}
+	const ticket = BEARER_RE.exec(request.headers.get("Authorization") ?? "")?.[1];
+	const pair = ticket && (await rooms.openRelay(ticket));
+	if (!pair) return reply(403, { error: "bad_ticket" });
+	const relay = env.RELAY.get(env.RELAY.idFromName(pair.id));
+	return relay.fetch(`https://relay/?side=${pair.side}&full=${pair.full}`, { headers: { Upgrade: "websocket" } });
 }
 
 export default {
 	async fetch(request, env) {
-		const call = CALLS[new URL(request.url).pathname];
-		if (!call) return reply(404, { error: "not_found" });
-		if (request.method !== "POST") return reply(405, { error: "post_only" }, { Allow: "POST" });
+		const { pathname } = new URL(request.url);
+		const isRelay = pathname === "/v1/relay";
+		const call = CALLS[pathname];
+		if (!call && !isRelay) return reply(404, { error: "not_found" });
+		if (call && request.method !== "POST") return reply(405, { error: "post_only" }, { Allow: "POST" });
 
 		const key = request.headers.get("CF-Connecting-IP") || "unknown";
 		const limits = [env.REQUEST_LIMITER.limit({ key })];
-		if (call.creates) limits.push(env.CREATE_LIMITER.limit({ key }));
+		if (isRelay || call.creates) limits.push(env.CREATE_LIMITER.limit({ key }));
 		if ((await Promise.all(limits)).some((limit) => !limit.success)) {
 			return reply(429, { error: "slow_down" }, { "Retry-After": "60" });
 		}
+		const rooms = env.ROOMS.get(env.ROOMS.idFromName("rooms"));
+		if (isRelay) return openRelay(request, env, rooms);
 
 		if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
 		const raw = await request.arrayBuffer();
@@ -192,9 +180,7 @@ export default {
 		const { out, bad } = readFields(call.fields, input);
 		if (bad) return reply(400, { error: "bad_field", field: bad });
 
-		const rooms = env.ROOMS.get(env.ROOMS.idFromName("rooms"));
-		const { status, body, mint } = await rooms.handle(call.method, out);
-		if (status === 200 && call.method === "createJoin") body.relay = mint ? await mintRelay(env) : null;
+		const { status, body } = await rooms.handle(call.method, out);
 		return reply(status, body);
 	},
 };
@@ -229,14 +215,21 @@ export class Rooms extends DurableObject {
 		this.saveSeenMs = num("SAVE_SEEN_MS");
 		this.maxRooms = num("MAX_ROOMS");
 		this.maxWrongPasswords = num("WRONG_PASSWORDS_PER_MINUTE");
-		this.relayPerDay = env.RELAY_ENABLED === "true" && env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN ? num("RELAY_PER_DAY") : 0;
+		this.relayRequests = env.RELAY_ENABLED === "true" ? num("RELAY_REQUESTS_PER_DAY") : 0;
+		this.relayStopAbove = num("RELAY_STOP_ABOVE_REQUESTS");
+		this.messagesPerRequest = num("RELAY_MESSAGES_PER_REQUEST");
+		this.ticketMs = num("RELAY_TICKET_MS");
 
 		this.sql = ctx.storage.sql;
 		this.sql.exec(
 			"CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, data TEXT NOT NULL, seen INTEGER NOT NULL) WITHOUT ROWID;" +
-				"CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, day TEXT NOT NULL, value INTEGER NOT NULL) WITHOUT ROWID;",
+				"CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, day TEXT NOT NULL, value INTEGER NOT NULL) WITHOUT ROWID;" +
+				"CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
 		);
-		this.counters = { requests: { day: "", value: 0 }, relays: { day: "", value: 0 } };
+		// Signs the relay's tickets, so none has to be stored.
+		this.sql.exec("INSERT OR IGNORE INTO secrets (name, value) VALUES ('ticket', ?)", randomText(32));
+		this.ticketKey = this.sql.exec("SELECT value FROM secrets WHERE name = 'ticket'").one().value;
+		this.counters = { requests: { day: "", value: 0 }, relayed: { day: "", value: 0 } };
 		for (const row of this.sql.exec("SELECT name, day, value FROM counters")) {
 			this.counters[row.name] = { day: row.day, value: row.value };
 		}
@@ -253,26 +246,39 @@ export class Rooms extends DurableObject {
 
 	async handle(method, input) {
 		const now = Date.now();
-		this.count("requests", now, 100);
+		this.countRequest(now);
 		this.sweep(now);
 		return this[method](input, now);
 	}
 
-	// Counts per UTC day, saved at every `every`-th step.
-	count(name, now, every) {
+	countRequest(now) {
+		this.count("requests", now, 1);
+		if (this.counters.requests.value % 100 === 0) this.saveCounter("requests");
+	}
+
+	count(name, now, amount) {
 		const counter = this.counters[name];
 		const day = today(now);
 		if (counter.day !== day) Object.assign(counter, { day, value: 0 });
-		counter.value++;
-		if (counter.value % every === 0) {
-			this.sql.exec("INSERT OR REPLACE INTO counters (name, day, value) VALUES (?, ?, ?)", name, day, counter.value);
-		}
+		counter.value += amount;
+	}
+
+	saveCounter(name) {
+		const { day, value } = this.counters[name];
+		this.sql.exec("INSERT OR REPLACE INTO counters (name, day, value) VALUES (?, ?, ?)", name, day, value);
+	}
+
+	// What the free plan counts today: the calls to this object, and the relay's
+	// messages at their own rate.
+	usedToday(now) {
+		const { requests, relayed } = this.counters;
+		const of = ({ day, value }) => (day === today(now) ? value : 0);
+		const relay = of(relayed) / this.messagesPerRequest;
+		return { relay, all: of(requests) + relay };
 	}
 
 	hostPollMs() {
-		const requests = this.counters.requests;
-		const busy = requests.day === today(Date.now()) && requests.value > this.slowAbove;
-		return busy ? this.slowPollMs : this.pollMs;
+		return this.usedToday(Date.now()).all > this.slowAbove ? this.slowPollMs : this.pollMs;
 	}
 
 	// A host may miss two polls in a row, whatever the interval is.
@@ -321,6 +327,47 @@ export class Rooms extends DurableObject {
 		return join && sameSecret(join.token, joinToken) ? { room, join } : {};
 	}
 
+	// ---- the relay
+
+	// True while the relay takes new pairs.
+	relayOpen(now) {
+		const used = this.usedToday(now);
+		return used.relay < this.relayRequests && used.all < this.relayStopAbove;
+	}
+
+	// A ticket is "<relay id>.<side>.<last valid time>.<signature>". It opens the
+	// relay again after a lost connection, which can be long after the join.
+	ticket(id, side, now) {
+		const text = `${id}.${side}.${now + this.ticketMs}`;
+		return `${text}.${this.sign(text)}`;
+	}
+
+	sign(text) {
+		return createHmac("sha256", this.ticketKey).update(text).digest("base64url");
+	}
+
+	openRelay(ticket) {
+		const now = Date.now();
+		this.countRequest(now);
+		const end = ticket.lastIndexOf(".");
+		const text = ticket.slice(0, Math.max(end, 0));
+		if (!sameSecret(this.sign(text), ticket.slice(end + 1))) return null;
+		const [id, side, validUntil] = text.split(".");
+		return now > Number(validUntil) ? null : { id, side, full: !this.relayOpen(now) };
+	}
+
+	// A pair reports its messages. True when it has to stop, because the day's
+	// requests are nearly gone and the room list needs the rest.
+	relayUsed(messages) {
+		const now = Date.now();
+		this.countRequest(now);
+		this.count("relayed", now, messages);
+		this.saveCounter("relayed");
+		return this.usedToday(now).all > this.relayStopAbove;
+	}
+
+	// ---- calls
+
 	listRooms({ version, modHash }) {
 		const rooms = [];
 		for (const room of this.rooms.values()) {
@@ -367,7 +414,8 @@ export class Rooms extends DurableObject {
 		const joins = [];
 		for (const [joinId, join] of room.joins) {
 			if (join.offer && !join.answer) {
-				joins.push({ joinId, player: join.player, offer: join.offer, joinerKey: join.joinerKey });
+				const { player, offer, joinerKey, hostRelay } = join;
+				joins.push({ joinId, player, offer, joinerKey, relay: hostRelay });
 			}
 		}
 		return { status: 200, body: { joins, pollMs: this.hostPollMs() } };
@@ -414,15 +462,25 @@ export class Rooms extends DurableObject {
 			offer: "",
 			joinerKey: "",
 			answer: "",
+			hostRelay: null,
 		};
 		room.joins.set(joinId, join);
-		const relays = this.counters.relays;
-		const mint = this.relayPerDay > 0 && (relays.day !== today(now) || relays.value < this.relayPerDay);
-		if (mint) this.count("relays", now, 1);
+		let relay = null;
+		if (this.relayOpen(now)) {
+			const id = randomText(18);
+			relay = this.ticket(id, "joiner", now);
+			join.hostRelay = this.ticket(id, "host", now);
+		}
 		return {
 			status: 200,
-			body: { joinId, joinToken: join.token, hostKey: data.hostKey, hostName: data.hostName, pollMs: this.joinPollMs },
-			mint,
+			body: {
+				joinId,
+				joinToken: join.token,
+				hostKey: data.hostKey,
+				hostName: data.hostName,
+				pollMs: this.joinPollMs,
+				relay,
+			},
 		};
 	}
 

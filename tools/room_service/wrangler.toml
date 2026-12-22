@@ -7,10 +7,10 @@ workers_dev = true
 # How often a waiting host asks for joiners, in milliseconds. The game takes
 # the interval from the service, so it can change without a game release.
 # Above SLOW_POLL_ABOVE_REQUESTS requests in a day the slow one is used, to
-# stay inside the free plan's 100,000 a day.
+# stay inside the free plan's 100,000 a day. The relay's requests count too.
 POLL_MS = "3000"
 SLOW_POLL_MS = "10000"
-SLOW_POLL_ABOVE_REQUESTS = "50000"
+SLOW_POLL_ABOVE_REQUESTS = "90000"
 # How often a joiner asks for the host's answer.
 JOIN_POLL_MS = "1000"
 # A room whose host has not asked for this long is gone, and so is a joiner
@@ -23,24 +23,46 @@ JOIN_LIFE_MS = "60000"
 SAVE_SEEN_MS = "60000"
 MAX_ROOMS = "500"
 WRONG_PASSWORDS_PER_MINUTE = "10"
-# Relay credentials for players who cannot connect directly. Off until the
-# TURN_KEY_ID and TURN_KEY_API_TOKEN secrets are set and this is "true".
-# RELAY_PER_DAY caps the joins that get them.
-RELAY_ENABLED = "false"
-RELAY_PER_DAY = "200"
-RELAY_TTL_SECONDS = "86400"
-RELAY_API = "https://rtc.live.cloudflare.com"
+# The relay, for players who cannot connect directly. It shares the free
+# plan's 100,000 requests a day with the rooms, and
+# RELAY_MESSAGES_PER_REQUEST messages count as one of them.
+# Above RELAY_REQUESTS_PER_DAY it takes no new pairs, and running games go on.
+# Above RELAY_STOP_ABOVE_REQUESTS, which counts the rooms' requests too,
+# running games are ended as well, so that the room list keeps working.
+RELAY_ENABLED = "true"
+RELAY_REQUESTS_PER_DAY = "80000"
+RELAY_STOP_ABOVE_REQUESTS = "95000"
+RELAY_MESSAGES_PER_REQUEST = "20"
+# How long after the join a player can still open the relay.
+RELAY_TICKET_MS = "86400000"
+# A player who is alone this long is disconnected.
+RELAY_ALONE_MS = "60000"
+# Limits for one pair. A game sends about 1,300 messages a minute.
+RELAY_MAX_MESSAGE_BYTES = "1048576"
+RELAY_MAX_MESSAGES_PER_MINUTE = "6000"
+RELAY_MAX_BYTES_PER_MINUTE = "67108864"
+# A pair tells the room service what it used after this many messages from
+# one player. Each report is one request.
+RELAY_REPORT_EVERY_MESSAGES = "2000"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
 class_name = "Rooms"
 
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Rooms"]
 
-# Requests allowed per player IP address per minute: all calls, and the two
-# calls that create a room or a join.
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Relay"]
+
+# Requests allowed per player IP address per minute: all calls, and those
+# that create a room or a join or open the relay.
 [[ratelimits]]
 name = "REQUEST_LIMITER"
 namespace_id = "1002"
