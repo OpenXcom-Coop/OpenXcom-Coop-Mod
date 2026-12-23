@@ -58,7 +58,8 @@ LIFT = {"liftType": "STR_ACCESS_LIFT", "liftX": 2, "liftY": 2}
 RESULTS = ("df_open", "land_prompt", "land_close", "patrol_prompt", "alert", "geo_event",
            "alien_base_found", "base_damaged", "research_done", "research_fx", "research_grant", "research_effects",
            "world_extras", "fac_done", "prod_done", "transfer_arrived", "base_upkeep", "prod_fx", "day_tick",
-           "soldier_fx", "unassign_wounded", "craft_lost", "sel_sync", "base_destroyed")
+           "soldier_fx", "unassign_wounded", "craft_lost", "alien_bases",
+           "arc_research", "sel_sync", "base_destroyed")
 
 
 def land_at(gc, point):
