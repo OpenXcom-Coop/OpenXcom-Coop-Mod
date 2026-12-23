@@ -196,7 +196,9 @@ def row_switch(r, x, gc, key, start, name, why, dc=False):
 def row_weapon_rearms(r, x):
     h, c = x.host, x.client
     d = row_baseline(r, x, {"I2.0": True})
-    fo = r.ev["force"] = {gc.name: gc.cmd({"cmd": "craft_force", "craft_id": 2, "ammo": 0}) for gc in (c, h)}
+    # Only the host is forced: a snapshot it made just before would put the old ammo back on a client forced as well.
+    fo = r.ev["force"] = h.cmd({"cmd": "craft_force", "craft_id": 2, "ammo": 0})
+    wait_until(lambda: [w["ammo"] for w in craft(tp(c), INT, 2).get("weapons", [])] == [0, 0], 10.0, 0.02)
     st = {gc.name: craft(tp(gc), INT, 2) for gc in (h, c)}
     guard(r, x, "staged ammo and READY", all(v.get("status") == "STR_READY" and all(w["ammo"] == 0 for w in v["weapons"])
                                              for v in st.values()), f"{st}; force {fo}")

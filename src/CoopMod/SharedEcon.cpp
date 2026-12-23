@@ -10345,6 +10345,7 @@ ResyncStats resyncStats()
 	s.pending = g_resyncPending;
 	s.gaveUp = g_resyncGaveUp;
 	s.lastGameMin = g_lastResyncGameMin;
+	s.heldResults = (int)g_heldResults.size();
 	return s;
 }
 

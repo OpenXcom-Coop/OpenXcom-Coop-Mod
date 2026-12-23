@@ -887,6 +887,7 @@ struct ResyncStats
 	bool pending;         // a resync is in flight, until adoption or timeout (replica)
 	bool gaveUp;          // throttled out: the "save and reload" popup was shown
 	int64_t lastGameMin;  // game-minute stamp of the last auto-resync, -1 = never
+	int heldResults;      // host results waiting for a streamed world's adoption (replica)
 };
 ResyncStats resyncStats();
 void resetResyncStats();

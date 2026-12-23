@@ -10,8 +10,8 @@ Without the fix the client keeps the old count, its world checksum (chkItems, ch
 after its 3 s debounce it asks the host to stream the whole world again: the "resync requested by the replica" a player's
 desync report showed right after an interceptor came home to rearm.
 
-Every row: both world checksums equal at the start, resync stats reset on both, the row's writer staged on BOTH machines
-(client first), the clock runs at the 5-minute step until the host's stores change, then the clock drops to the 5-second
+Every row: both world checksums equal at the start, resync stats reset on both, the row's writer staged (stores and new
+crafts on BOTH machines, a craft's state on the host, which sends it to the client), the clock runs at the 5-minute step until the host's stores change, then the clock drops to the 5-second
 step. Cells: stores (the client's stores equal the host's within 2 s of the host's change) and requests (the client asked
 for no resync in the next 5 s, while heartbeats keep flowing). "guard:" lines stop a row whose staging did not take. The
 client's own checksum mismatch log lines are printed as CAPTURE evidence. EVIDENCE then PASS / FAIL per row; ONE run;
@@ -39,6 +39,7 @@ MISSILES, ELERIUM = "STR_STINGRAY_MISSILES", "STR_ELERIUM_115"
 CELL = (0, 3)                 # beside the radar: free and connected in the Shared fixture base (test_shared_toggles cell A)
 STOCK = 20                    # extra of each upkeep item put in the stores of both machines at the start
 STEP_MIN, MAX_MIN = 10, 120   # game minutes per clock step, and the most a row runs before its host change
+STAGE_S = 10.0                # the client has the state a craft was put in on the host (the host sends it every 100 ms)
 STORES_S, QUIET_S = 2.0, 5.0  # client stores bound after the host change; quiet window (> the 3 s resync debounce)
 
 
@@ -147,6 +148,21 @@ def give_stock(x, items):
     print(f"SETUP {x.tag}: give_items at {x.base} {json.dumps(give, sort_keys=True)}", flush=True)
 
 
+def stage_craft(x, ctype, cid, want, **fields):
+    """Puts a craft at x.base in the state its row starts from and returns each machine's view of it. Only the host is
+    forced: its position snapshot carries the state to the client. Forcing the client too would race the snapshot the host
+    made just before, which puts the old state back on the client until the next one, up to 100 ms later."""
+    fo = pick(x.host.cmd({"cmd": "craft_force", "base": x.base, "craft_type": ctype, "craft_id": cid, "checkup": True,
+                          **fields}), "ok", "status", "error")
+    read = lambda: {gc.name: craft(gc, x.base, ctype, cid) for gc in (x.host, x.client)}  # noqa: E731
+    ok, _ = wait_until(lambda: all(v.get("status") == want for v in read().values()), STAGE_S, 0.02)
+    st = read()
+    if not ok:
+        raise GuardMiss(f"{ctype} {cid} not {want} on both within {STAGE_S:.0f} s: "
+                        f"{ {n: v.get('status') for n, v in st.items()} }; force on the host {fo}")
+    return st
+
+
 # ---- rearm: an interceptor's weapons empty, at its base -------------------------------------------------------------
 
 def stage_rearm(x):
@@ -154,11 +170,7 @@ def stage_rearm(x):
     if not ints:
         raise GuardMiss(f"no interceptor at {x.base}: {probe(x.host, x.base)['crafts']}")
     x.cid = ints[0]["id"]
-    fo = {gc.name: pick(gc.cmd({"cmd": "craft_force", "base": x.base, "craft_type": INT, "craft_id": x.cid, "ammo": 0,
-                                "checkup": True}), "ok", "status", "error") for gc in (x.client, x.host)}
-    st = {gc.name: craft(gc, x.base, INT, x.cid) for gc in (x.host, x.client)}
-    if not all(v.get("status") == "STR_REARMING" for v in st.values()):
-        raise GuardMiss(f"interceptor {x.cid} not REARMING on both: {st}; force {fo}")
+    st = stage_craft(x, INT, x.cid, "STR_REARMING", ammo=0)
     return {"craft": x.cid, "weapons": st["host"]["weapons"]}
 
 
@@ -178,11 +190,7 @@ def stage_refuel(x):
         raise GuardMiss(f"Avenger ids differ: {sc}")
     x.aid = sc["host"]["craft_id"]
     x.fuel_max = next(cr["fuel"] for cr in geo_base(x.host, x.base)["crafts"] if (cr["type"], cr["id"]) == (AV, x.aid))
-    fo = {gc.name: pick(gc.cmd({"cmd": "craft_force", "base": x.base, "craft_type": AV, "craft_id": x.aid, "fuel": 5,
-                                "checkup": True}), "ok", "status", "error") for gc in (x.client, x.host)}
-    st = {gc.name: craft(gc, x.base, AV, x.aid).get("status") for gc in (x.host, x.client)}
-    if set(st.values()) != {"STR_REFUELLING"}:
-        raise GuardMiss(f"Avenger {x.aid} not REFUELLING on both: {st}; force {fo}")
+    stage_craft(x, AV, x.aid, "STR_REFUELLING", fuel=5)
     return {"craft": x.aid, "fuelMax": x.fuel_max}
 
 
