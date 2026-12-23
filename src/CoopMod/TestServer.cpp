@@ -19797,7 +19797,15 @@ std::string TestServer::execute(const std::string& line)
 				resp["error"] = "unknown item: " + itemType;
 			else
 			{
-				target->getStorageItems()->addItem(rule, count);
+				// <transit_hours>: on the way to the base instead of in its stores
+				if (const int transit = req.get("transit_hours", 0).asInt())
+				{
+					Transfer* onTheWay = new Transfer(transit);
+					onTheWay->setItems(rule, count);
+					target->getTransfers()->push_back(onTheWay);
+				}
+				else
+					target->getStorageItems()->addItem(rule, count);
 				resp["stored"] = target->getStorageItems()->getItem(rule);
 				resp["ok"] = true;
 			}
@@ -19835,6 +19843,15 @@ std::string TestServer::execute(const std::string& line)
 					b->_isForeignBase = !b->isOwnedByPlayer(
 						connectionTCP::seatName(connectionTCP::localSeat()));
 				}
+				// optional finished facilities [{type, x, y}], for a test that needs room at the base
+				for (const auto& f : req["facilities"])
+					if (RuleBaseFacility* facRule = _game->getMod()->getBaseFacility(f.get("type", "").asString(), false))
+					{
+						BaseFacility* fac = new BaseFacility(facRule, b);
+						fac->setX(f.get("x", 0).asInt());
+						fac->setY(f.get("y", 0).asInt());
+						b->getFacilities()->push_back(fac);
+					}
 				sg->getBases()->push_back(b);
 				resp["coopBaseId"] = b->_coop_base_id;
 				resp["baseCount"] = (int)sg->getBases()->size();

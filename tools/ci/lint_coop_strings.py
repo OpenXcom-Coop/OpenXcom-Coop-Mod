@@ -31,6 +31,12 @@ WHAT IT CHECKS
   4. LANGUAGE SKEW - a key present in en-US.yml but not en-GB.yml or vice
      versa. Keys live in BOTH files; a change to one changes both.
 
+  5. REFUSAL WITHOUT TEXT - an id the host answers a campaign order with
+     (`failReason = "STR_..."`, `rejectHostCmd(..., "STR_...")` and the
+     table in failSentence, src/CoopMod) that no English language file under
+     bin/common defines, and that not every stock game defines either. The
+     player would read the id.
+
 It deliberately does NOT check the deployed copy under bin/x64/Release/** -
 that is a gitignored deploy artifact, and the robocopy that stages it is a
 harness step, not a source-of-truth question.
@@ -60,6 +66,14 @@ ROW_RE = re.compile(r"^\|\s*(STR_COOP_[A-Z0-9_]+)\s*\|")
 # A language-file DEFINITION, not a mention: two leading spaces, the key, a
 # colon. Comment lines start with '#' after the indent and never match.
 KEY_RE = re.compile(r"^\s+(STR_COOP_[A-Z0-9_]+)\s*:")
+
+
+REFUSAL_REL = [
+    os.path.join("src", "CoopMod", "SharedEcon.cpp"),
+    os.path.join("src", "CoopMod", "SeparateEcon.cpp"),
+]
+REFUSAL_RE = re.compile(r'(?:failReason = |rejectHostCmd\([^"]*|^\t\t\{ "[^"]*", )"(STR_[A-Z0-9_]+)"')
+ANY_KEY_RE = re.compile(r"^\s+\"?(STR_[A-Z0-9_]+)\"?\s*:")
 
 
 def read_lines(path):
@@ -137,6 +151,22 @@ def main():
         problems.append("LANGUAGE SKEW: %s is in %s but not %s" % (key, us_rel, gb_rel))
     for key in sorted(set(gb_keys) - set(us_keys)):
         problems.append("LANGUAGE SKEW: %s is in %s but not %s" % (key, gb_rel, us_rel))
+
+    # 5. REFUSAL WITHOUT TEXT.
+    def texts(*parts):
+        # bin/common keeps the engine's and the mod's own texts in subfolders of Language
+        return {m.group(1) for folder, _dirs, files in os.walk(os.path.join(root, "bin", *(parts + ("Language",))))
+                if "en-US.yml" in files
+                for m in map(ANY_KEY_RE.match, read_lines(os.path.join(folder, "en-US.yml"))) if m}
+
+    shown = texts("common") | (texts("standard", "xcom1") & texts("standard", "xcom2"))
+    refusals = {k for rel in REFUSAL_REL for line in read_lines(os.path.join(root, rel))
+                for k in REFUSAL_RE.findall(line)}
+    if not refusals:
+        problems.append("REFUSAL WITHOUT TEXT: found no refusal in %s - the pattern is stale" % (REFUSAL_REL,))
+    for key in sorted(refusals - shown):
+        problems.append("REFUSAL WITHOUT TEXT: the host answers an order with %s, which no English "
+                        "language file defines" % key)
 
     if problems:
         for p in problems:

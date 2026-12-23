@@ -1882,7 +1882,15 @@ void coopMergeGuestContributions(Game* game, Craft* craft)
 			if (yaml.empty())
 				continue;
 
-			Soldier* soldier = coopDeserializeGuestSoldier(game, yaml);
+			Soldier* soldier = nullptr;
+			try
+			{
+				soldier = coopDeserializeGuestSoldier(game, yaml);
+			}
+			catch (const std::exception& e)
+			{
+				Log(LOG_WARNING) << "[coop] a guest soldier that cannot be read is left out: " << e.what();
+			}
 			if (!soldier)
 				continue;
 
