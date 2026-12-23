@@ -115,9 +115,21 @@ class Rows:
     def read(self, name):
         for folder in (self.dir, os.path.join(self.dir, "xcom1")):
             if os.path.exists(os.path.join(folder, name)):
-                with open(os.path.join(folder, name), encoding="utf-8") as f:
-                    return json.load(f)
+                return self.load(os.path.join(folder, name))
         return None
+
+    @staticmethod
+    def load(path):
+        """The file's content. The game empties a file before it writes it, so a look in between is repeated."""
+        end = time.time() + 3
+        while True:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except ValueError:
+                if time.time() > end:
+                    raise
+            time.sleep(0.05)
 
     def write(self, name, data):
         """In the folder the game itself uses for this file."""

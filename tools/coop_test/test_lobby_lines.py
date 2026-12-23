@@ -87,7 +87,10 @@ class Pair:
         return self.host.ok({"cmd": "lobby_state"}).get("playerTeams")
 
     def click_row(self, row):
-        box = [w for w in self.widgets(self.host) if "TextList" in w["type"]][0]
+        def shown():  # a window that is still opening hides its list, and a hidden list takes no click
+            found = [w for w in self.widgets(self.host) if "TextList" in w["type"]][0]
+            return None if found["hidden"] else found
+        box = self.host.wait_for("the open lobby", shown)
         self.host.ok({"cmd": "inject_input", "kind": "click",  # the test window is twice the game's screen
                       "x": 2 * (box["x"] + 30), "y": 2 * (box["y"] + 8 * row + 4)})
 
