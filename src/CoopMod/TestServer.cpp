@@ -1817,13 +1817,15 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	else if (cmd == "shared_resync_stats")
 	{
 		// Auto-resync bookkeeping (replica: mismatches seen + repairs
-		// asked for; host: repairs served).
+		// asked for, and the host results it holds until it adopts a streamed world;
+		// host: repairs served).
 		SharedEcon::ResyncStats rs = SharedEcon::resyncStats();
 		resp["mismatches"] = Json::Value::UInt64(rs.mismatches);
 		resp["requests"] = Json::Value::UInt64(rs.requests);
 		resp["pending"] = rs.pending;
 		resp["gaveUp"] = rs.gaveUp;
 		resp["lastGameMin"] = Json::Value::Int64(rs.lastGameMin);
+		resp["heldResults"] = rs.heldResults;
 		resp["ok"] = true;
 	}
 	else if (cmd == "shared_reset_resync_stats")
@@ -17068,22 +17070,24 @@ std::string TestServer::execute(const std::string& line)
 			resp["held"] = coopTestHoldBattleReadyHeld();
 			resp["ok"] = true;
 		}
-		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt")
+		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load")
 		{
 			// TEST-ONLY, one branch for
-			// both test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
+			// the three test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
-			// {on: true} arms the hold the pump's adoption step reads. {on: false} disarms (a parked stream then
-			// completes). Without `on` it only reports. Response {ok, armed}. Inert unless armed.
-			const bool stream = (cmd == "hold_world_stream");
+			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
+			// a restreamed world then waits unloaded. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed}. Inert unless armed.
+			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load");
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else coopTestHoldWorldAdoptArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}
-			resp["armed"] = stream ? coopTestHoldWorldStreamArmed() : coopTestHoldWorldAdoptArmed();
+			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
+				: load ? coopTestHoldWorldLoadArmed() : coopTestHoldWorldAdoptArmed();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")

@@ -43,6 +43,7 @@
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleUi.h"
+#include "../CoopMod/CoopDelta.h"
 #include "../CoopMod/CoopSharedStart.h"
 #include "../Savegame/Upgrade/SaveUpgrade.h"
 #include "SaveUpgradeDialogState.h"
@@ -220,6 +221,10 @@ void LoadGameState::think()
 	if (_firstRun < 10)
 	{
 		_firstRun++;
+	}
+	else if (!_coopKey.empty() && coopTestHoldWorldLoadArmed())
+	{
+		// coop (TEST-ONLY hold_world_load): the streamed world waits here, unread. Inert unless armed.
 	}
 	else
 	{

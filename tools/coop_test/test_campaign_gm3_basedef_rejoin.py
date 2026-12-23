@@ -194,10 +194,11 @@ def attack(host, client, client0, ev):
     defended base, both windows, the client's "Let them in...", the host's OK. Returns the attack record."""
     a = ev.setdefault("attack", {})
     base = client0["base"]
-    gi = host.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base})
+    # on both machines: a client whose stores differ for 3 s loads the host's world again, over the base-defence window
+    gi = {gc.name: gc.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base}) for gc in (client, host)}
     a["giveItems"] = gi
-    if not gi.get("ok"):
-        capture_boot(f"host give_items {TANK} into {base}: {gi} (the item missing = setup failure)", host, client)
+    if not all(g.get("ok") for g in gi.values()):
+        capture_boot(f"give_items {TANK} into {base}: {gi} (the item missing = setup failure)", host, client)
     h = client.cmd({"cmd": "hold_battle_ready", "on": True})
     a.update(hold=h)
     if h.get("armed") is not True:

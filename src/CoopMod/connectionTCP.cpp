@@ -7758,16 +7758,20 @@ void coopTestForceServerError()
 // ----- TEST-ONLY world-stream holds.
 // hold_world_stream (HOST): while armed, the world streamer thread waits before its final MAP_RESULT_LOAD_PROGRESS
 // send (ONE guarded call in loopData; 10 ms sleeps, a 60 s safety cap that logs and proceeds), so sendFileClient
-// stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed). Inert
+// stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed).
+// hold_world_load (CLIENT): the same for a streamed world that LoadGameState loads (a restream, a join). Inert
 // unless armed: unarmed, the wait returns at once and logs nothing. Never read by game logic; never reset by a
 // battle reset (the TestServer commands arm and release them).
 static std::atomic<bool> g_coopTestHoldWorldStream{false};
 static std::atomic<bool> g_coopTestHoldWorldAdopt{false};
+static std::atomic<bool> g_coopTestHoldWorldLoad{false};
 
 void coopTestHoldWorldStreamArm(bool on) { g_coopTestHoldWorldStream.store(on); }
 bool coopTestHoldWorldStreamArmed() { return g_coopTestHoldWorldStream.load(); }
 void coopTestHoldWorldAdoptArm(bool on) { g_coopTestHoldWorldAdopt.store(on); }
 bool coopTestHoldWorldAdoptArmed() { return g_coopTestHoldWorldAdopt.load(); }
+void coopTestHoldWorldLoadArm(bool on) { g_coopTestHoldWorldLoad.store(on); }
+bool coopTestHoldWorldLoadArmed() { return g_coopTestHoldWorldLoad.load(); }
 
 // The streamer thread's guarded wait, called only right before a MAP_RESULT_LOAD_PROGRESS send. Gives up early when
 // the connection is torn down (disconnect forces sendFileClient false, the waitForMapAck abort signal).
