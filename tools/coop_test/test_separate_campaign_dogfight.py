@@ -29,7 +29,7 @@ def visible_fights(gc):
 
 STANDARD, AGGRESSIVE = 2, 3   # the stance numbers of dogfight_state
 GONE_S = 12         # how long the second player's window is watched after its fight ended
-AGAIN_S = 40        # bound for the host's fight to start again; measured: 5 to 6 s, the craft's 60 take-off ticks
+AGAIN_S = 20        # bound for the host's fight to start again; measured: 5 to 6 s, the craft's 60 take-off ticks
 BREAK_OFF = 200     # dogfight steps until the host's UFO breaks off: the lowest value a small scout rolls (200 to 400)
 
 
