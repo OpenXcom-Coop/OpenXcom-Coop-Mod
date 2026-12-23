@@ -28,6 +28,9 @@ def visible_fights(gc):
 
 
 STANDARD, AGGRESSIVE = 2, 3   # the stance numbers of dogfight_state
+GONE_S = 12         # how long the second player's window is watched after its fight ended
+AGAIN_S = 40        # bound for the host's fight to start again; measured: 5 to 6 s, the craft's 60 take-off ticks
+BREAK_OFF = 200     # dogfight steps until the host's UFO breaks off: the lowest value a small scout rolls (200 to 400)
 
 
 def fight(gc, ufo_id):
@@ -71,10 +74,26 @@ def row_window_back(host, client, craft_id, ufo_id, stance, mode, what):
     return bad
 
 
+def host_view(host, client, ufo_id):
+    """What decides whether the host's craft fights this UFO: the clock and its pause, both speeds, and the way to go."""
+    clock, g = host.ok({"cmd": "geo_clock"}), fixture.geo(host)
+    ufo = next((u for u in g["ufos"] if u["id"] == ufo_id), None)
+    crafts = [c for b in g["bases"] if b["name"] == "HostBase" for c in b["crafts"]
+              if c["type"] == "STR_INTERCEPTOR" and c["status"] == "STR_OUT"]
+    return {"clock": "{hour:02d}:{minute:02d}:{second:02d}".format(**clock), "stepped": clock["stepped"],
+            "peerAgeMs": clock["peerAgeMs"], "peerSpeed": clock["peerSpeed"],
+            "stacks": [session.states_stripped(host), session.states_stripped(client)],
+            "crafts": [{k: c.get(k) for k in ("displayStatus", "speed", "speedMax", "lon", "lat")} for c in crafts],
+            "ufo": ufo and {k: ufo[k] for k in ("status", "speed", "escapeCountdown", "lon", "lat")}}
+
+
 def row_host_options(host, client, host_ufo, craft, ufo_id):
     """OK in Options on the host ends the host's fights. The host's own craft is still next to its UFO, so that fight
     has to start again. The second player sends its craft home before the host's clock moves again, so that fight
-    never starts again, and the second player's window has to close."""
+    never starts again, and the second player's window has to close.
+
+    The new fight is a real one, and the UFO is faster than the interceptor once it breaks off, 6 to 16 s later: then
+    the fight is over. So the fight counts when it is seen, not when it still runs at the end of the watch."""
     what = "after OK in Options on the host"
     host.ok({"cmd": "dogfight_action", "action": "minimize", "ufo_id": host_ufo})
     assert wait_until(lambda: (fight(host, host_ufo) or {}).get("minimized"), 10) is not None, \
@@ -82,21 +101,27 @@ def row_host_options(host, client, host_ufo, craft, ufo_id):
     session.press_options_ok(host)
     client.ok({"cmd": "craft_order", "order": "return", "base": "ClientBase",
                "craft_id": craft["id"], "craft_type": craft["type"]})
-    seen, t0 = [], time.time()
-    while time.time() - t0 < 12:
+    seen, own, views, t0 = [], None, [], time.time()
+    while True:
+        t = time.time() - t0
         now = [bool(fight(host, ufo_id)), bool(fight(client, ufo_id))]
         if not seen or seen[-1][1] != now:
-            seen.append([round(time.time() - t0, 2), now])
+            seen.append([round(t, 2), now])
+        if own is None and fight(host, host_ufo):
+            own = [round(t, 2), short(fight(host, host_ufo))]
+        if own is None and t >= 2 * len(views):
+            views.append([round(t, 2), host_view(host, client, host_ufo)])
+        if t >= (GONE_S if own else AGAIN_S):
+            break
         time.sleep(0.1)
     print(f"EVIDENCE {what}: [seconds, [fight on the host, window at the second player]] {seen}")
     bad = [] if seen[-1][1] == [False, False] else [f"{what}: a window without a fight stays: {seen}"]
-    h = fight(host, host_ufo)
-    crafts = [c for b in fixture.geo(host)["bases"] if b["name"] == "HostBase" for c in b["crafts"]
-              if c["type"] == "STR_INTERCEPTOR"]
-    print(f"EVIDENCE {what}: the host's own fight {short(h)}, its interceptor "
-          f"{[(c['status'], c.get('displayStatus')) for c in crafts]}")
-    if not h:
-        bad.append(f"{what}: the host's own fight did not start again")
+    print(f"EVIDENCE {what}: the host's own fight, first seen at [seconds, fight] {own}; at the end of the watch "
+          f"{short(fight(host, host_ufo))}, {host_view(host, client, host_ufo)}")
+    if own is None:
+        for view in views:
+            print(f"CAPTURE {what}: [seconds, host] {view}")
+        bad.append(f"{what}: the host's own fight did not start again in {AGAIN_S} s")
     if not bad:
         print(f"PASS {what}: its own fight starts again, and the second player's window closes with its fight")
     return bad
@@ -160,7 +185,7 @@ def main():
         host.ok({"cmd": "start_test_dogfight",
                  "base": "HostBase", "craft_id": host_craft["id"],
                  "craft_type": host_craft["type"],
-                 "ufo_id": host_ufo})
+                 "ufo_id": host_ufo, "escape_countdown": BREAK_OFF})
         host.ok({"cmd": "start_test_dogfight",
                  "base": "ClientBase", "craft_id": client_craft["id"],
                  "craft_type": client_craft["type"],
