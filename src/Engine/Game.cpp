@@ -38,6 +38,7 @@
 #include "../Savegame/Base.h"
 #include "../Savegame/BaseFacility.h"
 #include "../Savegame/Craft.h"
+#include "../Savegame/Soldier.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "Action.h"
 #include "Exception.h"
@@ -832,6 +833,29 @@ bool State::coopCraftGone(const Base *base, const std::pair<std::string, int> &i
 	for (size_t i = 0; i < crafts.size(); ++i)
 	{
 		if (crafts[i]->getUniqueId() == id)
+		{
+			index = i;
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * coop: in a co-op world, is the soldier with this number gone from @a base? A soldier that is still there may have moved
+ * in the list: @a index follows it.
+ */
+bool State::coopSoldierGone(Base *base, int id, size_t &index)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (!base || id < 0 || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	const auto &soldiers = *base->getSoldiers();
+	for (size_t i = 0; i < soldiers.size(); ++i)
+	{
+		if (soldiers[i]->getId() == id)
 		{
 			index = i;
 			return false;

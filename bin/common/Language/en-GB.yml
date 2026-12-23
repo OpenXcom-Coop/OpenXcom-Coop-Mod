@@ -48,6 +48,7 @@ en-GB:
   STR_COOP_MISSION_OWNER: "Owner: {0}"
   STR_COOP_SHARED: "Shared"
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
+  STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
   # coop: why the host refused an order (SharedEcon::showFail)
   STR_NOT_ENOUGH_ITEMS_TO_SELL: "There are not enough of these items left to sell."
