@@ -7,3 +7,8 @@
   uses the host's port, it says to close that program. Before, it also advised
   to choose another port, or another visibility, which only the host window
   has.
+- Public and private UDP games: a host who closes the game in the moment in
+  which its room is opened again, about a second after the other player has
+  left, no longer gets a crash on the way out.
+- A host who presses DISCONNECT in that moment is no longer found on the local
+  network with a game that is closed.

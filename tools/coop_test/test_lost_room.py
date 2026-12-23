@@ -16,6 +16,8 @@ the host waits in the lobby of a PUBLIC (UDP) game with nobody else in it.
                      the host window with its campaign, no longer answers searches on the local network, and can host again
   service_restarted  the room service lost the room: as in restarted
   service_gone       the room service does not answer any more: as in server_gone
+  leaves_reopening   the room service lost the room, and the host presses DISCONNECT in the moment in which the next one
+                     is opened: it answers no search on the local network afterwards
 
 Only one game on the machine can hold the LAN discovery port 39002, so every row that hosts waits until it is free. Do not
 start another test that hosts a UDP room beside this one.
@@ -47,6 +49,8 @@ PORT_WAIT_S = 60.0                 # for the end of another test's game that hol
 LEFT_S = 4.0                       # more than two tries of a host that is still after its room
 LIMIT_MS = 4000                    # the host's patience in the rows where the server stays away (60 s for players)
 TOLD_S = 25.0                      # LIMIT_MS, and a connection attempt that Windows ends after 2 s
+HOLD_MS = 20000                    # the longest that an opened room is held for the row that leaves meanwhile
+ANSWER_S = 2.0                     # the time in which a game that answers searches does so
 CPU_S = 3.0
 BUSY = 0.5                         # of one core, over what the same lobby needs with its server
 LOST = "The connection to the matchmaking server was lost"
@@ -206,6 +210,22 @@ def told(host, stub):
     return fails, record
 
 
+def leaves_reopening(host, stub):
+    room, _, _ = campaign_lobby(host, stub)
+    host.ok({"cmd": "hold_opened_room", "ms": HOLD_MS})
+    stub.forget_rooms()
+    host.wait_for("the next room", lambda: log_has(host, "the opened room is held") or None, timeout=REOPEN_S)
+    host.ok({"cmd": "lobby_disconnect"})
+    host.wait_for("the rest of that opening", lambda: log_has(host, "the opened room was held until the cancel") or None,
+                  timeout=10)
+    answer, end = None, time.time() + ANSWER_S
+    while time.time() < end and not answer:
+        answer = lan_answer()
+        time.sleep(0.05)
+    record = {"room": room, "lanAnswer": answer, "stack": jc.stack(host)}
+    return ["the host that left still answers searches on the local network, with room %s" % answer] if answer else [], record
+
+
 def boot(names):
     games = [GameClient(n, None, make_user_dir("%s_%s" % (TAG, n))) for n in names]
     for gc in games:
@@ -263,7 +283,7 @@ def room_service(hdir):
     host, = boot(("host",))
     try:
         return run((("service_restarted", lambda: reopened(host, stub, lambda room: stub.forget_rooms(), REOPEN_S, {})),
-                    ("service_gone", lambda: told(host, stub))))
+                    ("service_gone", lambda: told(host, stub)), ("leaves_reopening", lambda: leaves_reopening(host, stub))))
     finally:
         fails = jc.shutdown(host, ())
         stub.stop()

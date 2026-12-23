@@ -52,6 +52,8 @@ bool closeRoom(const RendezvousClient::RoomControlConfig& cfg, std::string* erro
 /// How long a waiting host goes on without its server, of either kind, before it gives up.
 uint32_t hostOfflineMs();
 void setHostOfflineMsForTest(uint32_t ms); ///< 0 = the real value again
+/// The game goes on with the next room that the service opens only once that operation is cancelled, or after `ms`.
+void holdOpenedRoomForTest(uint32_t ms);
 
 }
 

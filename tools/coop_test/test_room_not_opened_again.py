@@ -19,6 +19,8 @@ does not answer, or another program holds the host's UDP port.
                       the room is open once the port is free
   loaded_lobby        the host loads that campaign. While another program has the port in the HOST window, the message
                       there says to choose another one. Then the player leaves the lobby: as in campaign_lobby
+  closed_reopening    the player leaves that lobby again, and the host closes the game in the moment in which its room is
+                      opened again: the game ends normally
 
 In a running game the reason never names what only the HOST window has: the port and the visibility.
 
@@ -34,6 +36,7 @@ from harness import GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from room_service_stub import RoomServiceStub
 from test_join_checks_udp import listed
+from test_lost_room import log_has
 import join_checks as jc
 import geo
 import session
@@ -50,6 +53,7 @@ UNREACHABLE = "The matchmaking server cannot be reached"
 HOST_WINDOW_ONLY = (OTHER_PORT, "Choose another port", "VISIBILITY", "host again")
 TOLD_S = 15.0                     # the game asks a second after the player left, and gives a held port 1.5 s
 REOPEN_S = 15.0                   # it tries again every 5 s
+OPENED_HOLD_MS = 20000            # the longest that an opened room is held for the row that closes the game meanwhile
 LIMIT_MS = 6000                   # how long the service may be silent, 60000 in play
 SHORT_LIMIT_MS = 2000
 HOLD_MS = 500                     # how long the service holds a poll, 20000 in play: an outage starts with the next one
@@ -329,6 +333,17 @@ class Rows:
             hold.close()
         return fails + self.open_again()
 
+    def closed_reopening(self):
+        self.join()
+        self.both_in_lobby()
+        self.host.ok({"cmd": "hold_opened_room", "ms": OPENED_HOLD_MS})
+        self.client_leaves()
+        self.host.wait_for("the next room", lambda: log_has(self.host, "the opened room is held") or None, timeout=REOPEN_S)
+        fails = jc.shutdown(self.host, ())
+        # False: the game ended first, on a busy machine, and this run says nothing about the crash
+        self.record["openedDuringTheExit"] = log_has(self.host, "the opened room was held until the cancel")
+        return fails
+
     def run(self, name):
         t0, self.record = time.time(), {}
         try:
@@ -357,7 +372,7 @@ def main():
             gc.spawn()
             gc.connect()
         for name in ("campaign_lobby", "battle_lobby", "campaign_refused", "campaign_lost_touch", "campaign_no_answer",
-                     "campaign_rejoin", "campaign_port_held", "loaded_lobby"):
+                     "campaign_rejoin", "campaign_port_held", "loaded_lobby", "closed_reopening"):
             rows.run(name)
     except Exception as e:
         fails.append("setup: %s" % e)

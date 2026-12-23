@@ -63,6 +63,7 @@
 #include "../CoopMod/CoopAlienView.h" // coop: the alien player's view (notes closed)
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../CoopMod/connectionUDP/connection_rendezvous_glue.h" // coop: public rooms (shutdown)
+#include "../CoopMod/connectionUDP/connection_lan_discovery.h" // coop: public rooms (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 #include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
@@ -158,7 +159,9 @@ Game::~Game()
 	TestServer::instance().stop();
 	stopUdpPeer();
 	// A host may quit with its room still open: take it off the list, and stop the thread that answers searches on the
-	// local network, which would abort the exit. An unreachable service holds the exit for 2 s at most.
+	// local network, which would abort the exit. For good, because another thread may be opening a room right now. An
+	// unreachable service holds the exit for 2 s at most.
+	endLanDiscoveryHost();
 	cancelRendezvousOperations(2000);
 
 	// Stop the co-op worker threads before the states, the saved game and SDL

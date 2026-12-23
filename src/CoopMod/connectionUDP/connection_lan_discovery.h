@@ -3,6 +3,7 @@
 #include "rendezvous_client.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,10 +18,14 @@ static const uint16_t kLanDiscoveryPort = 39002;
 // Starts or updates the host-side LAN discovery responder for the currently
 // listed rendezvous room. This does not create a second UDP game session; it
 // only advertises the existing rendezvous room on the local network.
-void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room);
+// Does nothing once `cancelled` says that the host has left that room, or after endLanDiscoveryHost().
+void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<bool()>& cancelled);
 
 // Stops the host-side LAN discovery responder.
 void stopLanDiscoveryHost();
+
+// The game ends: stops the responder, and nothing starts it again. One that still runs then would abort the exit.
+void endLanDiscoveryHost();
 
 // Sends a LAN broadcast to kLanDiscoveryPort and merges discovered LAN rooms
 // into ioRooms. If a LAN room has the same roomId as an existing internet

@@ -525,7 +525,8 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
                                        const std::string& modHash,
                                        bool isCampaign,
                                        uint32_t desiredPlayers,
-                                       uint16_t localUdpPort)
+                                       uint16_t localUdpPort,
+                                       const std::function<bool()>& cancelled)
 {
     if (roomId.empty() || localUdpPort == 0)
         return;
@@ -545,7 +546,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
     room.isLan = true;
     room.lanPort = localUdpPort;
 
-    startLanDiscoveryHost(room);
+    startLanDiscoveryHost(room, cancelled);
     DebugLog(("LAN discovery: advertising room " + roomId + " on UDP " +
               std::to_string(kLanDiscoveryPort) + ", game UDP port " +
               std::to_string(localUdpPort) + "\n").c_str());
@@ -683,11 +684,11 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         cfg.onServerLost = [cfgCopy](const std::string& why) {
             setHostRoomTrouble(why.empty() ? HostRoomTrouble() : waitingHostTrouble(why, cfgCopy.localUdpPort));
         };
-        cfg.onRoomCreated = [cfgCopy](const std::string& roomId,
-                                      const std::string& hostToken,
-                                      uint64_t,
-                                      uint32_t,
-                                      uint16_t actualLocalUdpPort) {
+        cfg.onRoomCreated = [cfgCopy, cancelled](const std::string& roomId,
+                                                 const std::string& hostToken,
+                                                 uint64_t,
+                                                 uint32_t,
+                                                 uint16_t actualLocalUdpPort) {
             setHostRoomTrouble(HostRoomTrouble());
             RendezvousClient::Result partial;
             partial.roomId = roomId;
@@ -699,7 +700,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
                                      partial);
             publishLanRoomForDiscovery(roomId, cfgCopy.roomName, cfgCopy.playerName, cfgCopy.region,
                                        !cfgCopy.roomPassword.empty(), cfgCopy.gameVersion,
-                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort);
+                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort, cancelled);
         };
 
         RendezvousClient::Result rv;
@@ -1720,6 +1721,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     cfg.desiredPlayers = 2;
     cfg.localUdpPort = hostGameUdpPort;
     cfg.timeoutMs = 0; // Host may wait indefinitely for the second player.
+    const std::function<bool()> cancelled = cfg.cancelRequested;
     cfg.onRoomCreated = [=, &keys](const std::string& roomId,
                                    const std::string& hostToken,
                                    uint64_t,
@@ -1730,7 +1732,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort);
+                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort, cancelled);
     };
 
     RendezvousClient::Result rv;
@@ -2155,6 +2157,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     cfg.desiredPlayers = 2;
     cfg.localUdpPort = hostGameUdpPort;
     cfg.timeoutMs = 0; // Host may wait indefinitely for the second player.
+    const std::function<bool()> cancelled = cfg.cancelRequested;
     cfg.onRoomCreated = [=, &keys](const std::string& roomId,
                                    const std::string& hostToken,
                                    uint64_t,
@@ -2165,7 +2168,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, false, 2, actualLocalUdpPort);
+                                   gameVersion, modHash, false, 2, actualLocalUdpPort, cancelled);
     };
 
     RendezvousClient::Result rv;

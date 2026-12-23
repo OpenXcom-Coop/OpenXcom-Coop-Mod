@@ -62,6 +62,7 @@ const uint32_t PORT_MS = 1500;         // the last game's transport may still ho
 const size_t MAX_ANSWER = 2 * 1024 * 1024;
 
 std::atomic<uint32_t> g_hostOfflineMsForTest(0);
+std::atomic<uint32_t> g_holdOpenedRoomMsForTest(0);
 
 uint64_t nowMs()
 {
@@ -90,6 +91,21 @@ void say(const CommonConfig& cfg, const std::string& message)
 bool cancelled(const CommonConfig& cfg)
 {
 	return cfg.cancelRequested && cfg.cancelRequested();
+}
+
+// Test only, see holdOpenedRoomForTest. A few ms after the cancel, the search on the local network has been stopped, and
+// a game that ends still runs.
+void holdOpenedRoom(const CommonConfig& cfg)
+{
+	const uint32_t ms = g_holdOpenedRoomMsForTest.exchange(0);
+	if (ms == 0)
+		return;
+	say(cfg, "test: the opened room is held");
+	const uint64_t until = nowMs() + ms;
+	while (!cancelled(cfg) && nowMs() < until)
+		pauseMs(1);
+	pauseMs(5);
+	say(cfg, cancelled(cfg) ? "test: the opened room was held until the cancel" : "test: the opened room was not cancelled");
 }
 
 std::string text(const Json::Value& v, const char* name)
@@ -649,6 +665,11 @@ void setHostOfflineMsForTest(uint32_t ms)
 	g_hostOfflineMsForTest.store(ms);
 }
 
+void holdOpenedRoomForTest(uint32_t ms)
+{
+	g_holdOpenedRoomMsForTest.store(ms);
+}
+
 bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
 {
 	if (!allowed(cfg, error))
@@ -695,6 +716,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 			return fail(error, soon || created || cancelled(cfg) ? why : ROOM_LOST + why);
 		const std::string roomId = text(created->body, "roomId");
 		const Json::Value token = withToken("hostToken", text(created->body, "hostToken"));
+		holdOpenedRoom(cfg);
 		if (cfg.onRoomCreated)
 			cfg.onRoomCreated(roomId, token["hostToken"].asString(), 0, 1, port);
 		say(cfg, first ? "room is open" : "room is open again");

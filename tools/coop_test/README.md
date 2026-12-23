@@ -547,7 +547,8 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   (`Stranger`) and a server that answers with garbage (`Answerer`).
 - A lost matchmaking server: `rendezvous_stub.py` has `drop_host` (the server and a waiting host lose each other),
   `down` and `up`, and `room_service_stub.py` has `down`, `up` and `forget_rooms`. `host_offline_limit` (`ms`) shortens
-  the minute that a waiting host goes on without its server, and 0 puts it back.
+  the minute that a waiting host goes on without its server, and 0 puts it back. `hold_opened_room` (`ms`) holds the next
+  room that the room service opens until the host cancels, by DISCONNECT or by closing the game.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
   join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
