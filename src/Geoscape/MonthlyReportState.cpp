@@ -441,7 +441,7 @@ void MonthlyReportState::btnOkClick(Action *)
 		bool psi = false;
 		for (auto* xbase : *_game->getSavedGame()->getBases())
 		{
-			psi = psi || xbase->getAvailablePsiLabs();
+			psi = psi || (xbase->getAvailablePsiLabs() && SeparateEcon::trainsAtBase(_game, xbase)); // coop
 		}
 		// coop: nor X-COM's psi labs
 		if (psi && !Options::anytimePsiTraining && SeparateEcon::showsHostNotices(_game))
