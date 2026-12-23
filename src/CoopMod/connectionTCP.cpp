@@ -34385,7 +34385,7 @@ void onAccept(Game* game, const Json::Value& accept)
 	// Trigger the KEPT sendMissionFile carrier: loopData() (already running on
 	// its own thread) watches sendFileClient and streams whatever
 	// is in coopFilesHost["battlehost"] (offerBattle() just populated it) as
-	// map_result_data 3KB chunks, gated on WAIT_MAP_SENDER acks.
+	// map_result_data chunks, gated on WAIT_MAP_SENDER acks.
 	// coop: loopData
 	// streams one world at a time; it picks a stream's key when the stream starts and its end marker when it ends, then clears every send
 	// flag. A base answer still streaming to the partner here (asked for just before this machine's YES) would end as MAP_RESULT_CLIENT and
@@ -36789,6 +36789,28 @@ void connectionTCP::loopData()
 		}
 	};
 
+	// Sends a world in pieces, the next one when the partner has confirmed the last. Each piece costs a round trip, and a
+	// campaign has megabytes: with 3 KB pieces a large one took minutes over a distant connection. The receivers expect
+	// the text without its last newline, and every piece carries the whole size, for the loading dialog's percent.
+	auto sendWorld = [&](const std::string& world) {
+		static const size_t pieceBytes = 32 * 1024;
+		const size_t size = world.size() - (!world.empty() && world.back() == '\n' ? 1 : 0);
+		size_t sent = 0;
+		do
+		{
+			waitForMapAck();
+			isWaitMap = false;
+			const size_t count = std::min(pieceBytes, size - sent);
+			Json::Value obj;
+			obj["state"] = "map_result_data";
+			obj["total"] = (Json::UInt64)world.size();
+			obj["data"] = world.substr(sent, count);
+			sendTCPPacketStaticData(obj.toStyledString());
+			sent += count;
+		} while (sent < size);
+		waitForMapAck();
+	};
+
 	// coop: the last failure text of the stream in flight (the stream loop logs each failure once); cleared when idle.
 	std::string lastLoopError;
 
@@ -36801,8 +36823,6 @@ void connectionTCP::loopData()
 		{
 			if (sendFileClient)
 			{
-				int fileindex = 0;
-
 				std::string filepath = "";
 
 				if (sendProgressLoadFileToClient != "")
@@ -36814,8 +36834,7 @@ void connectionTCP::loopData()
 					filepath = "battlehost";
 				}
 
-				std::istringstream memoryStream;
-				std::istream* myfile = nullptr;
+				std::string world;
 
 				if (sendProgressLoadFileToClient == "")
 				{
@@ -36832,67 +36851,16 @@ void connectionTCP::loopData()
 						throw std::runtime_error("Failed to read from hash map with key: " + filepath);
 					}
 
-					memoryStream.str(it->second);
-					myfile = &memoryStream;
+					world = it->second;
 				}
 				else
 				{
 					// Resume blob, snapshotted on the main thread when the
 					// request_load_progress arrived (nothing streams from disk)
-					memoryStream.str(sendProgressLoadBlob);
-					myfile = &memoryStream;
+					world = sendProgressLoadBlob;
 				}
 
-				std::string line;
-				std::string result;
-				// coop: every chunk carries the stream's whole size, so the receiver's loading dialog shows a percent
-				const Json::UInt64 coopStreamTotal = (Json::UInt64)memoryStream.str().size();
-
-				while (std::getline(*myfile, line))
-				{
-					waitForMapAck();
-
-					std::cout << line << std::endl;
-					if (fileindex != 0)
-						line = "\n" + line;
-					result += line;
-
-					if (result.size() > 3000 && result.size() < 4000)
-					{
-						isWaitMap = false;
-						Json::Value obj;
-						obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-						obj["data"] = result;
-						sendTCPPacketStaticData(obj.toStyledString());
-						result = "";
-					}
-					else if (result.size() > 4000)
-					{
-						isWaitMap = true;
-						for (unsigned i = 0; i < result.length(); i += 3000)
-						{
-							waitForMapAck();
-
-							isWaitMap = false;
-
-							std::string splitValue = result.substr(i, 3000);
-							Json::Value obj;
-							obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-							obj["data"] = splitValue;
-							sendTCPPacketStaticData(obj.toStyledString());
-						}
-						result = "";
-					}
-					fileindex++;
-				}
-
-				isWaitMap = false;
-				Json::Value obj;
-				obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-				obj["data"] = result;
-				sendTCPPacketStaticData(obj.toStyledString());
-
-				waitForMapAck();
+				sendWorld(world);
 
 				std::string jsonData = "{\"state\" : \"MAP_RESULT_CLIENT\"}";
 
@@ -36910,8 +36878,6 @@ void connectionTCP::loopData()
 			}
 			else if (sendFileHost)
 			{
-				int fileindex = 0;
-
 				std::string filepath;
 
 				if (sendProgressSaveFileToHost)
@@ -36948,58 +36914,7 @@ void connectionTCP::loopData()
 					blobCopy = it->second;
 				}
 
-				std::istringstream myfile(blobCopy);
-
-				std::string line;
-				std::string result;
-				// coop: every chunk carries the stream's whole size, so the receiver's loading dialog shows a percent
-				const Json::UInt64 coopStreamTotal = (Json::UInt64)blobCopy.size();
-
-				while (getline(myfile, line))
-				{
-					waitForMapAck();
-
-					std::cout << line << std::endl;
-					if (fileindex != 0)
-						line = "\n" + line;
-					result += line;
-
-					if (result.size() > 3000 && result.size() < 4000)
-					{
-						isWaitMap = false;
-						Json::Value obj;
-						obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-						obj["data"] = result;
-						sendTCPPacketStaticData(obj.toStyledString());
-						result.clear();
-					}
-					else if (result.size() > 4000)
-					{
-						isWaitMap = true;
-						for (unsigned i = 0; i < result.length(); i += 3000)
-						{
-							waitForMapAck();
-
-							isWaitMap = false;
-
-							std::string splitValue = result.substr(i, 3000);
-							Json::Value obj;
-							obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-							obj["data"] = splitValue;
-							sendTCPPacketStaticData(obj.toStyledString());
-						}
-						result.clear();
-					}
-					fileindex++;
-				}
-
-				isWaitMap = false;
-				Json::Value obj;
-				obj["state"] = "map_result_data"; obj["total"] = coopStreamTotal;
-				obj["data"] = result;
-				sendTCPPacketStaticData(obj.toStyledString());
-
-				waitForMapAck();
+				sendWorld(blobCopy);
 
 				std::string jsonData = "{\"state\" : \"MAP_RESULT_HOST\"}";
 
