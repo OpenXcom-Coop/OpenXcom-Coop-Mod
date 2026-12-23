@@ -3647,8 +3647,10 @@ void GeoscapeState::time30Minutes()
 					if (xcraft->getStatus() == "STR_READY" && xcraft->getRules()->notifyWhenRefueled())
 					{
 						std::string msg = tr("STR_CRAFT_IS_READY").arg(xcraft->getName(_game->getLanguage())).arg(xbase->getName());
-						popup(new CraftErrorState(this, msg));
-						SharedEcon::hostAlertText(_game, "CraftErrorState", SharedEcon::textKey("STR_CRAFT_IS_READY", {SharedEcon::textName(_game, xcraft), SharedEcon::textLiteral(xbase->getName())})); // coop
+						if (SeparateEcon::showBaseNotification(_game, xbase)) // coop
+							popup(new CraftErrorState(this, msg));
+						SharedEcon::hostAlert(_game, "CraftErrorState", msg, xbase, -1, {}, {}, true, Json::Value(), // coop
+							SharedEcon::textKey("STR_CRAFT_IS_READY", {SharedEcon::textName(_game, xcraft), SharedEcon::textLiteral(xbase->getName())})); // coop
 					}
 					// auto-patrol
 					if (xcraft->getStatus() == "STR_READY" && xcraft->getRules()->canAutoPatrol())
@@ -3674,8 +3676,10 @@ void GeoscapeState::time30Minutes()
 										.arg(tr(item))
 										.arg(xcraft->getName(_game->getLanguage()))
 										.arg(xbase->getName());
-					popup(new CraftErrorState(this, msg));
-					SharedEcon::hostAlertText(_game, "CraftErrorState", SharedEcon::textKey("STR_NOT_ENOUGH_ITEM_TO_REFUEL_CRAFT_AT_BASE", {SharedEcon::textKey(item), SharedEcon::textName(_game, xcraft), SharedEcon::textLiteral(xbase->getName())})); // coop
+					if (SeparateEcon::showBaseNotification(_game, xbase)) // coop
+						popup(new CraftErrorState(this, msg));
+					SharedEcon::hostAlert(_game, "CraftErrorState", msg, xbase, -1, {}, {}, true, Json::Value(), // coop
+						SharedEcon::textKey("STR_NOT_ENOUGH_ITEM_TO_REFUEL_CRAFT_AT_BASE", {SharedEcon::textKey(item), SharedEcon::textName(_game, xcraft), SharedEcon::textLiteral(xbase->getName())})); // coop
 				}
 			}
 		}
@@ -4207,9 +4211,10 @@ void GeoscapeState::time1Hour()
 					int prisonType = pair.first;
 					if (xbase->getUsedContainment(prisonType) > xbase->getAvailableContainment(prisonType))
 					{
-						if (!SeparateEcon::showsHostNotices(_game))
+						if (!SeparateEcon::showsHostNotices(_game) || !SeparateEcon::showBaseNotification(_game, xbase))
 						{
-							// coop: the host plays the aliens; the X-COM player gets the message and the screen
+							// coop: the host plays the aliens, or this is the other player's base: the player who owns
+							// the base gets the message and the screen
 							SharedEcon::hostAlert(_game, "ContainmentExceeded", "", xbase, -1, {}, { prisonType });
 							break;
 						}

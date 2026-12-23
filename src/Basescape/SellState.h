@@ -82,6 +82,7 @@ private:
 	/// Gets the row of the current selection.
 	TransferRow &getRow() { return _items[_rows[_sel]]; }
 public:
+	Base *harnessBase() const { return _base; } // coop: the base this screen works on, read by a test
 	/// Creates the Sell state.
 	SellState(Base *base, DebriefingState *debriefingState, OptionsOrigin origin = OPT_GEOSCAPE);
 	void delayedInit();

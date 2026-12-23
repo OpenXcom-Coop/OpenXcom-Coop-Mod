@@ -33,6 +33,7 @@
 #include "ManufactureState.h"
 #include "TechTreeViewerState.h"
 #include "../Ufopaedia/Ufopaedia.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -202,6 +203,8 @@ void GlobalManufactureState::fillProductionList()
 
 	for (Base *xbase : *_game->getSavedGame()->getBases())
 	{
+		if (!SeparateEcon::ownsBase(_game, xbase)) // coop: no list offers another player's base
+			continue;
 		auto& baseProductions = xbase->getProductions();
 		if (!baseProductions.empty() || xbase->getEngineers() > 0)
 		{

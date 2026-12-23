@@ -4913,7 +4913,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// Drive the generic SHARED alert lane exactly as the host's geoscape sim does
 		// (SharedEcon::hostAlert). Only the host runs that sim, so this is how a test proves
 		// an informational popup actually reaches the frozen replica.
-		// Params: cls (dialog class), msg, craft_id, names[], ids[], flag.
+		// Params: cls (dialog class), msg, craft_id (+ craft_type: ids count per type), names[], ids[], flag.
 		std::vector<std::string> alertNames;
 		for (const auto& n : req["names"]) alertNames.push_back(n.asString());
 		std::vector<int> alertIds;
@@ -4925,7 +4925,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		SharedEcon::hostAlert(_game, req.get("cls", "").asString(),
 			req.get("msg", "").asString(), alertBase,
 			req.get("craft_id", -1).asInt(), alertNames, alertIds,
-			req.get("flag", false).asBool(), req.get("rows", Json::Value()));
+			req.get("flag", false).asBool(), req.get("rows", Json::Value()), Json::Value(),
+			req.get("craft_type", "").asString());
 		resp["ok"] = true;
 	}
 	else if (cmd == "items_arriving_goto")
@@ -14565,6 +14566,8 @@ bool TestServer::executeAlienGlobe16(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeOwnerScreens(cmd, req, resp))
+		return true;
 	if (executeHostAliens18(cmd, req, resp))
 		return true;
 	if (cmd != "alien_screens")
@@ -14660,6 +14663,63 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
 	resp["ids"] = ids;
 	resp["techTree"] = techTree;
 	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Whose base a screen works on, and what a list offers. screen_base: {state, base, owner} of the top screen (base "" when
+ * the top screen is none of these). top_list: the top state's first visible list, {state, rows: [{row, text (the first
+ * cell), wx, wy (the row's centre in window pixels, only while the row is scrolled into view)}]}. Read-only.
+ * executeAlienScreens17 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	(void)req;
+	if (cmd != "screen_base" && cmd != "top_list")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	const std::string name = top ? typeid(*top).name() : "none";
+	const size_t colons = name.rfind("::");
+	resp["state"] = colons == std::string::npos ? name : name.substr(colons + 2);
+	resp["ok"] = true;
+	if (cmd == "screen_base")
+	{
+		Base* base = nullptr;
+		if (auto* research = dynamic_cast<ResearchState*>(top)) base = research->harnessBase();
+		else if (auto* manufacture = dynamic_cast<ManufactureState*>(top)) base = manufacture->harnessBase();
+		else if (auto* purchase = dynamic_cast<PurchaseState*>(top)) base = purchase->harnessBase();
+		else if (auto* prison = dynamic_cast<ManageAlienContainmentState*>(top)) base = prison->harnessBase();
+		else if (auto* sell = dynamic_cast<SellState*>(top)) base = sell->harnessBase();
+		else if (auto* view = dynamic_cast<BasescapeState*>(top))
+		{
+			for (Base* b : *_game->getSavedGame()->getBases())
+				if (b->getName() == view->harnessBaseName()) base = b;
+		}
+		resp["base"] = base ? base->getName() : std::string();
+		resp["owner"] = base ? base->getOwnerPlayerName() : std::string();
+		return true;
+	}
+	Json::Value rows(Json::arrayValue);
+	TextList* list = nullptr;
+	if (top)
+		for (auto* s : top->getSurfaces())
+			if (auto* tl = dynamic_cast<TextList*>(s))
+				if (tl->getVisible()) { list = tl; break; }
+	const size_t count = list ? list->getTexts() : 0;
+	Screen* scr = _game->getScreen();
+	for (size_t r = 0; r < count; ++r)
+	{
+		Json::Value row(Json::objectValue);
+		row["row"] = (Json::Int)r;
+		row["text"] = list->getCellText(r, 0);
+		if (r >= list->getScroll() && r < list->getScroll() + list->getVisibleRows())
+		{
+			row["wx"] = (int)((list->getX() + list->getWidth() / 3.0) * scr->getXScale() + scr->getCursorLeftBlackBand());
+			row["wy"] = (int)((list->getRowY(r) + 4.0) * scr->getYScale() + scr->getCursorTopBlackBand());
+		}
+		rows.append(row);
+	}
+	resp["rows"] = rows;
 	return true;
 }
 

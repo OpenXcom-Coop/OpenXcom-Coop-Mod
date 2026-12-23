@@ -1,0 +1,6 @@
+name: "Coop own-base test"
+version: 1.0
+description: "Test-only: what test_separate_owner_screens.py and test_separate_owner_notices.py need from both starting bases."
+author: coop harness
+
+master: xcom1
