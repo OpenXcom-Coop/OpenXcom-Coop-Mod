@@ -6,8 +6,8 @@ clip items in the base stores, and turns the weapon's rearming flag off once it 
 runs that step, so it can only show what the host sends it. The client's stores already follow the rearm
 (test_shared_craft_upkeep_stores).
 
-Every row: one interceptor (a Stingray and a cannon) at the row's base, both weapons set to 5 rounds on BOTH machines
-(client first, then a checkup puts the craft in STR_REARMING), Stingray missiles and cannon rounds in that base's stores
+Every row: one interceptor (a Stingray and a cannon) at the row's base, both weapons set to 5 rounds on the host (a
+checkup then puts the craft in STR_REARMING), which sends that state to the client, Stingray missiles and cannon rounds in that base's stores
 on both, both world checksums equal. Cells:
   first     the clock runs at the 10-minute step until the host's weapons change. The first hourly rearm fills the
             Stingray (6 rounds, rearming off). The client's weapons and status equal the host's within 2 s.
@@ -44,6 +44,7 @@ AMMO0 = 5                     # rounds in each weapon at the start: one hourly r
 STOCK = 20                    # extra of each clip item put in the stores of both machines at the start
 STEP_FIRST, MAX_FIRST = 10, 120   # game minutes per clock step, and the most the first cell runs
 STEP_DONE, MAX_DONE = 30, 360
+STAGE_S = 10.0                # the client has the state the craft was put in on the host
 SYNC_S, QUIET_S = 2.0, 5.0    # client bound after a host change; quiet window (> the 3 s resync debounce)
 
 
@@ -113,11 +114,13 @@ def stage(x):
     if not ints:
         raise GuardMiss(f"no interceptor armed with {WEAPONS} at {base}: {probe(h, base)['crafts']}")
     x.cid = ints[0]["id"]
-    fo = {gc.name: pick(gc.cmd({"cmd": "craft_force", "base": base, "craft_type": INT, "craft_id": x.cid,
-                                "ammo": AMMO0, "checkup": True}), "ok", "status", "error") for gc in (c, h)}
+    # Only the host is forced: a snapshot it made just before would put the old state back on a client forced as well.
+    fo = pick(h.cmd({"cmd": "craft_force", "base": base, "craft_type": INT, "craft_id": x.cid,
+                     "ammo": AMMO0, "checkup": True}), "ok", "status", "error")
+    wait_until(lambda: view(c, base, x.cid) == view(h, base, x.cid), STAGE_S, 0.02)
     v0 = {gc.name: view(gc, base, x.cid) for gc in (h, c)}
     if v0["host"] != v0["client"] or v0["host"]["status"] != "STR_REARMING":
-        raise GuardMiss(f"interceptor {x.cid} not REARMING with equal weapons on both: {v0}; force {fo}")
+        raise GuardMiss(f"interceptor {x.cid} not REARMING with equal weapons on both: {v0}; force on the host {fo}")
     return {"give": give, "craft": x.cid, "start": v0["host"]}
 
 
