@@ -60,6 +60,7 @@
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 
 #include "../Menu/SaveGameState.h"
 #include "../Menu/LoadGameState.h"
@@ -166,6 +167,12 @@ CoopState::CoopState(int state, int value) : _value(value)
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
 		_txtTitle = new Text(196, 18, 62, 78);
+	}
+	else if (state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		// a question over the resume hold, just large enough to cover that window
+		_window = new Window(this, 216, 64, x, 68, POPUP_BOTH);
+		_txtTitle = new Text(206, 9, x + 5, 82);
 	}
 	else
 	{
@@ -294,6 +301,24 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setText(tr("STR_NO"));
 		_btnBack->setX(168);
 		_btnBack->setY(118);
+		_btnBack->setWidth(80);
+		_btnBack->setHeight(20);
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setText(tr("STR_COOP_DISCONNECT_QUESTION"));
+
+		_btnYes->setX(_window->getX() + 20);
+		_btnYes->setY(_window->getY() + 34);
+		_btnYes->setVisible(true);
+
+		_btnBack->setText(tr("STR_NO"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setX(_window->getX() + 116);
+		_btnBack->setY(_window->getY() + 34);
 		_btnBack->setWidth(80);
 		_btnBack->setHeight(20);
 		_btnBack->setVisible(true);
@@ -444,6 +469,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		if (state == COOP_DLG_CLIENT_RESUME_HOLD)
 		{
 			_txtTitle->setText("Waiting for host to resume the game.");
+			// this window shows no button, so its text takes the cancel key
+			_txtTitle->onKeyboardPress((ActionHandler)&CoopState::resumeHoldCancelPress, Options::keyCancel);
 		}
 		else
 		{
@@ -1203,10 +1230,45 @@ void CoopState::showRepairFailed()
 	_btnBack->setVisible(true);
 }
 
+/**
+ * The cancel key on the second player's resume hold asks whether to disconnect. Not once the hold shows its own button
+ * (a failed repair, a release that never came), and not when the host's release is here: the hold closes by itself then.
+ */
+void CoopState::resumeHoldCancelPress(Action *)
+{
+	if (!isBackVisible() && !connectionTCP::session.campaignBegun)
+	{
+		_game->pushState(new CoopState(COOP_DLG_CONFIRM_DISCONNECT));
+	}
+}
+
+CoopState *CoopState::resumeHoldBelow() const
+{
+	const std::list<State*> &states = _game->getStates();
+	if (states.size() < 2 || states.back() != this)
+	{
+		return nullptr;
+	}
+	CoopState *below = dynamic_cast<CoopState*>(*std::prev(states.end(), 2));
+	return below && below->global_state == COOP_DLG_CLIENT_RESUME_HOLD ? below : nullptr;
+}
+
 void CoopState::think()
 {
 
 	State::think();
+
+	// The disconnect question lives only as long as the window under it waits for the host. That window does not think
+	// while the question covers it: once the question is gone it acts on the release, or shows its own button.
+	if (global_state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		const CoopState *hold = resumeHoldBelow();
+		if (!hold || hold->isBackVisible() || connectionTCP::session.campaignBegun)
+		{
+			_game->popState();
+		}
+		return;
+	}
 
 	// coop: the host plays the aliens and started no battle for this X-COM player's request: the "Waiting for" box closes
 	// once it is the top state again and shows the reason, if any
@@ -1602,6 +1664,16 @@ void CoopState::btnAbandonClick(Action *)
 
 void CoopState::btnYesClick(Action *)
 {
+
+	if (global_state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		// the hold's own Disconnect: it replaces the whole stack, this question included
+		if (CoopState *hold = resumeHoldBelow())
+		{
+			hold->previous(nullptr);
+		}
+		return;
+	}
 
 	if (global_state == COOP_DLG_CONFIRM_EQUIP_CRAFT)
 	{

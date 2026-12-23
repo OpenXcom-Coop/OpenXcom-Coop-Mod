@@ -71,6 +71,8 @@ enum CoopDialogCode {
 	COOP_DLG_HOST_FAILED = 560,
 	// START HOST under another player name than the campaign's: the window names the player who can host it.
 	COOP_DLG_HOST_NOT_OWNER = 561,
+	// The second player pressed the cancel key on its resume hold (68): disconnect, yes or no.
+	COOP_DLG_CONFIRM_DISCONNECT = 565,
 };
 
 /**
@@ -140,6 +142,10 @@ class CoopState : public State
 	std::string readyTitle() const;
 	/// The second player's hold after a repair of the battle that failed: it says so and gets a Disconnect button.
 	void showRepairFailed();
+	/// The cancel key on the second player's resume hold: asks whether to disconnect.
+	void resumeHoldCancelPress(Action *);
+	/// The resume hold right under this disconnect question, or null.
+	CoopState *resumeHoldBelow() const;
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);
