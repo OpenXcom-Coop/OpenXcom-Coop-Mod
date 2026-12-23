@@ -746,6 +746,27 @@ bool SoldierInfoState::coopRecheckSoldier()
 }
 
 /**
+ * coop: the soldier shown can leave while another window is open over this one. That window closes, and init() runs before
+ * think(): the next soldier of this player is picked here. The screen closes when there is none.
+ */
+bool SoldierInfoState::coopHoldsGoneBase() const
+{
+	if (coopBaseGone(_base)) return true;
+	if (!coopSoldierGone(_base, _coopShownId, _soldierId)) return false;
+	const auto &list = _base ? *_base->getSoldiers() : *_game->getSavedGame()->getDeadSoldiers();
+	for (size_t i = 0; i < list.size(); ++i)
+	{
+		const size_t place = (_soldierId + i) % list.size(); // the next soldier took the place of the one that left
+		if (SharedEcon::ownsSoldier(_game, list[place]))
+		{
+			_soldierId = place;
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
  * coop: see coopRecheckSoldier.
  */
 void SoldierInfoState::think()
@@ -790,7 +811,7 @@ void SoldierInfoState::btnGiveUnitPress(Action *)
 	{
 		return;
 	}
-	_game->pushState(new GiftSoldierMenu(_soldier, GiftSoldierMenu::resolveOwnerId(_soldier)));
+	_game->pushState(new GiftSoldierMenu(_soldier, GiftSoldierMenu::resolveOwnerId(_soldier), _base));
 }
 
 /**
@@ -841,7 +862,7 @@ void SoldierInfoState::btnArmorClick(Action *)
 	{
 		if (true)
 		{
-			_game->pushState(new SoldierVoiceState(nullptr, _soldier, SV_GEOSCAPE));
+			_game->pushState(new SoldierVoiceState(nullptr, _soldier, SV_GEOSCAPE, _base));
 			return;
 		}
 	}

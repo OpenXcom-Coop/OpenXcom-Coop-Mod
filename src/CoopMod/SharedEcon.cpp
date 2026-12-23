@@ -8313,6 +8313,30 @@ static std::string givenName(Game* game, const Target* target)
 	return name == target->getDefaultName(game->getLanguage()) ? std::string() : name;
 }
 
+void renameBase(Game* game, Base* base, const std::string& name)
+{
+	if (base->_isForeignBase) return;
+	connectionTCP* coop = game->getCoopMod();
+	if (coop->isSharedCampaign() || coop->isSeparateCampaign())
+	{
+		Json::Value p;
+		p["name"] = name;
+		if (coop->isSharedCampaign())
+			submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+		else
+			SeparateEcon::submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+	}
+	else if (coop->getCoopStatic())
+	{
+		Json::Value root;
+		root["state"] = "changeBaseName";
+		root["oldName"] = base->getName();
+		root["newName"] = name;
+		coop->sendTCPPacketData(root.toStyledString());
+	}
+	base->setName(name);
+}
+
 void submitCraftName(Game* game, Craft* craft)
 {
 	if (!game || !craft || !sendsChange(game, SeparateEcon::ownsCraft(game, craft))) return;

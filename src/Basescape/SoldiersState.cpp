@@ -981,7 +981,7 @@ void SoldiersState::lstSoldiersGiveUnitPress(Action *)
 		return;
 	}
 	Soldier *soldier = _filteredListOfSoldiers[row];
-	_game->pushState(new GiftSoldierMenu(soldier, GiftSoldierMenu::resolveOwnerId(soldier)));
+	_game->pushState(new GiftSoldierMenu(soldier, GiftSoldierMenu::resolveOwnerId(soldier), _base));
 }
 
 /**

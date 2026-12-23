@@ -35494,10 +35494,39 @@ void coopEquipPump(Game* game)
 // coop: BOTH - a `base_equip_ptr` from the partner
 // (onTCPMessage's geoscape chain). Kept in a co-op campaign whose base screens show the pointer (coopBasePresenceCampaign),
 // outside a pre-battle equip phase (the equip pointer owns it there), from another seat; anything else is dropped and counted.
-// A key that is not this screen's is kept too: it hides the pointer (the pile rule).
+// A key that is not this screen's is kept too: it hides the pointer (the pile rule). Every frame reads what is kept, so a
+// message with a field of a wrong type is dropped here and only the fields this machine reads are kept.
 static void coopBaseOnPeerPointer(Game* game, const Json::Value& msg)
 {
-	const int seat = msg.get("seat", -1).asInt();
+	Json::Value kept(Json::objectValue);
+	try
+	{
+		kept["state"] = "base_equip_ptr";
+		kept["key"] = msg.get("key", "").asString();
+		kept["seat"] = msg.get("seat", -1).asInt();
+		kept["on"] = msg.get("on", false).asBool();
+		kept["x"] = msg.get("x", -1).asInt();
+		kept["y"] = msg.get("y", -1).asInt();
+		const Json::Value held = msg.get("held", Json::Value());
+		kept["held"] = Json::Value();
+		if (!held.isNull())
+		{
+			if (!held.isObject()) throw std::runtime_error("the held item is no object");
+			kept["held"]["type"] = held.get("type", "").asString();
+			kept["held"]["from"] = held.get("from", "").asString();
+			kept["held"]["soldier"] = held.get("soldier", -1).asInt();
+			kept["held"]["slot"] = held.get("slot", "").asString();
+			kept["held"]["x"] = held.get("x", -1).asInt();
+			kept["held"]["y"] = held.get("y", -1).asInt();
+		}
+	}
+	catch (const std::exception& e)
+	{
+		if (CoopBasePresence::g_dropped.fetch_add(1) == 0)
+			Log(LOG_WARNING) << "[coop-equip] base: a pointer message with a wrong field was dropped: " << e.what();
+		return;
+	}
+	const int seat = kept["seat"].asInt();
 	if (!coopBasePresenceCampaign(game) || coopEquipOpen() || seat < 0 || seat >= 4 || seat == connectionTCP::localSeat())
 	{
 		CoopBasePresence::g_dropped.fetch_add(1);
@@ -35505,11 +35534,11 @@ static void coopBaseOnPeerPointer(Game* game, const Json::Value& msg)
 	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 	CoopPresence::g_peer.seat = seat;
-	CoopPresence::g_peer.on = msg.get("on", false).asBool();
-	CoopPresence::g_peer.x = msg.get("x", -1).asInt();
-	CoopPresence::g_peer.y = msg.get("y", -1).asInt();
+	CoopPresence::g_peer.on = kept["on"].asBool();
+	CoopPresence::g_peer.x = kept["x"].asInt();
+	CoopPresence::g_peer.y = kept["y"].asInt();
 	CoopPresence::g_peer.heardAt = SDL_GetTicks();
-	CoopBasePresence::g_peerMsg = msg;
+	CoopBasePresence::g_peerMsg = kept;
 	CoopBasePresence::g_recv.fetch_add(1);
 }
 

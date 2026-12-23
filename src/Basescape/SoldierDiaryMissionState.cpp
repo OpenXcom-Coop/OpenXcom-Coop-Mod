@@ -38,8 +38,9 @@ namespace OpenXcom
  * Initializes all the elements in the Soldier Diary Mission window.
  * @param soldier Pointer to the selected soldier.
  * @param rowEntry number to get mission info from.
+ * @param base coop: the soldier's base, null in the memorial.
  */
-SoldierDiaryMissionState::SoldierDiaryMissionState(Soldier *soldier, int rowEntry) : _soldier(soldier), _rowEntry(rowEntry)
+SoldierDiaryMissionState::SoldierDiaryMissionState(Soldier *soldier, int rowEntry, Base *base) : _soldier(soldier), _coopBase(base), _coopSoldier(soldier->getId()), _rowEntry(rowEntry)
 {
 	_screen = false;
 

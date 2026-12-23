@@ -29,6 +29,7 @@ enum SoldierVoiceOrigin
 	SV_BATTLESCAPE
 };
 
+class Base;
 class BattleUnit;
 class Soldier;
 class RuleVoiceSet;
@@ -64,7 +65,10 @@ class SoldierVoiceState : public State
 {
 private:
 	BattleUnit* _bu;
-	Soldier* _soldier;
+	mutable Soldier* _soldier; // coop: follows the soldier when the host's answer to an earlier order replaced it
+	Base* _coopBase; // coop: the soldier's base
+	int _coopSoldier; // coop: its number, -1 for a battle unit
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_coopBase) || coopSoldierGone(_coopBase, _coopSoldier, _soldier); } // coop
 
 	SoldierVoiceOrigin _origin;
 	TextButton *_btnCancel;
@@ -79,7 +83,7 @@ private:
 	void updateArrows();
 public:
 	/// Creates the Soldier Voice state.
-	SoldierVoiceState(BattleUnit* bu, Soldier* soldier, SoldierVoiceOrigin origin);
+	SoldierVoiceState(BattleUnit* bu, Soldier* soldier, SoldierVoiceOrigin origin, Base* base = nullptr);
 	/// Cleans up the Soldier Voice state.
 	~SoldierVoiceState();
 	/// Sorts the voice list.

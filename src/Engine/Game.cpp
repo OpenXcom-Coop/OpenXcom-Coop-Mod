@@ -842,17 +842,17 @@ bool State::coopCraftGone(const Base *base, const std::pair<std::string, int> &i
 }
 
 /**
- * coop: in a co-op world, is the soldier with this number gone from @a base? A soldier that is still there may have moved
- * in the list: @a index follows it.
+ * coop: in a co-op world, is the soldier with this number gone from @a base (no base: from the dead)? A soldier that is
+ * still there may have moved in the list: @a index follows it.
  */
 bool State::coopSoldierGone(Base *base, int id, size_t &index)
 {
 	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
-	if (!base || id < 0 || !save || !save->isCoopSave())
+	if (id < 0 || !save || !save->isCoopSave())
 	{
 		return false;
 	}
-	const auto &soldiers = *base->getSoldiers();
+	const auto &soldiers = base ? *base->getSoldiers() : *save->getDeadSoldiers();
 	for (size_t i = 0; i < soldiers.size(); ++i)
 	{
 		if (soldiers[i]->getId() == id)
@@ -862,6 +862,24 @@ bool State::coopSoldierGone(Base *base, int id, size_t &index)
 		}
 	}
 	return true;
+}
+
+/// coop: the same for a screen that keeps the soldier itself. The host's answer to an order can put a new object in the
+/// place of the old one, which is deleted: @a soldier follows the number.
+bool State::coopSoldierGone(Base *base, int id, Soldier *&soldier)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (id < 0 || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	size_t index = 0;
+	if (coopSoldierGone(base, id, index))
+	{
+		return true;
+	}
+	soldier = (base ? base->getSoldiers() : save->getDeadSoldiers())->at(index);
+	return false;
 }
 
 /**

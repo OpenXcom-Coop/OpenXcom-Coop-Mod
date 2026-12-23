@@ -1109,46 +1109,7 @@ void BasescapeState::edtBaseChange(Action *)
 		return;
 	}
 
-	// SHARED: renames ride the base_rename shared_cmd (host applies +
-	// broadcasts, last-write-wins). The local setName below still runs for
-	// immediate UI feedback - the shared_apply re-asserts the same (or the
-	// winning) name authoritatively on every machine.
-	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _base->_isForeignBase == false)
-	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if (bases->at(i) == _base) { baseId = (int)i; break; }
-		Json::Value payload;
-		payload["name"] = _edtBase->getText();
-		if (_game->getCoopMod()->isSharedCampaign())
-			SharedEcon::submitLocalCmd(_game, "base_rename", baseId, payload);
-		else
-			SeparateEcon::submitLocalCmd(_game, "base_rename", baseId, payload);
-		_base->setName(_edtBase->getText());
-		return;
-	}
-
-	// coop
-	if (_base->_isForeignBase == true)
-	{
-		return;
-	}
-	else if (_game->getCoopMod()->getCoopStatic() == true)
-	{
-
-		Json::Value root;
-
-		root["state"] = "changeBaseName";
-
-		root["oldName"] = _base->getName();
-		root["newName"] = _edtBase->getText();
-
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-
-	}
-
-	_base->setName(_edtBase->getText());
+	SharedEcon::renameBase(_game, _base, _edtBase->getText()); // coop: for both players
 }
 
 /**

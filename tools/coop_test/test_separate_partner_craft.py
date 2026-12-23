@@ -11,6 +11,8 @@ Both players are visitors in turn: the host at ClientBase, the second player at 
                   owner cannot take the visitor's soldier, the visitor cannot take the partner's soldier, and a number
                   that is no player's is refused
   soldier look    the visitor picks another look for its own soldier at the partner's base: both machines have it
+  base name       a name the visitor types on BASE INFORMATION changes the base on neither machine, and the field shows
+                  the base's name again. The owner's name there reaches both machines
 
 Exit 0 = every row passed. Any other rc is a failure.
 """
@@ -292,6 +294,40 @@ def row_look(both, visitor, base):
           f"picked={after} host={looks(both[0], base)} client={looks(both[1], base)}")
 
 
+def base_names(both, index):
+    return [fixture.geo(gc)["bases"][i]["name"] for gc, i in zip(both, index)]
+
+
+def base_info(gc, base, name):
+    """Type a name on BASE INFORMATION and leave the field with a click; what the field shows then."""
+    gc.ok({"cmd": "open_screen", "base": base, "screen": "basescape"})
+    ui.click(gc, ui.button("BASE INFORMATION"))
+    ui.wait_top(gc, "BaseInfoState")
+    ui.click(gc, ui.kind("TextEdit"), dx=8, dy=8)
+    ui.type_text(gc, name)
+    ui.click_at(gc, 250, 30)   # no control there
+    time.sleep(1.0)            # an order would be on both machines by now
+    return ui.shown(gc, ui.kind("TextEdit"))["editText"]
+
+
+def row_base_name(both, owner, visitor, base):
+    index = [base_index(gc, base) for gc in both]
+    shown = base_info(visitor, base, "VISITED")
+    check(f"base name, {visitor.name} at {base}: the visitor renames nothing",
+          base_names(both, index) == [base, base] and shown == base,
+          f"names {base_names(both, index)}, the field shows {shown!r}")
+    ui.close_to_geoscape(visitor)
+    for gc, i in zip(both, index):
+        gc.ok({"cmd": "base_set_raw", "base": i, "name": base})
+    new = f"{owner.name} base".upper()
+    base_info(owner, base, new)
+    check(f"base name, {base}: the owner's name on BASE INFORMATION reaches both machines",
+          base_names(both, index) == [new, new], f"names {base_names(both, index)}, typed {new!r}")
+    ui.close_to_geoscape(owner)
+    for gc, i in zip(both, index):
+        gc.ok({"cmd": "base_set_raw", "base": i, "name": base})
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="coop_partner_craft_")
     try:
@@ -306,6 +342,7 @@ def main():
                 row_item_arrows(both, owner, visitor, base)
                 row_look(both, visitor, base)
                 row_gift(both, owner, visitor, base, guests)
+                row_base_name(both, owner, visitor, base)
         finally:
             js.shutdown()
     finally:
