@@ -116,7 +116,7 @@ def seed_pair(row, ev):
         s.update(guarded(row, lambda: {
             "hash": hash_now(host, client),
             "turnMode": [picks(g, "event_state", ("turnMode", "coopActiveSeat")) for g in m],
-            "hostCoop": picks(host, "get_coop", ("gamemode", "lobbyMode", "localSeat", "pvpBorrow")),
+            "hostCoop": picks(host, "get_coop", ("gamemode", "lobbyMode", "localSeat")),
             "hostLobby": picks(host, "lobby_state", ("lobbyOpen", "lobbyMode", "playerTeams"))}, m))
         live = {f: sorted(int(i) for i, v in s["P"].items() if v[1] == f and not v[2])
                 for f in (FACTION_PLAYER, FACTION_HOSTILE)}

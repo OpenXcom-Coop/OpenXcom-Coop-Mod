@@ -41,7 +41,6 @@ BASE3_POS = (LAND_LON + 0.06, LAND_LAT + 0.03)     # HostBase3: on land
 LIFT = (80, 80)                             # build_new_base's lift (2, 2), BaseView GRID 32: its centre
 KEY_1, SYM_PLUS, SYM_MINUS, ZOOM_MIN = 49, 43, 45, 3
 DEL_SETTLE, BOOT_S = 3.0, 60.0
-NEEDLE = "[coop] removed base: id=%s cache="
 LOGN = ("[coop] removed base: ", "coopCloseMirrorHolders", "[coop-session]", "coop-ui] push", "coop-ui] pop")
 ROWS = (("destination_confirm",
          ("destination_confirm-pre", "destination_confirm-dangle", "destination_confirm-closed")),
@@ -317,13 +316,12 @@ def row_destination_confirm(b, r, st):
     r.need(p0["stack"][-2:] == ["SelectDestinationState", "ConfirmDestinationState"] and "TARGET: HostBase3" in p0["texts"] and
            pmc2(p0["pmc"]) == [1, 0], "destination_confirm P0: client %s %s, PMC %s (want ConfirmDestinationState "
            "on HostBase3, PMC holders 1, dangling 0)" % (p0["stack"], p0["texts"], pmc2(p0["pmc"])))
-    mark = len(logl(c))
     d = ev["dismantle"] = dismantle(h, b.sc["host"], "HostBase3")
     r.need("HostBase3" not in d["ownAfterOk"], "the host's own still holds HostBase3 after its OK: %s" % d["ownAfterOk"])
     must_click(h, "GEOSCAPE", 10)
     wait_top(h, "GeoscapeState", 15)
     ev["settle"], p1 = settle(c, DEL_SETTLE)
-    ev["P1"], ev["line"] = p1, hits(c, NEEDLE % st["ids"]["HostBase3"], mark)
+    ev["P1"] = p1
     r.cell("destination_confirm-pre", True, "client %s %s, PMC %s; the host's OK reached (own after %s)"
            % (p0["stack"], p0["texts"][-1:], pmc2(p0["pmc"]), d["ownAfterOk"]))
     r.cell("destination_confirm-dangle", p1["pmc"].get("dangling") == 0,

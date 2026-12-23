@@ -256,10 +256,9 @@ struct CoopSession
 	// that it adopted the combined authoritative world; legacy peers may still
 	// use the separate battle-stream fallback.
 	bool resumeBattlePending = false;
-	// Names of clients that were actually SERVED a resume world blob
-	// this resume cycle. Only an eligible acker gets the battle stream; a
-	// registered-but-no-blob client (routed through fresh base building) must
-	// not. Cleared together with resumeBattlePending.
+	// Names of clients that were actually SERVED a world with a live battle
+	// this resume cycle. Only an eligible acker gets the battle offer.
+	// Cleared together with resumeBattlePending.
 	std::set<std::string> resumeBattleEligible;
 	// set on clients when the host begins/resumes the campaign; releases the
 	// "waiting for players" hold (CoopState 65)
@@ -287,12 +286,9 @@ struct CoopSession
 	// the client until the host presses it. The first battle of a skirmish loads
 	// the very same blob key ("battleclient") and must not do either.
 	bool skirmishRejoinPending = false;
-	// host .sav awaiting a re-save once the fresh client blob arrives
-	// (stale-embed race fix)
-	std::string pendingHostSaveName;
 
 	// --- named transitions (each logs; the log line is the lifecycle trace) ---
-	void beginHosting();     // main menu/new game -> hosting a lobby
+	void beginHosting();     // START HOST -> hosting a lobby, not locked yet (also over a campaign that was running)
 	void beginJoining();     // client connecting to a host
 	void clientAttached();   // a client passed every join gate
 	void campaignStarted();  // players/teams locked (START / campaign_start / ready-dance done)
@@ -309,8 +305,6 @@ struct CoopSession
 	void armResumeHandshake(bool hasBattle); // resume/rejoin: clear ack, arm battle phase-two if a battle is loaded
 	void markLobbyOpen();            // the lobby UI opened (lobbyClosed=false)
 	void markLobbyClosed();          // the lobby UI dismissed (lobbyClosed=true)
-	void armDeferredSave(const std::string& name); // host save deferred until the fresh client blob arrives
-	void clearDeferredSave();        // deferred host save consumed/cleared
 	void signalCampaignBegun();      // host began/resumed: release the client hold (campaignBegun=true)
 	void consumeCampaignBegun();     // client consumed the release / cleared a stale one (campaignBegun=false)
 	void lockCustomBattleCraft(int craftId); // freeze Custom Battle craft choice and unlock equipment UI
@@ -624,7 +618,6 @@ class connectionTCP
 	void setHostName(std::string playername);
 	void setHostServer(std::string servername);
 	void deleteAllCoopBases();
-	void updateAllCoopBases();
 	void fixCoopSave();
 	// coop
 	// battle states
@@ -651,7 +644,6 @@ class connectionTCP
 	void sendMissionFile();
 	/// issue #93: stream the RUNNING skirmish battle to a rejoining client.
 	void streamSkirmishBattleToClient();
-	void sendSaveProgressFile();
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
 	bool cancel_connect = false;
 	int getCurrentTurn();
@@ -725,9 +717,8 @@ class connectionTCP
 	// conflation slot silently drops transient spawns/despawns, so the caller also
 	// sends the snapshot on the reliable FIFO lane whenever this returns true. The
 	// set rarely changes, so the extra reliable sends do not reintroduce the flood.
-	// The ids are the ones the snapshot's receiver keys on: coop mirror ids in the
-	// legacy mirror snapshot, real ids (UFO unique id, mission site id) in the
-	// Shared/Separate one. A mission site is keyed by its marker name and id: ids
+	// The ids are the ones the snapshot's receiver keys on: real ids (UFO unique id,
+	// mission site id). A mission site is keyed by its marker name and id: ids
 	// are counted per marker name, so sites of two markers can share an id.
 	bool geoMembershipChanged(const Json::Value& root);
 	std::set<int> _lastGeoUfoIds;
@@ -785,10 +776,17 @@ class connectionTCP
 	// !isSharedCampaign(): that expression is also true in single-player, PvP,
 	// custom battles, and before an active co-op save has been installed.
 	bool isSeparateCampaign();
+	// The per-player economy of a co-op Separate campaign (wallets, research profiles, factions, scores, mission
+	// ownership). False for PvP. isSeparateCampaign() is the wider test: owners by name, replica client.
+	bool isSeparateEconomy();
 	// Static mirror for engine-level callers with no CoopMod instance (Craft capacity).
 	static bool isSharedCampaignStatic();
 	// Static mirror of isSeparateCampaign() for the same engine-level callers.
 	static bool isSeparateCampaignStatic();
+	// Static mirror of isSeparateEconomy() for the same engine-level callers. It also decides whether the players share
+	// a craft's places: in a PvP campaign the X-COM player has the whole craft.
+	static bool isSeparateEconomyStatic();
+	static bool isCampaignReplicaStatic(); // isCampaignReplica() of the running game's connection
 	// True for a client replica in either host-authoritative campaign type.
 	// Shared and Separate have different economy/permission rules, but neither
 	// client owns a second strategic world or writes a campaign save to disk.
@@ -806,30 +804,6 @@ class connectionTCP
 	bool coopTakePostBattleWorldSent();
 	static bool coopWorldStreamBusy();
 	bool coopAdoptWorldInPlace(const std::string& key);
-	// coop: gm3 PvP campaign battles in the
-	// X-COM client's borrowed world.
-	static Json::Value coopPvpBorrowRecord();                 // the process-lifetime record (TestServer get_coop.pvpBorrow)
-	static bool coopPvpBorrowActive();                        // HOST: the live world is the borrowed X-COM world
-	static SavedGame* coopPvpParkedWorld();                   // HOST: the parked alien world while borrowing, else null
-	static SavedGame* coopPvpSaveOwner(SavedGame* live);      // coop: the world a save belongs to (the parked world while borrowing, else live)
-	static void coopPvpBorrowDrop();                          // the main-menu chokepoint: the parked world goes with the world
-	static void coopPvpPeerDropped();                         // coop: HOST - a peer drop ends a waiting landing request
-	// coop: a gm3 battle the alien host saves
-	// while it borrows the X-COM player's world, and its resume.
-	static Json::Value coopPvpSaveMarker;                     // set only while the parked world is written (SavedGame::save's header)
-	static Json::Value coopPvpLoadedBorrow;                   // the borrow record of the last menu-loaded save (SavedGame::load), else null
-	void coopPvpSaveWorld(const std::string& filename);       // HOST: every write of the live world to a save file
-	bool coopPvpResumeBorrow();                               // HOST, at RESUME: the saved battle's X-COM world borrowed again
-	void coopPvpShowResumedBattle();                          // HOST, at RESUME: the resumed borrowed battle's screen
-	void coopPvpRebuildTarget(SavedGame* borrowed, Craft* craft, int alienBaseCoopId); // HOST: the borrowed craft's target mirror
-	void coopPvpLandReceived(const Json::Value& obj);         // HOST: `pvp_land`
-	void coopPvpLandRefusedReceived(const Json::Value& obj);  // CLIENT: `pvp_land_refused`
-	void coopPvpLandBlobStored(bool stored);                  // HOST: after MAP_RESULT_SAVE_PROGRESS's validation
-	void coopPvpBorrowPump();                                 // both: the borrow (host) / the hold release (client)
-	bool coopPvpHostReturn(DebriefingState* db, const char* phaseAtOk);      // coop: HOST, the borrowed battle's OK
-	static void coopPvpClientLeave(Game* game, DebriefingState* db);        // coop: CLIENT, OK-time writes on its own base
-	void coopPvpBorrowBaseDefense(SavedGame* borrowed);       // coop: HOST, the borrow for the X-COM player's base under attack
-	static bool coopPvpRearmBaseDefense();                    // coop: HOST, a failed borrowed base-defence start waits
 	// CLIENT - page 3 live on the adopted world (every adoption);
 	// EVERY machine - a page-3 sell/transfer apply's autosell marks and its open campaign debriefing's counts.
 	void coopDebriefPage3Live(DebriefingState* deb);
@@ -837,11 +811,6 @@ class connectionTCP
 	// CLIENT, SHARED or its own base in Separate - the campaign OK's last step: vanilla's forced
 	// containment / storage screens on the adopted world for whatever is still over its limit.
 	static void coopSharedForcedScreens(Game* game, DebriefingState* db);
-	// CLIENT - snapshot the live own world at a PvP campaign battle entry (true iff taken), and at the OK load it, apply each
-	// guest row's record by the owner's own id, return to the own geoscape in place and push the own world to the host (no
-	// own-world blob -> main menu).
-	bool coopOwnWorldEntrySnapshot();
-	bool coopSeparateReturn(DebriefingState* db, const char* phaseAtOk);
 	// `[Player] Name` for another seat's soldier
 	// on every co-op debrief (else the plain name); the host's page-2 name site; PromotionsState's row hook (the client's
 	// chain only, true = rows filled); CLIENT - the after-battle follow-up screens at its campaign OK.
@@ -873,13 +842,8 @@ class connectionTCP
 	static int getCoopGamemode();
 	void createCoopMenu();
 	static void sendTCPPacketStaticData2(std::string data);
-	void writeHostMapFile();
 	bool writeHostMapSaveProgressFile();
 	void writeHostMapLoadProgressFile();
-	// Write the armed deferred host save exactly once (embedding the
-	// current client blob) and disarm. Used by both the completed round-trip
-	// and the wait-dialog CANCEL path. No-op if nothing armed / a battle is live.
-	void writePendingHostSave();
 	bool inventory_battle_window = true; // Do not use inventory if another player joins a saved game
 	static bool getServerOwner();
 	// Minimal static accessor to the
@@ -889,6 +853,8 @@ class connectionTCP
 	// needs this to reach the battle without touching the private _staticGame
 	// directly. Returns nullptr if no battle (or no game) is live.
 	static SavedBattleGame* getStaticBattle();
+	/// The live campaign or skirmish save of this machine, nullptr without one. Needs no battle window.
+	static SavedGame* getStaticSave();
 	// SavedBattleGame::getBattleState() caches its
 	// BattlescapeState* pointer and keeps returning it even after that state
 	// is popped+freed at battle end (getStaticBattle() itself only tells you
@@ -899,7 +865,6 @@ class connectionTCP
 	// _staticGame handle itself. Returns false for a null bs.
 	static bool isBattlescapeStateLive(BattlescapeState* bs);
 	bool ready_coop_battle = false; // notify the other player that the co-op mission is starting
-	bool ready_coop_save_progress = false; // Notify the other player that progress saving is starting
 	std::vector<Soldier*> coopSoldiers;
 	std::string current_base_name = "";
 	int64_t coopFunds = 0; // Stores the current player’s funds
@@ -962,7 +927,6 @@ class connectionTCP
 	int unitstatusToInt(UnitStatus status);
 	UnitStatus intToUnitstatus(int status);
 	int ufostatusToInt(Ufo::UfoStatus status);
-	Ufo::UfoStatus intToUfostatus(int status);
 	int ItemDamageRandomTypeToInt(ItemDamageRandomType type);
 	ItemDamageRandomType intToItemDamageRandomType(int type);
 	int ItemDamageTypeToInt(ItemDamageType type);
@@ -1047,17 +1011,18 @@ class connectionTCP
 	static int monthsPassed;
 	static int daysPassed;
 
-	// coop: the SEPARATE client's geoscape clock. The host counts the 5-second ticks its own
-	// timeAdvance() loop steps (_geoTicksStepped) and sends the count on its "time" heartbeat ("ticks"); a client
-	// whose own world runs the geoscape loops runs exactly those ticks, once each, from its own clock
+	// coop: the geoscape clock of a client whose own world runs the geoscape loops (no campaign client: each displays the
+	// host's world). The host counts the 5-second ticks its own
+	// timeAdvance() loop steps (_geoTicksStepped) and sends the count on its "time" heartbeat ("ticks"); such a client
+	// runs exactly those ticks, once each, from its own clock
 	// (_appliedHostGeoTicks of _hostGeoTicks, for the world _geoTickBase) instead of having its clock assigned past
 	// a boundary its own step has not processed. _hostGeoTicks -1 = the last heartbeat carried no count.
 	static long long _geoTicksStepped;
 	static long long _hostGeoTicks;
 	static long long _appliedHostGeoTicks;
 	static const SavedGame* _geoTickBase;
-	/// TRUE on a co-op client with time sync whose own world runs the geoscape loops (not a SHARED replica, not the
-	/// PvP alien side): GeoscapeState's time5Seconds..time1Day bodies run there.
+	/// TRUE on a co-op client with time sync whose own world runs the geoscape loops: GeoscapeState's
+	/// time5Seconds..time1Day bodies run there. FALSE on every campaign client, a replica of the host's world.
 	bool coopClientOwnClock();
 	/// The host ticks such a client has not run yet (>= 0), or -1 when the old speed span applies (any other machine,
 	/// a heartbeat without a count, or no baseline for the current world).
@@ -1208,10 +1173,6 @@ class connectionTCP
 
 	int _hasHitUnit = -1;
 
-	bool openMultipleTargetsMenu = false;
-
-	static bool no_bases;
-
 	// hotseat
 	static bool _isHotseatActive;
 	static bool _isHotseatReactionFireEnabled;
@@ -1235,9 +1196,8 @@ class connectionTCP
 	// LOAD_PROGRESS
 	bool _isLoadProgress = false;
 
-	// Transport scratch for battles, authoritative campaign-world streams and
-	// the distinct player worlds used by PvP. Shared/Separate campaign saves
-	// never persist entries from these maps.
+	// Transport scratch for battles and authoritative campaign-world streams.
+	// Shared/Separate campaign saves never persist entries from these maps.
 	// Stores coop files in a hash map instead of separate files in the host folders
 	static std::unordered_map<std::string, std::string> coopFilesHost;
 	// Stores coop files in a hash map instead of separate files in the client folders
@@ -1247,22 +1207,6 @@ class connectionTCP
 	// blob out before any long work.
 	static std::mutex coopFilesMutex;
 	static bool hasCoopFile(const std::string& key);
-	/// True when the host has any valid stored PvP world for this exact player name.
-	static bool hasPvpClientWorld(const std::string& clientName);
-	// PvP-only player-world keys, scoped by the current saveID:
-	// host_<saveID>_<clientName>.data / client_<saveID>_<hostName>.data
-	static std::string pvpHostWorldKey(const std::string& clientName);
-	static std::string pvpClientWorldKey(const std::string& hostName);
-	// Newest stored PvP world for a given client, matched by EXACT player-name
-	// field across any saveID (the host re-mints saveID on every save, so the
-	// stored key's id can lag the current one). Returns nullptr if none. Blob
-	// identity comes from the caller's roster, never from reverse-parsing keys.
-	// CALLER MUST HOLD coopFilesMutex; the returned pointer is valid only while
-	// that lock is held.
-	static const std::string* findPvpClientWorld(const std::string& clientName);
-	// coop: a host save re-mints saveID; copy every host_<oldSaveID>_<name>.data blob to the current id (a blob already
-	// under the new id is kept). Takes coopFilesMutex itself.
-	static void rekeyHostClientBlobs(long long oldSaveID);
 	// Single authority: may this machine read/write local .sav files right now?
 	// Truth table: solo play -> yes; coop host -> yes; coop client -> no.
 	// Every local save/load gate and Load/Save button-visibility decision must
@@ -1279,10 +1223,10 @@ class connectionTCP
 	// the served world silently. True when solo / after the session ends (the
 	// lobby resume/rejoin flows are the sanctioned way to change worlds).
 	static bool localLoadsAllowed();
-	// One authority for the packet that creates/refreshes a client world
+	// One authority for the packet that starts a client on a new campaign
 	// (fields: state=campaign_start, difficulty, gamemode, saveID, players[]).
-	// Built identically by host lobby start, resume-no-blob, and the
-	// request_load_progress no-blob fallback.
+	// Built identically by host lobby start, and by the resume and
+	// request_load_progress arms that have no world to stream yet.
 	static Json::Value buildCampaignStartPacket(const SavedGame* save);
 	// STATELESS campaign-context check derived from the live save (a co-op
 	// campaign world is loaded). Prefer this over session.lobbyMode for
@@ -1408,13 +1352,6 @@ class connectionTCP
 	// soldier would vanish on both machines. Replayed once our world is back.
 	std::vector<Json::Value> _pendingIncomingGifts;
   public:
-	// Single-authority model: the HOST's .sav embeds the latest client-world
-	// blob (see SavedGame::save/load), so loading a host save atomically
-	// restores BOTH players' rosters; the client re-fetches its world from
-	// the host on reconnect. To keep the embedded blob fresh, the client
-	// silently pushes its progress to the host after every soldier gift.
-	// returns true iff it actually serialized and sent (the SEPARATE return reports `pushed`).
-	bool pushProgressToHostSilently();
 	// New SEPARATE campaign only: contribute the client's freshly placed first
 	// base to the host world once. The transient transfer is discarded after
 	// merge and is never embedded as a player-world save.
@@ -1426,8 +1363,6 @@ class connectionTCP
 	// rejoin) and a base lost in month zero are not that start.
 	bool separateLocalStartWorld = false;
 	bool separateAwaitingFirstWorld = false;
-	// Legacy multi-world PvP helper. Campaigns never call this path.
-	void syncOwnWorldGuestCraft(int coopBaseId, const std::map<std::string, std::pair<int, std::string>>& assignments);
 	// Clears session gift state (pending queues, dedup ids, away-ids)
 	// after a save load - stale in-memory state must never outlive the save
 	// that is now the authority.

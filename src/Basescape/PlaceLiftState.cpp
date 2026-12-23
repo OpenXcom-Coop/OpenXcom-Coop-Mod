@@ -179,44 +179,6 @@ void PlaceLiftState::viewClick(Action *)
 		_game->pushState(new SelectStartFacilityState(_base, bState, _globe));
 	}
 
-	// coop (SEPARATE mirror markers only; SHARED rides the base_new shared_cmd above)
-	if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-	{
-
-		// BASE
-		Json::Value markers;
-
-		markers["state"] = "new_base";
-
-		markers["markers"]["coopbaseid"] = _base->_coop_base_id;
-
-		markers["markers"]["base"] = _base->getName().c_str();
-		markers["markers"]["lon"] = _base->getLongitude();
-		markers["markers"]["lan"] = _base->getLatitude();
-
-		markers["markers"]["getAvailableEngineers"] = _base->getAvailableEngineers();
-		markers["markers"]["getAvailableHangars"] = _base->getAvailableHangars();
-		markers["markers"]["getAvailableLaboratories"] = _base->getAvailableLaboratories();
-		markers["markers"]["getAvailableQuarters"] = _base->getAvailableQuarters();
-		markers["markers"]["getAvailableScientists"] = _base->getAvailableScientists();
-		markers["markers"]["getAvailableSoldiers"] = _base->getAvailableSoldiers();
-		markers["markers"]["getAvailableStores"] = _base->getAvailableStores();
-		markers["markers"]["getAvailableTraining"] = _base->getAvailableTraining();
-		markers["markers"]["getAvailableWorkshops"] = _base->getAvailableWorkshops();
-
-		_game->getCoopMod()->sendTCPPacketData(markers.toStyledString());
-
-		// coop: a PvP client's world lives on the host as a copy: the host serves it back when this client rejoins after a
-		// drop and writes it into a save it makes without asking (SAVE & QUIT after a drop). Send the world with the new base
-		// now, or that copy brings the client's world back without it. No-op on the host and on the alien side.
-		if (!_first)
-		{
-			_game->getCoopMod()->pushProgressToHostSilently();
-		}
-
-	}
-
-
 }
 
 /**

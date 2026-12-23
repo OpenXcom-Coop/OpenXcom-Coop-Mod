@@ -55,6 +55,7 @@
 #include "../CoopMod/CoopFeedback.h" // coop: bug reports and feature requests
 #include "../CoopMod/CoopPlayerColours.h" // coop: the player's own cursor colour
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
+#include "../CoopMod/CoopAlienView.h" // coop: the alien player's view (notes closed)
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 #include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
@@ -510,7 +511,8 @@ void Game::run()
 							// "ctrl-n" notes UI (coop: not while a text field has focus)
 							else if (action.getDetails()->key.keysym.sym == SDLK_n && isCtrlPressed() && !isAltPressed())
 							{
-								if (_save && !containsNotesState() && !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
+								// coop: X-COM's notes are not the alien player's
+								if (_save && !containsNotesState() && !CoopAlienView::active(_save) && !coopTextFieldFocused(_states.empty() ? nullptr : _states.back()))
 								{
 									if (_save->getSavedBattle())
 									{
@@ -790,8 +792,8 @@ void State::coopCloseGoneBase()
 }
 
 /**
- * coop: the other player removed a base (SHARED fac_dismantle or base_destroyed,
- * SEPARATE delete_base), or a world reload replaced every base. Every screen on top that still shows such a base closes, top down, before
+ * coop: the other player removed a base (SHARED fac_dismantle or base_destroyed),
+ * or a world reload replaced every base. Every screen on top that still shows such a base closes, top down, before
  * it runs init(), handle() or think() again; the first screen that does not stops it (BasescapeState falls back to the first base itself, a
  * co-op dialog stays). Called right after the co-op drain and right before think().
  */
@@ -818,19 +820,6 @@ void Game::setSavedGame(SavedGame *save)
 {
 	delete _save;
 	_save = save;
-}
-
-/**
- * coop: replaces the saved game without deleting the old one - the gm3 PvP alien host
- * parks its own world while it runs a battle in the X-COM player's world.
- * @param save The new saved game.
- * @return The previous saved game (the caller owns it).
- */
-SavedGame *Game::swapSavedGame(SavedGame *save)
-{
-	SavedGame *old = _save;
-	_save = save;
-	return old;
 }
 
 /**

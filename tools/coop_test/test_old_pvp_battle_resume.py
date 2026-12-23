@@ -1,23 +1,26 @@
 """A PvP campaign saved mid-battle by an older version, loaded on the host. A gm2 save (the host plays X-COM, the second
-player the aliens) converts on the host's menu load into gm2 seats and resumes for both players through RESUME
-CAMPAIGN, then ends as a gm2 battle ends; a gm4 (PvE2) save loads unconverted and RESUME CAMPAIGN shows the PvE2 resume
-refusal dialog (test_pve2_resume_refused.py's).
+player the aliens) is upgraded to one world (the step the load's upgrade dialog runs), converts on the host's menu load
+of the upgraded file into gm2 seats and resumes for both players through RESUME CAMPAIGN, then ends as a gm2 battle
+ends; a gm4 (PvE2) save loads unconverted and RESUME CAMPAIGN shows the PvE2 resume refusal dialog
+(test_pve2_resume_refused.py's).
 
 Every resume's START HOST goes through the real host window (host_menu_host), never the host_tcp test command.
 
 Boot gm2_resumes (key 48246, dirs old_pvp_gm2_host / old_pvp_gm2_client2): the host gets
-tools/coop_test/fixtures/pvp_gm2_battle.sav, client2 an EMPTY dir. Setup: the host's load_save_menu; the host window,
-client2's join, the RESUME button, both inBattle, the host's RESUME (CoopState 60 / 62); resume_gm2's win_cell (every
-alien killed by a test command, END TURN, both debriefings, both OKs).
-  gm2_load    HostMenu within LOAD_S, no ErrorMessageState; ONE conversion line whose counts == GM2_CONVERT; no refusal
-              line
+tools/coop_test/fixtures/pvp_gm2_battle.sav, client2 an EMPTY dir. Setup: the save upgrade (test_old_battle_resume.
+upgrade_save) and the host's load_save_menu of the upgraded file; the host window, client2's join, the RESUME button,
+both inBattle, the host's RESUME (CoopState 60 / 62); resume_gm2's win_cell (every alien killed by a test command, END
+TURN, both debriefings, both OKs).
+  gm2_load    the upgrade succeeds; HostMenu within LOAD_S, no ErrorMessageState; ONE conversion line whose counts ==
+              GM2_CONVERT; no refusal line
   gm2_resume  both inBattle, phase Active, battleId equal and non-zero; turn / side == GM2_TURN; both tops
               BattlescapeState
-  gm2_mode    get_coop.gamemode 2 on both; noBases host false / client2 true; host battle_state.coopGamemode 2
+  gm2_mode    get_coop.gamemode 2 on both; coop_sides playsAliens host false / client2 true and oneWorld true on
+              both; host battle_state.coopGamemode 2
   gm2_seats   both machines: faction 0 == XCOM_IDS on seat 0; faction 1 == ALIEN_IDS on seat 1 without AI;
               originalFaction == faction; no other faction; the two lists equal
   gm2_win     resume_gm2's win_cell (host "Aliens defeated", client2's display-only copy, both back on a clean geoscape,
-              no CoopState 994)
+              client2 a replica of the host's world, no CoopState 994)
   gm2_common  0 new crash files, both processes alive, client2 zero-disk; desyncSeen false and hash_now full EQUAL once
               in battle
 Boot pve2_refused (key 48246, after gm2_resumes; dirs old_pvp_pve2_host / old_pvp_pve2_client2): the save is
@@ -60,10 +63,10 @@ PVE2_SOURCE = os.path.join(HERE, "fixtures", "separate_battle.sav")
 PVE2_SAVE = "old_pvp_pve2.sav"
 XCOM_IDS = [1, 2]
 ALIEN_IDS = [1000000, 1000001, 1000002, 1000003, 1000004]
-GM2_CONVERT = (0, 0, 2, 5, 0, "traditional", "STR_MEDIUM_SCOUT")
+GM2_CONVERT = (2, 5, 0, "traditional", "STR_MEDIUM_SCOUT")
 GM2_TURN = (1, 0)
 PVE2_LINE = "[coop-convert] an older version's mid-battle PvE2 campaign save loaded unconverted"
-TITLE_WIN, STUB_FUNDS = resume_gm2.TITLE_WIN, resume_gm2.STUB_FUNDS
+TITLE_WIN, SHOWN_FUNDS = resume_gm2.TITLE_WIN, RR.SHOWN_FUNDS  # the alien player is shown $1000 of the host's one world
 LOAD_S, LOG_S, RESUME_S, PRESS_S, TOPS_S = 30, 10, 180, 60, 60
 ROWS = {"gm2_resumes": ["gm2_load", "gm2_resume", "gm2_mode", "gm2_seats", "gm2_win", "gm2_common"],
         "pve2_refused": ["pve2_refusal"]}
@@ -106,8 +109,8 @@ def log_text(gc):
 
 
 def coop(gc):
-    c = gc.cmd({"cmd": "get_coop"})
-    return {"gamemode": c.get("gamemode"), "noBases": c.get("noBases")}
+    c, s = gc.cmd({"cmd": "get_coop"}), gc.cmd({"cmd": "coop_sides"})
+    return {"gamemode": c.get("gamemode"), "playsAliens": s.get("playsAliens"), "oneWorld": s.get("oneWorld")}
 
 
 def units(gc):
@@ -124,9 +127,13 @@ def spawn(boot, host, c2):
 
 
 def load(host, c2, ev):
-    """The host's load_save_menu; HostMenu or ErrorMessageState <= LOAD_S; then the host log <= LOG_S for a conversion
-    or a refusal line. gm2_load. Returns True when HostMenu was reached."""
-    host.ok({"cmd": "load_save_menu", "file": os.path.basename(GM2_SAVE)})
+    """The save upgrade, then the host's load_save_menu of the upgraded file; HostMenu or ErrorMessageState <= LOAD_S;
+    then the host log <= LOG_S for a conversion or a refusal line. gm2_load. Returns True when HostMenu was reached."""
+    up, save, why = OB.upgrade_save(host, os.path.basename(GM2_SAVE), ev, "gm2")
+    if not up:
+        cell("gm2_load", False, why)
+        return False
+    host.ok({"cmd": "load_save_menu", "file": save})
     _, s = wait(lambda: ("HostMenu" in stack(host) or "ErrorMessageState" in stack(host)) or None, LOAD_S, 0.1)
     hs = stack(host)
     menu = "HostMenu" in hs and "ErrorMessageState" not in hs
@@ -135,7 +142,7 @@ def load(host, c2, ev):
     conv = [ln.split("\t")[-1] for ln in text.splitlines() if OB.CONVERT in ln]
     refused = [ln.split("\t")[-1] for ln in text.splitlines() if OB.REFUSAL in ln]
     m = OB.CONVERT_RE.search(conv[0]) if len(conv) == 1 else None
-    got = (tuple(int(x) for x in m.groups()[:5]) + m.groups()[5:]) if m else None
+    got = (tuple(int(x) for x in m.groups()[:3]) + m.groups()[3:]) if m else None
     ev["load"] = {"s": s, "host": hs, "client2": stack(c2), "convert": conv, "refusal": refused[-1:], "parsed": got}
     bad = [] if menu else [f"host stack {hs} after {s} s (want HostMenu, no ErrorMessageState, within {LOAD_S} s)"]
     bad += [] if got == GM2_CONVERT else [f"{len(conv)} conversion line(s), parsed {got} (want one with {GM2_CONVERT})"]
@@ -221,11 +228,14 @@ def row_gm2_resumes(x, ev):
             cv = [coop(host), coop(c2)]
             ev["coop"] = cv
             mbad = [f"{nm} gamemode {v['gamemode']!r} (want 2)" for nm, v in zip(("host", "client2"), cv) if v["gamemode"] != 2]
-            mbad += [f"noBases host / client2 {[cv[0]['noBases'], cv[1]['noBases']]} (want [False, True])"] \
-                if [cv[0]["noBases"], cv[1]["noBases"]] != [False, True] else []
+            mbad += [f"playsAliens host / client2 {[cv[0]['playsAliens'], cv[1]['playsAliens']]} (want [False, True])"] \
+                if [cv[0]["playsAliens"], cv[1]["playsAliens"]] != [False, True] else []
+            mbad += [f"oneWorld host / client2 {[cv[0]['oneWorld'], cv[1]['oneWorld']]} (want [True, True])"] \
+                if [cv[0]["oneWorld"], cv[1]["oneWorld"]] != [True, True] else []
             mbad += [f"host battle_state.coopGamemode {res[0]['coopGamemode']!r} (want 2)"] if res[0]["coopGamemode"] != 2 else []
             cell("gm2_mode", not mbad,
-                 "; ".join(mbad) or "gamemode 2 on both; noBases host false / client2 true; host coopGamemode 2")
+                 "; ".join(mbad) or "gamemode 2 on both; playsAliens host false / client2 true, one world on both; host "
+                 "coopGamemode 2")
             cen = [units(host), units(c2)]
             ev["census"] = cen
             sbad = seats_bad(cen)

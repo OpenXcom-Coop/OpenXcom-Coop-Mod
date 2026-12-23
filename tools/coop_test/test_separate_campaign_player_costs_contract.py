@@ -54,7 +54,7 @@ def main():
     assert "if (_game->getCoopMod()->isSharedCampaign()" in geo
     monthly_report = (ROOT / "src/Geoscape/MonthlyReportState.cpp").read_text(encoding="utf-8")
     assert 'root["separatePlayerFunds"] = playerFunds;' in monthly_report
-    assert "const int displayedSoldiers = connectionTCP::isSeparateCampaignStatic()" in info
+    assert "const int displayedSoldiers = connectionTCP::isSeparateEconomyStatic()" in info
     assert "_base->getSoldiers()->size()" in info
     assert "keep the reservation in Used Quarters" in info
     basescape = (ROOT / "src/Basescape/BasescapeState.cpp").read_text(encoding="utf-8")

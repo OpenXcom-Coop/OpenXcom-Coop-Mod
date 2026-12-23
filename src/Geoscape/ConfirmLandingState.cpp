@@ -52,6 +52,8 @@
 #include "../CoopMod/CoopHandshake.h"
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopState.h"
 
 namespace OpenXcom
 {
@@ -281,6 +283,13 @@ void ConfirmLandingState::btnYesClick(Action *)
 			SharedEcon::submitLandReply(_game, _craft, true, false);
 		else
 			SeparateEcon::submitLandReply(_game, _craft, true, false);
+		// coop: the X-COM player of a campaign where the host plays the aliens waits for the host's battle in the
+		// "Waiting for" box; the battle's start or the host's refusal closes it.
+		if (CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()))
+		{
+			SeparateEcon::clearXcomBattleRefusal();
+			_game->pushState(new CoopState(3));
+		}
 		return;
 	}
 
@@ -300,15 +309,15 @@ void ConfirmLandingState::btnYesClick(Action *)
 		{
 			_craft->returnToBase();
 			_game->popState();
-			_game->pushState(new CraftErrorState(0, message));
+			// coop: the alien player's machine never shows an X-COM craft's error; the X-COM player gets it
+			if (_game->getSavedGame()->pvpOneWorldAlienHere())
+				SeparateEcon::refuseXcomBattle(_game, message);
+			else
+				_game->pushState(new CraftErrorState(0, message));
 			return;
 		}
 
 		_game->popState();
-		// coop: a gm3 PvP campaign client (the X-COM side) hands this landing to the alien
-		// host, which runs the battle in this machine's world; this machine generates nothing (false everywhere else).
-		if (coopLanding && CoopHandshake::requestPvpLanding(_game, _craft, _missionTexture, _globeTexture, _shade))
-			return;
 		Ufo *u = dynamic_cast<Ufo *>(_craft->getDestination());
 		MissionSite *m = dynamic_cast<MissionSite *>(_craft->getDestination());
 		AlienBase *b = dynamic_cast<AlienBase *>(_craft->getDestination());

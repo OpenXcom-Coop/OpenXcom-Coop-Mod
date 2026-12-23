@@ -11,8 +11,8 @@ Boot shared_parallel_resumes (key 46611, dirs old_battle_resume_shared_*): the h
 an EMPTY dir.
   host_load        host load_save_menu -> HostMenu within 60 s, no ErrorMessageState (without the fix:
                    ErrorMessageState and the refusal text "different version of the mod" in the host log, in EVIDENCE)
-  conversion_line  exactly one "[coop-convert] an older version's mid-battle co-op save converted" line: partner
-                   worlds 0 / 0, seats SEATED, unseated UNSEATED, turnMode parallel, deployment DEPLOYMENT
+  conversion_line  exactly one "[coop-convert] an older version's mid-battle co-op save converted" line:
+                   seats SEATED, unseated UNSEATED, turnMode parallel, deployment DEPLOYMENT
   both_in_battle   as test_old_battle_resume.py's both_in_battle (key 46611)
   ready_hash       the host log has "battle_ready saveBlob EQUAL" and no MISMATCH; desyncSeen false on both
   seat_split       the (name, seat) set == SEATS_BY_NAME on both; every non-player original faction has coop -1 on
@@ -58,7 +58,7 @@ def row_shared_parallel_resumes(host, client, crash0, changed, cells, ev):
     cells["host_load"] = OBR.load_cell(host, os.path.basename(FIXTURE), ev, "shared")
     OBR.need(cells, "host_load")
     cells["conversion_line"] = OBR.log_cell(host, ev, "shared",
-                                            (0, 0, SEATED[0], SEATED[1], UNSEATED, "parallel", DEPLOYMENT))
+                                            (SEATED[0], SEATED[1], UNSEATED, "parallel", DEPLOYMENT))
     OBR.attempt(cells, "both_in_battle", lambda: OBR.resume_loaded(host, client, KEY, ev, "shared"), (host, client))
     OBR.need(cells, "both_in_battle")
     cells["ready_hash"] = OBR.hash_cell(host, client, ev, "shared")

@@ -40,6 +40,7 @@
 #include "../CoopMod/HostMenu.h"
 #include "../CoopMod/CoopState.h"
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleUi.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -354,6 +355,18 @@ void LoadGameState::think()
 					const bool firstSeparateWorld = _game->getCoopMod()->separateAwaitingFirstWorld;
 					_game->getCoopMod()->separateLocalStartWorld = false;
 					_game->getCoopMod()->separateAwaitingFirstWorld = false;
+					// coop: a PvP X-COM player's first world opens on its own first base, where its globe was when it placed it
+					if (firstSeparateWorld && CoopSide::pvpOneWorld(_game->getSavedGame()))
+					{
+						const std::string me = connectionTCP::seatName(connectionTCP::localSeat());
+						for (Base* base : *_game->getSavedGame()->getBases())
+							if (base && base->isOwnedByPlayer(me))
+							{
+								_game->getSavedGame()->setGlobeLongitude(base->getLongitude());
+								_game->getSavedGame()->setGlobeLatitude(base->getLatitude());
+								break;
+							}
+					}
 
 					// resume/rejoin: report the loaded world to the host and
 					// hold with frozen time until it resumes

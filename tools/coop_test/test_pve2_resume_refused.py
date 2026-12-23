@@ -71,8 +71,8 @@ FIX = {"geoscape_refused-dialog", "geoscape_refused-held", "geoscape_refused-cli
 DIALOG_S, OK_S, READ_S = 5.0, 5.0, 1.5
 SETTLE_S = 3.0          # >= 2 x the measured settle (0.05 s on both boots)
 SAVE_S, SAVE_S_M, MENU_S, JOIN_S, TOPS_S, BATTLE_S = 10, 15, 30, 60, 10, 30
-COOP_KEYS = ("gamemode", "lobbyMode", "sessionLocked", "lobbyClosed", "resumeAck", "pvpBorrow", "saveID", "onConnect")
-HELD_KEYS = COOP_KEYS[:7]
+COOP_KEYS = ("gamemode", "lobbyMode", "sessionLocked", "lobbyClosed", "resumeAck", "saveID", "onConnect")
+HELD_KEYS = COOP_KEYS[:6]
 CLIENT_KEYS = ("gamemode", "lobbyMode", "sessionLocked", "lobbyClosed", "onConnect")
 ROWS = {"geoscape_refused": ["geoscape_refused-dialog", "geoscape_refused-held", "geoscape_refused-client",
                              "geoscape_refused-ok", "geoscape_refused-common"],

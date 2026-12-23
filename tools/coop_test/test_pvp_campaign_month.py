@@ -1,14 +1,14 @@
 """PvP campaign month-end: time advancement and monthly settlement.
 
-In PvP, the geoscape time runs on both machines via co-op time sync.
-The XCOM player should see month-end settlement (funds change).  The
-alien player (no_bases, stub funds 1000) should peacefully survive
-the month roll without crashing.
+The campaign is one world on the host's machine, and the client's clock
+follows the host's. The XCOM player should see month-end settlement (funds
+change). The alien player, who is shown $1,000 whatever the world's wallet
+holds, should peacefully survive the month roll without crashing.
 
-Validates:
+Validates (gm2: the client plays the aliens, gm3: the host does):
   1. Both machines can advance to month-end without crashing.
   2. XCOM player's funds change (maintenance subtracted).
-  3. Alien player's funds stay at stub (1000).
+  3. The alien player's machine shows exactly 1000 after the month roll.
   4. Both machines advance past month-end boundary.
 
 Run:  python tools/coop_test/test_pvp_campaign_month.py
@@ -26,6 +26,7 @@ import session
 import geo
 
 PORT = "48002"
+SHOWN_FUNDS = 1000  # the funds the alien player is shown
 
 
 def _states(gc):
@@ -136,11 +137,8 @@ def test_month_roll(fails, alien_player, expect_mode):
             time.sleep(1)
 
         if not rolled:
-            # B2 is claimed fixed (commits c33fe2f8a/5c96ffe75): the alien
-            # host (gamemode 3) must roll the month like every other campaign.
-            # Failing to roll within the timeout is a hard failure now - the
-            # old gm3 soft-pass that swallowed it has been removed so the
-            # suite actually enforces the fix.
+            # The alien host (gamemode 3) must roll the month like every other
+            # campaign, so a month that does not roll in time is a failure.
             _fail(fails, f"{tag}: did not roll the month within 180s")
             return
 
@@ -174,7 +172,8 @@ def test_month_roll(fails, alien_player, expect_mode):
         c2 = _geo(client)
 
         xcom_funds = h2.get("funds") if alien_player == "client" else c2.get("funds")
-        alien_funds = c2.get("funds") if alien_player == "client" else h2.get("funds")
+        # the alien machine holds X-COM's wallet too (funds), and shows its player 1000 (fundsShown)
+        alien = alien_gc.cmd({"cmd": "pvp_funds_shown"})
 
         # XCOM: funds should have changed (maintenance subtracted)
         xcom_start = hf0 if alien_player == "client" else cf0
@@ -184,11 +183,11 @@ def test_month_roll(fails, alien_player, expect_mode):
             print(f"    {tag}: XCOM funds unchanged ({xcom_start} -> {xcom_funds})"
                   f" — may have negative maintenance")
 
-        # Alien: should still have stub funds
-        if 500 <= alien_funds <= 2000:
-            print(f"PASS {tag}: alien funds {alien_funds} (stub, ~1000)")
+        # Alien: shown the fixed amount, never X-COM's balance
+        if alien.get("fundsShown") == SHOWN_FUNDS:
+            print(f"PASS {tag}: alien player is shown {SHOWN_FUNDS} (its machine holds {alien.get('funds')})")
         else:
-            print(f"    {tag}: alien funds {alien_funds} (not a stub)")
+            _fail(fails, f"{tag}: alien player is shown {alien.get('fundsShown')!r} (want {SHOWN_FUNDS}; reply {alien})")
 
         # Both machines should still be on geoscape.
         # The monthly report popup + CoopState hold need draining.
@@ -233,7 +232,7 @@ def main():
         for f in fails:
             print(f"  FAIL {f}")
         sys.exit(2)
-    print("  both gamemodes: month rolled, XCOM funds changed, alien still stub")
+    print("  both gamemodes: month rolled, XCOM funds changed, alien player shown 1000")
     sys.exit(0)
 
 

@@ -41,6 +41,7 @@
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
+#include "SeparateEcon.h"
 #include "SeparateResearchModeWarningState.h"
 
 #include "../Basescape/BasescapeState.h"
@@ -471,7 +472,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	// a base; the button turns into RESUME when they have
 	if (state == COOP_DLG_WAIT_BASES)
 	{
-		_btnBack->setText("BEGIN");
+		_btnBack->setText(alienHostBaseWait() ? "RESUME" : "BEGIN");
 	}
 
 	// issues #79/#81: every HOST-side campaign wait blocks on a peer that may
@@ -489,34 +490,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 		// wording, visibility and layout all come from the one state machine
 		setWaitAction(waitSatisfied());
-	}
-
-	// host-save cycle (host)
-	if (state == COOP_DLG_HOST_SAVE_WAIT)
-	{
-		
-		_game->getCoopMod()->load_state = "Saving";
-		_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-
-		Json::Value obj;
-		obj["state"] = "sendProgressSaveRequest";
-		obj["saveID"] = static_cast<Json::Int64>(connectionTCP::saveID);
-		_game->getCoopMod()->sendTCPPacketData(obj.toStyledString());
-
-		_btnBack->setText(tr("STR_CANCEL_UC"));
-		_btnBack->setVisible(true);
-
-	}
-
-	// host-save cycle (client)
-	if (state == 53)
-	{
-		_game->getCoopMod()->load_state = "Saving";
-
-		_txtTitle->setText(_game->getCoopMod()->load_state + "...");
-
-		_btnBack->setText("Disconnect");
-		_btnBack->setVisible(true);
 	}
 
 	// Main campaign base defense
@@ -603,21 +576,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setText("Go to Geoscape to begin the co-op mission.");
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 67)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Go to Geoscape to begin saving progress.");
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 979)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Cannot connect to server.\nClick OK to return to the main menu.");
-		_game->getCoopMod()->disconnectTCP();
 		_btnBack->setVisible(true);
 	}
 
@@ -1095,7 +1053,7 @@ void CoopState::layoutWaitRows(bool withAction)
  */
 std::string CoopState::waitingTitle() const
 {
-	if (global_state == COOP_DLG_WAIT_BASES)
+	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
 	{
 		// same wording as the client's hold dialog (COOP_DLG_CLIENT_HOLD) -
 		// one message, one look, two actors
@@ -1134,8 +1092,19 @@ std::string CoopState::waitingTitle() const
  */
 std::string CoopState::readyTitle() const
 {
+	if (alienHostBaseWait()) return "All players connected";
 	return global_state == COOP_DLG_WAIT_BASES ? "All bases placed."
 											   : "All players connected";
+}
+
+/**
+ * The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses the
+ * words of the player wait.
+ */
+bool CoopState::alienHostBaseWait() const
+{
+	SavedGame* save = _game->getSavedGame();
+	return global_state == COOP_DLG_WAIT_BASES && save && save->pvpOneWorldAlienHere();
 }
 
 /**
@@ -1157,8 +1126,7 @@ bool CoopState::waitSatisfied() const
 				if (base && base->isOwnedByPlayer(owner)) return true;
 			return false;
 		}
-		return connectionTCP::hasPvpClientWorld(
-			_game->getCoopMod()->getCurrentClientName());
+		return false;
 	}
 	// coop: never RESUME over a refused or mismatched rejoin / repair - admission stays closed.
 	return connectionTCP::session.resumeAck && !coopResumedOfferFailed();
@@ -1200,15 +1168,19 @@ void CoopState::think()
 
 	State::think();
 
-	// coop: the host's "Saving..." (54) waits only while its save is armed (SaveGameState arms it before the push). A write that
-	// ran while another window covered the 54 (the partner's world landing, or the partner's drop) disarmed it but could not pop
-	// it: close it as soon as it is the top state again (pop only the top state).
-	if (global_state == COOP_DLG_HOST_SAVE_WAIT && connectionTCP::session.pendingHostSaveName.empty()
-		&& !_game->getStates().empty() && _game->getStates().back() == this)
+	// coop: the host plays the aliens and started no battle for this X-COM player's request: the "Waiting for" box closes
+	// once it is the top state again and shows the reason, if any
+	if (global_state == 3 && !_game->getStates().empty() && _game->getStates().back() == this)
 	{
-		Log(LOG_INFO) << "[coop] the host's save wait (54) closes - nothing is armed";
-		_game->popState();
-		return;
+		std::string refusal;
+		if (SeparateEcon::takeXcomBattleRefusal(&refusal))
+		{
+			Log(LOG_INFO) << "[coop] client: the waiting box closes - the host started no battle";
+			_game->popState();
+			if (!refusal.empty())
+				_game->pushState(new CraftErrorState(0, refusal));
+			return;
+		}
 	}
 
 	// coop: the battle-download dialog lives exactly as long as the battle arrives. Once the blob has
@@ -1318,7 +1290,7 @@ void CoopState::think()
 			}
 
 		}
-		else if (global_state == 4 || global_state == COOP_DLG_HOST_SAVE_WAIT || global_state == 53 || isWorldDownloadDialog(global_state))
+		else if (global_state == 4 || isWorldDownloadDialog(global_state))
 		{
 
 			// coop: the share of the world arriving on this machine, while a stream with a known size arrives
@@ -1428,7 +1400,7 @@ void CoopState::think()
 void CoopState::previous(Action *)
 {
 	const bool warnDifferentFactionResearch = global_state == COOP_DLG_WAIT_BASES
-		&& _game->getCoopMod()->isSeparateCampaign()
+		&& _game->getCoopMod()->isSeparateEconomy()
 		&& Options::EnableResearchSync
 		&& _game->getSavedGame()->getSeparateCampaign().haveDifferentFactions();
 
@@ -1453,6 +1425,7 @@ void CoopState::previous(Action *)
 			Json::Value root;
 			root["state"] = "campaign_begun";
 			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+			SeparateEcon::resendBaseDefense(_game); // coop: an open base defence reaches the rejoined player again
 		}
 	}
 
@@ -1480,7 +1453,7 @@ void CoopState::previous(Action *)
 	// COOP_DLG_CLIENT_LOAD_WAIT (52) added - its "Disconnect" button
 	// must actually tear the connection down, not merely pop the dialog and leave
 	// the client half-attached.
-	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || global_state == 53 || isWorldDownloadDialog(global_state)
+	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || isWorldDownloadDialog(global_state)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
@@ -1501,12 +1474,6 @@ void CoopState::previous(Action *)
 		}
 
 	}
-	// main menu
-	else if (global_state == 979)
-	{
-
-		_game->setState(new GoToMainMenuState(false));
-	}
 	// issue #93: "Server connection lost". The host is gone, so there is no
 	// session left to return to - and a client sitting in a co-op battle must not
 	// be handed a solo game to carry on with. OK is an acknowledgement, and the
@@ -1516,21 +1483,11 @@ void CoopState::previous(Action *)
 	{
 		_game->setState(new GoToMainMenuState(false));
 	}
-	// CANCEL on the host "saving..." wait dialog. The user asked for
-	// a save - honour it NOW with whatever client blob is currently in the store
-	// (same staleness guarantee autosaves already have), then disarm so a late
-	// client blob can't rewrite a possibly-different world.
-	else if (global_state == COOP_DLG_HOST_SAVE_WAIT)
-	{
-		// coop: the 54 closes first, so a save error that writePendingHostSave() opens stays on top.
-		_game->popState();
-		_game->getCoopMod()->writePendingHostSave();
-	}
 	// coop: the constructors of
 	// 440 / 444 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
 	// disconnectTCP() has already replaced the whole stack with GoToMainMenuState (issue #82), so that pop removed it and the dialog
 	// became the only state. Popping it here emptied the stack and Game::run crashed reading it. The only state leaves through
-	// GoToMainMenuState instead, as 979 and 21 do; every other dialog pops exactly as before.
+	// GoToMainMenuState instead, as 21 does; every other dialog pops exactly as before.
 	else if (_game->getStates().size() == 1 && _game->getStates().back() == this)
 	{
 		_game->setState(new GoToMainMenuState(false));
@@ -1555,9 +1512,9 @@ void CoopState::previous(Action *)
 void CoopState::btnSaveQuitClick(Action *)
 {
 	// coop: a named ironman campaign has one file. Save to it and leave, as
-	// vanilla's SAVE AND ABANDON GAME does (no list: a typed name would start a second file). The world is the save's owner (the alien
-	// host's own while it borrows the X-COM player's world). An unnamed world (the campaign-start waits) keeps the list.
-	SavedGame* owner = connectionTCP::coopPvpSaveOwner(_game->getSavedGame());
+	// vanilla's SAVE AND ABANDON GAME does (no list: a typed name would start a second file).
+	// An unnamed world (the campaign-start waits) keeps the list.
+	SavedGame* owner = _game->getSavedGame();
 	if (owner && owner->isIronman() && !owner->getName().empty())
 	{
 		_game->pushState(new SaveGameState(_origin, SAVE_IRONMAN_END, _palette, 0, true));
@@ -1944,8 +1901,8 @@ void coopMergeGuestContributions(Game* game, Craft* craft)
 			}
 
 			// Tag the merged copy's coopName with the owner's SEAT and its OWN soldier id (soldier->getId() is still the
-			// contributed id here, before setId below). The SEPARATE return reads the seat/id back out to match and
-			// apply the record to the owner's own soldier; the tag survives a disk resume (coopname is saved).
+			// contributed id here, before setId below). coopRemoveGuestMemorialCopies()
+			// finds a dead copy by this tag; the tag survives a disk resume (coopname is saved).
 			const int originId = soldier->getId();
 			soldier->setCoopNameTag("coop-origin:" + std::to_string(seat) + ":" + std::to_string(originId));
 			soldier->setId(lastId + 1);

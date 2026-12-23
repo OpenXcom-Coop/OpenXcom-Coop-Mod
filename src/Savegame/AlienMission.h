@@ -63,7 +63,7 @@ private:
   public:
 	// Data
 	/// Creates a mission of the specified type.
-	AlienMission(const RuleAlienMission &rule, bool coop = false);
+	AlienMission(const RuleAlienMission &rule);
 	/// Cleans up the mission info.
 	~AlienMission();
 	/// Loads the mission from YAML.
@@ -123,8 +123,6 @@ private:
 	void setMissionSiteZoneArea(int area);
 	// coop
 	bool _coop = false;
-	void setCoop(bool state);
-	bool getCoop();
   private:
 	/// Selects an xcom base in a given region.
 	Base* selectXcomBase(SavedGame& game, const RuleRegion& regionRules);

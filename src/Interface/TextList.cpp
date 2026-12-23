@@ -185,6 +185,16 @@ std::string TextList::getCellText(size_t row, size_t column) const
 }
 
 /**
+ * Returns the number of Text objects in a row of the list.
+ * @param row Row number.
+ * @return Cell count (0 for a row that does not exist).
+ */
+size_t TextList::getCellCount(size_t row) const
+{
+	return row < _texts.size() ? _texts[row].size() : 0;
+}
+
+/**
  * Changes the text of a specific Text object in the list.
  * @param row Row number.
  * @param column Column number.

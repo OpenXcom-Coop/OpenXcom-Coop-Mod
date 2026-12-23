@@ -275,7 +275,7 @@ void BaseInfoState::init()
 	// includes TRANSFER_SOLDIER. In Separate this screen describes who is
 	// physically in the selected base now; keep the reservation in Used Quarters
 	// but do not present an in-transit soldier as an extra roster member.
-	const int displayedSoldiers = connectionTCP::isSeparateCampaignStatic()
+	const int displayedSoldiers = connectionTCP::isSeparateEconomyStatic()
 		? static_cast<int>(_base->getSoldiers()->size())
 		: _base->getTotalSoldiers();
 	std::ostringstream ss;

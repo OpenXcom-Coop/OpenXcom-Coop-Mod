@@ -175,9 +175,8 @@ void Ufo::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, con
 	reader.tryRead("fireCountdown", _fireCountdown);
 	reader.tryRead("escapeCountdown", _escapeCountdown);
 	// coop (issue #28): keep the cross-instance coop id stable across the host's
-	// own save/reload, so a client craft that was chasing this UFO can re-link to
-	// the re-synced mirror by id after the world is served back. Without this the
-	// ctor assigns a fresh random id on every reload and the binding is lost.
+	// own save/reload. Without this the ctor assigns a fresh random id on every
+	// reload.
 	reader.tryRead("coopUfoId", _coop_ufo_id);
 	if (_inBattlescape)
 		setSpeed(0);
@@ -540,11 +539,6 @@ void Ufo::setDetected(bool detected)
 		_detected = detected;
 	}
 
-}
-
-void Ufo::setDetectedCoop(bool detected)
-{
-	_detected = detected;
 }
 
 /**

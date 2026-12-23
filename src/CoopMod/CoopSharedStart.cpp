@@ -127,7 +127,7 @@ void pumpPlacement(Game *game)
 bool hostPlacesFirstBase(Game *game)
 {
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
-	return coop && connectionTCP::getServerOwner() && coop->isSharedCampaign() && !connectionTCP::no_bases
+	return coop && connectionTCP::getServerOwner() && coop->isSharedCampaign()
 		&& coop->getCoopGamemode() != 2 && coop->getCoopGamemode() != 3;
 }
 

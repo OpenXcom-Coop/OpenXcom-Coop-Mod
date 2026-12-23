@@ -1,29 +1,32 @@
 """test_campaign_battle_resume.py: a gm3 PvP campaign battle (host = the aliens, client = X-COM) that the alien host
-saves while it borrows the X-COM player's world. The save is the alien host's own campaign with the X-COM world and its battle embedded
-(a header record of the borrow), and its resume borrows the X-COM world again: both players are back in the battle, the X-COM win
-returns the results to the X-COM player's world and takes the alien host home to its own world, as after an unsaved battle.
-
-The pinned values below were each measured on two boots.
+saves mid-battle on the host's one world. The save is the host's one campaign with the battle in it, and its resume puts
+both players back in the same battle: the X-COM win sends the results to the X-COM player, and the alien host goes back
+to its globe, as after an unsaved battle.
 
 The boot (gm3): lobby key 48019, user dirs campaign_battle_resume_host / _client / _client2. Bring-up: gamemode 3 / 3,
-host noBases true, client false are preconditions; HOST0 / CLIENT0. The landing (on the client): stage_to_prompt (X +
-(0.35, 0.10), the Skyranger at X + (0.34, 0.10); missions0 read right after craft_assign), client set_seed 1 +
-confirm_landing, both inBattle <= 60 s, the spine. To turn 2: client END TURN to side 1, host END TURN to (turn 2,
-side 0). The save: SAVED from the host, host save_game_ui {type: "quick_battle"}, the new _quick_.asav <= 30 s. The
-save_shape row reads it (PyYAML) before the shutdown. The relaunch and resume: both shut down, the host respawned on
-its dir, client2 on an EMPTY dir; resume_campaign_battle (session's, copied, its host step through the real host
+coop_sides.playsAliens host true / client false and coop_sides.oneWorld true on both are preconditions; HOST0 / CLIENT0.
+The landing: stage_to_prompt (missions0 read for the squad of two, then pvp_fixture.stage_landing_host: the host's site
+at X + (0.35, 0.10), the client's copy of it, the host's craft_force of the client's Skyranger, the client's prompt),
+client set_seed 1 + confirm_landing, both inBattle <= 60 s, the spine. To turn 2: client END TURN to side 1, host END
+TURN to (turn 2, side 0). The save: SAVED from the host, host save_game_ui {type: "quick_battle"}, the new _quick_.asav
+<= 30 s and the host still in the battle (the host's save files before and after it print as "EVIDENCE save_count").
+The save_shape row reads it (PyYAML) before the shutdown. The relaunch and resume: both shut down, the host respawned
+on its dir, client2 on an EMPTY dir; resume_campaign_battle (session's, copied, its host step through the real host
 window, host_menu_host), the host's RESUME, both tops BattlescapeState. The win (every live alien killed, with client2;
 the host's page 3) and the OKs (client2 first). A bring-up, landing, turn, save or relaunch miss is a setup failure:
 ONE "CAPTURE boot:" line and every remaining cell FAILs "boot". A resume that does not reach both inBattle FAILs
-resumed with the captured state and blocks resume_borrows .. win_host_home.
+resumed with the captured state and blocks resume_one_world .. win_alien_globe.
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row):
-  save_shape (the save's shape, read between the save and the shutdown): save_header, save_body, save_blob.
-  save_resume_win (save, resume, win): save_borrowed_count, resumed, resume_borrows, win_host_debrief,
-     win_client_debrief, win_client_return, win_host_home, resume_common.
-  save_borrowed_count: savedBorrowed == 2 (the turn-1 battle-start autosave + the quick save); the value read before
-     the quick save (1) is printed as "EVIDENCE save_borrowed_count".
-A failure looks like this: resumed, win_client_debrief and resume_common PASS; save_borrowed_count, save_header,
-save_body, save_blob, resume_borrows, win_host_debrief, win_client_return and win_host_home FAIL (the FIX cells).
+  save_shape (the save's shape, read between the save and the shutdown): save_header (no coopPvpBorrowed key;
+     saveSchema SCHEMA; turn, mission and coopBattleProtocol 1 as saved), save_body (the battle; coop_gamemode 3; the
+     bases == CLIENT0's, none named AlienHQ; no coopClientSaves).
+  save_resume_win (save, resume, win): resumed, resume_one_world (both in the battle at SAVED's turn and side, census
+     equal on both, shared_checksum equal on both <= 20 s after RESUME, 0 [coop-pvp] log lines on both since the
+     relaunch), win_host_debrief, win_client_debrief, win_client_return (at most one CoopState push after client2's OK
+     and no co-op dialog but 74; the squad in base with missions + 1; the Skyranger returning or at base; client2
+     playsAliens false; worldAdopted 1 and shared_checksum equal on both <= 20 s after both OKs), win_alien_globe (the
+     host's top GeoscapeState <= 60 s after its OK with none of X-COM's after-battle screens pushed; playsAliens true;
+     fundsShown 1000; the host's bases == client2's; the site gone from both globes <= 10 s), resume_common.
 
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_battle_resume.py
@@ -47,33 +50,28 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers only)
-import test_pvp_borrowed_target as BT  # noqa: E402
 import test_shared_page3 as P3  # noqa: E402
 
-# ----- pinned values, each measured on two boots -----
+# ----- setup values -----
 KEY = "48019"
 TAG = "campaign_battle_resume"
 SEED = 1                                     # on the X-COM client right before its confirm_landing
-SITE = {"mission": "STR_ALIEN_RESEARCH", "deployment": "STR_MEDIUM_SCOUT", "race": "STR_SECTOID", "hours": 240}
-POINT, CRAFT_AT = (0.35, 0.10), (0.34, 0.10)                                    # X + point; the craft 0.01 short
+POINT = (0.35, 0.10)                         # the site: X + POINT (the Skyranger is forced out 0.01 short of it)
 SQUAD = 2
 SAVED_AT = (2, 0)                            # (turn, side) at the save
-STUB_FUNDS = 1000                            # the alien role's funds (get_coop.noBases's effect on geo_state.funds)
+SCHEMA = 4                                   # the header saveSchema of a game mode 3 save kept as one world
 TITLE_WIN = "Aliens defeated"
 CLIENT = "ClientPlayer"
-SAVED_BORROWED = 2                           # the turn-1 battle-start autosave + the quick save
-# the cells the borrowed-battle save and resume must turn to PASS (the others are guards)
-FIX = {"save_borrowed_count", "save_header", "save_body", "save_blob",
-       "resume_borrows", "win_host_debrief", "win_client_return", "win_host_home"}
 # ----- bounds -----
-MIRROR_S, LANDING_S, BOTH_IN_S, STEP_S = 30, 180, 60, 60
+BOTH_IN_S, STEP_S = 60, 60
 SAVE_S, GUARD_S = 30, 1.0
 RESUME_S, RESUME_PRESS_S, TOPS_S = 180, 60, 60
 DEBRIEF_S, CLIENT_DEBRIEF_S, ADOPT_S, OK_S, HOST_OK_S, SITE_S = 60, 20, 30, 10, 60, 10
-ROWS = {"save_shape": ["save_header", "save_body", "save_blob"],
-        "save_resume_win": ["save_borrowed_count", "resumed", "resume_borrows", "win_host_debrief",
-                            "win_client_debrief", "win_client_return", "win_host_home", "resume_common"]}
-ALL_CELLS = ["save_borrowed_count"] + ROWS["save_shape"] + ROWS["save_resume_win"][1:]
+CHECKSUM_S = 20
+ROWS = {"save_shape": ["save_header", "save_body"],
+        "save_resume_win": ["resumed", "resume_one_world", "win_host_debrief", "win_client_debrief",
+                            "win_client_return", "win_alien_globe", "resume_common"]}
+ALL_CELLS = ROWS["save_shape"] + ROWS["save_resume_win"]
 stack, top, crash_set, wait, view, census = RR.stack, RR.top, RR.crash_set, RR.wait, RR.view, RR.census
 
 
@@ -109,10 +107,6 @@ def capture_boot(err, *machines):
     raise FixtureMiss(err)
 
 
-def pvp(gc):
-    return gc.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}
-
-
 def logl(gc):
     p = os.path.join(gc.user_dir, "openxcom.log")
     return open(p, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(p) else []
@@ -122,8 +116,9 @@ def pvp_lines(gc, n0=0):
     return [ln.split("\t")[-1][:240] for ln in logl(gc)[n0:] if "[coop-pvp]" in ln or "offerResumedBattle" in ln]
 
 
-def rb(bases):
-    return [{"name": b.get("name"), "lon": round(b.get("lon") or 0.0, 9), "lat": round(b.get("lat") or 0.0, 9)} for b in bases or []]
+def pvp_log_count(gc):
+    """The [coop-pvp] lines in this machine's whole engine log (a process writes a fresh log at its start)."""
+    return G3B.log_count_since(gc, G3B.PVP_LOG, 0)
 
 
 def hash_res(host, other):
@@ -151,6 +146,10 @@ def ckey(cen):
     return sorted((u["id"], u.get("faction"), u.get("coop"), u.get("hasAI")) for u in cen)
 
 
+def checksums_equal(host, other):
+    return (lambda h, c: bool(h) and h == c)(G3E.checksum(host), G3E.checksum(other))
+
+
 def bring_up(host, client, ev):
     """The gm3 bring-up, the HOST on the Alien team. Returns (HOST0, CLIENT0, xb)."""
     host.spawn(); host.connect(); client.spawn(); client.connect()
@@ -158,17 +157,19 @@ def bring_up(host, client, ev):
         gm = PF.start_pvp_campaign(host, client, KEY, alien_player="host")
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client)
-    ch, cc = G3E.coop(host), G3E.coop(client)
+    mode = [host.cmd({"cmd": "get_coop"}).get("gamemode"), client.cmd({"cmd": "get_coop"}).get("gamemode")]
+    hs, cs = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "realBases": G3E.real_bases(hg)}
+    host0 = {"sides": hs, "fundsShown": host.cmd({"cmd": "pvp_funds_shown"}).get("fundsShown"), "bases": G3E.world_bases(hg)}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((c for c in (xb or {}).get("crafts", []) if "SKYRANGER" in c.get("type", "") and not c.get("coop")), None)
-    client0 = {"noBases": cc.get("noBases"), "funds": cg.get("funds"), "realBases": G3E.real_bases(cg),
+    client0 = {"sides": cs, "funds": cg.get("funds"), "realBases": G3E.real_bases(cg), "bases": G3E.world_bases(cg),
                "sky": sky and {"type": sky.get("type"), "id": sky.get("id")}}
-    ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")])
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is True and cc.get("noBases") is False):
-        capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} (want 3), "
-                     f"noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} (want true / false)", host, client)
+    ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=mode)
+    plays, one = [hs.get("playsAliens"), cs.get("playsAliens")], [hs.get("oneWorld"), cs.get("oneWorld")]
+    if mode != [3, 3] or plays != [True, False] or one != [True, True]:
+        capture_boot(f"bring-up preconditions: gamemode host / client {mode} (want [3, 3]), coop_sides.playsAliens {plays} "
+                     f"(want [True, False]), coop_sides.oneWorld {one} (want [True, True])", host, client)
     if not xb or not sky:
         capture_boot(f"the client has no real base / Skyranger (base {xb and xb.get('name')}, sky {sky})", host, client)
     geo.slow_clock(host, client)
@@ -176,47 +177,26 @@ def bring_up(host, client, ev):
 
 
 def stage_to_prompt(host, client, xb, client0, ev):
-    """The landing staging up to the client's prompt, plus missions0 read right after craft_assign. Returns (site, sq,
-    m0)."""
+    """The landing staging up to the client's prompt on the host's one world: the squad of two (in base, recovery 0)
+    and its missions0, then PF.stage_landing_host at xb + POINT (the host's site, the client's copy of it, the host's
+    craft_force of xb's Skyranger, the client's ConfirmLandingState). client0 is read by no step here. Returns (site,
+    sq, m0)."""
     geo.slow_clock(host, client)
-    sky = client0["sky"]
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
     recs = {sid: G3E.srec(client, sid) for sid in sids}
     sq = [sid for sid in sids if recs[sid].get("where") == "base" and recs[sid].get("recovery") == 0][:SQUAD]
     if len(sq) < SQUAD:
         capture_boot(f"fewer than {SQUAD} client soldiers in base with recovery 0: {sids}", host, client)
-    asg = [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": False}) for sid in sids]
-    asg += [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": True}) for sid in sq]
-    if not all(r.get("ok") for r in asg):
-        capture_boot(f"client craft_assign (SQ {sq}): {[r for r in asg if not r.get('ok')][:2]}", host, client)
     m0 = {sid: G3E.srec(client, sid).get("missions") for sid in sq}
-    point = [xb["lon"] + POINT[0], xb["lat"] + POINT[1]]
-    site = host.cmd(dict(SITE, cmd="spawn_mission_site", lon=point[0], lat=point[1]))
-    if not site.get("ok"):
-        capture_boot(f"host spawn_mission_site {site}", host, client)
-    ok, ms = wait(lambda: RR.mirror(client, point) is not None, MIRROR_S, 0.1)
-    mir = RR.mirror(client, point)
-    ev.update(SQ=sq, missions0=m0, point=point, siteHost=site.get("site_id"), mirrorS=ms, siteClient=mir and mir.get("id"))
-    if not ok:
-        capture_boot(f"no coop mirror of host site {site.get('site_id')} on the client within {MIRROR_S} s", host, client)
-    cf = client.cmd({"cmd": "craft_force", "craft_id": sky["id"], "status": "STR_OUT", "lon": xb["lon"] + CRAFT_AT[0],
-                     "lat": xb["lat"] + CRAFT_AT[1], "dest": f"site:{mir['id']}", "fuel": 999999, "lowFuel": False})
-    if not cf.get("ok"):
-        capture_boot(f"client craft_force {cf}", host, client)
-
-    def prompt():
-        if session.has_state(client, "ConfirmLandingState"):
-            return True
-        for gc in (host, client):
-            geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
-            gc.cmd({"cmd": "geo_set_speed", "idx": 2})
-        return None
-    ok, ps = wait(prompt, LANDING_S)
-    ev["promptS"] = ps
-    if not ok:
-        capture_boot(f"no client ConfirmLandingState within {LANDING_S} s", host, client)
-    return site.get("site_id"), sq, m0
+    t0 = time.time()
+    try:
+        st = PF.stage_landing_host(host, client, xb, POINT, squad=sq)
+    except Exception as e:  # noqa: BLE001
+        capture_boot(f"PF.stage_landing_host: {str(e)[:400]}", host, client)
+    ev.update(SQ=st["squad"], missions0=m0, point=[xb["lon"] + POINT[0], xb["lat"] + POINT[1]], siteHost=st["site_id"],
+              siteClient=st["site_id"], craftId=st["craft_id"], promptS=round(time.time() - t0, 2))
+    return st["site_id"], st["squad"], m0
 
 
 def land_to_saved(host, client, xb, client0, ev):
@@ -233,7 +213,7 @@ def land_to_saved(host, client, xb, client0, ev):
         session.briefings_to_battlescape(host, client)
     except Exception as e:  # noqa: BLE001
         capture_boot(f"session.briefings_to_battlescape: {str(e)[:300]}", host, client)
-    ev.update(pvpAtEntry=pvp(host), hashAfterSpine=hash_res(host, client))
+    ev["hashAfterSpine"] = hash_res(host, client)
     try:
         ev["endTurnClient"] = client.cmd({"cmd": "battle_action", "action": "end_turn_button"})
         RSB.drive_side_change(host, client, 1, timeout=STEP_S)
@@ -241,36 +221,30 @@ def land_to_saved(host, client, xb, client0, ev):
         RSB.drive_side_change(host, client, 0, want_turn_min=2, timeout=STEP_S)
     except Exception as e:  # noqa: BLE001
         capture_boot(f"to turn 2: {str(e)[:300]}", host, client)
-    hs, pv = snap(host), pvp(host)
+    hs = snap(host)
     saved = {"turn": hs["turn"], "side": hs["side"], "missionType": hs["missionType"], "census": census(host),
-             "mapFingerprint": hs["mapFingerprint"], "battleId": hs["battleId"],
-             "pvpBorrow": {"targetCoopId": pv.get("targetCoopId"), "craftId": pv.get("craftId"),
-                           "savedBorrowed": pv.get("savedBorrowed")}, "clientSnap": snap(client)}
+             "mapFingerprint": hs["mapFingerprint"], "battleId": hs["battleId"], "site": site, "clientSnap": snap(client)}
     ev["SAVED"] = saved
     if (saved["turn"], saved["side"]) != SAVED_AT:
         capture_boot(f"SAVED turn / side {(saved['turn'], saved['side'])} (want {SAVED_AT})", host, client)
     return site, sq, m0, saved
 
 
-def save_cell(host, client, saved, ev):
-    """The save: host save_game_ui quick_battle; the new .asav <= SAVE_S (a miss = setup failure);
-    save_borrowed_count. Returns the file path."""
-    before, n0, sb0 = set(session.save_files(host.user_dir)), len(logl(host)), pvp(host).get("savedBorrowed")
+def save_step(host, client, ev):
+    """The save: host save_game_ui quick_battle; the new .asav <= SAVE_S and the host still in the battle GUARD_S later
+    (a miss = setup failure); the host's save files before and after as EVIDENCE. Returns the file path."""
+    before = set(session.save_files(host.user_dir))
     ev["saveReply"] = host.cmd({"cmd": "save_game_ui", "type": "quick_battle"})
     ok, ss = wait(lambda: set(session.save_files(host.user_dir)) - before, SAVE_S, 0.2)
     new = sorted(set(session.save_files(host.user_dir)) - before)
     if not ok or len(new) != 1 or not new[0].endswith(".asav"):
         capture_boot(f"the quick_battle save: new files {new} within {SAVE_S} s (want one .asav)", host, client)
     time.sleep(GUARD_S)
-    pv, inb, bs = pvp(host), G3B.in_battle(host), battle_state(host)
-    evidence("save_borrowed_count", {"savedBorrowedBefore": sb0, "savedBorrowedAfter": pv.get("savedBorrowed")})
-    ev.update(saveFile=new[0], saveS=ss, pvpAfterSave=pv, savedLines=pvp_lines(host, n0),
-              coopSaveDeferrals=bs.get("coopSaveDeferrals"))
-    bad = [] if inb else [f"host inBattle {inb!r} {GUARD_S} s after the save (want true)"]
-    bad += [] if pv.get("active") is True else [f"host pvpBorrow.active {pv.get('active')!r} after the save (want true)"]
-    bad += [] if pv.get("savedBorrowed") == SAVED_BORROWED else [f"host pvpBorrow.savedBorrowed {pv.get('savedBorrowed', 'absent')!r} "
-                                                                f"(want {SAVED_BORROWED})"]
-    cell("save_borrowed_count", not bad, "; ".join(bad) or f"{new[0]} in {ss} s; host inBattle, pvpBorrow.active true, savedBorrowed {SAVED_BORROWED}")
+    inb = G3B.in_battle(host)
+    evidence("save_count", {"before": sorted(before), "after": session.save_files(host.user_dir)})
+    ev.update(saveFile=new[0], saveS=ss, coopSaveDeferrals=battle_state(host).get("coopSaveDeferrals"))
+    if not inb:
+        capture_boot(f"host inBattle {inb!r} {GUARD_S} s after the save (want true)", host, client)
     return os.path.join(host.user_dir, new[0])
 
 
@@ -292,49 +266,34 @@ def read_save(path):
 CKEYS = ("saveID", "coop_gamemode", "no_bases", "coop_save_owner_player_id")
 
 
-def save_shape_cells(path, saved, host0, client0, ev):
-    """save_header / save_body / save_blob from the save file (read between the save and the shutdown)."""
+def save_shape_cells(path, saved, client0, ev):
+    """save_header / save_body from the save file (read between the save and the shutdown)."""
     t0 = time.time()
     try:
-        header, body, blobs = read_save(path)
+        header, body, _blobs = read_save(path)
     except Exception as e:  # noqa: BLE001
         block(ROWS["save_shape"], f"the save could not be read: {type(e).__name__}: {str(e)[:200]}")
         return
-    sky, tgt = client0["sky"], saved["pvpBorrow"]["targetCoopId"]
     ev.update(readS=round(time.time() - t0, 2), header={k: v for k, v in header.items() if k != "mods"},
               body=dict({k: body.get(k) for k in CKEYS}, battleGame="battleGame" in body,
-                        bases=[b.get("name") for b in body.get("bases") or []]),
-              blobs=[{"key": b["key"], "docs": b["docs"], "battleGame": "battleGame" in b["body"],
-                      "bases": [x.get("name") for x in b["body"].get("bases") or []],
-                      **{k: b["body"].get(k) for k in CKEYS}} for b in blobs])
-    want = {"kind": "landing", "craftType": sky["type"], "craftId": sky["id"], "targetKind": "site", "targetCoopId": tgt,
-            "targetMirror": True}
-    got = header.get("coopPvpBorrowed")
-    hbad = [f"header coopPvpBorrowed {got!r} (want {want})"] if got != want else []
-    hbad += [f"header {k} {header.get(k)!r} (want {w!r})" for k, w in (("turn", saved["turn"]), ("mission", saved["missionType"]),
-                                                                         ("coopBattleProtocol", 1)) if header.get(k) != w]
-    cell("save_header", not hbad, "; ".join(hbad) or f"header coopPvpBorrowed {want}; turn {saved['turn']}, mission "
-         f"{saved['missionType']}, coopBattleProtocol 1")
-    names0 = [b["name"] for b in host0["realBases"]]
-    bbad = ["body holds battleGame (want none)"] if "battleGame" in body else []
-    bbad += [f"body {k} {body.get(k)!r} (want {w!r})" for k, w in (("coop_gamemode", 3), ("no_bases", True),
-                                                                     ("coop_save_owner_player_id", 0)) if body.get(k) != w]
+                        bases=[b.get("name") for b in body.get("bases") or []],
+                        coopClientSaves="coopClientSaves" in body))
+    hbad = [f"header coopPvpBorrowed {header.get('coopPvpBorrowed')!r} (want no such key)"] if "coopPvpBorrowed" in header else []
+    hbad += [f"header {k} {header.get(k, 'absent')!r} (want {w!r})" for k, w in (
+        ("saveSchema", SCHEMA), ("turn", saved["turn"]), ("mission", saved["missionType"]), ("coopBattleProtocol", 1))
+        if header.get(k) != w]
+    cell("save_header", not hbad, "; ".join(hbad) or f"header: no coopPvpBorrowed; saveSchema {SCHEMA}; turn {saved['turn']}, "
+         f"mission {saved['missionType']}, coopBattleProtocol 1")
+    names0 = [b["name"] for b in client0["realBases"]]
     bnames = [b.get("name") for b in body.get("bases") or []]
-    bbad += [f"body bases {bnames} (want HOST0's real bases {names0})"] if bnames != names0 else []
-    cell("save_body", not bbad, "; ".join(bbad) or f"body: no battleGame, coop_gamemode 3, no_bases true, owner 0, bases {names0}")
-    key = f"host_{body.get('saveID')}_{CLIENT}.data"
-    xname = client0["realBases"][0]["name"] if client0["realBases"] else None
-    lbad = [f"coopClientSaves keys {[b['key'] for b in blobs]} (want exactly [{key!r}])"] \
-        if len(blobs) != 1 or blobs[0]["key"] != key else []
-    if blobs:
-        cb = blobs[0]["body"]
-        lbad += ["the embedded world holds no battleGame (want the X-COM world WITH its battle)"] if "battleGame" not in cb else []
-        lbad += [f"embedded {k} {cb.get(k)!r} (want {w!r})" for k, w in (("coop_gamemode", 3), ("no_bases", False),
-                                                                           ("coop_save_owner_player_id", 1)) if cb.get(k) != w]
-        lbad += [f"embedded bases {[x.get('name') for x in cb.get('bases') or []]} (want one named {xname!r})"] \
-            if xname not in [x.get("name") for x in cb.get("bases") or []] else []
-    cell("save_blob", not lbad, "; ".join(lbad) or f"one blob {key}: battleGame, coop_gamemode 3, no_bases false, owner 1, base "
-         f"{xname!r}")
+    bbad = ["body holds no battleGame (want the battle)"] if "battleGame" not in body else []
+    bbad += [f"body coop_gamemode {body.get('coop_gamemode', 'absent')!r} (want 3)"] if body.get("coop_gamemode") != 3 else []
+    bbad += [f"body bases {bnames} (want CLIENT0's real bases {names0})"] if not names0 or bnames != names0 else []
+    bbad += [f"body holds a base named AlienHQ ({bnames})"] if "AlienHQ" in bnames else []
+    bbad += [f"body coopClientSaves with {len(body.get('coopClientSaves') or [])} entries (want no such key)"] \
+        if "coopClientSaves" in body else []
+    cell("save_body", not bbad, "; ".join(bbad) or f"body: the battle (battleGame), coop_gamemode 3, bases {names0}, no AlienHQ, "
+         "no coopClientSaves")
 
 
 def relaunch(x, ev):
@@ -373,10 +332,10 @@ def resume_campaign_battle(host, client, save_file, port, host_name="HostPlayer"
                        f"client {session.states(client)[-3:]}")
 
 
-def resume_cells(host, c2, file, saved, sq, host0, client0, xb, ev):
-    """The resume, the host's RESUME, both tops; resumed and resume_borrows. Returns True when the battle is up on
+def resume_cells(host, c2, file, saved, sq, ev):
+    """The resume, the host's RESUME, both tops; resumed and resume_one_world. Returns True when the battle is up on
     both."""
-    t0, n0, res, rbad = time.time(), len(logl(host)), None, []
+    t0, res, rbad = time.time(), None, []
     try:
         resume_campaign_battle(host, c2, file, port=KEY, timeout=RESUME_S)
         t1 = time.time()
@@ -387,8 +346,7 @@ def resume_cells(host, c2, file, saved, sq, host0, client0, xb, ev):
         res = [snap(host), snap(c2)]
     except Exception as e:  # noqa: BLE001
         ev.update(resumeError=f"{type(e).__name__}: {str(e)[:300]}", resumeCapture=RR.capture("resume", host, c2))
-    ev.update(resumedLines=pvp_lines(host, 0), afterResume={"host": view(host), "client2": view(c2), "battle": res,
-                                                            "pvpBorrow": pvp(host)})
+    ev.update(resumedLines=pvp_lines(host, 0), afterResume={"host": view(host), "client2": view(c2), "battle": res})
     desync(ev, host, c2)
     if res is None or not (res[0]["inBattle"] and res[1]["inBattle"]):
         cell("resumed", False, f"the battle resume never reached both inBattle ({ev.get('resumeError')}; {res})")
@@ -408,29 +366,24 @@ def resume_cells(host, c2, file, saved, sq, host0, client0, xb, ev):
     cell("resumed", not rbad, "; ".join(rbad) or f"both inBattle, phase Active, battleId equal; turn / side {SAVED_AT} and "
          f"mapFingerprint == SAVED's; census == SAVED's (faction 0 seat 1 == SQ, faction 1 seat 0 without AI); tops BattlescapeState")
     ev["hashAfterResume"] = hash_res(host, c2)
-    pv, hc, hg = pvp(host), G3E.coop(host), host.ok({"cmd": "geo_state"})
-    smp = BT.sample(host, xb["name"], client0["sky"], t0)
-    tgt = saved["pvpBorrow"]["targetCoopId"]
-    ev.update(borrowSample=smp, hostGeo={"realBases": G3E.real_bases(hg), "time": hg.get("time")})
-    want = {"active": True, "resumeBorrowed": 1, "kind": "landing", "targetKind": "site", "targetCoopId": tgt,
-            "craftId": client0["sky"]["id"]}
-    bbad = [f"host pvpBorrow.{k} {pv.get(k, 'absent')!r} (want {w!r})" for k, w in want.items() if pv.get(k) != w]
-    bbad += [f"host noBases {hc.get('noBases')!r} (want false)"] if hc.get("noBases") is not False else []
-    parked = rb((pv.get("parked") or {}).get("realBases"))
-    bbad += [f"pvpBorrow.parked.realBases {parked} (want HOST0's {host0['realBases']})"] if parked != host0["realBases"] else []
-    bbad += [f"host real bases {G3E.real_bases(hg)} (want CLIENT0's {client0['realBases']})"] \
-        if G3E.real_bases(hg) != client0["realBases"] else []
-    mirrors = [s for s in smp["sites"] if s.get("coopId") == tgt]
-    bbad += [f"the borrowed Skyranger destKind {smp['destKind']!r}, coop sites {smp['sites']} (want destKind 'site' and one coop "
-             f"site with coopId {tgt})"] if smp["destKind"] != "site" or len(mirrors) != 1 else []
-    cell("resume_borrows", not bbad, "; ".join(bbad) or f"host pvpBorrow active, resumeBorrowed 1, landing / site {tgt}, craft "
-         f"{client0['sky']['id']}; noBases false; parked == HOST0; live world == CLIENT0's; the rebuilt mirror")
+    obad = [f"{nm} inBattle {s['inBattle']!r} at turn / side {(s['turn'], s['side'])} (want in the battle at SAVED's "
+            f"{(saved['turn'], saved['side'])})" for nm, s in (("host", res[0]), ("client2", res[1]))
+            if not s["inBattle"] or (s["turn"], s["side"]) != (saved["turn"], saved["side"])]
+    obad += [f"census host {ckey(cen[0])} != client2 {ckey(cen[1])}"] if ckey(cen[0]) != ckey(cen[1]) else []
+    cks_ok, cks_s = wait(lambda: checksums_equal(host, c2), CHECKSUM_S)
+    hck, cck = G3E.checksum(host), G3E.checksum(c2)
+    pvp_n = [pvp_log_count(host), pvp_log_count(c2)]
+    ev["oneWorldAfterResume"] = {"checksumEqual": cks_ok, "checksumS": cks_s, "host": hck, "client2": cck, "pvpLines": pvp_n}
+    obad += [] if cks_ok else [f"shared_checksum host {hck} != client2 {cck} {CHECKSUM_S} s after RESUME"]
+    obad += [f"{G3B.PVP_LOG} lines host/client2 {pvp_n} since the relaunch (want 0 on both)"] if pvp_n != [0, 0] else []
+    cell("resume_one_world", not obad, "; ".join(obad) or f"both in the battle at {SAVED_AT}, census equal on both ({len(cen[0])} "
+         f"units), shared_checksum equal ({cks_s} s), 0 {G3B.PVP_LOG} lines on both since the relaunch")
     return True
 
 
-def win_cells(host, c2, site, sq, m0, saved, host0, client0, ev):
+def win_cells(host, c2, site, sq, m0, saved, client0, ev):
     """The win, both debriefings, the host's page 3, client2's OK first, then the host's. win_host_debrief ..
-    win_host_home."""
+    win_alien_globe."""
     a = ev["win"] = {}
     G2F.kill_all(host, c2, 1, a, "kills")
     if "DebriefingState" not in stack(host):
@@ -441,7 +394,7 @@ def win_cells(host, c2, site, sq, m0, saved, host0, client0, ev):
     ev["hostDebrief"] = {k: v for k, v in hdeb.items() if k != "widgets"}
     if not ok:
         cell("win_host_debrief", False, f"no host DebriefingState within {DEBRIEF_S} s (stack {stack(host)})")
-        block(["win_client_debrief", "win_client_return", "win_host_home"],
+        block(["win_client_debrief", "win_client_return", "win_alien_globe"],
               "the host's debriefing never opened (win_host_debrief)")
         return
     a["flip"] = P3.to_page2(host)
@@ -460,52 +413,54 @@ def win_cells(host, c2, site, sq, m0, saved, host0, client0, ev):
     cbad = [] if cok else [f"no client2 display-only DebriefingState within {CLIENT_DEBRIEF_S} s (stack {stack(c2)})"]
     cbad += [f"client2 {k}={cv.get(k)!r} != host {hv.get(k)!r}" for k in BES.DEBRIEF_FIELDS if cok and cv.get(k) != hv.get(k)]
     cell("win_client_debrief", not cbad, "; ".join(cbad) or f"client2 display-only debriefing {csecs} s, equal on DEBRIEF_FIELDS")
-    # the order G3E's win row uses: adopted, then the OK
+    # client2's OK once its world is adopted (the order G3E's win row uses)
     aok, asecs = wait(lambda: (BES.record(c2).get("worldAdopted") or 0) >= 1, ADOPT_S)
+    cur_c = G3E.log_mark(c2)
     t_ok = time.time()
     pk = BES.press_ok(c2)
-    _r, cscreens = BES.drain(c2, timeout=OK_S)
-    gok, gs = wait(lambda: BES.geo_clean(c2), OK_S)
-    crec, csky, cco = BES.record(c2), G3E.sky_of(c2, client0["sky"]), G3E.coop(c2)
+    csteps = G3E.client_back(c2, timeout=OK_S)
+    gok, _gs = wait(lambda: BES.geo_clean(c2), max(0.0, OK_S - (time.time() - t_ok)))
+    cev = G3E.ui_events(c2, cur_c)
+    crec, csky, csides = BES.record(c2), G3E.sky_of(c2, client0["sky"]), G3E.side_flags(c2)
     csq = {sid: G3E.srec(c2, sid) for sid in sq}
-    ev["client2Ok"] = {"adoptS": asecs, "adopted": aok, "press": pk, "drain": cscreens, "geoS": round(time.time() - t_ok, 2),
-                       "stack": stack(c2), "battleEnd": crec, "sky": csky, "noBases": cco.get("noBases"),
+    ev["client2Ok"] = {"adoptS": asecs, "adopted": aok, "press": pk, "steps": csteps, "geoClean": gok,
+                       "geoS": round(time.time() - t_ok, 2), "stack": stack(c2), "events": cev[:16],
+                       "debriefOkBranch": crec.get("debriefOkBranch"), "battleEnd": crec, "sky": csky, "sides": csides,
                        "sq": {sid: {k: csq[sid].get(k) for k in ("where", "missions", "dead")} for sid in sq},
                        "time": c2.ok({"cmd": "geo_state"}).get("time")}
-    rbad = [] if gok else [f"client2 not on a clean GeoscapeState {OK_S} s after its OK (stack {stack(c2)})"]
-    rbad += [f"battleEnd.{k} {crec.get(k)!r} (want {w!r})" for k, w in (("debriefOkBranch", "campaign-client-borrowed"),
-                                                                         ("worldAdopted", 1)) if crec.get(k) != w]
-    for sid in sq:
-        want_m = m0[sid] + 1 if isinstance(m0[sid], int) else None
-        if csq[sid].get("where") != "base" or csq[sid].get("missions") != want_m:
-            rbad.append(f"SQ {sid}: where {csq[sid].get('where')!r} missions {csq[sid].get('missions')!r} (want 'base', {want_m})")
-    rbad += [] if G3E.returning_or_at_base(csky) else [f"client2 Skyranger {csky} (want returning or at base)"]
-    rbad += [f"client2 noBases {cco.get('noBases')!r} (want false)"] if cco.get("noBases") is not False else []
-    cell("win_client_return", not rbad, "; ".join(rbad) or f"client2 geo_clean; campaign-client-borrowed, worldAdopted 1; SQ in base with "
-         f"missions + 1; Skyranger {csky}; noBases false")
+    rbad = G3E.return_bad("win", gok, csq, csky, csides, sq, m0, cev)
+    # then the host's OK: nothing dismissed until its globe is steady or an X-COM screen is pushed
+    cur_h = G3E.log_mark(host)
     hk = BES.press_ok(host)
-    hreached, hscreens, on994 = G2F.drain_host(host)
-    hgok, hgs = wait(lambda: BES.geo_clean(host), HOST_OK_S) if hreached else (False, 0)
-    hco, hg = G3E.coop(host), host.ok({"cmd": "geo_state"})
-    pv = hco.get("pvpBorrow") or {}
-    gone, gone_s = wait(lambda: not G3E.has_site(host, site_id=site), SITE_S)
-    ev["hostOk"] = {"press": hk, "drain": hscreens, "on994": on994, "geoS": hgs, "stack": stack(host), "noBases": hco.get("noBases"),
-                    "funds": hg.get("funds"), "realBases": G3E.real_bases(hg), "time": hg.get("time"), "pvpBorrow": pv,
-                    "siteGoneS": gone_s, "client2Mirror": G3E.has_site(c2, point=ev.get("point"))}
-    abad = [] if hgok else [f"host not on a clean GeoscapeState after its OK (reached {hreached}, 994 {on994}, stack {stack(host)})"]
-    abad += [f"host noBases {hco.get('noBases')!r} (want true)"] if hco.get("noBases") is not True else []
-    abad += [f"host funds {hg.get('funds')!r} (want {STUB_FUNDS})"] if hg.get("funds") != STUB_FUNDS else []
-    abad += [f"host real bases {G3E.real_bases(hg)} (want HOST0's {host0['realBases']})"] \
-        if G3E.real_bases(hg) != host0["realBases"] else []
-    abad += [f"host pvpBorrow.active {pv.get('active')!r} (want false)"] if pv.get("active") is not False else []
-    abad += [f"host pvpBorrow.home {pv.get('home', 'absent')!r} != parked {pv.get('parked')!r}"] \
-        if "home" not in pv or pv.get("home") != pv.get("parked") else []
-    fate, tgt = pv.get("fate") or {}, saved["pvpBorrow"]["targetCoopId"]
-    abad += [f"host pvpBorrow.fate {pv.get('fate')!r} (want kind 'site', coopId {tgt}, action 'deleted')"] \
-        if (fate.get("kind"), fate.get("coopId"), fate.get("action")) != ("site", tgt, "deleted") else []
-    abad += [] if gone else [f"the host's real site {site} still in its missionSites {SITE_S} s after its OK"]
-    cell("win_host_home", not abad, "; ".join(abad) or f"host geo_clean ({hgs} s), noBases true, funds {STUB_FUNDS}, real bases == HOST0; "
-         f"pvpBorrow.active false, home == parked; fate {fate}; site {site} gone ({gone_s} s)")
+    hgok, hgs, pushed = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
+    cleanup = None if hgok else G2F.drain_host(host)
+    hsides, hg, cg = G3E.side_flags(host), host.ok({"cmd": "geo_state"}), c2.ok({"cmd": "geo_state"})
+    funds = host.cmd({"cmd": "pvp_funds_shown"})
+    hb, cb = G3E.world_bases(hg), G3E.world_bases(cg)
+    ev["hostOk"] = {"press": hk, "onGlobe": hgok, "geoS": hgs, "pushed": pushed, "cleanup": cleanup, "stack": stack(host),
+                    "sides": hsides, "funds": {k: funds.get(k) for k in ("funds", "fundsShown", "alienHere")},
+                    "bases": hb, "client2Bases": cb, "time": hg.get("time"), "events": G3E.ui_events(host, cur_h)[:16],
+                    "battleEnd": BES.record(host)}
+    # once both are back on the globe: the one world equal on both
+    cks_ok, cks_s = wait(lambda: checksums_equal(host, c2), CHECKSUM_S)
+    hck, cck = G3E.checksum(host), G3E.checksum(c2)
+    ev["checksumAfterOks"] = {"equal": cks_ok, "s": cks_s, "host": hck, "client2": cck}
+    adopted = BES.record(c2).get("worldAdopted")
+    rbad += [f"client2 battleEnd.worldAdopted {adopted!r} (want 1)"] if (adopted or 0) < 1 else []
+    rbad += [f"shared_checksum host {hck} != client2 {cck} {CHECKSUM_S} s after both OKs"] if not cks_ok else []
+    cell("win_client_return", not rbad, "; ".join(rbad) or f"client2 geo_clean, no co-op dialog but {G3E.RETURN_CODE}; worldAdopted "
+         f"{adopted}; shared_checksum equal ({cks_s} s); SQ in base with missions + 1; Skyranger {csky}; playsAliens false")
+    gone, gone_s = wait(lambda: not G3E.has_site(host, site_id=site) and not G3E.has_site(c2, site_id=site), SITE_S)
+    abad = [] if hgok or pushed else [f"host top {(stack(host) or [None])[-1]} {HOST_OK_S} s after its OK (want GeoscapeState)"]
+    abad += [f"host pushed {pushed} since its OK (want none of X-COM's after-battle screens)"] if pushed else []
+    abad += [f"host coop_sides.playsAliens {hsides.get('playsAliens')!r} (want true)"] if hsides.get("playsAliens") is not True else []
+    abad += [f"host pvp_funds_shown.fundsShown {funds.get('fundsShown')!r} (want {G3E.FUNDS_SHOWN})"] \
+        if funds.get("fundsShown") != G3E.FUNDS_SHOWN else []
+    abad += [f"host bases {hb} != client2 bases {cb}"] if hb != cb or not hb else []
+    abad += [] if gone else [f"after {SITE_S} s: host site {site} present {G3E.has_site(host, site_id=site)}, client2's copy "
+                             f"present {G3E.has_site(c2, site_id=site)} (want both gone)"]
+    cell("win_alien_globe", not abad, "; ".join(abad) or f"host on its globe ({hgs} s), no X-COM after-battle screen pushed, "
+         f"playsAliens true, fundsShown {G3E.FUNDS_SHOWN}, bases equal on both {hb}; site {site} gone from both globes ({gone_s} s)")
 
 
 def common_cell(host, c2, crash0, ev):
@@ -524,22 +479,22 @@ def common_cell(host, c2, crash0, ev):
 def run_boot(x, ev):
     host, client = x["host"], x["client"]
     crash0 = crash_set()
-    host0, client0, xb = bring_up(host, client, ev)
+    _host0, client0, xb = bring_up(host, client, ev)
     site, sq, m0, saved = land_to_saved(host, client, xb, client0, ev)
-    path = save_cell(host, client, saved, ev)
+    path = save_step(host, client, ev)
     p5 = {}
     try:
-        save_shape_cells(path, saved, host0, client0, p5)
+        save_shape_cells(path, saved, client0, p5)
     finally:
         evidence("save_shape", p5)
         row_verdict("save_shape")
         x["p5"] = True
     desync(ev, host, client)
     host, c2 = relaunch(x, ev)
-    if resume_cells(host, c2, os.path.basename(path), saved, sq, host0, client0, xb, ev):
-        win_cells(host, c2, site, sq, m0, saved, host0, client0, ev)
+    if resume_cells(host, c2, os.path.basename(path), saved, sq, ev):
+        win_cells(host, c2, site, sq, m0, saved, client0, ev)
     else:
-        block(ROWS["save_resume_win"][2:7], "the resumed battle never started (resumed)")
+        block(ROWS["save_resume_win"][1:6], "the resumed battle never started (resumed)")
     common_cell(host, c2, crash0, ev)
 
 
@@ -576,7 +531,7 @@ def main():
     print(f"\n==== test_campaign_battle_resume: {len(RESULTS) - len(fails)}/{len(ALL_CELLS)} cells PASS, "
           f"wall {time.time() - t0:.1f} s ====", flush=True)
     for n in fails:
-        print(f"  FAIL {n}{' (FIX cell)' if n in FIX else ''}", flush=True)
+        print(f"  FAIL {n}", flush=True)
     sys.exit(0 if not fails and len(RESULTS) == len(ALL_CELLS) else 2)
 
 

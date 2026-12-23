@@ -77,6 +77,10 @@ campaign each run.
 - `test_skirmish_debrief_disconnect.py` - after a Custom Battle has reached its
   debriefing screen, a client disconnect must leave the host on that debriefing
   and must not reopen `LobbyMenu` underneath the disconnect notice.
+- `test_script_battle_values.py` - every battle value that a mod script can
+  change (stats, movement type, move costs, maximum armor, indicators, item
+  levels, inventory move cost) stays equal on both machines, with two test mods
+  under `mods/Coop_Script*Values_Test`. Reads them with `battle_script_values`.
 - `test_ufo_notice.py` - when one player detects a UFO, the peer gets the notice
   too (both `UfoDetectedState` popups); checks both directions.
 - `test_client_zero_disk.py` - host-save authority: after a full session with
@@ -313,10 +317,50 @@ finally:
 | `test_separate_campaign_facility_damage.py` | host-authoritative facility damage produces the same final layout on both peers |
 | `test_separate_campaign_mission.py` | owner-only landing prompt and crash-free client YES battle start |
 | `test_separate_single_world.py` | full end-to-end Separate integration, including save/resume; retained as the slower aggregate regression |
+| `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
 
 The 40K/ROSIGMA tests and `test_separate_campaign_parallel_resume_selection.py` (needs a SAVE argument) are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods or save they exit non-zero with a "needs ... at <path>" message.
+
+#### PvP campaigns
+
+A PvP campaign (a Separate campaign with one player on the Alien team) is one world
+on the host's machine, whichever side the host plays. Use `pvp_fixture.py` for the
+bring-up.
+
+| test | proves |
+|---|---|
+| `test_shared_campaign_alien_pick_refused.py` | a new Shared campaign lobby refuses every Alien team pick with a dialog; Separate and Custom Battle lobbies keep theirs |
+| `test_pvp_campaign_alien_world.py` | the client plays the aliens: its machine holds the host's one world, its X-COM commands are refused, a rejoin and a save keep it; its globe shows every change on the host within a second, also while the clock stands |
+| `test_pvp_campaign_alien_globe_rules.py` | what the alien player's globe shows, checked on the machine that runs the world |
+| `test_pvp_campaign_alien_player_globe.py` | the same rules on the alien player's own globe: every UFO, site and alien base, X-COM bases once found, X-COM craft in detection range |
+| `test_pvp_campaign_alien_player_screens.py` | the alien player's Geoscape screens: dead buttons, UFO and mission windows |
+| `test_pvp_campaign_alien_info_screens.py` | the alien player's Ufopaedia, tech tree, lists and notes show nothing of X-COM's; the Funding screen shows X-COM's real funding |
+| `test_pvp_campaign_hyperwave_ufo_alert.py` | the alien player's UFO window always has the hyper-wave details, and it stops the host's clock at once |
+| `test_pvp_campaign_progress_kept.py` | the X-COM player's funds, purchase, research and facility survive a client rejoin and a host reload |
+| `test_pvp_campaign_desync_check.py` | a changed fund on the client is reported once per machine and repaired after the start, a battle, a rejoin and a reload; after a battle the wounded soldier leaves its craft on both machines without a desync; a loaded PvP save offers no hotseat |
+| `test_pvp_campaign_world_rules.py` | X-COM's soldiers, wallet, research and radar in both layouts; the X-COM player fills the whole craft, also after a rejoin, a second hosting and a reload; hired and event soldiers are the X-COM player's; a running campaign that the host leaves and hosts again stays PvP, its next battle and both players' lobbies included, a co-op one stays co-op, and the host's new lobby reads RESUME CAMPAIGN however late its network thread starts |
+| `test_pvp_campaign_endings.py` | both players see X-COM's ending; the alien player's report in X-COM's debt months |
+| `test_pvp_campaign_final_mission.py` | the final mission's endings, won and lost, also when the ending reaches the client before the battle's last events |
+| `test_pvp_base_defense_screen.py` | both players see the base-defence window with the same shots; only the X-COM player presses its buttons |
+| `test_pvp_old_save_upgrade.py` | older PvP saves upgrade to one world in both layouts, the original file untouched, and resume |
+| `test_pvp_host_aliens_start.py` | the host plays the aliens: the start, with drops before and after the X-COM player's first base |
+| `test_pvp_host_aliens_resume.py` | the host plays the aliens: saves made during the start resume |
+| `test_pvp_dogfight.py` | the X-COM player's dogfight in both layouts: a craft shot down in it is gone on both machines with its crew's return, a pilot's experience reaches the X-COM client, only the X-COM player sees the fight |
+| `test_pvp_host_aliens_geoscape.py` | the host plays the aliens: X-COM's actions, notices, radar, dogfight and save on the host's Geoscape |
+| `test_pvp_host_aliens_month.py` | the host plays the aliens: autosaves, an event and the month end with one wallet |
+| `test_pvp_host_aliens_notices.py` | the host plays the aliens: X-COM's notice of a found alien base reaches the X-COM player only |
+| `test_pvp_host_results.py` | in both layouts research from a despawned site, an event and a story arc, and the items of a random production, are on the other machine at once, without a repair; only the X-COM player gets the arc's article; the hours of X-COM's transfers count down on both machines alike |
+| `test_pvp_host_aliens_landing.py` | the host plays the aliens: the X-COM player's landings and final mission |
+| `test_pvp_battle_target.py` | the host plays the aliens: a battle keeps its mission site as its target |
+| `test_pvp_host_aliens_battle_end.py` | the host plays the aliens: craft deployment, pre-battle screens, debriefing and storage screen |
+| `test_pvp_host_aliens_after_battle.py` | the host plays the aliens: X-COM's after-battle screens open for the X-COM player only |
+| `test_pvp_host_aliens_battle_saves.py` | the host plays the aliens: a mid-battle save resumes in the battle |
+| `test_resume_battle_targets.py` | the host plays the aliens: a resumed battle finds its alien base or landed UFO again |
+| `test_pvp_host_aliens_battle_rejoin.py` | the host plays the aliens: a drop and rejoin in a battle, and the final mission's second part |
+| `test_ironman_host_aliens_battle.py` | the host plays the aliens: an ironman host keeps its ironman rules in a battle |
+| `test_pvp_host_aliens_rosigma.py` | the host plays the aliens with ROSIGMA: the month-zero Strategy Selection window (local-only) |
 
 #### Shared / replicated JOINT dogfights
 

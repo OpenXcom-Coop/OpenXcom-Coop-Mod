@@ -25,6 +25,7 @@
 #include "../BattleAuthority.h"
 // coop: handleUdpRemotePeerLost() records a fresh battle start before its reset.
 #include "../CoopHandshake.h"
+#include "../CoopDelta.h" // coopTestHoldHostThreadWait()
 
 #include <array>
 #include <atomic>
@@ -1220,6 +1221,7 @@ void hostListedViaRendezvousAsync(const std::string& roomName,
                                   RendezvousBoolCallback callback)
 {
     std::thread([roomName, roomPassword, playerName, region, modHash, listed, isCampaign, localUdpPort, callback]() mutable {
+        coopTestHoldHostThreadWait();
         const bool ok = hostListedViaRendezvous(roomName,
                                                 roomPassword,
                                                 playerName,

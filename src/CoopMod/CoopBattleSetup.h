@@ -159,30 +159,28 @@ void coopStampSpawnedUnitSeat(BattleUnit* unit);
  * `if (coopLanding)` block placed immediately BEFORE vanilla `bgen.run()` -
  * the same stamp-then-generate order Cydonia and both base-defense arms use
  * (a merged/seated guest must be on the craft at generation time to be
- * deployed at all). Runs for SHARED and SEPARATE alike: in SHARED it is the
- * whole fix; in SEPARATE the host's own soldiers are owner 999/0 -> a
- * seat-0 no-op, while a guest merged onto the craft by
- * coopMergeGuestContributions() just above this call carries the client's own
- * seat in ownerPlayerId already, so this reasserts (not assigns) its coop
- * seat. Body lives in CoopState.cpp, beside assignSeatsAndFactions().
+ * deployed at all). Runs for SHARED and SEPARATE alike: both players'
+ * soldiers are in the one world, and ownerPlayerId names each one's seat
+ * (999/0 -> seat 0, the host). Body lives in CoopState.cpp, beside
+ * assignSeatsAndFactions().
  */
 void coopStampCraftSeats(Craft* craft);
 
 /**
- * The SEPARATE two-world merge, with generation kept SYNCHRONOUS - the legacy
- * trigger chain (CoopState(88)/"sendCraft"/CoopState::loadWorld(111)) is not
- * reached on the craft-landing path. This is its
- * replacement: for every seat whose latest stored `battle_roster_contrib`
+ * Merges onto @a craft the soldiers a client keeps in a world of its own. No
+ * campaign has such a client: every campaign is one world that already holds
+ * both players' soldiers, and connectionTCP::sendGuestRosterContrib() sends
+ * nothing there, so this is a no-op in every campaign.
+ * For every seat whose latest stored `battle_roster_contrib`
  * (BattleWire.h; connectionTCP::sendGuestRosterContrib() sender,
  * connectionTCP.cpp's onTCPMessage() "battle_roster_contrib" handler +
  * per-seat store) names THIS craft (craft id + type), materialise each not
  * already present (by name + ownerPlayerId - no
  * coopOriginId field exists on Soldier, so that pair is the only key
- * available) exactly as the legacy loadWorld(111) merge did: `new Soldier` +
+ * available): `new Soldier` +
  * `load(yaml)`, `setId(lastId + 1)`, `setCoop(seat)`,
  * `setOwnerPlayerId(seat)`, `setCoopBase(-1)` (a merged COPY - the post-battle cleanup deletes
- * it post-battle, matching legacy: the durable original lives on in the
- * client's world), push onto @a craft's base's roster,
+ * it), push onto @a craft's base's roster,
  * `setCraftAndMoveEquipment(craft, base, monthsPassed == -1)` space
  * permitting (on the craft BEFORE generation, or vanilla's generator
  * never deploys it).
@@ -192,9 +190,7 @@ void coopStampCraftSeats(Craft* craft);
  * freshly-merged guest's ownerPlayerId is what the stamp then reads).
  * HOST-ONLY (a client never generates - the same reasoning
  * coopStampCraftSeats() itself documents); a no-op when nothing was ever
- * contributed for this craft (every classic/SHARED/skirmish call, and any
- * SEPARATE landing with no SEPARATE guest waiting). Body lives in
- * CoopState.cpp.
+ * contributed for this craft. Body lives in CoopState.cpp.
  */
 void coopMergeGuestContributions(Game* game, Craft* craft);
 
@@ -236,9 +232,9 @@ void coopDropMergedGuestVehicles(Game* game);
 
 /**
  * DebriefingState's tank credit, on the HOST of a co-op session - true for a SEPARATE
- * partner's tank (BattleUnit::getCoopGuestTank() not empty) that vanilla is about to recover: it is marked survived for
- * the debrief payload's guestTanks rows and the caller skips vanilla's store credit (the tank and its ammo), because
- * the tank goes home to the partner's world. False for every other unit (vanilla credits it). Body in connectionTCP.cpp.
+ * partner's tank (BattleUnit::getCoopGuestTank() not empty) that vanilla is about to recover: the caller skips
+ * vanilla's store credit (the tank and its ammo), because the tank is the partner's, not the host's. False for every
+ * other unit (vanilla credits it). Body in connectionTCP.cpp.
  */
 bool coopGuestTankRecovered(BattleUnit* unit);
 

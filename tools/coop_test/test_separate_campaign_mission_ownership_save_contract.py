@@ -31,10 +31,10 @@ def main():
     tcp = (ROOT / "src/CoopMod/connectionTCP.cpp").read_text(encoding="utf-8")
     assert 'ju["ownerPlayerName"] = ufo->getMission()->getOwnerPlayerName()' in geo
     assert 'jm["ownerPlayerName"] = site->getOwnerPlayerName()' in geo
-    assert 'root["alienbases"][alienbase_index]["ownerPlayerName"] = alien_base->getOwnerPlayerName()' in geo
+    assert 'ja["ownerPlayerName"] = ab->getOwnerPlayerName()' in geo
     assert 'mission->setOwnerPlayerName(ju.get("ownerPlayerName", "").asString())' in tcp
     assert 'site->setOwnerPlayerName(jm.get("ownerPlayerName", "").asString())' in tcp
-    assert 'alienBase->setOwnerPlayerName(ownerPlayerName)' in tcp
+    assert 'ab->setOwnerPlayerName(ja.get("ownerPlayerName", "").asString())' in tcp
     print("PASS Separate mission ownership survives saves and reaches sites and alien bases")
 
 

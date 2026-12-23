@@ -1,13 +1,13 @@
 """PvP campaign: the X-COM player's later bases survive a drop, the month end and the host's save.
 
-In a PvP campaign the X-COM player builds more bases after the first. A base built
-on the client (host = alien, gamemode 3) lives in the client's own world; the host
-keeps a copy of that world, serves it to the client when the client rejoins after a
-drop, and embeds it in the host's save. A second base must be in that copy, or a
-rejoin or a SAVE & QUIT after a drop brings the X-COM world back without it.
+In a PvP campaign the X-COM player builds more bases after the first. The campaign is
+one world on the host's machine, whichever side the host plays: a base the X-COM client
+builds lives in the host's world, and the client holds a replica of that world. A second
+base must survive, or a rejoin or a SAVE & QUIT after a drop brings the X-COM world back
+without it.
 
 Each leg checks both machines after every step: the X-COM machine lists the bases
-as its own, the alien machine shows each one once as the partner's base.
+as its own, the alien machine holds each one once as the partner's base.
 
 gm3 (host alien, client X-COM):
   build SecondBase -> client crashes and rejoins -> month end ->
@@ -55,12 +55,13 @@ def to_geoscape(gc, what):
 
 
 def base_names(gc):
-    """(own, partner) base names on this machine: real bases and the partner's bases shown on the globe."""
+    """(own, partner) base names on this machine: its own bases, and the partner's bases (coopBase; coopIcon, a display
+    copy, would count as the partner's too)."""
     own, partner = [], []
     for b in gc.ok({"cmd": "geo_state"}).get("bases", []):
-        if b.get("coopIcon"):
+        if b.get("coopIcon") or b.get("coopBase"):
             partner.append(b.get("name"))
-        elif not b.get("coopBase"):
+        else:
             own.append(b.get("name"))
     return own, partner
 
@@ -98,22 +99,19 @@ class Leg:
             print(f"PASS {self.tag} {step}: X-COM owns {own}, alien shows {shown}", flush=True)
 
     def wait_shown(self, step):
-        """The partner's globe learns a new base from the builder's marker: wait for it before checking."""
+        """A new base is made in the host's world and reaches the client a moment later, whichever of them built it:
+        wait until both machines list it before checking."""
+        def listed():
+            own, shown = base_names(self.xcom)[0], base_names(self.alien)[1]
+            return all(n in own and n in shown for n in self.expected) or None
         try:
-            self.alien.wait_for(f"{self.tag} {step}: alien machine shows the new base",
-                                lambda: all(n in base_names(self.alien)[1] for n in self.expected) or None,
-                                timeout=10, interval=0.1)
+            self.host.wait_for(f"{self.tag} {step}: both machines list every base", listed, timeout=10, interval=0.1)
         except TimeoutError:
             pass  # check() reports what is missing
         self.check(step)
 
-    def host_copy(self):
-        """Hash of the host's copy of the client's world."""
-        return self.host.ok({"cmd": "coop_file_info", "role": "host_copy_of_client"}).get("fnv1a64")
-
     def build(self, base):
         name, lon, lat = base
-        copy_before = None if self.xcom_is_host else self.host_copy()
         self.xcom.ok({"cmd": "set_funds", "value": 50000000})
         r = self.xcom.cmd({"cmd": "build_new_base", "lon": lon, "lat": lat, "name": name})
         if not r.get("ok"):
@@ -121,16 +119,6 @@ class Leg:
         to_geoscape(self.xcom, f"{self.tag}: X-COM machine back on the geoscape after building {name}")
         self.expected.append(name)
         self.wait_shown(f"after building {name}")
-        if copy_before is not None:
-            # The client crashes next. A world still on the wire when the client dies is lost under any rules, so give
-            # one that was sent time to land; a copy that never changes is what the checks after the crash report.
-            try:
-                self.host.wait_for(f"{self.tag}: host copy of the client world after building {name}",
-                                   lambda: self.host_copy() != copy_before or None, timeout=10, interval=0.05)
-                print(f"    {self.tag}: the host's copy of the client world changed after building {name}", flush=True)
-            except TimeoutError:
-                print(f"    {self.tag}: the host's copy of the client world did not change after building {name}",
-                      flush=True)
 
     def crash_client(self):
         """The client process dies (a crash or a lost connection); the host raises its waiting dialog."""

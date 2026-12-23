@@ -158,7 +158,7 @@ private:
  * coop: keeps the player's report form on top while co-op code closes the window under it.
  *
  * The player can open the form over any screen, a co-op dialog included. Some co-op messages close a dialog only when
- * it is the top screen ("Saving...", "Connecting...", a hold, the wait for the second player), some close the popups
+ * it is the top screen ("Connecting...", a hold, the wait for the second player), some close the popups
  * that hold a deleted base or craft, and some dialogs close the screen under them as they are built. With the form on
  * top, those would leave the dialog up or close the form in its place. The form and the dialogs it opened over itself
  * (the CLEAR question, a message, a send's progress) count as one block. A lift closes that block when it is on top and

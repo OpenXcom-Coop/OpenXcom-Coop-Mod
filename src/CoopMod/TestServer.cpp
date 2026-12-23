@@ -110,6 +110,7 @@
 #include "../Battlescape/Camera.h"
 #include "../Battlescape/Explosion.h" // display_rules constants HIT_FRAMES
 #include "../Battlescape/WarningMessage.h" // inventory_view lineText / lineVisible
+#include "../Interface/Bar.h" // (test-only): battle_script_values
 #include "../Interface/Cursor.h" // (test-only): battle_state cursorVisible
 #include "../Interface/FpsCounter.h" // (test-only): cursor_colours
 #include "../Engine/Palette.h" // (test-only): cursor_colours
@@ -260,6 +261,9 @@
 #include "../Mod/Armor.h"
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopSide.h"
+#include "CoopAlienView.h"
+#include "../Basescape/TechTreeViewerState.h" // alien_screens: what the tech tree marks as available
 #include "CoopState.h"
 // The battle-lane introspection surface below needs the real APIs it reports on.
 #include "BattleAuthority.h"
@@ -284,6 +288,7 @@
 #include "../Interface/DisableableComboBox.h"
 #include "../Interface/Text.h"
 #include "../Interface/TextList.h" // the debrief_state probe reads the DebriefingState lists
+#include "../Geoscape/BaseDefenseState.h" // the base_defense_view probe
 #include "../Interface/TextButton.h"
 #include "../Menu/OptionsAdvancedState.h" // the `advanced` view of synced_options_state
 #include "../Interface/BattlescapeButton.h" // map_tile_click_pos special-action buttons
@@ -1835,9 +1840,11 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	{
 		// Debug hook: force the desync repair without waiting for a
 		// checksum mismatch. On a REPLICA it sends shared_resync_request past the
-		// throttle; on the HOST it pushes the authoritative world down the same
-		// lane the request would have triggered.
-		if (!coop->isSharedCampaign())
+		// throttle (a Separate campaign's replica sends its own separate_resync_request);
+		// on the HOST it pushes the authoritative world down the same
+		// lane the request would have triggered (SHARED only).
+		const bool separateReplica = coop->isSeparateCampaign() && !connectionTCP::getServerOwner();
+		if (!coop->isSharedCampaign() && !separateReplica)
 			resp["error"] = "not a SHARED campaign";
 		else if (connectionTCP::getServerOwner())
 		{
@@ -3869,7 +3876,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		}
 		else
 		{
-			coop->coopPvpSaveWorld(file); // coop: the save funnel (a borrowed gm3 battle writes the alien host's own world as the body)
+			_game->getSavedGame()->save(file, _game->getMod());
 			resp["ok"] = true;
 		}
 	}
@@ -4266,10 +4273,6 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	}
 	else if (cmd == "pvp_world_state")
 	{
-		const std::string player = req.get("player",
-			_game->getCoopMod()->getCurrentClientName()).asString();
-		resp["player"] = player;
-		resp["present"] = connectionTCP::hasPvpClientWorld(player);
 		resp["saveID"] = Json::Value::Int64(connectionTCP::saveID);
 		{
 			std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
@@ -4460,7 +4463,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			Options::EnableResearchSync = enabled;
 			_game->getCoopMod()->_enable_research_sync = enabled;
 			_game->getCoopMod()->waitedResearch.clear();
-			if (_game->getSavedGame() && _game->getCoopMod()->isSeparateCampaign())
+			if (_game->getSavedGame() && _game->getCoopMod()->isSeparateEconomy())
 				_game->getSavedGame()->setSeparateResearchSharingEnabled(enabled, _game->getMod());
 			resp["value"] = enabled;
 			resp["ok"] = true;
@@ -4584,12 +4587,6 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 					int id = std::atoi(dest.c_str() + 4);
 					for (auto* u : *sg->getUfos())
 						if (u->getId() == id) { craft->setDestination(u); break; }
-				}
-				else if (dest.rfind("ufoCoop:", 0) == 0) // coop (TEST-ONLY): a coop mirror UFO by its coop id (a mirror's Target id is 0)
-				{
-					int coopId = std::atoi(dest.c_str() + 8);
-					for (auto* u : *sg->getUfos())
-						if (u->getCoop() && u->getCoopUfoId() == coopId) { craft->setDestination(u); break; }
 				}
 				else if (dest.rfind("alienBaseCoop:", 0) == 0) // coop (TEST-ONLY): a coop mirror alien base by its coop id
 				{
@@ -5489,7 +5486,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		SavedGame* sg = _game->getSavedGame();
 		const std::string owner = req.get("owner", "").asString();
 		const bool victory = req.get("victory", false).asBool();
-		if (!sg || !_game->getCoopMod()->isSeparateCampaign())
+		if (!sg || !_game->getCoopMod()->isSeparateEconomy())
 			resp["error"] = "no Separate campaign";
 		else
 		{
@@ -5548,7 +5545,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	{
 		SavedGame* sg = _game->getSavedGame();
 		const std::string playerName = req.get("player", "").asString();
-		if (!sg || !_game->getCoopMod()->isSeparateCampaign())
+		if (!sg || !_game->getCoopMod()->isSeparateEconomy())
 			resp["error"] = "no Separate campaign";
 		else if (std::find(sg->getCoopPlayers().begin(), sg->getCoopPlayers().end(), playerName)
 			== sg->getCoopPlayers().end())
@@ -5612,7 +5609,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	else if (cmd == "separate_profile_roundtrip")
 	{
 		SavedGame* sg = _game->getSavedGame();
-		if (!sg || !_game->getCoopMod()->isSeparateCampaign())
+		if (!sg || !_game->getCoopMod()->isSeparateEconomy())
 			resp["error"] = "no Separate campaign";
 		else
 		{
@@ -5680,7 +5677,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		const std::string research = req.get("research", "").asString();
 		const std::string player = req.get("player", "").asString();
 		const std::string baseName = req.get("base", "").asString();
-		if (!sg || !_game->getCoopMod()->isSeparateCampaign())
+		if (!sg || !_game->getCoopMod()->isSeparateEconomy())
 			resp["error"] = "no Separate campaign";
 		else if (research.empty())
 			resp["error"] = "research is required";
@@ -5726,7 +5723,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 					research = entry.second;
 					break;
 				}
-		if (!sg || !_game->getCoopMod()->isSeparateCampaign())
+		if (!sg || !_game->getCoopMod()->isSeparateEconomy())
 			resp["error"] = "no Separate campaign";
 		else if (!base)
 			resp["error"] = "base not found";
@@ -9003,6 +9000,10 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
+	if (executeBattleScriptValues(cmd, req, resp))
+		return true;
+	if (executeBattleEvents(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -9690,11 +9691,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base" | "save"} (default
+			// coop: {on: true, scope: "blob" | "base"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
 			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "save" ? 2 : scope == "upload" ? 3 : 0);
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
 			if (!on && cleared > 0)
 			{
@@ -12998,18 +12999,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// (has_coop_file reports presence only.) TEST INTROSPECTION
 		// ONLY - read-only. One in-memory coop blob in the map hasCoopFile() reads (the host's map on the host, the
-		// client's on a client): {key}, or {role} "own_world" = pvpClientWorldKey(getHostName()) (a client's own-world blob)
-		// or "host_copy_of_client" = pvpHostWorldKey(getCurrentClientName()) (the host's copy of the client's world).
+		// client's on a client): {key}.
 		// Response {ok, key, present, bytes, fnv1a64 (16 hex digits of the blob's FNV-1a 64 hash; "" when absent)}.
-		connectionTCP* coopFI = _game->getCoopMod();
 		std::string key = req.get("key", "").asString();
-		const std::string role = req.get("role", "").asString();
-		if (key.empty() && role == "own_world")
-			key = connectionTCP::pvpClientWorldKey(coopFI->getHostName());
-		else if (key.empty() && role == "host_copy_of_client")
-			key = connectionTCP::pvpHostWorldKey(coopFI->getCurrentClientName());
 		if (key.empty())
-			resp["error"] = "coop_file_info: give key or role (own_world | host_copy_of_client)";
+			resp["error"] = "coop_file_info: give key";
 		else
 		{
 			bool present = false;
@@ -13961,12 +13955,115 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 }
 
 /**
+ * battle_script_values, read-only: the battle values that only mod scripts change during a battle, as this machine holds
+ * them. Same C1061 reason as the dispatchers above.
+ *  units  id -> stats (the 12 maximum stats in UnitStats field order), moveType, moveCost (base, fly, climb, normal, each
+ *         as time then energy), armorMax (per side), noIndicators.
+ *  items  id -> type, invCost (the inventory move cost percent as the item's saved record holds it; a record without one
+ *         means the item type's own percent).
+ *  battle alienItemLevel, reinfItemLevel.
+ *  bars   the bars of the top screen in the order they were added to it, each as [maximum, value]. The battle screen's are
+ *         time units, energy, health, morale and mana.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeBattleScriptValues(const std::string& cmd, const Json::Value& /*req*/, Json::Value& resp)
+{
+	if (cmd != "battle_script_values")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	if (!battle)
+	{
+		resp["error"] = "no battle";
+		return true;
+	}
+	Json::Value units(Json::objectValue);
+	for (const BattleUnit* unit : *battle->getUnits())
+	{
+		Json::Value u(Json::objectValue);
+		Json::Value stats(Json::arrayValue);
+		const UnitStats* base = unit->getBaseStats();
+		UnitStats::fieldLoop([&](UnitStats::Ptr stat) { stats.append((int)(base->*stat)); });
+		u["stats"] = stats;
+		u["moveType"] = (int)unit->getMovementType();
+		Json::Value moveCost(Json::arrayValue);
+		for (const ArmorMoveCost& cost : { unit->getMoveCostBase(), unit->getMoveCostBaseFly(), unit->getMoveCostBaseClimb(),
+			unit->getMoveCostBaseNormal() })
+		{
+			moveCost.append(cost.TimePercent);
+			moveCost.append(cost.EnergyPercent);
+		}
+		u["moveCost"] = moveCost;
+		Json::Value armorMax(Json::arrayValue);
+		for (int side = 0; side < (int)SIDE_MAX; ++side)
+			armorMax.append(unit->getMaxArmor((UnitSide)side));
+		u["armorMax"] = armorMax;
+		u["noIndicators"] = !unit->indicatorsAreEnabled();
+		units[std::to_string(unit->getId())] = u;
+	}
+	resp["units"] = units;
+
+	Json::Value items(Json::objectValue);
+	for (const BattleItem* item : *battle->getItems())
+	{
+		YAML::YamlRootNodeWriter writer;
+		item->save(writer.toBase(), _game->getMod()->getScriptGlobal());
+		YAML::YamlRootNodeReader record(writer.emit(), "battle_script_values");
+		Json::Value i(Json::objectValue);
+		i["type"] = item->getRules()->getType();
+		i["invCost"] = record["inventoryMoveCost"]["basePercent"].readVal(item->getRules()->getInventoryMoveCostPercent());
+		items[std::to_string(item->getId())] = i;
+	}
+	resp["items"] = items;
+
+	resp["battle"]["alienItemLevel"] = battle->getAlienItemLevel();
+	resp["battle"]["reinfItemLevel"] = battle->getReinforcementsItemLevel();
+
+	Json::Value bars(Json::arrayValue);
+	const std::list<State*>& states = _game->getStates();
+	if (!states.empty())
+	{
+		for (Surface* surface : states.back()->getSurfaces())
+		{
+			if (const Bar* bar = dynamic_cast<Bar*>(surface))
+			{
+				Json::Value b(Json::arrayValue);
+				b.append(bar->getMax());
+				b.append(bar->getValue());
+				bars.append(b);
+			}
+		}
+	}
+	resp["bars"] = bars;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Battle event queue hook, its own dispatcher for the same C1061 reason as the others.
+ * hold_battle_events {on: true[, after_ending_ms: 0]} on the client keeps every battle event queued until {on: false}, or
+ * until the campaign's ending has been on this machine for after_ending_ms (0 = the pass that brought the ending).
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "hold_battle_events")
+		return false;
+	coopTestHoldBattleEventsArm(req.get("on", false).asBool(), req.get("after_ending_ms", 0).asInt());
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * Join-check test hooks (server browser rows, the incompatible-mods screen, the
  * reported build version and mod list), a further sub-dispatcher for the same
  * C1061 reason as the others. Returns true if @a cmd was one of ours.
  */
 bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	// the side probes ride this dispatcher so execute()'s own chain does not grow
+	if (executeSides15(cmd, req, resp))
+		return true;
 	connectionTCP* coop = _game->getCoopMod();
 	if (cmd == "server_list_rows")
 	{
@@ -14152,6 +14249,13 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			resp["ok"] = true;
 		}
 	}
+	else if (cmd == "hold_host_thread")
+	{
+		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
+		// START HOST opens is then built before that thread has done anything.
+		coopTestHoldHostThreadArm(req.get("on", false).asBool());
+		resp["ok"] = true;
+	}
 	else if (cmd == "set_reported_identity")
 	{
 		// Replace the build version and/or mod list this game reports when it hosts or
@@ -14191,6 +14295,542 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		return false;
 	}
 	return true;
+}
+
+/**
+ * PvP side probes. coop_sides is a pure read. Same C1061 reason as the dispatchers above. Returns true if @a cmd
+ * was one of ours.
+ */
+bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (executeBaseDefense20(cmd, req, resp))
+		return true;
+	if (executeHostAliensBattle19(cmd, req, resp))
+		return true;
+	if (executeAlienScreens17(cmd, req, resp))
+		return true;
+	if (executeAlienGlobe16(cmd, req, resp))
+		return true;
+	if (executePvpWorld16(cmd, req, resp))
+		return true;
+	if (cmd == "coop_sides")
+	{
+		connectionTCP* coop = _game->getCoopMod();
+		SavedGame* save = _game->getSavedGame();
+		const int mode = CoopSide::gamemode(save);
+		resp["ok"] = true;
+		resp["gamemode"] = mode;
+		resp["sessionGamemode"] = connectionTCP::getCoopGamemode();
+		resp["worldGamemode"] = save ? save->getWorldGamemode() : 0;
+		resp["pvp"] = CoopSide::isPvpMode(mode);
+		resp["hostPlaysAliens"] = CoopSide::hostPlaysAliens(mode);
+		resp["playsAliens"] = CoopSide::thisMachinePlaysAliens(save);
+		resp["peerPlaysAliens"] = CoopSide::peerPlaysAliens(save);
+		resp["oneWorld"] = CoopSide::pvpOneWorld(save);
+		resp["separateCampaign"] = coop->isSeparateCampaign();
+		resp["separateEconomy"] = coop->isSeparateEconomy();
+		resp["separateSingleWorld"] = save != nullptr && save->isSeparateSingleWorld();
+		Json::Value seats(Json::arrayValue);
+		if (save)
+		{
+			for (const std::string& name : save->getCoopPlayers())
+			{
+				Json::Value row;
+				row["name"] = name;
+				row["playsAliens"] = CoopSide::playerPlaysAliens(save, name);
+				seats.append(row);
+			}
+		}
+		resp["seats"] = seats;
+		return true;
+	}
+	return false;
+}
+
+
+/**
+ * The alien player's Geoscape in a PvP campaign. globe_view is a pure read of what this machine's globe draws
+ * and of the open UFO or intercept window. The others are TEST-ONLY inputs: alien_view shows this machine's
+ * Geoscape as the alien player sees it (any campaign) and sets each rule's switch; xcom_base_found sets an
+ * X-COM base's retaliation-target flag as a UFO that finds the base does; place_craft parks an X-COM craft in
+ * flight at a point; xcom_detect_ufo is the outcome of X-COM's radar detecting a UFO on the machine that runs
+ * the world (the flag and the window, as GeoscapeState::ufoDetection does). Same C1061 reason as above.
+ * Returns true if @a cmd was one of ours.
+ */
+bool TestServer::executeAlienGlobe16(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	SavedGame* save = _game->getSavedGame();
+	if (cmd == "globe_view")
+	{
+		GeoscapeState* geo = findState<GeoscapeState>(_game);
+		if (!save || !geo)
+		{
+			resp["error"] = "no geoscape";
+			return true;
+		}
+		Globe* globe = geo->getGlobe();
+		resp["alienView"] = CoopAlienView::active(save);
+		resp["forced"] = CoopAlienView::forced();
+		resp["ruleAlienActivity"] = CoopAlienView::rule(CoopAlienView::ALIEN_ACTIVITY);
+		resp["ruleXcomSightings"] = CoopAlienView::rule(CoopAlienView::XCOM_SIGHTINGS);
+		resp["ruleAlienBases"] = CoopAlienView::rule(CoopAlienView::ALIEN_BASES);
+		Json::Value ufos(Json::arrayValue);
+		for (Ufo* u : *save->getUfos())
+		{
+			Json::Value j;
+			j["id"] = u->getId();
+			j["uniqueId"] = u->getUniqueId();
+			j["type"] = u->getRules()->getType();
+			j["lon"] = u->getLongitude();
+			j["lat"] = u->getLatitude();
+			j["status"] = (int)u->getStatus();
+			j["detected"] = u->getDetected();
+			j["hyperDetected"] = u->getHyperDetected();
+			j["radarRange"] = u->getCraftStats().radarRange;
+			j["drawn"] = u->getStatus() != Ufo::IGNORE_ME && globe->markerFor(u) != -1;
+			j["details"] = CoopAlienView::showsUfoDetails(save, u);
+			ufos.append(j);
+		}
+		resp["ufos"] = ufos;
+		Json::Value sites(Json::arrayValue);
+		for (MissionSite* s : *save->getMissionSites())
+		{
+			Json::Value j;
+			j["id"] = s->getId();
+			j["lon"] = s->getLongitude();
+			j["lat"] = s->getLatitude();
+			j["detected"] = s->getDetected();
+			j["drawn"] = globe->markerFor(s) != -1;
+			sites.append(j);
+		}
+		resp["sites"] = sites;
+		Json::Value alienBases(Json::arrayValue);
+		for (AlienBase* ab : *save->getAlienBases())
+		{
+			Json::Value j;
+			j["id"] = ab->getId();
+			j["lon"] = ab->getLongitude();
+			j["lat"] = ab->getLatitude();
+			j["discovered"] = ab->isDiscovered();
+			j["detectionRange"] = ab->getDeployment()->getBaseDetectionRange();
+			j["drawn"] = globe->markerFor(ab) != -1;
+			alienBases.append(j);
+		}
+		resp["alienBases"] = alienBases;
+		Json::Value bases(Json::arrayValue);
+		Json::Value crafts(Json::arrayValue);
+		for (Base* b : *save->getBases())
+		{
+			Json::Value j;
+			j["name"] = b->getName();
+			j["owner"] = b->getOwnerPlayerName();
+			j["lon"] = b->getLongitude();
+			j["lat"] = b->getLatitude();
+			j["retaliationTarget"] = b->getRetaliationTarget();
+			j["drawn"] = globe->markerFor(b) != -1;
+			bases.append(j);
+			for (Craft* c : *b->getCrafts())
+			{
+				Json::Value k;
+				k["id"] = c->getId();
+				k["type"] = c->getRules()->getType();
+				k["base"] = b->getName();
+				k["status"] = c->getStatus();
+				k["lon"] = c->getLongitude();
+				k["lat"] = c->getLatitude();
+				k["drawn"] = globe->markerFor(c) != -1;
+				k["sighting"] = CoopAlienView::craftSighting(save, c);
+				k["routeDrawn"] = c->getStatus() == "STR_OUT" && c->getDestination() != nullptr && globe->isCraftFlightVisible(c);
+				crafts.append(k);
+			}
+		}
+		resp["xcomBases"] = bases;
+		resp["crafts"] = crafts;
+		Json::Value win;
+		win["state"] = "";
+		if (UfoDetectedState* ud = findState<UfoDetectedState>(_game))
+		{
+			win["state"] = "ufo";
+			win["hyperwave"] = ud->harnessHyperwave();
+			// found by pointer in this world's list; the window's pointer is never dereferenced
+			for (Ufo* u : *save->getUfos())
+			{
+				if (u != ud->coopHeldUfo())
+					continue;
+				win["ufoId"] = u->getId();
+				win["ufoUniqueId"] = u->getUniqueId();
+				win["ufoLon"] = u->getLongitude();
+				win["ufoLat"] = u->getLatitude();
+			}
+		}
+		else if (InterceptState* is = findState<InterceptState>(_game))
+		{
+			win["state"] = "intercept";
+			win["gotoBase"] = is->harnessGotoBaseVisible();
+			win["crafts"] = (int)is->harnessListedCrafts().size();
+		}
+		resp["window"] = win;
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "alien_view")
+	{
+		if (req.isMember("on"))
+			CoopAlienView::setForced(req["on"].asBool());
+		if (req.isMember("alienActivity"))
+			CoopAlienView::setRule(CoopAlienView::ALIEN_ACTIVITY, req["alienActivity"].asBool());
+		if (req.isMember("xcomSightings"))
+			CoopAlienView::setRule(CoopAlienView::XCOM_SIGHTINGS, req["xcomSightings"].asBool());
+		if (req.isMember("alienBases"))
+			CoopAlienView::setRule(CoopAlienView::ALIEN_BASES, req["alienBases"].asBool());
+		resp["forced"] = CoopAlienView::forced();
+		resp["alienView"] = CoopAlienView::active(save);
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "xcom_base_found" || cmd == "place_craft")
+	{
+		const std::string name = req.get("base", "").asString();
+		Base* base = nullptr;
+		if (save)
+			for (Base* b : *save->getBases())
+				if (b->getName() == name)
+					base = b;
+		if (!base)
+		{
+			resp["error"] = "base not found";
+			return true;
+		}
+		if (cmd == "xcom_base_found")
+		{
+			base->setRetaliationTarget(req.get("on", true).asBool());
+			resp["ok"] = true;
+			return true;
+		}
+		Craft* craft = nullptr;
+		const std::string craftType = req.get("craft_type", "").asString();
+		for (Craft* c : *base->getCrafts())
+			if (c->getId() == req.get("craft_id", -1).asInt() && (craftType.empty() || c->getRules()->getType() == craftType))
+				craft = c;
+		if (!craft)
+		{
+			resp["error"] = "craft not found";
+			return true;
+		}
+		// in flight with no destination: it holds its position, as a craft on patrol does
+		craft->setDestination(nullptr);
+		craft->setStatus("STR_OUT");
+		craft->setLongitude(req.get("lon", 0.0).asDouble());
+		craft->setLatitude(req.get("lat", 0.0).asDouble());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "xcom_detect_ufo")
+	{
+		GeoscapeState* geo = findState<GeoscapeState>(_game);
+		Ufo* ufo = nullptr;
+		if (save)
+			for (Ufo* u : *save->getUfos())
+				if (u->getUniqueId() == req.get("unique_id", -1).asInt())
+					ufo = u;
+		if (!geo || !ufo)
+		{
+			resp["error"] = "no geoscape or ufo";
+			return true;
+		}
+		ufo->setDetected(true);
+		geo->popup(new UfoDetectedState(ufo, geo, true, ufo->getHyperDetected()));
+		resp["ok"] = true;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * The alien player's information screens. alien_screens is a pure read: every Ufopaedia article this machine lists
+ * (each section as UfopaediaSelectState builds it), the starting set (articles needing no research), for each
+ * requested id whether it is listed and whether the world's research releases it, what a tech tree viewer built
+ * now marks as available (built off the stack and deleted, never shown), and the rows of the top screen's lists.
+ * Same C1061 reason as above. Returns true if @a cmd was one of ours.
+ */
+bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (executeHostAliens18(cmd, req, resp))
+		return true;
+	if (cmd != "alien_screens")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	if (!save)
+	{
+		resp["error"] = "no saved game";
+		return true;
+	}
+	Mod* mod = _game->getMod();
+	std::vector<std::string> sections;
+	int startingSet = 0;
+	for (const auto& id : mod->getUfopaediaList())
+	{
+		ArticleDefinition* a = mod->getUfopaediaArticle(id, false);
+		if (!a)
+			continue;
+		if (std::find(sections.begin(), sections.end(), a->section) == sections.end())
+			sections.push_back(a->section);
+		if (a->section != UFOPAEDIA_NOT_AVAILABLE && a->_requires.empty() && !Ufopaedia::isCommendationArticleInvisible(save, a))
+			++startingSet;
+	}
+	Json::Value listed(Json::arrayValue);
+	Json::Value perSection(Json::objectValue);
+	std::set<std::string> listedIds;
+	int needsResearch = 0;
+	for (const auto& section : sections)
+	{
+		ArticleDefinitionList data;
+		Ufopaedia::list(save, mod, section, data);
+		perSection[section] = (int)data.size();
+		for (ArticleDefinition* a : data)
+		{
+			listed.append(a->id);
+			listedIds.insert(a->id);
+			if (!a->_requires.empty())
+				++needsResearch;
+		}
+	}
+	Json::Value ids(Json::objectValue);
+	for (const auto& idV : req["ids"])
+	{
+		Json::Value e(Json::objectValue);
+		ArticleDefinition* a = mod->getUfopaediaArticle(idV.asString(), false);
+		if (!a)
+			e["error"] = "no article";
+		else
+		{
+			e["listed"] = listedIds.count(a->id) > 0;
+			e["worldReleases"] = Ufopaedia::isArticleAvailable(save, a);
+			e["section"] = a->section;
+			const std::string sectionText = _game->getLanguage()->getString(a->section);
+			e["sectionText"] = sectionText;
+			Json::Value needs(Json::arrayValue);
+			for (const RuleResearch* r : a->_requires)
+				if (r)
+					needs.append(r->getName());
+			e["requires"] = needs;
+		}
+		ids[idV.asString()] = e;
+	}
+	TechTreeViewerState* tree = new TechTreeViewerState();
+	Json::Value techTree(Json::objectValue);
+	techTree["research"] = tree->harnessResearchCount();
+	techTree["manufacture"] = tree->harnessManufactureCount();
+	techTree["facilities"] = tree->harnessFacilityCount();
+	techTree["items"] = tree->harnessItemCount();
+	techTree["crafts"] = tree->harnessCraftCount();
+	techTree["disabledByOption"] = Options::oxceDisableTechTreeViewer;
+	delete tree;
+	// the top screen's lists, first two cells of each row (FundingState: country and funding)
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	Json::Value topRows(Json::arrayValue);
+	if (top)
+	{
+		for (auto* s : top->getSurfaces())
+		{
+			auto* tl = dynamic_cast<TextList*>(s);
+			if (!tl)
+				continue;
+			for (size_t r = 0; r < tl->getTexts(); ++r)
+				topRows.append(tl->getCellText(r, 0) + "|" + tl->getCellText(r, 1));
+		}
+	}
+	resp["top"] = top ? typeid(*top).name() : "";
+	resp["topRows"] = topRows;
+	resp["alienView"] = CoopAlienView::active(save);
+	resp["articles"] = listed;
+	resp["articlesPerSection"] = perSection;
+	resp["listedNeedingResearch"] = needsResearch;
+	resp["startingSet"] = startingSet;
+	resp["ids"] = ids;
+	resp["techTree"] = techTree;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Month-zero probe (month_zero_runs): how many times this process ran month zero. executeAlienScreens17 tries it
+ * first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	(void)req;
+	if (cmd != "month_zero_runs")
+		return false;
+	resp["runs"] = GeoscapeState::harnessMonthZeroRuns();
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Battle staging where the host plays the aliens. remove_mission_site is TEST-ONLY: it erases the mission site with
+ * id <id> from this machine's world and deletes it (every craft that follows it heads home, Target::~Target). Same
+ * C1061 reason as the dispatchers above. executeSides15 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "remove_mission_site")
+		return false;
+	SavedGame* sg = _game->getSavedGame();
+	const int id = req.get("id", -1).asInt();
+	if (sg)
+	{
+		std::vector<MissionSite*>* sites = sg->getMissionSites();
+		for (auto it = sites->begin(); it != sites->end(); ++it)
+		{
+			if ((*it)->getId() != id)
+				continue;
+			MissionSite* site = *it;
+			sites->erase(it);
+			delete site;
+			resp["removed"] = id;
+			resp["ok"] = true;
+			return true;
+		}
+	}
+	resp["error"] = "no mission site id";
+	return true;
+}
+
+/**
+ * The base-defence window probe. base_defense_view is a pure read on any machine: the last BaseDefenseState on the
+ * stack ("found"; "top" when it is the top state), each of its TextButtons as caption -> visible ("buttons"), the text
+ * of each visible Text ("texts", in surface order) and the rows of its list, each row the text of its cells ("rows").
+ * Same C1061 reason as the dispatchers above. executeSides15 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeBaseDefense20(const std::string& cmd, const Json::Value& /*req*/, Json::Value& resp)
+{
+	if (cmd != "base_defense_view")
+		return false;
+	BaseDefenseState* bds = nullptr;
+	for (State* s : _game->getStates())
+	{
+		if (auto* found = dynamic_cast<BaseDefenseState*>(s))
+			bds = found;
+	}
+	resp["found"] = bds != nullptr;
+	resp["top"] = bds != nullptr && !_game->getStates().empty() && _game->getStates().back() == bds;
+	resp["ok"] = true;
+	if (!bds)
+		return true;
+	Json::Value buttons(Json::objectValue), texts(Json::arrayValue), rows(Json::arrayValue);
+	for (Surface* s : bds->getSurfaces())
+	{
+		if (!s)
+			continue;
+		if (auto* tb = dynamic_cast<TextButton*>(s))
+			buttons[tb->getText()] = tb->getVisible();
+		else if (auto* tx = dynamic_cast<Text*>(s))
+		{
+			if (tx->getVisible())
+				texts.append(tx->getText());
+		}
+		else if (auto* tl = dynamic_cast<TextList*>(s))
+		{
+			for (size_t r = 0; r < tl->getTexts(); ++r)
+			{
+				Json::Value row(Json::arrayValue);
+				for (size_t c = 0; c < tl->getCellCount(r); ++c)
+					row.append(tl->getCellText(r, c));
+				rows.append(row);
+			}
+		}
+	}
+	resp["buttons"] = buttons;
+	resp["texts"] = texts;
+	resp["rows"] = rows;
+	// The co-op fields: both players see the window, this machine chooses, the host's result
+	resp["shared"] = bds->coopShared();
+	if (bds->coopShared())
+	{
+		const BaseDefenseView& v = bds->coopView();
+		resp["chooser"] = bds->coopChooser();
+		resp["rolled"] = v.rolled;
+		resp["skipped"] = v.skipped;
+		resp["destroyed"] = v.destroyed;
+		resp["attack"] = v.attack;
+		Json::Value shots(Json::arrayValue);
+		for (const BaseDefenseShot& shot : v.shots)
+		{
+			Json::Value one(Json::arrayValue);
+			one.append(shot.result);
+			one.append(shot.shieldDown);
+			shots.append(one);
+		}
+		resp["shots"] = shots;
+	}
+	return true;
+}
+
+/**
+ * PvP one-world probes. pvp_funds_shown and pvp_bases_found are pure reads. send_peer_message is TEST-ONLY: it sends
+ * <message> (an object with a "state") to the other machine as this machine's own packet. Same C1061 reason as the
+ * dispatchers above. Returns true if @a cmd was one of ours.
+ */
+bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "pvp_funds_shown")
+	{
+		SavedGame* save = _game->getSavedGame();
+		if (!save)
+		{
+			resp["error"] = "no saved game";
+			return true;
+		}
+		resp["funds"] = Json::Value::Int64(save->getFunds());
+		resp["fundsShown"] = Json::Value::Int64(save->getFundsShown());
+		// the finance graph's balance line: the funds history and what each month is shown as
+		Json::Value history(Json::arrayValue), shown(Json::arrayValue);
+		for (size_t i = 0; i < save->getFundsList().size(); ++i)
+		{
+			history.append(Json::Value::Int64(save->getFundsList().at(i)));
+			shown.append(Json::Value::Int64(save->getFundsHistoryShown(i)));
+		}
+		resp["fundsList"] = history;
+		resp["fundsListShown"] = shown;
+		resp["alienHere"] = save->pvpOneWorldAlienHere();
+		resp["alienPeer"] = save->pvpOneWorldAlienPeer();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "send_peer_message")
+	{
+		const Json::Value& message = req["message"];
+		if (!message.isObject() || !message.isMember("state"))
+		{
+			resp["error"] = "send_peer_message needs message.state";
+			return true;
+		}
+		_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "pvp_bases_found")
+	{
+		// Pure read: each base of this machine's world and whether a UFO has found it (retaliation target).
+		SavedGame* save = _game->getSavedGame();
+		Json::Value bases(Json::arrayValue);
+		if (save)
+		{
+			for (Base* xbase : *save->getBases())
+			{
+				Json::Value row;
+				row["name"] = xbase->getName(_game->getLanguage());
+				row["coopBaseId"] = xbase->_coop_base_id;
+				row["found"] = xbase->getRetaliationTarget();
+				bases.append(row);
+			}
+		}
+		resp["bases"] = bases;
+		resp["ok"] = true;
+		return true;
+	}
+	return false;
 }
 
 /**
@@ -15385,6 +16025,8 @@ std::string TestServer::execute(const std::string& line)
 				time["minute"] = t->getMinute();
 				resp["time"] = time;
 				resp["funds"] = Json::Value::Int64(sg->getFunds());
+				// the world's own funds: funds above is what this machine's player sees
+				resp["worldFunds"] = Json::Value::Int64(sg->getFundsList().empty() ? 0 : sg->getFundsList().back());
 				// the base the geoscape BASES button opens (SavedGame::_selectedBase)
 				resp["selectedBase"] = sg->getBases()->empty() ? std::string() : sg->getSelectedBase()->getName(_game->getLanguage());
 				resp["monthsPassed"] = sg->getMonthsPassed();
@@ -15596,7 +16238,6 @@ std::string TestServer::execute(const std::string& line)
 				{
 					Json::Value jm;
 					jm["id"] = ms->getId();
-					jm["coopId"] = ms->getCoopMissionId();
 					jm["type"] = ms->getType();
 					jm["race"] = ms->getAlienRace();
 					jm["city"] = ms->getCity();
@@ -15939,16 +16580,10 @@ std::string TestServer::execute(const std::string& line)
 		{
 			// Campaign co-op battle entry (SEPARATE or
 			// SHARED alike) - the host confirms the pending coop landing.
-			// ConfirmLandingState::btnYesClick does NOT push
-			// CoopState(88)/emit "sendCraft" on this path - that legacy
-			// two-world-merge trigger chain (sendCraft -> sendMissionFile ->
-			// setClientSoldiers -> CoopState::loadWorld 111/765) is UNREACHED
-			// here (left in place as a dead legacy trigger).
-			// Instead, under its own `if (coopLanding)` block,
-			// btnYesClick merges any client-contributed SEPARATE guest onto
-			// this craft (coopMergeGuestContributions(): the
-			// client's battle_roster_contrib census, stored per seat, consumed
-			// here BEFORE generation) and stamps every seated soldier's coop
+			// The campaign's one world already holds both players' soldiers,
+			// so none is merged onto the craft here. Under its own
+			// `if (coopLanding)` block, ConfirmLandingState::btnYesClick
+			// stamps every seated soldier's coop
 			// seat from ownerPlayerId (coopStampCraftSeats()) BEFORE
 			// calling vanilla bgen.run(). This is the SEPARATE and SHARED
 			// analog of the skirmish confirm_landing path alike; it reports
@@ -17875,15 +18510,12 @@ std::string TestServer::execute(const std::string& line)
 			resp["separateWorld"] = _game->getSavedGame() != nullptr
 				&& _game->getSavedGame()->isSeparateCoopCampaign();
 			resp["factionFinale"] = coop->factionFinaleStateForTest();
-			resp["pendingHostSaveName"] = connectionTCP::session.pendingHostSaveName;
 			resp["rxBufferBytes"] = (Json::UInt64)mapData.size(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
 			resp["readyCoopBattle"] = coop->ready_coop_battle;
 			resp["isLoadProgress"] = coop->_isLoadProgress;
 			resp["shared"] = coop->isSharedCampaign();
-			resp["noBases"] = connectionTCP::no_bases; // coop: this machine's PvP alien-side flag, a pure read
-			resp["pvpBorrow"] = connectionTCP::coopPvpBorrowRecord(); // coop: the gm3 hand-off / borrowed-world record, a pure read
 			resp["gamemode"] = connectionTCP::getCoopGamemode();
 			{
 				CoopState* top = findState<CoopState>(_game);

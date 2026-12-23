@@ -19,7 +19,7 @@ def main():
     assert "newUnit->setCoopSeat((CoopSeat)seat)" in spawn
 
     saved = read("src/Savegame/SavedBattleGame.cpp")
-    assert "savedGame->isSeparateCoopCampaign()" in saved
+    assert "savedGame->isSeparateSingleWorld()" in saved
     assert "savedGame->getCoopPlayers()" in saved
     assert "unit->isSummonedPlayerUnit()" in saved
     assert "!unit->getPreviousOwner()" in saved

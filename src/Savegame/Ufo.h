@@ -133,8 +133,6 @@ public:
 	bool getDetected() const;
 	/// Sets the UFO's detection status.
 	void setDetected(bool detected);
-	void setDetectedCoop(bool detected);
-	int DetectedCoopPrevious = -1;
 	/// Gets the UFO's seconds left on the ground.
 	size_t getSecondsRemaining() const;
 	/// Sets the UFO's seconds left on the ground.
@@ -266,8 +264,6 @@ public:
 	void setCoop(bool state);
 	int _coop_ufo_id = 0;
 	bool _playerShotDownUfo = false;
-	int lastPlayerUfoDamage = 0;
-	int originalCoopSpeed = 0;
 };
 
 }

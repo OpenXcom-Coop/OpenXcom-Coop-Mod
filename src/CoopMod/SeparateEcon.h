@@ -19,6 +19,8 @@ class RuleResearch;
 class AlienDeployment;
 class Target;
 struct GeoscapeEventDisplay;
+class BaseDefenseState;
+struct BaseDefenseView;
 
 /** Host-authoritative protocol for the schema-3 SEPARATE campaign.
  *
@@ -219,7 +221,8 @@ bool allowsFactionScript(Game* game, const std::string& ownerPlayerName);
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj);
 /// Store a local player's Ufopaedia mark and persist client changes on the host.
 void setUfopediaRuleStatus(Game* game, const std::string& rule, int status);
-void submitLocalCmd(Game* game, const std::string& cmd, int baseId,
+/// Sends a command to the host (the host queues its own); returns its sequence number, 0 when nothing was sent.
+int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
 	const Json::Value& payload);
 int baseIndex(Game* game, const Base* base);
 /// True when a craft belongs to the player using this local game instance.
@@ -243,6 +246,9 @@ std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<
 /// Whether this local seat owns a base-scoped notification (production,
 /// construction, and owner-less legacy arrivals).
 bool showBaseNotification(Game* game, const Base* base);
+/// False on the machine of a PvP campaign's alien player on one world: X-COM's notices (research, production,
+/// arrivals, base and craft alerts, events, UFO lost) are not shown there. True everywhere else.
+bool showsHostNotices(Game* game);
 /// Consume a Shared Research prerequisite from whichever Separate base owns it.
 bool consumeSharedResearchItem(Game* game, Base* projectBase,
 	const RuleResearch* research);
@@ -299,6 +305,38 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);
 void requestCydonia(Game* game, Craft* craft);
+/// The host plays the aliens on one world and the X-COM player's battle request (a landing or the final mission)
+/// started no battle: tells that player's machine; @a message is the reason it shows (empty: none).
+void refuseXcomBattle(Game* game, const std::string& message);
+/// Host: a PvP campaign on one world with the partner connected, where both players see the base-defence window.
+bool baseDefenseShared(Game* game);
+/// Host: @a window opened for @a ufo's attack on @a base; sends the window to the partner.
+void openBaseDefense(Game* game, BaseDefenseState* window, Base* base, Ufo* ufo);
+/// Host: the shots of the open base defence, or the X-COM player's "Let them in..."; sends them to the partner.
+void sendBaseDefenseShots(Game* game, const BaseDefenseView& view);
+/// Partner, the X-COM player: its choice in the base-defence window, Fire! (@a start) or "Let them in...".
+void baseDefenseChoice(Game* game, bool start);
+/// This machine's player pressed OK on the base-defence window; @a destroyed: the shots destroyed the UFO.
+void baseDefenseOk(Game* game, bool destroyed);
+/// A base-defence window is deleted: the open base defence no longer points to it.
+void baseDefenseWindowGone(BaseDefenseState* window);
+/// Host: both players closed the base-defence window; hands out its base and UFO once (false: nothing to start).
+bool takeBaseDefenseStart(Game* game, Base** base, Ufo** ufo);
+/// Host: the base defence started no battle; the partner's "Waiting for" box closes.
+void closePartnerWait(Game* game);
+/// Host: the partner's game was lost; an open base defence it had not closed is sent again after the rejoin.
+void baseDefensePartnerLost(Game* game);
+/// Host, at RESUME: sends an open base defence to the rejoined partner again.
+void resendBaseDefense(Game* game);
+/// The host plays the aliens on one world: starts the X-COM player's requested final mission from @a craft.
+void startXcomCydonia(Game* game, Craft* craft);
+/// The X-COM player's machine: hands over a refusal of its battle request once (true) with its reason (empty: none);
+/// its "Waiting for" box closes with it.
+bool takeXcomBattleRefusal(std::string* message);
+/// The X-COM player's machine: a new "Waiting for" box opens; an older refusal no longer applies.
+void clearXcomBattleRefusal();
+/// The X-COM player's machine: the host refused its command @a seq; a refused landing answer closes the "Waiting for" box.
+void onCommandFailed(int seq);
 /// A craft request message (requestCydonia): @a state plus the reference to
 /// @a craft that resolveCraft reads back on the receiving machine.
 Json::Value craftMessage(const char* state, Game* game, Craft* craft);

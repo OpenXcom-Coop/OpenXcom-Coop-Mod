@@ -158,6 +158,9 @@
     <ClCompile Include="Savegame\Upgrade\SchemaStep2to3.cpp">
       <Filter>Savegame\Upgrade</Filter>
     </ClCompile>
+    <ClCompile Include="Savegame\Upgrade\SchemaStep3to4.cpp">
+      <Filter>Savegame\Upgrade</Filter>
+    </ClCompile>
     <ClCompile Include="Savegame\Soldier.cpp">
       <Filter>Savegame</Filter>
     </ClCompile>
@@ -1338,6 +1341,12 @@
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\SeparateEcon.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopSide.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopAlienView.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\SeparateResearchModeWarningState.cpp">
@@ -3040,6 +3049,12 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\SeparateEcon.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopSide.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopAlienView.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h">

@@ -238,6 +238,10 @@ public:
 	/// absolute raw script-value set; entries past @a values are
 	/// zeroed. Runs no script and draws no RNG.
 	void coopSetScriptValuesRaw(const std::vector<int>& values);
+	/// coop: the percent of the normal cost to move this item in an inventory (mod scripts can change it).
+	int coopGetInventoryMoveCostPercent() const { return _inventoryMoveCostPercent; }
+	/// coop: sets that percent.
+	void coopSetInventoryMoveCostPercent(int percent) { _inventoryMoveCostPercent = percent; }
 };
 
 }

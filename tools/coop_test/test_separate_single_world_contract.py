@@ -30,7 +30,6 @@ def main():
     craft_info = source("src/Basescape/CraftInfoState.cpp")
     craft = source("src/Savegame/Craft.cpp")
     cmake = source("src/CMakeLists.txt")
-    save_ui = source("src/Menu/SaveGameState.cpp")
 
     assert "bool connectionTCP::isSeparateCampaign()" in tcp
     assert "bool isSeparateCampaign();" in tcp_header
@@ -89,7 +88,7 @@ def main():
     assert "save->getBases()->size() >= 8" in econ
     assert "getBases()->size() < MiniBaseView::MAX_BASES" in basescape
     assert "SharedEcon::ownsSoldier(_game, soldier)" in craft_info
-    separate_capacity = craft.split("if (connectionTCP::isSeparateCampaignStatic())", 1)[1]
+    separate_capacity = craft.split("if (connectionTCP::isSeparateEconomyStatic())", 1)[1]
     separate_capacity = separate_capacity.split("// coop", 1)[0]
     assert "(capacity + 1) / 2" in separate_capacity
     assert "std::min(ownerAvailable, physicalAvailable)" in separate_capacity
@@ -133,7 +132,6 @@ def main():
     assert "sendInitialSeparateBaseToHost" not in source("src/Geoscape/BaseNameState.cpp")
     assert "isInitialSeparateContributionWorld()" in geo
     assert "sendInitialSeparateBaseToHost();" in geo
-    assert "!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())" in save_ui
 
     soldier = source("src/Savegame/Soldier.cpp")
     assert "base->_isForeignBase == true && base->getOwnerPlayerName().empty()" in soldier

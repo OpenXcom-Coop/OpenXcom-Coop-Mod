@@ -1,35 +1,35 @@
-"""Row gm3_rearm: a gm3 PvP campaign's Cydonia (host = the aliens, client = X-COM) whose X-COM player is lost between
-part 1 and part 2. Part 2 WAITS on the alien host in the borrowed X-COM world (part 1's results kept); after the rejoin
-and the alien host's RESUME the same part 2 is offered again and both play it.
+"""Row gm3_rearm: the final mission in a PvP campaign where the host plays the aliens and the client plays X-COM, on the
+host's one world, whose X-COM player is lost between part 1 and part 2. Part 2 WAITS on the alien host (part 1's results
+kept); after the rejoin and the alien host's RESUME the same part 2 is offered again and both play it.
 
 ONE boot (gm3, key KEY, dirs gm3_rearm_host / _client / _client2). Bring-up and staging =
 test_campaign_gm3_cydonia.py's bring_up / stage / capture_boot copied with KEY and the row id as parameters (that
-file reads its own KEY inside them): the client's open_select_destination {Skyranger, STR_SKYRANGER}, open_cydonia,
-set_seed SEED, confirm_cydonia; a miss is a setup failure (ONE CAPTURE line, every cell FAILs "boot"). Then part 1
-(entry <= ENTRY_S, the spine, hash); kill_all faction 1, client hold_battle_ready {on: true}, client END TURN + the
-host's NextTurnState closed, the window (host Handshake battleId B1 + 1, client held) <= WINDOW_S; client.kill(), W of
-host stacks at POLL; test_stage2_failed_start's rejoin() (client2, join_tcp NAME, resumeAck <= RJ, profile_ok,
-RESUME); part 2.
+file reads its own KEY inside them): SQ alone on the Skyranger, the client's open_select_destination {Skyranger,
+STR_SKYRANGER}, open_cydonia, set_seed SEED, confirm_cydonia; a miss is a setup failure (ONE CAPTURE line, every cell
+FAILs "boot"). Then part 1 (entry <= ENTRY_S, the spine, hash); kill_all faction 1, client hold_battle_ready {on: true},
+client END TURN + the host's NextTurnState closed, the window (host Handshake battleId B1 + 1, client held) <= WINDOW_S;
+client.kill(), W of host stacks at POLL; test_stage2_failed_start's rejoin() (client2, join_tcp NAME, resumeAck <= RJ,
+profile_ok, RESUME); part 2.
 
-  gm3_rearm_1 GUARD part 1 by the hand-off + the window (precondition; a failure ends the row).
-  gm3_rearm_2 FIX   PARK +1 and UNWIND +0 (without the fix: UNWIND +1, PARK 0).
-  gm3_rearm_3 FIX   the alien host waits inside part 2 in the borrowed world at W: [.., GeoscapeState, BriefingState,
-              CoopState] 62 backVisible false, has_battle true, PART2 Idle / MT2 / FP2, HOME 0, pvpBorrow active true
-              with swappedBack / borrowed == P0's, gamemode 3, noBases false, real bases == CLIENT0's (without the fix:
-              [GeoscapeState, CoopState], has_battle false, HOME 1, noBases true).
+  gm3_rearm_1 GUARD part 1 (both inBattle, the spine, MT1 on both, 0 new [coop-pvp] lines on both since the row's start)
+              + the window (precondition; a failure ends the row).
+  gm3_rearm_2 FIX   PARK +1 and UNWIND +0.
+  gm3_rearm_3 FIX   the alien host waits inside part 2 at W: [.., GeoscapeState, BriefingState, CoopState] 62
+              backVisible false, has_battle true, PART2 Idle / MT2 / FP2, gamemode 3, the host's bases == the client's.
   gm3_rearm_4 GUARD the rejoin reaches RESUME (resumeAck <= RJ, RESUME pressed, RESUMED_GUARD +0, client2 never > 30 s
               on 52).
   gm3_rearm_5 FIX   part 2 starts for both: has_battle true at RESUME; REARM +1 and OFFER +1 <= REARM_S; the spine to
               turn 1; PART2 host == client2 (Active, battleId > B1 + 1, turn 1, MT2, FP2, xcom == XCOM2); census seats;
-              borrow kept; hash EQUAL; UNWIND 0 (without the fix: "no part 2 on the host", at once).
+              hash EQUAL; UNWIND 0.
   gm3_rearm_6 GUARD desyncSeen false on host and client before the kill and on host and client2 at the end; part 1's
               hash EQUAL.
   gm3_rearm_7 GUARD CRASH 0 (no new crash file in this lane's crash folder since the row's start).
-UNWIND / PARK counted since the kill, REARM / OFFER since the RESUME press (test_stage2_failed_start's needles); HOME =
-`[coop-pvp] host: back on its own world` since the kill. PART2 = test_stage2_failed_start's part2(). P0 / FP2 / XCOM2
-/ B1 read at run time. EVIDENCE before each verdict; a failed row prints ONE CAPTURE line. ONE foreground run, no skip
-path; exit 0 only when every cell passes, else 2. Without the fix gm3_rearm_2, gm3_rearm_3 and gm3_rearm_5 fail and
-every other cell passes; with it every cell passes.
+UNWIND / PARK counted since the kill, REARM / OFFER since the RESUME press (test_stage2_failed_start's needles). PART2 =
+test_stage2_failed_start's part2(). FP2 / XCOM2 / B1 read at run time. EVIDENCE before each verdict; a failed row prints
+ONE CAPTURE line. ONE foreground run, no skip path; exit 0 only when every cell passes, else 2. A failure looks like
+this: gm3_rearm_3 FAILs with the host's stack [BriefingState, CoopState] when the final mission's start popped the
+host's Geoscape; gm3_rearm_2 / _3 / _5 FAIL with UNWIND +1 and no part 2 on the host when the lost partner unwinds part
+2 instead of keeping it waiting.
 
 Run:  python tools/coop_test/test_stage2_gm3_rearm.py
 """
@@ -47,18 +47,16 @@ import battle_end_helpers as BES  # noqa: E402
 import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_stage2_failed_start as S2F  # noqa: E402
-from test_campaign_gm3_cydonia import (stack, has, pvp, bview, census, seats_bad, attempt, crash_set,  # noqa: E402
-                                            SEED, SQUAD, ROUTE, MISSION_1, MISSION_2)
+from test_campaign_gm3_cydonia import (stack, has, bview, census, seats_bad, attempt, crash_set, aboard,  # noqa: E402
+                                            SEED, SQUAD, ROUTE, MISSION_1, MISSION_2, PVP_LINE, ABOARD_S)
 from test_stage2_failed_start import (Row, Stop, q, short, ev, log, since, dlg, part2, wait, rejoin,  # noqa: E402
                                          UNWIND, PARK, REARM, OFFER)
 
-# ----- lobby key, user-dir tag, missions, log needles -----
+# ----- lobby key, user-dir tag, missions -----
 KEY, TAG = "48607", "gm3_rearm"
 MT1, MT2 = MISSION_1, MISSION_2
-HOME = "[coop-pvp] host: back on its own world"
 GEO, BRF, COOP = "GeoscapeState", "BriefingState", "CoopState"
 # ----- bounds (s) -----
-# Measured on three boots: entry 1.61, window 5.54-5.85, resumeAck 2.24-2.25, re-arm 0.01 after RESUME.
 ENTRY_S, WINDOW_S, W, POLL, RJ, REARM_S = 60, 30, 15.0, 0.2, 60, 60
 CELLS = ["gm3_rearm_%d" % i for i in range(1, 8)]
 
@@ -78,7 +76,8 @@ def capture_boot(err, host, client, rid):
             cap[gc.name] = {"stack": stack(gc), "rc": None if gc.proc is None else gc.proc.poll(),
                             "battle": {k: bs.get(k) for k in ("inBattle", "phase", "side", "turn", "missionType")},
                             "event_state": ev(gc), "coop_dialog_info": gc.cmd({"cmd": "coop_dialog_info"}),
-                            "get_coop": gc.cmd({"cmd": "get_coop"}), "log_tail": tail}
+                            "get_coop": gc.cmd({"cmd": "get_coop"}), "coop_sides": gc.cmd({"cmd": "coop_sides"}),
+                            "log_tail": tail}
         except Exception as e:  # noqa: BLE001
             cap[gc.name] = f"probe failed: {e!r}"[:300]
     print(f"CAPTURE {rid}: (missed: {err}): {json.dumps(cap, sort_keys=True, default=str)}", flush=True)
@@ -93,22 +92,24 @@ def bring_up(host, client, bev, key, rid):
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client, rid)
     ch, cc = G3E.coop(host), G3E.coop(client)
+    sh, sc = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
     rp = G3E.probe(host)
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "realBases": G3E.real_bases(hg), "ids": rp.get("ids"),
+    host0 = {"sides": sh, "funds": hg.get("funds"), "bases": G3E.world_bases(hg), "ids": rp.get("ids"),
              "daysPassed": rp.get("daysPassed"), "monthsPassed": rp.get("monthsPassed")}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((c for c in (xb or {}).get("crafts", []) if "SKYRANGER" in c.get("type", "") and not c.get("coop")), None)
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
-    client0 = {"noBases": cc.get("noBases"), "funds": cg.get("funds"), "realBases": G3E.real_bases(cg),
+    client0 = {"sides": sc, "funds": cg.get("funds"), "bases": G3E.world_bases(cg), "base": xb and xb.get("name"),
                "sky": sky and {"type": sky.get("type"), "id": sky.get("id")}, "soldiers": sids}
     name = S2F.coop(host).get("clientName")
     bev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")], NAME=name)
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is True and cc.get("noBases") is False):
+    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and sh.get("playsAliens") is True
+            and sc.get("playsAliens") is False and sh.get("oneWorld") is True and sc.get("oneWorld") is True):
         capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} "
-                     f"(want 3), noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} "
-                     f"(want true / false)", host, client, rid)
+                     f"(want 3), coop_sides host {sh} client {sc} (want playsAliens true / false, oneWorld true on both)",
+                     host, client, rid)
     if not xb or not sky or len(sids) < SQUAD or not name:
         capture_boot(f"the client has no real base / Skyranger / {SQUAD} soldiers, or the host no client name (base "
                      f"{xb and xb.get('name')}, sky {sky}, soldiers {sids}, clientName {name!r})", host, client, rid)
@@ -119,7 +120,7 @@ def bring_up(host, client, bev, key, rid):
 def stage(host, client, client0, bev, rid):
     """test_campaign_gm3_cydonia's stage (SQ, the route, set_seed, confirm_cydonia) with the row id a parameter.
     Returns (sq, t_confirm)."""
-    sky = client0["sky"]
+    sky, base = client0["sky"], client0["base"]
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
     recs = {sid: G3E.srec(client, sid) for sid in sids}
@@ -127,18 +128,24 @@ def stage(host, client, client0, bev, rid):
     if len(sq) < SQUAD:
         capture_boot(f"fewer than {SQUAD} client base soldiers with recovery 0: "
                      f"{ {s: (recs[s].get('where'), recs[s].get('recovery')) for s in sids} }", host, client, rid)
-    asg = [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": False}) for sid in sids]
-    asg += [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "soldier_id": sid, "on": True}) for sid in sq]
+    asg = [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": base,
+                       "soldier_id": sid, "on": False}) for sid in sids]
+    asg += [client.cmd({"cmd": "craft_assign", "craft_id": sky["id"], "craft_type": sky["type"], "base": base,
+                        "soldier_id": sid, "on": True}) for sid in sq]
     if not all(r.get("ok") for r in asg):
         capture_boot(f"client craft_assign (SQ {sq}): {[r for r in asg if not r.get('ok')][:2]}", host, client, rid)
+    ok, bev["aboardS"] = BES.wait_until(lambda: aboard(host, base, sky["id"]) == sorted(sq)
+                                        and aboard(client, base, sky["id"]) == sorted(sq), ABOARD_S, 0.1)
+    if not ok:
+        capture_boot(f"SQ {sq} not alone on the Skyranger on both within {ABOARD_S} s (host {aboard(host, base, sky['id'])}, "
+                     f"client {aboard(client, base, sky['id'])})", host, client, rid)
     drained, _hit = geo.drain_popups(client)
     if (stack(client) or [None])[-1] != GEO:
         capture_boot(f"client top {stack(client)} after drain_popups {drained} (want GeoscapeState)", host, client, rid)
     osd = client.cmd({"cmd": "open_select_destination", "craft_id": sky["id"], "craft_type": "STR_SKYRANGER"})
     oc = client.cmd({"cmd": "open_cydonia", "craft_id": sky["id"]}) if osd.get("ok") else {}
     route = stack(client)
-    bev.update(SQ=sq, drained=drained, openSelectDestination=osd, openCydonia=oc, clientRoute=route,
-               pvpBefore={"host": pvp(host), "client": pvp(client)})
+    bev.update(SQ=sq, drained=drained, openSelectDestination=osd, openCydonia=oc, clientRoute=route)
     if not osd.get("ok") or not oc.get("ok") or route != ROUTE:
         capture_boot(f"the route: open_select_destination {osd}, open_cydonia {oc}, client stack {route} (want {ROUTE})", host, client, rid)
     sd = client.cmd({"cmd": "set_seed", "seed": SEED})
@@ -157,10 +164,10 @@ def part1_and_window(r, host, client, ctx, bev, tc):
     e["entry s"] = round(time.time() - tc, 2)
     sp = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok_in else (False, "no entry")
     hb, cb = bview(host), bview(client)
-    b1, hp1 = hb.get("battleId"), pvp(host)
+    b1 = hb.get("battleId")
     ctx["hash1"] = attempt(lambda: session.assert_hash_clean(host, client, full=True, what="part 1"), "EQUAL") if sp[0] \
         else (False, "not reached")
-    e.update({"spine": sp, "part 1": {"host": hb, "client": cb}, "pvpHand": hp1, "hash1": ctx["hash1"]})
+    e.update({"spine": sp, "part 1": {"host": hb, "client": cb}, "hash1": ctx["hash1"]})
     b2, ok_w = (b1 + 1 if isinstance(b1, int) else None), False
     if ok_in and sp[0]:
         a = {}
@@ -183,20 +190,20 @@ def part1_and_window(r, host, client, ctx, bev, tc):
                   "stage": {k: hs.get(k) for k in ("emitted", "fromBattleId", "toBattleId", "nextStage")},
                   "handoff": since(host, n_h, "stage hand-off - battle %s -> %s offered (stageOf)" % (b1, b2)),
                   "offer": since(host, n_h, "battle_offer sent (battleId=%s," % b2), "hostStack": stack(host)})
-    p0, pw = pvp(host), part2(host)
-    ctx.update({"B1": b1, "B2": b2, "P0": p0, "FP2": pw.get("mapFingerprint"), "XCOM2": pw.get("xcom"),
+    pw = part2(host)
+    pvp = [len(since(host, ctx["n0"][0], PVP_LINE)), len(since(client, ctx["n0"][1], PVP_LINE))]
+    ctx.update({"B1": b1, "B2": b2, "FP2": pw.get("mapFingerprint"), "XCOM2": pw.get("xcom"),
                 "desync0": [ev(host).get("desyncSeen"), ev(client).get("desyncSeen")]})
-    e.update({"P0": p0, "PART2 host at window": pw, "desync before kill": ctx["desync0"]})
-    d = lambda k: (hp1.get(k) or 0) - (bev["pvpBefore"]["host"].get(k) or 0)  # noqa: E731
+    e.update({"PART2 host at window": pw, "desync before kill": ctx["desync0"], "new [coop-pvp] lines (host, client)": pvp})
     st = e.get("stage") or {}
-    ok = (ok_in and sp[0] and all(d(k) == 1 for k in ("requests", "armed", "borrowed")) and hp1.get("kind") == "cydonia"
+    ok = (ok_in and sp[0] and pvp == [0, 0]
           and hb.get("missionType") == MT1 and cb.get("missionType") == MT1 and ok_w and (e.get("hold") or {}).get("armed") is True
           and st.get("emitted") == 1 and st.get("toBattleId") == b2 and st.get("nextStage") == MT2 and len(e["handoff"]) == 1
-          and len(e["offer"]) == 1 and e["hostStack"] == [GEO, BRF] and p0.get("active") is True)
-    r.cell("gm3_rearm_1", "GUARD", "part 1 by the hand-off (host pvpBorrow requests / armed / borrowed +1, kind "
-           "cydonia; both inBattle, spine, %s); the window: host stage emitted 1 / toBattleId B1 + 1 / nextStage %s, "
+          and len(e["offer"]) == 1 and e["hostStack"] == [GEO, BRF])
+    r.cell("gm3_rearm_1", "GUARD", "part 1 (both inBattle, spine, %s, 0 new [coop-pvp] lines on both since the row's "
+           "start); the window: host stage emitted 1 / toBattleId B1 + 1 / nextStage %s, "
            "+1 hand-off, +1 battle_offer (battleId=B1 + 1), "
-           "host Handshake B1 + 1, client held, host stack [GeoscapeState, BriefingState], P0 active" % (MT1, MT2), ok, e)
+           "host Handshake B1 + 1, client held, host stack [GeoscapeState, BriefingState]" % (MT1, MT2), ok, e)
     if not ok:
         raise Stop("gm3_rearm_1 (precondition) failed")
 
@@ -204,16 +211,14 @@ def part1_and_window(r, host, client, ctx, bev, tc):
 def part2_starts(r, host, c2, ctx, n_k):
     """Part 2; gm3_rearm_5."""
     label = ("part 2 starts for both: has_battle at RESUME; REARM +1 and OFFER +1 within %d s of RESUME, the spine to turn 1, PART2 host "
-             "== client2: Active, battleId > B1 + 1, turn 1, %s, FP2, xcom XCOM2; census seats; borrowed == P0's, active; hash EQUAL; "
-             "UNWIND 0 (without the fix: no part 2 on the host)" % (REARM_S, MT2))
+             "== client2: Active, battleId > B1 + 1, turn 1, %s, FP2, xcom XCOM2; census seats; hash EQUAL; UNWIND 0" % (REARM_S, MT2))
     evd = {"has_battle at RESUME": ctx.get("hasBattleAtResume")}
     if "t_resume" not in ctx:
         return r.cell("gm3_rearm_5", "FIX", label, False, dict(evd, why="no RESUME"))
     n_r = ctx["n_resume"]
     if ctx.get("hasBattleAtResume") is not True:
         evd.update({"why": "no part 2 on the host", "REARM": since(host, n_r, REARM), "OFFER": since(host, n_r, OFFER),
-                    "UNWIND": since(host, n_k, UNWIND), "HOME": since(host, n_k, HOME), "host stack": stack(host),
-                    "client2 stack": stack(c2), "host pvpBorrow": pvp(host)})
+                    "UNWIND": since(host, n_k, UNWIND), "host stack": stack(host), "client2 stack": stack(c2)})
         return r.cell("gm3_rearm_5", "FIX", label, False, evd)
     try:
         evd["rearm s"] = wait("REARM and OFFER", lambda: since(host, n_r, REARM) and since(host, n_r, OFFER), REARM_S)
@@ -222,20 +227,18 @@ def part2_starts(r, host, c2, ctx, n_k):
         evd["spine s"] = round(time.time() - t, 2)
     except Exception as e:  # a timed-out wait or a spine that raised: gm3_rearm_5's own evidence
         evd["wait"] = short(e, 400)
-    hp, cp, pv = part2(host), part2(c2), pvp(host)
+    hp, cp = part2(host), part2(c2)
     hcen, ccen = census(host), census(c2)
     seats = seats_bad(hcen, ccen, ctx["SQ"], subset=True)
     h2 = attempt(lambda: session.assert_hash_clean(host, c2, full=True, what="part 2"), "EQUAL") if "wait" not in evd \
         else (False, "not reached")
     evd.update({"REARM": since(host, n_r, REARM), "OFFER": since(host, n_r, OFFER), "PART2 host": hp, "PART2 client2": cp,
-                "census": {"host": hcen, "client2": ccen}, "seats bad": seats, "host pvpBorrow": pv, "hash2": h2,
+                "census": {"host": hcen, "client2": ccen}, "seats bad": seats, "hash2": h2,
                 "UNWIND": since(host, n_k, UNWIND)})
-    p0 = ctx["P0"]
     ok = (len(evd["REARM"]) == 1 and len(evd["OFFER"]) == 1 and "wait" not in evd and not evd["UNWIND"] and not seats and h2[0]
           and isinstance(hp.get("battleId"), int) and hp["battleId"] > ctx["B2"] and hp["battleId"] == cp.get("battleId")
           and all(p.get("phase") == "Active" and p.get("turn") == 1 and p.get("missionType") == MT2 and p.get("mapFingerprint") == ctx["FP2"]
-                  and p.get("xcom") == ctx["XCOM2"] for p in (hp, cp))
-          and pv.get("borrowed") == p0.get("borrowed") and pv.get("active") is True)
+                  and p.get("xcom") == ctx["XCOM2"] for p in (hp, cp)))
     r.cell("gm3_rearm_5", "FIX", label, ok, evd)
 
 
@@ -248,30 +251,23 @@ def row_gm3_rearm(r, host, client, ctx, bev, tc):
     while time.time() - tk < W:
         polls.append([round(time.time() - tk, 2), stack(host), ev(host).get("phase"), dlg(host).get("code")])
         time.sleep(POLL)
-    park, unw, home = since(host, n_k, PARK), since(host, n_k, UNWIND), since(host, n_k, HOME)
+    park, unw = since(host, n_k, PARK), since(host, n_k, UNWIND)
     why = [w for w in ("(partner dropped)", "(partner lost)") if any(w in ln for ln in park + unw)]
     path = {"first poll after the kill": {k: v for k, v in first.items() if k != "stage"}, "reason": why,
             "loss path (first poll)": {"Idle": "-2 receive", "Handshake": "-3 send"}.get(first.get("phase"), "?"),
             "host after": [p for i, p in enumerate(polls) if i == 0 or p[1:] != polls[i - 1][1:]]}
-    r.cell("gm3_rearm_2", "FIX", "PARK +1 and UNWIND +0 (without the fix: UNWIND +1, PARK 0)",
-           len(park) == 1 and not unw and len(why) == 1,
+    r.cell("gm3_rearm_2", "FIX", "PARK +1 and UNWIND +0", len(park) == 1 and not unw and len(why) == 1,
            {"PARK": park, "UNWIND": unw, "path": path})
     hs, d, hasb, hp = stack(host), dlg(host), q(host, {"cmd": "world_state"}).get("has_battle"), part2(host)
-    hco, pv, rb = G3E.coop(host), pvp(host), G3E.real_bases(q(host, {"cmd": "geo_state"}))
-    p0 = ctx["P0"]
+    hco, wb = G3E.coop(host), G3E.world_bases(q(host, {"cmd": "geo_state"}))
     ok3 = (isinstance(hs, list) and hs[-3:] == [GEO, BRF, COOP] and d.get("code") == 62 and d.get("backVisible") is False
            and hasb is True and hp.get("phase") == "Idle" and hp.get("missionType") == MT2 and hp.get("mapFingerprint") == ctx["FP2"]
-           and not home and pv.get("active") is True and pv.get("swappedBack") == p0.get("swappedBack")
-           and pv.get("borrowed") == p0.get("borrowed") and hco.get("gamemode") == 3 and hco.get("noBases") is False
-           and rb == ctx["CLIENT0"]["realBases"])
-    r.cell("gm3_rearm_3", "FIX", "the alien host waits inside part 2 in the borrowed world: stack ends [GeoscapeState, "
-           "BriefingState, CoopState], dialog 62 backVisible false, has_battle true, PART2 Idle / %s / FP2, HOME 0, "
-           "pvpBorrow active true, swappedBack and borrowed "
-           "== P0's, gamemode 3, noBases false, real bases == CLIENT0's (without the fix: [GeoscapeState, CoopState], "
-           "has_battle false, HOME 1, swappedBack P0 + 1, noBases true, real bases == HOST0's)" % MT2, ok3,
-           {"stack": hs, "dialog": d, "has_battle": hasb, "PART2 host": hp, "HOME": home, "pvpBorrow": pv, "P0": p0,
-            "gamemode": hco.get("gamemode"), "noBases": hco.get("noBases"), "realBases": rb, "CLIENT0 realBases": ctx["CLIENT0"]["realBases"],
-            "HOST0 realBases": bev["HOST0"]["realBases"]})
+           and hco.get("gamemode") == 3 and wb == ctx["CLIENT0"]["bases"])
+    r.cell("gm3_rearm_3", "FIX", "the alien host waits inside part 2: stack ends [GeoscapeState, BriefingState, CoopState], "
+           "dialog 62 backVisible false, has_battle true, PART2 Idle / %s / FP2, gamemode 3, the host's bases (name, "
+           "coopBaseId) == the client's" % MT2, ok3,
+           {"stack": hs, "dialog": d, "has_battle": hasb, "PART2 host": hp, "gamemode": hco.get("gamemode"),
+            "host bases": wb, "client bases": ctx["CLIENT0"]["bases"], "HOST0 bases": bev["HOST0"]["bases"]})
     evd, n_j = {}, len(log(host))
     ok4 = rejoin(host, ctx, KEY, TAG, n_j, evd)
     ctx["hasBattleAtResume"] = q(host, {"cmd": "world_state"}).get("has_battle") if "t_resume" in ctx else None
@@ -296,6 +292,7 @@ def main():
     try:
         try:
             client0 = bring_up(host, client, bev, KEY, "gm3_rearm")
+            ctx["n0"] = [len(log(host)), len(log(client))]
             sq, tc = stage(host, client, client0, bev, "gm3_rearm")
             ctx.update(name=bev["NAME"], SQ=sq, CLIENT0=client0)
             booted = True

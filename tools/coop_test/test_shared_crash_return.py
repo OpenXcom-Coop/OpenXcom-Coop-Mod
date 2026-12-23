@@ -87,7 +87,7 @@ def record(gc):
 def rec_keys(gc):
     r = record(gc)
     return {k: r.get(k) for k in ("emitted", "applied", "reason", "resultSent", "resultReceived", "returnPending",
-                                  "worldPushed", "worldPushBytes", "worldHeld", "worldAdopted", "heldAppliesAtAdopt",
+                                  "worldPushed", "worldHeld", "worldAdopted", "heldAppliesAtAdopt",
                                   "okDeferred", "debriefDisplayOnly", "debriefCampaign", "debriefOkBranch", "page3",
                                   "worldAdoptDeferredPasses", "forced", "adoptFailed")}
 

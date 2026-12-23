@@ -83,6 +83,20 @@ private:
 	/// Join-check hooks (server browser rows, the incompatible-mods screen, the
 	/// reported build version and mod list). executeIntrospect13 tries it first.
 	bool executeJoinChecks14(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// PvP side probes (coop_sides). executeJoinChecks14 tries it first.
+	bool executeSides15(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// The alien player's globe probes (globe_view, alien_view, xcom_base_found, place_craft, xcom_detect_ufo).
+	bool executeAlienGlobe16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// The alien player's information screens probe (alien_screens). executeSides15 tries it first.
+	bool executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// The month-zero probe (month_zero_runs). executeAlienScreens17 tries it first.
+	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
+	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
+	bool executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Base-defence window probe (base_defense_view). executeSides15 tries it first.
+	bool executeBaseDefense20(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
 	/// the join checks.
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
@@ -94,6 +108,10 @@ private:
 	bool executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// First base placement hook (site_watch). executeIntrospect13 tries it after the cursor drawing hook.
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
+	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
+	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

@@ -1,0 +1,103 @@
+# Test-only mod. Only the host runs the newTurnUnit and newTurnItem scripts, so every value below reaches the second player
+# only if the host sends it. The scripts run at the start of the battle and at every change of side. x = turn * 3 + side
+# counts those runs (3 at the start of the battle), and every value is a different one at each run:
+#   units of both players and aliens: the 12 maximum stats grow by 1 to 12, each by its own amount, the movement type goes
+#     through walk, fly and slide, the 8 move costs are 100 + 2x to 107 + 2x percent, the maximum armor of the 5 sides grows
+#     by 1 to 5, and the unit's indicators are off from the first run on
+#     An alien without psi skill keeps none: a loaded battle gives every alien that has some a psi weapon.
+#   items: the inventory move cost is 100 + 5x percent
+#   the battle: both item levels, 1 to 5 for the aliens' and 2 to 5 for the reinforcements'
+# Aliens and civilians hold 0 time units, so none of them acts in the battle.
+extended:
+  scripts:
+    newTurnUnit:
+      - offset: 1
+        code: |
+          var int x;
+          var int v;
+          var int f;
+          set x turn;
+          mul x 3;
+          add x side;
+          unit.getFaction f;
+          if neq f FACTION_NEUTRAL;
+            unit.Stats.addTimeUnits 1;
+            unit.Stats.addStamina 2;
+            unit.Stats.addHealth 3;
+            unit.Stats.addBravery 4;
+            unit.Stats.addReactions 5;
+            unit.Stats.addFiring 6;
+            unit.Stats.addThrowing 7;
+            unit.Stats.addStrength 8;
+            unit.Stats.addPsiStrength 9;
+            unit.Stats.getPsiSkill v;
+            if eq f FACTION_PLAYER;
+              set v 1;
+            end;
+            if gt v 0;
+              unit.Stats.addPsiSkill 10;
+            end;
+            unit.Stats.addMelee 11;
+            unit.Stats.addManaPool 12;
+            set v x;
+            add v 1;
+            mod v 3;
+            unit.setMovementType v;
+            set v x;
+            mul v 2;
+            add v 100;
+            unit.MoveCost.setBaseTimePercent v;
+            add v 1;
+            unit.MoveCost.setBaseEnergyPercent v;
+            add v 1;
+            unit.MoveCost.setBaseFlyTimePercent v;
+            add v 1;
+            unit.MoveCost.setBaseFlyEnergyPercent v;
+            add v 1;
+            unit.MoveCost.setBaseClimbTimePercent v;
+            add v 1;
+            unit.MoveCost.setBaseClimbEnergyPercent v;
+            add v 1;
+            unit.MoveCost.setBaseNormalTimePercent v;
+            add v 1;
+            unit.MoveCost.setBaseNormalEnergyPercent v;
+            unit.getArmorMax v 0;
+            add v 1;
+            unit.setArmorMax 0 v;
+            unit.getArmorMax v 1;
+            add v 2;
+            unit.setArmorMax 1 v;
+            unit.getArmorMax v 2;
+            add v 3;
+            unit.setArmorMax 2 v;
+            unit.getArmorMax v 3;
+            add v 4;
+            unit.setArmorMax 3 v;
+            unit.getArmorMax v 4;
+            add v 5;
+            unit.setArmorMax 4 v;
+            unit.disableIndicators;
+          end;
+          if neq f FACTION_PLAYER;
+            unit.setTimeUnits 0;
+          end;
+          set v x;
+          mod v 5;
+          add v 1;
+          battle_game.setAlienItemLevel v;
+          set v x;
+          mod v 4;
+          add v 2;
+          battle_game.setReinforcementsItemLevel v;
+          return;
+    newTurnItem:
+      - offset: 1
+        code: |
+          var int v;
+          set v turn;
+          mul v 3;
+          add v side;
+          mul v 5;
+          add v 100;
+          item.InventoryMoveCost.setBaseTimePercent v;
+          return;

@@ -1,13 +1,13 @@
-"""PvP campaign bringup: validates the no_bases fix.
+"""PvP campaign bringup: only the X-COM player places a base, and both players reach the geoscape.
 
 Gamemode 2 (client plays aliens):
-  1. Host (XCOM) places base, waits for client blob, clicks BEGIN.
+  1. Host (XCOM) places base, waits for the client, clicks BEGIN.
   2. Client (alien) skips base placement, enters CoopState hold.
   3. Both machines reach the geoscape.
 
 Gamemode 3 (host plays aliens):
   1. Host (alien) skips base placement, enters CoopState wait.
-  2. Client (XCOM) places base, pushes world blob.
+  2. Client (XCOM) places base, which goes to the host's world.
   3. Host clicks BEGIN to release client hold.
   4. Both machines reach the geoscape.
 
@@ -95,13 +95,13 @@ def test_campaign_bringup(fails, alien_player, expect_mode):
         # ---- Alien player must NOT get base placement ----
         time.sleep(2)
         if _has(alien_gc, "BuildNewBaseState"):
-            _fail(fails, f"{tag}: alien player got base prompt (no_bases not set)")
+            _fail(fails, f"{tag}: alien player got the base placement screen")
         else:
             print(f"PASS {tag}: alien player skipped base")
 
         # ---- host clicks BEGIN to release both machines to the geoscape ----
         if _has(host, "CoopState"):
-            # In gm3 the client world can arrive a few frames after its base-placement
+            # In gm3 the client's base can arrive a few frames after its base-placement
             # screen closes. Wait until the real dialog exposes BEGIN; clicking Back
             # while it still says "Waiting..." is intentionally a no-op.
             try:

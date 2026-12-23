@@ -2,41 +2,30 @@
 can despawn the client ship".
 
 In a live 2-player co-op session a CLIENT sends one of its own craft OUT chasing
-a SHARED/coop target (a UFO the host spawned, which mirrors onto the client's
-geoscape but is NOT part of the client's own-world blob). The HOST then performs
-a host-authoritative save (the deferred funnel that pulls a fresh client-world
-blob and embeds it), and later the world is served back on RESUME.
+a UFO the host spawned. The HOST then saves, and later both resume that save. The
+reported bug: the reloaded craft had lost its destination and reverted to aimless
+PATROLLING, abandoning its mission.
 
-Root cause (fixed): coop entities are stripped from the client blob on
-serialize, so on reload Craft::load could not re-resolve the destination and
-silently dropped it - the out-craft reverted to aimless PATROLLING, abandoning
-its mission. The fix persists the target's cross-instance coop id on the craft
-(and keeps the coop id stable across the host's own save/reload), lays down an
-temporary waypoint at the saved position, and re-links the craft to the LIVE coop
-mirror once it re-syncs - so the craft keeps chasing the REAL, position-synced
-target and engages it on arrival.
+Separate is one host-owned world: the client's craft, the UFO and the craft's
+target link all live in the host save, so the saved destination finds the real
+UFO on load. The test drives the client's craft on both machines (the host
+simulates, the client mirrors).
 
-Separate is one host-owned world: the client's craft, the UFO and the
-craft's target link all live in the host save, and there is no client blob
-or coop mirror UFO. The player-visible bar is unchanged, so the test drives the
-client's craft on both machines (the host simulates, the client mirrors) and
-keeps every assertion below.
-
-Two scenarios, each asserting the craft (a) never despawns and (b) re-links to
-the live coop target after resume; plus a mode-specific proof:
+Two scenarios, each asserting the craft (a) never despawns and (b) still heads for
+the live UFO after resume; plus a mode-specific proof:
 
   landing : SKYRANGER -> crashed coop UFO. Arrival pops ConfirmLandingState (the
             'start mission' prompt) - proving the craft reached the real TARGET,
             not just its saved position (which would pop CraftPatrolState).
   tracking: INTERCEPTOR -> flying coop UFO. Moving the host UFO makes the client
-            mirror (and thus the re-linked craft's destination) follow it -
+            mirror (and thus the craft's destination) follow it -
             proving live-tracking of a MOVING target, not a frozen coordinate.
 
 (The interceptor's dogfight screen fires through the SAME engine arrival handler
 proven deterministically by the landing scenario; a flying UFO is too unstable
 in-harness - alien-mission despawn / detection quirks unrelated to this fix - to
-drive to the dogfight popup reliably, so scenario 2 asserts the re-link +
-live-tracking that the dogfight depends on.)
+drive to the dogfight popup reliably, so scenario 2 asserts the kept target and
+the live-tracking that the dogfight depends on.)
 
 Run:  python tools/coop_test/test_host_save_client_craft_out.py
 
@@ -124,12 +113,12 @@ def assert_craft_present(tag, client, key, fail):
     return True
 
 
-def assert_relinked_to_ufo(tag, host, client, cid, fail, timeout=25):
-    """After the round trip the out-craft must re-link to the LIVE coop UFO
-    (destKind 'ufo'), not settle for a frozen waypoint at the stale saved
-    position. Poll while nudging the geoscape so the post-resume sync can run.
-    Pre-fix the destination was dropped (destKind 'none' -> PATROLLING)."""
-    tag2 = f"{tag} [re-link]"
+def assert_still_heads_for_ufo(tag, host, client, cid, fail, timeout=25):
+    """After the round trip the out-craft must still head for the LIVE UFO
+    (destKind 'ufo'), not for a frozen waypoint at the stale saved position.
+    Poll while nudging the geoscape so the post-resume sync can run. A dropped
+    destination reads destKind 'none' (PATROLLING)."""
+    tag2 = f"{tag} [target kept]"
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
@@ -140,13 +129,13 @@ def assert_relinked_to_ufo(tag, host, client, cid, fail, timeout=25):
             return
         last = c
         if c["status"] == "STR_OUT" and c["destKind"] == "ufo":
-            print(f"  [PASS] {tag2}: re-linked to live coop UFO "
+            print(f"  [PASS] {tag2}: still heads for the live UFO "
                   f"(destKind={c['destKind']} destId={c['destId']} "
                   f"displayStatus={c['displayStatus']!r})")
             return
         geo_tick(host, client)
         time.sleep(0.6)
-    print(f"  [FAIL] {tag2}: did NOT re-link to the live coop UFO "
+    print(f"  [FAIL] {tag2}: does NOT head for the live UFO "
           f"(status={last and last['status']} destKind={last and last['destKind']} "
           f"displayStatus={last and last['displayStatus']!r}) - chasing a stale "
           f"position / lost its target")
@@ -154,7 +143,7 @@ def assert_relinked_to_ufo(tag, host, client, cid, fail, timeout=25):
 
 
 def drive_to_landing_prompt(tag, host, client, cid, fail, timeout=45):
-    """Prove the re-linked craft reaches the REAL (stationary) target and
+    """Prove the reloaded craft reaches the REAL (stationary) target and
     INITIATES the mission: park it on the coop crash site and advance time
     WITHOUT geo_run (which would auto-decline the prompt). Success =
     ConfirmLandingState pops ('start mission'). Failure = CraftPatrolState
@@ -194,7 +183,7 @@ def drive_to_landing_prompt(tag, host, client, cid, fail, timeout=45):
 def assert_live_tracking(tag, host, client, cid, coop_id, fail, timeout=25):
     """Prove the client tracks the LIVE (moving) target after the round trip, not
     a stale save-time position: move the HOST's UFO and confirm the client's
-    mirror follows it there (the re-linked craft's destination IS that mirror, so
+    mirror follows it there (the craft's destination IS that mirror, so
     it tracks with it - a frozen waypoint could not). Nudge time gently (no
     geo_run) so the fast interceptor doesn't reach the UFO here."""
     tag2 = f"{tag} [tracking]"
@@ -233,7 +222,7 @@ def run_scenario(label, ports, ufo_state, ufo_speed, craft_pref, mode,
                  save_name, fail):
     """mode 'landing'  -> SKYRANGER to a crashed coop UFO; assert arrival pops
                           the start-mission prompt (ConfirmLandingState).
-       mode 'tracking' -> INTERCEPTOR to a flying coop UFO; assert the re-linked
+       mode 'tracking' -> INTERCEPTOR to a flying coop UFO; assert the reloaded
                           craft live-tracks the target (client mirror follows the
                           host UFO when it moves)."""
     print(f"\n===== scenario '{label}': {craft_pref} -> {ufo_state} coop UFO, "
@@ -313,7 +302,7 @@ def run_scenario(label, ports, ufo_state, ufo_speed, craft_pref, mode,
         resume_campaign(host, client, save_name)
 
         assert_craft_present(f"{label} RESUME", client, key, fail)
-        assert_relinked_to_ufo(f"{label} RESUME", host, client, cid, fail)
+        assert_still_heads_for_ufo(f"{label} RESUME", host, client, cid, fail)
         if mode == "landing":
             drive_to_landing_prompt(f"{label} RESUME", host, client, cid, fail)
         else:  # tracking
@@ -333,7 +322,7 @@ def main():
     run_scenario("landing", (48640, 48641, 48642, 48643),
                  "crashed", 0, "SKYRANGER", "landing",
                  "host_save_craft_landing.sav", fail)
-    # Scenario 2: INTERCEPTOR -> flying coop UFO. Proves the re-linked craft
+    # Scenario 2: INTERCEPTOR -> flying coop UFO. Proves the reloaded craft
     # live-tracks a MOVING target (client mirror follows the host UFO). The craft
     # is bound to the live flying UFO (destKind ufo, "INTERCEPTING UFO-0"); the
     # dogfight screen then fires through the SAME engine arrival path proven in
@@ -346,8 +335,8 @@ def main():
     if fail:
         print(f"  FAILURES: {', '.join(fail)}")
         sys.exit(2)
-    print("  both scenarios: out-craft survived the host save, re-linked to its "
-          "live coop target, and (landing) started the mission on arrival / "
+    print("  both scenarios: out-craft survived the host save, still headed for its "
+          "live target, and (landing) started the mission on arrival / "
           "(interceptor) live-tracked the moving UFO")
     sys.exit(0)
 

@@ -164,7 +164,7 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	// different factions. Show the local player's effective score while keeping
 	// council funding and game-over decisions on the common campaign score.
 	int displayedRatingTotal = _ratingTotal;
-	if (_game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign())
+	if (_game->getCoopMod() && _game->getCoopMod()->isSeparateEconomy())
 	{
 		const size_t scoreCount = _game->getSavedGame()->getResearchScores().size();
 		const size_t scoreIndex = scoreCount > 1 ? scoreCount - 2 : 0;
@@ -233,7 +233,7 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 		<< Unicode::formatFunding(SeparateEcon::localPlayerMaintenance(_game));
 	_txtMaintenance->setText(ss2.str());
 
-	const bool separate = _game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign();
+	const bool separate = _game->getCoopMod() && _game->getCoopMod()->isSeparateEconomy();
 	if (separate)
 	{
 		std::ostringstream playerCosts;
@@ -295,7 +295,7 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	}
 
 	std::ostringstream ss3;
-	ss3 << tr("STR_BALANCE") << "> " << Unicode::TOK_COLOR_FLIP << Unicode::formatFunding(_game->getSavedGame()->getFunds());
+	ss3 << tr("STR_BALANCE") << "> " << Unicode::TOK_COLOR_FLIP << Unicode::formatFunding(_game->getSavedGame()->getFundsShown());
 	_txtBalance->setText(ss3.str());
 
 	_txtDesc->setWordWrap(true);
@@ -332,21 +332,28 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 		const bool inDebt = separate ? _separateDebt
 			: _game->getSavedGame()->getFunds() <= _game->getMod()->getDefeatFunds();
 		const bool wasWarned = separate ? _separateWasWarned : _game->getSavedGame()->getWarned();
+		// coop: the alien player of a PvP campaign is not told X-COM's balance. Its report keeps the verdict (the
+		// warning, the end of the campaign) without the debt words; X-COM's player ends the campaign for both.
+		const bool showsDebt = SeparateEcon::showsHostNotices(_game);
 		if (inDebt)
 		{
 			if (wasWarned)
 			{
-				ss5.str("");
-				ss5 << tr("STR_YOU_HAVE_NOT_SUCCEEDED");
-				_pactList.erase(_pactList.begin(), _pactList.end());
-				_cancelPactList.erase(_cancelPactList.begin(), _cancelPactList.end());
-				_happyList.erase(_happyList.begin(), _happyList.end());
-				_sadList.erase(_sadList.begin(), _sadList.end());
+				if (showsDebt)
+				{
+					ss5.str("");
+					ss5 << tr("STR_YOU_HAVE_NOT_SUCCEEDED");
+					_pactList.erase(_pactList.begin(), _pactList.end());
+					_cancelPactList.erase(_cancelPactList.begin(), _cancelPactList.end());
+					_happyList.erase(_happyList.begin(), _happyList.end());
+					_sadList.erase(_sadList.begin(), _sadList.end());
+				}
 				_gameOver = 2;
 			}
 			else
 			{
-				ss5 << "\n\n" << tr("STR_COUNCIL_REDUCE_DEBTS");
+				if (showsDebt)
+					ss5 << "\n\n" << tr("STR_COUNCIL_REDUCE_DEBTS");
 				_game->getSavedGame()->setWarned(true);
 				resetWarning = false;
 			}
@@ -367,8 +374,9 @@ MonthlyReportState::MonthlyReportState(Globe *globe) : _gameOver(0), _ratingTota
 	// Give modders some handles on political situation
 	// coop: a campaign replica only displays the report. The host spawns these
 	// events (their countdown is an RNG roll) and its world_extras result carries
-	// them to the replica.
-	const bool spawnPactEvents = !_game->getCoopMod()->isCampaignReplica();
+	// them to the replica. A report that ends the campaign spawns none: vanilla empties its lists first, and the alien
+	// player's report keeps them on screen.
+	const bool spawnPactEvents = !_game->getCoopMod()->isCampaignReplica() && !_gameOver;
 	for (const auto& traitorName : _pactList)
 	{
 		auto traitor = _game->getMod()->getCountry(traitorName, false);
@@ -418,9 +426,16 @@ void MonthlyReportState::btnOkClick(Action *)
 				}
 			}
 		}
-		if (!_soldiersMedalled.empty())
+		// coop: the medals are earned in the world either way; the alien player of a PvP campaign is not shown
+		// X-COM's soldiers
+		if (!_soldiersMedalled.empty() && SeparateEcon::showsHostNotices(_game))
 		{
 			_game->pushState(new CommendationState(_soldiersMedalled));
+		}
+		else
+		{
+			// coop: the X-COM player's own report shows them; they are not new again after its next battle
+			CommendationState::coopMarkShown(_soldiersMedalled);
 		}
 
 		bool psi = false;
@@ -428,7 +443,8 @@ void MonthlyReportState::btnOkClick(Action *)
 		{
 			psi = psi || xbase->getAvailablePsiLabs();
 		}
-		if (psi && !Options::anytimePsiTraining)
+		// coop: nor X-COM's psi labs
+		if (psi && !Options::anytimePsiTraining && SeparateEcon::showsHostNotices(_game))
 		{
 			_game->pushState(new PsiTrainingState);
 		}
@@ -441,6 +457,12 @@ void MonthlyReportState::btnOkClick(Action *)
 		{
 			_game->pushState(new SaveGameState(OPT_GEOSCAPE, SAVE_AUTO_GEOSCAPE, _palette));
 		}
+	}
+	else if (_gameOver == 2 && !SeparateEcon::showsHostNotices(_game))
+	{
+		// coop: the alien player of a PvP campaign gets no debt failure screen. Its globe waits under X-COM's player's
+		// report, whose failure screen plays the ending for both machines.
+		_game->popState();
 	}
 	else
 	{
@@ -580,7 +602,7 @@ void MonthlyReportState::calculateChanges()
 
 	// Separate: settle the bonus and the debt verdict before the monthly packet,
 	// so the client adopts the same wallets and the same verdict.
-	if (_game->getCoopMod()->isSeparateCampaign() && _game->getCoopMod()->getServerOwner())
+	if (_game->getCoopMod()->isSeparateEconomy() && _game->getCoopMod()->getServerOwner())
 	{
 		settleSeparateMonth();
 	}
@@ -713,7 +735,7 @@ void MonthlyReportState::calculateChanges()
 			root["sharedExpenditure"] = Json::Value::Int64(
 				hostExpenditures.empty() ? 0 : hostExpenditures.back());
 			root["sharedResearchScore"] = 0; // new month starts at 0 (matches the roll)
-			if (_game->getCoopMod()->isSeparateCampaign())
+			if (_game->getCoopMod()->isSeparateEconomy())
 			{
 				Json::Value playerFunds(Json::objectValue);
 				Json::Value playerCosts(Json::objectValue);

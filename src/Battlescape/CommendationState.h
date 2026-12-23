@@ -48,6 +48,8 @@ public:
 	void lstSoldiersMouseClick(Action *action);
 	/// Handler for clicking the OK button.
 	void btnOkClick(Action *action);
+	/// coop: marks the soldiers' new medals as shown, on a machine that skips the medal screens.
+	static void coopMarkShown(const std::vector<Soldier*>& soldiers);
 };
 
 }

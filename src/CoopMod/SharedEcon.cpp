@@ -20,6 +20,7 @@
 
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopSide.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
 #include "../Menu/CutsceneState.h"
@@ -221,6 +222,22 @@ std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
 int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
+std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
+State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
+std::string g_endingAfterNotice;     // replica: the ending cutscene that waits for that notice to close
+
+GeoscapeState* findGeoState(Game* game);
+
+// Is that notice on the screen stack, or queued on the geoscape behind the attack alert?
+bool baseLossNoticeOpen(Game* game)
+{
+	if (!g_baseLossNotice) return false;
+	const std::list<State*>& states = game->getStates();
+	if (std::find(states.begin(), states.end(), g_baseLossNotice) != states.end()) return true;
+	const GeoscapeState* gs = findGeoState(game);
+	return gs && std::find(gs->coopQueuedPopups().begin(), gs->coopQueuedPopups().end(), g_baseLossNotice)
+		!= gs->coopQueuedPopups().end();
+}
 
 // Host: the hour (GameTime::getTotalHours) its transfers' hours are counted down to (hostTransfersCounted).
 int g_transferHour = 0;
@@ -2255,7 +2272,7 @@ void baseNewApply(Game* game, Json::Value& payload, Base* /*base*/, int seat)
 	Base* nb = new Base(mod); // ctor random-mints _coop_base_id
 	std::string ownerName = payload.get("ownerPlayerName", connectionTCP::seatName(seat)).asString();
 	nb->setOwnerPlayerName(ownerName);
-	if (save->isSeparateCoopCampaign())
+	if (save->isSeparateSingleWorld())
 		nb->_isForeignBase = !nb->isOwnedByPlayer(connectionTCP::seatName(connectionTCP::localSeat()));
 	nb->setFakeUnderwater(payload.get("fakeUnderwater", false).asBool());
 	nb->setLongitude(payload.get("lon", 0.0).asDouble());
@@ -2316,18 +2333,23 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 	for (auto it = bases->begin(); it != bases->end(); ++it)
 		if (*it == base) { save->stopHuntingXcomCrafts(base); bases->erase(it); delete base; break; }
 	// Match the host's wording: an alien MISSILE strike reads differently from an
-	// undefended base being overrun. (The base is erased immediately rather than when
+	// undefended base being overrun. The alien player of a PvP campaign is told too, in
+	// its own words. (The base is erased immediately rather than when
 	// the player dismisses a dialog, so that every machine drops the same base INDEX at
 	// the same moment - baseId is the protocol's routing key - which is why this is a
 	// message rather than the full BaseDestroyedState dialog.)
-	const std::string msgKey = payload.get("missiles", false).asBool()
-		? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
-		: "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE";
+	const std::string msgKey = baseDestroyedText(game, payload.get("missiles", false).asBool());
 	auto* itf = game->getMod()->getInterface("geoscape");
-	game->pushState(new ErrorMessageState(
+	ErrorMessageState* notice = new ErrorMessageState(
 		game->getLanguage()->getString(msgKey).arg(name),
 		game->getScreen()->getPalette(),
-		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color));
+		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color);
+	// The second player of a PvP campaign can have the attack alert open or queued on its geoscape when it plays X-COM:
+	// the notice queues behind it, so the alert is read first.
+	GeoscapeState* gs = save->pvpOneWorldAlienPeer() ? findGeoState(game) : nullptr;
+	if (gs) gs->popup(notice);
+	else game->pushState(notice);
+	g_baseLossNotice = notice; // an ending that arrives while it is open waits for its close
 }
 
 // ---- Host simulation-result commands --------------------------------
@@ -2693,7 +2715,7 @@ bool craftAssignValidate(Game* game, const Json::Value& payload, Base* base, int
                          int64_t& cost, std::string& failReason)
 {
 	if (game && game->getSavedGame()
-		&& game->getSavedGame()->isSeparateCoopCampaign())
+		&& game->getSavedGame()->isSeparateSingleWorld())
 		return SeparateEcon::validateCraftAssign(
 			game, payload, base, seat, cost, failReason);
 
@@ -2806,7 +2828,7 @@ bool craftEquipValidate(Game* game, const Json::Value& payload, Base* base, int 
 	cost = 0; // no funds effect; broadcast still carries authoritative getFunds()
 	if (!base) { failReason = "base not found"; return false; }
 	if (!resolveOrderCraft(game, payload, base)) { failReason = "craft not found"; return false; }
-	if (game->getSavedGame()->isSeparateCoopCampaign())
+	if (game->getSavedGame()->isSeparateSingleWorld())
 		return SeparateEcon::validateCraftEquip(
 			game, payload, base, seat, cost, failReason);
 	const RuleItem* item = game->getMod()->getItem(payload.get("item", "").asString(), false);
@@ -2893,7 +2915,7 @@ void craftEquipApply(Game* game, Json::Value& payload, Base* base, int seat)
 	if (!craft || !item) return;
 	if (item->getVehicleUnit())
 	{
-		if (game->getSavedGame()->isSeparateCoopCampaign())
+		if (game->getSavedGame()->isSeparateSingleWorld())
 			SeparateEcon::applyVehicleEquip(game, payload, base, seat);
 		else
 			craftEquipVehicles(payload, base, craft, item); // HWPs: whole vehicles with their clip ammo
@@ -2956,7 +2978,7 @@ bool craftLoadoutValidate(Game* game, const Json::Value& payload, Base* base, in
 	if (!resolveOrderCraft(game, payload, base)) { failReason = "craft not found"; return false; }
 	if (!payload["listed"].isArray() || !payload["template"].isObject())
 		{ failReason = "bad craft loadout"; return false; }
-	if (game->getSavedGame()->isSeparateCoopCampaign()
+	if (game->getSavedGame()->isSeparateSingleWorld()
 		&& !base->isOwnedByPlayer(connectionTCP::seatName(seat)))
 		{ failReason = "Only the base owner can change craft equipment"; return false; }
 	return true;
@@ -2967,7 +2989,7 @@ void craftLoadoutApply(Game* game, Json::Value& payload, Base* base, int seat)
 	if (!base || !game->getSavedGame()) return;
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	if (!craft) return;
-	const bool separate = game->getSavedGame()->isSeparateCoopCampaign();
+	const bool separate = game->getSavedGame()->isSeparateSingleWorld();
 	auto countOf = [&](const RuleItem* item)
 	{
 		if (!item->getVehicleUnit()) return craft->getItems()->getItem(item);
@@ -3450,7 +3472,7 @@ bool craftDeploymentValidate(Game* game, const Json::Value& payload, Base* /*bas
                              int64_t& cost, std::string& failReason)
 {
 	cost = 0;
-	if (game->getSavedGame() && game->getSavedGame()->isSeparateCoopCampaign() && connectionTCP::seatName(seat).empty())
+	if (game->getSavedGame() && game->getSavedGame()->isSeparateSingleWorld() && connectionTCP::seatName(seat).empty())
 	{
 		failReason = "Craft deployment from an unknown player.";
 		return false;
@@ -3463,7 +3485,7 @@ void craftDeploymentApply(Game* game, Json::Value& payload, Base* /*base*/, int 
 	SavedGame* sg = game ? game->getSavedGame() : nullptr;
 	const RuleCraft* rule = sg ? game->getMod()->getCraft(payload.get("craftType", "").asString(), false) : nullptr;
 	if (!rule) return;
-	const bool separate = sg->isSeparateCoopCampaign();
+	const bool separate = sg->isSeparateSingleWorld();
 	const std::string owner = separate ? connectionTCP::seatName(seat) : std::string();
 	for (auto* xbase : *sg->getBases())
 		if (!separate || xbase->isOwnedByPlayer(owner))
@@ -3481,9 +3503,11 @@ void craftDeploymentApply(Game* game, Json::Value& payload, Base* /*base*/, int 
 		else
 			data[rule->getType()] = deploy;
 	};
-	if (!separate || seat == connectionTCP::localSeat())
+	// coop: a co-op Separate player keeps its deployments in its profile; a PvP campaign keeps one set, the world's own
+	const bool profiles = sg->isSeparateCoopCampaign();
+	if (!profiles || seat == connectionTCP::localSeat())
 		write(sg->getCustomRuleCraftDeployments());
-	if (separate && seat > 0)
+	if (profiles && seat > 0)
 	{
 		SeparateEcon::CampaignData& campaign = sg->getSeparateCampaign();
 		campaign.ensurePlayers(std::vector<std::string>{ owner });
@@ -3749,7 +3773,7 @@ void soldierLayoutApply(Game* game, Json::Value& payload, Base* base, int /*seat
 	if (!base || !game->getSavedGame()) return;
 	SavedGame* save = game->getSavedGame();
 	if (isHost())
-		payload["moveGear"] = save->isSeparateCoopCampaign()
+		payload["moveGear"] = save->isSeparateSingleWorld()
 			&& Options::oxceAlternateCraftEquipmentManagement
 			&& save->getMonthsPassed() != -1;
 	const bool moveGear = payload.get("moveGear", false).asBool();
@@ -3916,6 +3940,11 @@ void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		if (ConfirmLandingState* open = dynamic_cast<ConfirmLandingState*>(state))
 			if (open->getCraft() == craft)
 				return;
+	// coop: the X-COM player already answered and waits in the "Waiting for" box for the host's battle
+	for (State* st : game->getStates())
+		if (CoopState* hold = dynamic_cast<CoopState*>(st))
+			if (hold->getStateCode() == 3)
+				return;
 	// Textures are null on purpose: this dialog only ASKS. It never runs
 	// checkStartingCondition or the battle generator (its broker branch submits
 	// land_reply instead), and the only thing it draws from the host's world is
@@ -3933,9 +3962,23 @@ void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (!connectionTCP::getHost()) return;
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
-	if (!craft || !gs) return;
-	gs->sharedLandingReply(craft, payload.get("yes", false).asBool(),
-		payload.get("patrol", false).asBool());
+	const bool yes = payload.get("yes", false).asBool();
+	const bool patrol = payload.get("patrol", false).asBool();
+	// coop: when the host plays the aliens on one world, an X-COM landing starts while the alien player's globe is on
+	// top (its own screens stop the world); until then the answer waits there. A NO starts nothing and applies now.
+	const bool alienHost = yes && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere();
+	if (!craft || !gs)
+	{
+		if (alienHost)
+			SeparateEcon::refuseXcomBattle(game, "");
+		return;
+	}
+	if (alienHost)
+	{
+		gs->queueXcomBattleRequest(craft, false, yes, patrol);
+		return;
+	}
+	gs->sharedLandingReply(craft, yes, patrol);
 }
 void landCloseApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
@@ -3952,6 +3995,7 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
 	if (!craft || !gs) return;
+	if (!SeparateEcon::showsHostNotices(game)) return; // the patrol prompt belongs to the craft's X-COM player
 	gs->clientCraftReachedWaypoint(craft);
 }
 
@@ -4026,7 +4070,10 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	AlienBase* found = nullptr;
 	for (auto* ab : *save->getAlienBases())
 	{
-		if (ab->getId() == id && ab->getType() == marker)
+		// A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
+		// campaign on one world, the position snapshot) while its display id was still 0.
+		const int coopId = payload.get("coopId", 0).asInt();
+		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId))
 		{
 			found = ab;
 			break;
@@ -4040,7 +4087,9 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 		found = new AlienBase(deployment, payload.get("startMonth", 0).asInt());
 		found->setId(id);
 		found->_coop_alienbase_id = payload.get("coopId", 0).asInt();
-		found->_coop = true;
+		// The alien player of a PvP campaign holds every alien base as a real one. The position snapshot brings
+		// them, but a base found right after it appeared can be reported here first.
+		found->_coop = !save->pvpOneWorldAlienHere();
 		save->getAlienBases()->push_back(found);
 	}
 	found->setLongitude(payload.get("lon", 0.0).asDouble());
@@ -4049,7 +4098,8 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	found->setAlienRace(payload.get("race", "").asString());
 	found->setOwnerPlayerName(payload.get("ownerPlayerName", "").asString());
 	found->setDiscovered(true);
-	gs->popup(new AlienBaseState(found, gs));
+	if (SeparateEcon::showsHostNotices(game))
+		gs->popup(new AlienBaseState(found, gs));
 }
 
 // ---- generic informational-alert replication --------------------------------
@@ -4078,6 +4128,7 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (connectionTCP::getHost()) return; // the host already popped its own copy
 	GeoscapeState* gs = findGeoState(game);
 	if (!gs || !game->getSavedGame()) return;
+	if (!SeparateEcon::showsHostNotices(game)) return; // X-COM's alerts are not the alien player's
 	Mod* mod = game->getMod();
 	const std::string cls = payload.get("cls", "").asString();
 	const std::string msg = payload.isMember("text") ? textRender(game, payload["text"]) : payload.get("msg", "").asString(); // this machine's language
@@ -4164,6 +4215,23 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 			"BACK13.SCR", itf->getElement("errorPalette")->color));
 		gs->popup(new SellState(base, nullptr));
 	}
+	else if (cls == "ContainmentExceeded")
+	{
+		// From a host who plays the aliens, in the first hour after a load: the
+		// prison type in ids is over its limit at this player's base.
+		const Json::Value& ids = payload["ids"];
+		if (!base || ids.empty() || !SeparateEcon::showBaseNotification(game, base))
+			return;
+		const int prisonType = ids[0u].asInt();
+		const std::string key = prisonType > 0
+			? "STR_CONTAINMENT_EXCEEDED_" + std::to_string(prisonType) : "STR_CONTAINMENT_EXCEEDED";
+		auto* itf = mod->getInterface("geoscape");
+		gs->popup(new ErrorMessageState(
+			game->getLanguage()->getString(key).arg(base->getName()),
+			game->getScreen()->getPalette(), itf->getElement("errorMessage")->color,
+			"BACK01.SCR", itf->getElement("errorPalette")->color));
+		gs->popup(new ManageAlienContainmentState(base, prisonType, OPT_GEOSCAPE));
+	}
 	else if (cls == "ResearchRequiredState")
 	{
 		if (RuleItem* it = mod->getItem(msg, false)) gs->popup(new ResearchRequiredState(it));
@@ -4233,6 +4301,7 @@ std::vector<QueuedEventWindow> g_eventWindows; // replica: windows waiting for t
 // (a SHARED client's debriefing OK replaces its stack with a new GeoscapeState, which would drop a queued popup).
 void showEventWindow(Game* game, GeoscapeState* gs, const RuleEvent& rule, const CoopEventPicks& picks)
 {
+	if (!SeparateEcon::showsHostNotices(game)) return; // nor X-COM's event windows (none is queued)
 	bool debrief = false;
 	for (auto* st : game->getStates()) debrief = debrief || dynamic_cast<DebriefingState*>(st) != nullptr;
 	if (!gs || debrief)
@@ -4595,8 +4664,16 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 		while (idsNow.at(k) < want) save->increaseCustomCounter(k);
 		while (idsNow.at(k) > want && idsNow.at(k) > 1) save->decreaseCustomCounter(k);
 	}
+	// coop: on a PvP campaign on one world the articles are the X-COM player's: its machine opens each one, and the alien
+	// player's machine opens none
+	const bool pvpArticles = CoopSide::pvpOneWorld(save);
 	for (const auto& a : payload["articles"])
-		Ufopaedia::openArticle(game, a.asString());
+	{
+		if (!pvpArticles)
+			Ufopaedia::openArticle(game, a.asString());
+		else if (SeparateEcon::showsHostNotices(game))
+			Ufopaedia::openArticle(game, a.asString());
+	}
 }
 
 // fac_done payload: { x, y, type }.
@@ -4621,9 +4698,11 @@ void facDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 }
 
-// prod_done payload: { manufacture, units, progress, sell, craftIds, final }.
+// prod_done payload: { manufacture, units, progress, sell, craftIds, made?, final }.
 // units = what the host's step made this hour; final = the batch is done (an
 // older host sends only the finished batch, so a missing flag means done).
+// made = [[item, count], ...], what this step of a manufacture with random
+// outputs put into the stores or on the way (an older host sends none).
 void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -4647,34 +4726,40 @@ void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 
 	// SHARED: every unit, sold or made, already reached this replica by prod_fx in the hour the host made it;
 	// prod_done only removes the production and shows the window. Separate: prod_done carries the units.
-	if (save->isSeparateCoopCampaign())
+	if (save->isSeparateSingleWorld())
 	{
-		// Materialize the deterministic output (items + crafts) where the host's
+		// Materialize the output (items + crafts) where the host's
 		// Production::step() put it: the stores and the hangar, or a transfer when
 		// the manufacture ships its output (transferTimes: items first, crafts
-		// third). Random production is host-RNG and NOT reconstructed here
-		// (documented limitation); the next shared_apply / checksum surfaces any
-		// resulting drift. Spawned persons are rebuilt below.
+		// third). The host rolls random outputs: `made` lists every item this step
+		// made, whatever the sell flag says (sold ones are not in it). Spawned
+		// persons are rebuilt below.
 		const std::vector<int>& shipHours = rule->getTransferTimes();
 		const int itemHours = std::max(0, shipHours.empty() ? 0 : shipHours.front());
 		const int craftHours = std::max(0, shipHours.size() < 3 ? 0 : shipHours.at(2));
-		if (!sell && units > 0)
+		auto deliver = [&](const RuleItem* item, int qty)
 		{
 			if (itemHours > 0)
 			{
-				for (int u = 0; u < units; ++u)
-					for (const auto& it : rule->getProducedItems())
-					{
-						Transfer* t = new Transfer(itemHours);
-						t->setItems(it.first, it.second);
-						base->getTransfers()->push_back(t);
-					}
+				Transfer* t = new Transfer(itemHours);
+				t->setItems(item, qty);
+				base->getTransfers()->push_back(t);
 			}
 			else
-			{
+				base->getStorageItems()->addItem(item, qty);
+		};
+		if (payload["made"].isArray())
+		{
+			for (const auto& it : payload["made"])
+				if (it.isArray() && it.size() == 2)
+					if (const RuleItem* item = mod->getItem(it[0].asString(), false))
+						deliver(item, it[1].asInt());
+		}
+		else if (!sell)
+		{
+			for (int u = 0; u < units; ++u)
 				for (const auto& it : rule->getProducedItems())
-					base->getStorageItems()->addItem(it.first, it.second * units);
-			}
+					deliver(it.first, it.second);
 		}
 		if (const RuleCraft* craftRule = rule->getProducedCraft())
 		{
@@ -5376,6 +5461,32 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		return;
 	}
 
+	// The alien player of a PvP campaign commands nothing in the X-COM world: the host refuses every command that
+	// arrives from it, whatever its screens allowed. A remote command always comes from the other player, so the side
+	// is the peer's, never the seat the message names.
+	if (pc.remote && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienPeer())
+	{
+		rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+		setLastFail("alien player command refused");
+		Log(LOG_INFO) << "[SHARED] " << pc.cmd << " refused: sent by the alien player";
+		return;
+	}
+
+	// The host that plays the aliens never changes the X-COM world from its own screens. Its simulation results
+	// (simAccept: results and screen-selection sync) are not player actions and pass.
+	if (!pc.remote && pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
+		const SimValidator* fn = hit->second.validate.target<SimValidator>();
+		if (!fn || *fn != &simAccept)
+		{
+			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+			setLastFail("alien player command refused");
+			Log(LOG_INFO) << "[SHARED] " << pc.cmd << " refused: the alien player's own screens";
+			return;
+		}
+	}
+
 	// A screen's sel_close may be queued in the teardown frame before the world is dropped.
 	if (!game->getSavedGame() && pc.cmd.compare(0, 4, "sel_") == 0) { Log(LOG_WARNING) << "[SHARED] " << pc.cmd << " dropped: no world"; return; }
 	// The sender named its bases by index in ITS list and by key; this machine's
@@ -5397,7 +5508,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	// an arrived soldier from the replica's Transfers list). Keep the distinction
 	// host-side so a stale or modified client UI can never bypass ownership.
 	if (pc.separateProtocol && base && game && game->getSavedGame()
-		&& game->getSavedGame()->isSeparateCoopCampaign())
+		&& game->getSavedGame()->isSeparateSingleWorld())
 	{
 		const std::string playerName = connectionTCP::seatName(pc.seat);
 		const bool foreign = !base->isOwnedByPlayer(playerName);
@@ -5590,7 +5701,7 @@ void processApply(Game* game, const Json::Value& ap)
 std::vector<Soldier*> promotionSoldiers(Game* game, const Soldier* soldier)
 {
 	std::vector<Soldier*> all = game->getSavedGame()->getAllActiveSoldiers();
-	if (!soldier || !game->getSavedGame()->isSeparateCoopCampaign()) return all;
+	if (!soldier || !game->getSavedGame()->isSeparateSingleWorld()) return all;
 	std::vector<Soldier*> own;
 	for (auto* s : all)
 		if (s->getOwnerPlayerId() == soldier->getOwnerPlayerId()) own.push_back(s);
@@ -5690,7 +5801,7 @@ int baseMoveTarget(Game* game, const Base* base)
 	const int from = baseIndex(game, base);
 	if (from <= 0) return -1;
 	SavedGame* save = game->getSavedGame();
-	if (!save->isSeparateCoopCampaign()) return from - 1;
+	if (!save->isSeparateSingleWorld()) return from - 1;
 	// The Separate strip lists each player's own bases together, so a base moves
 	// past the previous base of the same owner.
 	auto* bases = save->getBases();
@@ -5976,6 +6087,19 @@ void update(Game* game)
 {
 	if (!game) return;
 
+	// Replica: the base-loss notice closed. An ending that waited for it plays now. The host plays its own,
+	// so this machine sends no cutscene back.
+	if (g_baseLossNotice && !baseLossNoticeOpen(game))
+	{
+		g_baseLossNotice = nullptr;
+		if (!g_endingAfterNotice.empty() && game->getSavedGame() && game->getCoopMod())
+		{
+			game->getCoopMod()->allow_cutscene = false;
+			game->pushState(new CutsceneState(g_endingAfterNotice));
+		}
+		g_endingAfterNotice.clear();
+	}
+
 	// 0) Replica: a restream's world was adopted (or its hold timed out). Hand the
 	// results that arrived after its mark to the normal receive path, in arrival
 	// order, ahead of the apply drain below.
@@ -6033,6 +6157,7 @@ void update(Game* game)
 		if (!have) break;
 		showFail(game, fail.first);
 		recordResult(fail.second, fail.first == "coop_sel_dup" ? 1 : -1); // the awaiting screen stays under the fail box; a duplicate is a success
+		SeparateEcon::onCommandFailed(fail.second); // coop: a refused landing answer closes the X-COM player's "Waiting for" box
 	}
 
 	// 4) Host: serve queued resync requests. Re-stream the authoritative
@@ -6067,6 +6192,25 @@ void update(Game* game)
 		}
 		coop->sharedResyncStream();
 	}
+}
+
+std::string baseDestroyedText(Game* game, bool missiles)
+{
+	if (!missiles)
+		return "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE";
+	return SeparateEcon::showsHostNotices(game) ? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
+		: "STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE";
+}
+
+bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
+{
+	if (!game || !game->getSavedGame() || connectionTCP::getServerOwner())
+		return false;
+	update(game); // the results the host sent before this ending first, in wire order
+	if (!baseLossNoticeOpen(game))
+		return false;
+	g_endingAfterNotice = cutsceneId;
+	return true;
 }
 
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
@@ -6251,6 +6395,7 @@ void resetSessionQueues()
 	g_applyHold = false;
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
+	g_xcomArticles.clear(); // no article waits into the next session
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -6842,11 +6987,19 @@ bool sharedHost(Game* game)
 		&& game->getCoopMod()->getServerOwner();
 }
 
-// The SHARED host only: research_fx, prod_fx, geo_event and research_grant. A Separate replica takes the same
+// The SHARED host only: research_fx, prod_fx and geo_event. A Separate replica takes the same
 // results from its own commands (research_effects, prod_done, the replicated event window).
 bool sharedCampaignHost(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
+}
+
+// The host of a campaign with one research list: SHARED, or PvP on one world. It sends research_grant.
+bool oneResearchListHost(Game* game)
+{
+	return sharedCampaignHost(game)
+		|| (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign() && game->getCoopMod()->getServerOwner()
+			&& CoopSide::pvpOneWorld(game->getSavedGame()));
 }
 
 }
@@ -7017,7 +7170,8 @@ void hostFacilityDone(Game* game, int baseId, int x, int y, const std::string& f
 void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
                         int units, int progress, bool sell,
                         const std::vector<int>& craftIds, bool batchDone,
-                        const std::vector<Soldier*>& soldiers)
+                        const std::vector<Soldier*>& soldiers,
+                        const std::vector<std::pair<std::string, int> >& madeItems)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
@@ -7037,6 +7191,21 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 			{
 				p["random"] = Json::Value(Json::objectValue);
 				for (const auto& kv : pr->getRandomProductionInfo()) p["random"][kv.first] = kv.second;
+			}
+	// The host rolls random outputs, so a replica takes the items it made.
+	if (game->getMod())
+		if (const RuleManufacture* rule = game->getMod()->getManufacture(manufacture, false))
+			if (!rule->getRandomProducedItems().empty())
+			{
+				Json::Value made(Json::arrayValue);
+				for (const auto& item : madeItems)
+				{
+					Json::Value entry(Json::arrayValue);
+					entry.append(item.first);
+					entry.append(item.second);
+					made.append(entry);
+				}
+				p["made"] = made;
 			}
 	// The crafts the host built, by id. Without them the replica minted ids from
 	// its own counter, which falls behind whenever the host builds a unit and a
@@ -7486,10 +7655,21 @@ void baseEquipOk(Game* game, Base* base)
 	submitLocalCmd(game, "soldier_equip", baseIndex(game, base), p);
 }
 
+namespace
+{
+/// The machines whose template saves go to the host world's own slots: every Shared player, and the X-COM player of
+/// a PvP campaign on one world, whose templates are the world's slots.
+bool sendsWorldTemplates(Game* game)
+{
+	return game->getCoopMod()->isSharedCampaign()
+		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica());
+}
+}
+
 // see SharedEcon.h.
 void submitLayoutTemplate(Game* game, Base* base, int index)
 {
-	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !game->getCoopMod()->isSharedCampaign()) return;
+	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !sendsWorldTemplates(game)) return;
 	if (index < 0 || index >= SavedGame::MAX_EQUIPMENT_LAYOUT_TEMPLATES) return;
 	SavedGame* sg = game->getSavedGame();
 	Json::Value p(Json::objectValue);
@@ -7503,7 +7683,7 @@ void submitLayoutTemplate(Game* game, Base* base, int index)
 
 void submitLoadoutTemplate(Game* game, Base* base, int index)
 {
-	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !game->getCoopMod()->isSharedCampaign()) return;
+	if (!game || !base || base->_isForeignBase || !game->getSavedGame() || !game->getCoopMod() || !sendsWorldTemplates(game)) return;
 	if (index < 0 || index >= SavedGame::MAX_CRAFT_LOADOUT_TEMPLATES) return;
 	SavedGame* sg = game->getSavedGame();
 	Json::Value p(Json::objectValue);
@@ -7520,7 +7700,7 @@ void submitLoadoutTemplate(Game* game, Base* base, int index)
 void craftDeploymentSaved(Game* game, const std::string& craftType)
 {
 	if (!game || !game->getSavedGame() || game->getSavedGame()->getMonthsPassed() == -1 || !game->getCoopMod()
-		|| (!game->getCoopMod()->isSharedCampaign() && !game->getSavedGame()->isSeparateCoopCampaign())) return;
+		|| (!game->getCoopMod()->isSharedCampaign() && !game->getSavedGame()->isSeparateSingleWorld())) return;
 	const auto& data = game->getSavedGame()->getCustomRuleCraftDeployments();
 	const auto it = data.find(craftType);
 	Json::Value p(Json::objectValue);
@@ -8007,7 +8187,7 @@ Json::Value geoChanged(const Json::Value& was, const Json::Value& now)
 
 Json::Value eventMark(Game* game)
 {
-	if (!sharedCampaignHost(game) || !game->getSavedGame() || game->getSavedGame()->getBases()->empty())
+	if (!oneResearchListHost(game) || !game->getSavedGame() || game->getSavedGame()->getBases()->empty())
 		return Json::Value(Json::nullValue);
 	SavedGame* save = game->getSavedGame();
 	Base* hq = save->getBases()->front();
@@ -8126,24 +8306,63 @@ void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, St
 
 namespace { // ---- research_grant - the host side ---------------------------------------------
 std::vector<std::string> g_grantArticles; // host: the arc articles vanilla opened since the last research_grant
+
+/// The host of a PvP campaign on one world where the host plays the aliens: it runs X-COM's arc scripts, and their
+/// articles are the X-COM player's.
+bool alienHostRelaysArticles(Game* game)
+{
+	return game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame()
+		&& game->getSavedGame()->pvpOneWorldAlienHere();
+}
+
+/// That host: whether the X-COM client holds this world now, so an article sent now opens over it. The client
+/// acknowledged the last world it was streamed (cleared when it leaves), and this is no month-zero pass: the
+/// month-zero world is streamed to it after the pass, so its articles wait for that world's load.
+bool xcomClientHoldsWorld(Game* game)
+{
+	return connectionTCP::session.resumeAck && game->getSavedGame()->getMonthsPassed() > 0;
+}
+
+/// That host: takes the articles that wait for the X-COM player, to send them now.
+Json::Value takeXcomArticles()
+{
+	Json::Value articles(Json::arrayValue);
+	for (const auto& a : g_xcomArticles) articles.append(a);
+	g_xcomArticles.clear();
+	if (!articles.empty())
+		Log(LOG_INFO) << "[SHARED] research_grant: " << articles.size() << " arc article(s) sent to the X-COM player";
+	return articles;
+}
 }
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
-	if (!research || !sharedCampaignHost(game)) return;
+	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game))) return;
 	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
-	if (mark.isNull() || !sharedCampaignHost(game))
+	Json::Value articles(Json::arrayValue);
+	if (alienHostRelaysArticles(game))
 	{
-		g_grantArticles.clear();
-		return;
+		// The host that plays the aliens: the noted articles are the X-COM player's. They go with the research below, or
+		// wait until that player holds this world. The research never waits: a world streamed later carries it.
+		g_xcomArticles.insert(g_xcomArticles.end(), g_grantArticles.begin(), g_grantArticles.end());
+		if (!mark.isNull() && xcomClientHoldsWorld(game))
+			articles = takeXcomArticles();
+		else if (!g_xcomArticles.empty())
+			Log(LOG_INFO) << "[SHARED] research_grant: " << g_xcomArticles.size()
+				<< " arc article(s) wait for the X-COM player's world (month " << game->getSavedGame()->getMonthsPassed()
+				<< ", world acknowledged " << connectionTCP::session.resumeAck << ")";
 	}
+	else
+		for (const auto& a : g_grantArticles) articles.append(a);
+	g_grantArticles.clear();
+	if (mark.isNull() || !oneResearchListHost(game)) return;
 	SavedGame* save = game->getSavedGame();
 	Mod* mod = game->getMod();
 	const Json::Value now = eventMark(game);
 	Json::Value p(Json::objectValue), research(Json::objectValue), added(Json::arrayValue), removed(Json::arrayValue),
-		diary(Json::arrayValue), projects(Json::arrayValue), articles(Json::arrayValue);
+		diary(Json::arrayValue), projects(Json::arrayValue);
 	std::set<std::string> before, after;
 	for (const auto& n : mark["discovered"]) before.insert(n.asString());
 	for (const auto& n : now["discovered"]) after.insert(n.asString());
@@ -8170,8 +8389,6 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 		pr["base"] = (int)b; pr["names"] = now["projects"][b];
 		projects.append(pr);
 	}
-	for (const auto& a : g_grantArticles) articles.append(a);
-	g_grantArticles.clear();
 	research["added"] = added; research["removed"] = removed; research["diary"] = diary; research["projects"] = projects;
 	research["status"] = geoChanged(mark["status"], now["status"]);
 	const Json::Value ids = geoChanged(mark["ids"], now["ids"]);
@@ -8184,7 +8401,16 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 	if (scoreChanged) p["score"] = now["score"];
 	p["ids"] = ids;
 	p["articles"] = articles;
-	submitLocalCmd(game, "research_grant", 0, p);
+	submitLocalCmd(game, "research_grant", sharedCampaignHost(game) ? 0 : -1, p); // PvP: no base, the first one can be the X-COM client's
+}
+
+void sendHeldXcomArticles(Game* game)
+{
+	if (!alienHostRelaysArticles(game) || g_xcomArticles.empty()) return;
+	Json::Value p(Json::objectValue); // articles only: that player's machine has just loaded this world with the research
+	p["source"] = "arc";
+	p["articles"] = takeXcomArticles();
+	submitLocalCmd(game, "research_grant", -1, p);
 }
 
 // ---- prod_fx - the host side --------------------------------------------------------------
@@ -8936,8 +9162,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 {
 	// Both single-world campaigns repair here. Separate's wallets are views of
 	// the local player, so its funds and research terms are every player's
-	// profile (separateChecksumTerms), never this machine's own wallet. PvP keeps
-	// two worlds and is not a replica.
+	// profile (separateChecksumTerms), never this machine's own wallet.
 	if (!game || !game->getSavedGame() || !game->getCoopMod()
 		|| !game->getCoopMod()->isSharedReplica()) return;
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <climits>
 #include <functional>
+#include <typeinfo>
 #include "../Engine/RNG.h"
 #include "../Engine/Game.h"
 #include "../Engine/Action.h"
@@ -148,6 +149,7 @@
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -155,6 +157,7 @@
 #include "../Savegame/CraftWeapon.h"
 #include "../Savegame/MissionStatistics.h"
 #include "../Mod/RuleCraftWeapon.h"
+#include "../CoopMod/CoopAlienView.h"
 
 namespace OpenXcom
 {
@@ -203,6 +206,15 @@ struct CoopBaseDefense
 	std::string alienRace;
 };
 CoopBaseDefense g_coopBaseDefense;
+
+// coop (test-harness counter): how many times this process ran month zero (the first month's start in init()); read
+// by TestServer "month_zero_runs".
+int g_coopMonthZeroRuns = 0;
+}
+
+int GeoscapeState::harnessMonthZeroRuns()
+{
+	return g_coopMonthZeroRuns;
 }
 
 /**
@@ -739,62 +751,6 @@ void GeoscapeState::coopStartRearmedBaseDefense()
 }
 
 /**
- * coop: the gm3 alien host starts the
- * X-COM player's base defence in the borrowed X-COM world (the live world while it borrows) from the attack the player's
- * handleBaseDefense handed off. As the arrival and handleBaseDefense start it: the base's tanks rolled out with the attacking UFO's
- * mission (Base::setupDefenses; the player reclaimed them before its world was pushed), the co-op stamps, the snapshot, then the
- * deferred start (startCoopMission()).
- * @param attack The `pvp_land` message: baseIndex, missionId, lon, lat, damage, deploy, race.
- * @return True when the battle was generated (startCoopMission() pushed the BriefingState).
- */
-bool GeoscapeState::coopStartBorrowedBaseDefense(const Json::Value& attack)
-{
-	SavedGame* save = _game->getSavedGame();
-	const int index = attack.get("baseIndex", -1).asInt();
-	if (!save || !connectionTCP::coopPvpBorrowActive() || save->getSavedBattle() || index < 0 || index >= (int)save->getBases()->size())
-	{
-		return false;
-	}
-	AlienMission* mission = nullptr;
-	for (auto* am : save->getAlienMissions())
-	{
-		if (!am->_coop && am->getId() == attack.get("missionId", -1).asInt())
-		{
-			mission = am;
-		}
-	}
-	if (!mission)
-	{
-		return false;
-	}
-	Base* base = save->getBases()->at(index);
-	base->setupDefenses(mission);
-	save->setSelectedBase(index);
-	_game->getCoopMod()->_isMainCampaignBaseDefense = true;
-	_game->getCoopMod()->setHost(true);
-	for (auto* s : *base->getSoldiers())
-	{
-		int owner = s->getOwnerPlayerId();
-		s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
-		s->setCoopBase(-1);
-	}
-	for (auto* v : *base->getVehicles())
-	{
-		v->setCoop(0);
-		v->setCoopBase(-1);
-	}
-	g_coopBaseDefense.pending = true;
-	g_coopBaseDefense.coop = false;
-	g_coopBaseDefense.lon = attack.get("lon", base->getLongitude()).asDouble();
-	g_coopBaseDefense.lat = attack.get("lat", base->getLatitude()).asDouble();
-	g_coopBaseDefense.damagePercentage = attack.get("damage", 0).asInt();
-	g_coopBaseDefense.missionCustomDeploy = attack.get("deploy", "").asString();
-	g_coopBaseDefense.alienRace = attack.get("race", "").asString();
-	startCoopMission();
-	return save->getSavedBattle() != nullptr;
-}
-
-/**
  * Handle blitting of Geoscape and Dogfights.
  */
 void GeoscapeState::blit()
@@ -1111,16 +1067,6 @@ void GeoscapeState::init()
 
 	}
 
-	// If a client player is inside another player's base when progress saving should start (special case)
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_save_progress == true)
-	{
-
-		_game->getCoopMod()->sendSaveProgressFile();
-
-		_game->getCoopMod()->ready_coop_save_progress = false;
-
-	}
-
 	// coop: complete queued in-battle soldier transfers before the cleanup
 	// below deletes other-player soldiers (the queue still references them).
 	if (_game->getCoopMod()->coopMissionEnd == true)
@@ -1133,55 +1079,8 @@ void GeoscapeState::init()
 	if ((_game->getCoopMod()->getHost() == true || _game->getCoopMod()->getCoopStatic() == false) && _game->getCoopMod()->coopMissionEnd == true)
 	{
 
-		// SEPARATE two-world soldier split. In SHARED the roster is shared
-		// (client-owned soldiers carry _coop=1 but are legitimate members of the
-		// single world), so this "delete the other player's battle copies" loop
-		// must NOT run - it would erase them. The bare if guards the whole for.
-		if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		for (auto &base : *_game->getSavedGame()->getBases())
-		{
-
-			auto soldiers = base->getSoldiers();
-
-			for (auto it = soldiers->begin(); it != soldiers->end();)
-			{
-				Soldier* soldier = *it;
-
-				if (soldier->getOwnerPlayerId() != 999)
-				{
-
-					soldier->setCoop(soldier->getOwnerPlayerId());
-
-				}
-
-				// coop: permanently transferred soldiers (explicit owner +
-				// stationed here via coopBase) live in this save and must
-				// survive - only the battle-merged copies of the other
-				// player's own soldiers get cleaned up.
-				bool transferredGuest = (soldier->getOwnerPlayerId() != 999 && soldier->getCoopBase() != -1);
-
-				if (soldier->getCoop() != 0 && !transferredGuest)
-				{
-					delete soldier;           // Freeing the soldier object from memory
-					it = soldiers->erase(it); // Remove the pointer from the vector and move to the next one
-				}
-				else
-				{
-					++it; // Remove the pointer from the vector if the soldier is deleted, otherwise move to the next one
-				}
-			}
-
-		}
-
 		if (!_game->getCoopMod()->isSharedCampaign()) _game->getCoopMod()->coopRemoveGuestMemorialCopies(); // coop
 		_game->getCoopMod()->coopMissionEnd = false;
-
-		if (_game->getCoopMod()->getCoopStatic() == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-
-			_game->getCoopMod()->updateAllCoopBases();
-
-		}
 
 		// SHARED single-world post-battle merge (the sledgehammer). Both
 		// machines ran the lockstep battle + debriefing on the shared world, so the
@@ -1208,187 +1107,13 @@ void GeoscapeState::init()
 
 	}
 
-	// SHARED client post-battle. It does NOT run the SEPARATE two-world
-	// blob dance (reload its own geoscape snapshot + merge soldier deltas); it
-	// keeps its lockstep post-battle world and waits for the host's authoritative
+	// SHARED client post-battle. It keeps its lockstep post-battle world and waits for the host's authoritative
 	// world restream (dispatched from the host block above) to reload it whole.
 	if (_game->getCoopMod()->getHost() == false && _game->getCoopMod()->coopMissionEnd == true && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		_game->getCoopMod()->coopMissionEnd = false;
 		_game->getCoopMod()->_coopEnd = 1;
 	}
-
-	// coop
-	// The client should be able to retrieve the save.
-	if (_game->getCoopMod()->getHost() == false && _game->getCoopMod()->coopMissionEnd == true && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-	{
-
-		_game->getCoopMod()->coopMissionEnd = false;
-		_game->getCoopMod()->_coopEnd = 1;
-
-		if (_game->getCoopMod()->getCoopStatic() == false)
-		{
-			CoopState* coopWindow = new CoopState(979);
-			_game->pushState(coopWindow);
-
-			return;
-		}
-
-		std::string coopKey;
-		if (connectionTCP::getServerOwner() == false)
-		{
-			coopKey = connectionTCP::pvpClientWorldKey(_game->getCoopMod()->getHostName());
-
-		}
-		else
-		{
-			// Server owner returning from a mission it didn't battle-host:
-			// reload the geoscape snapshot stashed at mission sync.
-			coopKey = "coop_geoscape_return";
-		}
-
-		if (!_game->getCoopMod()->hasCoopFile(coopKey))
-		{
-			// No world snapshot to merge into - keep the live (post-battle)
-			// world rather than loading an empty one and wiping the campaign.
-			Log(LOG_ERROR) << "[coop] mission-end reload: no world blob ('" << coopKey << "') - keeping live world";
-			return;
-		}
-
-		SavedGame *newsave = new SavedGame();
-		newsave->loadCoopSaveFromMemory(coopKey, _game->getMod(), _game->getLanguage(), coopKey);
-
-
-		// OLD SAVE SOLDIERS FROM BATTLE (CLIENT)
-		Base *base_selected = new Base(*_game->getSavedGame()->getSelectedBase());
-
-		// RANK PROMOTION
-		for (auto& base : *newsave->getBases())
-		{
-
-			auto& soldiers = *base->getSoldiers();
-			auto& selected_soldiers = *base_selected->getSoldiers();
-
-			for (auto it = soldiers.begin(); it != soldiers.end();)
-			{
-				Soldier* client_soldier = *it;
-				bool found = false;
-
-				for (auto* soldier : selected_soldiers)
-				{
-					if (soldier->getCoopName() == client_soldier->getCoopName() && soldier->getCoopName() != "" && client_soldier->getCoopName() != "" && soldier->getNationality() == client_soldier->getNationality() && soldier->getInitStats() && client_soldier->getInitStats() && soldier->getInitStats()->tu == client_soldier->getInitStats()->tu && client_soldier->getCoopBase() == soldier->getCoopBase())
-					{
-
-						// Copy stats and update rank and counts
-						UnitStats copiedStats = *soldier->getCurrentStats();
-						client_soldier->setBothStats(&copiedStats);
-						client_soldier->setCoopRank(soldier->getRank());
-						client_soldier->addKillCount(soldier->getKills());
-						client_soldier->addMissionCount();
-						client_soldier->addStunCount(soldier->getStuns());
-
-						client_soldier->setName(soldier->getName());
-
-						found = true;
-						break;
-					}
-				}
-
-				if (!found)
-				{
-
-					for (auto* soldier : selected_soldiers)
-					{
-						if (soldier->getName() == client_soldier->getName() && soldier->getName() != "" && client_soldier->getName() != "" && soldier->getNationality() == client_soldier->getNationality() && soldier->getInitStats() && client_soldier->getInitStats() && soldier->getInitStats()->tu == client_soldier->getInitStats()->tu && client_soldier->getCoopBase() == soldier->getCoopBase())
-						{
-
-							// Copy stats and update rank and counts
-							UnitStats copiedStats = *soldier->getCurrentStats();
-							client_soldier->setBothStats(&copiedStats);
-							client_soldier->setCoopRank(soldier->getRank());
-							client_soldier->addKillCount(soldier->getKills());
-							client_soldier->addMissionCount();
-							client_soldier->addStunCount(soldier->getStuns());
-
-							if (client_soldier->getCoopName() == "")
-							{
-								client_soldier->setCoopName(soldier->getName());
-							}
-
-							client_soldier->setName(soldier->getName());
-
-							found = true;
-							break;
-						}
-					}
-
-				}
-
-				if (!found)
-				{
-
-					for (auto* soldier : selected_soldiers)
-					{
-						if (soldier->getNationality() == client_soldier->getNationality() && soldier->getInitStats() && client_soldier->getInitStats() && soldier->getInitStats()->tu == client_soldier->getInitStats()->tu)
-						{
-
-							// Copy stats and update rank and counts
-							UnitStats copiedStats = *soldier->getCurrentStats();
-							client_soldier->setBothStats(&copiedStats);
-							client_soldier->setCoopRank(soldier->getRank());
-							client_soldier->addKillCount(soldier->getKills());
-							client_soldier->addMissionCount();
-							client_soldier->addStunCount(soldier->getStuns());
-
-							if (client_soldier->getCoopName() == "")
-							{
-								client_soldier->setCoopName(soldier->getName());
-							}
-
-							client_soldier->setName(soldier->getName());
-
-							found = true;
-							break;
-						}
-					}
-				}
-
-				if (!found && client_soldier->getCoopBase() != -1)
-				{
-					// Remove soldier permanently
-					delete client_soldier;
-					it = soldiers.erase(it);
-				}
-				else
-				{
-					++it;
-				}
-			}
-
-		}
-	
-		// save back to memory and reload the merged world from it
-		newsave->saveCoopToMemory(coopKey, _game->getMod(), coopKey);
-
-		// newsave owns everything it loaded from the blob; base_selected is a
-		// SHALLOW copy of the live base (Base has no copy ctor and ~Base
-		// deletes members), so deleting it would free the live world.
-		delete newsave;
-
-		_game->getCoopMod()->inventory_battle_window = true;
-
-		_game->popState();
-
-		_game->pushState(new LoadGameState(OPT_GEOSCAPE, coopKey, _palette, coopKey));
-
-		// COOP FIX
-		if (_game->getCoopMod()->getServerOwner() == true)
-		{
-			_game->getCoopMod()->setHost(true);
-		}
-
-	}
-	
 
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
@@ -1415,32 +1140,6 @@ void GeoscapeState::init()
 		_game->getCoopMod()->coopInventory = false;
 
 		_game->getCoopMod()->setPlayerTurn(0);
-
-		// coopFunds is the SEPARATE peer-funds mirror. In SHARED every
-		// player runs the one authoritative world (each replica applies the same
-		// deterministic start-of-game maintenance below), so this override would
-		// clobber the replica's funds back to a pre-deduction mirror value. Fence.
-		if (_game->getCoopMod()->coopFunds != 0 && !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-
-			_game->getSavedGame()->setFunds(_game->getCoopMod()->coopFunds);
-
-			_game->getCoopMod()->coopFunds = 0;
-
-		}
-	
-		// baseRequest is SEPARATE mirror machinery (asks the peer to
-		// send its base markers so we can build _coopIcon mirror bases). SHARED
-		// has one shared world - suppress it. It is also unsafe to send here at
-		// SHARED campaign start: the replica has no SavedGame yet and the handler
-		// dereferences it.
-		if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-			Json::Value markers;
-			markers["state"] = "baseRequest";
-
-			_game->getCoopMod()->sendTCPPacketData(markers.toStyledString());
-		}
 
 	}
 
@@ -1494,15 +1193,18 @@ void GeoscapeState::init()
 		!_game->getSavedGame()->getBases()->front()->getName().empty() &&
 		// coop: the second player of a Shared campaign holds the host's world from before its first month (it joined
 		// again while the host builds the base): only the host's finished world brings the first month
-		!CoopSharedStart::watchSitePick(_game))
+		!CoopSharedStart::watchSitePick(_game) &&
+		// coop: a PvP replica takes month zero from the host's stream; it never runs it itself
+		!(CoopSide::pvpOneWorld(_game->getSavedGame()) && _game->getCoopMod()->isCampaignReplica()))
 	{
+		++g_coopMonthZeroRuns;
 		_game->getSavedGame()->addMonth();
 		_game->getSavedGame()->increaseDaysPassed();
 		determineAlienMissions();
 		SavedGame* save = _game->getSavedGame();
 		Base* initialBase = save->getBases()->front();
 		int initialMaintenance = save->getBaseMaintenance();
-		if (_game->getCoopMod()->isSeparateCampaign())
+		if (_game->getCoopMod()->isSeparateEconomy())
 		{
 			// Each Separate player starts with an equal player-count share of their
 			// own vanilla opening balance: (full starting funds - that player's
@@ -1536,7 +1238,7 @@ void GeoscapeState::init()
 		// selected the same faction. Month-zero arc scripts have only now settled
 		// the host's real starting profile. Copy that baseline once, before the
 		// authoritative world is streamed; subsequent research remains private.
-		if (_game->getCoopMod()->isSeparateCampaign()
+		if (_game->getCoopMod()->isSeparateEconomy()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
 			SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
@@ -1660,6 +1362,31 @@ void GeoscapeState::think()
 	_zoomInEffectTimer->think(this, 0);
 	_zoomOutEffectTimer->think(this, 0);
 	_dogfightStartTimer->think(this, 0);
+
+	// coop: one X-COM battle request that waited for this globe starts now (the X-COM player's drop clears the queue)
+	if (!_xcomBattleRequests.empty() && !_game->getStates().empty() && _game->getStates().back() == this)
+	{
+		const XcomBattleRequest request = _xcomBattleRequests.front();
+		_xcomBattleRequests.erase(_xcomBattleRequests.begin());
+		if (request.cydonia)
+			SeparateEcon::startXcomCydonia(_game, request.craft);
+		else
+			sharedLandingReply(request.craft, request.yes, request.patrol);
+		return;
+	}
+
+	// coop: a base defence both players closed starts now that this globe is on top
+	Base* bdBase = nullptr;
+	Ufo* bdUfo = nullptr;
+	if (!_game->getStates().empty() && _game->getStates().back() == this && SeparateEcon::takeBaseDefenseStart(_game, &bdBase, &bdUfo))
+	{
+		const bool battle = bdUfo->getRules()->getMissilePower() == 0
+			&& (bdBase->getAvailableSoldiers(true, true) > 0 || !bdBase->getVehicles()->empty());
+		handleBaseDefense(bdBase, bdUfo);
+		if (!battle)
+			SeparateEcon::closePartnerWait(_game);
+		return;
+	}
 
 	// coop: a co-op base defense waiting for the partner starts again for both once the host's
 	// RESUME made this the top state again (only the top state thinks; the wait dialog pops itself on RESUME).
@@ -1809,7 +1536,7 @@ void GeoscapeState::think()
 	}
 
 	// coop: whether the partner gets this pass's snapshots, below
-	const bool coopSnapshots = coopSnapshotsDue();
+	bool coopSnapshots = false;
 
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
@@ -1893,20 +1620,6 @@ void GeoscapeState::think()
 					popup(new MissionDetectedState(match, this, true));
 					_game->getCoopMod()->show_coop_mission_popup = -1;
 				}
-				else if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-				{
-					// SEPARATE: the sender's real id does not exist in this world;
-					// legacy behavior - pop the first detected site.
-					for (auto &site : *_game->getSavedGame()->getMissionSites())
-					{
-						if (site->getDetected() == true)
-						{
-							popup(new MissionDetectedState(site, this, true));
-							_game->getCoopMod()->show_coop_mission_popup = -1;
-							break;
-						}
-					}
-				}
 				// SHARED with no id match yet: keep the flag armed until the site
 				// arrives (snapshot, or the mission_popup payload creates it).
 			}
@@ -1917,26 +1630,17 @@ void GeoscapeState::think()
 			// single type/race slot silently dropped one and could pop the wrong UFO).
 			{
 				auto& alerts = _game->getCoopMod()->coopUfoAlerts;
-				// One host-authoritative world (Shared/Separate campaign): the client's
-				// UFOs are replicas of the host's, updated by the shared snapshot.
-				const bool campaignWorld = _game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign();
 				for (auto it = alerts.begin(); it != alerts.end(); )
 				{
 					Ufo* match = nullptr;
 					for (auto* ufo : *_game->getSavedGame()->getUfos())
 					{
-						// In a campaign world the host runs the one sim and broadcasts
-						// ufo_popup; the client's matching UFO is a byte-faithful replica
-						// of the host's own (getCoop()==false), NOT a legacy mirror
-						// (getCoop()==true). Requiring getCoop()==true swallowed the
-						// alert on every non-host player.
-						bool coopMatch = campaignWorld ? true : (ufo->getCoop() == true);
-						if (!coopMatch || !ufo->getDetected())
+						if (!ufo->getDetected())
 							continue;
 						// Exact match on the peer's ufo id when it travelled (SHARED shares
 						// one world, so ids are identical); otherwise fall back to the
 						// legacy type+race match.
-						if (it->ufoId >= 0 && campaignWorld)
+						if (it->ufoId >= 0)
 						{
 							if (ufo->getId() == it->ufoId) { match = ufo; break; }
 						}
@@ -1952,11 +1656,13 @@ void GeoscapeState::think()
 						// issue #183: in a campaign world the alert carries the host's
 						// hyperwave decode for this detection. The UFO's own flag is left
 						// to the snapshot, which may already be newer than this alert.
-						// Elsewhere (legacy mirror, which forces the flag for the alien
-						// side in PvP) and for an older host, the UFO's flag decides.
-						const bool hyperDetected = (campaignWorld && it->hyperDetected.has_value())
+						// For an older host, the UFO's flag decides.
+						const bool hyperDetected = it->hyperDetected.has_value()
 							? *it->hyperDetected : match->getHyperDetected();
-						popup(new UfoDetectedState(match, this, true, hyperDetected, true));
+						// The alien player of a PvP campaign on one world knows its own UFOs completely: its window
+						// carries the hyper-wave details whatever X-COM's radar decoded.
+						popup(new UfoDetectedState(match, this, true,
+							hyperDetected || _game->getSavedGame()->pvpOneWorldAlienHere(), true));
 						it = alerts.erase(it);
 					}
 					else
@@ -1971,300 +1677,16 @@ void GeoscapeState::think()
 				}
 			}
 
-			// markers
-			Json::Value root;
-
-			root["state"] = "target_positions";
-
-			// funds
-			int64_t funds = 0;
-			if (_game->getSavedGame() && _game->getSavedGame()->getFunds())
-			{
-				funds = _game->getSavedGame()->getFunds();
-			}
-			root["funds"] = funds;
-
-			int base_count = 0;
-			int craft_count = 0;
-			if (_game->getSavedGame() && _game->getSavedGame()->getBases())
-			{
-				for (auto& base : *_game->getSavedGame()->getBases())
-				{
-					if (base->_isForeignBase == false)
-					{
-
-						for (auto& craft : *base->getCrafts())
-						{
-							craft_count++;
-						}
-
-						base_count++;
-					}
-				}
-			}
-
-			root["base_count"] = base_count;
-			root["craft_count"] = craft_count;
-
-			int craft_index = 0;
-			int base_index = 0;
-
-			// crafts
-			for (auto* base : *_game->getSavedGame()->getBases())
-			{
-
-				if (base->_isForeignBase == false)
-				{
-
-					root["bases"][base_index]["coopbase_id"] = base->_coop_base_id;
-					base_index++;
-
-					for (auto* craft : *base->getCrafts())
-					{
-
-						root["crafts"][craft_index]["craft_id"] = craft->getId();
-						root["crafts"][craft_index]["rule"] = craft->getRules()->getType();
-						root["crafts"][craft_index]["coopbase_id"] = base->_coop_base_id;
-						root["crafts"][craft_index]["lat"] = craft->getLatitude();
-						root["crafts"][craft_index]["lon"] = craft->getLongitude();
-						root["crafts"][craft_index]["status"] = craft->getStatus();
-
-						root["crafts"][craft_index]["fuel"] = craft->getFuel();
-						root["crafts"][craft_index]["damage"] = craft->getDamage();
-						root["crafts"][craft_index]["speed"] = craft->getSpeed();
-
-						int weapon_index = 0;
-
-						for (auto &weapon : *craft->getWeapons())
-						{
-
-							if (weapon && weapon->getRules() && weapon->getAmmo())
-							{
-
-								root["crafts"][craft_index]["weapons"][weapon_index]["type"] = weapon->getRules()->getType();
-								root["crafts"][craft_index]["weapons"][weapon_index]["ammo"] = weapon->getAmmo();
-
-							}
-							else
-							{
-
-								root["crafts"][craft_index]["weapons"][weapon_index]["type"] = "";
-								root["crafts"][craft_index]["weapons"][weapon_index]["ammo"] = -1;
-
-							}
-				
-							weapon_index++;
-
-						}
-
-						// new!
-						root["crafts"][craft_index]["shield"] = craft->getShield();
-						root["crafts"][craft_index]["interceptionOrder"] = craft->getInterceptionOrder();
-						root["crafts"][craft_index]["craft_name"] = craft->getName(_game->getLanguage()) == craft->getDefaultName(_game->getLanguage()) ? std::string() : craft->getName(_game->getLanguage()); // coop: a custom name only - the peer renders a default name in its own language
-						// returning-state flags, so the peer shows the correct craft
-						// status ("LOW FUEL" vs "MISSION COMPLETE" vs "RETURNING")
-						root["crafts"][craft_index]["lowFuel"] = craft->getLowFuel();
-						root["crafts"][craft_index]["mission"] = craft->getMissionComplete();
-						// the owner's airborne status as a text node (its destination / dogfight state is not replicated); the peer
-						// renders it in its own language (coop)
-						root["crafts"][craft_index]["geoStatusText"] = SharedEcon::craftStatusText(_game, craft);
-						// vehciles
-						root["crafts"][craft_index]["num_total_vehicles"] = craft->getNumTotalVehicles();
-						// soldiers
-						root["crafts"][craft_index]["num_total_soldiers"] = craft->getNumTotalSoldiers();
-
-						craft_index++;
-
-					}
-
-				}
-
-			}
-
-			int ufo_index = 0;
-
-			// ufos
-			for (auto* ufo : *_game->getSavedGame()->getUfos())
-			{
-
-				if (ufo->getMission() && ufo->_coop == false)
-				{
-
-					// only pvp
-					if (_game->getCoopMod()->getCoopGamemode() == 2 || _game->getCoopMod()->getCoopGamemode() == 3)
-					{
-
-						if (ufo->DetectedCoopPrevious == 0)
-						{
-							ufo->setDetectedCoop(false);
-							ufo->DetectedCoopPrevious = -1;
-						}
-						else if (ufo->DetectedCoopPrevious == 1)
-						{
-							ufo->setDetectedCoop(true);
-							ufo->DetectedCoopPrevious = -1;
-						}
-
-					}
-
-					root["ufos"][ufo_index]["ufo_id"] = ufo->_coop_ufo_id;
-					root["ufos"][ufo_index]["mission_id"] = ufo->getMission()->getId();
-					root["ufos"][ufo_index]["mission_rule"] = ufo->getMission()->getRules().getType();
-					root["ufos"][ufo_index]["ownerPlayerName"] = ufo->getMission()->getOwnerPlayerName();
-					root["ufos"][ufo_index]["ufo_rule"] = ufo->getRules()->getType();
-					root["ufos"][ufo_index]["race"] = ufo->getMission()->getRace();
-					root["ufos"][ufo_index]["lon"] = ufo->getLongitude();
-					root["ufos"][ufo_index]["lat"] = ufo->getLatitude();
-					root["ufos"][ufo_index]["wave"] = ufo->getMissionWaveNumber();
-					root["ufos"][ufo_index]["region"] = ufo->getMission()->getRegion();
-					root["ufos"][ufo_index]["status"] = _game->getCoopMod()->ufostatusToInt(ufo->getStatus());
-					root["ufos"][ufo_index]["detected"] = ufo->getDetected();
-					root["ufos"][ufo_index]["altitude"] = ufo->getAltitude();
-					root["ufos"][ufo_index]["crash_id"] = ufo->getCrashId();
-					root["ufos"][ufo_index]["land_id"] = ufo->getLandId();
-					root["ufos"][ufo_index]["speed"] = ufo->getSpeed();
-
-					// new !!!
-					root["ufos"][ufo_index]["hyperDetected"] = ufo->getHyperDetected();
-					root["ufos"][ufo_index]["shield"] = ufo->getShield();
-					root["ufos"][ufo_index]["isHunterKiller"] = ufo->isHunterKiller();
-					root["ufos"][ufo_index]["isEscort"] = ufo->isEscort();
-
-					if (_game->getCoopMod()->getCoopGamemode() == 2 && _game->getCoopMod()->getHost() == false)
-					{
-
-						if (ufo->getDetected() == true)
-						{
-							ufo->DetectedCoopPrevious = 1;
-						}
-						else
-						{
-							ufo->DetectedCoopPrevious = 0;
-						}
-
-						ufo->setDetectedCoop(true);
-					}
-					else if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true)
-					{
-
-						if (ufo->getDetected() == true)
-						{
-							ufo->DetectedCoopPrevious = 1;
-						}
-						else
-						{
-							ufo->DetectedCoopPrevious = 0;
-						}
-
-						ufo->setDetectedCoop(true);
-					}
-	
-					ufo_index++;
-
-				}
-
-
-
-			}
-
-			// _coop_mission_id is a random roll with no allocator, so two of our
-			// own sites can collide - which would collapse them into one entry in
-			// the peer's mirror keep-set (one site silently dropped/mis-updated).
-			// De-dupe before advertising; the peer self-heals via its sweep (old
-			// id vanishes from the keep-set, new id is created next packet). Also
-			// cures collisions baked into saves from the old 1..100000 range.
-			{
-				std::set<int> seenCoopIds;
-				for (auto* mission : *_game->getSavedGame()->getMissionSites())
-				{
-					if (mission->getCoop()) continue;
-					while (mission->_coop_mission_id == 0
-						|| !seenCoopIds.insert(mission->_coop_mission_id).second)
-					{
-						mission->rerollCoopMissionId();
-					}
-				}
-			}
-
-			int mission_index = 0;
-
-			// mission sites
-			for (auto* mission : *_game->getSavedGame()->getMissionSites())
-			{
-
-				if (mission->getCoop() == false)
-				{
-
-					root["missions"][mission_index]["mission_id"] = mission->_coop_mission_id;
-					root["missions"][mission_index]["deployment"] = mission->getDeployment()->getType();
-					root["missions"][mission_index]["rules"] = mission->getRules()->getType();
-					root["missions"][mission_index]["race"] = mission->getAlienRace();
-					root["missions"][mission_index]["city"] = mission->getCity();
-					root["missions"][mission_index]["time"] = Json::UInt64(mission->getSecondsRemaining());
-					root["missions"][mission_index]["lon"] = mission->getLongitude();
-					root["missions"][mission_index]["lat"] = mission->getLatitude();
-					root["missions"][mission_index]["ownerPlayerName"] = mission->getOwnerPlayerName();
-
-					mission_index++;
-
-				}
-
-			}
-
-			int alienbase_index = 0;
-
-			// alien bases
-			for (auto* alien_base : *_game->getSavedGame()->getAlienBases())
-			{
-
-				if (alien_base->_coop == false)
-				{
-
-					root["alienbases"][alienbase_index]["alienbase_id"] = alien_base->_coop_alienbase_id;
-					root["alienbases"][alienbase_index]["deployment"] = alien_base->getDeployment()->getType();
-					root["alienbases"][alienbase_index]["race"] = alien_base->getAlienRace();
-					root["alienbases"][alienbase_index]["pact"] = alien_base->getPactCountry();
-					root["alienbases"][alienbase_index]["discovered"] = alien_base->isDiscovered();
-					root["alienbases"][alienbase_index]["lon"] = alien_base->getLongitude();
-					root["alienbases"][alienbase_index]["lat"] = alien_base->getLatitude();
-					root["alienbases"][alienbase_index]["start_month"] = alien_base->getStartMonth();
-					root["alienbases"][alienbase_index]["ownerPlayerName"] = alien_base->getOwnerPlayerName();
-
-					alienbase_index++;
-
-				}
-
-			}
-
-			// send — full-state positional snapshot via the conflation slot
-			// (last-write-wins; never FIFO-queued, so it can't overflow g_txQ).
-			// This is the SEPARATE-only peer economy/craft mirror. In
-			// SHARED every player already holds the authoritative world, so the
-			// mirror snapshot is suppressed (the receiver fences it too).
-			if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-			{
-				_game->getCoopMod()->sendCoopSnapshotOnChange(SNAP_GEO_POSITIONS, root, COOP_POSITIONS_KEEPALIVE_MS);
-
-				// Positions are conflatable, but UFO/mission spawns and despawns are
-				// not: the conflation slot elides intermediate snapshots, so a UFO
-				// that appears and vanishes between two delivered snapshots would
-				// never reach the client. Whenever the membership set changes, also
-				// send this snapshot on the reliable FIFO lane so no spawn/despawn is
-				// dropped. Membership changes rarely, so this can't reintroduce the
-				// flood the conflation slot was added to prevent.
-				if (_game->getCoopMod()->geoMembershipChanged(root))
-				{
-					_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-				}
-			}
+			// Asked after the windows above: a window opened in this pass must reach the host's clock with this pass.
+			coopSnapshots = coopSnapshotsDue();
 
 			// SHARED position snapshot. Replicas are simulation-frozen, so
 			// they never move crafts/UFOs themselves; the HOST mirrors the REAL
-			// object positions (keyed by real id, not a _coop mirror id) so replicas
+			// object positions (keyed by real id) so replicas
 			// still SEE movement. Reuses the SNAP_GEO_POSITIONS conflation slot (can't
 			// flood) + a FIFO resend on membership change (so spawns/despawns aren't
 			// elided). The receiver applies it under the `shared` flag to real objects.
-			else if (coopSnapshots && _game->getCoopMod()->getServerOwner() && _game->getSavedGame())
+			if (coopSnapshots && _game->getCoopMod()->getServerOwner() && _game->getSavedGame())
 			{
 				Json::Value jroot;
 				jroot["state"] = "target_positions";
@@ -2373,6 +1795,40 @@ void GeoscapeState::think()
 				}
 				jroot["missions"] = jsites;
 
+				// The alien player of a PvP campaign on one world is shown every alien base, found or not, so its
+				// replica must hold each one. Other replicas get alien bases with the world stream and alien_base_found.
+				if (_game->getSavedGame()->pvpOneWorldAlienPeer())
+				{
+					Json::Value jalienBases(Json::arrayValue);
+					for (auto* ab : *_game->getSavedGame()->getAlienBases())
+					{
+						Json::Value ja;
+						ja["id"] = ab->getId();
+						ja["coopId"] = ab->_coop_alienbase_id;
+						ja["deployment"] = ab->getDeployment()->getType();
+						ja["race"] = ab->getAlienRace();
+						ja["pactCountry"] = ab->getPactCountry();
+						ja["discovered"] = ab->isDiscovered();
+						ja["lon"] = ab->getLongitude();
+						ja["lat"] = ab->getLatitude();
+						ja["startMonth"] = ab->getStartMonth();
+						ja["ownerPlayerName"] = ab->getOwnerPlayerName();
+						jalienBases.append(ja);
+					}
+					jroot["alienBases"] = jalienBases;
+
+					// X-COM bases a UFO has found (vanilla's retaliation target): shown to the alien player.
+					Json::Value jfound(Json::arrayValue);
+					for (auto* xbase : *_game->getSavedGame()->getBases())
+					{
+						Json::Value jb;
+						jb["coopBaseId"] = xbase->_coop_base_id;
+						jb["found"] = xbase->getRetaliationTarget();
+						jfound.append(jb);
+					}
+					jroot["basesFound"] = jfound;
+				}
+
 				_game->getCoopMod()->sendCoopSnapshotOnChange(SNAP_GEO_POSITIONS, jroot, COOP_POSITIONS_KEEPALIVE_MS);
 				if (_game->getCoopMod()->geoMembershipChanged(jroot))
 				{
@@ -2461,9 +1917,9 @@ void GeoscapeState::think()
 		const bool inDogfight = coopDogfightOpen();
 		root["geo_focus"] = inDogfight ? 0 : -1;
 		// coop: a client with a popup queued or shown asks the host to hold the shared clock at once; the
-		// host's 1000 ms grace stays the fallback for a lost heartbeat. A client whose own world walks the host's ticks (SEPARATE)
-		// keeps asking after the close until its geoscape has run a step (the catch-up). An open dogfight window keeps
-		// time running, as above.
+		// host's 1000 ms grace stays the fallback for a lost heartbeat. A client whose own world walks the host's ticks (no
+		// campaign client) keeps asking after the close until its geoscape has run a step (the catch-up). An open dogfight
+		// window keeps time running, as above.
 		if (_game->getCoopMod()->getServerOwner() == false)
 			root["hold"] = !_popups.empty() || (_coopPopupHold && !inDogfight && _game->getCoopMod()->coopClientOwnClock());
 
@@ -2524,7 +1980,12 @@ void GeoscapeState::think()
 		&& !_game->getCoopMod()->getServerOwner()
 		&& _game->getCoopMod()->isInitialSeparateContributionWorld()
 		&& connectionTCP::session.lobbyMode == 1
-		&& _game->getSavedGame()->getMonthsPassed() == 0
+		&& (_game->getSavedGame()->getMonthsPassed() == 0
+			// coop: a PvP X-COM player's temporary world runs no month zero; it sends its base once the base screens
+			// are closed and the base is named
+			|| (_game->getSavedGame()->getMonthsPassed() == -1 && CoopSide::pvpOneWorld(_game->getSavedGame())
+				&& !_game->getSavedGame()->getBases()->empty()
+				&& !_game->getSavedGame()->getBases()->front()->getName().empty()))
 		&& _popups.empty()
 		&& !_game->getStates().empty()
 		&& _game->getStates().back() == this)
@@ -2593,7 +2054,7 @@ void GeoscapeState::timeDisplay()
 		}
 		else
 		{
-			_txtFunds->setText(Unicode::formatFunding(_game->getSavedGame()->getFunds()));
+			_txtFunds->setText(Unicode::formatFunding(_game->getSavedGame()->getFundsShown()));
 		}
 	}
 
@@ -2903,10 +2364,13 @@ void GeoscapeState::timeAdvance()
 		// popup hold. In SHARED and PvP the host freezes on a stale client heartbeat, or on the client's popup
 		// hold. A SHARED client's open dogfight window reports focus 0 while it stays on the geoscape, and time
 		// keeps running through it.
+		// A PvP campaign takes the Separate rule only when the peer plays X-COM (the host plays the aliens). When the peer
+		// plays the aliens, the Shared rule applies: a screen it opens stops the clock once its heartbeat is stale, a popup
+		// at once.
 		const Uint32 grace = 1000; // ms; comfortably above the 100 ms heartbeat gap
 		const bool peerStale =
 			SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace;
-		if (_game->getCoopMod()->isSeparateCampaign())
+		if (_game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame()))
 		{
 			// The client's popup push reports focus 0 on the reliable queue, while its last heartbeat (focus -1,
 			// hold set) rides the snapshot slot; the send thread can deliver them in either order. The hold flag
@@ -2921,8 +2385,8 @@ void GeoscapeState::timeAdvance()
 			timeSpan = 0;
 		}
 
-		// coop: a SEPARATE client's own loops run on the ticks the HOST stepped - each once, in
-		// order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
+		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
+		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
 		const int coopPendingTicks = _game->getCoopMod()->coopClientPendingGeoTicks();
 		if (coopPendingTicks >= 0)
 			timeSpan = coopPendingTicks;
@@ -3026,14 +2490,6 @@ void GeoscapeState::time5Seconds()
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	// If in "slow mode", handle UFO hunting and escorting logic every 5 seconds, not only every 10 minutes
 	if ((_timeSpeed == _btn5Secs || _timeSpeed == _btn1Min) && _game->getMod()->getHunterKillerFastRetarget())
 	{
@@ -3052,12 +2508,18 @@ void GeoscapeState::time5Seconds()
 	// player's bases: the campaign is lost only when no player has a base left.
 	// The host judges it; the lose cutscene carries the ending to the client.
 	const bool separateWorld = _game->getCoopMod()->isSeparateCampaign();
-	if (_game->getSavedGame()->getBases()->empty() || (!separateWorld && noNonCoopBases && _game->getCoopMod()->getCoopGamemode() != 2 && _game->getCoopMod()->getCoopGamemode() != 3))
+	// coop: a host that plays the aliens has no base while it waits for the X-COM player's first one.
+	if ((_game->getSavedGame()->getBases()->empty() && !CoopSide::waitingForFirstXcomBase(_game->getSavedGame())) || (!separateWorld && noNonCoopBases && _game->getCoopMod()->getCoopGamemode() != 2 && _game->getCoopMod()->getCoopGamemode() != 3))
 	{
 		_game->getSavedGame()->setEnding(END_LOSE);
 	}
 	if (_game->getSavedGame()->getEnding() == END_LOSE)
 	{
+		// coop: one lose cutscene per machine. Pushing it does not stop the walk, so the later steps of the same
+		// frame come back here.
+		if (_game->getCoopMod()->getCoopStatic() && _coopLossCutscenePushed)
+			return;
+		_coopLossCutscenePushed = true;
 		_game->pushState(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
 		if (_game->getSavedGame()->isIronman())
 		{
@@ -3193,12 +2655,16 @@ void GeoscapeState::time5Seconds()
 					// would double-apply the consequences. The client gets the alert, and
 					// then the outcome - the battle (battlehost), base_damaged, or
 					// base_destroyed - through its own replicated path.
-					SharedEcon::hostAlertText(_game, "CraftErrorState", // coop
-						SharedEcon::textKey("STR_BASE_UNDER_ATTACK", {SharedEcon::textLiteral(base->getName())}), base); // coop
-					if (!base->getDefenses()->empty() && !ufo->getMission()->getRules().ignoreBaseDefenses())
+					// In a PvP campaign on one world both players see the base-defence window, titled with the
+					// same words, so there the alert is sent only when the window does not open.
+					const bool windowOpens = !base->getDefenses()->empty() && !ufo->getMission()->getRules().ignoreBaseDefenses();
+					if (!windowOpens || !SeparateEcon::baseDefenseShared(_game))
+						SharedEcon::hostAlertText(_game, "CraftErrorState", // coop
+							SharedEcon::textKey("STR_BASE_UNDER_ATTACK", {SharedEcon::textLiteral(base->getName())}), base); // coop
+					if (windowOpens)
 					{
 						bool instaHyper = ufo->getRules()->isInstaHyper() || mission->getRules().isInstaHyper();
-						popup(new BaseDefenseState(base, ufo, this, instaHyper));
+						popup(new BaseDefenseState(base, ufo, this, instaHyper, SeparateEcon::baseDefenseShared(_game)));
 						return; // don't allow multiple simultaneous attacks in the same game tick
 					}
 					else
@@ -3701,14 +3167,6 @@ void GeoscapeState::time10Minutes()
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		// Fuel consumption for XCOM craft.
@@ -4049,12 +3507,17 @@ bool GeoscapeState::processMissionSite(MissionSite *site)
 			const std::string eventResearch = eventState->getResearchName();
 			const std::string eventBonus = eventState->getBonusResearchName();
 			const GeoscapeEventDisplay eventDisplay = eventState->getDisplay();
-			const bool eventShown = eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
+			// coop: an event with no owner is X-COM's; the alien player of a PvP campaign on one world is not shown it
+			const bool eventShown = (eventOwner.empty() && SeparateEcon::showsHostNotices(_game))
+				|| eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
 			if (eventShown)
 				popup(eventState);
 			if (_game->getCoopMod()->isSeparateCampaign())
+			{
+				SharedEcon::hostResearchGrant(_game, eventFxMark, "event", true); // coop: PvP has one research list
 				SeparateEcon::hostGeoscapeEvent(_game, eventRules->getName(),
 					eventResearch, eventBonus, eventOwner, &eventDisplay);
+			}
 			else
 				SharedEcon::hostGeoEvent(_game, *eventRules, eventFxMark, eventState); // the reward's result rides geo_event
 			if (!eventShown)
@@ -4107,14 +3570,6 @@ void GeoscapeState::time30Minutes()
 	// host-only; the replica sees them via snapshots / mirrored popups.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// Decrease mission countdowns
 	for (auto* am : _game->getSavedGame()->getAlienMissions())
@@ -4403,22 +3858,6 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 		}
 	}
 
-	// coop
-	// Interrupt Geoscape events if the player is an alien
-	if (_game->getCoopMod()->getCoopStatic() == true)
-	{
-
-		if (_game->getCoopMod()->getCoopGamemode() == 2 && _game->getCoopMod()->getHost() == false)
-		{
-			interrupted = true;
-		}
-		else if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true)
-		{
-			interrupted = true;
-		}
-
-	}
-
 	if (!interrupted)
 	{
 		timerReset();
@@ -4429,12 +3868,17 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 		const std::string eventResearch = eventState->getResearchName();
 		const std::string eventBonus = eventState->getBonusResearchName();
 		const GeoscapeEventDisplay eventDisplay = eventState->getDisplay();
-		const bool eventShown = eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
+		// coop: an event with no owner is X-COM's; the alien player of a PvP campaign on one world is not shown it
+		const bool eventShown = (eventOwner.empty() && SeparateEcon::showsHostNotices(_game))
+			|| eventOwner == connectionTCP::seatName(connectionTCP::localSeat());
 		if (eventShown)
 			popup(eventState);
 		if (_game->getCoopMod()->isSeparateCampaign())
+		{
+			SharedEcon::hostResearchGrant(_game, eventFxMark, "event", true); // coop: PvP has one research list
 			SeparateEcon::hostGeoscapeEvent(_game, ge->getRules().getName(),
 				eventResearch, eventBonus, eventOwner, &eventDisplay);
+		}
 		else
 			SharedEcon::hostGeoEvent(_game, ge->getRules(), eventFxMark, eventState); // the reward's result rides geo_event
 		if (!eventShown)
@@ -4530,14 +3974,6 @@ void GeoscapeState::time1Hour()
 	// rearm (base_upkeep) to replicas below.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// Index of a base in the shared list = the SHARED baseId (stable, the
 	// replica holds the same ordered list). Used by the host sim-result broadcasts.
@@ -4670,6 +4106,8 @@ void GeoscapeState::time1Hour()
 		std::map<Production*, std::pair<int, size_t> > before;
 		// And the soldiers it spawned (spawnedPersonType) before this step.
 		std::map<Production*, size_t> spawnedBefore;
+		// And the items a manufacture with random outputs made before this step.
+		std::map<Production*, size_t> madeBefore;
 		// coop: a SHARED replica takes each unit by prod_fx in the hour it is made (prod_done then only ends the batch);
 		// a Separate replica takes the units by prod_done below.
 		const bool prodFx = _game->getCoopMod()->isSharedCampaign();
@@ -4682,6 +4120,7 @@ void GeoscapeState::time1Hour()
 			{
 				before[prod] = std::make_pair(materialized(prod), prod->getCoopBuiltCraftIds().size());
 				spawnedBefore[prod] = prod->getCoopSpawnedSoldierIds().size();
+				madeBefore[prod] = prod->getCoopMadeItems().size();
 				const Json::Value fxMark = prodFx ? SharedEcon::productionFxMark(_game, xbase) : Json::Value(Json::nullValue); // coop: the base before this production's hour
 				toRemove[prod] = prod->step(xbase, _game->getSavedGame(), _game->getMod(), _game->getLanguage());
 				if (prodFx)
@@ -4702,25 +4141,26 @@ void GeoscapeState::time1Hour()
 			const std::vector<int>& spawnedIds = pair.first->getCoopSpawnedSoldierIds();
 			const std::vector<Soldier*> spawned = SeparateEcon::spawnedSoldiers(_game, xbase,
 				std::vector<int>(spawnedIds.begin() + std::min(spawnedBefore[pair.first], spawnedIds.size()), spawnedIds.end()));
+			const auto& allMade = pair.first->getCoopMadeItems();
+			const std::vector<std::pair<std::string, int> > made(allMade.begin() + std::min(madeBefore[pair.first], allMade.size()), allMade.end());
 			if (pair.second > PROGRESS_NOT_COMPLETE)
 			{
 				if (SeparateEcon::showBaseNotification(_game, xbase))
 					popup(new ProductionCompleteState(xbase, tr(pair.first->getRules()->getName()), this, pair.second, pair.first));
 				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
 					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, true, spawned);
+					pair.first->getSellItems(), newCrafts, true, spawned, made);
 				xbase->removeProduction(pair.first);
 			}
 			else if (units > 0 && !prodFx)
 			{
 				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
 					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, false, spawned);
+					pair.first->getSellItems(), newCrafts, false, spawned, made);
 			}
 		}
 
-		// coop fix
-		if (Options::storageLimitsEnforced && connectionTCP::no_bases == false)
+		if (Options::storageLimitsEnforced)
 		{
 			if (xbase->storesOverfull())
 			{
@@ -4767,6 +4207,12 @@ void GeoscapeState::time1Hour()
 					int prisonType = pair.first;
 					if (xbase->getUsedContainment(prisonType) > xbase->getAvailableContainment(prisonType))
 					{
+						if (!SeparateEcon::showsHostNotices(_game))
+						{
+							// coop: the host plays the aliens; the X-COM player gets the message and the screen
+							SharedEcon::hostAlert(_game, "ContainmentExceeded", "", xbase, -1, {}, { prisonType });
+							break;
+						}
 						timerReset();
 						popup(new ErrorMessageState(
 							trAlt("STR_CONTAINMENT_EXCEEDED", prisonType).arg(xbase->getName()),
@@ -4914,14 +4360,6 @@ void GeoscapeState::time1Day()
 	// (day_tick) to replicas below. A replica NEVER autosaves (it holds no disk save).
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// coop host: snapshot the soldiers before the day step changes them, so
 	// hostDayTick carries every change (kept when time1Month armed it).
@@ -5472,7 +4910,7 @@ void GeoscapeState::time1Day()
 				SharedEcon::textLiteral(Unicode::formatFunding(projection))});
 		};
 		const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
-		if (_game->getCoopMod()->isSeparateCampaign() && !players.empty())
+		if (_game->getCoopMod()->isSeparateEconomy() && !players.empty())
 		{
 			// Separate: each player's own wallet and maintenance, shown only to
 			// that player. The month end credits every wallet with an equal share
@@ -5527,14 +4965,6 @@ void GeoscapeState::time1Month()
 	// serverOwner gate below, but kept explicit.
 	if (_game->getCoopMod()->isCampaignReplica())
 		return;
-
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
 
 	// coop
 	if (!_game->getCoopMod()->getCoopStatic() || _game->getCoopMod()->getServerOwner())
@@ -5657,7 +5087,9 @@ void GeoscapeState::time1MonthCoop()
 	// ONLY _funds.back() (no net-inference nudge of the graph series); the income/
 	// expenditure/maintenance tails are then set from the host's values directly, so
 	// the replica's Graphs->Finance series match the host across the month boundary.
-	if (_game->getCoopMod()->isSharedCampaign()
+	// A PvP campaign on one world keeps one wallet as SHARED does, so its replica adopts the host's settlement the same way.
+	if ((_game->getCoopMod()->isSharedCampaign()
+		|| (_game->getCoopMod()->isSeparateCampaign() && !_game->getCoopMod()->isSeparateEconomy()))
 		&& _game->getCoopMod()->isSharedReplica()
 		&& _game->getCoopMod()->sharedMonthlyPending)
 	{
@@ -5679,7 +5111,7 @@ void GeoscapeState::time1MonthCoop()
 			sg->getResearchScores()[sg->getResearchScores().size() - 2] = _game->getCoopMod()->sharedMonthlyResearchScoreEnded; // coop
 		_game->getCoopMod()->sharedMonthlyPending = false;
 	}
-	else if (_game->getCoopMod()->isSeparateCampaign()
+	else if (_game->getCoopMod()->isSeparateEconomy()
 		&& !_game->getCoopMod()->getServerOwner()
 		&& _game->getCoopMod()->separateMonthlyPending)
 	{
@@ -5903,14 +5335,39 @@ int GeoscapeState::coopDropQueuedPopupsHolding(const std::vector<Target*>& doome
 	return dropped;
 }
 
+namespace
+{
+// The windows the alien player's machine shows on one world: UFO and mission sightings, the monthly report, saves,
+// the ending, and the two battle starts. X-COM's other notices (a found alien base, arrivals, events, craft messages)
+// are not shown there. The window of an X-COM base its forces destroyed is its own (popup's forAlienSide).
+bool alienSidePopupShown(Game* game, State* state)
+{
+	if (SeparateEcon::showsHostNotices(game))
+		return true;
+	return dynamic_cast<UfoDetectedState*>(state) || dynamic_cast<MissionDetectedState*>(state)
+		|| dynamic_cast<MonthlyReportState*>(state) || dynamic_cast<SaveGameState*>(state)
+		|| dynamic_cast<ListSaveState*>(state) || dynamic_cast<LoadGameState*>(state)
+		|| dynamic_cast<CutsceneState*>(state) || dynamic_cast<BaseDefenseState*>(state)
+		|| dynamic_cast<ConfirmLandingState*>(state);
+}
+}
+
 /**
  * Adds a new popup window to the queue
  * (this prevents popups from overlapping)
  * and pauses the game timer respectively.
  * @param state Pointer to popup state.
+ * @param forAlienSide coop: the alien player of a PvP campaign sees it too.
  */
-void GeoscapeState::popup(State *state)
+void GeoscapeState::popup(State *state, bool forAlienSide)
 {
+	// coop: the alien player on one world sees only its own windows; X-COM's notices go to the X-COM player
+	if (!forAlienSide && !alienSidePopupShown(_game, state))
+	{
+		Log(LOG_INFO) << "[coop] alien side: " << typeid(*state).name() << " not shown";
+		delete state;
+		return;
+	}
 	_pause = true;
 	_coopPopupHold = true; // coop
 	_popups.push_back(state);
@@ -5975,7 +5432,8 @@ void GeoscapeState::openGlobeTargets(const std::vector<Target*>& targets)
 	// A Separate foreign base is an explicit Basescape shortcut. Craft returning
 	// to that base can temporarily occupy the same globe point; it must not turn
 	// the click into a base/craft target chooser or expose the foreign craft menu.
-	if (_game->getCoopMod()->isSeparateCampaign())
+	// The alien player's view never opens an X-COM base: its click reaches the intercept window.
+	if (_game->getCoopMod()->isSeparateCampaign() && !CoopAlienView::active(_game->getSavedGame()))
 	{
 		for (Target* target : targets)
 		{
@@ -6005,22 +5463,12 @@ void GeoscapeState::openGlobeTargets(const std::vector<Target*>& targets)
  */
 void GeoscapeState::btnInterceptClick(Action *)
 {
-	sendCoopFocus(0); // coop: tell the ally we're looking at Intercept
-
-	// coop
-	if (connectionTCP::no_bases == true)
-	{
-		return;
-	}
-
-	// coop
-	if (_game->getCoopMod()->getCoopGamemode() == 2 && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
-	// coop
-	if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true)
+	// coop: the alien player's Intercept button does nothing. On one world it does not tell the ally either, so the
+	// X-COM player's clock and ally marker never react to it.
+	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (!alienSide)
+		sendCoopFocus(0); // coop: tell the ally we're looking at Intercept
+	if (alienSide)
 	{
 		return;
 	}
@@ -6065,6 +5513,9 @@ void GeoscapeState::btnSelectMusicTrackClick(Action *)
  */
 void GeoscapeState::btnGlobalProductionClick(Action *)
 {
+	// coop: the alien player of a PvP campaign opens none of X-COM's lists (as Intercept and Bases)
+	if (CoopAlienView::active(_game->getSavedGame()))
+		return;
 	_game->pushState(new GlobalManufactureState(false));
 }
 
@@ -6074,6 +5525,9 @@ void GeoscapeState::btnGlobalProductionClick(Action *)
  */
 void GeoscapeState::btnGlobalResearchClick(Action *)
 {
+	// coop: the alien player of a PvP campaign opens none of X-COM's lists (as Intercept and Bases)
+	if (CoopAlienView::active(_game->getSavedGame()))
+		return;
 	_game->pushState(new GlobalResearchState(false));
 }
 
@@ -6083,6 +5537,9 @@ void GeoscapeState::btnGlobalResearchClick(Action *)
  */
 void GeoscapeState::btnGlobalAlienContainmentClick(Action *)
 {
+	// coop: the alien player of a PvP campaign opens none of X-COM's lists (as Intercept and Bases)
+	if (CoopAlienView::active(_game->getSavedGame()))
+		return;
 	_game->pushState(new GlobalAlienContainmentState(false));
 }
 
@@ -6092,6 +5549,9 @@ void GeoscapeState::btnGlobalAlienContainmentClick(Action *)
  */
 void GeoscapeState::btnDogfightExperienceClick(Action *)
 {
+	// coop: the alien player of a PvP campaign opens none of X-COM's lists (as Intercept and Bases)
+	if (CoopAlienView::active(_game->getSavedGame()))
+		return;
 	_game->pushState(new DogfightExperienceState());
 }
 
@@ -6122,22 +5582,12 @@ void GeoscapeState::btnDebugClick(Action *)
  */
 void GeoscapeState::btnBasesClick(Action *)
 {
-	sendCoopFocus(1); // coop: tell the ally we're looking at Bases
-
-	// coop
-	if (connectionTCP::no_bases == true)
-	{
-		return;
-	}
-
-	// coop
-	if (_game->getCoopMod()->getCoopGamemode() == 2 && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
-	// coop
-	if (_game->getCoopMod()->getCoopGamemode() == 3 && _game->getCoopMod()->getHost() == true)
+	// coop: the alien player's Bases button does nothing. On one world it does not tell the ally either, so the
+	// X-COM player's clock and ally marker never react to it.
+	const bool alienSide = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (!alienSide)
+		sendCoopFocus(1); // coop: tell the ally we're looking at Bases
+	if (alienSide)
 	{
 		return;
 	}
@@ -6191,9 +5641,9 @@ void GeoscapeState::btnBasesClick(Action *)
 			_game->getSavedGame()->setSelectedBase(xbaseSorting.front().first);
 		}
 		// coop: BASES never opens
-		// a partner's _coopIcon mirror (BasescapeState shows it as a visit). A lost base leaves the selected index
-		// on the mirror after it (BaseDestroyedState erases without re-pointing) and the nearest-base sort above can pick one: the first own base
-		// opens instead. With no own base left nothing changes.
+		// a partner's _coopIcon marker (BasescapeState shows it as a visit): the first own base opens instead. No campaign world
+		// holds one - the partner's bases of a Separate or PvP campaign are real, and the list above leaves them out. With no own
+		// base left nothing changes.
 		if (_game->getSavedGame()->getSelectedBase()->_coopIcon == true)
 		{
 			std::vector<Base*>* coopBases = _game->getSavedGame()->getBases();
@@ -6754,7 +6204,11 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 {
 	auto it = _sharedLandingPending.find(craft);
 	if (it == _sharedLandingPending.end())
+	{
+		if (yes)
+			SeparateEcon::refuseXcomBattle(_game, "");
 		return; // not ours / already answered (a duplicate reply is a no-op)
+	}
 	SharedLandingPrompt prompt = it->second;
 	_sharedLandingPending.erase(it);
 
@@ -6768,7 +6222,11 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		if (alive) break;
 	}
 	if (!alive)
+	{
+		if (yes)
+			SeparateEcon::refuseXcomBattle(_game, "");
 		return;
+	}
 
 	// Playtest: the landing was answered by ONE seat. Close every OTHER seat's still-
 	// open broker prompt - mark it resolved locally (the host's own copy) and broadcast
@@ -6822,6 +6280,7 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		if (!destAlive)
 		{
 			craft->returnToBase();
+			SeparateEcon::refuseXcomBattle(_game, "");
 			return;
 		}
 	}
@@ -6843,6 +6302,22 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		prompt.globeTexture, prompt.shade);
 	_game->pushState(cls);
 	cls->btnYesClick(nullptr);
+}
+
+void GeoscapeState::queueXcomBattleRequest(Craft* craft, bool cydonia, bool yes, bool patrol)
+{
+	for (const auto& waiting : _xcomBattleRequests)
+		if (waiting.craft == craft && waiting.cydonia == cydonia)
+			return;
+	_xcomBattleRequests.push_back(XcomBattleRequest{ craft, cydonia, yes, patrol });
+	Log(LOG_INFO) << "[coop] host: an X-COM battle request waits for the globe";
+}
+
+void GeoscapeState::clearXcomBattleRequests()
+{
+	if (!_xcomBattleRequests.empty())
+		Log(LOG_INFO) << "[coop] host: an X-COM battle request was dropped (the X-COM player left)";
+	_xcomBattleRequests.clear();
 }
 
 /**
@@ -7338,16 +6813,14 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				g_coopBaseDefense.missionCustomDeploy = ufo->getCraftStats().missionCustomDeploy;
 				g_coopBaseDefense.alienRace = ufo->getAlienRace();
 
-				// SHARED base defense. The garrison is the single shared
+				// Campaign base defense. The garrison is the campaign's one
 				// world's roster, and the HOST (the only machine whose sim reaches this
-				// handler in SHARED - the replica's time sim is frozen) is the
+				// handler - the replica's time sim is frozen) is the
 				// battle authority. Stamp the in-battle control split from soldier
 				// ownership (seat 0/unknown -> host control, any other seat -> client),
 				// then generate the battle host-side and ship "battlehost" via the
-				// existing startCoopMission()/setupCoop() path. This SKIPS the SEPARATE
-				// two-world merge (CoopState(77)/sendCraft/loadWorld(111)), which in
-				// SHARED would force every shared soldier to host control (its coopBase
-				// match never fires) and could duplicate the roster. Mirrors the SHARED
+				// existing startCoopMission() path. The roster already holds both
+				// players' soldiers, so none is merged in first. Mirrors the co-op
 				// branch of ConfirmLandingState::btnYesClick for normal craft landings.
 				if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 				{
@@ -7368,7 +6841,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					return;
 				}
 
-				// SEPARATE-campaign base defense rides the SAME host-builds-and-ships
+				// Every campaign took the arm above. Any other co-op base defense rides the SAME host-builds-and-ships
 				// handshake as every other battle entry (skirmish/mission/Cydonia). Only
 				// the coop server owner (the immutable battle host) generates and offers
 				// the battle; the peer must NOT generate a local copy (that would be a
@@ -7377,8 +6850,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// attacked base already holds BOTH players' garrison soldiers, so the
 				// host generates the full battle with no soldier-transfer step. The
 				// legacy changeHost/craftSoldiers wire messages are quarantined, so no
-				// CoopState(77) two-machine assembly runs; the handshake covers both
-				// campaign types (gamemode 0/1).
+				// CoopState(77) two-machine assembly runs.
 				if (connectionTCP::getServerOwner() == true)
 				{
 					_game->getCoopMod()->setHost(true);
@@ -7401,9 +6873,6 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					// one-shot so the deferred startCoopMission() can never fire
 					// here, and await the host's offer (onOffer -> BattlescapeState).
 					g_coopBaseDefense.pending = false;
-					// coop: a gm3 PvP campaign client (the X-COM side) hands the defence of
-					// its base to the alien host, which runs it in this machine's world; a no-op on every other machine and mode.
-					CoopHandshake::requestPvpBaseDefense(_game, base, ufo);
 				}
 
 			}
@@ -7442,6 +6911,9 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
  * once (its owner's replica gets base_destroyed and shows the loss), so the loss
  * never waits for the host to click OK; the host gets the same notice a replica
  * shows. Everyone else gets the vanilla dialog, which removes the base on OK.
+ * A host that plays the aliens owns no base, so it takes the first way: it is told
+ * that its forces destroyed the base, and the ending after X-COM's last one opens
+ * when it closes that window.
  */
 void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 {
@@ -7452,11 +6924,22 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 		destroyed->removeBase();
 		delete destroyed;
 		const RuleInterface* itf = _game->getMod()->getInterface("geoscape");
+		SavedGame* save = _game->getSavedGame();
+		const bool alienHere = save->pvpOneWorldAlienHere();
 		popup(new ErrorMessageState(
-			tr(missiles ? "STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE"
-				: "STR_THE_ALIENS_HAVE_DESTROYED_THE_UNDEFENDED_BASE").arg(baseName),
+			tr(SharedEcon::baseDestroyedText(_game, missiles)).arg(baseName),
 			_palette, itf->getElement("genericWindow")->color, "BACK01.SCR",
-			itf->getElement("palette")->color));
+			itf->getElement("palette")->color), alienHere);
+		if (alienHere && save->getBases()->empty())
+		{
+			// The loss check in time5Seconds() runs on the clock, and the clock stands while the X-COM player still has a
+			// window open. This player's ending depends on its own window only, so it is queued behind it here.
+			save->setEnding(END_LOSE);
+			_coopLossCutscenePushed = true;
+			if (save->isIronman())
+				popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
+			popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
+		}
 		return;
 	}
 	popup(new BaseDestroyedState(base, ufo, missiles, false));
@@ -7469,14 +6952,6 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	const std::string& eventOwnerPlayerName)
 {
 
-	// coop PvP: the alien-side machine has no world of its own to simulate —
-	// EXCEPT when it is the host, whose sim is the session authority (a
-	// gm3 host=alien must run missions, months, and the clock's consequences).
-	if (connectionTCP::no_bases == true && _game->getCoopMod()->getHost() == false)
-	{
-		return;
-	}
-
 	SavedGame *save = _game->getSavedGame();
 	AlienStrategy &strategy = save->getAlienStrategy();
 	Mod *mod = _game->getMod();
@@ -7488,7 +6963,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	std::string missionOwner;
 	bool forcedFactionRecheck = false;
 	GameDifficulty missionDifficulty = save->getDifficulty();
-	if (_game->getCoopMod()->isSeparateCampaign())
+	if (_game->getCoopMod()->isSeparateEconomy())
 	{
 		// Owners are roster names: every consumer (event popups, mission access,
 		// arrivals) compares them with seatName(). Profiles are reconciled to the
@@ -7770,10 +7245,12 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		// Another player's pass opens none, even when its topics land in the
 		// host's profile: with the same faction, the month-zero pass files them
 		// there to seed both players' starting research. Shared research, PvP,
-		// SHARED and single-player campaigns open every arc article as before.
-		const bool showArcArticles = missionOwner.empty()
+		// SHARED and single-player campaigns open every arc article as before. The alien player of a PvP campaign on one
+		// world opens none: they go to the X-COM player.
+		const bool showArcArticles = (missionOwner.empty()
 			|| !save->usesSeparatePrivateResearch()
-			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat());
+			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
+			&& SeparateEcon::showsHostNotices(_game);
 
 		// start processing command array
 		for (auto* arcCommand : relevantArcScripts)
