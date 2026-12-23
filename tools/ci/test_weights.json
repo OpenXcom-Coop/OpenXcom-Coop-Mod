@@ -79,6 +79,8 @@
   "test_client_sight_more": 22.3,
   "test_client_sight_night": 23.6,
   "test_client_spotted_reset": 33.9,
+  "test_client_turn_host_reserve": 16.4,
+  "test_client_unit_down": 24.8,
   "test_client_walk_hidden": 46.9,
   "test_client_zero_disk": 18.8,
   "test_convert_spawn_faction": 15.9,

@@ -10443,7 +10443,8 @@ static void coopClientSelectedUnitOut(SavedBattleGame* save)
 	BattlescapeGame* bg = save->getBattleGame();
 	if (!bg || !bs->getGame() || !bs->getGame()->getCursor())
 		return;
-	bg->cancelCurrentAction();
+	// All of the aiming ends, not only its last waypoint (what cancelCurrentAction() takes back per call).
+	bg->cancelAllActions();
 	bg->getMap()->setCursorType(CT_NORMAL, 1);
 	bs->getGame()->getCursor()->setVisible(true);
 	if (save->getSide() == FACTION_PLAYER)
@@ -11102,6 +11103,9 @@ struct CoopPendingTurnInfo
 	int fromDir = -1;
 	int fromTurretDir = -1;
 	bool turretOnly = false;
+	// The ordering client's own TU reserve, for the door a turn order can open (coopUnitOpensDoor()).
+	BattleActionType reserve = BA_NONE;
+	bool reserveKneel = false;
 };
 static CoopPendingTurnInfo g_coopPendingTurnInfo;
 
@@ -13314,10 +13318,9 @@ const char* validateKneel(const BattleUnit* unit, bool kneel, int tuBasis)
 	// Kneel-capable precondition, replicated (not reimplemented) from
 	// BattlescapeGame::kneel()'s own gate (BattlescapeGame.cpp:485) - only
 	// the "can this unit kneel at all" half. The TU-reservation half of that
-	// same vanilla condition ((!isKneeled && kneelReserved) ||
-	// checkReservedTU(...)) is deliberately NOT replicated: tuBasis /
-	// getTimeUnits() below already cover the TU-sufficiency question these
-	// validators own.
+	// same vanilla condition is the ordering player's own setting: the client
+	// applied it before it sent the order, and the host's does not count here
+	// (coopOrderReserveRefuses()).
 	if (!unit->getArmor()->allowsKneeling(unit->getType() == "SOLDIER") || unit->isFloating())
 		return "cost_changed";
 
@@ -14846,6 +14849,10 @@ void onIntent(const Json::Value& intent)
 		g_coopPendingTurnInfo.fromDir = actor->getDirection();
 		g_coopPendingTurnInfo.fromTurretDir = actor->getTurretDirection();
 		g_coopPendingTurnInfo.turretOnly = turret;
+		const int reserve = intent.get("reserve", (int)BA_NONE).asInt();
+		g_coopPendingTurnInfo.reserve = (reserve == BA_SNAPSHOT || reserve == BA_AUTOSHOT || reserve == BA_AIMEDSHOT)
+			? (BattleActionType)reserve : BA_NONE;
+		g_coopPendingTurnInfo.reserveKneel = intent.get("reserveKneel", false).asBool();
 
 		// Reproduction of BattlescapeGame::secondaryAction()
 		// (BattlescapeGame.cpp:2011-2018) - NOT a call to secondaryAction
@@ -16308,12 +16315,10 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 			// turn-before-first-step costs join the running total for the same
 			// reason refreshPath() adds them - they WILL be spent.
 			//
-			// STEP 1 IS CHECKED WITH justChecking=FALSE ON PURPOSE: that is the
-			// call that raises vanilla's OWN reserve warning
-			// (STR_TIME_UNITS_RESERVED_FOR_*), which is the
-			// local refusal for the step-1 case - and with a cumulative total
-			// that is still just the first step's cost, it is byte-for-byte
-			// vanilla's own UnitWalkBState step-1 check.
+			// justChecking is FALSE, as in vanilla's own UnitWalkBState step
+			// check. The step that breaks the reserve raises vanilla's OWN warning
+			// (STR_TIME_UNITS_RESERVED_FOR_*), and a unit that cannot afford the
+			// reserved shot at all reserves nothing and walks the whole path.
 			BattlescapeState* bstate = save->getBattleState();
 			BattlescapeGame* bgame = bstate ? save->getBattleGame() : nullptr;
 
@@ -16368,7 +16373,7 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 				{
 					cumTu += steps[k].tu;
 					cumEnergy += steps[k].energy;
-					if (!bgame->checkReservedTU(actor, cumTu, cumEnergy, /*justChecking=*/k != 0))
+					if (!bgame->checkReservedTU(actor, cumTu, cumEnergy))
 					{
 						allowed = k;
 						break;
@@ -16443,6 +16448,29 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 					<< perTick << " TU of " << actor->getTimeUnits() << ") - no intent sent";
 				return 0u;
 			}
+			// This machine's own TU reserve, octant by octant as UnitTurnBState::think() checks it: the turn ends on
+			// the last octant that keeps the reserve. checkReservedTU() shows vanilla's own warning.
+			if (BattlescapeGame* bgame = save->getBattleState() ? save->getBattleGame() : nullptr)
+			{
+				int allowed = 0;
+				while (allowed < ticks && bgame->checkReservedTU(actor, (allowed + 1) * perTick, 0))
+					++allowed;
+				if (ticks > 0 && allowed == 0)
+				{
+					++g_coopWalkReserveRefusals;
+					Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('turn'): THIS machine's own TU reserve refuses the "
+						"first octant for actor " << actorId << " - no intent sent";
+					return 0u;
+				}
+				if (allowed < ticks)
+				{
+					++g_coopWalkReserveTruncations;
+					Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('turn'): THIS machine's own TU reserve shortens the "
+						"turn of actor " << actorId << " from " << ticks << " to " << allowed << " octant(s)";
+					toDir = (fromDir + (delta <= 4 ? allowed : 8 - allowed)) % 8;
+					tuBasis = allowed * perTick;
+				}
+			}
 		}
 	}
 	else if (kindStr == "kneel")
@@ -16455,6 +16483,17 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 		{
 			Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('kneel'): actor " << actorId
 				<< " cannot kneel - no intent sent";
+			return 0u;
+		}
+		// The rest of that gate is the TU reserve, and this machine's own setting is the one that counts for this
+		// player's order. checkReservedTU() shows vanilla's own warning.
+		BattlescapeGame* bgame = save->getBattleState() ? save->getBattleGame() : nullptr;
+		if (bgame && !(!actor->isKneeled() && save->getKneelReserved())
+			&& !bgame->checkReservedTU(actor, actor->getKneelChangeCost(), 0))
+		{
+			++g_coopWalkReserveRefusals;
+			Log(LOG_INFO) << "[coop-arbiter] sendClientIntent('kneel'): THIS machine's own TU reserve refuses the stance "
+				"change for actor " << actorId << " - no intent sent";
 			return 0u;
 		}
 		// Vanilla's BattlescapeGame::kneel() refusal: too few TU to change stance.
@@ -16563,6 +16602,11 @@ std::uint32_t sendClientIntent(const char* kind, int actorId, int toDir,
 		intent["toDir"] = toDir;
 		intent["turret"] = turret;
 		intent["tuBasis"] = tuBasis;
+		// For the door a turn of no octants can open (coopUnitOpensDoor()); absent when nothing is reserved.
+		if (save->getTUReserved() != BA_NONE)
+			intent["reserve"] = (int)save->getTUReserved();
+		if (save->getKneelReserved())
+			intent["reserveKneel"] = true;
 	}
 	else if (kindStr == "shoot")
 	{
@@ -17718,16 +17762,13 @@ void coopOnKneelFinished(BattleUnit* unit, bool succeeded)
 	}
 	else
 	{
-		// validateKneel()'s own documented gap (its doc comment, this file):
-		// the TU-RESERVATION half of vanilla kneel()'s precondition is not
-		// replicated, so an admitted intent can rarely still fail here. The
-		// halted-only action_end below still resolves the initiating
-		// client's in-flight lock instead of leaving the whole battle
-		// permanently "busy" (currentActionId() never clearing).
+		// The host's own TU reserve stopped the host's own kneel. The
+		// halted-only action_end below still closes the action context
+		// instead of leaving the whole battle permanently "busy"
+		// (currentActionId() never clearing).
 		Log(LOG_WARNING) << "[coop-kneel] unit " << unit->getId()
-			<< "'s coop-admitted kneel FAILED post-validation (validateKneel's "
-			   "own documented TU-reservation gap) - no ev emitted, halted "
-			   "action_end only";
+			<< "'s kneel did not run (origin '" << CoopArbiter::currentActionOrigin()
+			<< "') - no ev emitted, halted action_end only";
 	}
 
 	Json::Value end = CoopWire::makeActionEnd(0u, actionId);
@@ -18471,11 +18512,11 @@ bool coopWalkReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu, int e
 	return true;
 }
 
-bool coopTurnReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu)
+bool coopOrderReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu)
 {
 	if (!bg || !unit)
 		return false;
-	// The host does NOT apply ITS OWN reserve to a CLIENT-ORIGIN turn, the rule
+	// The host does NOT apply ITS OWN reserve to a CLIENT-ORIGIN turn or kneel, the rule
 	// the walk (coopWalkReserveRefuses) and the door (coopUnitOpensDoor) already
 	// follow: tuReserved/kneelReserved are machine-local, so the value in force
 	// here would be the host player's.
@@ -19989,6 +20030,9 @@ int coopUnitOpensDoor(TileEngine* te, BattleUnit* unit, bool rClick, int dir)
 	// the open outright) and checkReservedTU (TileEngine.cpp:4229). Bracketing
 	// the vanilla call is the only shape that reaches both without a second
 	// vanilla hook. Save/restore is hash-free because both fields are excluded.
+	// A door that a turn order opens (the right click) is checked against the
+	// ORDERING player's reserve, which the order carries; a walk's plan already
+	// paid for its doors under that reserve on the client.
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
 	const bool clientOrigin = save
 		&& std::string(CoopArbiter::currentActionOrigin()) == "intent";
@@ -19998,8 +20042,9 @@ int coopUnitOpensDoor(TileEngine* te, BattleUnit* unit, bool rClick, int dir)
 	{
 		savedTu = save->getTUReserved();
 		savedKneel = save->getKneelReserved();
-		save->setTUReserved(BA_NONE);
-		save->setKneelReserved(false);
+		const bool turnOrder = g_coopPendingChainKind == "turn";
+		save->setTUReserved(turnOrder ? g_coopPendingTurnInfo.reserve : BA_NONE);
+		save->setKneelReserved(turnOrder && g_coopPendingTurnInfo.reserveKneel);
 		g_coopDoorReserveWaived.fetch_add(1);
 	}
 	const int result = te->unitOpensDoor(unit, rClick, dir);
@@ -28983,6 +29028,75 @@ static void coopClientInventoryForceClose(SavedBattleGame* save)
 // client and outside an active co-op battle.
 static std::uint32_t g_hostScreenLastSeq = 0;
 
+// BOTH machines - the last bullet above: one check of the state on top. Returns true when it closed a window.
+static bool coopActionScreenCheck(SavedBattleGame* save, BattlescapeGame* bg, Game* game)
+{
+	State* top = game->getStates().back();
+	const char* screen = nullptr;
+	MedikitState* ms = dynamic_cast<MedikitState*>(top);
+	PrimeGrenadeState* ps = ms ? nullptr : dynamic_cast<PrimeGrenadeState*>(top);
+	if (ms)
+		screen = "medikit";
+	else if (ps)
+		screen = "prime";
+	else if (dynamic_cast<SkillMenuState*>(top))
+		screen = "skill";
+	else if (dynamic_cast<ActionMenuState*>(top))
+		screen = "action_menu";
+	if (!screen)
+		return false;
+	BattleAction* cur = bg->getCurrentAction();
+	const BattleUnit* actor = cur ? cur->actor : nullptr;
+	const BattleUnit* sel = save->getSelectedUnit();
+	const char* reason = nullptr;
+	if (!actor || actor->isOut() || !sel || sel->isOut())
+		reason = "unit_out";
+	else if (!coopBattleAuthority().mySideActive(save))
+		reason = "side";
+	if (!reason)
+		return false;
+	const int actorId = actor ? actor->getId() : -1;
+	if (ms)
+	{
+		ms->coopAnswered(false, false);
+	}
+	else
+	{
+		if (ps && cur)
+			cur->value = -1; // PrimeGrenadeState's own cancel (a battle prime screen is never the inventory's)
+		game->popState();
+	}
+	const bool host = coopBattleAuthority().hostSim;
+	if (host)
+		CoopDelta::noteHostScreenClose(reason, screen);
+	Log(LOG_INFO) << "[coop-screen] " << (host ? "host " : "client ") << screen << " screen of unit " << actorId
+		<< " closed (" << reason << ")";
+	return true;
+}
+
+// CLIENT - the same check, once per pump pass right after the drain (the appliers themselves close no screen). An ev that
+// puts the selected soldier out clears the action's actor (coopClientSelectedUnitOut()), which these windows read on the
+// next click: this pass closes them before the frame reads any input. Every window of the action closes, the action menu
+// under a prime screen too, and one that another screen covered closes when that screen is gone. The inventory's own
+// prime screen has no battle action: the inventory looks after it.
+static void coopClientActionScreenCheck(SavedBattleGame* save)
+{
+	if (!save || !isCoopBattle() || coopBattleAuthority().hostSim)
+		return;
+	BattlescapeState* bs = save->getBattleState();
+	if (!connectionTCP::isBattlescapeStateLive(bs) || !bs->getGame() || !save->getBattleGame())
+		return;
+	Game* game = bs->getGame();
+	for (State* s : game->getStates())
+	{
+		if (dynamic_cast<InventoryState*>(s))
+			return;
+	}
+	while (!game->getStates().empty() && coopActionScreenCheck(save, save->getBattleGame(), game))
+	{
+	}
+}
+
 static void coopHostScreenCheck()
 {
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
@@ -29078,42 +29192,7 @@ static void coopHostScreenCheck()
 		return;
 	}
 
-	const char* screen = nullptr;
-	MedikitState* ms = dynamic_cast<MedikitState*>(top);
-	PrimeGrenadeState* ps = ms ? nullptr : dynamic_cast<PrimeGrenadeState*>(top);
-	if (ms)
-		screen = "medikit";
-	else if (ps)
-		screen = "prime";
-	else if (dynamic_cast<SkillMenuState*>(top))
-		screen = "skill";
-	else if (dynamic_cast<ActionMenuState*>(top))
-		screen = "action_menu";
-	if (!screen)
-		return;
-	BattleAction* cur = bg->getCurrentAction();
-	const BattleUnit* actor = cur ? cur->actor : nullptr;
-	const BattleUnit* sel = save->getSelectedUnit();
-	const char* reason = nullptr;
-	if (!actor || actor->isOut() || !sel || sel->isOut())
-		reason = "unit_out";
-	else if (!coopBattleAuthority().mySideActive(save))
-		reason = "side";
-	if (!reason)
-		return;
-	const int actorId = actor ? actor->getId() : -1;
-	if (ms)
-	{
-		ms->coopAnswered(false, false);
-	}
-	else
-	{
-		if (ps && cur)
-			cur->value = -1; // PrimeGrenadeState's own cancel (a battle prime screen is never the inventory's)
-		game->popState();
-	}
-	CoopDelta::noteHostScreenClose(reason, screen);
-	Log(LOG_INFO) << "[coop-screen] host " << screen << " screen of unit " << actorId << " closed (" << reason << ")";
+	coopActionScreenCheck(save, bg, game);
 }
 
 // the CLIENT HUD refresh. A partner WALK is the action that makes the gap obvious - the TU
@@ -29331,6 +29410,9 @@ void onApplied(const Json::Value& ev)
 		// aftermath (the slot and the record are cleared below).
 		const CoopCombatIntentArgs ownCombatPlan = ownCombatEnd ? ownOrder->combat : CoopCombatIntentArgs();
 		const int ownCombatActor = ownCombatEnd ? ownOrder->actorId : -1;
+		// This client's own turn order that the host halted: a door the unit could not pay for.
+		const bool ownTurnHalt = !walkRestate && actionId != 0 && g_coopClientRunningActionId == actionId
+			&& ownOrder && ownOrder->kind == "turn" && ev.get("halted", false).asBool();
 		if (!walkRestate)
 			CoopArbiter::noteLastActionHalt(ev);
 		if (walkRestate)
@@ -29429,6 +29511,10 @@ void onApplied(const Json::Value& ev)
 		if (haltIsMine && g_coopWalkChain.halted && !g_coopWalkChain.reason.empty())
 		{
 			CoopBattleUi::showWalkHalt(g_coopWalkChain.reason.c_str());
+		}
+		if (ownTurnHalt && !ev.get("reason", "").asString().empty())
+		{
+			CoopBattleUi::showWalkHalt(ev["reason"].asString().c_str());
 		}
 		// the ORDERING client's own combat aftermath -
 		// vanilla popState()'s for its own _currentAction (cursor visible +
@@ -38331,6 +38417,7 @@ void connectionTCP::updateCoopTask()
 		{
 			CoopDisplayQueue::coopClientInventoryForceClose(coopSave);
 		}
+		CoopDisplayQueue::coopClientActionScreenCheck(coopSave); // the client's action windows, see its own comment
 	}
 
 	// battle-entry seat-relative

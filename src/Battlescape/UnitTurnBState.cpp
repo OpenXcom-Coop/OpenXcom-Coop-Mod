@@ -115,7 +115,7 @@ void UnitTurnBState::think()
 	// coop: ONE guarded coop call REPLACING the `!_parent->checkReservedTU(_unit, tu, 0)`
 	// sub-expression: the vanilla predicate, except that the co-op host does not apply
 	// its own reserve to a client's turn order (see CoopArbiter.h).
-	if (_chargeTUs && _unit->getFaction() == _parent->getSave()->getSide() && _parent->getPanicHandled() && !_action.targeting && coopTurnReserveRefuses(_parent, _unit, tu))
+	if (_chargeTUs && _unit->getFaction() == _parent->getSave()->getSide() && _parent->getPanicHandled() && !_action.targeting && coopOrderReserveRefuses(_parent, _unit, tu))
 	{
 		_unit->abortTurn();
 		// coop: THIN
