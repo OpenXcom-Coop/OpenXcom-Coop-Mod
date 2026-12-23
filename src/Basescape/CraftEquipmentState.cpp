@@ -845,6 +845,17 @@ void CraftEquipmentState::submitSharedCraftEquip(const RuleItem* item, int signe
 }
 
 /**
+ * coop: tells a visitor at the partner's base why an item does not move. Once for a held arrow or for a click that
+ * moves every item: the notice then covers this screen.
+ */
+void CraftEquipmentState::coopRefuseItems()
+{
+	_timerLeft->stop();
+	_timerRight->stop();
+	if (_game->isState(this)) SeparateEcon::refuseForeignCraftChange(_game, _base);
+}
+
+/**
  * Moves the given number of items (selected) to the base.
  * @param change Item difference.
  */
@@ -854,7 +865,10 @@ void CraftEquipmentState::moveLeftByValue(int change)
 	const RuleItem *item = _game->getMod()->getItem(_items[_sel], true);
 	if (_game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign()
 		&& _base->_isForeignBase && !item->getVehicleUnit())
+	{
+		coopRefuseItems();
 		return;
+	}
 	// Shared/Separate base stores are host-authoritative, so route normal items.
 	// Vehicles use this command lane only in Separate Campaign; Shared Campaign
 	// keeps its existing local behavior. Template/local-batch loops remain local.
@@ -960,7 +974,10 @@ void CraftEquipmentState::moveRightByValue(int change, bool suppressErrors)
 	const RuleItem *item = _game->getMod()->getItem(_items[_sel], true);
 	if (_game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign()
 		&& _base->_isForeignBase && !item->getVehicleUnit())
+	{
+		if (!suppressErrors) coopRefuseItems();
 		return;
+	}
 	// Route host-authoritative Shared/Separate stores instead of mutating a
 	// replica locally. Vehicle routing is enabled only for Separate Campaign.
 	if (!_isNewBattle && !_localBatch
@@ -1288,7 +1305,7 @@ void CraftEquipmentState::loadGlobalLoadout(int index, bool onlyAddItems)
 		&& (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
 	if (oneWorld)
 	{
-		if (_game->getCoopMod()->isSeparateCampaign() && _base->_isForeignBase)
+		if (SeparateEcon::refuseForeignCraftChange(_game, _base))
 			return;
 		_btnQuickSearch->setText("");
 		_cbxFilterBy->setSelected(0);

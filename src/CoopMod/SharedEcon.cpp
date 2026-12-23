@@ -2387,14 +2387,16 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // soldier to the other player must be host-authoritative in SHARED (the SEPARATE
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
-// stays in the one shared roster.
-bool soldierGiftValidate(Game* /*game*/, const Json::Value& payload, Base* base, int seat,
+// stays in the one shared roster. Only the soldier's own player gives it away, at any base. The new owner is a player
+// of the campaign, and never the opponent of a PvP campaign.
+bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
-	int id = payload.get("soldierId", -1).asInt();
 	const int newOwner = payload.get("newOwner", -1).asInt();
-	if (newOwner < 0 || newOwner >= connectionTCP::seatCount()) { failReason = "unknown player"; return false; }
+	if (CoopSide::pvpOneWorld(game->getSavedGame()) || newOwner < 0 || newOwner >= connectionTCP::seatCount())
+		{ failReason = "STR_COOP_ACTION_REFUSED"; return false; }
+	int id = payload.get("soldierId", -1).asInt();
 	for (auto* s : *base->getSoldiers())
 		if (s->getId() == id)
 		{
@@ -3475,6 +3477,94 @@ void soldierVoiceApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
 	const std::string voice = payload.get("voice", "").asString();
 	if (s && game->getMod()->getVoiceSet(voice, false)) s->setVoiceSetType(voice);
+}
+
+// soldier_look payload: { soldierId, gender, look, lookVariant }. the look picked in the base equipment screen
+// (SoldierAvatarState) keeps vanilla's local write and submits it as an absolute end-state; both roles set it
+// (last-write-wins). Own soldiers only, as soldier_voice.
+bool soldierLookValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                         int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (!base) { failReason = "base not found"; return false; }
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	if (!s) { failReason = "soldier not found"; return false; }
+	if (s->getOwnerPlayerId() != seat) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	const int gender = payload.get("gender", -1).asInt();
+	const int look = payload.get("look", -1).asInt();
+	const int variant = payload.get("lookVariant", -1).asInt();
+	if ((gender != GENDER_MALE && gender != GENDER_FEMALE) || look < LOOK_BLONDE || look > LOOK_AFRICAN
+		|| variant < 0 || variant >= RuleSoldier::LookVariantMax)
+		{ failReason = "unknown look"; return false; }
+	return true;
+}
+void soldierLookApply(Game* /*game*/, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base) return;
+	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
+	if (!s) return;
+	s->setGender((SoldierGender)payload.get("gender", (int)s->getGender()).asInt());
+	s->setLook((SoldierLook)payload.get("look", (int)s->getLook()).asInt());
+	s->setLookVariant(payload.get("lookVariant", s->getLookVariant()).asInt());
+}
+
+// craft_rename payload: { craftId, craftType, name }, name "" = the craft's default name. craft_skin payload:
+// { craftId, craftType, skin }. Both keep vanilla's local write (CraftInfoState) and carry an absolute end-state for a
+// craft of the command's base; both roles set it (last-write-wins, like base_rename).
+bool craftRenameValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
+                         int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (base && findCraft(base, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString())) return true;
+	failReason = "craft not found";
+	return false;
+}
+void craftRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base) return;
+	Craft* craft = findCraft(base, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+	if (craft) craft->setName(payload.get("name", "").asString());
+}
+bool craftSkinValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
+                       int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	Craft* craft = !base ? nullptr : findCraft(base, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+	if (!craft) { failReason = "craft not found"; return false; }
+	const int skin = payload.get("skin", -1).asInt();
+	if (skin < 0 || skin > craft->getRules()->getMaxSkinIndex()) { failReason = "unknown skin"; return false; }
+	return true;
+}
+void craftSkinApply(Game* /*game*/, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (!base) return;
+	Craft* craft = findCraft(base, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+	if (craft) craft->setSkinIndex(payload.get("skin", 0).asInt());
+}
+
+// target_rename payload: { targetType: "site"|"abase"|"waypoint", targetId, targetMarker, name }, name "" = the default
+// name; baseId -1 (no base). The name typed on a target's globe window (TargetInfoState) keeps vanilla's local write and
+// is an absolute end-state; any player names any target, last write wins.
+Target* resolveNamedTarget(Game* game, const Json::Value& p)
+{
+	const std::string type = p.get("targetType", "").asString();
+	if (type == "site" || type == "abase") return resolveOrderTarget(game, p);
+	if (type == "waypoint" && game->getSavedGame())
+		for (auto* w : *game->getSavedGame()->getWaypoints())
+			if (w->getId() == p.get("targetId", -1).asInt()) return w;
+	return nullptr;
+}
+bool targetRenameValidate(Game* game, const Json::Value& payload, Base* /*base*/, int /*seat*/,
+                          int64_t& cost, std::string& failReason)
+{
+	cost = 0;
+	if (resolveNamedTarget(game, payload)) return true;
+	failReason = "target not found";
+	return false;
+}
+void targetRenameApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+{
+	if (Target* target = resolveNamedTarget(game, payload)) target->setName(payload.get("name", "").asString());
 }
 
 // soldier_psi_training payload: { soldierId, psi }.
@@ -6227,6 +6317,11 @@ void init()
 	registerCmd("soldier_rank",   &soldierRankValidate,   &soldierRankApply);
 	registerCmd("soldier_nationality", &soldierNationalityValidate, &soldierNationalityApply);
 	registerCmd("soldier_voice", &soldierVoiceValidate, &soldierVoiceApply);
+	// the names and looks a player picks: the soldier's look, the craft's name and skin, the name of a site on the globe
+	registerCmd("soldier_look",  &soldierLookValidate,  &soldierLookApply);
+	registerCmd("craft_rename",  &craftRenameValidate,  &craftRenameApply);
+	registerCmd("craft_skin",    &craftSkinValidate,    &craftSkinApply);
+	registerCmd("target_rename", &targetRenameValidate, &targetRenameApply);
 	// psi training allocations (player-origin; own soldiers only, the host resolves the flag).
 	registerCmd("soldier_psi_training", &soldierPsiTrainingValidate, &soldierPsiTrainingApply);
 	// The training screens' flags (martial and psi): the host runs the training.
@@ -8189,13 +8284,77 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier)
 	submitLocalCmd(game, "soldier_nationality", baseIndex(game, base), p);
 }
 
+/// The base that holds @a soldier, or null.
+static Base* soldierBase(Game* game, const Soldier* soldier)
+{
+	for (auto* b : *game->getSavedGame()->getBases())
+		if (std::find(b->getSoldiers()->begin(), b->getSoldiers()->end(), soldier) != b->getSoldiers()->end())
+			return b;
+	return nullptr;
+}
+
+void submitSoldierLook(Game* game, Soldier* soldier)
+{
+	if (!game || !soldier || !game->getSavedGame()) return;
+	Base* base = soldierBase(game, soldier);
+	if (!sendsSoldierChange(game, base, soldier)) return;
+	Json::Value p;
+	p["soldierId"] = soldier->getId();
+	p["gender"] = (int)soldier->getGender();
+	p["look"] = (int)soldier->getLook();
+	p["lookVariant"] = soldier->getLookVariant();
+	submitLocalCmd(game, "soldier_look", baseIndex(game, base), p);
+}
+
+/// The name a player gave @a target, "" when it has its default name (each machine shows that in its own language).
+static std::string givenName(Game* game, const Target* target)
+{
+	const std::string name = target->getName(game->getLanguage());
+	return name == target->getDefaultName(game->getLanguage()) ? std::string() : name;
+}
+
+void submitCraftName(Game* game, Craft* craft)
+{
+	if (!game || !craft || !sendsChange(game, SeparateEcon::ownsCraft(game, craft))) return;
+	Json::Value p;
+	p["craftId"] = craft->getId();
+	p["craftType"] = craft->getRules()->getType();
+	p["name"] = givenName(game, craft);
+	submitLocalCmd(game, "craft_rename", craftBaseIndex(game, craft), p);
+}
+
+void submitCraftSkin(Game* game, Craft* craft)
+{
+	if (!game || !craft || !sendsChange(game, SeparateEcon::ownsCraft(game, craft))) return;
+	Json::Value p;
+	p["craftId"] = craft->getId();
+	p["craftType"] = craft->getRules()->getType();
+	p["skin"] = craft->getSkinIndex();
+	submitLocalCmd(game, "craft_skin", craftBaseIndex(game, craft), p);
+}
+
+void submitTargetName(Game* game, Target* target)
+{
+	if (!game || !target || !sendsChange(game, true)) return;
+	if (CoopSide::thisMachinePlaysAliens(game->getSavedGame())) return; // the alien player gives no orders to this world
+	Json::Value p;
+	if (auto* w = dynamic_cast<Waypoint*>(target))
+	{
+		p["targetType"] = "waypoint";
+		p["targetId"] = w->getId();
+	}
+	else
+	{
+		describeTarget(game, target, p);
+	}
+	p["name"] = givenName(game, target);
+	submitLocalCmd(game, "target_rename", -1, p);
+}
+
 void submitSoldierVoice(Game* game, Soldier* soldier)
 {
 	if (!game || !soldier || !game->getSavedGame()) return;
-	Base* base = nullptr;
-	for (auto* b : *game->getSavedGame()->getBases())
-		if (!base && std::find(b->getSoldiers()->begin(), b->getSoldiers()->end(), soldier) != b->getSoldiers()->end())
-			base = b;
+	Base* base = soldierBase(game, soldier);
 	if (!sendsSoldierChange(game, base, soldier)) return;
 	Json::Value p;
 	p["soldierId"] = soldier->getId();
@@ -9005,6 +9164,17 @@ bool ownsSoldier(Game* game, const Soldier* soldier)
 	if (!coop || !(coop->isSharedCampaign() || coop->isSeparateCampaign()))
 		return true; // solo: not owner-gated
 	return soldier->getOwnerPlayerId() == connectionTCP::localSeat();
+}
+
+size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward)
+{
+	const size_t n = list.size();
+	for (size_t i = 0; i < n; ++i)
+	{
+		place = forward ? (place + 1 < n ? place + 1 : 0) : (place == 0 || place > n ? n - 1 : place - 1);
+		if (ownsSoldier(game, list[place])) break;
+	}
+	return place;
 }
 
 std::vector<Soldier*> visibleSoldiers(Game* game, Base* base)

@@ -49,6 +49,7 @@
 #include "../Savegame/SoldierDeath.h"
 #include "../CoopMod/SharedEcon.h" // coop (SHARED soldier_rename)
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/connectionTCP.h" // coop
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 
@@ -658,6 +659,7 @@ void SoldierInfoState::edtSoldierPress(Action *)
 void SoldierInfoState::setSoldierId(size_t soldier)
 {
 	_soldierId = soldier;
+	if (soldier < _list->size()) _coopShownId = _list->at(soldier)->getId(); // coop: think() runs once before init() and keeps to this soldier
 }
 
 /**
@@ -704,7 +706,8 @@ void SoldierInfoState::harnessRename(const std::string &name)
  * replace or delete this screen's soldier after init() ran. Compare the list
  * slot's pointer only (the cached one may be gone); when it changed, find the
  * soldier init() showed by its id (a replaced soldier keeps it) and re-run
- * init(), which clamps the index and closes the screen on an empty list.
+ * init(). When that soldier is gone, the next one of this player is shown, and
+ * the screen closes when there is none.
  * @return true when the screen was re-initialised.
  */
 bool SoldierInfoState::coopRecheckSoldier()
@@ -725,22 +728,20 @@ bool SoldierInfoState::coopRecheckSoldier()
 			return true;
 		}
 	}
-	if (separate)
+	for (size_t i = 0; i < _list->size(); ++i)
 	{
-		for (size_t i = 0; i < _list->size(); ++i)
-			if (SharedEcon::ownsSoldier(_game, _list->at(i)))
-			{
-				_soldierId = i;
-				init();
-				return true;
-			}
-		// The foreign base still has soldiers, but none belongs to this player.
-		// Returning to the underlying roster is safer than clamping to its owner's
-		// first soldier and briefly exposing controls for the wrong player.
-		_game->popState();
-		return true;
+		const size_t place = (_soldierId + i) % _list->size(); // the next soldier took the place of the one that left
+		if (SharedEcon::ownsSoldier(_game, _list->at(place)))
+		{
+			_soldierId = place;
+			init();
+			return true;
+		}
 	}
-	init();
+	// The base may still have soldiers, but none belongs to this player.
+	// Returning to the underlying roster is safer than clamping to the partner's
+	// first soldier and briefly exposing controls for the wrong player.
+	_game->popState();
 	return true;
 }
 
@@ -783,6 +784,7 @@ void SoldierInfoState::btnGiveUnitPress(Action *)
 	{
 		return;
 	}
+	if (CoopSide::pvpOneWorld(_game->getSavedGame())) return; // no gift to the opponent
 	// Only living soldiers in a base can be transferred (not the memorial view).
 	if (!_soldier || _base == 0 || _soldier->getDeath())
 	{
