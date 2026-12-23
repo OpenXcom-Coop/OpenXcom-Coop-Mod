@@ -5374,6 +5374,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			craft->setLatitude(ufo->getLatitude());
 			craft->setDestination(ufo);
 			craft->setStatus("STR_OUT");
+			// A held fight does not step. The fight that follows it does, and rolls no countdown of its own.
+			if (req.isMember("escape_countdown")) ufo->setEscapeCountdown(req["escape_countdown"].asInt());
 			geo->startSharedDogfight(craft, ufo, false, false, true);
 			resp["ok"] = true;
 		}
@@ -16558,6 +16560,8 @@ std::string TestServer::execute(const std::string& line)
 						jc["type"] = c->getRules()->getType();
 						jc["name"] = c->getName(_game->getLanguage()); // the name the geoscape craft window shows (read-only)
 						jc["status"] = c->getStatus();
+						jc["speed"] = c->getSpeed();
+						jc["speedMax"] = c->getCraftStats().speedMax;
 						jc["lon"] = c->getLongitude();
 						jc["lat"] = c->getLatitude();
 						jc["weapons"] = (int)c->getWeapons()->size();
@@ -16701,6 +16705,8 @@ std::string TestServer::execute(const std::string& line)
 					ju["coop"] = u->getCoop();
 					ju["crashId"] = u->getCrashId();
 					ju["damage"] = u->getDamage();
+					ju["speed"] = u->getSpeed();
+					ju["escapeCountdown"] = u->getEscapeCountdown(); // dogfight steps until it breaks off at full speed
 					ufos.append(ju);
 				}
 				resp["ufos"] = ufos;
