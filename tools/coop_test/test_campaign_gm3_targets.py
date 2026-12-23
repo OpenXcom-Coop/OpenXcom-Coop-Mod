@@ -298,6 +298,7 @@ def stage_row(row, host, client, xb, client0, ev):
     for gc in (host, client):
         gc.cmd({"cmd": "geo_set_speed", "idx": 0})
     ev.update(promptS=round(time.time() - t1, 2), hostStackAtPrompt=stack(host))
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
     if not sd.get("ok") or not cl.get("ok"):
         capture_boot(f"{row}: client set_seed {sd} / confirm_landing {cl}", host, client)
