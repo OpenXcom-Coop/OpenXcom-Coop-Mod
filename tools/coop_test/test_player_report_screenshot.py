@@ -582,6 +582,7 @@ def enter_mode(g, away):
     must(g, {"cmd": "feedback_open", "kind": "bug"})
     click_add(g)
     wait("the mode", lambda: mode(g).get("active") is True and top(g) == MENU)
+    session.wait_widget_ready(g, "mods")  # the menu's window has opened: on a busy machine that takes over a second
     mouse_to(g, *away)
     time.sleep(0.3)
     return Frame(g)
@@ -592,6 +593,7 @@ def row_remind(ctx, results):
     r = Row("REMIND", ["REMIND-nostrip", "REMIND-hover", "REMIND-back", "REMIND-place"])
     try:
         q(g, {"cmd": "report_hide_notice"})
+        session.wait_widget_ready(g, "mods")
         mouse_to(g, *AWAY)
         base = Frame(g)
         m = enter_mode(g, AWAY)
