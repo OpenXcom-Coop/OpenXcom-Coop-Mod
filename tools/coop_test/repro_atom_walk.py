@@ -942,9 +942,9 @@ def phase_reserve_truncation(host, client, client_ids):
     k-1 prefix must be admitted and executed IN FULL, IDENTICALLY under two
     DIFFERENT host reserve settings.
 
-    Each run gets its own actor. A truncation only exists inside the same narrow
-    TU window the RESERVE REFUSAL PHASE documents, so an actor just walked
-    THROUGH that window cannot produce a second one."""
+    Each run gets its own actor, walked down from full TU. A truncation only
+    exists just above the narrow TU window the RESERVE REFUSAL PHASE documents,
+    and an actor below its reserve cost reserves nothing."""
     results = []
     used = set()
     for run_idx, host_mode in enumerate(("none", "aimed"), start=1):
@@ -952,16 +952,28 @@ def phase_reserve_truncation(host, client, client_ids):
         set_reserve(client, mode="none")
 
         found = None
+        # Every probe of the search, for the failure message: (unit, weapon, reserve mode,
+        # [(TU before the probe, outcome), ...]).
+        trail = []
         # highest-TU actor first, re-evaluated per run: a truncation only exists
-        # inside the narrow TU window, and a drained actor produces a prefix the
-        # host denies (cost_changed) instead of admitting.
+        # just above the narrow TU window, and every walk-down starts from full TU.
         for actor_id in sorted([i for i in client_ids if i not in used],
                                key=lambda u: -unit_of(host, u)["tu"]):
             for mode in ("aimed", "snap"):
+                # From full TU, as in the RESERVE REFUSAL PHASE and for its reason: an actor below its reserve
+                # cost reserves nothing, so it walks its whole plan and never reaches the window.
+                session.place_deterministic(
+                    host, client,
+                    [{"cmd": "battle_set_unit_state", "unit": actor_id, "tu": FULL_TU}],
+                    what=f"RESERVE TRUNCATION PHASE unit {actor_id} full TU before the {mode} walk-down")
+                probes = []
+                trail.append((actor_id, unit_of(host, actor_id).get("weapon"), mode, probes))
                 for _ in range(14):
+                    tu_before = unit_of(host, actor_id)["tu"]
                     probe = reserve_probe(host, client, actor_id, mode,
                                           radius=WALK_RUN)
                     kind, out = probe[0], probe[1]
+                    probes.append((tu_before, kind))
                     if kind == "truncated":
                         assert out[0] == "walk", (
                             f"RESERVE TRUNCATION PHASE run {run_idx}: the client truncated the plan "
@@ -969,7 +981,15 @@ def phase_reserve_truncation(host, client, client_ids):
                         found = (actor_id, mode, out[1], last_walk(client),
                                  probe[2], probe[3])
                         break
-                    if kind in ("deny", "nocand", "refused"):
+                    if kind == "refused":
+                        # The walk-down stepped over the window to the first step's refusal: one step's TU
+                        # more affords that first step and not the whole plan.
+                        session.place_deterministic(
+                            host, client,
+                            [{"cmd": "battle_set_unit_state", "unit": actor_id, "tu": tu_before + STEP_TU}],
+                            what=f"RESERVE TRUNCATION PHASE unit {actor_id} one step above its refusal")
+                        continue
+                    if kind in ("deny", "nocand"):
                         break
                 if found:
                     break
@@ -978,7 +998,8 @@ def phase_reserve_truncation(host, client, client_ids):
         assert found is not None, (
             f"RESERVE TRUNCATION PHASE run {run_idx}: no client actor could be walked into the TU "
             "window where its OWN reserve truncates a multi-step plan - FIXTURE "
-            "failure (see reserve_probe()'s docstring on the window)")
+            "failure (see reserve_probe()'s docstring on the window). Probes (unit, weapon, "
+            f"reserve, [(TU before the probe, outcome)]): {trail}")
         actor_id, mode, hw, cw, trunc_before, trunc_after = found
         used.add(actor_id)
 
