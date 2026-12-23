@@ -9739,13 +9739,14 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base"} (default
+			// coop: {on: true, scope: "blob" | "base" | "upload" | "world"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
-			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
+			// coop: scope "upload" (3): on the host, every world chunk's ack. Scope "world" (4): on the client, the same.
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : scope == "world" ? 4 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
-			if (!on && cleared > 0)
+			// {on: false, forget: true} sends nothing: the partner the acks were for is gone.
+			if (!on && cleared > 0 && !req.get("forget", false).asBool())
 			{
 				_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"WAIT_MAP_SENDER\"}");
 				sent = true;
@@ -17450,24 +17451,27 @@ std::string TestServer::execute(const std::string& line)
 			resp["held"] = coopTestHoldBattleReadyHeld();
 			resp["ok"] = true;
 		}
-		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load")
+		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load" || cmd == "hold_stream_end")
 		{
 			// TEST-ONLY, one branch for
-			// the three test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
+			// the four test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
 			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
-			// a restreamed world then waits unloaded. {on: false} disarms (a parked stream then completes).
-			// Without `on` it only reports. Response {ok, armed}. Inert unless armed.
-			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load");
+			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
+			// steps that end a stream; `holding` = it waits there now. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed, holding}. Inert unless armed.
+			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load"), end = (cmd == "hold_stream_end");
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on); else coopTestHoldWorldAdoptArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on);
+				else if (end) coopTestHoldStreamEndArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
-				: load ? coopTestHoldWorldLoadArmed() : coopTestHoldWorldAdoptArmed();
+				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
+			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
