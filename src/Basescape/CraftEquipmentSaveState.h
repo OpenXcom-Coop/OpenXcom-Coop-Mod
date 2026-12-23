@@ -37,6 +37,7 @@ class CraftEquipmentSaveState : public State
 {
 private:
 	CraftEquipmentState *_parent;
+	bool coopHoldsGoneBase() const override; // coop: the equipment screen under this window lost its craft
 	Window *_window;
 	Text *_txtTitle;
 	TextList *_lstLoadout;

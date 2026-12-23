@@ -136,7 +136,8 @@ public:
 	void addGeneratedEvent(const std::string& playerName, const std::string& eventName);
 	int getMissionRuns(const std::string& playerName, const std::string& name) const;
 	void addMissionRun(const std::string& playerName, const std::string& name);
-	int getMissionMarkerCount(const std::string& playerName, const std::string& name) const;
+	/// Mission sites and alien bases with the marker @a name that belong to a player other than @a playerName.
+	int getOtherPlayersMissionMarkers(const std::string& playerName, const std::string& name) const;
 	void addMissionMarker(const std::string& playerName, const std::string& name);
 	std::vector<int64_t>* getPlayerFunds(const std::string& playerName);
 	const std::vector<int64_t>* getPlayerFunds(const std::string& playerName) const;
@@ -229,6 +230,8 @@ int baseIndex(Game* game, const Base* base);
 bool ownsCraft(Game* game, const Craft* craft);
 /// True for this player's mission/UFO, or for an unowned legacy/shared target.
 bool ownsMissionTarget(Game* game, const Target* target);
+/// The same question for the player in @a seat (the host asks it for the player who sent an order).
+bool ownsMissionTarget(Game* game, const Target* target, int seat);
 /// Persistent player-name owner of a faction target; empty means common.
 std::string missionTargetOwner(const Target* target);
 /// Owner labels are useful only when Separate players selected different factions.
@@ -239,10 +242,17 @@ bool showResearchCompletion(Game* game, const Base* base);
 /// Separate wallet that pays for host-simulated work at this base (its owner);
 /// empty outside Separate, so the caller keeps the ordinary funds.
 std::string baseWalletOwner(Game* game, const Base* base);
-/// Host: the soldiers @a ids a production at @a base just spawned, from its
-/// transfers. In Separate they belong to the base owner, as a hire belongs to
-/// its purchaser; elsewhere their owner stays as it is.
-std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<int>& ids);
+/// Separate: the seat of the player who owns @a base, who also owns the soldiers
+/// a production makes there, as a hire belongs to its purchaser. -1 elsewhere.
+int baseOwnerSeat(Game* game, const Base* base);
+/// True when a base belongs to the player using this local game instance; true for every base outside Separate.
+bool ownsBase(Game* game, const Base* base);
+/// The base a notice opens on this machine. Both players can get a notice that names the base where it began (Shared
+/// Research): the player who does not own that base gets its own first base, or null when it has none.
+Base* noticeBase(Game* game, Base* base);
+/// Whether the monthly psi training window offers a base: the player's own, and another player's when the player has
+/// soldiers stationed there.
+bool trainsAtBase(Game* game, Base* base);
 /// Whether this local seat owns a base-scoped notification (production,
 /// construction, and owner-less legacy arrivals).
 bool showBaseNotification(Game* game, const Base* base);
@@ -299,8 +309,6 @@ void applyEquipmentTemplate(Game* game, Json::Value& payload, Base* base, int se
 /// global templates for that player's @a difficulty, as Mod::newSave gives
 /// a new world's own slots.
 void setStartingTemplates(Game* game, const std::string& playerName, int difficulty);
-/// Broadcast the host-authoritative post-bombardment facility layout.
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo);
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);

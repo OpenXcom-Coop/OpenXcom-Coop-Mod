@@ -28,8 +28,9 @@ Every row checks the AUTHORITATIVE host world, not only the visitor's screen:
   training        putting a soldier into martial / psi training goes through the
                   host: the client's own soldier at its base (and the host trains
                   it), the visitor's own soldier at HostBase, the host's own
-                  soldier; the partner's soldier stays refused and assign-all
-                  changes only the player's own soldiers
+                  soldier; the visitor's screen there lists only its own
+                  soldiers, an order for the partner's soldier stays refused and
+                  assign-all changes only the player's own soldiers
   craft armor     the crew armor screen's name sort and original order at the own
                   base reorder both machines the same way; the host sorts its
                   soldiers at HostBase while the visitor's crew armor screen is
@@ -647,9 +648,15 @@ def row_training(host, client, guest, screen, key, row):
           ok, f"resp={r} {flags('HostBase', partners[0])}")
     reset_stats(host, client)
     client.ok({"cmd": "open_screen", "screen": screen, "base": "HostBase"})
-    client.cmd({"cmd": "roster_screen", "action": "toggle", "soldier_id": partners[0]})
+    shown = poll(lambda: [r["soldierId"] for r in client.cmd(
+        {"cmd": "alloc_screen_probe", "base": "HostBase"}).get("rows") or []], timeout=5) or []
+    check(f"{row} {screen}: the visitor's screen at HostBase lists only the visitor's soldiers",
+          sorted(shown) == sorted(own_ids_at(host, "HostBase", 1)), f"shown={shown} partners={partners}")
+    client.ok({"cmd": "shared_cmd", "jcmd": "soldier_training", "baseId": base_order(client).index("HostBase"),
+               "payload": {"kind": "psi" if key == "psiTraining" else "martial",
+                           "soldiers": [{"id": partners[0], "training": False, "queued": False}]}})
     refused, last = wait_refused(host, client, "STR_COOP_NOT_YOUR_SOLDIER")
-    check(f"{row} {screen}: the visitor's click on the partner's soldier is refused; it stays "
+    check(f"{row} {screen}: the visitor's order for the partner's soldier is refused; it stays "
           f"in training on both machines",
           refused and both("HostBase", partners[0], True),
           f"lastFail={last!r} {flags('HostBase', partners[0])}")

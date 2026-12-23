@@ -136,13 +136,39 @@ struct SPSCQueue
 	}
 };
 
+// The received messages. It grows instead of refusing one: the other machine counts a message that arrived here as
+// delivered and never sends it again, so one thrown away here (a game that stood still while more than a fixed number
+// came in) was lost for good, and with it a step of the running battle.
+struct RxQueue
+{
+	std::deque<std::string> buf;
+	mutable std::mutex m;
+
+	bool push(std::string&& s)
+	{
+		std::lock_guard<std::mutex> lk(m);
+		buf.push_back(std::move(s));
+		return true;
+	}
+
+	bool pop(std::string& out)
+	{
+		std::lock_guard<std::mutex> lk(m);
+		if (buf.empty())
+			return false;
+		out = std::move(buf.front());
+		buf.pop_front();
+		return true;
+	}
+};
+
 namespace OpenXcom
 {
 
 // Shared network queues used by both connectionTCP and connectionUDP.
 // Definitions must exist exactly once in a .cpp file, normally connectionTCP.cpp:
 extern SPSCQueue<1024> g_txQ;
-extern SPSCQueue<1024> g_rxQ;
+extern RxQueue g_rxQ;
 extern int tcp_port;
 
 /// Reads a port that a player typed or a file holds. False unless the text is a whole number from 1 to 65535.
@@ -246,6 +272,8 @@ struct CoopSession
 	// a client has passed every join gate (roster, password) and is attached;
 	// onConnect==1 only means "listening", so this is the real presence signal
 	bool clientInLobby = false;
+	// how many clients have been attached so far: tells one player from the next one, also under the same name
+	unsigned clientsAttached = 0;
 	// players/teams locked (campaign started, resume began, or legacy ready
 	// dance completed)
 	bool sessionLocked = false;
@@ -892,6 +920,9 @@ class connectionTCP
 	bool coopDebriefClientFill(DebriefingState* db);
 	bool coopDebriefClientFinish(DebriefingState* db);
 	void coopDebriefHostSend(DebriefingState* db);
+	/// The debriefing is up (DebriefingState::init(), coopDebriefClientFinish()): the alien player of a PvP battle
+	/// that X-COM left reads so. No-op otherwise.
+	void coopTellXcomRetreated();
 	// HOST - a one-world Separate battle's end, before its result and world go out: unique soldier ids, and the
 	// battle copy of the partner's soldier an older mid-battle save holds is removed.
 	void coopSeparateBattleEndRoster(DebriefingState* db);

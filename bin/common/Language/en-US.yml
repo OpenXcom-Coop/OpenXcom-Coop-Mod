@@ -9,14 +9,17 @@ en-US:
   STR_SAVE_UPGRADE_CLIENT_NAME: "Other player's name>"
   STR_SAVE_UPGRADE_CLIENT_NAME_WARNING: "Must exactly match the name this player uses when connecting."
   STR_SAVE_UPGRADE_KEY_ECHO: "This player must rejoin as> {0}"
-  STR_SAVE_UPGRADE_HOST_NAME: "Your host name (optional)>"
-  STR_SAVE_UPGRADE_HOST_NAME_HINT: "Leave blank to claim it automatically at the next host."
+  STR_SAVE_UPGRADE_HOST_NAME: "Your player name>"
+  STR_SAVE_UPGRADE_HOST_NAME_WARNING: "Must exactly match the name you use when hosting."
+  STR_SAVE_UPGRADE_HOST_NAME_ONLY: "The other player's campaign is already part of this save. Only your own player name is needed."
   STR_SAVE_UPGRADE_NO_CANDIDATES: "No other save files found. Copy the other player's .sav file into the saves folder, then press Refresh."
   STR_SAVE_UPGRADE_CONTINUE: "Continue"
   STR_SAVE_UPGRADE_REFRESH: "Refresh"
   STR_SAVE_UPGRADE_SKIP: "Skip - fresh start"
   STR_SAVE_UPGRADE_NEED_FILE: "Select the other player's save file from the list, or choose Skip."
-  STR_SAVE_UPGRADE_NEED_NAME: "Enter the other player's name, or choose Skip."
+  STR_SAVE_UPGRADE_NEED_FILE_NO_SKIP: "Select the other player's save file from the list."
+  STR_SAVE_UPGRADE_NEED_OTHER_NAME: "Enter the other player's name first."
+  STR_SAVE_UPGRADE_NEED_HOST_NAME: "Enter your own player name first."
   STR_SAVE_UPGRADE_BLOCKED: "This save cannot be upgraded:"
   STR_SAVE_UPGRADE_PARTNER_BATTLE: "This save was made during a battle that the other player's craft started, so it does not hold your own campaign. Load a save from before that mission. This save was not changed."
   STR_SAVE_UPGRADE_PARTNER_MISSION: "This save was made right after a mission the other player's craft started, so it does not hold your own campaign. Load a save from before that mission. This save was not changed."
@@ -46,6 +49,30 @@ en-US:
   STR_COOP_SHARED: "Shared"
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
   STR_COOP_ACTION_REFUSED: "Action refused"
+  # coop: why the host refused an order (SharedEcon::showFail)
+  STR_NOT_ENOUGH_ITEMS_TO_SELL: "There are not enough of these items left to sell."
+  STR_NOT_ENOUGH_ITEMS_TO_TRANSFER: "There are not enough of these items left to transfer."
+  STR_NOT_ENOUGH_PRISONERS: "These prisoners are no longer in containment."
+  STR_NOT_ENOUGH_SCIENTISTS: "There are not enough free scientists at this base."
+  STR_NOT_ENOUGH_ENGINEERS: "There are not enough free engineers at this base."
+  STR_NOT_ENOUGH_LABORATORY_SPACE: "There is not enough free laboratory space at this base."
+  STR_NOT_ENOUGH_SPECIAL_MATERIALS: "There are not enough special materials at this base."
+  STR_RESEARCH_NOT_AVAILABLE: "This research project is not available at this base."
+  STR_PRODUCTION_NOT_AVAILABLE: "This item cannot be produced at this base now."
+  STR_MAXIMUM_NUMBER_OF_BASES_REACHED: "You cannot build more than eight bases."
+  STR_SOLDIER_NOT_APPROVED: "This soldier is wounded and cannot go on a craft."
+  STR_COOP_MONTHLY_LIMIT_REACHED: "This order is over the monthly purchase limit."
+  STR_COOP_NOT_FOR_SALE: "This cannot be bought at this base."
+  STR_COOP_REFUSED_BASE_GONE: "This base is no longer there."
+  STR_COOP_REFUSED_CRAFT_GONE: "This craft is no longer there."
+  STR_COOP_REFUSED_CRAFT_BUSY: "This craft is not available for that now."
+  STR_COOP_REFUSED_TARGET_GONE: "The target is no longer there."
+  STR_COOP_REFUSED_SOLDIER_GONE: "This soldier is no longer at the base."
+  STR_COOP_REFUSED_SOLDIER_BUSY: "This soldier is not available for that now."
+  STR_COOP_REFUSED_NO_TRAINING_SPACE: "There is no free training space at this base."
+  STR_COOP_REFUSED_FACILITY_GONE: "This facility is no longer there."
+  STR_COOP_REFUSED_PROJECT_GONE: "This project is no longer running."
+  STR_COOP_REFUSED_OTHER: "The host refused this order."
   STR_COOP_ACTION_TIMEOUT: "No answer from the host - action dropped"
   # coop (parallel turns): persistent map banner shown while another player's action blocks your input.
   STR_COOP_WAIT_FOR_PLAYER_ACTION: "Please wait for {0}'s action to finish"
@@ -121,6 +148,7 @@ en-US:
   STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY: "Set a Screenshot key in the controls options first."
   STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG: "Describe the bug first."
   STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE: "Describe your idea first."
+  STR_COOP_FEEDBACK_NOT_SAVED: "Your text could not be saved. It is lost if you quit."
   STR_COOP_FEEDBACK_FULL: "A report holds at most 10 screenshots."
   STR_COOP_FEEDBACK_PREPARING: "Preparing..."
   STR_COOP_FEEDBACK_SENDING: "Sending..."
@@ -207,6 +235,8 @@ en-US:
   STR_COOP_REACTIONS_HOST_ONLY: "Only the host can change reaction fire settings"
   STR_COOP_LEVEL_CHANGE_HOST_ONLY: "Only the host can move a unit between levels"
   STR_COOP_LOCAL_LOAD_BLOCKED: "Saved games cannot be loaded during a co-op session"
+  # coop: the second player asked for a save (F5)
+  STR_COOP_CLIENT_CANNOT_SAVE: "Only the host can save the campaign. The host's save holds the progress of both players."
   # coop: battle-entry SPECTATOR
   # notice - this seat commands no unit in this battle, so the entry auto-select
   # had nothing to select. Older versions raised the same message from their own client
@@ -223,6 +253,10 @@ en-US:
   STR_COOP_ALSO_ON_SCREEN: "Also on this screen: {0}"
   # coop: a PvP campaign's alien player, when its missiles destroy an X-COM base ({0} = the base's name).
   STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE: "Alien missiles have destroyed the X-COM base {0}"
+  # coop: a PvP battle's briefing for the player who plays the aliens.
+  STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
+  # coop: the same player, when X-COM has aborted the mission.
+  STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
   # coop: a NEW co-op campaign lobby refuses the pick that would put both players on the Alien team.
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.
@@ -235,6 +269,8 @@ en-US:
   STR_COOP_HOST_SELECTING_BASE_SITE: "{0} is selecting a site for the new base"
   STR_COOP_HOST_BUILDING_BASE: "{0} is building the base"
   STR_COOP_DISCONNECT: "Disconnect"
+  # coop: the second player's hold when the host could not repair the battle after a desync (with a Disconnect button).
+  STR_COOP_REPAIR_FAILED_HOLD: "The battle could not be repaired.{NEWLINE}The host must save and quit or abandon it."
   STR_OPENXCOM: "OpenXcom"
   STR_NEW_GAME: "New Game"
   STR_LOAD_SAVED_GAME: "Load Game"

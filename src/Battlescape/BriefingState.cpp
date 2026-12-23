@@ -42,6 +42,9 @@
 #include "../Savegame/AlienMission.h"
 #include "../Mod/RuleAlienMission.h"
 #include "../CoopMod/CoopHandshake.h"
+#include "../CoopMod/CoopHotseat.h"
+#include "../CoopMod/CoopSide.h"
+#include "../CoopMod/connectionTCP.h"
 
 namespace OpenXcom
 {
@@ -245,6 +248,11 @@ BriefingState::BriefingState(Craft *craft, Base *base, bool infoOnly, BriefingDa
 	}
 	_txtBriefing->setWordWrap(true);
 	_txtBriefing->setText(tr(desc));
+	// coop: the texts of the missions are X-COM's orders; a PvP battle's alien player reads its own side and goal
+	if (!customBriefing && !isPreview && connectionTCP::getCoopStatic() && CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
+	{
+		_txtBriefing->setText(tr("STR_COOP_ALIEN_BRIEFING"));
+	}
 
 	if (_infoOnly) return;
 
@@ -318,6 +326,7 @@ void BriefingState::btnOkClick(Action *)
 	_game->getScreen()->resetDisplay(false);
 	if (_infoOnly) return;
 
+	coopHotseatOnBattleStart(); // coop: a hotseat battle (or stage) starts on player 1's turn
 	BattlescapeState *bs = new BattlescapeState;
 	bs->getBattleGame()->spawnFromPrimedItems();
 	BattlescapeTally tally = bs->getBattleGame()->tallyUnits();

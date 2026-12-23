@@ -1,0 +1,57 @@
+# Test mod for test_daily_results_second_player.py (raw keys, no language file).
+# STR_DAILY_PLATE uses 4 Alien Alloys for each unit and gives points, STR_DAILY_REFIT uses an Interceptor for each unit.
+# STR_DAILY_SOLD sells what it makes. STR_DAILY_IDLE is long enough to stay a fallback production that never ends.
+# STR_DAILY_TOPIC rules out STR_DAILY_RULED_OUT, a project that holds the item it needs.
+# STR_DAILY_GRANTED, which no player researches, rules out STR_DAILY_RULED_OUT_TOO.
+manufacture:
+  - name: STR_DAILY_PLATE
+    category: STR_EQUIPMENT
+    space: 1
+    time: 10
+    cost: 1000
+    points: 7
+    requiredItems: {STR_ALIEN_ALLOYS: 4}
+    producedItems: {STR_RIFLE: 1}
+  - name: STR_DAILY_REFIT
+    category: STR_EQUIPMENT
+    space: 1
+    time: 10
+    cost: 1000
+    requiredItems: {STR_INTERCEPTOR: 1}
+    producedItems: {STR_PISTOL: 1}
+  - name: STR_DAILY_SOLD
+    category: STR_EQUIPMENT
+    space: 1
+    time: 10
+    cost: 1000
+    requiredItems: {STR_ALIEN_ALLOYS: 2}
+    producedItems: {STR_HEAVY_CANNON: 1}
+  - name: STR_DAILY_IDLE
+    category: STR_EQUIPMENT
+    space: 1
+    time: 100000
+    cost: 1000
+    producedItems: {STR_RIFLE: 1}
+research:
+  - name: STR_DAILY_TOPIC
+    cost: 1000
+    disables: [STR_DAILY_RULED_OUT]
+  - name: STR_DAILY_RULED_OUT
+    cost: 1000
+    needItem: true
+    destroyItem: true
+    neededItem: STR_ALIEN_ALLOYS
+  - name: STR_DAILY_LOCK
+    cost: 1000
+  - name: STR_DAILY_GRANTED
+    cost: 1000
+    dependencies: [STR_DAILY_LOCK]
+    disables: [STR_DAILY_RULED_OUT_TOO]
+  - name: STR_DAILY_RULED_OUT_TOO
+    cost: 1000
+# The two missions that xcom1 starts in the first month wait 30 days: no UFO window stops a row's clock.
+missionScripts:
+  - type: gameStart
+    startDelay: 43200
+  - type: recurringTerror
+    startDelay: 43200

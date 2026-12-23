@@ -117,6 +117,13 @@ void coopLoadDeployment(const YAML::YamlNodeReader& reader);
 void coopSaveActiveSeat(YAML::YamlNodeWriter& writer);
 void coopLoadActiveSeat(const YAML::YamlNodeReader& reader);
 
+/// the BATTLE-SAVE hook pair for the aliens' explored map (CoopFog.h) of a battle with a human alien player. The host
+/// writes key `coopHostileReveal`: an "m", then one digit (0-7, the reveal bits) per tile. The load keeps the map until the
+/// resumed battle reaches phase Active on the host, which puts it back before the first hostile sight pass. A save
+/// without the key (any other battle, an older version) resumes with the aliens' current sight only.
+void coopSaveHostileReveal(YAML::YamlNodeWriter& writer);
+void coopLoadHostileReveal(const YAML::YamlNodeReader& reader);
+
 /// coop: the HOST's true
 /// SavedBattleGame::_itemId, carried in the BATTLE save block so the machine
 /// that LOADS a coop blob adopts it verbatim instead of re-deriving

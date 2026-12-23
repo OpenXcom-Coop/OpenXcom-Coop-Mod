@@ -40,8 +40,9 @@ class CraftWeaponsState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { size_t place = 0; return coopBaseGone(_base) || coopCraftGone(_base, _coopCraft, place); } // coop
 	Craft *_craft;
+	std::pair<std::string, int> _coopCraft; // coop: the type and number of this screen's craft
 	size_t _weapon;
 
 	TextButton *_btnCancel;

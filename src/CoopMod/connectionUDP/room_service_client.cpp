@@ -20,6 +20,7 @@
 #include "direct_link.h"
 #include "relay_link.h"
 #include "../CoopHttp.h"
+#include "../CoopJson.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -189,11 +190,8 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 		call->trouble = answer.error;
 		if (answer.status != 0)
 		{
-			Json::CharReaderBuilder rb;
-			std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-			std::string errors;
 			// Something else on the way may answer too, with a web page.
-			if (reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
+			if (coopReadObject(answer.body, call->body))
 				call->status = answer.status;
 			else
 				call->trouble = "HTTP " + std::to_string(answer.status) + " without a readable answer";

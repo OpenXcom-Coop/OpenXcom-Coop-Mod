@@ -33,10 +33,12 @@ class TextList;
 class TextEdit;
 
 /**
- * Dual-variant input collection: pick the other player's standalone
- * .sav from the saves folder, enter that player's connect name (required) and
- * optionally the host name. Also offers Refresh (re-scan) and an explicit
- * "Skip - client starts fresh" escape hatch. Self-themes over both palettes.
+ * Collects the inputs the upgrade does not have (UpgradeRunner::requiredInputs).
+ * Always the host's own name. When the other player's world is not part of the
+ * save also that player's standalone .sav, picked from the saves folder, and the
+ * name that player connects with, with Refresh (re-scan) and, when the upgrade
+ * can do without the file, an explicit "Skip - fresh start". Self-themes over
+ * both palettes.
  */
 class SaveUpgradeClientState : public State
 {
@@ -46,6 +48,10 @@ private:
 	std::vector<std::pair<std::string, std::string> > _candidates; // (fileName, displayName)
 	std::string _selectedFile;
 	int _selectedRow;
+	/// Is the other player's save file (with that player's name) asked for?
+	bool _askFile;
+	/// Can the upgrade go on without that file?
+	bool _canSkip;
 
 	Window *_window;
 	Text *_txtTitle, *_txtInstructions, *_txtClientLbl, *_txtClientWarn, *_txtKeyEcho, *_txtHostLbl, *_txtHostHint;
@@ -57,8 +63,12 @@ private:
 	void refreshList();
 	/// Updates the rejoin-key echo line from the current name field.
 	void updateKeyEcho();
+	/// Tells the player which input is missing.
+	void showMissing(const std::string& textKey);
+	/// Is the other player's name, when it is asked for, and the host's own name entered?
+	bool namesEntered();
 public:
-	/// Creates the client input state for a legacy dual save.
+	/// Creates the input state for a save that needs upgrading.
 	SaveUpgradeClientState(OptionsOrigin origin, const std::string& filename);
 	/// Cleans up the state.
 	~SaveUpgradeClientState();

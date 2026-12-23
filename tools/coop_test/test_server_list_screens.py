@@ -94,7 +94,7 @@ class Rows:
 
     def edit(self, nth, text):
         """Puts `text` into the nth visible text field of the top window."""
-        self.gc.ok({"cmd": "set_edit_text", "idx": self.widgets("edit")[nth]["idx"], "text": text})
+        self.gc.ok({"cmd": "set_edit_text", "idx": self.widgets("editText")[nth]["idx"], "text": text})
 
     def open_window(self, caption, state):
         self.to_list()
@@ -328,7 +328,7 @@ class Rows:
     def port_default(self):
         self.write("host_address.json", {"server": "Mine", "port": "", "password": ""})
         self.open_window("HOST", "HostMenu")
-        shown = self.widgets("edit")[0]["edit"]
+        shown = self.widgets("editText")[0]["editText"]
         return [] if shown == "61008" else ["the HOST window shows port %r" % shown]
 
 

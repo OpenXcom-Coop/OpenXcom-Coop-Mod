@@ -10,7 +10,7 @@ pvp_fixture.start_pvp_campaign(alien_player="host"), then geo.slow_clock. Each l
 pvp_fixture.stage_landing_host (a mission site in the host's world at XcomBase + offset, the host's Skyranger heading
 for it, the client's landing prompt). Rows in order:
   hold (+0.35, +0.10): client set_seed 1 + confirm_landing; a sample every 0.02 s until both inBattle (<= 60 s);
-    session.briefings_to_battlescape; then the battle is left (client ABORT, the host's YES on the vote, both
+    session.briefings_to_battlescape; then the battle is left (client ABORT, which asks the host nothing, both
     debriefings OK, both on GeoscapeState).
     hold_up              (client) every pre-entry sample is the wait: top CoopState code 3 titled "Waiting for
                          HostPlayer", or code 73 over a CoopState; once 73 shows, 3 is never on top again; never
@@ -25,6 +25,8 @@ for it, the client's landing prompt). Rows in order:
     entry                (both) inBattle, the briefings passed, census equal (faction 0 = the squad on seat 1,
                          faction 1 on seat 0 without AI, no other faction), mapFingerprint equal, hash_now full EQUAL
     no_handoff           (both) 0 new [coop-pvp] lines since the row start
+    briefing_side        the host's briefing says that it commands the aliens, the client's does not
+    retreat              the client's confirmed ABORT ends the battle without a vote and the host reads that X-COM left
   waits_for_globe (-0.35, +0.10): the host opens its Graphs (its own key); client confirm_landing; 3 s of samples
     (0.1 s); the host closes its screens; then as hold from the inBattle wait.
     held_off_globe       (both) every sample: host top GraphsState, no inBattle on either, the client's top CoopState
@@ -87,7 +89,8 @@ POLL_S, BOTH_IN_S, HOLD_S, CLEAN_S, GEO_S, FRAME_S = 0.02, 60, 3.0, 10, 60, 0.01
 POINTS = {"hold": (0.35, 0.10), "waits_for_globe": (-0.35, 0.10), "refused": (0.35, -0.10),
           "refused_on_globe": (-0.35, -0.10)}
 ROWS = {
-    "hold": ["hold_up", "globe_never_top", "hold_closed_by_entry", "no_second_prompt", "entry", "no_handoff"],
+    "hold": ["hold_up", "globe_never_top", "hold_closed_by_entry", "no_second_prompt", "entry", "no_handoff",
+             "briefing_side", "retreat"],
     "waits_for_globe": ["held_off_globe", "starts_on_globe", "waits_clean"],
     "refused": ["hold_released", "no_battle", "craft_home", "refused_clean"],
     "refused_on_globe": ["globe_refusal_closes", "globe_no_battle", "globe_craft_home", "globe_clean"],
@@ -348,7 +351,7 @@ def briefings(host, client):
 
 
 def leave_battle(host, client, ev):
-    """The client's ABORT, its AbortMissionState OK, the host's YES on the vote, both debriefings OK, both on the
+    """The client's ABORT, its AbortMissionState OK (X-COM's retreat asks nobody), both debriefings OK, both on the
     globe (<= GEO_S). Records the steps; never raises."""
     rec = {}
     if in_battle(client):
@@ -357,9 +360,7 @@ def leave_battle(host, client, ev):
         while time.time() - t0 < 30 and "AbortMissionState" not in stack(client):
             time.sleep(0.25)
         rec["ok"] = q(client, "dismiss_popup").get("handled")
-        rec["vote"] = safe(lambda: session.abort_vote_yes(host, host))
-        if in_battle(host) and "error" in (rec["vote"] or {}):
-            rec["hostAbort"] = safe(lambda: session.coop_abort_battle(host, client, drain_timeout=GEO_S))
+        rec["retreat"] = safe(lambda: session.pvp_retreat(host, host))
     deadline = time.time() + GEO_S
     for gc in (host, client):
         rec[gc.name] = safe(lambda gc=gc: gc.wait_for("back on the geoscape", lambda: session.drain_to_geoscape(
@@ -438,7 +439,11 @@ def row_hold(row, host, client, ctx):
               "both in battle, census equal (squad on seat 1, aliens on seat 0 without AI), map and hash equal")
     pvp = log_count(host, "[coop-pvp]", cur_h) + log_count(client, "[coop-pvp]", cur_c)
     row.check("no_handoff", [f"{pvp} new [coop-pvp] line(s)"] if pvp else [], "0 new [coop-pvp] lines on both")
+    row.check("briefing_side", session.pvp_briefing_bad(client, host), "only the host's briefing is the aliens'")
     leave_battle(host, client, row.ev)
+    left = row.ev["leave"].get("retreat")
+    row.check("retreat", [] if isinstance(left, dict) and "toldS" in left else [f"client ABORT: {row.ev['leave']}"],
+              f"the battle ended without a vote and the host was told: {left}")
 
 
 def hold_cells(row, client, ev_c, win, entered, name):

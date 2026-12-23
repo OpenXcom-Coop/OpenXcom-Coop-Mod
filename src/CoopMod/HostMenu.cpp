@@ -324,7 +324,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 
 	if (OpenXcom::CrossPlatform::fileExists(filepath))
 	{
-		std::ifstream file(filepath, std::ifstream::binary);
+		std::ifstream file = CrossPlatform::openInput(filepath);
 		if (file.is_open())
 		{
 			Json::Value root;
@@ -593,7 +593,7 @@ void HostMenu::hostTCPGame(Action* action)
 		&& !_game->getSavedGame()->getCoopPlayers().empty()
 		&& _game->getSavedGame()->getCoopPlayers()[0] != _game->getCoopMod()->getHostName())
 	{
-		_game->pushState(new CoopState(66));
+		_game->pushState(new CoopState(COOP_DLG_HOST_NOT_OWNER));
 		return;
 	}
 
@@ -613,7 +613,7 @@ void HostMenu::hostTCPGame(Action* action)
 		root["port"] = _port->getText();
 		root["password"] = _password->getText();
 
-		std::ofstream file(filepath);
+		std::ofstream file = CrossPlatform::openOutput(filepath);
 		if (file.is_open())
 		{
 			Json::StreamWriterBuilder writer;

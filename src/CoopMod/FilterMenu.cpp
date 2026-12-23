@@ -19,6 +19,7 @@
  */
 
 #include "FilterMenu.h"
+#include "../Engine/CrossPlatform.h"
 #include "../Engine/Surface.h"
 
 namespace OpenXcom
@@ -176,7 +177,7 @@ void FilterMenu::init()
  */
 void FilterMenu::showSavedFilters()
 {
-	std::ifstream inputFile(Options::getMasterUserFolder() + "/filters.json");
+	std::ifstream inputFile = CrossPlatform::openInput(Options::getMasterUserFolder() + "/filters.json");
 	Json::Value root;
 	Json::CharReaderBuilder reader;
 	JSONCPP_STRING errors;
@@ -327,7 +328,7 @@ void FilterMenu::btnOKClick(Action* action)
 	root["ManualServers"] = selectedManualServers;
 
 	// Write JSON to file, replacing everything
-	std::ofstream outputFile(filename, std::ios::out | std::ios::trunc);
+	std::ofstream outputFile = CrossPlatform::openOutput(filename);
 
 	if (outputFile.is_open())
 	{
