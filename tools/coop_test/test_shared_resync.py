@@ -206,7 +206,7 @@ def main():
             gc.ok({"cmd": "shared_reset_resync_stats"})
         hlog, clog = _Log(js.host_dir), _Log(js.client_dir)
         rifles_pre = _rifles(host)
-        client.ok({"cmd": "hold_world_adopt", "on": True})
+        client.ok({"cmd": "hold_world_load", "on": True})
         host.ok({"cmd": "hold_world_stream", "on": True})
         r = host.ok({"cmd": "force_resync"})
         assert r.get("role") == "host", f"race: host force_resync failed: {r}"
@@ -228,7 +228,7 @@ def main():
         assert _rifles(client) == rifles_pre, (
             f"race: the replica applied the buy to the world it is about to "
             f"replace: rifles {_rifles(client)}, before the buy {rifles_pre}")
-        client.ok({"cmd": "hold_world_adopt", "on": False})
+        client.ok({"cmd": "hold_world_load", "on": False})
         host.wait_for("the replica adopted the restream (host released it)",
                       lambda: (hlog.count(RELEASE_LINE) >= 1) or None,
                       timeout=60, interval=0.1)

@@ -222,9 +222,9 @@ void LoadGameState::think()
 	{
 		_firstRun++;
 	}
-	else if (!_coopKey.empty() && coopTestHoldWorldAdoptArmed())
+	else if (!_coopKey.empty() && coopTestHoldWorldLoadArmed())
 	{
-		// coop (TEST-ONLY hold_world_adopt): the streamed world waits here, unread. Inert unless armed.
+		// coop (TEST-ONLY hold_world_load): the streamed world waits here, unread. Inert unless armed.
 	}
 	else
 	{
