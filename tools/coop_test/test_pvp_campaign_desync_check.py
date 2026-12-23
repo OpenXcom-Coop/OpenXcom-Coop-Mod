@@ -231,7 +231,7 @@ class Layout:
                     gc.cmd({"cmd": "profile_ok", "top": True})
             return (session.has_state(c, "CoopState") and not session.has_state(self.host, "Profile")
                     and self.host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-        c.wait_for("the new client loaded the world and waits for the host", held, timeout=60, interval=0.2)
+        PF.wait_joined(self.host, c, "the new client loaded the world and waits for the host", held)
         session.press_back_when_shown(self.host, "host RESUME", codes=(60, WAIT_PLAYERS))
         self.globe("rejoin")
         self.seen = self.seen[0], 0

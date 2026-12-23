@@ -9,6 +9,7 @@ Campaign PvP (New Game > Co-op):
     -> gamemode, both machines on the geoscape
 """
 
+import json
 import os
 import re
 import sys
@@ -57,6 +58,43 @@ def lobby_teams(gc):
     rows = list(zip(lobby.get("players") or [], lobby.get("playerTeams") or []))
     return [next((team for name, team in rows if name.startswith(player)), None)
             for player in ("HostPlayer", "ClientPlayer")]
+
+
+def print_machine(gc, log_lines=60):
+    """Prints what one machine shows and holds, for a wait that ran out: its screens, lobby, session and sides, and the
+    end of its openxcom.log. A read that fails prints its error."""
+    print(f"---- {gc.name} ----")
+    print(f"  screens: {session.states_stripped(gc)}")
+    for cmd in ("lobby_state", "get_coop", "coop_sides", "coop_dialog_info"):
+        try:
+            print(f"  {cmd}: {json.dumps(gc.cmd({'cmd': cmd}), default=str)}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {cmd}: {type(e).__name__}: {e}")
+    try:
+        with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as f:
+            tail = f.read().splitlines()[-log_lines:]
+    except OSError as e:
+        tail = [f"{type(e).__name__}: {e}"]
+    print(f"  last {len(tail)} lines of openxcom.log:")
+    for line in tail:
+        print(f"    {line}")
+    print(f"---- end of {gc.name} ----", flush=True)
+
+
+def wait_joined(host, client, what, held, pressed=None):
+    """Waits until held() is true for the client that joined. When the wait runs out it prints both machines
+    (print_machine), and the error names their screens. pressed: the caption of the host's lobby button at each press."""
+    try:
+        client.wait_for(what, held, timeout=60, interval=0.2)
+    except TimeoutError as e:
+        said = "" if pressed is None else f"; the host's lobby button pressed {len(pressed)} times {sorted(set(map(str, pressed)))}"
+        for gc in (host, client):
+            try:
+                said += f"; {gc.name} shows {session.states_stripped(gc)}"
+                print_machine(gc)
+            except Exception as error:  # noqa: BLE001 - the timeout itself must reach the caller
+                said += f"; {gc.name} cannot be read: {type(error).__name__}: {error}"
+        raise TimeoutError(f"{e}{said}") from e
 
 
 def first_teams(client):

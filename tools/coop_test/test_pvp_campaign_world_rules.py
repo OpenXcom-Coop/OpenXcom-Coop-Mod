@@ -103,16 +103,18 @@ def join_and_resume(host, client, port, before_resume=None):
     host's RESUME can be pressed."""
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
     todo = [before_resume] if before_resume else []
+    pressed = []    # the caption of the host's button at each press
 
     def held():
         close_joined(host, client)
         if session.has_state(host, "LobbyMenu") and host.ok({"cmd": "lobby_state"}).get("startEligible"):
             if todo:
                 todo.pop()()
+            pressed.append(host.ok({"cmd": "lobby_state"}).get("buttonText"))
             host.cmd({"cmd": "lobby_action"})   # RESUME
         return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
                 and host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-    client.wait_for("the client loaded the world and waits for the host", held, timeout=60, interval=0.2)
+    PVP.wait_joined(host, client, "the client loaded the world and waits for the host", held, pressed)
     session.press_back_when_shown(host, "host RESUME", codes=(60, WAIT_PLAYERS))
 
 
