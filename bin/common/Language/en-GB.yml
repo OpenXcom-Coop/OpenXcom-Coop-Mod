@@ -45,6 +45,7 @@ en-GB:
   STR_COOP_MISSION_OWNER: "Owner: {0}"
   STR_COOP_SHARED: "Shared"
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
+  STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
   STR_COOP_ACTION_TIMEOUT: "No answer from the host - action dropped"
   # coop (parallel turns): persistent map banner shown while another player's action blocks your input.

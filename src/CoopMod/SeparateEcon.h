@@ -227,6 +227,9 @@ int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
 int baseIndex(Game* game, const Base* base);
 /// True when a craft belongs to the player using this local game instance.
 bool ownsCraft(Game* game, const Craft* craft);
+/// SEPARATE, on a craft screen: when @a base is another player's, tells this player that only that player changes the craft
+/// and returns true; the click then does nothing.
+bool refuseForeignCraftChange(Game* game, const Base* base);
 /// True for this player's mission/UFO, or for an unowned legacy/shared target.
 bool ownsMissionTarget(Game* game, const Target* target);
 /// Persistent player-name owner of a faction target; empty means common.
