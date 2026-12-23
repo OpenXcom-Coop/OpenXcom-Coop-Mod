@@ -143,6 +143,39 @@ void copyTemplateKeys(ryml::NodeRef player, ryml::NodeRef sourceBody)
 	}
 }
 
+/// A soldier with a co-op seat and no owner is the battle copy of the other
+/// player's soldier, whose own record is in that player's world.
+bool isBattleCopy(ryml::ConstNodeRef soldier)
+{
+	return getInt(soldier, "coop", 0) != 0 && getInt(soldier, "ownerplayerid", 999) == 999;
+}
+
+/// Removes the battle copies from the bases and the fallen soldiers of a world
+/// without a battle: older builds wrote the save after a battle before they
+/// deleted them. Returns the number removed.
+int dropBattleCopies(ryml::NodeRef body)
+{
+	int dropped = 0;
+	auto dropFrom = [&dropped](ryml::NodeRef list)
+	{
+		if (list.invalid() || !list.is_seq())
+			return;
+		std::vector<ryml::id_type> ids;
+		for (ryml::NodeRef soldier : list.children())
+			if (isBattleCopy(soldier))
+				ids.push_back(soldier.id());
+		for (ryml::id_type id : ids)
+			list.tree()->remove(id);
+		dropped += static_cast<int>(ids.size());
+	};
+	ryml::NodeRef bases = body.find_child("bases");
+	if (!bases.invalid() && bases.is_seq())
+		for (ryml::NodeRef base : bases.children())
+			dropFrom(base.find_child("soldiers"));
+	dropFrom(body.find_child("deadSoldiers"));
+	return dropped;
+}
+
 void tagBaseTree(ryml::NodeRef base, const std::string& ownerName, int ownerSeat)
 {
 	yamlutil::setStr(base, "ownerplayername", ownerName);
@@ -157,6 +190,15 @@ void tagBaseTree(ryml::NodeRef base, const std::string& ownerName, int ownerSeat
 			if (getInt(soldier, "coop", 0) != 0)
 				continue;
 			setInt(soldier, "ownerplayerid", ownerSeat);
+		}
+	// A soldier still on its way to the base is the base owner's too.
+	ryml::NodeRef transfers = base.find_child("transfers");
+	if (!transfers.invalid() && transfers.is_seq())
+		for (ryml::NodeRef transfer : transfers.children())
+		{
+			ryml::NodeRef soldier = transfer.find_child("soldier");
+			if (!soldier.invalid() && soldier.is_map() && getInt(soldier, "coop", 0) == 0)
+				setInt(soldier, "ownerplayerid", ownerSeat);
 		}
 }
 
@@ -494,6 +536,17 @@ public:
 			hostBases = yamlutil::mapChild(hostBody, "bases");
 			hostBases |= ryml::SEQ;
 		}
+		// The host's battle needs the copies of the other player's soldiers it was
+		// fought with. A player world's own battle is not kept, so its copies go.
+		int copiesDropped = hasKey(hostBody, "battleGame") ? 0 : dropBattleCopies(hostBody);
+		for (ClientWorld& client : set.clients)
+			copiesDropped += dropBattleCopies(client.world.body());
+		// The host's own memorial: a fallen soldier without an owner is the host's.
+		ryml::NodeRef ownDead = hostBody.find_child("deadSoldiers");
+		if (!ownDead.invalid() && ownDead.is_seq())
+			for (ryml::NodeRef dead : ownDead.children())
+				if (getInt(dead, "ownerplayerid", 999) == 999 && getInt(dead, "coop", 0) == 0)
+					setInt(dead, "ownerplayerid", 0);
 		const std::string hostName = set.roster.empty() ? std::string() : set.roster[0];
 		for (ryml::NodeRef base : hostBases.children())
 			tagBaseTree(base, hostName, 0);
@@ -625,6 +678,9 @@ public:
 			+ std::to_string(imported) + " client base(s).");
 		set.report.push_back("All bases now carry unique ownerplayername values; client-world blobs removed.");
 		set.report.push_back("Preserved each player's faction and independent funds history in the unified save.");
+		if (copiesDropped)
+			set.report.push_back("Removed " + std::to_string(copiesDropped)
+				+ " leftover battle copy(ies) of soldiers; each player's own soldiers were kept.");
 		if (craftsSentHome)
 			set.report.push_back(std::to_string(craftsSentHome)
 				+ " imported craft(s) were flying to a target of their old world and now return to base.");

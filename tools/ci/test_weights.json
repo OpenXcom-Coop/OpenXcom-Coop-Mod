@@ -378,6 +378,7 @@
   "test_separate_owner_screens": 30.0,
   "test_separate_single_world": 24.0,
   "test_separate_single_world_contract": 1.0,
+  "test_separate_upgrade_soldiers": 6.0,
   "test_separate_visitor_actions": 17.7,
   "test_separate_world_ids": 31.4,
   "test_server_browser": 5.5,

@@ -44718,6 +44718,41 @@ void connectionTCP::refreshSeparateBaseOwnership()
 	SavedGame* save = _game ? _game->getSavedGame() : nullptr;
 	if (save && isSeparateCampaign())
 	{
+		// A save upgraded by an earlier version can still hold the battle copy of
+		// the other player's soldier (a co-op seat, no owner) after its battle: an
+		// older build wrote that file before it deleted the copies. That player's
+		// own soldier is in the world too, so the host removes the copy before the
+		// world goes to the other player.
+		if (!save->getSavedBattle() && getServerOwner())
+		{
+			auto removeCopies = [](std::vector<Soldier*>* soldiers)
+			{
+				for (auto it = soldiers->begin(); it != soldiers->end();)
+				{
+					Soldier* soldier = *it;
+					if (!soldier || soldier->getOwnerPlayerId() != 999 || soldier->getCoop() == 0)
+					{
+						++it;
+						continue;
+					}
+					Log(LOG_INFO) << "[coop-roster] Separate: leftover battle copy removed: " << soldier->getId()
+						<< " '" << soldier->getName() << "' seat " << soldier->getCoop();
+					delete soldier;
+					it = soldiers->erase(it);
+				}
+			};
+			for (Base* base : *save->getBases())
+				if (base) removeCopies(base->getSoldiers());
+			removeCopies(save->getDeadSoldiers());
+		}
+		// The same saves can hold fallen soldiers of the host without an owner.
+		// The upgrade gave the other player's fallen soldiers theirs.
+		if (!CoopSide::pvpOneWorld(save))
+		{
+			for (Soldier* soldier : *save->getDeadSoldiers())
+				if (soldier && soldier->getOwnerPlayerId() == 999 && soldier->getCoop() == 0)
+					soldier->setOwnerPlayerId(0);
+		}
 		// Schema-3 is one world, so player-local soldier ids must be upgraded
 		// before a BattleUnit inherits them. This is deterministic on replicas and
 		// also upgrades old Separate geoscape saves on first load.
@@ -44761,14 +44796,19 @@ void connectionTCP::refreshSeparateBaseOwnership()
 					}
 					if (ownerSeat >= 0)
 					{
-						for (Soldier* soldier : *base->getSoldiers())
+						auto bindOwner = [ownerSeat](Soldier* soldier)
 						{
 							if (soldier && soldier->getOwnerPlayerId() == 999 && soldier->getCoop() == 0)
 							{
 								soldier->setOwnerPlayerId(ownerSeat);
 								soldier->setCoop(ownerSeat);
 							}
-						}
+						};
+						for (Soldier* soldier : *base->getSoldiers())
+							bindOwner(soldier);
+						// A soldier still on its way to the base arrives with the owner it has here.
+						for (Transfer* transfer : *base->getTransfers())
+							if (transfer) bindOwner(transfer->getSoldier());
 					}
 				}
 			}

@@ -9001,6 +9001,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
+	if (executeTopScreen(cmd, req, resp))
+		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
 	if (executeBattleEvents(cmd, req, resp))
@@ -13950,6 +13952,62 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 	{
 		resp["monthsPassed"] = save->getMonthsPassed();
 		resp["funds"] = Json::Value::Int64(save->getFunds());
+	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Generic hooks for the top screen. Same C1061 reason as the dispatchers above.
+ *  top_lists      read-only: {state, lists: [{visible, rows: [[cell text]]}]} of every TextList of the top screen, in the
+ *                 order they were added to it.
+ *  set_text_edit  {nth, text}: puts the text into the nth VISIBLE TextEdit of the top screen, as typing it would.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "top_lists" && cmd != "set_text_edit")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	resp["state"] = top ? typeid(*top).name() : "none";
+	Json::Value lists(Json::arrayValue);
+	TextEdit* edit = nullptr;
+	int nth = req.get("nth", 0).asInt();
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			if (TextList* list = dynamic_cast<TextList*>(surface))
+			{
+				Json::Value one(Json::objectValue), rows(Json::arrayValue);
+				for (size_t r = 0; r < list->getTexts(); ++r)
+				{
+					Json::Value cells(Json::arrayValue);
+					for (size_t c = 0; c < list->getCellCount(r); ++c)
+						cells.append(list->getCellText(r, c));
+					rows.append(cells);
+				}
+				one["visible"] = list->getVisible();
+				one["rows"] = rows;
+				lists.append(one);
+			}
+			TextEdit* field = dynamic_cast<TextEdit*>(surface);
+			if (field && field->getVisible() && nth-- == 0)
+				edit = field;
+		}
+	}
+	if (cmd == "top_lists")
+	{
+		resp["lists"] = lists;
+	}
+	else if (!edit)
+	{
+		resp["error"] = "set_text_edit: the top screen has no such text field";
+		return true;
+	}
+	else
+	{
+		edit->setText(req.get("text", "").asString());
 	}
 	resp["ok"] = true;
 	return true;
