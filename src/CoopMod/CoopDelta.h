@@ -390,6 +390,10 @@ void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
 void coopTestHoldWorldLoadArm(bool on);
 bool coopTestHoldWorldLoadArmed();
+// TEST-ONLY: the next start of the UDP transport over a room service takes `ms` longer once it receives, as on a machine that
+// gives the thread no time just then. Inert unless armed; body: connectionTCP.cpp.
+void coopTestHoldUdpStartArm(int ms);
+void coopTestHoldUdpStartWait();
 // TEST-ONLY (TestServer hold_host_thread): while armed, the network thread that START HOST starts waits in
 // coopTestHoldHostThreadWait() before its first step. Inert unless armed; body: connectionTCP.cpp.
 void coopTestHoldHostThreadArm(bool on);
