@@ -778,7 +778,6 @@ BattlescapeState::BattlescapeState() :
 	_battleGame = new BattlescapeGame(_save, this);
 
 	_barHealthColor = _barHealth->getColor();
-	coopHotseatOnBattleStart(_save); // coop: a hotseat battle (or stage) starts on player 1's turn
 }
 
 

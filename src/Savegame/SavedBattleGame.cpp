@@ -162,7 +162,8 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
 	// before this reads nothing and changes nothing.
 	coopLoadDeployment(reader);
 	coopLoadActiveSeat(reader);
-	coopLoadHotseat(reader); // coop: a hotseat battle resumes as hotseat; absent in every other save
+	coopLoadHotseat(reader, savedGame->getHotseatSaved()); // coop: a hotseat battle resumes as hotseat; absent in every other save
+	coopLoadHostileReveal(reader); // coop: the aliens' explored map in a PvP battle; absent in every other save
 	reader.tryRead("battleOwnerPlayerName", _battleOwnerPlayerName);
 	reader.tryRead("factionScoreOwnerPlayerName", _factionScoreOwnerPlayerName);
 	if (reader["startingConditionType"])
@@ -573,6 +574,7 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
 	coopSaveDeployment(writer);
 	coopSaveActiveSeat(writer);
 	coopSaveHotseat(writer); // coop: nothing outside a hotseat battle (an SP save stays byte-identical)
+	coopSaveHostileReveal(writer); // coop: nothing outside a PvP battle
 	// coop: the host's true _itemId,
 	// so the loading machine ADOPTS it instead of re-deriving max(id)+1 - see
 	// the matching ADOPT call in load() below and BattleAuthority.h. Self-

@@ -321,6 +321,26 @@ void BasescapeState::init()
 void BasescapeState::think()
 {
 
+	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back
+	if (_edtBase->isFocused())
+	{
+		if (!_typingName)
+		{
+			_typingName = true;
+			_nameBeforeTyping = _base->getName();
+		}
+	}
+	else if (_typingName)
+	{
+		_typingName = false;
+		if (_edtBase->getText().empty())
+		{
+			_edtBase->setText(_nameBeforeTyping);
+			if (_base->getName() != _nameBeforeTyping)
+				edtBaseChange(nullptr);
+		}
+	}
+
 	// A funds-label screen: update the Text directly, with no full
 	// rebuild. Cheap enough to do unconditionally on any apply, and it also
 	// re-draws the facility grid so a peer's fac_build/fac_dismantle shows up
@@ -477,7 +497,11 @@ void BasescapeState::sharedRefresh()
 
 	_view->setBase(_base);
 	_mini->draw();
-	_edtBase->setText(_base->getName());
+	// the host's answer to one typed letter arrives while the player types the next ones: the field keeps those
+	if (!_edtBase->isFocused())
+	{
+		_edtBase->setText(_base->getName());
+	}
 	updateFundsLabel();
 }
 
@@ -1078,6 +1102,12 @@ void BasescapeState::handleKeyPress(Action *action)
  */
 void BasescapeState::edtBaseChange(Action *)
 {
+
+	// coop: an emptied field renames nothing: a base always keeps a name (think() shows it again when the typing ends)
+	if (_edtBase->getText().empty())
+	{
+		return;
+	}
 
 	// SHARED: renames ride the base_rename shared_cmd (host applies +
 	// broadcasts, last-write-wins). The local setName below still runs for

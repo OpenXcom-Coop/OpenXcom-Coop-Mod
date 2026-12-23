@@ -1212,6 +1212,8 @@ AlienBase *AlienMission::spawnAlienBase(Country *pactCountry, Game &engine, std:
 	}
 	ab->setAlienRace(_race);
 	ab->setId(game.getId(deployment->getMarkerName()));
+	if (game.getSeparateCampaign().haveDifferentFactions()) // coop: a faction's own base counts for that player only
+		game.getSeparateCampaign().addMissionMarker(_ownerPlayerName, deployment->getMarkerName());
 	ab->setLongitude(pos.first);
 	ab->setLatitude(pos.second);
 	game.getAlienBases()->push_back(ab);
@@ -1513,6 +1515,8 @@ MissionSite *AlienMission::spawnMissionSite(SavedGame &game, const Mod &mod, con
 		missionSite->setLongitude(RNG::generate(area.lonMin, area.lonMax));
 		missionSite->setLatitude(RNG::generate(area.latMin, area.latMax));
 		missionSite->setId(game.getId(deployment->getMarkerName()));
+		if (game.getSeparateCampaign().haveDifferentFactions()) // coop: a faction's own site counts for that player only
+			game.getSeparateCampaign().addMissionMarker(_ownerPlayerName, deployment->getMarkerName());
 		missionSite->setSecondsRemaining(RNG::generate(deployment->getDurationMin(), deployment->getDurationMax()) * 3600);
 		missionSite->setAlienRace(_race);
 		missionSite->setTexture(area.texture);

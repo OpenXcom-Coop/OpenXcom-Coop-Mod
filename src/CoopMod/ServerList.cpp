@@ -258,7 +258,7 @@ ServerList::ServerList() : _sortable(true)
 
 		if (OpenXcom::CrossPlatform::fileExists(filepath))
 		{
-			std::ifstream file(filepath, std::ifstream::binary);
+			std::ifstream file = CrossPlatform::openInput(filepath);
 			if (file.is_open())
 			{
 				Json::Value root;
@@ -545,7 +545,7 @@ void ServerList::loadServersFromJson()
 
 	std::string filename = Options::getMasterUserFolder() + "/servers.json";
 
-	std::ifstream inputFile(filename);
+	std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 	if (!inputFile.is_open())
 	{
@@ -623,7 +623,7 @@ void ServerList::loadFilters()
 
 	std::string filename = Options::getMasterUserFolder() + "/filters.json";
 
-	std::ifstream inputFile(filename);
+	std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 	if (!inputFile.is_open())
 	{
@@ -673,7 +673,7 @@ bool ServerList::removeManuallyAddedServerFromFile()
 
 	// Read servers.json
 	{
-		std::ifstream inputFile(filename);
+		std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 		if (!inputFile.is_open())
 		{
@@ -715,7 +715,7 @@ bool ServerList::removeManuallyAddedServerFromFile()
 			root["servers"].removeIndex(i, &removedServer);
 
 			// Write updated JSON back to file
-			std::ofstream outputFile(filename, std::ios::out | std::ios::trunc);
+			std::ofstream outputFile = CrossPlatform::openOutput(filename);
 
 			if (!outputFile.is_open())
 			{
@@ -744,7 +744,7 @@ void ServerList::savePlayerNameToIpAddressFile(std::string playerName)
 	Json::Value root;
 	root["name"] = playerName;
 
-	std::ofstream file(filepath);
+	std::ofstream file = CrossPlatform::openOutput(filepath);
 	if (file.is_open())
 	{
 		Json::StreamWriterBuilder writer;
@@ -1461,7 +1461,7 @@ std::string ServerList::loadSavedServerName()
 	if (!OpenXcom::CrossPlatform::fileExists(path))
 		return std::string();
 
-	std::ifstream file(path, std::ifstream::binary);
+	std::ifstream file = CrossPlatform::openInput(path);
 	if (!file.is_open())
 		return std::string();
 
@@ -1483,7 +1483,7 @@ void ServerList::saveSelectedServerName(const std::string& name)
 	root["name"] = name;
 
 	Json::StreamWriterBuilder builder;
-	std::ofstream file(selectionFilePath(), std::ofstream::binary);
+	std::ofstream file = CrossPlatform::openOutput(selectionFilePath(), std::ios::out | std::ios::trunc | std::ios::binary);
 	if (file.is_open())
 		file << Json::writeString(builder, root);
 }

@@ -534,9 +534,9 @@ DogfightState::DogfightState(GeoscapeState *state, Craft *craft, Ufo *ufo, bool 
 	_txtDistance->setText("640");
 	updateOceanIndicator();
 
-	// Route through _statusBase so the synced UFO-stance marker composes on
-	// top (refreshStatus) and the streamed statusText stays marker-free.
-	_statusBase = _ufoIsAttacking ? tr("STR_AGGRESSIVE_ATTACK") : tr("STR_STANDOFF");
+	// Route through _statusId so the synced UFO-stance marker composes on
+	// top (refreshStatus) and the streamed status stays marker-free.
+	_statusId = _ufoIsAttacking ? "STR_AGGRESSIVE_ATTACK" : "STR_STANDOFF";
 	refreshStatus();
 
 	SurfaceSet *set = _game->getMod()->getSurfaceSet("INTICON.PCK");
@@ -950,7 +950,7 @@ void DogfightState::animate()
 	// Clears text after a while
 	if (_timeout == 0)
 	{
-		_statusBase.clear();
+		_statusId.clear();
 	}
 	else
 	{
@@ -2054,7 +2054,7 @@ void DogfightState::aggressiveDistance()
  */
 void DogfightState::setStatus(const std::string &status)
 {
-	_statusBase = tr(status);
+	_statusId = status;
 	refreshStatus();
 	_timeout = 50;
 }
@@ -2062,16 +2062,17 @@ void DogfightState::setStatus(const std::string &status)
 /**
  * Re-compose the status line. The synced UFO attack-mode marker (the UFO's
  * hunt posture, carried in df_state as ufoStance) is appended to the base status so
- * every player sees the same marker; the base (marker-free) string is what the host
+ * every player sees the same marker; the marker-free string id is what the host
  * streams. huntBehavior 1 = kamikaze/aggressive posture -> shown; 0 = normal -> clean.
  */
 void DogfightState::refreshStatus()
 {
+	const std::string status = tr(_statusId);
 	if (_ufoStance == 1)
-		_txtStatus->setText(_statusBase.empty() ? std::string("[UFO AGGR]")
-		                                        : _statusBase + " [UFO AGGR]");
+		_txtStatus->setText(status.empty() ? std::string("[UFO AGGR]")
+		                                   : status + " [UFO AGGR]");
 	else
-		_txtStatus->setText(_statusBase);
+		_txtStatus->setText(status);
 }
 
 /**
@@ -2169,6 +2170,14 @@ int DogfightState::harnessUfoStance() const
 {
 	if (_isReplicaView) return _ufoStance;
 	return _ufo ? _ufo->getHuntBehavior() : _ufoStance;
+}
+
+/**
+ * Test hook: the status line as it is on screen.
+ */
+std::string DogfightState::harnessStatusText() const
+{
+	return _txtStatus->getText();
 }
 
 /**
@@ -3111,7 +3120,7 @@ void DogfightState::buildStateFrame(Json::Value& frame) const
 	// Synced UFO attack-mode marker (the UFO's hunt posture, 0=normal /
 	// 1=kamikaze-aggressive) so every player renders the same marker.
 	frame["ufoStance"] = _ufo ? _ufo->getHuntBehavior() : 0;
-	frame["statusText"] = _statusBase; // marker-free base; the replica re-adds the marker
+	frame["statusId"] = _statusId; // marker-free string id; the replica translates it and re-adds the marker
 	frame["minimized"] = _minimized; // Separate: the owner's window follows the host's copy
 	frame["end"] = _end;
 	frame["endDogfight"] = _endDogfight;
@@ -3289,12 +3298,9 @@ void DogfightState::applyFrame(const Json::Value& frame)
 		}
 	}
 
-	if (frame.isMember("statusText"))
-	{
-		// Adopt the host's marker-free base status; refreshStatus() (below)
-		// re-composes the synced UFO-stance marker on top, locally.
-		_statusBase = frame["statusText"].asString();
-	}
+	// Adopt the host's marker-free status id; refreshStatus() composes this
+	// player's text and the synced UFO-stance marker from it, locally.
+	_statusId = frame.get("statusId", _statusId).asString();
 	refreshStatus();
 
 	_end = frame.get("end", _end).asBool();

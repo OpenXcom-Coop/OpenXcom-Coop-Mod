@@ -132,13 +132,13 @@ void SaveUpgradeDialogState::btnUpgradeClick(Action*)
 
 	if (reqs.empty())
 	{
-		// Embed / sidecar: the framework auto-ingests the client world; no input.
+		// The save already holds both worlds and both names; no input.
 		SaveUpgrade::UpgradeInputs inputs;
 		SaveUpgradeUI::beginUpgrade(game, origin, filename, inputs);
 	}
 	else
 	{
-		// Dual: collect the client save + names first.
+		// Collect what the save does not hold first.
 		game->pushState(new SaveUpgradeClientState(origin, filename));
 	}
 }

@@ -226,12 +226,13 @@ void SaveGameState::think()
 				// GoToMainMenuState::init, which runs after the popped states are freed.
 				_game->setState(new GoToMainMenuState(false, _openNewGame));
 			}
-			// a SHARED replica must never write to disk. Autosaves stay
-			// silent (they fire automatically), but a user-initiated save gets an
-			// explicit refusal popup (same UX as the PauseState "cannot save"
-			// dialog) so the player understands nothing was written.
+			// a SHARED replica must never write to disk. Autosaves, an ironman
+			// campaign's included, stay silent (they fire automatically), but a
+			// user-initiated save gets an explicit refusal popup (same UX as the
+			// PauseState "cannot save" dialog) so the player understands nothing
+			// was written.
 			else if (_game->getCoopMod()->isSharedReplica()
-				&& _type != SAVE_AUTO_GEOSCAPE && _type != SAVE_AUTO_BATTLESCAPE)
+				&& _type != SAVE_AUTO_GEOSCAPE && _type != SAVE_AUTO_BATTLESCAPE && _type != SAVE_IRONMAN)
 			{
 				_game->pushState(new CoopState(123));
 			}

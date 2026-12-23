@@ -18,6 +18,7 @@
 #include "connection_lan_discovery.h"
 #include "rendezvous_config.h"
 #include "room_service_client.h"
+#include "../../Engine/CrossPlatform.h"
 #include "../../Engine/Logger.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
@@ -266,7 +267,7 @@ void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback 
 
 static bool readKeyFile(const std::string& path, unsigned char* out, size_t n)
 {
-    std::ifstream f(path.c_str(), std::ios::binary);
+    std::ifstream f = CrossPlatform::openInput(path);
     if (!f)
         return false;
     f.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));

@@ -80,6 +80,13 @@ Rows and cells:
           REFUSE-large     an image limit of 1 byte (feedback_image_limit), ADD SCREENSHOT and the key: the shot is
                            refused, the form opens again with a dialog "These screenshots are too large ..." over it;
                            Escape closes the dialog, the form on top, no shot added
+  UNSAVED (the feature form; a folder named draft.json.tmp in its draft folder makes every write of the draft fail)
+          UNSAVED-retry    typed text, then UNSAVED_WATCH s: the log has one to three failed writes of the draft, not one
+                           per frame
+          UNSAVED-told     SAVE AND CLOSE closes the form and the corner notice says that the text is not saved
+          UNSAVED-kept     the form opened again still holds the text
+          UNSAVED-later    the folder removed: the draft is on disk within UNSAVED_LATER s, and SAVE AND CLOSE closes the
+                           form with no notice
   LOOK    (the bug form with 10 screenshots, then sends through the mock: held SEND_DELAY s and 200, then 500)
           LOOK-outline       the shot number's letters have a 1-pixel outline in the palette's darkest colour: outline
                              pixels round them and no pixel next to a letter left without it
@@ -121,6 +128,9 @@ from test_inventory_held import read_key  # noqa: E402
 
 POLL, W_BOOT, W_STEP, W_SEND, W_QUIET = 0.05, 60.0, 5.0, 20.0, 0.4
 SEND_DELAY, BACK_DELAY, NOTICE_DELAY = 1.5, 3.0, 2.5
+UNSAVED_WATCH, UNSAVED_LATER = 7.0, 8.0  # the game tries again every 5 s
+UNSAVED_LINE = "cannot write the feature draft"
+UNSAVED_NOTICE = "Your text could not be saved. It is lost if you quit."  # STR_COOP_FEEDBACK_NOT_SAVED
 K_BACKSPACE, K_TAB, K_RETURN, K_ESCAPE, K_LEFT, K_F12 = 8, 9, 13, 27, 276, 293
 MENU, GEO, PAUSE, FORM = "MainMenuState", "GeoscapeState", "PauseState", "FeedbackState"
 T = {  # the form's texts (STR_COOP_FEEDBACK_*, STR_OK)
@@ -1283,6 +1293,71 @@ DIALOG_MARGIN = 12      # the form's small dialogs: the margin round their text 
 DIALOG_GAP = 6          # between the text and the buttons
 
 
+def failed_writes(d):
+    return sum(1 for ln in tcr.log_lines(d, tags=None) if UNSAVED_LINE in ln)
+
+
+def row_unsaved(ctx, results):
+    g, d = ctx["g"], ctx["d"]
+    r = Row("UNSAVED", ["UNSAVED-retry", "UNSAVED-told", "UNSAVED-kept", "UNSAVED-later"])
+    blocker = os.path.join(kind_dir(d, "feature"), "draft.json.tmp")
+    try:
+        close_forms(g)
+        must(g, {"cmd": "feedback_clear", "kind": "feature"})
+        q(g, {"cmd": "report_hide_notice"})
+        os.makedirs(blocker)
+        n0 = failed_writes(d)
+        s = open_form(g, "feature")
+        type_text(g, "kept in memory")
+        expect(g, "the typed text", lambda s: box(s, "description").get("text") == "kept in memory")
+        time.sleep(UNSAVED_WATCH)
+        n1 = failed_writes(d)
+        r.ev["failed writes"] = n1 - n0
+        r.cell("UNSAVED-retry", "1 to 3 failed writes of the draft in the log after %.0f s" % UNSAVED_WATCH,
+               1 <= n1 - n0 <= 3, n1 - n0)
+        s = ffs(g)
+        click_rect(g, s, s["form"]["buttons"]["close"]["rect"])
+        wait_for("SAVE AND CLOSE to close the form", lambda: not ffs(g).get("open"))
+        t0, told = time.time(), {}
+        while time.time() - t0 < 2.0:
+            told = notice(g)
+            if told.get("visible") and told.get("lines"):
+                break
+            time.sleep(POLL)
+        rect = told.get("rect") or {}
+        r.cell("UNSAVED-told", "the corner notice %r, whole on the 320 pixel wide screen" % UNSAVED_NOTICE,
+               bool(told.get("visible")) and told.get("lines") == [UNSAVED_NOTICE]
+               and 0 < rect.get("w", 0) <= 320 - 2 * rect.get("x", 0), told)
+        s = open_form(g, "feature")
+        r.cell("UNSAVED-kept", "the form opened again holds the text", box(s, "description").get("text") == "kept in memory",
+               box(s, "description"))
+        q(g, {"cmd": "report_hide_notice"})
+        os.rmdir(blocker)
+        saved = None
+        t0 = time.time()
+        while time.time() - t0 < UNSAVED_LATER and not saved:
+            saved = disk_draft(d, "feature")
+            time.sleep(POLL)
+        after = round(time.time() - t0, 1)
+        s = ffs(g)
+        click_rect(g, s, s["form"]["buttons"]["close"]["rect"])
+        wait_for("SAVE AND CLOSE to close the form", lambda: not ffs(g).get("open"))
+        time.sleep(W_QUIET)
+        quiet_now = notice(g)
+        r.cell("UNSAVED-later", "draft.json holds the text within %.0f s; closed with no notice" % UNSAVED_LATER,
+               (saved or {}).get("description") == "kept in memory" and not quiet_now.get("visible"),
+               {"draft": saved, "after s": after, "notice": quiet_now})
+        must(g, {"cmd": "feedback_clear", "kind": "feature"})
+    except Exception as e:
+        r.ev["stop"] = str(e)
+        r.end(results, "stopped: %s" % e)
+        return
+    finally:
+        if os.path.isdir(blocker):
+            os.rmdir(blocker)
+    r.end(results)
+
+
 def local_rect(s, rc):
     """a rect of the probe (screen coordinates) on the 320x200 form"""
     o = (s.get("form") or {}).get("screenOrigin") or {"x": 0, "y": 0}
@@ -1489,7 +1564,7 @@ def row_look(ctx, results):
 
 MENU_ROWS = (row_menu,)
 GEO_ROWS = (row_titles, row_type, row_contact, row_close, row_hint, row_blank, row_carousel, row_clear, row_send,
-            row_fail, row_back, row_reopen, row_notice, row_refuse, row_look)
+            row_fail, row_back, row_reopen, row_notice, row_refuse, row_unsaved, row_look)
 ALL_CELLS = ["MENU-open", "MENU-close", "TITLES-bug", "TITLES-feature", "TITLES-layout", "TITLES-fit", "TITLES-hints",
              "TYPE-box", "TYPE-draft", "CONTACT-typed", "CONTACT-limit", "CLOSE-button", "CLOSE-esc-description",
              "CLOSE-esc-contact", "HINT-focus", "HINT-add", "HINT-back", "HINT-each", "BLANK-dialog", "BLANK-ok",
@@ -1497,7 +1572,8 @@ ALL_CELLS = ["MENU-open", "MENU-close", "TITLES-bug", "TITLES-feature", "TITLES-
              "CAR-delete-last", "CLEAR-question", "CLEAR-no", "CLEAR-yes", "SEND-sending", "SEND-thanks",
              "SEND-no-notice", "SEND-return", "SEND-empty", "FAIL-text", "FAIL-return", "FAIL-kept", "BACK-gone",
              "BACK-notice", "BACK-cleared", "REOPEN-covered", "REOPEN-done", "NOTICE-shown", "NOTICE-click",
-             "REFUSE-full", "REFUSE-nokey", "REFUSE-large", "LOOK-outline", "LOOK-arrow", "LOOK-hint-message",
+             "REFUSE-full", "REFUSE-nokey", "REFUSE-large", "UNSAVED-retry", "UNSAVED-told", "UNSAVED-kept",
+             "UNSAVED-later", "LOOK-outline", "LOOK-arrow", "LOOK-hint-message",
              "LOOK-hint-question", "LOOK-question", "LOOK-hint-send", "LOOK-send-size", "no_crash"]
 
 

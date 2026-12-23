@@ -287,6 +287,7 @@ void LoadGameState::think()
 			}
 
 			_game->setSavedGame(s);
+			coopHotseatAdopt(s); // coop: hotseat on or off as this save says
 
 			// Separate Research sharing is a negotiated session policy, not save
 			// data.  Loading an authoritative campaign world replaces SavedGame and

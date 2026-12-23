@@ -279,7 +279,7 @@ void absorbItemRemoved(int id);
 /// write): {emitted, applied, seq, reason, aborted, inExitArea,
 /// perSeatVerdict:[{seat, verdict}], tally:{liveAliens, liveSoldiers, inExit},
 /// actionIdAtEmit, quiescentAtEmit, hBuckets:[], evsAfter, stageSkips,
-/// skirmish, latchedMs, tornDownMs, teardownInDrain, quiescentAtTeardown,
+/// retreat (X-COM left a PvP battle: no vote), skirmish, latchedMs, tornDownMs, teardownInDrain, quiescentAtTeardown,
 /// desyncAtTeardown, bstatePushesAtTeardown, queueDepthAtTeardown,
 /// lastSeqApplied, hashVerify (null, or {seq, kind, buckets:[]})}.
 Json::Value battleEndRecord();

@@ -61,6 +61,7 @@ namespace
 const int DRAFT_VERSION = 1;
 /// A changed text is written to disk this long after the first unsaved change.
 const Uint32 DRAFT_SAVE_MS = 1000;
+const Uint32 DRAFT_RETRY_MS = 5000; ///< the wait after a write that failed
 
 struct KindState
 {
@@ -69,6 +70,8 @@ struct KindState
 	Draft draft;
 	bool dirty = false;       ///< the texts changed since the last write
 	Uint32 dirtySince = 0;
+	bool writeFailed = false; ///< the last write of the draft failed
+	Uint32 failedAt = 0;      ///< when
 	bool sending = false;
 	Status status = Status::Idle;
 	Reason reason = Reason::None;
@@ -263,6 +266,8 @@ bool writeDraft(KindState &ks, Kind kind)
 		ks.dirty = false;
 		return true;
 	}
+	ks.writeFailed = true; // until it is written
+	ks.failedAt = SDL_GetTicks();
 	if (!ensureFolder(ks.dir))
 		return false;
 	Json::Value root(Json::objectValue);
@@ -285,6 +290,7 @@ bool writeDraft(KindState &ks, Kind kind)
 		Log(LOG_ERROR) << "[coop-feedback] cannot write the " << kindName(kind) << " draft " << path;
 		return false;
 	}
+	ks.writeFailed = false;
 	ks.dirty = false;
 	return true;
 }
@@ -708,7 +714,8 @@ void think(Game *game)
 	for (Kind kind : {Kind::Bug, Kind::Feature})
 	{
 		KindState &ks = kindState(kind);
-		if (ks.loaded && ks.dirty && !ks.sending && SDL_GetTicks() - ks.dirtySince >= DRAFT_SAVE_MS)
+		if (ks.loaded && ks.dirty && !ks.sending && SDL_GetTicks() - ks.dirtySince >= DRAFT_SAVE_MS
+			&& (!ks.writeFailed || SDL_GetTicks() - ks.failedAt >= DRAFT_RETRY_MS))
 			writeDraft(ks, kind);
 	}
 	// screenshot mode ended by the key: the form opens again over the screen the player is on

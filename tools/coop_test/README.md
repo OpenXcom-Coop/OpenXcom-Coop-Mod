@@ -488,9 +488,10 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   reliable resend on a membership change).
 - Dogfights (shared JOINT): `dogfight_state` (per-open-fight introspection on each
   machine: `craftId/ufoId/currentDist/targetDist/mode/ufoIsAttacking/minimized/
-  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount`, plus the
-  machine's membership `epoch`), `dogfight_action` (drive a fight's stance / weapon
-  toggle / minimize / disengage; targets a specific `(craft_id,ufo_id)` fight or
+  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount/statusText`,
+  plus the machine's membership `epoch`), `dogfight_action` (drive a fight's stance /
+  weapon toggle / minimize / disengage, `minimizeClick` = the minimise button of the
+  second player's window; targets a specific `(craft_id,ufo_id)` fight or
   the first live one), `spawn_ufo`, `set_ufo_damage`, `set_ufo_hunt` (make a UFO an
   HK hunting a craft), `assign_crew` (seat a soldier on a craft, call on both), and
   `award_dogfight_xp` (HOST-only: award deterministic dogfight XP to a live fight's
