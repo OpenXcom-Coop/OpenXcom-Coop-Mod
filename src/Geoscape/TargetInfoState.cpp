@@ -30,8 +30,10 @@
 #include "../Savegame/MissionSite.h"
 #include "../Engine/Options.h"
 #include "InterceptState.h"
+#include "CraftErrorState.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 #include "../Engine/Action.h"
 #include "../Battlescape/BriefingLightState.h"
 
@@ -155,6 +157,13 @@ TargetInfoState::~TargetInfoState()
  */
 void TargetInfoState::btnInterceptClick(Action *)
 {
+	if (!SeparateEcon::ownsMissionTarget(_game, _target)) // coop
+	{
+		_game->pushState(new CraftErrorState(0,
+			tr("STR_COOP_MISSION_BELONGS_TO_PLAYER").arg(
+				SeparateEcon::missionTargetOwner(_target))));
+		return;
+	}
 	_game->pushState(new InterceptState(_globe, false, 0, _target));
 }
 

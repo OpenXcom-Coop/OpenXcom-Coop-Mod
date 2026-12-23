@@ -2584,7 +2584,7 @@ Target* resolveOrderTarget(Game* game, const Json::Value& p)
 // "ufo"|"site"|"abase"|"xbase"|"xcraft"|"point", targetId | tBaseId(+tCraftId,
 // tCraftType), lon, lat }. baseId = the craft's home-base index. The two cmds
 // share semantics (set destination); the distinct names keep intent readable.
-bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
+bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                         int64_t& cost, std::string& failReason)
 {
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -2598,8 +2598,16 @@ bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int 
 	// vanilla crew gate (ConfirmDestinationState::btnOkClick).
 	if (!craft->arePilotsOnboard(game->getMod())) { failReason = "STR_PILOT_MISSING"; return false; }
 	std::string tt = payload.get("targetType", "").asString();
-	if (tt != "point" && !resolveOrderTarget(game, payload))
+	const Target* target = tt == "point" ? nullptr : resolveOrderTarget(game, payload);
+	if (tt != "point" && !target)
 		{ failReason = "target not found"; return false; }
+	// Separate with different factions: the mission belongs to one player, whichever screen the order came from.
+	if (!SeparateEcon::ownsMissionTarget(game, target, seat))
+	{
+		failReason = game->getLanguage()->getString("STR_COOP_MISSION_BELONGS_TO_PLAYER")
+			.arg(SeparateEcon::missionTargetOwner(target));
+		return false;
+	}
 	cost = 0;
 	return true;
 }
@@ -4274,7 +4282,7 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "CraftErrorState")
 	{
-		// flag = a base-scoped error (rearm): Separate shows it to the base owner only.
+		// flag = a base-scoped notice (rearm, refuel, craft ready): Separate shows it to the base owner only.
 		if (payload.get("flag", false).asBool() && !SeparateEcon::showBaseNotification(game, base))
 			return;
 		// player = a notice for one player (hostPlayerNotice: the month-end
@@ -4287,7 +4295,8 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	else if (cls == "DogfightErrorState")
 	{
 		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
-		if (c) gs->popup(new DogfightErrorState(c, msg));
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new DogfightErrorState(c, msg));
 	}
 	else if (cls == "LowFuelState")
 	{
@@ -4333,8 +4342,9 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "ContainmentExceeded")
 	{
-		// From a host who plays the aliens, in the first hour after a load: the
-		// prison type in ids is over its limit at this player's base.
+		// In the first hour after a load, from a host who plays the aliens or
+		// does not own the base: the prison type in ids is over its limit at
+		// this player's base.
 		const Json::Value& ids = payload["ids"];
 		if (!base || ids.empty() || !SeparateEcon::showBaseNotification(game, base))
 			return;

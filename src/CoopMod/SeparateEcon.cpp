@@ -851,6 +851,11 @@ bool showMissionTargetOwner(Game* game)
 
 bool ownsMissionTarget(Game* game, const Target* target)
 {
+	return ownsMissionTarget(game, target, connectionTCP::localSeat());
+}
+
+bool ownsMissionTarget(Game* game, const Target* target, int seat)
+{
 	if (!game || !target || !game->getCoopMod()
 		|| !game->getCoopMod()->isSeparateCampaign()) return true;
 	// Ownership exists only to separate faction-restricted content. If every
@@ -861,7 +866,7 @@ bool ownsMissionTarget(Game* game, const Target* target)
 		return true;
 	const std::string owner = missionTargetOwner(target);
 	if (owner.empty()) return true;
-	return owner == connectionTCP::seatName(connectionTCP::localSeat());
+	return owner == connectionTCP::seatName(seat);
 }
 
 bool showResearchCompletion(Game* game, const Base* base)
@@ -913,18 +918,39 @@ std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<
 	return out;
 }
 
-bool showBaseNotification(Game* game, const Base* base)
+bool ownsBase(Game* game, const Base* base)
 {
 	if (!game || !base || !game->getCoopMod()
 		|| !game->getCoopMod()->isSeparateCampaign())
 		return true;
-	if (!showsHostNotices(game))
-		return false;
 	const std::string localName = connectionTCP::seatName(connectionTCP::localSeat());
 	const std::string ownerName = base->getOwnerPlayerName();
 	// Current Separate saves always have a persistent name. Keep _isForeignBase
 	// only as a safe fallback for an old save while it is being upgraded.
 	return ownerName.empty() ? !base->_isForeignBase : ownerName == localName;
+}
+
+Base* noticeBase(Game* game, Base* base)
+{
+	if (ownsBase(game, base)) return base;
+	Base* own = game->getSavedGame()->getCoopHqBase();
+	return own && ownsBase(game, own) ? own : nullptr;
+}
+
+bool trainsAtBase(Game* game, Base* base)
+{
+	if (ownsBase(game, base)) return true;
+	for (const Soldier* s : *base->getSoldiers())
+		if (SharedEcon::ownsSoldier(game, s)) return true;
+	return false;
+}
+
+bool showBaseNotification(Game* game, const Base* base)
+{
+	if (!game || !base || !game->getCoopMod()
+		|| !game->getCoopMod()->isSeparateCampaign())
+		return true;
+	return showsHostNotices(game) && ownsBase(game, base);
 }
 
 bool showsHostNotices(Game* game)

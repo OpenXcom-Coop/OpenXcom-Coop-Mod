@@ -232,6 +232,8 @@ bool ownsCraft(Game* game, const Craft* craft);
 bool refuseForeignCraftChange(Game* game, const Base* base);
 /// True for this player's mission/UFO, or for an unowned legacy/shared target.
 bool ownsMissionTarget(Game* game, const Target* target);
+/// The same question for the player in @a seat (the host asks it for the player who sent an order).
+bool ownsMissionTarget(Game* game, const Target* target, int seat);
 /// Persistent player-name owner of a faction target; empty means common.
 std::string missionTargetOwner(const Target* target);
 /// Owner labels are useful only when Separate players selected different factions.
@@ -246,6 +248,14 @@ std::string baseWalletOwner(Game* game, const Base* base);
 /// transfers. In Separate they belong to the base owner, as a hire belongs to
 /// its purchaser; elsewhere their owner stays as it is.
 std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<int>& ids);
+/// True when a base belongs to the player using this local game instance; true for every base outside Separate.
+bool ownsBase(Game* game, const Base* base);
+/// The base a notice opens on this machine. Both players can get a notice that names the base where it began (Shared
+/// Research): the player who does not own that base gets its own first base, or null when it has none.
+Base* noticeBase(Game* game, Base* base);
+/// Whether the monthly psi training window offers a base: the player's own, and another player's when the player has
+/// soldiers stationed there.
+bool trainsAtBase(Game* game, Base* base);
 /// Whether this local seat owns a base-scoped notification (production,
 /// construction, and owner-less legacy arrivals).
 bool showBaseNotification(Game* game, const Base* base);

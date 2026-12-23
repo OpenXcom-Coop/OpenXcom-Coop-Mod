@@ -91,6 +91,7 @@ private:
 	bool executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// The month-zero probe (month_zero_runs). executeAlienScreens17 tries it first.
 	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	bool executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
