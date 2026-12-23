@@ -137,8 +137,8 @@ bool shotModeActive();
 bool takeShotTooLarge(Kind kind);
 /// Game::run, first for every event. In screenshot mode it takes the screenshot key and Shift plus it; after either it
 /// also takes that key's repeats and its release, up to the release, so no screen sees them and no screenNNN.png is
-/// written. True when the event was taken.
-bool handleShotKey(const SDL_Event &ev);
+/// written. True when the event was taken. While the game loads its data (CoopReport::dataLoads) the mode takes no key.
+bool handleShotKey(Game *game, const SDL_Event &ev);
 /// Game::run, right after the screens are drawn: takes the capture the screenshot key asked for from @a frame (8-bit
 /// frames become 8-bit palette PNGs, 32-bit frames 24-bit RGB PNGs).
 void captureShot(Game *game, SDL_Surface *frame);

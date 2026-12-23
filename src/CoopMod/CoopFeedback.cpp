@@ -871,7 +871,7 @@ bool takeShotTooLarge(Kind kind)
 	return true;
 }
 
-bool handleShotKey(const SDL_Event &ev)
+bool handleShotKey(Game *game, const SDL_Event &ev)
 {
 	if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP)
 		return false;
@@ -883,7 +883,8 @@ bool handleShotKey(const SDL_Event &ev)
 			g_mode.latch = SDLK_UNKNOWN;
 		return true;
 	}
-	if (!g_mode.active || ev.type != SDL_KEYDOWN || sym == SDLK_UNKNOWN || sym != Options::keyScreenshot)
+	if (!g_mode.active || ev.type != SDL_KEYDOWN || sym == SDLK_UNKNOWN || sym != Options::keyScreenshot
+		|| CoopReport::dataLoads(game))
 		return false;
 	g_mode.latch = sym;
 	if (ev.key.keysym.mod & KMOD_SHIFT)
@@ -903,7 +904,7 @@ bool handleShotKey(const SDL_Event &ev)
 
 void captureShot(Game *game, SDL_Surface *frame)
 {
-	if (!g_mode.active || !g_mode.capturePending || !game || !frame)
+	if (!g_mode.active || !g_mode.capturePending || !game || !frame || CoopReport::dataLoads(game))
 		return;
 	const auto t0 = std::chrono::steady_clock::now();
 	const Kind kind = g_mode.kind;

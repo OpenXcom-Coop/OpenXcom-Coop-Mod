@@ -383,7 +383,7 @@ void Game::run()
 				default:
 
 					// coop: screenshot mode takes the screenshot key, and the rest of that press, before anything sees it
-					if (CoopFeedback::handleShotKey(_event))
+					if (CoopFeedback::handleShotKey(this, _event))
 					{
 						break;
 					}

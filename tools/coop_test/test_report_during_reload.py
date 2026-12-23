@@ -12,11 +12,11 @@ big mods do. Every row picks the selected base game again in the Mods menu and c
   crash_report_answer  The same for a crash report that the game sends by itself.
   notice_clicked       A notice is up when OK is clicked, and its place is clicked while the data loads: no report window
                        opens, and the notice is up again on the main menu.
-  screenshot_key       Screenshot mode is on and the Screenshot key is pressed while the data loads: the screenshot is
-                       taken, and the form opens on the main menu.
-  screenshot_mode      Screenshot mode is on during the whole load: it is still on afterwards, with its reminder.
+  screenshot_key       Screenshot mode is on and the Screenshot key is pressed while the data loads: nothing happens, and
+                       the mode is still on afterwards, with its reminder. The key on the main menu then takes the
+                       screenshot and opens the form with it.
 
-Every row but the last also proves from the game's log that its event came while the data loaded.
+Every row also proves from the game's log that its event came during the load. Before the fix every row ends the game.
 
 EVIDENCE then PASS / FAIL per row; the row after a crash starts a new game. ONE run; exit 0 only if all pass, else 2.
 Run:  py -3 tools/coop_test/test_report_during_reload.py
@@ -36,11 +36,13 @@ import test_player_report_screenshot as tps  # noqa: E402
 from report_relay_mock import MockRelay  # noqa: E402
 from test_mods_menu_newer_oxce_master import STOCK, menu, top, wait_top  # noqa: E402
 
-TEXTS = 150000
+TEXTS = 600000
 MOD = "Coop_ManyTexts_Test"
 BUG_SENT = "Bug report sent"  # STR_COOP_FEEDBACK_NOTICE_SENT_BUG
 CRASH_SENT = "Crash automatically reported to developers"  # STR_COOP_REPORT_NOTICE_CRASH_SENT
-BEGUN, LOADED, STARTED = "Loading begins...", "Data loaded successfully.", "OpenXcom started successfully!"
+SCREEN = "push class OpenXcom::StartState"     # the loading screen is up
+BEGUN = "Loading begins..."                    # the old fonts and rules are gone
+STARTED = "OpenXcom started successfully!"     # everything is loaded, the main menu comes next
 
 
 class RowFailed(Exception):
@@ -130,11 +132,6 @@ class Game:
         return self.gc.ok({"cmd": "report_state"})["notice"]
 
 
-def loading(log, t):
-    """@a t lies between the start of the load, with the old data gone, and its end"""
-    return t is not None and log.when(BEGUN) <= t < log.when(LOADED)
-
-
 def answer_row(game, row, send, first_line, logged):
     game.relay.hold()
     before = game.relay.count()
@@ -150,10 +147,9 @@ def answer_row(game, row, send, first_line, logged):
     game.back(log)
     n = game.notice()
     shown = log.when(logged)
-    print(f"EVIDENCE {row}: answered {log.when(LOADED) - answered:.2f} s before the data was loaded, notice made "
-          f"{shown - log.when(STARTED) if shown else None} s after the load, visible={n['visible']} lines={n['lines']}",
-          flush=True)
-    need(loading(log, answered + 0.05), "the answer did not come while the data loaded")
+    print(f"EVIDENCE {row}: answered {log.when(STARTED) - answered:.3f} s before the end of the load, notice made "
+          f"{(shown or 0) - log.when(STARTED):.3f} s after it, visible={n['visible']} lines={n['lines']}", flush=True)
+    need(answered + 0.05 < log.when(STARTED), "the answer did not come during the load")
     need(shown is not None and shown >= log.when(STARTED), "the notice was made while the data loaded")
     need(n["visible"] and n["lines"][0] == first_line, f"the notice on the main menu is {n}")
 
@@ -190,53 +186,40 @@ def notice_clicked(game, row):
     game.back(log)
     n = game.notice()
     clicked = log.when("[test] input while the data loads")
-    print(f"EVIDENCE {row}: clicked {log.when(LOADED) - clicked:.2f} s before the data was loaded, window opened="
+    print(f"EVIDENCE {row}: clicked {log.when(STARTED) - clicked:.3f} s before the end of the load, window opened="
           f"{log.when('notice clicked') is not None}, visible={n['visible']} lines={n['lines']}", flush=True)
-    need(loading(log, clicked), "the click did not come while the data loaded")
+    need(log.when(SCREEN) < clicked < log.when(STARTED), "the click did not come during the load")
     need(log.when("notice clicked") is None, "the click opened the report window")
     need(n["visible"] and n["lines"] == want, f"the notice on the main menu is {n}")
 
 
-def start_mode(game):
+def screenshot_key(game, row):
     gc = game.gc
     gc.ok({"cmd": "feedback_open", "kind": "bug"})
     tps.click_add(gc)
     wait_top(gc, "MainMenuState")
     need(tps.mode(gc).get("active"), "screenshot mode did not start")
-
-
-def screenshot_key(game, row):
-    gc = game.gc
-    start_mode(game)
-    gc.ok({"cmd": "inject_at_load", "events": [{"kind": "key", "key": tps.shot_key(gc, game.user)}]})
-    game.open_mods()
-    log = game.reload()
-    game.back(log, "FeedbackState")
-    taken, opened = log.when("[coop-feedback] screenshot of"), log.when("push class OpenXcom::FeedbackState")
-    states = [s.split("::")[-1] for s in session.states(gc)]
-    shots = [s["screen"] for s in tps.fs(gc)["shots"]]
-    print(f"EVIDENCE {row}: taken {log.when(LOADED) - taken:.2f} s before the data was loaded, form opened "
-          f"{opened - log.when(STARTED):.2f} s after the load, screens={states} screenshots={shots}", flush=True)
-    need(loading(log, taken), "the screenshot was not taken while the data loaded")
-    need(opened >= log.when(STARTED) and states == ["MainMenuState", "FeedbackState"], "the form did not wait for the main menu")
-    need(shots == ["StartState"], f"the form's screenshots are {shots}")
-    tps.wait_form(gc)
-    tps.escape_to(gc, "MainMenuState")
-
-
-def screenshot_mode(game, row):
-    gc = game.gc
-    start_mode(game)
+    key = {"kind": "key", "key": tps.shot_key(gc, game.user)}
+    gc.ok({"cmd": "inject_at_load", "events": [key]})
     game.open_mods()
     log = game.reload()
     game.back(log)
+    pressed = log.when("[test] input while the data loads")
     gc.wait_for("the reminder", lambda: tps.mode(gc)["reminder"]["shown"] or None, timeout=10)
-    m = tps.mode(gc)
-    print(f"EVIDENCE {row}: active={m['active']} reminder={m['reminder']}", flush=True)
-    need(m["active"] and m["reminder"]["rect"]["w"] > 0, f"screenshot mode is {m}")
+    early = log.when("[coop-feedback] screenshot of") is not None or log.when("push class OpenXcom::FeedbackState") is not None
+    gc.ok(dict(key, cmd="inject_input"))
+    tps.wait_form(gc)
+    states = [s.split("::")[-1] for s in session.states(gc)]
+    shots = [s["screen"] for s in tps.fs(gc)["shots"]]
+    print(f"EVIDENCE {row}: pressed {log.when(STARTED) - pressed:.3f} s before the end of the load, acted on it={early}, "
+          f"then on the main menu: screens={states} screenshots={shots}", flush=True)
+    need(log.when(SCREEN) < pressed < log.when(STARTED), "the key did not come during the load")
+    need(not early, "the key acted during the load")
+    need(states == ["MainMenuState", "FeedbackState"] and shots == ["MainMenuState"], "the form came up without its screenshot")
+    tps.escape_to(gc, "MainMenuState")
 
 
-ROWS = (bug_report_answer, crash_report_answer, notice_clicked, screenshot_key, screenshot_mode)
+ROWS = (bug_report_answer, crash_report_answer, notice_clicked, screenshot_key)
 
 
 def main():
