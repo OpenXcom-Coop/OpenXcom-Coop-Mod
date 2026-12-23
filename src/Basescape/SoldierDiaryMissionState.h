@@ -26,6 +26,7 @@ class TextButton;
 class Window;
 class Text;
 class TextList;
+class Base;
 class Soldier;
 
 /**
@@ -35,7 +36,10 @@ class Soldier;
 class SoldierDiaryMissionState : public State
 {
 private:
-	Soldier *_soldier;
+	mutable Soldier *_soldier; // coop: follows the soldier when the host's answer to an earlier order replaced it
+	Base *_coopBase; // coop: the soldier's base, null in the memorial
+	int _coopSoldier; // coop: its number
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_coopBase) || coopSoldierGone(_coopBase, _coopSoldier, _soldier); } // coop
 
 	TextButton *_btnOk, *_btnPrev, *_btnNext;
 	Window *_window;
@@ -46,7 +50,7 @@ private:
 	int _rowEntry;
 public:
 	/// Creates the Soldier Diary Mission state.
-	SoldierDiaryMissionState(Soldier *soldier, int rowEntry);
+	SoldierDiaryMissionState(Soldier *soldier, int rowEntry, Base *base);
 	/// Cleans up the Soldier Diary Mission state.
 	~SoldierDiaryMissionState();
 	/// Handler for clicking the Cancel button.

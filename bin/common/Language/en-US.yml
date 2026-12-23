@@ -132,6 +132,8 @@ en-US:
   STR_COOP_REFUSED_SOLDIER_BUSY: "This soldier is not available for that now."
   STR_COOP_REFUSED_NO_TRAINING_SPACE: "There is no free training space at this base."
   STR_COOP_REFUSED_FACILITY_GONE: "This facility is no longer there."
+  STR_COOP_REFUSED_FACILITY_LIMIT: "This base cannot have more facilities of this type."
+  STR_COOP_REFUSED_FACILITY_NEEDS: "This base does not have the facilities that this one needs."
   STR_COOP_REFUSED_PROJECT_GONE: "This project is no longer running."
   STR_COOP_REFUSED_OTHER: "The host refused this order."
   STR_COOP_ACTION_TIMEOUT: "No answer from the host - action dropped"

@@ -12312,6 +12312,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// TextButtons; rows [{row, c0, c1, c2}] = the first TextList of the top state's surfaces, cells 0-2, read only on the
 		// two transformation screens (SoldierTransformationListState: name, materials, eligible soldiers; and
 		// SoldierTransformationState), whose every row has three cells (TextList::getCellText has no column bound).
+		// shownStats: the cells of the "current stats" row of a SoldierTransformationState on top (time units first).
 		SavedGame* sgTP = _game->getSavedGame();
 		const std::string baseTP = req.get("base", "").asString();
 		Base* targetTP = nullptr;
@@ -12323,7 +12324,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		const std::string topNameTP = topTP ? typeid(*topTP).name() : "none";
 		resp["top"] = topNameTP;
 		Json::Value buttonsTP(Json::arrayValue), rowsTP(Json::arrayValue);
-		TextList* listTP = nullptr;
+		TextList *listTP = nullptr, *statsTP = nullptr;
 		if (topTP)
 			for (auto* srf : topTP->getSurfaces())
 			{
@@ -12333,9 +12334,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					b["text"] = tb->getText(); b["visible"] = tb->getVisible();
 					buttonsTP.append(b);
 				}
-				else if (!listTP)
-					listTP = dynamic_cast<TextList*>(srf);
+				else if (auto* tl = dynamic_cast<TextList*>(srf))
+					(listTP ? statsTP : listTP) = tl;
 			}
+		if (statsTP && dynamic_cast<SoldierTransformationState*>(topTP) && statsTP->getTexts() > 1)
+			for (size_t c = 1; c < 12; ++c) resp["shownStats"].append(statsTP->getCellText(1, c));
 		if (listTP && topNameTP.find("SoldierTransformation") != std::string::npos)
 			for (size_t r = 0; r < listTP->getTexts(); ++r)
 			{
@@ -18848,6 +18851,7 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					else if (auto* tl = dynamic_cast<TextList*>(s)) e["rowCount"] = (int)tl->getTexts();
 					// a text field: what it shows and whether it has the keyboard
 					else if (auto* te = dynamic_cast<TextEdit*>(s))
 					{
@@ -20675,7 +20679,11 @@ std::string TestServer::execute(const std::string& line)
 			{
 				PlaceFacilityState* pf = new PlaceFacilityState(target, rule);
 				_game->pushState(pf);
+				// "shift": the click with Shift held, which keeps the screen open for the next one
+				const SDLMod modsBefore = SDL_GetModState();
+				if (req.get("shift", false).asBool()) SDL_SetModState((SDLMod)(modsBefore | KMOD_LSHIFT));
 				pf->harnessBuild(x, y); // real viewClick -> SHARED fac_build + popState
+				SDL_SetModState(modsBefore);
 				resp["ok"] = true;
 			}
 		}

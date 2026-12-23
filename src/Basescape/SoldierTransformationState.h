@@ -40,8 +40,13 @@ class SoldierTransformationState : public State
 private:
 	RuleSoldierTransformation *_transformationRule;
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	Soldier *_sourceSoldier;
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopSoldierGone(_coopDead ? nullptr : _base, _coopSoldier, _sourceSoldier); } // coop
+	mutable Soldier *_sourceSoldier; // coop: follows the soldier when the host's answer to an earlier order replaced it
+	Soldier *_coopShown = nullptr; // coop: the object whose values are on the screen (compared, never read)
+	int _coopSoldier = -1; // coop: the number of the soldier shown
+	bool _coopDead = false; // coop: it is one of the dead
+	std::vector<int> _coopList; // coop: the numbers of _filteredListOfSoldiers, whose soldiers can be gone while this window is open
+	bool coopStep(int step);
 	std::vector<Soldier *> *_filteredListOfSoldiers;
 	Window *_window;
 	TextEdit *_edtSoldier;
@@ -59,6 +64,8 @@ public:
 	~SoldierTransformationState();
 	/// Initialize all the values in the data fields
 	void initTransformationData();
+	/// Shows a replaced soldier's new values.
+	void think() override;
 	/// Handler for pressing the Cancel button
 	void btnCancelClick(Action *action);
 	/// Handler for pressing the Start button

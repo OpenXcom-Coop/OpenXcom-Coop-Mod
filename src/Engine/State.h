@@ -36,6 +36,7 @@ class SavedBattleGame;
 class RuleInterface;
 class Sound;
 class Base;
+class Soldier;
 class BaseFacility;
 class RuleBaseFacility;
 
@@ -122,8 +123,11 @@ protected:
 	/// coop: in a co-op world, the craft @a id (type and number) is not at @a base (which is alive). Else @a index is put back on
 	/// its place in the craft list, which moves when an earlier craft leaves the base.
 	static bool coopCraftGone(const Base *base, const std::pair<std::string, int> &id, size_t &index);
-	/// coop: coopCraftGone for the soldier with the number @a id (below 0: no soldier shown yet, never gone).
+	/// coop: coopCraftGone for the soldier with the number @a id (below 0: no soldier shown yet, never gone). No @a base: the
+	/// soldier is one of the dead (the memorial).
 	static bool coopSoldierGone(Base *base, int id, size_t &index);
+	/// coop: the same for a screen that keeps the soldier itself: @a soldier is put on the object that has the number now.
+	static bool coopSoldierGone(Base *base, int id, Soldier *&soldier);
 	/// coop: in a co-op world, @a facility of the type @a rule is not at @a base (which is alive); null: never.
 	static bool coopFacilityGone(Base *base, const BaseFacility *facility, const RuleBaseFacility *rule);
 	/// Blits the state to the screen.

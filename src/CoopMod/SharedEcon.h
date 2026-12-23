@@ -621,6 +621,11 @@ void submitSoldierVoice(Game* game, Soldier* soldier);
 /// As submitSoldierVoice, for the look SoldierAvatarState's OK keeps (soldier_look).
 void submitSoldierLook(Game* game, Soldier* soldier);
 
+/// The name field of the BASES screen and of BASE INFORMATION: names @a base here at once and for the partner. SHARED and
+/// SEPARATE: the order base_rename, last-write-wins. Any other co-op game: the changeBaseName message. The partner's base
+/// keeps its name.
+void renameBase(Game* game, Base* base, const std::string& name);
+
 /// SHARED, and SEPARATE (this player's own craft) - no-op otherwise; called AFTER CraftInfoState's local write; submits the
 /// craft's name (craft_rename) or skin (craft_skin) as an absolute end-state, last-write-wins.
 void submitCraftName(Game* game, Craft* craft);

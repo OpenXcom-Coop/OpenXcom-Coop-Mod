@@ -18,6 +18,7 @@
  */
 #include "SoldierMemorialState.h"
 #include <sstream>
+#include <algorithm>
 #include "../Engine/Game.h"
 #include "../Mod/Mod.h"
 #include "../Engine/LocalizedText.h"
@@ -33,6 +34,7 @@
 #include "../Savegame/Soldier.h"
 #include "../Savegame/SoldierDeath.h"
 #include "../Savegame/GameTime.h"
+#include "../Savegame/Transfer.h"
 #include "SoldierInfoState.h"
 #include "../Menu/StatisticsState.h"
 
@@ -95,16 +97,7 @@ SoldierMemorialState::SoldierMemorialState()
 
 	_txtDate->setText(tr("STR_DATE_UC"));
 
-	size_t lost = _game->getSavedGame()->getDeadSoldiers()->size();
-	size_t recruited = lost;
-	for (const auto* xbase : *_game->getSavedGame()->getBases())
-	{
-		recruited += xbase->getTotalSoldiers();
-	}
-
-	_txtRecruited->setText(tr("STR_SOLDIERS_RECRUITED_UC").arg(recruited));
-
-	_txtLost->setText(tr("STR_SOLDIERS_LOST_UC").arg(lost));
+	showTotals();
 
 	_lstSoldiers->setColumns(5, 114, 88, 30, 25, 35);
 	_lstSoldiers->setSelectable(true);
@@ -135,6 +128,48 @@ void SoldierMemorialState::init()
 	State::init();
 
 	fillMemorialList();
+}
+
+/**
+ * coop: the partner's battles and an order that brings a soldier back change the list of the dead while this screen is
+ * open: the screen follows.
+ */
+void SoldierMemorialState::think()
+{
+	State::think();
+	const auto& dead = *_game->getSavedGame()->getDeadSoldiers();
+	if (_game->getSavedGame()->isCoopSave() && !std::equal(dead.begin(), dead.end(), _coopDead.begin(), _coopDead.end(),
+		[](const Soldier* soldier, int id) { return soldier->getId() == id; }))
+	{
+		showTotals();
+		fillMemorialList();
+	}
+}
+
+/**
+ * Shows how many soldiers were lost and recruited. coop: the player's own ones, as in the list.
+ */
+void SoldierMemorialState::showTotals()
+{
+	auto own = [&](const Soldier* soldier) { return SharedEcon::ownsSoldier(_game, soldier); };
+	const auto& dead = *_game->getSavedGame()->getDeadSoldiers();
+	_coopDead.clear();
+	for (const auto* soldier : dead) _coopDead.push_back(soldier->getId());
+
+	size_t lost = std::count_if(dead.begin(), dead.end(), own);
+	size_t recruited = lost;
+	for (auto* xbase : *_game->getSavedGame()->getBases())
+	{
+		recruited += std::count_if(xbase->getSoldiers()->begin(), xbase->getSoldiers()->end(), own);
+		for (auto* transfer : *xbase->getTransfers())
+		{
+			if (transfer->getType() == TRANSFER_SOLDIER && own(transfer->getSoldier())) ++recruited;
+		}
+	}
+
+	_txtRecruited->setText(tr("STR_SOLDIERS_RECRUITED_UC").arg(recruited));
+
+	_txtLost->setText(tr("STR_SOLDIERS_LOST_UC").arg(lost));
 }
 
 /**

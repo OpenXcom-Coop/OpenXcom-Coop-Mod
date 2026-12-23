@@ -1307,6 +1307,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	int64_t total = 0;
 	double storeAddTo = 0.0;
+	double craftCargo = 0.0;
 	// Live aliens per prison type: the destination must hold them, exactly as
 	// the vanilla TransferItemsState gate does (any containment of that type
 	// without storage limits; free containment space with them).
@@ -1376,6 +1377,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 			else if (c->getFuel() < c->getFuelLimit(toBase))
 				{ failReason = "STR_NOT_ENOUGH_FUEL_TO_REACH_TARGET"; return false; }
 			incomingCrafts++;
+			craftCargo += c->getTotalItemStorageSize();
 			// the crew rides along (see transferApply) and must be housed too
 			for (auto* s : *fromBase->getSoldiers())
 				if (s->getCraft() == c) incomingPersonnel++;
@@ -1402,8 +1404,15 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
 
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
-	if (Options::storageLimitsEnforced && storeAddTo > 0.0 && toBase->storesOverfull(storeAddTo))
+	// The store checks of the Transfer screen (TransferItemsState::increaseByValue, which rounds by up to 0.05): goods must
+	// always fit, what is aboard a craft must fit with enforced storage limits. The goods rows also hold the gear of the
+	// soldiers in the order, which the screen does not count.
+	const bool gearInRows = soldiers.isArray() && !soldiers.empty();
+	if (storeAddTo > 0.0 && (Options::storageLimitsEnforced || !gearInRows) && toBase->storesOverfull(storeAddTo - 0.05))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
+	if (Options::storageLimitsEnforced && craftCargo > 0.0
+		&& toBase->storesOverfull((gearInRows ? 0.0 : storeAddTo) + craftCargo - 0.05))
+		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE_FOR_CRAFT"; return false; }
 	if (incomingCrafts > 0
 		&& toBase->getAvailableHangars() - toBase->getUsedHangars() < incomingCrafts)
 		{ failReason = "STR_NO_FREE_HANGARS_FOR_TRANSFER"; return false; }
@@ -1903,6 +1912,12 @@ bool facBuildValidate(Game* game, const Json::Value& payload, Base* base, int /*
 		{ failReason = "facility not researched"; return false; }
 	if (!rule->isAllowedForBaseType(base->isFakeUnderwater()))
 		{ failReason = "facility not allowed for base type"; return false; }
+	if (rule->isLift() && !rule->isUpgradeOnly())
+		{ failReason = "access lift only with a new base"; return false; }
+	if (base->isMaxAllowedLimitReached(rule))
+		{ failReason = "STR_COOP_REFUSED_FACILITY_LIMIT"; return false; }
+	if ((~base->getProvidedBaseFunc({}) & rule->getRequireBaseFunc()).any())
+		{ failReason = "STR_COOP_REFUSED_FACILITY_NEEDS"; return false; }
 	int x = payload.get("x", -1).asInt();
 	int y = payload.get("y", -1).asInt();
 
@@ -2435,8 +2450,25 @@ bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int
 	for (const auto* region : *save->getRegions())
 		if (region->getRules()->insideRegion(lon, lat)) { regionCost = region->getRules()->getBaseCost(); break; }
 	if (regionCost < 0) { failReason = "no region for base"; return false; }
-	if (!mod->getBaseFacility(payload.get("liftType", "").asString(), false))
+	// Where a base may stand, as a click on the globe decides it (BuildNewBaseState::globeClick).
+	const bool underwater = payload.get("fakeUnderwater", false).asBool();
+	if (const GeoscapeState* gs = findGeoState(game))
+	{
+		const Globe* globe = gs->getGlobe();
+		const RuleResearch* unlock = mod->getFakeUnderwaterBaseUnlockResearch();
+		if (!globe->insideLand(lon, lat) || underwater != globe->insideFakeUnderwaterTexture(lon, lat)
+			|| (underwater && unlock && !save->isResearched(unlock, true)))
+			{ failReason = "STR_XCOM_BASE_CANNOT_BE_BUILT"; return false; }
+	}
+	// The access lifts the screen offers (PlaceLiftState), inside the base's grid.
+	const RuleBaseFacility* lift = mod->getBaseFacility(payload.get("liftType", "").asString(), false);
+	if (!lift || !lift->isLift() || lift->isUpgradeOnly() || !lift->isAllowedForBaseType(underwater)
+		|| !save->isResearched(lift->getRequirements()))
 		{ failReason = "unknown access lift"; return false; }
+	const int gridSize = 6; // Base::BASE_SIZE
+	const int liftX = payload.get("liftX", 0).asInt(), liftY = payload.get("liftY", 0).asInt();
+	if (liftX < 0 || liftY < 0 || liftX > gridSize - lift->getSizeX() || liftY > gridSize - lift->getSizeY())
+		{ failReason = "access lift outside the base"; return false; }
 	if (save->getFunds() < regionCost) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
 	cost = regionCost;
 	return true;
@@ -5783,10 +5815,26 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		for (Json::Value& row : cmdPayload["items"])
 			for (const char* field : { "soldiers", "craftIds", "owner" })
 				if (row.isObject()) row.removeMember(field);
+	// Nor are the owner of a new base, who is the sender, and its key.
+	if (pc.remote && pc.cmd == "base_new" && cmdPayload.isObject())
+	{
+		cmdPayload["ownerPlayerName"] = connectionTCP::seatName(pc.seat);
+		cmdPayload.removeMember("coopbaseid");
+	}
 	// The host already ran a simulation result when it queued it; it runs any other command now.
 	using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
 	const SimValidator* fn = hit->second.validate.target<SimValidator>();
 	const bool simResult = fn && *fn == &simAccept;
+	// Only this host's own simulation makes results, so one that the other player sends is refused, whatever its name.
+	// The inputs of that player's screens which have no check of their own share the validator.
+	static const std::set<std::string> uncheckedInputs = { "df_cmd", "land_reply", "sel_open", "sel_set", "sel_close" };
+	if (pc.remote && simResult && !uncheckedInputs.count(pc.cmd))
+	{
+		rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+		setLastFail("host result command refused");
+		Log(LOG_WARNING) << "[SHARED] " << pc.cmd << " refused: only the host's own simulation makes it";
+		return;
+	}
 	// Schema-3 SEPARATE policy is intentionally stricter than SHARED.  A seat may
 	// mutate only bases carrying its player name. The explicit player-facing
 	// foreign-base exceptions are the agreed co-op services: purchasing into that
@@ -5818,13 +5866,20 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 			return;
 		}
 	}
-	// A flight order names a base and a craft, and the craft may be at another base (resolveOrderCraft): its own base
-	// decides whose craft it is.
+	// A flight order, a dogfight command and a landing answer name a base and a craft, and the craft may be at another
+	// base (resolveOrderCraft): its own base decides whose craft it is.
 	if (pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->isSeparateSingleWorld()
 		&& (pc.cmd == "craft_launch" || pc.cmd == "craft_retarget" || pc.cmd == "craft_return"
-			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable"))
+			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable" || pc.cmd == "df_cmd" || pc.cmd == "land_reply"))
 	{
-		const Craft* craft = resolveOrderCraft(game, cmdPayload, base);
+		// a dogfight command names its base in the payload; without one it is stale (that base is gone)
+		Base* named = pc.cmd == "df_cmd" ? resolveBase(game, cmdPayload.get("baseId", -1).asInt()) : base;
+		if (!named && pc.cmd == "df_cmd")
+		{
+			Log(LOG_INFO) << "[SHARED] df_cmd dropped: it names no base";
+			return;
+		}
+		const Craft* craft = resolveOrderCraft(game, cmdPayload, named);
 		if (craft && craft->getBase() && !craft->getBase()->isOwnedByPlayer(connectionTCP::seatName(pc.seat)))
 		{
 			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
@@ -8256,6 +8311,30 @@ static std::string givenName(Game* game, const Target* target)
 {
 	const std::string name = target->getName(game->getLanguage());
 	return name == target->getDefaultName(game->getLanguage()) ? std::string() : name;
+}
+
+void renameBase(Game* game, Base* base, const std::string& name)
+{
+	if (base->_isForeignBase) return;
+	connectionTCP* coop = game->getCoopMod();
+	if (coop->isSharedCampaign() || coop->isSeparateCampaign())
+	{
+		Json::Value p;
+		p["name"] = name;
+		if (coop->isSharedCampaign())
+			submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+		else
+			SeparateEcon::submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+	}
+	else if (coop->getCoopStatic())
+	{
+		Json::Value root;
+		root["state"] = "changeBaseName";
+		root["oldName"] = base->getName();
+		root["newName"] = name;
+		coop->sendTCPPacketData(root.toStyledString());
+	}
+	base->setName(name);
 }
 
 void submitCraftName(Game* game, Craft* craft)

@@ -55,8 +55,9 @@ struct compareVoiceName
 /**
  * Initializes all the elements in the Soldier Voice window.
  * @param bu Pointer to the battle unit to get info from.
+ * @param base coop: the base of @a soldier.
  */
-SoldierVoiceState::SoldierVoiceState(BattleUnit* bu, Soldier* soldier, SoldierVoiceOrigin origin) : _bu(bu), _soldier(soldier), _origin(origin)
+SoldierVoiceState::SoldierVoiceState(BattleUnit* bu, Soldier* soldier, SoldierVoiceOrigin origin, Base* base) : _bu(bu), _soldier(soldier), _coopBase(base), _coopSoldier(soldier ? soldier->getId() : -1), _origin(origin)
 {
 	_screen = false;
 
