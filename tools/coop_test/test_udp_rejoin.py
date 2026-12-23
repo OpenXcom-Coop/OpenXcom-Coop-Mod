@@ -3,6 +3,8 @@ co-op skirmish start whose partner is killed during the handshake.
 
 The UDP boot: rendezvous_stub.py carries a HOST > PUBLIC skirmish over UDP; the client joins via join_rendezvous.
   host_keeps_battle     the client leaves, the host keeps the paused battle and re-lists.
+  server_outage         the matchmaking server is away for longer than a host in the lobby waits for it (shortened here):
+                        the host keeps the paused battle and opens the room again once the server is back.
   client2_rejoins       client2 joins the re-listed room, RESUME, equal state.
   failed_start          its own boot after the first boot's teardown on the same stub (key 48583,
                         udp_failed_start_host / _client): the client's hold_battle_ready keeps the host in Handshake,
@@ -37,6 +39,7 @@ IDLE_S = 30
 FAILED_START_KEY = "48583"     # row failed_start's lobby key (in-process only)
 LOSS_WINDOW_S = 35.0           # failed_start's window: the UDP loss was measured at 17.4 s after the kill;
                                # 17.4 s + 15 s = 32.4 s, rounded up to the next multiple of 5 s
+OUTAGE_LIMIT_MS, OUTAGE_S = 2000, 8.0   # Windows ends a connection attempt to a closed port after 2 s
 UNWIND, UNMARKED = "failed battle start (", "battle marks cleared=0, crafts sent home=0"
 
 class FixtureMiss(Exception):
@@ -176,6 +179,24 @@ def row_host_keeps_battle(host, client, stub, ctx):
                  "'has left the battle' + 'reconnect')")
     return f + ([] if room2 else ["no relisted room by HostPlayer within 30 s"])
 
+def row_server_outage(host, client, stub, ctx):
+    """stub.down() / stub.up(): the server goes and comes back. Fills ctx["room2"] with the room of the client2 row."""
+    if not ctx.get("room2"):
+        return ["no room to lose"]
+    host.ok({"cmd": "host_offline_limit", "ms": OUTAGE_LIMIT_MS})
+    stub.down()
+    time.sleep(OUTAGE_S)
+    (phase, a), st, d = auth(host), session.states_stripped(host), dialog(host)
+    stub.up()
+    lost, ctx["room2"] = ctx["room2"], stub.wait_room("HostPlayer", after=ctx["room2"], timeout=15)
+    host.ok({"cmd": "host_offline_limit", "ms": 0})
+    evidence("server_outage", {"phase": phase, "authority": a, "stack": st, "lost": lost, "relist": ctx["room2"],
+                               "dialog": {k: d.get(k) for k in ("present", "code", "title")}, "hostCoop": coop(host)})
+    f = [] if phase == "Active" and a.get("battleId") == ctx["B0"] and d.get("code") == COOP_DLG_WAIT_PLAYERS else [
+        f"without the server the host has phase {phase}, battleId {a.get('battleId')} (B0 {ctx['B0']}), screens {st}, "
+        f"dialog {d.get('code')} {d.get('title')!r}"]
+    return f + ([] if ctx["room2"] else ["no room by HostPlayer within 15 s of the server's return"])
+
 def row_client2_rejoins(host, client, stub, ctx):
     m, f = [host], []
     def wait(desc, gc, pred, timeout=120):
@@ -245,7 +266,8 @@ def row_client2_rejoins(host, client, stub, ctx):
             short(desync_record(gc, True), 600) for gc, seen in zip((host, client2), ds) if seen))
     return f
 
-ROWS = (("host_keeps_battle", row_host_keeps_battle), ("client2_rejoins", row_client2_rejoins))
+ROWS = (("host_keeps_battle", row_host_keeps_battle), ("server_outage", row_server_outage),
+        ("client2_rejoins", row_client2_rejoins))
 
 def run_failed_start(stub, out):
     """Row failed_start on its own boot (same stub, after the first boot's teardown): a co-op skirmish start over UDP

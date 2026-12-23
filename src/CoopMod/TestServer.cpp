@@ -216,6 +216,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
 #include "connectionUDP/connection_udp_glue.h" // get_coop udpActive
 #include "connectionUDP/rendezvous_config.h" // set_reported_identity
+#include "connectionUDP/room_service_client.h" // host_offline_limit
 #include "PasswordCheckMenu.h"
 #include "ModCheckMenu.h"
 #include "../Engine/Screen.h"
@@ -14362,6 +14363,18 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
 		// START HOST opens is then built before that thread has done anything.
 		coopTestHoldHostThreadArm(req.get("on", false).asBool());
+		resp["ok"] = true;
+	}
+	else if (cmd == "host_offline_limit")
+	{
+		// TEST-ONLY {ms}: how long a waiting host goes on without its matchmaking server. 0 = the real value again.
+		RoomService::setHostOfflineMsForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_join_connect")
+	{
+		// TEST-ONLY {ms}: the connect call of the next TCP join takes that much longer, as to an address that never answers.
+		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else if (cmd == "set_reported_identity")

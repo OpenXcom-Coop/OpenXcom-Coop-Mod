@@ -104,6 +104,10 @@ public:
                            uint64_t sessionId,
                            uint32_t playerId,
                            uint16_t localUdpPort)> onRoomCreated;
+
+        // Set when the host lists its game again after the second player left. True while the game
+        // goes on without that player: then the host waits for its server however long that takes.
+        std::function<bool()> gameGoesOn;
     };
 
     struct JoinRoomConfig : CommonConfig
@@ -153,6 +157,10 @@ public:
     };
 
     static bool listRooms(const ListConfig& cfg, std::vector<RoomInfo>& outRooms, std::string* error = nullptr);
+
+    // Host-only: opens the room and waits for the second player. A room that the server lost is opened again, and
+    // onRoomCreated called again. After RoomService::hostOfflineMs() without the server the host gives up: the error
+    // then starts with RoomService::ROOM_LOST.
     static bool createRoomAndWait(const CreateRoomConfig& cfg, Result& out, std::string* error = nullptr);
     static bool joinRoomAndWait(const JoinRoomConfig& cfg, Result& out, std::string* error = nullptr);
 

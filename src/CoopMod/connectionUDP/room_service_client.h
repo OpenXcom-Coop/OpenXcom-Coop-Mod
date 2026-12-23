@@ -38,6 +38,9 @@ const char* const NO_ANSWER = "the host did not answer";
 const char* const NO_PATH = "no direct connection to the host";
 const char* const RELAY_FULL = "no direct connection to the host, and the relay is used up for today";
 
+/// How the error of a host starts that had a room, of either kind of server, and could not get it back. The cause follows.
+const std::string ROOM_LOST = "the room was lost: ";
+
 /// Whether a server's host names a room service: "http://..." or "https://...".
 bool isAddress(const std::string& host);
 
@@ -45,6 +48,10 @@ bool listRooms(const RendezvousClient::ListConfig& cfg, std::vector<RendezvousCl
 bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error);
 bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClient::Result& out, std::string* error);
 bool closeRoom(const RendezvousClient::RoomControlConfig& cfg, std::string* error);
+
+/// How long a waiting host goes on without its server, of either kind, before it gives up.
+uint32_t hostOfflineMs();
+void setHostOfflineMsForTest(uint32_t ms); ///< 0 = the real value again
 
 }
 

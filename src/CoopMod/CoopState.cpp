@@ -765,7 +765,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
-		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		const bool hasHeading = reason.find("\n\n") != std::string::npos;
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : hasHeading ? reason : "Could not start hosting.\n\n" + reason);
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
 	}
@@ -1519,11 +1520,6 @@ void CoopState::previous(Action *)
 	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || isWorldDownloadDialog(global_state)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
-
-		if (global_state == 15)
-		{
-			_game->getCoopMod()->cancel_connect = true;
-		}
 
 		_game->getCoopMod()->disconnectTCP();
 		// coop: on a client that
