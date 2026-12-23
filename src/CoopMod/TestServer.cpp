@@ -45,6 +45,7 @@
 #include "TestServer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -58,6 +59,7 @@
 #include <SDL.h>
 
 #include "../Engine/Action.h"
+#include "../Engine/Font.h" // (test-only): load_pictures
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
 #include "../Engine/Options.h"
@@ -750,7 +752,10 @@ void TestServer::ioThread(int port)
 		// 1 ms, not 50: a queued reply is sent only after this wait returns, and the harness sends nothing while it waits for it.
 		SDLNet_CheckSockets(set, 1);
 
-		if (TCPsocket fresh = SDLNet_TCP_Accept(listening))
+		// Only with a connection waiting: without one the call leaves the text "accept() failed", which SDL shares with every
+		// thread that it did not start, and SDL_LoadBMP_RW on the main thread takes any text for a failure of its own.
+		TCPsocket fresh = SDLNet_SocketReady(listening) ? SDLNet_TCP_Accept(listening) : nullptr;
+		if (fresh)
 		{
 			if (!client)
 			{
@@ -1039,6 +1044,18 @@ bool TestServer::pumpHold(const std::string& line, std::string& resp)
 	return true;
 }
 
+namespace
+{
+bool g_errorThrowInPump = false; // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+
+bool takeErrorThrow()
+{
+	const bool now = g_errorThrowInPump;
+	g_errorThrowInPump = false;
+	return now;
+}
+} // namespace
+
 void TestServer::pump()
 {
 	if (!_running.load())
@@ -1054,6 +1071,7 @@ void TestServer::pump()
 	{
 		if (dynamic_cast<StartState*>(s))
 		{
+			injectAtLoad(); // TEST-ONLY inject_at_load, see its comment
 			return;
 		}
 	}
@@ -1090,6 +1108,8 @@ void TestServer::pump()
 			_outbox.push_back(resp);
 		}
 	}
+	if (takeErrorThrow()) // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+		throw std::runtime_error("raise_error cpp");
 	armKeyTick(_game); // TEST-ONLY battle_arm_key, see its own comment
 	if (g_u7ArmArmed) // TEST-ONLY dismiss_arm, see its comment above pump()
 	{
@@ -15854,6 +15874,236 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 	return true;
 }
 
+namespace
+{
+// TEST-ONLY raise_error, below: one function per way an error can start or end a run.
+struct ErrorBase { virtual ~ErrorBase() {} };
+struct ErrorDerived : public ErrorBase { int value = 0; };
+
+struct PureBase
+{
+	PureBase() { callIt(); }
+	virtual ~PureBase() {}
+	void callIt() { pure(); }
+	virtual void pure() = 0;
+};
+struct PureDerived : public PureBase { void pure() override {} };
+
+volatile int g_errorSink = 0;
+
+std::string errorHandledMemory()
+{
+	// the type check of an object whose memory is gone: the C++ runtime catches the memory error itself and throws
+	void* gone[4] = { (void*)0x10010, nullptr, nullptr, nullptr };
+	try
+	{
+		ErrorDerived* d = dynamic_cast<ErrorDerived*>(reinterpret_cast<ErrorBase*>(gone));
+		g_errorSink = d ? 1 : 0;
+	}
+	catch (const std::exception& e)
+	{
+		return e.what();
+	}
+	return std::string();
+}
+
+void errorMemory()
+{
+	volatile int* boom = nullptr;
+	*boom = 0xE11;
+}
+
+void (*volatile g_errorCall)() = errorMemory; // a call the compiler cannot see into: it may throw
+
+void errorMemoryNoexcept() noexcept
+{
+	g_errorCall();
+	g_errorSink = 2;
+}
+
+void errorMemoryTerminate()
+{
+#ifdef _MSC_VER
+	__try
+	{
+		errorMemory();
+	}
+	__except (std::terminate(), 0)
+	{
+	}
+#endif
+}
+
+void errorMemoryTwice()
+{
+	std::atomic<int> ready(0);
+	auto fail = [&ready]() { ++ready; while (ready < 2) {} errorMemory(); };
+	std::thread one(fail), two(fail);
+	one.join();
+	two.join();
+}
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4717) // it recurses on purpose
+#endif
+int errorStack(int depth)
+{
+	volatile char room[512];
+	room[depth % 512] = (char)depth;
+	return errorStack(depth + 1) + room[(depth + 1) % 512];
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+} // namespace
+
+namespace
+{
+std::vector<std::string> g_atLoad; // TEST-ONLY inject_at_load: the inject_input requests that wait for the loading screen
+Uint32 g_atLoadSeen = 0;           // when the loading screen was first seen with requests waiting; 0 = not yet
+} // namespace
+
+/**
+ * TEST-ONLY inject_at_load: hands the waiting requests to inject_input once the loading screen has been up for 200 ms.
+ */
+void TestServer::injectAtLoad()
+{
+	if (g_atLoad.empty())
+		return;
+	const Uint32 now = SDL_GetTicks();
+	if (g_atLoadSeen == 0)
+		g_atLoadSeen = now;
+	if (now - g_atLoadSeen < 200)
+		return;
+	const std::vector<std::string> lines = std::move(g_atLoad);
+	g_atLoad.clear();
+	g_atLoadSeen = 0;
+	Log(LOG_INFO) << "[test] input while the data loads: " << lines.size();
+	for (const std::string& line : lines)
+		execute(line);
+}
+
+/**
+ * TEST-ONLY commands for the loading screen and for pictures. Returns false for any other command.
+ * inject_at_load {events: [{kind, key, x, y, ...}]}: no command runs while the loading screen is up. The events (fields as
+ * for inject_input) wait here and are pushed during the next load of the data.
+ * load_pictures {times, file}: loads the letters of the loading screen (they are part of the program), or the
+ * picture <file> of an active mod, <times> times in a row on the main thread. The other threads go on meanwhile.
+ * Response {loaded, failed, error}: the text of the last failure.
+ */
+bool TestServer::executeLoading(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "inject_at_load")
+	{
+		Json::FastWriter w;
+		for (Json::Value event : req["events"])
+		{
+			event["cmd"] = "inject_input";
+			g_atLoad.push_back(w.write(event));
+		}
+		g_atLoadSeen = 0;
+		resp["waiting"] = (int)g_atLoad.size();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "load_pictures")
+		return false;
+	const int times = req.get("times", 1).asInt();
+	const std::string file = req.get("file", "").asString();
+	int loaded = 0, failed = 0;
+	std::string error;
+	for (int i = 0; i < times; ++i)
+	{
+		try
+		{
+			if (file.empty())
+			{
+				Font font;
+				font.loadTerminal();
+			}
+			else
+			{
+				Surface picture(1, 1);
+				picture.loadImage(file);
+			}
+			++loaded;
+		}
+		catch (const std::exception& e)
+		{
+			++failed;
+			error = e.what();
+		}
+	}
+	resp["loaded"] = loaded;
+	resp["failed"] = failed;
+	resp["error"] = error;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * TEST-ONLY raise_error {kind}: a real error of the named kind in this process (Windows builds).
+ * handled: a memory error that the C++ runtime catches and turns into an ordinary C++ error, which is caught here: the
+ * game runs on and "text" answers that error's text. Every other kind ends the game and has no answer: memory (on the
+ * main thread), memory_noexcept (below a function that may not throw), memory_terminate (the C++ runtime ends the game
+ * while the memory error is still being handled), memory_thread and cpp_thread (on a thread of
+ * their own), memory_twice (on two threads at the same moment), cpp (a C++ error that nobody catches on the main thread), divide (a whole number divided by zero), abort,
+ * pure_call, heap (damaged heap memory), stack (no stack left).
+ */
+bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "raise_error")
+		return false;
+	const std::string kind = req.get("kind", "").asString();
+	Log(LOG_INFO) << "[coop-test] raise_error " << kind;
+	if (kind == "handled")
+	{
+		resp["text"] = errorHandledMemory();
+		resp["ok"] = !resp["text"].asString().empty();
+	}
+	else if (kind == "memory")
+		errorMemory();
+	else if (kind == "memory_noexcept")
+		errorMemoryNoexcept();
+	else if (kind == "memory_thread")
+		std::thread([]() { errorMemory(); }).join();
+	else if (kind == "memory_terminate")
+		errorMemoryTerminate();
+	else if (kind == "memory_twice")
+		errorMemoryTwice();
+	else if (kind == "cpp_thread")
+		std::thread([]() { throw std::runtime_error("raise_error cpp_thread"); }).join();
+	else if (kind == "cpp")
+	{
+		g_errorThrowInPump = true;
+		resp["ok"] = true;
+	}
+	else if (kind == "divide")
+	{
+		volatile int zero = 0;
+		g_errorSink = 7 / zero;
+	}
+	else if (kind == "abort")
+		std::abort();
+	else if (kind == "pure_call")
+		PureDerived();
+#ifdef _WIN32
+	else if (kind == "heap")
+	{
+		char* block = (char*)HeapAlloc(GetProcessHeap(), 0, 64);
+		HeapFree(GetProcessHeap(), 0, block);
+		HeapFree(GetProcessHeap(), 0, block);
+		resp["error"] = "raise_error: the damaged heap was not noticed";
+	}
+#endif
+	else if (kind == "stack")
+		g_errorSink = errorStack(1);
+	else
+		resp["error"] = "raise_error: unknown kind";
+	return true;
+}
+
 /**
  * Open base window hooks: window_open leaves one of the windows that hold a live object of a base open, as a player does
  * who has not answered it yet; window_craft names the craft that the open crew armor screen works on.
@@ -16992,7 +17242,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp) || executeLoading(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).
@@ -18568,6 +18818,18 @@ std::string TestServer::execute(const std::string& line)
 					{
 						e["editText"] = te->getText();
 						e["focused"] = te->isFocused();
+					}
+					// a list: the text of every cell, row by row
+					else if (auto* tl = dynamic_cast<TextList*>(s))
+					{
+						e["rows"] = Json::Value(Json::arrayValue);
+						for (size_t r = 0; r < tl->getTexts(); ++r)
+						{
+							Json::Value row(Json::arrayValue);
+							for (size_t c = 0; c < tl->getCellCount(r); ++c)
+								row.append(tl->getCellText(r, c));
+							e["rows"].append(row);
+						}
 					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
@@ -20592,11 +20854,18 @@ std::string TestServer::execute(const std::string& line)
 				resp["variant"] = (int)d.variant;
 
 				SaveUpgrade::PreflightResult pf = runner.preflight(in);
-				Json::Value errs(Json::arrayValue), warns(Json::arrayValue);
-				for (const auto& e : pf.errors) errs.append(e);
-				for (const auto& w : pf.warnings) warns.append(w);
-				resp["errors"] = errs;
-				resp["warnings"] = warns;
+				// errors / warnings / report: the language keys; errorTexts / warningTexts / reportTexts: what the player reads
+				auto messages = [&](const char* keys, const char* texts, const std::vector<SaveUpgrade::UpgradeMessage>& list)
+				{
+					resp[keys] = resp[texts] = Json::Value(Json::arrayValue);
+					for (const auto& m : list)
+					{
+						resp[keys].append(m.key);
+						resp[texts].append(SaveUpgradeUI::messageText(_game->getLanguage(), m));
+					}
+				};
+				messages("errors", "errorTexts", pf.errors);
+				messages("warnings", "warningTexts", pf.warnings);
 
 				if (!pf.ok())
 				{
@@ -20610,9 +20879,17 @@ std::string TestServer::execute(const std::string& line)
 					resp["success"] = r.success;
 					resp["upgradedPath"] = r.upgradedPath;
 					resp["errorMessage"] = r.errorMessage;
-					Json::Value report(Json::arrayValue);
-					for (const auto& l : r.reportLines) report.append(l);
-					resp["report"] = report;
+					if (!r.success)
+						messages("errors", "errorTexts", r.errors);
+					messages("report", "reportTexts", r.reportLines);
+					// the names and numbers of each line
+					resp["reportArgs"] = Json::Value(Json::arrayValue);
+					for (const auto& l : r.reportLines)
+					{
+						Json::Value args(Json::arrayValue);
+						for (const auto& a : l.args) args.append(a);
+						resp["reportArgs"].append(args);
+					}
 					resp["ok"] = true;
 				}
 			}

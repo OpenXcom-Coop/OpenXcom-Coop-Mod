@@ -5,7 +5,7 @@ The game sends a report to OXC_REPORT_URL when it is set (CoopReport.cpp); under
 otherwise, so a test never posts to the real channel. MockRelay listens on 127.0.0.1, records every request
 (method, path, headers, body) and answers each with `status` (200 by default; set it to test a failed upload)
 after `delay` seconds (0 by default; set it to hold the game's upload open). A request is recorded as soon as its body
-has arrived, before the delay.
+has arrived, before the delay. hold() keeps every answer back until release() (60 s at most).
 
     with MockRelay() as relay:
         os.environ["OXC_REPORT_URL"] = relay.url
@@ -24,6 +24,8 @@ class MockRelay:
     def __init__(self, status=200, delay=0.0):
         self.status = status
         self.delay = delay
+        self._open = threading.Event()
+        self._open.set()
         self.requests = []
         self._lock = threading.Lock()
         relay = self
@@ -40,6 +42,7 @@ class MockRelay:
                     delay = relay.delay
                 if delay > 0:
                     time.sleep(delay)
+                relay._open.wait(60)
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 payload = b'{"ok":true}' if status < 400 else b'{"error":"mock failure"}'
@@ -61,6 +64,12 @@ class MockRelay:
     def __exit__(self, *exc):
         self._server.shutdown()
         self._server.server_close()
+
+    def hold(self):
+        self._open.clear()
+
+    def release(self):
+        self._open.set()
 
     def count(self):
         with self._lock:

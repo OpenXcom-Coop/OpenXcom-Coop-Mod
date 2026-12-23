@@ -29,6 +29,22 @@ namespace OpenXcom
 namespace SaveUpgradeUI
 {
 
+std::string messageText(const Language* lang, const SaveUpgrade::UpgradeMessage& message)
+{
+	LocalizedText text = lang->getString(message.key);
+	for (const std::string& a : message.args)
+		text = text.arg(a);
+	return text;
+}
+
+static std::vector<std::string> messageTexts(const Language* lang, const std::vector<SaveUpgrade::UpgradeMessage>& messages)
+{
+	std::vector<std::string> lines;
+	for (const SaveUpgrade::UpgradeMessage& m : messages)
+		lines.push_back(messageText(lang, m));
+	return lines;
+}
+
 void pushMessage(Game* game, OptionsOrigin origin, const std::string& header, const std::vector<std::string>& lines)
 {
 	game->pushState(new SaveUpgradeMessageState(origin, header, lines));
@@ -45,8 +61,7 @@ void runExecute(Game* game, OptionsOrigin origin, const std::string& filename, c
 	else
 	{
 		Log(LOG_ERROR) << "[save-upgrade] execute failed: " << r.errorMessage;
-		std::vector<std::string> lines;
-		lines.push_back(r.errorMessage);
+		std::vector<std::string> lines = messageTexts(game->getLanguage(), r.errors);
 		lines.push_back(game->getLanguage()->getString("STR_SAVE_UPGRADE_ORIGINAL_UNTOUCHED"));
 		pushMessage(game, origin, game->getLanguage()->getString("STR_SAVE_UPGRADE_FAILED"), lines);
 	}
@@ -59,18 +74,9 @@ void beginUpgrade(Game* game, OptionsOrigin origin, const std::string& filename,
 
 	if (!pf.ok())
 	{
-		// Blocking errors: cannot proceed. Phase A returns English strings; show
-		// them under a localized heading.
-		// An error given as a language key is shown in the player's language.
-		std::vector<std::string> lines;
-		for (const std::string& e : pf.errors)
-		{
-			if (e.compare(0, 4, "STR_") == 0)
-				lines.push_back(game->getLanguage()->getString(e));
-			else
-				lines.push_back(e);
-		}
-		pushMessage(game, origin, game->getLanguage()->getString("STR_SAVE_UPGRADE_BLOCKED"), lines);
+		// Blocking errors: cannot proceed.
+		pushMessage(game, origin, game->getLanguage()->getString("STR_SAVE_UPGRADE_BLOCKED"),
+			messageTexts(game->getLanguage(), pf.errors));
 		return;
 	}
 
@@ -78,7 +84,8 @@ void beginUpgrade(Game* game, OptionsOrigin origin, const std::string& filename,
 	{
 		// Non-blocking warnings: require an explicit "Continue anyway".
 		game->pushState(new SaveUpgradeMessageState(origin, filename, inputs,
-			game->getLanguage()->getString("STR_SAVE_UPGRADE_WARN_INTRO"), pf.warnings));
+			game->getLanguage()->getString("STR_SAVE_UPGRADE_WARN_INTRO"),
+			messageTexts(game->getLanguage(), pf.warnings)));
 		return;
 	}
 

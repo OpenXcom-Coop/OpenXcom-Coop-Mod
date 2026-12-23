@@ -119,6 +119,12 @@ private:
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
 	bool executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// raise_error (test_crash_two_errors.py): a real error that the game survives, or one that ends it.
+	bool executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// load_pictures (test_mods_menu_newer_oxce_master.py, test_host_bmp_pictures.py): loads one picture many times.
+	/// inject_at_load (test_report_during_reload.py): input that arrives while the loading screen is up.
+	bool executeLoading(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	void injectAtLoad();
 
 	Game* _game = nullptr;
 	std::thread _thread;

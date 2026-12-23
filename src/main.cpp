@@ -24,6 +24,7 @@
 #include "Engine/Options.h"
 #include "Menu/StartState.h"
 #include "version.h"
+#include <atomic>
 #include <cassert>
 #include <exception>
 #include <sstream>
@@ -55,6 +56,13 @@ using namespace OpenXcom;
 
 LONG WINAPI crashLogger(PEXCEPTION_POINTERS exception)
 {
+	// coop: its own files when an earlier error of this run has the first ones. One thread then ends the game; another
+	// one that failed at the same moment waits here for that.
+	CrashHandler::endingError(exception);
+	static std::atomic<DWORD> ending(0);
+	DWORD thread = 0;
+	if (!ending.compare_exchange_strong(thread, GetCurrentThreadId()) && thread != GetCurrentThreadId())
+		Sleep(INFINITE);
 	CrossPlatform::crashDump(exception, "");
 	return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -94,11 +102,9 @@ void exceptionLogger()
 
 Game* game = 0;
 
-// If you can't tell what the main() is for you should have your
-// programming license revoked...
-int main(int argc, char* argv[])
+// coop: main() without the crash handler around it
+static int runGame(int argc, char* argv[])
 {
-	CrashHandler::install(); // coop
 #ifndef DUMP_CORE
 #ifdef _MSC_VER
 	// Uncomment to check memory leaks in VS
@@ -143,6 +149,14 @@ int main(int argc, char* argv[])
 	}
 
 	return EXIT_SUCCESS;
+}
+
+// If you can't tell what the main() is for you should have your
+// programming license revoked...
+int main(int argc, char* argv[])
+{
+	CrashHandler::install(); // coop
+	return CrashHandler::guard(runGame, argc, argv); // coop
 }
 
 namespace OpenXcom

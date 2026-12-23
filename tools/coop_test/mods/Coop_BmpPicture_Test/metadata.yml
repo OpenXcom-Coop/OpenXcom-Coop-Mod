@@ -1,0 +1,6 @@
+id: Coop_BmpPicture_Test
+name: "Coop BMP picture"
+version: "1.0"
+description: "Test-only fixture (test_host_bmp_pictures.py). One 8-bit BMP picture, 32 x 32."
+author: coop harness
+master: xcom1
