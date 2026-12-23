@@ -6,6 +6,8 @@ The service and its relay are room_service_stub.py on 127.0.0.1. Two games, all 
                       listed, and the next one with a direct path gets in
   slow_connection     every call takes 0.3 s longer and some get lost, packets take 0.15 s and every fifth gets lost: the
                       join still works, by either path
+  busy_host           no direct path, and the host's game stands still for a moment just when its connection is made, while
+                      the joiner's greeting arrives: the joiner gets in
   garbled_answers     the list of rooms and the relay's refusal are garbled: the joiner gets a message, no game ends, and
                       with good answers the join works
   service_down        the service does not answer: the browser says that it is offline, hosting a public room fails with
@@ -91,6 +93,17 @@ def row_slow_connection(host, client, stub):
         fails.append("only %s and %d packets were lost" % (lost, packets[1]))
     return verdict("slow_connection", fails, {"outcome": outcome, "clickToLobbyS": took, "joined": path, "lostCalls": lost,
                                               "packetsPassedAndLost": packets})
+
+
+def row_busy_host(host, client, stub):
+    stub.direct, stub.relay_full = "blocked", False
+    room = hosted(host, client, stub)
+    host.ok({"cmd": "hold_udp_start", "ms": 500})
+    join_row(client, room)
+    outcome, _, stack = jc.watch(client, timeout=JOIN_LIMIT_S)
+    states = {gc.name: {k: gc.cmd({"cmd": "get_coop"}).get(k) for k in ("onConnect", "coopSession", "coopStatic")} for gc in (host, client)}
+    return verdict("busy_host", [] if outcome == "joined" else ["the join: %s, stack %s" % (outcome, stack)],
+                   {"outcome": outcome, "path": joined_ms(client), "session": states, "hostStack": jc.stack(host)})
 
 
 def row_garbled_answers(host, client, stub):
@@ -185,7 +198,7 @@ def main():
         for gc in (host, client):
             gc.spawn()
             gc.connect()
-        for fn in (row_relay_full, row_slow_connection, row_garbled_answers, row_service_down):
+        for fn in (row_relay_full, row_slow_connection, row_busy_host, row_garbled_answers, row_service_down):
             started = time.time()
             stub.garbled = set()
             ensure(host)

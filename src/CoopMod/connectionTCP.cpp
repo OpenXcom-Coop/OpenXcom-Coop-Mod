@@ -7788,6 +7788,18 @@ static void coopTestHoldWorldStreamWait()
 	Log(LOG_INFO) << "[coop-test] hold_world_stream: released after " << waitedMs << " ms";
 }
 
+// hold_udp_start: see CoopDelta.h.
+static std::atomic<int> g_coopTestHoldUdpStartMs{0};
+
+void coopTestHoldUdpStartArm(int ms) { g_coopTestHoldUdpStartMs.store(ms); }
+
+void coopTestHoldUdpStartWait()
+{
+	const int ms = g_coopTestHoldUdpStartMs.exchange(0);
+	if (ms > 0)
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
 // hold_host_thread (HOST): while armed, the network thread that START HOST starts waits before its first step (10 ms
 // sleeps, a 10 s safety cap), as on a machine too busy to run it at once.
 static std::atomic<bool> g_coopTestHoldHostThread{false};
@@ -38458,7 +38470,7 @@ void connectionTCP::updateCoopTask()
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 		std::string msg;
-		while (g_rxQ.pop(msg))
+		while (!OpenXcom::isUdpPeerStarting() && g_rxQ.pop(msg))
 		{
 			g_rxHold.emplace_back(std::move(msg));
 		}
