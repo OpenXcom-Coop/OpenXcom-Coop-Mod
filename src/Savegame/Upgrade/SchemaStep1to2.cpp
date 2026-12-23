@@ -80,7 +80,7 @@ long long mintSaveID()
 std::string effectiveClientName(const SaveSet& set, const UpgradeInputs& in)
 {
 	if (set.variant == SchemaVariant::Dual)
-		return in.skipClient ? std::string() : in.clientName;
+		return in.clientName; // also on skip: that player rejoins under this name
 	if (!set.clients.empty())
 		return set.clients[0].name; // embed/sidecar: derived during ingest
 	return in.clientName;
@@ -158,38 +158,73 @@ int dropPeerMirrorSoldiers(ryml::NodeRef body)
 	return dropped;
 }
 
-// Walk every base's soldiers: tag ownerplayerid and fill an empty/missing
-// coopname with the soldier's name (the engine ctor rule, Soldier.cpp:153).
+// Walk every base's soldiers, the ones still on their way to it included: tag
+// ownerplayerid and fill an empty/missing coopname with the soldier's name (the
+// engine ctor rule, Soldier.cpp:153).
 int tagSoldiers(ryml::NodeRef body, int ownerId)
 {
 	int count = 0;
+	auto tag = [&](ryml::NodeRef s)
+	{
+		// A kept peer mirror (mid-battle) is the OTHER player's soldier - never
+		// tag it owner-N or fill its identity; leave it exactly as the engine's
+		// post-battle cleanup expects. (In non-battle upgrades mirrors are dropped.)
+		if (isDroppableMirror(s))
+			return;
+		setInt(s, "ownerplayerid", ownerId);
+		std::string cn = getStr(s, "coopname", std::string());
+		if (cn.empty())
+		{
+			std::string nm = getStr(s, "name", std::string());
+			if (!nm.empty())
+				setStr(s, "coopname", nm);
+		}
+		++count;
+	};
 	ryml::NodeRef bases = body.find_child("bases");
 	if (bases.invalid() || !bases.is_seq())
 		return 0;
 	for (ryml::NodeRef base : bases.children())
 	{
 		ryml::NodeRef soldiers = base.find_child("soldiers");
-		if (soldiers.invalid() || !soldiers.is_seq())
-			continue;
-		for (ryml::NodeRef s : soldiers.children())
-		{
-			// A kept peer mirror (mid-battle) is the OTHER player's soldier - never
-			// tag it owner-N or fill its identity; leave it exactly as the engine's
-			// post-battle cleanup expects. (In non-battle upgrades mirrors are dropped.)
-			if (isDroppableMirror(s))
-				continue;
-			setInt(s, "ownerplayerid", ownerId);
-			std::string cn = getStr(s, "coopname", std::string());
-			if (cn.empty())
+		if (!soldiers.invalid() && soldiers.is_seq())
+			for (ryml::NodeRef s : soldiers.children())
+				tag(s);
+		ryml::NodeRef transfers = base.find_child("transfers");
+		if (!transfers.invalid() && transfers.is_seq())
+			for (ryml::NodeRef t : transfers.children())
 			{
-				std::string nm = getStr(s, "name", std::string());
-				if (!nm.empty())
-					setStr(s, "coopname", nm);
+				ryml::NodeRef s = t.find_child("soldier");
+				if (!s.invalid() && s.is_map())
+					tag(s);
 			}
-			++count;
-		}
 	}
 	return count;
+}
+
+// The host world's fallen soldiers get their owner while the link that tells a
+// mirror of the PEER's soldier from the host's own is still there (resetStaleLinks
+// clears it). A fallen mirror is dropped when the peer's own world lists that
+// soldier among its fallen too, and is the peer's (peerId) when it does not.
+// Returns the number dropped.
+int tagDeadSoldiers(ryml::NodeRef body, int ownerId, int peerId, const std::set<std::string>& peerDead)
+{
+	ryml::NodeRef dead = body.find_child("deadSoldiers");
+	if (dead.invalid() || !dead.is_seq())
+		return 0;
+	std::vector<size_t> ids;
+	for (ryml::NodeRef s : dead.children())
+	{
+		if (!isDroppableMirror(s))
+			setInt(s, "ownerplayerid", ownerId);
+		else if (peerDead.count(getStr(s, "name", std::string())))
+			ids.push_back(s.id());
+		else
+			setInt(s, "ownerplayerid", peerId);
+	}
+	for (size_t id : ids)
+		dead.tree()->remove(id);
+	return static_cast<int>(ids.size());
 }
 
 void writeRoster(ryml::NodeRef header, const std::vector<std::string>& roster)
@@ -399,14 +434,17 @@ public:
 		std::vector<InputRequest> reqs;
 		if (set.variant == SchemaVariant::Dual)
 		{
-			reqs.push_back({InputRequest::ClientSaveFile, true, "clientSaveFile",
+			// A PvP campaign whose host plays X-COM keeps the host's world only, so
+			// it can go on without the other player's file.
+			reqs.push_back({InputRequest::ClientSaveFile, set.gamemode != 2, "clientSaveFile",
 							"Copy the other player's save file into this game's saves folder first, then select it here."});
 			reqs.push_back({InputRequest::ClientName, true, "clientName",
 							"The client player's name - must exactly match the name that player connects with."});
 		}
 		reqs.push_back({InputRequest::HostName, true, "hostName",
 						"Your unique host player name; base ownership in schema 3 uses player names."});
-		// embed / sidecar: none (the framework auto-ingests the client world).
+		// embed / sidecar: only the host name (the framework auto-ingests the client
+		// world and its player's name).
 		return reqs;
 	}
 
@@ -429,13 +467,14 @@ public:
 		if (countBases(hb) == 0)
 			out.errors.push_back("The host save has no bases; it cannot anchor a co-op campaign.");
 
+		const bool pvp = set.gamemode == 2 || set.gamemode == 3;
 		const bool skip = (set.variant == SchemaVariant::Dual && in.skipClient);
 		const bool haveClient = !set.clients.empty();
 		const std::string cname = effectiveClientName(set, in);
 		if (!validPlayerName(in.hostName))
 			out.errors.push_back("A valid host player name is required for base ownership.");
 
-		if (!skip)
+		if (!skip || pvp)
 		{
 			if (cname.empty())
 				out.errors.push_back("A client player name is required.");
@@ -445,7 +484,6 @@ public:
 		if (!in.hostName.empty() && !cname.empty() && in.hostName == cname)
 			out.errors.push_back("Host and client player names must be unique.");
 
-		const bool pvp = set.gamemode == 2 || set.gamemode == 3;
 		if ((skip || !haveClient) && !pvp)
 			out.errors.push_back("The other player's save file is missing. A SEPARATE campaign "
 				"keeps that player's bases, soldiers and research in it, so it cannot be "
@@ -524,6 +562,15 @@ public:
 		int mirrorsDropped = dropPeerMirrorSoldiers(hb);
 		int hostBases = countBases(hb);
 		int hostSoldiers = tagSoldiers(hb, 0);
+		std::set<std::string> clientDead;
+		for (const ClientWorld& c : set.clients)
+		{
+			ryml::ConstNodeRef dead = c.world.body().find_child("deadSoldiers");
+			if (!dead.invalid() && dead.is_seq())
+				for (ryml::ConstNodeRef s : dead.children())
+					clientDead.insert(getStr(s, "name", std::string()));
+		}
+		mirrorsDropped += tagDeadSoldiers(hb, 0, 1, clientDead);
 
 		// Reset stale session-scoped links across the host world.
 		LinkResetCounts resets;
