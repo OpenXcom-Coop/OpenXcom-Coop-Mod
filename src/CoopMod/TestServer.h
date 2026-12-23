@@ -112,6 +112,8 @@ private:
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
+	bool executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

@@ -35,8 +35,9 @@ class CraftPilotsState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	size_t _craft;
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopCraftGone(_base, _coopCraft, _craft); } // coop
+	mutable size_t _craft; // coop: follows the craft when an earlier one leaves the base
+	std::pair<std::string, int> _coopCraft; // coop: the type and number of this screen's craft
 
 	TextButton *_btnOk, *_btnAdd, *_btnRemoveAll;
 	Window *_window;

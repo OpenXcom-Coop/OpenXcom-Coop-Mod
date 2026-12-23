@@ -19,6 +19,7 @@
  */
 #include <vector>
 #include <string>
+#include <utility>
 #include <SDL.h>
 #include "LocalizedText.h"
 #include "../CoopMod/CoopPlayerColours.h"
@@ -35,6 +36,8 @@ class SavedBattleGame;
 class RuleInterface;
 class Sound;
 class Base;
+class BaseFacility;
+class RuleBaseFacility;
 
 enum SoldierGender : char;
 
@@ -107,7 +110,8 @@ protected:
 	/// Runs state functionality every cycle.
 	virtual void think();
 	/// coop: true when this screen shows a base that is gone from the live base list (the other player
-	/// removed it, or a world reload replaced it). Game::coopCloseGoneBaseHolders then closes it before it reads that base again.
+	/// removed it, or a world reload replaced it), or an object of that base that is gone (a craft, a facility, a running
+	/// production or research project). Game::coopCloseGoneBaseHolders then closes it before it reads that object again.
 	virtual bool coopHoldsGoneBase() const { return false; }
 	/// coop: closes this screen for coopHoldsGoneBase (a plain pop; a screen with a close-time step overrides it).
 	virtual void coopCloseGoneBase();
@@ -115,6 +119,11 @@ protected:
 	static bool coopBaseGone(const Base *base);
 	/// coop: coopBaseGone for any base of a list.
 	static bool coopBasesGone(const std::vector<Base*> &bases);
+	/// coop: in a co-op world, the craft @a id (type and number) is not at @a base (which is alive). Else @a index is put back on
+	/// its place in the craft list, which moves when an earlier craft leaves the base.
+	static bool coopCraftGone(const Base *base, const std::pair<std::string, int> &id, size_t &index);
+	/// coop: in a co-op world, @a facility of the type @a rule is not at @a base (which is alive); null: never.
+	static bool coopFacilityGone(Base *base, const BaseFacility *facility, const RuleBaseFacility *rule);
 	/// Blits the state to the screen.
 	virtual void blit();
 	/// Hides all the state surfaces.

@@ -1593,12 +1593,29 @@ void manStartApply(Game* game, Json::Value& payload, Base* base, int seat)
 	// the first unit's required items + consume one matching required craft each.
 	for (const auto& i : rule->getRequiredItems())
 		base->getStorageItems()->removeItem(i.first, i.second);
-	for (const auto& i : rule->getRequiredCrafts())
+	// The host picks the craft (one at home, as the check counts them) and names it in the
+	// payload, so that a replica whose craft states lag behind removes the same one.
+	if (!payload.isMember("usedCrafts"))
 	{
-		for (auto* c : *base->getCrafts())
+		Json::Value used(Json::arrayValue);
+		for (const auto& i : rule->getRequiredCrafts())
 		{
-			if (c->getRules() == i.first) { base->removeCraft(c, true); delete c; break; }
+			for (auto* c : *base->getCrafts())
+			{
+				if (c->getRules() != i.first || c->getStatus() == "STR_OUT") continue;
+				Json::Value craft;
+				craft["type"] = c->getRules()->getType();
+				craft["id"] = c->getId();
+				used.append(craft);
+				break;
+			}
 		}
+		payload["usedCrafts"] = used;
+	}
+	for (const auto& used : payload["usedCrafts"])
+	{
+		Craft* c = findCraft(base, used.get("id", -1).asInt(), used.get("type", "").asString());
+		if (c) { base->removeCraft(c, true); delete c; }
 	}
 }
 
@@ -1842,15 +1859,17 @@ bool facDismantleValidate(Game* game, const Json::Value& payload, Base* base, in
 		if (f->getX() == x && f->getY() == y) { fac = f; break; }
 	if (!fac) { failReason = "facility not found"; return false; }
 
+	// Re-run the vanilla dismantle-ability guards (BasescapeState checked them before
+	// opening the dialog; re-check on the host in case the world changed).
+	if (fac->inUse()) { failReason = "STR_FACILITY_IN_USE"; return false; }
 	if (fac->getRules()->isLift())
 	{
+		// The access lift goes last: another facility may have been ordered since the question opened.
+		if (base->getFacilities()->size() > 1) { failReason = "STR_CANNOT_DISMANTLE_FACILITY"; return false; }
 		// dismantling the access lift removes the whole base; no refund (vanilla).
 		cost = 0;
 		return true;
 	}
-	// Re-run the vanilla dismantle-ability guards (BasescapeState checked them before
-	// opening the dialog; re-check on the host in case the world changed).
-	if (fac->inUse()) { failReason = "STR_FACILITY_IN_USE"; return false; }
 	if (!base->getDisconnectedFacilities(fac).empty() && fac->getRules()->getLeavesBehindOnSell().empty())
 		{ failReason = "STR_CANNOT_DISMANTLE_FACILITY"; return false; }
 	if (fac->getBuildTime() > 0 && fac->getIfHadPreviousFacility())
