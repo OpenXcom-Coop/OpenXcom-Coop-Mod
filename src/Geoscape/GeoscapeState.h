@@ -124,9 +124,10 @@ private:
 	std::string _dfMembershipSig;
 	// A globe built anew (OK in Options, a world from the host) starts without this
 	// bookkeeping, while the other machine keeps its own. HOST: the set goes out whether it
-	// changed or not - the first one of a new globe, and one the second player asked for.
+	// changed or not - the old globe's dogfights ended with it, or the second player asked.
+	// Only then: df_open also carries the host's funds, which hide a desync of that wallet.
 	// REPLICA: this globe has asked the host for the set.
-	bool _dfSetUnsent = true;
+	bool _dfSetUnsent = false;
 	bool _dfSetRequested = false;
 	int _dfReplicaEpoch = 0;
 	std::vector<DfMember> _dfDesired;
@@ -297,8 +298,8 @@ public:
 	/// presentation policy: only the commanding seat gets the full window).
 	void startSharedDogfight(Craft* craft, Ufo* ufo, bool ufoIsAttacking,
 		bool startMinimized = false, bool harnessHold = false);
-	/// HOST: a replica's globe is new and knows no dogfight: send it the set (df_open) on the next tick.
-	void sharedResendDogfightSet() { _dfSetUnsent = true; }
+	/// HOST: a replica's globe is new and knows no dogfight: send it the set (df_open) on the next tick, if there is one.
+	void sharedResendDogfightSet() { _dfSetUnsent = _dfSetUnsent || !_dogfights.empty() || !_dogfightsToBeStarted.empty(); }
 	/// REPLICA: adopt a df_open membership set (opens/closes windows).
 	void sharedApplyDogfightMembership(const Json::Value& dogfights, int epoch);
 	/// REPLICA: adopt a df_state frame set (epoch-guarded; routes each

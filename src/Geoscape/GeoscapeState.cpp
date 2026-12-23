@@ -591,7 +591,8 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	add(_partnerCursors);
 
 	// coop: a new globe holds no dogfight. After OK in Options the crafts are the old globe's, and one that was in a
-	// dogfight there still says so, which kept every new dogfight away from it.
+	// dogfight there still says so, which kept every new dogfight away from it. The second player has to hear that the
+	// old globe's dogfights are over.
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		for (auto* xcraft : *xbase->getCrafts())
@@ -600,6 +601,7 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 			{
 				xcraft->setInDogfight(false);
 				xcraft->setInterceptionOrder(0);
+				_dfSetUnsent = true;
 			}
 		}
 	}
