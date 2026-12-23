@@ -31,8 +31,10 @@ Cells:
   lag      the client starts showing every step at most LAG_MS after the host started it: start(k) - hstart(k), where
            start is the client ghost's start (its `walk_start` cue, else the `walk_step` apply) and hstart the host's
            step start (its `walk_start` cue, else its `walk_step` emit less the step's frames).
-  stall    between two steps the client's walker stands still at most STALL_MS longer than the host's did (the host
-           stands while it turns): (start(k+1) - start(k) - ghostMs(k)) - (hstart(k+1) - emit(k)) <= STALL_MS.
+  stall    from one step to the next the client's walker takes at most STALL_MS longer than the host's did (the host
+           also stands while it turns, and one late frame makes its step longer): (start(k+1) - start(k)) -
+           (hstart(k+1) - hstart(k)) <= STALL_MS. A main-loop gap of the client between the two starts (at most
+           FRAME_GAP_MS, the frames cell) is the machine's and is taken off.
   cut      no ghost is cut more than CUT_MS before its end: (start(k) + ghostMs(k)) - start(k+1) <= CUT_MS.
   frames   the client's main loop ran no frame gap over FRAME_GAP_MS during the walk.
   common   hash_now full: every bucket EQUAL; desyncSeen false on both; no new crash file.
@@ -71,7 +73,7 @@ MIN_STEPS = 4
 DEST = (14, 24, 0)                # on the ground under the craft, beside its rear landing gear (14,25,0): 8 steps
 LATENCY_MS = 120                  # emit -> apply, one machine, loopback
 LAG_MS = 120                      # the client starting a step after the host started it
-STALL_MS = 60                     # the walker standing between two steps
+STALL_MS = 60                     # the walker standing between two steps longer than the host's
 CUT_MS = 60                       # a ghost cut short by the next step
 FRAME_GAP_MS = 120                # one client main-loop frame
 ROW = "host_walk_out"
@@ -206,7 +208,9 @@ def run_walk(host, client, crash0):
     lag = [cs[i] - hs[i] for i in range(n)]
     host_pause = [max(0, hs[i + 1] - emits[i]["t"]) for i in range(n - 1)]       # the host standing (turning) between steps
     client_pause = [max(0, cs[i + 1] - (cs[i] + dur[i])) for i in range(n - 1)]  # the client's walker standing
-    stalls = [max(0, client_pause[i] - host_pause[i]) for i in range(n - 1)]    # standing longer than the host did
+    # a client main-loop gap that began between the two starts (its stamp `t` is its end)
+    gaps = [sum(g["gapMs"] for g in ct.get("frameGaps") or [] if cs[i] <= g["t"] - g["gapMs"] < cs[i + 1]) for i in range(n - 1)]
+    stalls = [max(0, (cs[i + 1] - cs[i]) - (hs[i + 1] - hs[i]) - gaps[i]) for i in range(n - 1)]  # longer than the host did
     cuts = [max(0, (cs[i] + dur[i]) - cs[i + 1]) for i in range(n - 1)]
     walk_lo, walk_hi = hs[0] - 2000, cs[-1] + dur[-1]
     fgaps = [g for g in ct.get("frameGaps") or [] if walk_lo <= g.get("t", 0) <= walk_hi and g.get("t", 0) >= t0]
@@ -217,8 +221,9 @@ def run_walk(host, client, crash0):
                                                  f"emit -> rx {net} ms")
     cells["lag"] = (max(lag) <= LAG_MS, f"client ghost start - host step start per step {lag} ms (want all <= {LAG_MS}); "
                                         f"steps the host's walk_start cue started on the client {sorted(gstarts)}")
-    cells["stall"] = (max(stalls) <= STALL_MS, f"client walker standing between steps longer than the host {stalls} ms "
-                                               f"(want all <= {STALL_MS}); client standing {client_pause} ms, host "
+    cells["stall"] = (max(stalls) <= STALL_MS, f"client walker longer from step to step than the host {stalls} ms "
+                                               f"(want all <= {STALL_MS}, client main-loop gaps {gaps} ms taken off); "
+                                               f"client standing {client_pause} ms, host "
                                                f"standing {host_pause} ms, ghost {dur} ms")
     cells["cut"] = (max(cuts) <= CUT_MS, f"client ghost cut short by the next step {cuts} ms (want all <= {CUT_MS})")
     worst = max([g.get("gapMs", 0) for g in fgaps] or [0])

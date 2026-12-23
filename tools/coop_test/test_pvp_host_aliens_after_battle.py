@@ -229,14 +229,17 @@ def clean_cell(row, name, host, client, crash0):
 
 
 def close_host_boxes(host, secs):
-    """The host's InfoboxOKState boxes dismissed until its battle is settled on top (<= secs). Returns their texts."""
+    """The host's InfoboxOKState boxes dismissed until its battle is settled on top (<= secs). Returns their texts. The
+    frame that ends a unit's fall also opens its box, so the settled battle is read before the top screen: read after
+    it, a fall that ends between the two reads looks settled with no box."""
     seen, t0 = [], time.time()
     while time.time() - t0 < secs:
+        idle = settled(host)
         t = top(host)
         if t == "InfoboxOKState":
             seen.append([w.get("text") for w in q(host, "list_widgets").get("widgets") or [] if w.get("text")][:3])
             q(host, "dismiss_popup")
-        elif t == "BattlescapeState" and settled(host):
+        elif t == "BattlescapeState" and idle:
             break
         time.sleep(0.2)
     return seen
@@ -287,6 +290,7 @@ def setup_globe(host, client, x, ev):
 def setup_battle(host, client, x, squad, ev):
     """The landing, the strip, the stun, squad[1]'s kill and the ending to the host's DebriefingState."""
     bt = {"landing": PF.stage_landing_host(host, client, x, POINT, squad)}
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     bt["confirm"] = q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -575,6 +579,7 @@ def second_battle(host, client, squad, ev):
     if not ok:
         raise RuntimeError(f"the Skyranger is not at its base on both: {ev['skyranger']}")
     ev["landing"] = PF.stage_landing_host(host, client, x, POINT2, squad)
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     ev["confirm"] = q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)

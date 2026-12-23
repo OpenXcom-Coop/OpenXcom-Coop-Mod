@@ -421,6 +421,7 @@ def row_hold(row, host, client, ctx):
     ctx["squad"] = st["squad"]
     row.ev["stage"] = st
     cur_c, cur_h = log_mark(client), log_mark(host)
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     t_yes = time.time()
     row.ev["confirm"] = q(client, "confirm_landing")
@@ -468,6 +469,7 @@ def row_waits_for_globe(row, host, client, ctx):
     row.ev["stage"] = st
     crash0 = crash_set()
     row.ev["graphsS"] = PF.open_graphs(host)
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     row.ev["confirm"] = q(client, "confirm_landing")
     t0, samples = time.time(), []
@@ -592,6 +594,7 @@ def row_cydonia(row, host, client, ctx):
     route = ["GeoscapeState", "SelectDestinationState", "ConfirmCydoniaState"]
     if stack(client) != route:
         raise RuntimeError(f"the route: client stack {stack(client)} (want {route})")
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     t_yes = time.time()
     row.ev["confirm"] = q(client, "confirm_cydonia")

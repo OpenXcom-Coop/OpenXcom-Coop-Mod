@@ -75,6 +75,8 @@ enum CoopDialogCode {
 	COOP_DLG_LEAVE_CAMPAIGN = 563,
 	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
 	COOP_DLG_INVALID_PORT = 564,
+	// The second player pressed the cancel key on its resume hold (68): disconnect, yes or no.
+	COOP_DLG_CONFIRM_DISCONNECT = 565,
 	// No address in a window, or in a saved server.
 	COOP_DLG_NO_ADDRESS = 566,
 };
@@ -146,6 +148,10 @@ class CoopState : public State
 	std::string readyTitle() const;
 	/// The second player's hold after a repair of the battle that failed: it says so and gets a Disconnect button.
 	void showRepairFailed();
+	/// The cancel key on the second player's resume hold: asks whether to disconnect.
+	void resumeHoldCancelPress(Action *);
+	/// The resume hold right under this disconnect question, or null.
+	CoopState *resumeHoldBelow() const;
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);

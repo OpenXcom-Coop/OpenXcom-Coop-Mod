@@ -149,6 +149,7 @@ def land(row, host, client, ctx):
     st = PF.stage_landing_host(host, client, ctx["x"], POINT)
     ctx["squad"] = st["squad"]
     row.ev["landing"] = st
+    q(host, "set_seed", seed=SEED)
     q(client, "set_seed", seed=SEED)
     ctx["tConfirm"] = time.time()
     row.ev["confirm"] = q(client, "confirm_landing")
