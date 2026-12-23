@@ -1,0 +1,7 @@
+name: "Coop craft lost probe"
+version: 1.0
+description: "Test-only fixture (lost craft). Data only. Stock crews always escape a craft that is shot down; with
+  this mod nobody does. Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

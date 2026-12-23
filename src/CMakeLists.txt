@@ -697,7 +697,7 @@ if (WIN32)
 endif(WIN32)
 
 # CMAKE_DL_LIBS: the report upload loads libcurl at run time (CoopMod/CoopReportUpload.cpp).
-target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net ${WIN32_LIBS} ${CMAKE_DL_LIBS} )
+target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net juice ${WIN32_LIBS} ${CMAKE_DL_LIBS} )
 
 # Pack libraries into bundle and link executable appropriately
 if ( APPLE AND CREATE_BUNDLE )

@@ -3,7 +3,8 @@ name: CI validate (build + coop tests, no publish)
 # PR merge gate on FREE GitHub-hosted runners. Every PR into main is proven on a
 # clean build of all three shipped platforms + the coop test suite before it can
 # merge. Required status checks in main's branch protection: build, coop-tests,
-# test-gate, build-winxp, build-linux.
+# test-gate, build-winxp, build-linux, build-macos (which passes when GitHub had
+# no macOS runner to give).
 #
 # build-winxp/build-linux mirror the jobs of the same name in ci-main.yml so a PR
 # cannot land code that only compiles under MSVC - previously those two only ran
@@ -21,7 +22,7 @@ name: CI validate (build + coop tests, no publish)
 #   - the workflow definition always comes from the BASE repo, so a fork cannot
 #     edit this gate - only the code it exercises
 #   - GITHUB_TOKEN is contents:read everywhere (test-gate gets pull-requests:write
-#     only, to revoke labels)
+#     only, to revoke labels; build-macos only reads this run's jobs)
 #   - the deploy key is used only in coop-tests, which runs only for PRs authored
 #     by repo owners/members/collaborators, or on the `labeled` event when a
 #     maintainer applies the `safe-to-test` label to an outside PR after reviewing
@@ -58,6 +59,16 @@ jobs:
           persist-credentials: false
 
       - uses: microsoft/setup-msbuild@v2
+
+      # Two agents on this machine connect directly and through a local relay.
+      - name: Check libjuice (Windows x64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S tools/ice_check -B build-ice -A x64
+          cmake --build build-ice --config Release
+          ./build-ice/Release/ice_check.exe
+          ./build-ice/Release/ice_check.exe --network
 
       - name: Build x64 Release (serial)
         timeout-minutes: 60
@@ -232,17 +243,19 @@ jobs:
   # check in main's branch protection - a matrix job would publish as
   # "coop-shard (1)" and the required check would never report. Skipped shards
   # (outside PR without safe-to-test) stay non-failing here, exactly as before:
-  # test-gate is what keeps such a PR red.
+  # test-gate is what keeps such a PR red. Every other result fails, "abandoned"
+  # (no runner took a shard) included. So does a missing shard plan, which skips
+  # the shards too.
   coop-tests:
-    needs: coop-shard
+    needs: [shard-plan, coop-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Gate on every shard
-        if: needs.coop-shard.result == 'failure' || needs.coop-shard.result == 'cancelled'
+        if: needs.shard-plan.result != 'success' || (needs.coop-shard.result != 'success' && needs.coop-shard.result != 'skipped')
         run: |
-          echo "::error::coop-shard: ${{ needs.coop-shard.result }}"
+          echo "::error::shard-plan: ${{ needs.shard-plan.result }}, coop-shard: ${{ needs.coop-shard.result }}"
           exit 1
 
       - uses: actions/checkout@v4
@@ -377,6 +390,22 @@ jobs:
             sdl sdl_net sdl_gfx sdl_mixer sdl_image \
             yaml-cpp jsoncpp libsodium
 
+      # The check cannot run here. It is kept to be run on Windows XP by hand.
+      - name: Build the libjuice check (WinXP i686 static)
+        run: |
+          set -euxo pipefail
+          export PATH="$GITHUB_WORKSPACE/mxe/usr/bin:$PATH"
+          i686-w64-mingw32.static-cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          make -C build-ice
+          i686-w64-mingw32.static-strip build-ice/ice_check.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ice-check-winxp
+          path: build-ice/ice_check.exe
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Configure + build (WinXP i686 static)
         run: |
           set -euxo pipefail
@@ -462,6 +491,14 @@ jobs:
           cmake --install /tmp/jsoncpp/build
           ldconfig
 
+      - name: Check libjuice (Linux x86_64)
+        run: |
+          set -euxo pipefail
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          cmake --build build-ice
+          ./build-ice/ice_check
+          ./build-ice/ice_check --network
+
       - name: Configure + build (Linux x86_64)
         run: |
           set -euxo pipefail
@@ -519,7 +556,8 @@ jobs:
   # Native Apple Silicon macOS validation appended after the existing Windows,
   # WinXP, and Linux jobs. It builds the PR head without release secrets, validates
   # the standalone .app, and uploads it only as a short-lived test artifact.
-  build-macos:
+  # Not a required check itself: build-macos below decides.
+  build-macos-app:
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -601,6 +639,15 @@ jobs:
           build_autotools SDL_net 1.2.8 \
             https://www.libsdl.org/projects/SDL_net/release/SDL_net-1.2.8.tar.gz
           pkg-config --modversion sdl SDL_image SDL_gfx SDL_mixer SDL_net libsodium zlib jsoncpp
+
+      - name: Check libjuice (macOS arm64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          cmake --build build-ice
+          ./build-ice/ice_check
+          ./build-ice/ice_check --network
 
       - name: Configure + build macOS arm64 bundle
         shell: bash
@@ -699,3 +746,43 @@ jobs:
           path: openxcom-pr-arm64.zip
           if-no-files-found: error
           retention-days: 7
+
+  # Required check for the macOS build. When GitHub has no free macOS runner it
+  # cancels the job after 15 minutes without starting it. That says nothing about
+  # the PR, so this check passes with a warning, and ci-main builds macOS again
+  # after the merge. A macOS build that did start must succeed. GitHub's message on
+  # the job decides, not needs.<job>.result: that is "abandoned" when no runner took
+  # the job, a value GitHub does not document.
+  build-macos:
+    needs: build-macos-app
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read   # list this run's jobs
+      checks: read    # read GitHub's message on the macOS job
+    steps:
+      - name: Gate on the macOS build, unless GitHub had no runner for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.build-macos-app.result }}
+        run: |
+          echo "build-macos-app: $RESULT"
+          [ "$RESULT" = "success" ] && exit 0
+          read -r job steps <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build-macos-app") | "\(.id) \(.steps | length)"')"
+          echo "steps run: $steps"
+          if [ "$steps" = "0" ]; then
+            # The message can land a moment after the job ends.
+            for try in 1 2 3; do
+              messages="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message')"
+              if grep -qF "not acquired by Runner of type hosted" <<< "$messages"; then
+                echo "::warning::GitHub had no macOS runner, so this PR was not built on macOS. ci-main builds it after the merge."
+                exit 0
+              fi
+              sleep 10
+            done
+            echo "$messages"
+          fi
+          echo "::error::build-macos-app: $RESULT"
+          exit 1
