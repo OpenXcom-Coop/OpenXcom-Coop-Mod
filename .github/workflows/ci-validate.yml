@@ -59,6 +59,16 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
+      # Two agents on this machine connect directly and through a local relay.
+      - name: Check libjuice (Windows x64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S tools/ice_check -B build-ice -A x64
+          cmake --build build-ice --config Release
+          ./build-ice/Release/ice_check.exe
+          ./build-ice/Release/ice_check.exe --network
+
       - name: Build x64 Release (serial)
         timeout-minutes: 60
         # Serial: /m can OOM the template-heavy TUs (C1060). Unique _MSPDBSRV_ENDPOINT_
@@ -377,6 +387,22 @@ jobs:
             sdl sdl_net sdl_gfx sdl_mixer sdl_image \
             yaml-cpp jsoncpp libsodium
 
+      # The check cannot run here. It is kept to be run on Windows XP by hand.
+      - name: Build the libjuice check (WinXP i686 static)
+        run: |
+          set -euxo pipefail
+          export PATH="$GITHUB_WORKSPACE/mxe/usr/bin:$PATH"
+          i686-w64-mingw32.static-cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          make -C build-ice
+          i686-w64-mingw32.static-strip build-ice/ice_check.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ice-check-winxp
+          path: build-ice/ice_check.exe
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Configure + build (WinXP i686 static)
         run: |
           set -euxo pipefail
@@ -461,6 +487,14 @@ jobs:
           cmake --build /tmp/jsoncpp/build -j"$(nproc)"
           cmake --install /tmp/jsoncpp/build
           ldconfig
+
+      - name: Check libjuice (Linux x86_64)
+        run: |
+          set -euxo pipefail
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          cmake --build build-ice
+          ./build-ice/ice_check
+          ./build-ice/ice_check --network
 
       - name: Configure + build (Linux x86_64)
         run: |
@@ -601,6 +635,15 @@ jobs:
           build_autotools SDL_net 1.2.8 \
             https://www.libsdl.org/projects/SDL_net/release/SDL_net-1.2.8.tar.gz
           pkg-config --modversion sdl SDL_image SDL_gfx SDL_mixer SDL_net libsodium zlib jsoncpp
+
+      - name: Check libjuice (macOS arm64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
+          cmake --build build-ice
+          ./build-ice/ice_check
+          ./build-ice/ice_check --network
 
       - name: Configure + build macOS arm64 bundle
         shell: bash
