@@ -63,6 +63,7 @@ enum CoopDialogCode {
 	COOP_DLG_SHARED_FAIL       = 556, // The host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
+	COOP_DLG_XCOM_RETREATED = 562, // the alien player of a PvP battle, over its debriefing: X-COM has left the battle
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,

@@ -889,6 +889,9 @@ class connectionTCP
 	bool coopDebriefClientFill(DebriefingState* db);
 	bool coopDebriefClientFinish(DebriefingState* db);
 	void coopDebriefHostSend(DebriefingState* db);
+	/// The debriefing is up (DebriefingState::init(), coopDebriefClientFinish()): the alien player of a PvP battle
+	/// that X-COM left reads so. No-op otherwise.
+	void coopTellXcomRetreated();
 	// HOST - a one-world Separate battle's end, before its result and world go out: unique soldier ids, and the
 	// battle copy of the partner's soldier an older mid-battle save holds is removed.
 	void coopSeparateBattleEndRoster(DebriefingState* db);

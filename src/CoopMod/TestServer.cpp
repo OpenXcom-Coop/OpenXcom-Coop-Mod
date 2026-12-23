@@ -18537,6 +18537,7 @@ std::string TestServer::execute(const std::string& line)
 			s->load(file, _game->getMod(), _game->getLanguage());
 			coop->resetGiftSessionState();
 			_game->setSavedGame(s);
+			coopHotseatAdopt(s);
 			_game->setState(new GeoscapeState);
 			resp["ok"] = true;
 		}

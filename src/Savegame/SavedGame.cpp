@@ -961,6 +961,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	// coop: the mode this save was played in, kept on the save itself - the host window resets the live
 	// mode of every resume that is not PvP to 1 (HostMenu::hostTCPGame), so LobbyMenu::resumeCampaign reads this, never the global.
 	reader.tryRead("coop_gamemode", _coopLoadedGamemode);
+	coopLoadCampaignHotseat(reader, _hotseatSaved);
 	_worldGamemode = _coopLoadedGamemode;
 	{
 		int storedOwnerId = connectionTCP::coop_save_owner_player_id;
@@ -1810,6 +1811,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	if (_coop)
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
+	coopSaveCampaignHotseat(writer, !_countries.empty());
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
 	writer.write("no_bases", false); // false in every one-world save
 

@@ -223,6 +223,10 @@ en-US:
   STR_COOP_ALSO_ON_SCREEN: "Also on this screen: {0}"
   # coop: a PvP campaign's alien player, when its missiles destroy an X-COM base ({0} = the base's name).
   STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE: "Alien missiles have destroyed the X-COM base {0}"
+  # coop: a PvP battle's briefing for the player who plays the aliens.
+  STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
+  # coop: the same player, when X-COM has aborted the mission.
+  STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
   # coop: a NEW co-op campaign lobby refuses the pick that would put both players on the Alien team.
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.

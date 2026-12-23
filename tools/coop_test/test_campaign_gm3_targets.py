@@ -20,7 +20,7 @@ Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW lin
 started FAILs its other six cells "blocked: <why>"):
   crashed_ufo_win: crashed UFO + X-COM wins (G2F.kill_all faction 1; client END TURN + the host's NextTurnState closed
      while no host debriefing).
-  landed_ufo_abort: landed UFO + abort (client ABORT, its AbortMissionState OK, the alien host's YES on the vote).
+  landed_ufo_abort: landed UFO + abort (client ABORT, its AbortMissionState OK, no vote, the alien host is told).
   alien_base_win: alien base + X-COM wins (spawn_alien_base race STR_SECTOID; host_alien_base_found; kill_all as
      crashed_ufo_win).
   <row>-entry: both inBattle <= 60 s of the confirm; session.briefings_to_battlescape passed; battle_state.missionType
@@ -332,7 +332,7 @@ def entry_cell(row, host, client, cur_h, cur_c, ev):
 
 
 def act(row, host, client, ev):
-    """crashed_ufo_win / alien_base_win: the kills, then END TURN; landed_ufo_abort: the abort vote. A step miss = setup
+    """crashed_ufo_win / alien_base_win: the kills, then END TURN; landed_ufo_abort: X-COM's abort. A step miss = setup
     failure."""
     a = {}
     ev["action"] = a
@@ -355,9 +355,9 @@ def act(row, host, client, ev):
     if d.get("handled") != "AbortMissionState":
         capture_boot(f"landed_ufo_abort: client dismiss_popup {d} (want handled AbortMissionState)", host, client)
     try:
-        a["vote"] = session.abort_vote_yes(host, host)
+        a["retreat"] = session.pvp_retreat(host, host)
     except Exception as e:  # noqa: BLE001
-        capture_boot(f"landed_ufo_abort: session.abort_vote_yes(host, host): {str(e)[:300]}", host, client)
+        capture_boot(f"landed_ufo_abort: session.pvp_retreat(host, host): {str(e)[:300]}", host, client)
 
 
 def target_cell(row, host, client, tid, ev):
