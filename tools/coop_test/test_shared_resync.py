@@ -274,6 +274,12 @@ def main():
                       timeout=30, interval=0.02)
         during = [hlog.count(STREAM_LINE) - 1, hlog.count(BUSY_LINE)]
         host.ok({"cmd": "hold_stream_end", "on": False})
+        # The client can be back in its world before the hold is lifted. The host
+        # turns requests away until its stream is over, and a client that was
+        # turned away asks again only after 30 s.
+        host.wait_for("late: the held stream is over",
+                      lambda: (not host.ok({"cmd": "hold_stream_end"})["busy"]) or None,
+                      timeout=30, interval=0.02)
         client.wait_for("late: released after the held stream",
                         lambda: (hlog.count(RELEASE_LINE) >= 1
                                  and _coop(client)["coopDialog"] != COOP_DLG_CLIENT_RESUME_HOLD) or None,

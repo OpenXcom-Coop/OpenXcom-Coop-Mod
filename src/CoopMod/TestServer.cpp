@@ -308,6 +308,8 @@ namespace OpenXcom
 // coop: connectionTCP.cpp's inbound blob buffer
 // (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
 extern std::string mapData;
+// the host's stream to the client is in flight, read only by hold_stream_end below.
+extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -17469,8 +17471,9 @@ std::string TestServer::execute(const std::string& line)
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
 			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
 			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
-			// steps that end a stream; `holding` = it waits there now. {on: false} disarms (a parked stream then completes).
-			// Without `on` it only reports. Response {ok, armed, holding}. Inert unless armed.
+			// steps that end a stream; `holding` = it waits there now, `busy` = this host still counts as sending and turns
+			// a resync request away. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed, holding, busy}. Inert unless armed.
 			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load"), end = (cmd == "hold_stream_end");
 			if (req.isMember("on"))
 			{
@@ -17482,6 +17485,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
 				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
 			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
+			if (end) resp["busy"] = sendFileClient.load();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -18858,7 +18862,6 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
-					else if (auto* tl = dynamic_cast<TextList*>(s)) e["rowCount"] = (int)tl->getTexts();
 					// a text field: what it shows and whether it has the keyboard
 					else if (auto* te = dynamic_cast<TextEdit*>(s))
 					{
@@ -18867,9 +18870,10 @@ std::string TestServer::execute(const std::string& line)
 					}
 					// the row a drop-down list shows
 					else if (auto* cb = dynamic_cast<ComboBox*>(s)) e["selected"] = (Json::UInt)cb->getSelected();
-					// a list: the text of every cell, row by row
+					// a list: how many rows it has, and the text of every cell, row by row
 					else if (auto* tl = dynamic_cast<TextList*>(s))
 					{
+						e["rowCount"] = (int)tl->getTexts();
 						e["rows"] = Json::Value(Json::arrayValue);
 						for (size_t r = 0; r < tl->getTexts(); ++r)
 						{
