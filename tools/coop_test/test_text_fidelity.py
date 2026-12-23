@@ -1,5 +1,5 @@
 """test_text_fidelity.py: each player reads its own language on the SHARED cannot-reequip list, the SHARED geoscape
-alerts and a SEPARATE partner's craft window. The host stays en-US (its texts are the guards), the client runs
+alerts, a SEPARATE partner's craft window and the SEPARATE month-end economy warning. The host stays en-US (its texts are the guards), the client runs
 `language: fr` (German keeps "SKYRANGER"); lobby ports 47348 / 47349, control ports ephemeral.
 
 The SHARED boot (shared_fixture.bring_up "text_fidelity_shared"): guard:language the client's own Skyranger reads
@@ -21,6 +21,9 @@ The SEPARATE boot (session.new_campaign + geo.wait_both_ready):
                   == "MERCURE-1" and status (displayStatus) == "DESTINATION : SITE DE TERREUR-<id>" [fix];
                   guard:partnerBase HostBase, guard:partnerStatus STR_OUT, guard:hostOwn == "DESTINATION:
                   TERROR SITE-<id>", guard:clientOwn == "PATROUILLE".
+  economy_warning the client's wallet at -7123457, the host's at 900000000; the host's clock into the last day of the
+                  month: the client's one warning (craft_error_messages) starts with FR_WARNING [fix] and holds its
+                  funds; guard:hostWarnings == [].
 
 Without the fix (the geo_state craft `name` probe and this file; ONE run, exit 2): exactly the [fix] cells fail (the
 client shows the host's "Rifle", English sentence, "SKYRANGER-1", "DESTINATION: TERROR SITE-<id>"); every guard cell
@@ -32,6 +35,7 @@ and every row pass, else 2. Foreground.
 Run:  python tools/coop_test/test_text_fidelity.py
 """
 
+import calendar
 import json
 import os
 import sys
@@ -70,7 +74,10 @@ NOTE_PARTNER = "the partner's craft window reads the craft owner's language"
 HOST_OWN = "the host keeps its own language"
 EN_ROUTE_S, TOPS_S, STORES_S, SITE_S, PROBE_S = 30, 20, 30, 30, 10
 SKIP = ("hit", "game_minutes", "timed_out", "dismissed")   # the skip_ingame_time fields an EVIDENCE line keeps
-ORDER = ("guard:language", "arrival_row", "rearm_alert", "cannot_reequip", "partner_craft")
+ORDER = ("guard:language", "arrival_row", "rearm_alert", "cannot_reequip", "partner_craft", "economy_warning")
+FR_WARNING = "Les fonds "                                      # STR_ECONOMY_WARNING, OXCE/fr :422
+DEBT = 7123457                                                 # the client's debt, found again in the warning's digits
+NOTE_WARNING = "the second player's economy warning is in the host's language"
 
 
 # ===================== probes =====================
@@ -298,6 +305,42 @@ def row_partner(host, client, ev):
             ("guard:clientOwn", own_c.get("displayStatus"), FR_PATROLLING, "the client's own Skyranger renders French")]
 
 
+def row_economy_warning(host, client, ev):
+    m = (host, client)
+    for gc in m:
+        geo.drain_popups(gc)
+        gc.ok({"cmd": "set_funds", "player": "HostPlayer", "value": 900000000})
+        gc.ok({"cmd": "set_funds", "player": "ClientPlayer", "value": -DEBT})
+    t = host.ok({"cmd": "geo_state"})["time"]
+    last = calendar.monthrange(t["year"], t["month"])[1]
+    host.ok({"cmd": "set_geo_day", "day": last - 1, "hour": 23})
+
+    def keep_warning(_gc):
+        return None
+    keep_warning.keep = ["CraftErrorState"]
+
+    def warnings(gc):
+        """The open alerts that hold the client's debt (its digits, whatever the grouping)."""
+        return [x for x in gc.ok({"cmd": "craft_error_messages"})["messages"]
+                if str(DEBT) in "".join(ch for ch in x if ch.isdigit())]
+
+    def step():   # close every other popup and keep the clock running until the client's warning is open
+        for gc in m:
+            geo.drain_popups(gc, interest=keep_warning)
+            if geo.on_geoscape(gc):
+                gc.cmd({"cmd": "geo_set_speed", "idx": 3})
+        return warnings(client)
+    ok, secs = wait_until(step, 60, 0.3)
+    for gc in m:
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    got = warnings(client)
+    ev.update(waited=[ok, secs], day=host.ok({"cmd": "geo_state"})["time"]["day"], client=got)
+    if not ok:
+        miss("economy_warning", f"no warning on the client after {secs}s", m)
+    return [("clientSentence", [x[:len(FR_WARNING)] for x in got], [FR_WARNING], NOTE_WARNING),
+            ("guard:hostWarnings", warnings(host), [], "only the player in the red is warned")]
+
+
 # ===================== boots =====================
 
 
@@ -354,9 +397,11 @@ def boot_separate(results, walls):
             geo.wait_both_ready(host, client)
         except Exception as e:
             capture("separate boot: boot miss", short(e, 800), m)
-            verdict("partner_craft", [("boot", short(e), "ok", "SETUP-FAILURE")], results)
+            for rid in ("partner_craft", "economy_warning"):
+                verdict(rid, [("boot", short(e), "ok", "SETUP-FAILURE")], results)
             return
         walls["separate bring-up"] = round(time.time() - t0, 2)
+        run_row("economy_warning", lambda ev: row_economy_warning(host, client, ev), results, walls, m, cleanup=lambda: drain(m))
         run_row("partner_craft", lambda ev: row_partner(host, client, ev), results, walls, m)
     finally:
         try:

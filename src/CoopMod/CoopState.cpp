@@ -900,31 +900,17 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	}
 
-	// Client-side error
+	// The second player asked for a save: the host holds the only one
 	if (state == 123)
 	{
-
-		std::string message =
-			"Saving this file is not recommended\n"
-			"due to detected desync problems.\n\n"
-			"Are you sure you want to proceed?";
-
 		_txtTitle->setSmall();
-		_txtTitle->setText(message);
-		_btnBack->setVisible(true);
-
-		_btnBack->setText(tr("STR_NO"));
-
-		_btnBack->setX(136);
-		_btnBack->setY(150);
-		_btnBack->setWidth(80);
-		_btnBack->setHeight(20);
-
+		_txtTitle->setWordWrap(true);
 		_txtTitle->setHeight(40);
-		_txtTitle->setY(80);
+		_txtTitle->setY(_txtTitle->getY() - 20);
+		_txtTitle->setText(tr("STR_COOP_CLIENT_CANNOT_SAVE"));
 
-		_btnYes->setVisible(true);
-
+		_btnBack->setText(tr("STR_OK"));
+		_btnBack->setVisible(true);
 	}
 
 }
@@ -1595,13 +1581,6 @@ void CoopState::btnYesClick(Action *)
 			newBattle->confirmEquipCraftLock();
 		}
 		return;
-	}
-
-	if (global_state == 123)
-	{
-
-		_game->pushState(new ListSaveState(_origin));
-
 	}
 
 	if (global_state == 1234)

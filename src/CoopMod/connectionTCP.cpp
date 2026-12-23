@@ -43175,6 +43175,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		SharedEcon::applyDogfightState(_game, obj);
 	}
 
+	// the second player's globe was built anew: the host sends its set of live dogfights again
+	if (stateString == "df_request")
+	{
+		SharedEcon::resendDogfightSet(_game);
+	}
+
 	// target positions
 	if (stateString == "target_positions")
 	{

@@ -207,6 +207,8 @@ en-US:
   STR_COOP_REACTIONS_HOST_ONLY: "Only the host can change reaction fire settings"
   STR_COOP_LEVEL_CHANGE_HOST_ONLY: "Only the host can move a unit between levels"
   STR_COOP_LOCAL_LOAD_BLOCKED: "Saved games cannot be loaded during a co-op session"
+  # coop: the second player asked for a save (F5)
+  STR_COOP_CLIENT_CANNOT_SAVE: "Only the host can save the campaign. The host's save holds the progress of both players."
   # coop: battle-entry SPECTATOR
   # notice - this seat commands no unit in this battle, so the entry auto-select
   # had nothing to select. Older versions raised the same message from their own client

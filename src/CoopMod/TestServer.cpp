@@ -1203,6 +1203,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 		else if (action == "standoff") df->btnStandoffPress(&a);
 		else if (action == "disengage") df->btnDisengagePress(&a);
 		else if (action == "minimize") df->setMinimized(true);
+		else if (action == "minimizeClick") df->btnMinimizeClick(&a);
 		else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 		else resp["error"] = "unknown action: " + action;
 	}
@@ -5375,6 +5376,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["base"] = df->getCraft() && df->getCraft()->getBase()
 					? df->getCraft()->getBase()->getName() : "";
 				jd["minimized"] = df->isMinimized();
+				jd["statusText"] = df->harnessStatusText();
 				jd["ended"] = df->dogfightEnded();
 				jd["dist"] = df->harnessCurrentDist();
 				jd["targetDist"] = df->harnessTargetDist();
