@@ -1,0 +1,87 @@
+name = "oxc-coop-rooms"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# How often a waiting host asks for joiners, in milliseconds. The game takes
+# the interval from the service, so it can change without a game release.
+# Above SLOW_POLL_ABOVE_REQUESTS requests in a day the slow one is used, to
+# stay inside the free plan's 100,000 a day. The relay's requests count too.
+POLL_MS = "3000"
+SLOW_POLL_MS = "10000"
+SLOW_POLL_ABOVE_REQUESTS = "90000"
+# How often a joiner asks for the host's answer.
+JOIN_POLL_MS = "1000"
+# A room whose host has not asked for this long is gone, and so is a joiner
+# who stops asking before it has an answer.
+ROOM_ALIVE_MS = "20000"
+# A join gives its place back after this long, whatever happened to it. A
+# host that connected closes its room before that.
+JOIN_LIFE_MS = "60000"
+# How often a waiting host's last sign of life is written to storage.
+SAVE_SEEN_MS = "60000"
+MAX_ROOMS = "500"
+# The free plan's requests a day, and when to warn on Discord. The messages
+# go to the DISCORD_USAGE_WEBHOOK_URL secret, and none are sent without it.
+DAILY_REQUESTS = "100000"
+WARN_ABOVE_REQUESTS = "50000"
+WRONG_PASSWORDS_PER_MINUTE = "10"
+# The relay, for players who cannot connect directly. It shares the free
+# plan's 100,000 requests a day with the rooms, and
+# RELAY_MESSAGES_PER_REQUEST messages count as one of them.
+# Above RELAY_REQUESTS_PER_DAY it takes no new pairs, and running games go on.
+# Above RELAY_STOP_ABOVE_REQUESTS, which counts the rooms' requests too,
+# running games are ended as well, so that the room list keeps working.
+RELAY_ENABLED = "true"
+RELAY_REQUESTS_PER_DAY = "80000"
+RELAY_STOP_ABOVE_REQUESTS = "95000"
+RELAY_MESSAGES_PER_REQUEST = "20"
+# How long after the join a player can still open the relay.
+RELAY_TICKET_MS = "86400000"
+# A player who is alone this long is disconnected.
+RELAY_ALONE_MS = "60000"
+# Limits for one pair. A game sends about 1,300 messages a minute.
+RELAY_MAX_MESSAGE_BYTES = "1048576"
+RELAY_MAX_MESSAGES_PER_MINUTE = "6000"
+RELAY_MAX_BYTES_PER_MINUTE = "67108864"
+# A pair tells the room service what it used after this many messages from
+# one player. Each report is one request.
+RELAY_REPORT_EVERY_MESSAGES = "2000"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Rooms"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Rooms"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Relay"]
+
+# Posts the day before to Discord, a little after midnight UTC.
+[triggers]
+crons = ["5 0 * * *"]
+
+# Requests allowed per player IP address per minute: all calls, and those
+# that create a room or a join or open the relay.
+[[ratelimits]]
+name = "REQUEST_LIMITER"
+namespace_id = "1002"
+simple = { limit = 180, period = 60 }
+
+[[ratelimits]]
+name = "CREATE_LIMITER"
+namespace_id = "1003"
+simple = { limit = 20, period = 60 }
+
+# Stored logs stay off: they would keep every player's IP address and
+# location. Use `wrangler tail` for live logs.
+[observability]
+enabled = false
