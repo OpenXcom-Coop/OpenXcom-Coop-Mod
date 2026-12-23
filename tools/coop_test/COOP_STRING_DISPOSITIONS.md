@@ -171,6 +171,7 @@ allowed as long as its row says so.
 | STR_COOP_MISSION_OWNER | WIRED | - | Separate campaign: the "Owner: <name>" line on the UFO, mission and alien base detection windows (`UfoDetectedState`, `MissionDetectedState`, `AlienBaseState`). |
 | STR_COOP_SHARED | WIRED | - | Separate campaign: the owner name shown by STR_COOP_MISSION_OWNER for a target both players share. |
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
+| STR_COOP_NOT_YOUR_CRAFT | WIRED | - | Separate campaign: the notice a visitor gets for a click that would change the partner's craft (`SeparateEcon::refuseForeignCraftChange`; craft screen, pilots, item arrows, craft templates). |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
@@ -186,6 +187,7 @@ allowed as long as its row says so.
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
 | STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
 | STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
+| STR_COOP_DISCONNECT_QUESTION | WIRED | - | The question (`CoopState` 565, YES / NO) that Escape opens over the second player's hold (`CoopState` 68) while it waits for the host to resume the game. |
 | STR_COOP_REPAIR_FAILED_HOLD | WIRED | - | The second player's hold (`CoopState` 68) after a repair of the battle that failed; its button is STR_COOP_DISCONNECT. |
 | STR_COOP_HOST_BUILDING_BASE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host builds the first base after naming it (the custom initial base option: access lift and start facilities); {0} is the host's name. |
 

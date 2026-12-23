@@ -83,6 +83,7 @@ SackSoldierState::SackSoldierState(Base *base, size_t soldierId) : _base(base), 
 
 	std::ostringstream ss;
 	ss << _base->getSoldiers()->at(_soldierId)->getName(true) << "?";
+	_coopSoldier = _base->getSoldiers()->at(_soldierId)->getId(); // coop
 
 	_txtSoldier->setAlign(ALIGN_CENTER);
 	_txtSoldier->setText(ss.str());
