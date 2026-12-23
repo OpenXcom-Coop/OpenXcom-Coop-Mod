@@ -173,6 +173,7 @@
 #include "../Engine/RNG.h"
 #include "../Mod/RuleCraftWeapon.h"
 #include "../Basescape/CraftInfoState.h" // open_craft_info
+#include "../Geoscape/TargetInfoState.h" // open_target_info
 #include "../Mod/RuleCraft.h"
 #include "../Mod/RuleResearch.h"
 #include "../Mod/RuleEvent.h"
@@ -14845,6 +14846,93 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 {
 	connectionTCP* coop = _game->getCoopMod();
 	(void)coop;
+	if (cmd == "craft_record")
+	{
+		// TEST command - READ-ONLY: the craft {craftId, craftType} at the base named {base} (either player's) as THIS
+		// machine's world holds it. Reply {ok, name (the typed one, "" = none), skin, pilots, weapons [{type, disabled}],
+		// items {type: count}}.
+		Craft* craft = nullptr;
+		if (_game->getSavedGame())
+			for (auto* b : *_game->getSavedGame()->getBases())
+				for (auto* c : *b->getCrafts())
+					if (!craft && b->getName() == req.get("base", "").asString() && c->getId() == req.get("craftId", -1).asInt()
+						&& c->getRules()->getType() == req.get("craftType", "").asString()) craft = c;
+		if (!craft) { resp["error"] = "craft_record: craft not found"; return true; }
+		YAML::YamlRootNodeWriter w;
+		w.setAsMap();
+		craft->save(w["craft"], _game->getMod()->getScriptGlobal());
+		YAML::YamlRootNodeReader rd(w.emit(), "craft_record");
+		std::string name;
+		std::vector<int> pilots;
+		rd["craft"].tryRead("name", name);
+		rd["craft"].tryRead("pilots", pilots);
+		resp["name"] = name;
+		resp["skin"] = craft->getSkinIndex();
+		resp["pilots"] = Json::Value(Json::arrayValue);
+		for (int id : pilots) resp["pilots"].append(id);
+		resp["weapons"] = Json::Value(Json::arrayValue);
+		for (auto* cw : *craft->getWeapons())
+		{
+			Json::Value jw;
+			jw["type"] = cw ? cw->getRules()->getType() : "";
+			jw["disabled"] = cw && cw->isDisabled();
+			resp["weapons"].append(jw);
+		}
+		resp["items"] = Json::Value(Json::objectValue);
+		for (const auto& it : *craft->getItems()->getContents()) resp["items"][it.first->getType()] = it.second;
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "roster_record")
+	{
+		// TEST command - READ-ONLY: the soldiers of the base named {base} (either player's) in roster order, as THIS
+		// machine's world holds them. Reply {ok, soldiers [{id, owner, name, gender, look, lookVariant, rank, armor}]}.
+		for (auto* b : *_game->getSavedGame()->getBases())
+		{
+			if (b->getName() != req.get("base", "").asString()) continue;
+			resp["soldiers"] = Json::Value(Json::arrayValue);
+			for (auto* s : *b->getSoldiers())
+			{
+				Json::Value js;
+				js["id"] = s->getId(); js["owner"] = s->getOwnerPlayerId(); js["name"] = s->getName();
+				js["gender"] = (int)s->getGender(); js["look"] = (int)s->getLook(); js["lookVariant"] = s->getLookVariant();
+				js["rank"] = (int)s->getRank(); js["armor"] = s->getArmor()->getType();
+				resp["soldiers"].append(js);
+			}
+			resp["ok"] = true;
+			return true;
+		}
+		resp["error"] = "roster_record: base not found";
+		return true;
+	}
+	if (cmd == "target_names" || cmd == "open_target_info")
+	{
+		// TEST commands on THIS machine's mission sites ("site"), alien bases ("abase") and waypoints ("waypoint").
+		// target_names, READ-ONLY: {ok, targets [{kind, id, marker, name (the typed one, "" = none)}]}.
+		// open_target_info {kind, id}: push the REAL TargetInfoState for that target.
+		SavedGame* sg = _game->getSavedGame();
+		std::vector<std::pair<std::string, Target*>> all;
+		for (auto* t : *sg->getMissionSites()) all.push_back({ "site", t });
+		for (auto* t : *sg->getAlienBases()) all.push_back({ "abase", t });
+		for (auto* t : *sg->getWaypoints()) all.push_back({ "waypoint", t });
+		resp["targets"] = Json::Value(Json::arrayValue);
+		Target* wanted = nullptr;
+		for (const auto& entry : all)
+		{
+			Json::Value jt;
+			jt["kind"] = entry.first; jt["id"] = entry.second->getId(); jt["marker"] = entry.second->getType();
+			const std::string shown = entry.second->getName(_game->getLanguage());
+			jt["name"] = shown == entry.second->getDefaultName(_game->getLanguage()) ? "" : shown;
+			resp["targets"].append(jt);
+			if (entry.first == req.get("kind", "").asString() && entry.second->getId() == req.get("id", -1).asInt())
+				wanted = entry.second;
+		}
+		GeoscapeState* gs = findState<GeoscapeState>(_game);
+		if (cmd == "open_target_info" && (!wanted || !gs)) { resp["error"] = "open_target_info: target not found"; return true; }
+		if (cmd == "open_target_info") _game->pushState(new TargetInfoState(wanted, gs->getGlobe()));
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "craft_deassign")
 	{
 		// The Select Squad screen's de-assign buttons, through the real handlers:
