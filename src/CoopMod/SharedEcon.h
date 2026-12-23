@@ -618,6 +618,16 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier);
 /// SoldierVoiceState's local write; submits the soldier's current voice set as an absolute end-state,
 /// last-write-wins (soldier_voice).
 void submitSoldierVoice(Game* game, Soldier* soldier);
+/// As submitSoldierVoice, for the look SoldierAvatarState's OK keeps (soldier_look).
+void submitSoldierLook(Game* game, Soldier* soldier);
+
+/// SHARED, and SEPARATE (this player's own craft) - no-op otherwise; called AFTER CraftInfoState's local write; submits the
+/// craft's name (craft_rename) or skin (craft_skin) as an absolute end-state, last-write-wins.
+void submitCraftName(Game* game, Craft* craft);
+void submitCraftSkin(Game* game, Craft* craft);
+/// SHARED and SEPARATE - no-op otherwise and for the alien player of a PvP campaign; called AFTER TargetInfoState's local
+/// write; submits the name of a mission site, an alien base or a waypoint (target_rename), last-write-wins.
+void submitTargetName(Game* game, Target* target);
 
 /// SHARED and a real base only - no-op otherwise; called AFTER vanilla's local write
 /// (AllocatePsiTrainingState); submits the soldier's psi training as an absolute end-state. The host
@@ -684,6 +694,9 @@ std::vector<Soldier*> visibleSoldiers(Game* game, Base* base);
 /// True if this machine's player owns @a soldier (co-op campaign owner==localSeat;
 /// solo always true).
 bool ownsSoldier(Game* game, const Soldier* soldier);
+/// The place in @a list of the soldier after (@a forward) or before @a place that this machine's player owns; the list
+/// wraps around. Every soldier counts outside SHARED and SEPARATE.
+size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward);
 /// coop: the base-roster index of display row @a row of visibleSoldiers(@a game, @a base);
 /// @a row unchanged outside SHARED or when it is out of range.
 size_t visibleRowToRosterIndex(Game* game, Base* base, size_t row);

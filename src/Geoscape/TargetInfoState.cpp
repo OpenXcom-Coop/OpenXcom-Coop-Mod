@@ -32,6 +32,7 @@
 #include "InterceptState.h"
 #include "CraftErrorState.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/SeparateEcon.h" // coop
 #include "../Engine/Action.h"
 #include "../Battlescape/BriefingLightState.h"
@@ -198,6 +199,7 @@ void TargetInfoState::edtTitleChange(Action *action)
 	{
 		_target->setName(_edtTitle->getText());
 	}
+	SharedEcon::submitTargetName(_game, _target); // coop: the name to the other machine
 	if (action->getDetails()->key.keysym.sym == SDLK_RETURN ||
 		action->getDetails()->key.keysym.sym == SDLK_KP_ENTER)
 	{
