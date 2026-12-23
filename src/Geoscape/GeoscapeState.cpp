@@ -2010,7 +2010,8 @@ void GeoscapeState::think()
 		else
 		{
 			sharedReconcileReplicaDogfights();
-		SharedEcon::flushLostCrafts(_game, this); // coop: a replica removes a lost craft only from its own geoscape
+			SharedEcon::flushLostCrafts(_game, this); // coop: a replica removes a lost craft only from its own geoscape
+			SharedEcon::flushGoneAlienBases(_game); // coop: and an alien base that is no more
 			replicaRemoveDespawnedUfos();
 		}
 	}
@@ -4092,29 +4093,6 @@ void GeoscapeState::time1Hour()
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		std::map<Production*, productionProgress_e> toRemove;
-		// The count the host ACTUALLY materialized, NOT the raw time-based
-		// getAmountProduced(), which overshoots getAmountTotal() when a single
-		// hourly step advances _timeSpent past _amount*manufactureTime (big
-		// engineer pool, or a multi-day time jump). Production::step() caps
-		// materialization at getAmountTotal() via std::min; mirror that cap so the
-		// replica delivers the same count, never over-materializes.
-		auto materialized = [](const Production* prod)
-		{
-			int units = prod->getAmountProduced();
-			if (!prod->getInfiniteAmount())
-				units = std::min(units, prod->getAmountTotal());
-			return units;
-		};
-		// Each production's units and built crafts before this hour's step, so
-		// every unit it finishes reaches the replicas in the hour it is made.
-		std::map<Production*, std::pair<int, size_t> > before;
-		// And the soldiers it spawned (spawnedPersonType) before this step.
-		std::map<Production*, size_t> spawnedBefore;
-		// And the items a manufacture with random outputs made before this step.
-		std::map<Production*, size_t> madeBefore;
-		// coop: a SHARED replica takes each unit by prod_fx in the hour it is made (prod_done then only ends the batch);
-		// a Separate replica takes the units by prod_done below.
-		const bool prodFx = _game->getCoopMod()->isSharedCampaign();
 		{
 			// Separate: unit costs, the money check and sale proceeds belong to
 			// the base owner's wallet, not to the host seat's.
@@ -4122,45 +4100,19 @@ void GeoscapeState::time1Hour()
 				SeparateEcon::baseWalletOwner(_game, xbase));
 			for (auto* prod : xbase->getProductions())
 			{
-				before[prod] = std::make_pair(materialized(prod), prod->getCoopBuiltCraftIds().size());
-				spawnedBefore[prod] = prod->getCoopSpawnedSoldierIds().size();
-				madeBefore[prod] = prod->getCoopMadeItems().size();
-				const Json::Value fxMark = prodFx ? SharedEcon::productionFxMark(_game, xbase) : Json::Value(Json::nullValue); // coop: the base before this production's hour
+				const Json::Value fxMark = SharedEcon::productionFxMark(_game, xbase); // coop: the base before this production's hour
 				toRemove[prod] = prod->step(xbase, _game->getSavedGame(), _game->getMod(), _game->getLanguage());
-				if (prodFx)
-					SharedEcon::hostProductionFx(_game, xbase, prod->getRules()->getName(), fxMark); // coop: each unit reaches the replica in the hour it is made
+				SharedEcon::hostProductionFx(_game, xbase, prod->getRules()->getName(), fxMark); // coop: each unit reaches the replica in the hour it is made
 			}
 		}
 		for (const auto& pair : toRemove)
 		{
-			// Mirror the units this step made to SHARED and Separate
-			// replicas (and the finished batch, before the Production object is
-			// destroyed): a craft or item unit appears there in the same hour as
-			// on the host, docked, stored or shipped as the host put it.
-			const int units = materialized(pair.first) - before[pair.first].first;
-			const std::vector<int>& built = pair.first->getCoopBuiltCraftIds();
-			const std::vector<int> newCrafts(built.begin() + std::min(before[pair.first].second, built.size()), built.end());
-			// The soldiers this step spawned: in Separate they belong to the
-			// base owner, and the replicas get the host's soldiers.
-			const std::vector<int>& spawnedIds = pair.first->getCoopSpawnedSoldierIds();
-			const std::vector<Soldier*> spawned = SeparateEcon::spawnedSoldiers(_game, xbase,
-				std::vector<int>(spawnedIds.begin() + std::min(spawnedBefore[pair.first], spawnedIds.size()), spawnedIds.end()));
-			const auto& allMade = pair.first->getCoopMadeItems();
-			const std::vector<std::pair<std::string, int> > made(allMade.begin() + std::min(madeBefore[pair.first], allMade.size()), allMade.end());
 			if (pair.second > PROGRESS_NOT_COMPLETE)
 			{
 				if (SeparateEcon::showBaseNotification(_game, xbase))
 					popup(new ProductionCompleteState(xbase, tr(pair.first->getRules()->getName()), this, pair.second, pair.first));
-				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
-					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, true, spawned, made);
+				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase), pair.first->getRules()->getName(), pair.second); // coop
 				xbase->removeProduction(pair.first);
-			}
-			else if (units > 0 && !prodFx)
-			{
-				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
-					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, false, spawned, made);
 			}
 		}
 
@@ -4720,6 +4672,7 @@ void GeoscapeState::time1Day()
 	}
 
 	// check and remove disabled projects from ongoing research
+	const Json::Value projectsBefore = SharedEcon::projectsMark(_game); // coop
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		SeparateResearchScope researchScope(saveGame, xbase->getOwnerPlayerName());
@@ -4736,6 +4689,7 @@ void GeoscapeState::time1Day()
 			xbase->removeResearch(proj);
 		}
 	}
+	SharedEcon::hostProjectsRemoved(_game, projectsBefore); // coop
 
 	// check and interrupt alien missions if necessary (based on discovered research)
 	for (auto* am : saveGame->getAlienMissions())
@@ -4757,6 +4711,7 @@ void GeoscapeState::time1Day()
 	}
 
 	// check and self-destruct alien bases if necessary (based on discovered research)
+	const Json::Value alienBasesBefore = SharedEcon::alienBaseMark(_game); // coop
 	auto abIt = saveGame->getAlienBases()->begin();
 	while (abIt != saveGame->getAlienBases()->end())
 	{
@@ -4786,6 +4741,8 @@ void GeoscapeState::time1Day()
 			++abIt;
 		}
 	}
+
+	SharedEcon::hostAlienBasesChanged(_game, alienBasesBefore); // coop
 
 	// handle regional and country points for alien bases
 	// coop
@@ -5146,6 +5103,8 @@ void GeoscapeState::time1MonthCoop()
 			sg->getExpenditures().back() = _game->getCoopMod()->sharedMonthlyExpenditure;
 		if (!sg->getResearchScores().empty())
 			sg->getResearchScores().back() = _game->getCoopMod()->sharedMonthlyResearchScore;
+		if (sg->getResearchScores().size() >= 2) // the month the host just ended, its story arcs counted
+			sg->getResearchScores()[sg->getResearchScores().size() - 2] = _game->getCoopMod()->sharedMonthlyResearchScoreEnded;
 		_game->getCoopMod()->separateMonthlyPlayerFunds = Json::Value();
 		_game->getCoopMod()->separateMonthlyPlayerCosts = Json::Value();
 		_game->getCoopMod()->separateMonthlyPending = false;
@@ -6763,6 +6722,10 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 			// This is an overkill, since we may not lose any hangar/craft, but doing it properly requires tons of changes
 			_game->getSavedGame()->stopHuntingXcomCrafts(base);
 
+			// coop: the hangars' craft, also at a base this machine has never shown, and what the base holds now
+			if (_game->getCoopMod()->getCoopStatic()) base->assignCraftsToHangars();
+			const Json::Value baseBefore = SharedEcon::baseDamageMark(_game, base);
+
 			// This can either damage facilities (=replace them with some other facilities); or also destroy facilities
 			base->damageFacilities(ufo);
 
@@ -6773,14 +6736,9 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 			// (Separate: the base owner; a client owner's replica shows it from base_damaged)
 			if (SeparateEcon::showBaseNotification(_game, base))
 				popup(new BaseDestroyedState(base, ufo, true, true));
-			// The damage roll is host-only RNG. Send the absolute resulting layout so
-			// Shared and Separate replicas cannot retain facilities the host just lost.
-			// One broadcast per mode: SharedEcon's also fires in Separate, which made
-			// the replica apply the layout and show the dialog twice.
-			if (_game->getCoopMod()->isSeparateCampaign())
-				SeparateEcon::hostBaseDamaged(_game, base, ufo);
-			else
-				SharedEcon::hostBaseDamaged(_game, base, ufo);
+			// The damage roll is host-only RNG. Send the absolute resulting layout, and what went
+			// with the facilities, so that no Shared or Separate replica keeps what the host just lost.
+			SharedEcon::hostBaseDamaged(_game, base, ufo, baseBefore);
 		}
 
 		// continue mayhem?
@@ -7040,15 +6998,16 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	}
 	auto missionRuns = [&](const std::string& name)
 	{
-		return playerFactionScripts
-			? save->getSeparateCampaign().getMissionRuns(missionOwner, name)
-			: strategy.getMissionsRun(name);
+		// A run is written to one place only: its owner's profile, or here when it belongs to every player. The limits
+		// count both, whoever's month it is.
+		return strategy.getMissionsRun(name) + (playerFactionScripts
+			? save->getSeparateCampaign().getMissionRuns(missionOwner, name) : 0);
 	};
 	auto missionMarkers = [&](const std::string& name)
 	{
-		return playerFactionScripts
-			? save->getSeparateCampaign().getMissionMarkerCount(missionOwner, name)
-			: save->getLastId(name);
+		// Every site and alien base that got this marker, but for those of another player's own missions.
+		return save->getLastId(name) - (playerFactionScripts
+			? save->getSeparateCampaign().getOtherPlayersMissionMarkers(missionOwner, name) : 0);
 	};
 	auto itemObtained = [&](const std::string& type)
 	{
@@ -7085,9 +7044,9 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	};
 	auto eventGenerated = [&](const std::string& name)
 	{
-		return playerFactionScripts
-			? save->getSeparateCampaign().wasEventGenerated(missionOwner, name)
-			: save->wasEventGenerated(name);
+		// the common events and the player's own
+		return save->wasEventGenerated(name) || (playerFactionScripts
+			&& save->getSeparateCampaign().wasEventGenerated(missionOwner, name));
 	};
 	std::vector<RuleMissionScript*> availableMissions;
 	std::unordered_map<int, bool> conditions;
@@ -7257,6 +7216,18 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
 			&& SeparateEcon::showsHostNotices(_game);
 
+		// coop: whose research an arc's topics go to. Factions and private research have their own arcs per player, so the
+		// topics are the owner's of this pass. The month-zero pass seeds both players' research from the first base.
+		Base* arcBase = save->getBases()->empty() ? nullptr : save->getBases()->front();
+		if (playerFactionScripts || (!missionOwner.empty() && save->usesSeparatePrivateResearch() && save->getMonthsPassed() > 0))
+			for (Base* base : *save->getBases())
+				if (base && base->isOwnedByPlayer(missionOwner))
+				{
+					arcBase = base;
+					break;
+				}
+		std::vector<std::string> arcTopics; // coop: what this pass grants, in order
+
 		// start processing command array
 		for (auto* arcCommand : relevantArcScripts)
 		{
@@ -7286,20 +7257,14 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 					}
 				}
 			}
-			Base* hq = save->getBases()->front();
-			if (playerFactionScripts)
-				for (Base* base : *save->getBases())
-					if (base && base->isOwnedByPlayer(missionOwner))
-					{
-						hq = base;
-						break;
-					}
+			Base* hq = arcBase;
 			bool canAddOneMore = arcCommand->getMaxArcs() == -1 || arcCommand->getMaxArcs() > arcsEnabled;
 			if (canAddOneMore && !disabledSeqArcs.empty())
 			{
 				auto* ruleResearchSeq = mod->getResearch(disabledSeqArcs.front(), true); // take first
 				save->addFinishedResearch(ruleResearchSeq, mod, hq, true);
 				SharedEcon::noteGrantArticle(_game, ruleResearchSeq); // coop: the article vanilla opens below
+				if (ruleResearchSeq) arcTopics.push_back(ruleResearchSeq->getName());
 				++arcsEnabled;
 				if (ruleResearchSeq)
 				{
@@ -7322,6 +7287,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 				auto* ruleResearchRng = mod->getResearch(disabledRngArcs.choose(), true); // take random
 				save->addFinishedResearch(ruleResearchRng, mod, hq, true);
 				SharedEcon::noteGrantArticle(_game, ruleResearchRng); // coop: the article vanilla opens below
+				if (ruleResearchRng) arcTopics.push_back(ruleResearchRng->getName());
 				++arcsEnabled; // for good measure :)
 				if (ruleResearchRng)
 				{
@@ -7340,6 +7306,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			}
 		}
 		SharedEcon::hostResearchGrant(_game, h17cArcMark, "arc", false); // coop: no score - the monthly roll carries the ended month
+		if (h17cArcMark.isNull() && save->getMonthsPassed() > 0) SharedEcon::hostArcResearch(_game, arcBase, missionOwner, arcTopics);
 	}
 
 	// well, here it is, ladies and gents, the nuts and bolts behind the geoscape mission scheduling.
@@ -7815,6 +7782,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	}
 
 	// Alien base upgrades happen only AFTER the first game month
+	const Json::Value alienBasesBefore = SharedEcon::alienBaseMark(_game); // coop
 	if (isNewMonth && month > 0)
 	{
 		for (auto* alienBase : *save->getAlienBases())
@@ -7882,6 +7850,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			}
 		}
 	}
+	SharedEcon::hostAlienBasesChanged(_game, alienBasesBefore); // coop
 }
 
 /**
@@ -8293,8 +8262,6 @@ bool GeoscapeState::processCommand(RuleMissionScript *command, const std::string
 	if (!ownerPlayerName.empty() && save->getSeparateCampaign().haveDifferentFactions())
 	{
 		save->getSeparateCampaign().addMissionRun(ownerPlayerName, command->getVarName());
-		save->getSeparateCampaign().addMissionMarker(
-			ownerPlayerName, command->getMissionMarkerName());
 	}
 	else
 	{

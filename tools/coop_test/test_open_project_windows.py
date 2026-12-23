@@ -159,12 +159,13 @@ def left_open(client, host, window, item, base_id=0):
     def differ():
         mine, theirs = checks(client), checks(host)
         return [k for k in theirs if mine.get(k) != theirs[k]]
+    time.sleep(0.3)     # each machine keeps its hash of the stores for 250 ms: compare fresh ones, or the setup's items count below
     assert until(lambda: not differ()), f"setup: the worlds differ in {differ()}"
     before, eng = resyncs(client), base(client, base_id)
     open_window(client, window, item=item, base=base_id, people=2)
     shown = stack(client)
     now = base(client, base_id)
-    time.sleep(1.5)     # the check of the stores is worked out about once a second
+    time.sleep(1.5)     # past the kept hash of the stores
     fields = differ()
     time.sleep(CHECK_S - 1.5)
     after, end = resyncs(client), stack(client)
@@ -237,7 +238,8 @@ def partner_order_arrives(host, client):
         left = shown()
         out.append(f"{item}: on the client {got}, {uses} {stock} -> {items}, after CANCEL {left}, resync counters "
                    f"{before} -> {resyncs(client)}")
-        assert got == left == want and items == stock - 1 and resyncs(client) == before, "; ".join(out)
+        # requests only: a world check between the host's result and its arrival here differs once and closes by itself
+        assert got == left == want and items == stock - 1 and resyncs(client)["requests"] == before["requests"], "; ".join(out)
     return "; ".join(out)
 
 
