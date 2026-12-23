@@ -19112,15 +19112,22 @@ std::string TestServer::execute(const std::string& line)
 					int p = probeEphemeralPort(visibility == 0 ? SOCK_STREAM : SOCK_DGRAM);
 					if (p > 0) hmPort = std::to_string(p);
 				}
-				hm->testHostWithFields(visibility,
-									   req.get("server", "").asString(),
-									   hmPort,
-									   req.get("password", "").asString());
-				if (!hmPort.empty())
+				if (hmPort == "0" && visibility != 3)
 				{
-					resp["port"] = hmPort;
+					resp["error"] = "the system gave no free port to host on";
 				}
-				resp["ok"] = true;
+				else
+				{
+					hm->testHostWithFields(visibility,
+										   req.get("server", "").asString(),
+										   hmPort,
+										   req.get("password", "").asString());
+					if (!hmPort.empty())
+					{
+						resp["port"] = hmPort;
+					}
+					resp["ok"] = true;
+				}
 			}
 		}
 		else if (cmd == "host_menu_state")

@@ -128,6 +128,8 @@ def test_skirmish_full_flow():
         # 3. BOTH machines show the popup, and it is ON TOP of the lobby
         host.wait_for("host popup", lambda: session.has_state(host, "Profile"))
         client.wait_for("client popup", lambda: session.has_state(client, "Profile"))
+        # the client's lobby goes under its popup with the host's next message, which takes a moment on a busy machine
+        client.wait_for("client lobby", lambda: session.has_state(client, "LobbyMenu"), timeout=10)
 
         assert top_state(host) == "Profile", \
             f"host: join popup must be the top state, stack={states(host)}"
