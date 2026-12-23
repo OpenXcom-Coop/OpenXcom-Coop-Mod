@@ -18,9 +18,11 @@
 #include "connection_lan_discovery.h"
 #include "rendezvous_config.h"
 #include "room_service_client.h"
+#include "../../Engine/CrossPlatform.h"
 #include "../../Engine/Logger.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
+#include "../CoopJson.h"
 // handleUdpRemotePeerLost() below needs
 // coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
 // gate - the same reason connectionTCP.cpp includes this header directly.
@@ -203,7 +205,7 @@ void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback 
 
 static bool readKeyFile(const std::string& path, unsigned char* out, size_t n)
 {
-    std::ifstream f(path.c_str(), std::ios::binary);
+    std::ifstream f = CrossPlatform::openInput(path);
     if (!f)
         return false;
     f.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));
@@ -803,12 +805,8 @@ void handleUdpRemotePeerLost()
         std::string queuedMsg;
         while (g_rxQ.pop(queuedMsg))
         {
-            Json::CharReaderBuilder rb;
-            std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
             Json::Value queuedObj;
-            std::string errs;
-            if (reader->parse(queuedMsg.data(), queuedMsg.data() + queuedMsg.size(), &queuedObj, &errs)
-                && queuedObj.get("state", "").asString() == "battle_leave")
+            if (coopReadObject(queuedMsg, queuedObj) && queuedObj["state"] == "battle_leave")
                 coopBattleAuthority().peerLeftByChoice = true;
         }
     }

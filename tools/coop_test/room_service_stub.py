@@ -224,6 +224,8 @@ class RoomServiceStub:
         # the relay: relay_full = its share of the day is used up; relay_log = dicts with t, pair, side, ev
         # ("open", "refused", "message" with size, "close" with reason)
         self.relay_full, self.relay_log, self.relayed, self._pairs = False, [], 0, {}
+        # the calls (or "relay") that are answered with 300 open brackets, which is more than a JSON reader takes
+        self.garbled = set()
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -234,7 +236,7 @@ class RoomServiceStub:
                 pass
 
             def reply(self, status, body):
-                raw = json.dumps(body).encode()
+                raw = b"[" * 300 if self.path[4:] in stub.garbled else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -399,7 +401,7 @@ class RoomServiceStub:
                 return handler.reply(426, {"error": "websocket_only"})
             if not pair:
                 return handler.reply(403, {"error": "bad_ticket"})
-            if self.relay_full and not partner:
+            if (self.relay_full or "relay" in self.garbled) and not partner:
                 note("refused")
                 return handler.reply(503, {"error": "relay_full"})
             accept = base64.b64encode(hashlib.sha1((handler.headers["Sec-WebSocket-Key"]

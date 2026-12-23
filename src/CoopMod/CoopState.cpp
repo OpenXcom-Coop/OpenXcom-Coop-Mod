@@ -161,7 +161,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
 	}
-	else if (state == COOP_DLG_VOTE_COOLDOWN)
+	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
 	{
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
@@ -319,6 +319,19 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	if (state == COOP_DLG_XCOM_RETREATED)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setAlign(ALIGN_CENTER);
+		_txtTitle->setText(tr("STR_COOP_XCOM_HAS_LEFT"));
+
+		_btnBack->setText(tr("STR_OK"));
+		_btnBack->setX(110);
+		_btnBack->setY(105);
+		_btnBack->setVisible(true);
+	}
+
 	// Quarantined coop battle-entry/battle-resume choreography: every stub site pushes this
 	// instead of starting/resuming a coop battle. OK falls through to the default
 	// _game->popState() in previous(), so the caller's own return (to geoscape or
@@ -444,7 +457,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// the host identity is locked to the save
-	if (state == 66)
+	if (state == COOP_DLG_HOST_NOT_OWNER)
 	{
 		std::string owner = "its creator";
 		if (_game->getSavedGame() && !_game->getSavedGame()->getCoopPlayers().empty())
@@ -762,8 +775,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
 		_btnBack->setVisible(true);
 
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
+		// disconnect: the lobby keeps the sides
 		_game->getCoopMod()->disconnectTCP();
 	}
 
@@ -855,6 +867,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 		std::string message =
 			"Kick this player?";
+		_kickedClient = connectionTCP::session.clientsAttached;
 
 		_txtTitle->setSmall();
 		_txtTitle->setText(message);
@@ -900,31 +913,17 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	}
 
-	// Client-side error
+	// The second player asked for a save: the host holds the only one
 	if (state == 123)
 	{
-
-		std::string message =
-			"Saving this file is not recommended\n"
-			"due to detected desync problems.\n\n"
-			"Are you sure you want to proceed?";
-
 		_txtTitle->setSmall();
-		_txtTitle->setText(message);
-		_btnBack->setVisible(true);
-
-		_btnBack->setText(tr("STR_NO"));
-
-		_btnBack->setX(136);
-		_btnBack->setY(150);
-		_btnBack->setWidth(80);
-		_btnBack->setHeight(20);
-
+		_txtTitle->setWordWrap(true);
 		_txtTitle->setHeight(40);
-		_txtTitle->setY(80);
+		_txtTitle->setY(_txtTitle->getY() - 20);
+		_txtTitle->setText(tr("STR_COOP_CLIENT_CANNOT_SAVE"));
 
-		_btnYes->setVisible(true);
-
+		_btnBack->setText(tr("STR_OK"));
+		_btnBack->setVisible(true);
 	}
 
 }
@@ -1174,6 +1173,20 @@ std::string CoopState::getAbandonText() const
 bool CoopState::isAbandonVisible() const
 {
 	return _btnAbandon && _btnAbandon->getVisible();
+}
+
+/**
+ * The host has no RESUME after a failed repair, so nothing releases this hold any more: the words of the wait would be
+ * wrong. The button sits inside the hold's small window, below the two lines.
+ */
+void CoopState::showRepairFailed()
+{
+	_holdGaveUp = true; // the give-up of a silent hold has nothing left to offer
+	_txtTitle->setText(tr("STR_COOP_REPAIR_FAILED_HOLD"));
+	_txtTitle->setY(_window->getY() + 8);
+	_btnBack->setText(tr("STR_COOP_DISCONNECT"));
+	_btnBack->setY(_window->getY() + 31);
+	_btnBack->setVisible(true);
 }
 
 void CoopState::think()
@@ -1597,13 +1610,6 @@ void CoopState::btnYesClick(Action *)
 		return;
 	}
 
-	if (global_state == 123)
-	{
-
-		_game->pushState(new ListSaveState(_origin));
-
-	}
-
 	if (global_state == 1234)
 	{
 
@@ -1616,10 +1622,14 @@ void CoopState::btnYesClick(Action *)
 	if (global_state == 12345)
 	{
 
-		Json::Value root;
-		root["state"] = "kick_player";
+		// The player may have left while the question was open, and another one may have come.
+		if (connectionTCP::session.clientInLobby && connectionTCP::session.clientsAttached == _kickedClient)
+		{
+			Json::Value root;
+			root["state"] = "kick_player";
 
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+		}
 
 		_game->popState();
 

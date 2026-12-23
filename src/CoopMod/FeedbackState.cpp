@@ -39,6 +39,7 @@
 #include "../Mod/Mod.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
+#include "CoopReport.h"
 #include "CoopTextArea.h"
 
 namespace OpenXcom
@@ -1130,12 +1131,23 @@ void FeedbackState::clearConfirmed()
 	refreshLines();
 }
 
+/**
+ * Saves the draft as the form closes. A draft that cannot be written stays in memory until the game closes, and the
+ * corner notice tells the player. While a send runs nothing is written and nothing is wrong.
+ */
+void FeedbackState::saveOnClose()
+{
+	if (CoopFeedback::saveDraft(_kind) || CoopFeedback::isSending(_kind))
+		return;
+	CoopReport::showFeedbackNotice(_game, _kind == CoopFeedback::Kind::Bug ? 0 : 1, tr("STR_COOP_FEEDBACK_NOT_SAVED"), true);
+}
+
 void FeedbackState::btnCloseClick(Action *)
 {
 	if (_closing)
 		return;
 	_closing = true;
-	CoopFeedback::saveDraft(_kind);
+	saveOnClose();
 	_game->popState();
 }
 
@@ -1148,7 +1160,7 @@ void FeedbackState::returnToGame()
 	if (_closing || _game->getStates().empty() || _game->getStates().back() != this)
 		return;
 	_closing = true;
-	CoopFeedback::saveDraft(_kind);
+	saveOnClose();
 	_game->popState();
 	if (!_game->getStates().empty() && dynamic_cast<PauseState *>(_game->getStates().back()) != nullptr)
 		_game->popState();

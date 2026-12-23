@@ -488,9 +488,10 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   reliable resend on a membership change).
 - Dogfights (shared JOINT): `dogfight_state` (per-open-fight introspection on each
   machine: `craftId/ufoId/currentDist/targetDist/mode/ufoIsAttacking/minimized/
-  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount`, plus the
-  machine's membership `epoch`), `dogfight_action` (drive a fight's stance / weapon
-  toggle / minimize / disengage; targets a specific `(craft_id,ufo_id)` fight or
+  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount/statusText`,
+  plus the machine's membership `epoch`), `dogfight_action` (drive a fight's stance /
+  weapon toggle / minimize / disengage, `minimizeClick` = the minimise button of the
+  second player's window; targets a specific `(craft_id,ufo_id)` fight or
   the first live one), `spawn_ufo`, `set_ufo_damage`, `set_ufo_hunt` (make a UFO an
   HK hunting a craft), `assign_crew` (seat a soldier on a craft, call on both), and
   `award_dogfight_xp` (HOST-only: award deterministic dogfight XP to a live fight's
@@ -534,6 +535,11 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   game mode - both XCOM = PVE (1), client Alien = PVP (2), host Alien = PVP2 (3),
   both Alien = PVE2 (4); the reply carries the resulting `gamemode`, and which
   row holds which player is not fixed, so check it rather than assuming).
+  `lobby_row_click` is a real click on the row of player `name`: `left` changes the
+  side, `right` asks "Kick this player?".
+- Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
+  sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
+  (`Stranger`) and a server that answers with garbage (`Answerer`).
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`

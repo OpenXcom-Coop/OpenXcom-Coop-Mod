@@ -115,7 +115,9 @@ namespace
 
         for (const std::string& path : paths)
         {
-            std::ifstream f(path.c_str(), std::ios::binary);
+            std::ifstream f = CrossPlatform::openInput(path);
+            if (!f) // a path from the environment is in the system's own encoding, not UTF-8
+                f.open(path.c_str(), std::ios::binary);
             if (!f)
                 continue;
 

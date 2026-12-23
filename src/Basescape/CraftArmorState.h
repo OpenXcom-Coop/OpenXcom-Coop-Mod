@@ -49,8 +49,10 @@ private:
 	TextList *_lstSoldiers;
 
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	size_t _craft, _savedScrollPosition;
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopCraftGone(_base, _coopCraft, _craft); } // coop
+	mutable size_t _craft; // coop: follows the craft when an earlier one leaves the base
+	std::pair<std::string, int> _coopCraft; // coop: the type and number of this screen's craft
+	size_t _savedScrollPosition;
 	std::vector<Soldier *> _origSoldierOrder;
 	/// Playtest: soldiers this player may SEE (SHARED: own only), non-destructive copy.
 	std::vector<Soldier *> _viewSoldiers;
@@ -65,6 +67,8 @@ private:
 public:
 	/// Creates the Craft Armor state.
 	CraftArmorState(Base *base, size_t craft);
+	/// Test automation: the place in the base's craft list of the craft this screen works on.
+	size_t harnessCraftIndex() const { return _craft; }
 	/// Test automation: soldier ids the crew-armor screen displays (own-only in SHARED).
 	std::vector<int> harnessDisplayedSoldierIds() const;
 	/// Test automation: picks sort option @a index through the real handler.

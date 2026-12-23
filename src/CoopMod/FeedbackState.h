@@ -102,6 +102,8 @@ public:
 	void showMessage(const std::string &text);
 	/// RETURN TO GAME on the send dialog (already closed): closes the form and a pause menu right under it.
 	void returnToGame();
+	/// Saves the draft as the form closes; a corner notice says so when it cannot be written.
+	void saveOnClose();
 	/// One of the form's own dialogs is now over it: the hint line is blank until the form is on top again.
 	void dialogOpened();
 

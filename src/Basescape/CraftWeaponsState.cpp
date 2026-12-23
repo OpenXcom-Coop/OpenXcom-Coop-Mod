@@ -52,6 +52,8 @@ namespace OpenXcom
  */
 CraftWeaponsState::CraftWeaponsState(Base *base, size_t craft, size_t weapon) : _base(base), _craft(base->getCrafts()->at(craft)), _weapon(weapon)
 {
+	_coopCraft = _craft->getUniqueId();
+
 	_screen = false;
 
 	// Create objects

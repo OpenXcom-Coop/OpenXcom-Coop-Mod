@@ -678,7 +678,7 @@ void TestServer::ioThread(int port)
 	{
 		const std::string finalPath = portFilePath;
 		const std::string tmpPath = finalPath + ".tmp";
-		std::ofstream pf(tmpPath.c_str(), std::ios::out | std::ios::trunc);
+		std::ofstream pf = CrossPlatform::openOutput(tmpPath, std::ios::out | std::ios::trunc);
 		pubOpenStamp = portFileStampNow();
 		if (pf)
 		{
@@ -694,7 +694,11 @@ void TestServer::ioThread(int port)
 			pubCloseFail = pf.fail();
 			pubCloseBad = pf.bad();
 			pubCloseStamp = portFileStampNow();
+#ifdef _WIN32
+			pubRenameRc = CrossPlatform::moveFile(tmpPath, finalPath) ? 0 : -1; // any letter in the path
+#else
 			pubRenameRc = std::rename(tmpPath.c_str(), finalPath.c_str());
+#endif
 			pubRenameErrno = errno;
 			pubRenameNativeError = portFileNativeError(pubRenameRc);
 			pubRenameStamp = portFileStampNow();
@@ -1203,6 +1207,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 		else if (action == "standoff") df->btnStandoffPress(&a);
 		else if (action == "disengage") df->btnDisengagePress(&a);
 		else if (action == "minimize") df->setMinimized(true);
+		else if (action == "minimizeClick") df->btnMinimizeClick(&a);
 		else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 		else resp["error"] = "unknown action: " + action;
 	}
@@ -2630,6 +2635,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		// coop (TEST-ONLY, HOST): one-shot - the next automatic repair offer expects a wrong copy hash. {ok, armed}.
 		coopTestResyncReadyMismatchArm();
 		resp["armed"] = true;
+		resp["ok"] = true;
+	}
+	else if (cmd == "battle_ev_drop_next")
+	{
+		// coop (TEST-ONLY, the second player): {count: n} - the next n battle events that arrive are lost.
+		coopTestDropNextBattleEvsArm(req.get("count", 1).asInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "stall_main")
+	{
+		// coop (TEST-ONLY): {ms: n} - this game stops for n ms, its network thread does not.
+		coopTestStallMainArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else
@@ -4800,8 +4817,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				++removed;
 			}
 			target->cleanupDefenses(true);
-			SharedEcon::hostBaseDamaged(_game, target, nullptr);
-			SeparateEcon::hostBaseDamaged(_game, target, nullptr);
+			SharedEcon::hostBaseDamaged(_game, target, nullptr, Json::Value());
 			resp["removed"] = removed;
 			resp["facilities"] = (int)facs->size();
 			resp["ok"] = true;
@@ -4876,6 +4892,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				j["coopId"] = ab->_coop_alienbase_id; // coop: read-only probe fields
 				j["coop"] = ab->_coop;
 				j["race"] = ab->getAlienRace();
+				j["deployment"] = ab->getDeployment()->getType();
+				j["startMonth"] = ab->getStartMonth();
 				j["inBattlescape"] = ab->isInBattlescape();
 				arr.append(j);
 			}
@@ -5376,6 +5394,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["base"] = df->getCraft() && df->getCraft()->getBase()
 					? df->getCraft()->getBase()->getName() : "";
 				jd["minimized"] = df->isMinimized();
+				jd["statusText"] = df->harnessStatusText();
 				jd["ended"] = df->dogfightEnded();
 				jd["dist"] = df->harnessCurrentDist();
 				jd["targetDist"] = df->harnessTargetDist();
@@ -9001,6 +9020,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
+	if (executeTopScreen(cmd, req, resp))
+		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
 	if (executeBattleEvents(cmd, req, resp))
@@ -9915,11 +9936,20 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		}
 		else
 		{
+			// `payload` / `delta` (objects, sent as they are) stand in for a host that sends wrong values; `count`
+			// repeats the ev.
 			const std::string kind = req.get("kind", "spot").asString();
-			Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
-			if (req.isMember("unit"))
-				ev["payload"]["unit"] = req["unit"].asInt();
-			CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			for (int n = req.get("count", 1).asInt(); n > 0; --n)
+			{
+				Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
+				if (req.isMember("payload"))
+					ev["payload"] = req["payload"];
+				if (req.isMember("delta"))
+					ev["delta"] = req["delta"];
+				if (req.isMember("unit"))
+					ev["payload"]["unit"] = req["unit"].asInt();
+				CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			}
 			resp["ok"] = true;
 			resp["seq"] = CoopEmit::lastSeqEmitted(); // the seq sendEv() just minted
 		}
@@ -13956,6 +13986,62 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 }
 
 /**
+ * Generic hooks for the top screen. Same C1061 reason as the dispatchers above.
+ *  top_lists      read-only: {state, lists: [{visible, rows: [[cell text]]}]} of every TextList of the top screen, in the
+ *                 order they were added to it.
+ *  set_text_edit  {nth, text}: puts the text into the nth VISIBLE TextEdit of the top screen, as typing it would.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "top_lists" && cmd != "set_text_edit")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	resp["state"] = top ? typeid(*top).name() : "none";
+	Json::Value lists(Json::arrayValue);
+	TextEdit* edit = nullptr;
+	int nth = req.get("nth", 0).asInt();
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			if (TextList* list = dynamic_cast<TextList*>(surface))
+			{
+				Json::Value one(Json::objectValue), rows(Json::arrayValue);
+				for (size_t r = 0; r < list->getTexts(); ++r)
+				{
+					Json::Value cells(Json::arrayValue);
+					for (size_t c = 0; c < list->getCellCount(r); ++c)
+						cells.append(list->getCellText(r, c));
+					rows.append(cells);
+				}
+				one["visible"] = list->getVisible();
+				one["rows"] = rows;
+				lists.append(one);
+			}
+			TextEdit* field = dynamic_cast<TextEdit*>(surface);
+			if (field && field->getVisible() && nth-- == 0)
+				edit = field;
+		}
+	}
+	if (cmd == "top_lists")
+	{
+		resp["lists"] = lists;
+	}
+	else if (!edit)
+	{
+		resp["error"] = "set_text_edit: the top screen has no such text field";
+		return true;
+	}
+	else
+	{
+		edit->setText(req.get("text", "").asString());
+	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * battle_script_values, read-only: the battle values that only mod scripts change during a battle, as this machine holds
  * them. Same C1061 reason as the dispatchers above.
  *  units  id -> stats (the 12 maximum stats in UnitStats field order), moveType, moveCost (base, fly, climb, normal, each
@@ -14737,6 +14823,8 @@ bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeHostResults21(cmd, req, resp))
+		return true;
 	if (cmd != "remove_mission_site")
 		return false;
 	SavedGame* sg = _game->getSavedGame();
@@ -14757,6 +14845,67 @@ bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::V
 		}
 	}
 	resp["error"] = "no mission site id";
+	return true;
+}
+
+/**
+ * Results the host works out alone. lose_craft (host) removes the craft {base, craft_id, craft_type} of a campaign and
+ * reports the loss to the other player, as the geoscape step does for a craft that was shot down (an empty craft: nobody
+ * escapes or dies). lost_crafts (any machine) reads how many such results wait for the geoscape. send_to_alien_base
+ * (host) puts that craft on its way to the alien base with the co-op id {coopId}, from {lon, lat}.
+ * Same C1061 reason as the dispatchers above. executeHostAliensBattle19 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostResults21(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "lost_crafts")
+	{
+		resp["pending"] = SharedEcon::pendingLostCrafts();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "lose_craft" && cmd != "send_to_alien_base")
+		return false;
+	SavedGame* sg = _game->getSavedGame();
+	Base* base = nullptr;
+	Craft* craft = nullptr;
+	if (sg)
+		for (Base* b : *sg->getBases())
+			if (b->getName() == req.get("base", "").asString())
+				for (Craft* c : *b->getCrafts())
+					if (c->getId() == req.get("craft_id", -1).asInt()
+						&& c->getRules()->getType() == req.get("craft_type", "").asString())
+					{
+						base = b;
+						craft = c;
+					}
+	if (!craft)
+	{
+		resp["error"] = "no such craft";
+		return true;
+	}
+	if (cmd == "lose_craft")
+	{
+		const Json::Value mark = SharedEcon::craftLostMark(_game, base, craft);
+		sg->stopHuntingXcomCraft(craft);
+		base->removeCraft(craft, false);
+		SharedEcon::hostCraftLost(_game, base, craft, mark);
+		delete craft;
+		resp["ok"] = true;
+		return true;
+	}
+	for (AlienBase* ab : *sg->getAlienBases())
+		if (ab->_coop_alienbase_id == req.get("coopId", 0).asInt())
+		{
+			craft->setLongitude(req.get("lon", 0.0).asDouble());
+			craft->setLatitude(req.get("lat", 0.0).asDouble());
+			craft->setStatus("STR_OUT");
+			craft->setFuel(craft->getFuelMax());
+			craft->setDestination(ab);
+			craft->setSpeed(1); // it must still be on its way when the base is gone
+			resp["ok"] = true;
+			return true;
+		}
+	resp["error"] = "no alien base with that coopId";
 	return true;
 }
 
@@ -14870,6 +15019,74 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 			return true;
 		}
 		_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "base_set_raw")
+	{
+		// TEST-ONLY: writes the base at list index <base> directly, with no screen and no order: "name" (may be empty, as
+		// an older save can hold it), "lon" / "lat" (0 and 0: a base that was never placed). Answers the values now.
+		SavedGame* save = _game->getSavedGame();
+		const int index = req.get("base", 0).asInt();
+		if (!save || index < 0 || index >= (int)save->getBases()->size())
+		{
+			resp["error"] = "base_set_raw: no such base";
+			return true;
+		}
+		Base* base = save->getBases()->at(index);
+		if (req.isMember("name")) base->setName(req["name"].asString());
+		if (req.isMember("lon")) base->setLongitude(req["lon"].asDouble());
+		if (req.isMember("lat")) base->setLatitude(req["lat"].asDouble());
+		resp["name"] = base->getName();
+		resp["lon"] = base->getLongitude();
+		resp["lat"] = base->getLatitude();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "send_peer_text")
+	{
+		// Sends {text} to the partner as it is: a message no game would send.
+		_game->getCoopMod()->sendTCPPacketData(req["text"].asString());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "lobby_row_click")
+	{
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		TextList* rows = nullptr;
+		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
+			for (auto* s : lobby->getSurfaces())
+				if (auto* list = dynamic_cast<TextList*>(s))
+					rows = list;
+		size_t row = 0;
+		while (rows && row < rows->getTexts() && rows->getCellText(row, 0) != req["name"].asString())
+			++row;
+		if (!rows || row >= rows->getTexts())
+		{
+			resp["error"] = "no LobbyMenu on top with that player";
+			return true;
+		}
+		Screen* scr = _game->getScreen();
+		const double x = rows->getX() + rows->getWidth() / 2.0;
+		const double y = rows->getRowY(row) + rows->getTextHeight(row) / 2.0;
+		SDL_Event ev;
+		memset(&ev, 0, sizeof(ev));
+		ev.type = SDL_MOUSEMOTION;
+		ev.motion.x = (Uint16)(x * scr->getXScale() + scr->getCursorLeftBlackBand());
+		ev.motion.y = (Uint16)(y * scr->getYScale() + scr->getCursorTopBlackBand());
+		const Uint16 wx = ev.motion.x, wy = ev.motion.y;
+		SDL_PushEvent(&ev);
+		for (int press = 1; press >= 0; --press)
+		{
+			memset(&ev, 0, sizeof(ev));
+			ev.type = press ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+			ev.button.button = req.get("button", "left").asString() == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+			ev.button.state = press ? SDL_PRESSED : SDL_RELEASED;
+			ev.button.x = wx;
+			ev.button.y = wy;
+			SDL_PushEvent(&ev);
+		}
+		resp["row"] = (int)row;
 		resp["ok"] = true;
 		return true;
 	}
@@ -15536,6 +15753,101 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 	{
 		return false;
 	}
+	return true;
+}
+
+/**
+ * Open base window hooks: window_open leaves one of the windows that hold a live object of a base open, as a player does
+ * who has not answered it yet; window_craft names the craft that the open crew armor screen works on.
+ * window_open {window: production | research (item: rule name, a new one unless running: true, people: how many to
+ * assign) | dismantle (x, y) | craft_info | craft_weapons (weapon) | craft_armor | craft_pilots (craft_type, craft_id),
+ * base: index, default 0}.
+ */
+bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	SavedGame* save = _game->getSavedGame();
+	if (cmd == "window_craft")
+	{
+		CraftArmorState* armor = findState<CraftArmorState>(_game);
+		const int baseId = req.get("base", 0).asInt();
+		if (!armor || !save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		{
+			resp["error"] = "window_craft: no crew armor screen, or a bad base index";
+			return true;
+		}
+		const auto& crafts = *save->getBases()->at(baseId)->getCrafts();
+		const size_t index = armor->harnessCraftIndex();
+		resp["index"] = (int)index;
+		resp["craftId"] = index < crafts.size() ? crafts[index]->getId() : -1;
+		resp["craftType"] = index < crafts.size() ? crafts[index]->getRules()->getType() : "";
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "window_open")
+		return false;
+	const std::string window = req.get("window", "").asString();
+	const std::string item = req.get("item", "").asString();
+	const bool running = req.get("running", false).asBool();
+	const int people = req.get("people", 0).asInt();
+	const int baseId = req.get("base", 0).asInt();
+	resp["error"] = "window_open: nothing to open for " + window;
+	if (!save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		return true;
+	Base* base = save->getBases()->at(baseId);
+	State* opened = nullptr;
+	if (window == "production")
+	{
+		ManufactureInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getProductions())
+				if (p->getRules()->getName() == item) info = new ManufactureInfoState(base, p);
+		}
+		else if (RuleManufacture* rule = _game->getMod()->getManufacture(item, false))
+		{
+			_game->pushState(new ManufactureState(base)); // a new production closes the window under it too
+			info = new ManufactureInfoState(base, rule);
+		}
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "research")
+	{
+		ResearchInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getResearch())
+				if (p->getRules()->getName() == item) info = new ResearchInfoState(base, p);
+		}
+		else if (RuleResearch* rule = _game->getMod()->getResearch(item, false))
+			info = new ResearchInfoState(base, rule);
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "dismantle")
+	{
+		for (auto* f : *base->getFacilities())
+			if (f->getX() == req.get("x", -1).asInt() && f->getY() == req.get("y", -1).asInt())
+				opened = new DismantleFacilityState(base, nullptr, f); // the view is for the campaigns that apply it here
+	}
+	else
+	{
+		for (size_t i = 0; i < base->getCrafts()->size(); ++i)
+		{
+			const Craft* c = base->getCrafts()->at(i);
+			if (c->getId() != req.get("craft_id", -1).asInt() || c->getRules()->getType() != req.get("craft_type", "").asString()) continue;
+			if (window == "craft_info") opened = new CraftInfoState(base, i);
+			else if (window == "craft_weapons") opened = new CraftWeaponsState(base, i, req.get("weapon", 0).asUInt());
+			else if (window == "craft_armor") opened = new CraftArmorState(base, i);
+			else if (window == "craft_pilots") opened = new CraftPilotsState(base, i);
+		}
+	}
+	if (!opened)
+		return true;
+	_game->pushState(opened);
+	resp.removeMember("error");
+	resp["window"] = window;
+	resp["ok"] = true;
 	return true;
 }
 
@@ -16578,7 +16890,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).
@@ -18147,6 +18459,12 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a text field: what it shows and whether it has the keyboard
+					else if (auto* te = dynamic_cast<TextEdit*>(s))
+					{
+						e["editText"] = te->getText();
+						e["focused"] = te->isFocused();
+					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),
@@ -18600,6 +18918,7 @@ std::string TestServer::execute(const std::string& line)
 			s->load(file, _game->getMod(), _game->getLanguage());
 			coop->resetGiftSessionState();
 			_game->setSavedGame(s);
+			coopHotseatAdopt(s);
 			_game->setState(new GeoscapeState);
 			resp["ok"] = true;
 		}

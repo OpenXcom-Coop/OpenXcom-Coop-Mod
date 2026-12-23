@@ -1,0 +1,8 @@
+name: "Coop open windows test"
+version: 1.0
+description: "Test-only fixture (open base windows). Data only. Three no-research manufacture projects: STR_OPENWIN_A,
+  STR_OPENWIN_B (takes one STR_ALIEN_ALLOYS) and STR_OPENWIN_CRAFT (takes one STR_INTERCEPTOR per unit). A bought
+  Interceptor arrives after one hour, and the topics STR_ALIEN_ALLOYS and STR_ELERIUM_115 use up their item
+  (no language file: raw keys). Both machines must load it."
+author: coop harness
+master: xcom1

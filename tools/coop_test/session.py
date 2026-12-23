@@ -87,6 +87,17 @@ def click_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S):
     return r
 
 
+def press_options_ok(gc, captions=("options", "game options", "ok"), timeout=15):
+    """From the globe: OPTIONS, GAME OPTIONS, OK with real clicks and no change made. The game answers OK with a new
+    globe. Returns once that globe is on top. `captions` are the three buttons' texts in the game's language."""
+    click_widget_ready(gc, captions[0])
+    gc.wait_for("pause menu", lambda: top_state(gc) == "PauseState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[1])
+    gc.wait_for("options screen", lambda: top_state(gc) == "OptionsGeoscapeState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[2])
+    gc.wait_for("the globe after OK", lambda: top_state(gc) == "GeoscapeState" or None, timeout=timeout, interval=0.05)
+
+
 def wait_coop_session(gc, timeout=5.0, interval=0.02):
     """wait until `gc`'s get_coop coopSession is true; returns the seconds waited, or None when it stayed false for
     `timeout` (the caller goes on and its own check reports the miss). After a rejoin the host logs sessionLive first and
@@ -871,6 +882,34 @@ def abort_vote_yes(host, voter, timeout=20):
             return {"voteId": v.get("id"), "secs": round(time.time() - t0, 2)}
         time.sleep(0.1)
     raise TimeoutError(f"the host's abort vote did not pass within {timeout}s of the partner's YES")
+
+
+COOP_DLG_XCOM_RETREATED = 562   # CoopState.h: the alien player's message that X-COM has left the battle
+
+
+def pvp_retreat(host, alien, timeout=30):
+    """X-COM has confirmed its AbortMissionState in a PvP battle (`host` runs the battle, `alien` is the machine of the
+    alien player, which can be the same): the battle ends without a vote and the alien player reads that X-COM has left.
+    The message is closed here. An abort that ends the campaign shows the ending instead of the message.
+    Raises AssertionError when a vote opens, TimeoutError when the battle does not end or the message does not come."""
+    t0, end = time.time(), {}
+    while time.time() - t0 < timeout:
+        votes = {gc.name: gc.cmd({"cmd": "vote_state"}) for gc in (host, alien)}
+        asked = [name for name, v in votes.items() if v.get("active")]
+        if asked:
+            raise AssertionError(f"X-COM's retreat opened a vote on {asked}: {votes[asked[0]].get('action')!r}")
+        end = event_state(host).get("battleEnd") or {}
+        if end.get("emitted") and end.get("aborted") is True:
+            break
+        time.sleep(0.05)
+    else:
+        raise TimeoutError(f"the battle did not end within {timeout} s of X-COM's OK (host battleEnd {end}, "
+                           f"abortVote {event_state(host).get('abortVote')})")
+    out = {"secs": round(time.time() - t0, 2), "gameOver": end.get("gameOver") is True}
+    if not out["gameOver"]:
+        press_back_when_shown(alien, "the message that X-COM has left", codes=(COOP_DLG_XCOM_RETREATED,), timeout=timeout)
+        out["toldS"] = round(time.time() - t0, 2)
+    return out
 
 
 def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
@@ -2544,6 +2583,8 @@ def briefings_to_battlescape(host, client):
     ready toggle and turn 1 starts when every seat with something to equip is
     ready; the client then sees vanilla's Turn-1 screen too.
 
+    Each machine's briefing texts are kept on its GameClient as `entry_briefing`.
+
     Steps: the host's BriefingState -> the client's BriefingState (<= 90 s) ->
     the host's briefing OK -> dismiss_client_briefing(client) ->
     equip_both_ready() -> the host's Turn-1 screen -> the client's. Returns with
@@ -2552,11 +2593,26 @@ def briefings_to_battlescape(host, client):
                   timeout=60)
     client.wait_for("client entry briefing (both briefings at once)",
                     lambda: has_state(client, "BriefingState") or None, timeout=90)
+    for gc in (host, client):
+        gc.entry_briefing = [w["text"] for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+                             if w.get("visible") and w.get("text")]
     host.ok({"cmd": "click_widget", "match": "ok"})
     dismiss_client_briefing(client)
     equip_both_ready(host, client)
     dismiss_battle_start_overlays(host)
     dismiss_battle_start_overlays(client)
+
+
+def pvp_briefing_bad(xcom, aliens):
+    """What is wrong with the two entry briefings of a PvP battle: the alien player's names its side and its goal, the
+    X-COM player's does not. [] when both are right."""
+    line = "You command the aliens. Stop the X-COM squad."
+    texts = {gc.name: " ".join(getattr(gc, "entry_briefing", [])) for gc in (xcom, aliens)}
+    bad = [] if line in texts[aliens.name] else [f"the alien player's briefing ({aliens.name}) lacks {line!r}: "
+                                                 f"{texts[aliens.name][:300]!r}"]
+    if not texts[xcom.name] or "You command the aliens" in texts[xcom.name]:
+        bad.append(f"the X-COM player's briefing ({xcom.name}): {texts[xcom.name][:300]!r}")
+    return bad
 
 
 def equip_both_ready(host, client, timeout=90):

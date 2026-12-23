@@ -1172,6 +1172,36 @@ RawData readFileRaw(const std::string& filename)
 }
 
 /**
+ * coop: Opens a file for reading, as std::ifstream does, from a UTF-8 path.
+ * @param filename - what to open
+ * @param mode - the open mode
+ * @return the stream; is_open() is false when the file cannot be opened
+ */
+std::ifstream openInput(const std::string& filename, std::ios_base::openmode mode)
+{
+#ifdef _WIN32
+	return std::ifstream(pathToWindows(filename).c_str(), mode);
+#else
+	return std::ifstream(filename.c_str(), mode);
+#endif
+}
+
+/**
+ * coop: Opens a file for writing, as std::ofstream does, from a UTF-8 path.
+ * @param filename - what to open
+ * @param mode - the open mode
+ * @return the stream; is_open() is false when the file cannot be opened
+ */
+std::ofstream openOutput(const std::string& filename, std::ios_base::openmode mode)
+{
+#ifdef _WIN32
+	return std::ofstream(pathToWindows(filename).c_str(), mode);
+#else
+	return std::ofstream(filename.c_str(), mode);
+#endif
+}
+
+/**
  * Gets an istream to a file's bytes at least up to and including first "\n---" sequence.
  * To be used only for savegames.
  * @param filename - what to read
@@ -1659,7 +1689,7 @@ void crashDump(void *ex, const std::string &err)
 	crashTimestamp = now();
 	std::string dumpName = Options::getUserFolder();
 	dumpName += crashTimestamp + ".dmp";
-	HANDLE dumpFile = CreateFileA(dumpName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE dumpFile = CreateFileW(pathToWindows(dumpName).c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	MINIDUMP_EXCEPTION_INFORMATION exceptionInformation;
 	exceptionInformation.ThreadId = GetCurrentThreadId();
 	exceptionInformation.ExceptionPointers = exception;
