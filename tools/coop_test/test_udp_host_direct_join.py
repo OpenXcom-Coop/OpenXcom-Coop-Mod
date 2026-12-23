@@ -11,12 +11,18 @@ the server browser, presses Direct Connect, types 127.0.0.1 and that port, picks
                      reaches the host: within RELIST_WAIT_S the host opens a new room, and the joiner's Direct Connect
                      then reaches the lobby. Before the fix the host waited on the used room forever, and every later
                      join was refused with "room locked".
+  password           a PRIVATE room with a password, joined by address and through a server the player added: the player is
+                     asked for the password before any message, and gets in with it. A wrong one is told
+  nobody_there       no game at the address: the player reads that, and is not asked for a password
+  cancelled_search   CANCEL while the game still looks for the room: the join ends, and the host gets no player
+  cancelled_wait     CANCEL while the join waits for the host, then START HOST over TCP: the lobby stays as it is
 
 Direct Connect over UDP finds the host's room by asking the host's address on the LAN discovery port (39002), which
 only one game on the machine can hold: never run this test beside another test that hosts a UDP room.
 
 Two games. ONE run; exit 0 only all PASS, else 2."""
 
+import json
 import os
 import sys
 import time
@@ -25,18 +31,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from rendezvous_stub import RendezvousStub
+from test_tcp_host_safety import both_in, coop, lobby_as_before, seen_dialogs
 import join_checks as jc
 import session
 
 TAG = "udp_direct"
+PASSWORD = "udp-horse-6"
+DLG_CONNECTION_CLOSED, DLG_WRONG_PASSWORD = 440, 441
 PORTS = iter(range(49631, 49640))   # one host port per hosted lobby, never the window's default
 HOSTS = iter(range(1, 100))         # one host player name per room, so the stub tells the rooms apart
 JOIN_WAIT_S = 30.0
 RELIST_WAIT_S = 30.0                # the host drops a partner that sent nothing for 15 s, and opens a new room 1 s later
 
 
-def host_lobby(host, stub, visibility, port):
-    """NEW BATTLE > COOP > HOST, then START HOST with `visibility` (1 private, 2 public) on `port`, no password.
+def host_lobby(host, stub, visibility, port, password=""):
+    """NEW BATTLE > COOP > HOST, then START HOST with `visibility` (1 private, 2 public) on `port`.
     The harness types a free port of the OS's choosing in place of `port` (harness.py, ephemeral coop ports).
     Returns (the stub's room id, the port typed in the host window, the host's player name) once the lobby is up."""
     player = "HostPlayer%d" % next(HOSTS)
@@ -47,7 +56,7 @@ def host_lobby(host, stub, visibility, port):
     host.ok({"cmd": "server_list_host"})
     host.wait_for("host window", lambda: session.has_state(host, "HostMenu"))
     typed = host.ok({"cmd": "host_menu_host", "visibility": visibility, "server": "TestSrv", "port": port,
-                     "player": player, "password": ""}).get("port")
+                     "player": player, "password": password}).get("port")
     host.wait_for("host lobby", lambda: session.has_state(host, "LobbyMenu"), timeout=60)
     room = stub.wait_room(player, timeout=30)
     if not room:
@@ -65,14 +74,23 @@ def port_row(name, host, typed):
     return f
 
 
-def direct_join(client, port):
+def press_join(client, port):
     """Server browser > Direct Connect > 127.0.0.1 / the host's port / UDP > JOIN (the harness types the port the host
-    window was given for `port`). Polls until the joiner reaches the lobby or a co-op dialog other than
-    "Connecting..." (15) opens. Returns (outcome, states seen, last stack, dialog)."""
+    window was given for `port`)."""
     skirmish_client_at_browser(client)
     client.ok({"cmd": "server_list_direct_connect"})
     client.wait_for("client direct connect", lambda: session.has_state(client, "DirectConnect"))
     client.ok({"cmd": "direct_connect_join", "ip": "127.0.0.1", "port": port, "network": "udp"})
+
+
+def direct_join(client, port):
+    press_join(client, port)
+    return watch_join(client)
+
+
+def watch_join(client):
+    """Polls until the joiner reaches the lobby or a co-op dialog other than "Connecting..." (15) opens. Returns
+    (outcome, states seen, last stack, dialog)."""
     seen, last, end = set(), [], time.time() + JOIN_WAIT_S
     while time.time() < end:
         last = jc.stack(client)
@@ -131,6 +149,113 @@ def silent_partner_row(host, client, stub):
     return join_row("silent_partner", client, stub, port, new_room or room, e0, extra=extra, fails=f)
 
 
+def verdict(name, record, fails):
+    jc.evidence(name, record)
+    print("%s %s%s" % ("PASS" if not fails else "FAIL", name, "" if not fails else ": " + "; ".join(fails)), flush=True)
+    return fails
+
+
+def asked(client, what, fails):
+    """The join must end at the password prompt, with no message over or under it."""
+    outcome, _, last, dialog = watch_join(client)
+    time.sleep(0.5)
+    now = jc.stack(client)
+    under = [s for s in now if s == "CoopState"]
+    if outcome != "PasswordCheckMenu" or now[-1:] != ["PasswordCheckMenu"] or under:
+        fails.append("%s: %s %s, not the password prompt (now %s)" % (what, outcome, dialog or last, now))
+    return [outcome, dialog, now]
+
+
+def password_row(host, client, stub):
+    jc.to_menu(host, client)
+    port, record, fails = str(next(PORTS)), {}, []
+    room, typed, _ = host_lobby(host, stub, 1, port, PASSWORD)
+    # by address: the prompt, a wrong password, the message, then the right one
+    press_join(client, port)
+    record["byAddress"] = asked(client, "by address", fails)
+    if not fails:
+        client.ok({"cmd": "password_join", "password": "wrong"})
+        codes = seen_dialogs(client, 10, until=DLG_WRONG_PASSWORD)
+        record["wrong"] = codes
+        if DLG_WRONG_PASSWORD not in codes:
+            fails.append("a wrong password: dialogs %s" % codes)
+    # a server the player added: the browser reads them from this file (AddServerMenu writes it) and lists them as room "0"
+    jc.to_menu(client)
+    saved = os.path.join(client.user_dir, "xcom1", "servers.json")
+    with open(saved, "w", encoding="ascii") as f:
+        json.dump({"servers": [{"server": "Saved", "ipAddress": "127.0.0.1", "port": typed, "region": "EUROPE",
+                                "campaign": False, "isUDP": True}]}, f)
+    skirmish_client_at_browser(client)
+    client.ok({"cmd": "server_list_join", "room": "0", "player": "ClientPlayer"})
+    record["addedServer"] = asked(client, "added server", fails)
+    os.remove(saved)
+    if not fails:
+        client.ok({"cmd": "password_join", "password": PASSWORD})
+        both_in(host, client)
+        record["joined"] = True
+    return verdict("password", record, fails)
+
+
+def nobody_there_row(host, client):
+    jc.to_menu(host, client)
+    outcome, seen, last, dialog = direct_join(client, "49640")
+    time.sleep(0.5)
+    fails, now = [], jc.stack(client)
+    if outcome != "dialog" or dialog.get("code") != DLG_CONNECTION_CLOSED or "No game was found" not in dialog.get("title", ""):
+        fails.append("the player gets %s %s" % (outcome, dialog or last))
+    if "PasswordCheckMenu" in set(now) | seen:
+        fails.append("a password is asked for: %s" % now)
+    return verdict("nobody_there", {"outcome": outcome, "dialog": dialog, "now": now}, fails)
+
+
+def cancel(client):
+    if session.wait_widget_ready(client, "cancel") is None:
+        raise AssertionError("no CANCEL: %s" % jc.stack(client))
+    client.ok({"cmd": "click_widget", "match": "cancel"})
+    client.wait_for("Connecting... closed", lambda: "CoopState" not in jc.stack(client) or None, timeout=5)
+
+
+def cancelled_search_row(host, client, stub):
+    jc.to_menu(host, client)
+    port = str(next(PORTS))
+    room, _, _ = host_lobby(host, stub, 1, port)
+    client.ok({"cmd": "hold_join_connect", "ms": 2500})
+    press_join(client, port)
+    cancel(client)
+    codes = seen_dialogs(client, 6, stop=lambda: any(e.get("room") == room for e in stub.events("JOIN_ROOM")))
+    record = {"joins": [e for e in stub.events("JOIN_ROOM") if e.get("room") == room], "dialogs": codes,
+              "stack": jc.stack(client)[-1:], "onConnect": coop(client).get("onConnect")}
+    fails = []
+    if record["joins"] or codes or record["stack"] != ["DirectConnect"] or record["onConnect"] != -1:
+        fails.append("the cancelled join goes on: %s" % record)
+    return verdict("cancelled_search", record, fails)
+
+
+def cancelled_wait_row(host, client, stub):
+    jc.to_menu(host, client)
+    port = str(next(PORTS))
+    room, _, _ = host_lobby(host, stub, 1, port)
+    stub.hold_ready = True
+    try:
+        press_join(client, port)
+        client.wait_for("the join at the server", lambda: [e for e in stub.events("JOIN_ROOM") if e.get("room") == room] or None,
+                        timeout=20)
+        cancel(client)
+        session.click_widget_ready(client, "cancel")    # out of Direct Connect
+        client.wait_for("the browser", lambda: jc.stack(client)[-1:] == ["ServerList"] or None, timeout=5)
+        client.ok({"cmd": "server_list_host"})
+        client.wait_for("the host window", lambda: jc.stack(client)[-1:] == ["HostMenu"] or None, timeout=5)
+        client.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": "49641", "player": "Other",
+                   "password": ""})
+        codes = seen_dialogs(client, 10, stop=lambda: coop(client).get("onConnect") == 1)
+        wrong = lobby_as_before(client, coop(client).get("gamemode"), 2.0)
+        if codes:
+            wrong.append("dialogs %s before the lobby" % codes)
+    finally:
+        stub.hold_ready = False
+    return verdict("cancelled_wait", {"lobby": wrong or "untouched"}, wrong)
+
+
 def main():
     t0 = time.time()
     hdir = os.path.join(TEST_ROOT, "s%d_%s_stub" % (HARNESS_SLOT, TAG))
@@ -150,6 +275,10 @@ def main():
         fails += visibility_rows("private", 1, host, client, stub)
         fails += visibility_rows("public", 2, host, client, stub)
         fails += silent_partner_row(host, client, stub)
+        fails += password_row(host, client, stub)
+        fails += nobody_there_row(host, client)
+        fails += cancelled_search_row(host, client, stub)
+        fails += cancelled_wait_row(host, client, stub)
     except Exception as e:  # a staging step that could not run is a failure of the whole run
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)

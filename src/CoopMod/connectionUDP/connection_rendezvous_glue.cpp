@@ -1067,6 +1067,7 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
 {
     const BuiltInRendezvousConfig cfg = getBuiltInRendezvousConfig();
     clearJoinRefusal();
+    coopTestHoldJoinConnectWait();
 
     RendezvousClient::RoomInfo room;
     if (!findLanRoomByAddress(hostLanIp, room, std::string(), std::string(), false, 750))

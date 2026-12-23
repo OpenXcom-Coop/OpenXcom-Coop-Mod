@@ -7753,6 +7753,18 @@ void coopTestHoldHostThreadWait()
 		SDL_Delay(10);
 }
 
+// hold_join_connect (CLIENT): see CoopDelta.h. It holds one connect call, and like a real one it cannot be woken.
+static std::atomic<int> g_coopTestHoldJoinConnectMs{0};
+
+void coopTestHoldJoinConnectArm(int ms) { g_coopTestHoldJoinConnectMs.store(ms); }
+
+void coopTestHoldJoinConnectWait()
+{
+	const int ms = g_coopTestHoldJoinConnectMs.exchange(0);
+	if (ms > 0)
+		SDL_Delay(ms);
+}
+
 // hold_battle_events (CLIENT, main thread): see CoopDelta.h. The ending then overtakes the last events of its battle, as
 // on a machine that receives them all in one pass.
 static bool g_coopTestHoldBattleEvents = false;
@@ -39383,6 +39395,7 @@ void connectionTCP::startTCPClient()
 		return;
 	}
 
+	coopTestHoldJoinConnectWait();
 	TCPsocket sock = SDLNet_TCP_Open(&ip);
 	if (!sock)
 	{

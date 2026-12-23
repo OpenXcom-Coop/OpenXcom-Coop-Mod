@@ -14259,6 +14259,12 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		coopTestHoldHostThreadArm(req.get("on", false).asBool());
 		resp["ok"] = true;
 	}
+	else if (cmd == "hold_join_connect")
+	{
+		// TEST-ONLY {ms}: the connect call of the next TCP join takes that much longer, as to an address that never answers.
+		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
+		resp["ok"] = true;
+	}
 	else if (cmd == "set_reported_identity")
 	{
 		// Replace the build version and/or mod list this game reports when it hosts or

@@ -45,6 +45,7 @@ class RendezvousStub:
         self.host, self.log_path, self.tcp_port, self.udp_port = host, log_path, 0, 0
         self._lock, self._stop, self._t0 = threading.RLock(), threading.Event(), time.monotonic()
         self._events, self._rooms, self._threads, self._socks, self._seq, self._conn = [], {}, [], set(), 0, 0
+        self.hold_ready = False   # True: a room whose players are all there does not start, so a join goes on waiting
     def log(self, ev, **kw):
         rec = dict(t=round(time.monotonic() - self._t0, 3), ev=ev, **kw)
         with self._lock:
@@ -269,6 +270,7 @@ class RendezvousStub:
     def _maybe_ready(self, room):
         with self._lock:
             ps = room["players"]
+            if self.hold_ready: return
             if len(ps) != 2 or len(ps) < room["desired"] or not all(p["registered"] for p in ps): return
             if room["session_key"] is None: room["session_key"] = os.urandom(32)
             key_sha = hashlib.sha256(room["session_key"]).hexdigest()[:16]
