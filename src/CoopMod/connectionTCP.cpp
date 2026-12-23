@@ -782,6 +782,7 @@ void CoopSession::resetSession()
 	Log(LOG_INFO) << "[coop-session] resetSession";
 	CoopSharedStart::reset(); // no world from START CAMPAIGN is awaited in a later session
 	CoopSyncedOptions::deactivate(); // the player's own synced option values come back
+	Options::clearSessionOverrides(); // and its own Multiplayer options: it can host from the server list next, without the main menu
 	SharedEcon::resetSessionQueues(); // nothing drains into the next session
 	SharedEcon::clearEventWindows(); // a geo_event window queued in this session never shows in a later game
 	role = CoopRole::None;
