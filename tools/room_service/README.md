@@ -6,8 +6,9 @@ cannot, both connect to the service's relay, which passes the game's
 messages on.
 
 It runs on Cloudflare's free Workers plan (100,000 requests a day for the
-whole account). The game does not use it yet: public rooms still go through
-the rendezvous server.
+whole account). The game uses it when its `rendezvous.json` names it, see
+[Using it in the game](#using-it-in-the-game). The releases do not yet:
+their public rooms still go through the rendezvous server.
 
 ## How a join works
 
@@ -71,6 +72,33 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 A room is gone when its host has not polled for 30 seconds. A joiner who
 gives up calls `joins/close` to free its place. Otherwise the place is free
 again after 30 seconds without a poll, or 60 seconds after the join began.
+
+## Using it in the game
+
+The room service is one more entry in the game's `rendezvous.json`:
+
+```json
+{
+  "servers": [
+    {
+      "name": "Room service",
+      "kind": "rooms",
+      "url": "https://<worker>.<subdomain>.workers.dev",
+      "stun": "stun.cloudflare.com:3478"
+    }
+  ]
+}
+```
+
+`stun` is the server that tells a player its public address. The game's side
+is `src/CoopMod/connectionUDP/room_service_client.cpp`. It connects the
+players directly, and does not use the relay yet.
+
+A game that the test harness started contacts a room service on this machine
+only. The co-op tests use a stand-in, `tools/coop_test/room_service_stub.py`.
+
+`tools/room_check` is a small program that opens and joins a room with the
+game's code. CI runs it against the stand-in on Windows, Linux and macOS.
 
 ## The relay
 

@@ -17,6 +17,8 @@
 #include "connection_udp_glue.h"
 #include "connection_lan_discovery.h"
 #include "rendezvous_config.h"
+#include "room_service_client.h"
+#include "../../Engine/Logger.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 // handleUdpRemotePeerLost() below needs
@@ -155,6 +157,7 @@ bool probeRendezvousServer(size_t serverIndex,
 
     RendezvousClient::ListConfig lc;
     lc.serverHost = cfg.host;
+    lc.stunServer = getRoomServiceStun(cfg.host);
     lc.serverTcpPort = cfg.tcpPort;
     lc.serverUdpPort = cfg.udpPort;
     lc.keys = keys;
@@ -220,6 +223,7 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
                        const RendezvousClient::ServerKeys& keys)
 {
     cfg.serverHost = rendezvousHost;
+    cfg.stunServer = getRoomServiceStun(rendezvousHost);
     cfg.serverTcpPort = rendezvousTcpPort;
     cfg.serverUdpPort = rendezvousUdpPort;
     cfg.keys = keys;
@@ -227,8 +231,11 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
     cfg.cancelRequested = []() -> bool {
         return g_cancelRendezvous.load();
     };
-    cfg.log = [](const std::string& s) {
+    const bool isRoomService = RoomService::isAddress(rendezvousHost);
+    cfg.log = [isRoomService](const std::string& s) {
         DebugLog(("Rendezvous: " + s + "\n").c_str());
+        if (isRoomService)
+            Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
     };
 }
 
@@ -246,6 +253,11 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
     {
         return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
+    }
+    if (err == RoomService::NO_ANSWER || err == RoomService::NO_PATH)
+    {
+        return "The host could not be reached (" + err + "). Try again, or ask the host for"
+            " VISIBILITY: PRIVATE (TCP) and join by IP address.";
     }
     return "The matchmaking server answered: " + err + ".";
 }
@@ -336,7 +348,8 @@ static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
                         rv.sessionKey,
                         isHost,
                         playerName,
-                        true);
+                        true,
+                        rv.link);
 }
 
 static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
@@ -1759,6 +1772,15 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 			rememberRefusedRoom(cfg, roomIdFromServerList);
 		clearRendezvousFlowAfterFailedJoin(err);
 		return false;
+	}
+
+	// A room service has already connected the players, over the local network where that works.
+	if (rv.link)
+	{
+		const bool started = startUdpFromRendezvousResult(rv, playerName);
+		if (!started)
+			g_rendezvousFlowActive.store(false);
+		return started;
 	}
 
 	// Use the LAN endpoint only when LAN discovery returned a valid address.

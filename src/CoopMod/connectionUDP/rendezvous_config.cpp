@@ -1,4 +1,5 @@
 #include "rendezvous_config.h"
+#include "room_service_client.h"
 
 #include "../../Engine/CrossPlatform.h"
 #include "../../Engine/Options.h"
@@ -26,6 +27,7 @@ namespace
         uint16_t udpPort = 0;
         std::string serverBoxPublicKeyB64;
         std::string serverSignPublicKeyB64;
+        std::string stun; // room service only
     };
 
     std::once_flag g_loadOnce;
@@ -81,7 +83,18 @@ namespace
 
             RendezvousServerEntry e;
             e.name = s.get("name", "").asString();
-            e.host = s.get("host", "").asString();
+            const std::string kind = s.get("kind", "").asString();
+            if (kind == "rooms")
+            {
+                e.host = s.get("url", "").asString();
+                e.stun = s.get("stun", "").asString();
+                if (!RoomService::isAddress(e.host))
+                    continue;
+            }
+            else if (!kind.empty())
+                continue; // made for a newer game
+            else
+                e.host = s.get("host", "").asString();
             e.tcpPort = static_cast<uint16_t>(s.get("tcpPort", 0).asUInt());
             e.udpPort = static_cast<uint16_t>(s.get("udpPort", 0).asUInt());
             e.serverBoxPublicKeyB64 = s.get("serverBoxPublicKey", "").asString();
@@ -155,6 +168,9 @@ namespace
                        RendezvousClient::ServerKeys& outKeys,
                        std::string* error)
     {
+        if (RoomService::isAddress(e.host))
+            return true; // needs none
+
         if (sodium_init() < 0)
         {
             if (error)
@@ -282,6 +298,16 @@ BuiltInRendezvousConfig getBuiltInRendezvousConfig()
     cfg.udpPort = e.udpPort;
     cfg.gameVersion = getReportedGameVersion();
     return cfg;
+}
+
+std::string getRoomServiceStun(const std::string& url)
+{
+    for (const auto& e : servers())
+    {
+        if (e.host == url)
+            return e.stun;
+    }
+    return std::string();
 }
 
 bool loadBuiltInRendezvousKeys(RendezvousClient::ServerKeys& outKeys, std::string* error)

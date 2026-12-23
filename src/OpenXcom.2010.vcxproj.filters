@@ -1349,6 +1349,9 @@
     <ClCompile Include="CoopMod\CoopReportUpload.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopHttp.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopFeedback.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -1414,6 +1417,8 @@
     <ClCompile Include="CoopMod\connectionUDP\connection_rendezvous_glue.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\connection_udp_glue.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_client.cpp" />
+    <ClCompile Include="CoopMod\connectionUDP\direct_link.cpp" />
+    <ClCompile Include="CoopMod\connectionUDP\room_service_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_config.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_server.cpp" />
     <ClCompile Include="..\deps\src\jsoncpp\json_reader.cpp" />
@@ -3051,6 +3056,9 @@
     <ClInclude Include="CoopMod\CoopReportUpload.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CoopHttp.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CoopFeedback.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
@@ -3116,6 +3124,9 @@
     <ClInclude Include="CoopMod\connectionUDP\connection_rendezvous_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\connection_udp_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_client.h" />
+    <ClInclude Include="CoopMod\connectionUDP\direct_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\packet_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\room_service_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_config.h" />
     <ClInclude Include="CoopMod\VoteMenu.h">
       <Filter>CoopMod</Filter>

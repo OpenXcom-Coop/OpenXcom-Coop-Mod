@@ -6,6 +6,9 @@ short times given with `--var`. The groups run at the same time. Prints one PASS
 
     py -3 tools/room_service/check_local.py
 
+With --stub the rows about rooms and joins run against tools/coop_test/room_service_stub.py instead, which stands in for
+the service in the game's tests. That takes a few seconds and needs no npx.
+
 Exit status 0 when every row passes, 1 otherwise.
 """
 import base64
@@ -322,6 +325,20 @@ class Service:
 
     def listed(self, **fields):
         return {r["roomId"]: r for r in self.ok("rooms/list", **fields)["rooms"]}
+
+
+class StubService(Service):
+    """The stand-in that the game's tests use."""
+
+    def start(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(SERVICE_DIR), "coop_test"))
+        from room_service_stub import RoomServiceStub
+        own = {key: value for key, value in self.vars.items() if key in RoomServiceStub.SETTINGS}
+        self.stub = RoomServiceStub(**own).start()
+        self.port = self.stub.port
+
+    def stop(self):
+        self.stub.stop()
 
 
 # ---------------------------------------------------------------- rows
@@ -883,13 +900,14 @@ GROUPS = {
     "totals": (dict(LONG, RELAY_ALONE_MS=60000), [row_totals]),
     "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
+STUB_GROUPS = {label: (GROUPS[label][0], [row for row in GROUPS[label][1] if row is not row_rate])
+               for label in ("calls", "held", "times", "limits")}
 
 
-def run_group(work_dir, label, results):
-    settings, rows = GROUPS[label]
+def run_group(kind, work_dir, label, settings, rows, results):
     service, discord = None, MockDiscord()
     try:
-        service = Service(work_dir, label, DISCORD_USAGE_WEBHOOK_URL=discord.url, **settings)
+        service = kind(work_dir, label, DISCORD_USAGE_WEBHOOK_URL=discord.url, **settings)
         service.discord = discord
         for row in rows:
             title = "%s: %s" % (label, row.__doc__.strip())
@@ -907,10 +925,13 @@ def run_group(work_dir, label, results):
 
 def main():
     sys.stdout.reconfigure(errors="replace")
+    kind, groups = (StubService, STUB_GROUPS) if "--stub" in sys.argv[1:] else (Service, GROUPS)
     work_dir = tempfile.mkdtemp(prefix="room-check-")
-    print("wrangler logs in %s" % work_dir, flush=True)
+    if kind is Service:
+        print("wrangler logs in %s" % work_dir, flush=True)
     results = []
-    threads = [threading.Thread(target=run_group, args=(work_dir, label, results)) for label in GROUPS]
+    threads = [threading.Thread(target=run_group, args=(kind, work_dir, label) + group + (results,))
+               for label, group in groups.items()]
     for t in threads:
         t.start()
     for t in threads:
@@ -918,7 +939,7 @@ def main():
     for passed, title in sorted(results, key=lambda r: r[1]):
         print("%s %s" % ("PASS" if passed else "FAIL", title), flush=True)
     failed = sum(not passed for passed, _ in results)
-    total = sum(len(rows) for _, rows in GROUPS.values())
+    total = sum(len(rows) for _, rows in groups.values())
     print("check_local: %d of %d rows passed" % (len(results) - failed, total), flush=True)
     return 0 if len(results) == total and not failed else 1
 

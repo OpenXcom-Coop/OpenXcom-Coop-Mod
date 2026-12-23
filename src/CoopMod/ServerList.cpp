@@ -1018,6 +1018,7 @@ void ServerList::joinServer(int sel)
 					_servers[sel].lanPort,              // Host LAN UDP port, usually 3001 if 3000 is discovery.
 					"",                                 // Empty if no password.
 					_game->getCoopMod()->getHostName(), // Local player name.
+					getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
 					0                                   // Client local UDP port. 0 = automatic.
 				);
 			}
@@ -1028,6 +1029,7 @@ void ServerList::joinServer(int sel)
 					_servers[sel].id,                   // Room ID from the selected server-list entry. This identifies which room to join.
 					"",                                 // Room password. Empty string means no password; must match host password if one is set.
 					_game->getCoopMod()->getHostName(), // Local player name sent to the rendezvous server / shown to the host or lobby.
+					getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
 					0                                   // Local UDP port. 0 = let the OS choose a free UDP port automatically.
 				);
 			}

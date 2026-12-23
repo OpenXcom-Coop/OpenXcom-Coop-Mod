@@ -13966,6 +13966,8 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["isUDP"] = s.isUDP;
 				r["added"] = s.added;
 				r["passwordRequired"] = s.passwordRequired;
+				r["region"] = s.region;
+				r["isCampaign"] = s.isCampaign;
 				r["modHash"] = s.modHash;
 				rows.append(r);
 			}
@@ -18421,7 +18423,7 @@ std::string TestServer::execute(const std::string& line)
 			connectionTCP::forceCloseCoopStateMenu = false;
 			connectionTCP::forceClosePasswordCheckMenu = false;
 			_game->pushState(new CoopState(15));
-			joinListedViaRendezvousAsync(room, password, player, 0);
+			joinListedViaRendezvousAsync(room, password, player, getReportedModList(_game->getMod()->getCoopModList()), 0);
 			resp["ok"] = true;
 		}
 		else if (cmd == "crashlog_probe")

@@ -1,4 +1,5 @@
 #include "connectionUDP.h"
+#include "packet_link.h"
 
 #include <algorithm>
 #include <chrono>
@@ -179,6 +180,18 @@ bool connectionUDP::start(const Config& cfg)
     _statFragNackRx = 0;
     _statFragRepairPkts = 0;
 
+    if (_cfg.link)
+    {
+        // The other player has already answered on this path.
+        _candidates.clear();
+        _peer = IPaddress();
+        _hasPeer = true;
+        _peerReady.store(true);
+        _running.store(true);
+        _thread = std::thread(&connectionUDP::threadMain, this);
+        return true;
+    }
+
     if (SDLNet_Init() == -1)
     {
         log("SDLNet_Init failed");
@@ -211,7 +224,7 @@ bool connectionUDP::start(const Config& cfg)
 
 void connectionUDP::stop()
 {
-    if (!_running.load() && _sock == nullptr)
+    if (!_running.load() && _sock == nullptr && !_cfg.link)
         return;
 
     _stop.store(true);
@@ -219,7 +232,7 @@ void connectionUDP::stop()
     if (_thread.joinable())
         _thread.join();
 
-    if (_hasPeer && _sock)
+    if (_hasPeer && (_sock || _cfg.link))
     {
         for (int i = 0; i < 3; ++i)
             sendAuthOnly(F_CLOSE, _peer);
@@ -243,7 +256,10 @@ void connectionUDP::stop()
 
     clearQueues();
     _running.store(false);
-    SDLNet_Quit();
+    if (_cfg.link)
+        _cfg.link.reset(); // closes the path unless somebody else still holds it
+    else
+        SDLNet_Quit();
 }
 
 void connectionUDP::lockSessionToCurrentPeer()
@@ -251,7 +267,7 @@ void connectionUDP::lockSessionToCurrentPeer()
     if (_hasPeer)
     {
         _sessionLocked.store(true);
-        log(std::string("UDP session locked to ") + endpointToString(_peer));
+        log(std::string("UDP session locked to ") + (_cfg.link ? _cfg.link->describe() : endpointToString(_peer)));
     }
 }
 
@@ -423,16 +439,15 @@ std::string connectionUDP::buildPacket(uint16_t flags,
     return out;
 }
 
-bool connectionUDP::parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::string& plain)
+bool connectionUDP::parseAndDecrypt(const unsigned char* data, size_t len, WireHeader& hdr, std::string& plain)
 {
-    if (!pkt || pkt->len < static_cast<int>(kHeaderSize + kTagBytes) || pkt->len > static_cast<int>(kMaxUdpPacket))
+    if (len < kHeaderSize + kTagBytes || len > kMaxUdpPacket)
         return false;
 
-    const unsigned char* data = reinterpret_cast<const unsigned char*>(pkt->data);
-    if (!parseHeader(data, static_cast<size_t>(pkt->len), hdr))
+    if (!parseHeader(data, len, hdr))
         return false;
 
-    const size_t cipherLen = static_cast<size_t>(pkt->len) - kHeaderSize;
+    const size_t cipherLen = len - kHeaderSize;
     if (cipherLen != static_cast<size_t>(hdr.plainLen) + kTagBytes)
         return false;
 
@@ -457,7 +472,18 @@ bool connectionUDP::parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::
 
 void connectionUDP::sendPacketBytes(const std::string& bytes, const IPaddress& to)
 {
-    if (!_sock || !_tx || bytes.empty() || bytes.size() > kMaxUdpPacket)
+    if (bytes.empty() || bytes.size() > kMaxUdpPacket)
+        return;
+
+    if (_cfg.link)
+    {
+        _cfg.link->send(bytes.data(), bytes.size());
+        ++_statTxPacketsSent;
+        _lastTxMs = nowMs();
+        return;
+    }
+
+    if (!_sock || !_tx)
         return;
 
     _tx->address = to;
@@ -909,13 +935,13 @@ void connectionUDP::deliverOrdered()
     }
 }
 
-void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
+void connectionUDP::handleIncoming(const unsigned char* data, size_t len, const IPaddress& from, uint64_t now)
 {
     ++_statUdpRxPackets;
 
     WireHeader hdr;
     std::string plain;
-    if (!parseAndDecrypt(pkt, hdr, plain))
+    if (!parseAndDecrypt(data, len, hdr, plain))
     {
         ++_statDecryptFail;
         return;
@@ -924,12 +950,12 @@ void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
     // Endpoint lock: before ready/lock, any valid authenticated packet from the
     // expected player may become the peer endpoint. After lock, only that exact
     // IP:port is accepted.
-    if (_hasPeer && _sessionLocked.load() && !sameEndpoint(pkt->address, _peer))
+    if (_hasPeer && _sessionLocked.load() && !sameEndpoint(from, _peer))
         return;
 
     if (!_hasPeer || !_peerReady.load())
     {
-        _peer = pkt->address;
+        _peer = from;
         _hasPeer = true;
         _peerReady.store(true);
         log(std::string("UDP peer authenticated at ") + endpointToString(_peer));
@@ -1163,8 +1189,17 @@ void connectionUDP::threadMain()
     {
         const uint64_t now = nowMs();
 
-        while (SDLNet_UDP_Recv(_sock, _rx) > 0)
-            handleIncoming(_rx, now);
+        if (_cfg.link)
+        {
+            std::string packet;
+            while (_cfg.link->receive(packet))
+                handleIncoming(reinterpret_cast<const unsigned char*>(packet.data()), packet.size(), _peer, now);
+        }
+        else
+        {
+            while (SDLNet_UDP_Recv(_sock, _rx) > 0)
+                handleIncoming(_rx->data, static_cast<size_t>(_rx->len), _rx->address, now);
+        }
 
         sendPunches(now);
         sendKeepAlive(now);

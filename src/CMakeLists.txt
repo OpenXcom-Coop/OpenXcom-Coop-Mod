@@ -155,6 +155,7 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
   CoopMod/CoopReport.cpp
+  CoopMod/CoopHttp.cpp
   CoopMod/CoopReportUpload.cpp
   CoopMod/CoopFeedback.cpp
   CoopMod/CoopGeoCursor.cpp
@@ -171,7 +172,9 @@ set(coopmod_src
   CoopMod/connectionUDP/connection_rendezvous_glue.cpp
   CoopMod/connectionUDP/connection_udp_glue.cpp
   CoopMod/connectionUDP/connectionUDP.cpp
+  CoopMod/connectionUDP/direct_link.cpp
   CoopMod/connectionUDP/rendezvous_client.cpp
+  CoopMod/connectionUDP/room_service_client.cpp
   CoopMod/connectionUDP/rendezvous_config.cpp
   CoopMod/connectionUDP/rendezvous_server.cpp
   CoopMod/GiftNoticeState.cpp
@@ -692,11 +695,11 @@ if (WIN32)
   # ws2_32 (Winsock) + iphlpapi (GetAdaptersInfo) are needed by SDL_net and the
   # coop networking (connectionTCP/UDP, LAN discovery). MSVC pulls these via
   # #pragma comment(lib,...), which MinGW ignores, so link them explicitly here.
-  # winhttp: the desync and crash report upload (CoopMod/CoopReportUpload.cpp).
+  # winhttp: the report upload and the room service (CoopMod/CoopHttp.cpp).
   set(WIN32_LIBS imagehlp dbghelp ws2_32 iphlpapi winhttp)
 endif(WIN32)
 
-# CMAKE_DL_LIBS: the report upload loads libcurl at run time (CoopMod/CoopReportUpload.cpp).
+# CMAKE_DL_LIBS: the report upload and the room service load libcurl at run time (CoopMod/CoopHttp.cpp).
 target_link_libraries ( openxcom ${system_libs} ${PKG_DEPS_LDFLAGS} ${EXTRA_XCOM_LIBS} jsoncpp vorbisfile SDL_net juice ${WIN32_LIBS} ${CMAKE_DL_LIBS} )
 
 # Pack libraries into bundle and link executable appropriately

@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -32,6 +33,8 @@
 
 namespace OpenXcom
 {
+
+class PacketLink;
 
 class connectionUDP
 {
@@ -50,6 +53,10 @@ public:
         uint16_t remotePort = 0;
         int portGuessRadius = 32;
         bool enablePortGuessing = true;
+
+        // A path to the other player that is already connected. With it there is no
+        // socket here and no punching, and the ports and the host above are not used.
+        std::shared_ptr<PacketLink> link;
 
         // Session values must come from authenticated rendezvous.
         uint64_t sessionId = 0;
@@ -166,7 +173,7 @@ private:
                             uint32_t ackOverride = 0,
                             uint32_t ackBitsOverride = 0);
 
-    bool parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::string& plain);
+    bool parseAndDecrypt(const unsigned char* data, size_t len, WireHeader& hdr, std::string& plain);
     void serializeHeader(const WireHeader& h, unsigned char* out) const;
     bool parseHeader(const unsigned char* data, size_t len, WireHeader& h) const;
 
@@ -180,7 +187,7 @@ private:
     void sendPunches(uint64_t now);
     void sendKeepAlive(uint64_t now);
 
-    void handleIncoming(const UDPpacket* pkt, uint64_t now);
+    void handleIncoming(const unsigned char* data, size_t len, const IPaddress& from, uint64_t now);
     void handleAck(uint32_t ack, uint32_t ackBits);
     void handleFragNack(const WireHeader& hdr, const std::string& plain, uint64_t now);
     void handleReliableData(const WireHeader& hdr, const std::string& plain, uint64_t now);

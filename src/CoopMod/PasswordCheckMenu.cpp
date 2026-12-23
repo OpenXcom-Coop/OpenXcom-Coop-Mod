@@ -170,6 +170,7 @@ void PasswordCheckMenu::joinTCPGame(Action* action)
 				_serverinfo->lanPort,                // Host LAN UDP port, usually 3001 if 3000 is discovery.
 				_password->getText(),                // Empty if no password.
 				_player,                             // Local player name.
+				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
 				0                                    // Client local UDP port. 0 = automatic.
 			);
 		}
@@ -180,6 +181,7 @@ void PasswordCheckMenu::joinTCPGame(Action* action)
 				_serverinfo->id,                      // Room ID from the selected server-list entry. This identifies which room to join.
 				_password->getText(),                 // Room password. Empty string means no password; must match host password if one is set.
 				_game->getCoopMod()->getHostName(),   // Local player name sent to the rendezvous server / shown to the host or lobby.
+				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
 				0                                     // Local UDP port. 0 = let the OS choose a free UDP port automatically.
 			);
 		}
