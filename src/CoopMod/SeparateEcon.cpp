@@ -985,9 +985,9 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote)
 	// Player-facing exceptions agreed for a foreign Separate base. Commands in
 	// the second group are host simulation results, never remote player requests.
 	// A visitor may buy, equip/crew with their own soldiers and vehicles, and
-	// sack, rename, re-armor, train, promote, re-flag, re-voice, give away or change the look of their own soldier
-	// stationed there (the
-	// validators check the soldier's owner; armor comes from that base's stores;
+	// sack, rename, re-armor, train, promote, re-flag, re-voice, give away or
+	// change the look of their own soldier stationed there (the validators check
+	// the soldier's owner; armor comes from that base's stores;
 	// training uses that base's gym and psi lab), and equip their own
 	// soldiers there from that base's stores (soldier_layout).
 	// Craft weapon rearm stays with the base owner.
