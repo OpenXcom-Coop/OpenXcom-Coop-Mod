@@ -20,6 +20,7 @@
 
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopSharedStart.h"
 #include "CoopSide.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
@@ -9427,12 +9428,14 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	{
 		return !msg.isMember(key) || msg[key].asInt64() == mine;
 	};
+	// While the host still builds the first base, this copy has none of its facilities yet: they come with the finished world.
+	const bool facilitiesAgree = CoopSharedStart::watchSitePick(game) || contentAgrees("chkFacilities", myFacilities);
 	const bool contentAgree = contentAgrees("chkStores", myStores)
 		&& contentAgrees("chkProjects", myProjects)
 		&& contentAgrees("chkCounters", myCounters)
 		&& contentAgrees("chkEvents", myEvents)
 		&& contentAgrees("chkSoldierStats", mySoldierStats)
-		&& contentAgrees("chkFacilities", myFacilities);
+		&& facilitiesAgree;
 	if (hostFunds == myFunds && hostBases == myBases && hostResearch == myResearch
 		&& playersAgree && contentAgree
 		&& (hostItems < 0 || hostItems == myItems)
@@ -9489,7 +9492,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			<< ", content (stores/projects/counters/events/soldier stats/facilities) agree="
 			<< contentAgrees("chkStores", myStores) << contentAgrees("chkProjects", myProjects)
 			<< contentAgrees("chkCounters", myCounters) << contentAgrees("chkEvents", myEvents)
-			<< contentAgrees("chkSoldierStats", mySoldierStats) << contentAgrees("chkFacilities", myFacilities);
+			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree;
 		if (separate)
 			Log(LOG_WARNING) << "[SHARED] Separate player terms: wallets host="
 				<< namedTermsText(hostPlayerFunds) << " replica=" << namedTermsText(myPlayerFunds)
