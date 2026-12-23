@@ -29,7 +29,6 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "SaveGameState.h"
-#include "../CoopMod/CoopSide.h"
 
 namespace OpenXcom
 {
@@ -106,7 +105,9 @@ AbandonGameState::~AbandonGameState()
 void AbandonGameState::btnYesClick(Action *)
 {
 
-	const bool coopXcomReplica = CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()); // coop: read before the disconnect
+	// coop: the second player's world is the host's, and only the host saves it. Read before the disconnect: after it
+	// this machine counts as a solo one, which may save.
+	const bool coopReplica = _game->getCoopMod()->isCampaignReplica();
 
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
@@ -120,7 +121,7 @@ void AbandonGameState::btnYesClick(Action *)
 
 	if (_origin == OPT_BATTLESCAPE && _game->getSavedGame()->getSavedBattle()->getAmbientSound() != Mod::NO_SOUND)
 		_game->getMod()->getSoundByDepth(0, _game->getSavedGame()->getSavedBattle()->getAmbientSound())->stopLoop();
-	if (!_game->getSavedGame()->isIronman() || coopXcomReplica) // coop: the X-COM player's machine writes no save
+	if (!_game->getSavedGame()->isIronman() || coopReplica) // coop
 	{
 		// issue #82: one chokepoint owns the geoscape rescale AND dropping the world.
 		// Clearing the save here would delete it while the states popped by setState are

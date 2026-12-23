@@ -2011,6 +2011,24 @@ void Base::damageFacilities(Ufo *ufo)
 }
 
 /**
+ * Gives each finished hangar the craft that stands in it, by the rule of BaseView::draw. A destroyed hangar takes its
+ * craft along only if this is known, and in co-op the host can damage a base that nobody has looked at on its machine.
+ */
+void Base::assignCraftsToHangars()
+{
+	auto craft = _crafts.begin();
+	for (auto* facility : _facilities)
+	{
+		facility->setCraftForDrawing(0);
+		if (facility->getBuildTime() == 0 && facility->getRules()->getCrafts() > 0 && craft != _crafts.end())
+		{
+			if ((*craft)->getStatus() != "STR_OUT") facility->setCraftForDrawing(*craft);
+			++craft;
+		}
+	}
+}
+
+/**
  * Damage a given facility.
  * @param toBeDamaged The facility to be damaged.
  * @return Missile power spent on this facility.

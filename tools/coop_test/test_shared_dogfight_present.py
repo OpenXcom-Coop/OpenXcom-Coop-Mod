@@ -21,6 +21,12 @@ Acceptance:
     independent of the local minimize/presentation state, and the client stays minimized
     (commanding does not force the view back open).
 
+  * the status line is in each player's own language (issue #343): the client runs
+    `language: fr`, and after a standoff order its window reads ATTENTE only, while the
+    host's reads STANDOFF;
+  * OK in Options builds the client's globe anew: the window of the running fight opens
+    again (issue #339).
+
 Run:  python tools/coop_test/test_shared_dogfight_present.py
 """
 
@@ -29,10 +35,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session
 import shared_fixture
 import geo
 
 AGGRESSIVE = 3
+EN_STANDOFF, FR_STANDOFF = "STANDOFF", "ATTENTE"   # STR_STANDOFF
+FR_OPTIONS = ("options", "options", "ok")   # the globe's button, the pause menu's, the options screen's
 
 
 def _geo(gc):
@@ -66,8 +75,9 @@ def _pump(host, client, n=1):
 
 
 def main():
-    js = shared_fixture.bring_up("jdfp", (48794, 48795, 48094))
+    js = shared_fixture.bring_up("jdfp", (48794, 48795, 48094), client_options={"language": "fr"})
     host, client = js.host, js.client
+    failures = []
     try:
         b0 = _base0(host)
         blon, blat = b0["lon"], b0["lat"]
@@ -119,6 +129,24 @@ def main():
         print("PASS: presentation policy - BOTH windows FULL "
               "(host commanded; the client is not the commanding seat)")
 
+        # The status line: every text each window shows for 3 s after a standoff order (the line stays for about
+        # 50 steps of the fight, and at standoff nobody fires).
+        client.ok({"cmd": "dogfight_action", "action": "standoff"})
+        shown = {"host": set(), "client": set()}
+        t0 = time.time()
+        while time.time() - t0 < 3:
+            for gc in (host, client):
+                df = _df_for(gc, avenger_id, ufo_id)
+                if df and df["statusText"]:
+                    shown[gc.name].add(df["statusText"])
+            time.sleep(0.05)
+        print(f"EVIDENCE status line: host {sorted(shown['host'])}, client {sorted(shown['client'])}")
+        assert shown["host"] == {EN_STANDOFF}, f"premise: the host's line reads {shown['host']}"
+        if shown["client"] != {FR_STANDOFF}:
+            failures.append(f"status line: the client reads {sorted(shown['client'])}, want ['{FR_STANDOFF}']")
+        else:
+            print("PASS: the status line is in each player's own language")
+
         # The client minimizes its OWN window - a per-machine view choice.
         client.ok({"cmd": "dogfight_action", "action": "minimize"})
         _pump(host, client, 2)
@@ -129,6 +157,21 @@ def main():
             "a client-local minimize must not minimize the host window (view state is "
             "per-machine)")
         print("PASS: client-local minimize is view-only; the host window stays FULL")
+
+        # A new globe on the client: the window of the running fight opens again.
+        session.press_options_ok(client, FR_OPTIONS)
+        t0 = time.time()
+        while time.time() - t0 < 12 and not _df_for(client, avenger_id, ufo_id):
+            time.sleep(0.1)
+        cd, hd = _df_for(client, avenger_id, ufo_id), _df_for(host, avenger_id, ufo_id)
+        print(f"EVIDENCE options: {time.time() - t0:.1f} s after OK the client's window: {cd is not None}, "
+              f"the host's fight: {hd is not None}")
+        assert hd, "premise: the host's fight still runs"
+        if not cd:
+            failures.append("OK in Options: the client's window did not come back, the host's fight runs")
+        assert not failures, " | ".join(failures)
+        print("PASS: the client's window is back after OK in Options")
+        client.ok({"cmd": "dogfight_action", "action": "minimize"})
 
         # A minimized (non-commanding) client can STILL command the host: aggressive.
         client.ok({"cmd": "dogfight_action", "action": "aggressive"})

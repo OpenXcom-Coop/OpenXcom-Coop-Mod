@@ -87,6 +87,17 @@ def click_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S):
     return r
 
 
+def press_options_ok(gc, captions=("options", "game options", "ok"), timeout=15):
+    """From the globe: OPTIONS, GAME OPTIONS, OK with real clicks and no change made. The game answers OK with a new
+    globe. Returns once that globe is on top. `captions` are the three buttons' texts in the game's language."""
+    click_widget_ready(gc, captions[0])
+    gc.wait_for("pause menu", lambda: top_state(gc) == "PauseState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[1])
+    gc.wait_for("options screen", lambda: top_state(gc) == "OptionsGeoscapeState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[2])
+    gc.wait_for("the globe after OK", lambda: top_state(gc) == "GeoscapeState" or None, timeout=timeout, interval=0.05)
+
+
 def wait_coop_session(gc, timeout=5.0, interval=0.02):
     """wait until `gc`'s get_coop coopSession is true; returns the seconds waited, or None when it stayed false for
     `timeout` (the caller goes on and its own check reports the miss). After a rejoin the host logs sessionLive first and

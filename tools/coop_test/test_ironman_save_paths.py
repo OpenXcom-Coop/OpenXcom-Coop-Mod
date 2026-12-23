@@ -11,7 +11,10 @@ click_widget (after its window popup ends: a hidden button ignores a click), ESC
 click_widget yes, client.kill().
 Boot solo (dirs ironman_save_paths_solo_*; the vanilla control): solo_two_save_lists, solo_save_files.
 Boot shared (SHARED, gamemode 1): shared_two_host_lists, shared_no_client_list, shared_no_desync_popup,
-shared_save_files, shared_common.
+shared_save_files, shared_common; then the month ends and both players press OK in the monthly report:
+shared_month_no_question (issue #340: the second player gets no dialog); then the second player, who has a save of its
+own under the campaign's name, picks SAVE AND ABANDON GAME and YES on its globe: client_abandon_writes_nothing
+(issue #338: its save folder is unchanged, byte for byte), client_abandon_main_menu.
 Boot separate (SEPARATE ironman; the client dropped on the geoscape, then SAVE & QUIT): separate_start_saves,
 save_quit_no_list, save_quit_rewrites_file, save_quit_only_campaign_file, save_quit_main_menu, separate_common.
 Boot alien_host (gm3 ironman, the host plays the aliens on the host's one world; SAVE AND ABANDON GAME at (1, 0) in
@@ -30,6 +33,8 @@ later cells "blocked: <why>". ONE foreground run, no skip path; exit 0 only when
 Run:  python tools/coop_test/test_ironman_save_paths.py
 """
 
+import calendar
+import hashlib
 import json
 import os
 import sys
@@ -57,10 +62,13 @@ QUIET_S = 8.0                         # both machines on GeoscapeState, no stack
                                       # <= 3.8 s, longest gap 1.6 s)
 NGS_SETTLE = 0.2
 SAVE_AND_ABANDON = "SAVE AND ABANDON GAME"
+MONTH_S = 90                          # the month's last hour, both reports, both globes back
+OWN_SAVE = b"the second player's own save\n"
 DRIVE_S, DROP_S, SQ_S, ENTRY_S, SETTLE_S, PAUSE_S, ABANDON_S, LOST_S, FILE_S = 150, 60, 30, 60, 30, 10, 30, 30, 1.0
 ROWS = {"solo": ["solo_two_save_lists", "solo_save_files"],
         "shared": ["shared_two_host_lists", "shared_no_client_list", "shared_no_desync_popup", "shared_save_files",
-                   "shared_common"],
+                   "shared_common", "shared_month_no_question", "client_abandon_writes_nothing",
+                   "client_abandon_main_menu"],
         "separate": ["separate_start_saves", "save_quit_no_list", "save_quit_rewrites_file",
                      "save_quit_only_campaign_file", "save_quit_main_menu", "separate_common"],
         "alien_host": ["alien_host_start", "abandon_saves_campaign", "abandon_only_campaign_file", "abandon_main_menu",
@@ -304,6 +312,89 @@ def boot_shared(host, client, ev, crash0):
     tops = [top(host), top(client)]
     common("shared_common", client, crash0,
            [f"tops {tops} (want GeoscapeState on both)"] if tops != ["GeoscapeState"] * 2 else [])
+    shared_month_end(host, client, ev)
+    client_abandon(host, client, ev)
+
+
+def shared_month_end(host, client, ev):
+    """The month's last hour on the host's clock, then OK in the monthly report on both machines. Every CoopState the
+    client shows from its OK on is recorded; the row ends 3 s after both globes are back."""
+    t = host.ok({"cmd": "geo_state"})["time"]
+    host.ok({"cmd": "set_geo_day", "day": calendar.monthrange(t["year"], t["month"])[1], "hour": 23})
+    rec = ev["month"] = {"ok": {}, "dialogs": [], "closed": []}
+    t0, quiet = time.time(), None
+    while time.time() - t0 < MONTH_S:
+        for who, gc in (("host", host), ("client", client)):
+            s = top(gc)
+            if s == "MonthlyReportState" and who not in rec["ok"]:
+                if settled(gc, "MonthlyReportState", 5):
+                    rec["ok"][who] = [round(time.time() - t0, 2), gc.cmd({"cmd": "click_widget", "match": "ok"}).get("ok")]
+            elif s == "CoopState" and who == "client" and who in rec["ok"]:
+                d = coop_info(gc)
+                rec["dialogs"].append([d.get("code"), d.get("title"),
+                                       sorted(k for k, v in buttons(gc).items() if v and k)])
+                gc.cmd({"cmd": "coop_dialog_back"})
+            elif s == "GeoscapeState":
+                if len(rec["ok"]) < 2:
+                    gc.cmd({"cmd": "geo_set_speed", "idx": 3})
+            elif s not in ("SaveGameState", "CoopState"):
+                rec["closed"].append([who, s, gc.cmd({"cmd": "dismiss_popup", "keep": ["MonthlyReportState"]}).get("ok")])
+        if len(rec["ok"]) == 2 and [top(host), top(client)] == ["GeoscapeState"] * 2:
+            quiet = quiet or time.time()
+            if time.time() - quiet >= 3:
+                break
+        else:
+            quiet = None
+        time.sleep(0.1)
+    for gc in (host, client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    done = quiet is not None and len(rec["ok"]) == 2
+    cell("shared_month_no_question", done and not rec["dialogs"],
+         f"both reports answered and both globes back {done}; dialogs on the client after its OK (code, text, buttons): "
+         f"{rec['dialogs']} (want none)")
+
+
+def client_abandon(host, client, ev):
+    later = ["client_abandon_writes_nothing", "client_abandon_main_menu"]
+    # a fresh world from the host: the first one was sent before the host named the campaign, this one carries the name
+    client.ok({"cmd": "force_resync"})
+    geo.wait_resync_clear(client)
+    if not wait(lambda: top(client) == "GeoscapeState", SETTLE_S, 0.1)[0]:
+        return block(later, f"the client's globe is not back after the repair ({stk(client)})")
+    own = files(host)[NAMES["shared"] + ".sav"]["rel"]   # the campaign's file, at the same place on the client
+    path = os.path.join(client.user_dir, own)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(OWN_SAVE)
+
+    def saves():
+        out = {}
+        for f, v in files(client).items():
+            with open(os.path.join(client.user_dir, v["rel"]), "rb") as fh:
+                data = fh.read()
+            out[f] = [len(data), hashlib.sha256(data).hexdigest()[:12]]
+        return out
+    before = ev["clientSavesBefore"] = saves()
+    client.cmd({"cmd": "inject_input", "kind": "key", "key": ESC})
+    if not wait(lambda: top(client) == "PauseState", PAUSE_S, 0.1)[0] or not settled(client, "PauseState", 5):
+        return block(later, f"no settled PauseState on the client after ESC ({stk(client)})")
+    ev["clientPause"] = sorted(k for k, v in buttons(client).items() if v and k)
+    r = client.cmd({"cmd": "click_widget", "match": "abandon"})
+    if not r.get("ok") or not wait(lambda: top(client) == "AbandonGameState", PAUSE_S, 0.1)[0] \
+            or not settled(client, "AbandonGameState", 5):
+        return block(later, f"click_widget abandon {r}: no settled AbandonGameState ({stk(client)})")
+    r = client.cmd({"cmd": "click_widget", "match": "yes"})
+    if not r.get("ok"):
+        return block(later, f"click_widget yes: {r}")
+    ok, s = wait(lambda: top(client) == "MainMenuState", ABANDON_S, 0.1)
+    time.sleep(FILE_S)
+    after = ev["clientSavesAfter"] = saves()
+    cell("client_abandon_writes_nothing", after == before,
+         f"client saves [bytes, checksum] before {before}, after {after} (want unchanged)"
+         + ("" if after == before else f"; {own} header now {header(client, own)}"))
+    ws = client.cmd({"cmd": "world_state"})
+    cell("client_abandon_main_menu", ok and ws.get("has_save") is False,
+         f"client MainMenuState {ok} in {s} s, has_save {ws.get('has_save')} (want true in {ABANDON_S} s, false)")
 
 
 def boot_separate(host, client, ev, crash0):
