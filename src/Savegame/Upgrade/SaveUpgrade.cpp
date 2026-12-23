@@ -1166,8 +1166,8 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 		std::string upgradedName = chooseUpgradedName(_fileName);
 		atomicWriteFile(upgradedName, upgraded);
 		res.upgradedPath = Options::getMasterUserFolder() + upgradedName;
-		res.reportLines.push_back("Upgraded save written: " + upgradedName);
-		res.reportLines.push_back("Your original '" + _fileName + "' is unchanged.");
+		res.reportLines.push_back(UpgradeMessage("STR_SAVE_UPGRADE_BACKUP_LABEL", {upgradedName}));
+		res.reportLines.push_back("STR_SAVE_UPGRADE_ORIGINAL_UNTOUCHED");
 		res.success = true;
 	}
 	catch (const UpgradeError& e)

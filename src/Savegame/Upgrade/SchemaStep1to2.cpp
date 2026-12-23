@@ -623,34 +623,34 @@ public:
 			set.clients[0].name = clientName;
 
 		// --- report ---
-		set.report.push_back("Minted saveID " + std::to_string(newID) + ".");
-		set.report.push_back("Roster: host='" + set.roster[0] + "', client='" + set.roster[1] + "'.");
-		set.report.push_back("Co-op game mode: " + std::to_string(set.gamemode) + " (PVP/PVE variants are untested - please report issues).");
-		set.report.push_back("Campaign type: SEPARATE (the shared-world feature did not exist for this save).");
-		set.report.push_back("Host: " + std::to_string(hostBases) + " base(s), " + std::to_string(hostSoldiers) + " soldier(s) tagged owner 0.");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_SAVE_ID", {std::to_string(newID)}));
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYERS", {set.roster[0], set.roster[1]}));
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_GAME_MODE", {std::to_string(set.gamemode)}));
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_SEPARATE");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYER", {set.roster[0], std::to_string(hostBases), std::to_string(hostSoldiers)}));
 		if (mirrorsDropped > 0)
-			set.report.push_back("Dropped " + std::to_string(mirrorsDropped) + " peer-mirror soldier(s) (the other player's soldiers; their real copies live in that player's world).");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_COPIES", {std::to_string(mirrorsDropped)}));
 		if (hasKey(set.host.body(), "battleGame"))
-			set.report.push_back("Mid-battle: host battle kept (the single authority); the other player resumes into it on rejoin.");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_BATTLE_KEPT");
 		if (clientBattlesStripped > 0)
-			set.report.push_back("Dropped " + std::to_string(clientBattlesStripped) + " redundant client battle snapshot(s) (rehydrated from the host).");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_BATTLE_COPY", {std::to_string(clientBattlesStripped)}));
 		if (set.clients.empty())
-			set.report.push_back("No client world embedded (skip path); that player restarts fresh on rejoin.");
+			set.report.push_back("STR_SAVE_UPGRADE_REJOIN_FRESH");
 		else
-			set.report.push_back("Client '" + clientName + "': " + std::to_string(clientBases) + " base(s), " + std::to_string(clientSoldiers) + " soldier(s) tagged owner 1.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYER", {clientName, std::to_string(clientBases), std::to_string(clientSoldiers)}));
 
 		// stale session-link resets (report each class with counts).
 		if (resets.soldierVehicle || resets.craftItems || resets.craftDest || resets.ufoMission)
 		{
-			set.report.push_back("Reset stale co-op links from the dead session:");
-			set.report.push_back("  soldier/vehicle base+craft links cleared: " + std::to_string(resets.soldierVehicle) + ".");
-			set.report.push_back("  craft peer-item caches removed: " + std::to_string(resets.craftItems) + ".");
-			set.report.push_back("  craft cross-instance destinations cleared: " + std::to_string(resets.craftDest) + ".");
-			set.report.push_back("  ufo/mission cross-instance ids cleared: " + std::to_string(resets.ufoMission) + ".");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_LINKS");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_SOLDIERS", {std::to_string(resets.soldierVehicle)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_ITEMS", {std::to_string(resets.craftItems)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_CRAFT", {std::to_string(resets.craftDest)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_UFOS", {std::to_string(resets.ufoMission)}));
 		}
 		else
 		{
-			set.report.push_back("No stale co-op links to reset.");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_NO_LINKS");
 		}
 
 		// contamination (report only): duplicate UFO ids across worlds.
@@ -661,7 +661,7 @@ public:
 			for (long long id : collectUfoIds(c.world.body()))
 			{
 				if (hs.count(id))
-					set.report.push_back("Contamination note: UFO id " + std::to_string(id) + " appears in both host and client worlds (schema-1 sync-bug leakage; not stripped).");
+					set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_SAME_UFO", {std::to_string(id)}));
 			}
 		}
 	}

@@ -144,7 +144,7 @@ struct UpgradeInputs
 	bool skipClient = false;        // dual escape hatch: proceed with no client world
 };
 
-/// A warning or an error for the player: a key of the language files, and the names and numbers that go into its text.
+/// A warning, an error or a line of the summary for the player: a key of the language files, and the names and numbers that go into its text.
 struct UpgradeMessage
 {
 	std::string key;
@@ -168,7 +168,7 @@ struct ExecuteResult
 	bool success = false;
 	std::string upgradedPath;            // full path of the NEW upgraded file (original untouched)
 	std::string clientName;              // the other player's name in the upgraded save (roster[1])
-	std::vector<std::string> reportLines; // human-readable, shown in summary + logged
+	std::vector<UpgradeMessage> reportLines; // what was changed, for the summary
 	std::vector<UpgradeMessage> errors;  // set when success == false
 	std::string errorMessage;            // the same for the log, with details
 };

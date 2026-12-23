@@ -362,7 +362,7 @@
   "test_save_rename": 43.6,
   "test_save_upgrade": 2.4,
   "test_save_upgrade_flow": 11.4,
-  "test_save_upgrade_messages": 4.0,
+  "test_save_upgrade_messages": 6.0,
   "test_scan_share": 20.6,
   "test_scan_share_pvp": 18.5,
   "test_script_battle_values": 52.2,

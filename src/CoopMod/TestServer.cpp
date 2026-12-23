@@ -18630,6 +18630,18 @@ std::string TestServer::execute(const std::string& line)
 						e["editText"] = te->getText();
 						e["focused"] = te->isFocused();
 					}
+					// a list: the text of every cell, row by row
+					else if (auto* tl = dynamic_cast<TextList*>(s))
+					{
+						e["rows"] = Json::Value(Json::arrayValue);
+						for (size_t r = 0; r < tl->getTexts(); ++r)
+						{
+							Json::Value row(Json::arrayValue);
+							for (size_t c = 0; c < tl->getCellCount(r); ++c)
+								row.append(tl->getCellText(r, c));
+							e["rows"].append(row);
+						}
+					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),
@@ -20653,7 +20665,7 @@ std::string TestServer::execute(const std::string& line)
 				resp["variant"] = (int)d.variant;
 
 				SaveUpgrade::PreflightResult pf = runner.preflight(in);
-				// errors / warnings: the language keys; errorTexts / warningTexts: what the player reads
+				// errors / warnings / report: the language keys; errorTexts / warningTexts / reportTexts: what the player reads
 				auto messages = [&](const char* keys, const char* texts, const std::vector<SaveUpgrade::UpgradeMessage>& list)
 				{
 					resp[keys] = resp[texts] = Json::Value(Json::arrayValue);
@@ -20680,9 +20692,15 @@ std::string TestServer::execute(const std::string& line)
 					resp["errorMessage"] = r.errorMessage;
 					if (!r.success)
 						messages("errors", "errorTexts", r.errors);
-					Json::Value report(Json::arrayValue);
-					for (const auto& l : r.reportLines) report.append(l);
-					resp["report"] = report;
+					messages("report", "reportTexts", r.reportLines);
+					// the names and numbers of each line
+					resp["reportArgs"] = Json::Value(Json::arrayValue);
+					for (const auto& l : r.reportLines)
+					{
+						Json::Value args(Json::arrayValue);
+						for (const auto& a : l.args) args.append(a);
+						resp["reportArgs"].append(args);
+					}
 					resp["ok"] = true;
 				}
 			}
