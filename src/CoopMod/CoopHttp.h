@@ -52,5 +52,8 @@ struct Answer
 /// game. Never throws.
 Answer post(const Request& request);
 
+/// False on Windows XP, whose secure connections are too old for today's servers.
+bool canUseHttps();
+
 }
 }

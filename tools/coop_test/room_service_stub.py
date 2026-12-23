@@ -20,6 +20,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import sealed_calls
+
 _SETTINGS = {"POLL_MS": 3000, "SLOW_POLL_MS": 10000, "SLOW_POLL_ABOVE_REQUESTS": 90000, "JOIN_POLL_MS": 1000,
             "HOLD_MS": 20000, "ROOM_ALIVE_MS": 30000, "JOIN_LIFE_MS": 60000, "MAX_ROOMS": 500,
             "WRONG_PASSWORDS_PER_MINUTE": 10, "RELAY_ALONE_MS": 60000, "RELAY_MAX_MESSAGE_BYTES": 1048576,
@@ -104,6 +106,7 @@ CALLS = {
     "joins/offer": {"joinToken": TOKEN, "offer": DESCRIPTION, "joinerKey": KEY},
     "joins/poll": {"joinToken": TOKEN, "wait": flag(False)},
     "joins/close": {"joinToken": TOKEN},
+    "key": {},
 }
 
 
@@ -215,6 +218,9 @@ class RoomServiceStub:
         self.log_path, self.rooms, self._calls = log_path, {}, []
         self._news = threading.Condition(threading.RLock())
         self._requests, self._closing, self._t0 = 0, False, time.monotonic()
+        # for write_config(path, key=stub.key): the games then seal their calls, as they do on Windows XP
+        self._private_key = secrets.token_bytes(32)
+        self.key = base64.b64encode(sealed_calls.x25519(self._private_key)).decode()
         # a bad connection, read for every call: the answer comes this much later, and `lose(name, n)` is asked
         # whether the n-th call of that name gets lost ("request": it never arrives, "answer": only its answer does)
         self.delay_s = 0.0
@@ -233,10 +239,11 @@ class RoomServiceStub:
             def log_message(self, *args):
                 pass
 
-            def reply(self, status, body):
-                raw = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
+            def reply(self, status, body, seal=None):
+                raw = json.dumps({"status": status, "body": body} if seal else body).encode()
+                raw = seal(raw) if seal else raw
+                self.send_response(200 if seal else status)
+                self.send_header("Content-Type", sealed_calls.TYPE if seal else "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -259,10 +266,16 @@ class RoomServiceStub:
                     return self.reply(404, {"error": "not_found"})
                 if size > MAX_BODY:
                     return self.reply(413, {"error": "too_large"})
+                seal = None
+                if self.headers.get("Content-Type") == sealed_calls.TYPE:
+                    try:
+                        raw, seal = sealed_calls.open_call(stub._private_key, self.path, raw)
+                    except sealed_calls.BadSeal:
+                        return self.reply(400, {"error": "bad_seal"})
                 try:
-                    status, body = stub._serve(name, raw)
+                    status, body = stub._serve(name, raw, seal is not None)
                     if status:
-                        return self.reply(status, body)
+                        return self.reply(status, body, seal)
                 except OSError:
                     pass
                 self.close_connection = True  # lost: the game sees the connection end without an answer
@@ -318,7 +331,7 @@ class RoomServiceStub:
         return path
 
     def events(self, name=None):
-        """The calls so far: dicts with t, ev (the call's name), fields (as sent), status, answer and
+        """The calls so far: dicts with t, ev (the call's name), sealed, fields (as sent), status, answer and
         lost: "request" or "answer" when that got lost."""
         with self._news:
             return [dict(c) for c in self._calls if name in (None, c["ev"])]
@@ -474,10 +487,11 @@ class RoomServiceStub:
 
     # ------------------------------------------------------------- the service
 
-    def _serve(self, name, raw):
+    def _serve(self, name, raw, sealed=False):
         with self._news:
             n = sum(c["ev"] == name for c in self._calls)
-            record = {"t": round(time.monotonic() - self._t0, 3), "ev": name, "fields": None, "status": 0, "answer": None}
+            record = {"t": round(time.monotonic() - self._t0, 3), "ev": name, "sealed": sealed, "fields": None, "status": 0,
+                      "answer": None}
             self._calls.append(record)
         lost = record["lost"] = self.lose(name, n)
         if self.delay_s:
@@ -551,6 +565,9 @@ class RoomServiceStub:
         end = time.monotonic() + self.settings["HOLD_MS"] / 1000.0
         while not ready() and of["turn"] == turn and not self._closing and time.monotonic() < end:
             self._news.wait(max(0.0, end - time.monotonic()))
+
+    def _key(self):
+        return 200, {"key": self.key}
 
     def _rooms_list(self, version, modHash):
         rooms = []

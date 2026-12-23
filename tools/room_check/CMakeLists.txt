@@ -28,4 +28,8 @@ else ()
   find_package ( PkgConfig REQUIRED )
   pkg_check_modules ( DEPS REQUIRED IMPORTED_TARGET sdl SDL_net libsodium jsoncpp )
   target_link_libraries ( room_check PkgConfig::DEPS )
+  if ( WIN32 )
+    # The Windows XP build. SDL asks for a program without a console.
+    target_link_libraries ( room_check winhttp ws2_32 iphlpapi -static -Wl,--subsystem,console )
+  endif ()
 endif ()

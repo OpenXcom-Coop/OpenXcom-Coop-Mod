@@ -159,7 +159,7 @@ bool probeRendezvousServer(size_t serverIndex,
 
     RendezvousClient::ListConfig lc;
     lc.serverHost = cfg.host;
-    lc.stunServer = getRoomServiceStun(cfg.host);
+    addRoomServiceSettings(lc);
     lc.serverTcpPort = cfg.tcpPort;
     lc.serverUdpPort = cfg.udpPort;
     lc.keys = keys;
@@ -232,7 +232,7 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
                        const RendezvousClient::ServerKeys& keys)
 {
     cfg.serverHost = rendezvousHost;
-    cfg.stunServer = getRoomServiceStun(rendezvousHost);
+    addRoomServiceSettings(cfg);
     cfg.serverTcpPort = rendezvousTcpPort;
     cfg.serverUdpPort = rendezvousUdpPort;
     cfg.keys = keys;
@@ -625,6 +625,7 @@ static bool closeListedRoomNow(uint32_t timeoutMs)
             return g_roomCloseDone;
 
         cfg.serverHost = g_closeHost;
+        addRoomServiceSettings(cfg);
         cfg.serverTcpPort = g_closeTcpPort;
         cfg.serverUdpPort = g_closeUdpPort;
         cfg.keys = g_closeKeys;

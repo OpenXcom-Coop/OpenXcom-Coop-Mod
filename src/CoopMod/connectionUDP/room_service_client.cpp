@@ -127,12 +127,22 @@ bool underTest()
 	return port && *port;
 }
 
+bool isHttps(const std::string& address)
+{
+	return address.compare(0, 8, "https://") == 0;
+}
+
 bool allowed(const CommonConfig& cfg, std::string* error)
 {
-	if (!underTest() || isThisMachine(hostOf(cfg.serverHost)))
+	const char* trouble = nullptr;
+	if (underTest() && !isThisMachine(hostOf(cfg.serverHost)))
+		trouble = "a game under test may only use a room service on this machine";
+	else if (isHttps(cfg.serverHost) && cfg.serviceKey.empty() && !CoopHttp::canUseHttps())
+		trouble = "Windows XP needs this server's key in rendezvous.json";
+	if (!trouble)
 		return true;
-	say(cfg, "not contacted: a game under test may only use a room service on this machine");
-	return fail(error, "a game under test may only use a room service on this machine");
+	say(cfg, std::string("not contacted: ") + trouble);
+	return fail(error, trouble);
 }
 
 DirectLink::Config linkConfig(const CommonConfig& cfg, uint16_t localPort)
@@ -151,6 +161,98 @@ DirectLink::Config linkConfig(const CommonConfig& cfg, uint16_t localPort)
 	return c;
 }
 
+// ------------------------------------------------------------- keys
+
+std::string base64(const unsigned char* data, size_t size)
+{
+	std::string out(sodium_base64_encoded_len(size, sodium_base64_VARIANT_ORIGINAL), '\0');
+	sodium_bin2base64(&out[0], out.size(), data, size, sodium_base64_VARIANT_ORIGINAL);
+	out.pop_back(); // the terminating zero
+	return out;
+}
+
+bool fromBase64(const std::string& in, unsigned char* out, size_t size)
+{
+	size_t length = 0;
+	return sodium_base642bin(out, size, in.c_str(), in.size(), nullptr, &length, nullptr, sodium_base64_VARIANT_ORIGINAL) == 0
+		&& length == size;
+}
+
+struct KeyPair
+{
+	Key publicKey, secretKey;
+
+	KeyPair()
+	{
+		randombytes_buf(secretKey.data(), secretKey.size());
+		crypto_scalarmult_base(publicKey.data(), secretKey.data());
+	}
+	~KeyPair() { sodium_memzero(secretKey.data(), secretKey.size()); }
+};
+
+/// One call that only the service can read, and its answer that only this game can read. For Windows XP,
+/// which has to use plain HTTP. The other half is tools/room_service/src/sealed.js.
+class SealedCall
+{
+	static const size_t NONCE = crypto_aead_chacha20poly1305_ietf_NPUBBYTES;
+	static const size_t TAG = crypto_aead_chacha20poly1305_ietf_ABYTES;
+
+	const KeyPair _own; // for this call only
+	std::string _path;
+	Key _callKey, _answerKey;
+
+	static const unsigned char* bytes(const std::string& s) { return reinterpret_cast<const unsigned char*>(s.data()); }
+
+	static void deriveKey(Key& out, const char* use, const Key& shared, const Key& own, const Key& service)
+	{
+		const std::string label = std::string("OpenXcom sealed ") + use + "\n";
+		crypto_auth_hmacsha256_state state;
+		crypto_auth_hmacsha256_init(&state, shared.data(), shared.size());
+		crypto_auth_hmacsha256_update(&state, bytes(label), label.size());
+		crypto_auth_hmacsha256_update(&state, own.data(), own.size());
+		crypto_auth_hmacsha256_update(&state, service.data(), service.size());
+		crypto_auth_hmacsha256_final(&state, out.data());
+	}
+
+public:
+	static const char* contentType() { return "application/x-openxcom-sealed"; }
+
+	/// `path` is the call's, like "/v1/rooms/list". False when the service's key is not one.
+	bool seal(const std::string& serviceKey, const std::string& path, const std::string& content, std::string& out)
+	{
+		Key service, shared;
+		if (!fromBase64(serviceKey, service.data(), service.size())
+			|| crypto_scalarmult(shared.data(), _own.secretKey.data(), service.data()) != 0)
+			return false;
+		_path = path;
+		deriveKey(_callKey, "call", shared, _own.publicKey, service);
+		deriveKey(_answerKey, "answer", shared, _own.publicKey, service);
+		sodium_memzero(shared.data(), shared.size());
+		out.assign(reinterpret_cast<const char*>(_own.publicKey.data()), _own.publicKey.size());
+		out.resize(out.size() + NONCE + content.size() + TAG);
+		unsigned char* nonce = reinterpret_cast<unsigned char*>(&out[_own.publicKey.size()]);
+		randombytes_buf(nonce, NONCE);
+		crypto_aead_chacha20poly1305_ietf_encrypt(nonce + NONCE, nullptr, bytes(content), content.size(), bytes(_path), _path.size(),
+			nullptr, nonce, _callKey.data());
+		return true;
+	}
+
+	/// False when `raw` is not the service's answer to this call.
+	bool open(const std::string& raw, std::string& content) const
+	{
+		if (raw.size() < NONCE + TAG)
+			return false;
+		std::string text(raw.size() - NONCE, '\0'); // the tag's place stays unused
+		unsigned long long size = 0;
+		if (crypto_aead_chacha20poly1305_ietf_decrypt(reinterpret_cast<unsigned char*>(&text[0]), &size, nullptr, bytes(raw) + NONCE,
+				raw.size() - NONCE, bytes(_path), _path.size(), bytes(raw), _answerKey.data()) != 0)
+			return false;
+		text.resize(static_cast<size_t>(size));
+		content.swap(text);
+		return true;
+	}
+};
+
 // ------------------------------------------------------------- calls to the service
 
 /// One call on its own thread, so that whoever waits for it can do other things or give up.
@@ -168,12 +270,14 @@ typedef std::shared_ptr<Call> CallPtr;
 
 CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fields, uint32_t answerMs = 10000)
 {
+	const std::string path = std::string("/v1/") + name;
+	const bool isSealed = !cfg.serviceKey.empty() && (!isHttps(cfg.serverHost) || !CoopHttp::canUseHttps());
 	CoopHttp::Request req;
-	req.url = cfg.serverHost;
+	req.url = isSealed && isHttps(cfg.serverHost) ? "http" + cfg.serverHost.substr(5) : cfg.serverHost;
 	while (!req.url.empty() && req.url.back() == '/')
 		req.url.pop_back();
-	req.url += std::string("/v1/") + name;
-	req.contentType = "application/json";
+	req.url += path;
+	req.contentType = isSealed ? SealedCall::contentType() : "application/json";
 	req.userAgent = "OpenXcom-Coop";
 	req.answerMs = static_cast<int>(answerMs);
 	req.maxAnswer = MAX_ANSWER;
@@ -182,9 +286,23 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 	req.body = Json::writeString(wb, fields);
 
 	CallPtr call = std::make_shared<Call>();
-	std::thread([call, req]() {
+	std::shared_ptr<SealedCall> sealed;
+	if (isSealed)
+	{
+		std::string readable;
+		readable.swap(req.body);
+		if (sodium_init() >= 0)
+			sealed = std::make_shared<SealedCall>();
+		if (!sealed || !sealed->seal(cfg.serviceKey, path, readable, req.body))
+		{
+			call->trouble = "the server's key in rendezvous.json cannot be used";
+			call->done.store(true);
+			return call;
+		}
+	}
+	std::thread([call, req, sealed]() {
 		const uint64_t began = nowMs();
-		const CoopHttp::Answer answer = CoopHttp::post(req);
+		CoopHttp::Answer answer = CoopHttp::post(req);
 		call->tookMs = nowMs() - began;
 		call->trouble = answer.error;
 		if (answer.status != 0)
@@ -193,8 +311,17 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 			std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
 			std::string errors;
 			// Something else on the way may answer too, with a web page.
-			if (reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
+			const bool isOurs = !sealed || sealed->open(answer.body, answer.body);
+			if (isOurs && reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
+			{
 				call->status = answer.status;
+				if (sealed)
+				{
+					const Json::Value inner = call->body;
+					call->status = static_cast<int>(number(inner, "status", 0));
+					call->body = inner["body"];
+				}
+			}
 			else
 				call->trouble = "HTTP " + std::to_string(answer.status) + " without a readable answer";
 		}
@@ -272,22 +399,7 @@ std::string refusalText(const std::string& refusal)
 	return refusal.empty() ? "unreadable answer" : refusal;
 }
 
-// ------------------------------------------------------------- keys and passwords
-
-std::string base64(const unsigned char* data, size_t size)
-{
-	std::string out(sodium_base64_encoded_len(size, sodium_base64_VARIANT_ORIGINAL), '\0');
-	sodium_bin2base64(&out[0], out.size(), data, size, sodium_base64_VARIANT_ORIGINAL);
-	out.pop_back(); // the terminating zero
-	return out;
-}
-
-bool fromBase64(const std::string& in, unsigned char* out, size_t size)
-{
-	size_t length = 0;
-	return sodium_base642bin(out, size, in.c_str(), in.size(), nullptr, &length, nullptr, sodium_base64_VARIANT_ORIGINAL) == 0
-		&& length == size;
-}
+// ------------------------------------------------------------- names, passwords and the session
 
 std::string randomName()
 {
@@ -297,18 +409,6 @@ std::string randomName()
 	sodium_bin2hex(hex, sizeof(hex), raw, sizeof(raw));
 	return hex;
 }
-
-struct KeyPair
-{
-	Key publicKey, secretKey;
-
-	KeyPair()
-	{
-		randombytes_buf(secretKey.data(), secretKey.size());
-		crypto_scalarmult_base(publicKey.data(), secretKey.data());
-	}
-	~KeyPair() { sodium_memzero(secretKey.data(), secretKey.size()); }
-};
 
 /// What the service compares in place of the password, which never leaves the game. Empty when the
 /// salt is not one that a game made.
