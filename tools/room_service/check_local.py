@@ -381,10 +381,12 @@ def row_refusals(s):
             (403, "incompatible_version", dict(good, version="2.0.1")),
             (403, "incompatible_mods", dict(good, modHash="other")),
             (403, "wrong_password", dict(passwordProof="d3Jvbmc=")),
-            (403, "wrong_password", dict()),
             (403, "incompatible_version", dict(version="2.0.1", passwordProof="d3Jvbmc="))):
         body = s.refused(status, error, "joins/create", **s.join_fields(room, **fields))
         expect_eq(body, {"error": error}, "the whole refusal")
+    hidden = s.host(listed=False, salt=SALT, passwordProof=PROOF)
+    body = s.refused(403, "wrong_password", "joins/create", **s.join_fields(hidden))
+    expect_eq(body, {"error": "wrong_password", "salt": SALT}, "the answer without a password")
     expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"])["joins"], [], "joins")
     expect_eq(s.listed()[room["roomId"]]["players"], 1, "players")
 
@@ -398,6 +400,18 @@ def row_tries(s):
         s.refused(403, "wrong_password", "joins/create", **s.join_fields(room, passwordProof="d3Jvbmc="))
     s.refused(429, "too_many_tries", "joins/create", **s.join_fields(room, passwordProof=PROOF))
     s.ok("joins/create", **s.join_fields(other, passwordProof=PROOF))
+
+
+def row_repeats(s):
+    """a create call that is sent again, because its answer got lost, makes no second room or join"""
+    room = s.host(attempt="try-1")
+    expect_eq(s.host(attempt="try-1"), room, "the repeated room")
+    other = s.host(attempt="try-1", hostKey=JOINER_KEY)
+    expect(other["roomId"] != room["roomId"], "another host got this host's room")
+    join = s.ok("joins/create", **s.join_fields(room, attempt="try-2"))
+    expect_eq(s.ok("joins/create", **s.join_fields(room, attempt="try-2")), join, "the repeated join")
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room, attempt="try-3"))
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room))
 
 
 def row_places(s):
@@ -441,7 +455,7 @@ def row_bad_input(s):
     got, text = s.raw("POST", "/v1/rooms/list", b" " * 21000)
     expect_eq((got, json.loads(text)["error"]), (413, "too_large"), "21000 bytes")
     good = dict(version=VERSION, modHash=MODS, hostKey=HOST_KEY)
-    for field, value in (("version", None), ("version", "v" * 65), ("version", 2), ("modHash", ""), ("hostKey", "short"),
+    for field, value in (("version", None), ("version", "v" * 65), ("version", 2), ("modHash", ""), ("modHash", "m" * 8193), ("attempt", "no spaces"), ("hostKey", "short"),
                          ("maxPlayers", 1), ("maxPlayers", 5), ("maxPlayers", "2"), ("name", 7), ("listed", "yes"),
                          ("salt", "sp ace"), ("salt", None)):
         fields = dict(good, passwordProof=PROOF, salt=SALT)
@@ -449,10 +463,11 @@ def row_bad_input(s):
         if value is None:
             del fields[field]
         expect_eq(s.refused(400, "bad_field", "rooms/create", **fields)["field"], field, "field for %r" % (value,))
-    room = s.host(name="\U0001F47D" * 60, hostName="\x00\n")
-    entry = s.listed()[room["roomId"]]
+    mods = "".join("mod-%d:1.%d;" % (i, i) for i in range(400))
+    room = s.host(name="\U0001F47D" * 60, hostName="\x00\n", modHash=mods)
+    entry = s.listed(modHash=mods)[room["roomId"]]
     expect_eq((entry["name"], entry["hostName"]), ("\U0001F47D" * 48, "Host"), "cut name and empty host name")
-    join = s.ok("joins/create", **s.join_fields(room))
+    join = s.ok("joins/create", **s.join_fields(room, modHash=mods))
     s.refused(400, "bad_field", "joins/offer", joinToken=join["joinToken"], offer="x" * 8193, joinerKey=JOINER_KEY)
 
 
@@ -849,7 +864,7 @@ def row_room_cap(s):
 # label -> its settings, its rows. The groups run at the same time.
 LONG = {"ROOM_ALIVE_MS": 60000, "JOIN_LIFE_MS": 60000}
 GROUPS = {
-    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_places, row_close, row_bad_input, row_rate]),
+    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_repeats, row_places, row_close, row_bad_input, row_rate]),
     "held": (LONG, [row_held, row_drop]),
     "times": ({}, [row_expiry]),
     "keep": (LONG, [row_restart_keeps]),

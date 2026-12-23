@@ -34,13 +34,13 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 | Path | Sent | Answer |
 |---|---|---|
 | `/v1/rooms/list` | optional filters `version`, `modHash` | `rooms`: each `roomId`, `name`, `hostName`, `region`, `campaign`, `players`, `maxPlayers`, `passwordRequired`, `salt`, `version`, `modHash` |
-| `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `version`, `modHash`, `salt`, `passwordProof`, `hostKey` | `roomId`, `hostToken`, `pollMs` |
+| `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `version`, `modHash`, `salt`, `passwordProof`, `hostKey`, `attempt` | `roomId`, `hostToken`, `pollMs` |
 | `/v1/rooms/poll` | `hostToken`, `wait` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
 | `/v1/rooms/answer` | `hostToken`, `joinId`, `answer` | `{}` |
 | `/v1/rooms/connected` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/drop` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/close` | `hostToken` | `{}` |
-| `/v1/joins/create` | `roomId`, `player`, `version`, `modHash`, `passwordProof` | `joinId`, `joinToken`, `hostKey`, `hostName`, `pollMs`, `relay` |
+| `/v1/joins/create` | `roomId`, `player`, `version`, `modHash`, `passwordProof`, `attempt` | `joinId`, `joinToken`, `hostKey`, `hostName`, `pollMs`, `relay` |
 | `/v1/joins/offer` | `joinToken`, `offer`, `joinerKey` | `{}` |
 | `/v1/joins/poll` | `joinToken`, `wait` | `waiting` and `pollMs`, or `answer` |
 | `/v1/joins/close` | `joinToken` | `{}` |
@@ -54,6 +54,11 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 - With `wait` set to `true`, a poll that has no news is held for up to 20
   seconds and is answered the moment there is some. A newer poll of the same
   player ends the older one. Without `wait` it is answered at once.
+- `attempt` is a text the game chooses for one try. A create call that is
+  repeated with the same one, because its answer got lost, gets the same room
+  or join again.
+- `modHash` is the game's whole mod list. `wrong_password` comes with the
+  room's `salt` when no password was sent.
 - `rooms/drop` is for a joiner that got an answer and never arrived. Its
   place is free again.
 - `pollMs` is the time to wait before the next poll. The game follows it, so

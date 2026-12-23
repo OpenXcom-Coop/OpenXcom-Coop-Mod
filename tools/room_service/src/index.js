@@ -62,9 +62,12 @@ const playerCount = (value) => {
 };
 
 const version = exact(64);
-const modHash = exact(128);
+const modHash = exact(8 * 1024); // the game sends its whole mod list, "id:version;" for each mod
 const description = exact(8 * 1024); // a connection offer or answer
 const token = match(TOKEN_RE);
+// Chosen by the game for one attempt. A call repeated with it, because the
+// first answer got lost, gets the same room or join again and makes no second one.
+const attempt = optional(match(ID_RE), "");
 
 // path -> the object's method, its fields, and whether it creates something
 const CALLS = {
@@ -87,6 +90,7 @@ const CALLS = {
 			salt: optional(match(SECRET_RE), ""),
 			passwordProof: optional(match(SECRET_RE), ""),
 			hostKey: match(KEY_RE),
+			attempt,
 		},
 	},
 	"/v1/rooms/poll": { method: "pollRoom", fields: { hostToken: token, wait: flag(false) } },
@@ -106,6 +110,7 @@ const CALLS = {
 			version,
 			modHash,
 			passwordProof: optional(match(SECRET_RE), ""),
+			attempt,
 		},
 	},
 	"/v1/joins/offer": {
@@ -452,6 +457,11 @@ export class Rooms extends DurableObject {
 
 	createRoom(input, now) {
 		if (input.passwordProof && !input.salt) return refuse(400, "bad_field", { field: "salt" });
+		if (input.attempt) {
+			for (const { id, data } of this.rooms.values()) {
+				if (data.attempt === input.attempt && data.hostKey === input.hostKey) return this.created(id, data);
+			}
+		}
 		if (this.rooms.size >= this.maxRooms) return refuse(503, "too_many_rooms");
 		const id = randomText(9);
 		const data = { ...input, hostToken: `${id}.${randomText(24)}` };
@@ -462,7 +472,11 @@ export class Rooms extends DurableObject {
 		totals.mostOpen = Math.max(totals.mostOpen, this.rooms.size);
 		countVersion(totals.versions, input.version);
 		this.totals.save();
-		return { status: 200, body: { roomId: id, hostToken: data.hostToken, pollMs: this.hostPollMs() } };
+		return this.created(id, data);
+	}
+
+	created(roomId, { hostToken }) {
+		return { status: 200, body: { roomId, hostToken, pollMs: this.hostPollMs() } };
 	}
 
 	async pollRoom({ hostToken, wait }, now) {
@@ -531,7 +545,7 @@ export class Rooms extends DurableObject {
 		return { status: 200, body: {} };
 	}
 
-	createJoin({ roomId, player, version, modHash, passwordProof }, now) {
+	createJoin({ roomId, player, version, modHash, passwordProof, attempt }, now) {
 		const room = this.rooms.get(roomId);
 		if (!room) return refuse(404, "room_not_found");
 		const { data, wrong } = room;
@@ -545,10 +559,16 @@ export class Rooms extends DurableObject {
 		if (now - wrong.since > 60000) Object.assign(wrong, { since: now, count: 0 });
 		if (wrong.count >= this.maxWrongPasswords) return turnAway(429, "too_many_tries");
 		if (!sameSecret(data.passwordProof, passwordProof)) {
-			// Asking a locked room without a password is how the game learns that it needs one.
-			if (!passwordProof) return refuse(403, "wrong_password");
+			// Asking a locked room without a password is how the game learns that it needs one, and
+			// the salt for it. A room that is not listed tells its salt nowhere else.
+			if (!passwordProof) return refuse(403, "wrong_password", { salt: data.salt });
 			wrong.count++;
 			return turnAway(403, "wrong_password");
+		}
+		if (attempt) {
+			for (const [joinId, join] of room.joins) {
+				if (join.attempt === attempt) return this.joined(room, joinId, join);
+			}
 		}
 		if (this.places(room) < 1) return turnAway(409, "room_full");
 
@@ -561,30 +581,26 @@ export class Rooms extends DurableObject {
 			offer: "",
 			joinerKey: "",
 			answer: "",
+			relay: null,
 			hostRelay: null,
 			direct: false,
 			tell: null,
+			attempt,
 		};
 		room.joins.set(joinId, join);
 		totals.joins++;
 		this.totals.save();
-		let relay = null;
 		if (this.relayOpen(now)) {
 			const id = randomText(18);
-			relay = this.ticket(id, "joiner", now);
+			join.relay = this.ticket(id, "joiner", now);
 			join.hostRelay = this.ticket(id, "host", now);
 		}
-		return {
-			status: 200,
-			body: {
-				joinId,
-				joinToken: join.token,
-				hostKey: data.hostKey,
-				hostName: data.hostName,
-				pollMs: this.joinPollMs,
-				relay,
-			},
-		};
+		return this.joined(room, joinId, join);
+	}
+
+	joined({ data }, joinId, { token, relay }) {
+		const { hostKey, hostName } = data;
+		return { status: 200, body: { joinId, joinToken: token, hostKey, hostName, pollMs: this.joinPollMs, relay } };
 	}
 
 	offerJoin({ joinToken, offer, joinerKey }, now) {
