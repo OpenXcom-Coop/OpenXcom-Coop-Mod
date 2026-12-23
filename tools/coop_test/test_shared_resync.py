@@ -18,9 +18,12 @@ hold, and the replica adopts it whole.
   FORCE    the TestServer force_resync hook (the debug trigger) re-streams
            on demand, past the throttle, and leaves the client released again.
   RACE     the host makes a result (a buy) while a restream is in flight, after
-           it took the restream's snapshot. The replica must apply that result
+           it took the restream's snapshot, and the result arrives before the
+           replica adopts the streamed world. The replica must apply that result
            exactly once, to the world it adopts: ONE restream leaves both worlds
-           equal and the replica never asks for a second one.
+           equal and the replica never asks for a second one. A stream lasts only
+           a few milliseconds here, so the row holds its end on the host and the
+           adoption on the replica.
 
 Run:  python tools/coop_test/test_shared_resync.py
 """
@@ -194,13 +197,17 @@ def main():
         #    result it makes after that snapshot is not in it, so the replica
         #    must apply that result to the world it adopts, once. The fixture:
         #    the host's own force_resync takes the snapshot and starts the
-        #    stream, the host buys at once, and a second force_resync proves the
-        #    stream was still in flight after the buy (it is dropped as busy).
+        #    stream, whose end is held back. The host buys, and a second
+        #    force_resync proves the stream was still in flight after the buy
+        #    (it is dropped as busy). Then the stream ends, and the replica
+        #    adopts its world only once the buy has reached it.
         # ================================================================
         for gc in (host, client):
             gc.ok({"cmd": "shared_reset_resync_stats"})
         hlog, clog = _Log(js.host_dir), _Log(js.client_dir)
         rifles_pre = _rifles(host)
+        client.ok({"cmd": "hold_world_adopt", "on": True})
+        host.ok({"cmd": "hold_world_stream", "on": True})
         r = host.ok({"cmd": "force_resync"})
         assert r.get("role") == "host", f"race: host force_resync failed: {r}"
         r = host.ok({"cmd": "buy", "item": RIFLE, "count": 2})
@@ -210,10 +217,18 @@ def main():
             f"race fixture: the stream was not in flight after the buy "
             f"(streams={hlog.count(STREAM_LINE)}, busy drops={hlog.count(BUSY_LINE)})")
         # The host queues its own command like a client's and applies it on its
-        # next update, a frame after the buy's reply.
+        # first update after the stream ended.
+        host.ok({"cmd": "hold_world_stream", "on": False})
         host.wait_for("race: the host applied its buy",
                       lambda: (_rifles(host) == rifles_pre + 2) or None,
-                      timeout=10, interval=0.02)
+                      timeout=30, interval=0.02)
+        client.wait_for("race: the replica holds the result of the buy",
+                        lambda: (_resync(client)["heldResults"] == 1) or None,
+                        timeout=30, interval=0.02)
+        assert _rifles(client) == rifles_pre, (
+            f"race: the replica applied the buy to the world it is about to "
+            f"replace: rifles {_rifles(client)}, before the buy {rifles_pre}")
+        client.ok({"cmd": "hold_world_adopt", "on": False})
         host.wait_for("the replica adopted the restream (host released it)",
                       lambda: (hlog.count(RELEASE_LINE) >= 1) or None,
                       timeout=60, interval=0.1)

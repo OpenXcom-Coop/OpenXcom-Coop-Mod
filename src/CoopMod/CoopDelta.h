@@ -383,7 +383,7 @@ bool equipOkPressed();
 } // namespace CoopDelta
 
 // TEST-ONLY world-stream holds (TestServer hold_world_stream / hold_world_adopt),
-// inert unless armed; bodies: connectionTCP.cpp beside hold_battle_ready.
+// inert unless armed; bodies: connectionTCP.cpp beside hold_battle_ready. LoadGameState reads the second one.
 void coopTestHoldWorldStreamArm(bool on);
 bool coopTestHoldWorldStreamArmed();
 void coopTestHoldWorldAdoptArm(bool on);
