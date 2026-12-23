@@ -9,9 +9,9 @@ test_pvp_host_aliens_geoscape.py, row base_lost.) The pinned values (title, boun
 Boot: gm3, key 48028, dirs campaign_gm3_basedef_host / _client. Bring-up: PF.start_pvp_campaign(alien_player="host"),
 HOST0 / CLIENT0 (funds, the bases by name, the client's soldier ids); gamemode 3 on both,
 coop_sides.playsAliens host true / client false and coop_sides.oneWorld true on both as preconditions; geo.slow_clock.
-The tank: the host's give_items STR_TANK_LASER_CANNON x1 into the X-COM base, TANK0 = the host's base_report storage (a
-test command writes only its own machine, and the client's copy of the world gets the tank with the world after the
-battle). The attack: PF.stage_base_defense(alien_player "host", UFO_TYPE, Missile Defenses at DEFENCE_CELL, built by the
+The tank: give_items STR_TANK_LASER_CANNON x1 into the X-COM base on both machines (a test command writes only its own
+machine, and a client whose stores differ for 3 s loads the host's world again, over the base-defence window), TANK0 =
+the host's base_report storage. The attack: PF.stage_base_defense(alien_player "host", UFO_TYPE, Missile Defenses at DEFENCE_CELL, built by the
 client with build time 0 on both, the host's spawn_base_assault, both clocks at speed 1 until the host's window shows,
 then speed 0). A bring-up or staging miss is a setup failure: ONE "CAPTURE boot:" line (both stacks, battle_state phase /
 side / turn / missionType, coop_dialog_info, get_coop, the last 40 engine log lines) and every remaining cell FAILs
@@ -208,11 +208,11 @@ def attack(host, client, client0, ev):
     OK. Each step runs only when the one before it held. Returns the attack record."""
     a = ev.setdefault("attack", {})
     base = client0["base"]
-    gi = host.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base})
-    st0 = storage(host, base)
-    a.update(giveItems=gi, TANK0=st0["tank"], storageBefore={"host": st0, "client": storage(client, base)})
-    if not gi.get("ok") or st0["name"] != base or st0["tank"] < 1:
-        capture_boot(f"host give_items {TANK} into {base}: {gi}, base_report {st0} (the item missing = setup failure)", host, client)
+    gi = {gc.name: gc.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base}) for gc in (client, host)}
+    st0 = {gc.name: storage(gc, base) for gc in (host, client)}
+    a.update(giveItems=gi, TANK0=st0["host"]["tank"], storageBefore=st0)
+    if not all(g.get("ok") for g in gi.values()) or any(s["name"] != base or s["tank"] < 1 for s in st0.values()):
+        capture_boot(f"give_items {TANK} into {base}: {gi}, base_report {st0} (the item missing = setup failure)", host, client)
     try:
         st = PF.stage_base_defense(host, client, "host", UFO_TYPE, [DEFENCE], base=base)
     except AssertionError as e:
