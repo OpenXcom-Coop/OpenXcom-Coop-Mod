@@ -50,6 +50,7 @@
 #include "../version.h"
 #include "FeedbackState.h"
 #include "OptionsMultiplayer.h"
+#include "SharedEcon.h"
 
 namespace OpenXcom
 {
@@ -787,6 +788,22 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 	{
 		// The Multiplayer options screen, where the report setting's row is.
 		game->pushState(new OptionsMultiplayerState(OPT_MENU));
+		resp["ok"] = true;
+	}
+	else if (cmd == "report_write")
+	{
+		// Writes `count` desync reports, desync texts and campaign desync reports directly after each other.
+		const int count = req.get("count", 1).asInt();
+		Json::Value paths(Json::arrayValue);
+		for (int i = 0; i < count; ++i)
+		{
+			paths.append(SharedEcon::writeDesyncBundle("test", "a", "b", (std::uint32_t)i, "test"));
+			paths.append(SharedEcon::writeDesyncText("host-test.yaml", "text " + std::to_string(i)));
+			Json::Value sums(Json::objectValue);
+			sums["test"] = i;
+			SharedEcon::reportWorldDesync(game, sums, "client", std::string(), -1);
+		}
+		resp["paths"] = paths;
 		resp["ok"] = true;
 	}
 	else if (cmd == "report_hide_notice")

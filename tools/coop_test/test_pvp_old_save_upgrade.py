@@ -96,8 +96,8 @@ EVIDENCE.
                           campaign resumes.", "Removed M base(s) of the alien player."
   alien_host_ironman_file upgrade_run of the ironman save: header ironman true, header name ends with the
                           " (upgraded to ...)" suffix; the Geoscape file's body checks hold
-  alien_host_refused      upgrade_run of the no-X-COM save (month 0): success false, the refusal names "The X-COM
-                          player's world is missing from this save", no upgraded file
+  alien_host_refused      upgrade_run of the no-X-COM save (month 0): success false, the refusal says that the
+                          X-COM player's world is missing (MISSING_XCOM), no upgraded file
   upgrade_summary         the replies of xcom_host_geo_file, xcom_host_synth_file, alien_host_geo_file,
                           alien_host_borrow_file and alien_host_start_file: each a success, and no report line is
                           "Schema 3: PvP campaign keeps one world per player."
@@ -200,7 +200,7 @@ STAND_IN_BASE = "AlienHQ"
 SCHEMA_LINE = "Schema 4: the PvP campaign is now one world, the X-COM player's."
 FIRST_BASE_LINE = "The X-COM player places its first base when the campaign resumes."
 OLD_STEP_LINE = "Schema 3: PvP campaign keeps one world per player."
-MISSING_XCOM = "The X-COM player's world is missing from this save"
+MISSING_XCOM = "STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING"
 WRITTEN_PREFIX = "Upgraded save written: "
 BATTLE_KEYS = ("mission", "target", "craftOrBase", "turn", "coopBattleProtocol", "coopBattleId")
 ALIEN_LISTS = ("alienMissions", "ufos", "missionSites", "alienBases")

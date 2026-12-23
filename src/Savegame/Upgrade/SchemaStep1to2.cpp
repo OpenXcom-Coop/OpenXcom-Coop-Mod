@@ -452,7 +452,7 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		ryml::ConstNodeRef hb = set.host.body();
@@ -465,32 +465,29 @@ public:
 
 		// zero host bases is a blocking error.
 		if (countBases(hb) == 0)
-			out.errors.push_back("The host save has no bases; it cannot anchor a co-op campaign.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_NO_BASES");
 
 		const bool pvp = set.gamemode == 2 || set.gamemode == 3;
 		const bool skip = (set.variant == SchemaVariant::Dual && in.skipClient);
 		const bool haveClient = !set.clients.empty();
 		const std::string cname = effectiveClientName(set, in);
 		if (!validPlayerName(in.hostName))
-			out.errors.push_back("A valid host player name is required for base ownership.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_HOST_NAME");
 
 		if (!skip || pvp)
 		{
 			if (cname.empty())
-				out.errors.push_back("A client player name is required.");
+				out.errors.push_back("STR_SAVE_UPGRADE_NEED_OTHER_NAME");
 			else if (!validPlayerName(cname))
-				out.errors.push_back("The client player name contains characters that are not allowed.");
+				out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_OTHER_NAME", {cname}));
 		}
 		if (!in.hostName.empty() && !cname.empty() && in.hostName == cname)
-			out.errors.push_back("Host and client player names must be unique.");
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {cname}));
 
 		if ((skip || !haveClient) && !pvp)
-			out.errors.push_back("The other player's save file is missing. A SEPARATE campaign "
-				"keeps that player's bases, soldiers and research in it, so it cannot be "
-				"upgraded without it. Copy that player's save file into this game's saves "
-				"folder and select it.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_OTHER_SAVE_MISSING");
 		else if (skip || !haveClient)
-			out.warnings.push_back("No client world will be included; that player will restart fresh when they rejoin.");
+			out.warnings.push_back("STR_SAVE_UPGRADE_WARN_NO_OTHER_WORLD");
 
 		for (const ClientWorld& c : set.clients)
 		{
@@ -500,16 +497,16 @@ public:
 
 			int cgm = static_cast<int>(getInt(cb, "coop_gamemode", set.gamemode));
 			if (cgm != set.gamemode)
-				out.errors.push_back("The co-op game mode differs between the host and client saves.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_MODE");
 
 			if (readSeqStrings(set.host.header(), "mods") != readSeqStrings(c.world.header(), "mods"))
-				out.warnings.push_back("The mod lists differ between the host and client saves.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_MODS");
 
 			long long dh = std::llabs(absHours(set.host.header()) - absHours(c.world.header()));
 			if (dh > 24)
-				out.warnings.push_back("The host and client saves are more than 24 in-game hours apart; the client world may resurrect rolled-back state.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_DAYS_APART");
 			else if (dh > 0)
-				out.warnings.push_back("The host and client save times differ.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_HOURS_APART");
 		}
 
 		// duplicate coopname after fill (warning only).
@@ -523,8 +520,11 @@ public:
 			if (!seen.insert(n).second)
 				dup.insert(n);
 		}
+		std::string twice;
 		for (const std::string& n : dup)
-			out.warnings.push_back("Duplicate soldier co-op name after fill: " + n);
+			twice += (twice.empty() ? "" : ", ") + n;
+		if (!twice.empty())
+			out.warnings.push_back(UpgradeMessage("STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES", {twice}));
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs& in) const override

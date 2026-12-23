@@ -418,36 +418,36 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		const int gamemode = gamemodeOf(set);
 		if (gamemode != 2 && gamemode != 3)
 		{
-			out.errors.push_back("This build cannot upgrade this campaign to one world.");
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_NO_PATH", {std::to_string(fromSchema())}));
 			return;
 		}
 		const std::vector<std::string> roster = rosterOf(set);
 		if (roster.size() < 2 || roster[0].empty() || roster[1].empty())
-			out.errors.push_back("Every player needs a non-empty name for base ownership.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_PLAYER_NAMES");
 		else if (roster[0] == roster[1])
-			out.errors.push_back("Player names must be unique for base ownership: " + roster[0]);
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {roster[0]}));
 		if (gamemode == 3)
 		{
 			// The host plays the aliens: the X-COM player's world is the file's one
 			// embedded world. A file made before that world reached the host holds
 			// none and is still at month -1.
 			if (set.clients.size() > 1)
-				out.errors.push_back("The save holds more than one player world; it cannot become one world.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_TOO_MANY_WORLDS");
 			else if (set.clients.empty() && getInt(set.host.body(), "monthsPassed", 0) != -1)
-				out.errors.push_back("The X-COM player's world is missing from this save; it cannot become one world.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING");
 			else if (!set.clients.empty() && (!set.clients.front().world.valid()
 				|| countBases(set.clients.front().world.body()) == 0))
-				out.errors.push_back("The X-COM player's world has no base.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_NO_BASE");
 			return;
 		}
 		if (countBases(set.host.body()) == 0)
-			out.errors.push_back("The X-COM player's world has no base.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_NO_BASE");
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs&) const override

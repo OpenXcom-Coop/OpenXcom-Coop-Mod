@@ -13,6 +13,7 @@ relaunch reuses it). Rows and their cells:
   DUMP_NEVER     dump, Never, notice click, SEND ONCE, relaunch:
                                                   DUMP_NEVER-menu, -zip, -seen, -notice, -window, -send_once, -again, -crash
   DUMP_FAILED    dump, Always, relay 500:         DUMP_FAILED-notice, -crash
+  SAME_SECOND    two dumps of one second, Never, relaunch: SAME_SECOND-zips, -crash
 Every click waits for its TextButton visible and NOT hidden (`ready`: a click during the popup is dropped). A cell after
 a row's -window cell is judged only when that cell passed, else it FAILs "no window" (its actions are not run). A boot
 not settled on MainMenuState or the report window within 60 s is a setup failure of its row: ONE CAPTURE line, every
@@ -185,9 +186,9 @@ def plant_marker(user_dir, ts, exc="0xC0000005"):
     return marker
 
 
-def fab_crashlog(nonce):
+def fab_crashlog(nonce, stamp=None):
     os.makedirs(harness.CRASH_DIR, exist_ok=True)
-    base = "crash_%s_123_%d" % (time.strftime("%Y%m%d_%H%M%S"), nonce)
+    base = "crash_%s_123_%d" % (stamp or time.strftime("%Y%m%d_%H%M%S"), nonce)
     dmp = os.path.join(harness.CRASH_DIR, base + ".dmp")
     log = os.path.join(harness.CRASH_DIR, base + ".log")
     with open(dmp, "wb") as f:
@@ -532,6 +533,25 @@ def row_dump_failed(r):
                {"settled": which, "requests": len(reqs), "notice": n})
 
 
+def row_same_second(r):
+    """two crashes within one second: a launch reports one of them, the next launch the other, each in a zip of its own"""
+    d = r.d = make_user_dir("crash_reporter_same_second", options={"coopAutoReport": 2})
+    r.ev["ledger seen at plant"] = write_ledger(d)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    r.pair = fab_crashlog(99013, stamp) + fab_crashlog(99014, stamp)
+    r.own = {os.path.basename(p) for p in r.pair}
+    want = sorted([read_bytes(r.pair[0]), read_bytes(r.pair[2])])
+    seen = []
+    for n in (1, 2):
+        g, _which = r.boot("reporter-same_second-%d" % n, d)
+        seen.append([rs(g).get("raiseCount"), [os.path.basename(p) for p in wait_zip(d)]])
+        r.shut(g)
+    zs = zips(d)
+    r.cell("SAME_SECOND-zips", "each launch raised one report; two zips named by that second, one per dump",
+           [s[0] for s in seen] == [1, 1] and sorted(zip_read(p).get("crash.dmp") or b"" for p in zs) == want
+           and all(os.path.basename(p).startswith("crash-" + stamp) for p in zs), {"stamp": stamp, "per launch": seen})
+
+
 def capture(g, d):
     alive = g is not None and g.proc is not None and g.proc.poll() is None
     st, ws = lw(g) if alive else ("not running (rc %s)" % (g.proc.poll() if g is not None and g.proc else None), [])
@@ -581,6 +601,7 @@ ROWS = (
     ("DUMP_NEVER", ["DUMP_NEVER-menu", "DUMP_NEVER-zip", "DUMP_NEVER-seen", "DUMP_NEVER-notice", "DUMP_NEVER-window",
                     "DUMP_NEVER-send_once", "DUMP_NEVER-again", "DUMP_NEVER-crash"], row_dump_never),
     ("DUMP_FAILED", ["DUMP_FAILED-notice", "DUMP_FAILED-crash"], row_dump_failed),
+    ("SAME_SECOND", ["SAME_SECOND-zips", "SAME_SECOND-crash"], row_same_second),
 )
 
 
