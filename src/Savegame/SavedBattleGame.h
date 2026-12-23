@@ -423,6 +423,17 @@ public:
 	/// vanilla owns _side through endTurn(); the client applier is the one
 	/// caller (connectionTCP.cpp's CoopApply::applyEvPayload).
 	void coopSetSide(UnitFaction side);
+	/// coop: how the co-op battle in this save was played: its turn mode, the player who holds the END TURN button
+	/// (-1 = nobody) and its mission's deployment. CONTINUE BATTLE offers the loaded battle with these. They stay with the
+	/// battle because the session's copies are cleared whenever a connection begins or ends, and players may join and
+	/// leave the lobby before the battle goes on.
+	struct CoopResume
+	{
+		bool traditional = false;
+		int activeSeat = -1;
+		std::string deployment;
+	};
+	CoopResume coopResume;
 	/// the destroyed-objective counter (no
 	/// vanilla getter; addDestroyedObjective() is its only writer).
 	int coopGetObjectivesDestroyed() const;

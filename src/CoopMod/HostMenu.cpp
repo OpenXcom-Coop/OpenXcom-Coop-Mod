@@ -477,6 +477,8 @@ void HostMenu::convertUnits()
 	connectionTCP::_coopGamemode = 1;
 	coopBattleAuthority().turnMode = coopSessionTurnModeFromOptions();
 	coopBattleAuthority().activeSeat = -1;
+	battle->coopResume.traditional = coopBattleAuthority().turnMode == CoopTurnMode::Traditional;
+	battle->coopResume.activeSeat = -1;
 	Log(LOG_INFO) << "[coop] the single-player Custom Battle is now co-op: " << soldiers << " soldier(s), seat 1: "
 		<< seat1 << ", seat 0: " << seat0 << " + " << others << " other unit(s), " << unseated << " unit(s) unseated, turn mode "
 		<< coopTurnModeName(coopBattleAuthority().turnMode.load());

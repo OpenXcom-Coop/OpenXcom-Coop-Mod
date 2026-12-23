@@ -154,14 +154,14 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
 	// lives in src/CoopMod (BattleAuthority.h). Presence-gated, so an SP load and
 	// any save written before the key existed read nothing and change nothing
 	// (no key = parallel).
-	coopLoadTurnMode(reader);
+	coopLoadTurnMode(reader, this);
 	// the mission deployment
 	// label and the traditional-mode baton holder, same thin guarded shape
 	// and presence-gating as coopLoadTurnMode above; all logic lives in
 	// src/CoopMod (BattleAuthority.h). An SP load and any save written
 	// before this reads nothing and changes nothing.
-	coopLoadDeployment(reader);
-	coopLoadActiveSeat(reader);
+	coopLoadDeployment(reader, this);
+	coopLoadActiveSeat(reader, this);
 	coopLoadHotseat(reader, savedGame->getHotseatSaved()); // coop: a hotseat battle resumes as hotseat; absent in every other save
 	coopLoadHostileReveal(reader); // coop: the aliens' explored map in a PvP battle; absent in every other save
 	reader.tryRead("battleOwnerPlayerName", _battleOwnerPlayerName);

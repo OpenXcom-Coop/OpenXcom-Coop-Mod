@@ -237,21 +237,54 @@ static std::atomic<bool> g_coopHostDropPeerOnRxThrow{false};
 // COOP VARIABLES
 // is the session created?
 bool coopSession = false;
+// The four send flags are read by the main thread, which starts a stream only while they are clear, and cleared by the
+// streamer thread at the end of one. That thread clears the name and the content of the finished stream BEFORE its
+// flag: once the flag is clear they belong to the next stream.
 // allow sending a file to the client
-bool sendFileClient = false;
+std::atomic<bool> sendFileClient{false};
 // allow sending a file to the host
-bool sendFileHost = false;
+std::atomic<bool> sendFileHost{false};
 // allow sending a file to the host
-bool sendProgressSaveFileToHost = false;
+std::atomic<bool> sendProgressSaveFileToHost{false};
 std::string sendProgressLoadFileToClient = "";
 // Snapshot of the resume blob, copied on the main thread when a
 // request_load_progress arrives so the streamer thread never touches the
 // shared blob maps for it.
 std::string sendProgressLoadBlob = "";
 // is the file to be sent a saved file?
-bool sendFileSave = false;
+std::atomic<bool> sendFileSave{false};
 // map data
 std::string mapData = "";
+// The host's Multiplayer settings for this session, one key per setting: part of the join message and, as
+// `hostOptions`, of every battle_offer.
+static Json::Value coopHostOptionsJson(Game* game)
+{
+	Json::Value o(Json::objectValue);
+	o["enable_research_sync"] = game->getCoopMod()->_enable_research_sync;
+	o["enable_reaction_shoot"] = connectionTCP::_enable_reaction_shoot;
+	o["enable_other_player_footsteps"] = connectionTCP::_enable_other_player_footsteps;
+	o["enable_host_only_time_speed"] = connectionTCP::_enable_host_only_time_speed;
+	o["enable_xcom_equipment_aliens_pvp"] = connectionTCP::_enable_xcom_equipment_aliens_pvp;
+	o["unbalanced_craft_soldiers_limit"] = connectionTCP::_unbalanced_craft_soldiers_limit;
+	return o;
+}
+
+// The second player's machine plays with them and its options page shows them until the session ends.
+static void coopTakeHostOptions(Game* game, const Json::Value& o)
+{
+	auto take = [&o](const char* key, bool& session, bool* option)
+	{
+		session = o[key].asBool();
+		Options::setSessionOverride(option, session);
+	};
+	take("enable_research_sync", game->getCoopMod()->_enable_research_sync, &Options::EnableResearchSync);
+	take("enable_reaction_shoot", connectionTCP::_enable_reaction_shoot, &Options::EnableReactionFirePvp);
+	take("enable_other_player_footsteps", connectionTCP::_enable_other_player_footsteps, &Options::EnableOtherPlayerFootsteps);
+	take("enable_host_only_time_speed", connectionTCP::_enable_host_only_time_speed, &Options::EnableHostOnlyTimeSpeed);
+	take("enable_xcom_equipment_aliens_pvp", connectionTCP::_enable_xcom_equipment_aliens_pvp, &Options::EnableXcomEquipmentAliensPVP);
+	take("unbalanced_craft_soldiers_limit", connectionTCP::_unbalanced_craft_soldiers_limit, &Options::UnbalancedCraftSoldiersLimit);
+}
+
 // coop: the whole size of the stream mapData is receiving (each map_result_data chunk's `total`), 0 = unknown. Main thread.
 static std::uint64_t g_coopStreamTotal = 0;
 // coop: HOST - the Custom Battle squad each client seat chose for the host's craft (custom_battle_squad): every soldier's
@@ -7320,7 +7353,6 @@ static Json::Value coopEquipOpenForOffer(SavedBattleGame* battle)
 		}
 	}
 	equip["ready"] = coopEquipReadyJson();
-	equip["alienEquipment"] = connectionTCP::_enable_xcom_equipment_aliens_pvp; // coop
 	return equip;
 }
 
@@ -7761,12 +7793,15 @@ void coopTestForceServerError()
 // hold_world_stream (HOST): while armed, the world streamer thread waits before its final MAP_RESULT_LOAD_PROGRESS
 // send (ONE guarded call in loopData; 10 ms sleeps, a 60 s safety cap that logs and proceeds), so sendFileClient
 // stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed).
-// hold_world_load (CLIENT): the same for a streamed world that LoadGameState loads (a restream, a join). Inert
-// unless armed: unarmed, the wait returns at once and logs nothing. Never read by game logic; never reset by a
-// battle reset (the TestServer commands arm and release them).
+// hold_world_load (CLIENT): the same for a streamed world that LoadGameState loads (a restream, a join).
+// hold_stream_end (HOST): while armed, the streamer thread waits between the two steps that end a stream to the client
+// (10 ms sleeps, a 60 s safety cap). Inert unless armed: unarmed, the wait returns at once and logs nothing. Never
+// read by game logic; never reset by a battle reset (the TestServer commands arm and release them).
 static std::atomic<bool> g_coopTestHoldWorldStream{false};
 static std::atomic<bool> g_coopTestHoldWorldAdopt{false};
 static std::atomic<bool> g_coopTestHoldWorldLoad{false};
+static std::atomic<bool> g_coopTestHoldStreamEnd{false};
+static std::atomic<bool> g_coopTestStreamEndHolding{false};
 
 void coopTestHoldWorldStreamArm(bool on) { g_coopTestHoldWorldStream.store(on); }
 bool coopTestHoldWorldStreamArmed() { return g_coopTestHoldWorldStream.load(); }
@@ -7774,6 +7809,20 @@ void coopTestHoldWorldAdoptArm(bool on) { g_coopTestHoldWorldAdopt.store(on); }
 bool coopTestHoldWorldAdoptArmed() { return g_coopTestHoldWorldAdopt.load(); }
 void coopTestHoldWorldLoadArm(bool on) { g_coopTestHoldWorldLoad.store(on); }
 bool coopTestHoldWorldLoadArmed() { return g_coopTestHoldWorldLoad.load(); }
+void coopTestHoldStreamEndArm(bool on) { g_coopTestHoldStreamEnd.store(on); }
+bool coopTestHoldStreamEndArmed() { return g_coopTestHoldStreamEnd.load(); }
+bool coopTestHoldStreamEndHolding() { return g_coopTestStreamEndHolding.load(); }
+
+// The streamer thread's other guarded wait: in the middle of the end of a stream to the client.
+static void coopTestHoldStreamEndWait()
+{
+	if (!g_coopTestHoldStreamEnd.load())
+		return;
+	g_coopTestStreamEndHolding.store(true);
+	for (int waitedMs = 0; g_coopTestHoldStreamEnd.load() && waitedMs < 60000; waitedMs += 10)
+		SDL_Delay(10);
+	g_coopTestStreamEndHolding.store(false);
+}
 
 // The streamer thread's guarded wait, called only right before a MAP_RESULT_LOAD_PROGRESS send. Gives up early when
 // the connection is torn down (disconnect forces sendFileClient false, the waitForMapAck abort signal).
@@ -8917,7 +8966,7 @@ void coopSaveTurnMode(YAML::YamlNodeWriter& writer)
 	writer.write("coopTurnMode", std::string(coopTurnModeName(coopBattleAuthority().turnMode)));
 }
 
-void coopLoadTurnMode(const YAML::YamlNodeReader& reader)
+void coopLoadTurnMode(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
 {
 	// Presence-gated both ways: an older save has no key, and
 	// tryRead leaves the string empty, which coopTurnModeFromString() maps to
@@ -8931,6 +8980,8 @@ void coopLoadTurnMode(const YAML::YamlNodeReader& reader)
 	if (mode.empty())
 		return;
 	coopBattleAuthority().turnMode = coopTurnModeFromString(mode);
+	if (battle)
+		battle->coopResume.traditional = coopTurnModeFromString(mode) == CoopTurnMode::Traditional;
 	Log(LOG_INFO) << "[coop-turnmode] battle save carried turnMode=\"" << mode
 		<< "\" - stored";
 }
@@ -8956,7 +9007,7 @@ void coopSaveDeployment(YAML::YamlNodeWriter& writer)
 	writer.write("coopDeployment", deployment);
 }
 
-void coopLoadDeployment(const YAML::YamlNodeReader& reader)
+void coopLoadDeployment(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
 {
 	// Presence-gated: a save without the key (SP, or a battle that resolved
 	// no deployment) leaves the mirror untouched. An SP load reads nothing
@@ -8966,6 +9017,7 @@ void coopLoadDeployment(const YAML::YamlNodeReader& reader)
 	if (deployment.empty())
 		return;
 	CoopHandshake::adoptCarriedDeployment(deployment);
+	battle->coopResume.deployment = deployment;
 	Log(LOG_INFO) << "[coop-deployment] battle save carried coopDeployment=\"" << deployment
 		<< "\" - stored; the resumed offer consumes it";
 }
@@ -8981,7 +9033,7 @@ void coopSaveActiveSeat(YAML::YamlNodeWriter& writer)
 	writer.write("coopActiveSeat", CoopEndTurn::batonSeat());
 }
 
-void coopLoadActiveSeat(const YAML::YamlNodeReader& reader)
+void coopLoadActiveSeat(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
 {
 	// Presence-gated: reads into the BattleAuthority activeSeat MIRROR only
 	// - restoring the live CoopEndTurn baton holder from this mirror (with
@@ -8991,6 +9043,7 @@ void coopLoadActiveSeat(const YAML::YamlNodeReader& reader)
 	if (!reader.tryRead("coopActiveSeat", seat))
 		return;
 	coopBattleAuthority().activeSeat = seat;
+	battle->coopResume.activeSeat = seat;
 	Log(LOG_INFO) << "[coop-baton] battle save carried coopActiveSeat=" << seat
 		<< " - stored in the activeSeat mirror; CONSUMPTION on resume is onBattleResumed's";
 }
@@ -9365,6 +9418,7 @@ void coopConvertOlderBattleSave(SavedGame* save, Mod* mod, const YAML::YamlNodeR
 		bool parallel = false;
 		body.tryRead("coop_parallel_turns", parallel);
 		coopBattleAuthority().turnMode = parallel ? CoopTurnMode::Parallel : CoopTurnMode::Traditional;
+		battle->coopResume.traditional = !parallel;
 	}
 
 	// (3) the mission deployment, CoopHandshake::mintMissionLabels()'s resolution
@@ -9398,6 +9452,7 @@ void coopConvertOlderBattleSave(SavedGame* save, Mod* mod, const YAML::YamlNodeR
 		deploymentType = deployment ? deployment->getType() : std::string();
 		if (!deploymentType.empty())
 			CoopHandshake::adoptCarriedDeployment(deploymentType);
+		battle->coopResume.deployment = deploymentType;
 	}
 
 	Log(LOG_INFO) << "[coop-convert] an older version's mid-battle co-op save converted - seats 0/1 "
@@ -33061,6 +33116,7 @@ void emitPreparedOffer(Game* game)
 	// every battle start re-asserts the host's synced game options (after the
 	// turnMode stamp and outside the omit_turn_mode test branch, so every offer carries them).
 	offer["hostRules"] = coopSyncedRules();
+	offer["hostOptions"] = coopHostOptionsJson(game);
 
 	// Mission identity. Presence-gated on the
 	// envelope for protocol tolerance, but a host ALWAYS sends it; when
@@ -33207,6 +33263,7 @@ void offerRejoinBattle(Game* game)
 	// resumed offer" rule is the disk-resume case, not this in-memory one).
 	offer["turnMode"] = coopTurnModeName(coopBattleAuthority().turnMode);
 	offer["hostRules"] = coopSyncedRules(); // the host's synced game options, re-asserted
+	offer["hostOptions"] = coopHostOptionsJson(game);
 	// the host's END TURN side-phase counter, kept through the pause; the
 	// rejoiner starts its own there (CoopEndTurn::seedRejoinPhase()). Additive key; protocolVersion stays 1.
 	offer["endTurnPhase"] = CoopEndTurn::rejoinPhase();
@@ -33244,7 +33301,6 @@ void offerRejoinBattle(Game* game)
 			equip["pile"] = pile;
 		}
 		equip["ready"] = coopEquipReadyJson();
-		equip["alienEquipment"] = connectionTCP::_enable_xcom_equipment_aliens_pvp; // coop
 		offer["equip"] = equip;
 	}
 
@@ -33299,12 +33355,14 @@ void offerResumedBattle(Game* game)
 	const std::uint32_t battleId = coopMintBattleId();
 	// hostSim/localSeat/phase=Handshake/battleId + a CLEARED seat->faction
 	// store (rebuilt just below); turnMode and activeSeat are NOT touched by
-	// initBattleAuthority() - they still hold whatever coopLoadTurnMode()/
-	// coopLoadActiveSeat() (BattleAuthority.h) wrote into their mirrors at
-	// SavedBattleGame::load() time, moments ago, and nothing between load and
-	// here resets them (only resetBattleAuthority(), the teardown chokepoint,
-	// does - this survives a full host restart).
+	// initBattleAuthority().
 	initBattleAuthority(battleId);
+	// The turn mode, the END TURN holder and the deployment come from the loaded battle. The mirrors that its load
+	// filled are empty again when a connection began or ended since then: a join over UDP, a player who left the lobby.
+	coopBattleAuthority().turnMode = battle->coopResume.traditional ? CoopTurnMode::Traditional : CoopTurnMode::Parallel;
+	coopBattleAuthority().activeSeat = battle->coopResume.activeSeat;
+	if (!battle->coopResume.deployment.empty())
+		adoptCarriedDeployment(battle->coopResume.deployment);
 
 	// Pop every state above BattlescapeState EXCEPT the top
 	// COOP_DLG_WAIT_PLAYERS (62) modal, at the moment this offer is built -
@@ -33406,19 +33464,16 @@ void offerResumedBattle(Game* game)
 	offer["blobSha"] = sha;
 	offer["resumed"] = true;
 	// It survives a full host restart: the mode
-	// this battle was PLAYED in, read straight from the mirror
-	// coopLoadTurnMode() populated at SavedBattleGame::load() time - never
+	// this battle was PLAYED in, as its save carries it (stamped above) - never
 	// Options::CoopTurnMode (that is only correct for a fresh-generation
 	// offer, prepareBattleOffer()'s own case).
 	offer["turnMode"] = coopTurnModeName(coopBattleAuthority().turnMode);
 	offer["hostRules"] = coopSyncedRules(); // the host's synced game options, re-asserted
+	offer["hostOptions"] = coopHostOptionsJson(game);
 
 	// the SAME mission identity the battle was originally
 	// offered with - target/craftOrBase round-trip on the battle object
-	// itself; deployment was restored into g_missionLabels by
-	// coopLoadDeployment() -> CoopHandshake::adoptCarriedDeployment() at load
-	// time, and nothing between load and here clears g_missionLabels
-	// (only resetPendingState(), post-offer, does).
+	// itself; the deployment was restored into g_missionLabels above.
 	Json::Value missionLabel(Json::objectValue);
 	missionLabel["target"] = battle->getMissionTarget();
 	missionLabel["craftOrBase"] = battle->getMissionCraftOrBase();
@@ -33570,6 +33625,10 @@ void onOffer(Game* game, const Json::Value& offer)
 	const Json::Value hostRulesSO = offer.get("hostRules", Json::Value());
 	if (hostRulesSO.isObject())
 		coopSyncedApplyFromHost(hostRulesSO["values"], hostRulesSO.get("version", -1).asInt(), "offer");
+	// The host's Multiplayer settings: a player who comes back to a running New Battle gets no join message, which
+	// brings them otherwise. An offer without the key leaves them as they are.
+	if (offer.isMember("hostOptions"))
+		coopTakeHostOptions(game, offer["hostOptions"]);
 
 	// Fresh accumulation buffer for THIS transfer - defensive against any
 	// stale leftover (resetPendingState() also clears this at the teardown
@@ -33853,13 +33912,6 @@ void onBlobChunkAppended(Game* game)
 		const Json::Value& ready = eq["ready"];
 		for (Json::ArrayIndex i = 0; ready.isArray() && i < ready.size() && i < 4; ++i)
 			g_equip.ready[i] = ready[i].asBool();
-		// coop: a player who comes back to a running New Battle does not run the join handshake that carries the host's
-		// options. Without the host's value the alien player would get no equipment screen while the host waits for it.
-		if (eq.isMember("alienEquipment"))
-		{
-			connectionTCP::_enable_xcom_equipment_aliens_pvp = eq["alienEquipment"].asBool();
-			Options::setSessionOverride(&Options::EnableXcomEquipmentAliensPVP, connectionTCP::_enable_xcom_equipment_aliens_pvp);
-		}
 		Log(LOG_INFO) << "[coop-equip] client: the offer opens the pre-battle equip phase (pile "
 			<< (g_equip.havePile.load() ? "set" : "none") << ")";
 	}
@@ -36513,10 +36565,11 @@ void connectionTCP::loopData()
 				}
 
 				sendTCPPacketStaticData(jsonData);
-				sendFileClient = false;
-				sendFileSave = false;
 				sendProgressLoadFileToClient = "";
 				sendProgressLoadBlob = "";
+				coopTestHoldStreamEndWait(); // TEST-ONLY hold_stream_end, inert unless armed
+				sendFileSave = false;
+				sendFileClient = false; // last: a new request may start the next stream from here on
 			}
 			else if (sendFileHost)
 			{
@@ -44502,7 +44555,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		_enable_research_sync = Options::EnableResearchSync;
 		if (_game->getSavedGame() && isSeparateEconomy())
 			_game->getSavedGame()->setSeparateResearchSharingEnabled(_enable_research_sync, _game->getMod());
-		root["enable_research_sync"] = _enable_research_sync;
 
 		// Time synchronization is mandatory for the host-authoritative campaign.
 		// Keep the legacy wire key true for compatibility with older peers.
@@ -44520,24 +44572,21 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			connectionTCP::_enable_reaction_shoot = true;
 		}
 
-		// reaction shoot
-		root["enable_reaction_shoot"] = connectionTCP::_enable_reaction_shoot;
-
 		// other player footsteps sounds
 		connectionTCP::_enable_other_player_footsteps = Options::EnableOtherPlayerFootsteps;
-		root["enable_other_player_footsteps"] = connectionTCP::_enable_other_player_footsteps;
 
 		// enable host only time speed
 		connectionTCP::_enable_host_only_time_speed = Options::EnableHostOnlyTimeSpeed;
-		root["enable_host_only_time_speed"] = connectionTCP::_enable_host_only_time_speed;
 
 		// enable XcomEquipmentAliensPVP
 		connectionTCP::_enable_xcom_equipment_aliens_pvp = Options::EnableXcomEquipmentAliensPVP;
-		root["enable_xcom_equipment_aliens_pvp"] = _enable_xcom_equipment_aliens_pvp;
 
 		// UnbalancedCraftSoldiersLimit
 		connectionTCP::_unbalanced_craft_soldiers_limit = Options::UnbalancedCraftSoldiersLimit;
-		root["unbalanced_craft_soldiers_limit"] = _unbalanced_craft_soldiers_limit;
+
+		const Json::Value hostOptions = coopHostOptionsJson(_game);
+		for (const std::string& key : hostOptions.getMemberNames())
+			root[key] = hostOptions[key];
 
 		// campaing check
 		root["coop_campaign"] = _coopCampaign;
@@ -44636,43 +44685,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		int client_mod_count = client_mod_names.size();
 		int host_mod_count = obj["mods_count"].asInt();
 
-		// research option
-		bool enable_research_sync = obj["enable_research_sync"].asBool();
-		_enable_research_sync = enable_research_sync;
-		// Keep the multiplayer options page in sync with the host-authoritative
-		// session value.  Previously it continued to display the client's local
-		// default (YES), even when the host had sent NO.
-		Options::setSessionOverride(&Options::EnableResearchSync, enable_research_sync);
+		// the host's Multiplayer settings
+		coopTakeHostOptions(_game, obj);
 		if (_game->getSavedGame() && isSeparateEconomy())
-			_game->getSavedGame()->setSeparateResearchSharingEnabled(enable_research_sync, _game->getMod());
+			_game->getSavedGame()->setSeparateResearchSharingEnabled(_enable_research_sync, _game->getMod());
 
 		// The legacy time-sync wire key is intentionally ignored. All current
 		// multiplayer campaigns use the host-authoritative clock.
-
-		// reaction shoot option
-		bool enable_reaction_shoot = obj["enable_reaction_shoot"].asBool();
-		connectionTCP::_enable_reaction_shoot = enable_reaction_shoot;
-		Options::setSessionOverride(&Options::EnableReactionFirePvp, enable_reaction_shoot);
-
-		// other player footsteps sounds
-		bool enable_other_player_footsteps = obj["enable_other_player_footsteps"].asBool();
-		connectionTCP::_enable_other_player_footsteps = enable_other_player_footsteps;
-		Options::setSessionOverride(&Options::EnableOtherPlayerFootsteps, enable_other_player_footsteps);
-
-		// enable host only time speed
-		bool enable_host_only_time_speed = obj["enable_host_only_time_speed"].asBool();
-		connectionTCP::_enable_host_only_time_speed = enable_host_only_time_speed;
-		Options::setSessionOverride(&Options::EnableHostOnlyTimeSpeed, enable_host_only_time_speed);
-
-		// enable XcomEquipmentAliensPVP
-		bool enable_xcom_equipment_aliens_pvp = obj["enable_xcom_equipment_aliens_pvp"].asBool();
-		connectionTCP::_enable_xcom_equipment_aliens_pvp = enable_xcom_equipment_aliens_pvp;
-		Options::setSessionOverride(&Options::EnableXcomEquipmentAliensPVP, enable_xcom_equipment_aliens_pvp);
-
-		// UnbalancedCraftSoldiersLimit
-		bool unbalanced_craft_soldiers_limit = obj["unbalanced_craft_soldiers_limit"].asBool();
-		connectionTCP::_unbalanced_craft_soldiers_limit = unbalanced_craft_soldiers_limit;
-		Options::setSessionOverride(&Options::UnbalancedCraftSoldiersLimit, unbalanced_craft_soldiers_limit);
 
 		// CHECK IF THE CLIENT IS IN BATTLE; IF SO, INCLUDE THE HOST, OTHERWISE DO NOTHING
 		// IF BOTH ARE IN BATTLE AT THE SAME TIME, CREATE A SEPARATE SESSION
