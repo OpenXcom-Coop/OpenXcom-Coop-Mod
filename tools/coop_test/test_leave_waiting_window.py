@@ -63,6 +63,7 @@ BS, CS, GEO, MENU, PROFILE = "BattlescapeState", "CoopState", "GeoscapeState", "
 HOLD, ASK, WAIT_PLAYERS, LOST = 68, 565, 62, 21
 ESC, ENTER = 27, 13
 HELD_S = 1.2
+QUESTION_S = 10.0   # bound for the question to open: its window grows step by step, one step a frame
 QUESTION = "Disconnect from the host?"
 
 fails = []
@@ -118,7 +119,7 @@ def ask(gc, name):
     """Escape on the waiting window -> the question; the row ends when it does not come"""
     wait("the waiting window", lambda: waits(gc), 10.0)
     key(gc, ESC)
-    ok = seen(lambda: asked(gc), 3.0)
+    ok = seen(lambda: asked(gc), QUESTION_S)
     cell(name + " Escape opens the question", ok and dlg(gc).get("title") == QUESTION, view(gc))
     if not ok:
         raise Stop("no question on Escape")
@@ -330,7 +331,7 @@ def boot_battle():
             over_battle()
             wait("the waiting window", lambda: waits(client), 10.0)
             key(client, ESC, "keydown")
-            ok = seen(lambda: asked(client), 3.0)
+            ok = seen(lambda: asked(client), QUESTION_S)
             cell("ask Escape opens the question", ok and dlg(client).get("title") == QUESTION, view(client))
             if not ok:
                 key(client, ESC, "keyup")
@@ -357,6 +358,7 @@ def boot_battle():
             cell("ask two quick presses leave no second question", v["questions"] in (0, 1) and v["waits"] == 1
                  and v["stack"].count(CS) == 1 + v["questions"], v)
             if v["questions"]:
+                seen(lambda: asked(client), QUESTION_S)   # a question that still opens takes no key
                 key(client, ESC)
             cell("ask the client is still connected", seen(lambda: waits(client)) and auth(host).get("peerAbsent") is False
                  and dlg(host).get("backVisible") is True, {"onConnect": connected(host, client), "host": host_view(host)})

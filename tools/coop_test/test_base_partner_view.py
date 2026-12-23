@@ -47,6 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import NO_AUTO_EQUIP  # noqa: E402
 import test_shared_base_equip as sbe  # noqa: E402  (main-guarded: setup, screens, q / stack / wait_until)
@@ -69,7 +70,6 @@ NAME_CLICK, UNFOCUS_CLICK = (266, 29), (520, 150)  # test_prebattle_equip's rena
 RENAME_KEYS = (120,)  # test_prebattle_equip's RENAME_LETTER "x" ("zed" hits the screen's auto-equip / diary keys while the
 #                       field takes no focus, and the diary stayed over the screen)
 SDLK_ESCAPE = 27
-MENU_SETTLE = 1.0  # the links menu takes its AUTO-EQUIP click only after its popup
 PUTBACK = re.compile(r"\[SHARED\] base equip OK: (\d+) own record\(s\) sent, (\d+) partner record\(s\) put back")
 CELLS = {
     "partner_soldier_shown": ["client_reaches_host_soldier", "client_sees_host_owner", "client_buttons_hidden"],
@@ -282,8 +282,7 @@ def links_auto(gc, rec):
     rec["menu"] = pushed(gc)
     if "LinksState" not in str(rec["menu"]):
         return False
-    time.sleep(MENU_SETTLE)  # the menu's window pops up first and takes no click meanwhile (without the wait the click never landed)
-    rec["auto click"] = q(gc, {"cmd": "click_widget", "match": "Auto-equip"})
+    rec["auto click"] = session.click_widget_ready(gc, "Auto-equip")  # an opening window takes no click
     wait_until(lambda: top(gc) == INV, CLICK_W)
     rec["top after click"] = top(gc)
     return rec["top after click"] == INV
