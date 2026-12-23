@@ -332,7 +332,8 @@ def row_containment(host, client, port):
             if top(gc) == GLOBE:
                 gc.cmd({"cmd": "geo_set_speed", "idx": 2})
             else:
-                gc.cmd({"cmd": "dismiss_popup"})
+                # the message and the screen can open after the check above: they stay for solve()
+                gc.cmd({"cmd": "dismiss_popup", "keep": [BOX, PRISON]})
         time.sleep(0.1)
     wait(lambda: all(pushed(gc) for gc in (host, client)), 3)
 
