@@ -18,6 +18,7 @@
 #include "packet_link.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
+#include "../CoopJson.h"
 #include "connection_rendezvous_glue.h"
 #include "../BattleAuthority.h"
 #include "../../Engine/Logger.h"
@@ -116,16 +117,6 @@ static bool deriveDirectLanSession(const std::string& password,
 	return true;
 }
 
-static bool parseJsonForUdpControl(const std::string& msg, Json::Value& out)
-{
-	Json::CharReaderBuilder rb;
-	std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-	std::string errs;
-	const char* begin = msg.data();
-	const char* end = begin + msg.size();
-	return reader->parse(begin, end, &out, &errs);
-}
-
 static void sendUdpPingNow()
 {
 	Json::Value ping;
@@ -152,18 +143,18 @@ static bool handleUdpInternalPingPong(const std::string& msg)
 		return false;
 	}
 
+	// What is no ping goes on to the game thread, which drops the partner for a message it cannot handle.
 	Json::Value obj;
-	if (!parseJsonForUdpControl(msg, obj))
+	if (!coopReadObject(msg, obj) || !obj.get("ts", Json::UInt64(0)).isUInt64())
 		return false;
 
-	const std::string type = obj.get("type", "").asString();
-	if (type == "PING")
+	if (obj["type"] == "PING")
 	{
 		sendUdpPong(obj.get("ts", Json::UInt64(0)).asUInt64());
 		return true;
 	}
 
-	if (type == "PONG")
+	if (obj["type"] == "PONG")
 	{
 		const uint64_t sent = obj.get("ts", Json::UInt64(0)).asUInt64();
 		if (sent != 0)

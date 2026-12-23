@@ -6,6 +6,8 @@ The service and its relay are room_service_stub.py on 127.0.0.1. Two games, all 
                       listed, and the next one with a direct path gets in
   slow_connection     every call takes 0.3 s longer and some get lost, packets take 0.15 s and every fifth gets lost: the
                       join still works, by either path
+  garbled_answers     the list of rooms and the relay's refusal are garbled: the joiner gets a message, no game ends, and
+                      with good answers the join works
   service_down        the service does not answer: the browser says that it is offline, hosting a public room fails with
                       the message about the matchmaking server, and PRIVATE (TCP) works
 
@@ -21,6 +23,7 @@ from repro_atom_kneel import skirmish_client_at_browser, skirmish_host
 from room_service_stub import RoomServiceStub
 from test_room_service_battle import joined_ms
 from test_room_service_join import hosted, join_row, verdict
+from test_tcp_host_safety import ended, ensure
 from test_join_checks_udp import rows
 import join_checks as jc
 import session
@@ -29,6 +32,7 @@ TAG = "rooms_trouble"
 KEY, TCP_KEY = "49381", "49382"    # lobby keys (in-process only)
 JOIN_LIMIT_S = 30.0
 FULL = "No direct connection was possible, and the relay has reached today's free limit."
+NO_PATH = "The host could not be reached (no direct connection to the host)."
 OFFLINE = "Selected rendezvous server is offline."
 UNREACHABLE = "The matchmaking server could not be reached"
 LOST = {("joins/create", 0): "answer", ("joins/offer", 0): "request", ("rooms/answer", 0): "answer"}
@@ -89,6 +93,45 @@ def row_slow_connection(host, client, stub):
                                               "packetsPassedAndLost": packets})
 
 
+def row_garbled_answers(host, client, stub):
+    stub.direct, stub.relay_full = "blocked", False
+    room = hosted(host, client, stub)
+    fails, record = [], {}
+    # the list
+    stub.garbled, asked = {"rooms/list"}, len(stub.events("rooms/list"))
+    end = time.time() + 20
+    while not ended(client, 0.5) and len(stub.events("rooms/list")) == asked and time.time() < end:
+        client.ok({"cmd": "server_list_refresh"})
+    record["listAnswers"] = len(stub.events("rooms/list")) - asked
+    record["list"] = ended(client, 1.5) or "alive"
+    if record["list"] != "alive" or not record["listAnswers"]:
+        fails.append("the joiner's game after %d garbled lists: %s" % (record["listAnswers"], record["list"]))
+        ensure(client)
+        skirmish_client_at_browser(client)
+    # the relay
+    stub.garbled = {"relay"}
+    join_row(client, room)
+    try:
+        record["text"], last = told(client, NO_PATH, JOIN_LIMIT_S + 10)
+    except OSError:
+        record["text"], last = None, "nothing"
+    record["relay"] = [ended(gc, 0.5) or "alive" for gc in (host, client)]
+    if record["relay"] != ["alive", "alive"] or not record["text"] or not [e for e in stub.relay_log if e["ev"] == "refused"]:
+        fails.append("the relay's garbled refusal: the joiner reads %r, the games: %s" % (last, record["relay"]))
+        return verdict("garbled_answers", fails, record)
+    # with good answers
+    stub.garbled, stub.direct = set(), None
+    client.ok({"cmd": "coop_dialog_back"})
+    client.wait_for("the new battle screen", lambda: jc.stack(client)[-1:] == ["NewBattleState"] or None, timeout=10)
+    client.ok({"cmd": "newbattle_coop"})
+    client.wait_for("the browser again", lambda: jc.stack(client)[-1:] == ["ServerList"] or None, timeout=10)
+    join_row(client, room)
+    record["next"], _, stack = jc.watch(client, timeout=45)
+    if record["next"] != "joined":
+        fails.append("the join with good answers: %s, stack %s" % (record["next"], stack))
+    return verdict("garbled_answers", fails, record)
+
+
 def row_service_down(host, client, stub):
     jc.to_menu(host, client)
     stub.stop()
@@ -142,8 +185,11 @@ def main():
         for gc in (host, client):
             gc.spawn()
             gc.connect()
-        for fn in (row_relay_full, row_slow_connection, row_service_down):
+        for fn in (row_relay_full, row_slow_connection, row_garbled_answers, row_service_down):
             started = time.time()
+            stub.garbled = set()
+            ensure(host)
+            ensure(client)
             try:
                 fails.extend(fn(host, client, stub))
             except Exception as e:  # a row that cannot run fails, and the others still run

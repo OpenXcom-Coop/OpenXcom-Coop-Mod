@@ -20,6 +20,7 @@
 
 #include "connectionTCP.h"
 #include "CoopConnectFailure.h"
+#include "CoopJson.h"
 
 #include <algorithm>
 #include <array>
@@ -658,6 +659,7 @@ void CoopSession::beginJoining()
 void CoopSession::clientAttached()
 {
 	clientInLobby = true;
+	++clientsAttached;
 	Log(LOG_INFO) << "[coop-session] clientAttached (clientInLobby=1)";
 }
 
@@ -38206,8 +38208,7 @@ void connectionTCP::updateCoopTask()
 				// answer there - it names the missing player, freezes the
 				// battle and carries SAVE & QUIT / ABANDON GAME - so a second,
 				// dismissable "has left the server" popup on top of it would
-				// only invite the host to click past the freeze. It also zeroes
-				// _coopGamemode, which a rejoin into the same battle needs.
+				// only invite the host to click past the freeze.
 				if (connectionTCP::session.lobbyMode == 0 && !coopBattleLive(_game))
 				{
 					_game->pushState(new CoopState(20));
@@ -38216,6 +38217,11 @@ void connectionTCP::updateCoopTask()
 				{
 					_game->getCoopMod()->disconnectTCP();
 				}
+			}
+			else if (!_game->getStates().empty() && dynamic_cast<PasswordCheckMenu*>(_game->getStates().back()))
+			{
+				// The host gave the seat to the next player while this one types the password. The password goes out over a new connection.
+				onConnect = -1;
 			}
 			else if (getServerOwner() == false)
 			{
@@ -39177,6 +39183,7 @@ void resetCoopState(bool isHost)
 
 // ===== Constants =====
 static constexpr uint32_t kMaxMsgLen = 4u * 1024u * 1024u; // Safety cap: 4 MB per message
+static constexpr uint32_t kMaxGreetingLen = 64u * 1024u; // a connection that has not joined the host yet sends its names and a password
 
 // ===== TCP helpers =====
 
@@ -39253,6 +39260,144 @@ static inline bool maybeHandlePongOnClient(const Json::Value& obj)
 		return true; // handled internally
 	}
 	return false;
+}
+
+// Reads one message on a network thread. False for text that no game sends: the connection it came over is dropped. Every message is an
+// object, and its name and the time of a ping are plain values, so reading them cannot throw.
+static bool readMessage(const std::string& text, Json::Value& obj)
+{
+	std::string why;
+	if (coopReadObject(text, obj, &why))
+	{
+		const Json::Value& type = obj["type"];
+		const Json::Value& ts = obj["ts"];
+		if (type.isConvertibleTo(Json::stringValue) && obj["state"].isConvertibleTo(Json::stringValue)
+			&& ((type != "PING" && type != "PONG") || ts.isNull() || ts.isUInt64()))
+			return true;
+		why = "a field has the wrong type";
+	}
+	Log(LOG_WARNING) << "[coop-net] a message that no game sends, the connection is dropped: " << why;
+	return false;
+}
+
+namespace
+{
+
+/**
+ * The second player's seat at a TCP host. Anybody can connect, so a new connection gets the seat only when the game thread has accepted its
+ * greeting (INIT_SERVER: a free name, a player of this campaign, the password). Until then the host's network thread gives the game nothing
+ * but that greeting and sends nothing but the refusal, and the end of the connection is no player who left. A greeting carries the number of
+ * its connection: one that waited while its connection ended is not answered to the next one.
+ */
+class HostSeat
+{
+private:
+	enum Stage { FREE, SILENT, GREETED, REFUSED, JOINED };
+	static constexpr uint64_t PATIENCE_MS = 5000;
+	std::mutex _mutex;
+	Stage _stage = FREE;
+	unsigned _connection = 0;
+	uint64_t _since = 0; // the start of SILENT or REFUSED
+	std::string _refusal;
+
+	bool waits(const Json::Value& greeting) const
+	{
+		return _stage == GREETED && greeting["connection"].asUInt() == _connection;
+	}
+
+public:
+	// ---- network thread
+	void open()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_stage = SILENT;
+		++_connection;
+		_since = now_ms();
+		_refusal.clear();
+	}
+	/// Returns true if the connection that ended was the second player's.
+	bool close()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		const bool joined = _stage == JOINED;
+		_stage = FREE;
+		return joined;
+	}
+	bool joined()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		return _stage == JOINED;
+	}
+	/// Takes the first greeting of the connection and marks it. False for every other message.
+	bool greeted(Json::Value& msg)
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (_stage != SILENT || msg["state"] != "INIT_SERVER")
+			return false;
+		_stage = GREETED;
+		msg["connection"] = _connection;
+		return true;
+	}
+	std::string takeRefusal()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		std::string refusal;
+		refusal.swap(_refusal);
+		return refusal;
+	}
+	/// Has the connection had its time? One that was refused, such as a player who types the password, stays until somebody else waits.
+	bool overdue(bool nextWaits)
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		return (_stage == SILENT || (_stage == REFUSED && nextWaits)) && now_ms() - _since > PATIENCE_MS;
+	}
+
+	// ---- game thread
+	/// Is the connection that sent this greeting still there, without an answer?
+	bool waitsForAnswer(const Json::Value& greeting)
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		return waits(greeting);
+	}
+	void refuse(const Json::Value& greeting, std::string refusal)
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (!waits(greeting))
+			return;
+		_stage = REFUSED;
+		_since = now_ms();
+		_refusal = std::move(refusal);
+	}
+	/// Gives the seat to the connection that sent this greeting. False if it has ended meanwhile.
+	bool admit(const Json::Value& greeting)
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (!waits(greeting))
+			return false;
+		_stage = JOINED;
+		return true;
+	}
+};
+
+HostSeat g_hostSeat;
+
+// Before a new player gets the seat: what still waits to be sent was meant for nobody or for the player before. The events of a paused battle
+// stay. They are numbered from the leave on, and the player who comes back needs each of them.
+void dropWaitingMessages()
+{
+	std::vector<std::string> events;
+	std::string message;
+	while (g_txQ.pop(message))
+	{
+		Json::Value obj;
+		if (coopReadObject(message, obj) && CoopWire::isBattleKind(obj["state"].asString()))
+			events.push_back(std::move(message));
+	}
+	for (std::string& event : events)
+		g_txQ.push(std::move(event));
+	clearSnapshotSlots();
+}
+
 }
 
 // Clears all received packets (client/host):
@@ -39443,28 +39588,20 @@ void connectionTCP::startTCPClient()
 				{
 
 					// Handle PING/PONG internally, push others to RX queue for the game thread
-					Json::CharReaderBuilder rb;
-					std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-
 					Json::Value obj;
-					std::string errs;
-
-					const char* begin = message.data();
-					const char* end = begin + message.size();
-
-					if (reader->parse(begin, end, &obj, &errs))
+					if (!readMessage(message, obj))
 					{
-						if (maybeHandlePingOnClient(obj))
-							continue;
+						clearAllReceivedPackets(sock, socketSet, recvBuffer);
+						onConnect = -3;
+						onceTime = false;
+						goto client_cleanup;
+					}
 
-						if (maybeHandlePongOnClient(obj))
-							continue;
-					}
-					else
-					{
-						DebugLog(std::string("JSON parse failed: ") + errs + "\n");
-						continue; // drop invalid JSON
-					}
+					if (maybeHandlePingOnClient(obj))
+						continue;
+
+					if (maybeHandlePongOnClient(obj))
+						continue;
 
 					if (!g_rxQ.push(std::move(message)))
 					{
@@ -39560,6 +39697,23 @@ void connectionTCP::startTCPHost()
 	std::vector<char> recvBuffer;
 	recvBuffer.reserve(4096);
 
+	// Ends the connection. The game is told only when it was the second player's: -2 = the player left, -3 = the host dropped the player.
+	const auto endConnection = [&](int status)
+	{
+		SDLNet_TCP_DelSocket(socketSet, clientSock);
+		SDLNet_TCP_Close(clientSock);
+		clientSock = nullptr;
+		recvBuffer.clear();
+		if (!g_hostSeat.close())
+		{
+			DebugLog("Host: a connection ended that had not joined\n");
+			return;
+		}
+		if (status == -3)
+			g_coopHostDroppedPeerOnSend.store(true); // coop
+		onConnect = status;
+	};
+
 	onConnect = 1;
 	// thread-side role mirror (pre-struct behavior kept; the main-thread
 	// hosting path also sets this via setServerOwner)
@@ -39592,21 +39746,14 @@ void connectionTCP::startTCPHost()
 		if (g_coopHostDropPeerOnRxThrow.exchange(false) && clientSock)
 		{
 			DebugLog("Host: a message from the client could not be handled, drop client\n");
-			g_coopHostDroppedPeerOnSend.store(true); // coop
-			onConnect = -3;
-			SDLNet_TCP_DelSocket(socketSet, clientSock);
-			SDLNet_TCP_Close(clientSock);
-			clientSock = nullptr;
-			recvBuffer.clear();
+			endConnection(-3);
 		}
 
 		// ---- Accept new client if we don't have one ----
-		// Not while the last client's drop (-2) still waits for the main thread. Its teardown
-		// (disconnectTCP) reads onConnect again to tell a host's drop from a client's, and an
-		// accept here set it to 1 underneath that teardown, so the host shut its own server down.
-		// A password retry reconnects right after its first connection closes, which hit this.
-		// The new connection waits in the listen queue until the teardown sets onConnect to 1.
-		if (onConnect != -2)
+		// Not while the last player's drop (-2, -3) still waits for the main thread, whose teardown
+		// (disconnectTCP) clears the message queues. The new connection waits in the listen queue
+		// until the teardown sets onConnect to 1.
+		if (onConnect != -2 && onConnect != -3)
 		{
 			// With a client attached the new connection waits for the receive step below. It can be
 			// that client's own password retry, and its first connection's close is not read yet.
@@ -39617,8 +39764,8 @@ void connectionTCP::startTCPHost()
 				clientSock = waitingSock;
 				waitingSock = nullptr;
 				SDLNet_TCP_AddSocket(socketSet, clientSock);
+				g_hostSeat.open();
 				DebugLog("Host: client connected\n");
-				onConnect = 1;
 			}
 		}
 
@@ -39628,26 +39775,30 @@ void connectionTCP::startTCPHost()
 			std::string out;
 			out.reserve(8192);
 			std::string msg;
-			int batched = 0;
-			while (batched < 64 && g_txQ.pop(msg))
+			if (g_hostSeat.joined())
 			{
-				appendFramed(out, msg);
-				++batched;
+				int batched = 0;
+				while (batched < 64 && g_txQ.pop(msg))
+				{
+					appendFramed(out, msg);
+					++batched;
+				}
+				// Conflated geoscape snapshots ride the same framed write as the
+				// reliable batch (freshest value only, at link rate -> no backlog).
+				drainSnapshotsInto(out);
 			}
-			// Conflated geoscape snapshots ride the same framed write as the
-			// reliable batch (freshest value only, at link rate -> no backlog).
-			drainSnapshotsInto(out);
+			else
+			{
+				msg = g_hostSeat.takeRefusal();
+				if (!msg.empty())
+					appendFramed(out, msg);
+			}
 			if (!out.empty())
 			{
 				if (coopTestForceSendFailureTake() || !sendAll(clientSock, out.data(), (int)out.size())) // coop: TEST-ONLY hook
 				{
 					DebugLog("Host: send failed, drop client\n");
-					g_coopHostDroppedPeerOnSend.store(true); // coop
-					onConnect = -3;
-					SDLNet_TCP_DelSocket(socketSet, clientSock);
-					SDLNet_TCP_Close(clientSock);
-					clientSock = nullptr;
-					recvBuffer.clear();
+					endConnection(-3);
 				}
 			}
 		}
@@ -39663,11 +39814,7 @@ void connectionTCP::startTCPHost()
 				if (bytes <= 0)
 				{
 					DebugLog("Host: client disconnected\n");
-					onConnect = -2;
-					SDLNet_TCP_DelSocket(socketSet, clientSock);
-					SDLNet_TCP_Close(clientSock);
-					clientSock = nullptr;
-					recvBuffer.clear();
+					endConnection(-2);
 					break;
 				}
 				recvBuffer.insert(recvBuffer.end(), buf, buf + bytes);
@@ -39682,15 +39829,10 @@ void connectionTCP::startTCPHost()
 				std::memcpy(&msgLenNet, recvBuffer.data(), 4);
 				uint32_t msgLen = SDL_SwapBE32(msgLenNet);
 
-				if (msgLen == 0 || msgLen > kMaxMsgLen)
+				if (msgLen == 0 || msgLen > (g_hostSeat.joined() ? kMaxMsgLen : kMaxGreetingLen))
 				{
 					DebugLog("Host: invalid message size, drop client\n");
-					g_coopHostDroppedPeerOnSend.store(true); // coop
-					onConnect = -3;
-					SDLNet_TCP_DelSocket(socketSet, clientSock);
-					SDLNet_TCP_Close(clientSock);
-					clientSock = nullptr;
-					recvBuffer.clear();
+					endConnection(-3);
 					break;
 				}
 
@@ -39706,35 +39848,28 @@ void connectionTCP::startTCPHost()
 
 				if (!message.empty())
 				{
-					Json::CharReaderBuilder rb;
-					std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-
 					Json::Value obj;
-					std::string errs;
-
-					const char* begin = message.data();
-					const char* end = begin + message.size();
-
-					if (reader->parse(begin, end, &obj, &errs))
+					if (!readMessage(message, obj))
 					{
-						if (maybeHandlePingOnHost(obj))
-							continue;
+						endConnection(-3);
+						break;
+					}
 
-						if (maybeHandlePongOnHost(obj))
-							continue;
-					}
-					else
+					if (!g_hostSeat.joined())
 					{
-						DebugLog(std::string("Host: JSON parse failed: ") + errs + "\n");
-						continue; // drop invalid JSON
+						if (!g_hostSeat.greeted(obj))
+							continue;
+						message = compactJson(obj);
 					}
+					else if (maybeHandlePingOnHost(obj) || maybeHandlePongOnHost(obj))
+						continue;
 
 					if (!g_rxQ.push(std::move(message)))
 						DebugLog("RX queue full, dropping message\n");
 				}
 			}
 		}
-		else if (waitingSock && clientSock)
+		else if (waitingSock && clientSock && g_hostSeat.joined())
 		{
 			// The attached client sent nothing, so it did not close either: this is another player.
 			// Only 1 client supported -> close extra connection silently
@@ -39742,8 +39877,10 @@ void connectionTCP::startTCPHost()
 			waitingSock = nullptr;
 		}
 
-		if (clientSock)
+		if (clientSock && g_hostSeat.joined())
 			hostMaybeSendPing();
+		else if (clientSock && g_hostSeat.overdue(waitingSock != nullptr))
+			endConnection(-2);
 
 		// ---- Gentle yield if nothing to do ----
 		if (ready == 0 && OpenXcom::g_txQ.empty() && !OpenXcom::anySnapshotDirty())
@@ -39755,6 +39892,7 @@ void connectionTCP::startTCPHost()
 	}
 
 	// ---- Cleanup ----
+	g_hostSeat.close();
 	if (clientSock)
 	{
 		SDLNet_TCP_DelSocket(socketSet, clientSock);
@@ -43838,6 +43976,127 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	if (stateString == "INIT_SERVER" && onTcpHost == true)
 	{
 
+		// Nothing in this game changes before the greeting has passed every gate below. A TCP connection has nobody's word yet
+		// (HostSeat). A UDP one proved the password when it was made.
+		const bool overTcp = !OpenXcom::isConnectionUDPActive();
+		if (overTcp && !g_hostSeat.waitsForAnswer(obj))
+			return;
+		const auto refuseJoin = [&](const Json::Value& refusal)
+		{
+			if (overTcp)
+				g_hostSeat.refuse(obj, refusal.toStyledString());
+			else
+				sendTCPPacketData(refusal.toStyledString());
+		};
+
+		std::string playername = obj.get("playername", "defaultState").asString();
+		std::string servername = obj.get("servername", "defaultState").asString();
+
+		// A joiner may never take a name already in use in this session -
+		// the host's own name, or any currently attached client's. (The
+		// host's name passes the roster check below and would collapse both
+		// players into one identity; a DROPPED client's name stays available
+		// on purpose - that is how a rejoin identifies itself. With today's
+		// single-client transport the attached-client case is preempted by
+		// the server-full close, but the check is written for N clients.)
+		bool nameInUse = (playername == _game->getCoopMod()->getHostName());
+		if (connectionTCP::session.clientInLobby
+			&& playername == _game->getCoopMod()->getCurrentClientName())
+		{
+			nameInUse = true;
+		}
+		if (nameInUse)
+		{
+			Json::Value refuse;
+			refuse["state"] = "lobby_join_refused";
+			refuse["reason"] = "That player name is already in use.";
+			refuseJoin(refuse);
+			return;
+		}
+
+		// Campaign roster gate: once the player list is
+		// locked (non-empty), only registered names may connect - covers the
+		// resume lobby, mid-session rejoin, and strangers joining a running
+		// campaign. An empty list = pre-START lobby, anyone may join.
+		if (_game->getCoopMod()->getCoopCampaign() == true
+			&& _game->getSavedGame()
+			&& _game->getSavedGame()->isCoopSave())
+		{
+			const auto& registered = _game->getSavedGame()->getCoopPlayers();
+			if (!registered.empty())
+			{
+				bool known = false;
+				for (const auto& p : registered)
+				{
+					if (p == playername)
+					{
+						known = true;
+					}
+				}
+				if (!known)
+				{
+					Json::Value refuse;
+					refuse["state"] = "lobby_join_refused";
+					refuse["reason"] = "You are not a player in this campaign.";
+					refuseJoin(refuse);
+					return;
+				}
+			}
+		}
+
+		Json::Value root;
+
+		// the joiner compares this game's build version and mod list (each mod's
+		// name and version, in load order) with its own
+		root["game_version"] = getReportedGameVersion();
+
+		int index = 0;
+
+		for (const auto& mod : getReportedMods(_game->getMod()->getCoopModList()))
+		{
+
+			root["mods"][index]["name"] = mod.first;
+			root["mods"][index]["version"] = mod.second;
+
+			index++;
+		}
+
+		// password
+		if (connectionTCP::isPasswordRequired == true && overTcp)
+		{
+
+			std::string tcp_password = obj.get("tcp_password", "").asString();
+
+			if (tcp_password != connectionTCP::password)
+			{
+
+				Json::Value rootPassword;
+				rootPassword["state"] = "tcp_password";
+				// the same build version and mod list, so a joiner on another
+				// build or mod list is refused before it is asked for the password
+				rootPassword["game_version"] = root["game_version"];
+				rootPassword["mods"] = root["mods"];
+
+				refuseJoin(rootPassword);
+
+				return;
+
+			}
+
+		}
+
+		if (overTcp)
+		{
+			dropWaitingMessages();
+			if (!g_hostSeat.admit(obj))
+				return;
+		}
+
+		// past every gate: a real client is now attached to the session
+		connectionTCP::session.clientAttached();
+		tcpPlayerName = playername;
+		tcpServerName = servername;
+
 		// This runs once...
 		if (onceTime == false)
 		{
@@ -43868,108 +44127,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			onceTime = true;
 
 		}
-
-		std::string playername = obj.get("playername", "defaultState").asString();
-		std::string servername = obj.get("servername", "defaultState").asString();
-
-		// A joiner may never take a name already in use in this session -
-		// the host's own name, or any currently attached client's. (The
-		// host's name passes the roster check below and would collapse both
-		// players into one identity; a DROPPED client's name stays available
-		// on purpose - that is how a rejoin identifies itself. With today's
-		// single-client transport the attached-client case is preempted by
-		// the server-full close, but the check is written for N clients.)
-		bool nameInUse = (playername == _game->getCoopMod()->getHostName());
-		if (connectionTCP::session.clientInLobby
-			&& playername == _game->getCoopMod()->getCurrentClientName())
-		{
-			nameInUse = true;
-		}
-		if (nameInUse)
-		{
-			Json::Value refuse;
-			refuse["state"] = "lobby_join_refused";
-			refuse["reason"] = "That player name is already in use.";
-			sendTCPPacketData(refuse.toStyledString());
-			return;
-		}
-
-		// Campaign roster gate: once the player list is
-		// locked (non-empty), only registered names may connect - covers the
-		// resume lobby, mid-session rejoin, and strangers joining a running
-		// campaign. An empty list = pre-START lobby, anyone may join.
-		if (_game->getCoopMod()->getCoopCampaign() == true
-			&& _game->getSavedGame()
-			&& _game->getSavedGame()->isCoopSave())
-		{
-			const auto& registered = _game->getSavedGame()->getCoopPlayers();
-			if (!registered.empty())
-			{
-				bool known = false;
-				for (const auto& p : registered)
-				{
-					if (p == playername)
-					{
-						known = true;
-					}
-				}
-				if (!known)
-				{
-					Json::Value refuse;
-					refuse["state"] = "lobby_join_refused";
-					refuse["reason"] = "You are not a player in this campaign.";
-					sendTCPPacketData(refuse.toStyledString());
-					return;
-				}
-			}
-		}
-
-		tcpPlayerName = playername;
-		tcpServerName = servername;
-
-		Json::Value root;
-
-		// the joiner compares this game's build version and mod list (each mod's
-		// name and version, in load order) with its own
-		root["game_version"] = getReportedGameVersion();
-
-		int index = 0;
-
-		for (const auto& mod : getReportedMods(_game->getMod()->getCoopModList()))
-		{
-
-			root["mods"][index]["name"] = mod.first;
-			root["mods"][index]["version"] = mod.second;
-
-			index++;
-		}
-
-		// password
-		if (connectionTCP::isPasswordRequired == true && !OpenXcom::isConnectionUDPActive())
-		{
-
-			std::string tcp_password = obj.get("tcp_password", "").asString();
-
-			if (tcp_password != connectionTCP::password)
-			{
-
-				Json::Value rootPassword;
-				rootPassword["state"] = "tcp_password";
-				// the same build version and mod list, so a joiner on another
-				// build or mod list is refused before it is asked for the password
-				rootPassword["game_version"] = root["game_version"];
-				rootPassword["mods"] = root["mods"];
-
-				sendTCPPacketData(rootPassword.toStyledString());
-
-				return;
-
-			}
-
-		}
-
-		// past every gate: a real client is now attached to the session
-		connectionTCP::session.clientAttached();
 
 		// A joiner arriving while a SKIRMISH session is already running goes
 		// straight into that battle (issue #93). A freshly loaded Custom Battle is
@@ -46210,7 +46367,10 @@ void connectionTCP::disconnectTCP(bool isMain)
 		const bool hostKeepsCampaign = session.role == CoopRole::Host
 			&& keptWorld && keptWorld->isCoopSave()
 			&& keptWorld->getMonthsPassed() != -1;
-		if (!coopBattleLive(_game) && !coopPvpAlienHost && !coopPvpXcomHost && !hostKeepsCampaign) // coop: a PvP campaign host keeps its mode
+		// The host of a custom battle goes back to the lobby and waits for the next player, with the sides it picked there.
+		const bool hostKeepsLobby = !isMain && onConnect == -2 && session.role == CoopRole::Host && session.lobbyMode == 0
+			&& !customBattleDebriefing;
+		if (!coopBattleLive(_game) && !coopPvpAlienHost && !coopPvpXcomHost && !hostKeepsCampaign && !hostKeepsLobby) // coop: a PvP campaign host keeps its mode
 		{
 			connectionTCP::_coopGamemode = 0;
 		}
@@ -46327,14 +46487,8 @@ void connectionTCP::disconnectTCP(bool isMain)
 			std::string queuedMsg;
 			while (g_rxQ.pop(queuedMsg))
 			{
-				Json::CharReaderBuilder rb;
-				std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
 				Json::Value queuedObj;
-				std::string errs;
-				const char* begin = queuedMsg.data();
-				const char* end = begin + queuedMsg.size();
-				if (reader->parse(begin, end, &queuedObj, &errs)
-					&& queuedObj.get("state", "").asString() == "battle_leave")
+				if (coopReadObject(queuedMsg, queuedObj) && queuedObj["state"] == "battle_leave")
 				{
 					coopBattleAuthority().peerLeftByChoice = true;
 				}
