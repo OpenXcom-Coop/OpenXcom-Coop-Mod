@@ -109,14 +109,19 @@ def hire(visitor, both, base, count):
     return arrived(both[0])
 
 
+def records(both, base, craft):
+    return [craft_record(gc, base, craft) for gc in both]
+
+
 def unchanged(both, base, craft, before, row, visitor):
-    """After the visitor's click: the notice, then the craft on both machines."""
+    """After the visitor's click: the notice, then the craft on each machine against `before` (records())."""
     ui.poll(lambda: ui.top(visitor) == "CoopState", 3)
     time.sleep(0.5)   # a sent order would have reached the other machine by now
     said = ui.close_notice(visitor)
-    now = [craft_record(gc, base, craft) for gc in both]
-    check(f"{row}: the craft stays as it was on both machines", now == [before, before],
-          f"before={before} host={now[0]} client={now[1]}")
+    now = records(both, base, craft)
+    changed = [{k: [b[k], n[k]] for k in n if b[k] != n[k]} for b, n in zip(before, now)]
+    check(f"{row}: the craft stays as it was on both machines", now == before,
+          f"changed on the host {changed[0]}, on the client {changed[1]}")
     check(f"{row}: the visitor reads why", ui.REFUSAL in (said or ""), f"notice={said!r} top={ui.top(visitor)}")
 
 
@@ -124,14 +129,11 @@ def row_craft_screen(both, visitor, base):
     who = f"craft screen, {visitor.name} at {base}"
     craft = pick_craft(both[0], base, INTERCEPTOR)
 
-    def both_now():
-        return [craft_record(gc, base, craft) for gc in both]
-
     def cell(name):
         unchanged(both, base, craft, before, f"{who}, {name}", visitor)
-        return both_now()[0]
-    before = both_now()[0]
-    assert before == both_now()[1] and before["weapons"][0]["type"], ("premise: the same armed craft", both_now())
+        return records(both, base, craft)
+    before = records(both, base, craft)
+    assert before[0] == before[1] and before[0]["weapons"][0]["type"], ("premise: the same armed craft", before)
     visitor.ok({"cmd": "open_craft_info", "base": base, "craft_id": craft["id"]})
     ui.wait_top(visitor, "CraftInfoState")
     ui.click(visitor, ui.kind("InteractiveSurface"))
@@ -172,14 +174,14 @@ def row_pilots(both, owner, visitor, base, guests):
     for gc in both:
         assert ui.poll(lambda gc=gc: craft_record(gc, base, craft)["pilots"] == [own[0]], 15), (
             "premise: one pilot is chosen", gc.name, craft_record(gc, base, craft))
-    before = craft_record(both[0], base, craft)
+    before = records(both, base, craft)
     visitor.ok(dict(ref, cmd="open_craft_pilots", base=base))
     ui.wait_top(visitor, "CraftPilotsState")
     ui.click(visitor, ui.button("Add Pilot"))
     if ui.poll(lambda: ui.top(visitor) == "CraftPilotSelectState", 2):
         ui.click(visitor, ui.kind("TextList"), dx=60, dy=4)   # the visitor's soldier, the only one listed
     unchanged(both, base, craft, before, who + ", add", visitor)
-    before = craft_record(both[0], base, craft)
+    before = records(both, base, craft)
     ui.click(visitor, lambda w: w["type"] == "TextButton" and w["x"] > 160 and w["y"] < 120)
     unchanged(both, base, craft, before, who + ", remove all", visitor)
     ui.close_to_geoscape(visitor)
@@ -193,18 +195,18 @@ def click_first_arrow(gc):
 def row_item_arrows(both, owner, visitor, base):
     who = f"item arrows, {visitor.name} at {base}"
     craft = next(c for c in crafts(both[0], base) if c["type"] == SKYRANGER)
-    before = craft_record(both[0], base, craft)
+    before = records(both, base, craft)
     owner.ok({"cmd": "open_craft_equipment", "base": base, "craft_id": craft["id"]})
     ui.wait_top(owner, "CraftEquipmentState")
     click_first_arrow(owner)
 
     def loaded():
-        now = [craft_record(gc, base, craft) for gc in both]
-        return now[0]["items"] != before["items"] and now[0] == now[1]
+        now = records(both, base, craft)
+        return now[0]["items"] != before[0]["items"] and now[0]["items"] == now[1]["items"]
     check(f"{who}: guard, the owner's click at the same spot loads an item", ui.poll(loaded, 10),
           craft_record(both[0], base, craft))
     owner.ok({"cmd": "craft_equipment_ok"})
-    before = craft_record(both[0], base, craft)
+    before = records(both, base, craft)
     visitor.ok({"cmd": "open_craft_equipment", "base": base, "craft_id": craft["id"]})
     ui.wait_top(visitor, "CraftEquipmentState")
     click_first_arrow(visitor)
@@ -269,7 +271,7 @@ def pick_look(gc, base):
     gc.ok({"cmd": "soldiers_inventory"})
     ui.wait_top(gc, "InventoryState")
     time.sleep(0.3)
-    ui.click_at(gc, 40, 80, "right")   # the soldier's picture
+    ui.click_at(gc, 80, 110, "right")   # the soldier's picture
     ui.wait_top(gc, "SoldierAvatarState")
     for row in (1, 5):   # at most one of them is the look the soldier has
         ui.click(gc, ui.kind("TextList"), dx=40, dy=row * 8 + 4)
