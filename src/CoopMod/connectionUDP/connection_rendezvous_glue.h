@@ -36,6 +36,11 @@ bool probeRendezvousServer(size_t serverIndex,
 // do not modify UI directly from it.
 void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback callback);
 
+// Why nobody can join the host's running game, which waits for the second player,
+// at the moment: the last try to open a room for that player failed, and the next
+// one follows. "" when a room is open or none is needed.
+std::string hostRoomTrouble();
+
 // True when the current multiplayer flow uses rendezvous/server-list/UDP.
 // TCP-only disconnects use this to avoid closing stale rendezvous state.
 bool isRendezvousConnectionActive();

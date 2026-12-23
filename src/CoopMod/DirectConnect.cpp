@@ -316,6 +316,12 @@ void DirectConnect::joinTCPGame(Action* action)
 		return;
 	}
 
+	if (!isHostAddress(_ipAddress->getText()))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
+		return;
+	}
+
 	// Save client settings to JSON
 	{
 		std::string filepath = Options::getMasterUserFolder() + "client_address.json";

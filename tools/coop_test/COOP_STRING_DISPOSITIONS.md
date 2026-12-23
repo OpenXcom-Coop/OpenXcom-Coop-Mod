@@ -186,6 +186,8 @@ allowed as long as its row says so.
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
 | STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_NO_ADDRESS | WIRED | - | The dialog (`COOP_DLG_NO_ADDRESS`) over DIRECT CONNECT, ADD SERVER or the server list when the typed or saved address is empty or still the placeholder. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_NOBODY_CAN_JOIN | WIRED | - | The host's waiting window while its running game waits for the second player and the last try to open a room for them failed. `{0}` = why, one or two sentences. The "Waiting for ... to reconnect" line follows. |
 | STR_COOP_LEAVE_RUNNING_CAMPAIGN | WIRED | - | The question (`COOP_DLG_LEAVE_CAMPAIGN`) on CANCEL in the HOST window over a co-op campaign that was started or resumed on this machine: SAVE & QUIT, ABANDON GAME or CANCEL. |
 | STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
 | STR_COOP_REPAIR_FAILED_HOLD | WIRED | - | The second player's hold (`CoopState` 68) after a repair of the battle that failed; its button is STR_COOP_DISCONNECT. |

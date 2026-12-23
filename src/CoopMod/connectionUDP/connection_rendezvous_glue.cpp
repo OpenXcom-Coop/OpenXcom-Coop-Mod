@@ -86,6 +86,7 @@ namespace
     std::mutex g_relistMutex;
     LastHostConfig g_lastHostConfig;
     bool g_relistInProgress = false;
+    std::string g_hostRoomTrouble; // see hostRoomTrouble()
 
     std::mutex g_clientCompatMutex;
     std::string g_lastClientGameVersion;
@@ -204,6 +205,18 @@ static void requestJoinPassword(const std::string& address, uint16_t port)
         g_rendezvousFlowActive.store(false);
         onConnect = -5;
     });
+}
+
+std::string hostRoomTrouble()
+{
+    std::lock_guard<std::mutex> lock(g_relistMutex);
+    return g_hostRoomTrouble;
+}
+
+static void setHostRoomTrouble(const std::string& trouble)
+{
+    std::lock_guard<std::mutex> lock(g_relistMutex);
+    g_hostRoomTrouble = trouble;
 }
 
 bool isRendezvousConnectionActive()
@@ -647,6 +660,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
                                       uint64_t,
                                       uint32_t,
                                       uint16_t actualLocalUdpPort) {
+            setHostRoomTrouble("");
             RendezvousClient::Result partial;
             partial.roomId = roomId;
             partial.hostToken = hostToken;
@@ -662,17 +676,28 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
 
         RendezvousClient::Result rv;
         std::string err;
-        const bool ok = RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        bool ok = RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        // A running game waits for its player for as long as the host likes, who reads meanwhile why nobody can join.
+        while (!ok && !cancelled() && gameGoesOnWithoutPeer())
+        {
+            cfg.log("no room: " + err);
+            forgetHostRoom();
+            setHostRoomTrouble(rendezvousFailureText(err, cfg.localUdpPort));
+            for (int waited = 0; waited < 5000 && !cancelled(); waited += 20)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            ok = !cancelled() && RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        }
+        setHostRoomTrouble("");
         if (!ok)
         {
             DebugLog(("Rendezvous relist after disconnect failed: " + err + "\n").c_str());
             g_rendezvousFlowActive.store(false);
-            if (err != "rendezvous cancelled")
+            if (!cancelled())
             {
                 forgetHostRoom();
-                coopNoteConnectFailure("The game could not be listed again for a new player. "
-                                       + rendezvousFailureText(err, cfg.localUdpPort));
-                onConnect = -3;
+                // the host sits in a lobby: -6 returns to the host window with the world kept (updateCoopTask)
+                coopNoteConnectFailure("Your game is no longer open.\n\n" + rendezvousFailureText(err, cfg.localUdpPort));
+                onConnect = -6;
             }
 
             std::lock_guard<std::mutex> lock(g_relistMutex);

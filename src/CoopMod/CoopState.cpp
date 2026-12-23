@@ -57,6 +57,7 @@
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
+#include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
 #include <cstdint>
@@ -154,7 +155,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == 440 || state == 16)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -282,11 +283,11 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_INVALID_PORT)
+	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
-		_txtTitle->setText(tr("STR_COOP_INVALID_PORT"));
+		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT" : "STR_COOP_NO_ADDRESS"));
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
@@ -1057,9 +1058,18 @@ int CoopState::getWindowHeight() const
  */
 void CoopState::layoutWaitRows(bool withAction)
 {
+	// two lines, or as many as the title has
+	const int titleH = std::max(kWaitTitleH, _txtTitle->getTextHeight());
+	const int windowH = kWaitH + titleH - kWaitTitleH;
+	if (_window->getHeight() != windowH)
+	{
+		_window->setHeight(windowH);
+		_window->setY(kWaitCenterY - windowH / 2);
+		_txtTitle->setHeight(titleH);
+	}
 	const int wx = _window->getX();
 	const int wy = _window->getY();
-	const int row = wy + kWaitPad + kWaitTitleH + kWaitGap;
+	const int row = wy + kWaitPad + titleH + kWaitGap;
 
 	_txtTitle->setX(wx + kWaitPad);
 	_txtTitle->setY(wy + kWaitPad);
@@ -1121,6 +1131,12 @@ std::string CoopState::waitingTitle() const
 		return "Waiting for players to load...";
 	}
 	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	const std::string noRoom = hostRoomTrouble();
+	if (!noRoom.empty())
+	{
+		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(noRoom)) + "\n"
+			+ (peer.empty() ? "Waiting for players to reconnect..." : "Waiting for " + peer + " to reconnect...");
+	}
 	// A deliberate leave (battle_leave{reasonKey})
 	// names itself instead of reading as a silent connection loss. Keeps
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
@@ -1381,6 +1397,7 @@ void CoopState::think()
 				// still waiting, but WHO we are waiting on can change under us
 				// (the loading client just dropped) - re-word in place
 				_txtTitle->setText(waitingTitle());
+				layoutWaitRows(false);
 			}
 
 		}

@@ -14379,6 +14379,12 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
+	else if (cmd == "hold_udp_start")
+	{
+		// TEST-ONLY {ms}: this game's next UDP transport already receives while the game takes that much longer to go on.
+		coopTestHoldUdpStartArm(req.get("ms", 0).asInt());
+		resp["ok"] = true;
+	}
 	else if (cmd == "set_reported_identity")
 	{
 		// Replace the build version and/or mod list this game reports when it hosts or

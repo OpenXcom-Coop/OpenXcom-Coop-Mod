@@ -263,6 +263,10 @@ en-GB:
   STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM: "The Alien team is not available in a Shared campaign. Start a Separate campaign to play as the aliens."
   # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."
+  # coop: no address in the DIRECT CONNECT or ADD SERVER window, or in a saved server.
+  STR_COOP_NO_ADDRESS: "The address of the host is missing."
+  # coop: the host's running game waits for the second player and has no room open for them ({0} = why, one or two sentences).
+  STR_COOP_NOBODY_CAN_JOIN: "Nobody can join at the moment. {0}"
   # coop: the host leaves a running campaign through the HOST window's CANCEL: SAVE & QUIT, ABANDON GAME or CANCEL.
   STR_COOP_LEAVE_RUNNING_CAMPAIGN: "Leave the campaign?\nUnsaved progress will be lost."
   # coop: a new Shared campaign: the second player's strip while the host places the first base ({0} = the host).

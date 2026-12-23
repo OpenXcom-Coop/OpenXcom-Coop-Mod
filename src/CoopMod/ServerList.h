@@ -69,7 +69,11 @@ protected:
 	int _hiddenAdded = 0, _hiddenRooms = 0;
 	bool _sortable;
 	void updateArrows();
-	void updateServerList();
+	/// Reads the saved servers again and asks for the rooms. While a request runs, only with askAgain: for another server,
+	/// a list that was opened again, or REFRESH.
+	void updateServerList(bool askAgain = false);
+	/// Forgets the rooms, which come from the picked server, and keeps the servers that the player added.
+	void removeRooms();
 	void loadServersFromJson();
 	void loadFilters();
 	bool removeManuallyAddedServerFromFile();

@@ -174,6 +174,10 @@ extern int tcp_port;
 
 /// Reads a port that a player typed or a file holds. False unless the text is a whole number from 1 to 65535.
 bool parsePort(const std::string& text, uint16_t& outPort);
+/// The text that stands in the ADD SERVER window's address field until the player types one.
+extern const char* const ADDRESS_PLACEHOLDER;
+/// Whether a player typed anything as an address. An unknown name is found out when the game connects.
+bool isHostAddress(const std::string& text);
 
 // Count of packets dropped because the TX queue was full (test harness reads
 // this via the coop_stats command to detect the "TX queue full" backlog bug).

@@ -106,7 +106,7 @@ public:
                            uint16_t localUdpPort)> onRoomCreated;
 
         // Set when the host lists its game again after the second player left. True while the game
-        // goes on without that player: then the host waits for its server however long that takes.
+        // goes on without that player: then an open room is kept however long its server stays away.
         std::function<bool()> gameGoesOn;
     };
 

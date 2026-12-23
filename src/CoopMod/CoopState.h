@@ -75,6 +75,8 @@ enum CoopDialogCode {
 	COOP_DLG_LEAVE_CAMPAIGN = 563,
 	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
 	COOP_DLG_INVALID_PORT = 564,
+	// No address in a window, or in a saved server.
+	COOP_DLG_NO_ADDRESS = 566,
 };
 
 /**

@@ -686,18 +686,13 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 	{
 		room["attempt"] = randomName();
 		std::string why;
-		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : hostOfflineMs()), &why);
+		// The host of a running game is told soon as well: the caller tries again.
+		const bool soon = first || gameGoesOn();
+		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (soon ? CREATE_MS : hostOfflineMs()), &why);
 		if (created && created->status != 200)
 			why = refusalText(created->refusal());
 		if (!created || created->status != 200)
-		{
-			if (cancelled(cfg) || !gameGoesOn())
-				return fail(error, first || created || cancelled(cfg) ? why : ROOM_LOST + why);
-			say(cfg, "no room: " + why);
-			for (const uint64_t next = nowMs() + 5000; nowMs() < next && !cancelled(cfg);)
-				pauseMs(20);
-			continue;
-		}
+			return fail(error, soon || created || cancelled(cfg) ? why : ROOM_LOST + why);
 		const std::string roomId = text(created->body, "roomId");
 		const Json::Value token = withToken("hostToken", text(created->body, "hostToken"));
 		if (cfg.onRoomCreated)

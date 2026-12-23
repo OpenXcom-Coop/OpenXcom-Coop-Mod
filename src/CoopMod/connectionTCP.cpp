@@ -7800,6 +7800,17 @@ void coopTestHoldHostThreadWait()
 }
 
 // hold_join_connect (CLIENT): see CoopDelta.h. It holds one connect call, and like a real one it cannot be woken.
+static std::atomic<int> g_coopTestHoldUdpStartMs{0};
+
+void coopTestHoldUdpStartArm(int ms) { g_coopTestHoldUdpStartMs.store(ms); }
+
+void coopTestHoldUdpStartWait()
+{
+	const int ms = g_coopTestHoldUdpStartMs.exchange(0);
+	if (ms > 0)
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
 static std::atomic<int> g_coopTestHoldJoinConnectMs{0};
 
 void coopTestHoldJoinConnectArm(int ms) { g_coopTestHoldJoinConnectMs.store(ms); }
@@ -38242,20 +38253,38 @@ void connectionTCP::updateCoopTask()
 	// this machine could not start hosting (no partner yet): leave the lobby the way the host's own
 	// DISCONNECT does, which keeps the world and returns to the host window, then show why. The -3 arm's
 	// CoopState(440) would unload a campaign here: it drops the host role before its teardown.
+	// The same when the partner has left the lobby and no room could be opened for the next one.
+	if (onConnect == -6 && (coopLeavingForMainMenu(_game) || coopBattleEndDebriefOnStack(_game)))
+	{
+		onConnect = -3; // nobody waits for that room any more: the quiet end below
+	}
 	if (onConnect == -6)
 	{
 		onConnect = -1;
 		closeConnectingDialog();
-		LobbyMenu* lobby = _game->getStates().empty() ? nullptr : dynamic_cast<LobbyMenu*>(_game->getStates().back());
-		Log(LOG_WARNING) << "[coop-net] hosting could not start; " << (lobby ? "leaving the lobby" : "no lobby on top");
-		if (lobby)
 		{
-			lobby->btnDisconnectClick(nullptr);
-		}
-		else
-		{
-			_game->getCoopMod()->disconnectTCP(true);
-			_game->getCoopMod()->setServerOwner(false);
+			// "... has left the server" may lie over the lobby, and the player's report form over that
+			FeedbackLift lift(_game, nullptr);
+			LobbyMenu* lobby = nullptr;
+			for (State* state : _game->getStates())
+			{
+				if (LobbyMenu* menu = dynamic_cast<LobbyMenu*>(state))
+					lobby = menu;
+				else if (state->isScreen())
+					lobby = nullptr;
+			}
+			Log(LOG_WARNING) << "[coop-net] no game to join is open; " << (lobby ? "leaving the lobby" : "no lobby on top");
+			if (lobby)
+			{
+				while (_game->getStates().back() != lobby)
+					_game->popState();
+				lobby->btnDisconnectClick(nullptr);
+			}
+			else
+			{
+				_game->getCoopMod()->disconnectTCP(true);
+				_game->getCoopMod()->setServerOwner(false);
+			}
 		}
 		_game->pushState(new CoopState(COOP_DLG_HOST_FAILED));
 	}
@@ -38467,7 +38496,7 @@ void connectionTCP::updateCoopTask()
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 		std::string msg;
-		while (g_rxQ.pop(msg))
+		while (!OpenXcom::isUdpPeerStarting() && g_rxQ.pop(msg))
 		{
 			g_rxHold.emplace_back(std::move(msg));
 		}
@@ -46360,6 +46389,13 @@ bool parsePort(const std::string& text, uint16_t& outPort)
 
 	outPort = static_cast<uint16_t>(value);
 	return true;
+}
+
+const char* const ADDRESS_PLACEHOLDER = "IP-ADDRESS";
+
+bool isHostAddress(const std::string& text)
+{
+	return text.find_first_not_of(" \t") != std::string::npos && text != ADDRESS_PLACEHOLDER;
 }
 
 bool valid_port(const std::string& s)

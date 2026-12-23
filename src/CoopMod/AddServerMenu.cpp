@@ -118,7 +118,7 @@ AddServerMenu::AddServerMenu() : _craft(0), _selectType(NewBattleSelectType::MIS
 	_ipAddress->setBorderColor(color);
 	_ipAddress->setAllowOverflow(true);
 	_ipAddress->setAllowClipboardPaste(true, true);
-	_ipAddress->setText("IP-ADDRESS");
+	_ipAddress->setText(ADDRESS_PLACEHOLDER);
 	_ipAddress->setVisible(true);
 
 	// port
@@ -267,6 +267,12 @@ void AddServerMenu::btnCAddServerClick(Action* action)
 	if (!parsePort(_port->getText(), port))
 	{
 		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
+	if (!isHostAddress(_ipAddress->getText()))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
 		return;
 	}
 

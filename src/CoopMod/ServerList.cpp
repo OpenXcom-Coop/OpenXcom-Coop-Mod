@@ -57,6 +57,8 @@ std::vector<OpenXcom::RendezvousClient::RoomInfo> _pendingRooms;
 bool _pendingRoomsOk = false;
 bool _hasPendingRooms = false;
 bool _isRefreshingServers = false;
+// The number of the newest request. A request outlives its window, and an older one's answer may come in last: it is dropped.
+unsigned _newestRoomsRequest = 0;
 
 // Health-probe results, filled by worker threads and drained on the UI thread.
 std::mutex _probeMutex;
@@ -394,7 +396,7 @@ ServerList::ServerList() : _sortable(true)
 		_cbxServer->setVisible(names.size() > 1);
 	}
 
-	updateServerList();
+	updateServerList(true);
 
 	// Probe all configured servers so offline ones can be flagged in the combo.
 	startServerProbes();
@@ -487,7 +489,7 @@ void ServerList::updateArrows()
 
 }
 
-void ServerList::updateServerList()
+void ServerList::updateServerList(bool askAgain)
 {
 
 	loadFilters();
@@ -497,16 +499,25 @@ void ServerList::updateServerList()
 	_lstServers->clearList();
 	sortList(Options::serverOrder);
 
-	if (_isRefreshingServers)
+	if (_isRefreshingServers && !askAgain)
 		return;
 
 	_isRefreshingServers = true;
 
+	unsigned request = 0;
+	{
+		std::lock_guard<std::mutex> lock(_serverListMutex);
+		request = ++_newestRoomsRequest;
+		_hasPendingRooms = false;
+	}
+
 	OpenXcom::refreshServerListViaRendezvousAsync(
-		[this](bool ok, std::vector<OpenXcom::RendezvousClient::RoomInfo> rooms)
+		[request](bool ok, std::vector<OpenXcom::RendezvousClient::RoomInfo> rooms)
 		{
 			std::lock_guard<std::mutex> lock(_serverListMutex);
 
+			if (request != _newestRoomsRequest)
+				return;
 			_pendingRoomsOk = ok;
 			_pendingRooms = std::move(rooms);
 			_hasPendingRooms = true;
@@ -914,7 +925,7 @@ void ServerList::btnSearchClick(Action* action)
 
 void ServerList::btnRefreshClick(Action* action)
 {
-	updateServerList();
+	updateServerList(true);
 }
 
 void ServerList::btnHostClick(Action* action)
@@ -958,6 +969,12 @@ void ServerList::joinServer(int sel)
 	if (_servers[sel].added && _servers[sel].lanPort == 0)
 	{
 		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
+	if (_servers[sel].added && !isHostAddress(_servers[sel].lanHost))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
 		return;
 	}
 
@@ -1397,11 +1414,7 @@ void ServerList::updateOfflineWarning()
 	{
 		_txtOfflineWarning->setText("Selected rendezvous server is offline. Pick another from the list or direct connect with TCP.");
 		_txtOfflineWarning->setVisible(true);
-		_servers.erase(
-			std::remove_if(_servers.begin(), _servers.end(),
-						   [](const ServerInfo& server) { return !server.added; }),
-			_servers.end());
-		_hiddenRooms = 0;
+		removeRooms();
 		_lstServers->clearList();
 		sortList(Options::serverOrder);
 	}
@@ -1411,6 +1424,15 @@ void ServerList::updateOfflineWarning()
 		_txtOfflineWarning->setVisible(false);
 	}
 	// status == 0 (still probing): leave the textbox to updateFetchingAnimation().
+}
+
+void ServerList::removeRooms()
+{
+	_servers.erase(
+		std::remove_if(_servers.begin(), _servers.end(),
+					   [](const ServerInfo& server) { return !server.added; }),
+		_servers.end());
+	_hiddenRooms = 0;
 }
 
 std::string ServerList::getNotice() const
@@ -1501,8 +1523,8 @@ void ServerList::cbxServerChange(Action*)
 		saveSelectedServerName(names[sel]);
 
 	_txtOfflineWarning->setVisible(false);
-	_lstServers->clearList();
-	updateServerList();
+	removeRooms(); // they are the other server's
+	updateServerList(true);
 	updateOfflineWarning();
 }
 

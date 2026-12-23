@@ -1,5 +1,6 @@
 #include "connectionUDP.h"
 #include "packet_link.h"
+#include "../CoopDelta.h" // coopTestHoldUdpStartWait()
 
 #include <algorithm>
 #include <chrono>
@@ -210,6 +211,7 @@ bool connectionUDP::start(const Config& cfg)
         _peerReady.store(true);
         _running.store(true);
         _thread = std::thread(&connectionUDP::threadMain, this);
+        coopTestHoldUdpStartWait();
         return true;
     }
 

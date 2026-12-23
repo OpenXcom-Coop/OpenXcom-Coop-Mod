@@ -10,6 +10,8 @@ One game, New Battle > CO-OP, every button and key a real press. The room servic
   remove_picked     of two saved servers that differ only in the port, the removed one is the picked one
   port_*            a port that is not 1 to 65535 (too long, empty, 0, too high, no number) gives a message and the player
                     stays on the screen: ADD SERVER, a saved server, DIRECT CONNECT and HOST, over TCP and UDP
+  address_*         an empty address, and the text that stands in the ADD SERVER window's field at first, give a message
+                    and the player stays on the screen: ADD SERVER, and DIRECT CONNECT over TCP and UDP
   port_default      an empty saved port shows the default port in the HOST window
 
 A game that ends during a row fails that row, and the next row starts a new one.
@@ -28,6 +30,7 @@ from room_service_stub import RoomServiceStub
 import session
 
 LONG, KEY_A, KEY_ESCAPE = "6100861009", 97, 27
+BAD_PORT, NO_ADDRESS = "This is not a valid port (1 to 65535)", "The address of the host is missing"
 ANY = {"NetworkProtocol": "NETWORK: ANY", "Region": "ANY REGION", "Campaign": "Any game mode",
        "Password": "With or without password", "ModCompatibility": "All mods", "ManualServers": "ANY SERVER"}
 
@@ -174,6 +177,7 @@ class Rows:
             found.append("Escape: %s on top, saved %s" % (self.top(), self.servers()))
         self.save_servers()
         self.open_window("ADD SERVER", "AddServerMenu")
+        self.edit(0, "127.0.0.1")
         self.edit(1, "61008")
         self.gc.ok({"cmd": "inject_input", "kind": "key"})  # the OK key
         self.gc.wait_for("the window to close", lambda: self.top() == "ServerList" or None, timeout=10)
@@ -266,12 +270,12 @@ class Rows:
         self.gc.wait_for("an entry removed", lambda: len(self.servers()) == 1 or None, timeout=10)
         return [] if self.servers() == [("Friend", "61008")] else ["picked port 61009, left in the file %s" % self.servers()]
 
-    def refused(self, what, stays, kept=None):
-        """The message about the port, and `stays` on top once it is closed."""
+    def refused(self, what, stays, message=BAD_PORT):
+        """The message, and `stays` on top once it is closed."""
         end = time.time() + 6
-        while time.time() < end and "valid port" not in self.dialog():
+        while time.time() < end and message not in self.dialog():
             time.sleep(0.1)
-        if "This is not a valid port (1 to 65535)" not in self.dialog():
+        if message not in self.dialog():
             found = ["%s: %s on top, message %r" % (what, self.top(), self.dialog())]
             self.gc.cmd({"cmd": "disconnect_to_menu"})
             return found
@@ -295,6 +299,28 @@ class Rows:
             if self.servers():
                 found.append("port %r was saved" % port)
         return found
+
+    def address_add_server(self):
+        found = []
+        for address in ("IP-ADDRESS", "", "  "):
+            self.save_servers()
+            self.open_window("ADD SERVER", "AddServerMenu")
+            if address != "IP-ADDRESS":  # the window opens with that one
+                self.edit(0, address)
+            self.edit(1, "61008")
+            self.press("ADD")
+            found += self.refused("address %r" % address, "AddServerMenu", NO_ADDRESS)
+            if self.servers():
+                found.append("address %r was saved" % address)
+        return found
+
+    def address_direct(self, udp):
+        self.open_window("DIRECT CONNECT", "DirectConnect")
+        self.pick_network(udp)
+        self.edit(0, "")
+        self.edit(1, "61008")
+        self.press("JOIN")
+        return self.refused("no address", "DirectConnect", NO_ADDRESS)
 
     def port_saved(self, port, udp):
         self.save_servers(("Old", port, "EUROPE", udp))
@@ -361,6 +387,9 @@ def main():
         for name, port, kind in (("tcp_long", LONG, "PRIVATE (TCP)"), ("tcp_empty", "", "PRIVATE (TCP)"),
                                  ("udp_empty", "", "PRIVATE (UDP)"), ("public_high", "70000", "PUBLIC (UDP)")):
             rows.run("port_host_" + name, rows.port_host, port, "VISIBILITY: " + kind)
+        rows.run("address_add_server", rows.address_add_server)
+        for udp in (False, True):
+            rows.run("address_direct_%s" % ("udp" if udp else "tcp"), rows.address_direct, udp)
     finally:
         os.environ.pop("OXC_RENDEZVOUS_CONFIG", None)
         if rows.alive():
