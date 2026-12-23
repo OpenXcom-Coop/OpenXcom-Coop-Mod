@@ -242,10 +242,9 @@ bool showResearchCompletion(Game* game, const Base* base);
 /// Separate wallet that pays for host-simulated work at this base (its owner);
 /// empty outside Separate, so the caller keeps the ordinary funds.
 std::string baseWalletOwner(Game* game, const Base* base);
-/// Host: the soldiers @a ids a production at @a base just spawned, from its
-/// transfers. In Separate they belong to the base owner, as a hire belongs to
-/// its purchaser; elsewhere their owner stays as it is.
-std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<int>& ids);
+/// Separate: the seat of the player who owns @a base, who also owns the soldiers
+/// a production makes there, as a hire belongs to its purchaser. -1 elsewhere.
+int baseOwnerSeat(Game* game, const Base* base);
 /// True when a base belongs to the player using this local game instance; true for every base outside Separate.
 bool ownsBase(Game* game, const Base* base);
 /// The base a notice opens on this machine. Both players can get a notice that names the base where it began (Shared

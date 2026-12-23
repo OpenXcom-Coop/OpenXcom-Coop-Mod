@@ -891,31 +891,13 @@ std::string baseWalletOwner(Game* game, const Base* base)
 	return base->getOwnerPlayerName();
 }
 
-std::vector<Soldier*> spawnedSoldiers(Game* game, Base* base, const std::vector<int>& ids)
+int baseOwnerSeat(Game* game, const Base* base)
 {
-	std::vector<Soldier*> out;
-	if (!game || !base || ids.empty()) return out;
-	for (int id : ids)
-		for (Transfer* t : *base->getTransfers())
-			if (t->getType() == TRANSFER_SOLDIER && t->getSoldier()
-				&& t->getSoldier()->getId() == id)
-			{
-				out.push_back(t->getSoldier());
-				break;
-			}
-	// Separate: the base owner's seat, as for an event's soldiers. Without it
-	// the soldier stays unowned (999) and no player's roster shows it.
-	SavedGame* save = game->getSavedGame();
-	if (save && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
-		&& !base->getOwnerPlayerName().empty())
-	{
-		const std::vector<std::string>& players = save->getCoopPlayers();
-		auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
-		if (seat != players.end())
-			for (Soldier* s : out)
-				s->setOwnerPlayerId((int)(seat - players.begin()));
-	}
-	return out;
+	if (!game || !base || !game->getSavedGame() || !game->getCoopMod() || !game->getCoopMod()->isSeparateCampaign()
+		|| base->getOwnerPlayerName().empty()) return -1;
+	const std::vector<std::string>& players = game->getSavedGame()->getCoopPlayers();
+	const auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
+	return seat == players.end() ? -1 : (int)(seat - players.begin());
 }
 
 bool ownsBase(Game* game, const Base* base)
@@ -1056,7 +1038,7 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote,
 bool isHostSimulationResult(const std::string& cmd)
 {
 	return cmd == "research_done" || cmd == "research_effects" || cmd == "world_extras"
-		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
+		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "prod_fx" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
 		|| cmd == "patrol_prompt" || cmd == "base_damaged"
 		|| cmd == "alien_base_found" || cmd == "alien_bases" || cmd == "arc_research" || cmd == "alert" || cmd == "day_tick"
 		|| cmd == "land_prompt" || cmd == "land_close" || cmd == "unassign_wounded" || cmd == "craft_lost"

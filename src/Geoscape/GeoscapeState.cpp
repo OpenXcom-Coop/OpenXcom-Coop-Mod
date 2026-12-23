@@ -4093,29 +4093,6 @@ void GeoscapeState::time1Hour()
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		std::map<Production*, productionProgress_e> toRemove;
-		// The count the host ACTUALLY materialized, NOT the raw time-based
-		// getAmountProduced(), which overshoots getAmountTotal() when a single
-		// hourly step advances _timeSpent past _amount*manufactureTime (big
-		// engineer pool, or a multi-day time jump). Production::step() caps
-		// materialization at getAmountTotal() via std::min; mirror that cap so the
-		// replica delivers the same count, never over-materializes.
-		auto materialized = [](const Production* prod)
-		{
-			int units = prod->getAmountProduced();
-			if (!prod->getInfiniteAmount())
-				units = std::min(units, prod->getAmountTotal());
-			return units;
-		};
-		// Each production's units and built crafts before this hour's step, so
-		// every unit it finishes reaches the replicas in the hour it is made.
-		std::map<Production*, std::pair<int, size_t> > before;
-		// And the soldiers it spawned (spawnedPersonType) before this step.
-		std::map<Production*, size_t> spawnedBefore;
-		// And the items a manufacture with random outputs made before this step.
-		std::map<Production*, size_t> madeBefore;
-		// coop: a SHARED replica takes each unit by prod_fx in the hour it is made (prod_done then only ends the batch);
-		// a Separate replica takes the units by prod_done below.
-		const bool prodFx = _game->getCoopMod()->isSharedCampaign();
 		{
 			// Separate: unit costs, the money check and sale proceeds belong to
 			// the base owner's wallet, not to the host seat's.
@@ -4123,45 +4100,19 @@ void GeoscapeState::time1Hour()
 				SeparateEcon::baseWalletOwner(_game, xbase));
 			for (auto* prod : xbase->getProductions())
 			{
-				before[prod] = std::make_pair(materialized(prod), prod->getCoopBuiltCraftIds().size());
-				spawnedBefore[prod] = prod->getCoopSpawnedSoldierIds().size();
-				madeBefore[prod] = prod->getCoopMadeItems().size();
-				const Json::Value fxMark = prodFx ? SharedEcon::productionFxMark(_game, xbase) : Json::Value(Json::nullValue); // coop: the base before this production's hour
+				const Json::Value fxMark = SharedEcon::productionFxMark(_game, xbase); // coop: the base before this production's hour
 				toRemove[prod] = prod->step(xbase, _game->getSavedGame(), _game->getMod(), _game->getLanguage());
-				if (prodFx)
-					SharedEcon::hostProductionFx(_game, xbase, prod->getRules()->getName(), fxMark); // coop: each unit reaches the replica in the hour it is made
+				SharedEcon::hostProductionFx(_game, xbase, prod->getRules()->getName(), fxMark); // coop: each unit reaches the replica in the hour it is made
 			}
 		}
 		for (const auto& pair : toRemove)
 		{
-			// Mirror the units this step made to SHARED and Separate
-			// replicas (and the finished batch, before the Production object is
-			// destroyed): a craft or item unit appears there in the same hour as
-			// on the host, docked, stored or shipped as the host put it.
-			const int units = materialized(pair.first) - before[pair.first].first;
-			const std::vector<int>& built = pair.first->getCoopBuiltCraftIds();
-			const std::vector<int> newCrafts(built.begin() + std::min(before[pair.first].second, built.size()), built.end());
-			// The soldiers this step spawned: in Separate they belong to the
-			// base owner, and the replicas get the host's soldiers.
-			const std::vector<int>& spawnedIds = pair.first->getCoopSpawnedSoldierIds();
-			const std::vector<Soldier*> spawned = SeparateEcon::spawnedSoldiers(_game, xbase,
-				std::vector<int>(spawnedIds.begin() + std::min(spawnedBefore[pair.first], spawnedIds.size()), spawnedIds.end()));
-			const auto& allMade = pair.first->getCoopMadeItems();
-			const std::vector<std::pair<std::string, int> > made(allMade.begin() + std::min(madeBefore[pair.first], allMade.size()), allMade.end());
 			if (pair.second > PROGRESS_NOT_COMPLETE)
 			{
 				if (SeparateEcon::showBaseNotification(_game, xbase))
 					popup(new ProductionCompleteState(xbase, tr(pair.first->getRules()->getName()), this, pair.second, pair.first));
-				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
-					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, true, spawned, made);
+				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase), pair.first->getRules()->getName(), pair.second); // coop
 				xbase->removeProduction(pair.first);
-			}
-			else if (units > 0 && !prodFx)
-			{
-				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
-					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, false, spawned, made);
 			}
 		}
 
@@ -4721,6 +4672,7 @@ void GeoscapeState::time1Day()
 	}
 
 	// check and remove disabled projects from ongoing research
+	const Json::Value projectsBefore = SharedEcon::projectsMark(_game); // coop
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
 		SeparateResearchScope researchScope(saveGame, xbase->getOwnerPlayerName());
@@ -4737,6 +4689,7 @@ void GeoscapeState::time1Day()
 			xbase->removeResearch(proj);
 		}
 	}
+	SharedEcon::hostProjectsRemoved(_game, projectsBefore); // coop
 
 	// check and interrupt alien missions if necessary (based on discovered research)
 	for (auto* am : saveGame->getAlienMissions())
