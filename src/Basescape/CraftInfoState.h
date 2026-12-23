@@ -40,8 +40,9 @@ class CraftInfoState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	size_t _craftId;
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopCraftGone(_base, _coopCraft, _craftId); } // coop
+	mutable size_t _craftId; // coop: follows the craft when an earlier one leaves the base
+	std::pair<std::string, int> _coopCraft; // coop: the type and number of this screen's craft
 	Craft *_craft;
 	int _weaponNum;
 	int _visibleCrewCount;
