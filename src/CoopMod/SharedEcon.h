@@ -716,11 +716,25 @@ void hostPatrolPrompt(Game* game, Craft* craft);
 /// Host-authoritative alien-base discovery (HOST -> all seats). Discovering a base is a
 /// shared-world mutation (setDiscovered), not just an alert, so only the host may roll for
 /// it; replicas apply the host's result and pop the same dialog.
+/// HOST of a SHARED or Separate campaign (else Json::nullValue), right before the daily or monthly step can remove, upgrade
+/// or change an alien base - every alien base with its deployment, race and start month.
+Json::Value alienBaseMark(Game* game);
+/// HOST, right after that step - sends alien_bases with the bases that changed since @a mark and those that are gone;
+/// no-op on a null mark.
+void hostAlienBasesChanged(Game* game, const Json::Value& mark);
+/// REPLICA, from GeoscapeState::think - removes the alien bases alien_bases reported gone, once no window can hold one.
+void flushGoneAlienBases(Game* game);
+/// HOST of a Separate campaign, after the arc scripts of a monthly pass - sends arc_research with the granted @a topics.
+/// @a base = the base they were filed for, @a owner = the player whose pass it was.
+void hostArcResearch(Game* game, Base* base, const std::string& owner, const std::vector<std::string>& topics);
+/// HOST, right before a missile-armed UFO damages @a base - what a destroyed facility can take along: crafts, stores,
+/// staff, projects, training and transfers. Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
+Json::Value baseDamageMark(Game* game, Base* base);
 /// A missile-armed UFO bombarded @a base (facilities destroyed/replaced, base survives).
 /// Only the host reaches that code and the roll is RNG-driven, so it broadcasts the
-/// resulting facility layout as an absolute end-state for replicas to adopt, plus the
-/// "damaged but survived" dialog. No battle is involved in this path.
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo);
+/// resulting facility layout as an absolute end-state for replicas to adopt, what else changed since
+/// @a mark (null: only the layout), plus the "damaged but survived" dialog. No battle is involved in this path.
+void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo, const Json::Value& mark);
 
 void hostAlienBaseFound(Game* game, AlienBase* alienBase);
 
@@ -769,6 +783,8 @@ void sendHeldXcomArticles(Game* game);
 /// REPLICA - shows the event windows that arrived while this machine was off the geoscape (or on its
 /// debriefing); called from GeoscapeState::init. No-op on the host and when nothing is queued.
 void flushEventWindows(Game* game, GeoscapeState* gs);
+/// REPLICA, read-only - how many craft_lost results wait for the geoscape (flushLostCrafts).
+int pendingLostCrafts();
 /// REPLICA, read-only - how many geo_event windows wait in the queue (geo_event_probe pendingWindows).
 int pendingEventWindows();
 /// drops every queued event window; called from the session teardown (CoopSession::resetSession), so

@@ -43374,8 +43374,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			}
 
 			// alien bases (sent only to the alien player of a PvP campaign on one world): create-or-update by coop id,
-			// because an undiscovered base's display id is 0. An alien base leaves the world only through a battle,
-			// whose restream replaces this world, so none is removed here.
+			// because an undiscovered base's display id is 0. None is removed here: an alien base leaves the world through
+			// a battle, whose restream replaces this world, or in the host's daily step, which sends alien_bases.
 			if (obj.isMember("alienBases"))
 			{
 				for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)

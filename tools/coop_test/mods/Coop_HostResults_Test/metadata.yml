@@ -1,0 +1,6 @@
+name: "Coop host-results test"
+version: 1.0
+description: "Test-only: a Battleship whose missiles flatten a base, a monthly story arc, limited missions, and an alien base that is upgraded, changes its race and destroys itself."
+author: coop harness
+
+master: xcom1
