@@ -193,6 +193,7 @@ void ListLoadOriginalState::btnSlotClick(Action *action)
 
 			SaveConverter converter(_saves[n].id, _game->getMod());
 			_game->setSavedGame(converter.loadOriginal());
+			coopHotseatAdopt(_game->getSavedGame()); // coop: an original save is never a hotseat game
 			Options::baseXResolution = Options::baseXGeoscape;
 			Options::baseYResolution = Options::baseYGeoscape;
 			_game->getScreen()->resetDisplay(false);

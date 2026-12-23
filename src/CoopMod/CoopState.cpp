@@ -161,7 +161,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
 	}
-	else if (state == COOP_DLG_VOTE_COOLDOWN)
+	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
 	{
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
@@ -319,6 +319,19 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	if (state == COOP_DLG_XCOM_RETREATED)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setAlign(ALIGN_CENTER);
+		_txtTitle->setText(tr("STR_COOP_XCOM_HAS_LEFT"));
+
+		_btnBack->setText(tr("STR_OK"));
+		_btnBack->setX(110);
+		_btnBack->setY(105);
+		_btnBack->setVisible(true);
+	}
+
 	// Quarantined coop battle-entry/battle-resume choreography: every stub site pushes this
 	// instead of starting/resuming a coop battle. OK falls through to the default
 	// _game->popState() in previous(), so the caller's own return (to geoscape or
@@ -444,7 +457,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// the host identity is locked to the save
-	if (state == 66)
+	if (state == COOP_DLG_HOST_NOT_OWNER)
 	{
 		std::string owner = "its creator";
 		if (_game->getSavedGame() && !_game->getSavedGame()->getCoopPlayers().empty())
@@ -1175,6 +1188,20 @@ std::string CoopState::getAbandonText() const
 bool CoopState::isAbandonVisible() const
 {
 	return _btnAbandon && _btnAbandon->getVisible();
+}
+
+/**
+ * The host has no RESUME after a failed repair, so nothing releases this hold any more: the words of the wait would be
+ * wrong. The button sits inside the hold's small window, below the two lines.
+ */
+void CoopState::showRepairFailed()
+{
+	_holdGaveUp = true; // the give-up of a silent hold has nothing left to offer
+	_txtTitle->setText(tr("STR_COOP_REPAIR_FAILED_HOLD"));
+	_txtTitle->setY(_window->getY() + 8);
+	_btnBack->setText(tr("STR_COOP_DISCONNECT"));
+	_btnBack->setY(_window->getY() + 31);
+	_btnBack->setVisible(true);
 }
 
 void CoopState::think()
