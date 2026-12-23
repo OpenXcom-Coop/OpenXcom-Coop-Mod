@@ -390,6 +390,10 @@ void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
 void coopTestHoldWorldLoadArm(bool on);
 bool coopTestHoldWorldLoadArmed();
+// TEST-ONLY: the next start of the UDP transport over a room service takes `ms` longer once it receives, as on a machine that
+// gives the thread no time just then. Inert unless armed; body: connectionTCP.cpp.
+void coopTestHoldUdpStartArm(int ms);
+void coopTestHoldUdpStartWait();
 // TEST-ONLY (TestServer hold_host_thread): while armed, the network thread that START HOST starts waits in
 // coopTestHoldHostThreadWait() before its first step. Inert unless armed; body: connectionTCP.cpp.
 void coopTestHoldHostThreadArm(bool on);
@@ -399,10 +403,6 @@ void coopTestHoldHostThreadWait();
 // that never answers. Inert unless armed; body: connectionTCP.cpp.
 void coopTestHoldJoinConnectArm(int ms);
 void coopTestHoldJoinConnectWait();
-// TEST-ONLY: the next start of the UDP transport over a room service takes `ms` longer once it receives, as on a machine that
-// gives the thread no time just then. Inert unless armed; body: connectionTCP.cpp.
-void coopTestHoldUdpStartArm(int ms);
-void coopTestHoldUdpStartWait();
 // TEST-ONLY (TestServer hold_battle_events), CLIENT, main thread: while armed, CoopPump::drainApplyQueue() leaves every
 // battle event queued. The hold ends by itself once the campaign's ending has been on this machine for afterEndingMs (0 =
 // in the pass that brought the ending). Inert unless armed; bodies: connectionTCP.cpp.
