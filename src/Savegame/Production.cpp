@@ -220,6 +220,7 @@ productionProgress_e Production::step(Base * b, SavedGame * g, const Mod *m, Lan
 						if (!_rules->getRandomProducedItems().empty())
 						{
 							_randomProductionInfo[i.first->getType()] += i.second;
+							_coopMadeItems.push_back(std::make_pair(i.first->getType(), i.second)); // coop
 						}
 					}
 				}
@@ -261,6 +262,7 @@ productionProgress_e Production::step(Base * b, SavedGame * g, const Mod *m, Lan
 								}
 							}
 							_randomProductionInfo[i.first->getType()] += i.second;
+							_coopMadeItems.push_back(std::make_pair(i.first->getType(), i.second)); // coop
 						}
 						// break outer loop
 						break;

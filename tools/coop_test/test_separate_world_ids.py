@@ -22,6 +22,10 @@ takes the ids the host sends; it never mints its own.
   SPAWNED a manufacture that spawns a soldier gives it to the base's owner, and
           the replica's transfer holds the host's soldier (id, name, stats,
           owner); a spawned scientist travels to the replica too.
+  RANDOM  the items of a manufacture with random outputs, which the host rolls,
+          reach the replica in the hour each unit is made: into the stores and
+          into a transfer, at each player's base. At the host's base the fixed
+          output is sold, so only the random one goes into the stores.
   UFOS    the replica's UFOs carry the host's identity: unique id, display id,
           coop id, status and altitude. Two undetected UFOs (display id 0) stay
           two UFOs on the replica, and a crashed UFO stays crashed.
@@ -30,7 +34,7 @@ takes the ids the host sends; it never mints its own.
 
 A throwaway mod (generated into the isolated user dirs, same on both machines)
 adds research-free manufactures that build an interceptor, and an interceptor
-and a rifle that ship with a transfer time. Rows run in order and every failure
+and a rifle that ship with a transfer time, and random outputs. Rows run in order and every failure
 is reported before the exit code.
 
 Run:  py -3 tools/coop_test/test_separate_world_ids.py
@@ -61,6 +65,12 @@ SHIP_HOURS = 48
 # Productions that spawn a person (spawnedPersonType) instead of an item.
 RECRUIT = "STR_COOP_WORLDIDS_RECRUIT"
 SCIENTIST_JOB = "STR_COOP_WORLDIDS_SCIENTIST"
+# Productions with random outputs: a fixed pistol plus one of two item sets into the stores, and one of two sets shipped.
+RANDOM = "STR_COOP_WORLDIDS_RANDOM"
+RANDOM_SHIPPED = "STR_COOP_WORLDIDS_RANDOM_SHIPPED"
+RANDOM_SETS = [(RIFLE, 2), ("STR_RIFLE_CLIP", 3)]
+APPLY_S = 2.0       # below the 3 s a checksum mismatch must last, so a repair cannot pass as the host's own message
+QUIET_S = 5.0       # above those 3 s
 
 METADATA = """\
 name: "Coop world ids test"
@@ -110,6 +120,22 @@ manufacture:
     cost: 100
     spawnedPersonType: STR_SCIENTIST
     producedItems: {{}}
+  - name: {RANDOM}
+    category: STR_EQUIPMENT
+    space: 1
+    time: {BUILD_TIME}
+    cost: 100
+    producedItems:
+      STR_PISTOL: 1
+    randomProducedItems: [[1, {{{RANDOM_SETS[0][0]}: {RANDOM_SETS[0][1]}}}], [1, {{{RANDOM_SETS[1][0]}: {RANDOM_SETS[1][1]}}}]]
+  - name: {RANDOM_SHIPPED}
+    category: STR_EQUIPMENT
+    space: 1
+    time: {BUILD_TIME}
+    cost: 100
+    transferTimes: [{SHIP_HOURS}, 1, {SHIP_HOURS}]
+    producedItems: {{}}
+    randomProducedItems: [[1, {{{RANDOM_SETS[0][0]}: {RANDOM_SETS[0][1]}}}], [1, {{{RANDOM_SETS[1][0]}: {RANDOM_SETS[1][1]}}}]]
 """
 
 FAILURES = []
@@ -449,6 +475,46 @@ def main():
                     f" host soldier={spawn['host']}\n client soldier={client_new()}")
             row("SPAWNED-REPLICA the replica's transfer holds the host's spawned soldier "
                 "and scientist", spawned_replica)
+
+            # RANDOM -------------------------------------------------------
+            def random_items(player, base, sell):
+                client.ok({"cmd": "shared_reset_resync_stats"})
+                before = base_output(host, base)
+                assert before == base_output(client, base), "premise: the base is equal on both machines"
+                for item, qty in ((RANDOM, 2), (RANDOM_SHIPPED, 1)):
+                    player.ok({"cmd": "shared_cmd", "jcmd": "man_start", "baseId": base_index(player, base),
+                               "payload": {"item": item, "engineers": 1, "qty": qty,
+                                           "infinite": False, "sell": sell, "fallback": False}})
+                    wait_both(host, client, f"{item} runs at {base}",
+                              lambda gc, item=item: production(gc, base, item))
+                for unit in (1, 2):
+                    for item in (RANDOM, RANDOM_SHIPPED):
+                        if production(host, base, item):
+                            host.ok({"cmd": "set_production_progress", "base": base, "item": item,
+                                     "timeSpent": unit * BUILD_TIME - 1})
+                    made = run_clock(host, client, lambda: production(host, base, RANDOM_SHIPPED) is None
+                                     and (production(host, base, RANDOM) or {"produced": 2})["produced"] >= unit, 60)
+                    stop_clock(host, client)
+                    assert made, f"premise: unit {unit} was not made on the host"
+                    deadline = time.time() + APPLY_S
+                    while time.time() < deadline and base_output(client, base) != base_output(host, base):
+                        time.sleep(0.05)
+                    h, c = base_output(host, base), base_output(client, base)
+                    assert h == c, f"unit {unit}: the replica's base differs from the host's:\n host={h}\n client={c}"
+                    print(f"  {base} unit {unit}: stores {({k: v - before[1].get(k, 0) for k, v in h[1].items() if v != before[1].get(k, 0)})}")
+                shipped = [t for t in next(b for b in fixture.geo(client)["bases"] if b["name"] == base)["transfers"]
+                           if (t["rule"], t["qty"]) in RANDOM_SETS]
+                assert len(shipped) == 1 and shipped[0]["hours"] == SHIP_HOURS, \
+                    f"the replica's shipped random item is not {SHIP_HOURS} hours away: {shipped}"
+                assert h[1].get("STR_PISTOL", 0) - before[1].get("STR_PISTOL", 0) == (0 if sell else 2), \
+                    f"premise: the fixed output (sold: {sell}) on the host: {h[1]}"
+                run_clock(host, client, lambda: False, QUIET_S, speed_idx=0)
+                stop_clock(host, client)
+                assert repairs(client) == 0, f"the replica asked for {repairs(client)} world repair(s)"
+            row("RANDOM-CLIENT random items reach the replica at the client's base",
+                lambda: random_items(client, "ClientBase", False))
+            row("RANDOM-HOST random items reach the replica at the host's base, the fixed output sold",
+                lambda: random_items(host, "HostBase", True))
 
             # UFOS ---------------------------------------------------------
             def ufos():

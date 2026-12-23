@@ -1,16 +1,18 @@
-"""PvP campaign on the host's one world: research that X-COM gets outside a lab reaches the other machine at once, whoever
-plays X-COM.
+"""PvP campaign on the host's one world: what X-COM gets outside a lab, and the items of a random production, reach the
+other machine at once, whoever plays X-COM.
 
 Only the host runs these, so it must send each result. Rows, in gm2 (host = X-COM) and gm3 (client = X-COM), one campaign
 per layout with the mods Coop_ResearchGrant_Test, Coop_GeoEvent_Test and Coop_ProdFx_Test on both machines:
   despawn            a terror site despawns untouched: a topic, its free topic, a counter and score.
   event              a Geoscape event gives a topic and one of its two free topics, both of which run in X-COM's lab: the
                      project of the topic that X-COM got ends.
+  random_production  one unit of a production with random output is made at X-COM's base.
   arc                the first month roll starts a story arc: its topic and its Ufopaedia article, which needs the topic. The
                      X-COM player's machine opens the article, the alien player's machine opens none.
 Within APPLY_S of the change on the host the other machine has the host's researched topics, their statuses, the research
-diary, running projects, research scores and the counter. Then QUIET_S with the clock running: still equal, equal world
-checksums, no resync request and no desync report on either machine. "setup:" marks a row whose staging did not take.
+diary, running projects, research scores and the counter (random_production: the stores and transfers of X-COM's base).
+Then QUIET_S with the clock running: still equal, equal world checksums, no resync request and no desync report on either
+machine. "setup:" marks a row whose staging did not take.
 
 Run:  py -3 tools/coop_test/test_pvp_host_results.py [gm2] [gm3] [a row's name]
 Exit 0 = pass; 2 = failure.
@@ -39,7 +41,9 @@ DESPAWN, FREE, COUNTER = "STR_GRANTTEST_DESPAWN", "STR_GRANTTEST_FREE", "STR_GRA
 EVENT, EVENT_TOPIC, EVENT_FREE = "STR_GEOEV_EV_RESEARCH", "STR_GEOEV_RES_A", ("STR_GEOEV_RES_B", "STR_GEOEV_RES_C")
 ARC = "STR_GRANTTEST_ARC"
 TOPICS = [DESPAWN, FREE, EVENT_TOPIC, *EVENT_FREE, ARC]
-ROWS = ("despawn", "event", "arc")
+RANDOM, RANDOM_TIME = "STR_PRODFX_RANDOM", 10
+OUTPUTS = ("STR_SMALL_ROCKET", "STR_LARGE_ROCKET")
+ROWS = ("despawn", "event", "random_production", "arc")
 SEEN = 1            # a topic's status up to here is each player's own "new" mark in the lab; above it the topic is closed
 RESULT_S = 60       # the host has the result
 ORDER_S = 15        # an order of the X-COM player is on both machines
@@ -67,6 +71,13 @@ def research_view(gc):
             "diary": grants["diary"],
             "projects": sorted([b["name"], r["name"], r["assigned"], r["cost"]] for b in state["bases"] for r in b["research"]),
             "scores": probe["researchScores"], "counter": grants["ids"].get(COUNTER)}
+
+
+def stock_view(gc):
+    """What X-COM's base holds and what is on its way there."""
+    b = x_base(gc)
+    return {"stores": {k: v for k, v in b["items"].items() if v},
+            "transfers": sorted([t["type"], t["rule"], t["qty"], t["hours"]] for t in b["transfers"])}
 
 
 def differences(host, other):
@@ -146,17 +157,30 @@ def stage_event(x, ev):
         f"setup: the event's free topic and the projects left on the host are {got} {left}"
 
 
+def stage_random_production(x, ev):
+    x.order(f"the production {RANDOM}", {"cmd": "manufacture_start", "item": RANDOM, "engineers": 1, "qty": 1, "base": BASE},
+            lambda gc: any(p["item"] == RANDOM for p in x_base(gc)["productions"]))
+    before = {k: x_base(x.host)["items"].get(k, 0) for k in OUTPUTS}
+    x.host.ok({"cmd": "set_production_progress", "item": RANDOM, "timeSpent": RANDOM_TIME - 1, "base": BASE})
+    def made():
+        now = x_base(x.host)["items"]
+        return {k: now.get(k, 0) - before[k] for k in OUTPUTS if now.get(k, 0) != before[k]}
+    x.run_to("the random unit", made, 2)
+    ev["made on the host"] = made()
+
+
 def stage_arc(x, ev):
     x.host.ok({"cmd": "set_geo_day", "day": 31, "hour": 22})
     x.run_to("the arc's topic", lambda: x.host.ok({"cmd": "is_researched", "topic": ARC})["researched"], 5)
 
 
-STAGES = {"despawn": stage_despawn, "event": stage_event, "arc": stage_arc}
+STAGES = {"despawn": (stage_despawn, research_view), "event": (stage_event, research_view),
+          "random_production": (stage_random_production, stock_view), "arc": (stage_arc, research_view)}
 
 
 def run_row(x, row):
     """One row. True when it holds."""
-    view = research_view
+    stage, view = STAGES[row]
     name, ev, bad = f"{x.tag} {row}", {}, []
     machines = (x.host, x.client)
     try:
@@ -166,7 +190,7 @@ def run_row(x, row):
             gc.ok({"cmd": "shared_reset_resync_stats"})
         had = {gc.name: reports(gc) for gc in machines}
         cursors = {gc.name: geo._log_cursor(gc) for gc in machines}
-        STAGES[row](x, ev)
+        stage(x, ev)
         t0 = time.time()
         same = wait_until(lambda: not differences(view(x.host), view(x.client)), APPLY_S)
         ev["client equal"] = [same, round(time.time() - t0, 2)]

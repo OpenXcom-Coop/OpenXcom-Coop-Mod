@@ -317,6 +317,7 @@ finally:
 | `test_separate_campaign_facility_damage.py` | host-authoritative facility damage produces the same final layout on both peers |
 | `test_separate_campaign_mission.py` | owner-only landing prompt and crash-free client YES battle start |
 | `test_separate_single_world.py` | full end-to-end Separate integration, including save/resume; retained as the slower aggregate regression |
+| `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
 
@@ -350,7 +351,7 @@ bring-up.
 | `test_pvp_host_aliens_geoscape.py` | the host plays the aliens: X-COM's actions, notices, radar, dogfight and save on the host's Geoscape |
 | `test_pvp_host_aliens_month.py` | the host plays the aliens: autosaves, an event and the month end with one wallet |
 | `test_pvp_host_aliens_notices.py` | the host plays the aliens: X-COM's notice of a found alien base reaches the X-COM player only |
-| `test_pvp_host_results.py` | in both layouts research from a despawned site, an event and a story arc is on the other machine at once, without a repair; only the X-COM player gets the arc's article |
+| `test_pvp_host_results.py` | in both layouts research from a despawned site, an event and a story arc, and the items of a random production, are on the other machine at once, without a repair; only the X-COM player gets the arc's article |
 | `test_pvp_host_aliens_landing.py` | the host plays the aliens: the X-COM player's landings and final mission |
 | `test_pvp_battle_target.py` | the host plays the aliens: a battle keeps its mission site as its target |
 | `test_pvp_host_aliens_battle_end.py` | the host plays the aliens: craft deployment, pre-battle screens, debriefing and storage screen |

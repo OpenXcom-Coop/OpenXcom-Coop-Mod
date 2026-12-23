@@ -4694,9 +4694,11 @@ void facDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 }
 
-// prod_done payload: { manufacture, units, progress, sell, craftIds, final }.
+// prod_done payload: { manufacture, units, progress, sell, craftIds, made?, final }.
 // units = what the host's step made this hour; final = the batch is done (an
 // older host sends only the finished batch, so a missing flag means done).
+// made = [[item, count], ...], what this step of a manufacture with random
+// outputs put into the stores or on the way (an older host sends none).
 void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -4722,32 +4724,38 @@ void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	// prod_done only removes the production and shows the window. Separate: prod_done carries the units.
 	if (save->isSeparateSingleWorld())
 	{
-		// Materialize the deterministic output (items + crafts) where the host's
+		// Materialize the output (items + crafts) where the host's
 		// Production::step() put it: the stores and the hangar, or a transfer when
 		// the manufacture ships its output (transferTimes: items first, crafts
-		// third). Random production is host-RNG and NOT reconstructed here
-		// (documented limitation); the next shared_apply / checksum surfaces any
-		// resulting drift. Spawned persons are rebuilt below.
+		// third). The host rolls random outputs: `made` lists every item this step
+		// made, whatever the sell flag says (sold ones are not in it). Spawned
+		// persons are rebuilt below.
 		const std::vector<int>& shipHours = rule->getTransferTimes();
 		const int itemHours = std::max(0, shipHours.empty() ? 0 : shipHours.front());
 		const int craftHours = std::max(0, shipHours.size() < 3 ? 0 : shipHours.at(2));
-		if (!sell && units > 0)
+		auto deliver = [&](const RuleItem* item, int qty)
 		{
 			if (itemHours > 0)
 			{
-				for (int u = 0; u < units; ++u)
-					for (const auto& it : rule->getProducedItems())
-					{
-						Transfer* t = new Transfer(itemHours);
-						t->setItems(it.first, it.second);
-						base->getTransfers()->push_back(t);
-					}
+				Transfer* t = new Transfer(itemHours);
+				t->setItems(item, qty);
+				base->getTransfers()->push_back(t);
 			}
 			else
-			{
+				base->getStorageItems()->addItem(item, qty);
+		};
+		if (payload["made"].isArray())
+		{
+			for (const auto& it : payload["made"])
+				if (it.isArray() && it.size() == 2)
+					if (const RuleItem* item = mod->getItem(it[0].asString(), false))
+						deliver(item, it[1].asInt());
+		}
+		else if (!sell)
+		{
+			for (int u = 0; u < units; ++u)
 				for (const auto& it : rule->getProducedItems())
-					base->getStorageItems()->addItem(it.first, it.second * units);
-			}
+					deliver(it.first, it.second);
 		}
 		if (const RuleCraft* craftRule = rule->getProducedCraft())
 		{
@@ -7128,7 +7136,8 @@ void hostFacilityDone(Game* game, int baseId, int x, int y, const std::string& f
 void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
                         int units, int progress, bool sell,
                         const std::vector<int>& craftIds, bool batchDone,
-                        const std::vector<Soldier*>& soldiers)
+                        const std::vector<Soldier*>& soldiers,
+                        const std::vector<std::pair<std::string, int> >& madeItems)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
@@ -7148,6 +7157,21 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 			{
 				p["random"] = Json::Value(Json::objectValue);
 				for (const auto& kv : pr->getRandomProductionInfo()) p["random"][kv.first] = kv.second;
+			}
+	// The host rolls random outputs, so a replica takes the items it made.
+	if (game->getMod())
+		if (const RuleManufacture* rule = game->getMod()->getManufacture(manufacture, false))
+			if (!rule->getRandomProducedItems().empty())
+			{
+				Json::Value made(Json::arrayValue);
+				for (const auto& item : madeItems)
+				{
+					Json::Value entry(Json::arrayValue);
+					entry.append(item.first);
+					entry.append(item.second);
+					made.append(entry);
+				}
+				p["made"] = made;
 			}
 	// The crafts the host built, by id. Without them the replica minted ids from
 	// its own counter, which falls behind whenever the host builds a unit and a

@@ -4105,6 +4105,8 @@ void GeoscapeState::time1Hour()
 		std::map<Production*, std::pair<int, size_t> > before;
 		// And the soldiers it spawned (spawnedPersonType) before this step.
 		std::map<Production*, size_t> spawnedBefore;
+		// And the items a manufacture with random outputs made before this step.
+		std::map<Production*, size_t> madeBefore;
 		// coop: a SHARED replica takes each unit by prod_fx in the hour it is made (prod_done then only ends the batch);
 		// a Separate replica takes the units by prod_done below.
 		const bool prodFx = _game->getCoopMod()->isSharedCampaign();
@@ -4117,6 +4119,7 @@ void GeoscapeState::time1Hour()
 			{
 				before[prod] = std::make_pair(materialized(prod), prod->getCoopBuiltCraftIds().size());
 				spawnedBefore[prod] = prod->getCoopSpawnedSoldierIds().size();
+				madeBefore[prod] = prod->getCoopMadeItems().size();
 				const Json::Value fxMark = prodFx ? SharedEcon::productionFxMark(_game, xbase) : Json::Value(Json::nullValue); // coop: the base before this production's hour
 				toRemove[prod] = prod->step(xbase, _game->getSavedGame(), _game->getMod(), _game->getLanguage());
 				if (prodFx)
@@ -4137,20 +4140,22 @@ void GeoscapeState::time1Hour()
 			const std::vector<int>& spawnedIds = pair.first->getCoopSpawnedSoldierIds();
 			const std::vector<Soldier*> spawned = SeparateEcon::spawnedSoldiers(_game, xbase,
 				std::vector<int>(spawnedIds.begin() + std::min(spawnedBefore[pair.first], spawnedIds.size()), spawnedIds.end()));
+			const auto& allMade = pair.first->getCoopMadeItems();
+			const std::vector<std::pair<std::string, int> > made(allMade.begin() + std::min(madeBefore[pair.first], allMade.size()), allMade.end());
 			if (pair.second > PROGRESS_NOT_COMPLETE)
 			{
 				if (SeparateEcon::showBaseNotification(_game, xbase))
 					popup(new ProductionCompleteState(xbase, tr(pair.first->getRules()->getName()), this, pair.second, pair.first));
 				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
 					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, true, spawned);
+					pair.first->getSellItems(), newCrafts, true, spawned, made);
 				xbase->removeProduction(pair.first);
 			}
 			else if (units > 0 && !prodFx)
 			{
 				SharedEcon::hostProductionDone(_game, sharedBaseId(xbase),
 					pair.first->getRules()->getName(), units, pair.second,
-					pair.first->getSellItems(), newCrafts, false, spawned);
+					pair.first->getSellItems(), newCrafts, false, spawned, made);
 			}
 		}
 

@@ -407,13 +407,15 @@ void hostUpkeep(Game* game, const Json::Value& mark);
 /// and mirrors the completion popup. craftIds are the ids the host gave the
 /// crafts this step built, so the replica builds the same crafts; soldiers are
 /// the soldiers it spawned (spawnedPersonType), sent whole so the replica holds
-/// the host's soldiers. In SHARED every unit already arrived by prod_fx: the replica
+/// the host's soldiers. madeItems are the items this step of a manufacture with random
+/// outputs made (Production::getCoopMadeItems). In SHARED every unit already arrived by prod_fx: the replica
 /// only removes the Production and mirrors the popup.
 void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
                         int units, int progress, bool sell,
                         const std::vector<int>& craftIds = std::vector<int>(),
                         bool batchDone = true,
-                        const std::vector<Soldier*>& soldiers = std::vector<Soldier*>());
+                        const std::vector<Soldier*>& soldiers = std::vector<Soldier*>(),
+                        const std::vector<std::pair<std::string, int> >& madeItems = std::vector<std::pair<std::string, int> >());
 
 /// One transfer the host delivered, as the replica matches it: kind, rule, quantity
 /// and, for a soldier or a craft, its id.
