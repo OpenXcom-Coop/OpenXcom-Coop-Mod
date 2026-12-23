@@ -678,7 +678,7 @@ void TestServer::ioThread(int port)
 	{
 		const std::string finalPath = portFilePath;
 		const std::string tmpPath = finalPath + ".tmp";
-		std::ofstream pf(tmpPath.c_str(), std::ios::out | std::ios::trunc);
+		std::ofstream pf = CrossPlatform::openOutput(tmpPath, std::ios::out | std::ios::trunc);
 		pubOpenStamp = portFileStampNow();
 		if (pf)
 		{
@@ -694,7 +694,11 @@ void TestServer::ioThread(int port)
 			pubCloseFail = pf.fail();
 			pubCloseBad = pf.bad();
 			pubCloseStamp = portFileStampNow();
+#ifdef _WIN32
+			pubRenameRc = CrossPlatform::moveFile(tmpPath, finalPath) ? 0 : -1; // any letter in the path
+#else
 			pubRenameRc = std::rename(tmpPath.c_str(), finalPath.c_str());
+#endif
 			pubRenameErrno = errno;
 			pubRenameNativeError = portFileNativeError(pubRenameRc);
 			pubRenameStamp = portFileStampNow();
@@ -15018,6 +15022,27 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 		resp["ok"] = true;
 		return true;
 	}
+	if (cmd == "base_set_raw")
+	{
+		// TEST-ONLY: writes the base at list index <base> directly, with no screen and no order: "name" (may be empty, as
+		// an older save can hold it), "lon" / "lat" (0 and 0: a base that was never placed). Answers the values now.
+		SavedGame* save = _game->getSavedGame();
+		const int index = req.get("base", 0).asInt();
+		if (!save || index < 0 || index >= (int)save->getBases()->size())
+		{
+			resp["error"] = "base_set_raw: no such base";
+			return true;
+		}
+		Base* base = save->getBases()->at(index);
+		if (req.isMember("name")) base->setName(req["name"].asString());
+		if (req.isMember("lon")) base->setLongitude(req["lon"].asDouble());
+		if (req.isMember("lat")) base->setLatitude(req["lat"].asDouble());
+		resp["name"] = base->getName();
+		resp["lon"] = base->getLongitude();
+		resp["lat"] = base->getLatitude();
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "send_peer_text")
 	{
 		// Sends {text} to the partner as it is: a message no game would send.
@@ -18434,6 +18459,12 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a text field: what it shows and whether it has the keyboard
+					else if (auto* te = dynamic_cast<TextEdit*>(s))
+					{
+						e["editText"] = te->getText();
+						e["focused"] = te->isFocused();
+					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),

@@ -19,6 +19,7 @@
  */
 
 #include "AddServerMenu.h"
+#include "../Engine/CrossPlatform.h"
 #include "../Engine/Surface.h"
 
 namespace OpenXcom
@@ -286,7 +287,7 @@ void AddServerMenu::btnCAddServerClick(Action* action)
 
 	// Try to read existing JSON file
 	{
-		std::ifstream inputFile(filename);
+		std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 		if (inputFile.is_open())
 		{
@@ -322,7 +323,7 @@ void AddServerMenu::btnCAddServerClick(Action* action)
 	root["servers"].append(server);
 
 	// Write updated JSON back to file
-	std::ofstream outputFile(filename);
+	std::ofstream outputFile = CrossPlatform::openOutput(filename);
 
 	if (outputFile.is_open())
 	{
