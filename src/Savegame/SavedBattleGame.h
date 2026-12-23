@@ -424,14 +424,17 @@ public:
 	/// caller (connectionTCP.cpp's CoopApply::applyEvPayload).
 	void coopSetSide(UnitFaction side);
 	/// coop: how the co-op battle in this save was played: its turn mode, the player who holds the END TURN button
-	/// (-1 = nobody) and its mission's deployment. CONTINUE BATTLE offers the loaded battle with these. They stay with the
-	/// battle because the session's copies are cleared whenever a connection begins or ends, and players may join and
-	/// leave the lobby before the battle goes on.
+	/// (-1 = nobody), its mission's deployment and, in PvP, the aliens' explored map. CONTINUE BATTLE offers the loaded
+	/// battle with these, and a save made before the battle goes on writes them again. They stay with the battle because
+	/// the session's copies are cleared whenever a connection begins or ends, and players may join and leave the lobby
+	/// before the battle goes on.
 	struct CoopResume
 	{
+		bool coop = false; // a co-op battle; false = every other battle, the rest is unused
 		bool traditional = false;
 		int activeSeat = -1;
 		std::string deployment;
+		std::string hostileReveal;
 	};
 	CoopResume coopResume;
 	/// the destroyed-objective counter (no

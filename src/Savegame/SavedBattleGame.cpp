@@ -163,7 +163,7 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
 	coopLoadDeployment(reader, this);
 	coopLoadActiveSeat(reader, this);
 	coopLoadHotseat(reader, savedGame->getHotseatSaved()); // coop: a hotseat battle resumes as hotseat; absent in every other save
-	coopLoadHostileReveal(reader); // coop: the aliens' explored map in a PvP battle; absent in every other save
+	coopLoadHostileReveal(reader, this); // coop: the aliens' explored map in a PvP battle; absent in every other save
 	reader.tryRead("battleOwnerPlayerName", _battleOwnerPlayerName);
 	reader.tryRead("factionScoreOwnerPlayerName", _factionScoreOwnerPlayerName);
 	if (reader["startingConditionType"])

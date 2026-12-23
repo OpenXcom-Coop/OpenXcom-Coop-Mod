@@ -8951,6 +8951,20 @@ CoopTurnMode coopSessionTurnModeFromOptions()
 	return coopTurnModeFromString(Options::CoopTurnMode);
 }
 
+// The loaded co-op battle that has not gone on yet, nullptr = any other battle. No session runs it, so a save made now
+// takes what the session would write from the battle itself.
+static const SavedBattleGame::CoopResume* coopWaitingBattle()
+{
+	const SavedBattleGame* battle = connectionTCP::getStaticBattle();
+	return battle && battle->coopResume.coop && coopBattleAuthority().phase.load() == CoopBattlePhase::Idle ? &battle->coopResume : nullptr;
+}
+
+// Is the battle being saved a co-op battle: one past its start, or a loaded one that has not gone on yet?
+static bool coopBattleInSave()
+{
+	return (connectionTCP::getCoopStatic() && coopBattleAuthority().phase.load() != CoopBattlePhase::Idle) || coopWaitingBattle();
+}
+
 void coopSaveTurnMode(YAML::YamlNodeWriter& writer)
 {
 	// The BATTLE save block carries the mode
@@ -8961,9 +8975,12 @@ void coopSaveTurnMode(YAML::YamlNodeWriter& writer)
 	// The value is the SESSION's mirror, never this machine's own
 	// Options::CoopTurnMode: a client's preference is irrelevant and
 	// writing it would make the two machines' battle blocks differ.
-	if (!isCoopBattle())
+	const auto* waiting = coopWaitingBattle();
+	if (!isCoopBattle() && !waiting)
 		return;
-	writer.write("coopTurnMode", std::string(coopTurnModeName(coopBattleAuthority().turnMode)));
+	const CoopTurnMode mode = !waiting ? coopBattleAuthority().turnMode.load()
+		: waiting->traditional ? CoopTurnMode::Traditional : CoopTurnMode::Parallel;
+	writer.write("coopTurnMode", std::string(coopTurnModeName(mode)));
 }
 
 void coopLoadTurnMode(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
@@ -8981,7 +8998,10 @@ void coopLoadTurnMode(const YAML::YamlNodeReader& reader, SavedBattleGame* battl
 		return;
 	coopBattleAuthority().turnMode = coopTurnModeFromString(mode);
 	if (battle)
+	{
+		battle->coopResume.coop = true;
 		battle->coopResume.traditional = coopTurnModeFromString(mode) == CoopTurnMode::Traditional;
+	}
 	Log(LOG_INFO) << "[coop-turnmode] battle save carried turnMode=\"" << mode
 		<< "\" - stored";
 }
@@ -8997,11 +9017,10 @@ void coopSaveDeployment(YAML::YamlNodeWriter& writer)
 	// (CoopHandshake::carriedDeploymentType()) a thin client cannot
 	// re-derive on its own. SP and any non-coop battle write NOTHING - the
 	// key is simply ABSENT, so an SP save stays byte-identical.
-	if (!isCoopBattle())
+	const auto* waiting = coopWaitingBattle();
+	if (!waiting && (!isCoopBattle() || !CoopHandshake::missionLabelsCarried()))
 		return;
-	if (!CoopHandshake::missionLabelsCarried())
-		return;
-	const std::string& deployment = CoopHandshake::carriedDeploymentType();
+	const std::string& deployment = waiting ? waiting->deployment : CoopHandshake::carriedDeploymentType();
 	if (deployment.empty())
 		return;
 	writer.write("coopDeployment", deployment);
@@ -9028,9 +9047,10 @@ void coopSaveActiveSeat(YAML::YamlNodeWriter& writer)
 	// current HOST-ONLY holder (-1 in parallel mode) so a disk resume can
 	// restore the EXACT holder instead of re-seeding to the first live seat in seat order
 	// (host first, then join order). SP and any non-coop battle write NOTHING - byte-identical.
-	if (!isCoopBattle())
+	const auto* waiting = coopWaitingBattle();
+	if (!isCoopBattle() && !waiting)
 		return;
-	writer.write("coopActiveSeat", CoopEndTurn::batonSeat());
+	writer.write("coopActiveSeat", waiting ? waiting->activeSeat : CoopEndTurn::batonSeat());
 }
 
 void coopLoadActiveSeat(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
@@ -9049,10 +9069,14 @@ void coopLoadActiveSeat(const YAML::YamlNodeReader& reader, SavedBattleGame* bat
 }
 
 // ----- the aliens' explored map rides the battle save -----
-static std::string g_coopHostileRevealLoaded; // the loaded battle's `coopHostileReveal`; empty = none
-
 void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
 {
+	if (const auto* waiting = coopWaitingBattle())
+	{
+		if (!waiting->hostileReveal.empty())
+			writer.write("coopHostileReveal", waiting->hostileReveal);
+		return;
+	}
 	std::vector<std::uint8_t> reveal;
 	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
 		|| !CoopFog::snapshot(reveal))
@@ -9064,17 +9088,16 @@ void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
 	writer.write("coopHostileReveal", map);
 }
 
-void coopLoadHostileReveal(const YAML::YamlNodeReader& reader)
+void coopLoadHostileReveal(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
 {
-	g_coopHostileRevealLoaded.clear();
-	reader.tryRead("coopHostileReveal", g_coopHostileRevealLoaded);
+	reader.tryRead("coopHostileReveal", battle->coopResume.hostileReveal);
 }
 
 // HOST, a battle resumed from disk: puts the saved map back into the freshly allocated set.
-static void coopRestoreHostileReveal()
+static void coopRestoreHostileReveal(SavedBattleGame* battle)
 {
 	std::string map;
-	map.swap(g_coopHostileRevealLoaded);
+	map.swap(battle->coopResume.hostileReveal);
 	if (map.empty())
 		return; // an older save
 	if ((int)map.size() != CoopFog::size() + 1)
@@ -9107,11 +9130,10 @@ void coopSaveItemIdCtr(YAML::YamlNodeWriter& writer, const SavedBattleGame* batt
 {
 	// Written by BOTH machines and in EVERY coop battle phase past
 	// Idle - the host's offer-time snapshot happens at phase Handshake, where
-	// isCoopBattle() is still false (connectionTCP.cpp:2451). SP and any
+	// isCoopBattle() is still false (connectionTCP.cpp:2451) - and for a loaded
+	// battle that has not gone on yet. SP and any
 	// non-coop battle write NOTHING, so an SP save is byte-identical.
-	if (!battle) return;
-	if (!connectionTCP::getCoopStatic()) return;
-	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle) return;
+	if (!battle || !coopBattleInSave()) return;
 	writer.write("coopItemIdCtr", *const_cast<SavedBattleGame*>(battle)->getCurrentItemId());
 }
 
@@ -9157,9 +9179,7 @@ void coopSaveSpawnUnitFaction(YAML::YamlNodeWriter& writer, const BattleUnit* un
 	// battle phase past Idle; SP and any non-coop battle write NOTHING, so an SP save is byte-identical.
 	if (!unit || unit->getSpawnUnit() || unit->getSpawnUnitFaction() == FACTION_HOSTILE)
 		return;
-	if (!connectionTCP::getCoopStatic())
-		return;
-	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle)
+	if (!coopBattleInSave())
 		return;
 	writer.write("spawnUnitFaction", unit->getSpawnUnitFaction());
 }
@@ -9202,9 +9222,7 @@ void coopSaveBuiltValues(YAML::YamlNodeWriter& writer, const BattleUnit* unit)
 	// coopSaveSpawnUnitFaction guard: a co-op battle past Idle only, so an SP save is byte-identical.
 	if (!unit || unit->getGeoscapeSoldier())
 		return;
-	if (!connectionTCP::getCoopStatic())
-		return;
-	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle)
+	if (!coopBattleInSave())
 		return;
 	writer.write("coopDark", unit->getMaxViewDistanceAtDark(nullptr));
 	auto armorWriter = writer["coopMaxArmor"];
@@ -9413,6 +9431,7 @@ void coopConvertOlderBattleSave(SavedGame* save, Mod* mod, const YAML::YamlNodeR
 	}
 
 	// (2) the turn mode it was played in
+	battle->coopResume.coop = true;
 	if (!block["coopTurnMode"])
 	{
 		bool parallel = false;
@@ -34419,7 +34438,7 @@ void onReady(Game* game, const Json::Value& ready)
 		{
 			CoopFog::ensureAllocated(activeBattle);
 			if (fromDisk)
-				coopRestoreHostileReveal();
+				coopRestoreHostileReveal(activeBattle);
 			CoopFog::authorHostilePass(activeBattle, true);
 			CoopReveal::armHostileBaseline();
 			if (fromDisk)
