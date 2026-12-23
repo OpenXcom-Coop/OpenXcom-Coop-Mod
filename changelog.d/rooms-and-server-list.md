@@ -1,7 +1,4 @@
 ### Fixed
-- Joining a game from the server list no longer stays on "Connecting..." for
-  good now and then. It happened when the host's game was busy at the moment
-  of the connection.
 - Hosting: when the other player leaves the lobby and the game cannot be
   listed again, a loaded campaign stays open. The host goes back to the host
   window and reads why. Before, the campaign was closed without being saved.

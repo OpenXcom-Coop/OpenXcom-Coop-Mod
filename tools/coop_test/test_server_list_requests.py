@@ -53,7 +53,9 @@ class Requests(Rows):
         self.second = second
 
     def rooms(self):
-        return sorted(r["name"] for r in self.gc.ok({"cmd": "server_list_rows"})["rows"])
+        """The rooms of this test. The list also shows a game that another test hosts on this machine."""
+        return sorted(r["name"] for r in self.gc.ok({"cmd": "server_list_rows"})["rows"]
+                      if r["name"] in ("Older", "Newer", "First", "Second"))
 
     def only_room(self, stub, name):
         """`name` is the only room of this service."""

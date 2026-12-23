@@ -683,7 +683,8 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
             cfg.log("no room: " + err);
             forgetHostRoom();
             setHostRoomTrouble(rendezvousFailureText(err, cfg.localUdpPort));
-            for (int waited = 0; waited < 5000 && !cancelled(); waited += 20)
+            const auto next = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < next && !cancelled())
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             ok = !cancelled() && RendezvousClient::createRoomAndWait(cfg, rv, &err);
         }
