@@ -31,6 +31,7 @@
 #include "../Savegame/Soldier.h"
 #include "../Mod/Armor.h"
 #include "../Mod/RuleSoldier.h"
+#include "../CoopMod/SharedEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -211,6 +212,7 @@ void SoldierAvatarState::btnOkClick(Action *)
 		_bu->setUnitAndSoldierVoiceSet(nullptr);
 		// TODO: call also _bu->prepareUnitResponseSounds(_game->getMod()); or not? both options seem valid...
 	}
+	SharedEcon::submitSoldierLook(_game, _bu->getGeoscapeSoldier()); // coop: the picked look to the other machine
 	_game->popState();
 }
 
