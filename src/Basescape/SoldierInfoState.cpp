@@ -761,7 +761,8 @@ void SoldierInfoState::btnOkClick(Action *)
 {
 
 	_game->popState();
-	if (_game->getSavedGame()->getMonthsPassed() > -1 && Options::storageLimitsEnforced && _base != 0 && _base->storesOverfull())
+	if (_game->getSavedGame()->getMonthsPassed() > -1 && Options::storageLimitsEnforced && _base != 0 && _base->storesOverfull()
+		&& SeparateEcon::showBaseNotification(_game, _base)) // coop: only the base's owner can sell there
 	{
 		if (_forceLimits)
 		{
