@@ -312,7 +312,6 @@ NewBattleState::NewBattleState() :
 	// coop
 	_btnCoop->setText("COOP");
 	_btnCoop->onMouseClick((ActionHandler)&NewBattleState::btnCoopClick);
-	_btnCoop->onKeyboardPress((ActionHandler)&NewBattleState::btnCoopClick, Options::keyOk);
 
 	// hotseat: local pass-and-play (Player 1 = X-Com, Player 2 = aliens on the
 	// same machine). This toggle only arms the mode; the existing OK button

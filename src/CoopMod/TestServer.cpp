@@ -679,7 +679,7 @@ void TestServer::ioThread(int port)
 	{
 		const std::string finalPath = portFilePath;
 		const std::string tmpPath = finalPath + ".tmp";
-		std::ofstream pf(tmpPath.c_str(), std::ios::out | std::ios::trunc);
+		std::ofstream pf = CrossPlatform::openOutput(tmpPath, std::ios::out | std::ios::trunc);
 		pubOpenStamp = portFileStampNow();
 		if (pf)
 		{
@@ -695,7 +695,11 @@ void TestServer::ioThread(int port)
 			pubCloseFail = pf.fail();
 			pubCloseBad = pf.bad();
 			pubCloseStamp = portFileStampNow();
+#ifdef _WIN32
+			pubRenameRc = CrossPlatform::moveFile(tmpPath, finalPath) ? 0 : -1; // any letter in the path
+#else
 			pubRenameRc = std::rename(tmpPath.c_str(), finalPath.c_str());
+#endif
 			pubRenameErrno = errno;
 			pubRenameNativeError = portFileNativeError(pubRenameRc);
 			pubRenameStamp = portFileStampNow();
@@ -1828,13 +1832,15 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	else if (cmd == "shared_resync_stats")
 	{
 		// Auto-resync bookkeeping (replica: mismatches seen + repairs
-		// asked for; host: repairs served).
+		// asked for, and the host results it holds until it adopts a streamed world;
+		// host: repairs served).
 		SharedEcon::ResyncStats rs = SharedEcon::resyncStats();
 		resp["mismatches"] = Json::Value::UInt64(rs.mismatches);
 		resp["requests"] = Json::Value::UInt64(rs.requests);
 		resp["pending"] = rs.pending;
 		resp["gaveUp"] = rs.gaveUp;
 		resp["lastGameMin"] = Json::Value::Int64(rs.lastGameMin);
+		resp["heldResults"] = rs.heldResults;
 		resp["ok"] = true;
 	}
 	else if (cmd == "shared_reset_resync_stats")
@@ -15033,6 +15039,27 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 		resp["ok"] = true;
 		return true;
 	}
+	if (cmd == "base_set_raw")
+	{
+		// TEST-ONLY: writes the base at list index <base> directly, with no screen and no order: "name" (may be empty, as
+		// an older save can hold it), "lon" / "lat" (0 and 0: a base that was never placed). Answers the values now.
+		SavedGame* save = _game->getSavedGame();
+		const int index = req.get("base", 0).asInt();
+		if (!save || index < 0 || index >= (int)save->getBases()->size())
+		{
+			resp["error"] = "base_set_raw: no such base";
+			return true;
+		}
+		Base* base = save->getBases()->at(index);
+		if (req.isMember("name")) base->setName(req["name"].asString());
+		if (req.isMember("lon")) base->setLongitude(req["lon"].asDouble());
+		if (req.isMember("lat")) base->setLatitude(req["lat"].asDouble());
+		resp["name"] = base->getName();
+		resp["lon"] = base->getLongitude();
+		resp["lat"] = base->getLatitude();
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "send_peer_text")
 	{
 		// Sends {text} to the partner as it is: a message no game would send.
@@ -17203,22 +17230,24 @@ std::string TestServer::execute(const std::string& line)
 			resp["held"] = coopTestHoldBattleReadyHeld();
 			resp["ok"] = true;
 		}
-		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt")
+		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load")
 		{
 			// TEST-ONLY, one branch for
-			// both test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
+			// the three test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
-			// {on: true} arms the hold the pump's adoption step reads. {on: false} disarms (a parked stream then
-			// completes). Without `on` it only reports. Response {ok, armed}. Inert unless armed.
-			const bool stream = (cmd == "hold_world_stream");
+			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
+			// a restreamed world then waits unloaded. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed}. Inert unless armed.
+			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load");
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else coopTestHoldWorldAdoptArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}
-			resp["armed"] = stream ? coopTestHoldWorldStreamArmed() : coopTestHoldWorldAdoptArmed();
+			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
+				: load ? coopTestHoldWorldLoadArmed() : coopTestHoldWorldAdoptArmed();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -18595,6 +18624,12 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a text field: what it shows and whether it has the keyboard
+					else if (auto* te = dynamic_cast<TextEdit*>(s))
+					{
+						e["editText"] = te->getText();
+						e["focused"] = te->isFocused();
+					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),

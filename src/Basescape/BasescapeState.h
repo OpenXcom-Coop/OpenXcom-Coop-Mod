@@ -43,6 +43,8 @@ private:
 	MiniBaseView *_mini;
 	Text *_txtFacility, *_txtLocation, *_txtFunds, *_txtBaseOwner;
 	TextEdit *_edtBase;
+	bool _typingName = false;       // coop: the name field has the keyboard
+	std::string _nameBeforeTyping;  // coop: the base's name when it got it
 	TextButton *_btnNewBase, *_btnBaseInfo, *_btnSoldiers, *_btnCrafts, *_btnFacilities, *_btnResearch, *_btnManufacture, *_btnTransfer, *_btnPurchase, *_btnSell, *_btnGeoscape;
 	Base *_base;
 	// issue #124: true only when THIS state created _base as a temporary blank base
