@@ -27,6 +27,7 @@
 #include "../Mod/RuleBaseFacility.h"
 #include "../Basescape/BasescapeState.h"
 #include "../Engine/Options.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -36,7 +37,7 @@ namespace OpenXcom
  * @param globe Pointer to the globe.
  * @param possibilities List of newly possible base facilities to build
  */
-NewPossibleFacilityState::NewPossibleFacilityState(Base *base, Globe *globe, const std::vector<RuleBaseFacility *> & possibilities) : _base(base), _globe(globe)
+NewPossibleFacilityState::NewPossibleFacilityState(Base *base, Globe *globe, const std::vector<RuleBaseFacility *> & possibilities) : _base(SeparateEcon::noticeBase(_game, base)), _globe(globe)
 {
 	_screen = false;
 
@@ -69,6 +70,8 @@ NewPossibleFacilityState::NewPossibleFacilityState(Base *base, Globe *globe, con
 	_btnOpen->setText(tr("STR_BASES"));
 	_btnOpen->onMouseClick((ActionHandler)&NewPossibleFacilityState::btnOpenClick);
 	_btnOpen->onKeyboardPress((ActionHandler)&NewPossibleFacilityState::btnOpenClick, Options::keyOk);
+	_btnOpen->setVisible(_base != 0); // coop: a player without a base has nothing to open
+
 	_txtTitle->setBig();
 	_txtTitle->setAlign(ALIGN_CENTER);
 	_txtTitle->setText(tr("STR_WE_CAN_NOW_BUILD"));
