@@ -39,8 +39,8 @@ class SoldierInfoState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	size_t _soldierId;
+	bool coopHoldsGoneBase() const override; // coop
+	mutable size_t _soldierId; // coop: goes on to the player's next soldier when the one shown is gone
 	bool _forceLimits;
 	bool _readOnly;
 	bool _noTransformations;

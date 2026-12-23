@@ -182,6 +182,8 @@ allowed as long as its row says so.
 | STR_COOP_REFUSED_SOLDIER_BUSY | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_NO_TRAINING_SPACE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_FACILITY_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
+| STR_COOP_REFUSED_FACILITY_LIMIT | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the base has the maximum number of that facility. |
+| STR_COOP_REFUSED_FACILITY_NEEDS | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the base lacks a base function that the facility requires. |
 | STR_COOP_REFUSED_PROJECT_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_OTHER | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |

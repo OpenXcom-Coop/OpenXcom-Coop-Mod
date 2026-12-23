@@ -144,11 +144,20 @@ struct UpgradeInputs
 	bool skipClient = false;        // dual escape hatch: proceed with no client world
 };
 
+/// A warning, an error or a line of the summary for the player: a key of the language files, and the names and numbers that go into its text.
+struct UpgradeMessage
+{
+	std::string key;
+	std::vector<std::string> args; // for {0}, {1} ...
+
+	UpgradeMessage(const char* k, const std::vector<std::string>& a = std::vector<std::string>()) : key(k), args(a) {}
+};
+
 /// Blocking errors and non-blocking warnings from a preflight check.
 struct PreflightResult
 {
-	std::vector<std::string> errors;   // blocking - upgrade must not run
-	std::vector<std::string> warnings; // non-blocking (some warrant an explicit confirm)
+	std::vector<UpgradeMessage> errors;   // blocking - upgrade must not run
+	std::vector<UpgradeMessage> warnings; // non-blocking (some warrant an explicit confirm)
 
 	bool ok() const { return errors.empty(); }
 };
@@ -159,8 +168,9 @@ struct ExecuteResult
 	bool success = false;
 	std::string upgradedPath;            // full path of the NEW upgraded file (original untouched)
 	std::string clientName;              // the other player's name in the upgraded save (roster[1])
-	std::vector<std::string> reportLines; // human-readable, shown in summary + logged
-	std::string errorMessage;            // set when success == false
+	std::vector<UpgradeMessage> reportLines; // what was changed, for the summary
+	std::vector<UpgradeMessage> errors;  // set when success == false
+	std::string errorMessage;            // the same for the log, with details
 };
 
 /// Drives detect -> requiredInputs -> preflight -> execute for one save file.

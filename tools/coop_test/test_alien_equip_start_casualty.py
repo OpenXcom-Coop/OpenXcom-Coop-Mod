@@ -1,5 +1,5 @@
 """PvP battle that starts with an alien already dead (a crashed UFO's power source killed it while the map was made),
-the second player playing the aliens (gm2, issues #313 and #314).
+the second player playing the aliens (gm2, issues #313 and #314) with "Enable XCOM Equipment for Aliens in PVP" on.
 
 ONE boot: test_alien_equip's gm2 lobby and drive on MISSION (a Medium Scout: more than one alien), both briefings up.
 The casualty: V = the first living alien in the unit list gets health 0 on both machines (battle_set_unit_state, client
@@ -151,7 +151,8 @@ def row_leave_on_equip(host, client, clients, living, results):
 
 def main():
     t0, results, clients = time.time(), {}, []
-    host, client = GameClient("host", None, make_user_dir(TAG + "_host")), GameClient("client", None, make_user_dir(TAG + "_client"))
+    host = GameClient("host", None, make_user_dir(TAG + "_host", options=AE.HOST_OPTIONS))
+    client = GameClient("client", None, make_user_dir(TAG + "_client"))
     AE.MISSION = MISSION
     try:
         AE.bring_up(host, client, KEY, "client", TAG, 1)

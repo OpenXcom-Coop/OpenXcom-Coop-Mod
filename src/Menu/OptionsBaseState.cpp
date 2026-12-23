@@ -299,6 +299,16 @@ void OptionsBaseState::btnCancelClick(Action *)
 {
 	Options::reload = false;
 	Options::load();
+	// coop: a click on Shared Research counts at once, so CANCEL takes it back in the session and for the other player.
+	if (_coopResearchBefore != -1)
+	{
+		OptionsMultiplayerState::applySharedResearch(_game, _coopResearchBefore == 1);
+	}
+	// coop: the host's page shows what the session does, also when that was never written to the options file.
+	if (_game->getCoopMod()->getCoopStatic() && _game->getCoopMod()->getServerOwner())
+	{
+		Options::EnableResearchSync = _game->getCoopMod()->_enable_research_sync;
+	}
 	SDL_WM_GrabInput(Options::captureMouse);
 	Screen::updateScale(Options::battlescapeScale, Options::baseXBattlescape, Options::baseYBattlescape, _origin == OPT_BATTLESCAPE);
 	Screen::updateScale(Options::geoscapeScale, Options::baseXGeoscape, Options::baseYGeoscape, _origin != OPT_BATTLESCAPE);
@@ -360,6 +370,11 @@ void OptionsBaseState::btnGroupPress(Action *action)
 		else if (sender == _btnMultiplayer)
 		{
 			_game->pushState(new OptionsMultiplayerState(_origin));
+		}
+		// coop: CANCEL on the next page takes back a click made on this one
+		if (OptionsBaseState* next = dynamic_cast<OptionsBaseState*>(_game->getStates().back()))
+		{
+			next->_coopResearchBefore = _coopResearchBefore;
 		}
 	}
 }

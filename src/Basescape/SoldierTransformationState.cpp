@@ -53,6 +53,10 @@ namespace OpenXcom
 SoldierTransformationState::SoldierTransformationState(RuleSoldierTransformation *transformationRule, Base *base, Soldier *sourceSoldier, std::vector<Soldier *> *filteredListOfSoldiers) :
 	_transformationRule(transformationRule), _base(base), _sourceSoldier(sourceSoldier), _filteredListOfSoldiers(filteredListOfSoldiers)
 {
+	if (_filteredListOfSoldiers) // coop
+	{
+		for (const auto* soldier : *_filteredListOfSoldiers) _coopList.push_back(soldier->getId());
+	}
 	_window = new Window(this, 320, 200, 0, 0);
 	_btnCancel = new TextButton(148, 16, 8, 176);
 	_btnStart = new TextButton(148, 16, 164, 176);
@@ -184,6 +188,9 @@ std::string SoldierTransformationState::formatStat(int stat, bool plus, bool hid
  */
 void SoldierTransformationState::initTransformationData()
 {
+	_coopShown = _sourceSoldier; // coop
+	_coopSoldier = _sourceSoldier->getId(); // coop
+	_coopDead = _sourceSoldier->getDeath() != nullptr; // coop
 	_edtSoldier->setText(_sourceSoldier->getName());
 
 	_lstRequiredItems->clearList();
@@ -592,11 +599,49 @@ void SoldierTransformationState::retire()
 }
 
 /**
+ * coop: the host's answer to an earlier order replaced the soldier: the window shows its new values.
+ */
+void SoldierTransformationState::think()
+{
+	State::think();
+	if (_sourceSoldier != _coopShown)
+	{
+		initTransformationData();
+	}
+}
+
+/**
+ * coop: the arrows in a co-op world. An answer of the host can take a soldier of the list away or replace it while this
+ * window is open, so the list is walked by the soldiers' numbers, past those that are gone.
+ * @param step 1 = right, -1 = left.
+ * @return False outside a co-op world, where the list cannot change.
+ */
+bool SoldierTransformationState::coopStep(int step)
+{
+	if (!_game->getSavedGame()->isCoopSave()) return false;
+	const int n = (int)_coopList.size();
+	int place = (int)(std::find(_coopList.begin(), _coopList.end(), _coopSoldier) - _coopList.begin());
+	for (int i = 1; i < n; ++i)
+	{
+		place = (place + step + n) % n;
+		Soldier *next = nullptr;
+		if (!coopSoldierGone(_base, _coopList[place], next) || !coopSoldierGone(nullptr, _coopList[place], next))
+		{
+			_sourceSoldier = next;
+			initTransformationData();
+			break;
+		}
+	}
+	return true;
+}
+
+/**
  * Handles pressing the Left arrow button
  * @param action A pointer to an Action.
  */
 void SoldierTransformationState::btnLeftArrowClick(Action *action)
 {
+	if (coopStep(-1)) return; // coop
 	auto iter = find(_filteredListOfSoldiers->begin(), _filteredListOfSoldiers->end(), _sourceSoldier);
 	if (iter == _filteredListOfSoldiers->begin())
 	{
@@ -614,6 +659,7 @@ void SoldierTransformationState::btnLeftArrowClick(Action *action)
  */
 void SoldierTransformationState::btnRightArrowClick(Action *action)
 {
+	if (coopStep(1)) return; // coop
 	auto iter = find(_filteredListOfSoldiers->begin(), _filteredListOfSoldiers->end(), _sourceSoldier);
 	if (iter == _filteredListOfSoldiers->end() - 1)
 	{

@@ -8,6 +8,9 @@ One instance, no coop. Two test base games sit in the user mods folder, not acti
   Coop_OtherEngineMaster_Test  asks for an engine other than OXCE.
   Coop_NewerOxceMaster_Test    asks for OXCE 99.0.
 
+  loading_letters        On the main menu the game loads the letters of its loading screen 20000 times. OK in the Mods menu loads
+                         them for the reload, and the game ended there now and then (exit code 3): the test server's thread
+                         had left an error text that SDL shares between the threads, and the load failed for it.
   other_engine_refused   Main menu > Mods, pick Coop_OtherEngineMaster_Test. The warning shows Cancel and no Yes
                          (unchanged). Cancel puts the dropdown back on xcom1, still the only active base game.
   newer_oxce_offers_yes  Pick Coop_NewerOxceMaster_Test. The warning names v99.0, asks "Enable this mod anyway?"
@@ -15,7 +18,7 @@ One instance, no coop. Two test base games sit in the user mods folder, not acti
   yes_enables            Click Yes. The dropdown shows the test base game and it is the only active base game.
   ok_reloads             Click OK. The game reloads to the main menu with the test base game loaded.
 
-Before the fix newer_oxce_offers_yes fails (no Yes button) and the rows after it do not run.
+Before the fixes loading_letters ends the game, newer_oxce_offers_yes fails (no Yes button), and the rows after them do not run.
 
 EVIDENCE then PASS / FAIL per row; ONE run; exit 0 only if all pass, else 2.
 Run:  py -3 tools/coop_test/test_mods_menu_newer_oxce_master.py
@@ -23,6 +26,7 @@ Run:  py -3 tools/coop_test/test_mods_menu_newer_oxce_master.py
 
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +37,7 @@ MODS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods")
 OTHER_ENGINE = "Coop_OtherEngineMaster_Test"
 NEWER_OXCE = "Coop_NewerOxceMaster_Test"
 STOCK = "xcom1"
+LETTER_LOADS = 20000   # about 1 load in 1000 failed: many more than that, in under 2 s
 
 
 class RowFailed(Exception):
@@ -83,6 +88,12 @@ def pick_and_read(gc, mod_id):
 
 def run(gc, results):
     wait_top(gc, "MainMenuState", timeout=120)
+    row = "loading_letters"
+    r = gc.ok({"cmd": "load_pictures", "times": LETTER_LOADS})
+    print(f"EVIDENCE {row}: loaded={r['loaded']} failed={r['failed']} error={r['error']!r}", flush=True)
+    check(row, r["loaded"] == LETTER_LOADS and r["failed"] == 0, f"{r['failed']} of {LETTER_LOADS} loads failed: {r['error']}")
+    results.append((row, None))
+
     session.click_widget_ready(gc, "mods")
     wait_top(gc, "ModListState")
     m = menu(gc)
@@ -158,9 +169,11 @@ def main():
             where = top(gc)
         except Exception as probe:  # noqa: BLE001
             where = f"unknown ({type(probe).__name__})"
-        results.append(("error", f"{type(e).__name__}: {e} (top={where})"))
-    finally:
-        harness.shutdown_clients(gc)
+            try:
+                gc.proc.wait(10)  # a game that ends takes a moment to write its crash files
+            except subprocess.TimeoutExpired:
+                pass
+        results.append(("error", f"{type(e).__name__}: {e} (top={where}, exit code {gc.proc.poll()})"))
     failed = 0
     for name, problem in results:
         if problem:
@@ -168,9 +181,10 @@ def main():
             print(f"FAIL {name}: {problem}", flush=True)
         else:
             print(f"PASS {name}", flush=True)
-    if len(results) < 4 and not failed:
+    if len(results) < 5 and not failed:
         failed += 1
         print("FAIL incomplete: not every row ran", flush=True)
+    harness.shutdown_clients(gc)  # after the rows: it raises when the game has ended by itself
     sys.exit(0 if failed == 0 else 2)
 
 

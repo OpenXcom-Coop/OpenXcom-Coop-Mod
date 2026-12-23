@@ -24,6 +24,7 @@
 #include "../Interface/Text.h"
 #include "../Engine/Options.h"
 #include "../Savegame/SavedGame.h"
+#include "../CoopMod/OptionsMultiplayer.h" // coop
 
 namespace OpenXcom
 {
@@ -92,6 +93,11 @@ void OptionsDefaultsState::btnYesClick(Action *action)
 {
 	Options::resetDefault(false);
 	Options::save(true);
+	// coop: Shared Research counts at once, as after a click on it. Nothing changes for the second player's own machine.
+	if (Options::EnableResearchSync != OptionsMultiplayerState::sharedResearch(_game))
+	{
+		OptionsMultiplayerState::applySharedResearch(_game, Options::EnableResearchSync);
+	}
 	if (_game->isCtrlPressed())
 	{
 		// my development/debug defaults

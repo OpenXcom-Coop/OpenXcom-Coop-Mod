@@ -42,7 +42,11 @@ def main():
     assert "coopSessionTurnModeFromOptions()" in host_menu
     assert 'offer["turnMode"] = coopTurnModeName(mode);' in tcp
     assert 'g_pendingClient.turnMode = offer.get("turnMode", "").asString();' in tcp
-    assert 'root["enable_host_only_time_speed"]' in tcp
+    # The host's settings travel in the join message and in all three kinds of battle offer.
+    assert 'o["enable_host_only_time_speed"] = connectionTCP::_enable_host_only_time_speed;' in tcp
+    assert 'take("enable_host_only_time_speed", connectionTCP::_enable_host_only_time_speed,' in tcp
+    assert "const Json::Value hostOptions = coopHostOptionsJson(_game);" in tcp
+    assert tcp.count('offer["hostOptions"] = coopHostOptionsJson(game);') == 3
     assert "_txtTooltip->setX(94)" in menu and "_txtTooltip->setWidth(218)" in menu
     assert "PvP and PvP campaign battles" in menu
     assert "Cooperative campaigns are unaffected" in menu

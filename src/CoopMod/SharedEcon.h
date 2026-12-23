@@ -621,6 +621,11 @@ void submitSoldierVoice(Game* game, Soldier* soldier);
 /// As submitSoldierVoice, for the look SoldierAvatarState's OK keeps (soldier_look).
 void submitSoldierLook(Game* game, Soldier* soldier);
 
+/// The name field of the BASES screen and of BASE INFORMATION: names @a base here at once and for the partner. SHARED and
+/// SEPARATE: the order base_rename, last-write-wins. Any other co-op game: the changeBaseName message. The partner's base
+/// keeps its name.
+void renameBase(Game* game, Base* base, const std::string& name);
+
 /// SHARED, and SEPARATE (this player's own craft) - no-op otherwise; called AFTER CraftInfoState's local write; submits the
 /// craft's name (craft_rename) or skin (craft_skin) as an absolute end-state, last-write-wins.
 void submitCraftName(Game* game, Craft* craft);
@@ -1055,7 +1060,8 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text);
 /// A missing, corrupt, or stale marker (its files gone) is deleted and ignored. Never throws.
 void maybeReportPreviousCrash(Game* game);
 /// Re-reads + validates the marker at @a markerPath, zips the dump, the openxcom.log
-/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip,
+/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip (in a run that survived an error before
+/// the one that ended it, that error's dump and log too, as first-error.dmp and first-error-log.txt),
 /// deletes the marker, and raises the report. Returns false and KEEPS the marker on any failure.
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath);
 /// Deletes the marker so this crash is never raised again.
@@ -1064,6 +1070,7 @@ void deleteCrashMarkerFile(const std::string& markerPath);
 /// crash_<ts>_<seq>.{dmp,log} to <exe>/crashlogs (issue #124 VEH, the robust
 /// catch-all crashDump misses). maybeReportPreviousCrash also scans that dir for
 /// an unseen entry (per-user crash-seen.json ledger dedups) and bundles it with this.
+/// The two pairs of a run with two errors go into one report, as above.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath);
 /// Records a crashlog's .dmp basename in the seen ledger.
 void markCrashlogSeenPath(const std::string& dmpPath);

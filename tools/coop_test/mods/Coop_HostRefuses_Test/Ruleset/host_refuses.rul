@@ -1,0 +1,22 @@
+facilities:
+  - type: COOP_TEST_GIVES
+    spriteShape: 1
+    spriteFacility: 24
+    buildCost: 1000
+    buildTime: 5
+    mapName: XBASE_07
+    provideBaseFunc: [COOPTEST]
+  - type: COOP_TEST_NEEDS
+    spriteShape: 1
+    spriteFacility: 24
+    buildCost: 1000
+    buildTime: 5
+    mapName: XBASE_07
+    requiresBaseFunc: [COOPTEST]
+  - type: COOP_TEST_ONCE
+    spriteShape: 1
+    spriteFacility: 24
+    buildCost: 1000
+    buildTime: 5
+    mapName: XBASE_07
+    maxAllowedPerBase: 1

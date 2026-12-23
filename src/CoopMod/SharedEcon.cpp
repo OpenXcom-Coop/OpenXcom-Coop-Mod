@@ -1307,6 +1307,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	int64_t total = 0;
 	double storeAddTo = 0.0;
+	double craftCargo = 0.0;
 	// Live aliens per prison type: the destination must hold them, exactly as
 	// the vanilla TransferItemsState gate does (any containment of that type
 	// without storage limits; free containment space with them).
@@ -1376,6 +1377,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 			else if (c->getFuel() < c->getFuelLimit(toBase))
 				{ failReason = "STR_NOT_ENOUGH_FUEL_TO_REACH_TARGET"; return false; }
 			incomingCrafts++;
+			craftCargo += c->getTotalItemStorageSize();
 			// the crew rides along (see transferApply) and must be housed too
 			for (auto* s : *fromBase->getSoldiers())
 				if (s->getCraft() == c) incomingPersonnel++;
@@ -1402,8 +1404,15 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
 
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
-	if (Options::storageLimitsEnforced && storeAddTo > 0.0 && toBase->storesOverfull(storeAddTo))
+	// The store checks of the Transfer screen (TransferItemsState::increaseByValue, which rounds by up to 0.05): goods must
+	// always fit, what is aboard a craft must fit with enforced storage limits. The goods rows also hold the gear of the
+	// soldiers in the order, which the screen does not count.
+	const bool gearInRows = soldiers.isArray() && !soldiers.empty();
+	if (storeAddTo > 0.0 && (Options::storageLimitsEnforced || !gearInRows) && toBase->storesOverfull(storeAddTo - 0.05))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
+	if (Options::storageLimitsEnforced && craftCargo > 0.0
+		&& toBase->storesOverfull((gearInRows ? 0.0 : storeAddTo) + craftCargo - 0.05))
+		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE_FOR_CRAFT"; return false; }
 	if (incomingCrafts > 0
 		&& toBase->getAvailableHangars() - toBase->getUsedHangars() < incomingCrafts)
 		{ failReason = "STR_NO_FREE_HANGARS_FOR_TRANSFER"; return false; }
@@ -1903,6 +1912,12 @@ bool facBuildValidate(Game* game, const Json::Value& payload, Base* base, int /*
 		{ failReason = "facility not researched"; return false; }
 	if (!rule->isAllowedForBaseType(base->isFakeUnderwater()))
 		{ failReason = "facility not allowed for base type"; return false; }
+	if (rule->isLift() && !rule->isUpgradeOnly())
+		{ failReason = "access lift only with a new base"; return false; }
+	if (base->isMaxAllowedLimitReached(rule))
+		{ failReason = "STR_COOP_REFUSED_FACILITY_LIMIT"; return false; }
+	if ((~base->getProvidedBaseFunc({}) & rule->getRequireBaseFunc()).any())
+		{ failReason = "STR_COOP_REFUSED_FACILITY_NEEDS"; return false; }
 	int x = payload.get("x", -1).asInt();
 	int y = payload.get("y", -1).asInt();
 
@@ -2435,8 +2450,25 @@ bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int
 	for (const auto* region : *save->getRegions())
 		if (region->getRules()->insideRegion(lon, lat)) { regionCost = region->getRules()->getBaseCost(); break; }
 	if (regionCost < 0) { failReason = "no region for base"; return false; }
-	if (!mod->getBaseFacility(payload.get("liftType", "").asString(), false))
+	// Where a base may stand, as a click on the globe decides it (BuildNewBaseState::globeClick).
+	const bool underwater = payload.get("fakeUnderwater", false).asBool();
+	if (const GeoscapeState* gs = findGeoState(game))
+	{
+		const Globe* globe = gs->getGlobe();
+		const RuleResearch* unlock = mod->getFakeUnderwaterBaseUnlockResearch();
+		if (!globe->insideLand(lon, lat) || underwater != globe->insideFakeUnderwaterTexture(lon, lat)
+			|| (underwater && unlock && !save->isResearched(unlock, true)))
+			{ failReason = "STR_XCOM_BASE_CANNOT_BE_BUILT"; return false; }
+	}
+	// The access lifts the screen offers (PlaceLiftState), inside the base's grid.
+	const RuleBaseFacility* lift = mod->getBaseFacility(payload.get("liftType", "").asString(), false);
+	if (!lift || !lift->isLift() || lift->isUpgradeOnly() || !lift->isAllowedForBaseType(underwater)
+		|| !save->isResearched(lift->getRequirements()))
 		{ failReason = "unknown access lift"; return false; }
+	const int gridSize = 6; // Base::BASE_SIZE
+	const int liftX = payload.get("liftX", 0).asInt(), liftY = payload.get("liftY", 0).asInt();
+	if (liftX < 0 || liftY < 0 || liftX > gridSize - lift->getSizeX() || liftY > gridSize - lift->getSizeY())
+		{ failReason = "access lift outside the base"; return false; }
 	if (save->getFunds() < regionCost) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
 	cost = regionCost;
 	return true;
@@ -5783,10 +5815,26 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		for (Json::Value& row : cmdPayload["items"])
 			for (const char* field : { "soldiers", "craftIds", "owner" })
 				if (row.isObject()) row.removeMember(field);
+	// Nor are the owner of a new base, who is the sender, and its key.
+	if (pc.remote && pc.cmd == "base_new" && cmdPayload.isObject())
+	{
+		cmdPayload["ownerPlayerName"] = connectionTCP::seatName(pc.seat);
+		cmdPayload.removeMember("coopbaseid");
+	}
 	// The host already ran a simulation result when it queued it; it runs any other command now.
 	using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
 	const SimValidator* fn = hit->second.validate.target<SimValidator>();
 	const bool simResult = fn && *fn == &simAccept;
+	// Only this host's own simulation makes results, so one that the other player sends is refused, whatever its name.
+	// The inputs of that player's screens which have no check of their own share the validator.
+	static const std::set<std::string> uncheckedInputs = { "df_cmd", "land_reply", "sel_open", "sel_set", "sel_close" };
+	if (pc.remote && simResult && !uncheckedInputs.count(pc.cmd))
+	{
+		rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+		setLastFail("host result command refused");
+		Log(LOG_WARNING) << "[SHARED] " << pc.cmd << " refused: only the host's own simulation makes it";
+		return;
+	}
 	// Schema-3 SEPARATE policy is intentionally stricter than SHARED.  A seat may
 	// mutate only bases carrying its player name. The explicit player-facing
 	// foreign-base exceptions are the agreed co-op services: purchasing into that
@@ -5818,13 +5866,20 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 			return;
 		}
 	}
-	// A flight order names a base and a craft, and the craft may be at another base (resolveOrderCraft): its own base
-	// decides whose craft it is.
+	// A flight order, a dogfight command and a landing answer name a base and a craft, and the craft may be at another
+	// base (resolveOrderCraft): its own base decides whose craft it is.
 	if (pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->isSeparateSingleWorld()
 		&& (pc.cmd == "craft_launch" || pc.cmd == "craft_retarget" || pc.cmd == "craft_return"
-			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable"))
+			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable" || pc.cmd == "df_cmd" || pc.cmd == "land_reply"))
 	{
-		const Craft* craft = resolveOrderCraft(game, cmdPayload, base);
+		// a dogfight command names its base in the payload; without one it is stale (that base is gone)
+		Base* named = pc.cmd == "df_cmd" ? resolveBase(game, cmdPayload.get("baseId", -1).asInt()) : base;
+		if (!named && pc.cmd == "df_cmd")
+		{
+			Log(LOG_INFO) << "[SHARED] df_cmd dropped: it names no base";
+			return;
+		}
+		const Craft* craft = resolveOrderCraft(game, cmdPayload, named);
 		if (craft && craft->getBase() && !craft->getBase()->isOwnedByPlayer(connectionTCP::seatName(pc.seat)))
 		{
 			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
@@ -8256,6 +8311,30 @@ static std::string givenName(Game* game, const Target* target)
 {
 	const std::string name = target->getName(game->getLanguage());
 	return name == target->getDefaultName(game->getLanguage()) ? std::string() : name;
+}
+
+void renameBase(Game* game, Base* base, const std::string& name)
+{
+	if (base->_isForeignBase) return;
+	connectionTCP* coop = game->getCoopMod();
+	if (coop->isSharedCampaign() || coop->isSeparateCampaign())
+	{
+		Json::Value p;
+		p["name"] = name;
+		if (coop->isSharedCampaign())
+			submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+		else
+			SeparateEcon::submitLocalCmd(game, "base_rename", baseIndex(game, base), p);
+	}
+	else if (coop->getCoopStatic())
+	{
+		Json::Value root;
+		root["state"] = "changeBaseName";
+		root["oldName"] = base->getName();
+		root["newName"] = name;
+		coop->sendTCPPacketData(root.toStyledString());
+	}
+	base->setName(name);
 }
 
 void submitCraftName(Game* game, Craft* craft)
@@ -10975,6 +11054,20 @@ std::string desyncTimeString()
 	return std::string(buf);
 }
 
+// The path of a new report in the folder `dir`: dir + name, or with "_2", "_3" ... before the extension when a report of that
+// name is there. Two reports of one second would share a file otherwise. The underscore keeps them in the order they were
+// written when the folder is sorted by name: "-" sorts before the dot, "_" after it.
+std::string newReportPath(const std::string& dir, const std::string& name)
+{
+	const size_t dot = name.find_last_of('.');
+	const std::string stem = name.substr(0, dot);
+	const std::string ext = dot == std::string::npos ? std::string() : name.substr(dot);
+	std::string path = dir + name;
+	for (int n = 2; CrossPlatform::fileExists(path); ++n)
+		path = dir + stem + "_" + std::to_string(n) + ext;
+	return path;
+}
+
 const char* desyncPlatform()
 {
 #ifdef _WIN64
@@ -11533,7 +11626,7 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 			Log(LOG_ERROR) << "[coop-hash] desync bundle: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "desync-" + desyncTimeString() + ".zip";
+		const std::string path = newReportPath(dir, "desync-" + desyncTimeString() + ".zip");
 
 		Json::Value info(Json::objectValue);
 		addReportContext(info, "desync");
@@ -11594,7 +11687,7 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text)
 			Log(LOG_ERROR) << "[coop-hash] desync text: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "desync-" + desyncTimeString() + "-" + suffix;
+		const std::string path = newReportPath(dir, "desync-" + desyncTimeString() + "-" + suffix);
 		if (!CrossPlatform::writeFile(path, text))
 		{
 			Log(LOG_ERROR) << "[coop-hash] desync text: failed to write " << path;
@@ -11670,7 +11763,7 @@ std::string writeFeedbackBundle(const char* kind, const std::string& description
 		const std::string dir = Options::getUserFolder() + "feedback-reports/";
 		if (!CrossPlatform::folderExists(dir))
 			CrossPlatform::createFolder(dir);
-		const std::string file = kindName + "-" + desyncTimeString() + ".zip";
+		const std::string file = newReportPath(dir, kindName + "-" + desyncTimeString() + ".zip").substr(dir.size());
 		if (CrossPlatform::writeFile(dir + file, zip))
 		{
 			const std::string prefix = kindName + "-";
@@ -11771,10 +11864,11 @@ std::string desyncUrlEncode(const std::string& s)
 /// that session last logged, and `contextFrom` is "crashed session"; without it
 /// the build, mods and options are this launch's ("next launch") and the session
 /// is unknown. 'crash.crash_version' is the version the crash was written under.
+/// @a firstError (firstErrorInfo, or null) names the files of an earlier error of the same run.
 std::string buildCrashInfo(Game* game, const std::string& source, const std::string& dump,
 						   const std::string& log, const std::string& sessionLog,
 						   const std::string& version, const std::string& exception,
-						   const std::string& timestamp)
+						   const std::string& timestamp, const Json::Value& firstError)
 {
 	(void)game;
 	Json::Value root(Json::objectValue);
@@ -11800,6 +11894,8 @@ std::string buildCrashInfo(Game* game, const std::string& source, const std::str
 	c["dump"] = dump;
 	c["log"] = log;
 	c["contextFrom"] = fromCrash ? "crashed session" : "next launch";
+	if (firstError.isObject())
+		c["firstError"] = firstError; // only when the run survived an error before the one that ended it
 	scrubReportJson(c);
 	root["crash"] = c;
 	return root.toStyledString();
@@ -11808,9 +11904,11 @@ std::string buildCrashInfo(Game* game, const std::string& source, const std::str
 /// parse + validate the crash marker. Read through readTailBinary (the
 /// UTF-8-safe SDL reader, not std::ifstream) so a user folder with non-ASCII in
 /// the path still opens on Windows. Never throws; a missing/corrupt marker returns
-/// false and the caller deletes it.
+/// false and the caller deletes it. @a firstDump and @a crashLog, when asked for, are the dump of an earlier error of
+/// the same run and the crash log of the one that ended it, empty in a run with one error.
 bool parseCrashMarker(const std::string& markerPath, std::string& dump, std::string& log,
-					  std::string& version, std::string& exception, std::string& timestamp)
+					  std::string& version, std::string& exception, std::string& timestamp,
+					  std::string* firstDump = nullptr, std::string* crashLog = nullptr)
 {
 	std::string blob;
 	if (!readTailBinary(markerPath, 0, blob) || blob.empty()) return false;
@@ -11824,6 +11922,8 @@ bool parseCrashMarker(const std::string& markerPath, std::string& dump, std::str
 	version   = root.get("version", "").asString();
 	exception = root.get("exception", "").asString();
 	timestamp = root.get("timestamp", "").asString();
+	if (firstDump) *firstDump = root.get("first_dump", "").asString();
+	if (crashLog) *crashLog = root.get("crash_log", "").asString();
 	return true;
 }
 
@@ -11921,6 +12021,151 @@ std::string crashlogNewestDmp()
 	return best;
 }
 
+// The crash_*.<ext> file that belongs to the crash_* file `name` written at `time`: the same seq, nearest mtime.
+// Its full path, or empty.
+std::string crashlogPartner(const std::string& name, time_t time, const char* ext)
+{
+	const std::string dir = ::CrashHandler::logDirectory();
+	const std::string seqWanted = crashlogSeq(name);
+	std::string best; time_t bestDiff = 0;
+	for (const auto& e : CrossPlatform::getFolderContents(dir, ext))
+	{
+		if (std::get<1>(e)) continue;
+		const std::string& nm = std::get<0>(e);
+		if (nm.compare(0, 6, "crash_") != 0) continue;
+		if (crashlogSeq(nm) != seqWanted) continue;
+		time_t tm = std::get<2>(e);
+		time_t diff = (tm > time) ? (tm - time) : (time - tm);
+		if (best.empty() || diff < bestDiff) { best = nm; bestDiff = diff; }
+	}
+	return best.empty() ? std::string() : dir + "/" + best;
+}
+
+// The mtime of a file in the crash-log folder, 0 when it is not there.
+time_t crashlogTime(const std::string& name, const char* ext)
+{
+	for (const auto& e : CrossPlatform::getFolderContents(::CrashHandler::logDirectory(), ext))
+		if (!std::get<1>(e) && std::get<0>(e) == name)
+			return std::get<2>(e);
+	return 0;
+}
+
+// The first error's dump (a file name) that the crash log at `logPath` names as the ending error's
+// (CrashHandler::ENDED_LINE), or empty.
+std::string crashlogFirstError(const std::string& logPath)
+{
+	std::string text;
+	if (logPath.empty() || !readTailBinary(logPath, 64 * 1024, text)) return std::string();
+	const std::string line = ::CrashHandler::ENDED_LINE;
+	const size_t at = text.rfind(line);
+	if (at == std::string::npos) return std::string();
+	const size_t from = at + line.size();
+	const std::string name = text.substr(from, text.find_first_of("\r\n", from) - from);
+	return (name.compare(0, 6, "crash_") == 0 && name.find_first_of("/\\") == std::string::npos) ? name : std::string();
+}
+
+/// The crash files of one run, full paths. A run that survived an error before the one that ended it has two pairs.
+struct CrashFiles
+{
+	std::string dmp, log;           // the error that ended the game, or the run's only one
+	std::string firstDmp, firstLog; // the earlier one, empty when there was none
+};
+
+/// All crash files of the run that wrote @a dmpPath and its log @a logPath, whichever of the two errors they are of.
+/// `dmp` is empty when the ending error got a log and no dump.
+CrashFiles crashFilesOfRun(const std::string& dmpPath, const std::string& logPath)
+{
+	CrashFiles files;
+	files.dmp = dmpPath;
+	files.log = logPath;
+	const std::string dir = ::CrashHandler::logDirectory();
+	const std::string first = crashlogFirstError(logPath);
+	if (!first.empty())
+	{
+		const time_t firstTime = crashlogTime(first, "dmp");
+		if (firstTime != 0)
+		{
+			files.firstDmp = dir + "/" + first;
+			files.firstLog = crashlogPartner(first, firstTime, "log");
+		}
+		return files;
+	}
+	// this may be the first error's dump: look for a later log that names it
+	const std::string name = crashBasename(dmpPath);
+	const time_t since = crashlogTime(name, "dmp");
+	for (const auto& e : CrossPlatform::getFolderContents(dir, "log"))
+	{
+		const std::string& nm = std::get<0>(e);
+		if (std::get<1>(e) || std::get<2>(e) < since || nm.compare(0, 6, "crash_") != 0) continue;
+		if (crashlogFirstError(dir + "/" + nm) != name) continue;
+		files.firstDmp = dmpPath;
+		files.firstLog = logPath;
+		files.log = dir + "/" + nm;
+		files.dmp = crashlogPartner(nm, std::get<2>(e), "dmp");
+		if (!files.dmp.empty() && crashlogTime(crashBasename(files.dmp), "dmp") < since)
+			files.dmp.clear(); // an older run's file with the same number
+		break;
+	}
+	return files;
+}
+
+/// The `firstError` object of the crash report's info file, null when the run had one error.
+Json::Value firstErrorInfo(const CrashFiles& files)
+{
+	if (files.firstDmp.empty()) return Json::Value();
+	Json::Value v(Json::objectValue);
+	v["dump"] = files.firstDmp;
+	v["log"] = files.firstLog;
+	v["files"] = "first-error.dmp and first-error-log.txt are of an earlier error of the same run, which the game survived; "
+		"crash.dmp and crash-log.txt are of the error that ended it";
+	if (files.dmp.empty())
+		v["noCrashDump"] = "the dump of the error that ended the game could not be written";
+	return v;
+}
+
+/// Adds the earlier error's pair to a crash report: names that say which error they are of.
+void addFirstErrorMembers(std::vector<std::pair<std::string, std::string> >& members, const CrashFiles& files)
+{
+	if (files.firstDmp.empty()) return;
+	std::string blob;
+	if (readTailBinary(files.firstDmp, 0, blob))
+		members.push_back(std::make_pair(std::string("first-error.dmp"), blob));
+	else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << files.firstDmp;
+	if (!files.firstLog.empty() && readTailBinary(files.firstLog, DESYNC_LOG_TAIL_BYTES, blob))
+		members.push_back(std::make_pair(std::string("first-error-log.txt"), scrubReportText(blob)));
+}
+
+/// Takes the ending error's dump out of a report that holds two, and says so in its info file. False when it holds one.
+bool leaveOutCrashDump(std::vector<std::pair<std::string, std::string> >& members)
+{
+	size_t info = members.size(), crash = members.size(), first = members.size();
+	for (size_t i = 0; i < members.size(); ++i)
+	{
+		if (members[i].first == "crash-info.json") info = i;
+		else if (members[i].first == "crash.dmp") crash = i;
+		else if (members[i].first == "first-error.dmp") first = i;
+	}
+	if (info == members.size() || crash == members.size() || first == members.size()) return false;
+	std::istringstream ss(members[info].second);
+	Json::CharReaderBuilder b; Json::Value root; std::string errs;
+	if (Json::parseFromStream(b, ss, &root, &errs) && root.isObject())
+	{
+		root["crash"]["firstError"]["noCrashDump"] = "crash.dmp is left out: with both dumps the report is larger than 20 MiB";
+		members[info].second = root.toStyledString();
+	}
+	members.erase(members.begin() + crash);
+	return true;
+}
+
+long long fileBytes(const std::string& path)
+{
+	SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "rb");
+	if (!rw) return 0;
+	const long long size = SDL_RWseek(rw, 0, SEEK_END);
+	SDL_RWclose(rw);
+	return size;
+}
+
 // Newest crash_*.dmp with mtime > baseline and basename NOT in seen; pair its .log
 // by matching seq + nearest mtime. Fills paths + ts token. Never throws here.
 bool findNewestUnseenCrashlog(std::string& dmpPath, std::string& logPath, std::string& tsToken)
@@ -11939,29 +12184,18 @@ bool findNewestUnseenCrashlog(std::string& dmpPath, std::string& logPath, std::s
 		time_t tm = std::get<2>(e);
 		if (tm <= baseline) continue;   // first-run / pre-feature guard
 		if (seen.count(nm)) continue;   // already handled
-		if (bestName.empty() || tm > bestT) { bestName = nm; bestT = tm; }
+		// two dumps of one run can have the same second: the name holds the milliseconds
+		if (bestName.empty() || tm > bestT || (tm == bestT && nm > bestName)) { bestName = nm; bestT = tm; }
 	}
 	if (bestName.empty()) return false;
 	dmpPath = dir + "/" + bestName;
 	tsToken = crashlogTsToken(bestName);
-	const std::string seqWanted = crashlogSeq(bestName);
-	std::string bestLog; time_t bestDiff = 0; bool haveLog = false;
-	for (const auto& e : CrossPlatform::getFolderContents(dir, "log"))
-	{
-		if (std::get<1>(e)) continue;
-		const std::string& nm = std::get<0>(e);
-		if (nm.compare(0, 6, "crash_") != 0) continue;
-		if (crashlogSeq(nm) != seqWanted) continue;
-		time_t tm = std::get<2>(e);
-		time_t diff = (tm > bestT) ? (tm - bestT) : (bestT - tm);
-		if (!haveLog || diff < bestDiff) { bestLog = nm; bestDiff = diff; haveLog = true; }
-	}
-	if (haveLog) logPath = dir + "/" + bestLog;
+	logPath = crashlogPartner(bestName, bestT, "log");
 	return true;
 }
 
 // Shared tail of both bundle paths: write the zip, then the report flow (CoopReport::raise) asks, sends or tells.
-bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::string> >& members,
+bool emitCrashBundle(Game* game, std::vector<std::pair<std::string, std::string> > members, bool twoErrors,
 					 const std::string& tsFile, const std::string& exception,
 					 const std::string& version, const std::string& timestamp)
 {
@@ -11973,8 +12207,14 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 		return false;
 	}
 	const std::string tsF = tsFile.empty() ? crashTimeString("%Y%m%d-%H%M%S") : tsFile;
-	const std::string path = dir + "crash-" + tsF + ".zip";
-	if (!writeZipArchive(path, members))
+	const std::string path = newReportPath(dir, "crash-" + tsF + ".zip");
+	bool written = writeZipArchive(path, members);
+	if (written && fileBytes(path) > CoopReport::MAX_REPORT_BYTES && leaveOutCrashDump(members))
+	{
+		Log(LOG_WARNING) << "[COOP] crash report: too large with two dumps, crash.dmp left out";
+		written = writeZipArchive(path, members);
+	}
+	if (!written)
 	{
 		Log(LOG_ERROR) << "[COOP] crash report: failed to write " << path;
 		return false;
@@ -11994,7 +12234,8 @@ bool emitCrashBundle(Game* game, const std::vector<std::pair<std::string, std::s
 		// the file name only: the full path names the player's folders, and this text is posted publicly
 		body << "Please ATTACH the crash zip (do not paste it) to this issue:\n";
 		body << "  crash-reports/" << crashBasename(path) << "\n\n";
-		body << "(auto-generated by the co-op crash reporter; dump, log + system info are in the zip)\n";
+		body << "(auto-generated by the co-op crash reporter; " << (twoErrors ? "dumps, logs" : "dump, log")
+			 << " + system info are in the zip)\n";
 		CoopReport::Report report;
 		report.kind = CoopReport::Kind::Crash;
 		report.zipPath = path;
@@ -12065,7 +12306,7 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 			Log(LOG_ERROR) << "[SHARED] campaign desync report: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "campaign-desync-" + desyncTimeString() + ".zip";
+		const std::string path = newReportPath(dir, "campaign-desync-" + desyncTimeString() + ".zip");
 
 		Json::Value info(Json::objectValue);
 		addReportContext(info, "desync");
@@ -12164,7 +12405,8 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 	try
 	{
 		std::string dump, log, version, exception, timestamp;
-		if (!parseCrashMarker(markerPath, dump, log, version, exception, timestamp))
+		CrashFiles files; // coop: filled in for a run with two errors only
+		if (!parseCrashMarker(markerPath, dump, log, version, exception, timestamp, &files.firstDmp, &files.log))
 		{
 			Log(LOG_WARNING) << "[COOP] crash report: marker unreadable, ignoring: " << markerPath;
 			deleteCrashMarkerFile(markerPath);
@@ -12181,23 +12423,37 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 		// without it, the log the marker names, which this launch has already restarted
 		const std::string kept = crashSessionLogPath(dump);
 		const bool haveKept = CrossPlatform::fileExists(kept);
+		files.dmp = dump;
+		if (!files.firstDmp.empty())
+		{
+			const std::string first = crashBasename(files.firstDmp);
+			files.firstLog = crashlogPartner(first, crashlogTime(first, "dmp"), "log");
+		}
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
 			buildCrashInfo(game, "crashdump-marker", dump, log, haveKept ? kept : std::string(),
-				version, exception, timestamp)));
+				version, exception, timestamp, firstErrorInfo(files))));
 		std::string blob;
 		if (readTailBinary(dump, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dump;
+		if (!files.log.empty() && readTailBinary(files.log, DESYNC_LOG_TAIL_BYTES, blob))
+			members.push_back(std::make_pair(std::string("crash-log.txt"), scrubReportText(blob)));
+		addFirstErrorMembers(members, files);
 		if (readTailBinary(haveKept ? kept : log, DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 		else Log(LOG_WARNING) << "[COOP] crash report: could not read log " << log;
 
 		const std::string tsFile = timestamp.empty() ? std::string() : timestamp;
-		if (!emitCrashBundle(game, members, tsFile, exception, version, timestamp))
+		if (!emitCrashBundle(game, members, !files.firstDmp.empty(), tsFile, exception, version, timestamp))
 			return false; // keep the marker; retry next launch
 		deleteCrashMarkerFile(markerPath);   // SUCCESS: the marker is spent
 		crashlogAddSeen(crashlogNewestDmp()); // and dedup its paired VEH crashlog
+		if (!files.firstDmp.empty()) // both pairs are in this report: neither is a crash of its own
+		{
+			crashlogAddSeen(crashBasename(files.firstDmp));
+			crashlogAddSeen(crashBasename(dump));
+		}
 		return true;
 	}
 	catch (const std::exception& e) { Log(LOG_ERROR) << "[COOP] crash report failed: " << e.what(); }
@@ -12209,6 +12465,7 @@ bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath)
 // disk - zip the dump + the #124 crash-log (stack + mod list) + the openxcom.log
 // tail + a system-info json (source=veh-crashlog, ts from the filename; the exact
 // exception code is inside crash-log.txt). Marks the .dmp basename seen on success.
+// A run that survived an error before the one that ended it has two pairs: both go in, both are marked.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath)
 {
 	try
@@ -12224,22 +12481,29 @@ bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const
 		const std::string tsToken = crashlogTsToken(crashBasename(dmpPath));
 		const std::string kept = crashSessionLogPath(dmpPath); // as in bundleCrashReportFromMarker
 		const bool haveKept = CrossPlatform::fileExists(kept);
+		const CrashFiles files = crashFilesOfRun(dmpPath, logPath);
 		std::vector<std::pair<std::string, std::string> > members;
 		members.push_back(std::make_pair(std::string("crash-info.json"),
-			buildCrashInfo(game, "veh-crashlog", dmpPath, logPath, haveKept ? kept : std::string(),
-				version, exception, tsToken)));
+			buildCrashInfo(game, "veh-crashlog", files.dmp, files.log, haveKept ? kept : std::string(),
+				version, exception, tsToken, firstErrorInfo(files))));
 		std::string blob;
-		if (readTailBinary(dmpPath, 0, blob))
+		if (!files.dmp.empty() && readTailBinary(files.dmp, 0, blob))
 			members.push_back(std::make_pair(std::string("crash.dmp"), blob));
-		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << dmpPath;
-		if (!logPath.empty() && readTailBinary(logPath, DESYNC_LOG_TAIL_BYTES, blob))
+		else Log(LOG_WARNING) << "[COOP] crash report: could not read dump " << files.dmp;
+		if (!files.log.empty() && readTailBinary(files.log, DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("crash-log.txt"), scrubReportText(blob)));
+		addFirstErrorMembers(members, files);
 		if (readTailBinary(haveKept ? kept : CrossPlatform::getLogFileName(), DESYNC_LOG_TAIL_BYTES, blob))
 			members.push_back(std::make_pair(std::string("openxcom.log"), scrubReportText(blob)));
 
-		if (!emitCrashBundle(game, members, tsToken, exception, version, tsToken))
+		if (!emitCrashBundle(game, members, !files.firstDmp.empty(), tsToken, exception, version, tsToken))
 			return false; // leave it unseen -> retry next launch
 		markCrashlogSeenPath(dmpPath);
+		if (!files.firstDmp.empty())
+		{
+			markCrashlogSeenPath(files.firstDmp);
+			markCrashlogSeenPath(files.dmp);
+		}
 		return true;
 	}
 	catch (const std::exception& e) { Log(LOG_ERROR) << "[COOP] crash report failed: " << e.what(); }

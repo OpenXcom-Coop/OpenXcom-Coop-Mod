@@ -199,8 +199,10 @@ def main():
         # 4) TRANSFER: client transfers items base A -> B, equal on both
         # ================================================================
         # second shared base (same coords on both -> baseId=1 resolves equally).
+        # It needs a store: goods without room at the target base are refused.
         for gc in (host, client):
-            gc.ok({"cmd": "add_base", "name": BASE_B, "lon": BASE_B_LON, "lat": BASE_B_LAT})
+            gc.ok({"cmd": "add_base", "name": BASE_B, "lon": BASE_B_LON, "lat": BASE_B_LAT,
+                   "facilities": [{"type": "STR_GENERAL_STORES", "x": 2, "y": 2}]})
         _give_both(host, client, PISTOL, 10)   # into source base (base 0)
         p0_h = _storage(host, PISTOL)
         assert p0_h == _storage(client, PISTOL), "source pistol stock differs"

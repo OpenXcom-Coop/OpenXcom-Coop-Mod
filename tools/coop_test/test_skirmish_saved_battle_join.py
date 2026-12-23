@@ -5,7 +5,8 @@ row is in test_skirmish_saved_pve2_continue.py. Lobby key 49207.
 coop_button_gate (one solo boot): a settled single-player New Battle (set_seed 1). coop_shown_at_rest: open_pause_coop
 (a real PauseState and its CO-OP click), pop its HostMenu: CO-OP visible. coop_hidden_while_busy: WALK (the first
 soldier with TU >= 30 to the farthest open tile 6..12 tiles away on a straight line, pendingStates > 0), then as
-coop_shown_at_rest: CO-OP hidden, as vanilla hides Save.
+coop_shown_at_rest: CO-OP hidden, as vanilla hides Save. solo_save: the same battle saved, loaded and saved again holds
+no co-op data in either file.
 saved_coop_continue (classic gm1): the seed pair (host CoopTurnMode traditional, seat 1 = squad index 0, 1) saves its
 settled battle; a fresh host (CoopTurnMode parallel) loads it, a clean client joins. host_menu_pending:
 open_pause_coop: HostMenu, customBattleResumePending. lobby_offer: host_menu_host + the join: both in LobbyMenu,
@@ -15,8 +16,19 @@ CONTINUE BATTLE line once each. units_equal: units (coop, faction, isOut, x, y, 
 turn_mode_kept: turnMode traditional under the host option parallel; holder == the seed's active seat.
 hash_equal: every bucket EQUAL. end_turn_walk: host END TURN: holder 1; the client walks a staged seat-1 unit one
 tile; equal on both, every bucket EQUAL, no desync.
+saved_coop_online / saved_coop_lobby_left (key 49211): the seed pair saves once more after the host's END TURN, when it
+is the second player's turn. A fresh host (CoopTurnMode parallel) loads that save and hosts it in the online list over
+UDP (its own list server) / over TCP. The second player joins the lobby, leaves it with its DISCONNECT button and joins
+again; CONTINUE BATTLE. saved_again (saved_coop_online): the host saves the loaded battle before anyone joins: the co-op
+data of its battle are those of the loaded file. saved_coop_lobby_left goes on from that second save. on_battle: both on
+the battle. own_turn: turnMode traditional and the second player holds the
+turn on both machines. mission: both know the mission's deployment that the save holds. next_save: the host's next save
+has the same mode, turn holder and deployment.
 Without the fix: coop_hidden_while_busy fails (CO-OP shows while an action runs), both_on_battle fails (the client
-never gets the saved battle), session_active .. end_turn_walk are not reached. One EVIDENCE line per row, one PASS /
+never gets the saved battle), session_active .. end_turn_walk are not reached. own_turn and mission fail when
+a connection that begins or ends after the load clears what the save holds: the first join over UDP, a player who
+leaves the lobby over both. saved_again fails, and own_turn, mission and next_save of saved_coop_lobby_left with it, when
+only a running co-op battle writes its data. One EVIDENCE line per row, one PASS /
 FAIL line per cell, the row verdict; every row runs after a failure. A precondition miss (host_menu_pending,
 lobby_offer, both_on_battle, coop_hidden_while_busy's walk, a cell that raised) ends its row: later cells FAIL "not
 reached (<cell>)". A boot step past its bound prints ONE CAPTURE line and fails every cell of that row "boot". ONE run
@@ -25,17 +37,22 @@ is the result, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_skirmish_saved_battle_join.py
 """
 
+import itertools
 import json
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
+from room_service_stub import RoomServiceStub  # noqa: E402
+from test_join_checks_udp import listed  # noqa: E402
 import session  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 
 KEY, SAVE = "49207", "saved_continue.sav"
+KEY_AGAIN, SAVE_CLIENT_TURN, SAVE_AGAIN = "49211", "saved_client_turn.sav", "saved_again.sav"
 SEED, SEATED = 1, 2      # set_seed right before newbattle_ok; seat 1 = squad index 0, 1
 CLIENT_S, HOST_S, STEP_S, LOAD_S, BUSY_S = 120, 30, 30, 120, 5   # bounds (s); measured: 1.0, 1.4, -, 1.5, 0.05
 TU_WALK, WALK_FAR, WALK_NEAR = 30, 12, 6
@@ -43,9 +60,11 @@ N_REFUSE = "offerRejoinBattle() called while the battle is not paused"
 N_DISK_RESUME = "disk-resume battle_offer sent"
 N_CONTINUE = "[coop] CONTINUE BATTLE offers the loaded Custom Battle"
 DLG_WAIT_PLAYERS, DLG_RESUME_HOLD = 62, 68
-GATE_CELLS, CONTINUE_CELLS = (("coop_shown_at_rest", "coop_hidden_while_busy"),
+LOBBY_LEFT_CELLS = ("on_battle", "own_turn", "mission", "next_save")
+GATE_CELLS, CONTINUE_CELLS = (("coop_shown_at_rest", "coop_hidden_while_busy", "solo_save"),
                               ("host_menu_pending", "lobby_offer", "both_on_battle", "session_active", "units_equal",
                                "turn_mode_kept", "hash_equal", "end_turn_walk"))
+LOBBY_LEFT_ROWS = {"saved_coop_online": True, "saved_coop_lobby_left": False}     # hosted in the online list over UDP?
 stack, bs, es = session.states_stripped, session.battle_state, session.event_state
 
 
@@ -277,6 +296,16 @@ def row_coop_button_gate():
                                  "walk line)")
         return coop_cell(host, ev, "busyCheck", False, f"with pendingStates {ev['pendingAtCheck']} at the check")
 
+    def cell_solo_save(ev):
+        ev["savePops"] = pop_to_battle(host)
+        host.wait_for("the walk's end", lambda: bs(host).get("pendingStates") == 0, timeout=STEP_S)
+        got = [coop_data(save_battle(host, "solo_1.sav"))]
+        host.ok({"cmd": "load_save_menu", "file": "solo_1.sav"})
+        host.wait_for("the loaded battle", lambda: bs(host).get("inBattle") and top(host) == "BattlescapeState",
+                      timeout=LOAD_S, interval=0.3)
+        got.append(coop_data(save_battle(host, "solo_2.sav")))
+        return got == [[], []], f"co-op data in the first / second save {got} (want none)"
+
     try:
         try:
             guarded("coop_button_gate", boot, m)
@@ -285,7 +314,8 @@ def row_coop_button_gate():
         ev["settled"] = {"stack": stack(host), "mapFingerprint": bs(host).get("mapFingerprint")}
         cells = run_cells(GATE_CELLS,
                           {"coop_shown_at_rest": (False, lambda ev: coop_cell(host, ev, "restCheck", True, "at rest")),
-                           "coop_hidden_while_busy": (True, cell_coop_hidden)}, ev)
+                           "coop_hidden_while_busy": (True, cell_coop_hidden),
+                           "solo_save": (False, cell_solo_save)}, ev)
         ev["endPops"] = pop_to_battle(host)
         return report("coop_button_gate", GATE_CELLS, cells, ev)
     finally:
@@ -324,6 +354,17 @@ def seed_pair():
         path = os.path.join(host_dir, "xcom1", SAVE)
         if not wait_until(lambda: os.path.exists(path), 10, 0.2)[0]:
             missed("saved_coop_continue seed", f"save_game wrote no {path} in 10 s", m)
+
+        def client_turn():
+            host.ok({"cmd": "battle_action", "action": "end_turn_button"})
+            host.wait_for("the second player's turn", lambda: (holder(host)[0] == holder(client)[0] == 1) or None, timeout=STEP_S)
+            session.wait_host_idle(host, client, timeout=STEP_S)
+            host.ok({"cmd": "save_game", "file": SAVE_CLIENT_TURN})
+        guarded("saved_coop_continue seed", client_turn, m)
+        rec["clientTurnSave"] = os.path.join(host_dir, "xcom1", SAVE_CLIENT_TURN)
+        rec["kept"] = battle_keys(rec["clientTurnSave"])
+        if rec["kept"][:2] != ["traditional", "1"] or not rec["kept"][2]:
+            missed("saved_coop_continue seed", f"the save on the second player's turn holds {rec['kept']}", m)
         return path, rec
     finally:
         shut(host, client)
@@ -349,12 +390,134 @@ def cell_end_turn_walk(host, client, ev):
             f"{hdetail}; desyncSeen {ds} (want False/False)")
 
 
-def row_saved_coop_continue():
+def battle_keys(path):
+    """[turn mode, player to move, deployment] as the battle in this save holds them (None: no such key)."""
+    text = open(path, encoding="utf-8", errors="replace").read()
+    hits = [re.search(r"^\s*%s:\s*\"?([^\s\"]+)" % key, text, re.M) for key in ("coopTurnMode", "coopActiveSeat", "coopDeployment")]
+    return [h.group(1) if h else None for h in hits]
+
+
+def coop_data(path):
+    """The lines of this save's battle that only a co-op battle writes, in file order."""
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    battle = itertools.takewhile(lambda line: line.startswith(" "), lines[lines.index("battleGame:") + 1:])
+    return [line.strip() for line in battle if re.match(r" +coop[A-Z]\w*:", line)]
+
+
+def save_battle(gc, name):
+    """Saves the game under this name; returns the file's path."""
+    gc.ok({"cmd": "save_game", "file": name})
+    return os.path.join(gc.user_dir, "xcom1", name)
+
+
+def kept(gc):
+    """The same three values as this machine holds them now."""
+    e = es(gc)
+    return [e.get("turnMode"), str(e.get("coopActiveSeat")), bs(gc).get("deployment")]
+
+
+def row_lobby_left(row, save, seed, online):
+    """The second player joins the lobby of the loaded battle, leaves it and joins again; then CONTINUE BATTLE."""
+    hdir = make_user_dir(row + "_host", saves=[save], options={"CoopTurnMode": "parallel"})
+    service = RoomServiceStub(log_path=os.path.join(hdir, "stub_events.jsonl")).start() if online else None
+    if service:
+        os.environ["OXC_RENDEZVOUS_CONFIG"] = service.write_config(os.path.join(hdir, "stub.json"))   # before any spawn
+    host, client = GameClient("host", 0, hdir), GameClient("client", 0, make_user_dir(row + "_client"))
+    want = seed["kept"]
+    m, ev, rooms = (host, client), {"saved": want, "host": {}}, []
+    order = (("saved_again",) if online else ()) + LOBBY_LEFT_CELLS
+
+    def enter():
+        if online:
+            room = service.wait_room("HostPlayer", after=rooms, timeout=30)
+            rooms.append(room)
+            if not room or not listed(client, room, 20.0):
+                raise AssertionError(f"the host's room {room} is not on the list")
+            client.ok({"cmd": "server_list_join", "room": room, "player": "ClientPlayer"})
+        else:
+            client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY_AGAIN, "player": "ClientPlayer"})
+        for gc in m:
+            gc.wait_for(f"{gc.name} join popup", lambda gc=gc: session.has_state(gc, "Profile"), timeout=60)
+            gc.ok({"cmd": "profile_ok"})
+        host.wait_for("CONTINUE BATTLE", lambda: (host.cmd({"cmd": "lobby_state"}).get("buttonText") == "CONTINUE BATTLE"
+                                                  and top(client) == "LobbyMenu") or None, timeout=STEP_S)
+
+    def lobby():
+        ev["host"]["loaded"] = kept(host)
+        host.ok({"cmd": "open_pause_coop"})
+        host.wait_for("HostMenu", lambda: session.has_state(host, "HostMenu"), timeout=STEP_S)
+        host.ok({"cmd": "host_menu_host", "visibility": 2 if online else 0, "server": "SavedBattle", "port": KEY_AGAIN,
+                 "player": "HostPlayer", "password": ""})
+        host.wait_for("host lobby", lambda: session.has_state(host, "LobbyMenu"), timeout=60)
+        ev["host"]["hosted"] = kept(host)
+        SK.skirmish_client_at_browser(client)
+        enter()
+        ev["host"]["joined"] = kept(host)
+        session.click_widget_ready(client, "DISCONNECT")
+        client.wait_for("client back on the server list", lambda: top(client) == "ServerList", timeout=STEP_S)
+        host.wait_for("the host sees the player leave", lambda: (
+            top(host) == "LobbyMenu" and not host.cmd({"cmd": "lobby_state"}).get("startEligible")) or None, timeout=60)
+        ev["host"]["left"] = kept(host)
+        enter()
+        ev["host"]["joined again"] = kept(host)
+
+    def cell_saved_again(ev):
+        first, second = coop_data(save), coop_data(seed["savedAgain"])
+        lost, new = [x[:60] for x in first if x not in second], [x[:60] for x in second if x not in first]
+        return bool(first) and first == second, (f"co-op data of the battle: {len(first)} lines loaded, {len(second)} saved "
+                                                 f"again; lost {lost}, new {new} (want the same lines)")
+
+    def cell_own_turn(ev):
+        got = ev["kept"] = [kept(host), kept(client)]
+        off = [bs(gc).get("coopOffBatonGray") for gc in m]
+        return ([g[:2] for g in got] == [want[:2]] * 2 and off == [True, False],
+                f"[turn mode, player to move] host/client {[g[:2] for g in got]} (want {want[:2]} on both); waits for the "
+                f"other player's turn {off} (want host True, client False)")
+
+    def cell_mission(ev):
+        got = [g[2] for g in ev["kept"]]
+        return got == [want[2]] * 2, f"deployment host/client {got} (want {want[2]} on both)"
+
+    def cell_next_save(ev):
+        session.wait_host_idle(host, client, timeout=STEP_S)
+        host.ok({"cmd": "save_game", "file": "next.sav"})
+        got = battle_keys(os.path.join(hdir, "xcom1", "next.sav"))
+        return got == want, f"the next save holds {got} (want {want})"
+
+    try:
+        try:
+            load_saved(host, client, os.path.basename(save), row)
+            if online:
+                seed["savedAgain"] = guarded(row, lambda: save_battle(host, SAVE_AGAIN), m)
+            guarded(row, lobby, m)
+        except Miss:
+            return boot_failed(row, order, row, ev)
+        steps = {"saved_again": (False, cell_saved_again),
+                 "on_battle": (True, lambda ev: continue_battle(host, client, ev, "the client never got the saved battle")),
+                 "own_turn": (False, cell_own_turn), "mission": (False, cell_mission), "next_save": (False, cell_next_save)}
+        return report(row, order, run_cells(order, steps, ev), ev)
+    finally:
+        shut(host, client)
+        if service:
+            service.stop()
+            os.environ.pop("OXC_RENDEZVOUS_CONFIG", None)
+
+
+def rows_saved_coop():
     try:
         save, seed = seed_pair()
     except Miss:
-        return boot_failed("saved_coop_continue", CONTINUE_CELLS, "saved_coop_continue seed",
-                           {"boot": "seed pair miss"})
+        return (boot_failed("saved_coop_continue", CONTINUE_CELLS, "saved_coop_continue seed", {"boot": "seed pair miss"})
+                + sum(boot_failed(row, LOBBY_LEFT_CELLS, "saved_coop_continue seed", {}) for row in LOBBY_LEFT_ROWS))
+    fails = row_saved_coop_continue(save, seed)
+    file = seed["clientTurnSave"]
+    for row, online in LOBBY_LEFT_ROWS.items():
+        fails += row_lobby_left(row, file, seed, online)
+        file = seed.get("savedAgain", file)     # the next row goes on from the second save
+    return fails
+
+
+def row_saved_coop_continue(save, seed):
     host = GameClient("host", 0,
                       make_user_dir("saved_continue_resume_host", saves=[save], options={"CoopTurnMode": "parallel"}))
     client = GameClient("client", 0, make_user_dir("saved_continue_resume_client"))
@@ -427,7 +590,7 @@ def row_saved_coop_continue():
 
 def main():
     t0 = time.time()
-    fails = row_coop_button_gate() + row_saved_coop_continue()
+    fails = row_coop_button_gate() + rows_saved_coop()
     print("ALL ROWS PASS" if not fails else f"FAILED: {fails} cell(s)", flush=True)
     print(f"test_skirmish_saved_battle_join: {'PASS' if not fails else 'FAIL'} in {time.time() - t0:.1f}s", flush=True)
     sys.exit(0 if not fails else 2)
