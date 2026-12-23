@@ -10805,6 +10805,20 @@ std::string desyncTimeString()
 	return std::string(buf);
 }
 
+// The path of a new report in the folder `dir`: dir + name, or with "_2", "_3" ... before the extension when a report of that
+// name is there. Two reports of one second would share a file otherwise. The underscore keeps them in the order they were
+// written when the folder is sorted by name: "-" sorts before the dot, "_" after it.
+std::string newReportPath(const std::string& dir, const std::string& name)
+{
+	const size_t dot = name.find_last_of('.');
+	const std::string stem = name.substr(0, dot);
+	const std::string ext = dot == std::string::npos ? std::string() : name.substr(dot);
+	std::string path = dir + name;
+	for (int n = 2; CrossPlatform::fileExists(path); ++n)
+		path = dir + stem + "_" + std::to_string(n) + ext;
+	return path;
+}
+
 const char* desyncPlatform()
 {
 #ifdef _WIN64
@@ -11363,7 +11377,7 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 			Log(LOG_ERROR) << "[coop-hash] desync bundle: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "desync-" + desyncTimeString() + ".zip";
+		const std::string path = newReportPath(dir, "desync-" + desyncTimeString() + ".zip");
 
 		Json::Value info(Json::objectValue);
 		addReportContext(info, "desync");
@@ -11424,7 +11438,7 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text)
 			Log(LOG_ERROR) << "[coop-hash] desync text: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "desync-" + desyncTimeString() + "-" + suffix;
+		const std::string path = newReportPath(dir, "desync-" + desyncTimeString() + "-" + suffix);
 		if (!CrossPlatform::writeFile(path, text))
 		{
 			Log(LOG_ERROR) << "[coop-hash] desync text: failed to write " << path;
@@ -11500,7 +11514,7 @@ std::string writeFeedbackBundle(const char* kind, const std::string& description
 		const std::string dir = Options::getUserFolder() + "feedback-reports/";
 		if (!CrossPlatform::folderExists(dir))
 			CrossPlatform::createFolder(dir);
-		const std::string file = kindName + "-" + desyncTimeString() + ".zip";
+		const std::string file = newReportPath(dir, kindName + "-" + desyncTimeString() + ".zip").substr(dir.size());
 		if (CrossPlatform::writeFile(dir + file, zip))
 		{
 			const std::string prefix = kindName + "-";
@@ -11944,7 +11958,7 @@ bool emitCrashBundle(Game* game, std::vector<std::pair<std::string, std::string>
 		return false;
 	}
 	const std::string tsF = tsFile.empty() ? crashTimeString("%Y%m%d-%H%M%S") : tsFile;
-	const std::string path = dir + "crash-" + tsF + ".zip";
+	const std::string path = newReportPath(dir, "crash-" + tsF + ".zip");
 	bool written = writeZipArchive(path, members);
 	if (written && fileBytes(path) > CoopReport::MAX_REPORT_BYTES && leaveOutCrashDump(members))
 	{
@@ -12043,7 +12057,7 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 			Log(LOG_ERROR) << "[SHARED] campaign desync report: cannot create " << dir;
 			return std::string();
 		}
-		const std::string path = dir + "campaign-desync-" + desyncTimeString() + ".zip";
+		const std::string path = newReportPath(dir, "campaign-desync-" + desyncTimeString() + ".zip");
 
 		Json::Value info(Json::objectValue);
 		addReportContext(info, "desync");
