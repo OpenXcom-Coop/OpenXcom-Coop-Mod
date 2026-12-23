@@ -929,6 +929,7 @@ void DebriefingState::btnOkClick(Action *)
 				const bool alienHost = _game->getSavedGame()->pvpOneWorldAlienHere();
 				const std::string eventOwner = alienHost && _eventOwnerPlayerName.empty()
 					? connectionTCP::seatName(1) : _eventOwnerPlayerName;
+				const Json::Value eventFxMark = SharedEcon::eventMark(_game); // coop: the world before the event's reward
 				GeoscapeEventState* eventState = new GeoscapeEventState(
 					*_eventToSpawn, eventOwner);
 				const std::string eventResearch = eventState->getResearchName();
@@ -939,6 +940,7 @@ void DebriefingState::btnOkClick(Action *)
 					_game->pushState(eventState);
 				else
 					delete eventState;
+				SharedEcon::hostResearchGrant(_game, eventFxMark, "event", true); // coop: PvP has one research list
 				SeparateEcon::hostGeoscapeEvent(_game, _eventToSpawn->getName(),
 					eventResearch, eventBonus, eventOwner, &eventDisplay);
 			}

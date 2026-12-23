@@ -6945,11 +6945,19 @@ bool sharedHost(Game* game)
 		&& game->getCoopMod()->getServerOwner();
 }
 
-// The SHARED host only: research_fx, prod_fx, geo_event and research_grant. A Separate replica takes the same
+// The SHARED host only: research_fx, prod_fx and geo_event. A Separate replica takes the same
 // results from its own commands (research_effects, prod_done, the replicated event window).
 bool sharedCampaignHost(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
+}
+
+// The host of a campaign with one research list: SHARED, or PvP on one world. It sends research_grant.
+bool oneResearchListHost(Game* game)
+{
+	return sharedCampaignHost(game)
+		|| (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign() && game->getCoopMod()->getServerOwner()
+			&& CoopSide::pvpOneWorld(game->getSavedGame()));
 }
 
 }
@@ -8104,7 +8112,7 @@ Json::Value geoChanged(const Json::Value& was, const Json::Value& now)
 
 Json::Value eventMark(Game* game)
 {
-	if (!sharedCampaignHost(game) || !game->getSavedGame() || game->getSavedGame()->getBases()->empty())
+	if (!oneResearchListHost(game) || !game->getSavedGame() || game->getSavedGame()->getBases()->empty())
 		return Json::Value(Json::nullValue);
 	SavedGame* save = game->getSavedGame();
 	Base* hq = save->getBases()->front();
@@ -8240,18 +8248,15 @@ bool xcomClientHoldsWorld(Game* game)
 	return connectionTCP::session.resumeAck && game->getSavedGame()->getMonthsPassed() > 0;
 }
 
-/// That host: sends the waiting articles to the X-COM player. Articles only: its replica takes the granted research
-/// with the host's world.
-void sendXcomArticles(Game* game)
+/// That host: takes the articles that wait for the X-COM player, to send them now.
+Json::Value takeXcomArticles()
 {
-	if (g_xcomArticles.empty()) return;
-	Json::Value p(Json::objectValue), articles(Json::arrayValue);
+	Json::Value articles(Json::arrayValue);
 	for (const auto& a : g_xcomArticles) articles.append(a);
 	g_xcomArticles.clear();
-	p["source"] = "arc";
-	p["articles"] = articles;
-	Log(LOG_INFO) << "[SHARED] research_grant: " << articles.size() << " arc article(s) sent to the X-COM player";
-	submitLocalCmd(game, "research_grant", -1, p); // the articles belong to no base
+	if (!articles.empty())
+		Log(LOG_INFO) << "[SHARED] research_grant: " << articles.size() << " arc article(s) sent to the X-COM player";
+	return articles;
 }
 }
 void noteGrantArticle(Game* game, const RuleResearch* research)
@@ -8261,31 +8266,28 @@ void noteGrantArticle(Game* game, const RuleResearch* research)
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
 {
+	Json::Value articles(Json::arrayValue);
 	if (alienHostRelaysArticles(game))
 	{
-		// The host that plays the aliens sends no research: the X-COM player's replica takes it with this world. The
-		// noted articles go to that player once it holds this world.
+		// The host that plays the aliens: the noted articles are the X-COM player's. They go with the research below, or
+		// wait until that player holds this world. The research never waits: a world streamed later carries it.
 		g_xcomArticles.insert(g_xcomArticles.end(), g_grantArticles.begin(), g_grantArticles.end());
-		g_grantArticles.clear();
-		if (g_xcomArticles.empty()) return;
-		if (xcomClientHoldsWorld(game))
-			sendXcomArticles(game);
-		else
+		if (!mark.isNull() && xcomClientHoldsWorld(game))
+			articles = takeXcomArticles();
+		else if (!g_xcomArticles.empty())
 			Log(LOG_INFO) << "[SHARED] research_grant: " << g_xcomArticles.size()
 				<< " arc article(s) wait for the X-COM player's world (month " << game->getSavedGame()->getMonthsPassed()
 				<< ", world acknowledged " << connectionTCP::session.resumeAck << ")";
-		return;
 	}
-	if (mark.isNull() || !sharedCampaignHost(game))
-	{
-		g_grantArticles.clear();
-		return;
-	}
+	else
+		for (const auto& a : g_grantArticles) articles.append(a);
+	g_grantArticles.clear();
+	if (mark.isNull() || !oneResearchListHost(game)) return;
 	SavedGame* save = game->getSavedGame();
 	Mod* mod = game->getMod();
 	const Json::Value now = eventMark(game);
 	Json::Value p(Json::objectValue), research(Json::objectValue), added(Json::arrayValue), removed(Json::arrayValue),
-		diary(Json::arrayValue), projects(Json::arrayValue), articles(Json::arrayValue);
+		diary(Json::arrayValue), projects(Json::arrayValue);
 	std::set<std::string> before, after;
 	for (const auto& n : mark["discovered"]) before.insert(n.asString());
 	for (const auto& n : now["discovered"]) after.insert(n.asString());
@@ -8312,8 +8314,6 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 		pr["base"] = (int)b; pr["names"] = now["projects"][b];
 		projects.append(pr);
 	}
-	for (const auto& a : g_grantArticles) articles.append(a);
-	g_grantArticles.clear();
 	research["added"] = added; research["removed"] = removed; research["diary"] = diary; research["projects"] = projects;
 	research["status"] = geoChanged(mark["status"], now["status"]);
 	const Json::Value ids = geoChanged(mark["ids"], now["ids"]);
@@ -8326,13 +8326,16 @@ void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, 
 	if (scoreChanged) p["score"] = now["score"];
 	p["ids"] = ids;
 	p["articles"] = articles;
-	submitLocalCmd(game, "research_grant", 0, p);
+	submitLocalCmd(game, "research_grant", sharedCampaignHost(game) ? 0 : -1, p); // PvP: no base, the first one can be the X-COM client's
 }
 
 void sendHeldXcomArticles(Game* game)
 {
-	if (alienHostRelaysArticles(game))
-		sendXcomArticles(game);
+	if (!alienHostRelaysArticles(game) || g_xcomArticles.empty()) return;
+	Json::Value p(Json::objectValue); // articles only: that player's machine has just loaded this world with the research
+	p["source"] = "arc";
+	p["articles"] = takeXcomArticles();
+	submitLocalCmd(game, "research_grant", -1, p);
 }
 
 // ---- prod_fx - the host side --------------------------------------------------------------

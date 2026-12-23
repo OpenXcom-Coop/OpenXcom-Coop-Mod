@@ -1952,7 +1952,8 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	msg["researchName"] = resolvedResearchName;
 	msg["bonusResearchName"] = bonusResearchName;
 	Json::Value discovered(Json::arrayValue);
-	if (game->getCoopMod()->_enable_research_sync)
+	// PvP: the event's research travels by research_grant instead.
+	if (game->getCoopMod()->_enable_research_sync && game->getCoopMod()->isSeparateEconomy())
 		for (const RuleResearch* rule : game->getSavedGame()->getDiscoveredResearch())
 			if (rule) discovered.append(rule->getName());
 	msg["discoveredResearch"] = discovered;

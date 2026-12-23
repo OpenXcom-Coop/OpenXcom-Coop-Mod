@@ -733,7 +733,8 @@ Json::Value craftStatusText(Game* game, const Craft* craft);
 std::string textRender(Game* game, const Json::Value& node);
 /// HOST, before a GeoscapeEventState is built - a snapshot of every world part its eventLogic
 /// may touch (hq transfers / crafts, stores, craft items, research, diary, score, region activity, id counters).
-/// Json::nullValue unless this machine is the SHARED host and has a base.
+/// Json::nullValue unless this machine is the host of a campaign with one research list (SHARED, or PvP on one world)
+/// and has a base.
 Json::Value eventMark(Game* game);
 /// HOST, right after @a eventState (the window of @a rule) was built from @a mark - diffs the
 /// world against the mark and sends the host-origin `geo_event` command: the exact result (absolute) plus the
@@ -743,10 +744,10 @@ void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, St
 /// for it (the lookup, else the topic) for the next research_grant. No-op unless this machine is the SHARED host or
 /// the host of a PvP campaign on one world where the host plays the aliens.
 void noteGrantArticle(Game* game, const RuleResearch* research);
-/// HOST, after a research grant outside the lab (mission-site despawn, arc scripts) that started at @a mark (eventMark):
+/// HOST, after a research grant outside the lab (mission-site despawn, arc scripts, in PvP a geoscape event) that started at @a mark (eventMark):
 /// sends research_grant (research, diary, statuses, popped, lab lists, id counters, noted articles; score if @a withScore). No-op on a null mark or no change.
-/// The host of a PvP campaign on one world where the host plays the aliens sends only the noted articles, to the X-COM
-/// player once it holds the host's world (at once, else sendHeldXcomArticles).
+/// SHARED and PvP on one world. Where the host plays the aliens the noted articles are the X-COM player's: they go along
+/// once it holds the host's world (at once, else sendHeldXcomArticles).
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore);
 /// HOST, when the client's load of a streamed world closes: sends the arc articles that wait for the X-COM player of a
 /// PvP campaign on one world where the host plays the aliens. No-op anywhere else or when none waits.

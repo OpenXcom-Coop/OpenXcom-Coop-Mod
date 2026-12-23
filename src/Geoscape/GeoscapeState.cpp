@@ -3513,8 +3513,11 @@ bool GeoscapeState::processMissionSite(MissionSite *site)
 			if (eventShown)
 				popup(eventState);
 			if (_game->getCoopMod()->isSeparateCampaign())
+			{
+				SharedEcon::hostResearchGrant(_game, eventFxMark, "event", true); // coop: PvP has one research list
 				SeparateEcon::hostGeoscapeEvent(_game, eventRules->getName(),
 					eventResearch, eventBonus, eventOwner, &eventDisplay);
+			}
 			else
 				SharedEcon::hostGeoEvent(_game, *eventRules, eventFxMark, eventState); // the reward's result rides geo_event
 			if (!eventShown)
@@ -3871,8 +3874,11 @@ void GeoscapeState::fireGeoscapeEvent(GeoscapeEvent* ge)
 		if (eventShown)
 			popup(eventState);
 		if (_game->getCoopMod()->isSeparateCampaign())
+		{
+			SharedEcon::hostResearchGrant(_game, eventFxMark, "event", true); // coop: PvP has one research list
 			SeparateEcon::hostGeoscapeEvent(_game, ge->getRules().getName(),
 				eventResearch, eventBonus, eventOwner, &eventDisplay);
+		}
 		else
 			SharedEcon::hostGeoEvent(_game, ge->getRules(), eventFxMark, eventState); // the reward's result rides geo_event
 		if (!eventShown)

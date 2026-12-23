@@ -350,6 +350,7 @@ bring-up.
 | `test_pvp_host_aliens_geoscape.py` | the host plays the aliens: X-COM's actions, notices, radar, dogfight and save on the host's Geoscape |
 | `test_pvp_host_aliens_month.py` | the host plays the aliens: autosaves, an event and the month end with one wallet |
 | `test_pvp_host_aliens_notices.py` | the host plays the aliens: X-COM's notice of a found alien base reaches the X-COM player only |
+| `test_pvp_host_results.py` | in both layouts research from a despawned site, an event and a story arc is on the other machine at once, without a repair; only the X-COM player gets the arc's article |
 | `test_pvp_host_aliens_landing.py` | the host plays the aliens: the X-COM player's landings and final mission |
 | `test_pvp_battle_target.py` | the host plays the aliens: a battle keeps its mission site as its target |
 | `test_pvp_host_aliens_battle_end.py` | the host plays the aliens: craft deployment, pre-battle screens, debriefing and storage screen |
