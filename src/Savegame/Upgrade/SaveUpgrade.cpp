@@ -1006,6 +1006,7 @@ std::vector<InputRequest> UpgradeRunner::requiredInputs()
 	SaveSet probe;
 	probe.schema = d.schema;
 	probe.variant = d.variant;
+	probe.gamemode = d.gamemode;
 	for (const SchemaStep* step : buildChain(d.schema, d.target))
 	{
 		std::vector<InputRequest> si = step->requiredInputs(probe);
@@ -1104,6 +1105,11 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 		for (const SchemaStep* step : chain)
 			step->apply(set, in);
 		res.reportLines.insert(res.reportLines.end(), set.report.begin(), set.report.end());
+		{
+			ryml::ConstNodeRef roster = set.host.header().find_child("coopPlayers");
+			if (!roster.invalid() && roster.is_seq() && roster.num_children() > 1 && roster.child(1).has_val())
+				res.clientName = std::string(roster.child(1).val().str, roster.child(1).val().len);
+		}
 
 		// 3. Distinguish the new save in the load list, then emit + post-flight verify.
 		{

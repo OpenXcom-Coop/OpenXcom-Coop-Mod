@@ -108,6 +108,14 @@ CraftEquipmentSaveState::CraftEquipmentSaveState(CraftEquipmentState *parent) : 
 }
 
 /**
+ * coop: this window works on the craft of the equipment screen under it, so it closes with that screen.
+ */
+bool CraftEquipmentSaveState::coopHoldsGoneBase() const
+{
+	return static_cast<const State*>(_parent)->coopHoldsGoneBase();
+}
+
+/**
 *
 */
 CraftEquipmentSaveState::~CraftEquipmentSaveState()

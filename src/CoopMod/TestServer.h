@@ -91,6 +91,7 @@ private:
 	bool executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// The month-zero probe (month_zero_runs). executeAlienScreens17 tries it first.
 	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	bool executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
@@ -110,8 +111,12 @@ private:
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Top screen hooks (top_lists, set_text_edit). executeIntrospect13 tries them after the scripted battle values hook.
+	bool executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
+	bool executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

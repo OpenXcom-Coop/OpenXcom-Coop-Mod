@@ -27,6 +27,13 @@ Covers:
   its save embeds no player world and names the host on every base. Solo and
   SHARED saves stay at schema 2 so the previous release can still open them.
   Every one of those saves loads back on this build with no upgrade dialog.
+- every soldier a player owns gets that player as its owner: the fallen ones and
+  the ones on their way to a base too, in a Separate and in a PvP campaign. A
+  fallen battle copy of the other player's soldier is never the host's
+- a PvP save made by the oldest format upgrades without the other player's file
+  (skip) when the host plays X-COM; the other player's name is still needed.
+  When the host plays the aliens the other player's world is the campaign, so
+  it stays required
 - a PvP save that embeds the other player's world (two worlds) is upgraded to
   one world at schema 4: the alien player's world is dropped.
 
@@ -211,6 +218,116 @@ def mode_rows():
         check_mode_stamp(mode, path, fails)
     for mode, path in saves.items():
         check_mode_loads(mode, path, fails)
+    return fails
+
+
+def edit_docs(path, change):
+    """Rewrite the save at `path` after change(header, body)."""
+    header, body = two_docs(path)
+    change(header, body)
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump_all([header, body], f, sort_keys=False)
+
+
+def old_soldier(sid, name, **extra):
+    """A soldier as the oldest format writes it: no owner."""
+    s = {"type": "STR_SOLDIER", "id": sid, "name": name, "coopbase": -1, "coop": 0,
+         "coopcraft": -1, "coopcrafttype": "", "coopname": name, "ownerplayerid": 999}
+    s.update(extra)
+    return s
+
+
+def owners_of(body):
+    """{(place, name): [owner, ...]} of the soldiers on their way and the fallen ones."""
+    out = {}
+    for base in body["bases"]:
+        for t in base.get("transfers") or []:
+            if t.get("soldier"):
+                key = (base["name"], t["soldier"]["name"])
+                out.setdefault(key, []).append(t["soldier"].get("ownerplayerid"))
+    for s in body.get("deadSoldiers") or []:
+        out.setdefault(("memorial", s["name"]), []).append(s.get("ownerplayerid"))
+    return out
+
+
+def soldier_owner_rows(gc, xcom1, reset_fixtures, outp):
+    """Soldiers in transit and fallen soldiers of a schema-1 pair. Returns the failed row lines."""
+    fails = []
+
+    def check(row, got, want):
+        if got == want:
+            print(f"PASS soldier owners {row}: {got}")
+        else:
+            fails.append(f"soldier owners {row}: {got}, want {want}")
+            print("FAIL " + fails[-1])
+
+    def host_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "Hire")}]
+        # Zed and Yan are the other player's soldiers who fell in a battle the
+        # host's craft fought. Only Zed is in that player's own memorial.
+        body["deadSoldiers"] = [old_soldier(21, "Fallen"), old_soldier(22, "Zed", coop=1),
+                                old_soldier(23, "Yan", coop=1)]
+
+    def client_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "ClientHire")}]
+        body["deadSoldiers"] = [old_soldier(22, "Zed")]
+
+    reset_fixtures()
+    edit_docs(os.path.join(xcom1, "dual_host.sav"), host_world)
+    edit_docs(os.path.join(xcom1, "dual_client.sav"), client_world)
+    r = gc.ok({"cmd": "upgrade_run", "host": "dual_host.sav", "client": "dual_client.sav",
+               "clientName": "Carol", "hostName": "HostGuy"})
+    assert r["success"] is True, f"upgrade failed: {r}"
+    check("separate", owners_of(two_docs(outp("dual_host.sav"))[1]),
+          {("HostBase", "Hire"): [0], ("ClientBase", "ClientHire"): [1],
+           ("memorial", "Fallen"): [0], ("memorial", "Yan"): [1], ("memorial", "Zed"): [1]})
+
+    def pvp_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "Hire")}]
+        body["deadSoldiers"] = [old_soldier(21, "Fallen")]
+    reset_fixtures()
+    edit_docs(os.path.join(xcom1, "pvp_embed_host.sav"), pvp_world)
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_embed_host.sav"})
+    assert r["success"] is True, f"PvP upgrade failed: {r}"
+    check("pvp", owners_of(two_docs(outp("pvp_embed_host.sav"))[1]),
+          {("HostBase", "Hire"): [0], ("memorial", "Fallen"): [0]})
+    return fails
+
+
+def pvp_skip_rows(gc, xcom1, reset_fixtures, outp):
+    """A schema-1 PvP save upgraded without the other player's file. Returns the failed row lines."""
+    fails = []
+
+    def check(row, ok, detail):
+        print(("PASS " if ok else "FAIL ") + f"pvp skip {row}: {detail}")
+        if not ok:
+            fails.append(f"pvp skip {row}")
+
+    reset_fixtures()
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True,
+               "hostName": "HostGuy", "clientName": "Carol"})
+    check("runs", r["success"] is True, f"success {r['success']}, errors {r.get('errors')}")
+    if r["success"]:
+        header, body = two_docs(outp("pvp_dual_host.sav"))
+        check("roster", header.get("coopPlayers") == ["HostGuy", "Carol"], f"{header.get('coopPlayers')}")
+        owners = [(b["name"], b.get("ownerplayername")) for b in body["bases"]]
+        check("world", (header.get("saveSchema"), owners) == (MODE_SCHEMA["pvp"], [("HostBase", "HostGuy")]),
+              f"schema {header.get('saveSchema')}, bases {owners}")
+
+    reset_fixtures()
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True, "hostName": "HostGuy"})
+    check("needs the name", r["errors"] == ["A client player name is required."], f"errors {r['errors']}")
+
+    # The host plays the aliens: the other player's world is the campaign.
+    reset_fixtures()
+
+    def alien_host(_header, body):
+        body["coop_gamemode"] = 3
+    edit_docs(os.path.join(xcom1, "pvp_dual_host.sav"), alien_host)
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True,
+               "hostName": "HostGuy", "clientName": "Carol"})
+    check("alien host refused", r["success"] is False and any("X-COM player's world" in e for e in r["errors"]),
+          f"success {r['success']}, errors {r['errors']}")
     return fails
 
 
@@ -563,6 +680,10 @@ def main():
         assert carol[0].get("ownerplayerid", 999) == 999, "kept mirror must not be tagged owner 0"
         print("PASS mid-battle mirror: kept (coop=1, owner 999), not dropped, not laundered")
 
+        # ---- 6d. owners of soldiers in transit and fallen soldiers, PvP skip --
+        late_fails = soldier_owner_rows(gc, xcom1, reset_fixtures, outp)
+        late_fails += pvp_skip_rows(gc, xcom1, reset_fixtures, outp)
+
         # ---- 7. F6: SavedGame::load defensive schema throw -------------------
         # A legacy save handed straight to SavedGame::load (bypassing the gate) must
         # throw the clear "older version" refusal - the safety net for a legacy save
@@ -577,6 +698,9 @@ def main():
 
     if mode_fails:
         print("FAIL save version per game mode: " + "; ".join(mode_fails))
+        sys.exit(1)
+    if late_fails:
+        print("FAIL test_save_upgrade: " + "; ".join(late_fails))
         sys.exit(1)
     print("ALL PASS test_save_upgrade")
 

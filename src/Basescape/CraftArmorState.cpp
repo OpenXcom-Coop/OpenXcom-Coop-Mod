@@ -55,6 +55,8 @@ namespace OpenXcom
  */
 CraftArmorState::CraftArmorState(Base *base, size_t craft) : _base(base), _craft(craft), _savedScrollPosition(0), _origSoldierOrder(*_base->getSoldiers()), _dynGetter(NULL)
 {
+	_coopCraft = _base->getCrafts()->at(_craft)->getUniqueId();
+
 	// Create objects
 	_window = new Window(this, 320, 200, 0, 0);
 	_btnOk = new TextButton(148, 16, 164, 176);

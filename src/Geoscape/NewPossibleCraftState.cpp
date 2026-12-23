@@ -27,6 +27,7 @@
 #include "../Mod/RuleCraft.h"
 #include "../Basescape/PurchaseState.h"
 #include "../Engine/Options.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -35,7 +36,7 @@ namespace OpenXcom
  * @param base Pointer to the base to get info from.
  * @param possibilities List of newly possible craft to buy/rent
  */
-NewPossibleCraftState::NewPossibleCraftState(Base * base, const std::vector<RuleCraft *> & possibilities) : _base(base)
+NewPossibleCraftState::NewPossibleCraftState(Base * base, const std::vector<RuleCraft *> & possibilities) : _base(SeparateEcon::noticeBase(_game, base))
 {
 	_screen = false;
 
@@ -68,6 +69,8 @@ NewPossibleCraftState::NewPossibleCraftState(Base * base, const std::vector<Rule
 	_btnPurchase->setText(tr("STR_PURCHASE_HIRE_PERSONNEL"));
 	_btnPurchase->onMouseClick((ActionHandler)&NewPossibleCraftState::btnPurchaseClick);
 	_btnPurchase->onKeyboardPress((ActionHandler)&NewPossibleCraftState::btnPurchaseClick, Options::keyOk);
+	_btnPurchase->setVisible(_base != 0); // coop: a player without a base has nothing to open
+
 	_txtTitle->setBig();
 	_txtTitle->setAlign(ALIGN_CENTER);
 	_txtTitle->setText(tr("STR_WE_CAN_NOW_RENT"));

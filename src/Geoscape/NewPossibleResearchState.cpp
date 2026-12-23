@@ -29,6 +29,7 @@
 #include "../Basescape/ResearchState.h"
 #include "../Savegame/SavedGame.h"
 #include "../Engine/Options.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -38,7 +39,7 @@ namespace OpenXcom
  * @param base Pointer to the base to get info from.
  * @param possibilities List of newly possible ResearchProject
  */
-NewPossibleResearchState::NewPossibleResearchState(Base * base, const std::vector<RuleResearch *> & possibilities) : _base(base)
+NewPossibleResearchState::NewPossibleResearchState(Base * base, const std::vector<RuleResearch *> & possibilities) : _base(SeparateEcon::noticeBase(_game, base))
 {
 	_screen = false;
 
@@ -69,6 +70,8 @@ NewPossibleResearchState::NewPossibleResearchState(Base * base, const std::vecto
 	_btnResearch->setText(tr("STR_ALLOCATE_RESEARCH"));
 	_btnResearch->onMouseClick((ActionHandler)&NewPossibleResearchState::btnResearchClick);
 	_btnResearch->onKeyboardPress((ActionHandler)&NewPossibleResearchState::btnResearchClick, Options::keyOk);
+	_btnResearch->setVisible(_base != 0); // coop: a player without a base has nothing to open
+
 	_txtTitle->setBig();
 	_txtTitle->setAlign(ALIGN_CENTER);
 
