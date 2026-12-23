@@ -73,7 +73,10 @@ def lan_row(name, visibility, password, host, client, stub):
     asked = len(stub.events("rooms/list"))
     client.wait_for("a list", lambda: len(stub.events("rooms/list")) > asked or client.ok({"cmd": "server_list_refresh"}) and None,
                     timeout=20, interval=0.5)
-    time.sleep(0.3)
+    # The browser shows what it found when its local search ends, 505 to 530 ms after the refresh. 5 s is about ten times that.
+    end = time.time() + 5
+    while time.time() < end and not (any(r["id"] == room for r in rows(client)) and stub.events("rooms/list")[-1]["answer"]):
+        time.sleep(0.05)
     given = [r["roomId"] for r in stub.events("rooms/list")[-1]["answer"]["rooms"]]
     fails, record = [], {"room": room, "found": [r["id"] for r in rows(client)], "listedByService": given}
     if (visibility == 2) != (room in given) or room not in record["found"]:
