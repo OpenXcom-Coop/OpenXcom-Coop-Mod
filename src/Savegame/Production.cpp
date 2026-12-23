@@ -374,7 +374,7 @@ void Production::startItem(Base * b, SavedGame * g, const Mod *m) const
 		// Find suitable craft
 		for (auto* c : *b->getCrafts())
 		{
-			if (c->getRules() == i.first)
+			if (c->getRules() == i.first && c->getStatus() != "STR_OUT") // as Base::getCraftCountForProduction counts them
 			{
 				Craft *craft = c;
 				b->removeCraft(craft, true);

@@ -43,6 +43,8 @@ namespace OpenXcom
  */
 CraftPilotSelectState::CraftPilotSelectState(Base *base, size_t craft) : _base(base), _craft(craft)
 {
+	_coopCraft = _base->getCrafts()->at(_craft)->getUniqueId();
+
 	_screen = false;
 
 	// Create objects

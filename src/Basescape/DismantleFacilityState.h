@@ -37,9 +37,10 @@ class DismantleFacilityState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopFacilityGone(_base, _fac, _facRule); } // coop
 	BaseView *_view;
 	BaseFacility *_fac;
+	const RuleBaseFacility *_facRule; // coop: what _fac was when this window opened
 
 	TextButton *_btnOk, *_btnCancel;
 	Window *_window;
