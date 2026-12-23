@@ -41,7 +41,7 @@ W, POLL, HOLD, W_ACK, SETTLE = 10.0, 0.25, 2.0, 30.0, 0.3
 GEO, BS, INV, CES, CS = "GeoscapeState", "BattlescapeState", "InventoryState", "CraftEquipmentState", "CoopState"
 RELEASE = "[coop] restream adopted; the host wait dialog owns the release"
 REFUSED = "offerResumedBattle() called outside a disk resume"
-KEYS = ("restream adopted", "offerResumedBattle", "F3 battle resume", "[coop-session]", "streaming authoritative")
+KEYS = ("restream adopted", "offerResumedBattle", "[coop-session]", "streaming authoritative")
 BASELINE = ("without the fix: 4 of 4 runs no resumeAck at W_ACK, REFUSED in HL, client2 on 68 "
             "(traced: resumeBattlePending=1 with preview=1 / baseInv=1)")
 q, stack, short, wait_until = pr.q, pr.stack, pr.short, pr.wait_until

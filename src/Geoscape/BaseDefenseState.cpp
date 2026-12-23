@@ -34,6 +34,8 @@
 #include "../Savegame/Ufo.h"
 #include "../Interface/TextList.h"
 #include "GeoscapeState.h"
+#include "../CoopMod/SeparateEcon.h"
+#include "../Mod/RuleUfo.h"
 #include "../Engine/Action.h"
 #include "../Engine/RNG.h"
 #include "../Engine/Sound.h"
@@ -51,7 +53,7 @@ namespace OpenXcom
  * @param ufo Pointer to the attacking ufo.
  * @param state Pointer to the Geoscape.
  */
-BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, bool instaHyper) : _state(state)
+BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, bool instaHyper, bool shared) : _state(state)
 {
 	bool showUfo = _game->getMod()->showUfoPreviewInBaseDefense();
 
@@ -62,6 +64,131 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
 	_attacks = 0;
 	_thinkcycles = 0;
 	_ufo = ufo;
+
+	// What the window shows (coop: the partner's copy draws the same)
+	_view.attack = ufo->getCoopUfoId();
+	_view.baseName = base->getName();
+	_view.ufoType = ufo->getRules()->getType();
+	_view.race = ufo->getAlienRace();
+	_view.mission = ufo->getMissionType();
+	// extra info
+	_view.extraInfo = ufo->getHyperDetected();
+	if (!_view.extraInfo && instaHyper)
+	{
+		for (auto* fac : *_base->getFacilities())
+		{
+			if (fac->getBuildTime() == 0 && fac->getRules()->isHyperwave())
+			{
+				_view.extraInfo = true;
+				break;
+			}
+		}
+	}
+	for (auto* def : *base->getDefenses())
+	{
+		_view.defenseTypes.push_back(def->getRules()->getType());
+	}
+	_view.gravShields = base->getGravShields();
+	_view.xcomSeat = _game->getSavedGame()->pvpOneWorldAlienHere() ? 1 : 0;
+	_shared = shared;
+	_chooser = !shared || _view.xcomSeat == 0;
+
+	buildWindow();
+
+	_gravShields = _base->getGravShields();
+	_defenses = _base->getDefenses()->size();
+	_timer = new Timer(250);
+	_timer->onTimer((StateHandler)&BaseDefenseState::nextStep);
+
+	_explosionCount = 0;
+
+	// coop: only the X-COM player chooses
+	if (!_chooser)
+	{
+		_btnStart->setVisible(false);
+		_btnAbort->setVisible(false);
+	}
+
+	if (_ufo->getRules()->getMissilePower() != 0)
+	{
+		if (showUfo)
+		{
+			_btnAbort->setVisible(false);
+		}
+		else if (_shared)
+		{
+			// coop: the missile's shots are rolled at once; the window sent below carries them
+			rollShots();
+			play();
+		}
+		else
+		{
+			btnStartClick(0);
+		}
+	}
+
+	if (_shared)
+	{
+		SeparateEcon::openBaseDefense(_game, this, base, ufo);
+	}
+}
+
+/**
+ * coop: the partner's copy of a base defence the host runs. It draws the host's view and plays the host's shots;
+ * it holds no base or UFO.
+ * @param state Pointer to the Geoscape.
+ * @param view The window and the result the host sent.
+ */
+BaseDefenseState::BaseDefenseState(GeoscapeState *state, const BaseDefenseView &view) : _state(state)
+{
+	_base = nullptr;
+	_ufo = nullptr;
+	_action = BDA_NONE;
+	_row = -1;
+	_passes = 0;
+	_attacks = 0;
+	_thinkcycles = 0;
+	_view = view;
+	_shared = true;
+	_chooser = view.xcomSeat == 1;
+
+	buildWindow();
+
+	_gravShields = view.gravShields;
+	_defenses = (int)view.defenseTypes.size();
+	_timer = new Timer(250);
+	_timer->onTimer((StateHandler)&BaseDefenseState::nextStep);
+
+	_explosionCount = 0;
+
+	if (!_chooser || view.rolled || view.skipped)
+	{
+		_btnStart->setVisible(false);
+		_btnAbort->setVisible(false);
+	}
+	const RuleUfo* ufoRule = _game->getMod()->getUfo(view.ufoType);
+	if (ufoRule && ufoRule->getMissilePower() != 0 && _game->getMod()->showUfoPreviewInBaseDefense())
+	{
+		_btnAbort->setVisible(false);
+	}
+	if (view.rolled)
+	{
+		play();
+	}
+	else if (view.skipped)
+	{
+		_btnOk->setVisible(true);
+	}
+}
+
+/**
+ * Creates the window's widgets, texts, preview and extra rows from _view.
+ */
+void BaseDefenseState::buildWindow()
+{
+	bool showUfo = _game->getMod()->showUfoPreviewInBaseDefense();
+	const RuleUfo* ufoRule = _game->getMod()->getUfo(_view.ufoType);
+
 	// Create objects
 	_window = new Window(this, 320, 200, 0, 0);
 	_txtTitle = new Text(300, 17, 16, 6);
@@ -103,7 +230,7 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
 	_btnAbort->onMouseClick((ActionHandler)&BaseDefenseState::btnOkClick);
 
 	_txtTitle->setBig();
-	_txtTitle->setText(tr("STR_BASE_UNDER_ATTACK").arg(_base->getName()));
+	_txtTitle->setText(tr("STR_BASE_UNDER_ATTACK").arg(_view.baseName));
 	_txtInit->setVisible(false);
 
 	_txtInit->setText(tr("STR_BASE_DEFENSES_INITIATED"));
@@ -135,44 +262,32 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
 		crop.getCrop()->h = dogfightInterface->getElement("previewBot")->h;
 		crop.blit(_preview);
 
-		if (ufo->getRules()->getModSprite().empty())
+		if (ufoRule->getModSprite().empty())
 		{
-			crop.getCrop()->y = dogfightInterface->getElement("previewMid")->y + dogfightInterface->getElement("previewMid")->h * _ufo->getRules()->getSprite();
+			crop.getCrop()->y = dogfightInterface->getElement("previewMid")->y + dogfightInterface->getElement("previewMid")->h * ufoRule->getSprite();
 			crop.getCrop()->h = dogfightInterface->getElement("previewMid")->h;
 		}
 		else
 		{
-			crop = _game->getMod()->getSurface(ufo->getRules()->getModSprite())->getCrop();
+			crop = _game->getMod()->getSurface(ufoRule->getModSprite())->getCrop();
 		}
 		crop.setX(dogfightInterface->getElement("previewTop")->x);
 		crop.setY(dogfightInterface->getElement("previewTop")->h);
 		crop.blit(_preview);
 
 		// extra info
-		bool extraInfo = ufo->getHyperDetected();
-		if (!extraInfo && instaHyper)
-		{
-			for (auto* fac : *_base->getFacilities())
-			{
-				if (fac->getBuildTime() == 0 && fac->getRules()->isHyperwave())
-				{
-					extraInfo = true;
-					break;
-				}
-			}
-		}
-		if (extraInfo)
+		if (_view.extraInfo)
 		{
 			std::ostringstream ss;
-			ss << Unicode::TOK_COLOR_FLIP << tr(_ufo->getRules()->getType());
+			ss << Unicode::TOK_COLOR_FLIP << tr(_view.ufoType);
 			_lstDefenses->addRow(3, tr("STR_CRAFT_TYPE").c_str(), ss.str().c_str(), "");
 
 			ss.str("");
-			ss << Unicode::TOK_COLOR_FLIP << tr(_ufo->getAlienRace());
+			ss << Unicode::TOK_COLOR_FLIP << tr(_view.race);
 			_lstDefenses->addRow(3, tr("STR_RACE").c_str(), ss.str().c_str(), "");
 
 			ss.str("");
-			ss << Unicode::TOK_COLOR_FLIP << tr(_ufo->getMissionType());
+			ss << Unicode::TOK_COLOR_FLIP << tr(_view.mission);
 			_lstDefenses->addRow(3, tr("STR_MISSION").c_str(), ss.str().c_str(), "");
 
 		}
@@ -181,25 +296,6 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
 	{
 		_preview->setVisible(false);
 	}
-
-	_gravShields = _base->getGravShields();
-	_defenses = _base->getDefenses()->size();
-	_timer = new Timer(250);
-	_timer->onTimer((StateHandler)&BaseDefenseState::nextStep);
-
-	_explosionCount = 0;
-
-	if (_ufo->getRules()->getMissilePower() != 0)
-	{
-		if (showUfo)
-		{
-			_btnAbort->setVisible(false);
-		}
-		else
-		{
-			btnStartClick(0);
-		}
-	}
 }
 
 /**
@@ -207,6 +303,7 @@ BaseDefenseState::BaseDefenseState(Base *base, Ufo *ufo, GeoscapeState *state, b
  */
 BaseDefenseState::~BaseDefenseState()
 {
+	SeparateEcon::baseDefenseWindowGone(this); // coop
 	delete _timer;
 }
 
@@ -338,7 +435,12 @@ void BaseDefenseState::nextStep()
 			return;
 		}
 
-
+		// coop: both players' windows play the host's shots
+		if (_shared)
+		{
+			replayStep();
+			return;
+		}
 
 		BaseFacility* def = _base->getDefenses()->at(_attacks);
 		const RuleItem* ammo = (def)->getRules()->getAmmoItem();
@@ -440,6 +542,28 @@ void BaseDefenseState::nextStep()
 */
 void BaseDefenseState::btnStartClick(Action *)
 {
+	if (!_shared)
+	{
+		play();
+	}
+	else if (_ufo)
+	{
+		coopRoll();
+	}
+	else
+	{
+		// coop: the host rolls the shots and sends them back; both windows then play them
+		_btnStart->setVisible(false);
+		_btnAbort->setVisible(false);
+		SeparateEcon::baseDefenseChoice(_game, true);
+	}
+}
+
+/**
+ * Starts showing the rows.
+ */
+void BaseDefenseState::play()
+{
 	_preview->setVisible(false);
 	_lstDefenses->clearList();
 
@@ -449,13 +573,208 @@ void BaseDefenseState::btnStartClick(Action *)
 }
 
 /**
+ * coop host: rolls every shot of the defence at once, with the same random draws in the same order and the same
+ * world changes (damage, shields, ammo) as the timer makes them, and stops after the shot that destroys the UFO.
+ */
+void BaseDefenseState::rollShots()
+{
+	_view.shots.clear();
+	_view.destroyed = false;
+	for (int pass = 0; pass <= _gravShields && !_view.destroyed; ++pass)
+	{
+		for (auto* def : *_base->getDefenses())
+		{
+			const RuleItem* ammo = def->getRules()->getAmmoItem();
+			int ammoNeeded = def->getRules()->getAmmoNeeded();
+			bool hasOwnAmmo = def->getRules()->getAmmoMax() > 0;
+
+			int chanceToHit = def->getRules()->getHitRatio(); // vanilla xcom
+			chanceToHit -= _ufo->getCraftStats().avoidBonus2;
+
+			BaseDefenseShot shot = { 0, false };
+			if (hasOwnAmmo && def->getAmmo() < ammoNeeded)
+			{
+				shot.result = 0;
+			}
+			else if (!hasOwnAmmo && ammo && _base->getStorageItems()->getItem(ammo) < ammoNeeded)
+			{
+				shot.result = 0;
+			}
+			else if (!RNG::percent(chanceToHit))
+			{
+				shot.result = 1;
+			}
+			else
+			{
+				shot.result = 2;
+				shot.shieldDown = applyDamage(def->getRules());
+			}
+			if (shot.result != 0 && ammoNeeded > 0)
+			{
+				if (hasOwnAmmo)
+				{
+					def->setAmmo(def->getAmmo() - ammoNeeded);
+					def->resetAmmoMissingReported();
+				}
+				else if (ammo)
+				{
+					_base->getStorageItems()->removeItem(ammo, ammoNeeded);
+				}
+			}
+			_view.shots.push_back(shot);
+			if (_ufo->getStatus() == Ufo::DESTROYED)
+			{
+				_view.destroyed = true;
+				break;
+			}
+		}
+	}
+	_view.rolled = true;
+	_view.ufoDamage = _ufo->getDamage();
+	_view.ufoShield = _ufo->getShield();
+	_view.ufoStatus = (int)_ufo->getStatus();
+}
+
+/**
+ * coop: the next row of the shots in _view, with the timer's intervals and sounds. No random draw, no world change.
+ */
+void BaseDefenseState::replayStep()
+{
+	if (_shot >= _view.shots.size())
+	{
+		_action = BDA_END;
+		return;
+	}
+	const RuleBaseFacility* rule = _game->getMod()->getBaseFacility(_view.defenseTypes[_attacks]);
+	const BaseDefenseShot &shot = _view.shots[_shot];
+	switch (_action)
+	{
+	case BDA_NONE:
+		_lstDefenses->addRow(3, tr(rule->getType()).c_str()," "," ");
+		++_row;
+		_action = BDA_FIRE;
+		if (_row > 14)
+		{
+			_lstDefenses->scrollDown(true);
+		}
+		return;
+	case BDA_FIRE:
+		if (shot.result == 0)
+		{
+			_lstDefenses->setCellText(_row, 1, tr("STR_NO_AMMO"));
+		}
+		else
+		{
+			_lstDefenses->setCellText(_row, 1, tr("STR_FIRING"));
+			_game->getMod()->getSound("GEO.CAT", rule->getFireSound())->play();
+		}
+		_timer->setInterval(333);
+		_action = BDA_RESOLVE;
+		return;
+	case BDA_RESOLVE:
+		if (shot.result == 1)
+		{
+			_lstDefenses->setCellText(_row, 2, tr("STR_MISSED"));
+		}
+		else if (shot.result == 2)
+		{
+			_lstDefenses->setCellText(_row, 2, tr("STR_HIT"));
+			_game->getMod()->getSound("GEO.CAT", rule->getHitSound())->play();
+			if (shot.shieldDown)
+			{
+				_lstDefenses->addRow(3, tr("STR_UFO_SHIELD_DOWN").c_str(), " ", " ");
+				++_row;
+				if (_row > 14)
+				{
+					_lstDefenses->scrollDown(true);
+				}
+			}
+		}
+		++_shot;
+		_action = (_view.destroyed && _shot == _view.shots.size()) ? BDA_DESTROY : BDA_NONE;
+		++_attacks;
+		_timer->setInterval(250);
+		return;
+	default:
+		break;
+	}
+}
+
+/**
+ * coop host: rolls the shots once, sends them to the partner and shows them.
+ */
+void BaseDefenseState::coopRoll()
+{
+	if (!_shared || !_ufo || _view.rolled || _view.skipped)
+		return;
+	rollShots();
+	SeparateEcon::sendBaseDefenseShots(_game, _view);
+	play();
+}
+
+/**
+ * coop partner: the host's result arrived; the window plays the shots, or shows OK when the X-COM player let them in.
+ * @param view The host's result.
+ */
+void BaseDefenseState::coopShots(const BaseDefenseView &view)
+{
+	if (!_shared || _ufo || _view.rolled || _view.skipped)
+		return;
+	_view.rolled = view.rolled;
+	_view.skipped = view.skipped;
+	_view.destroyed = view.destroyed;
+	_view.shots = view.shots;
+	_view.ufoDamage = view.ufoDamage;
+	_view.ufoShield = view.ufoShield;
+	_view.ufoStatus = view.ufoStatus;
+	if (_view.skipped)
+	{
+		_btnStart->setVisible(false);
+		_btnAbort->setVisible(false);
+		_btnOk->setVisible(true);
+	}
+	else if (_view.rolled)
+	{
+		play();
+	}
+}
+
+/**
+ * coop host: the X-COM partner let them in; no shot is fired and OK shows.
+ */
+void BaseDefenseState::coopSkipped()
+{
+	if (!_shared || !_ufo || _view.rolled || _view.skipped)
+		return;
+	_view.skipped = true;
+	_btnStart->setVisible(false);
+	_btnAbort->setVisible(false);
+	_btnOk->setVisible(true);
+}
+
+/**
  * Returns to the previous screen.
  * @param action Pointer to an action.
  */
 void BaseDefenseState::btnOkClick(Action *)
 {
+	// coop: before any shot this is the X-COM player's "Let them in..."
+	if (_shared && !_view.rolled && !_view.skipped)
+	{
+		_view.skipped = true;
+		if (_ufo)
+			SeparateEcon::sendBaseDefenseShots(_game, _view);
+		else
+			SeparateEcon::baseDefenseChoice(_game, false);
+	}
 	_timer->stop();
 	_game->popState();
+	// coop: the host runs a destroyed UFO's consequences now, and the battle once both players pressed OK (from its globe)
+	if (_shared && !(_ufo && _view.destroyed))
+	{
+		SeparateEcon::baseDefenseOk(_game, _view.destroyed);
+		return;
+	}
 	if (_ufo->getStatus() != Ufo::DESTROYED)
 	{
 		_state->handleBaseDefense(_base, _ufo);
@@ -503,6 +822,10 @@ void BaseDefenseState::btnOkClick(Action *)
 				_game->getSavedGame()->deleteRetaliationMission(am, _base);
 			}
 		}
+	}
+	if (_shared)
+	{
+		SeparateEcon::baseDefenseOk(_game, true);
 	}
 }
 

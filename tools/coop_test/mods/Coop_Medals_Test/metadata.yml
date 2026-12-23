@@ -1,0 +1,8 @@
+name: "Coop medals probe"
+version: 1.0
+description: "Test-only fixture (medals). Data only. Three commendations a co-op test can tell apart by the time
+  they are earned: one on a soldier's first mission, one on its second, one after its first month of service.
+  Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

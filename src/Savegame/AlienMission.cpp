@@ -48,11 +48,11 @@
 namespace OpenXcom
 {
 
-AlienMission::AlienMission(const RuleAlienMission &rule, bool coop) : _rule(rule), _nextWave(0), _nextUfoCounter(0), _spawnCountdown(0), _liveUfos(0),
+AlienMission::AlienMission(const RuleAlienMission &rule) : _rule(rule), _nextWave(0), _nextUfoCounter(0), _spawnCountdown(0), _liveUfos(0),
 	_interrupted(false), _multiUfoRetaliationInProgress(false), _uniqueID(0), _missionSiteZoneArea(-1), _base(0)
 {
 	// coop
-	if (coop == false && connectionTCP::getCoopStatic() == true && connectionTCP::getServerOwner() == false)
+	if (connectionTCP::getCoopStatic() == true && connectionTCP::getServerOwner() == false)
 	{
 		_interrupted = true;
 	}
@@ -1553,16 +1553,6 @@ MissionSite *AlienMission::spawnMissionSite(SavedGame &game, const Mod &mod, con
 void AlienMission::setMissionSiteZoneArea(int area)
 {
 	_missionSiteZoneArea = area;
-}
-
-void AlienMission::setCoop(bool state)
-{
-	_coop = state;
-}
-
-bool AlienMission::getCoop()
-{
-	return _coop;
 }
 
 void AlienMission::logMissionError(int zone, const RuleRegion &region)

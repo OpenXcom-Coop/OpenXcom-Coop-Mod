@@ -89,10 +89,8 @@ def click_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S):
 
 def wait_coop_session(gc, timeout=5.0, interval=0.02):
     """wait until `gc`'s get_coop coopSession is true; returns the seconds waited, or None when it stayed false for
-    `timeout` (the caller goes on and its own check reports the miss). A host save shows its "Saving..." (CoopState 54) only
-    in a live session (SaveGameState's deferral needs isCoopSession()); after a rejoin the host logs sessionLive first and
-    sets the flag only when the partner's COOP_READY_CLIENT or the battle handshake's battle_ready lands, so a save sent at once
-    writes with no 54."""
+    `timeout` (the caller goes on and its own check reports the miss). After a rejoin the host logs sessionLive first and
+    sets the flag only when the partner's COOP_READY_CLIENT or the battle handshake's battle_ready lands."""
     t0 = time.time()
     while True:
         try:
@@ -356,11 +354,13 @@ def new_campaign(host, client, port="47900",
 
 
 def resume_campaign(host, client, save_file, port="47900",
-                    host_name="HostPlayer", client_name="ClientPlayer", connect=None):
+                    host_name="HostPlayer", client_name="ClientPlayer", wait_up=True, connect=None):
     """Resume a co-op campaign save through the redesigned flow: menu load ->
     host window -> resume lobby (gated on the registered roster) -> RESUME ->
     world served -> session up. `host` must be freshly at the main menu with
-    the save in its user dir; `client` freshly at the main menu. connect: as in new_campaign."""
+    the save in its user dir; `client` freshly at the main menu.
+    wait_up=False returns at the host's RESUME, for a campaign that ends at its
+    first clock step and so leaves the geoscape at once. connect: as in new_campaign."""
 
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (resume)", lambda: _has_state(host, "HostMenu"))
@@ -412,6 +412,8 @@ def resume_campaign(host, client, save_file, port="47900",
         timeout=120,
     )
     press_back_when_shown(host, "host RESUME", codes=(60, 62))
+    if not wait_up:
+        return
 
     client.wait_for(
         "resume session up",

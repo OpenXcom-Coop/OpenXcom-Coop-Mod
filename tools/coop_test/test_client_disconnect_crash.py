@@ -2,25 +2,24 @@
 
 CoopState::previous runs disconnectTCP() and then pops the dialog. On a client that holds a campaign world,
 disconnectTCP has already replaced the whole stack with GoToMainMenuState (issue #82), so a second pop would empty the
-stack and Game::run would read it (Game.cpp :444, exit 3, a crash log); the pop runs only while the dialog is still on
+stack and Game::run would read it (Game.cpp :563, exit 3, a crash log); the pop runs only while the dialog is still on
 top.
 One row on one fresh PvP campaign boot pair (pvp_fixture.start_pvp_campaign, the host plays the aliens and the client
-places its X-COM base; key "49178", user dirs disconnect_crash_saving_dialog_host / _client). Shared and Separate
-campaigns save the host's one world and never ask the client for one, so only a PvP client opens the 53 "Saving..."
-wait, and only once its first base placement has made the session live on the host (coopSession):
-  saving_dialog: the host's save_game_ui auto_geoscape -> the client's 53 "Saving..."; the host suspended at the
-      client's first sight of 53. Cells saving_dialog_setup, saving_dialog_alive, saving_dialog_no_crash,
-      saving_dialog_main_menu, saving_dialog_host_dialog (the host's 62 on top after the resume).
-The held host is suspended by this test (NtSuspendProcess / NtResumeProcess on its own pid) - a slow link; a suspended
-game is never sent a command and is resumed in a finally before any shutdown. The press is a REAL click
-(click_widget {match: "disconnect"}) once list_widgets reads the button visible true, hidden false on a top CoopState
-of code 53; never coop_dialog_back (it presses during the popup).
+places its X-COM base on the host's one world; key "49178", user dirs disconnect_crash_battle_download_host / _client).
+Every campaign save is written on the host at once, so the client's wait window here is the battle download (73,
+"<host> is starting a mission" over "Loading battle N%", button Disconnect), which every campaign client opens over its
+campaign world when it accepts the host's battle:
+  battle_download: the client holds its battle_accept (the test-only hold_battle_accept command, so the host streams
+      no battle and the 73 stays up), the host's spawn_base_assault on XcomBase -> the client's 73 over its geoscape.
+      Cells battle_download_setup, battle_download_alive, battle_download_no_crash, battle_download_main_menu,
+      battle_download_host_dialog (the host's 62 on top once the client has left).
+The press is a REAL click (click_widget {match: "disconnect"}) once list_widgets reads the button visible true, hidden
+false on a top CoopState of code 73; never coop_dialog_back (it presses during the popup).
 Without the fix the _alive, _no_crash and _main_menu cells fail and the other 2 cells pass; with it all 5 pass.
 One EVIDENCE line per row, one PASS / FAIL line per cell, then the row verdict; a precondition miss ends its row (cells
 "not reached"); a boot miss fails the row "boot" with ONE CAPTURE line. ONE foreground run, no skip path, every row
 runs after a failure; exit 0 only when every cell passes, else 2. Run: python tools/coop_test/<this file>"""
 
-import ctypes
 import json
 import os
 import sys
@@ -32,26 +31,13 @@ import session  # noqa: E402
 import pvp_fixture  # noqa: E402
 
 KEY = "49178"
-# Three trial boots: sight <= 1.23 s, shown <= 3.06 s, the crash exit <= 4.31 s after the click without the fix, the
-# main menu 0.10 s with the fix.
+BASE = "XcomBase"  # the X-COM player's first base (pvp_fixture names it)
 POLL_S, SEEN_S, SHOWN_S, OUTCOME_S, PEER_S, STABLE_S, BOOT_S = 0.005, 10.0, 20.0, 15.0, 20.0, 2.0, 30.0
-CELLS = {"saving_dialog": ("saving_dialog_setup", "saving_dialog_alive", "saving_dialog_no_crash",
-                           "saving_dialog_main_menu", "saving_dialog_host_dialog")}
-TITLE = {53: "Saving"}  # the title animates its dots ("Saving." / ".." / "...", CoopState.cpp)
-
-_K32, _NT = ctypes.windll.kernel32, ctypes.windll.ntdll
-_K32.OpenProcess.restype = ctypes.c_void_p
+CELLS = {"battle_download": ("battle_download_setup", "battle_download_alive", "battle_download_no_crash",
+                             "battle_download_main_menu", "battle_download_host_dialog")}
+TITLE = {73: " is starting a mission\n"}  # the first line names the host; the second animates its share and dots
 
 
-def _nt(gc, fn):  # this test's own game, by pid; 0x0800 = PROCESS_SUSPEND_RESUME
-    h = _K32.OpenProcess(0x0800, False, gc.proc.pid)
-    rc = fn(ctypes.c_void_p(h))
-    _K32.CloseHandle(ctypes.c_void_p(h))
-    return rc
-
-
-def suspend(gc): return _nt(gc, _NT.NtSuspendProcess)
-def resume(gc): return _nt(gc, _NT.NtResumeProcess)
 def unreachable(e): return "unreachable: %s: %s" % (type(e).__name__, str(e)[:120])
 def now(t0): return round(time.time() - t0, 3)
 
@@ -151,7 +137,7 @@ def outcome(gc, t0, ev, want):
 
 
 def peer(gc, code, t0, ev):
-    """after its resume, within PEER_S: the process alive and its top state a CoopState with coop_dialog_info.code == code"""
+    """within PEER_S of the outcome: the process alive and its top state a CoopState with coop_dialog_info.code == code"""
     end, last = time.time() + PEER_S, None
     while time.time() < end:
         if gc.proc.poll() is not None:
@@ -198,23 +184,21 @@ def crash_lines(paths):  # each new crash_*.log and its #0 line
 def press(clicker, other, code, rid, t0, ev, cells, ok):
     """shown -> one REAL click -> the row's setup cell (a miss ends the row)"""
     title = shown(clicker, code, t0, ev) if ok else None
-    ev["stackBeforeClick"] = {clicker.name: stk(clicker), other.name: ev["before"][other.name]}  # a held game is never probed
+    ev["stackBeforeClick"] = {clicker.name: stk(clicker), other.name: stk(other)}
     click = clicker.cmd({"cmd": "click_widget", "match": "disconnect"}) if title is not None else {}
     ev["click"] = {"t": now(t0), "ok": click.get("ok"), "text": click.get("text")} if click else "not sent"
-    pre = (title is not None and title.startswith(TITLE[code]) and (ev.get("suspend") or {}).get("rc") == 0
+    pre = (title is not None and TITLE[code] in title and (ev.get("hold") or {}).get("held") is True
            and click.get("ok") is True and click.get("text") == "Disconnect")
-    cells[rid + "_setup"] = (pre, dict({k: ev.get(k) for k in ("trigger", "sight", "suspend", "shown", "click")},
+    cells[rid + "_setup"] = (pre, dict({k: ev.get(k) for k in ("hold", "trigger", "sight", "shown", "click")},
                                        title=title))
     return pre
 
 
-def finish(clicker, other, rid, t0, ev, cells, held, crash0):
-    """outcome -> resume the held peer -> peer -> the crash diff -> the row's cells"""
+def finish(clicker, other, rid, t0, ev, cells, crash0):
+    """outcome -> peer -> the crash diff -> the row's cells"""
     reached = outcome(clicker, t0, ev, ["MainMenuState"])
     alive = clicker.proc.poll() is None
     ev["afterOutcome"] = {clicker.name: stk(clicker)}
-    ev["resume"] = {"t": now(t0), "rc": resume(other)}
-    held.remove(other)
     peer_ok = peer(other, 62, t0, ev)
     time.sleep(1.0)  # the crash handler's files
     new = session._crash_log_snapshot() - crash0
@@ -226,21 +210,23 @@ def finish(clicker, other, rid, t0, ev, cells, held, crash0):
     cells[rid + "_host_dialog"] = (peer_ok, ev["peer"])
 
 
-def row_saving_dialog(host, client, ev, cells, held, crash0):
-    """the host's save -> the client's 53 "Saving..."; the host suspended at the client's first sight of 53"""
+def row_battle_download(host, client, ev, cells, crash0):
+    """the client holds its battle_accept -> the host's base assault on BASE -> the client's 73 "... is starting a
+    mission" over its campaign world"""
     t0 = time.time()
-    ev["trigger"] = host.cmd({"cmd": "save_game_ui", "type": "auto_geoscape"})
-    ok = ev["trigger"].get("ok") is True and sight(client, 53, t0, ev)
+    arm = client.cmd({"cmd": "hold_battle_accept", "on": True})
+    ev["hold"] = {"armed": arm.get("armed")}
+    ev["trigger"] = host.cmd({"cmd": "spawn_base_assault", "base": BASE}) if arm.get("armed") is True else "not sent"
+    ok = isinstance(ev["trigger"], dict) and ev["trigger"].get("ok") is True and sight(client, 73, t0, ev)
     if ok:
-        ev["suspend"] = {"rc": suspend(host), "t": now(t0)}
-        held.append(host)
-    if press(client, host, 53, "saving_dialog", t0, ev, cells, ok):
-        finish(client, host, "saving_dialog", t0, ev, cells, held, crash0)
+        ev["hold"]["held"] = client.cmd({"cmd": "hold_battle_accept"}).get("held")
+    if press(client, host, 73, "battle_download", t0, ev, cells, ok):
+        finish(client, host, "battle_download", t0, ev, cells, crash0)
 
 
 def run_row(rid, body):
-    """one fresh PvP campaign boot pair; settle; the row body; every held game resumed, then both shut down"""
-    cells, ev, w0, held, boot_capture = {}, {"cpu": cpu()}, time.time(), [], None
+    """one fresh PvP campaign boot pair; settle; the row body; then both shut down"""
+    cells, ev, w0, boot_capture = {}, {"cpu": cpu()}, time.time(), None
     host = GameClient("host", None, make_user_dir("disconnect_crash_%s_host" % rid.lower()))
     client = GameClient("client", None, make_user_dir("disconnect_crash_%s_client" % rid.lower()))
     try:
@@ -255,12 +241,10 @@ def run_row(rid, body):
             boot_capture = capture(host, client)
             return cells, ev, boot_capture
         ev["before"] = {"host": stk(host), "client": stk(client)}
-        body(host, client, ev, cells, held, session._crash_log_snapshot())
+        body(host, client, ev, cells, session._crash_log_snapshot())
     except Exception as e:  # noqa: BLE001
         ev["error"] = unreachable(e)
     finally:
-        for gc in list(held):
-            ev.setdefault("resumeFinally", {})[gc.name] = resume(gc)
         for gc, exp in ((client, (0, 3, 3221226505)), (host, (0, 3221226505))):  # a crashed client already exited 3
             try:
                 if gc.proc is not None:
@@ -290,7 +274,7 @@ def report(rid, cells, ev, boot_capture):
 
 def main():
     t0, passed, walls = time.time(), [], {}
-    for rid, body in (("saving_dialog", row_saving_dialog),):
+    for rid, body in (("battle_download", row_battle_download),):
         cells, ev, boot_capture = run_row(rid, body)
         passed += report(rid, cells, ev, boot_capture)
         walls["row_" + rid] = ev.get("wall")

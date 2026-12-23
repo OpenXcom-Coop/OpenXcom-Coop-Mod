@@ -1,42 +1,52 @@
-"""test_campaign_gm3_basedef.py: an attack on the X-COM player's own base in a gm3 PvP campaign (host = the aliens,
-client = X-COM). The X-COM player's base defence is handed to the alien host, which runs it in the X-COM player's
-borrowed world; both play it; X-COM wins; the X-COM player's world keeps the result and the alien host goes home to its
-own world. The pinned values (title, map fingerprint, bounds) were measured on several boots.
+"""test_campaign_gm3_basedef.py: an attack on the X-COM player's base in a gm3 PvP campaign on the host's one world
+(host = the aliens, client = X-COM). The host runs the world. The X-COM player's base has one Missile Defenses, a UFO
+reaches it and both players see the base-defence window; the X-COM player lets them in and the host's OK starts the
+battle for both; X-COM wins, both see the debriefing and both go back to the globe with the base saved. Then the same
+base is attacked with no defences left: no window opens, the battle starts by itself and the briefing is the first thing
+the X-COM player can act on. (The "under attack!" alert is for an attack that no battle follows:
+test_pvp_host_aliens_geoscape.py, row base_lost.) The pinned values (title, bounds) were measured on two boots.
 
 Boot: gm3, key 48028, dirs campaign_gm3_basedef_host / _client. Bring-up: PF.start_pvp_campaign(alien_player="host"),
-HOST0 / CLIENT0, gamemode 3 on both / host noBases true / client false as preconditions, geo.slow_clock. The tank:
-client give_items STR_TANK_LASER_CANNON x1, TANK0 = the client's base_report storage. The attack: the client's
-spawn_base_assault UFO never arrives (DESTROYED at its first waypoint with the tank still in the stores, on four boots),
-so the attack is a client spawn_ufo (the UFO arguments) + client trigger_base_defense {ufo_id} (the handler called
-directly, logged; no setupDefenses on the client, so client_return's tank value is EVIDENCE only). Then geo_set_speed
-idx 1 on both until the client's top is CoopState code 3 or the UFO is gone from the client's globe (<= ARRIVE_S, plain
-popups drained), then idx 0. The waits that need the hand-off (both inBattle, the battle) run only after it (client
-pvpBorrow.sent +1 or its CoopState 3 seen). A bring-up or staging miss is a setup failure: ONE "CAPTURE boot:" line
-(both stacks, battle_state phase / side / turn / missionType, coop_dialog_info, get_coop, the last 40 engine log lines)
-and every remaining cell FAILs "boot".
+HOST0 / CLIENT0 (funds, the bases by name, the client's soldier ids); gamemode 3 on both,
+coop_sides.playsAliens host true / client false and coop_sides.oneWorld true on both as preconditions; geo.slow_clock.
+The tank: the host's give_items STR_TANK_LASER_CANNON x1 into the X-COM base, TANK0 = the host's base_report storage (a
+test command writes only its own machine, and the client's copy of the world gets the tank with the world after the
+battle). The attack: PF.stage_base_defense(alien_player "host", UFO_TYPE, Missile Defenses at DEFENCE_CELL, built by the
+client with build time 0 on both, the host's spawn_base_assault, both clocks at speed 1 until the host's window shows,
+then speed 0). A bring-up or staging miss is a setup failure: ONE "CAPTURE boot:" line (both stacks, battle_state phase /
+side / turn / missionType, coop_dialog_info, get_coop, the last 40 engine log lines) and every remaining cell FAILs
+"boot".
 Row base_defense (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; a cell whose precondition was never
 reached FAILs "blocked: <why>"):
-  hand_off        client top CoopState code 3 <= ARRIVE_S of the attack; client pvpBorrow sent / pushed / held +1;
-                  host borrowed +1, kind "baseDefense", targetKind "base", targetMirror false; both inBattle
-                  <= ENTRY_S; the spine passed; both missionType STR_BASE_DEFENSE.
+  defence_start   both tops the base-defence window <= WINDOW_S of the arrival; the client's "Let them in..." -> the
+                  client's "Waiting for HostPlayer" box (CoopState 3) and "OK" on the host's window <= BOX_S; the host's
+                  OK -> both inBattle <= ENTRY_S; the spine passed; both missionType STR_BASE_DEFENSE.
   seat_census     census equal on both: faction 0 on seat 1 (soldier ids a non-empty subset of CLIENT0's soldiers plus
-                  one STR_TANK_LASER_CANNON vehicle unit), faction 1 on seat 0 with hasAI false; host geo_state real
-                  bases == CLIENT0's; host pvpBorrow.active true.
+                  one STR_TANK_LASER_CANNON vehicle unit), faction 1 on seat 0 with hasAI false.
   host_debrief    (host kill_all faction 1; while no host DebriefingState: client END TURN, the host's NextTurnState
                   closed) host DebriefingState <= DEBRIEF_S, title TITLE_WIN, displayOnly false; its page 3 Sell and
                   Transfer hidden.
   client_debrief  client display-only DebriefingState <= CLIENT_DEBRIEF_S; BES.debrief_view equal on
                   BES.DEBRIEF_FIELDS.
-  client_return   (the client's OK first) client geo_clean <= OK_S; battleEnd.debriefOkBranch
-                  "campaign-client-borrowed", worldAdopted 1; the client's real base present; client noBases false.
-                  Its tank storage vs TANK0: EVIDENCE (no setupDefenses on the client).
-  alien_home      (the host's OK) host geo_clean <= HOST_OK_S; noBases true; funds and real bases == HOST0;
-                  pvpBorrow.active false; home == parked; fate {kind "base", coopId == targetCoopId, action
-                  "untouched"}.
+  client_return   (the client's OK first, G3E.client_back) client geo_clean <= OK_S; battleEnd.debriefOkBranch
+                  "campaign-client-shared", worldAdopted 1; the X-COM base present. Its tank
+                  storage vs TANK0: EVIDENCE.
+  alien_home      (the host's OK, G3E.host_back) host top GeoscapeState <= HOST_OK_S with none of X-COM's after-battle
+                  screens pushed; the host's bases by name == HOST0's (the base is saved).
   no_desync       desyncSeen false on both; 0 new crash files since the row's start; assert_hash_clean(full=True)
                   EQUAL before the kills.
-A failure looks like this: exit 2, 0/7 - hand_off FAILs (the client clears the defence and starts nothing: no
-hand-off, no borrow, no battle); the other six FAIL "blocked: no borrowed base defence (hand_off)".
+Row no_defences, in the same campaign (the X-COM player's machine dismantles the Missile Defenses, then the host's
+spawn_base_assault, both clocks at speed 1; nobody clicks anything until both briefings are up):
+  briefing_first  no base-defence window on either machine and no "under attack!" alert (CraftErrorState) on the host;
+                  before its BriefingState the client pushes only the wait box (CoopState) and the battle under the
+                  briefing (BattlescapeState). The EVIDENCE line holds both machines' screens in order.
+  battle_starts   both briefings <= ENTRY_S with nobody clicking anything; the spine passed; both missionType
+                  STR_BASE_DEFENSE.
+  alert_gone      (X-COM wins again, the client's OK, then the host's) no alert on either stack in the battle's
+                  debriefing, none pushed on the way back to the globe; both stacks only the globe; no crash file.
+A failure looks like this (a build where only the host shows the window): exit 2, 0/10 - defence_start FAILs (the X-COM
+machine shows no window, so nobody lets them in and no battle starts); the other six FAIL "blocked: no base defence
+(defence_start)", and the three of no_defences FAIL "blocked: the base_defense row did not end on both globes".
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_gm3_basedef.py
 """
@@ -57,21 +67,27 @@ import pvp_fixture as PF  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
+import test_pvp_base_defense_screen as BDS  # noqa: E402
 import test_shared_page3 as P3  # noqa: E402
 
 # ----- pins -----
 KEY = "48028"
-TANK = "STR_TANK_LASER_CANNON"               # the tank given to the client (TANK0 1 in 4/4 boots)
-UFO = {"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH", "region": "STR_NORTH_AMERICA",
-       "race": "STR_SECTOID", "trajectory": "P0", "state": "flying"}     # the attacking UFO (see the module docstring)
+TANK = "STR_TANK_LASER_CANNON"               # the tank given to the X-COM base (one tank unit in the battle on 2/2 boots)
+UFO_TYPE = "STR_BATTLESHIP"                  # the attacking UFO (replacement: a type the defences do not destroy)
+# The defence (replacement: the nearest free cell the facility fits that touches a built facility, fac_build ok and
+# both machines list it within 8 s).
+DEFENCE = ("STR_MISSILE_DEFENSES", 0, 3)
 MISSION = "STR_BASE_DEFENSE"
 TITLE_WIN = "Base is saved"                    # the host's debriefing title after the win
-MAP_FP = 8.531978294236504e+18               # EVIDENCE only; a mismatch never fails
-KEEP = ("CoopState", "BriefingState", "BattlescapeState", "BaseDefenseState", "DebriefingState", "ConfirmLandingState", "Profile")
+WAIT_BOX = 3                                   # the client's "Waiting for HostPlayer" box
 # ----- bounds (s) -----
-# measured: hand-off 0.35, both inBattle 1.71, host debriefing 0.05 after the end turn, client 0.05, OKs 0.35 / 0.05
-ARRIVE_S, ENTRY_S, DEBRIEF_S, CLIENT_DEBRIEF_S, OK_S, HOST_OK_S = 30, 60, 60, 20, 10, 60
-CELLS = ["hand_off", "seat_census", "host_debrief", "client_debrief", "client_return", "alien_home", "no_desync"]
+# measured: both windows 0.0, the client's box 0.01, both inBattle 0.55 after the host's OK, host debriefing 0.0 after
+# the end turn, client 0.02, OKs 0.27 / 1.14
+WINDOW_S, BOX_S, ENTRY_S, DEBRIEF_S, CLIENT_DEBRIEF_S, OK_S, HOST_OK_S = 8, 3, 60, 60, 20, 10, 60
+CELLS = ["defence_start", "seat_census", "host_debrief", "client_debrief", "client_return", "alien_home", "no_desync"]
+NO_DEFENCES_CELLS = ["briefing_first", "battle_starts", "alert_gone"]
+ALERT = "CraftErrorState"                      # the window class of the attack alert
+NO_ANSWER = ("CoopState", "BattlescapeState")  # the wait box (only "Disconnect") and the battle under the briefing
 RESULTS = []          # (cell, ok, detail)
 
 
@@ -110,15 +126,6 @@ def crash_set():
     return set(glob.glob(os.path.join(harness.CRASH_DIR, "crash_*")))
 
 
-def pvp(gc):
-    return gc.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}
-
-
-def dlg(gc):
-    r = gc.cmd({"cmd": "coop_dialog_info"})
-    return {k: r.get(k) for k in ("present", "code", "title", "backVisible")}
-
-
 def bview(gc):
     b = battle_state(gc)
     return {"inBattle": b.get("inBattle"), "phase": b.get("phase"), "missionType": b.get("missionType"),
@@ -130,13 +137,14 @@ def census(gc):
             for u in battle_state(gc).get("units", [])]
 
 
-def storage(gc):
-    r = gc.cmd({"cmd": "base_report"})
+def storage(gc, base):
+    r = gc.cmd({"cmd": "base_report", "base": base})
     return {"name": r.get("name"), "tank": (r.get("storage") or {}).get(TANK, 0), "error": r.get("error")}
 
 
-def my_ufo(gc, uid):
-    return [u for u in gc.ok({"cmd": "geo_state"}).get("ufos", []) if u.get("id") == uid and not u.get("coop")]
+def base_names(g):
+    """The one world's bases by name, as this machine lists them."""
+    return sorted(b.get("name") for b in g.get("bases", []))
 
 
 def attempt(fn, ok_text):
@@ -165,114 +173,114 @@ def capture_boot(err, host, client):
 
 
 def bring_up(host, client, ev):
-    """test_campaign_battle_gm3_end's bring_up with this file's KEY (no HOST_SQ0)."""
+    """The gm3 campaign on the host's one world (the HOST on the Alien team), HOST0 / CLIENT0, geo.slow_clock."""
     host.spawn(); host.connect(); client.spawn(); client.connect()
     try:
         gm = PF.start_pvp_campaign(host, client, KEY, alien_player="host")
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client)
     ch, cc = G3E.coop(host), G3E.coop(client)
+    sh, sc = G3E.side_flags(host), G3E.side_flags(client)
     hg, cg = host.ok({"cmd": "geo_state"}), client.ok({"cmd": "geo_state"})
     rp = G3E.probe(host)
-    host0 = {"noBases": ch.get("noBases"), "funds": hg.get("funds"), "realBases": G3E.real_bases(hg), "ids": rp.get("ids"),
+    host0 = {"funds": hg.get("funds"), "bases": base_names(hg), "ids": rp.get("ids"),
              "daysPassed": rp.get("daysPassed"), "monthsPassed": rp.get("monthsPassed")}
     xb = next((b for b in cg.get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sb = next((b for b in client.ok({"cmd": "get_soldiers"}).get("bases", []) if not b.get("coopBaseFlag")), None)
     sids = sorted(s["id"] for s in (sb or {}).get("soldiers", []))
-    client0 = {"noBases": cc.get("noBases"), "funds": cg.get("funds"), "realBases": G3E.real_bases(cg),
+    client0 = {"funds": cg.get("funds"), "bases": base_names(cg),
                "base": xb and xb.get("name"), "soldiers": sids}
-    ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")])
-    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3 and ch.get("noBases") is True and cc.get("noBases") is False):
+    ev.update(lobbyGamemode=gm, HOST0=host0, CLIENT0=client0, gamemode=[ch.get("gamemode"), cc.get("gamemode")],
+              sides={"host": sh, "client": sc})
+    if not (ch.get("gamemode") == 3 and cc.get("gamemode") == 3
+            and sh.get("playsAliens") is True and sc.get("playsAliens") is False and sh.get("oneWorld") is True
+            and sc.get("oneWorld") is True):
         capture_boot(f"bring-up preconditions: gamemode host {ch.get('gamemode')} client {cc.get('gamemode')} (want 3), "
-                     f"noBases host {ch.get('noBases')!r} client {cc.get('noBases')!r} (want true / false)", host, client)
+                     f"coop_sides host {sh} client {sc} (want playsAliens true / false, oneWorld true on both)", host, client)
     if not xb or not sids:
-        capture_boot(f"the client has no real base / soldiers (base {xb and xb.get('name')}, soldiers {sids})", host, client)
+        capture_boot(f"the client has no X-COM base / soldiers (base {xb and xb.get('name')}, soldiers {sids})", host, client)
     geo.slow_clock(host, client)
     return host0, client0
 
 
 def attack(host, client, client0, ev):
-    """The tank, then the attack (the spawn_ufo route, see the module docstring). Returns the attack record."""
+    """The tank, then the attack: the UFO at the defended base, both windows, the client's "Let them in...", the host's
+    OK. Each step runs only when the one before it held. Returns the attack record."""
     a = ev.setdefault("attack", {})
-    gi = client.cmd({"cmd": "give_items", "item": TANK, "count": 1})
-    st0 = storage(client)
-    a.update(giveItems=gi, TANK0=st0["tank"], storageBefore=st0, pvpBefore={"host": pvp(host), "client": pvp(client)})
-    if not gi.get("ok") or st0["name"] != client0["base"]:
-        capture_boot(f"client give_items {TANK}: {gi}, base_report {st0} (the item missing = setup failure)", host, client)
-    su = client.cmd(dict(UFO))
-    if not su.get("ok"):
-        capture_boot(f"client spawn_ufo: {su}", host, client)
-    tb = client.cmd({"cmd": "trigger_base_defense", "ufo_id": su.get("ufo_id")})
+    base = client0["base"]
+    gi = host.cmd({"cmd": "give_items", "item": TANK, "count": 1, "base": base})
+    st0 = storage(host, base)
+    a.update(giveItems=gi, TANK0=st0["tank"], storageBefore={"host": st0, "client": storage(client, base)})
+    if not gi.get("ok") or st0["name"] != base or st0["tank"] < 1:
+        capture_boot(f"host give_items {TANK} into {base}: {gi}, base_report {st0} (the item missing = setup failure)", host, client)
+    try:
+        st = PF.stage_base_defense(host, client, "host", UFO_TYPE, [DEFENCE], base=base)
+    except AssertionError as e:
+        capture_boot(f"PF.stage_base_defense: {str(e)[:400]}", host, client)
     ta = time.time()
-    a.update(spawnUfo=su, trigger=tb, stacksAfterTrigger=[stack(host), stack(client)])
-    if not tb.get("ok") or tb.get("base") != client0["base"]:
-        capture_boot(f"client trigger_base_defense {tb} (want base {client0['base']!r})", host, client)
-    a["speed1"] = [gc.cmd({"cmd": "geo_set_speed", "idx": 1}).get("ok") for gc in (host, client)]
-    how, coop3, drained = None, None, []
-    while time.time() - ta < ARRIVE_S:
-        cs, d = stack(client), dlg(client)
-        if isinstance(cs, list) and cs[-1:] == ["CoopState"] and d.get("code") == 3:
-            how, coop3 = "the client's top CoopState code 3", round(time.time() - ta, 2)
-            break
-        if not my_ufo(client, su.get("ufo_id")):
-            how = "the UFO gone from the client's globe"
-            break
-        for gc in (host, client):
-            dd, _hit = geo.drain_popups(gc, interest=geo.popup(*KEEP))
-            drained += [[gc.name, round(time.time() - ta, 2), dd]] if dd else []
-        time.sleep(0.25)
-    a.update(ended=how, endedS=round(time.time() - ta, 2), coop3S=coop3, drained=drained,
-             stacksAtEnd=[stack(host), stack(client)], pvpAtEnd={"host": pvp(host), "client": pvp(client)}, storageAtEnd=storage(client))
-    a["speed0"] = [gc.cmd({"cmd": "geo_set_speed", "idx": 0}).get("ok") for gc in (host, client)]
-    sent = lambda p: p.get("sent") or 0  # noqa: E731
-    a["handed"] = coop3 is not None or sent(a["pvpAtEnd"]["client"]) > sent(a["pvpBefore"]["client"])
-    return a, ta
-
-
-def check_hand_off(host, client, a, ta, ev, ctx):
-    p0 = a["pvpBefore"]
-    d = lambda new, old, k: (new.get(k) or 0) - (old.get(k) or 0)  # noqa: E731
-    if not a["handed"]:
-        hb, cb, hp, cp = bview(host), bview(client), pvp(host), pvp(client)
-        ev.update(noHandOff={"battle": [hb, cb], "pvp": {"host": hp, "client": cp}, "stacks": [stack(host), stack(client)]})
-        cell("hand_off", False, f"no hand-off: the attack ended with {a['ended']} {a['endedS']} s after the trigger, the client's top "
-             f"never CoopState code 3; client pvpBorrow sent / pushed / held +{d(cp, p0['client'], 'sent')} / "
-             f"+{d(cp, p0['client'], 'pushed')} / +{d(cp, p0['client'], 'held')}, host borrowed +{d(hp, p0['host'], 'borrowed')}; "
-             f"inBattle host / client {[hb.get('inBattle'), cb.get('inBattle')]} (stacks host {stack(host)} client {stack(client)})")
-        ctx["blocked"] = "no borrowed base defence (hand_off)"
-        return {}
-    ok, secs = BES.wait_until(lambda: bool(bview(host).get("inBattle")) and bool(bview(client).get("inBattle")), ENTRY_S)
-    ev.update(entryS=secs, stacksAtEntry=[stack(host), stack(client)])
-    sp_ok, sp_detail = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok else (False, "")
-    hp, cp, hb, cb = pvp(host), pvp(client), bview(host), bview(client)
-    ev.update(pvpHand={"host": hp, "client": cp}, battle={"host": hb, "client": cb}, mapFpPin=MAP_FP)
-    bad = [] if a["coop3S"] is not None else [f"the client's top never CoopState code 3 within {ARRIVE_S} s of the attack"]
-    bad += [f"client pvpBorrow.{k} +{d(cp, p0['client'], k)} (want +1)" for k in ("sent", "pushed", "held") if d(cp, p0["client"], k) != 1]
-    bad += [f"host pvpBorrow.borrowed +{d(hp, p0['host'], 'borrowed')} (want +1)"] if d(hp, p0["host"], "borrowed") != 1 else []
-    bad += [f"host pvpBorrow.{k} {hp.get(k)!r} (want {w!r})" for k, w in (("kind", "baseDefense"), ("targetKind", "base"),
-            ("targetMirror", False)) if hp.get(k) != w]
+    a.update(arriveS=st["arrive s"], ufo=st["ufo"], stacksAtArrival=[st["host stack"], st["client stack"]])
+    ok, secs = BDS.wait(lambda: BDS.view(host).get("top") and BDS.view(client).get("top"), WINDOW_S)
+    a.update(windows=ok, windowsS=secs, views={"host": BDS.view(host), "client": BDS.view(client)},
+             stacksAtWindows=[stack(host), stack(client)])
     if not ok:
-        bad.append(f"inBattle host / client {[hb.get('inBattle'), cb.get('inBattle')]} {secs} s after the hand-off (want both)")
+        return a
+    a["letIn"] = BDS.press(client, BDS.LET_IN)
+    if a["letIn"] is None:
+        return a
+    ok, secs = BDS.wait(lambda: BDS.box(client).get("code") == WAIT_BOX and BDS.OK in BDS.shown(BDS.view(host)), BOX_S)
+    a.update(boxed=ok, boxS=secs, clientBox=BDS.box(client), hostView=BDS.view(host))
+    a["hostOk"] = BDS.press(host, BDS.OK)
+    if a["hostOk"] is None:
+        return a
+    ok, secs = BES.wait_until(lambda: bool(bview(host).get("inBattle")) and bool(bview(client).get("inBattle")), ENTRY_S)
+    a.update(entered=ok, entryS=secs, stacksAtEntry=[stack(host), stack(client)])
+    return a
+
+
+def check_start(host, client, a, ev, ctx):
+    v = a.get("views") or {}
+    if not a.get("windows"):
+        bad = [f"{gc.name} window found {v.get(gc.name, {}).get('found')} top {v.get(gc.name, {}).get('top')} (stack {st})"
+               for gc, st in zip((host, client), a.get("stacksAtWindows") or [None, None]) if not v.get(gc.name, {}).get("top")]
+        cell("defence_start", False, f"not both on the base-defence window within {WINDOW_S} s of the arrival: " + "; ".join(bad)
+             + (" (the X-COM machine shows no window)" if not v.get("client", {}).get("found") else ""))
+        ctx["blocked"] = "no base defence (defence_start)"
+        return
+    if a.get("letIn") is None:
+        cell("defence_start", False, f"the client's window shows no {BDS.LET_IN!r} (client {v.get('client')})")
+        ctx["blocked"] = "no base defence (defence_start)"
+        return
+    bad = [] if a.get("boxed") else [f"client box {a.get('clientBox')} and host buttons {a.get('hostView', {}).get('buttons')} "
+                                     f"{BOX_S} s after {BDS.LET_IN!r} (want box code {WAIT_BOX} and {BDS.OK!r} on the host)"]
+    if a.get("hostOk") is None:
+        cell("defence_start", False, "; ".join(bad + [f"the host's window shows no {BDS.OK!r} ({a.get('hostView')})"]))
+        ctx["blocked"] = "no base defence (defence_start)"
+        return
+    ok = a.get("entered")
+    sp_ok, sp_detail = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed") if ok else (False, "")
+    hb, cb = bview(host), bview(client)
+    ev.update(battle={"host": hb, "client": cb})
+    if not ok:
+        bad.append(f"inBattle host / client {[hb.get('inBattle'), cb.get('inBattle')]} {a.get('entryS')} s after the host's OK "
+                   f"(want both; stacks {[stack(host), stack(client)]})")
     elif not sp_ok:
         bad.append(f"session.briefings_to_battlescape raised {sp_detail} (stacks {[stack(host), stack(client)]})")
     else:
         bad += [f"{nm} missionType {b.get('missionType')!r} (want {MISSION!r})" for nm, b in (("host", hb), ("client", cb))
                 if b.get("missionType") != MISSION]
-    cell("hand_off", not bad, "; ".join(bad) or f"the client held on CoopState 3 ({a['coop3S']} s after the attack); client sent / pushed / "
-         f"held +1; host borrowed +1, baseDefense, target base {hp.get('targetCoopId')} (not a mirror); both inBattle {secs} s; spine "
-         f"passed; {MISSION} on both")
-    if not hb.get("inBattle") or d(hp, p0["host"], "borrowed") != 1:
-        ctx["blocked"] = "no borrowed base defence (hand_off)"
+    cell("defence_start", not bad, "; ".join(bad) or f"both windows {a['windowsS']} s after the arrival; the client's "
+         f"{BDS.LET_IN!r} -> its box {WAIT_BOX} and the host's {BDS.OK!r} ({a['boxS']} s); the host's OK -> both inBattle "
+         f"{a['entryS']} s; spine passed; {MISSION} on both")
+    if not hb.get("inBattle"):
+        ctx["blocked"] = "no base defence (defence_start)"
     elif not (ok and sp_ok):
-        ctx["blocked"] = "both machines never reached the borrowed battlescape (hand_off)"
-    return hp
+        ctx["blocked"] = "both machines never reached the battlescape (defence_start)"
 
 
 def check_seats(host, client, client0, ev, ctx):
     hcen, ccen = census(host), census(client)
     ctx["hash"] = attempt(lambda: session.assert_hash_clean(host, client, full=True, what="before the kills"), "EQUAL")
-    hp, hg = pvp(host), host.ok({"cmd": "geo_state"})
-    ev.update(census={"host": hcen, "client": ccen}, hostRealBasesInBattle=G3E.real_bases(hg), hash=ctx["hash"][1])
+    ev.update(census={"host": hcen, "client": ccen}, hash=ctx["hash"][1])
     bad = []
     for nm, cen in (("host", hcen), ("client", ccen)):
         f0 = [u for u in cen if u.get("faction") == 0]
@@ -288,14 +296,11 @@ def check_seats(host, client, client0, ev, ctx):
                 if u.get("faction") == 1 and (u.get("coop") != 0 or u.get("hasAI") is not False)]
     key = lambda cen: sorted((u["id"], u.get("faction"), u.get("coop"), u.get("hasAI"), u.get("type")) for u in cen)  # noqa: E731
     bad += [f"census host {key(hcen)} != client {key(ccen)}"] if key(hcen) != key(ccen) else []
-    bad += [f"host real bases {G3E.real_bases(hg)} (want CLIENT0's {client0['realBases']}: the live world is X-COM's)"] \
-        if G3E.real_bases(hg) != client0["realBases"] else []
-    bad += [f"host pvpBorrow.active {hp.get('active')!r} (want true)"] if hp.get("active") is not True else []
     cell("seat_census", not bad, "; ".join(bad) or f"census equal on both ({len(hcen)} units): X-COM soldiers and the {TANK} on seat 1, faction 1 "
-         "on seat 0 without AI; the host's live world holds CLIENT0's bases; host borrows (active)")
+         "on seat 0 without AI")
 
 
-def check_end(host, client, client0, host0, hp_hand, ev, ctx):
+def check_end(host, client, client0, host0, ev, ctx):
     a = ev.setdefault("end", {})
     ctx["desync"] = [event_state(host).get("desyncSeen"), event_state(client).get("desyncSeen")]
     G2F.kill_all(host, client, 1, a, "kills")
@@ -327,42 +332,39 @@ def check_end(host, client, client0, host0, hp_hand, ev, ctx):
     cell("client_debrief", not cbad,
          "; ".join(cbad) or f"client display-only debriefing {csecs} s, equal on DEBRIEF_FIELDS")
     # the client's OK first
+    cur_c = G3E.log_mark(client)
     t_ok = time.time()
     pk = BES.press_ok(client)
-    _reached, screens = BES.drain(client, timeout=OK_S)
-    gok, _gs = BES.wait_until(lambda: BES.geo_clean(client), OK_S)
-    crec, cco, cg, cst = BES.record(client), G3E.coop(client), client.ok({"cmd": "geo_state"}), storage(client)
-    ev["clientOk"] = {"press": pk, "drain": screens, "geoS": round(time.time() - t_ok, 2), "stack": stack(client), "noBases": cco.get("noBases"),
+    steps = G3E.client_back(client, timeout=OK_S)
+    gok, _gs = BES.wait_until(lambda: BES.geo_clean(client), max(0.0, OK_S - (time.time() - t_ok)))
+    crec, cg = BES.record(client), client.ok({"cmd": "geo_state"})
+    cst = storage(client, client0["base"])
+    ev["clientOk"] = {"press": pk, "steps": steps, "geoS": round(time.time() - t_ok, 2), "stack": stack(client),
+                      "events": G3E.ui_events(client, cur_c)[:16],
                       "battleEnd": {k: crec.get(k) for k in ("debriefOkBranch", "worldAdopted", "chain", "applied", "reason")},
-                      "realBases": G3E.real_bases(cg), "storageAfterReturn": cst, "tankVsTANK0": [cst["tank"], ev["attack"]["TANK0"]],
-                      "time": cg.get("time"), "pvp": pvp(client)}
+                      "bases": base_names(cg), "storageAfterReturn": cst, "tankVsTANK0": [cst["tank"], ev["attack"]["TANK0"]],
+                      "time": cg.get("time")}
     rbad = [] if gok else [f"client not on a clean GeoscapeState {OK_S} s after its OK (stack {stack(client)})"]
-    rbad += [f"battleEnd.{k} {crec.get(k)!r} (want {w!r})" for k, w in (("debriefOkBranch", "campaign-client-borrowed"),
+    rbad += [f"battleEnd.{k} {crec.get(k)!r} (want {w!r})" for k, w in (("debriefOkBranch", "campaign-client-shared"),
              ("worldAdopted", 1)) if crec.get(k) != w]
-    rbad += [f"the client's real bases {G3E.real_bases(cg)} (want its base {client0['base']!r} present)"] \
-        if client0["base"] not in [b["name"] for b in G3E.real_bases(cg)] else []
-    rbad += [f"client noBases {cco.get('noBases')!r} (want false)"] if cco.get("noBases") is not False else []
-    cell("client_return", not rbad, "; ".join(rbad) or f"client geo_clean; campaign-client-borrowed, worldAdopted 1; {client0['base']} present; "
-         f"noBases false (tank {cst['tank']} vs TANK0 {ev['attack']['TANK0']}: EVIDENCE)")
-    # the host's OK: never drain a CoopState 994
+    rbad += [f"the client's bases {base_names(cg)} (want its base {client0['base']!r} present)"] \
+        if client0["base"] not in base_names(cg) else []
+    cell("client_return", not rbad, "; ".join(rbad) or f"client geo_clean; campaign-client-shared, worldAdopted 1; {client0['base']} present "
+         f"(tank {cst['tank']} vs TANK0 {ev['attack']['TANK0']}: EVIDENCE)")
+    # the host's OK: nothing dismissed until its globe is steady or an X-COM after-battle screen is pushed
+    cur_h = G3E.log_mark(host)
     hk = BES.press_ok(host)
-    hreached, hscreens, on994 = G2F.drain_host(host)
-    hgok, hgs = BES.wait_until(lambda: BES.geo_clean(host), HOST_OK_S) if hreached else (False, 0)
-    hco, hg = G3E.coop(host), host.ok({"cmd": "geo_state"})
-    pv = hco.get("pvpBorrow") or {}
-    ev["hostOk"] = {"press": hk, "drain": hscreens, "on994": on994, "geoS": hgs, "stack": stack(host), "noBases": hco.get("noBases"),
-                    "funds": hg.get("funds"), "realBases": G3E.real_bases(hg), "probe": G3E.probe(host), "time": hg.get("time"), "pvpBorrow": pv}
-    abad = [] if hgok else [f"host not on a clean GeoscapeState after its OK (reached {hreached}, CoopState 994 {on994}, stack {stack(host)})"]
-    abad += [f"host noBases {hco.get('noBases')!r} (want true)"] if hco.get("noBases") is not True else []
-    abad += [f"host funds {hg.get('funds')!r} (want HOST0 {host0['funds']!r})"] if hg.get("funds") != host0["funds"] else []
-    abad += [f"host real bases {G3E.real_bases(hg)} (want HOST0 {host0['realBases']})"] if G3E.real_bases(hg) != host0["realBases"] else []
-    abad += [f"host pvpBorrow.active {pv.get('active')!r} (want false)"] if pv.get("active") is not False else []
-    abad += ["host pvpBorrow.home absent (want == parked)"] if "home" not in pv else \
-        ([f"host pvpBorrow.home {pv.get('home')} != parked {pv.get('parked')}"] if pv.get("home") != pv.get("parked") else [])
-    want = {"kind": "base", "coopId": hp_hand.get("targetCoopId"), "action": "untouched"}
-    abad += [f"host pvpBorrow.fate {pv.get('fate')!r} (want {want})"] if pv.get("fate") != want else []
-    cell("alien_home", not abad, "; ".join(abad) or f"host geo_clean ({hgs} s), noBases true, funds and real bases == HOST0, active false, "
-         f"home == parked, fate {want}")
+    hgok, hgs, pushed = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
+    cleanup = None if hgok else G2F.drain_host(host)
+    hg = host.ok({"cmd": "geo_state"})
+    ev["hostOk"] = {"press": hk, "onGlobe": hgok, "geoS": hgs, "pushed": pushed, "cleanup": cleanup, "stack": stack(host),
+                    "funds": hg.get("funds"), "bases": base_names(hg), "probe": G3E.probe(host),
+                    "time": hg.get("time"), "events": G3E.ui_events(host, cur_h)[:16]}
+    abad = [] if hgok or pushed else [f"host top {(stack(host) or [None])[-1]} {HOST_OK_S} s after its OK (want GeoscapeState)"]
+    abad += [f"host pushed {pushed} since its OK (want none of X-COM's after-battle screens)"] if pushed else []
+    abad += [f"host bases {base_names(hg)} (want HOST0's {host0['bases']})"] if base_names(hg) != host0["bases"] else []
+    cell("alien_home", not abad, "; ".join(abad) or f"host on its globe ({hgs} s), no X-COM after-battle screen pushed; bases "
+         f"{base_names(hg)} == HOST0's")
 
 
 def check_common(host, client, ctx, crash0):
@@ -380,45 +382,123 @@ def check_common(host, client, ctx, crash0):
 def run_row(host, client, host0, client0, ev):
     ctx = {"blocked": None}
     crash0 = crash_set()
-    a, ta = attack(host, client, client0, ev)
-    hp_hand = check_hand_off(host, client, a, ta, ev, ctx)
+    a = attack(host, client, client0, ev)
+    check_start(host, client, a, ev, ctx)
     if ctx["blocked"]:
         block(CELLS, ctx["blocked"])
         return
     check_seats(host, client, client0, ev, ctx)
-    check_end(host, client, client0, host0, hp_hand, ev, ctx)
+    check_end(host, client, client0, host0, ev, ctx)
     if ctx["blocked"]:
         block(CELLS[:-1], ctx["blocked"])
     check_common(host, client, ctx, crash0)
 
 
+def pushed(gc, cur):
+    return [e[1] for e in G3E.ui_events(gc, cur) if e[0] == "push"]
+
+
+def no_defences(host, client, base, ev):
+    """The second attack: no defences, no window. The battle starts by itself, the briefing first."""
+    crash0 = crash_set()
+    ftype, fx, fy = DEFENCE
+    geo.slow_clock(host, client)
+    index = [b.get("name") for b in client.ok({"cmd": "geo_state"}).get("bases", [])].index(base)
+    ev["dismantle"] = client.cmd({"cmd": "shared_cmd", "jcmd": "fac_dismantle", "baseId": index, "payload": {"x": fx, "y": fy}})
+
+    def has_defence(gc):
+        b = next(b for b in gc.ok({"cmd": "geo_state"}).get("bases", []) if b.get("name") == base)
+        return any(f.get("type") == ftype for f in b.get("facilities", []))
+    ok, _ = BES.wait_until(lambda: not has_defence(host) and not has_defence(client), 8)
+    if not ok:
+        block(NO_DEFENCES_CELLS, f"{ftype} still in {base} ({ev['dismantle']})")
+        return
+    for gc in (host, client):
+        geo.drain_popups(gc)
+    cur_h, cur_c = G3E.log_mark(host), G3E.log_mark(client)
+    ev["assault"] = host.cmd({"cmd": "spawn_base_assault", "base": base, "type": UFO_TYPE})
+    for gc in (host, client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 1})
+    entered, secs = BES.wait_until(lambda: has(host, "BriefingState") and has(client, "BriefingState"), ENTRY_S)
+    ph, pc = pushed(host, cur_h), pushed(client, cur_c)
+    ev.update(briefingsS=secs, stacksAtBriefing=[stack(host), stack(client)],
+              screens={"host": G3E.ui_events(host, cur_h), "client": G3E.ui_events(client, cur_c)})
+    first = next((t for t in pc if t not in NO_ANSWER), None)
+    bad = [f"the client's first window to act on is {first} (pushed {pc}; want BriefingState)"] if first != "BriefingState" else []
+    bad += [f"the host pushed {ph} (want no {ALERT})"] if ALERT in ph else []
+    bad += [f"a base-defence window opened (host {ph}, client {pc})"] if "BaseDefenseState" in ph + pc else []
+    cell("briefing_first", not bad, "; ".join(bad) or f"no base-defence window, no alert on the host; the client pushed {pc}")
+    if not entered:
+        cell("battle_starts", False, f"not both on the briefing {ENTRY_S} s after the attack (stacks {ev['stacksAtBriefing']})")
+        block(NO_DEFENCES_CELLS, "no battle (battle_starts)")
+        return
+    sp_ok, sp = attempt(lambda: session.briefings_to_battlescape(host, client), "spine passed")
+    kinds = [bview(gc).get("missionType") for gc in (host, client)]
+    bad = [f"session.briefings_to_battlescape raised {sp}"] if not sp_ok else []
+    bad += [f"missionType {kinds} (want {MISSION} on both)"] if kinds != [MISSION, MISSION] else []
+    cell("battle_starts", not bad, "; ".join(bad) or f"both briefings {secs} s after the attack, nothing clicked; spine passed; "
+         f"{MISSION} on both")
+    if not sp_ok:
+        block(NO_DEFENCES_CELLS, "both machines never reached the battlescape (battle_starts)")
+        return
+    a = ev.setdefault("end", {})
+    G2F.kill_all(host, client, 1, a, "kills")
+    if not has(host, "DebriefingState"):
+        client.cmd({"cmd": "battle_action", "action": "end_turn_button"})
+        BES.close_host_nextturn(host)
+    BES.wait_until(lambda: has(host, "DebriefingState") and has(client, "DebriefingState"), DEBRIEF_S)
+    cur_h, cur_c = G3E.log_mark(host), G3E.log_mark(client)
+    deb = a["debriefStacks"] = [stack(host), stack(client)]
+    a["clientOk"] = BES.press_ok(client)
+    a["clientSteps"] = G3E.client_back(client, timeout=OK_S)
+    a["hostOk"] = BES.press_ok(host)
+    a["hostBack"] = G3E.host_back(host, cur_h, timeout=HOST_OK_S)
+    after = a["stacks"] = [stack(host), stack(client)]
+    ph, pc = pushed(host, cur_h), pushed(client, cur_c)
+    a["pushed"] = {"host": ph, "client": pc}
+    bad = [] if all("DebriefingState" in s and ALERT not in s for s in deb) else [f"debriefing stacks {deb} (want no {ALERT})"]
+    bad += [f"{ALERT} pushed after the debriefing (host {ph}, client {pc})"] if ALERT in ph + pc else []
+    bad += [f"stacks {after} (want only the globe on both)"] if after != [["GeoscapeState"], ["GeoscapeState"]] else []
+    new = sorted(crash_set() - crash0)
+    bad += [f"new crash files {[os.path.basename(p) for p in new]}"] if new else []
+    cell("alert_gone", not bad, "; ".join(bad) or "no alert in the debriefing or on the way back; only the globe on both")
+
+
 def main():
     host = GameClient("host", None, make_user_dir("campaign_gm3_basedef_host"))
     client = GameClient("client", None, make_user_dir("campaign_gm3_basedef_client"))
-    t0, ev = time.time(), {}
+    t0, ev, ev2 = time.time(), {}, {}
     try:
         try:
             host0, client0 = bring_up(host, client, ev)
             run_row(host, client, host0, client0, ev)
+            if [stack(host), stack(client)] == [["GeoscapeState"], ["GeoscapeState"]]:
+                no_defences(host, client, client0["base"], ev2)
+            else:
+                block(NO_DEFENCES_CELLS, f"the base_defense row did not end on both globes ({stack(host)} / {stack(client)})")
         finally:
+            print(f"EVIDENCE no_defences: {json.dumps(ev2, sort_keys=True, default=str)}", flush=True)
             print(f"EVIDENCE base_defense: {json.dumps(dict(ev, wall=round(time.time() - t0, 1)), sort_keys=True, default=str)}", flush=True)
     except FixtureMiss as e:
-        block(CELLS, f"boot ({str(e)[:200]})")
+        block(CELLS + NO_DEFENCES_CELLS, f"boot ({str(e)[:200]})")
     except Exception as e:  # noqa: BLE001
         print(f"[ERROR] {type(e).__name__}: {e}", flush=True)
-        block(CELLS, f"error {type(e).__name__}: {str(e)[:200]}")
+        block(CELLS + NO_DEFENCES_CELLS, f"error {type(e).__name__}: {str(e)[:200]}")
     finally:
         try:
             host.shutdown()
         finally:
             client.shutdown()
     fails = [n for n, ok, _ in RESULTS if not ok]
-    print(f"ROW base_defense: {'PASS' if not fails else 'FAIL'}" + (f" ({len(fails)} failing: {fails})" if fails else ""), flush=True)
+    for row, cells in (("base_defense", CELLS), ("no_defences", NO_DEFENCES_CELLS)):
+        failing = [n for n in fails if n in cells]
+        print(f"ROW {row}: {'PASS' if not failing else 'FAIL'}" + (f" ({len(failing)} failing: {failing})" if failing else ""),
+              flush=True)
     print(f"\n==== test_campaign_gm3_basedef: {len(RESULTS) - len(fails)}/{len(RESULTS)} cells PASS, "
           f"wall {time.time() - t0:.1f} s ====", flush=True)
     for n in fails:
         print(f"  FAIL {n}", flush=True)
-    sys.exit(0 if not fails and len(RESULTS) == len(CELLS) else 2)
+    sys.exit(0 if not fails and len(RESULTS) == len(CELLS) + len(NO_DEFENCES_CELLS) else 2)
 
 
 if __name__ == "__main__":

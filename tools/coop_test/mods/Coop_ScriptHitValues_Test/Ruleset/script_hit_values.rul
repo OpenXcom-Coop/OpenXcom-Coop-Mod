@@ -1,0 +1,20 @@
+# Test-only mod. Only the host runs the hitUnit script. It adds 1 to the reactions of the unit that is hit, makes it fly (or
+# walk again if it flies), makes each of its steps cost half as much again, and takes the damage away, so the unit lives.
+extended:
+  scripts:
+    hitUnit:
+      - offset: 1
+        code: |
+          var int v;
+          unit.Stats.addReactions 1;
+          unit.getMovementType v;
+          if eq v 0;
+            unit.setMovementType 1;
+          else;
+            unit.setMovementType 0;
+          end;
+          unit.MoveCost.getBaseTimePercent v;
+          add v 50;
+          unit.MoveCost.setBaseTimePercent v;
+          set power 0;
+          return power part side;

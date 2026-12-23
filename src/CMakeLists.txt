@@ -153,6 +153,8 @@ set(coopmod_src
   CoopMod/ServerList.cpp
   CoopMod/SharedEcon.cpp
   CoopMod/SeparateEcon.cpp
+  CoopMod/CoopSide.cpp
+  CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
   CoopMod/CoopReport.cpp
   CoopMod/CoopHttp.cpp
@@ -456,6 +458,7 @@ set ( savegame_src
   Savegame/Upgrade/SaveUpgrade.cpp
   Savegame/Upgrade/SchemaStep1to2.cpp
   Savegame/Upgrade/SchemaStep2to3.cpp
+  Savegame/Upgrade/SchemaStep3to4.cpp
   Savegame/Vehicle.cpp
   Savegame/Waypoint.cpp
   Savegame/WeightedOptions.cpp

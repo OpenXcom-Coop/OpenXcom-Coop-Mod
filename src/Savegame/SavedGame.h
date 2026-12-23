@@ -176,6 +176,9 @@ private:
 	// coop: the game mode this loaded save was played in (its body's coop_gamemode, read by SavedGame::load); 0 for a world
 	// this process created or was served. Never written to a save.
 	int _coopLoadedGamemode = 0;
+	// coop: the game mode this world is played in, set when it is created, loaded from a file or adopted from the
+	// host (0 when unknown). Not a save key of its own: the body's coop_gamemode is written from CoopSide::gamemode().
+	int _worldGamemode = 0;
 	// SHARED vs SEPARATE economy model; immutable after campaign start.
 	CoopCampaignType _campaignType;
 	std::vector<std::string> _coopPlayers;
@@ -273,11 +276,6 @@ private:
 	void loadUfopediaRuleStatus(const YAML::YamlNodeReader& reader);
 	/// Saves a saved game to YAML.
 	void saveCoopToMemory(const std::string& filename, Mod* mod, const std::string& key) const;
-	/// coop (PvP): build a minimal no_bases client stub blob (one unplaced,
-	/// unnamed EMPTY base + empty roster + no_bases:true) as a serialized 2-doc
-	/// save string. Pure builder: touches no coop map and takes no lock, so it
-	/// is safe to call while coopFilesMutex is already held.
-	std::string buildCoopStub(Mod* mod) const;
 	void save(const std::string &filename, Mod *mod) const;
 	/// Gets the game name.
 	std::string getName() const;
@@ -306,15 +304,21 @@ private:
 	void setCoopSave(bool coop) { _coop = coop; }
 	/// coop: the game mode this save was played in, as SavedGame::load read it (0 for a new or served world).
 	int getCoopLoadedGamemode() const { return _coopLoadedGamemode; }
+	/// coop: the game mode this world is played in (0 when unknown); CoopSide::gamemode() reads it.
+	int getWorldGamemode() const { return _worldGamemode; }
+	void setWorldGamemode(int gamemode) { _worldGamemode = gamemode; }
 	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
 	/// True only for the cooperative one-world SEPARATE campaign: per-player
 	/// wallets, private research profiles and named base ownership. PvP campaigns
-	/// (game mode 2/3) are stored with the Separate type too, but keep the
-	/// two-world rules, so every Separate-only rule must test this, never the
-	/// campaign type alone.
+	/// (game mode 2/3) are stored with the Separate type too, but keep one
+	/// wallet and global research, so every Separate-only rule must test this, never
+	/// the campaign type alone.
 	bool isSeparateCoopCampaign() const;
+	/// A Separate campaign on the host's one world: isSeparateCoopCampaign(), or a PvP campaign whose game mode plays
+	/// on one world. Ownership-by-name and single-world rules test this; the per-player economy tests isSeparateCoopCampaign().
+	bool isSeparateSingleWorld() const;
 	/// In a SHARED campaign every soldier needs an explicit owner (seat).
 	/// Any soldier still left UNOWNED (ownerPlayerId 999) - the starting roster of a
 	/// fresh game, or a save created before the split existed - is assigned a seat by
@@ -367,6 +371,14 @@ private:
 	std::vector<const RuleResearch*> getResearchedTopics(const Mod *mod) const;
 	/// Gets the current funds.
 	int64_t getFunds() const;
+	/// Returns the funds this machine's player is shown (a fixed 1,000 for the alien player of a PvP campaign on one world).
+	int64_t getFundsShown() const;
+	/// Returns the balance this machine's player is shown for one month of the funds history (the finance graph).
+	int64_t getFundsHistoryShown(size_t month) const;
+	/// coop: this machine's player is the alien player of a PvP campaign on the host's one world.
+	bool pvpOneWorldAlienHere() const;
+	/// coop: the other player is the alien player of a PvP campaign on the host's one world.
+	bool pvpOneWorldAlienPeer() const;
 	/// Select the Separate player wallet used during an authoritative command.
 	void setSeparateFundsContext(const std::string& playerName) { _separateFundsContext = playerName; }
 	void clearSeparateFundsContext() { _separateFundsContext.clear(); }

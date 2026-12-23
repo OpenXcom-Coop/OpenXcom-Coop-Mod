@@ -1,9 +1,9 @@
 """test_campaign_followups_separate.py: in a SEPARATE campaign the second player, after its own OK and
-its return to its own world, sees the host's after-battle screens (promotions, medals) with the host's soldiers named
+its return to the geoscape, sees the host's after-battle screens (promotions, medals) with the host's soldiers named
 `[HostPlayer] Name` and its own guest plain; the host names the guest `[ClientPlayer] Guest Zzz`. SEPARATE shows no
 base screen (no CannotReequipState).
 
-Without this, the client's OK returns it to its own geoscape (coopSeparateReturn) and nothing follows.
+Without this, the client's OK returns it to its geoscape and nothing follows.
 
 Fixture (one boot, port 47212): battle_end_helpers._stage_common(..., guest_kill, ...) - the guest's OWN kill
 construction (SEED_P 2, MAP_FP_P, KEEP's TU 0) - with the

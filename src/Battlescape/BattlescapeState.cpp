@@ -84,6 +84,7 @@
 #include "../Ufopaedia/Ufopaedia.h"
 #include "../Savegame/Ufo.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
 #include "../Mod/RuleEnviroEffects.h"
 #include "../Mod/RuleInterface.h"
 #include "../Mod/RuleInventory.h"
@@ -898,8 +899,9 @@ void BattlescapeState::init()
 	{
 		int currentTurn = _autosave;
 		_autosave = 0;
-		// coop: the ironman rule of the world the save belongs to (the alien host's own in a gm3 borrowed battle)
-		if (connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->isIronman())
+		// coop: the ironman rule of the world the save belongs to; the
+		// X-COM player's machine in a campaign where the host plays the aliens writes no save and keeps the plain rule
+		if (_game->getSavedGame()->isIronman() && !CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()))
 		{
 			_game->pushState(new SaveGameState(OPT_BATTLESCAPE, SAVE_IRONMAN, _palette));
 		}
@@ -3604,8 +3606,8 @@ inline void BattlescapeState::handle(Action *action)
 					}
 				}
 				// quick save and quick load
-				// coop: no quick save, insta save or quick load for an ironman world, a borrowed battle's owner included
-				if (!connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->isIronman() && !_save->isPreview())
+				// coop: no quick save, insta save or quick load for an ironman world
+				if (!_game->getSavedGame()->isIronman() && !_save->isPreview())
 				{
 					if (key == Options::keyQuickSave)
 					{
@@ -4183,7 +4185,8 @@ void BattlescapeState::finishBattle(bool abort, int inExitArea)
 				_game->getCoopMod()->sendTCPPacketData(ending.toStyledString());
 			}
 			// Autosave if game is over
-			if (_game->getSavedGame()->getEnding() != END_NONE && connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->isIronman()) // coop
+			if (_game->getSavedGame()->getEnding() != END_NONE && _game->getSavedGame()->isIronman()
+				&& !CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame())) // coop
 			{
 				_game->pushState(new SaveGameState(OPT_BATTLESCAPE, SAVE_IRONMAN, _palette));
 			}

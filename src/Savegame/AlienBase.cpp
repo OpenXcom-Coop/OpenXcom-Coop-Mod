@@ -63,8 +63,8 @@ void AlienBase::load(const YAML::YamlNodeReader& reader)
 	reader.tryRead("startMonth", _startMonth);
 	reader.tryRead("minutesSinceLastHuntMissionGeneration", _minutesSinceLastHuntMissionGeneration);
 	reader.tryRead("genMissionCount", _genMissionCount);
-	// coop (issue #28's pattern, as Ufo::load / MissionSite::load): keep the cross-instance coop id across a save
-	// and its reload, so a resumed battle at this base finds it again by that id (the borrow record's targetCoopId). A save without
+	// coop (issue #28's pattern, as Ufo::load): keep the cross-instance coop id across a save
+	// and its reload, so a resumed battle at this base finds it again by that id. A save without
 	// the key keeps the constructor's random id, as before.
 	reader.tryRead("coopAlienBaseId", _coop_alienbase_id);
 }

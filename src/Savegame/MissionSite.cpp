@@ -36,31 +36,6 @@ MissionSite::MissionSite(const RuleAlienMission *rules, const AlienDeployment *d
 	_rules(rules), _deployment(deployment), _missionCustomDeploy(alienCustomDeploy),
 	_texture(-1), _secondsRemaining(0), _inBattlescape(false), _detected(false), _ufo(nullptr), _ufoUniqueId(-1)
 {
-
-	// coop id: a machine-independent network identity for the SEPARATE-mode
-	// mirror lane (real getId()s are per-machine counters and collide by
-	// construction). Deliberately NOT the seeded campaign RNG - this must not
-	// perturb sim determinism. 2e9 range: the old 1..100000 roll had a real
-	// birthday-collision risk with many concurrent sites; the sender also
-	// de-dupes before advertising (rerollCoopMissionId).
-	rerollCoopMissionId();
-
-}
-
-/**
- * (Re)rolls the coop network id. Called by the ctor, and by the geoscape
- * snapshot sender when it finds two of its own sites sharing an id (the roll
- * is random with no allocator, so collisions are possible - notably in saves
- * written before the range was widened). The peer self-heals: the old id
- * drops out of the next packet's keep-set (mirror swept) and the new id is
- * created fresh.
- */
-void MissionSite::rerollCoopMissionId()
-{
-	std::random_device rd;
-	std::mt19937 gen(rd());
-	std::uniform_int_distribution<> distrib(1, 2000000000);
-	_coop_mission_id = distrib(gen);
 }
 
 /**
@@ -86,10 +61,6 @@ void MissionSite::load(const YAML::YamlNodeReader& reader)
 	reader.tryRead("detected", _detected);
 	//_missionCustomDeploy loaded outside
 	reader.tryRead("ufoUniqueId", _ufoUniqueId);
-	// coop (issue #28): keep the cross-instance coop id stable across the host's
-	// save/reload so a client craft chasing this site can re-link to the re-synced
-	// mirror by id (see Craft::relinkCoopDestination).
-	reader.tryRead("coopMissionId", _coop_mission_id);
 	// _ufo loaded outside
 }
 
@@ -117,8 +88,6 @@ void MissionSite::save(YAML::YamlNodeWriter writer) const
 	writer.write("detected", _detected);
 	if (_ufo)
 		writer.write("ufoUniqueId", _ufo->getUniqueId());
-	// coop (issue #28): persist the stable cross-instance coop id (see load).
-	writer.write("coopMissionId", _coop_mission_id);
 }
 
 /**
@@ -287,11 +256,6 @@ bool MissionSite::getDetected() const
 void MissionSite::setDetected(bool detected)
 {
 	_detected = detected;
-}
-
-void MissionSite::setCoop(bool coop)
-{
-	_coop = coop;
 }
 
 bool MissionSite::getCoop()

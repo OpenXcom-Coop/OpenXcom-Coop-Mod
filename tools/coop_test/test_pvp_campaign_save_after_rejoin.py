@@ -1,7 +1,7 @@
 """PvP campaign (host X-COM, client alien): the host's saves complete after the alien player rejoins.
 
-In gamemode 2 the alien player has no world of its own: it never places a base, and the host's
-save embeds a stand-in world for it. A host save must not wait on the alien machine. Before the
+In gamemode 2 the alien player has no world of its own: it never places a base, and the alien
+player holds the host's world as a replica. A host save must not wait on the alien machine. Before the
 alien player has ever rejoined, a save writes at once. This test checks that it still does after
 the alien client crashes and rejoins the running campaign, and after both players reload the
 host's save.
@@ -13,8 +13,8 @@ Cells:
   menu        host OPTIONS -> SAVE GAME -> new save after that rejoin
   reload      both leave, the host reloads the menu save, the client joins -> host quick save
 
-Each save must be written within SAVE_S. A save that is still on the host's "Saving..." dialog
-then is a failure. The test presses CANCEL there so the remaining cells still run.
+Each save must be written within SAVE_S. A save that is not written by then is a failure; the
+remaining cells still run.
 
 Run:  python tools/coop_test/test_pvp_campaign_save_after_rejoin.py
 Exit 0 = pass; 2 = failure.
@@ -32,7 +32,6 @@ import session
 PORT = "49594"
 RELOAD_PORT = "49595"
 WAIT_PLAYERS = 62  # the host's "waiting for players" dialog
-HOST_SAVE_WAIT = 54  # the host's "Saving..." dialog
 SAVE_S = 15  # a save that asks nobody writes in well under a second
 MENU_SAVE = "pvp_save_after_rejoin"
 
@@ -93,10 +92,6 @@ class Run:
                    f"{dialog.get('code')} title {dialog.get('title')!r}; alien client said {said}")
             print(f"  FAIL {cell}: {msg}", flush=True)
             self.fails.append(f"{cell}: {msg}")
-            if dialog.get("present") and dialog.get("code") == HOST_SAVE_WAIT:
-                self.host.ok({"cmd": "coop_dialog_back"})  # CANCEL writes the save with what the host has
-                self.host.wait_for(f"{cell}: {name} written after CANCEL", lambda: os.path.exists(path) or None,
-                                   timeout=30, interval=0.1)
         to_geoscape(self.host, f"{cell}: host on the geoscape after saving")
         if "GeoscapeState" not in top(self.client):
             msg = f"alien client left on {session.states_stripped(self.client)} by the host's save"
@@ -162,20 +157,21 @@ class Run:
         gm = pvp_fixture.start_pvp_campaign(self.host, self.client, PORT, alien_player="client")
         if gm != 2:
             raise RuntimeError(f"expected gamemode 2, got {gm}")
-        coop = self.client.ok({"cmd": "get_coop"})
-        if not coop.get("noBases"):
-            raise RuntimeError(f"the alien client is not on the alien side: {coop}")
+        sides = self.client.ok({"cmd": "coop_sides"})
+        if not sides.get("playsAliens"):
+            raise RuntimeError(f"the alien client is not on the alien side: {sides}")
         self.quick_save("fresh")
         self.rejoin(PORT)
         self.quick_save("rejoin")
         self.auto_save("autosave")
         self.menu_save("menu")
         self.reload(MENU_SAVE + ".sav", RELOAD_PORT)
-        coop = self.client.ok({"cmd": "get_coop"})
-        if coop.get("noBases") and coop.get("gamemode") == 2:
+        sides = self.client.ok({"cmd": "coop_sides"})
+        if sides.get("playsAliens") and sides.get("gamemode") == 2:
             print("PASS reload: the client came back on the alien side", flush=True)
         else:
-            msg = f"the client came back from the save off the alien side: noBases {coop.get('noBases')} gamemode {coop.get('gamemode')}"
+            msg = (f"the client came back from the save off the alien side: playsAliens {sides.get('playsAliens')} "
+                   f"gamemode {sides.get('gamemode')}")
             print(f"  FAIL reload: {msg}", flush=True)
             self.fails.append(f"reload: {msg}")
         self.quick_save("reload")

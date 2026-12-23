@@ -36,6 +36,8 @@
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopState.h"
+#include "../CoopMod/CoopSide.h"
+#include "SelectDestinationState.h"
 #include "../CoopMod/CoopHandshake.h"
 #include "../CoopMod/CoopBattleSetup.h"
 
@@ -101,6 +103,15 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 		{
 			SeparateEcon::requestCydonia(_game, _craft);
 			_game->popState();
+			// coop: the X-COM player of a campaign where the host plays the aliens leaves the destination picker as well
+			// and waits for the host's battle in the "Waiting for" box
+			if (CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()))
+			{
+				if (!_game->getStates().empty() && dynamic_cast<SelectDestinationState*>(_game->getStates().back()))
+					_game->popState();
+				SeparateEcon::clearXcomBattleRefusal();
+				_game->pushState(new CoopState(3));
+			}
 			return;
 		}
 		// Cydonia rides the SAME battle-start handshake as the skirmish and
@@ -132,11 +143,6 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 
 	_game->popState();
 	_game->popState();
-	// coop: a gm3 PvP campaign client (the X-COM side) hands Cydonia to the alien host,
-	// which runs it in this machine's world; this machine generates nothing (false on every other machine and mode). After the two
-	// pops, so the "Waiting for <host>" hold it pushes stays on top.
-	if (CoopHandshake::requestPvpCydonia(_game, _craft))
-		return;
 	startCoopMission();
 }
 

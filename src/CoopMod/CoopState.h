@@ -35,14 +35,13 @@ class GeoscapeState;
  * dialog selected by a raw int passed to its constructor. Explicit values so
  * nothing renumbers (the ints appear in logs and harness tests).
  *
- * Only the codes that participate in the campaign-wait lifecycle (and the two
- * save/load wait dialogs) are named here so far; the remaining placeholder
+ * Only the codes that participate in the campaign-wait lifecycle (and the
+ * load wait dialog) are named here so far; the remaining placeholder
  * codes scattered through the coop states are still raw literals pending a
  * future documentation pass.
  */
 enum CoopDialogCode {
 	COOP_DLG_CLIENT_LOAD_WAIT = 52, // client "loading" wait
-	COOP_DLG_HOST_SAVE_WAIT   = 54, // host "saving" wait
 	COOP_DLG_WAIT_BASES       = 60, // host waits for every client to place a base
 	// Host waits on a peer to be ready: either loading a streamed world or gone
 	// and expected back. These used to be two codes (62 resume-ack, 64 freeze)
@@ -130,6 +129,9 @@ class CoopState : public State
 	/// What this host-wait dialog is waiting on, worded from the peer's CURRENT
 	/// presence rather than from whatever the push site assumed.
 	std::string waitingTitle() const;
+	/// The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses
+	/// the words of the player wait.
+	bool alienHostBaseWait() const;
 	/// The same dialog's wording once the wait is over.
 	std::string readyTitle() const;
 	/// Is the thing this host-wait dialog waits for satisfied right now?
@@ -152,14 +154,14 @@ class CoopState : public State
 	std::string getAbandonText() const;
 	bool isAbandonVisible() const;
 	/// True for the HOST-side campaign waits that block on a peer who may never
-	/// come back (60/62/64). Issues #79/#81: these - and only these - carry the
+	/// come back (60/62). Issues #79/#81: these - and only these - carry the
 	/// SAVE & QUIT / ABANDON GAME escape hatch, so the host is never trapped.
 	static bool isHostWaitDialog(int code)
 	{
 		return code == COOP_DLG_WAIT_BASES
 			|| code == COOP_DLG_WAIT_PLAYERS;
 	}
-	/// True for the campaign-wait family (60/62/64/65/67): dialogs that manage
+	/// True for the campaign-wait family (60/62/65/68): dialogs that manage
 	/// their own lifetime and must never be popped by save/load-progress handlers.
 	bool isCampaignWaitDialog() const
 	{

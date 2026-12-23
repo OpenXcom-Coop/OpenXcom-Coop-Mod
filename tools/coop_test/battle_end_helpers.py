@@ -22,6 +22,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geo
 import session
 from session import battle_state, event_state
 from harness import GameClient, make_user_dir
@@ -80,6 +81,49 @@ def wait_until(pred, timeout, interval=0.25):
         if time.time() - t0 >= timeout:
             return False, round(time.time() - t0, 2)
         time.sleep(interval)
+
+
+# ===================== the campaign's ending before the battle's last events =====================
+
+EVENTS_RELEASED = "hold_battle_events: released after the ending, "    # + "<n> queued"
+
+
+def hold_events_past_ending(client, after_ms):
+    """From now on the client's battle events wait until the campaign's ending has been on that machine for after_ms:
+    0 = they apply in the pass that brought the ending, more = the ending has closed the battle window by then."""
+    r = client.cmd({"cmd": "hold_battle_events", "on": True, "after_ending_ms": after_ms})
+    if not r.get("ok"):
+        raise FixtureMiss(f"hold_battle_events on the client: {r}")
+
+
+def last_events_cells(client, cursor, held, timeout=10):
+    """The client's half of a battle that ended the campaign, read from the log offset `cursor` on (taken before the
+    last steps): battle_end applied and the battle's state reset, no desync, no turn window opened after an ending
+    screen. With `held` (hold_events_past_ending) the log names the release, with the turn change or the battle's end
+    still queued. Returns (misses, evidence)."""
+    state = {}
+
+    def over():
+        state["e"] = event_state(client)
+        return (state["e"].get("battleEnd") or {}).get("applied") == 1 and state["e"].get("phase") != "Active"
+    ok, secs = wait_until(over, timeout, 0.1)
+    e = state["e"]
+    pushed = [t for op, t, _depth in geo._read_coop_ui(client, cursor)[0] if op == "push"]
+    first = next((i for i, t in enumerate(pushed) if t in ("CutsceneState", "StatisticsState")), None)
+    with open(geo._log_path(client), "r", encoding="utf-8", errors="replace", newline="") as fh:
+        fh.seek(cursor)
+        queued = [int(ln.split(EVENTS_RELEASED, 1)[1].split()[0]) for ln in fh if EVENTS_RELEASED in ln]
+    ev = {"phase": e.get("phase"), "applied": (e.get("battleEnd") or {}).get("applied"), "overS": secs,
+          "desyncSeen": e.get("desyncSeen"), "pushed": pushed, "queuedAtRelease": queued}
+    bad = [] if ok else [f"client battle not over within {timeout} s: battle_end applied {ev['applied']}, phase "
+                         f"{ev['phase']!r} (want 1, not Active)"]
+    if e.get("desyncSeen") is not False:
+        bad.append(f"client desyncSeen {e.get('desyncSeen')}")
+    if first is None or "NextTurnState" in pushed[first:]:
+        bad.append(f"client windows since the last steps {pushed} (want an ending screen, no NextTurnState after it)")
+    if held and (len(queued) != 1 or queued[0] < 1):
+        bad.append(f"the ending did not come before the battle's last events: releases {queued} (want one, >= 1 queued)")
+    return bad, ev
 
 
 def record(gc):

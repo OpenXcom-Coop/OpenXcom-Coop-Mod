@@ -51,10 +51,6 @@ public:
 	MissionSite(const RuleAlienMission *rules, const AlienDeployment *deployment, const AlienDeployment *alienWeaponDeploy);
 	/// Cleans up the mission site.
 	~MissionSite();
-	/// Coop cross-instance mission id (shared between host and client; test harness).
-	int getCoopMissionId() const { return _coop_mission_id; }
-	/// Re-roll the coop network id (collision repair; see the ctor roll).
-	void rerollCoopMissionId();
 	/// Loads the mission site from YAML.
 	void load(const YAML::YamlNodeReader& reader) override;
 	/// Saves the mission site to YAML.
@@ -105,8 +101,6 @@ public:
 	int getUfoUniqueId() const { return _ufoUniqueId; }
 	// coop
 	bool _coop = false;
-	int _coop_mission_id = 0;
-	void setCoop(bool coop);
 	bool getCoop();
 };
 

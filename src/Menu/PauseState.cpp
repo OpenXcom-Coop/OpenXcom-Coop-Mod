@@ -37,6 +37,7 @@
 #include "../CoopMod/ServerList.h"
 #include "../CoopMod/HostMenu.h"
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/FeedbackIconButton.h"
 #include "../CoopMod/FeedbackState.h"
 
@@ -47,9 +48,10 @@ GeoscapeState *_geostate;
 
 // coop: an ironman world (the save owner's rules) keeps vanilla's hidden Load and Save (the constructor's
 // ironman block), so the truly-solo re-show blocks below never run for one. Null-safe for an init() without a world.
+// The X-COM player's machine in a campaign where the host plays the aliens writes no save and keeps the plain rules.
 static bool coopIronmanWorld(SavedGame *save)
 {
-	return save && connectionTCP::coopPvpSaveOwner(save)->isIronman();
+	return save && save->isIronman() && !CoopSide::xcomReplicaOnOneWorld(save);
 }
 
 // coop: vanilla's rule for Save in the battle pause menu (the constructor's "ENOUGH!" guard, OXCE 4a6ade5ef),
@@ -182,8 +184,8 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 		applyBattlescapeTheme("pauseMenu");
 	}
 
-	// coop: the ironman rules of the world a save here writes (the alien host's own in a gm3 borrowed battle)
-	if (connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->isIronman())
+	// coop: the ironman rules of the world a save here writes
+	if (coopIronmanWorld(_game->getSavedGame()))
 	{
 		_btnLoad->setVisible(false);
 		_btnSave->setVisible(false);
@@ -217,7 +219,7 @@ PauseState::PauseState(OptionsOrigin origin) : _origin(origin)
 		{
 			_btnSave->setVisible(false); // non-ironman + ironman
 
-			if (connectionTCP::coopPvpSaveOwner(_game->getSavedGame())->isIronman()) // coop
+			if (coopIronmanWorld(_game->getSavedGame())) // coop
 			{
 				_btnAbandon->setVisible(false); // ironman only
 			}

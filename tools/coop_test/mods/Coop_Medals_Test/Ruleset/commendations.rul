@@ -1,0 +1,16 @@
+commendations:
+  - type: STR_COOP_MEDAL_FIRST
+    description: STR_COOP_MEDAL_FIRST_DESC
+    sprite: 0
+    criteria:
+      totalMissions: [1]
+  - type: STR_COOP_MEDAL_MONTH
+    description: STR_COOP_MEDAL_MONTH_DESC
+    sprite: 0
+    criteria:
+      totalMonthlyService: [1]
+  - type: STR_COOP_MEDAL_SECOND
+    description: STR_COOP_MEDAL_SECOND_DESC
+    sprite: 0
+    criteria:
+      totalMissions: [2]

@@ -65,9 +65,13 @@ public:
 	/// coop: ids of the soldiers this production spawned (spawnedPersonType) in
 	/// this session, in order, so the host can send a replica those soldiers.
 	const std::vector<int> &getCoopSpawnedSoldierIds() const { return _coopSpawnedSoldierIds; }
+	/// coop: the items a manufacture with random outputs put into the stores or on the way (type, count) in this
+	/// session, in order, fixed outputs included and sold ones not, so the host can send a replica what each step made.
+	const std::vector<std::pair<std::string, int> > &getCoopMadeItems() const { return _coopMadeItems; }
 private:
 	std::vector<int> _coopBuiltCraftIds;
 	std::vector<int> _coopSpawnedSoldierIds;
+	std::vector<std::pair<std::string, int> > _coopMadeItems;
 	const RuleManufacture * _rules;
 	int _amount;
 	bool _infinite;

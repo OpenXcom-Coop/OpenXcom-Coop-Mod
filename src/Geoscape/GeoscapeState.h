@@ -80,6 +80,8 @@ private:
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
 	// client's "time" heartbeat asks the host to hold the shared clock while it is set (see think()).
 	bool _coopPopupHold = false;
+	// coop: set at the first lose cutscene; a co-op frame walks several 5-second steps, and each reaches the loss check
+	bool _coopLossCutscenePushed = false;
 	// coop: what coopSnapshotsDue() saw when it last said yes, and when.
 	struct CoopSnapshotMark
 	{
@@ -146,6 +148,9 @@ private:
 	// dialog needs, which only the host's globe can compute.
 	struct SharedLandingPrompt { Texture* missionTexture; Texture* globeTexture; int shade; Uint32 sentTicks; };
 	std::map<Craft*, SharedLandingPrompt> _sharedLandingPending;
+	// coop: X-COM battle requests waiting for this globe on a host that plays the aliens
+	struct XcomBattleRequest { Craft* craft; bool cydonia; bool yes; bool patrol; };
+	std::vector<XcomBattleRequest> _xcomBattleRequests;
 	/// Broker this landing to the commanding seat instead of asking here.
 	/// True = brokered (the caller must NOT pop its own dialog).
 	bool brokerSharedLanding(Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade);
@@ -169,9 +174,6 @@ public:
 	/// coop: the start of this host's co-op base defense failed on a lost partner - put back what
 	/// it took from the base and wait for the partner (think() starts it again); returns the battle marks cleared.
 	int coopRearmBaseDefense();
-	/// coop: HOST, while it borrows the X-COM world - starts the X-COM player's base defence there
-	/// from the attack the player handed off (@a attack: its `pvp_land` message); true when the battle was generated.
-	bool coopStartBorrowedBaseDefense(const Json::Value& attack);
 	/// Handle keypresses.
 	void handle(Action *action) override;
 	/// Updates the palette and timer.
@@ -203,8 +205,9 @@ public:
 	void time1MonthCoop();
 	/// Resets the timer to minimum speed.
 	void timerReset();
-	/// Displays a popup window.
-	void popup(State *state);
+	/// Displays a popup window. coop: @a forAlienSide also shows it to a PvP campaign's alien player, whose machine
+	/// otherwise shows only its own windows.
+	void popup(State *state, bool forAlienSide = false);
 	/// Gets the Geoscape globe.
 	Globe *getGlobe() const;
 	/// Gets the side panel: the 64 x 200 picture behind the toolbar and speed buttons.
@@ -303,6 +306,11 @@ public:
 	/// ConfirmLandingState would; otherwise patrol here / return to base.
 	void sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		bool hostDialogAnswered = false);
+	/// coop: queues an X-COM player's battle request (a landing answer or the final mission) until this globe is on top,
+	/// on a host that plays the aliens.
+	void queueXcomBattleRequest(Craft* craft, bool cydonia, bool yes, bool patrol);
+	/// coop: drops the waiting X-COM battle requests (the X-COM player left).
+	void clearXcomBattleRequests();
 	/// SHARED replica: a craft reached its patrol waypoint on the host (patrol_prompt).
 	/// Pops the "reached destination" alert and clears the stale destination line +
 	/// orphan waypoint marker the client's frozen sim never would.
@@ -326,6 +334,8 @@ public:
 	int harnessDanglingDogfights(bool pending) const;
 	/// coop test-harness: how many such dogfights handleDogfights() has met since the game started (every GeoscapeState).
 	static int harnessDanglingDogfightsSeen();
+	/// coop test-harness: how many times this process ran month zero (every GeoscapeState).
+	static int harnessMonthZeroRuns();
 	/// coop: the pointers a geoscape popup (UfoDetectedState, MissionDetectedState, TargetInfoState, InterceptState,
 	/// ConfirmDestinationState, MultipleTargetsState, UfoTrackerState, GeoscapeCraftState) holds; copied, never dereferenced. Returns
 	/// true when @a state is such a popup, even one that holds nothing.
@@ -334,7 +344,7 @@ public:
 	/// a patrol, dogfight, landing, Cydonia or pilots notice (in SHARED: the crafts of every base); copied, never dereferenced. Returns
 	/// true when @a state is one of those nine windows, even one that holds nothing.
 	static bool coopHeldCrafts(State* state, std::vector<Target*>& out);
-	/// coop test-harness: the popups queued to open (pushed one per think while the geoscape is on top).
+	/// coop: the popups queued to open (pushed one per think while the geoscape is on top).
 	const std::list<State*>& coopQueuedPopups() const { return _popups; }
 	/// Test-harness: this machine's dogfight membership epoch (host: the
 	/// current _dfEpoch it broadcasts; replica: _dfReplicaEpoch, the epoch of the last

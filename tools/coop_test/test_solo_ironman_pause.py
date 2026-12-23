@@ -63,7 +63,7 @@ def finish_row(row, ev, step="not reached"):
     bad = [n for n in ROWS[row] if not RESULTS[n][0]]
     print(f"ROW {row}: {'PASS' if not bad else 'FAIL'}" + (f" ({len(bad)} failing: {bad})" if bad else ""), flush=True)
 
-# ----- probes (copied from test_ironman_save_paths.py, test_client_landing_controls.py, test_ironman_borrow.py) -----
+# ----- probes (copied from test_ironman_save_paths.py, test_client_landing_controls.py, test_ironman_host_aliens_battle.py) -----
 def stk(gc):
     try:
         return session.states_stripped(gc)

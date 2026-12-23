@@ -102,18 +102,9 @@ private:
 	ItemContainer *_items;
 	// coop
 	std::vector<CoopItem> _coopItems;
-	// coop (issue #28): coop id of the shared target this craft is heading to,
-	// persisted so the destination can be rebound after a client-world reload.
-	int _coopDestUfoId = 0;
-	int _coopDestMissionId = 0;
-	// coop: the coop id of the mirrored alien base this craft is heading to (AlienBase::_coop_alienbase_id, kept
-	// across the owner's save), persisted so the destination is rebound after a reload as a UFO / site mirror is.
-	int _coopDestAlienBaseId = 0;
-	// coop: the partner's craft mirror this craft is heading to - the coop id of the partner's base it belongs to
-	// (Base::_coop_base_id, kept across the owner's save) plus that craft's rule type and id; rebound after a reload like a UFO mirror.
+	// coop: an older save's craft that followed a partner's craft mirror: the coop id of that partner's base. Such a craft
+	// loads with no destination.
 	int _coopDestCraftBaseId = 0;
-	int _coopDestCraftId = 0;
-	std::string _coopDestCraftType;
 	ItemContainer *_tempSoldierItems;
 	ItemContainer *_tempExtraItems;
 	std::vector<Vehicle*> _vehicles;
@@ -168,7 +159,6 @@ public:
 	std::string getStatus() const;
 	/// Sets the craft's status.
 	void setStatus(const std::string &status);
-	void setCoopStatus(const std::string& status);
 	/// Gets the craft's altitude.
 	std::string getAltitude() const;
 	/// Sets the craft's destination.
@@ -219,8 +209,6 @@ public:
 	int getFuel() const;
 	/// Sets the craft's amount of fuel.
 	void setFuel(int fuel);
-	// coop
-	void setFuelCoop(int fuel);
 	/// Gets the craft's percentage of fuel.
 	int getFuelPercentage() const;
 	/// Gets the craft's max amount of damage.
@@ -411,7 +399,7 @@ public:
 	bool coop = false;
 	int coop_total_vehicles = -1;
 	int coop_total_soldiers = -1;
-	/// coop: synced pre-localized geoscape status string for a peer's craft.
+	/// coop: the host's geoscape status string for this craft, adopted by setHostGeoStatus().
 	std::string _coopGeoStatus;
 	/// coop: a Separate replica shows the host's status string for this craft
 	/// (the replica holds no destination/dogfight/fuel simulation of its own).
@@ -424,25 +412,8 @@ public:
 	/// otherwise the locally-computed one. Shared by the UI and the test server
 	/// so host and client always render identical text.
 	std::string getDisplayStatus(Language* lang) const;
-	/// coop: sets the synced geoscape status string (peer craft only).
-	void setCoopGeoStatus(const std::string& status) { _coopGeoStatus = status; }
 	/// coop: adopts the host's status string on a Separate replica.
 	void setHostGeoStatus(const std::string& status) { _coopGeoStatus = status; _hostGeoStatus = true; }
-	/// coop: gets the synced geoscape status string (peer craft only).
-	const std::string& getCoopGeoStatus() const { return _coopGeoStatus; }
-	/// coop (issue #28): pending re-link of an own craft's destination to a
-	/// shared/coop target after the client world is reloaded from the host save.
-	/// The coop target (UFO / mission site) is stripped from the client blob, so
-	/// its cross-instance coop id is stored here on save and used to rebind to the
-	/// live mirror once it re-syncs. 0 = no pending re-link.
-	int getCoopDestUfoId() const { return _coopDestUfoId; }
-	int getCoopDestMissionId() const { return _coopDestMissionId; }
-	int getCoopDestAlienBaseId() const { return _coopDestAlienBaseId; } // coop
-	void clearCoopDestPending() { _coopDestUfoId = 0; _coopDestMissionId = 0; _coopDestAlienBaseId = 0; _coopDestCraftBaseId = 0; _coopDestCraftId = 0; _coopDestCraftType.clear(); }
-	/// Rebinds the destination to a live coop mirror UFO / mission site matching
-	/// the stored coop id (if any), replacing the interim waypoint. Returns true
-	/// if it re-linked. Called on the client after coop targets are re-synced.
-	bool relinkCoopDestination(SavedGame* save);
 
 };
 

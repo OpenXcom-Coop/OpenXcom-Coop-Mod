@@ -38,6 +38,7 @@
 
 #include "HostMenu.h"
 #include "SeparateEcon.h"
+#include "CoopSide.h"
 #include "CoopSharedStart.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Battlescape/BattlescapeState.h"
@@ -562,6 +563,8 @@ public:
  * stays a Custom Battle mode. One OK button closes it; the pick itself was refused (LobbyMenu::setPlayerTeam). File-local, as
  * ConfirmStartCampaignState.
  * coop: RESUME of a co-op campaign save played in PvE2 opens it too (LobbyMenu::resumeCampaign); OK returns to that lobby.
+ * coop: a NEW Shared campaign lobby opens it with its own message when a pick would put either player on the Alien team.
+ * @param messageId The language string the dialog shows.
  */
 class CampaignTeamRefusedState : public State
 {
@@ -570,7 +573,7 @@ private:
 	Text *_txtMessage;
 	TextButton *_btnOk;
 public:
-	CampaignTeamRefusedState()
+	explicit CampaignTeamRefusedState(const std::string &messageId)
 	{
 		_screen = false;
 
@@ -590,7 +593,7 @@ public:
 
 		_txtMessage->setAlign(ALIGN_CENTER);
 		_txtMessage->setWordWrap(true);
-		_txtMessage->setText(tr("STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER"));
+		_txtMessage->setText(tr(messageId));
 
 		_btnOk->setText("OK");
 		_btnOk->onMouseClick((ActionHandler)&CampaignTeamRefusedState::btnOkClick);
@@ -726,66 +729,39 @@ void LobbyMenu::resumeCampaign()
 	if (_game->getCoopMod()->inCoopCampaignContext() && _game->getSavedGame()->getCoopLoadedGamemode() == 4)
 	{
 		Log(LOG_INFO) << "[coop] campaign RESUME refused: the save was played in PvE2 (game mode 4)";
-		_game->pushState(new CampaignTeamRefusedState());
+		_game->pushState(new CampaignTeamRefusedState("STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER"));
 		return;
 	}
 
 	connectionTCP::session.campaignStarted();
-	// coop: a gm3 battle the alien host saved while it borrowed the X-COM player's world is
-	// borrowed again before the resume is armed, so it resumes as a battle; false (nothing changed) for every other save.
-	const bool coopPvpResumed = _game->getCoopMod()->coopPvpResumeBorrow();
-
-	// coop: a resumed gm3 PvP campaign's host is the alien side again, as startCampaign makes it
-	// for a new one - the session reset when hosting began (resetCoopState) cleared the flag the save carried. Not while it borrows
-	// the X-COM player's world for a resumed battle.
-	if (connectionTCP::_coopGamemode == 3 && !connectionTCP::coopPvpParkedWorld())
-		connectionTCP::no_bases = true;
 
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
 
-	// Campaign modes always serve the host's one authoritative world. PvP keeps
-	// its distinct player-world resume path below. Always take campaign_resume
+	// Campaign modes always serve the host's one authoritative world. Always take campaign_resume
 	// for Shared/Separate: the client's
 	// request_load_progress makes the host serialize the CURRENT world fresh and
 	// stream it (streamSharedWorldToClient). Never build a fresh client world.
-	std::string clientName = _game->getCoopMod()->getCurrentClientName();
 
-	// PvP gamemode 2: the alien client has no_bases, so no world blob was
-	// ever transferred to the host.  Synthesize a minimal one-shot blob
-	// now so the resume-campaign path below takes the campaign_resume
-	// branch instead of falling through to campaign_start (which starts a
-	// fresh world that another campaign_start in request_load_progress
-	// would overwrite, never arming sendFileClient).
-	if (connectionTCP::_coopGamemode == 2
-		&& !connectionTCP::hasPvpClientWorld(clientName))
+	// coop: the host plays the aliens on one world and this save was made before the X-COM player's first base reached it
+	// (the START autosave, or SAVE & QUIT while waiting for that base). Resume it as a new start: the X-COM player places
+	// its base again and month zero runs here after RESUME.
+	if (CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
 	{
-		try
-		{
-			// PvP: the gm2 alien client never sends a world blob to the host
-			// (its own coopFilesClient world is process-local). Build a MINIMAL
-			// no_bases stub - one unplaced/unnamed EMPTY base, empty roster - and
-			// store it under the client's pvpHostWorldKey so the campaign_resume branch
-			// below fires. Replaces the former full-world synthesis (host bases +
-			// host roster stamped no_bases via a temporary global flip), which
-			// leaked the host's placed bases and named roster into the client's
-			// rejoin world. buildCoopStub reads no global flag, so there is no flip.
-			std::string key = connectionTCP::pvpHostWorldKey(clientName);
-			std::string stub = _game->getSavedGame()->buildCoopStub(_game->getMod());
-			{
-				std::lock_guard<std::mutex> lk(connectionTCP::coopFilesMutex);
-				connectionTCP::coopFilesHost[key] = std::move(stub);
-			}
-			Log(LOG_INFO) << "[coop] gm2 resume: stub no_bases blob for " << clientName;
-		}
-		catch (const std::exception& e)
-		{
-			Log(LOG_ERROR) << "[coop] gm2 resume stub build failed: " << e.what();
-		}
+		connectionTCP::session.lobbyMode = 1;
+		Json::Value start = connectionTCP::buildCampaignStartPacket(_game->getSavedGame());
+		_game->getCoopMod()->sendTCPPacketData(start.toStyledString());
+		closeLobby();
+		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
+		return;
 	}
+	// coop: the X-COM player's first base is here but month zero has not run (a drop before RESUME, then SAVE & QUIT):
+	// the world is served as usual and month zero runs and streams after RESUME, as at a new start.
+	if (CoopSide::pvpOneWorld(_game->getSavedGame()) && CoopSide::hostPlaysAliens(CoopSide::gamemode(_game->getSavedGame()))
+		&& _game->getSavedGame()->getMonthsPassed() == -1)
+		connectionTCP::session.lobbyMode = 1;
 
-	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
-		|| connectionTCP::hasPvpClientWorld(clientName))
+	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		Json::Value root;
 		root["state"] = "campaign_resume";
@@ -800,8 +776,6 @@ void LobbyMenu::resumeCampaign()
 	// close the lobby (popping anything stacked above it) and hold until
 	// every player reports its world loaded
 	closeLobby();
-	if (coopPvpResumed)
-		_game->getCoopMod()->coopPvpShowResumedBattle(); // coop: the resumed borrowed battle's screen, under the wait dialog
 
 	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
 	// under the wait dialog, and the second player watches it as at START CAMPAIGN
@@ -883,12 +857,9 @@ void LobbyMenu::startCampaign()
 	// lock players and teams (change_team refuses while locked)
 	connectionTCP::session.campaignStarted();
 
-	if (_game->getCoopMod()->getCoopGamemode() == 3)
-		connectionTCP::no_bases = true;
-
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
 	// (a second campaign in the same process must not reuse the first
-	// campaign's ID or serve its stale client world). resumeCampaign keeps the
+	// campaign's ID or its stored world blobs). resumeCampaign keeps the
 	// loaded ID. The campaign_start packet built below carries this fresh ID and
 	// the client adopts it (connectionTCP campaign_start handler); the join-time
 	// mint (connectionTCP ~7149) remains only as a handshake fallback.
@@ -905,6 +876,17 @@ void LobbyMenu::startCampaign()
 	players.push_back(_game->getCoopMod()->getCurrentClientName());
 	_game->getSavedGame()->setCoopPlayers(players);
 	_game->getSavedGame()->setCoopSave(true);
+	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode);
+	// coop: when the host plays the aliens on one world it owns no base. The new game's unplaced starting base leaves
+	// the world before the first save; the X-COM player's first base arrives from the client and month zero waits for it.
+	if (_game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		std::vector<Base*>* bases = _game->getSavedGame()->getBases();
+		for (Base* base : *bases)
+			delete base;
+		bases->clear();
+		_game->getSavedGame()->setSelectedBase(0);
+	}
 
 	// initial save right at START so a crash during base building resumes
 	// into base placement. Direct write: the funnel's client-progress
@@ -935,10 +917,11 @@ void LobbyMenu::startCampaign()
 		}
 	}
 
-	if (!connectionTCP::no_bases)
+	if (!CoopSide::thisMachinePlaysAliens(_game->getSavedGame()))
 	{
 		const int gamemode = _game->getCoopMod()->getCoopGamemode();
-		if (gamemode != 2 && gamemode != 3)
+		// A PvP campaign names the X-COM player on every base; here the host plays X-COM.
+		if (!CoopSide::hostPlaysAliens(gamemode))
 			_game->getSavedGame()->getBases()->back()->setOwnerPlayerName(_game->getCoopMod()->getHostName());
 		_game->getCoopMod()->refreshSeparateBaseOwnership();
 		beginInitialBasePlacement(_game, gs, _game->getSavedGame()->getBases()->back());
@@ -947,19 +930,9 @@ void LobbyMenu::startCampaign()
 	}
 	else
 	{
-		// PvP: the host is the alien side and has no bases.  Push the
-		// wait-the-client dialog so the host can click BEGIN once the
-		// other machine has placed its base and pushed its world blob.
-		// Give the stub base a non-zero location so the geoscape sim
-		// (determineAlienMissions) can find a valid region.
-		Base* stub = _game->getSavedGame()->getBases()->back();
-		if (stub && stub->getLongitude() == 0.0 && stub->getLatitude() == 0.0)
-		{
-			stub->setLongitude(0.7063);
-			stub->setLatitude(-0.5070);
-			stub->setName("AlienHQ");
-		}
-		_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
+		// coop: the host plays the aliens on one world. It places no base and waits for the X-COM player's first base;
+		// once it is in this world the wait turns ready, and the host's RESUME runs month zero here and streams the world.
+		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
 	}
 
 }
@@ -1444,13 +1417,31 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 			current_gamemode = 3;
 		}
 
+		// coop: a Shared campaign is one X-COM world for both players, so a NEW Shared campaign lobby refuses every pick that
+		// would put a player on the Alien team: the row keeps its team, the game mode stays, nothing is sent, and a small
+		// dialog points to a Separate campaign. The campaign type is read as the lobby title reads it.
+		if (connectionTCP::session.lobbyMode == 1 && (isHostAlien || isClientAlien))
+		{
+			int campaignType = connectionTCP::_lobbyCampaignType;
+			if (_game->getCoopMod()->getServerOwner() == true && _game->getSavedGame())
+			{
+				campaignType = static_cast<int>(_game->getSavedGame()->getCampaignType());
+			}
+			if (campaignType == static_cast<int>(CoopCampaignType::Shared))
+			{
+				Log(LOG_INFO) << "[coop] Shared campaign lobby: an Alien team pick is refused";
+				_game->pushState(new CampaignTeamRefusedState("STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM"));
+				return true;
+			}
+		}
+
 		// coop: no PvE2 (game mode 4) campaigns - a NEW campaign lobby refuses the pick that would put
 		// both players on the Alien team: the row keeps its team, nothing is sent, and a small dialog says why. A Custom Battle lobby
 		// (lobbyMode 0) keeps PvE2; a resume lobby never re-derives the mode from the teams (below).
 		if (connectionTCP::session.lobbyMode == 1 && current_gamemode == 4)
 		{
 			Log(LOG_INFO) << "[coop] campaign lobby: the second Alien pick is refused";
-			_game->pushState(new CampaignTeamRefusedState());
+			_game->pushState(new CampaignTeamRefusedState("STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER"));
 			return true;
 		}
 

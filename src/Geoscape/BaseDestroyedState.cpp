@@ -42,42 +42,9 @@
 namespace OpenXcom
 {
 
-// coop: the own bases whose
-// loss this machine announced (the constructor's delete_base) while their BaseDestroyedState lives: the base is erased only at OK. The own-base
-// marker lists in connectionTCP.cpp leave these ids out, so a partner's base request answered meanwhile cannot bring the base back.
-std::map<const BaseDestroyedState*, int> g_coopAnnouncedBaseLosses;
-
 BaseDestroyedState::BaseDestroyedState(Base *base, const Ufo* ufo, bool missiles, bool partialDestruction) :
 	_base(base), _missiles(missiles), _partialDestruction(partialDestruction)
 {
-
-	// coop
-	if (_game->getCoopMod()->getCoopStatic() == true
-		&& !(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-	{
-
-		if (base->_isForeignBase == true || base->_coopIcon == true)
-		{
-			_game->popState();
-			return;
-		}
-		else
-		{
-			// SEPARATE mirror: broadcast the peer's base removal. SHARED instead
-			// broadcasts base_destroyed from btnOkClick (when the host actually
-			// removes the base) so host + replica erase the same index in lock-step.
-			Json::Value root;
-			root["state"] = "delete_base";
-			root["base_id"] = base->_coop_base_id;
-
-			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-			if (!partialDestruction)
-			{
-				g_coopAnnouncedBaseLosses[this] = base->_coop_base_id; // coop; the destructor erases it
-			}
-		}
-
-	}
 
 	_screen = false;
 
@@ -183,7 +150,6 @@ BaseDestroyedState::BaseDestroyedState(Base *base, const Ufo* ufo, bool missiles
  */
 BaseDestroyedState::~BaseDestroyedState()
 {
-	g_coopAnnouncedBaseLosses.erase(this); // coop
 }
 
 /**

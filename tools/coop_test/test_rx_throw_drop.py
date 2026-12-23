@@ -297,16 +297,16 @@ def row_host_tcp(x, results, walls):
         if rj["t68"] is None or rj["ack"] is None:
             raise Stop("tcp_rejoin failed: the resume is not reached")
         rc = F.resume_and_clear(h)
-        ev["resume"] = {"ok": rc.get("ok"), "click": rc["resume"].get("click"), "cancel": "cancel" in rc, "end": rc.get("end")}
+        ev["resume"] = {"ok": rc.get("ok"), "click": rc["resume"].get("click"), "end": rc.get("end")}
         ev["client2 geo s"] = geo = wait(lambda: top(x.c2) == "GeoscapeState", W_GEO)
         r.cell("tcp_resume", rc.get("ok") and geo is not None, "resume_and_clear ok %s; client2's top GeoscapeState "
                "within %.0f s: %s" % (rc.get("ok"), W_GEO, geo))
         if not (rc.get("ok") and geo is not None):
             raise Stop("tcp_resume failed: the save is not reached")
         sv = F.quick_save(h)
-        ev["save"] = {k: sv.get(k) for k in ("ok", "seen54", "written", "t", "trigger")} | {"last trail": (sv.get("trail") or [None])[-1]}
-        r.cell("tcp_save", sv.get("ok"), "quick_save ok %s (the 54 seen %s, _quick_.asav written %s)"
-               % (sv.get("ok"), sv.get("seen54"), sv.get("written")))
+        ev["save"] = {k: sv.get(k) for k in ("ok", "written", "t", "trigger")} | {"last trail": (sv.get("trail") or [None])[-1]}
+        r.cell("tcp_save", sv.get("ok"), "quick_save ok %s (_quick_.asav written %s)"
+               % (sv.get("ok"), sv.get("written")))
     except Stop as e:
         stop = str(e)
     except Exception as e:  # noqa: BLE001 - a probe that raised ends the row like a precondition miss

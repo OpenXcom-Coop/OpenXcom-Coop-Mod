@@ -1,0 +1,7 @@
+# Test-only mod for test_pvp_host_aliens_notices.py. Stock xcom1 has no facility with a sight range, so no base ever
+# spots an alien base at the daily check (GeoscapeState::time1Day). The access lift (one per base, built from the start)
+# gets one: every alien base within 600 nautical miles is found at the next day's start (a sight chance of 100 %).
+facilities:
+  - type: STR_ACCESS_LIFT
+    sightRange: 600
+    sightChance: 100

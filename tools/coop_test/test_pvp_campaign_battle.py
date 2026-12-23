@@ -2,6 +2,10 @@
 
 Follows the SHARED _fly_a_battle recipe: spawn site, force craft to
 it with a dest target, drain popups, confirm landing, enter battle.
+In the campaign where the host plays the aliens the world is the host's:
+pvp_fixture.stage_landing_host spawns the site on the host, has the host
+fly the X-COM player's Skyranger to it and waits for the client's landing
+prompt.
 
 Run:  python tools/coop_test/test_pvp_campaign_battle.py
 Exit 0 = pass; 2 = failure.
@@ -12,6 +16,7 @@ import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT
 import session, geo
+import pvp_fixture as PF
 
 PORT = "48003"
 
@@ -71,40 +76,46 @@ def test_campaign_battle(fails, alien_player, expect_mode):
         all_sids = [s["id"] for s in sb["soldiers"]]
         print(f"    cid={cid} soldiers={len(all_sids)}")
 
-        for sid in all_sids:
-            xcom_gc.ok({"cmd":"craft_assign","craft_id":cid,"soldier_id":sid,"on":False})
-        squad = all_sids[:2]
-        for sid in squad:
-            xcom_gc.ok({"cmd":"craft_assign","craft_id":cid,"soldier_id":sid,"on":True})
-        print(f"    squad aboard: {squad}")
+        if alien_player == 'host':
+            # The host's one world: the host's site, the host flies the X-COM Skyranger, the client's prompt
+            st = PF.stage_landing_host(host, client, b0, (0.35, 0.10), squad=all_sids[:2])
+            print(f"    squad aboard: {st['squad']}")
+            print(f"    site id={st['site_id']} (host)")
+        else:
+            for sid in all_sids:
+                xcom_gc.ok({"cmd":"craft_assign","craft_id":cid,"soldier_id":sid,"on":False})
+            squad = all_sids[:2]
+            for sid in squad:
+                xcom_gc.ok({"cmd":"craft_assign","craft_id":cid,"soldier_id":sid,"on":True})
+            print(f"    squad aboard: {squad}")
 
-        # Spawn mission site on XCOM machine
-        site = xcom_gc.ok({"cmd": "spawn_mission_site",
-                           "mission": "STR_ALIEN_RESEARCH",
-                           "deployment": "STR_MEDIUM_SCOUT",
-                           "lon": b0["lon"] + 0.35, "lat": b0["lat"] + 0.10,
-                           "race": "STR_SECTOID", "hours": 240})
-        if not site.get("ok"):
-            _fail(fails, f"{tag}: spawn_mission_site failed: {site}")
-            return
-        sid_site = site["site_id"]
-        print(f"    site id={sid_site}")
+            # Spawn mission site on XCOM machine
+            site = xcom_gc.ok({"cmd": "spawn_mission_site",
+                               "mission": "STR_ALIEN_RESEARCH",
+                               "deployment": "STR_MEDIUM_SCOUT",
+                               "lon": b0["lon"] + 0.35, "lat": b0["lat"] + 0.10,
+                               "race": "STR_SECTOID", "hours": 240})
+            if not site.get("ok"):
+                _fail(fails, f"{tag}: spawn_mission_site failed: {site}")
+                return
+            sid_site = site["site_id"]
+            print(f"    site id={sid_site}")
 
-        # Force craft to the site WITH dest target
-        xcom_gc.ok({"cmd": "craft_force", "craft_id": cid, "status": "STR_OUT",
-                    "lon": b0["lon"] + 0.34, "lat": b0["lat"] + 0.10,
-                    "dest": f"site:{sid_site}", "fuel": 999999, "lowFuel": False})
+            # Force craft to the site WITH dest target
+            xcom_gc.ok({"cmd": "craft_force", "craft_id": cid, "status": "STR_OUT",
+                        "lon": b0["lon"] + 0.34, "lat": b0["lat"] + 0.10,
+                        "dest": f"site:{sid_site}", "fuel": 999999, "lowFuel": False})
 
-        # Wait for landing prompt, drain popups (SHARED recipe)
-        def _prompt():
-            if _has(xcom_gc, "ConfirmLandingState"):
-                return True
-            for gc in (host, client):
-                geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
-                gc.cmd({"cmd": "geo_set_speed", "idx": 2})
-            return None
+            # Wait for landing prompt, drain popups (SHARED recipe)
+            def _prompt():
+                if _has(xcom_gc, "ConfirmLandingState"):
+                    return True
+                for gc in (host, client):
+                    geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
+                    gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+                return None
 
-        xcom_gc.wait_for("landing prompt", _prompt, timeout=180, interval=0.5)
+            xcom_gc.wait_for("landing prompt", _prompt, timeout=180, interval=0.5)
         xcom_gc.ok({"cmd": "confirm_landing"})
 
         # Wait for battle entry on both sides

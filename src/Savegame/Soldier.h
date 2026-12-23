@@ -115,7 +115,6 @@ private:
 	std::string getCoopName();
 	void setCoopName(std::string name);
 	void setCoopNameTag(const std::string& tag) { _coopname = tag; } // coop: unconditional, unlike write-once setCoopName
-	void setCoopRank(SoldierRank rank) { _rank = rank; };
 	std::string coopSoldierID();
 	/// Creates a new soldier.
 	Soldier(RuleSoldier *rules, Armor *armor, int nationality, int id = 0);

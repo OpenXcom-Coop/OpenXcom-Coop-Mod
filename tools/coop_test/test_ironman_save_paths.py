@@ -4,8 +4,8 @@ Ironman holds for the save's owner, with one campaign file; ironman is a host-on
 A new SHARED ironman campaign asks the host for a save name twice, as solo and every other mode do (vanilla's two
 prompts kept), and never asks the second player (no code-123 "desync problems" popup); a named ironman campaign's
 wait-dialog SAVE & QUIT saves the campaign's own file and goes to the main menu (no free-name list); an ironman alien
-host's SAVE AND ABANDON GAME in a gm3 borrowed battle saves its campaign file (with the battle) before the session
-ends.
+host's SAVE AND ABANDON GAME in a gm3 battle on the host's one world saves its campaign file (with the battle) before
+the session ends.
 Real inputs only: the IRONMAN toggle, every save list answered by list_save_confirm, the 62 dialog's SAVE & QUIT by
 click_widget (after its window popup ends: a hidden button ignores a click), ESC (27) + click_widget abandon +
 click_widget yes, client.kill().
@@ -14,12 +14,17 @@ Boot shared (SHARED, gamemode 1): shared_two_host_lists, shared_no_client_list, 
 shared_save_files, shared_common.
 Boot separate (SEPARATE ironman; the client dropped on the geoscape, then SAVE & QUIT): separate_start_saves,
 save_quit_no_list, save_quit_rewrites_file, save_quit_only_campaign_file, save_quit_main_menu, separate_common.
-Boot alien_host (gm3 ironman, the host plays the aliens; SAVE AND ABANDON GAME at (1, 0) in the borrowed battle):
-alien_host_start, abandon_saves_campaign, abandon_only_campaign_file, abandon_main_menu, abandon_client_lost,
+Boot alien_host (gm3 ironman, the host plays the aliens on the host's one world; SAVE AND ABANDON GAME at (1, 0) in
+the battle): alien_host_start (read after the start: host 2 lists, client 0, the host holds the campaign file pair and
+_autogeo_.asav only; IronAlien.sav's header has no coopPvpBorrowed key), abandon_saves_campaign (IronAlien.sav
+rewritten: header name, ironman true, turn 1, no coopPvpBorrowed key; the body holds the battle at turn 1 and no
+coopClientSaves), abandon_only_campaign_file, abandon_main_menu, abandon_client_lost (the battle cells: a battle that
+cannot be staged fails them; so do, at (1, 0), a machine not in the battle, a [coop-pvp] engine log line on either
+machine since its start, or a pause window without SAVE AND ABANDON GAME shown and SAVE GAME hidden),
 alien_host_common. Key 49148; one row per boot.
 Without the fix the FIX cells fail: shared_two_host_lists, shared_no_client_list, shared_no_desync_popup,
-shared_save_files, save_quit_no_list, save_quit_rewrites_file, save_quit_only_campaign_file, abandon_saves_campaign (8
-of 19); with it all 19 pass.
+shared_save_files, save_quit_no_list, save_quit_rewrites_file, save_quit_only_campaign_file (7 of 19); with it all 19
+pass. The alien_host battle cells guard the ironman SAVE AND ABANDON GAME on the host's one world.
 A boot miss FAILs every cell of that boot "boot" with ONE "CAPTURE <boot>:" line; a row precondition miss FAILs its
 later cells "blocked: <why>". ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_ironman_save_paths.py
@@ -46,7 +51,7 @@ KEY = "49148"
 NAMES = {"solo": "IronSOLO", "shared": "IronSH", "separate": "IronSEP",
          "alien_host": "IronAlien"}   # every start list of the boot answered with it
 QUITNAME = "QuitSave"                 # a list after the separate boot's SAVE & QUIT (only when broken: it opens one)
-SEED = 1                              # the client's set_seed before its confirm_landing (as test_ironman_borrow)
+SEED = 1                              # the client's set_seed before its confirm_landing (as test_ironman_host_aliens_battle)
 ESC = 27
 QUIET_S = 8.0                         # both machines on GeoscapeState, no stack change (measured: last start event
                                       # <= 3.8 s, longest gap 1.6 s)
@@ -61,7 +66,7 @@ ROWS = {"solo": ["solo_two_save_lists", "solo_save_files"],
         "alien_host": ["alien_host_start", "abandon_saves_campaign", "abandon_only_campaign_file", "abandon_main_menu",
                        "abandon_client_lost", "alien_host_common"]}
 FIX = {"shared_two_host_lists", "shared_no_client_list", "shared_no_desync_popup", "shared_save_files",
-       "save_quit_no_list", "save_quit_rewrites_file", "save_quit_only_campaign_file", "abandon_saves_campaign"}
+       "save_quit_no_list", "save_quit_rewrites_file", "save_quit_only_campaign_file"}
 BOOT = {"tag": "solo"}
 
 
@@ -125,10 +130,13 @@ def files(gc, data=False):
 
 
 def header(gc, rel):
-    h, _body, _blobs = BR.read_save(os.path.join(gc.user_dir, rel))
-    b = h.get("coopPvpBorrowed")
-    return {"name": h.get("name"), "ironman": h.get("ironman"), "borrow": "coopPvpBorrowed" in h,
-            "kind": b.get("kind") if isinstance(b, dict) else None, "turn": h.get("turn")}
+    """The save's header fields, whether its header has a coopPvpBorrowed key, whether its body holds a battle (and
+    the battle's turn) and whether its body embeds a player world (coopClientSaves)."""
+    h, body, _blobs = BR.read_save(os.path.join(gc.user_dir, rel))
+    bg = body.get("battleGame")
+    return {"name": h.get("name"), "ironman": h.get("ironman"), "coopPvpBorrowed": "coopPvpBorrowed" in h,
+            "turn": h.get("turn"), "battle": "battleGame" in body,
+            "battleTurn": bg.get("turn") if isinstance(bg, dict) else None, "coopClientSaves": "coopClientSaves" in body}
 
 
 def headers(gc):
@@ -207,8 +215,7 @@ def start(host, client, boot, ev):
 
 def drive(host, client, ev, plan, name):
     """Place bases; answer every ListSaveState at once with `name`, counted per machine; dismiss a client 123
-    (counted; the client's "Saving..." 53 is never touched); BEGIN on the host's 60 / 62; done when both tops are
-    GeoscapeState with no stack change for QUIET_S."""
+    (counted); BEGIN on the host's 60 / 62; done when both tops are GeoscapeState with no stack change for QUIET_S."""
     t0, last = time.time(), time.time()
     rec = ev["drive"] = {"stacks": {"host": [], "client": []}, "lists": [], "coop": [], "actions": []}
     placed = {w: not plan[w] for w in ("host", "client")}
@@ -348,7 +355,7 @@ def boot_separate(host, client, ev, crash0):
 
 
 def land(host, client, ev):
-    """test_ironman_borrow's land: BR stage_to_prompt; client set_seed + confirm_landing; briefings; equip; host NTS
+    """test_ironman_host_aliens_battle's land: BR stage_to_prompt; client set_seed + confirm_landing; briefings; equip; host NTS
     OK -> host (1, 0), no Save / CoopState."""
     xb = next((b for b in client.ok({"cmd": "geo_state"}).get("bases", []) if not b.get("coopBase") and not b.get("coopIcon")), None)
     sky = next((cr for cr in (xb or {}).get("crafts", []) if "SKYRANGER" in cr.get("type", "") and not cr.get("coop")), None)
@@ -383,30 +390,42 @@ def land(host, client, ev):
 
 
 def boot_alien_host(host, client, ev, crash0):
+    try:
+        alien_host_battle(host, client, ev, crash0)
+    except FixtureMiss as e:   # the battle cells end here; the boot's common cell still runs
+        block(ROWS["alien_host"][:-1], f"boot ({str(e)[:200]})")
+    common("alien_host_common", client, crash0)
+
+
+def alien_host_battle(host, client, ev, crash0):
     ls = drive(host, client, ev, start(host, client, "alien_host", ev), NAMES["alien_host"])
     f0 = ev["files"] = headers(host)
     h0 = (f0.get(NAMES["alien_host"] + ".sav") or {}).get("header")
+    bad = [f"host ListSaveStates {len(ls['host'])} (want 2)"] if len(ls["host"]) != 2 else []
+    bad += [f"client ListSaveStates {len(ls['client'])} (want 0)"] if ls["client"] else []
+    bad += names_bad(f0, {NAMES["alien_host"] + ".sav", NAMES["alien_host"] + "_.sav", "_autogeo_.asav"}, NAMES["alien_host"])
+    bad += [] if h0 and h0["coopPvpBorrowed"] is False else [f"{NAMES['alien_host']}.sav header {h0} (want no coopPvpBorrowed key)"]
+    cell("alien_host_start", not bad, "; ".join(bad) or f"host 2 lists, client 0; {sorted(f0)}; {NAMES['alien_host']}.sav {h0}")
     geo.slow_clock(host, client)
     land(host, client, ev)
-    later = ROWS["alien_host"][1:]
+    later = ROWS["alien_host"][1:-1]
     if not wait(lambda: idle(host), SETTLE_S)[0]:
-        block(ROWS["alien_host"], f"host never idle at (1, 0): {stk(host)} {battle(host)}")
-        return
-    ev["at"], active = battle(host), (host.cmd({"cmd": "get_coop"}).get("pvpBorrow") or {}).get("active")
+        return block(later, f"host never idle at (1, 0): {stk(host)} {battle(host)}")
+    # the battle on the host's one world: both machines in it, no [coop-pvp] engine log line on either since its start
+    ev["at"], ev["clientAt"] = battle(host), battle(client)
+    pl = ev["pvpLines"] = [G3B.log_count_since(host, G3B.PVP_LOG, 0), G3B.log_count_since(client, G3B.PVP_LOG, 0)]
     before = ev["filesBeforeEsc"] = files(host)
     host.cmd({"cmd": "inject_input", "kind": "key", "key": ESC})
     pause = wait(lambda: "PauseState" in (top(host) or ""), PAUSE_S, 0.2)[0] and settled(host, "PauseState", 5)
     btn = ev["pause"] = buttons(host) if pause else None
-    bad = [f"host ListSaveStates {len(ls['host'])} (want 2)"] if len(ls["host"]) != 2 else []
-    bad += [] if h0 and (h0["name"], h0["ironman"], h0["borrow"]) == (NAMES["alien_host"], True, False) \
-        else [f"{NAMES['alien_host']}.sav header {h0}"]
-    bad += [] if active is True else [f"pvpBorrow.active {active} at {ev['at']}"]
+    bad = [f"{nm} inBattle {b.get('inBattle')!r} at {b}" for nm, b in (("host", ev["at"]), ("client", ev["clientAt"]))
+           if b.get("inBattle") is not True]
+    bad += [] if pl == [0, 0] else [f"{G3B.PVP_LOG} lines host/client {pl} since their start (want 0 on both)"]
     bad += [] if btn and (btn.get(SAVE_AND_ABANDON), btn.get("SAVE GAME")) == (True, False) else [f"host pause buttons {btn}"]
-    cell("alien_host_start", not bad,
-         "; ".join(bad) or f"2 lists; {NAMES['alien_host']}.sav {h0}; borrow active at (1, 0); "
-                           f"pause {SAVE_AND_ABANDON!r} shown, SAVE hidden")
     if not pause:
         return block(later, f"no settled PauseState {PAUSE_S} s after ESC ({stk(host)})")
+    if bad:
+        return block(later, "; ".join(bad))
     ev["clickAbandon"] = r = host.cmd({"cmd": "click_widget", "match": "abandon"})
     if not r.get("ok") or not wait(lambda: "AbandonGameState" in (top(host) or ""), PAUSE_S, 0.1)[0] \
             or not settled(host, "AbandonGameState", 5):
@@ -428,7 +447,8 @@ def boot_alien_host(host, client, ev, crash0):
     lost = ev["clientLost"] = wait(lambda: top(client) == "CoopState" and coop_info(client).get("code") == 21, LOST_S, 0.2)
     ev.update(filesAfter=headers(host), data=files(host, True),
               clientDialog={k: v for k, v in coop_info(client).items() if k in ("code", "title")})
-    want = {"name": NAMES["alien_host"], "ironman": True, "borrow": True, "kind": "landing", "turn": 1}
+    want = {"name": NAMES["alien_host"], "ironman": True, "coopPvpBorrowed": False, "turn": 1, "battle": True,
+            "battleTurn": 1, "coopClientSaves": False}
     a = ch.get(NAMES["alien_host"] + ".sav")
     cell("abandon_saves_campaign", a is not None and all(a.get(k) == v for k, v in want.items()),
          f"{NAMES['alien_host']}.sav since ESC: {a} (want rewritten, {want})")
@@ -438,7 +458,6 @@ def boot_alien_host(host, client, ev, crash0):
          f"host MainMenuState {ok} in {s} s, has_save {ws.get('has_save')} (want true in {ABANDON_S} s, false)")
     cell("abandon_client_lost", lost[0],
          f"client top {top(client)} {ev['clientDialog']} (want CoopState 21 in {LOST_S} s; {lost[1]} s)")
-    common("alien_host_common", client, crash0)
 
 
 def run_boot(tag, fn):

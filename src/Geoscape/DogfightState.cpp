@@ -1003,46 +1003,6 @@ void DogfightState::update()
 		return;
 	}
 
-	// coop
-	if (_game->getCoopMod()->getCoopStatic() && _ufo->_coop == true)
-	{
-
-		Json::Value root;
-
-		root["state"] = "ufo_damage";
-		root["ufo_id"] = _ufo->_coop_ufo_id;
-		root["damage"] = _ufo->getDamage();
-
-		root["status"] = _game->getCoopMod()->ufostatusToInt(_ufo->getStatus());
-		root["detected"] = _ufo->getDetected();
-		root["altitude"] = _ufo->getAltitude();
-
-		root["wave"] = _ufo->getMissionWaveNumber();
-		root["crash_id"] = _ufo->getCrashId();
-		root["land_id"] = _ufo->getLandId();
-
-		root["craft_rule"] = _craft->getRules()->getType();
-		root["craft_id"] = _craft->getId();
-
-		root["end"] = _end;
-
-		// new!!!
-		root["minimized"] = _minimized;
-
-		bool coop_survived = true;
-
-		// if not survived?
-		if ((_ufo->getRules()->isUnmanned() || (!_state->getGlobe()->insideLand(_ufo->getLongitude(), _ufo->getLatitude()))) && _end == true)
-		{
-			coop_survived = false;
-		}
-
-		root["survived"] = coop_survived;
-
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-
-	}
-
 	bool finalRun = false;
 	// Check if craft is not low on fuel when window minimized, and
 	// Check if crafts destination hasn't been changed when window minimized.

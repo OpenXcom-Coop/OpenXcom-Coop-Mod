@@ -1237,6 +1237,24 @@ bool Pathfinding::removePreview()
 }
 
 /**
+ * coop: The previewed path was found with values the unit no longer has. Finds the path again and shows it with the
+ * modifier keys of the first preview. Without a path any more, nothing stays on the screen.
+ * @param unit Unit the path is for.
+ * @param target The previewed destination.
+ * @param bam Move type of the previewed path.
+ */
+void Pathfinding::coopRedrawPreview(BattleUnit *unit, Position target, BattleActionMove bam)
+{
+	if (!removePreview())
+		return;
+	calculate(unit, target, bam);
+	if (_path.empty())
+		return;
+	_pathPreviewed = true;
+	refreshPath();
+}
+
+/**
  * Refresh the path preview.
  */
 void Pathfinding::refreshPath()

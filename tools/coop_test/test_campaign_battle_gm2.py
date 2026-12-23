@@ -1,33 +1,45 @@
 """test_campaign_battle_gm2.py: a gm2 PvP campaign battle end to end (host = X-COM, client = the aliens):
 entry with the right seats, the alien player moves an alien, an X-COM win and an X-COM loss, and after each the alien player sees
-the host's debriefing and returns to its own geoscape with its alien-side role intact (no bases, stub budget 1000, no sim of its own).
+the host's debriefing and returns to the host's world with its alien side intact (a replica, funds shown as $1 000).
 
-The pinned values below (seeds, map fingerprints, the alien A and its destination, the stub base, the debriefing
-titles) were each measured on two boots.
+The pinned values below (seeds, map fingerprints, the alien A and its destination, the debriefing titles) were each
+measured on two boots.
 
-The boot: gm2, lobby key 47938, user dirs campaign_battle_gm2_host / campaign_battle_gm2_client. Bring-up:
-PF.start_pvp_campaign(alien_player="client"); crash baseline; geo.slow_clock. A bring-up or entry landing step past
+The boot: gm2, lobby key 47938, user dirs campaign_battle_gm2_host / campaign_battle_gm2_client, the test mod
+Coop_Medal_Test on both (a soldier's first mission earns a medal). Bring-up:
+PF.start_pvp_campaign(alien_player="client"); crash baseline; geo.slow_clock; the host sells the base's stock of every
+Skyranger loadout type and the squad's second soldier is made a squaddie on both. A bring-up or entry landing step past
 its bound is a setup failure: ONE "CAPTURE boot:" line, every row FAILs "boot".
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row; every row runs after a
 failure unless its precondition was never reached, then each of its cells FAILs "blocked: <why>"):
   entry: squad of two, site, craft forced out, landing, host set_seed SEED_WIN, confirm_landing, both inBattle
      <= 180 s, session.briefings_to_battlescape.
      entry-gamemode (gamemode 2 on both, read at entry), entry-reached (the spine; turn 1 and MAP_FP_WIN on both),
-     entry-seats (entry census: faction 0 seat 0, faction 1 seat 1 without AI, equal on both), entry-role (noBases
-     client true / host false at entry), entry-walk (host END TURN; the client walks A to A_DEST: one new host
+     entry-seats (entry census: faction 0 seat 0, faction 1 seat 1 without AI, equal on both), entry-role (coop_sides:
+     playsAliens client true / host false, oneWorld true on both, at entry), entry-walk (host END TURN; the client walks A to A_DEST: one new host
      context {intent, walk, A}, A on A_DEST on both; client END TURN; side 0 turn 2).
-  win, X-COM wins: host kill_unit_real every live alien, chain settled after each; host END TURN; the host's
-     NextTurnState closed. win-host, win-client, win-return, win-alien, win-no994 (no CoopState 994 on the host
-     after the client's OK; a 994 is never drained), win-hostok.
-  days, three game days pass: days-frozen.
+  win, X-COM wins: both soldiers stripped of their items on both machines, one alien stunned, the squad's first
+     soldier killed; host kill_unit_real every live alien, chain settled after each; host END TURN; the host's
+     NextTurnState closed. win-host, win-client, win-return (the client back on a clean geoscape holds the host's
+     bases, and once the host's OK is through both world checksums are equal), win-alien (the client plays the aliens,
+     is a replica and is shown $1 000), win-no994 (no CoopState 994 on the host after the client's OK; a 994 is never
+     drained), win-hostok, win-xcom-windows (after its OK the X-COM host is shown, with the right rows, the dead soldier
+     lost in service, the survivor's medal and its promotion to sergeant, what the craft could not be re-equipped with
+     and that the captured alien died for want of a containment), win-alien-windows (from its OK to the end of the row
+     the alien client opens none of X-COM's after-battle windows, and its battleEnd.chain is empty), win-earned (both
+     machines' worlds hold the medal, the promotion and the death).
+  days, three game days pass: days-frozen (the client still plays the aliens, is shown $1 000 and holds the host's
+     UFOs and mission sites; the host's days advance).
   loss, X-COM loses (a second battle, SEED_LOSS): host kill_unit_real every live X-COM unit (the last kill ends the
      X-COM side by itself: the wait stops at NextTurnState on both); host END TURN; NextTurnState closed.
-     loss-host, loss-client, loss-no994, loss-alien, loss-hostok.
+     loss-host, loss-client, loss-no994, loss-alien (as win-alien, and the client holds the host's bases),
+     loss-hostok, loss-xcom-windows (the host is shown both dead soldiers lost in service), loss-alien-windows.
   Each row's <row>-common cell: event_state.desyncSeen false on both, 0 new crash files in the row, in a battle
      hash_now EQUAL.
-A failure looks like this: the gm2 alien client's noBases flips at the battle-blob load, its entry snapshot fails
+A failure looks like this: at the battle-blob load the gm2 alien client's entry snapshot fails
 (CoopState 995 over its briefing) and its streamer floods crash logs, so the spine stops at the client's briefing:
-entry-gamemode and entry-seats PASS, every other cell FAILs.
+entry-gamemode and entry-seats PASS, every other cell FAILs. If the alien client works through X-COM's after-battle
+windows, exactly win-alien-windows and loss-alien-windows FAIL.
 
 ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_campaign_battle_gm2.py
@@ -48,6 +60,8 @@ import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 import repro_atom_side_begin as RSB  # noqa: E402
+from test_campaign_followups import LOADOUT_TYPES, MEDAL_MOD, MEDAL_TR, MEDAL_TYPE  # noqa: E402
+from test_pvp_host_aliens_landing import log_mark, screens as ui_events  # noqa: E402
 
 # ----- pinned values, each measured on two boots -----
 KEY = "47938"
@@ -55,8 +69,7 @@ SEED_WIN = 1
 MAP_FP_WIN = 5.996615470105667e+18
 A_ID = 1000000                      # the lowest-id live alien at SEED_WIN
 A_DEST = (3, 15, 1)                 # A's first free floor neighbour (N holds an object part)
-STUB = [{"name": "", "lon": 0.0, "lat": 0.0, "soldiers": 8}]   # the gm2 alien client's real base
-STUB_FUNDS = 1000
+SHOWN_FUNDS = 1000                  # the funds the alien player is shown
 TITLE_WIN = "Aliens defeated"
 SEED_LOSS = 1
 MAP_FP_LOSS = -4.990271614617468e+18  # EVIDENCE only
@@ -69,11 +82,22 @@ LANDING_S = 180
 STEP_S = 60
 DEBRIEF_S = 60
 CLIENT_DEBRIEF_S = 20
+ADOPT_S = 20          # the client's world checksum equals the host's once it adopted the host's post-battle world
 OK_S = 10
 DRAIN_S = 60
 WATCH994_S = 3.0      # a host 994, when one appeared, showed 0.78 s / 1.14 s after the client's OK
 KILL_S = 45
 REJECT_LINE = "rejected client progress blob"   # the host's log line before its 994 (TCP writeHostMapSaveProgressFile)
+# ----- X-COM's after-battle windows -----
+BASE = "XcomBase"
+XCOM_WINDOWS = BES.FOLLOWUPS + ("ManageAlienContainmentState", "SellState", "ErrorMessageState")
+WIN_WINDOWS = ["CommendationLateState", "CommendationState", "PromotionsState", "CannotReequipState", "ErrorMessageState"]
+LOSS_WINDOWS = ["CommendationLateState"]
+SQUADDIE = 1                          # SoldierRank: a squaddie who fought is promoted to sergeant (one per five soldiers)
+SERGEANT, SERGEANT_TR = "STR_SERGEANT", "Sergeant"
+NO_PRISON = "no alien containment facility"   # en-US STR_ALIEN_DIES_NO_ALIEN_CONTAINMENT_FACILITY
+STATUS_UNCONSCIOUS = 7                # src/Mod/Unit.h enum UnitStatus
+UNIT_S = 15
 
 
 class FixtureMiss(Exception):
@@ -121,17 +145,44 @@ def crash_set():
 
 def coop(gc):
     r = gc.cmd({"cmd": "get_coop"})
-    return {k: r.get(k) for k in ("gamemode", "noBases", "coopDialog")}
+    s = gc.cmd({"cmd": "coop_sides"})
+    f = gc.cmd({"cmd": "pvp_funds_shown"})
+    return {"gamemode": r.get("gamemode"), "coopDialog": r.get("coopDialog"), "campaignReplica": r.get("campaignReplica"),
+            "playsAliens": s.get("playsAliens"), "oneWorld": s.get("oneWorld"), "fundsShown": f.get("fundsShown")}
 
 
 def geo_view(gc):
     g = gc.ok({"cmd": "geo_state"})
     return {"funds": g.get("funds"),
-            "realBases": [{k: b.get(k) for k in ("name", "lon", "lat", "soldiers")} for b in g.get("bases", [])
-                          if not b.get("coopBase") and not b.get("coopIcon")],
-            "ownUfos": [u.get("id") for u in g.get("ufos", []) if not u.get("coop")],
-            "ownSites": [m.get("id") for m in g.get("missionSites", []) if not m.get("coop")],
+            # every base but a display copy of the other player's base (on one world the alien machine sees X-COM's
+            # bases as another player's, coopBase, and they are still real)
+            "realBases": [{k: (round(b.get(k), 6) if k in ("lon", "lat") else b.get(k)) for k in ("name", "lon", "lat", "coopBaseId")}
+                          for b in g.get("bases", []) if not b.get("coopIcon")],
+            "ufoUnique": sorted(u.get("uniqueId") for u in g.get("ufos", [])),
             "siteIds": [m.get("id") for m in g.get("missionSites", [])]}
+
+
+def alien_bad(c):
+    """The alien client's side after a return: it plays the aliens, is a replica and is shown SHOWN_FUNDS."""
+    bad = [f"client playsAliens {c.get('playsAliens')!r} (want true)"] if c.get("playsAliens") is not True else []
+    bad += [f"client campaignReplica {c.get('campaignReplica')!r} (want true)"] if c.get("campaignReplica") is not True else []
+    bad += [f"client fundsShown {c.get('fundsShown')!r} (want {SHOWN_FUNDS})"] if c.get("fundsShown") != SHOWN_FUNDS else []
+    return bad
+
+
+def checksums_equal(host, client, bound):
+    """(equal, seconds, diff): wait until both world checksums are equal."""
+    def chk(gc):
+        return {k: v for k, v in gc.cmd({"cmd": "shared_checksum"}).items() if k.startswith("chk")}
+    t0 = time.time()
+    while True:
+        h, c = chk(host), chk(client)
+        if h and h == c:
+            return True, round(time.time() - t0, 2), {}
+        if time.time() - t0 > bound:
+            return False, round(time.time() - t0, 2), {k: (h.get(k), c.get(k)) for k in sorted(set(h) | set(c))
+                                                         if h.get(k) != c.get(k)}
+        time.sleep(0.25)
 
 
 def census(gc):
@@ -266,6 +317,105 @@ def kill_all(host, client, faction, ev, key):
     return rows
 
 
+def stage_windows_globe(host, client, ev):
+    """On the globe, before the squad boards: the host sells the base's stock of every Skyranger loadout type (what the
+    battle costs the craft cannot be replaced) and the squad's second soldier is a squaddie on both machines. Returns the
+    squad's names [the one who dies, the survivor]; raises on a miss."""
+    def stock(gc):
+        return next((b.get("items") or {} for b in gc.ok({"cmd": "geo_state"}).get("bases", []) if b.get("name") == BASE), {})
+    s0 = stock(host)
+    ev["sells"] = [(t, s0[t], host.cmd({"cmd": "sell", "item": t, "count": s0[t], "base": BASE}).get("ok"))
+                   for t in LOADOUT_TYPES if s0.get(t, 0) > 0]
+    ok, _s = BES.wait_until(lambda: all(stock(gc).get(t, 0) == 0 for gc in (host, client) for t in LOADOUT_TYPES), UNIT_S)
+    if not ok:
+        raise FixtureMiss(f"loadout stock not 0 on both within {UNIT_S} s: {ev['sells']}")
+    squad = host_soldiers(host)[:SQUAD]
+    ranks = [gc.cmd({"cmd": "set_soldier_rank", "soldierId": squad[1], "rank": SQUADDIE}) for gc in (client, host)]
+    if [r.get("rank") for r in ranks] != [SQUADDIE, SQUADDIE]:
+        raise FixtureMiss(f"set_soldier_rank {squad[1]} on the client and the host: {ranks}")
+    return [BES.soldier_rec(host, sid=s).get("name") for s in squad]
+
+
+def stage_windows_battle(host, client, squad, ev):
+    """In the battle, on X-COM's turn: the squad's items deleted on both machines, one alien other than A_ID stunned and
+    the squad's first soldier killed. Raises on a miss."""
+    uid = {u.get("soldierId"): u["id"] for u in battle_state(host).get("units", []) if u.get("faction") == 0}
+    ev["units"] = uid
+    ev["strip"] = []
+    for sid in squad:
+        rh, rc = BES.both(host, client, {"cmd": "battle_strip_unit", "unit": uid.get(sid)})
+        ev["strip"].append([rh.get("deleted"), rc.get("deleted")])
+        if not (rh.get("ok") and rc.get("ok") and rh.get("deleted") and sorted(rh["deleted"]) == sorted(rc.get("deleted") or [])):
+            raise Blocked(f"battle_strip_unit {uid.get(sid)}: host {rh} client {rc}")
+
+    def status(gc, unit):
+        return next((u.get("status") for u in battle_state(gc).get("units", []) if u["id"] == unit), None)
+    stun = next(u["id"] for u in battle_state(host).get("units", [])
+                if u.get("faction") == 1 and not u.get("isOut") and u["id"] != A_ID)
+    r = host.cmd({"cmd": "battle_action", "action": "kill_unit_real", "unit": stun, "stun": True})
+    settled = BES.chain_settled(host, client, stable=1.0, timeout=KILL_S)[:2]
+    ev["stun"] = {"unit": stun, "ok": r.get("ok"), "settled": settled, "status": [status(gc, stun) for gc in (host, client)]}
+    if ev["stun"]["status"] != [STATUS_UNCONSCIOUS] * 2 or not settled[0]:
+        raise Blocked(f"alien {stun} not unconscious and settled on both: {ev['stun']}")
+    r = host.cmd({"cmd": "battle_action", "action": "kill_unit_real", "unit": uid[squad[0]]})
+    settled = BES.chain_settled(host, client, stable=1.0, timeout=KILL_S)[:2]
+    ev["soldierKill"] = {"killed": r.get("killed"), "settled": settled, "status": [status(gc, uid[squad[0]]) for gc in (host, client)]}
+    if ev["soldierKill"]["status"] != [BES.STATUS_DEAD] * 2 or not settled[0]:
+        raise Blocked(f"soldier {squad[0]} not dead and settled on both: {ev['soldierKill']}")
+
+
+def windows_cells(row, host, client, cur, hscreens, want, dead, survivor, ev):
+    """<row>-xcom-windows: the windows the host worked through after its OK, in opening order, == want, with their rows.
+    <row>-alien-windows: no X-COM window opened on the alien client since its OK (log offset cur), its chain empty."""
+    plain = lambda n: BES.strip_prefix(n or "").strip(". ")
+    seen = [s for s in hscreens if s.get("top") in XCOM_WINDOWS]
+    order = [s["top"] for i, s in enumerate(seen) if i == 0 or seen[i - 1]["top"] != s["top"]][::-1]
+    rows = {s["top"]: s.get("rows") for s in reversed(seen)}
+    ev["xcomWindows"] = {"order": order, "rows": rows}
+    bad = [] if order == want else [f"the host was shown {order} (want {want})"]
+    late = [r[0] for r in rows.get("CommendationLateState") or [] if r]
+    bad += [f"the lost-in-service rows {rows.get('CommendationLateState')} lack {n!r}" for n in dead if plain(n) not in late]
+    if survivor:
+        name = plain(survivor)
+        medal, promo = rows.get("CommendationState") or [], rows.get("PromotionsState")
+        if [MEDAL_TR, ""] not in medal or not any(r and r[0] == name for r in medal):
+            bad.append(f"the medal rows {medal} lack {MEDAL_TR!r} or {name!r}")
+        if promo != [[name, SERGEANT_TR, BASE]]:
+            bad.append(f"the promotion rows {promo} (want {[[name, SERGEANT_TR, BASE]]})")
+        if not rows.get("CannotReequipState"):
+            bad.append(f"the cannot-re-equip rows {rows.get('CannotReequipState')} (want at least one)")
+        if NO_PRISON not in str(rows.get("ErrorMessageState")):
+            bad.append(f"the message {rows.get('ErrorMessageState')!r} (want ... {NO_PRISON!r} ...)")
+    cell(f"{row}-xcom-windows", not bad, "; ".join(bad) or f"the X-COM host was shown {order} with the right rows")
+    pushed = [e[2] for e in ui_events(client, cur) if e[1] == "push"]
+    opened, rec = [w for w in pushed if w in XCOM_WINDOWS], BES.record(client)
+    ev["alienWindows"] = {"opened": opened, "chain": rec.get("chain"), "forced": rec.get("forced"), "page3": rec.get("page3"),
+                          "events": [e[1:] for e in ui_events(client, cur)][:24]}
+    bad = [f"the alien client opened {opened} after its OK (want none)"] if opened else []
+    bad += [f"no GeoscapeState opened after its OK (opened {pushed})"] if "GeoscapeState" not in pushed else []
+    bad += [f"client battleEnd.chain={rec.get('chain')!r} (want [])"] if rec.get("chain") != [] else []
+    cell(f"{row}-alien-windows", not bad, "; ".join(bad) or "no X-COM window on the alien client after its OK; chain []")
+
+
+def earned_cell(host, client, squad, ev):
+    """win-earned: the battle's medal, promotion and death are in both machines' worlds (squad: the dead one, the survivor)."""
+    bad, got = [], {}
+    for gc in (host, client):
+        d, s = (BES.soldier_rec(gc, sid=sid) for sid in squad)
+        medals = [c.get("type") for c in (s.get("diary") or {}).get("commendations") or []]
+        got[gc.name] = {"rank": s.get("rankString"), "medals": medals, "dead": d.get("dead")}
+        if got[gc.name] != {"rank": SERGEANT, "medals": [MEDAL_TYPE], "dead": True}:
+            bad.append(f"{gc.name} {got[gc.name]} (want {SERGEANT}, [{MEDAL_TYPE}], the other soldier dead)")
+    ev["earned"] = got
+    cell("win-earned", not bad, "; ".join(bad) or f"both worlds hold soldier {squad[1]} as {SERGEANT} with {MEDAL_TYPE}, and {squad[0]} dead")
+
+
+def window_text(gc):
+    """The text of the top window's Text widgets."""
+    return " ".join(w.get("text") or "" for w in gc.cmd({"cmd": "list_widgets"}).get("widgets") or []
+                    if (w.get("type") or "").endswith("::Text") and w.get("text"))
+
+
 def end_and_debrief(host, client):
     """host END TURN + the host's NextTurnState closed (unless the host already debriefs); then the host's DebriefingState."""
     if "DebriefingState" not in stack(host):
@@ -277,6 +427,7 @@ def end_and_debrief(host, client):
 def drain_host(host, timeout=DRAIN_S, interval=0.4):
     """The host's OK + follow-ups down to GeoscapeState, NEVER draining a CoopState 994: a 994 on top stops the
     drain. Other CoopStates -> coop_dialog_back, the debriefing / follow-ups -> dismiss_popup, BES.WAIT_TOPS left alone.
+    A follow-up's list rows and a message window's text are read into its screen entry ("rows") first.
     Returns (reached, screens, stopped_on_994)."""
     screens, t0 = [], time.time()
     while time.time() - t0 < timeout:
@@ -294,15 +445,22 @@ def drain_host(host, timeout=DRAIN_S, interval=0.4):
             r = host.cmd({"cmd": "coop_dialog_back"})
             screens.append({"t": round(time.time() - t0, 2), "top": t, "code": d.get("code"), "resp": r.get("ok")})
         else:
+            ent = {"t": round(time.time() - t0, 2), "top": t}
+            if t in BES.FOLLOWUPS:
+                fu = host.cmd({"cmd": "followup_state"})
+                ent["rows"] = fu.get("rows") if fu.get("isTop") and fu.get("state") == t else None
+            elif t == "ErrorMessageState":
+                ent["rows"] = window_text(host)
             r = host.cmd({"cmd": "dismiss_popup"})
-            screens.append({"t": round(time.time() - t0, 2), "top": t, "resp": r.get("handled") or r.get("error")})
+            ent["resp"] = r.get("handled") or r.get("error")
+            screens.append(ent)
         time.sleep(interval)
     return False, screens, False
 
 
-def battle_end_cells(row, host, client, title, site_id, ev, soldiers0=None):
+def battle_end_cells(row, host, client, title, site_id, ev, windows, dead, survivor=None, soldiers0=None):
     """The debriefings and both returns, shared by win and loss. Cells: <row>-host, <row>-client, the client's return cell(s),
-    <row>-no994, <row>-hostok."""
+    <row>-no994, <row>-hostok, then windows_cells' two (windows, dead and survivor: what the host is to be shown)."""
     ok, secs = BES.wait_until(lambda: "DebriefingState" in stack(host), DEBRIEF_S)
     hdeb = host.cmd({"cmd": "debrief_state"})
     ev["hostDebrief"] = {k: hdeb.get(k) for k in ("shown", "onTop", "displayOnly", "title", "rating", "total")}
@@ -322,40 +480,29 @@ def battle_end_cells(row, host, client, title, site_id, ev, soldiers0=None):
     cell(f"{row}-client", not cbad, "; ".join(cbad) or f"client display-only debriefing {csecs} s, equal on DEBRIEF_FIELDS")
     # the client's OK first
     rejects0 = BES.log_count(host, REJECT_LINE)
+    cur = log_mark(client)
     t_ok = time.time()
     pk = BES.press_ok(client)
     reached, screens = BES.drain(client, timeout=OK_S)
     gok, gsecs = BES.wait_until(lambda: BES.geo_clean(client), OK_S)
     g, c = geo_view(client), coop(client)
-    sep = BES.record(client).get("sepReturn") or {}
+    hbases = geo_view(host)["realBases"]
     ev["clientReturn"] = {"ok": pk, "drain": screens, "geoS": round(time.time() - t_ok, 2), "stack": stack(client), "coop": c,
-                          "geo": g, "sepReturn": sep}
+                          "geo": g, "hostBases": hbases}
     rbad = []
     if not pk.get("pressed") or (pk.get("resp") or {}).get("handled") != "DebriefingState":
         rbad.append(f"client OK {pk}")
     if not gok:
         rbad.append(f"client not geo_clean within {OK_S} s of its OK (stack {stack(client)})")
+    if g["realBases"] != hbases:
+        rbad.append(f"client real bases {g['realBases']} (want the host's {hbases})")
     if row == "win":
-        bad_sep = {k: (sep.get(k), w) for k, w in (("ownLoaded", 1), ("guestsApplied", 0), ("guestsMissing", 0))
-                   if sep.get(k) != w}
-        if bad_sep:
-            rbad.append(f"sepReturn (got, want) {bad_sep}")
-        if g["realBases"] != STUB:
-            rbad.append(f"client real bases {g['realBases']} (want STUB {STUB})")
-        cell("win-return", not rbad, "; ".join(rbad) or f"client geo_clean {gsecs} s after its OK; sepReturn ownLoaded 1, "
-             f"guestsApplied 0, guestsMissing 0; real bases == STUB")
-        abad = [f"client noBases {c.get('noBases')!r} (want true)"] if c.get("noBases") is not True else []
-        abad += [f"client funds {g['funds']!r} (want {STUB_FUNDS})"] if g["funds"] != STUB_FUNDS else []
-        cell("win-alien", not abad, "; ".join(abad) or f"client noBases true, funds {STUB_FUNDS}")
+        abad = alien_bad(c)
+        cell("win-alien", not abad, "; ".join(abad) or f"client plays the aliens, is a replica, shown {SHOWN_FUNDS}")
     else:
-        if c.get("noBases") is not True:
-            rbad.append(f"client noBases {c.get('noBases')!r} (want true)")
-        if g["funds"] != STUB_FUNDS:
-            rbad.append(f"client funds {g['funds']!r} (want {STUB_FUNDS})")
-        if g["realBases"] != STUB:
-            rbad.append(f"client real bases {g['realBases']} (want STUB {STUB})")
-        cell("loss-alien", not rbad, "; ".join(rbad) or f"client geo_clean {gsecs} s after its OK; noBases true, funds "
-             f"{STUB_FUNDS}, real bases == STUB")
+        rbad += alien_bad(c)
+        cell("loss-alien", not rbad, "; ".join(rbad) or f"client geo_clean {gsecs} s after its OK; plays the aliens, is a "
+             f"replica, shown {SHOWN_FUNDS}; real bases == the host's")
     # watch the host, never drain a 994
     watch, tw = [], time.time()
     while time.time() - t_ok < WATCH994_S:
@@ -394,6 +541,14 @@ def battle_end_cells(row, host, client, title, site_id, ev, soldiers0=None):
         cell("loss-host", not hbad, "; ".join(hbad) or f"host DebriefingState, title {title!r}; soldiers {soldiers0} "
              f"-> {soldiers0 - SQUAD}")
     cell(f"{row}-hostok", not kbad, "; ".join(kbad) or f"host geo_clean {gsecs} s after its OK; site {site_id} gone")
+    if row == "win":
+        same, secs, d = checksums_equal(host, client, ADOPT_S)
+        ev["checksum"] = {"equal": same, "s": secs, "diff": d}
+        if not same:
+            rbad.append(f"world checksums differ {ADOPT_S} s after the host's OK (host, client): {d}")
+        cell("win-return", not rbad, "; ".join(rbad) or f"client geo_clean {gsecs} s after its OK holding the host's bases; "
+             f"world checksums equal {secs} s after the host's OK")
+    windows_cells(row, host, client, cur, hscreens, windows, dead, survivor, ev)
 
 
 def run(host, client):
@@ -403,13 +558,17 @@ def run(host, client):
         gm = PF.start_pvp_campaign(host, client, KEY, alien_player="client")
     except Exception as e:  # noqa: BLE001
         capture_boot(f"PF.start_pvp_campaign: {e}", host, client)
-    stub = geo_view(client)["realBases"]
+    bases0 = geo_view(client)["realBases"]
     geo.slow_clock(host, client)
-    print(f"[bring-up] gamemode {gm}; client STUB {stub}", flush=True)
+    print(f"[bring-up] gamemode {gm}; client real bases {bases0}", flush=True)
 
     # ===== entry =====
     names = ["entry-gamemode", "entry-reached", "entry-seats", "entry-role", "entry-walk", "entry-common"]
-    crash0, ev = crash_set(), {"stub": stub}
+    crash0, ev = crash_set(), {"clientBases": bases0}
+    try:
+        squad_names = stage_windows_globe(host, client, ev)
+    except Exception as e:  # noqa: BLE001
+        capture_boot(f"stage_windows_globe: {e}", host, client)
     site1 = to_battle(host, client, 0.35, SEED_WIN, ev, boot=True)
     ch, cc = coop(host), coop(client)
     hcen, ccen = census(host), census(client)
@@ -441,9 +600,11 @@ def run(host, client):
         sbad.append(f"census (id, faction, seat) host {key(hcen)} != client {key(ccen)}")
     cell("entry-seats", not sbad, "; ".join(sbad) or f"entry census equal on both: faction 0 seat 0, faction 1 seat 1 without AI "
          f"({len(hcen)} units)")
-    rbad = [f"client noBases {cc.get('noBases')!r} (want true)"] if cc.get("noBases") is not True else []
-    rbad += [f"host noBases {ch.get('noBases')!r} (want false)"] if ch.get("noBases") is not False else []
-    cell("entry-role", not rbad, "; ".join(rbad) or "noBases client true, host false at the battle entry")
+    rbad = [f"client playsAliens {cc.get('playsAliens')!r} (want true)"] if cc.get("playsAliens") is not True else []
+    rbad += [f"host playsAliens {ch.get('playsAliens')!r} (want false)"] if ch.get("playsAliens") is not False else []
+    rbad += [f"{nm} oneWorld {x.get('oneWorld')!r} (want true)" for nm, x in (("host", ch), ("client", cc))
+             if x.get("oneWorld") is not True]
+    cell("entry-role", not rbad, "; ".join(rbad) or "playsAliens client true, host false, one world on both at the battle entry")
     in_battle = None
     if not ebad:
         try:
@@ -480,18 +641,27 @@ def run(host, client):
     common("entry", host, client, crash0, in_battle, ctx)
     evidence("entry", ev)
     row_verdict("entry", names)
+    squad = ev.get("squad")
 
     # ===== win =====
-    names = ["win-host", "win-client", "win-return", "win-alien", "win-no994", "win-hostok", "win-common"]
+    names = ["win-host", "win-client", "win-return", "win-alien", "win-no994", "win-hostok", "win-xcom-windows",
+             "win-alien-windows", "win-earned", "win-common"]
     if ctx["blocked"]:
         block(names, ctx["blocked"])
     else:
         crash0, ev = crash_set(), {}
-        kill_all(host, client, 1, ev, "kills")
-        in_battle = hash_ok(host, client) if top(host) == "BattlescapeState" else (False, f"host top {top(host)}")
-        end_and_debrief(host, client)
-        battle_end_cells("win", host, client, TITLE_WIN, site1, ev)
-        common("win", host, client, crash0, in_battle, ctx)
+        try:
+            stage_windows_battle(host, client, squad, ev)
+        except Blocked as e:
+            ctx["blocked"] = str(e)
+            block(names, str(e))
+        else:
+            kill_all(host, client, 1, ev, "kills")
+            in_battle = hash_ok(host, client) if top(host) == "BattlescapeState" else (False, f"host top {top(host)}")
+            end_and_debrief(host, client)
+            battle_end_cells("win", host, client, TITLE_WIN, site1, ev, WIN_WINDOWS, squad_names[:1], squad_names[1])
+            earned_cell(host, client, squad, ev)
+            common("win", host, client, crash0, in_battle, ctx)
         evidence("win", ev)
     row_verdict("win", names)
 
@@ -506,16 +676,17 @@ def run(host, client):
         d0 = host.ok({"cmd": "research_probe", "names": [], "tail": 0}).get("daysPassed")
         r = geo.skip_ingame_time(host, client, minutes=4320, speed_idx=5, real_timeout=60)
         d1 = host.ok({"cmd": "research_probe", "names": [], "tail": 0}).get("daysPassed")
-        g, c = geo_view(client), coop(client)
+        g, c, hg = geo_view(client), coop(client), geo_view(host)
         clean = [BES.geo_clean(host), BES.geo_clean(client)]
-        ev = {"days": [d0, d1], "skip": {k: r.get(k) for k in ("game_minutes", "timed_out", "dismissed")}, "client": g, "coop": c}
-        fbad = [f"client noBases {c.get('noBases')!r} (want true)"] if c.get("noBases") is not True else []
-        fbad += [f"client funds {g['funds']!r} (want {STUB_FUNDS})"] if g["funds"] != STUB_FUNDS else []
-        fbad += [f"client own UFOs {g['ownUfos']} (want none)"] if g["ownUfos"] else []
-        fbad += [f"client own mission sites {g['ownSites']} (want none)"] if g["ownSites"] else []
+        ev = {"days": [d0, d1], "skip": {k: r.get(k) for k in ("game_minutes", "timed_out", "dismissed")}, "client": g, "coop": c,
+              "host": hg}
+        fbad = [f"client playsAliens {c.get('playsAliens')!r} (want true)"] if c.get("playsAliens") is not True else []
+        fbad += [f"client fundsShown {c.get('fundsShown')!r} (want {SHOWN_FUNDS})"] if c.get("fundsShown") != SHOWN_FUNDS else []
+        fbad += [f"client UFOs {g['ufoUnique']} != host UFOs {hg['ufoUnique']}"] if g["ufoUnique"] != hg["ufoUnique"] else []
+        fbad += [f"client mission sites {g['siteIds']} != host sites {hg['siteIds']}"] if g["siteIds"] != hg["siteIds"] else []
         fbad += [f"host daysPassed {d0} -> {d1} (want >= +3)"] if not (isinstance(d0, int) and isinstance(d1, int) and d1 - d0 >= 3) else []
         fbad += [f"geo_clean host/client {clean} (stacks {stack(host)} / {stack(client)})"] if clean != [True, True] else []
-        cell("days-frozen", not fbad, "; ".join(fbad) or f"client noBases true, funds {STUB_FUNDS}, 0 own UFOs / sites; host "
+        cell("days-frozen", not fbad, "; ".join(fbad) or f"client plays the aliens, shown {SHOWN_FUNDS}, holds the host's UFOs / sites; host "
              f"days {d0} -> {d1}; both on a clean geoscape")
         common("days", host, client, crash0, None, ctx)
         evidence("days", ev)
@@ -524,7 +695,8 @@ def run(host, client):
     row_verdict("days", names)
 
     # ===== loss =====
-    names = ["loss-host", "loss-client", "loss-no994", "loss-alien", "loss-hostok", "loss-common"]
+    names = ["loss-host", "loss-client", "loss-no994", "loss-alien", "loss-hostok", "loss-xcom-windows",
+             "loss-alien-windows", "loss-common"]
     if ctx["blocked"]:
         block(names, ctx["blocked"])
     else:
@@ -532,6 +704,7 @@ def run(host, client):
         try:
             soldiers0 = len(host_soldiers(host))
             site2 = to_battle(host, client, -0.35, SEED_LOSS, ev, boot=False)
+            dead2 = [BES.soldier_rec(host, sid=s).get("name") for s in ev["squad"]]
             sp_ok, sp_detail = spine(host, client, ev)
             bh, bc = battle_state(host), battle_state(client)
             ev.update(turn=[bh.get("turn"), bc.get("turn")], mapFingerprint=[bh.get("mapFingerprint"), bc.get("mapFingerprint")],
@@ -541,7 +714,7 @@ def run(host, client):
             in_battle = hash_ok(host, client)
             kill_all(host, client, 0, ev, "kills")
             end_and_debrief(host, client)
-            battle_end_cells("loss", host, client, TITLE_LOSS, site2, ev, soldiers0=soldiers0)
+            battle_end_cells("loss", host, client, TITLE_LOSS, site2, ev, LOSS_WINDOWS, dead2, soldiers0=soldiers0)
             common("loss", host, client, crash0, in_battle, ctx)
         except Blocked as e:
             block([n for n in names if n not in {x[0] for x in RESULTS}], str(e))
@@ -550,12 +723,14 @@ def run(host, client):
 
 
 def main():
-    host = GameClient("host", None, make_user_dir("campaign_battle_gm2_host"))
-    client = GameClient("client", None, make_user_dir("campaign_battle_gm2_client"))
+    host = GameClient("host", None, make_user_dir("campaign_battle_gm2_host", mods=(MEDAL_MOD,)))
+    client = GameClient("client", None, make_user_dir("campaign_battle_gm2_client", mods=(MEDAL_MOD,)))
     all_cells = ["entry-gamemode", "entry-reached", "entry-seats", "entry-role", "entry-walk", "entry-common",
-                 "win-host", "win-client", "win-return", "win-alien", "win-no994", "win-hostok", "win-common",
+                 "win-host", "win-client", "win-return", "win-alien", "win-no994", "win-hostok", "win-xcom-windows",
+                 "win-alien-windows", "win-earned", "win-common",
                  "days-frozen", "days-common",
-                 "loss-host", "loss-client", "loss-no994", "loss-alien", "loss-hostok", "loss-common"]
+                 "loss-host", "loss-client", "loss-no994", "loss-alien", "loss-hostok", "loss-xcom-windows",
+                 "loss-alien-windows", "loss-common"]
     t0 = time.time()
     try:
         run(host, client)

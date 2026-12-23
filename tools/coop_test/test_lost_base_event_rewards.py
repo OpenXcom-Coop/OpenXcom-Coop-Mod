@@ -76,7 +76,7 @@ UFO = {"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESE
 SKIP_IDX, EV_CAP, ARRIVE_CAP, SKIP_REAL = 4, 4320, 4317, 150   # ARRIVE_CAP = 3 x the measured 1,439 game min
 W_OK, W_BDS, OTHER_HAS, W_SAVE, BOOT_S = 10.0, 6.0, 30.0, 5.0, 60.0
 S_LOSS, S_BUILD, S_EVOK, S_ARROK = 2.0, 1.0, 1.5, 0.8
-LOGN = ("[coop-ui]", "[coop] removed base: ", "delete_base", "LoadGameState")
+LOGN = ("[coop-ui]", "[coop] removed base: ", "LoadGameState")
 ROWS = (("control_event", ("control_event-pre", "control_event-land")),
         ("client_event", ("client_event-pre", "client_event-land", "client_event-replica")),
         ("host_lost_base", ("host_lost_base-pre", "host_lost_base-items", "host_lost_base-craft", "host_lost_base-xfer",
