@@ -1,7 +1,7 @@
 """test_host_refuses.py: what the host refuses from the second player's game, because no screen and no unchanged game
 would send it.
 
-Three boots. Every order and message is sent from the client, and the world is read on both machines.
+Four boots. Every order and message is sent from the client, and the world is read on both machines.
 Shared campaign:
   result_commands          the results that only the host's own clock makes (an item was built, a base is lost, a message
                            to show, ...): refused, one row for all of them. Control: the list commands and the
@@ -28,6 +28,8 @@ Battle:
   order_seat               a battle order that names the host's player number moves no soldier of the host. Control: the
                            sender's own soldier obeys, whatever number the message names.
   end_turn_seat            an END TURN press that names the host's player number counts for the sender.
+  fatal_vote_seat          an answer to the fatal wounds question that names the host's player number: the host's own
+                           answer stays open.
 ONE run; prints PASS / FAIL per row; exit 0 only if all pass, else 2.
 """
 
@@ -39,6 +41,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import separate_campaign_fixture  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
+import test_battle_end as tbe  # noqa: E402
+import test_fatal_vote as fvt  # noqa: E402
 import test_order_checks as orders  # noqa: E402
 from harness import LAND_LAT, LAND_LON, GameClient, make_user_dir  # noqa: E402
 from test_end_turn_tally import bring_up_lobby  # noqa: E402
@@ -350,9 +354,30 @@ def boot_battle():
             gc.shutdown()
 
 
+def boot_vote():
+    seen = {}
+
+    def answer_for_the_host(row):
+        fvt.vote_open(row, [fvt.HOST_SOLDIER, fvt.CLIENT_SOLDIER], [0, 1])
+        read = lambda: {k: fvt.fv(row.host).get(k) for k in ("voteId", "voters", "answers", "answersDropped")}  # noqa: E731
+        before = read()
+        row.client.ok({"cmd": "send_peer_message", "message": {
+            "state": "bt_fatal_vote_answer", "battleId": row.host.ok({"cmd": "event_state"})["battleId"],
+            "voteId": before["voteId"], "seat": 0, "yes": True}})
+        poll(lambda: read() != before, 5)  # counted for the sender, or dropped
+        after = read()
+        print(f"EVIDENCE fatal_vote_seat: {before} -> {after}")
+        seen["ok"] = not before["answers"] and before != after and "0" not in after["answers"]
+        seen["why"] = f"{before} -> {after}"
+    out = {}
+    fvt.run_row("fatal_vote_seat", tbe.boot, answer_for_the_host, out, "47396", "refuse_vote")
+    check("fatal_vote_seat", out.get("fatal_vote_seat") and seen.get("ok"), seen.get("why"))
+
+
 def main():
     only = sys.argv[1:]
-    for name, boot in (("shared", boot_shared), ("separate", boot_separate), ("battle", boot_battle)):
+    for name, boot in (("shared", boot_shared), ("separate", boot_separate), ("battle", boot_battle),
+                       ("vote", boot_vote)):
         if not only or name in only:
             boot()
     failed = [n for n, ok in results if not ok]
