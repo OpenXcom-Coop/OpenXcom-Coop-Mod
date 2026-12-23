@@ -110,6 +110,9 @@ std::string newReportId();
 /// @a id cut to what a report id may hold (hex digits, at most 32); a peer's id is checked with it.
 std::string cleanReportId(const std::string& id);
 
+/// The loading screen is up, or the main menu is not back yet after it. The loading screen's second thread deletes the
+/// fonts, the rules and the language and loads them again, so nothing of the reports may be made, drawn or clicked.
+bool dataLoads(Game* game);
 /// Per frame (Game::run): delivers finished uploads and expires the corner notice.
 void think(Game* game);
 /// Draws the corner notice over everything but the cursor, on an 8-bit or a 32-bit frame (Game::run).

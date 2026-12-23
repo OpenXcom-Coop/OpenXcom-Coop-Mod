@@ -41,6 +41,7 @@
 #include "../Battlescape/BattlescapeState.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Menu/MainMenuState.h"
+#include "../Menu/StartState.h"
 #include "../Interface/Text.h"
 #include "../Interface/TextButton.h"
 #include "../Interface/Window.h"
@@ -497,8 +498,26 @@ static void thinkPending(Game* game)
 		raise(game, r);
 }
 
+bool dataLoads(Game* game)
+{
+	for (State* s : game->getStates())
+	{
+		if (dynamic_cast<StartState*>(s) || dynamic_cast<GoToMainMenuState*>(s))
+			return true;
+	}
+	return false;
+}
+
 void think(Game* game)
 {
+	if (dataLoads(game))
+	{
+		// what arrives waits in its queue; a notice that is up comes back on the main menu with its full time and is laid
+		// out again there, with the new fonts
+		clearDrawn();
+		g_notice.shownAt = SDL_GetTicks();
+		return;
+	}
 	thinkPending(game);
 	std::deque<Finished> done;
 	{
@@ -658,7 +677,7 @@ bool windowOnTop(Game* game)
 
 void drawNotice(Game* game, SDL_Surface* screen)
 {
-	if (!g_notice.visible || !game || !screen || windowOnTop(game))
+	if (!g_notice.visible || !game || !screen || windowOnTop(game) || dataLoads(game))
 		return;
 	const SDL_Color* pal = screen->format->palette ? screen->format->palette->colors : nullptr;
 	if (g_notice.drawn.empty() || g_notice.builtFor != pal || g_notice.builtBpp != screen->format->BitsPerPixel)
@@ -683,7 +702,8 @@ bool handleNotice(Game* game, Action* action)
 		g_notice.swallowUp = false;
 		return true; // the release of the click that opened the window
 	}
-	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game))
+	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game)
+		|| dataLoads(game))
 		return false;
 	Screen* screen = game->getScreen();
 	const int x = (int)((ev->button.x - screen->getCursorLeftBlackBand()) / screen->getXScale());

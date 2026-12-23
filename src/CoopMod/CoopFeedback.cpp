@@ -671,6 +671,8 @@ SendResult send(Game *game, Kind kind)
 
 void think(Game *game)
 {
+	if (CoopReport::dataLoads(game))
+		return; // finished sends and the form's return wait for the main menu
 	std::deque<Finished> done;
 	{
 		std::lock_guard<std::mutex> lock(doneMutex());
@@ -949,6 +951,11 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 {
 	if (!g_mode.active || !game || !frame || frame->w < 8 || frame->h < 8)
 		return;
+	if (CoopReport::dataLoads(game))
+	{
+		clearShotLines(); // laid out again with the new fonts and language
+		return;
+	}
 	const int bytes = frame->format->BytesPerPixel;
 	if (bytes != 1 && bytes != 4)
 		return;

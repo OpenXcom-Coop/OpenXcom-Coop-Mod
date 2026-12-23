@@ -1070,6 +1070,7 @@ void TestServer::pump()
 	{
 		if (dynamic_cast<StartState*>(s))
 		{
+			injectAtLoad(); // TEST-ONLY inject_at_load, see its comment
 			return;
 		}
 	}
@@ -15861,13 +15862,55 @@ int errorStack(int depth)
 #endif
 } // namespace
 
+namespace
+{
+std::vector<std::string> g_atLoad; // TEST-ONLY inject_at_load: the inject_input requests that wait for the loading screen
+Uint32 g_atLoadSeen = 0;           // when the loading screen was first seen with requests waiting; 0 = not yet
+} // namespace
+
 /**
- * TEST-ONLY load_pictures {times, file}: loads the letters of the loading screen (they are part of the program), or the
+ * TEST-ONLY inject_at_load: hands the waiting requests to inject_input once the loading screen has been up for 200 ms.
+ */
+void TestServer::injectAtLoad()
+{
+	if (g_atLoad.empty())
+		return;
+	const Uint32 now = SDL_GetTicks();
+	if (g_atLoadSeen == 0)
+		g_atLoadSeen = now;
+	if (now - g_atLoadSeen < 200)
+		return;
+	const std::vector<std::string> lines = std::move(g_atLoad);
+	g_atLoad.clear();
+	g_atLoadSeen = 0;
+	Log(LOG_INFO) << "[test] input while the data loads: " << lines.size();
+	for (const std::string& line : lines)
+		execute(line);
+}
+
+/**
+ * TEST-ONLY commands for the loading screen and for pictures. Returns false for any other command.
+ * inject_at_load {events: [{kind, key, x, y, ...}]}: no command runs while the loading screen is up. The events (fields as
+ * for inject_input) wait here and are pushed during the next load of the data.
+ * load_pictures {times, file}: loads the letters of the loading screen (they are part of the program), or the
  * picture <file> of an active mod, <times> times in a row on the main thread. The other threads go on meanwhile.
  * Response {loaded, failed, error}: the text of the last failure.
  */
-bool TestServer::executePictures(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+bool TestServer::executeLoading(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (cmd == "inject_at_load")
+	{
+		Json::FastWriter w;
+		for (Json::Value event : req["events"])
+		{
+			event["cmd"] = "inject_input";
+			g_atLoad.push_back(w.write(event));
+		}
+		g_atLoadSeen = 0;
+		resp["waiting"] = (int)g_atLoad.size();
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd != "load_pictures")
 		return false;
 	const int times = req.get("times", 1).asInt();
@@ -17099,7 +17142,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp) || executePictures(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp) || executeLoading(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).
