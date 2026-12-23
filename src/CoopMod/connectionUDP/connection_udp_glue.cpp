@@ -225,6 +225,13 @@ bool isConnectionUDPActive()
 	return s_udpEnabled && s_connectionUDP && s_connectionUDP->isRunning();
 }
 
+static std::atomic<bool> s_udpPeerStarting{false};
+
+bool isUdpPeerStarting()
+{
+	return s_udpPeerStarting.load();
+}
+
 // Use this when replacing sendTCPPacketStaticData(...) in connectionTCP.cpp.
 // It pushes into the same queue as TCP, so loopData()/game code does not need
 // to know whether the active transport is TCP or UDP.
@@ -254,6 +261,12 @@ bool startUdpPeer(const std::string& remoteHost,
 			  " sessionId=" + std::to_string(sessionId) +
 			  " isHost=" + std::to_string(isHost ? 1 : 0) + "\n")
 				 .c_str());
+
+	struct Starting
+	{
+		Starting() { s_udpPeerStarting.store(true); }
+		~Starting() { s_udpPeerStarting.store(false); }
+	} starting;
 
 	stopUdpPingThread();
 
