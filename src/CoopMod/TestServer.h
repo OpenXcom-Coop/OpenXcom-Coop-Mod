@@ -110,6 +110,8 @@ private:
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Top screen hooks (top_lists, set_text_edit). executeIntrospect13 tries them after the scripted battle values hook.
+	bool executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
