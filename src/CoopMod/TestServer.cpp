@@ -45,6 +45,7 @@
 #include "TestServer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -1034,6 +1035,18 @@ bool TestServer::pumpHold(const std::string& line, std::string& resp)
 	return true;
 }
 
+namespace
+{
+bool g_errorThrowInPump = false; // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+
+bool takeErrorThrow()
+{
+	const bool now = g_errorThrowInPump;
+	g_errorThrowInPump = false;
+	return now;
+}
+} // namespace
+
 void TestServer::pump()
 {
 	if (!_running.load())
@@ -1085,6 +1098,8 @@ void TestServer::pump()
 			_outbox.push_back(resp);
 		}
 	}
+	if (takeErrorThrow()) // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+		throw std::runtime_error("raise_error cpp");
 	armKeyTick(_game); // TEST-ONLY battle_arm_key, see its own comment
 	if (g_u7ArmArmed) // TEST-ONLY dismiss_arm, see its comment above pump()
 	{
@@ -15665,6 +15680,152 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 	return true;
 }
 
+namespace
+{
+// TEST-ONLY raise_error, below: one function per way an error can start or end a run.
+struct ErrorBase { virtual ~ErrorBase() {} };
+struct ErrorDerived : public ErrorBase { int value = 0; };
+
+struct PureBase
+{
+	PureBase() { callIt(); }
+	virtual ~PureBase() {}
+	void callIt() { pure(); }
+	virtual void pure() = 0;
+};
+struct PureDerived : public PureBase { void pure() override {} };
+
+volatile int g_errorSink = 0;
+
+std::string errorHandledMemory()
+{
+	// the type check of an object whose memory is gone: the C++ runtime catches the memory error itself and throws
+	void* gone[4] = { (void*)0x10010, nullptr, nullptr, nullptr };
+	try
+	{
+		ErrorDerived* d = dynamic_cast<ErrorDerived*>(reinterpret_cast<ErrorBase*>(gone));
+		g_errorSink = d ? 1 : 0;
+	}
+	catch (const std::exception& e)
+	{
+		return e.what();
+	}
+	return std::string();
+}
+
+void errorMemory()
+{
+	volatile int* boom = nullptr;
+	*boom = 0xE11;
+}
+
+void (*volatile g_errorCall)() = errorMemory; // a call the compiler cannot see into: it may throw
+
+void errorMemoryNoexcept() noexcept
+{
+	g_errorCall();
+	g_errorSink = 2;
+}
+
+void errorMemoryTerminate()
+{
+#ifdef _MSC_VER
+	__try
+	{
+		errorMemory();
+	}
+	__except (std::terminate(), 0)
+	{
+	}
+#endif
+}
+
+void errorMemoryTwice()
+{
+	std::atomic<int> ready(0);
+	auto fail = [&ready]() { ++ready; while (ready < 2) {} errorMemory(); };
+	std::thread one(fail), two(fail);
+	one.join();
+	two.join();
+}
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4717) // it recurses on purpose
+#endif
+int errorStack(int depth)
+{
+	volatile char room[512];
+	room[depth % 512] = (char)depth;
+	return errorStack(depth + 1) + room[(depth + 1) % 512];
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+} // namespace
+
+/**
+ * TEST-ONLY raise_error {kind}: a real error of the named kind in this process (Windows builds).
+ * handled: a memory error that the C++ runtime catches and turns into an ordinary C++ error, which is caught here: the
+ * game runs on and "text" answers that error's text. Every other kind ends the game and has no answer: memory (on the
+ * main thread), memory_noexcept (below a function that may not throw), memory_terminate (the C++ runtime ends the game
+ * while the memory error is still being handled), memory_thread and cpp_thread (on a thread of
+ * their own), memory_twice (on two threads at the same moment), cpp (a C++ error that nobody catches on the main thread), divide (a whole number divided by zero), abort,
+ * pure_call, heap (damaged heap memory), stack (no stack left).
+ */
+bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "raise_error")
+		return false;
+	const std::string kind = req.get("kind", "").asString();
+	Log(LOG_INFO) << "[coop-test] raise_error " << kind;
+	if (kind == "handled")
+	{
+		resp["text"] = errorHandledMemory();
+		resp["ok"] = !resp["text"].asString().empty();
+	}
+	else if (kind == "memory")
+		errorMemory();
+	else if (kind == "memory_noexcept")
+		errorMemoryNoexcept();
+	else if (kind == "memory_thread")
+		std::thread([]() { errorMemory(); }).join();
+	else if (kind == "memory_terminate")
+		errorMemoryTerminate();
+	else if (kind == "memory_twice")
+		errorMemoryTwice();
+	else if (kind == "cpp_thread")
+		std::thread([]() { throw std::runtime_error("raise_error cpp_thread"); }).join();
+	else if (kind == "cpp")
+	{
+		g_errorThrowInPump = true;
+		resp["ok"] = true;
+	}
+	else if (kind == "divide")
+	{
+		volatile int zero = 0;
+		g_errorSink = 7 / zero;
+	}
+	else if (kind == "abort")
+		std::abort();
+	else if (kind == "pure_call")
+		PureDerived();
+#ifdef _WIN32
+	else if (kind == "heap")
+	{
+		char* block = (char*)HeapAlloc(GetProcessHeap(), 0, 64);
+		HeapFree(GetProcessHeap(), 0, block);
+		HeapFree(GetProcessHeap(), 0, block);
+		resp["error"] = "raise_error: the damaged heap was not noticed";
+	}
+#endif
+	else if (kind == "stack")
+		g_errorSink = errorStack(1);
+	else
+		resp["error"] = "raise_error: unknown kind";
+	return true;
+}
+
 /**
  * Open base window hooks: window_open leaves one of the windows that hold a live object of a base open, as a player does
  * who has not answered it yet; window_craft names the craft that the open crew armor screen works on.
@@ -16799,7 +16960,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).

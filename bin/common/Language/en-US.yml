@@ -74,7 +74,7 @@ en-US:
   STR_COOP_REPORT_NOT_SENT: "The report was saved on this computer and was not sent."
   STR_COOP_REPORT_CONTENTS_BATTLE: "A report holds the game version, mod list, options, the end of the game log and this computer's copy of the battle. It does not hold your IP address, folder paths or passwords."
   STR_COOP_REPORT_CONTENTS_WORLD: "A report holds the game version, mod list, options, the end of the game log and this computer's copy of the campaign. It does not hold your IP address, folder paths or passwords."
-  STR_COOP_REPORT_CONTENTS_CRASH: "A report holds the game version, mod list, options, the end of the game log and a memory dump of the game when it crashed. It holds no other files from your computer."
+  STR_COOP_REPORT_CONTENTS_CRASH: "A report holds the game version, mod list, options, the end of the game log and memory dumps of the game when it crashed. It holds no other files from your computer."
   STR_COOP_REPORT_FUTURE: "For future reports:"
   STR_COOP_REPORT_BUTTON_ASK: "ASK EVERY TIME"
   STR_COOP_REPORT_BUTTON_ALWAYS: "ALWAYS SEND"

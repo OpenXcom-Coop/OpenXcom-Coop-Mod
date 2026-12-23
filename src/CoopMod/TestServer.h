@@ -117,6 +117,8 @@ private:
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
 	bool executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// raise_error (test_crash_two_errors.py): a real error that the game survives, or one that ends it.
+	bool executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 
 	Game* _game = nullptr;
 	std::thread _thread;

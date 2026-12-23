@@ -62,8 +62,6 @@ namespace
 
 /// The relay that passes reports on to the developers' Discord channel (tools/report_relay).
 const char* const RELAY_URL = "https://oxc-coop-reports.openxcom-coop.workers.dev/report";
-/// The relay's (and Discord's) limit for one report file.
-const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
 /// How long the corner notice stays up.
 const Uint32 NOTICE_MS = 5000;
 
