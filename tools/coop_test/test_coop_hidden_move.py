@@ -11,7 +11,8 @@ ONE classic co-op boot (lobby key 48869, user dirs coop_hidden_move_host / coop_
 test_client_alien_sight's bring-up (its boot copied here with the lobby key as a parameter) and its staging
 (walk_to_start, first_path_walk, second_path_walk, A to A_START, V = soldier 9 to V_TILE facing 6; its asserts check
 the fixture values). The sampler is test_client_alien_sight's (battle_state host then client every 0.25 s inside
-alien_cycle).
+alien_cycle). unseen_walk samples every UNSEEN_SAMPLE_S: unseen steps are not animated, so the client shows A on
+OUT_PATH[1:] for only 0.06 to 0.2 s before the side ends.
 A "side-1 sample" of a machine is a sample whose side on that machine is 1 (the alien side).
 
 Rows, in order (every row runs after a failure):
@@ -66,6 +67,7 @@ from test_client_alien_sight import (A_ID, A_TU, A_START, IN_PATH, OUT_PATH, V_I
 
 KEY = "48869"          # this file's lobby key
 MIN_SAMPLES = 3
+UNSEEN_SAMPLE_S = 0.02
 
 ROWS = (("seen_walk", ("seen_walk-walk", "seen_walk-during", "seen_walk-common")),
         ("unseen_walk", ("unseen_walk-walk", "unseen_walk-hidden", "unseen_walk-common")),
@@ -161,7 +163,7 @@ def row_unseen_walk(host, client):
             cell(c, False, f"staging: V dir h/c {dirs} (want {V_TURN_SEE} on both)")
         common(host, client, "unseen_walk")
         return
-    rec = AS.alien_cycle(host, client, SEED_WALK_OUT, HOLD)
+    rec = AS.alien_cycle(host, client, SEED_WALK_OUT, HOLD, period=UNSEEN_SAMPLE_S)
     RECS["unseen_walk"] = rec
     cycle_evidence("unseen_walk", rec)
     combat = [(q, k) for q, k in rec["hev"] if k in COMBAT_KINDS]

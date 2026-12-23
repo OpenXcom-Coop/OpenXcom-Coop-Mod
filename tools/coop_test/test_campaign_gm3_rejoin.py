@@ -10,7 +10,7 @@ get_coop, coop_sides, the last 40 engine log lines) and every remaining cell FAI
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row; every row runs after a failure unless its
 precondition was never reached, then each of its cells FAILs "blocked: <why>"):
   landing_waits: the X-COM player's landing waits while the alien host is off its globe: PF.stage_landing_host; host
-     PF.open_graphs; client set_seed 1 + confirm_landing; HOLD_S 3 s of samples; host close_screens; both inBattle;
+     PF.open_graphs; both set_seed 1, client confirm_landing; HOLD_S 3 s of samples; host close_screens; both inBattle;
      the spine; the screen record.
      waits_on_globe (every sample: the client in the wait with CoopState code 3 on top, host top GraphsState, no
      inBattle on either), battle_entry (both inBattle, spine, 0 new [coop-pvp] lines on both since the row start,
@@ -249,6 +249,7 @@ def stage_to_prompt(row, host, client, xb, client0, ev):
 
 
 def confirm(row, host, client):
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
     if not sd.get("ok") or not cl.get("ok"):
         capture_boot(f"{row}: {client.name} set_seed {sd} / confirm_landing {cl}", host, client)
