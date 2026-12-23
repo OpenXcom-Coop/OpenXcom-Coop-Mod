@@ -91,16 +91,39 @@ namespace
     std::string g_lastClientModHash;
 
     // the last join attempt's refusal for another build version or mod list
-    std::atomic<bool> g_joinRefusedIncompatible(false);
     std::mutex g_joinRefusalMutex;
     std::string g_joinRefusalHostMods;
     bool g_joinRefusalVersionKnown = false;
     std::string g_joinRefusalHostVersion;
+
+    // the game of the last join by address has a password, and none was given
+    bool g_joinPasswordRequested = false;
+    std::string g_joinPasswordAddress;
+    uint16_t g_joinPasswordPort = 0;
+
+    // the join (CoopJoin) this thread works on, 0 on every other thread
+    thread_local unsigned t_join = 0;
 }
 
-bool lastJoinRefusedIncompatible()
+// Does what changes the session. On the thread of a join only while that join is the current one: returns false when it is over.
+static bool whileJoinRuns(const std::function<void()>& what)
 {
-    return g_joinRefusedIncompatible.load();
+    if (t_join != 0)
+        return CoopJoin::whileCurrent(t_join, what);
+    what();
+    return true;
+}
+
+// Runs one join on a thread of its own.
+static void startJoin(std::function<bool()> join, RendezvousBoolCallback callback)
+{
+    const unsigned attempt = CoopJoin::begin();
+    std::thread([attempt, join, callback]() {
+        t_join = attempt;
+        const bool ok = join();
+        if (callback)
+            callback(ok);
+    }).detach();
 }
 
 std::string lastJoinRefusalHostMods()
@@ -116,15 +139,38 @@ bool lastJoinRefusalHostVersion(std::string& version)
     return g_joinRefusalVersionKnown;
 }
 
-// A join attempt starts: no refusal yet.
-static void clearJoinRefusal()
+bool takeJoinPasswordRequest(std::string& address, uint16_t& port)
 {
-    coopTakeConnectFailure(); // a new join attempt: drop any failure reason no dialog showed
-    g_joinRefusedIncompatible.store(false);
     std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-    g_joinRefusalHostMods.clear();
-    g_joinRefusalVersionKnown = false;
-    g_joinRefusalHostVersion.clear();
+    const bool requested = g_joinPasswordRequested;
+    g_joinPasswordRequested = false;
+    address = g_joinPasswordAddress;
+    port = g_joinPasswordPort;
+    return requested;
+}
+
+// A join attempt starts: no refusal yet. False if it is over already.
+static bool clearJoinRefusal()
+{
+    return whileJoinRuns([]() {
+        coopTakeConnectFailure(); // a new join attempt: drop any failure reason no dialog showed
+        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+        g_joinRefusalHostMods.clear();
+        g_joinRefusalVersionKnown = false;
+        g_joinRefusalHostVersion.clear();
+        g_joinPasswordRequested = false;
+    });
+}
+
+// The same for a join that goes through the rendezvous server.
+static bool startJoinFlow()
+{
+    return whileJoinRuns([]() { g_rendezvousFlowActive.store(true); }) && clearJoinRefusal();
+}
+
+static void endJoinFlow()
+{
+    whileJoinRuns([]() { g_rendezvousFlowActive.store(false); });
 }
 
 // Refused for another build version or mod list. The host's build version and
@@ -132,15 +178,31 @@ static void clearJoinRefusal()
 // reads them.
 static void refuseJoinAsIncompatible(const std::string& hostVersion, const std::string& hostMods)
 {
-    {
-        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-        g_joinRefusalHostMods = hostMods;
-        g_joinRefusalVersionKnown = true;
-        g_joinRefusalHostVersion = hostVersion;
-    }
-    g_joinRefusedIncompatible.store(true);
-    g_rendezvousFlowActive.store(false);
-    onConnect = -4;
+    whileJoinRuns([&]() {
+        {
+            std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+            g_joinRefusalHostMods = hostMods;
+            g_joinRefusalVersionKnown = true;
+            g_joinRefusalHostVersion = hostVersion;
+        }
+        g_rendezvousFlowActive.store(false);
+        onConnect = -4;
+    });
+}
+
+// The game has a password, and the player who typed its address was not asked for one yet: the main thread asks.
+static void requestJoinPassword(const std::string& address, uint16_t port)
+{
+    whileJoinRuns([&]() {
+        {
+            std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+            g_joinPasswordRequested = true;
+            g_joinPasswordAddress = address;
+            g_joinPasswordPort = port;
+        }
+        g_rendezvousFlowActive.store(false);
+        onConnect = -5;
+    });
 }
 
 bool isRendezvousConnectionActive()
@@ -223,7 +285,10 @@ static bool loadPinnedServerKeys(const std::string& serverBoxPublicKeyPath,
 static std::function<bool()> cancelledFromNowOn()
 {
     const unsigned before = g_rendezvousCancels.load();
-    return [before]() { return g_rendezvousCancels.load() != before; };
+    const unsigned join = t_join; // a join may have been cancelled before it got here
+    return [before, join]() {
+        return g_rendezvousCancels.load() != before || (join != 0 && !CoopJoin::isCurrent(join));
+    };
 }
 
 static void fillCommon(RendezvousClient::CommonConfig& cfg,
@@ -285,7 +350,6 @@ static void setOnConnectFromRendezvousJoinError(const std::string& err)
 
     if (err == "incompatible mods")
     {
-        g_joinRefusedIncompatible.store(true);
         onConnect = -4;
         return;
     }
@@ -323,18 +387,22 @@ static void rememberRefusedRoom(const RendezvousClient::CommonConfig& joinCfg, c
             }
         }
     }
-    std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-    g_joinRefusalHostMods = hostMods;
-    g_joinRefusalVersionKnown = found;
-    g_joinRefusalHostVersion = hostVersion;
+    whileJoinRuns([&]() {
+        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+        g_joinRefusalHostMods = hostMods;
+        g_joinRefusalVersionKnown = found;
+        g_joinRefusalHostVersion = hostVersion;
+    });
 }
 
 static void clearRendezvousFlowAfterFailedJoin(const std::string& err)
 {
     // A failed client join attempt must not leave disconnectTCP() thinking
     // this process still owns a rendezvous/server-list flow.
-    g_rendezvousFlowActive.store(false);
-    setOnConnectFromRendezvousJoinError(err);
+    whileJoinRuns([&]() {
+        g_rendezvousFlowActive.store(false);
+        setOnConnectFromRendezvousJoinError(err);
+    });
 }
 
 static void rememberClientCompatibility(const std::string& gameVersion, const std::string& modHash)
@@ -354,15 +422,19 @@ static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
                                          const std::string& playerName)
 {
     const bool isHost = rv.localPlayerId == 1;
-    return startUdpPeer(rv.remoteHost,
-                        rv.remotePort,
-                        rv.localPort,
-                        rv.sessionId,
-                        rv.sessionKey,
-                        isHost,
-                        playerName,
-                        true,
-                        rv.link);
+    bool started = false;
+    whileJoinRuns([&]() {
+        started = startUdpPeer(rv.remoteHost,
+                               rv.remotePort,
+                               rv.localPort,
+                               rv.sessionId,
+                               rv.sessionKey,
+                               isHost,
+                               playerName,
+                               true,
+                               rv.link);
+    });
+    return started;
 }
 
 static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
@@ -371,7 +443,7 @@ static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
     if (!loadBuiltInRendezvousKeys(keys, &err))
     {
         DebugLog(("Rendezvous built-in key load failed: " + err + "\n").c_str());
-        onConnect = -3;
+        whileJoinRuns([]() { onConnect = -3; });
         return false;
     }
     return true;
@@ -1066,7 +1138,8 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
                                        uint16_t localUdpPort)
 {
     const BuiltInRendezvousConfig cfg = getBuiltInRendezvousConfig();
-    clearJoinRefusal();
+    if (!clearJoinRefusal())
+        return false;
     coopTestHoldJoinConnectWait();
 
     RendezvousClient::RoomInfo room;
@@ -1074,10 +1147,12 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
     {
         DebugLog(("LAN direct connect: no rendezvous LAN room found at " + hostLanIp + ":" +
                   std::to_string(kLanDiscoveryPort) + "\n").c_str());
-        g_rendezvousFlowActive.store(false);
-        coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
-                               " and that the host is hosting with UDP.");
-        onConnect = -3;
+        whileJoinRuns([&]() {
+            g_rendezvousFlowActive.store(false);
+            coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
+                                   " and that the host is hosting with UDP.");
+            onConnect = -3;
+        });
         return false;
     }
 
@@ -1092,6 +1167,12 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
 
     DebugLog(("LAN direct connect: discovered room=" + room.roomId +
               " endpoint=" + room.lanHost + ":" + std::to_string(room.lanPort) + "\n").c_str());
+
+    if (room.passwordRequired && roomPassword.empty())
+    {
+        requestJoinPassword(hostLanIp, localUdpPort);
+        return false;
+    }
 
     return joinLanRoomViaRendezvous(room.roomId,
                                     room.lanHost,
@@ -1281,17 +1362,16 @@ void joinListedViaRendezvousAsync(const std::string& roomId,
                                   uint16_t localUdpPort,
                                   RendezvousBoolCallback callback)
 {
-    std::thread([roomId, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
+    startJoin([=]() {
         // Intentional async delay before joining. This does not freeze the UI.
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-        const bool ok = joinListedViaRendezvous(roomId,
-                                                roomPassword,
-                                                playerName,
-                                                modHash,
-                                                localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+        return joinListedViaRendezvous(roomId,
+                                       roomPassword,
+                                       playerName,
+                                       modHash,
+                                       localUdpPort);
+    }, std::move(callback));
 }
 
 void joinLanRoomViaRendezvousAsync(const std::string& roomId,
@@ -1321,19 +1401,18 @@ void joinLanRoomViaRendezvousAsync(const std::string& roomId,
                                    uint16_t localUdpPort,
                                    RendezvousBoolCallback callback)
 {
-    std::thread([roomId, lanHost, lanPort, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
+    startJoin([=]() {
         // Same async delay as internet join. This runs in the worker thread.
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-        const bool ok = joinLanRoomViaRendezvous(roomId,
-                                                 lanHost,
-                                                 lanPort,
-                                                 roomPassword,
-                                                 playerName,
-                                                 modHash,
-                                                 localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+        return joinLanRoomViaRendezvous(roomId,
+                                        lanHost,
+                                        lanPort,
+                                        roomPassword,
+                                        playerName,
+                                        modHash,
+                                        localUdpPort);
+    }, std::move(callback));
 }
 
 void joinLanRoomByAddressViaRendezvousAsync(const std::string& hostLanIp,
@@ -1357,14 +1436,13 @@ void joinLanRoomByAddressViaRendezvousAsync(const std::string& hostLanIp,
                                             uint16_t localUdpPort,
                                             RendezvousBoolCallback callback)
 {
-    std::thread([hostLanIp, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
-        const bool ok = joinLanRoomByAddressViaRendezvous(hostLanIp,
-                                                          roomPassword,
-                                                          playerName,
-                                                          modHash,
-                                                          localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+    startJoin([=]() {
+        return joinLanRoomByAddressViaRendezvous(hostLanIp,
+                                                 roomPassword,
+                                                 playerName,
+                                                 modHash,
+                                                 localUdpPort);
+    }, std::move(callback));
 }
 
 void startDirectLanHostAsync(const std::string& roomName,
@@ -1696,8 +1774,8 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     if (!loadBuiltInKeysOrFail(keys))
         return false;
 
-    g_rendezvousFlowActive.store(true);
-    clearJoinRefusal();
+    if (!startJoinFlow())
+        return false;
 
     RendezvousClient::JoinRoomConfig cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -1720,7 +1798,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     }
     const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
     if (!udpOk)
-        g_rendezvousFlowActive.store(false);
+        endJoinFlow();
     return udpOk;
 }
 
@@ -1763,8 +1841,8 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	if (!loadBuiltInKeysOrFail(keys))
 		return false;
 
-	g_rendezvousFlowActive.store(true);
-	clearJoinRefusal();
+	if (!startJoinFlow())
+		return false;
 
 	RendezvousClient::JoinRoomConfig cfg;
 	fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -1791,7 +1869,7 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	{
 		const bool started = startUdpFromRendezvousResult(rv, playerName);
 		if (!started)
-			g_rendezvousFlowActive.store(false);
+			endJoinFlow();
 		return started;
 	}
 
@@ -1819,15 +1897,17 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	if (rv.remoteHost.empty() || rv.remotePort == 0)
 	{
 		DebugLog("Rendezvous LAN join failed: no valid remote UDP endpoint\n");
-		g_rendezvousFlowActive.store(false);
-		coopNoteConnectFailure("The host's network address could not be found.");
-		onConnect = -3;
+		whileJoinRuns([]() {
+			g_rendezvousFlowActive.store(false);
+			coopNoteConnectFailure("The host's network address could not be found.");
+			onConnect = -3;
+		});
 		return false;
 	}
 
 	const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
 	if (!udpOk)
-		g_rendezvousFlowActive.store(false);
+		endJoinFlow();
 
 	return udpOk;
 }
@@ -2049,8 +2129,8 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
         return false;
     }
 
-    g_rendezvousFlowActive.store(true);
-    clearJoinRefusal();
+    if (!startJoinFlow())
+        return false;
 
     RendezvousClient::JoinRoomConfig cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -2071,7 +2151,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     }
     const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
     if (!udpOk)
-        g_rendezvousFlowActive.store(false);
+        endJoinFlow();
     return udpOk;
 }
 

@@ -40,9 +40,9 @@ void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback 
 // TCP-only disconnects use this to avoid closing stale rendezvous state.
 bool isRendezvousConnectionActive();
 
-// True when the last join attempt was refused for another build version or mod
-// list (onConnect -4): its failure callback must not open the password prompt.
-bool lastJoinRefusedIncompatible();
+// True once after a join by address reached a game that has a password while the
+// player had given none (onConnect -5): the address and port to ask it for.
+bool takeJoinPasswordRequest(std::string& address, uint16_t& port);
 
 // The published mod list (coopModListString) of the room the last join attempt
 // was refused against, for the incompatible-mods screen; "" when unknown.

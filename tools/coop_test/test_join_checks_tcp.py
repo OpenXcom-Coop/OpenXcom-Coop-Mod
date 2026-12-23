@@ -42,8 +42,6 @@ def host_lobby(host, password):
 
 
 def cell(name, kind, host, client, want, real_build, password=False, host_id=None, client_id=None):
-    # a password of its own per cell: a client keeps the last password it typed, which would answer the next
-    # host's challenge before it is asked
     password = PASSWORD + "-" + name if password else ""
     jc.to_menu(host, client)
     ids = {}

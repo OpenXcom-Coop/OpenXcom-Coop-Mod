@@ -9,6 +9,8 @@ sockets and ports where nothing listens. hold_join_connect stands for an address
   late_connection      an address that answers after CANCEL gets no greeting, and the player stays in the server browser
   next_failure         the join after a cancelled one fails: the player reads why
   cancel_prompt        CANCEL at the password prompt goes back to Direct Connect and frees the seat at the host
+  host_gone            the host closes the game while the player types the password: the prompt stays, and JOIN then says that
+                       the host cannot be reached
   own_password         a greeting carries neither the password of the player's own last room nor one typed for another host
 
 ONE run; exit 0 only all PASS, else 2."""
@@ -238,6 +240,31 @@ def row_cancel_prompt(host, client, record):
     return fails
 
 
+def row_host_gone(host, client, record):
+    password, fails = "gone-horse-8", []
+    key = host_lobby_open(host, password)
+    at_browser(client)
+    join(client, key)
+    client.wait_for("the password prompt", lambda: jc.stack(client)[-1:] == ["PasswordCheckMenu"] or None, timeout=20)
+    jc.to_menu(host)
+    codes, last = [c for c in seen_dialogs(client, 1.5) if c != DLG_CONNECTING], jc.stack(client)[-1:]
+    record["hostGone"] = [codes, last]
+    if codes or last != ["PasswordCheckMenu"]:
+        fails.append("when the host leaves the player sees %s %s" % (codes, last))
+        return fails
+    client.ok({"cmd": "password_join", "password": password})
+    codes = seen_dialogs(client, 10, until=DLG_CANNOT_CONNECT)
+    record["title"] = client.cmd({"cmd": "coop_dialog_info"}).get("title")
+    session.click_widget_ready(client, "ok")
+    client.wait_for("the message closed", lambda: "CoopState" not in jc.stack(client) or None, timeout=5)
+    record["after"] = jc.stack(client)[-1:]
+    if DLG_CANNOT_CONNECT not in codes or "Cannot connect to the host." not in (record["title"] or ""):
+        fails.append("JOIN after that: dialogs %s, %r" % (codes, record["title"]))
+    if "PasswordCheckMenu" in jc.stack(client):
+        fails.append("the prompt is still there under the message")
+    return fails
+
+
 def row_own_password(host, client, record):
     fails, own, theirs = [], "my-own-room-1", "their-room-2"
     listener = Listener()
@@ -277,7 +304,7 @@ def main():
     client = GameClient("client", None, make_user_dir(TAG + "_client"))
     rows = [("cancelled_then_host", row_cancelled_then_host), ("cancelled_then_join", row_cancelled_then_join),
             ("late_connection", row_late_connection), ("next_failure", row_next_failure),
-            ("cancel_prompt", row_cancel_prompt), ("own_password", row_own_password)]
+            ("cancel_prompt", row_cancel_prompt), ("host_gone", row_host_gone), ("own_password", row_own_password)]
     only = sys.argv[1:]
     fails = []
     try:

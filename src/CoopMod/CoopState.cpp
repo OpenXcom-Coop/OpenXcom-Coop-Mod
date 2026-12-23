@@ -1470,11 +1470,6 @@ void CoopState::previous(Action *)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
-		if (global_state == 15)
-		{
-			_game->getCoopMod()->cancel_connect = true;
-		}
-
 		_game->getCoopMod()->disconnectTCP();
 		// coop: on a client that
 		// holds a campaign world, disconnectTCP() has already replaced the whole state stack, this dialog included, with

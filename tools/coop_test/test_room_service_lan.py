@@ -4,8 +4,8 @@ The service is room_service_stub.py on 127.0.0.1. A game on the same network fin
 discovery port (39002), and shows it in the server browser. Direct Connect asks the typed address there for the room.
 
   private_room   HOST > PRIVATE (UDP) with a password: the service does not list it, the joiner's own search finds it.
-                 Direct Connect to 127.0.0.1 over UDP, which has no password, is refused. A click on the found room
-                 brings the password prompt, and with the password the joiner gets in
+                 Direct Connect to 127.0.0.1 over UDP brings the password prompt. A click on the found room brings it
+                 too, and with the password the joiner gets in
   public_room    HOST > PUBLIC (UDP) without a password: Direct Connect gets in
   bad_messages   messages on the discovery port that no game sends (not an object, a field of the wrong type, 300 open
                  brackets) end neither the host's game nor the one that searches
@@ -157,8 +157,8 @@ def lan_row(name, visibility, password, host, client, stub):
     outcome, last, dialog = direct_connect(client, port)
     record["first"] = [outcome, last, dialog]
     if password:
-        if outcome != "dialog" or not dialog[1].startswith("Incorrect password"):
-            fails.append("without the password: %s" % record["first"])
+        if outcome != "password":
+            fails.append("Direct Connect does not ask for the password: %s" % record["first"])
         jc.to_menu(client)
         skirmish_client_at_browser(client)
         client.wait_for("the found room", lambda: any(r["id"] == room for r in rows(client)) or None, timeout=20)

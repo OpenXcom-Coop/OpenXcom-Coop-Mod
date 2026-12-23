@@ -537,6 +537,8 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 - Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
   sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
   (`Stranger`) and a server that answers with garbage (`Answerer`).
+- Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
+  join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`

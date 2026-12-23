@@ -982,7 +982,7 @@ void ServerList::joinServer(int sel)
 		if (_servers[sel].passwordRequired == "YES")
 		{
 
-			_game->pushState(new PasswordCheckMenu(&_servers[sel], _game->getCoopMod()->getHostName(), true, false));
+			_game->pushState(new PasswordCheckMenu(_servers[sel], _game->getCoopMod()->getHostName(), true, false));
 
 		}
 		else
@@ -1067,28 +1067,8 @@ void ServerList::joinServer(int sel)
 				"",                                 // Must match host password. Empty is allowed.
 				_game->getCoopMod()->getHostName(), // Client player name.
 				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
-				port,                               // client local UDP port, 0 = automatic
-				[this, port, ipAddress](bool ok)
-				{
-					if (ok)
-					{
-						// Direct LAN connection started.
-						return;
-					}
-
-					// another build or mod list: the incompatible-mods screen opens instead
-					if (OpenXcom::lastJoinRefusedIncompatible())
-					{
-						return;
-					}
-
-					connectionTCP::forceCloseCoopStateMenu = true;
-
-					// Direct LAN failed. Most likely wrong password, host not found,
-					// firewall, or wrong port.
-					// If this room/server requires a password, open passwordCheck menu.
-					_game->pushState(new PasswordCheckMenu(ipAddress, _game->getCoopMod()->getHostName(), port, true, true));
-				});
+				port                                // client local UDP port, 0 = automatic
+			);
 
 		}
 		else

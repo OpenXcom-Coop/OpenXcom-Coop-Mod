@@ -39,6 +39,7 @@
 #include <mutex>
 
 #include <deque>
+#include <functional>
 
 #include <json/json.h>
 
@@ -509,6 +510,19 @@ public:
 	}
 };
 
+/// One try to join a host, from JOIN to its answer. It works on a thread of its own and can end long after the player cancelled it, while
+/// this machine already hosts a game or joins another one. So every try has a number, and only the current one may change the session.
+namespace CoopJoin
+{
+	/// Game thread: a new try begins, and the one before is over. Returns its number.
+	unsigned begin();
+	/// Game thread: no try is current any more, because the player cancelled, the session ended or this machine hosts.
+	void end();
+	bool isCurrent(unsigned attempt);
+	/// Does @a what if the try is current, and returns whether it was. begin() and end() wait until @a what is done.
+	bool whileCurrent(unsigned attempt, const std::function<void()>& what);
+}
+
 class connectionTCP
 {
   private:
@@ -534,7 +548,8 @@ class connectionTCP
 	std::atomic<bool> _hostRunning{false};
 	std::atomic<bool> _clientRunning{false};
 	void loopData();
-	void startTCPClient();
+	void startTCPClient(unsigned attempt, const std::string& hostPassword);
+	void stopClientThread();
 	void startTCPHost();
 
 	// Host-authoritative multiplayer vote. Votes are indexed by co-op seat,
@@ -632,7 +647,8 @@ class connectionTCP
 	void setSelectedCraft(Craft* selectedCraft);
 	Craft* getSelectedCraft();
 	void hostTCPServer(std::string servername, std::string port);
-	void connectTCPServer(std::string ipaddress, std::string port);
+	/// @a hostPassword is what the player typed for this host, empty before the host has asked for one.
+	void connectTCPServer(std::string ipaddress, std::string port, std::string hostPassword = "");
 	// Direct-LAN UDP transport (test/LAN): real connectionUDP threads on a
 	// 127.0.0.1 password-derived session, no rendezvous. See the .cpp.
 	void hostDirectLanUDP(std::string port, std::string player, std::string password);
@@ -647,7 +663,6 @@ class connectionTCP
 	/// issue #93: stream the RUNNING skirmish battle to a rejoining client.
 	void streamSkirmishBattleToClient();
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
-	bool cancel_connect = false;
 	int getCurrentTurn();
 	static bool getCoopStatic(); // is the player actually connected?
 	void sendTCPPacketData(std::string data); // Send TCP packet data

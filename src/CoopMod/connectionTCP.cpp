@@ -37840,6 +37840,16 @@ static bool coopTestHoldBlobAckApplies(Game* game)
 	return false;
 }
 
+static bool isPasswordPromptOpen(Game* game)
+{
+	for (State* s : game->getStates())
+	{
+		if (dynamic_cast<PasswordCheckMenu*>(s) != nullptr)
+			return true;
+	}
+	return false;
+}
+
 void connectionTCP::updateCoopTask()
 {
 	coopNoteFrameTick(); // TEST-ONLY walk-timing probe's frame gaps (CoopDelta.h)
@@ -38006,15 +38016,27 @@ void connectionTCP::updateCoopTask()
 	// shared_cmd; replicas apply queued shared_apply and surface shared_fail).
 	if (!CoopSyncedOptions::testSharedUpdateDeferred()) SharedEcon::update(_game); // test hook shared_update_defer (inert unless armed)
 
-	// wrong password
+	// wrong password, or none yet
 	if (onConnect == -5)
 	{
+		// a join by address over UDP learns only now that the game has a password: ask for it
+		std::string address;
+		uint16_t port = 0;
+		const bool ask = takeJoinPasswordRequest(address, port) && !isPasswordPromptOpen(_game);
 
 		// the attempt is over: retire "Connecting..." before reporting why
 		closeConnectingDialog();
 
-		// Make sure it calls disconnectTCP, otherwise it may get stuck.
-		_game->pushState(new CoopState(441));
+		if (ask)
+		{
+			onConnect = -1;
+			_game->pushState(new PasswordCheckMenu(address, getHostName(), port, true, true));
+		}
+		else
+		{
+			// Make sure it calls disconnectTCP, otherwise it may get stuck.
+			_game->pushState(new CoopState(441));
+		}
 	}
 
 	// refused by a rendezvous join check (another build version or mod list)
@@ -38909,13 +38931,7 @@ void connectionTCP::updateCoopTask()
 		// join to a port nobody is listening on used to sit on it forever.
 		closeConnectingDialog();
 
-		// if client cancels the action
-		if (cancel_connect == false)
-		{
-			_game->pushState(new CoopState(16));
-		}
-
-		cancel_connect = false;
+		_game->pushState(new CoopState(16));
 	}
 
 
@@ -39162,6 +39178,44 @@ int getPortFromAddress(const std::string& address)
 
 	// If no port is found or it's invalid, return -1
 	return -1;
+}
+
+namespace CoopJoin
+{
+
+static std::mutex s_mutex;
+static unsigned s_last = 0;
+static std::atomic<unsigned> s_current{0};
+
+unsigned begin()
+{
+	std::lock_guard<std::mutex> lock(s_mutex);
+	if (++s_last == 0)
+		++s_last;
+	s_current = s_last;
+	return s_last;
+}
+
+void end()
+{
+	std::lock_guard<std::mutex> lock(s_mutex);
+	s_current = 0;
+}
+
+bool isCurrent(unsigned attempt)
+{
+	return s_current == attempt;
+}
+
+bool whileCurrent(unsigned attempt, const std::function<void()>& what)
+{
+	std::lock_guard<std::mutex> lock(s_mutex);
+	if (s_current != attempt)
+		return false;
+	what();
+	return true;
+}
+
 }
 
 void resetCoopState(bool isHost)
@@ -39447,54 +39501,126 @@ static inline void clearAllReceivedPackets(TCPsocket sock,
 	}
 }
 
-// ===== Client thread =====
-void connectionTCP::startTCPClient()
+namespace
 {
+
+/// A connection to a host, or why there is none.
+struct TcpConnection
+{
+	TCPsocket sock = nullptr; // open: SDL_net stays started for it
+	int status = 0;           // failed: what onConnect becomes
+	std::string failure, log;
+};
+
+TcpConnection openTcpConnection(const std::string& address, int port)
+{
+	TcpConnection result;
+	if (SDLNet_Init() == -1)
+	{
+		result.failure = std::string("The network could not be started: ") + SDLNet_GetError() + ".";
+		result.status = -3;
+		return result;
+	}
+	IPaddress ip;
+	if (SDLNet_ResolveHost(&ip, address.c_str(), port) == -1)
+	{
+		result.failure = "The address \"" + address + "\" could not be found. Check the IP address.";
+		SDLNet_Quit();
+		return result;
+	}
+	coopTestHoldJoinConnectWait();
+	result.sock = SDLNet_TCP_Open(&ip);
+	if (!result.sock)
+	{
+		const std::string sdlError = SDLNet_GetError();
+		SDLNet_Quit();
+		// SDL_net resets the OS error of its failed connect, so a short connect of our own says why
+		const std::string where = address + ":" + std::to_string(port);
+		const int osError = coopConnectProbeError(ip.host, port, 3000);
+		result.failure = coopConnectFailureText(where, osError);
+		result.log = "to=" + where + " sdl='" + sdlError + "' probe=" + std::to_string(osError);
+	}
+	return result;
+}
+
+/// Connects to a host, until @a over returns true. The calls block, about 20 seconds when nothing answers, and nothing ends them. So they
+/// run on a thread of their own that shares only its result, and a join that is over leaves that thread behind: it closes what it gets.
+TcpConnection connectToHost(const std::string& address, int port, const std::function<bool()>& over)
+{
+	struct Call
+	{
+		std::mutex mutex;
+		bool done = false, left = false;
+		TcpConnection result;
+	};
+	const auto call = std::make_shared<Call>();
+	std::thread([call, address, port]()
+	{
+		const TcpConnection result = openTcpConnection(address, port);
+		std::lock_guard<std::mutex> lock(call->mutex);
+		call->result = result;
+		call->done = true;
+		if (call->left && result.sock)
+		{
+			SDLNet_TCP_Close(result.sock);
+			SDLNet_Quit();
+		}
+	}).detach();
+	for (;;)
+	{
+		{
+			std::lock_guard<std::mutex> lock(call->mutex);
+			if (call->done)
+				return call->result;
+			if (over())
+			{
+				call->left = true;
+				return TcpConnection();
+			}
+		}
+		SDL_Delay(1);
+	}
+}
+
+}
+
+// ===== Client thread =====
+void connectionTCP::startTCPClient(unsigned attempt, const std::string& hostPassword)
+{
+	const auto over = [&]() { return _clientStop || !CoopJoin::isCurrent(attempt); };
+	const auto pause = [&](Uint32 ms)
+	{
+		for (const Uint32 since = SDL_GetTicks(); !over() && SDL_GetTicks() - since < ms;)
+			SDL_Delay(10);
+	};
 
 	// the harness (OXC_TEST_PORT set) skips the client's 1.1 s connect delay; players keep it.
 	const bool keepConnectDelay = std::getenv("OXC_TEST_PORT") == nullptr;
 	if (keepConnectDelay)
-		SDL_Delay(1000);
+		pause(1000);
 	DebugLog("startTCPClient\n");
-	resetCoopState(false); // client
+	if (!CoopJoin::whileCurrent(attempt, []() { resetCoopState(false); })) // client
+		return;
 
 #ifdef _WIN32
 	if (keepConnectDelay)
-		SDL_Delay(100); // tiny stagger; avoid long sleeps
+		pause(100); // tiny stagger; avoid long sleeps
 #endif
 
-	if (SDLNet_Init() == -1)
-	{
-		DebugLog("SDLNet init failed\n");
-		coopNoteConnectFailure(std::string("The network could not be started: ") + SDLNet_GetError() + ".");
-		onConnect = -3;
-		return;
-	}
-
-	const std::string where = ipAddress + ":" + std::to_string(tcp_port);
-	IPaddress ip;
-	if (SDLNet_ResolveHost(&ip, ipAddress.c_str(), tcp_port) == -1)
-	{
-		DebugLog("Can't resolve host\n");
-		coopNoteConnectFailure("The address \"" + ipAddress + "\" could not be found. Check the IP address.");
-		SDLNet_Quit();
-		onConnect = 0;
-		return;
-	}
-
-	coopTestHoldJoinConnectWait();
-	TCPsocket sock = SDLNet_TCP_Open(&ip);
+	const TcpConnection connection = connectToHost(ipAddress, tcp_port, over);
+	TCPsocket sock = connection.sock;
 	if (!sock)
 	{
 		DebugLog("Can't connect to server\n");
-		const std::string sdlError = SDLNet_GetError();
-		SDLNet_Quit();
-		// SDL_net resets the OS error of its failed connect, so a short connect of our own says why
-		const int osError = coopConnectProbeError(ip.host, tcp_port, 3000);
-		Log(LOG_WARNING) << "[coop-net] TCP join could not connect: to=" << where << " sdl='" << sdlError
-			<< "' probe=" << osError;
-		coopNoteConnectFailure(coopConnectFailureText(where, osError));
-		onConnect = 0;
+		if (over())
+			return;
+		if (!connection.log.empty())
+			Log(LOG_WARNING) << "[coop-net] TCP join could not connect: " << connection.log;
+		CoopJoin::whileCurrent(attempt, [&]()
+		{
+			coopNoteConnectFailure(connection.failure);
+			onConnect = connection.status;
+		});
 		return;
 	}
 
@@ -39504,10 +39630,21 @@ void connectionTCP::startTCPClient()
 	std::vector<char> recvBuffer;
 	recvBuffer.reserve(4096);
 
-	bool initSent = false; // one-time handshake
-	onConnect = 1;
+	// The connection ended by itself: -2 = the host is gone, -3 = a bad message.
+	const auto connectionLost = [&](int status)
+	{
+		clearAllReceivedPackets(sock, socketSet, recvBuffer);
+		CoopJoin::whileCurrent(attempt, [&]()
+		{
+			onConnect = status;
+			onceTime = false;
+		});
+	};
 
-	for (;;)
+	bool initSent = false; // one-time handshake
+	CoopJoin::whileCurrent(attempt, []() { onConnect = 1; });
+
+	while (!over() && onConnect != -1)
 	{
 
 		if (clearPackets == true)
@@ -39515,12 +39652,6 @@ void connectionTCP::startTCPClient()
 			clearPackets = false;
 			clearAllReceivedPackets(sock, socketSet, recvBuffer);
 		}
-
-		if (onConnect == -1)
-			break;
-
-		if (_clientStop)
-			break;
 
 		// ---- Batch-send: drain up to 64 queued payloads into one write ----
 		{
@@ -39541,9 +39672,7 @@ void connectionTCP::startTCPClient()
 				if (!sendAll(sock, out.data(), (int)out.size()))
 				{
 					DebugLog("DISCONNECT CLIENT: SEND\n");
-					clearAllReceivedPackets(sock, socketSet, recvBuffer);
-					onConnect = -2;
-					onceTime = false;
+					connectionLost(-2);
 					break;
 				}
 			}
@@ -39560,9 +39689,7 @@ void connectionTCP::startTCPClient()
 				if (bytes <= 0)
 				{
 					DebugLog("DISCONNECT CLIENT: RECV\n");
-					clearAllReceivedPackets(sock, socketSet, recvBuffer);
-					onConnect = -2;
-					onceTime = false;
+					connectionLost(-2);
 					goto client_cleanup;
 				}
 				recvBuffer.insert(recvBuffer.end(), buf, buf + bytes);
@@ -39581,9 +39708,7 @@ void connectionTCP::startTCPClient()
 				if (msgLen == 0 || msgLen > kMaxMsgLen)
 				{
 					DebugLog("Client: invalid message size, disconnecting\n");
-					clearAllReceivedPackets(sock, socketSet, recvBuffer);
-					onConnect = -3;
-					onceTime = false;
+					connectionLost(-3);
 					goto client_cleanup;
 				}
 
@@ -39604,9 +39729,7 @@ void connectionTCP::startTCPClient()
 					Json::Value obj;
 					if (!readMessage(message, obj))
 					{
-						clearAllReceivedPackets(sock, socketSet, recvBuffer);
-						onConnect = -3;
-						onceTime = false;
+						connectionLost(-3);
 						goto client_cleanup;
 					}
 
@@ -39633,7 +39756,7 @@ void connectionTCP::startTCPClient()
 			hello["state"] = "INIT_SERVER";
 			hello["playername"] = sendTcpPlayer;
 			hello["servername"] = sendTcpServerName;
-			hello["tcp_password"] = connectionTCP::password;
+			hello["tcp_password"] = hostPassword;
 
 			sendJSONNoLock(hello);
 		}
@@ -41686,17 +41809,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// "Incorrect password" dialog (441). The FIRST bounce is only the
 		// challenge; flagging it -5 too made 441 bury the prompt on the
 		// next frame, before the player could type anything.
-		bool promptAlreadyOpen = false;
-		for (State* s : _game->getStates())
-		{
-			if (dynamic_cast<PasswordCheckMenu*>(s) != nullptr)
-			{
-				promptAlreadyOpen = true;
-				break;
-			}
-		}
-
-		if (promptAlreadyOpen)
+		if (isPasswordPromptOpen(_game))
 		{
 			onConnect = -5;
 		}
@@ -46002,6 +46115,8 @@ void connectionTCP::hostTCPServer(std::string servername, std::string str_port)
 		tcp_port = port;
 	}
 
+	CoopJoin::end();
+	stopClientThread();
 	if (_hostThread.joinable())
 	{
 		_hostStop = true;
@@ -46016,9 +46131,22 @@ void connectionTCP::hostTCPServer(std::string servername, std::string str_port)
 
 }
 
-void connectionTCP::connectTCPServer(std::string ipaddress, std::string str_port)
+// A join that is over ends within milliseconds, whatever its host does.
+void connectionTCP::stopClientThread()
 {
+	if (_clientThread.joinable())
+	{
+		_clientStop = true;
+		_clientThread.join();
+	}
+}
+
+void connectionTCP::connectTCPServer(std::string ipaddress, std::string str_port, std::string hostPassword)
+{
+	const unsigned attempt = CoopJoin::begin();
+	stopClientThread();
 	coopTakeConnectFailure(); // a new attempt: drop any reason no dialog showed
+	forceCloseCoopStateMenu = false; // left behind by a prompt or a join that ended: it would close this one's "Connecting..."
 	ipAddress = ipaddress;
 	gamePaused = 0;
 	_waitBC = false;
@@ -46045,18 +46173,12 @@ void connectionTCP::connectTCPServer(std::string ipaddress, std::string str_port
 		tcp_port = port;
 	}
 
-	if (_clientThread.joinable())
-	{
-		_clientStop = true;
-		_clientThread.join();
-	}
-
 	session.beginJoining();
 
 	_clientStop = false;
 	_clientRunning = true;
 
-	_clientThread = std::thread([this] { WorkerRunningGuard guard{_clientRunning}; startTCPClient(); });
+	_clientThread = std::thread([this, attempt, hostPassword] { WorkerRunningGuard guard{_clientRunning}; startTCPClient(attempt, hostPassword); });
 
 }
 
@@ -46439,6 +46561,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			}
 		}
 
+		CoopJoin::end();
 	    OpenXcom::disconnectRendezvousUdp();
 
 		// A client's battle_leave can already

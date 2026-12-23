@@ -219,8 +219,7 @@ def new_lobby(host, password=PASSWORD, alien_host=False):
 
 
 def join(client, key, password=""):
-    """The join of a player who sits in the server browser. With `password` the host asks for one; a game keeps the last one it typed, so
-    each row that wants to be asked hosts with its own password."""
+    """The join of a player who sits in the server browser. With `password` the host asks for one."""
     client.ok({"cmd": "coop_push_connecting"})
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": key, "player": "ClientPlayer"})
     if password:
@@ -375,7 +374,7 @@ def row_pvp_side(host, client, record):
     skirmish_client_at_browser(client)
     fails = []
     for name in ("first_join", "after_leaving"):
-        join(client, key, password if name == "first_join" else "")
+        join(client, key, password)
         codes = seen_dialogs(host, 20, stop=lambda: session.has_state(host, "Profile") and session.has_state(client, "Profile"))
         if DLG_LEFT in codes:
             fails.append("%s: the host reads %r" % (name, host.cmd({"cmd": "coop_dialog_info"}).get("title")))
