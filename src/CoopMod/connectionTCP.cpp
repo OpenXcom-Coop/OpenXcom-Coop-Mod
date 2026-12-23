@@ -453,16 +453,8 @@ bool coopHotseatAwaitsPlayer2(const SavedBattleGame* s)
 		&& g_coopHotseatPhase == CoopHotseatPhase::Player1;
 }
 
-static bool g_coopHotseatLoaded = false; // set by coopLoadHotseat(), consumed by the next battle start
-
-void coopHotseatOnBattleStart(SavedBattleGame* s)
+void coopHotseatOnBattleStart()
 {
-	(void)s;
-	if (g_coopHotseatLoaded)
-	{
-		g_coopHotseatLoaded = false; // a loaded hotseat battle resumes its own turn and maps
-		return;
-	}
 	coopHotseatReset();
 }
 
@@ -595,31 +587,48 @@ void coopSaveHotseat(YAML::YamlNodeWriter& writer)
 	writer.write("coopHotseatReactionFire", connectionTCP::_isHotseatReactionFireEnabled);
 }
 
-void coopLoadHotseat(const YAML::YamlNodeReader& reader)
+void coopLoadHotseat(const YAML::YamlNodeReader& reader, CoopHotseatSaved& saved)
 {
+	saved = CoopHotseatSaved();
 	if (!reader["coopHotseatPhase"])
-	{
-		if (connectionTCP::_isHotseatActive)
-		{
-			coopHotseatReset();
-			connectionTCP::_isHotseatActive = false; // a battle saved outside hotseat never loads as hotseat
-		}
-		return;
-	}
-	int phase = 0;
+		return; // a battle saved outside hotseat never loads as hotseat
 	std::string stash;
-	reader.tryRead("coopHotseatPhase", phase);
+	reader.tryRead("coopHotseatPhase", saved.phase);
 	reader.tryRead("coopHotseatStash", stash);
-	reader.tryRead("coopHotseatLastAlien", g_coopHotseatLastAlien);
-	reader.tryRead("coopHotseatReactionFire", connectionTCP::_isHotseatReactionFireEnabled);
-	g_coopHotseatPhase = phase == 1 ? CoopHotseatPhase::Player2
-		: phase == 2 ? CoopHotseatPhase::AfterPlayer2 : CoopHotseatPhase::Player1;
-	g_coopHotseatStash.clear();
+	reader.tryRead("coopHotseatLastAlien", saved.lastAlien);
+	reader.tryRead("coopHotseatReactionFire", saved.reactionFire);
 	auto nibble = [](char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; };
 	for (size_t i = 1; i + 1 < stash.size(); i += 2)
-		g_coopHotseatStash.push_back((std::uint8_t)((nibble(stash[i]) << 4) | nibble(stash[i + 1])));
-	connectionTCP::_isHotseatActive = true;
-	g_coopHotseatLoaded = true;
+		saved.stash.push_back((std::uint8_t)((nibble(stash[i]) << 4) | nibble(stash[i + 1])));
+	saved.on = true;
+}
+
+void coopSaveCampaignHotseat(YAML::YamlNodeWriter& writer, bool campaign)
+{
+	if (!coopHotseatBattle() || !campaign)
+		return; // a New Battle's hotseat is saved with its battle
+	writer.write("coopHotseat", true);
+	writer.write("coopHotseatReactionFire", connectionTCP::_isHotseatReactionFireEnabled);
+}
+
+void coopLoadCampaignHotseat(const YAML::YamlNodeReader& reader, CoopHotseatSaved& saved)
+{
+	reader.tryRead("coopHotseat", saved.on);
+	reader.tryRead("coopHotseatReactionFire", saved.reactionFire);
+}
+
+void coopHotseatAdopt(const SavedGame* save)
+{
+	const CoopHotseatSaved& saved = save->getHotseatSaved();
+	coopHotseatReset();
+	connectionTCP::_isHotseatActive = saved.on;
+	if (!saved.on)
+		return;
+	connectionTCP::_isHotseatReactionFireEnabled = saved.reactionFire;
+	g_coopHotseatPhase = saved.phase == 1 ? CoopHotseatPhase::Player2
+		: saved.phase == 2 ? CoopHotseatPhase::AfterPlayer2 : CoopHotseatPhase::Player1;
+	g_coopHotseatStash = saved.stash;
+	g_coopHotseatLastAlien = saved.lastAlien;
 }
 
 // ----- end of the hotseat block -----
@@ -1886,8 +1895,8 @@ std::vector<std::uint8_t> g_publishedReveal;
 // Dual-set fog: the HOSTILE side's published mirror. Same shape and
 // same role as g_publishedReveal, but its LIVE source is CoopFog's coop-owned
 // bitmap rather than the vanilla Tile bits. The baseline rule makes it
-// start EMPTY at offer time (the hostile set has no save representation, so a
-// joining client's blob cannot carry it) - everything already authored
+// start EMPTY at offer time (a joining client never takes the hostile set from
+// the blob) - everything already authored
 // therefore ships as the first delta / `base` restate.
 std::vector<std::uint8_t> g_publishedHostile;
 
@@ -2469,7 +2478,7 @@ static void applyOneDelta(SavedBattleGame* battle, const Json::Value& d, std::ui
 	}
 	if (side == CoopFog::Side::Hostile)
 	{
-		// The hostile set is coop-owned storage with no save representation, so a
+		// The hostile set is coop-owned storage that a client never loads, so a
 		// receiver may meet its first hostile delta before anything allocated it.
 		CoopFog::ensureAllocated(battle);
 	}
@@ -3383,6 +3392,7 @@ static Json::Value battleEndZeros()
 	r["aborted"] = false;
 	r["inExitArea"] = 0;
 	r["gameOver"] = false;        // a game-ending cutscene follows, no debrief result comes (both machines)
+	r["retreat"] = false;         // X-COM left a PvP battle without a vote (both machines)
 	r["perSeatVerdict"] = Json::Value(Json::arrayValue);
 	Json::Value tally(Json::objectValue);
 	tally["liveAliens"] = 0;
@@ -8776,6 +8786,7 @@ enum CoopAbortVoteState : int { AV_IDLE = 0, AV_ARMED, AV_OPEN, AV_PASSED, AV_FA
 static std::atomic<int> g_abortVoteState{AV_IDLE};
 static int g_abortVoteStarter = -1;       // HOST: the asker's seat
 static bool g_abortVoteClientPop = false; // CLIENT: a passed abort vote's screen the pump has not closed yet
+static bool g_xcomRetreats = false;       // HOST: the battle ends because X-COM retreats from a PvP battle
 
 void resetBattleAuthority()
 {
@@ -8972,6 +8983,49 @@ void coopLoadActiveSeat(const YAML::YamlNodeReader& reader)
 	coopBattleAuthority().activeSeat = seat;
 	Log(LOG_INFO) << "[coop-baton] battle save carried coopActiveSeat=" << seat
 		<< " - stored in the activeSeat mirror; CONSUMPTION on resume is onBattleResumed's";
+}
+
+// ----- the aliens' explored map rides the battle save -----
+static std::string g_coopHostileRevealLoaded; // the loaded battle's `coopHostileReveal`; empty = none
+
+void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
+{
+	std::vector<std::uint8_t> reveal;
+	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
+		|| !CoopFog::snapshot(reveal))
+		return;
+	std::string map = "m"; // a leading letter keeps an all-digit map a YAML string
+	map.reserve(reveal.size() + 1);
+	for (std::uint8_t b : reveal)
+		map.push_back((char)('0' + (b & 7)));
+	writer.write("coopHostileReveal", map);
+}
+
+void coopLoadHostileReveal(const YAML::YamlNodeReader& reader)
+{
+	g_coopHostileRevealLoaded.clear();
+	reader.tryRead("coopHostileReveal", g_coopHostileRevealLoaded);
+}
+
+// HOST, a battle resumed from disk: puts the saved map back into the freshly allocated set.
+static void coopRestoreHostileReveal()
+{
+	std::string map;
+	map.swap(g_coopHostileRevealLoaded);
+	if (map.empty())
+		return; // an older save
+	if ((int)map.size() != CoopFog::size() + 1)
+	{
+		Log(LOG_WARNING) << "[coop-fog] the saved hostile map holds " << map.size() - 1 << " tiles, the battle "
+			<< CoopFog::size() << " - not restored";
+		return;
+	}
+	for (int i = 0; i < CoopFog::size(); ++i)
+		CoopFog::applyBits(i, (std::uint8_t)((map[(size_t)i + 1] - '0') & 7));
+	int floor = 0, west = 0, north = 0;
+	CoopFog::census(floor, west, north);
+	Log(LOG_INFO) << "[coop-fog] hostile map restored from the save: floor/westwall/northwall " << floor << "/" << west
+		<< "/" << north;
 }
 
 // ----- itemIdCtr rides
@@ -20554,6 +20608,8 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 	p["tally"] = tally;
 	if (gameOver)
 		p["gameOver"] = true; // presence-gated - every other battle_end payload is byte-identical
+	if (g_xcomRetreats)
+		p["retreat"] = true; // presence-gated, as gameOver
 	ev["h"] = h;
 
 	Json::Value hBuckets(Json::arrayValue);
@@ -20569,6 +20625,7 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 	CoopDelta::battleEndRecordSet("quiescentAtEmit", coopBattleQuiescent());
 	CoopDelta::battleEndRecordSet("hBuckets", hBuckets);
 	CoopDelta::battleEndRecordSet("gameOver", gameOver);
+	CoopDelta::battleEndRecordSet("retreat", g_xcomRetreats);
 
 	CoopEmit::sendEv(ev);
 	coopBattleAuthority().phase = CoopBattlePhase::Ended;
@@ -20843,6 +20900,7 @@ bool connectionTCP::coopDebriefClientFinish(DebriefingState* db)
 		_game->getSavedGame()->setBattleGame(0);
 	_game->getMod()->playMusic(db->_positiveScore ? Mod::DEBRIEF_MUSIC_GOOD : Mod::DEBRIEF_MUSIC_BAD);
 	Log(LOG_INFO) << "[coop-debrief] client: display-only debriefing shown - total=" << total << ", battle dropped";
+	coopTellXcomRetreated();
 	return true;
 }
 
@@ -21141,6 +21199,14 @@ void connectionTCP::coopSeparateBattleEndRoster(DebriefingState* db)
 // emitted 1), when any partner seat is mapped (the PvP alien side too).
 // Non-seq, never hashed, never an ev (no seq stamp, evsAfter untouched).
 // The host's battle-scoped reset is NOT here.
+void connectionTCP::coopTellXcomRetreated()
+{
+	if (!getCoopStatic() || !CoopSide::thisMachinePlaysAliens(_game->getSavedGame())
+		|| !CoopDelta::battleEndRecord().get("retreat", false).asBool())
+		return;
+	_game->pushState(new CoopState(COOP_DLG_XCOM_RETREATED));
+}
+
 void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 {
 	// Consume the page-2 name list first, so an early return below still clears it.
@@ -22665,6 +22731,25 @@ bool coopAbortVoteHolds(const char* held)
 	return true;
 }
 
+// X-COM may leave a PvP battle at any time: true when the abort @a seat asks for needs no vote, because that seat
+// plays X-COM and every other player in the battle plays the aliens. Partners on one side still vote.
+static bool coopRetreatNeedsNoVote(int seat)
+{
+	const BattleAuthority& a = coopBattleAuthority();
+	if (a.factionOf(seat) != (int)FACTION_PLAYER)
+		return false;
+	bool opponent = false;
+	for (int other = 0; other < 4; ++other)
+	{
+		if (other == seat || !a.seatMapped(other))
+			continue;
+		if (a.factionOf(other) != (int)FACTION_HOSTILE)
+			return false;
+		opponent = true;
+	}
+	return opponent;
+}
+
 // HOST (beginVoteAsHost, an abort request): Idle -> Armed; a request while one is in progress is counted and ignored.
 static bool coopAbortVoteArm(int starterSeat)
 {
@@ -23331,6 +23416,7 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		CoopDelta::battleEndRecordSet("perSeatVerdict", p.get("perSeatVerdict", Json::Value(Json::arrayValue)));
 		CoopDelta::battleEndRecordSet("tally", p.get("tally", Json::Value(Json::objectValue)));
 		CoopDelta::battleEndRecordSet("gameOver", p.get("gameOver", false).asBool()); // the consumer's branch
+		CoopDelta::battleEndRecordSet("retreat", p.get("retreat", false).asBool()); // coopTellXcomRetreated
 		CoopDelta::battleEndRecordSet("latchedMs", SDL_GetTicks());
 		CoopDelta::battleEndRecordSet("skirmish", skirmish);
 		CoopDelta::battleEndRecordSet("campaign", campaignShared);
@@ -34232,8 +34318,9 @@ void onReady(Game* game, const Json::Value& ready)
 	}
 
 	// Three things, in this order:
-	//   1. allocate the HOSTILE-side reveal set EMPTY (the BASELINE rule: it has
-	//      no save representation, so nothing about it rides the blob);
+	//   1. allocate the HOSTILE-side reveal set EMPTY (the BASELINE rule: the
+	//      client never reads it from the blob), and for a battle resumed from
+	//      disk put the saved map back (coopLoadHostileReveal);
 	//   2. run the coop-only hostile FOV pass over every alien, forced - THE HOST
 	//      AUTHORS BOTH SETS, and nothing in vanilla ever authors this one;
 	//   3. arm the side:"hostile" `base` restate, which the emit choke ships as
@@ -34248,9 +34335,9 @@ void onReady(Game* game, const Json::Value& ready)
 	// fog (kept through the leave; the else-branch below adds current sight).
 	// It RUNS for a fresh battle (!wasResumed) AND
 	// for a DISK resume (fromDisk): a disk resume's host fog/reveal is EMPTY
-	// (it has no save representation - the process just restarted)
+	// until the map in the battle save is put back (the process just restarted)
 	// and its baton must be RESTORED, not re-seeded at the default, so
-	// the fog/reveal steps are identical to a fresh battle's but the baton
+	// the fog/reveal steps are a fresh battle's plus that map but the baton
 	// step calls onBattleResumed() (the persisted holder) instead of
 	// onBattleActive() (always seat 0). A rejoining client's own fog/reveal
 	// state is freshly allocated on ITS side regardless (onBlobChunkAppended's
@@ -34261,6 +34348,8 @@ void onReady(Game* game, const Json::Value& ready)
 		if (SavedBattleGame* activeBattle = connectionTCP::getStaticBattle())
 		{
 			CoopFog::ensureAllocated(activeBattle);
+			if (fromDisk)
+				coopRestoreHostileReveal();
 			CoopFog::authorHostilePass(activeBattle, true);
 			CoopReveal::armHostileBaseline();
 			if (fromDisk)
@@ -40383,7 +40472,7 @@ bool connectionTCP::requestVote(
 	}
 	else
 	{
-		_voteRequestPending = true;
+		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopRetreatNeedsNoVote(starter)); // no vote answers a retreat
 
 		Json::Value root;
 		root["state"] = "vote_request";
@@ -40773,25 +40862,31 @@ void connectionTCP::abortVotePump(bool quiescent)
 		// A request waits for the fatal-wounds vote (its "end" drops it at 1.).
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
-		Json::Value note(Json::objectValue);
-		note["openedMs"] = Json::UInt(SDL_GetTicks());
-		abortVoteNote(AV_OPEN, "opens", note);
-		Log(LOG_INFO) << "[coop-abort] host: seat " << g_abortVoteStarter << "'s abort vote opens";
-		if (!beginVoteAsHost("abandon_mission", _game->getLanguage()->getString("STR_ABORT_MISSION"),
-			_game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION"), g_abortVoteStarter, true))
-			coopAbortVoteDrop("open refused");
-		return;
+		g_xcomRetreats = coopRetreatNeedsNoVote(g_abortVoteStarter);
+		if (!g_xcomRetreats)
+		{
+			Json::Value note(Json::objectValue);
+			note["openedMs"] = Json::UInt(SDL_GetTicks());
+			abortVoteNote(AV_OPEN, "opens", note);
+			Log(LOG_INFO) << "[coop-abort] host: seat " << g_abortVoteStarter << "'s abort vote opens";
+			if (!beginVoteAsHost("abandon_mission", _game->getLanguage()->getString("STR_ABORT_MISSION"),
+				_game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION"), g_abortVoteStarter, true))
+				coopAbortVoteDrop("open refused");
+			return;
+		}
 	}
-	// 5. PASSED: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle), at quiescence.
+	// 5. PASSED, or X-COM's retreat: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle), at quiescence.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
 	Json::Value note(Json::objectValue);
 	note["appliedMs"] = Json::UInt(SDL_GetTicks());
 	note["quiescentAtApply"] = quiescent;
 	note["appliedInExit"] = t.inExit;
 	abortVoteNote(AV_IDLE, "applies", note, "Applied");
-	Log(LOG_INFO) << "[coop-abort] host: the passed abort vote ends the battle (inExit " << t.inExit << ")";
+	Log(LOG_INFO) << "[coop-abort] host: " << (g_xcomRetreats ? "X-COM's retreat" : "the passed abort vote")
+		<< " ends the battle (inExit " << t.inExit << ")";
 	save->setAborted(true);
 	bs->finishBattle(true, t.inExit);
+	g_xcomRetreats = false;
 }
 
 namespace

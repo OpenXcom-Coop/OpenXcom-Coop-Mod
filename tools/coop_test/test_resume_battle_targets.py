@@ -458,9 +458,9 @@ def act(row, host, c2, ev):
     if d.get("handled") != "AbortMissionState":
         capture_boot(f"ufo_landed: client2 dismiss_popup {d} (want handled AbortMissionState)", host, c2)
     try:
-        a["vote"] = session.abort_vote_yes(host, host)
+        a["retreat"] = session.pvp_retreat(host, host)
     except Exception as e:  # noqa: BLE001
-        capture_boot(f"ufo_landed: session.abort_vote_yes(host, host): {str(e)[:300]}", host, c2)
+        capture_boot(f"ufo_landed: session.pvp_retreat(host, host): {str(e)[:300]}", host, c2)
 
 
 def end_cells(row, host, c2, tid, sq, m0, client0, ev):
