@@ -1158,10 +1158,11 @@ std::string CoopState::waitingTitle() const
 		return "Waiting for players to load...";
 	}
 	const std::string peer = _game->getCoopMod()->getCurrentClientName();
-	const std::string noRoom = hostRoomTrouble();
-	if (!noRoom.empty())
+	const HostRoomTrouble noRoom = hostRoomTrouble();
+	if (!noRoom.textId.empty())
 	{
-		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(noRoom)) + "\n"
+		const std::string why = tr(noRoom.textId).arg(noRoom.detail);
+		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(why)) + "\n"
 			+ (peer.empty() ? "Waiting for players to reconnect..." : "Waiting for " + peer + " to reconnect...");
 	}
 	// A deliberate leave (battle_leave{reasonKey})

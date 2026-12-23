@@ -266,8 +266,14 @@ en-GB:
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."
   # coop: no address in the DIRECT CONNECT or ADD SERVER window, or in a saved server.
   STR_COOP_NO_ADDRESS: "The address of the host is missing."
-  # coop: the host's running game waits for the second player and has no room open for them ({0} = why, one or two sentences).
-  STR_COOP_NOBODY_CAN_JOIN: "Nobody can join at the moment. {0}"
+  # coop: the host's running game waits for the second player, who cannot find it ({0} = why, one of the four texts below).
+  STR_COOP_NOBODY_CAN_JOIN: "Nobody can join at the moment. {0} The game keeps trying."
+  STR_COOP_NO_ROOM_PORT_IN_USE: "Port {0} (UDP) is already in use by another program on this machine. Close that program."
+  STR_COOP_NO_ROOM_PORT: "Port {0} (UDP) cannot be opened on this machine. If this lasts, save and quit, and host again with another port."
+  # coop: {0} = the technical reason.
+  STR_COOP_NO_ROOM_SERVER_SILENT: "The matchmaking server cannot be reached ({0}). Check the internet connection."
+  # coop: {0} = its answer, such as "there are too many rooms, try again later".
+  STR_COOP_NO_ROOM_REFUSED: "The matchmaking server answered: {0}."
   # coop: the host leaves a running campaign through the HOST window's CANCEL: SAVE & QUIT, ABANDON GAME or CANCEL.
   STR_COOP_LEAVE_RUNNING_CAMPAIGN: "Leave the campaign?\nUnsaved progress will be lost."
   # coop: a new Shared campaign: the second player's strip while the host places the first base ({0} = the host).

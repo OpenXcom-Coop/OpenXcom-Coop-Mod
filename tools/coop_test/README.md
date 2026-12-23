@@ -65,7 +65,7 @@ campaign each run.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
 - `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
-- `test_room_not_opened_again.py` - no room can be opened for the next player: the lobby of a campaign or battle, and a running campaign.
+- `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
   (NEW BATTLE > COOP > lobby > BATTLE SETTINGS > OK) must run the coop turn-init

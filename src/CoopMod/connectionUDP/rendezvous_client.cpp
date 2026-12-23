@@ -942,10 +942,15 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 		if (cfg.log && (opened || why != said)) // once, not for every try
 			cfg.log("no room: " + why);
 		said = why;
-		if (nowMs() - lostAt > RoomService::hostOfflineMs() && !(cfg.gameGoesOn && cfg.gameGoesOn()))
+		if (nowMs() - lostAt > RoomService::hostOfflineMs())
 		{
-			setErr(error, RoomService::ROOM_LOST + why);
-			return false;
+			if (!(cfg.gameGoesOn && cfg.gameGoesOn()))
+			{
+				setErr(error, RoomService::ROOM_LOST + why);
+				return false;
+			}
+			if (cfg.onServerLost)
+				cfg.onServerLost(RoomService::ROOM_LOST + why);
 		}
 		for (const uint64_t next = nowMs() + 1000; nowMs() < next && !isCancelled(cfg);)
 			SDL_Delay(20);

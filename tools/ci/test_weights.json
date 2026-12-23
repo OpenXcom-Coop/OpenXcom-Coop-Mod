@@ -359,7 +359,7 @@
   "test_resume_game_in_battle": 26.0,
   "test_retry_cancel": 54.5,
   "test_reveal_sync": 57.2,
-  "test_room_not_opened_again": 35.0,
+  "test_room_not_opened_again": 66.0,
   "test_room_service_trouble": 96.0,
   "test_rx_throw_drop": 48.2,
   "test_save_during_naming": 73.3,

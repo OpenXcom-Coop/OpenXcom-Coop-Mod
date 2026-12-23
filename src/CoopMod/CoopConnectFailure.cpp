@@ -209,8 +209,10 @@ std::string coopConnectFailureText(const std::string& where, int osError)
 		" the connection.";
 }
 
-std::string coopListenFailureText(int port, bool udp)
+std::string coopListenFailureText(int port, bool udp, bool* usedByOther)
 {
+	if (usedByOther)
+		*usedByOther = false;
 	if (port <= 0 || port > 65535)
 		return ""; // 0 lets the OS pick a free port
 	const std::string what = "Port " + std::to_string(port) + (udp ? " (UDP)" : " (TCP)");
@@ -254,6 +256,8 @@ std::string coopListenFailureText(int port, bool udp)
 #endif
 	if (code == 0)
 		return "";
+	if (usedByOther)
+		*usedByOther = inUse;
 	if (inUse)
 		return what + " is already in use by another program on this machine. Close that program, or choose another port.";
 	if (blocked)

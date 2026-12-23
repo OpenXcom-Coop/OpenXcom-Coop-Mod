@@ -86,7 +86,7 @@ namespace
     std::mutex g_relistMutex;
     LastHostConfig g_lastHostConfig;
     bool g_relistInProgress = false;
-    std::string g_hostRoomTrouble; // see hostRoomTrouble()
+    HostRoomTrouble g_hostRoomTrouble; // see hostRoomTrouble()
 
     std::mutex g_clientCompatMutex;
     std::string g_lastClientGameVersion;
@@ -207,13 +207,13 @@ static void requestJoinPassword(const std::string& address, uint16_t port)
     });
 }
 
-std::string hostRoomTrouble()
+HostRoomTrouble hostRoomTrouble()
 {
     std::lock_guard<std::mutex> lock(g_relistMutex);
     return g_hostRoomTrouble;
 }
 
-static void setHostRoomTrouble(const std::string& trouble)
+static void setHostRoomTrouble(const HostRoomTrouble& trouble)
 {
     std::lock_guard<std::mutex> lock(g_relistMutex);
     g_hostRoomTrouble = trouble;
@@ -324,11 +324,21 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
     };
 }
 
+static const char* const NO_LOCAL_PORT = "could not open local UDP socket for rendezvous registration";
+
+// The rendezvous client error of a server that cannot be reached.
+static bool isServerUnreachable(const std::string& err)
+{
+    return err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
+        || err == "could not connect to rendezvous TCP server" || err == "the matchmaking server ended the connection"
+        || err.find("timed out") != std::string::npos;
+}
+
 // Plain words for a rendezvous client error, for the failure dialogs. `localUdpPort` is the
 // port this machine asked for (0 = any), used to explain a local socket that would not open.
 static std::string rendezvousFailureText(const std::string& err, int localUdpPort)
 {
-    if (err == "could not open local UDP socket for rendezvous registration")
+    if (err == NO_LOCAL_PORT)
     {
         const std::string why = coopListenFailureText(localUdpPort, true);
         return why.empty() ? "The local UDP port could not be opened (" + err + ")." : why;
@@ -339,9 +349,7 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
             + err.substr(RoomService::ROOM_LOST.size()) + "). Check the internet connection and host again,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
     }
-    if (err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
-        || err == "could not connect to rendezvous TCP server" || err == "the matchmaking server ended the connection"
-        || err.find("timed out") != std::string::npos)
+    if (isServerUnreachable(err))
     {
         return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
@@ -364,6 +372,23 @@ static std::string hostingFailureText(const std::string& err, int localUdpPort)
 {
     const bool lost = err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0;
     return (lost ? "Your game is no longer open.\n\n" : "") + rendezvousFailureText(err, localUdpPort);
+}
+
+// The same for the window in which a running game waits for its second player. It advises only what the host can do
+// there: the port and the visibility are chosen in the host window.
+static HostRoomTrouble waitingHostTrouble(const std::string& err, int localUdpPort)
+{
+    if (err == NO_LOCAL_PORT)
+    {
+        bool usedByOther = false;
+        coopListenFailureText(localUdpPort, true, &usedByOther);
+        return {usedByOther ? "STR_COOP_NO_ROOM_PORT_IN_USE" : "STR_COOP_NO_ROOM_PORT", std::to_string(localUdpPort)};
+    }
+    if (err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0)
+        return {"STR_COOP_NO_ROOM_SERVER_SILENT", err.substr(RoomService::ROOM_LOST.size())};
+    if (isServerUnreachable(err))
+        return {"STR_COOP_NO_ROOM_SERVER_SILENT", err};
+    return {"STR_COOP_NO_ROOM_REFUSED", err};
 }
 
 static void setOnConnectFromRendezvousJoinError(const std::string& err)
@@ -655,12 +680,15 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         cfg.localUdpPort = cfgCopy.localUdpPort;
         cfg.timeoutMs = 0; // wait indefinitely for a new player
         cfg.gameGoesOn = gameGoesOnWithoutPeer;
+        cfg.onServerLost = [cfgCopy](const std::string& why) {
+            setHostRoomTrouble(why.empty() ? HostRoomTrouble() : waitingHostTrouble(why, cfgCopy.localUdpPort));
+        };
         cfg.onRoomCreated = [cfgCopy](const std::string& roomId,
                                       const std::string& hostToken,
                                       uint64_t,
                                       uint32_t,
                                       uint16_t actualLocalUdpPort) {
-            setHostRoomTrouble("");
+            setHostRoomTrouble(HostRoomTrouble());
             RendezvousClient::Result partial;
             partial.roomId = roomId;
             partial.hostToken = hostToken;
@@ -682,13 +710,13 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         {
             cfg.log("no room: " + err);
             forgetHostRoom();
-            setHostRoomTrouble(rendezvousFailureText(err, cfg.localUdpPort));
+            setHostRoomTrouble(waitingHostTrouble(err, cfg.localUdpPort));
             const auto next = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             while (std::chrono::steady_clock::now() < next && !cancelled())
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             ok = !cancelled() && RendezvousClient::createRoomAndWait(cfg, rv, &err);
         }
-        setHostRoomTrouble("");
+        setHostRoomTrouble(HostRoomTrouble());
         if (!ok)
         {
             DebugLog(("Rendezvous relist after disconnect failed: " + err + "\n").c_str());

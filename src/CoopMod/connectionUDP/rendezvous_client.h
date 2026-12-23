@@ -108,6 +108,10 @@ public:
         // Set when the host lists its game again after the second player left. True while the game
         // goes on without that player: then an open room is kept however long its server stays away.
         std::function<bool()> gameGoesOn;
+
+        // Called while that game goes on and nobody can find its open room, because the server has not answered for
+        // RoomService::hostOfflineMs(): `error` is what a host in a lobby gives up with. "" once it answers again.
+        std::function<void(const std::string& error)> onServerLost;
     };
 
     struct JoinRoomConfig : CommonConfig

@@ -721,6 +721,8 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				if (poll->status == 200)
 				{
 					reached = now;
+					if (cfg.onServerLost)
+						cfg.onServerLost("");
 					nextPoll = now + number(poll->body, "pollMs", 1000);
 					const Json::Value& joins = poll->body["joins"];
 					if (joins.isArray() && !joins.empty())
@@ -746,8 +748,14 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					nextPoll = now + (poll->status == 429 ? 5000 : 1000);
 					say(cfg, "rooms/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
-					if (now - reached > hostOfflineMs() && !joiner && !gameGoesOn())
-						return fail(error, ROOM_LOST + (poll->status ? refusalText(poll->refusal()) : poll->trouble));
+					if (now - reached > hostOfflineMs() && !joiner)
+					{
+						const std::string lost = ROOM_LOST + (poll->status ? refusalText(poll->refusal()) : poll->trouble);
+						if (!gameGoesOn())
+							return fail(error, lost);
+						if (cfg.onServerLost)
+							cfg.onServerLost(lost);
+					}
 				}
 				poll.reset();
 			}

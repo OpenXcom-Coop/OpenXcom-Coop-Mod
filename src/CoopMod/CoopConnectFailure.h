@@ -37,7 +37,8 @@ std::string coopConnectionEnd();
 
 // Why this machine cannot listen on `port` right now, or "" when it can (or when port is 0).
 // `udp` checks a UDP port instead of a TCP one. Opens and closes a socket of its own.
-std::string coopListenFailureText(int port, bool udp);
+// `usedByOther` tells whether the reason is another program that has the port.
+std::string coopListenFailureText(int port, bool udp, bool* usedByOther = nullptr);
 
 // Plain words for a socket error code, e.g. "connection refused (10061)".
 std::string coopSocketErrorText(int code);

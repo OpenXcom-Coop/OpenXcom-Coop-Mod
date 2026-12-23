@@ -39,6 +39,7 @@ IDLE_S = 30
 FAILED_START_KEY = "48583"     # row failed_start's lobby key (in-process only)
 LOSS_WINDOW_S = 35.0           # failed_start's window: the UDP loss was measured at 17.4 s after the kill;
                                # 17.4 s + 15 s = 32.4 s, rounded up to the next multiple of 5 s
+NOBODY = "Nobody can join at the moment. The matchmaking server cannot be reached"
 OUTAGE_LIMIT_MS, OUTAGE_S = 2000, 8.0   # Windows ends a connection attempt to a closed port after 2 s
 UNWIND, UNMARKED = "failed battle start (", "battle marks cleared=0, crafts sent home=0"
 
@@ -195,6 +196,14 @@ def row_server_outage(host, client, stub, ctx):
     f = [] if phase == "Active" and a.get("battleId") == ctx["B0"] and d.get("code") == COOP_DLG_WAIT_PLAYERS else [
         f"without the server the host has phase {phase}, battleId {a.get('battleId')} (B0 {ctx['B0']}), screens {st}, "
         f"dialog {d.get('code')} {d.get('title')!r}"]
+    if NOBODY not in (d.get("title") or ""):
+        f.append(f"without the server for {OUTAGE_S} s the waiting window says {d.get('title')!r} (want {NOBODY!r})")
+    if ctx["room2"]:
+        end = time.time() + 5
+        while time.time() < end and NOBODY in (dialog(host).get("title") or ""):
+            time.sleep(0.05)
+        if NOBODY in (dialog(host).get("title") or ""):
+            f.append(f"with a room open again the waiting window says {dialog(host).get('title')!r}")
     return f + ([] if ctx["room2"] else ["no room by HostPlayer within 15 s of the server's return"])
 
 def row_client2_rejoins(host, client, stub, ctx):

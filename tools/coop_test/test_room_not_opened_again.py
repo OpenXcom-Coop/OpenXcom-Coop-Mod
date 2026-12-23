@@ -1,7 +1,7 @@
 """test_room_not_opened_again.py: the second player left a public game, and the game cannot open a room for the next one.
 
-Two games. The room service is room_service_stub.py on 127.0.0.1. It refuses a new room because there are too many, or
-another program holds the host's UDP port.
+Two games. The room service is room_service_stub.py on 127.0.0.1. It refuses a new room because there are too many or
+does not answer, or another program holds the host's UDP port.
 
   campaign_lobby      the player leaves the lobby of a new campaign: the host comes back to the HOST window with the
                       reason, keeps the campaign, and can host it again
@@ -9,10 +9,18 @@ another program holds the host's UDP port.
                       back to the server list with the reason
   campaign_refused    the player leaves the running campaign: the host's waiting window says that nobody can join and why,
                       and stays. Once the service takes rooms again, the room is open and the window no longer says it
+  campaign_lost_touch the open room's service does not answer any more. For a moment: the window stays as it is. For
+                      long: it says that nobody can join and why, until the service answers again, whether it still has
+                      the room or not
+  campaign_no_answer  the service has lost the room and does not answer when the game opens a new one: the window says so,
+                      and the room is open once the service answers
   campaign_rejoin     the player joins that room, and the campaign goes on
   campaign_port_held  the player leaves again and another program takes the host's port: the waiting window says so, and
                       the room is open once the port is free
-  loaded_lobby        the host loads that campaign and hosts it, and the player leaves the lobby: as in campaign_lobby
+  loaded_lobby        the host loads that campaign. While another program has the port in the HOST window, the message
+                      there says to choose another one. Then the player leaves the lobby: as in campaign_lobby
+
+In a running game the reason never names what only the HOST window has: the port and the visibility.
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -37,8 +45,14 @@ FAILED, WAITING = 560, 62         # dialog codes: could not start hosting, the h
 TOO_MANY = "there are too many rooms, try again later"
 NOBODY = "Nobody can join at the moment"
 PORT_HELD = "(UDP) is already in use by another program"
+CLOSE_IT, OTHER_PORT = "Close that program", "choose another port"
+UNREACHABLE = "The matchmaking server cannot be reached"
+HOST_WINDOW_ONLY = (OTHER_PORT, "Choose another port", "VISIBILITY", "host again")
 TOLD_S = 15.0                     # the game asks a second after the player left, and gives a held port 1.5 s
 REOPEN_S = 15.0                   # it tries again every 5 s
+LIMIT_MS = 6000                   # how long the service may be silent, 60000 in play
+SHORT_LIMIT_MS = 2000
+HOLD_MS = 500                     # how long the service holds a poll, 20000 in play: an outage starts with the next one
 
 
 class Rows:
@@ -133,12 +147,30 @@ class Rows:
                 fails.append("the host cannot open a room for the campaign afterwards")
         return fails
 
+    def host_window_port_held(self):
+        """HOST for a public room while another program has the port that is in the HOST window."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as hold:
+            hold.bind(("0.0.0.0", 0))
+            port = hold.getsockname()[1]
+            self.host._send({"cmd": "host_menu_host", "visibility": 2, "server": "TestSrv", "port": str(port),
+                             "player": HOST, "password": ""})  # not ok(), which asks for any free port
+            end = time.time() + TOLD_S
+            while time.time() < end and self.dialog()[0] is None:
+                time.sleep(0.05)
+            code, title = self.dialog()
+        self.record["portHeld"] = [code, title]
+        if code != FAILED or "Port %d %s" % (port, PORT_HELD) not in title or OTHER_PORT not in title:
+            return ["with its port held the HOST window shows dialog %s %r" % (code, title)]
+        self.host.ok({"cmd": "coop_dialog_back"})
+        self.host.wait_for("host window", lambda: jc.stack(self.host) == ["GeoscapeState", "HostMenu"] or None, timeout=10)
+        return []
+
     def loaded_lobby(self):
         self.host.ok({"cmd": "save_game", "file": SAVE})
         jc.to_menu(self.host, self.client)
         self.host.ok({"cmd": "load_save_menu", "file": SAVE})
         self.host.wait_for("host window", lambda: session.has_state(self.host, "HostMenu"), timeout=30)
-        return self.left_alone_in_lobby()
+        return self.host_window_port_held() or self.left_alone_in_lobby()
 
     def battle_lobby(self):
         jc.to_menu(self.host, self.client)
@@ -164,6 +196,7 @@ class Rows:
         fails = [] if code == WAITING and "GeoscapeState" in stack else ["the host is on %s, dialog %s" % (stack, code)]
         if NOBODY not in title or text not in title or "Waiting for %s to reconnect" % CLIENT not in title:
             fails.append("the waiting window says %r" % title)
+        fails += ["the waiting window advises %r: %r" % (a, title) for a in HOST_WINDOW_ONLY if a in title]
         return fails
 
     def open_again(self):
@@ -184,6 +217,83 @@ class Rows:
         self.client_leaves()
         fails = self.waits_and_says(TOO_MANY)
         self.take_rooms(True)
+        return fails + self.open_again()
+
+    def lost_polls(self):
+        return sum(c["lost"] == "request" for c in self.stub.events("rooms/poll"))
+
+    def lose_polls(self):
+        """The service is silent from the next poll on. Returns once a poll got no answer."""
+        before, end = self.lost_polls(), time.time() + 10
+        self.stub.lose = lambda name, n: "request"
+        while self.lost_polls() == before:
+            if time.time() > end:
+                raise AssertionError("the host does not poll")
+            time.sleep(0.02)
+
+    def short_outage(self):
+        """No poll gets an answer for half the limit, then the service is back. The window must not change."""
+        t0, before, seen = time.time(), self.lost_polls(), set()
+
+        def watch(until):
+            while not until():
+                if time.time() - t0 > LIMIT_MS / 1000 + 10:
+                    raise AssertionError("the host does not poll")
+                seen.add(self.dialog())
+                time.sleep(0.02)
+        self.stub.lose = lambda name, n: "request"
+        watch(lambda: self.lost_polls() >= before + 2 and time.time() > t0 + LIMIT_MS / 2000)
+        self.stub.up()
+        took, answered = time.time() - t0, len(self.stub.events("rooms/poll"))
+        if took * 1000 > LIMIT_MS - 1000:
+            raise AssertionError("the short outage took %.1f s" % took)
+        watch(lambda: len(self.stub.events("rooms/poll")) >= answered + 2)
+        self.record["short"] = [round(took, 1), sorted(seen)]
+        return ["after a short outage the window says %r" % (d,) for d in sorted(seen) if d[0] != WAITING or NOBODY in d[1]]
+
+    def campaign_lost_touch(self):
+        self.stub.settings["HOLD_MS"] = HOLD_MS
+        try:
+            self.stub.forget_rooms()  # its poll is held for 20 s, those of the next room for HOLD_MS
+            room = self.next_room(REOPEN_S)
+            if not room:
+                raise AssertionError("the host did not open its room again")
+            self.host.ok({"cmd": "host_offline_limit", "ms": LIMIT_MS})
+            fails = self.short_outage()
+            shorter = self.record.pop("short")
+
+            self.lose_polls()
+            fails += self.waits_and_says(UNREACHABLE)
+            during = dict(self.record)
+            self.stub.up()
+            code, title = self.dialog_says(NOBODY, 10, says=False)
+            if code != WAITING or NOBODY in title:
+                fails.append("the service answers again, and the host reads dialog %s %r" % (code, title))
+            if self.next_room(0):
+                raise AssertionError("the host opened another room while the service still had the first one")
+            kept = {"during": during, "after": [code, title]}
+
+            self.host.ok({"cmd": "host_offline_limit", "ms": SHORT_LIMIT_MS})
+            self.lose_polls()
+            self.stub.forget_rooms()
+            fails += self.waits_and_says(UNREACHABLE)
+            during = dict(self.record)
+            self.stub.up()
+            fails += self.open_again()
+            self.record = {"shortOutage": shorter, "roomKept": kept, "roomGone": [during, dict(self.record)]}
+            return fails
+        finally:
+            self.stub.up()
+            self.stub.settings["HOLD_MS"] = RoomServiceStub.SETTINGS["HOLD_MS"]
+            self.host.ok({"cmd": "host_offline_limit", "ms": 0})
+
+    def campaign_no_answer(self):
+        try:
+            self.stub.lose = lambda name, n: "request" if name == "rooms/create" else None
+            self.stub.forget_rooms()
+            fails = self.waits_and_says(UNREACHABLE)
+        finally:
+            self.stub.up()
         return fails + self.open_again()
 
     def campaign_rejoin(self):
@@ -210,7 +320,9 @@ class Rows:
                     if time.time() > end:
                         raise AssertionError("the host's port %d never came free" % self.port)
                     time.sleep(0.01)
-            fails = self.waits_and_says(PORT_HELD)
+            fails = self.waits_and_says("Port %d %s" % (self.port, PORT_HELD))
+            if CLOSE_IT not in self.record["dialog"][1]:
+                fails.append("the waiting window does not say %r: %r" % (CLOSE_IT, self.record["dialog"][1]))
             if self.next_room(0):
                 raise AssertionError("the host opened a room while its port was held")
         finally:
@@ -244,8 +356,8 @@ def main():
         for gc in (host, client):
             gc.spawn()
             gc.connect()
-        for name in ("campaign_lobby", "battle_lobby", "campaign_refused", "campaign_rejoin", "campaign_port_held",
-                     "loaded_lobby"):
+        for name in ("campaign_lobby", "battle_lobby", "campaign_refused", "campaign_lost_touch", "campaign_no_answer",
+                     "campaign_rejoin", "campaign_port_held", "loaded_lobby"):
             rows.run(name)
     except Exception as e:
         fails.append("setup: %s" % e)
