@@ -2748,7 +2748,7 @@ void DebriefingState::recoverCivilian(BattleUnit *from, Base *base, Craft* craft
 			// the client later binds it to a player on its own copy only (a world load, and in Separate also an applied
 			// command), so the two machines disagree on its owner and the host refuses changes to it.
 			// Shared: the seat its id gives, the split a loaded world gives (SavedGame::migrateSharedSoldierOwnership).
-			// Separate: the seat of the base it is sent to, as for a spawned soldier (SeparateEcon::spawnedSoldiers) and
+			// Separate: the seat of the base it is sent to, as for a spawned soldier (SeparateEcon::baseOwnerSeat) and
 			// the binding a loaded world gives (connectionTCP::refreshSeparateBaseOwnership).
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
