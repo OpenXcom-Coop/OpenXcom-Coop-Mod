@@ -590,6 +590,22 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	_partnerCursors = new CoopGeoCursorLayer(_game, this, _globe, _sidebar, screenWidth, screenHeight);
 	add(_partnerCursors);
 
+	// coop: a new globe holds no dogfight. After OK in Options the crafts are the old globe's, and one that was in a
+	// dogfight there still says so, which kept every new dogfight away from it. The second player has to hear that the
+	// old globe's dogfights are over.
+	for (auto* xbase : *_game->getSavedGame()->getBases())
+	{
+		for (auto* xcraft : *xbase->getCrafts())
+		{
+			if (xcraft->isInDogfight())
+			{
+				xcraft->setInDogfight(false);
+				xcraft->setInterceptionOrder(0);
+				_dfSetUnsent = true;
+			}
+		}
+	}
+
 	timeDisplay();
 }
 
@@ -2009,6 +2025,11 @@ void GeoscapeState::think()
 			sharedBroadcastDogfights();
 		else
 		{
+			if (!_dfSetRequested && _game->getCoopMod()->getCoopStatic())
+			{
+				_dfSetRequested = true;
+				SharedEcon::requestDogfightSet(_game);
+			}
 			sharedReconcileReplicaDogfights();
 			SharedEcon::flushLostCrafts(_game, this); // coop: a replica removes a lost craft only from its own geoscape
 			SharedEcon::flushGoneAlienBases(_game); // coop: and an alien base that is no more
@@ -4886,11 +4907,10 @@ void GeoscapeState::time1Day()
 				const int64_t projection = funds
 					+ (income - maintenance) / static_cast<int64_t>(players.size());
 				if (projection >= 0) continue;
-				const std::string msg = economyWarning(funds, maintenance, projection);
 				if (player == localPlayer)
-					popup(new CraftErrorState(this, msg, false));
+					popup(new CraftErrorState(this, economyWarning(funds, maintenance, projection), false));
 				else
-					SharedEcon::hostPlayerNotice(_game, player, msg);
+					SharedEcon::hostPlayerNotice(_game, player, economyWarningText(funds, maintenance, projection));
 			}
 		}
 		else
@@ -6406,10 +6426,11 @@ void GeoscapeState::sharedBroadcastDogfights()
 	if (!coop || !(coop->isSharedCampaign() || coop->isSeparateCampaign()) || !coop->getServerOwner())
 		return;
 
-	// 1) df_open on a membership change (epoch++).
+	// 1) df_open on a membership change (epoch++), and whenever the set is due.
 	std::string sig = dfMembershipSignature(_dogfights, _dogfightsToBeStarted);
-	if (sig != _dfMembershipSig)
+	if (_dfSetUnsent || sig != _dfMembershipSig)
 	{
+		_dfSetUnsent = false;
 		_dfMembershipSig = sig;
 		++_dfEpoch;
 		Json::Value payload;
