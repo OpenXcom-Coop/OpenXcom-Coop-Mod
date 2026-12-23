@@ -5,6 +5,7 @@
 #include <SDL_net.h>
 #include <json/json.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -22,11 +23,17 @@ namespace
     static const char* kDiscoverType = "OPENXCOM_LAN_DISCOVER";
     static const char* kRoomType = "OPENXCOM_LAN_ROOM";
 
+    // An answer holds the host's whole list of mods. Earlier versions take no more than the short one, so a search says
+    // how much it takes. The long one is a little less than macOS sends in one datagram.
+    static const size_t kShortAnswer = 1000;
+    static const size_t kLongAnswer = 9000;
+
     std::mutex g_lanMutex;
     RendezvousClient::RoomInfo g_lanRoom;
     bool g_lanRoomValid = false;
     std::atomic<bool> g_lanStop(false);
     std::thread g_lanThread;
+    std::mutex g_lanThreadMutex; // g_lanThread is started and ended by the game's thread and by the one that has the room
 
     std::string compactJson(const Json::Value& v)
     {
@@ -45,13 +52,34 @@ namespace
         for (const Json::Value& field : msg)
             if (!field.isConvertibleTo(Json::stringValue))
                 return false;
-        for (const char* number : {"version", "udp_port", "players", "max_players"})
+        for (const char* number : {"version", "udp_port", "players", "max_players", "answer_size"})
             if (msg.isMember(number) && !msg[number].isUInt())
                 return false;
         for (const char* flag : {"password_required", "is_campaign"})
             if (msg.isMember(flag) && !msg[flag].isBool())
                 return false;
         return msg["version"].asUInt() == kLanProtocolVersion;
+    }
+
+    // False = the message is too long for the packet.
+    bool putLanMessage(UDPpacket* pkt, const std::string& payload)
+    {
+        if (payload.size() > static_cast<size_t>(pkt->maxlen))
+            return false;
+        pkt->len = static_cast<int>(payload.size());
+        std::memcpy(pkt->data, payload.data(), payload.size());
+        return true;
+    }
+
+    std::string discoverRequest(const std::string& gameVersion, const std::string& modHash)
+    {
+        Json::Value req;
+        req["type"] = kDiscoverType;
+        req["version"] = kLanProtocolVersion;
+        req["game_version"] = gameVersion;
+        req["mod_hash"] = modHash;
+        req["answer_size"] = Json::UInt(kLongAnswer);
+        return compactJson(req);
     }
 
     std::string ipToString(const IPaddress& a)
@@ -140,7 +168,7 @@ namespace
             return;
         }
 
-        UDPpacket* pkt = SDLNet_AllocPacket(1200);
+        UDPpacket* pkt = SDLNet_AllocPacket(static_cast<int>(kLongAnswer));
         if (!pkt)
         {
             SDLNet_UDP_Close(sock);
@@ -190,11 +218,13 @@ namespace
                 out["udp_port"] = Json::UInt(room.lanPort);
 
                 const std::string payload = compactJson(out);
-                if (payload.size() > 1000)
+                const size_t taken = std::max<size_t>(kShortAnswer, req.get("answer_size", 0).asUInt());
+                if (payload.size() > taken || !putLanMessage(pkt, payload))
+                {
+                    DebugLog(("LAN discovery: the answer is too long for the one who asks (" +
+                              std::to_string(payload.size()) + " bytes)\n").c_str());
                     continue;
-
-                pkt->len = static_cast<int>(payload.size());
-                std::memcpy(pkt->data, payload.data(), payload.size());
+                }
                 // Send the response directly to the requester. The requester
                 // reads the source IP from the packet and uses that as lanHost.
                 SDLNet_UDP_Send(sock, -1, pkt);
@@ -225,6 +255,7 @@ void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room)
         return;
     }
 
+    std::lock_guard<std::mutex> lock(g_lanThreadMutex);
     if (g_lanThread.joinable())
         return;
 
@@ -239,6 +270,7 @@ void stopLanDiscoveryHost()
         g_lanRoomValid = false;
     }
 
+    std::lock_guard<std::mutex> lock(g_lanThreadMutex);
     g_lanStop.store(true);
     if (g_lanThread.joinable())
         g_lanThread.join();
@@ -257,7 +289,7 @@ void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
     if (!sock)
         return;
 
-    UDPpacket* pkt = SDLNet_AllocPacket(1200);
+    UDPpacket* pkt = SDLNet_AllocPacket(static_cast<int>(kLongAnswer));
     if (!pkt)
     {
         SDLNet_UDP_Close(sock);
@@ -272,17 +304,9 @@ void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
         return;
     }
 
-    Json::Value req;
-    req["type"] = kDiscoverType;
-    req["version"] = kLanProtocolVersion;
-    req["game_version"] = gameVersion;
-    req["mod_hash"] = modHash;
-
-    const std::string payload = compactJson(req);
     pkt->address = broadcast;
-    pkt->len = static_cast<int>(payload.size());
-    std::memcpy(pkt->data, payload.data(), payload.size());
-    SDLNet_UDP_Send(sock, -1, pkt);
+    if (putLanMessage(pkt, discoverRequest(gameVersion, modHash)))
+        SDLNet_UDP_Send(sock, -1, pkt);
 
     const uint64_t start = static_cast<uint64_t>(SDL_GetTicks());
     while (static_cast<uint64_t>(SDL_GetTicks()) - start < timeoutMs)
@@ -325,7 +349,7 @@ bool findLanRoomByAddress(const std::string& hostLanIp,
     if (!sock)
         return false;
 
-    UDPpacket* pkt = SDLNet_AllocPacket(1200);
+    UDPpacket* pkt = SDLNet_AllocPacket(static_cast<int>(kLongAnswer));
     if (!pkt)
     {
         SDLNet_UDP_Close(sock);
@@ -340,17 +364,7 @@ bool findLanRoomByAddress(const std::string& hostLanIp,
         return false;
     }
 
-    Json::Value req;
-    req["type"] = kDiscoverType;
-    req["version"] = kLanProtocolVersion;
-    req["game_version"] = gameVersion;
-    req["mod_hash"] = modHash;
-
-    const std::string payload = compactJson(req);
-    pkt->address = target;
-    pkt->len = static_cast<int>(payload.size());
-    std::memcpy(pkt->data, payload.data(), payload.size());
-
+    const std::string payload = discoverRequest(gameVersion, modHash);
     const uint64_t start = static_cast<uint64_t>(SDL_GetTicks());
     uint64_t lastSend = 0;
 
@@ -359,7 +373,10 @@ bool findLanRoomByAddress(const std::string& hostLanIp,
         const uint64_t now = static_cast<uint64_t>(SDL_GetTicks());
         if (lastSend == 0 || now - lastSend >= 100)
         {
-            SDLNet_UDP_Send(sock, -1, pkt);
+            // every time, because the packet holds what came in since
+            pkt->address = target;
+            if (putLanMessage(pkt, payload))
+                SDLNet_UDP_Send(sock, -1, pkt);
             lastSend = now;
         }
 

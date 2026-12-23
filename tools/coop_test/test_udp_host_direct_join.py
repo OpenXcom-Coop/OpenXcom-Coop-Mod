@@ -6,11 +6,17 @@ host window (HOST > PRIVATE (UDP) or HOST > PUBLIC (UDP)) on a port of its own a
 the server browser, presses Direct Connect, types 127.0.0.1 and that port, picks NETWORK: UDP and presses JOIN.
 
   <visibility>_port  the host lobby's details line ends with "on port <the port typed in the host window>"
-  <visibility>_join  the joiner reaches the lobby, and the stub refuses no request on the way
+  <visibility>_join  the joiner reaches the lobby, and the stub refuses no request on the way. A search as earlier
+                     versions send it gets the host's room and mod list
   silent_partner     a PUBLIC room that a partner joins on the server (the stub pairs the two) but whose game never
                      reaches the host: within RELIST_WAIT_S the host opens a new room, and the joiner's Direct Connect
                      then reaches the lobby. Before the fix the host waited on the used room forever, and every later
                      join was refused with "room locked".
+  long_mod_list      both games report the same long list of mods: the PRIVATE room is in the joiner's server browser, and
+                     Direct Connect reaches the lobby
+  long_list_differs  the lists are as long as a room service takes and differ in the version of one mod: the joiner gets
+                     the incompatible-mods screen, which names that mod
+                     In both, a search by a game of a version that takes short answers only gets none, as before.
   password           a PRIVATE room with a password, joined by address and through a server the player added: the player is
                      asked for the password before any message, and gets in with it. A wrong one is told
   nobody_there       no game at the address: the player reads that, and is not asked for a password
@@ -24,6 +30,7 @@ Two games. ONE run; exit 0 only all PASS, else 2."""
 
 import json
 import os
+import socket
 import sys
 import time
 
@@ -31,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from rendezvous_stub import RendezvousStub
+from test_join_checks_udp import listed
 from test_tcp_host_safety import both_in, coop, lobby_as_before, seen_dialogs
 import join_checks as jc
 import session
@@ -129,8 +137,71 @@ def visibility_rows(label, visibility, host, client, stub):
     e0 = len(stub.events("ERROR"))
     room, typed, _ = host_lobby(host, stub, visibility, port)
     fails = port_row("%s_port" % label, host, typed)
-    fails += join_row("%s_join" % label, client, stub, port, room, e0)
+    old = old_search() or {}
+    row_fails = [] if old.get("room_id") == room and old.get("mod_hash", "").startswith("xcom1:") else [
+        "an earlier version's search gets %s" % old]
+    fails += join_row("%s_join" % label, client, stub, port, room, e0, extra={"oldSearch": old}, fails=row_fails)
     return fails
+
+
+def mods_of(length):
+    """A mod list of about `length` characters, as the games send it ("id:version;" for every mod)."""
+    return [["xcom1", ""]] + [["Test_Mod_With_A_Long_Name_%03d" % i, "1.0"] for i in range(length // 34)]
+
+
+def old_search():
+    """The answer to a search as earlier versions send it, or None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
+        asker.settimeout(1.0)
+        asker.sendto(json.dumps({"type": "OPENXCOM_LAN_DISCOVER", "version": 2, "game_version": "", "mod_hash": ""}).encode(),
+                     ("127.0.0.1", 39002))
+        try:
+            return json.loads(asker.recv(1200))
+        except OSError:
+            return None
+
+
+def long_mod_list_row(host, client, stub):
+    jc.to_menu(host, client)
+    mods = mods_of(1200)
+    for gc in (host, client):
+        jc.identity(gc, mods=mods)
+    port = str(next(PORTS))
+    room, _, _ = host_lobby(host, stub, 1, port)
+    skirmish_client_at_browser(client)
+    row = listed(client, room, 6.0)
+    extra = {"modListLength": sum(len(m[0]) + len(m[1]) + 2 for m in mods), "inBrowser": bool(row), "oldSearch": old_search()}
+    fails = [] if row else ["the room is not in the joiner's server browser"]
+    if extra["oldSearch"]:
+        fails.append("an earlier version gets an answer that it does not take: %s" % extra["oldSearch"])
+    jc.to_menu(client)
+    jc.identity(client, mods=mods)
+    return join_row("long_mod_list", client, stub, port, room, len(stub.events("ERROR")), extra=extra, fails=fails)
+
+
+def long_list_differs_row(host, client, stub):
+    jc.to_menu(host, client)
+    mods = mods_of(8000)
+    jc.identity(host, mods=mods)
+    other = [list(m) for m in mods]
+    other[-1][1] = "2.0"
+    jc.identity(client, mods=other)
+    port = str(next(PORTS))
+    host_lobby(host, stub, 1, port)
+    outcome, seen, last, dialog = direct_join(client, port)
+    info = client.cmd({"cmd": "mod_check_info"})
+    shown = {r.get("name"): r.get("status") for r in info.get("rows") or []}
+    different = {k: v for k, v in shown.items() if v != jc.ENABLED}
+    rec = {"modListLength": sum(len(m[0]) + len(m[1]) + 2 for m in mods), "outcome": outcome, "last": last, "dialog": dialog,
+           "modsShown": len(shown), "different": different, "buildLine": info.get("buildLine")}
+    jc.evidence("long_list_differs", rec)
+    f = []
+    if outcome != "ModCheckMenu":
+        f.append("no incompatible-mods screen: outcome %s, dialog %s, stack %s" % (outcome, dialog, last))
+    elif len(shown) != len(mods) or different != {mods[-1][0]: "Different version (host 1.0)."}:
+        f.append("the screen shows %d of %d mods, and as different %s" % (len(shown), len(mods), different))
+    print("%s long_list_differs%s" % ("PASS" if not f else "FAIL", "" if not f else ": " + "; ".join(f)), flush=True)
+    return f
 
 
 def silent_partner_row(host, client, stub):
@@ -275,6 +346,8 @@ def main():
         fails += visibility_rows("private", 1, host, client, stub)
         fails += visibility_rows("public", 2, host, client, stub)
         fails += silent_partner_row(host, client, stub)
+        fails += long_mod_list_row(host, client, stub)
+        fails += long_list_differs_row(host, client, stub)
         fails += password_row(host, client, stub)
         fails += nobody_there_row(host, client)
         fails += cancelled_search_row(host, client, stub)

@@ -6,7 +6,9 @@ browser, and the two games are connected by libjuice over the local addresses th
   direct_battle       both reach the same battle and play a full turn with equal state; the host reported the direct
                       connection once and closed the room; prints how long the join took
   host_keeps_battle   the client leaves the battle: the host keeps it paused and opens a new room
-  client2_rejoins     a new client joins that room, RESUME, equal state (both rows as in test_udp_rejoin.py)
+  server_outage       the service is away for longer than a host in the lobby waits for it (shortened here): the host
+                      keeps the paused battle and opens the room again once the service is back
+  client2_rejoins     a new client joins that room, RESUME, equal state (these three rows as in test_udp_rejoin.py)
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -94,7 +96,7 @@ def main():
             gc.spawn()
             gc.connect()
         for name, fn in (("direct_battle", row_direct_battle), ("host_keeps_battle", UR.row_host_keeps_battle),
-                         ("client2_rejoins", UR.row_client2_rejoins)):
+                         ("server_outage", UR.row_server_outage), ("client2_rejoins", UR.row_client2_rejoins)):
             if results and not ctx.get("booted"):
                 results[name] = ["no battle"]
                 continue

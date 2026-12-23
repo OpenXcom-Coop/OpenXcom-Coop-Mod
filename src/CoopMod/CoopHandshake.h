@@ -440,6 +440,9 @@ bool consumeFreshStartLostUdp();
 /// connectionTCP::disconnectTCP() and the UDP twin (handleUdpRemotePeerLost()) read it before their reset.
 bool coopHostRejoinPending();
 
+/// coop: true on the host while a battle's part 2 waits for the partner, who was lost before it started.
+bool coopStageWaitsForPeer();
+
 /// coop: the rejoiner was lost during that rejoin - the pause is restored (phase Active, the offer dropped).
 void coopRestorePauseAfterLostRejoin();
 

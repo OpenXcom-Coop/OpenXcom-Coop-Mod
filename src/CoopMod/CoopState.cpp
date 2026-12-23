@@ -728,7 +728,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
-		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		const bool hasHeading = reason.find("\n\n") != std::string::npos;
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : hasHeading ? reason : "Could not start hosting.\n\n" + reason);
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
 	}

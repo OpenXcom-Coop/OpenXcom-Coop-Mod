@@ -32344,6 +32344,11 @@ bool coopHostRejoinPending()
 		&& g_pendingHost.prepared && g_pendingHost.resumed && !g_pendingHost.fromDisk;
 }
 
+bool coopStageWaitsForPeer()
+{
+	return g_coopStageParked != 0;
+}
+
 // coop: the rejoiner was lost during its rejoin - back to the pause the rejoin started from: phase Active,
 // peerAbsent left set, the offer dropped, so the next rejoin is offered the same battle (offerRejoinBattle()'s guard).
 // No log line here: the UDP monitor thread calls it too; connectionTCP::disconnectTCP() logs the TCP case.
