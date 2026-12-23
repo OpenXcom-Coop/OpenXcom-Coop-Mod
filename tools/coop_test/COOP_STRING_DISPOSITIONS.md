@@ -171,6 +171,7 @@ allowed as long as its row says so.
 | STR_COOP_MISSION_OWNER | WIRED | - | Separate campaign: the "Owner: <name>" line on the UFO, mission and alien base detection windows (`UfoDetectedState`, `MissionDetectedState`, `AlienBaseState`). |
 | STR_COOP_SHARED | WIRED | - | Separate campaign: the owner name shown by STR_COOP_MISSION_OWNER for a target both players share. |
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
+| STR_COOP_NOT_YOUR_CRAFT | WIRED | - | Separate campaign: the notice a visitor gets for a click that would change the partner's craft (`SeparateEcon::refuseForeignCraftChange`; craft screen, pilots, item arrows, craft templates). |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |

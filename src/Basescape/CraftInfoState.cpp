@@ -47,6 +47,7 @@
 #include "CraftPilotsState.h"
 #include "../Ufopaedia/Ufopaedia.h"
 #include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
 {
@@ -607,6 +608,7 @@ void CraftInfoState::btnWClick(Action * act)
 	{
 		if (act->getSender() == _btnW[i])
 		{
+			if (SeparateEcon::refuseForeignCraftChange(_game, _base)) return; // coop
 			_game->pushState(new CraftWeaponsState(_base, _craftId, i));
 			return;
 		}
@@ -626,6 +628,8 @@ void CraftInfoState::btnWIconClick(Action *action)
 			CraftWeapon *w1 = _craft->getWeapons()->at(i);
 			if (w1)
 			{
+				if (SeparateEcon::refuseForeignCraftChange(_game, _base)) return; // coop
+
 				// Toggle the weapon status
 				w1->setDisabled(!w1->isDisabled());
 				SharedEcon::submitCraftWeaponDisabled(_game, _craft, i); // coop: the host applies it to the shared world
@@ -676,12 +680,14 @@ void CraftInfoState::btnCraftIconClick(Action *action)
 {
 	if (_craft->getRules()->getMaxSkinIndex() > 0)
 	{
+		if (SeparateEcon::refuseForeignCraftChange(_game, _base)) return; // coop
 		int newIndex = _craft->getSkinIndex() + 1;
 		if (newIndex > _craft->getRules()->getMaxSkinIndex())
 		{
 			newIndex = 0;
 		}
 		_craft->setSkinIndex(newIndex);
+		SharedEcon::submitCraftSkin(_game, _craft); // coop: the skin to the other machine
 
 		_txtSkin->setText(tr("STR_CRAFT_SKIN_ID").arg(_craft->getSkinIndex()));
 
@@ -737,6 +743,11 @@ void CraftInfoState::edtCraftChange(Action *action)
 	// coop
 	if (_base->_isForeignBase == true)
 	{
+		const std::string name = _craft->getName(_game->getLanguage());
+		if (_edtCraft->getText() == name) return;
+		_edtCraft->setText(name);
+		_edtCraft->setFocus(false);
+		SeparateEcon::refuseForeignCraftChange(_game, _base);
 		return;
 	}
 
@@ -748,6 +759,7 @@ void CraftInfoState::edtCraftChange(Action *action)
 	{
 		_craft->setName(_edtCraft->getText());
 	}
+	SharedEcon::submitCraftName(_game, _craft); // coop: the name to the other machine
 	if (action->getDetails()->key.keysym.sym == SDLK_RETURN ||
 		action->getDetails()->key.keysym.sym == SDLK_KP_ENTER)
 	{
