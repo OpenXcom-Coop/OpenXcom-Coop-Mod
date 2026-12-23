@@ -320,6 +320,8 @@ finally:
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
+| `test_separate_owner_screens.py` | the production, research and prisoner overviews, the soldier window, the first containment check after a load and INTERCEPT in the UFO tracker lead each player to its own bases and missions only |
+| `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 
 The 40K/ROSIGMA tests and `test_separate_campaign_parallel_resume_selection.py` (needs a SAVE argument) are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods or save they exit non-zero with a "needs ... at <path>" message.
 
@@ -532,6 +534,11 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   game mode - both XCOM = PVE (1), client Alien = PVP (2), host Alien = PVP2 (3),
   both Alien = PVE2 (4); the reply carries the resulting `gamemode`, and which
   row holds which player is not fixed, so check it rather than assuming).
+  `lobby_row_click` is a real click on the row of player `name`: `left` changes the
+  side, `right` asks "Kick this player?".
+- Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
+  sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
+  (`Stranger`) and a server that answers with garbage (`Answerer`).
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`

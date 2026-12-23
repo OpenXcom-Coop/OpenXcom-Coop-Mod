@@ -46,6 +46,7 @@ private:
 	void lstManufactureClickMiddle(Action * action);
 	void lstManufactureMousePress(Action *action);
 public:
+	Base *harnessBase() const { return _base; } // coop: the base this screen works on, read by a test
 	/// Creates the Manufacture state.
 	ManufactureState(Base *base);
 	/// Cleans up the Manufacture state.

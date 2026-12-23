@@ -1593,12 +1593,29 @@ void manStartApply(Game* game, Json::Value& payload, Base* base, int seat)
 	// the first unit's required items + consume one matching required craft each.
 	for (const auto& i : rule->getRequiredItems())
 		base->getStorageItems()->removeItem(i.first, i.second);
-	for (const auto& i : rule->getRequiredCrafts())
+	// The host picks the craft (one at home, as the check counts them) and names it in the
+	// payload, so that a replica whose craft states lag behind removes the same one.
+	if (!payload.isMember("usedCrafts"))
 	{
-		for (auto* c : *base->getCrafts())
+		Json::Value used(Json::arrayValue);
+		for (const auto& i : rule->getRequiredCrafts())
 		{
-			if (c->getRules() == i.first) { base->removeCraft(c, true); delete c; break; }
+			for (auto* c : *base->getCrafts())
+			{
+				if (c->getRules() != i.first || c->getStatus() == "STR_OUT") continue;
+				Json::Value craft;
+				craft["type"] = c->getRules()->getType();
+				craft["id"] = c->getId();
+				used.append(craft);
+				break;
+			}
 		}
+		payload["usedCrafts"] = used;
+	}
+	for (const auto& used : payload["usedCrafts"])
+	{
+		Craft* c = findCraft(base, used.get("id", -1).asInt(), used.get("type", "").asString());
+		if (c) { base->removeCraft(c, true); delete c; }
 	}
 }
 
@@ -1842,15 +1859,17 @@ bool facDismantleValidate(Game* game, const Json::Value& payload, Base* base, in
 		if (f->getX() == x && f->getY() == y) { fac = f; break; }
 	if (!fac) { failReason = "facility not found"; return false; }
 
+	// Re-run the vanilla dismantle-ability guards (BasescapeState checked them before
+	// opening the dialog; re-check on the host in case the world changed).
+	if (fac->inUse()) { failReason = "STR_FACILITY_IN_USE"; return false; }
 	if (fac->getRules()->isLift())
 	{
+		// The access lift goes last: another facility may have been ordered since the question opened.
+		if (base->getFacilities()->size() > 1) { failReason = "STR_CANNOT_DISMANTLE_FACILITY"; return false; }
 		// dismantling the access lift removes the whole base; no refund (vanilla).
 		cost = 0;
 		return true;
 	}
-	// Re-run the vanilla dismantle-ability guards (BasescapeState checked them before
-	// opening the dialog; re-check on the host in case the world changed).
-	if (fac->inUse()) { failReason = "STR_FACILITY_IN_USE"; return false; }
 	if (!base->getDisconnectedFacilities(fac).empty() && fac->getRules()->getLeavesBehindOnSell().empty())
 		{ failReason = "STR_CANNOT_DISMANTLE_FACILITY"; return false; }
 	if (fac->getBuildTime() > 0 && fac->getIfHadPreviousFacility())
@@ -2558,7 +2577,7 @@ Target* resolveOrderTarget(Game* game, const Json::Value& p)
 // "ufo"|"site"|"abase"|"xbase"|"xcraft"|"point", targetId | tBaseId(+tCraftId,
 // tCraftType), lon, lat }. baseId = the craft's home-base index. The two cmds
 // share semantics (set destination); the distinct names keep intent readable.
-bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
+bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                         int64_t& cost, std::string& failReason)
 {
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -2572,8 +2591,16 @@ bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int 
 	// vanilla crew gate (ConfirmDestinationState::btnOkClick).
 	if (!craft->arePilotsOnboard(game->getMod())) { failReason = "STR_PILOT_MISSING"; return false; }
 	std::string tt = payload.get("targetType", "").asString();
-	if (tt != "point" && !resolveOrderTarget(game, payload))
+	const Target* target = tt == "point" ? nullptr : resolveOrderTarget(game, payload);
+	if (tt != "point" && !target)
 		{ failReason = "target not found"; return false; }
+	// Separate with different factions: the mission belongs to one player, whichever screen the order came from.
+	if (!SeparateEcon::ownsMissionTarget(game, target, seat))
+	{
+		failReason = game->getLanguage()->getString("STR_COOP_MISSION_BELONGS_TO_PLAYER")
+			.arg(SeparateEcon::missionTargetOwner(target));
+		return false;
+	}
 	cost = 0;
 	return true;
 }
@@ -4160,7 +4187,7 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "CraftErrorState")
 	{
-		// flag = a base-scoped error (rearm): Separate shows it to the base owner only.
+		// flag = a base-scoped notice (rearm, refuel, craft ready): Separate shows it to the base owner only.
 		if (payload.get("flag", false).asBool() && !SeparateEcon::showBaseNotification(game, base))
 			return;
 		// player = a notice for one player (hostPlayerNotice: the month-end
@@ -4173,7 +4200,8 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	else if (cls == "DogfightErrorState")
 	{
 		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
-		if (c) gs->popup(new DogfightErrorState(c, msg));
+		// Separate: only the craft owner gets the notice.
+		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new DogfightErrorState(c, msg));
 	}
 	else if (cls == "LowFuelState")
 	{
@@ -4219,8 +4247,9 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 	else if (cls == "ContainmentExceeded")
 	{
-		// From a host who plays the aliens, in the first hour after a load: the
-		// prison type in ids is over its limit at this player's base.
+		// In the first hour after a load, from a host who plays the aliens or
+		// does not own the base: the prison type in ids is over its limit at
+		// this player's base.
 		const Json::Value& ids = payload["ids"];
 		if (!base || ids.empty() || !SeparateEcon::showBaseNotification(game, base))
 			return;

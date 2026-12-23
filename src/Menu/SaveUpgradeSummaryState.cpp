@@ -85,16 +85,12 @@ SaveUpgradeSummaryState::SaveUpgradeSummaryState(OptionsOrigin origin, const std
 	// Rejoin + dead-client-file notes. The upgraded filename and "original unchanged"
 	// line are in the report list above (built by the runner).
 	std::ostringstream notes;
-	if (_inputs.skipClient || _inputs.clientName.empty())
-	{
-		notes << tr("STR_SAVE_UPGRADE_REJOIN_FRESH");
-	}
-	else
-	{
-		notes << tr("STR_SAVE_UPGRADE_REJOIN").arg(_inputs.clientName);
-		if (!_inputs.clientSaveFileName.empty())
-			notes << "\n" << tr("STR_SAVE_UPGRADE_CLIENT_FILE_NOTE");
-	}
+	if (_inputs.skipClient)
+		notes << tr("STR_SAVE_UPGRADE_REJOIN_FRESH") << "\n";
+	// The name the upgraded save holds: typed for a separate file, else from the old save.
+	notes << tr("STR_SAVE_UPGRADE_REJOIN").arg(_result.clientName);
+	if (!_inputs.clientSaveFileName.empty())
+		notes << "\n" << tr("STR_SAVE_UPGRADE_CLIENT_FILE_NOTE");
 	_txtNotes->setWordWrap(true);
 	_txtNotes->setText(notes.str());
 

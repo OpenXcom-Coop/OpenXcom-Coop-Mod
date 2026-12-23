@@ -28,6 +28,7 @@
 #include "../Savegame/Base.h"
 #include "AllocatePsiTrainingState.h"
 #include "../Engine/Options.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -64,7 +65,7 @@ PsiTrainingState::PsiTrainingState()
 	int buttons = 0;
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
-		if (xbase->getAvailablePsiLabs())
+		if (xbase->getAvailablePsiLabs() && SeparateEcon::trainsAtBase(_game, xbase)) // coop
 		{
 			TextButton *btnBase = new TextButton(160, 14, 80, 40 + 16 * buttons);
 			btnBase->onMouseClick((ActionHandler)&PsiTrainingState::btnBaseXClick);

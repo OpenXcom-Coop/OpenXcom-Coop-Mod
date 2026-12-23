@@ -35,6 +35,9 @@
 #include "../Interface/FpsCounter.h"
 #include "../Mod/Mod.h"
 #include "../Savegame/SavedGame.h"
+#include "../Savegame/Base.h"
+#include "../Savegame/BaseFacility.h"
+#include "../Savegame/Craft.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "Action.h"
 #include "Exception.h"
@@ -814,6 +817,50 @@ bool State::coopBasesGone(const std::vector<Base*> &bases)
 	return false;
 }
 
+/**
+ * coop: in a co-op world, is the craft with this type and number gone from @a base (sold, sent away or used up by the
+ * other player)? A craft that is still there may have moved in the list: @a index follows it.
+ */
+bool State::coopCraftGone(const Base *base, const std::pair<std::string, int> &id, size_t &index)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (!base || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	const auto &crafts = *base->getCrafts();
+	for (size_t i = 0; i < crafts.size(); ++i)
+	{
+		if (crafts[i]->getUniqueId() == id)
+		{
+			index = i;
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * coop: in a co-op world, is @a facility gone from @a base? The pointer is compared first, so a freed facility may be
+ * passed; the rule tells a new facility that got the memory of the old one.
+ */
+bool State::coopFacilityGone(Base *base, const BaseFacility *facility, const RuleBaseFacility *rule)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (!base || !facility || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	for (const BaseFacility *live : *base->getFacilities())
+	{
+		if (live == facility)
+		{
+			return live->getRules() != rule;
+		}
+	}
+	return true;
+}
+
 /// coop: the default close of a screen whose base is gone - a plain pop, as the eleven SHARED base screens do.
 void State::coopCloseGoneBase()
 {
@@ -832,7 +879,7 @@ void Game::coopCloseGoneBaseHolders()
 	{
 		State *top = _states.back();
 		const size_t before = _states.size();
-		Log(LOG_INFO) << "[coop] removed base: closed " << typeid(*top).name() << " - the base it shows is gone";
+		Log(LOG_INFO) << "[coop] removed base: closed " << typeid(*top).name() << " - the base it shows is gone, or the object of the base";
 		top->coopCloseGoneBase();
 		if (_states.size() >= before)
 		{

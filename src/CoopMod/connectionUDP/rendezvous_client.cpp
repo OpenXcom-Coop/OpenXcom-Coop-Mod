@@ -1,5 +1,6 @@
 #include "rendezvous_client.h"
 #include "room_service_client.h"
+#include "../CoopJson.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -56,14 +57,6 @@ std::string compactJson(const Json::Value& v)
 	Json::StreamWriterBuilder wb;
 	wb["indentation"] = "";
 	return Json::writeString(wb, v);
-}
-
-bool parseJson(const std::string& s, Json::Value& v)
-{
-	Json::CharReaderBuilder rb;
-	std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-	std::string errs;
-	return reader->parse(s.data(), s.data() + s.size(), &v, &errs);
 }
 
 std::string b64(const unsigned char* data, size_t n)
@@ -175,24 +168,24 @@ bool decryptAndVerifyServerMessage(const std::string& outerJson,
 								   Json::Value& inner)
 {
 	Json::Value outer;
-	if (!parseJson(outerJson, outer))
+	if (!coopReadObject(outerJson, outer))
 		return false;
-	if (outer.get("type", "").asString() != "SERVER_MSG")
+	if (outer["type"] != "SERVER_MSG" || !outer["sealed"].isString())
 		return false;
 
 	std::vector<unsigned char> sealed;
-	if (!unb64(outer.get("sealed", "").asString(), sealed))
+	if (!unb64(outer["sealed"].asString(), sealed))
 		return false;
 
 	std::string plain;
 	if (!openSealed(std::string(reinterpret_cast<char*>(sealed.data()), sealed.size()),
 					clientPk, clientSk, plain))
 		return false;
-	if (!parseJson(plain, inner))
+	if (!coopReadObject(plain, inner) || !inner["server_sig"].isString())
 		return false;
 
 	std::vector<unsigned char> sig;
-	if (!unb64(inner.get("server_sig", "").asString(), sig, crypto_sign_BYTES))
+	if (!unb64(inner["server_sig"].asString(), sig, crypto_sign_BYTES))
 		return false;
 	inner.removeMember("server_sig");
 	const std::string signedPayload = compactJson(inner);

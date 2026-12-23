@@ -12,6 +12,11 @@ HOST = the same walk-emit path via `coopInterceptWalkConfirm`, immediately
 before `moveUpDown`'s own `statePushBack(new UnitWalkBState(...))` - so a
 HOST-origin level change streams to the client exactly like any other walk.
 
+A second HOST leg kneels the host's unit in view of an alien that fires at it
+the moment it stands up, then presses UP: when all of it is over, nothing is
+left open on the host (`busyOwnerSeat` -1, every reaction context closed) and
+the client's next order runs. The kneel button in the same place is the control.
+
 FIXTURE: each leg needs its own flying suit, because a seat cannot command
 the other seat's unit (`coopRefuseIfNotMayCommand` refuses it). TWO flying suits
 (`STR_FLYING_SUIT_UC` - the armors.rul `type:` key, not the store item)
@@ -53,11 +58,18 @@ from harness import GameClient, make_user_dir  # noqa: F401 (parity w/ sibling r
 import session
 from session import battle_state, event_state, assert_hash_clean, pin_ai_neutral, action_events
 import repro_ghost_stepper as gs
+from test_delta_core import both
+from test_seat_pacing import tab_select
 
 ARMOR = "STR_FLYING_SUIT_UC"
 SEAT_COUNT = 2
+SEED_MAP = 1                 # the same map, aliens and items on every boot
+REACT_SEED = 1               # host set_seed right before the press: the alien's reaction shot flies (asserted)
+REACT_DX = 4                 # the alien stands this many roof tiles east of the host's unit, facing it
+HEALTH_RAISED = 500          # the reaction shot does not put the unit out
 COOP_SEAT_0 = 0
 COOP_SEAT_1 = 1
+SDLK_K = 107                 # the kneel key
 
 
 def resolve_up_down_nth(gc):
@@ -133,6 +145,87 @@ def client_press_and_settle(host, client, nth, prev_action_id):
     session.settle_reveal(host, client)
 
 
+def reaction_leg(host, client, unit, client_unit, alien, tile, up_nth):
+    """The host's kneeling `unit` stands up in view of `alien`, which fires. `up_nth` None: with the kneel key (the
+    control). Else with the UP button, and the unit rises one level as well."""
+    what = "REACTION leg UP" if up_nth is not None else "REACTION leg kneel key (control)"
+    both(host, client, {"cmd": "battle_action", "action": "set_stat", "unit": alien, "stat": "reactions", "value": 0},
+         ("tu",))
+    both(host, client, {"cmd": "battle_give", "unit": alien, "item": "STR_PLASMA_PISTOL",
+                        "ammo": "STR_PLASMA_PISTOL_CLIP", "clear_hands": True}, ("weaponId", "ammoId"))
+    here = unit_snapshot(host, unit)[:3]
+    if here != tuple(tile):
+        both(host, client, {"cmd": "battle_teleport_unit", "unit": unit, "x": tile[0], "y": tile[1], "z": tile[2],
+                            "dir": 2}, ("to", "dir"))
+    a_tile = (tile[0] + REACT_DX, tile[1], tile[2])
+    if unit_snapshot(host, alien)[:3] != a_tile:
+        both(host, client, {"cmd": "battle_teleport_unit", "unit": alien, "x": a_tile[0], "y": a_tile[1],
+                            "z": a_tile[2], "dir": 6}, ("to", "dir"))
+    both(host, client, {"cmd": "battle_set_unit_state", "unit": unit, "health": HEALTH_RAISED, "stun": 0, "tu": 255},
+         ("health", "stun", "tu"))
+    assert tab_select(host, unit), f"{what}: TAB never selected {unit} on the host"
+    if not unit_kneeled(host, unit):
+        host.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_K})
+        client.wait_for(f"{what}: unit {unit} kneels on both",
+                        lambda: (unit_kneeled(host, unit) and unit_kneeled(client, unit)) or None, timeout=10)
+        session.wait_host_idle(host, client, timeout=20)
+    both(host, client, {"cmd": "battle_set_unit_state", "unit": unit, "health": HEALTH_RAISED, "stun": 0, "tu": 255},
+         ("health", "stun", "tu"))
+    both(host, client, {"cmd": "battle_action", "action": "set_stat", "unit": alien, "stat": "reactions",
+                        "value": 100}, ("tu",))
+    both(host, client, {"cmd": "battle_action", "action": "set_stat", "unit": alien, "stat": "tu", "value": 54,
+                        "refill": True}, ("tu",))
+    before = unit_snapshot(host, unit)
+    prev_walk, seq0 = session.walk_action_id(host), event_state(host).get("lastSeqEmitted") or 0
+    opened0 = (event_state(host).get("contextsOpened") or {}).get("reaction") or 0
+    host.ok({"cmd": "set_seed", "seed": REACT_SEED})
+    if up_nth is None:
+        host.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_K})
+    else:
+        r = host.cmd({"cmd": "click_widget", "nth": up_nth})
+        assert r.get("ok"), f"{what}: click_widget UP failed: {r}"
+    host.wait_for(f"{what}: the unit stands and the battle is quiet",
+                  lambda: (not unit_kneeled(host, unit) and not battle_state(host).get("isBusy")
+                           and battle_state(host).get("pendingStates") == 0) or None, timeout=30)
+    client.wait_for(f"{what}: the client applied all of it",
+                    lambda: event_state(client).get("lastSeqApplied") == event_state(host).get("lastSeqEmitted")
+                    or None, timeout=15)
+    es = event_state(host)
+    evs = [(e.get("kind"), e.get("actionId")) for e in session.event_log(host) if (e.get("seq") or 0) > seq0]
+    opened = ((es.get("contextsOpened") or {}).get("reaction") or 0) - opened0
+    owner = es.get("busyOwnerSeat")
+    print(f"[{what}] before={before} after={unit_snapshot(host, unit)} reaction contexts opened +{opened} "
+          f"busyOwnerSeat={owner} evs={evs} lastWalk={es.get('lastWalk')}")
+    assert opened >= 1 and "shot" in [k for k, _ in evs], (
+        f"{what}: precondition - the alien must fire at the stand-up (reaction contexts +{opened}, evs {evs})")
+    d0 = next(u for u in battle_state(host)["units"] if u["id"] == client_unit)["direction"]
+    want = (d0 + 1) % 8
+    session.send_turn(client, client_unit, want)
+
+    def turned():
+        return [next(u for u in battle_state(gc)["units"] if u["id"] == client_unit)["direction"]
+                for gc in (host, client)]
+    ran = True
+    try:
+        client.wait_for(f"{what}: the client's turn order ran on both", lambda: turned() == [want, want] or None,
+                        timeout=10)
+    except Exception:
+        ran = False
+    pending = battle_state(client).get("coopPendingIntent")
+    assert owner == -1 and ran, (
+        f"{what}: with the battle quiet the host's busyOwnerSeat is {owner} (want -1) and the client's turn order "
+        f"{'ran' if ran else 'did not run'} (facing host/client {turned()}, want {want}; pending {pending})")
+    if up_nth is not None:
+        after = [unit_snapshot(gc, unit)[:3] for gc in (host, client)]
+        assert after == [(before[0], before[1], before[2] + 1)] * 2, (
+            f"{what}: the unit is on {after} (want one level up from {before[:3]} on both)")
+        assert_walk_streamed(host, client, prev_walk, what)
+    session.wait_host_idle(host, client, timeout=20)
+    session.settle_reveal(host, client)
+    assert_hash_clean(host, client, full=True, what=what)
+    print(f"[{what}] PASS: the reaction is over, the client's order ran, all buckets EQUAL")
+
+
 def run():
     seed_state = {}
 
@@ -148,6 +241,7 @@ def run():
         expose its own `seated` dict)."""
         gs_resp = h.cmd({"cmd": "get_soldiers"})
         assert gs_resp.get("ok"), f"get_soldiers failed: {gs_resp}"
+        h.ok({"cmd": "set_seed", "seed": SEED_MAP})
         seat1_ids = sorted(
             s["id"] for b in gs_resp.get("bases", []) for s in b.get("soldiers", [])
             if s.get("coop") == COOP_SEAT_1)
@@ -380,6 +474,13 @@ def run():
         assert_hash_clean(host, client, full=True, what="HOST leg after the down press")
         print(f"[HOST leg DOWN] PASS: z {after_up_host[2]} -> {after_down_host[2]} "
               f"(back to {before_host[2]}), all buckets EQUAL")
+
+        # ================= HOST LEG, KNEELING, UNDER REACTION FIRE =================
+        aliens = sorted(u["id"] for u in battle_state(host)["units"]
+                        if u.get("faction") == session.FACTION_HOSTILE and not u.get("isOut"))
+        assert aliens, "no live alien for the reaction leg"
+        reaction_leg(host, client, host_leg_id, client_leg_id, aliens[0], host_tile, None)
+        reaction_leg(host, client, host_leg_id, client_leg_id, aliens[0], host_tile, up_nth_h)
 
         print("PASS: test_level_change_gate")
     finally:

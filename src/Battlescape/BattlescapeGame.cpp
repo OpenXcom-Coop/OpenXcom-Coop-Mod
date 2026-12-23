@@ -540,7 +540,9 @@ void BattlescapeGame::handleAI(BattleUnit *unit)
 bool BattlescapeGame::kneel(BattleUnit *bu)
 {
 	int tu = bu->getKneelChangeCost();
-	if (bu->getArmor()->allowsKneeling(bu->getType() == "SOLDIER") && !bu->isFloating() && ((!bu->isKneeled() && _save->getKneelReserved()) || checkReservedTU(bu, tu, 0)))
+	// coop: ONE guarded coop call REPLACING `checkReservedTU(bu, tu, 0)`: the vanilla predicate, except that the co-op
+	// host does not apply its own reserve to a client's order (see CoopArbiter.h).
+	if (bu->getArmor()->allowsKneeling(bu->getType() == "SOLDIER") && !bu->isFloating() && ((!bu->isKneeled() && _save->getKneelReserved()) || !coopOrderReserveRefuses(this, bu, tu)))
 	{
 		BattleAction kneel;
 		kneel.type = BA_KNEEL;
@@ -1477,6 +1479,10 @@ void BattlescapeGame::popState()
 		// an empty selection (a PvP host off its own side) never cancels its front state. coopRemoteOrderRunning() is false in SP.
 		if (_states.empty() || !_states.front() || !coopRemoteOrderRunning())
 			cancelCurrentAction();
+		// coop: in co-op the soldier can go down by the partner's order while this player aims with it. The cancel above
+		// takes back only the last waypoint of a guided missile, so all of the aiming ends here.
+		if (isCoopBattle() && _currentAction.targeting)
+			cancelAllActions();
 		getMap()->setCursorType(CT_NORMAL, 1);
 		_parentState->getGame()->getCursor()->setVisible(true);
 		if (_save->getSide() == FACTION_PLAYER)
@@ -2532,7 +2538,9 @@ void BattlescapeGame::moveUpDown(BattleUnit *unit, int dir)
 	}
 	getMap()->setCursorType(CT_NONE);
 	_parentState->getGame()->getCursor()->setVisible(false);
-	if (_save->getSelectedUnit()->isKneeled())
+	// coop: a co-op host leaves the stand-up to the walk, as for a map click. Done here it comes before the walk's action
+	// context opens, and a reaction shot to it then leaves its own context open under the walk's for good.
+	if (_save->getSelectedUnit()->isKneeled() && !isCoopBattle())
 	{
 		kneel(_save->getSelectedUnit());
 	}

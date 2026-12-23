@@ -243,6 +243,8 @@ struct CoopSession
 	// a client has passed every join gate (roster, password) and is attached;
 	// onConnect==1 only means "listening", so this is the real presence signal
 	bool clientInLobby = false;
+	// how many clients have been attached so far: tells one player from the next one, also under the same name
+	unsigned clientsAttached = 0;
 	// players/teams locked (campaign started, resume began, or legacy ready
 	// dance completed)
 	bool sessionLocked = false;

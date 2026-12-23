@@ -47,6 +47,14 @@ def main():
         assert f"SeparateEcon::missionTargetOwner({target})" in intercept
         assert "new InterceptState" in intercept
 
+    # The UFO tracker's window asks too, and so does the host for every craft order.
+    tracker = (ROOT / "src/Geoscape/TargetInfoState.cpp").read_text(encoding="utf-8")
+    tracker = tracker[tracker.index("void TargetInfoState::btnInterceptClick"):]
+    assert tracker.index("!SeparateEcon::ownsMissionTarget(_game, _target)") < tracker.index("new InterceptState")
+    shared = (ROOT / "src/CoopMod/SharedEcon.cpp").read_text(encoding="utf-8")
+    order = shared[shared.index("bool craftOrderValidate("):shared.index("void craftOrderApply(")]
+    assert "!SeparateEcon::ownsMissionTarget(game, target, seat)" in order
+
     landing = (ROOT / "src/Geoscape/ConfirmLandingState.cpp").read_text(encoding="utf-8")
     # Target ownership gates who may launch. Once accepted, the battle belongs
     # to the craft/base that actually launched it, including client craft starts.

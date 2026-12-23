@@ -1,0 +1,29 @@
+manufacture:
+  - name: STR_OPENWIN_A
+    category: STR_AMMUNITION
+    space: 1
+    cost: 1000
+    time: 1000
+    producedItems: {STR_SMALL_ROCKET: 1}
+  - name: STR_OPENWIN_B
+    category: STR_AMMUNITION
+    space: 1
+    cost: 1000
+    time: 1000
+    requiredItems: {STR_ALIEN_ALLOYS: 1}
+    producedItems: {STR_SMALL_ROCKET: 1}
+  - name: STR_OPENWIN_CRAFT
+    category: STR_AMMUNITION
+    space: 1
+    cost: 1000
+    time: 10
+    requiredItems: {STR_INTERCEPTOR: 1}
+    producedItems: {STR_SMALL_ROCKET: 1}
+crafts:
+  - type: STR_INTERCEPTOR
+    transferTime: 1
+research:
+  - name: STR_ALIEN_ALLOYS
+    destroyItem: true
+  - name: STR_ELERIUM_115
+    destroyItem: true
