@@ -32,7 +32,8 @@ each detected and repaired like the research row:
   fast clock     at the fastest clock (a game day per tick) a drift is repaired by
                  exactly one resync request and one restream: the replica waits
                  for the stream it asked for although many game hours pass during
-                 it, instead of asking again mid-stream.
+                 it (the host keeps back its end), instead of asking again
+                 mid-stream.
 
   * PASS (exit 0): every row holds.
   * FAIL (exit 1/2): a row failed or a game process crashed.
@@ -50,7 +51,6 @@ DEBOUNCE_S = 3.0  # SharedEcon RESYNC_DEBOUNCE_MS: a mismatch must survive this
 DRIFT_TOPIC = "STR_LASER_WEAPONS"
 BOGUS_FUNDS = 12345
 FASTEST = 5  # geoscape speed index: one game day per 80 ms tick
-BULK_SOLDIERS = 400  # fast clock row: about 1 KB each, so one restream lasts seconds
 STREAM_LINE = "[coop-shared] streaming authoritative world to client"
 BUSY_LINE = "[coop-shared] resync request dropped: streamer busy"
 # Every row makes a desync on purpose. Under the default report setting (Ask every time) each repair's report window
@@ -234,20 +234,16 @@ def set_speed(host, client, idx):
 
 def row_fast(host, client, host_dir):
     """The replica asks once per drift, however fast the clock runs.
-    Setup: BULK_SOLDIERS soldiers spawned at HostBase on the host only, so the
-    first repair (slow clock) gives both machines a world whose restream takes
-    seconds instead of a quarter of one. Then a counter drift on the replica;
-    the clock goes to the fastest speed the moment the replica sends its
-    request, so the game clock runs many game hours while that long stream is
-    in flight. A host popup stops the host's geoscape and its heartbeat, so
-    the host closes its popups during the stream, as a player would."""
-    host.ok({"cmd": "spawn_soldier", "base": "HostBase", "type": "STR_SOLDIER",
-             "owner": 0, "count": BULK_SOLDIERS})
-    roster = lambda gc: len(sep.soldiers_at(gc, "HostBase"))  # noqa: E731
-    repair(host, client, "fast clock setup (bulk world)", lambda: roster(client) != roster(host))
+    Setup: a counter drift on the replica while the host keeps back the end of
+    every world it streams. The clock goes to the fastest speed the moment the
+    replica sends its request. The host lets the stream end once an hour of
+    game time has passed on the replica and a second request would be due. A
+    host popup stops the host's geoscape and its heartbeat, so the host closes
+    its popups during the stream, as a player would."""
     for gc in (host, client):
         gc.ok({"cmd": "shared_reset_resync_stats"})
     hlog = EngineLog(host_dir)
+    host.ok({"cmd": "hold_world_stream", "on": True})
     client.ok({"cmd": "set_custom_counter", "name": COUNTER, "value": 9})
     assert counters(client) != counters(host), "fast clock: the drift was not made"
     try:
@@ -257,17 +253,23 @@ def row_fast(host, client, host_dir):
         asked_at, client_asked_at = geo.game_minutes(host), geo.game_minutes(client)
         set_speed(host, client, FASTEST)
         # The guard is tested only if the replica's own clock (the host's time
-        # heartbeat) passes RESYNC_COOLDOWN_MINUTES while its request is pending.
+        # heartbeat) passes RESYNC_COOLDOWN_MINUTES while its request is pending
+        # and the mismatch outlasts another debounce.
+        asked = time.time()
         guard_tested = False
         deadline = time.time() + 90
         while counters(client) != counters(host):
             assert time.time() < deadline, ("fast clock: no repair within 90 s", resync(client))
             if not guard_tested and resync(client)["pending"]:
-                guard_tested = geo.game_minutes(client) - client_asked_at >= 60
+                guard_tested = (geo.game_minutes(client) - client_asked_at >= 60
+                                and time.time() - asked >= DEBOUNCE_S + 1.0)
+                if guard_tested:
+                    host.ok({"cmd": "hold_world_stream", "on": False})
             geo.drain_popups(host, limit=1)
             time.sleep(0.2)
         stream_minutes = geo.game_minutes(host) - asked_at
     finally:
+        host.ok({"cmd": "hold_world_stream", "on": False})
         set_speed(host, client, 0)
     geo.drain_popups(host)
     geo.drain_popups(client)

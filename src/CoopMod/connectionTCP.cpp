@@ -36150,7 +36150,7 @@ void connectionTCP::loopData()
 	// campaign has megabytes: with 3 KB pieces a large one took minutes over a distant connection. The receivers expect
 	// the text without its last newline, and every piece carries the whole size, for the loading dialog's percent.
 	auto sendWorld = [&](const std::string& world) {
-		static const size_t pieceBytes = 32 * 1024;
+		static const size_t pieceBytes = 48 * 1024;
 		const size_t size = world.size() - (!world.empty() && world.back() == '\n' ? 1 : 0);
 		size_t sent = 0;
 		do

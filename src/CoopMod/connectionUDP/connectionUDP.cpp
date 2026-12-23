@@ -44,6 +44,10 @@ namespace
     static const uint64_t kFragNackInitialDelayMs = 60;
     static const uint64_t kFragNackIntervalMs = 100;
     static const size_t kMaxFragNackEntries = 256;
+    // Above this many packets a message counts as bulk: sending it again before the first copy had time to arrive
+    // floods a slow link.
+    static const size_t kBulkPackets = 4;
+    static const uint64_t kMaxTimeoutMs = 4000;
 
     static bool seqLess(uint32_t a, uint32_t b)
     {
@@ -56,6 +60,16 @@ namespace
         if (sendCount < 10) return 120;
         if (sendCount < 25) return 250;
         return 500;
+    }
+
+    /// `rttMs` = how long the last confirmed message took, its own transfer included. What is sent again before
+    /// that time is over was most likely not lost. The wait doubles with every try, or the resends of all waiting
+    /// messages together keep a slow link full for good.
+    static size_t retransmitTimeoutMs(int sendCount, size_t packets, uint64_t rttMs)
+    {
+        const uint64_t first = packets > kBulkPackets ? std::max<uint64_t>(100, rttMs * 2) : rttMs * 5 / 4;
+        const uint64_t wait = std::min(first << std::min(std::max(sendCount - 1, 0), 5), kMaxTimeoutMs);
+        return static_cast<size_t>(std::max<uint64_t>(retransmitTimeoutMs(sendCount), wait));
     }
 }
 
@@ -618,7 +632,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
             const bool sendCycleInProgress = pm.nextSendIndex > 0;
             const bool due = pm.lastSentMs == 0 ||
                              sendCycleInProgress ||
-                             (!_reliableLink && now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount));
+                             (!_reliableLink && now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount, pm.packets.size(), _rttMs.load()));
 
             if (!due)
                 continue;
@@ -646,7 +660,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
         // probe on timeout so the peer has traffic to refresh reassembly/NACK
         // state, but avoid flooding the whole message over and over. Missing
         // fragments are repaired by handleFragNack().
-        if (_reliableLink || now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount))
+        if (_reliableLink || now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount, pm.packets.size(), _rttMs.load()))
             continue;
 
         const size_t toSend = std::min(kLargeFragmentProbePackets, budget);
@@ -1040,15 +1054,13 @@ void connectionUDP::maybeSendFragNack(Reassembly& r, uint64_t now)
     if (!_hasPeer || r.seq == 0 || r.fragCount <= 1 || r.present.empty())
         return;
 
-    if (r.lastNackMs == 0)
-    {
-        if (now - r.firstTouchMs < kFragNackInitialDelayMs)
-            return;
-    }
-    else if (now - r.lastNackMs < kFragNackIntervalMs)
-    {
+    // While fragments arrive, the missing ones are on their way too. So are those that were just asked for. On a slow
+    // link the fragments of one message come far apart.
+    const uint64_t rttMs = _rttMs.load();
+    if (now - r.lastTouchMs < std::max(kFragNackInitialDelayMs, std::min(rttMs / 2, kMaxTimeoutMs)))
         return;
-    }
+    if (r.lastNackMs != 0 && now - r.lastNackMs < std::max(kFragNackIntervalMs, std::min(rttMs * 3 / 2, kMaxTimeoutMs)))
+        return;
 
     std::vector<uint16_t> missing;
     missing.reserve(std::min<size_t>(r.present.size(), kMaxFragNackEntries));
