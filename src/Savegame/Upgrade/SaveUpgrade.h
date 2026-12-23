@@ -126,7 +126,7 @@ struct InputRequest
 	{
 		ClientSaveFile, // pick the other player's .sav from the saves folder
 		ClientName,     // roster[1] - must exactly match the connect name
-		HostName        // roster[0] - optional, blank claimed at re-host
+		HostName        // roster[0] - the host's own player name
 	};
 
 	Type type;
@@ -140,7 +140,7 @@ struct UpgradeInputs
 {
 	std::string clientSaveFileName; // dual: filename of the picked client .sav
 	std::string clientName;         // roster[1]
-	std::string hostName;           // roster[0] (blank => claimed at next host)
+	std::string hostName;           // roster[0]
 	bool skipClient = false;        // dual escape hatch: proceed with no client world
 };
 
@@ -158,6 +158,7 @@ struct ExecuteResult
 {
 	bool success = false;
 	std::string upgradedPath;            // full path of the NEW upgraded file (original untouched)
+	std::string clientName;              // the other player's name in the upgraded save (roster[1])
 	std::vector<std::string> reportLines; // human-readable, shown in summary + logged
 	std::string errorMessage;            // set when success == false
 };

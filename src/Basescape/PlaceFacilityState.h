@@ -38,7 +38,7 @@ class PlaceFacilityState : public State
 {
 protected:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopFacilityGone(_base, _origFac, _rule); } // coop
 	const RuleBaseFacility *_rule;
 	BaseFacility *_origFac;
 

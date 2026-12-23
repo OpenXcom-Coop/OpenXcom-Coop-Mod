@@ -60,6 +60,21 @@ void ownSoldiers(ryml::NodeRef soldiers, int seat)
 			setInt(soldier, "ownerplayerid", seat);
 }
 
+/// The soldiers of a base, the ones still on their way to it included, belong to the X-COM seat.
+void ownBaseSoldiers(ryml::NodeRef base, int seat)
+{
+	ownSoldiers(base.find_child("soldiers"), seat);
+	ryml::NodeRef transfers = base.find_child("transfers");
+	if (transfers.invalid() || !transfers.is_seq())
+		return;
+	for (ryml::NodeRef transfer : transfers.children())
+	{
+		ryml::NodeRef soldier = transfer.find_child("soldier");
+		if (!soldier.invalid() && soldier.is_map() && getInt(soldier, "coop", 0) == 0)
+			setInt(soldier, "ownerplayerid", seat);
+	}
+}
+
 /// Tree::duplicate from another tree leaves every key and value pointing into
 /// the source tree's arena. The source world is dropped before the save is
 /// written, so the copied strings move into the destination tree's own arena.
@@ -363,7 +378,7 @@ void hostPlaysAliensToOneWorld(SaveSet& set)
 		for (ryml::NodeRef base : bases.children())
 		{
 			yamlutil::setStr(base, "ownerplayername", xcomName);
-			ownSoldiers(base.find_child("soldiers"), xcomSeat);
+			ownBaseSoldiers(base, xcomSeat);
 			++owned;
 		}
 	ownSoldiers(body.find_child("deadSoldiers"), xcomSeat);
@@ -459,7 +474,7 @@ public:
 			for (ryml::NodeRef base : bases.children())
 			{
 				yamlutil::setStr(base, "ownerplayername", xcomName);
-				ownSoldiers(base.find_child("soldiers"), xcomSeat);
+				ownBaseSoldiers(base, xcomSeat);
 				++owned;
 			}
 		ownSoldiers(body.find_child("deadSoldiers"), xcomSeat);

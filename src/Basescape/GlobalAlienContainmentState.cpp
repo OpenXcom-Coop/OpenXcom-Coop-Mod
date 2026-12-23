@@ -35,6 +35,7 @@
 #include "../Savegame/ItemContainer.h"
 #include "../Savegame/ResearchProject.h"
 #include "../Savegame/SavedGame.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 
 namespace OpenXcom
 {
@@ -144,6 +145,8 @@ void GlobalAlienContainmentState::fillPrisonerList()
 
 	for (auto* xbase : *_game->getSavedGame()->getBases())
 	{
+		if (!SeparateEcon::ownsBase(_game, xbase)) // coop: no list offers another player's base
+			continue;
 		bool displayed = false;
 		int totalBaseCapacity = 0;
 

@@ -76,12 +76,13 @@ void ManufactureInfoState::buildUi()
 {
 	_screen = false;
 
-	// SHARED campaign = host-authoritative shared world. This screen edits
-	// it live (so vanilla engineer/workshop capping works), then btnOkClick/
-	// btnStopClick reverse those edits and submit a shared_cmd instead.
+	// A one-world campaign belongs to the host: this screen edits its own copy of the
+	// production, and btnOkClick/btnStopClick submit a command.
 	_shared = _game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
-	_sharedOrigEngineers = 0; _sharedOrigAmount = 1;
-	_sharedOrigInfinite = false; _sharedOrigSell = false; _sharedOrigFallback = false;
+	if (_shared && _production)
+	{
+		_production = new Production(*_production);
+	}
 
 	_window = new Window(this, 320, 160, 0, 20, POPUP_BOTH);
 	_txtTitle = new Text(320, 17, 0, 30);
@@ -224,17 +225,12 @@ void ManufactureInfoState::buildUi()
 	if (!_production)
 	{
 		_production = new Production (_item, 1);
-		_base->addProduction(_production);
+		if (!_shared)
+		{
+			_base->addProduction(_production);
+		}
 	}
-	// Snapshot the production's pre-edit state so a SHARED OK/Stop can
-	// reverse the live edits before submitting the authoritative command. (For a
-	// NEW production these are the just-created defaults and go unused - the undo
-	// path there is removeProduction.)
-	_sharedOrigEngineers = _production->getAssignedEngineers();
-	_sharedOrigAmount = _production->getAmountTotal();
-	_sharedOrigInfinite = _production->getInfiniteAmount();
-	_sharedOrigSell = _production->getSellItems();
-	_sharedOrigFallback = _production->isFallback();
+	coopSee(_production);
 	_btnSell->setPressed(_production->getSellItems());
 	_btnSell->setVisible(_production->getRules()->canAutoSell());
 	initProfitInfo();
@@ -331,6 +327,10 @@ ManufactureInfoState::~ManufactureInfoState()
 	delete _timerLessEngineer;
 	delete _timerMoreUnit;
 	delete _timerLessUnit;
+	if (_shared)
+	{
+		delete _production; // coop: this screen's own copy
+	}
 }
 
 /**
@@ -358,32 +358,22 @@ void ManufactureInfoState::btnSellClick(Action *)
  */
 void ManufactureInfoState::btnStopClick(Action *)
 {
-	// SHARED: cancelling an EXISTING production goes through man_cancel
-	// (host re-derives refund from the rule + credits funds). Reverse any live
-	// edits first so the replica's engineer pool matches before shared_apply lands.
-	if (_shared && !_item && _production)
+	// coop: stopping a RUNNING production goes through man_cancel (the host works out the
+	// refund). A NEW one was never in the base, so there is nothing to undo.
+	if (_shared)
 	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if ((*bases)[i] == _base) { baseId = (int)i; break; }
-		std::string item = _production->getRules()->getName();
-		bool refund = _production->getRules()->getRefund();
-		int deltaEng = _production->getAssignedEngineers() - _sharedOrigEngineers;
-		_production->setAssignedEngineers(_sharedOrigEngineers);
-		_base->setEngineers(_base->getEngineers() + deltaEng);
-		_production->setAmountTotal(_sharedOrigAmount);
-		_production->setInfiniteAmount(_sharedOrigInfinite);
-		_production->setSellItems(_sharedOrigSell);
-		_production->setFallback(_sharedOrigFallback);
-		Json::Value p; p["item"] = item; p["refund"] = refund;
-		if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "man_cancel", baseId, p);
-		else SeparateEcon::submitLocalCmd(_game, "man_cancel", baseId, p);
+		if (!_item)
+		{
+			Json::Value p;
+			p["item"] = _production->getRules()->getName();
+			p["refund"] = _production->getRules()->getRefund();
+			const int baseId = std::max(0, SharedEcon::baseIndex(_game, _base));
+			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "man_cancel", baseId, p);
+			else SeparateEcon::submitLocalCmd(_game, "man_cancel", baseId, p);
+		}
 		exitState();
 		return;
 	}
-	// A NEW production in SHARED falls through here: removeProduction reverses the
-	// local scratch entirely (nothing was committed to the host). SEPARATE unchanged.
 	if (!_item && _production && _production->getRules()->getRefund())
 	{
 		_production->refundItem(_base, _game->getSavedGame(), _game->getMod());
@@ -398,44 +388,21 @@ void ManufactureInfoState::btnStopClick(Action *)
  */
 void ManufactureInfoState::btnOkClick(Action *)
 {
-	// SHARED: the live edits were only for vanilla's capping UX - reverse
-	// them and submit man_start (new) or man_alloc (existing); the host debits
-	// funds/materials and the shared world settles via shared_apply.
+	// coop: submit man_start (new) or man_alloc (running) with the numbers this screen
+	// shows; the host debits funds/materials and the world settles via shared_apply.
 	if (_shared)
 	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if ((*bases)[i] == _base) { baseId = (int)i; break; }
-		std::string item = _production->getRules()->getName();
+		const int baseId = std::max(0, SharedEcon::baseIndex(_game, _base));
+		const std::string cmd = _item ? "man_start" : "man_alloc";
 		Json::Value p;
-		p["item"] = item;
+		p["item"] = _production->getRules()->getName();
 		p["engineers"] = _production->getAssignedEngineers();
 		p["qty"] = _production->getAmountTotal();
 		p["infinite"] = _production->getInfiniteAmount();
 		p["sell"] = _btnSell->getPressed();
 		p["fallback"] = _btnFallback->getPressed();
-		if (_item)
-		{
-			// NEW: removeProduction reverses the scratch (frees engineers, deletes
-			// it); startItem was never called so no funds/materials were touched.
-			_base->removeProduction(_production);
-			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "man_start", baseId, p);
-			else SeparateEcon::submitLocalCmd(_game, "man_start", baseId, p);
-		}
-		else
-		{
-			// MODIFY: reverse the live edits, submit the ABSOLUTE targets.
-			int deltaEng = _production->getAssignedEngineers() - _sharedOrigEngineers;
-			_production->setAssignedEngineers(_sharedOrigEngineers);
-			_base->setEngineers(_base->getEngineers() + deltaEng);
-			_production->setAmountTotal(_sharedOrigAmount);
-			_production->setInfiniteAmount(_sharedOrigInfinite);
-			_production->setSellItems(_sharedOrigSell);
-			_production->setFallback(_sharedOrigFallback);
-			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "man_alloc", baseId, p);
-			else SeparateEcon::submitLocalCmd(_game, "man_alloc", baseId, p);
-		}
+		if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, cmd, baseId, p);
+		else SeparateEcon::submitLocalCmd(_game, cmd, baseId, p);
 		exitState();
 		return;
 	}
@@ -481,12 +448,102 @@ void ManufactureInfoState::exitState()
 }
 
 /**
+ * coop: the running production of the base that this screen edits. It is looked up by its rule, because the other
+ * player can stop it, or it can be finished, while this screen is open.
+ * @return Null for a new production, and when it no longer runs.
+ */
+const Production *ManufactureInfoState::coopRunning() const
+{
+	if (!_item)
+	{
+		for (const auto* p : _base->getProductions())
+		{
+			if (p->getRules() == _production->getRules()) return p;
+		}
+	}
+	return nullptr;
+}
+
+/**
+ * coop: remembers the numbers of the running production, to notice when they change.
+ */
+void ManufactureInfoState::coopSee(const Production *running)
+{
+	_sharedOrigEngineers = running->getAssignedEngineers();
+	_sharedOrigAmount = running->getAmountTotal();
+	_sharedOrigInfinite = running->getInfiniteAmount();
+	_sharedOrigSell = running->getSellItems();
+	_sharedOrigFallback = running->isFallback();
+}
+
+/**
+ * coop: the running production changed while this screen is open (the other player's order, the progress of the
+ * work): the screen goes on from there, so that OK does not take the other player's order back.
+ */
+void ManufactureInfoState::coopFollowRunning()
+{
+	const Production *running = _shared ? coopRunning() : nullptr;
+	if (!running) return;
+	_production->setTimeSpent(running->getTimeSpent());
+	if (running->getAssignedEngineers() == _sharedOrigEngineers && running->getAmountTotal() == _sharedOrigAmount
+		&& running->getInfiniteAmount() == _sharedOrigInfinite && running->getSellItems() == _sharedOrigSell
+		&& running->isFallback() == _sharedOrigFallback)
+	{
+		return;
+	}
+	coopSee(running);
+	*_production = *running;
+	_btnSell->setPressed(_production->getSellItems());
+	_btnFallback->setPressed(_production->isFallback());
+	setAssignedEngineer();
+}
+
+/**
+ * The engineers that are left for this production. In a one-world campaign the base counts the ones that are
+ * confirmed, and this screen the ones it shows.
+ */
+int ManufactureInfoState::availableEngineers() const
+{
+	int engineers = _base->getAvailableEngineers();
+	if (_shared)
+	{
+		const Production *running = coopRunning();
+		engineers -= _production->getAssignedEngineers() - (running ? running->getAssignedEngineers() : 0);
+	}
+	return std::max(0, engineers);
+}
+
+/**
+ * The workshop space that is left, counted like availableEngineers.
+ */
+int ManufactureInfoState::freeWorkshops() const
+{
+	auto used = [](const Production *p)
+	{
+		return p ? p->getAssignedEngineers() + (p->isQueuedOnly() ? 0 : p->getRules()->getRequiredSpace()) : 0;
+	};
+	return _base->getFreeWorkshops() - (_shared ? used(_production) - used(coopRunning()) : 0);
+}
+
+/**
+ * The hangars that are left for a production that builds craft, counted like availableEngineers.
+ */
+int ManufactureInfoState::freeHangars() const
+{
+	auto used = [](const Production *p)
+	{
+		return p && p->getRules()->getProducedCraft() ? p->getAmountTotal() - p->getAmountProduced() : 0;
+	};
+	return _base->getAvailableHangars() - _base->getUsedHangars() - (_shared ? used(_production) - used(coopRunning()) : 0);
+}
+
+/**
  * Updates display of assigned/available engineer/workshop space.
  */
 void ManufactureInfoState::setAssignedEngineer()
 {
-	_txtAvailableEngineer->setText(tr("STR_ENGINEERS_AVAILABLE_UC").arg(_base->getAvailableEngineers()));
-	_txtAvailableSpace->setText(tr("STR_WORKSHOP_SPACE_AVAILABLE_UC").arg(_base->getFreeWorkshops()));
+	_txtAvailableEngineer->setText(tr("STR_ENGINEERS_AVAILABLE_UC").arg(availableEngineers()));
+	_txtAvailableSpace->setText(tr("STR_WORKSHOP_SPACE_AVAILABLE_UC").arg(freeWorkshops()));
 	std::ostringstream s3;
 	s3 << ">" << Unicode::TOK_COLOR_FLIP << _production->getAssignedEngineers();
 	_txtAllocated->setText(s3.str());
@@ -505,8 +562,8 @@ void ManufactureInfoState::setAssignedEngineer()
 void ManufactureInfoState::moreEngineer(int change)
 {
 	if (change <= 0) return;
-	int availableEngineer = _base->getAvailableEngineers();
-	int availableWorkSpace = _base->getFreeWorkshops();
+	int availableEngineer = availableEngineers();
+	int availableWorkSpace = freeWorkshops();
 	if (_production->isQueuedOnly())
 	{
 		// start counting the workshop space now
@@ -516,7 +573,7 @@ void ManufactureInfoState::moreEngineer(int change)
 	{
 		change = std::min(std::min(availableEngineer, availableWorkSpace), change);
 		_production->setAssignedEngineers(_production->getAssignedEngineers()+change);
-		_base->setEngineers(_base->getEngineers()-change);
+		if (!_shared) _base->setEngineers(_base->getEngineers()-change);
 		setAssignedEngineer();
 	}
 	else if (availableWorkSpace <= 0 && availableEngineer > 0 && _production->isQueuedOnly() && _production->getRules()->getRequiredSpace() > 0)
@@ -576,7 +633,7 @@ void ManufactureInfoState::lessEngineer(int change)
 	{
 		change = std::min(assigned, change);
 		_production->setAssignedEngineers(assigned-change);
-		_base->setEngineers(_base->getEngineers()+change);
+		if (!_shared) _base->setEngineers(_base->getEngineers()+change);
 		setAssignedEngineer();
 	}
 }
@@ -620,7 +677,7 @@ void ManufactureInfoState::lessEngineerClick(Action *action)
 void ManufactureInfoState::moreUnit(int change)
 {
 	if (change <= 0) return;
-	if (_production->getRules()->getProducedCraft() && _base->getAvailableHangars() - _base->getUsedHangars() <= 0)
+	if (_production->getRules()->getProducedCraft() && freeHangars() <= 0)
 	{
 		_timerMoreUnit->stop();
 		_game->pushState(new ErrorMessageState(tr("STR_NO_FREE_HANGARS_FOR_CRAFT_PRODUCTION"), _palette, _game->getMod()->getInterface("basescape")->getElement("errorMessage")->color, "BACK17.SCR", _game->getMod()->getInterface("basescape")->getElement("errorPalette")->color));
@@ -634,7 +691,7 @@ void ManufactureInfoState::moreUnit(int change)
 		}
 		change = std::min(INT_MAX - units, change);
 		if (_production->getRules()->getProducedCraft())
-			change = std::min(_base->getAvailableHangars() - _base->getUsedHangars(), change);
+			change = std::min(freeHangars(), change);
 		_production->setAmountTotal(units+change);
 		setAssignedEngineer();
 	}
@@ -866,6 +923,7 @@ void ManufactureInfoState::handleWheelUnit(Action *action)
 void ManufactureInfoState::think()
 {
 	State::think();
+	coopFollowRunning();
 	_timerMoreEngineer->think(this, 0);
 	_timerLessEngineer->think(this, 0);
 	_timerMoreUnit->think(this, 0);
