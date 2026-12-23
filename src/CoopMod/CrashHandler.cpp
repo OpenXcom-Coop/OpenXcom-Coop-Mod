@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwchar>
 #include <exception>
 #include <sstream>
 #include <string>
@@ -32,7 +33,7 @@
 
 namespace
 {
-char g_logDir[1024] = {0};
+char g_logDir[1024] = {0}; // UTF-8, as every path in this file
 std::atomic<unsigned> g_fileSeq{0};
 
 // Active mod list, snapshotted from a HEALTHY thread (Options::updateMods) into a
@@ -40,21 +41,69 @@ std::atomic<unsigned> g_fileSeq{0};
 // the (possibly corrupt) heap at crash time. See CrashHandler::setModList.
 char g_modList[8192] = "(not captured)";
 
+#ifdef _WIN32
+// Windows gets every path in UTF-16: its system code page does not have every letter a folder can be named with, and the
+// rest of the game takes a path as UTF-8. The buffers are the caller's, so the crash writer converts without the heap.
+const int WIDE_PATH = 1400;
+void toWidePath(const char* path, wchar_t (&out)[WIDE_PATH])
+{
+	if (MultiByteToWideChar(CP_UTF8, 0, path, -1, out, WIDE_PATH) == 0)
+		out[0] = L'\0';
+}
+
+// The file of a module of this process, "" when it is not known.
+const size_t MODULE_PATH = MAX_PATH * 3;
+void modulePath(HMODULE mod, char (&out)[MODULE_PATH])
+{
+	wchar_t wide[MAX_PATH] = {0};
+	GetModuleFileNameW(mod, wide, MAX_PATH);
+	wide[MAX_PATH - 1] = L'\0';
+	if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, (int)sizeof(out), nullptr, nullptr) == 0)
+		out[0] = '\0';
+}
+
+// Makes `dir` the crash-log folder. False when its name is too long.
+bool setLogDir(const wchar_t* dir)
+{
+	if (WideCharToMultiByte(CP_UTF8, 0, dir, -1, g_logDir, (int)sizeof(g_logDir), nullptr, nullptr) == 0)
+	{
+		g_logDir[0] = '\0';
+		return false;
+	}
+	CreateDirectoryW(dir, nullptr); // OK if exists
+	return true;
+}
+#endif
+
+// Opens a crash log to write at its end.
+FILE* openForAppend(const char* path)
+{
+#ifdef _WIN32
+	wchar_t wide[WIDE_PATH];
+	toWidePath(path, wide);
+	return _wfopen(wide, L"a");
+#else
+	return std::fopen(path, "a");
+#endif
+}
+
 // OXC_CRASHLOG_DIR, when set and not empty, names the crash-log folder. The co-op
 // test harness sets one folder per test lane, so a crash in one lane is never counted by another
 // lane's test. Unset (every player) or too long: false, and initLogDir keeps <exe dir>/crashlogs.
 bool useForcedLogDir()
 {
+#ifdef _WIN32
+	wchar_t forced[sizeof(g_logDir)];
+	const DWORD len = GetEnvironmentVariableW(L"OXC_CRASHLOG_DIR", forced, (DWORD)sizeof(g_logDir));
+	return len != 0 && len < sizeof(g_logDir) && setLogDir(forced);
+#else
 	const char* forced = std::getenv("OXC_CRASHLOG_DIR");
 	if (!forced || forced[0] == '\0' || std::strlen(forced) >= sizeof(g_logDir))
 		return false;
 	std::snprintf(g_logDir, sizeof(g_logDir), "%s", forced);
-#ifdef _WIN32
-	CreateDirectoryA(g_logDir, nullptr); // OK if exists
-#else
 	mkdir(g_logDir, 0755);
-#endif
 	return true;
+#endif
 }
 
 #ifdef _WIN32
@@ -65,22 +114,23 @@ void initLogDir()
 	if (useForcedLogDir()) // the harness's per-lane crash folder
 		return;
 
-	char exePath[MAX_PATH] = {0};
-	DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+	wchar_t exePath[MAX_PATH + 16] = {0}; // room for the folder's name
+	DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
 	if (len == 0 || len == MAX_PATH)
 	{
 		std::strcpy(g_logDir, "."); // fallback
 		return;
 	}
 
-	char* lastSlash = std::strrchr(exePath, '\\');
+	wchar_t* lastSlash = std::wcsrchr(exePath, L'\\');
 	if (!lastSlash)
-		lastSlash = std::strrchr(exePath, '/');
+		lastSlash = std::wcsrchr(exePath, L'/');
 	if (lastSlash)
-		*lastSlash = '\0';
+		*lastSlash = L'\0';
 
-	std::snprintf(g_logDir, sizeof(g_logDir), "%s\\crashlogs", exePath);
-	CreateDirectoryA(g_logDir, nullptr); // OK if exists
+	std::wcscat(exePath, L"\\crashlogs");
+	if (!setLogDir(exePath))
+		std::strcpy(g_logDir, ".");
 }
 #else
 void initLogDir()
@@ -155,8 +205,8 @@ void writeBuildIdentity(FILE* f)
 	if (!mod)
 		return;
 
-	char modPath[MAX_PATH] = {0};
-	GetModuleFileNameA(mod, modPath, MAX_PATH);
+	char modPath[MODULE_PATH];
+	modulePath(mod, modPath);
 
 	// PE header -> link TimeDateStamp + SizeOfImage (fingerprint the binary).
 	DWORD timeStamp = 0, imageSize = 0;
@@ -204,8 +254,8 @@ std::string formatAddress(void* addr)
 			GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 			(LPCSTR)addr, &mod) && mod)
 	{
-		char modPath[MAX_PATH] = {0};
-		GetModuleFileNameA(mod, modPath, MAX_PATH);
+		char modPath[MODULE_PATH];
+		modulePath(mod, modPath);
 		const char* base = std::strrchr(modPath, '\\');
 		base = base ? base + 1 : modPath;
 		oss << base << "+0x" << std::hex << (address - (DWORD64)mod);
@@ -317,7 +367,9 @@ bool writeMiniDump(unsigned seq, PEXCEPTION_POINTERS info, char* dumpPath)
 		return false;
 	makeCrashPath(dumpPath, CRASH_PATH, seq, "dmp");
 
-	HANDLE file = CreateFileA(dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+	wchar_t widePath[WIDE_PATH];
+	toWidePath(dumpPath, widePath);
+	HANDLE file = CreateFileW(widePath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
 		FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 	{
@@ -400,7 +452,7 @@ void writeEnding(unsigned seq, const char* logPath, PEXCEPTION_POINTERS info)
 	const char* first = std::strrchr(g_firstDumpPath, '\\');
 	if (!first)
 		first = std::strrchr(g_firstDumpPath, '/');
-	FILE* f = std::fopen(logPath, "a");
+	FILE* f = openForAppend(logPath);
 	if (f)
 	{
 		std::fprintf(f, "%s%s\n", CrashHandler::ENDED_LINE, first ? first + 1 : g_firstDumpPath);
@@ -412,7 +464,11 @@ void writeEnding(unsigned seq, const char* logPath, PEXCEPTION_POINTERS info)
 	if (writeMiniDump(seq, info, path))
 		std::snprintf(g_endDumpPath, sizeof(g_endDumpPath), "%s", path);
 	else if (path[0] != '\0')
-		DeleteFileA(path);
+	{
+		wchar_t widePath[WIDE_PATH];
+		toWidePath(path, widePath);
+		DeleteFileW(widePath);
+	}
 	g_endDone = true;
 }
 
@@ -453,7 +509,7 @@ FILE* openCrashFile(unsigned* seqOut = nullptr, char* pathOut = nullptr)
 	if (pathOut)
 		std::strcpy(pathOut, filePath);
 
-	FILE* f = std::fopen(filePath, "a");
+	FILE* f = openForAppend(filePath);
 	if (!f)
 		return nullptr;
 
