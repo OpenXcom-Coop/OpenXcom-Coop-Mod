@@ -9,8 +9,13 @@ the host plays the aliens.
 
 Boots, in order (a boot is a fresh pair of processes; lobby key; user dirs pvp_final_<boot>_host / _client):
   host_xcom_win    53389  host_xcom, X-COM wins part 2
-  host_xcom_loss   53399  host_xcom, X-COM aborts part 2 and the alien player votes YES
-  host_aliens_win  53401  host_aliens, X-COM wins part 2
+  host_xcom_loss   53399  host_xcom, X-COM aborts part 2 and the alien player votes YES; the ending comes first
+  host_aliens_win  53401  host_aliens, X-COM wins part 2; the ending comes first
+"The ending comes first": the host sends the battle's last events and then the ending, and on a busy machine the client
+handles the ending before those events. The test-only hold_battle_events command forces that order. In host_aliens_win the
+events (the turn change and the battle's end) apply in the pass that brought the ending. In host_xcom_loss the battle's
+end applies HELD_MS later, when the ending has closed the battle window. Without the fix the client gets a turn window
+over the ending and no statistics (host_aliens_win), or reads the closed battle window and crashes (host_xcom_loss).
 Bring-up: pvp_fixture.start_pvp_campaign (alien_player "client" / "host"); coop_sides gamemode 2 / 3, playsAliens true
 on the alien machine only and oneWorld true on both as preconditions; geo.slow_clock. Setup on the X-COM machine (the
 host in host_xcom, the client in host_aliens): SQ = the two lowest-id soldiers of its base with recovery 0, alone on the
@@ -35,6 +40,9 @@ Cells (one PASS / FAIL line each, labelled <boot>.<cell>; one EVIDENCE line per 
                 stack at any poll.
   one_cutscene  the "[coop-ui] push" lines of each openxcom.log since the mark: per machine exactly 1 CutsceneState and
                 1 StatisticsState; the same end screen class (SlideshowState or VideoState) on both.
+  last_events   battle_end_helpers.last_events_cells on the client: battle_end applied, the battle's state reset, no
+                desync, no NextTurnState pushed after the first ending screen; where the ending comes first, the client's
+                log names the release with at least one event still queued.
   no_faction    ending_state endingFaction "" on both.
   common        0 new crash files since the boot's start; both processes alive until the shutdown.
 No skip path. Exit 0 only when every cell passes, else 2.
@@ -62,6 +70,7 @@ import test_campaign_gm3_cydonia as G3C  # noqa: E402
 BOOTS = {"host_xcom_win": ("host_xcom", "win", "53389"),
          "host_xcom_loss": ("host_xcom", "loss", "53399"),
          "host_aliens_win": ("host_aliens", "win", "53401")}
+HELD_MS = {"host_xcom_loss": 500, "host_aliens_win": 0}   # the ending comes first; the events apply this much later
 SEED = 1                                     # set on the X-COM machine right before confirm_cydonia
 SQUAD = 2
 MISSION_1, MISSION_2 = "STR_MARS_CYDONIA_LANDING", "STR_MARS_THE_FINAL_ASSAULT"
@@ -71,7 +80,7 @@ END_SCREENS = ("SlideshowState", "VideoState")
 # ----- bounds (s) -----
 ENTRY_S, PART_S, ABORT_S, END_S, ABOARD_S, LOG_S = 60, 30, 30, 30, 10, 2
 POLL_ENTRY_S, POLL_S = 0.05, 0.5
-CELLS = ["entry", "part_two", "ending_both", "one_cutscene", "no_faction", "common"]
+CELLS = ["entry", "part_two", "ending_both", "one_cutscene", "last_events", "no_faction", "common"]
 RESULTS = []          # (label, ok, detail)
 
 stack, has, bview, census, rc, attempt, aboard = (G3C.stack, G3C.has, G3C.bview, G3C.census, G3C.rc, G3C.attempt,
@@ -319,6 +328,8 @@ def check_ending(b):
     h, c = b.host, b.client
     want = ENDING[b.outcome]
     marks = {gc.name: geo._log_cursor(gc) for gc in (h, c)}
+    if b.name in HELD_MS:
+        BES.hold_events_past_ending(c, HELD_MS[b.name])
     end_steps(b)
     polls, debrief, reached, tv = [], {}, {}, time.time()
     while True:
@@ -351,6 +362,9 @@ def check_ending(b):
     if any(len(v) != 1 for v in screens.values()) or screens["host"] != screens["client"]:
         bad.append(f"end screen classes {screens} (want the same one on both)")
     b.cell("one_cutscene", bad, f"1 CutsceneState and 1 StatisticsState per machine, {screens['host']} on both")
+    bad, b.ev["lastEvents"] = BES.last_events_cells(c, marks["client"], b.name in HELD_MS)
+    b.cell("last_events", bad, f"client battle_end applied, battle state reset; queued when the ending was there: "
+           f"{b.ev['lastEvents']['queuedAtRelease']}")
     e = {gc.name: ending(gc) for gc in (h, c)}
     b.ev["endings"] = e
     bad = [f"{nm} endingFaction {v.get('endingFaction')!r} (want '')" for nm, v in e.items() if v.get("endingFaction") != ""]

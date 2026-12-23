@@ -2710,6 +2710,9 @@ void drainApplyQueue()
 		~DrainDepthGuard() { g_coopDrainDepth.fetch_sub(1); }
 	} depthGuard;
 
+	if (coopTestHoldsBattleEvents()) // TEST-ONLY, inert unless armed
+		return;
+
 	for (;;)
 	{
 		Json::Value ev;
@@ -7746,6 +7749,34 @@ void coopTestHoldHostThreadWait()
 {
 	for (int waitedMs = 0; g_coopTestHoldHostThread.load() && waitedMs < 10000; waitedMs += 10)
 		SDL_Delay(10);
+}
+
+// hold_battle_events (CLIENT, main thread): see CoopDelta.h. The ending then overtakes the last events of its battle, as
+// on a machine that receives them all in one pass.
+static bool g_coopTestHoldBattleEvents = false;
+static int g_coopTestHoldAfterEndingMs = 0;
+static Uint32 g_coopTestHoldEndingMs = 0; // when the armed hold first saw the ending, 0 = not yet
+
+void coopTestHoldBattleEventsArm(bool on, int afterEndingMs)
+{
+	g_coopTestHoldBattleEvents = on;
+	g_coopTestHoldAfterEndingMs = afterEndingMs;
+	g_coopTestHoldEndingMs = 0;
+}
+
+bool coopTestHoldsBattleEvents()
+{
+	if (!g_coopTestHoldBattleEvents)
+		return false;
+	if (!connectionTCP::campaignEnded())
+		return true;
+	if (g_coopTestHoldEndingMs == 0)
+		g_coopTestHoldEndingMs = SDL_GetTicks();
+	if ((int)(SDL_GetTicks() - g_coopTestHoldEndingMs) < g_coopTestHoldAfterEndingMs)
+		return true;
+	g_coopTestHoldBattleEvents = false;
+	Log(LOG_INFO) << "[coop-test] hold_battle_events: released after the ending, " << CoopPump::queueDepth() << " queued";
+	return false;
 }
 
 // ----- the fatal-wounds vote's probe record (CoopArbiter.h coopFatalVoteProbe(),

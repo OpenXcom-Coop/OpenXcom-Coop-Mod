@@ -9002,6 +9002,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
+	if (executeBattleEvents(cmd, req, resp))
+		return true;
 	// coop: desync and crash report hooks (report_show, report_notice, report_raise, report_set_mode,
 	// report_click_notice, report_state)
 	if (cmd.compare(0, 7, "report_") == 0 && CoopReport::executeTestCommand(_game, cmd, req, resp))
@@ -14033,6 +14035,21 @@ bool TestServer::executeBattleScriptValues(const std::string& cmd, const Json::V
 		}
 	}
 	resp["bars"] = bars;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Battle event queue hook, its own dispatcher for the same C1061 reason as the others.
+ * hold_battle_events {on: true[, after_ending_ms: 0]} on the client keeps every battle event queued until {on: false}, or
+ * until the campaign's ending has been on this machine for after_ending_ms (0 = the pass that brought the ending).
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "hold_battle_events")
+		return false;
+	coopTestHoldBattleEventsArm(req.get("on", false).asBool(), req.get("after_ending_ms", 0).asInt());
 	resp["ok"] = true;
 	return true;
 }

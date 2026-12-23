@@ -392,6 +392,11 @@ bool coopTestHoldWorldAdoptArmed();
 // coopTestHoldHostThreadWait() before its first step. Inert unless armed; body: connectionTCP.cpp.
 void coopTestHoldHostThreadArm(bool on);
 void coopTestHoldHostThreadWait();
+// TEST-ONLY (TestServer hold_battle_events), CLIENT, main thread: while armed, CoopPump::drainApplyQueue() leaves every
+// battle event queued. The hold ends by itself once the campaign's ending has been on this machine for afterEndingMs (0 =
+// in the pass that brought the ending). Inert unless armed; bodies: connectionTCP.cpp.
+void coopTestHoldBattleEventsArm(bool on, int afterEndingMs);
+bool coopTestHoldsBattleEvents();
 
 // ----- Host combat cues -----
 // A cue is bt_ev{kind, actionId, payload}: its STATE effect is the envelope's

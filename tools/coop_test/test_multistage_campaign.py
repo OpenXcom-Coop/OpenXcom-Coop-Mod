@@ -1,6 +1,7 @@
-"""test_multistage_campaign.py: a SHARED co-op campaign's Cydonia stage change hands stage 2 to both players.
+"""test_multistage_campaign.py: a SHARED co-op campaign's Cydonia stage change hands stage 2 to both players, and the
+campaign won there ends on both machines, in SHARED and in SEPARATE.
 
-ONE boot: test_cydonia_coop_start.py's SHARED bring-up - session.new_campaign(campaign_mode="shared") on lobby PORT,
+Boot shared: test_cydonia_coop_start.py's SHARED bring-up - session.new_campaign(campaign_mode="shared") on lobby PORT,
 the squad split (the host's Skyranger CRAFT seats SQUAD; set_soldier_owner gives the first to seat 0 and the second to
 seat 1 on both machines), discover_research RESEARCH on BOTH machines (a fresh SHARED campaign has no discovered
 research, so the research cell needs a non-zero count), open_cydonia, set_seed SEED right before confirm_cydonia -
@@ -25,10 +26,28 @@ liveness and crash files are EVIDENCE only until stage 2 is reached (the host's 
 freed stage-1 screen). The research cell is a stage-2 cell: without the fix its stage-1 half reads RESEARCH_COUNT and
 its stage-2 half is never reached.
 
-The row prints ONE "EVIDENCE campaign_stage_two:" line before its verdict, then "PASS campaign_stage_two" or "FAIL
-campaign_stage_two: <cells>" and, on a FAIL, ONE "CAPTURE campaign_stage_two:" line (both machines' event_state,
-battle_state, stack and log tail). A bring-up step past its bound fails the row `boot` with one CAPTURE line. ONE
-foreground run, no skip path; exit 0 only when the row passes, 2 otherwise.
+  shared_win_ending: goes on in stage 2. The objective is destroyed (field_poke objectivesDestroyed 1, client first) and
+      both players press END TURN: the host's turn change ends the battle and the campaign at once, so its last battle
+      events and the ending leave together. A busy client handles the ending before those events; the test-only
+      hold_battle_events command forces that order, and the events apply in the pass that brought the ending
+      (HELD_SHARED_MS 0). Cells: ending_state ending END_WIN and statistics on both within END_S, no DebriefingState on
+      either machine at any poll; battle_end_helpers.last_events_cells on the client (the battle's end applied and its
+      state reset, no desync, no turn window after an ending screen, at least one event queued at the release); the
+      client alive; no new crash file.
+
+Boot separate: the same bring-up in a SEPARATE campaign on lobby PORT_SEPARATE (the squad is the host's own), the
+stage-1 kill-all route and the stage-2 spine.
+
+  separate_win_ending: shared_win_ending's steps and cells. The events apply HELD_SEPARATE_MS after the ending, when it
+      has closed the battle window.
+
+Without the fix the client gets a turn window over the ending and no statistics (shared), or reads the closed battle
+window and crashes (separate).
+
+Each row prints ONE "EVIDENCE <row>:" line before its verdict, then "PASS <row>" or "FAIL <row>: <cells>" and, on a FAIL,
+ONE "CAPTURE <row>:" line (both machines' event_state, battle_state, stack and log tail). A bring-up step past its bound
+fails its boot's rows `boot` with one CAPTURE line. ONE foreground run, no skip path; exit 0 only when every row passes,
+2 otherwise.
 
 Run:  python tools/coop_test/test_multistage_campaign.py
 """
@@ -39,6 +58,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
+import battle_end_helpers as BES
+import geo
 import session
 from session import pin_ai_neutral, assert_hash_clean
 from test_cydonia_coop_start import _craft_and_soldiers, _seat, _aboard
@@ -48,7 +69,7 @@ from test_multistage_end import (bview, stage_guards, kill_all, close_end_turn, 
                                     liveness_cells, MISSION_LANDING, MISSION_FINAL)
 
 # ----- the boot (SEED 1 set right before confirm_cydonia: the same fingerprint on 4 of 4 boots) -----
-PORT, GC_PORTS = "48574", (49680, 49681)
+PORT = "48574"
 SEED = 1
 MAP_FP = -3.7087676953867494e+18
 CRAFT, SQUAD = 1, [1, 2]                         # the host's Skyranger and the first two of its roster
@@ -56,6 +77,11 @@ SEATS = {1: 0, 2: 1}                             # X-COM id -> coop seat (the sq
 ALIEN_IDS = list(range(1000000, 1000012))
 RESEARCH = ["STR_PLASMA_PISTOL"]                 # as test_client_research does
 RESEARCH_COUNT = 1                               # liveCount on both machines and the host's seats[1].count
+
+# ----- the SEPARATE boot and the campaign won in stage 2 -----
+PORT_SEPARATE = "48577"
+HELD_SHARED_MS, HELD_SEPARATE_MS = 0, 500        # the ending is on the client this long when the last events apply
+END_WIN, END_S, POLL_S = 1, 30, 0.2
 
 
 def bottom(gc):
@@ -171,44 +197,134 @@ def row_campaign_stage_two(host, client, ctx, crash0):
     return fails
 
 
-def main():
-    t0 = time.time()
-    host = GameClient("host", GC_PORTS[0], make_user_dir("multistage_campaign_host"))
-    client = GameClient("client", GC_PORTS[1], make_user_dir("multistage_campaign_client"))
+# ===================== the campaign won in stage 2, the ending before the battle's last events =====================
+
+
+def boot_separate(host, client):
+    """The SEPARATE campaign in stage 2 of Cydonia, the host's own two soldiers aboard."""
+    m = [host, client]
+    step("spawn + connect", lambda: (host.spawn(), host.connect(), client.spawn(), client.connect()), m)
+    step("new_campaign separate",
+         lambda: session.new_campaign(host, client, port=PORT_SEPARATE, campaign_mode="coop"), m)
+    craft, roster, base = step("craft and roster", lambda: _craft_and_soldiers(host), m)
+    step("squad", lambda: (_seat(host, craft, roster, base), host.wait_for(
+        "squad seated", lambda: (_aboard(host, craft, base) == sorted(roster[:2])) or None, timeout=30)), m)
+
+    def cydonia():
+        host.ok({"cmd": "open_cydonia", "craft_id": craft})
+        host.wait_for("Cydonia confirmation", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
+        host.ok({"cmd": "set_seed", "seed": SEED})
+        host.ok({"cmd": "confirm_cydonia"})
+
+    step("open_cydonia + set_seed + confirm_cydonia", cydonia, m)
+    step("stage-1 spine", lambda: session.briefings_to_battlescape(host, client), m)
+    g = []
+    step("pin_ai_neutral", lambda: pin_ai_neutral(host, client, tag="test_multistage_campaign"), m)
+    killed = kill_all(host, client, None, g, "stage 1")
+    if g:
+        raise FixtureMiss("; ".join(g))
+    host.ok({"cmd": "battle_action", "action": "end_turn_button"})    # alone: the client has no soldier in this battle
+    step("the host's turn change", lambda: BES.close_host_nextturn(host), m)
+    step("stage-2 spine", lambda: session.briefings_to_battlescape(host, client), m)
+    return {"killed": len(killed or []), "clientStack": stack(client)}
+
+
+def row_win_ending(rid, host, client, held_ms):
     crash0 = session._crash_log_snapshot()
-    ctx, ok = {}, False
+    views = {"host": bview(host), "client": bview(client)}
+    pre = [f"{nm} turn/missionType={v.get('turn')}/{v.get('missionType')} (want 1/{MISSION_FINAL})"
+           for nm, v in views.items() if v.get("turn") != 1 or v.get("missionType") != MISSION_FINAL]
+    if pre:
+        evidence(rid, {"precondition": pre, "stacks": [stack(host), stack(client)]})
+        return [f"precondition 'both in stage 2, turn 1' missing: {'; '.join(pre)}"]
+    cursor = geo._log_cursor(client)
+    BES.hold_events_past_ending(client, held_ms)
+    for gc in (client, host):
+        gc.ok({"cmd": "field_poke", "class": "battle", "field": "objectivesDestroyed", "restore": False, "value": 1})
+    for gc in (client, host):
+        gc.ok({"cmd": "battle_action", "action": "end_turn_button"})
+    f, reached, debrief, t0 = [], {}, {}, time.time()
+    while len(reached) < 2 and time.time() - t0 < END_S:
+        for gc in (host, client):
+            t = round(time.time() - t0, 2)
+            if any("DebriefingState" in s for s in stack(gc)):
+                debrief.setdefault(gc.name, t)
+            e = gc.ok({"cmd": "ending_state"})
+            if e.get("ending") == END_WIN and e.get("statistics"):
+                reached.setdefault(gc.name, t)
+        time.sleep(POLL_S)
+    if len(reached) < 2:
+        f.append(f"ending {END_WIN} + statistics not on both within {END_S}s: {reached}; stacks host {stack(host)} "
+                 f"client {stack(client)}")
+    if debrief:
+        f.append(f"a DebriefingState was on a stack (s after END TURN): {debrief}")
+    bad, last = BES.last_events_cells(client, cursor, held=True)
+    f += bad
+    if rc(client) is not None:
+        f.append(f"client process exited rc={rc(client)}")
+    new_crash = sorted(os.path.basename(p) for p in session._crash_log_snapshot() - crash0)
+    if new_crash:
+        f.append(f"new crash file(s) {new_crash}")
+    evidence(rid, {"heldMs": held_ms, "reached": reached, "lastEvents": last, "newCrashFiles": new_crash,
+                   "end": [stack(host), stack(client)]})
+    return f
+
+
+# ===================== main =====================
+
+
+def run_boot(tag, up, rows, results):
+    host = GameClient("host", None, make_user_dir(f"{tag}_host"))
+    client = GameClient("client", None, make_user_dir(f"{tag}_client"))
     try:
         try:
-            info = boot_campaign(host, client)
-            print(f"[test_multistage_campaign] boot ok: {info}", flush=True)
+            info = up(host, client)
+            print(f"[test_multistage_campaign] boot {tag} ok: {info}", flush=True)
         except Exception as e:
-            print(f"FAIL campaign_stage_two: boot (setup failure) {short(e, 600)}", flush=True)
-            capture("campaign_stage_two", [host, client], short(e, 600))
-            info = None
-        if info is not None:
+            for rid, _fn in rows:
+                results[rid] = False
+                print(f"FAIL {rid}: boot (setup failure) {short(e, 600)}", flush=True)
+            capture(rows[0][0], [host, client], short(e, 600))
+            return
+        for rid, fn in rows:
             try:
-                fails = row_campaign_stage_two(host, client, ctx, crash0)
+                fails = fn(host, client)
             except FixtureMiss as e:
                 fails = [f"SETUP-FAILURE {e}"]
-                evidence("campaign_stage_two", {"setupFailure": str(e), "ctx": ctx})
+                evidence(rid, {"setupFailure": str(e)})
             except Exception as e:
                 fails = [short(e, 600)]
-                evidence("campaign_stage_two", {"exception": short(e, 600), "ctx": ctx})
-            ok = not fails
+                evidence(rid, {"exception": short(e, 600)})
+            results[rid] = not fails
             if fails:
-                print(f"FAIL campaign_stage_two: {len(fails)} cell(s): " + " | ".join(fails), flush=True)
-                capture("campaign_stage_two", [host, client], "row failed")
+                print(f"FAIL {rid}: {len(fails)} cell(s): " + " | ".join(fails), flush=True)
+                capture(rid, [host, client], "row failed")
             else:
-                print("PASS campaign_stage_two", flush=True)
+                print(f"PASS {rid}", flush=True)
     finally:
         for gc in (host, client):
             try:
                 gc.shutdown()
             except Exception as e:
                 print(f"[test_multistage_campaign] shutdown {gc.name}: {short(e)}", flush=True)
-    print(f"\ntest_multistage_campaign: {1 if ok else 0}/1 passed (pass={['campaign_stage_two'] if ok else []} "
-          f"fail={[] if ok else ['campaign_stage_two']}) in {time.time() - t0:.1f}s", flush=True)
-    return 0 if ok else 2
+
+
+def main():
+    t0 = time.time()
+    crash0 = session._crash_log_snapshot()
+    ctx, results = {}, {}
+    run_boot("multistage_campaign", boot_campaign,
+             (("campaign_stage_two", lambda h, c: row_campaign_stage_two(h, c, ctx, crash0)),
+              ("shared_win_ending", lambda h, c: row_win_ending("shared_win_ending", h, c, HELD_SHARED_MS))), results)
+    run_boot("multistage_separate", boot_separate,
+             (("separate_win_ending", lambda h, c: row_win_ending("separate_win_ending", h, c, HELD_SEPARATE_MS)),),
+             results)
+    order = ["campaign_stage_two", "shared_win_ending", "separate_win_ending"]
+    passed = [r for r in order if results.get(r)]
+    failed = [r for r in order if not results.get(r)]
+    print(f"\ntest_multistage_campaign: {len(passed)}/{len(order)} passed (pass={passed} fail={failed}) in "
+          f"{time.time() - t0:.1f}s", flush=True)
+    return 0 if not failed else 2
 
 
 if __name__ == "__main__":
