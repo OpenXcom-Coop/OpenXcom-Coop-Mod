@@ -78,11 +78,14 @@ void ResearchInfoState::buildUi()
 {
 	_screen = false;
 
-	// In a SHARED campaign the shared world is host-authoritative. This
-	// screen still edits it live (so vanilla's scientist/lab capping works), but
-	// btnOkClick/btnCancelClick reverse those edits and submit a shared_cmd instead.
+	// A one-world campaign belongs to the host: this screen edits its own copy of the
+	// project, and btnOkClick/btnCancelClick submit a command.
 	_shared = _game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign());
-	_sharedOrigAssigned = _project ? _project->getAssigned() : 0;
+	if (_shared && !_rule)
+	{
+		_project = new ResearchProject(*_project);
+	}
+	_sharedOrigAssigned = _project->getAssigned();
 
 	_window = new Window(this, 230, 140, 45, 30);
 	_txtTitle = new Text(210, 17, 61, 40);
@@ -140,7 +143,7 @@ void ResearchInfoState::buildUi()
 	_txtMore->setBig();
 	_txtLess->setBig();
 
-	if (_rule)
+	if (_rule && !_shared)
 	{
 		_base->addResearch(_project);
 		if (_rule->isHoldingNeededItem())
@@ -191,6 +194,10 @@ ResearchInfoState::~ResearchInfoState()
 {
 	delete _timerLess;
 	delete _timerMore;
+	if (_shared)
+	{
+		delete _project; // coop: this screen's own copy
+	}
 }
 
 /**
@@ -209,44 +216,24 @@ void ResearchInfoState::init()
  */
 void ResearchInfoState::btnOkClick(Action *)
 {
-	// SHARED: the local edits (a NEW project was added / scientists were
-	// (re)allocated) were only for the vanilla capping UX - reverse them and submit
-	// the authoritative command; the shared world settles from shared_apply.
+	// coop: submit res_start (new) and res_alloc with the number this screen shows; the
+	// world settles from shared_apply.
 	if (_shared)
 	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if ((*bases)[i] == _base) { baseId = (int)i; break; }
-		int finalAssigned = _project->getAssigned();
-		std::string project = _project->getRules()->getName();
-		if (_rule)
+		const int baseId = std::max(0, SharedEcon::baseIndex(_game, _base));
+		auto submit = [&](const std::string& cmd, const Json::Value& p)
 		{
-			// NEW: removeResearch fully undoes the local start (frees the assigned
-			// scientists, refunds the needed item, deletes the scratch project).
-			_base->removeResearch(_project);
-			Json::Value p; p["project"] = project;
-			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "res_start", baseId, p);
-			else SeparateEcon::submitLocalCmd(_game, "res_start", baseId, p);
-			if (finalAssigned > 0)
-			{
-				Json::Value a; a["project"] = project; a["assigned"] = finalAssigned;
-				if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "res_alloc", baseId, a);
-				else SeparateEcon::submitLocalCmd(_game, "res_alloc", baseId, a);
-			}
-		}
-		else
+			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, cmd, baseId, p);
+			else SeparateEcon::submitLocalCmd(_game, cmd, baseId, p);
+		};
+		Json::Value p;
+		p["project"] = _project->getRules()->getName();
+		if (_rule) submit("res_start", p);
+		if (!_rule || _project->getAssigned() > 0)
 		{
-			// MODIFY: reverse the live re-allocation, submit the ABSOLUTE target.
-			int delta = _project->getAssigned() - _sharedOrigAssigned;
-			_project->setAssigned(_sharedOrigAssigned);
-			_base->setScientists(_base->getScientists() + delta);
-			Json::Value a; a["project"] = project; a["assigned"] = finalAssigned;
-			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "res_alloc", baseId, a);
-			else SeparateEcon::submitLocalCmd(_game, "res_alloc", baseId, a);
+			p["assigned"] = _project->getAssigned();
+			submit("res_alloc", p);
 		}
-		_game->popState();
-		return;
 	}
 	_game->popState();
 }
@@ -258,26 +245,20 @@ void ResearchInfoState::btnOkClick(Action *)
  */
 void ResearchInfoState::btnCancelClick(Action *)
 {
-	// SHARED: cancelling an EXISTING project must go through res_cancel
-	// (host-authoritative). Reverse any live re-allocation first, then submit.
-	if (_shared && !_rule)
+	// coop: cancelling a RUNNING project goes through res_cancel. A NEW one was never in the
+	// base, so there is nothing to undo.
+	if (_shared)
 	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if ((*bases)[i] == _base) { baseId = (int)i; break; }
-		std::string project = _project->getRules()->getName();
-		int delta = _project->getAssigned() - _sharedOrigAssigned;
-		_project->setAssigned(_sharedOrigAssigned);
-		_base->setScientists(_base->getScientists() + delta);
-		Json::Value p; p["project"] = project;
-		if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "res_cancel", baseId, p);
-		else SeparateEcon::submitLocalCmd(_game, "res_cancel", baseId, p);
+		if (!_rule)
+		{
+			const int baseId = std::max(0, SharedEcon::baseIndex(_game, _base));
+			Json::Value p; p["project"] = _project->getRules()->getName();
+			if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitLocalCmd(_game, "res_cancel", baseId, p);
+			else SeparateEcon::submitLocalCmd(_game, "res_cancel", baseId, p);
+		}
 		_game->popState();
 		return;
 	}
-	// A NEW project (SHARED or SEPARATE): removeResearch reverses the local start
-	// entirely (no shared_cmd needed - nothing was ever committed to the host).
 	_base->removeResearch(_project);
 	_game->popState();
 }
@@ -295,12 +276,64 @@ bool ResearchInfoState::harnessStart(int scientists)
 }
 
 /**
+ * coop: the running project of the base that this screen edits. It is looked up by its rule, because the other player
+ * can cancel it, or it can be finished, while this screen is open.
+ * @return Null for a new project, and when it no longer runs.
+ */
+const ResearchProject *ResearchInfoState::coopRunning() const
+{
+	if (!_rule)
+	{
+		for (const auto* p : _base->getResearch())
+		{
+			if (p->getRules() == _project->getRules()) return p;
+		}
+	}
+	return nullptr;
+}
+
+/**
+ * coop: the other player changed the running project while this screen is open: the screen goes on from there, so
+ * that OK does not take the other player's order back.
+ */
+void ResearchInfoState::coopFollowRunning()
+{
+	const ResearchProject *running = _shared ? coopRunning() : nullptr;
+	if (!running || running->getAssigned() == _sharedOrigAssigned) return;
+	_sharedOrigAssigned = running->getAssigned();
+	_project->setAssigned(_sharedOrigAssigned);
+	setAssignedScientist();
+}
+
+/**
+ * The scientists that this screen has assigned beyond the ones the base counts for the project. Only in a one-world
+ * campaign: elsewhere the base holds the project itself.
+ */
+int ResearchInfoState::coopUnconfirmed() const
+{
+	const ResearchProject *running = _shared ? coopRunning() : nullptr;
+	return _shared ? _project->getAssigned() - (running ? running->getAssigned() : 0) : 0;
+}
+
+/**
+ * The scientists and the laboratory space that are left for this project.
+ */
+int ResearchInfoState::availableScientists() const
+{
+	return std::max(0, _base->getAvailableScientists() - coopUnconfirmed());
+}
+int ResearchInfoState::freeLaboratories() const
+{
+	return _base->getFreeLaboratories() - coopUnconfirmed();
+}
+
+/**
  * Updates count of assigned/free scientists and available lab space.
  */
 void ResearchInfoState::setAssignedScientist()
 {
-	_txtAvailableScientist->setText(tr("STR_SCIENTISTS_AVAILABLE_UC").arg(_base->getAvailableScientists()));
-	_txtAvailableSpace->setText(tr("STR_LABORATORY_SPACE_AVAILABLE_UC").arg(_base->getFreeLaboratories()));
+	_txtAvailableScientist->setText(tr("STR_SCIENTISTS_AVAILABLE_UC").arg(availableScientists()));
+	_txtAvailableSpace->setText(tr("STR_LABORATORY_SPACE_AVAILABLE_UC").arg(freeLaboratories()));
 	_txtAllocatedScientist->setText(tr("STR_SCIENTISTS_ALLOCATED").arg(_project->getAssigned()));
 }
 
@@ -400,13 +433,13 @@ void ResearchInfoState::more()
 void ResearchInfoState::moreByValue(int change)
 {
 	if (0 >= change) return;
-	int freeScientist = _base->getAvailableScientists();
-	int freeSpaceLab = _base->getFreeLaboratories();
+	int freeScientist = availableScientists();
+	int freeSpaceLab = freeLaboratories();
 	if (freeScientist > 0 && freeSpaceLab > 0)
 	{
 		change = std::min(std::min(freeScientist, freeSpaceLab), change);
 		_project->setAssigned(_project->getAssigned()+change);
-		_base->setScientists(_base->getScientists()-change);
+		if (!_shared) _base->setScientists(_base->getScientists()-change);
 		setAssignedScientist();
 	}
 }
@@ -432,7 +465,7 @@ void ResearchInfoState::lessByValue(int change)
 	{
 		change = std::min(assigned, change);
 		_project->setAssigned(assigned-change);
-		_base->setScientists(_base->getScientists()+change);
+		if (!_shared) _base->setScientists(_base->getScientists()+change);
 		setAssignedScientist();
 	}
 }
@@ -443,6 +476,7 @@ void ResearchInfoState::lessByValue(int change)
 void ResearchInfoState::think()
 {
 	State::think();
+	coopFollowRunning();
 
 	_timerLess->think (this, 0);
 	_timerMore->think (this, 0);

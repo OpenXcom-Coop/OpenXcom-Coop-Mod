@@ -15597,6 +15597,101 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 	return true;
 }
 
+/**
+ * Open base window hooks: window_open leaves one of the windows that hold a live object of a base open, as a player does
+ * who has not answered it yet; window_craft names the craft that the open crew armor screen works on.
+ * window_open {window: production | research (item: rule name, a new one unless running: true, people: how many to
+ * assign) | dismantle (x, y) | craft_info | craft_weapons (weapon) | craft_armor | craft_pilots (craft_type, craft_id),
+ * base: index, default 0}.
+ */
+bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	SavedGame* save = _game->getSavedGame();
+	if (cmd == "window_craft")
+	{
+		CraftArmorState* armor = findState<CraftArmorState>(_game);
+		const int baseId = req.get("base", 0).asInt();
+		if (!armor || !save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		{
+			resp["error"] = "window_craft: no crew armor screen, or a bad base index";
+			return true;
+		}
+		const auto& crafts = *save->getBases()->at(baseId)->getCrafts();
+		const size_t index = armor->harnessCraftIndex();
+		resp["index"] = (int)index;
+		resp["craftId"] = index < crafts.size() ? crafts[index]->getId() : -1;
+		resp["craftType"] = index < crafts.size() ? crafts[index]->getRules()->getType() : "";
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "window_open")
+		return false;
+	const std::string window = req.get("window", "").asString();
+	const std::string item = req.get("item", "").asString();
+	const bool running = req.get("running", false).asBool();
+	const int people = req.get("people", 0).asInt();
+	const int baseId = req.get("base", 0).asInt();
+	resp["error"] = "window_open: nothing to open for " + window;
+	if (!save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		return true;
+	Base* base = save->getBases()->at(baseId);
+	State* opened = nullptr;
+	if (window == "production")
+	{
+		ManufactureInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getProductions())
+				if (p->getRules()->getName() == item) info = new ManufactureInfoState(base, p);
+		}
+		else if (RuleManufacture* rule = _game->getMod()->getManufacture(item, false))
+		{
+			_game->pushState(new ManufactureState(base)); // a new production closes the window under it too
+			info = new ManufactureInfoState(base, rule);
+		}
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "research")
+	{
+		ResearchInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getResearch())
+				if (p->getRules()->getName() == item) info = new ResearchInfoState(base, p);
+		}
+		else if (RuleResearch* rule = _game->getMod()->getResearch(item, false))
+			info = new ResearchInfoState(base, rule);
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "dismantle")
+	{
+		for (auto* f : *base->getFacilities())
+			if (f->getX() == req.get("x", -1).asInt() && f->getY() == req.get("y", -1).asInt())
+				opened = new DismantleFacilityState(base, nullptr, f); // the view is for the campaigns that apply it here
+	}
+	else
+	{
+		for (size_t i = 0; i < base->getCrafts()->size(); ++i)
+		{
+			const Craft* c = base->getCrafts()->at(i);
+			if (c->getId() != req.get("craft_id", -1).asInt() || c->getRules()->getType() != req.get("craft_type", "").asString()) continue;
+			if (window == "craft_info") opened = new CraftInfoState(base, i);
+			else if (window == "craft_weapons") opened = new CraftWeaponsState(base, i, req.get("weapon", 0).asUInt());
+			else if (window == "craft_armor") opened = new CraftArmorState(base, i);
+			else if (window == "craft_pilots") opened = new CraftPilotsState(base, i);
+		}
+	}
+	if (!opened)
+		return true;
+	_game->pushState(opened);
+	resp.removeMember("error");
+	resp["window"] = window;
+	resp["ok"] = true;
+	return true;
+}
+
 std::string TestServer::execute(const std::string& line)
 {
 	Json::Value req;
@@ -16636,7 +16731,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).

@@ -40,7 +40,7 @@ class ManufactureInfoState : public TouchState
 {
 private:
 	Base * _base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || (_shared && !_item && !coopRunning()); } // coop
 	RuleManufacture * _item;
 	Production * _production;
 	Window * _window;
@@ -118,14 +118,22 @@ private:
 	void buildUi();
 	/// Helper to exit the State.
 	void exitState();
-	// SHARED: true in a SHARED campaign. The screen edits the shared world
-	// live (reusing vanilla's engineer/workshop capping), then on OK/Stop it UNDOES
-	// those edits and submits a man_start/man_alloc/man_cancel shared_cmd. The
-	// _sharedOrig* fields snapshot an EXISTING production so the live edits can be
-	// reversed before submit; funds/materials settle from shared_apply.
+	// coop: true in a one-world campaign. The screen then edits its own copy of the
+	// production, which is not in the base: what nobody has confirmed is not part of the
+	// world. OK/Stop submit a man_start/man_alloc/man_cancel command.
 	bool _shared;
+	/// coop: the numbers of the running production that this screen last took over.
 	int _sharedOrigEngineers, _sharedOrigAmount;
 	bool _sharedOrigInfinite, _sharedOrigSell, _sharedOrigFallback;
+	void coopSee(const Production *running);
+	/// coop: the running production this screen edits, as the base has it; null for a new or a stopped one.
+	const Production *coopRunning() const;
+	/// coop: takes over what the running production became while this screen is open.
+	void coopFollowRunning();
+	/// The numbers of the base with this screen's production counted in, whether the base holds it or not.
+	int availableEngineers() const;
+	int freeWorkshops() const;
+	int freeHangars() const;
 public:
 	/// Creates the State (new production).
 	ManufactureInfoState(Base * base, RuleManufacture * _item);
@@ -136,6 +144,8 @@ public:
 	/// Test harness (SHARED): set engineers (vanilla-capped) + qty and confirm
 	/// (btnOkClick) - exercises the real "start production" submit path.
 	bool harnessStart(int engineers, int qty);
+	/// Test harness: put this many more engineers on the project, as the arrow does, without OK.
+	void harnessAssign(int engineers) { moreEngineer(engineers); }
 	/// Resets state.
 	void init() override;
 };

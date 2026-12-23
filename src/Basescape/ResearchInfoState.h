@@ -39,7 +39,7 @@ class ResearchInfoState : public TouchState
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || (_shared && !_rule && !coopRunning()); } // coop
 	TextButton *_btnOk;
 	TextButton *_btnCancel;
 	ArrowButton *_btnMore, *_btnLess;
@@ -51,13 +51,20 @@ private:
 	void buildUi();
 	Timer *_timerMore, *_timerLess;
 	InteractiveSurface *_surfaceScientists;
-	// SHARED: true in a SHARED campaign. The screen edits the shared world
-	// live (reusing vanilla's capping), then on OK/Cancel it UNDOES those edits and
-	// submits a res_start/res_alloc/res_cancel shared_cmd - the host-authoritative
-	// world settles via shared_apply. _sharedOrigAssigned is the pre-edit scientist
-	// count of an EXISTING project, used to reverse the local edits before submit.
+	// coop: true in a one-world campaign. The screen then edits its own copy of the project,
+	// which is not in the base: what nobody has confirmed is not part of the world. OK/Cancel
+	// submit a res_start/res_alloc/res_cancel command.
 	bool _shared;
+	/// coop: the scientists of the running project that this screen last took over.
 	int _sharedOrigAssigned;
+	/// coop: the running project this screen edits, as the base has it; null for a new or a cancelled one.
+	const ResearchProject *coopRunning() const;
+	/// coop: takes over what the running project became while this screen is open.
+	void coopFollowRunning();
+	/// The numbers of the base with this screen's project counted in, whether the base holds it or not.
+	int coopUnconfirmed() const;
+	int availableScientists() const;
+	int freeLaboratories() const;
 public:
 	/// Creates the ResearchProject state.
 	ResearchInfoState(Base *base, RuleResearch *rule);
@@ -97,6 +104,8 @@ public:
 	/// Test harness (SHARED): allocate N scientists via the vanilla arrow path and
 	/// confirm (btnOkClick) - exercises the real "start project" submit path.
 	bool harnessStart(int scientists);
+	/// Test harness: put this many more scientists on the project, as the arrow does, without OK.
+	void harnessAssign(int scientists) { moreByValue(scientists); }
 };
 
 }
