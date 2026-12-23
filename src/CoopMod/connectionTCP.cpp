@@ -37585,8 +37585,10 @@ static bool coopReturnHoldStack(Game* game)
 		return true;
 	for (State* st : game->getStates())
 	{
-		// the aliens-crashed ending's first screen too.
-		if (dynamic_cast<BattlescapeState*>(st) || dynamic_cast<AliensCrashState*>(st))
+		// the aliens-crashed ending's first screen too, and the debriefing its OK just opened: the network step runs
+		// before that screen's init(), which is what marks it as this client's display-only debriefing.
+		if (dynamic_cast<BattlescapeState*>(st) || dynamic_cast<AliensCrashState*>(st)
+			|| (g_coopDebriefDisplayPending && dynamic_cast<DebriefingState*>(st)))
 			return true;
 	}
 	return false;

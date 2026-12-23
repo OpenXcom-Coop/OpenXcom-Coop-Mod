@@ -12,3 +12,7 @@
 - Public rooms: a host who left a game and opened a new room right away could
   end up with two rooms in the list, one of them dead. Now only the new one
   is there.
+- Co-op campaigns: the second player no longer misses the debriefing after a
+  landing where every alien died in the crash. If the host's campaign arrived
+  at the moment they pressed OK on that message, they went straight back to the
+  geoscape.

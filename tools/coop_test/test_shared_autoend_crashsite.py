@@ -21,11 +21,12 @@ aliens_crash_landing: pre-cell ..."):
 Cells (in order; a failed cell ends the row, later cells "not reached"):
   host_crash_screen    host close_briefing -> its top AliensCrashState (<= 5 s); no host stack sample since the
                        entry step held a BattlescapeState; host battleEnd emitted 1, reason aliensCrashed.
-  host_debrief         the host's OK (handled AliensCrashState) -> its DebriefingState (<= 10 s); resultSent 1
-                       (<= 5 s).
+  host_debrief         the host holds the end of its world stream (hold_world_stream); its OK (handled
+                       AliensCrashState) -> its DebriefingState (<= 10 s); resultSent 1 (<= 5 s).
   client_crash_screen  the client's top AliensCrashState within 20 s of the host's DebriefingState; its OK (handled
-                       AliensCrashState) -> its debriefing on top, display-only (<= 10 s); worldAdopted 1 (<= 15 s);
-                       shared_checksum chk* equal.
+                       AliensCrashState) in the same frame as the end of the world stream, before the debriefing the OK
+                       opens has started (press_with_world); no LoadGameState over that debriefing; its debriefing on
+                       top, display-only (<= 10 s); worldHeld 1, worldAdopted 1 (<= 15 s); shared_checksum chk* equal.
   both_geoscape        both OKs (test_battle_end_campaign's client_ok_clean / host_ok_drain) -> both on
                        GeoscapeState, no CoopState.
 Guards: no new crash file (none with 0xC0000374 / finishBattle); both processes alive; host fatalVote.armed 0; the
@@ -66,6 +67,13 @@ CRASH_HOST_S, DEBRIEF_S, RESULT_S = 5, 10, 5   # host_crash_screen / host_debrie
 CRASH_S = 20                        # client_crash_screen: the client's AliensCrashState after the host's
                                     # DebriefingState (as test_shared_crash_return's CRASH_S)
 ADOPT_S = camp.ADOPT_S              # 15 s
+STREAM_S = 15                       # the host's stream reaches its end marker after its debriefing opened
+ARRIVE_S = 1.0                      # the end marker's way to the client over loopback, while the client's frame is held
+HOLD_LINE = "[coop-test] hold_world_stream: holding"
+# the client's log, in this order, when the world arrived between the OK and the debriefing's start
+PUSH_LINE = "push class OpenXcom::DebriefingState"
+HELD_LINE = "a streamed SHARED world held for the in-place adoption"
+FILL_LINE = "display-only debriefing filled"
 FACTION_HOSTILE = 1
 CRASH_SIGNATURES = ("0xC0000374", "finishBattle")   # #154's crash signature in a crash_*.log
 REC_KEYS = ("emitted", "applied", "seq", "reason", "aborted", "tally", "resultSent", "resultReceived", "returnPending",
@@ -139,6 +147,46 @@ def capture(name, err, machines):
     raise FixtureMiss(f"{name}: {err[:600]}")
 
 
+def read_line(gc):
+    while b"\n" not in gc.buf:
+        chunk = gc.sock.recv(65536)
+        if not chunk:
+            raise ConnectionError(f"{gc.name}: socket closed")
+        gc.buf += chunk
+    line, gc.buf = gc.buf.split(b"\n", 1)
+    return line
+
+
+def press_with_world(host, client):
+    """The client's OK on its AliensCrashState, with the end of the host's world stream already waiting to be read: the
+    client's frame is held (pump_hold) until its next command, the host lets the end marker go meanwhile, and the OK then
+    runs ahead of the same frame's network step. Returns the OK's reply and what the hold answered."""
+    client.sock.sendall((json.dumps({"cmd": "pump_hold", "timeoutMs": 20000}) + "\n").encode())
+    holding = json.loads(read_line(client))
+    released = host.cmd({"cmd": "hold_world_stream", "on": False})
+    time.sleep(ARRIVE_S)
+    client.sock.sendall((json.dumps({"cmd": "dismiss_popup"}) + "\n").encode())
+    after, press = json.loads(read_line(client)), json.loads(read_line(client))
+    return press, {"hold": holding.get("pumpHold"), "hostArmed": released.get("armed"),
+                   "releasedBy": after.get("releasedBy"), "heldMs": after.get("heldMs")}
+
+
+def arrival_order(gc, since):
+    """The first line number of PUSH_LINE, HELD_LINE and FILL_LINE in the machine's log after line `since`."""
+    at = {}
+    with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as f:
+        for n, line in enumerate(f):
+            for key in (PUSH_LINE, HELD_LINE, FILL_LINE):
+                if n >= since and key in line:
+                    at.setdefault(key, n)
+    return [at.get(key) for key in (PUSH_LINE, HELD_LINE, FILL_LINE)]
+
+
+def log_lines(gc):
+    with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as f:
+        return sum(1 for _ in f)
+
+
 def pre_cell(host, client, ctx):
     m = (host, client)
     t = time.time()
@@ -208,6 +256,8 @@ def cells(host, client, ctx):
         return f
 
     def cell_host_debrief():
+        ctx["holds0"] = camp.log_count(host, HOLD_LINE)
+        host.cmd({"cmd": "hold_world_stream", "on": True})
         hp = host.cmd({"cmd": "dismiss_popup"})
         g, d = wait_until(lambda: top(host) == "DebriefingState", DEBRIEF_S, 0.05)
         ctx["hostDebriefAt"] = time.time()
@@ -232,17 +282,31 @@ def cells(host, client, ctx):
         if not g:
             return [f"the client's stack {stack(client)} {CRASH_S}s after the host's DebriefingState (want top "
                     f"AliensCrashState)"]
-        cp = client.cmd({"cmd": "dismiss_popup"})
+        gs, ds = wait_until(lambda: camp.log_count(host, HOLD_LINE) > ctx["holds0"], STREAM_S, 0.05)
+        if not gs:
+            return [f"the host's world stream did not reach its end marker within {STREAM_S}s"]
+        since, loads = log_lines(client), camp.log_count(client, camp.LOADGAME_PUSH)
+        cp, ctx["client_crash_screen"]["hold"] = press_with_world(host, client)
         gd, dd = wait_until(lambda: (lambda x: x.get("onTop") is True and x.get("displayOnly") is True)(
             client.cmd({"cmd": "debrief_state"})), DEBRIEF_S)
         ga, da = wait_until(lambda: record(client).get("worldAdopted") == 1, ADOPT_S)
         ctx["client_crash_screen"].update({"press": {k: cp.get(k) for k in ("ok", "handled", "error")},
                                            "debriefS": dd if gd else None,
-                          "adoptS": da if ga else None, "stackAfter": stack(client)})
+                          "adoptS": da if ga else None, "stackAfter": stack(client),
+                          "streamS": ds, "logOrder": arrival_order(client, since)})
         f = [] if cp.get("handled") == "AliensCrashState" else [
             f"the client's OK answered {ctx['client_crash_screen']['press']} (want handled AliensCrashState)"]
+        pushes = camp.log_count(client, camp.LOADGAME_PUSH) - loads
+        if pushes:
+            f.append(f"{pushes} LoadGameState pushed over the debriefing the OK opened (want 0)")
+        order = ctx["client_crash_screen"]["logOrder"]
+        if None in order or order != sorted(order):
+            f.append(f"client log lines of the debriefing's push, the held world and the debriefing's start {order} "
+                     f"(want all three, in this order)")
         if not gd:
             f.append(f"no client display-only DebriefingState on top within {DEBRIEF_S}s (stack {stack(client)})")
+        if record(client).get("worldHeld") != 1:
+            f.append(f"client worldHeld={record(client).get('worldHeld')!r} (want 1)")
         if not ga:
             f.append(f"client worldAdopted={record(client).get('worldAdopted')!r} after {ADOPT_S}s (want 1)")
         if f:
