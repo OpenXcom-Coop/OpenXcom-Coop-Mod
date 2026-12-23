@@ -493,6 +493,9 @@ def main():
                         if production(host, base, item):
                             host.ok({"cmd": "set_production_progress", "base": base, "item": item,
                                      "timeSpent": unit * BUILD_TIME - 1})
+                    if unit == 1:
+                        made_hour = geo.game_minutes(host) // 60 + 1    # one step before done: made at the next full hour
+                        assert production(host, base, RANDOM_SHIPPED), "premise: the shipped item is not made yet"
                     made = run_clock(host, client, lambda: production(host, base, RANDOM_SHIPPED) is None
                                      and (production(host, base, RANDOM) or {"produced": 2})["produced"] >= unit, 60)
                     stop_clock(host, client)
@@ -503,10 +506,13 @@ def main():
                     h, c = base_output(host, base), base_output(client, base)
                     assert h == c, f"unit {unit}: the replica's base differs from the host's:\n host={h}\n client={c}"
                     print(f"  {base} unit {unit}: stores {({k: v - before[1].get(k, 0) for k, v in h[1].items() if v != before[1].get(k, 0)})}")
-                shipped = [t for t in next(b for b in fixture.geo(client)["bases"] if b["name"] == base)["transfers"]
-                           if (t["rule"], t["qty"]) in RANDOM_SETS]
-                assert len(shipped) == 1 and shipped[0]["hours"] == SHIP_HOURS, \
-                    f"the replica's shipped random item is not {SHIP_HOURS} hours away: {shipped}"
+                now_hour = geo.game_minutes(host) // 60
+                want = SHIP_HOURS - (now_hour - made_hour)
+                shipped = {gc.name: [t for t in next(b for b in fixture.geo(gc)["bases"] if b["name"] == base)["transfers"]
+                                     if (t["rule"], t["qty"]) in RANDOM_SETS] for gc in (host, client)}
+                assert all([t["hours"] for t in left] == [want] for left in shipped.values()), \
+                    (f"the shipped random item is not {want} hours away on both machines "
+                     f"(made in hour {made_hour}, now hour {now_hour}): {shipped}")
                 assert h[1].get("STR_PISTOL", 0) - before[1].get("STR_PISTOL", 0) == (0 if sell else 2), \
                     f"premise: the fixed output (sold: {sell}) on the host: {h[1]}"
                 run_clock(host, client, lambda: False, QUIET_S, speed_idx=0)
