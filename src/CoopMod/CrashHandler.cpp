@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dbghelp.h>
+#include <signal.h>
 
 #pragma comment(lib, "Dbghelp.lib")
 
@@ -285,17 +286,44 @@ void writeStackWalk(FILE* f, const CONTEXT* ctxIn)
 	}
 }
 
-// Write a minidump next to the .log so it can be opened in VS/WinDbg with the
-// matching PDB for a fully symbolized stack + locals.
-void writeMiniDump(unsigned seq, PEXCEPTION_POINTERS info)
+// The thread inside writeMiniDump, 0 when none is. MiniDumpWriteDump is not
+// thread safe, and a thread that fails inside it must not start another dump.
+std::atomic<DWORD> g_dumpThread{0};
+
+// Waits for another thread's dump to end. False when this thread is itself
+// inside the writer, or when the other one does not finish.
+bool enterDumpWriter()
 {
-	char dumpPath[1400];
-	makeCrashPath(dumpPath, sizeof(dumpPath), seq, "dmp");
+	const DWORD me = GetCurrentThreadId();
+	for (int i = 0; i < 1000; ++i)
+	{
+		DWORD writer = 0;
+		if (g_dumpThread.compare_exchange_strong(writer, me))
+			return true;
+		if (writer == me)
+			return false;
+		Sleep(10);
+	}
+	return false;
+}
+
+// Write a minidump next to the .log so it can be opened in VS/WinDbg with the
+// matching PDB for a fully symbolized stack + locals. `dumpPath` (CRASH_PATH
+// chars) receives its path. False when no dump was written.
+const size_t CRASH_PATH = 1400;
+bool writeMiniDump(unsigned seq, PEXCEPTION_POINTERS info, char* dumpPath)
+{
+	if (!enterDumpWriter())
+		return false;
+	makeCrashPath(dumpPath, CRASH_PATH, seq, "dmp");
 
 	HANDLE file = CreateFileA(dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
 		FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
-		return;
+	{
+		g_dumpThread = 0;
+		return false;
+	}
 
 	MINIDUMP_EXCEPTION_INFORMATION mei;
 	mei.ThreadId = GetCurrentThreadId();
@@ -310,32 +338,120 @@ void writeMiniDump(unsigned seq, PEXCEPTION_POINTERS info)
 		MiniDumpNormal | MiniDumpWithThreadInfo |
 		MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithUnloadedModules);
 
-	MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type,
+	const BOOL written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type,
 		info ? &mei : nullptr, nullptr, nullptr);
 
 	CloseHandle(file);
+	g_dumpThread = 0;
+	return written != FALSE;
 }
 
 // A fatal SEH may unwind through a noexcept frame into std::terminate instead of
 // reaching SetUnhandledExceptionFilter, so more than one handler can race to dump.
-// Write exactly one minidump - from whichever handler first sees the crash (the
-// VEH, which still holds the real faulting CONTEXT).
-std::atomic<bool> g_dumpWritten{false};
-void tryWriteMiniDumpOnce(unsigned seq, PEXCEPTION_POINTERS info)
+// Write exactly one minidump of a run's FIRST error - from whichever handler
+// first sees it (the VEH, which still holds the real faulting CONTEXT).
+//
+// The VEH also sees an error that something handles (the C++ runtime turns a
+// memory error in a type check into an ordinary C++ error), so the game can run
+// on after that dump. The error that ends the game later then gets a second dump
+// (writeEnding), from the handler that knows it is the end. Never more than two.
+std::atomic<DWORD> g_terminating{0};     // the thread that std::terminate or abort() is ending the game on
+std::atomic<bool> g_dumpWritten{false};  // the first error's dump is taken
+std::atomic<bool> g_endWritten{false};   // the ending error's log and dump are taken: no more dumps
+std::atomic<bool> g_endDone{false};      // ... and they are on disk
+std::atomic<unsigned> g_firstErrorId{0}; // SeenError::id of the first dump's error, 0 when the VEH did not see it
+char g_firstDumpPath[CRASH_PATH] = {0};
+char g_endLogPath[CRASH_PATH] = {0};
+char g_endDumpPath[CRASH_PATH] = {0};
+
+// The last error this thread's vectored handler wrote a log for.
+struct SeenError
+{
+	unsigned id; // 1, 2, ... over all threads; 0: none yet
+	unsigned seq;
+	EXCEPTION_RECORD* record; // on the thread's stack while the error is being handled
+	CONTEXT* context;
+	EXCEPTION_RECORD copy;
+	char logPath[CRASH_PATH];
+};
+thread_local SeenError t_seen;
+std::atomic<unsigned> g_seenCount{0};
+
+void tryWriteMiniDumpOnce(unsigned seq, PEXCEPTION_POINTERS info, unsigned errorId)
 {
 	bool expected = false;
-	if (g_dumpWritten.compare_exchange_strong(expected, true))
-		writeMiniDump(seq, info);
+	if (!g_dumpWritten.compare_exchange_strong(expected, true))
+		return;
+	g_firstErrorId = errorId;
+	writeMiniDump(seq, info, g_firstDumpPath);
+}
+
+bool sameError(const EXCEPTION_RECORD& a, const EXCEPTION_RECORD& b)
+{
+	return a.ExceptionCode == b.ExceptionCode && a.ExceptionAddress == b.ExceptionAddress
+		&& a.NumberParameters == b.NumberParameters
+		&& std::memcmp(a.ExceptionInformation, b.ExceptionInformation, sizeof(a.ExceptionInformation)) == 0;
+}
+
+// Marks the log at logPath as the ending error's, then writes its dump. The log
+// comes first: a dying process may not get as far as the dump.
+void writeEnding(unsigned seq, const char* logPath, PEXCEPTION_POINTERS info)
+{
+	const char* first = std::strrchr(g_firstDumpPath, '\\');
+	if (!first)
+		first = std::strrchr(g_firstDumpPath, '/');
+	FILE* f = std::fopen(logPath, "a");
+	if (f)
+	{
+		std::fprintf(f, "%s%s\n", CrashHandler::ENDED_LINE, first ? first + 1 : g_firstDumpPath);
+		std::fclose(f);
+		std::snprintf(g_endLogPath, sizeof(g_endLogPath), "%s", logPath);
+	}
+	char path[CRASH_PATH];
+	path[0] = '\0';
+	if (writeMiniDump(seq, info, path))
+		std::snprintf(g_endDumpPath, sizeof(g_endDumpPath), "%s", path);
+	else if (path[0] != '\0')
+		DeleteFileA(path);
+	g_endDone = true;
+}
+
+// Another thread that failed at the same time may still be writing the ending
+// error's files. The process must not end, nor write another dump, before that.
+void waitForEnding(int maxMs)
+{
+	for (int ms = 0; ms < maxMs && !g_endDone && g_dumpThread != GetCurrentThreadId(); ms += 10)
+		Sleep(10);
+}
+
+// An error that nothing handled. Its log and dump exist already when it is the
+// run's first error.
+void writeEndingException(PEXCEPTION_POINTERS info);
+
+// The error this thread's vectored handler saw last, when it is still being
+// handled: its record then lies on this thread's stack, under the frames in use.
+bool seenErrorInFlight()
+{
+	const char here = 0;
+	const char* record = (const char*)t_seen.record;
+	return t_seen.id != 0 && record > &here
+		&& record + sizeof(EXCEPTION_RECORD) <= (const char*)((NT_TIB*)NtCurrentTeb())->StackBase
+		&& sameError(*t_seen.record, t_seen.copy);
 }
 
 #endif // _WIN32
 
-FILE* openCrashFile()
+// `seqOut` and `pathOut` (1400 chars), when given, receive the log's number and path.
+FILE* openCrashFile(unsigned* seqOut = nullptr, char* pathOut = nullptr)
 {
 	const unsigned seq = g_fileSeq.fetch_add(1, std::memory_order_relaxed);
+	if (seqOut)
+		*seqOut = seq;
 
 	char filePath[1400];
 	makeCrashPath(filePath, sizeof(filePath), seq, "log");
+	if (pathOut)
+		std::strcpy(pathOut, filePath);
 
 	FILE* f = std::fopen(filePath, "a");
 	if (!f)
@@ -365,12 +481,6 @@ FILE* openCrashFile()
 }
 
 #ifdef _WIN32
-// This crash's seq is shared between the .log and the .dmp; grab it up front.
-static unsigned nextSeqPeek()
-{
-	return g_fileSeq.load(std::memory_order_relaxed);
-}
-
 static bool isErrorSeverity(DWORD code)
 {
 	// NTSTATUS severity: 00=success, 01=informational, 10=warning, 11=error
@@ -405,8 +515,9 @@ LONG WINAPI vectoredHandler(PEXCEPTION_POINTERS info)
 	if (isNoiseException(code) || !isErrorSeverity(code))
 		return EXCEPTION_CONTINUE_SEARCH;
 
-	const unsigned seq = nextSeqPeek();
-	FILE* f = openCrashFile();
+	unsigned seq = 0; // shared between the .log and the .dmp
+	char logPath[CRASH_PATH];
+	FILE* f = openCrashFile(&seq, logPath);
 	if (f)
 	{
 		void* addr = info->ExceptionRecord->ExceptionAddress;
@@ -421,15 +532,28 @@ LONG WINAPI vectoredHandler(PEXCEPTION_POINTERS info)
 	// used to be gated by a hand-maintained "fatal code" whitelist, so codes off the
 	// list - most importantly heap corruption (0xC0000374) - produced a .log but NO
 	// .dmp, and if the crash then fast-failed before the unhandled filter ran, no
-	// dump was ever written. Two facts make dumping-on-everything-logged safe: the
-	// codebase installs NO __try/__except or SE-translator, so nothing catches a
-	// hardware/OS exception first-chance and continues; and this same condition
-	// already gates the crash-log write above, which is not spammy in practice - so
-	// it only fires at a real crash. The g_dumpWritten one-shot still bounds us to a
-	// single dump. (True __fastfail / int 0x29 bypasses user-mode dispatch entirely -
+	// dump was ever written. The error may still be handled (the C++ runtime does that
+	// for a type check on a freed object); the g_dumpWritten one-shot bounds us to one
+	// dump here, and the error that ends the game later gets its own, see writeEnding.
+	// (True __fastfail / int 0x29 bypasses user-mode dispatch entirely -
 	// neither this VEH nor the unhandled filter sees it - and can only be captured
 	// via WER LocalDumps; that is a per-machine setup, not something this code can do.)
-	tryWriteMiniDumpOnce(seq, info);
+	//
+	// An error inside the dump writer, or one that writeActiveException throws again, is not a new one.
+	if (g_dumpThread != GetCurrentThreadId() && g_terminating != GetCurrentThreadId())
+	{
+		t_seen.id = ++g_seenCount;
+		t_seen.seq = seq;
+		t_seen.record = info->ExceptionRecord;
+		t_seen.context = info->ContextRecord;
+		t_seen.copy = *info->ExceptionRecord;
+		std::strcpy(t_seen.logPath, f ? logPath : "");
+	}
+	tryWriteMiniDumpOnce(seq, info, t_seen.id);
+
+	// Windows ends the process itself for damaged heap memory: no later handler runs.
+	if (code == 0xC0000374)
+		writeEndingException(info);
 
 	return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -437,9 +561,8 @@ LONG WINAPI vectoredHandler(PEXCEPTION_POINTERS info)
 static LONG WINAPI unhandledFilter(PEXCEPTION_POINTERS info)
 {
 	// This runs when the process is actually going to crash (unhandled exception).
-	const unsigned seq = nextSeqPeek();
-
-	FILE* f = openCrashFile();
+	unsigned seq = 0;
+	FILE* f = openCrashFile(&seq);
 	if (f)
 	{
 		const DWORD code = info->ExceptionRecord->ExceptionCode;
@@ -450,9 +573,57 @@ static LONG WINAPI unhandledFilter(PEXCEPTION_POINTERS info)
 		std::fclose(f);
 	}
 
-	tryWriteMiniDumpOnce(seq, info);
+	tryWriteMiniDumpOnce(seq, info, 0);
 
 	return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void writeEndingException(PEXCEPTION_POINTERS info)
+{
+	if (!g_dumpWritten)
+		return;
+	const bool seen = t_seen.id != 0 && t_seen.record == info->ExceptionRecord
+		&& sameError(*info->ExceptionRecord, t_seen.copy);
+	if (seen && t_seen.id == g_firstErrorId)
+	{
+		// The first error is the one that ends the game: it has its pair. An error that
+		// another thread logged since is of the same moment: when it ends the game too,
+		// it gets its pair now.
+		if (g_seenCount > t_seen.id)
+			waitForEnding(3000);
+		if (g_endWritten.exchange(true))
+			waitForEnding(10000);
+		g_endDone = true;
+		return;
+	}
+	if (g_endWritten.exchange(true))
+	{
+		waitForEnding(10000);
+		return;
+	}
+	if (seen && t_seen.logPath[0] != '\0')
+	{
+		writeEnding(t_seen.seq, t_seen.logPath, info);
+		return;
+	}
+	// a C++ error, which the vectored handler does not log
+	unsigned seq = 0;
+	char logPath[CRASH_PATH];
+	FILE* f = openCrashFile(&seq, logPath);
+	if (f)
+	{
+		std::fprintf(f, "UNHANDLED exception (fatal). Code = 0x%08lX at %s\n",
+			info->ExceptionRecord->ExceptionCode, formatAddress(info->ExceptionRecord->ExceptionAddress).c_str());
+		writeStackWalk(f, info->ContextRecord);
+		std::fclose(f);
+	}
+	writeEnding(seq, logPath, info);
+}
+
+LONG mainThreadFilter(PEXCEPTION_POINTERS info)
+{
+	writeEndingException(info);
+	return EXCEPTION_CONTINUE_SEARCH;
 }
 
 #else  // POSIX side
@@ -490,14 +661,9 @@ void signalHandler(int sig)
 }
 #endif // _WIN32 / POSIX
 
-void terminateHandler()
+// Writes the C++ error being handled now into f. False when there is none.
+bool writeActiveException(FILE* f)
 {
-	FILE* f = openCrashFile();
-	if (!f)
-	{
-		std::abort();
-	}
-
 	bool hadActiveException = false;
 	try
 	{
@@ -518,27 +684,97 @@ void terminateHandler()
 				std::fprintf(f, "Unhandled non-std C++ exception.\n");
 			}
 		}
-		else
-		{
-			std::fprintf(f, "std::terminate called (no active exception).\n");
-		}
 	}
 	catch (...)
 	{
 		std::fprintf(f, "Exception inside terminateHandler.\n");
 	}
+	return hadActiveException;
+}
 
 #ifdef _WIN32
-	// Backstop dump only for a real unhandled C++ exception. A "no active
-	// exception" std::terminate is how the game exits normally, so dumping there
-	// would litter a minidump on every clean shutdown.
-	if (hadActiveException)
-		tryWriteMiniDumpOnce(g_fileSeq.load(std::memory_order_relaxed), nullptr);
-#else
-	writeStackTrace(f);
+// One thread ends the game: false when this one does already. Another thread
+// waits here for that, so that it does not cut off the files.
+bool beginTerminating()
+{
+	DWORD thread = 0;
+	if (g_terminating.compare_exchange_strong(thread, GetCurrentThreadId()))
+		return true;
+	if (thread != GetCurrentThreadId())
+		Sleep(INFINITE);
+	return false;
+}
+
+// The dump of an error that the C++ runtime ends the game for, after its log
+// (`seq`, `logPath`) is closed.
+void dumpRuntimeEnd(unsigned seq, const char* logPath)
+{
+	if (seenErrorInFlight())
+	{
+		// the C++ runtime gave up while it was looking for a handler of that error
+		EXCEPTION_POINTERS info = {t_seen.record, t_seen.context};
+		writeEndingException(&info);
+	}
+	else if (!g_dumpWritten)
+		tryWriteMiniDumpOnce(seq, nullptr, 0);
+	else if (!g_endWritten.exchange(true))
+		writeEnding(seq, logPath, nullptr);
+	else
+		waitForEnding(10000);
+}
+
+// abort() ends the process with a fast fail that no other handler here sees. A
+// pure virtual call ends in it, and so does std::terminate on every thread but
+// the main one (std::set_terminate holds for one thread on Windows).
+void abortHandler(int)
+{
+	if (!beginTerminating())
+		return; // terminateHandler has written its files
+	unsigned seq = 0;
+	char logPath[CRASH_PATH];
+	FILE* f = openCrashFile(&seq, logPath);
+	if (f)
+	{
+		if (!writeActiveException(f))
+			std::fprintf(f, "abort() called (a pure virtual call ends here too).\n");
+		CONTEXT context;
+		RtlCaptureContext(&context);
+		writeStackWalk(f, &context);
+		std::fclose(f);
+	}
+	dumpRuntimeEnd(seq, logPath);
+}
 #endif
 
+void terminateHandler()
+{
+	unsigned seq = 0;
+	char logPath[1400];
+	FILE* f = openCrashFile(&seq, logPath);
+	if (!f)
+	{
+		std::abort();
+	}
+
+#ifdef _WIN32
+	beginTerminating();
+#endif
+	const bool hadActiveException = writeActiveException(f);
+	if (!hadActiveException)
+		std::fprintf(f, "std::terminate called (no active exception).\n");
+
+#ifdef _WIN32
 	std::fclose(f);
+	// Backstop dump only for a real unhandled C++ exception, or a memory error that
+	// is still being handled. A "no active exception" std::terminate is how the game
+	// exits normally, so dumping there would litter a minidump on every clean shutdown.
+	if (hadActiveException || seenErrorInFlight())
+		dumpRuntimeEnd(seq, logPath);
+#else
+	writeStackTrace(f);
+	std::fclose(f);
+#endif
+
 	std::abort();
 }
 
@@ -558,6 +794,16 @@ void install()
 
 	// Optional: keep VEH for extra visibility, but now filtered (won't spam with 0x40010006).
 	AddVectoredExceptionHandler(1, vectoredHandler);
+
+	signal(SIGABRT, abortHandler);
+
+	// Room on the main thread's stack for the handlers above when it has run out.
+	// Looked up by name: 32-bit Windows XP does not have it.
+	typedef BOOL (WINAPI *StackGuarantee)(PULONG);
+	const StackGuarantee guarantee = (StackGuarantee)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetThreadStackGuarantee");
+	ULONG room = 128 * 1024;
+	if (guarantee)
+		guarantee(&room);
 #else
 	signal(SIGSEGV, signalHandler);
 	signal(SIGABRT, signalHandler);
@@ -565,6 +811,39 @@ void install()
 
 	std::set_terminate(terminateHandler);
 }
+
+int guard(int (*game)(int, char**), int argc, char** argv)
+{
+#ifdef _MSC_VER
+	__try
+	{
+		return game(argc, argv);
+	}
+	__except (mainThreadFilter(GetExceptionInformation()))
+	{
+		return EXIT_FAILURE; // not reached: the filter always passes the error on
+	}
+#else
+	return game(argc, argv);
+#endif
+}
+
+#ifdef _WIN32
+void endingError(void* exceptionPointers)
+{
+	if (exceptionPointers)
+		writeEndingException((PEXCEPTION_POINTERS)exceptionPointers);
+}
+
+std::string firstErrorDump() { return g_endLogPath[0] ? g_firstDumpPath : ""; }
+std::string endingErrorLog() { return g_endLogPath; }
+std::string endingErrorDump() { return g_endDumpPath; }
+#else
+void endingError(void*) {}
+std::string firstErrorDump() { return std::string(); }
+std::string endingErrorLog() { return std::string(); }
+std::string endingErrorDump() { return std::string(); }
+#endif
 
 void log(const std::string& message)
 {

@@ -87,6 +87,9 @@ void raise(Game* game, const Report& report);
 /// Starts the upload of @a report in the background; the result arrives through think().
 void send(Game* game, const Report& report);
 
+/// The relay's (and Discord's) limit for one report file.
+const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
+
 /// Where uploads go: OXC_REPORT_URL when it is set; else nothing under the test harness (OXC_TEST_PORT), so a
 /// test run never posts to the real channel; else the report relay.
 std::string relayUrl();

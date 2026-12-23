@@ -118,6 +118,7 @@
   "test_crash_attribution": 6.2,
   "test_crash_produces_dump": 1.0,
   "test_crash_reporter": 11.5,
+  "test_crash_two_errors": 45.0,
   "test_crashlog_modlist": 0.8,
   "test_custom_initial_base": 28.0,
   "test_cutscene_endings": 57.7,

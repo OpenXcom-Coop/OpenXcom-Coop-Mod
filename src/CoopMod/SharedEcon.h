@@ -874,6 +874,7 @@ struct ResyncStats
 	bool pending;         // a resync is in flight, until adoption or timeout (replica)
 	bool gaveUp;          // throttled out: the "save and reload" popup was shown
 	int64_t lastGameMin;  // game-minute stamp of the last auto-resync, -1 = never
+	int heldResults;      // host results waiting for a streamed world's adoption (replica)
 };
 ResyncStats resyncStats();
 void resetResyncStats();
@@ -1041,7 +1042,8 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text);
 /// A missing, corrupt, or stale marker (its files gone) is deleted and ignored. Never throws.
 void maybeReportPreviousCrash(Game* game);
 /// Re-reads + validates the marker at @a markerPath, zips the dump, the openxcom.log
-/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip,
+/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip (in a run that survived an error before
+/// the one that ended it, that error's dump and log too, as first-error.dmp and first-error-log.txt),
 /// deletes the marker, and raises the report. Returns false and KEEPS the marker on any failure.
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath);
 /// Deletes the marker so this crash is never raised again.
@@ -1050,6 +1052,7 @@ void deleteCrashMarkerFile(const std::string& markerPath);
 /// crash_<ts>_<seq>.{dmp,log} to <exe>/crashlogs (issue #124 VEH, the robust
 /// catch-all crashDump misses). maybeReportPreviousCrash also scans that dir for
 /// an unseen entry (per-user crash-seen.json ledger dedups) and bundles it with this.
+/// The two pairs of a run with two errors go into one report, as above.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath);
 /// Records a crashlog's .dmp basename in the seen ledger.
 void markCrashlogSeenPath(const std::string& dmpPath);
