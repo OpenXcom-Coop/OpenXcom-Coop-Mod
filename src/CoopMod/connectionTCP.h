@@ -853,6 +853,8 @@ class connectionTCP
 	// needs this to reach the battle without touching the private _staticGame
 	// directly. Returns nullptr if no battle (or no game) is live.
 	static SavedBattleGame* getStaticBattle();
+	/// The live campaign or skirmish save of this machine, nullptr without one. Needs no battle window.
+	static SavedGame* getStaticSave();
 	// SavedBattleGame::getBattleState() caches its
 	// BattlescapeState* pointer and keeps returning it even after that state
 	// is popped+freed at battle end (getStaticBattle() itself only tells you

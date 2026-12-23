@@ -23198,10 +23198,11 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		// non-SHARED campaign (SEPARATE, PvP).
 		bool campaignShared = false;
 		bool campaignCoop = false;
-		BattlescapeState* bs = save->getBattleState();
-		if (connectionTCP::isBattlescapeStateLive(bs) && bs->getGame() && bs->getGame()->getSavedGame())
+		// An ending that came first has already closed the battle window. The battle still gets the game-over teardown.
+		const bool endingFirst = p.get("gameOver", false).asBool() && connectionTCP::campaignEnded();
+		SavedGame* endSg = connectionTCP::getStaticSave();
+		if (endSg && (endingFirst || connectionTCP::isBattlescapeStateLive(save->getBattleState())))
 		{
-			SavedGame* endSg = bs->getGame()->getSavedGame();
 			skirmish = endSg->getMonthsPassed() == -1;
 			campaignCoop = !skirmish && endSg->isCoopSave();
 			campaignShared = campaignCoop && endSg->getCampaignType() == CoopCampaignType::Shared;
@@ -24016,7 +24017,7 @@ void applyDelta(SavedBattleGame* save, const Json::Value& ev)
 				}
 				const UnitFaction faction = r["faction"].readVal<UnitFaction>();
 				const UnitFaction originalFaction = r["originalFaction"].readVal(faction);
-				SavedGame* geo = save->getGeoscapeSave();
+				SavedGame* geo = connectionTCP::getStaticSave(); // getGeoscapeSave() needs a battle window
 				BattleUnit* unit = new BattleUnit(unitMod, unitMod->getUnit(type), originalFaction, id, nullptr,
 					unitMod->getArmor(armor), unitMod->getStatAdjustment(geo ? geo->getDifficulty() : 0),
 					save->getDepth(), nullptr);
@@ -29167,6 +29168,12 @@ void onApplied(const Json::Value& ev)
 	if (!save)
 		return;
 
+	// The campaign's ending can overtake the last events of its battle. It replaces the battle window, and a reader below
+	// must not meet the freed one. The events still apply: both machines end on the same battle.
+	const bool campaignOver = connectionTCP::campaignEnded();
+	if (campaignOver && !connectionTCP::isBattlescapeStateLive(save->getBattleState()))
+		save->setBattleState(nullptr);
+
 	// The visibility basis of onEvAppliedCancelCheck(), sampled BEFORE any payload apply (and before the delta's
 	// `vis` / `sees` writes) so onEvAppliedCancelCheck() below can see whether THIS ev gained this machine
 	// visibility. Skipped entirely when nothing is pending. It is sampled before the envelope-level applies too, so a
@@ -29264,11 +29271,12 @@ void onApplied(const Json::Value& ev)
 		// condition at that call site (skip a FACTION_NEUTRAL result - a
 		// civilian "turn" gets no banner on the host either). No-op if this
 		// machine is not presently sitting on the battle (mid-teardown race),
-		// same as every other presentation hook in this file.
+		// same as every other presentation hook in this file, and once the
+		// campaign's ending is here: nothing opens over it.
 		if (ev.get("kind", "").asString() == "side_transition" && save->getSide() != FACTION_NEUTRAL)
 		{
 			BattlescapeState* bs = save->getBattleState();
-			if (bs)
+			if (bs && !campaignOver)
 				bs->getGame()->pushState(new NextTurnState(save, bs));
 		}
 
@@ -45608,6 +45616,11 @@ SavedBattleGame* connectionTCP::getStaticBattle()
 	return (_staticGame && _staticGame->getSavedGame())
 		? _staticGame->getSavedGame()->getSavedBattle()
 		: nullptr;
+}
+
+SavedGame* connectionTCP::getStaticSave()
+{
+	return _staticGame ? _staticGame->getSavedGame() : nullptr;
 }
 
 // SavedBattleGame::getBattleState() keeps
