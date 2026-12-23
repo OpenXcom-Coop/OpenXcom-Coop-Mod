@@ -14813,6 +14813,53 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 		resp["ok"] = true;
 		return true;
 	}
+	if (cmd == "send_peer_text")
+	{
+		// Sends {text} to the partner as it is: a message no game would send.
+		_game->getCoopMod()->sendTCPPacketData(req["text"].asString());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "lobby_row_click")
+	{
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		TextList* rows = nullptr;
+		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
+			for (auto* s : lobby->getSurfaces())
+				if (auto* list = dynamic_cast<TextList*>(s))
+					rows = list;
+		size_t row = 0;
+		while (rows && row < rows->getTexts() && rows->getCellText(row, 0) != req["name"].asString())
+			++row;
+		if (!rows || row >= rows->getTexts())
+		{
+			resp["error"] = "no LobbyMenu on top with that player";
+			return true;
+		}
+		Screen* scr = _game->getScreen();
+		const double x = rows->getX() + rows->getWidth() / 2.0;
+		const double y = rows->getRowY(row) + rows->getTextHeight(row) / 2.0;
+		SDL_Event ev;
+		memset(&ev, 0, sizeof(ev));
+		ev.type = SDL_MOUSEMOTION;
+		ev.motion.x = (Uint16)(x * scr->getXScale() + scr->getCursorLeftBlackBand());
+		ev.motion.y = (Uint16)(y * scr->getYScale() + scr->getCursorTopBlackBand());
+		const Uint16 wx = ev.motion.x, wy = ev.motion.y;
+		SDL_PushEvent(&ev);
+		for (int press = 1; press >= 0; --press)
+		{
+			memset(&ev, 0, sizeof(ev));
+			ev.type = press ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+			ev.button.button = req.get("button", "left").asString() == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+			ev.button.state = press ? SDL_PRESSED : SDL_RELEASED;
+			ev.button.x = wx;
+			ev.button.y = wy;
+			SDL_PushEvent(&ev);
+		}
+		resp["row"] = (int)row;
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "pvp_bases_found")
 	{
 		// Pure read: each base of this machine's world and whether a UFO has found it (retaliation target).

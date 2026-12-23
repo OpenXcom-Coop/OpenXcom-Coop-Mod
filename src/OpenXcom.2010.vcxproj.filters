@@ -3093,6 +3093,9 @@
     <ClInclude Include="CoopMod\CoopPlayerColours.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CoopJson.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CoopPlayerText.h">
       <Filter>CoopMod</Filter>
     </ClInclude>

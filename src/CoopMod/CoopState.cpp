@@ -762,8 +762,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
 		_btnBack->setVisible(true);
 
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
+		// disconnect: the lobby keeps the sides
 		_game->getCoopMod()->disconnectTCP();
 	}
 
@@ -855,6 +854,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 		std::string message =
 			"Kick this player?";
+		_kickedClient = connectionTCP::session.clientsAttached;
 
 		_txtTitle->setSmall();
 		_txtTitle->setText(message);
@@ -1616,10 +1616,14 @@ void CoopState::btnYesClick(Action *)
 	if (global_state == 12345)
 	{
 
-		Json::Value root;
-		root["state"] = "kick_player";
+		// The player may have left while the question was open, and another one may have come.
+		if (connectionTCP::session.clientInLobby && connectionTCP::session.clientsAttached == _kickedClient)
+		{
+			Json::Value root;
+			root["state"] = "kick_player";
 
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+		}
 
 		_game->popState();
 

@@ -532,6 +532,11 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   game mode - both XCOM = PVE (1), client Alien = PVP (2), host Alien = PVP2 (3),
   both Alien = PVE2 (4); the reply carries the resulting `gamemode`, and which
   row holds which player is not fixed, so check it rather than assuming).
+  `lobby_row_click` is a real click on the row of player `name`: `left` changes the
+  side, `right` asks "Kick this player?".
+- Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
+  sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
+  (`Stranger`) and a server that answers with garbage (`Answerer`).
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`

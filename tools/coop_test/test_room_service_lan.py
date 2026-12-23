@@ -7,13 +7,18 @@ discovery port (39002), and shows it in the server browser. Direct Connect asks 
                  Direct Connect to 127.0.0.1 over UDP, which has no password, is refused. A click on the found room
                  brings the password prompt, and with the password the joiner gets in
   public_room    HOST > PUBLIC (UDP) without a password: Direct Connect gets in
+  bad_messages   messages on the discovery port that no game sends (not an object, a field of the wrong type, 300 open
+                 brackets) end neither the host's game nor the one that searches
 
 Only one game on the machine can hold port 39002: never run this test beside another test that hosts a UDP room.
 
 ONE run; exit 0 only all PASS, else 2."""
 
+import json
 import os
+import socket
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,6 +26,7 @@ from harness import TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from room_service_stub import RoomServiceStub
 from test_join_checks_udp import rows
+from test_tcp_host_safety import BAD, ended, ensure
 import join_checks as jc
 import session
 
@@ -28,6 +34,7 @@ TAG = "rooms_lan"
 KEYS = iter(range(49671, 49680))   # one lobby key per hosted lobby (in-process only)
 PASSWORD = "lan-pw-5513"
 JOIN_WAIT_S = 45.0
+LAN_PORT = 39002
 
 
 def direct_connect(client, port):
@@ -53,8 +60,8 @@ def watch(client):
     return "timeout", last, None
 
 
-def lan_row(name, visibility, password, host, client, stub):
-    jc.to_menu(host, client)
+def lan_room(name, visibility, password, host, stub):
+    """Hosts a room through the menus. Returns (its id, its port)."""
     player, port = name.replace("_", " "), str(next(KEYS))
     host.ok({"cmd": "open_new_battle"})
     host.wait_for("host new battle", lambda: session.has_state(host, "NewBattleState"))
@@ -68,6 +75,74 @@ def lan_row(name, visibility, password, host, client, stub):
     room = stub.wait_room(player, timeout=30)
     if not room:
         raise AssertionError("no room by %s within 30 s" % player)
+    return room, port
+
+
+def bad_messages(host, client, stub):
+    fails, record = [], {}
+    jc.to_menu(host, client)
+    room, port = lan_room("bad_messages", 1, "", host, stub)
+    bad = [text for _, text in BAD] + ['{"type":"OPENXCOM_LAN_DISCOVER","version":"x"}', '{"type":"OPENXCOM_LAN_DISCOVER","version":2,"mod_hash":{}}']
+    good = json.dumps({"type": "OPENXCOM_LAN_DISCOVER", "version": 2})
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
+        asker.settimeout(2)
+
+        def answered():
+            try:
+                asker.sendto(good.encode(), ("127.0.0.1", LAN_PORT))
+                return json.loads(asker.recv(2000)).get("room_id")
+            except OSError:
+                return None
+        host.wait_for("the first answer", answered, timeout=20)
+        for text in bad:
+            asker.sendto(text.encode(), ("127.0.0.1", LAN_PORT))
+        record["answer"] = answered()
+    record["host"] = ended(host, 1.0) or "alive"
+    if record != {"answer": room, "host": "alive"}:
+        fails.append("the host after bad messages: %s" % record)
+    # the search: a stranger answers it
+    ensure(host)
+    jc.to_menu(host)
+    stranger, sent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), []
+    stranger.settimeout(20)
+    client.wait_for("the port", lambda: free_port(stranger), timeout=20)
+
+    def answer():
+        try:
+            while True:
+                _, asker = stranger.recvfrom(2000)
+                for text in [text for _, text in BAD] + ['{"type":"OPENXCOM_LAN_ROOM","version":"x"}', '{"type":"OPENXCOM_LAN_ROOM","version":2,"room_id":"a","udp_port":"x"}']:
+                    stranger.sendto(text.encode(), asker)
+                sent.append(asker[0])
+        except OSError:
+            pass
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        skirmish_client_at_browser(client)
+        outcome = direct_connect(client, port)
+    except OSError as e:
+        outcome = [type(e).__name__]
+    record["client"] = ended(client, 1.0) or "alive"
+    stranger.close()
+    record.update(answers=len(sent), search=outcome)
+    if record["client"] != "alive" or not sent or outcome[0] != "dialog":
+        fails.append("the search after bad answers: %s" % record)
+    jc.evidence("bad_messages", record)
+    print("%s bad_messages%s" % ("PASS" if not fails else "FAIL", "" if not fails else ": " + "; ".join(fails)), flush=True)
+    return fails
+
+
+def free_port(sock):
+    try:
+        sock.bind(("127.0.0.1", LAN_PORT))
+        return True
+    except OSError:
+        return None
+
+
+def lan_row(name, visibility, password, host, client, stub):
+    jc.to_menu(host, client)
+    room, port = lan_room(name, visibility, password, host, stub)
     skirmish_client_at_browser(client)
     client.ok({"cmd": "server_list_refresh"})
     asked = len(stub.events("rooms/list"))
@@ -123,6 +198,9 @@ def main():
             except Exception as e:  # a row that cannot run fails, and the other still runs
                 print("FAIL %s: %s: %s" % (name, type(e).__name__, str(e)[:600]), flush=True)
                 fails.append(name)
+        fails += bad_messages(host, client, stub)
+        ensure(host)
+        ensure(client)
     except Exception as e:  # a staging step that could not run is a failure of the whole run
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)

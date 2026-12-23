@@ -17,6 +17,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "relay_link.h"
+#include "../CoopJson.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -108,11 +109,8 @@ bool takeFrame(std::string& in, bool& isLast, Opcode& opcode, std::string& body,
 
 std::string errorOf(const std::string& json)
 {
-	Json::CharReaderBuilder rb;
-	std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
 	Json::Value v;
-	std::string errors;
-	if (reader->parse(json.data(), json.data() + json.size(), &v, &errors) && v.isObject() && v["error"].isString())
+	if (coopReadObject(json, v) && v["error"].isString())
 		return v["error"].asString();
 	return std::string();
 }

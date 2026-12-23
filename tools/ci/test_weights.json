@@ -495,6 +495,7 @@
   "test_synced_campaign_options_sep": 4.3,
   "test_synced_options": 21.0,
   "test_synced_options_ui": 30.0,
+  "test_tcp_host_safety": 72.4,
   "test_teleport_command": 17.6,
   "test_text_fidelity": 41.8,
   "test_thin_client_tripwire": 33.9,
