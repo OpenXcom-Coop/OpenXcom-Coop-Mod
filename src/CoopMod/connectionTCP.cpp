@@ -36157,7 +36157,11 @@ void connectionTCP::loopData()
 		{
 			waitForMapAck();
 			isWaitMap = false;
-			const size_t count = std::min(pieceBytes, size - sent);
+			size_t count = std::min(pieceBytes, size - sent);
+			// A piece never ends inside a letter of two to four bytes: the JSON writer reads the text letter by letter and
+			// would damage it. At most three steps back, so text with broken letters still moves on.
+			for (int back = 0; back < 3 && sent + count < size && ((unsigned char)world[sent + count] & 0xC0) == 0x80; ++back)
+				--count;
 			Json::Value obj;
 			obj["state"] = "map_result_data";
 			obj["total"] = (Json::UInt64)world.size();
