@@ -306,7 +306,8 @@ def type_base_name(gc, base, screen, name):
         ui.click(gc, ui.button(screen))
         ui.wait_top(gc, "BaseInfoState")
     ui.click(gc, ui.kind("TextEdit"), dx=8, dy=8)
-    ui.type_text(gc, name)
+    ui.press(gc, 27, 27)   # Escape empties the field
+    ui.type_text(gc, name, clear=0)
     ui.click_at(gc, 250, 30)   # no control there on either screen
     seen, end = [], time.time() + 1.0   # an order would be on both machines by then
     while time.time() < end:
@@ -325,12 +326,12 @@ def row_base_name(both, owner, visitor, base):
             machine.ok({"cmd": "base_set_raw", "base": i, "name": base})
 
     for screen in ("BASES", "BASE INFORMATION"):
-        seen = type_base_name(visitor, base, screen, "VISITED")
+        seen = type_base_name(visitor, base, screen, "VIS")
         check(f"base name, {visitor.name} at {base}, {screen}: the visitor renames nothing and the field says so",
               base_names(both, index) == [base, base] and seen[-1] == base,
               f"names {base_names(both, index)}, the field shows {seen}")
         back(visitor)
-    new = f"{owner.name} base".upper()
+    new = "NEW HQ"
     type_base_name(owner, base, "BASE INFORMATION", new)
     check(f"base name, {base}: the owner's name on BASE INFORMATION reaches both machines",
           base_names(both, index) == [new, new], f"names {base_names(both, index)}, typed {new!r}")
