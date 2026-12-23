@@ -65,6 +65,7 @@ private:
 	/// Deals with the selected aliens.
 	void dealWithSelectedAliens(bool sell);
 public:
+	Base *harnessBase() const { return _base; } // coop: the base this screen works on, read by a test
 	/// Creates the ManageAlienContainment state.
 	ManageAlienContainmentState(Base *base, int prisonType, OptionsOrigin origin);
 	/// Cleans up the ManageAlienContainment state.
