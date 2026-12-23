@@ -366,7 +366,7 @@ def row_connect(ctx, results):
         r.cell("CONNECT-closed", "the failure dialog on top over the form, no Connecting... (15) and no server browser "
                "under them", st[-2:] == [FORM, "CoopState"] and st.count("CoopState") == 1 and codes[0] != 15
                and "ServerList" not in st, {"stack": st, "dialog": r.ev["dialog"]})
-        must(g, {"cmd": "click_widget", "match": "OK"})  # the failure dialog has no key, only its OK button
+        session.click_widget_ready(g, "OK")  # the failure dialog has no key, only its OK button
         wait_form(g, "the form back after OK on the failure dialog")
         r.ev["form"] = ro = reopened_ok(g)
         r.cell("CONNECT-form", "the form holds the draft, description focused, caret at the end", ro["ok"], ro)
