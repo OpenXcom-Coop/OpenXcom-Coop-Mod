@@ -14,7 +14,7 @@ client). A bring-up or staging miss is a setup failure: ONE "CAPTURE setup:" lin
 every cell FAILs "boot".
 Row landing (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; a cell whose precondition was never
 reached FAILs "blocked"):
-  log marks on both and the client's log cursor; client set_seed 1 + confirm_landing; every 0.02 s until both
+  log marks on both and the client's log cursor; both set_seed 1, client confirm_landing; every 0.02 s until both
   battle_state.inBattle (<= 60 s) one sample (client coop_dialog_info, its stack, the host's top). The client keeps back
   its confirmation of the battle download's first piece until two samples are taken, so the wait lasts long enough
   to be seen;
@@ -205,6 +205,7 @@ def row_landing(host, client, client0, ev, phases, t0):
     cur_h, cur_c = G3B.log_mark(host), G3B.log_mark(client)
     cursor = geo._log_cursor(client)
     client.ok({"cmd": "hold_blob_ack", "on": True})
+    host.ok({"cmd": "set_seed", "seed": SEED_ENTRY})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED_ENTRY}), client.cmd({"cmd": "confirm_landing"})
     t_c = time.time()
     if not sd.get("ok") or not cl.get("ok"):

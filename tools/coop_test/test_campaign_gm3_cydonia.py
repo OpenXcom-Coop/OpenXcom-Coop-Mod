@@ -272,6 +272,7 @@ def stage(host, client, client0, ev):
                      host, client)
     w0 = BES.log_count(client, WARN)
     pvp0 = [BES.log_count(host, PVP_LINE), BES.log_count(client, PVP_LINE)]
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd = client.cmd({"cmd": "set_seed", "seed": SEED})
     t_confirm = time.time()
     cf = client.cmd({"cmd": "confirm_cydonia"})

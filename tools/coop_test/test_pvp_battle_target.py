@@ -12,7 +12,7 @@ of it, the host's craft_force, the landing prompt on the client). A bring-up or 
 "CAPTURE boot:" line (this file's or G3B's) and every remaining cell FAILs "boot".
 Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW line per row; a row whose precondition was
 never reached FAILs each of its cells "blocked: <why>"):
-  keeps_target: the battle keeps its target. Log marks on both; client set_seed 1 + confirm_landing; the host's and
+  keeps_target: the battle keeps its target. Log marks on both; both set_seed 1, client confirm_landing; the host's and
      the client's geo_state sampled every 0.1 s until both inBattle (<= 60 s); session.briefings_to_battlescape; a
      sample of each; assert_hash_clean(full=True); a sample of each. The sample's craft = SKY's type / id in the base
      named X (coopIcon false).
@@ -186,6 +186,7 @@ def row_keeps_target(host, client, xb, client0, ev, ctx):
     ev.update(site=site)
     crash0 = crash_set()
     cur_h, cur_c = G3B.log_mark(host), G3B.log_mark(client)
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
     t_c = time.time()
     if not sd.get("ok") or not cl.get("ok"):

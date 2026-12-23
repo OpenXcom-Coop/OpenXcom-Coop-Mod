@@ -14,7 +14,8 @@
 #   ./tools/ci/run_coop_suite.ps1 -PlanFile p.json -Shard 2 -ListOnly
 #
 # -LogDir <dir> (CI's shard step and tools/ci/run_local_suite.ps1) also writes each test's stdout +
-# stderr to <dir>/<test>.log; without it the child inherits the console exactly as before.
+# stderr to <dir>/<test>.log; without it the child inherits the console exactly as before. A test that did not pass
+# also leaves its games' logs in <dir>/failed/<test>/ (Save-FailedTestLogs).
 # -TimingsOut is rewritten after every test, so a shard cancelled mid-run (the CI job cap)
 # still leaves the PASS timings it measured.
 param(
@@ -202,6 +203,31 @@ function Write-ShardTimings {
   Move-Item -LiteralPath "$TimingsOut.tmp" -Destination $TimingsOut -Force
   return $timings.Count
 }
+# -LogDir only, after a test that did not pass and before the next one starts: the logs its games wrote, copied to $Dest.
+# TEXT FILES ONLY, named one by one (openxcom.log, crash_*.log): CI uploads -LogDir from a public repository, where
+# anybody can download it, so no crash dump, no save and no game data may get in. The user folders are the ones
+# run_parallel.py --fail-copy-dir takes: this slot's, with an openxcom.log written since the test started. The crash
+# folder is this slot's (harness.CRASH_DIR). A file that cannot be copied is named and never fails the suite.
+function Save-FailedTestLogs([datetime]$Started, [string]$Dest) {
+  $slot  = if ($env:OXC_HARNESS_SLOT) { [int]$env:OXC_HARNESS_SLOT } else { 0 }
+  $temp  = if ($env:TEMP) { $env:TEMP } else { [IO.Path]::GetTempPath() }
+  $exe   = if ($env:OXC_TEST_EXE) { $env:OXC_TEST_EXE } else { Join-Path $testDir "..\..\bin\x64\Release\OpenXcom.exe" }
+  $files = @()
+  foreach ($d in @(Get-ChildItem (Join-Path $temp "oxc-coop-test\s$($slot)_*") -Directory -ErrorAction SilentlyContinue)) {
+    $files += @{ From = Join-Path $d.FullName "openxcom.log"; To = Join-Path $Dest $d.Name }
+  }
+  foreach ($f in @(Get-ChildItem (Join-Path (Split-Path $exe) "crashlogs\s$slot\crash_*.log") -File -ErrorAction SilentlyContinue)) {
+    $files += @{ From = $f.FullName; To = Join-Path $Dest "crashlogs" }
+  }
+  foreach ($f in $files) {
+    try {
+      if (-not (Test-Path -LiteralPath $f.From -PathType Leaf) -or (Get-Item -LiteralPath $f.From).LastWriteTime -lt $Started) { continue }
+      New-Item -ItemType Directory -Force $f.To -ErrorAction Stop | Out-Null
+      Copy-Item -LiteralPath $f.From -Destination $f.To -ErrorAction Stop
+    } catch { Write-Host "  !! $($f.From) was not kept: $_" }
+  }
+}
+
 if ($LogDir) {
   # Absolute, so the .NET StreamWriter (process cwd) and New-Item (PowerShell location) agree.
   $LogDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogDir)
@@ -215,6 +241,7 @@ foreach ($t in $tests) {
   $budget   = if ($budgetMap.ContainsKey($t)) { $budgetMap[$t] } else { $defaultBudget }
   $hardMs   = [int][math]::Ceiling($budget * $hardKillMult * 1000.0)
 
+  $started = Get-Date
   $r = if ($LogDir) { Invoke-LoggedTest $pythonExe $testPath $hardMs (Join-Path $LogDir "$t.log") }
        else         { Invoke-BudgetedTest $pythonExe $testPath $hardMs }
   $attempts = 1   # one attempt per test, never a retry: a rerun hides a flaky test
@@ -251,6 +278,7 @@ foreach ($t in $tests) {
   $suffix = if ($note) { " ($($note -join ', '))" } else { "" }
   Write-Host ("{0,-11} {1,8:N1}s  {2}{3}" -f $status, $secs, $t, $suffix)
   if ($reason -and $status -eq "FAIL") { Write-Host "::error::$reason" }
+  if ($LogDir -and $isFail) { Save-FailedTestLogs $started (Join-Path $LogDir "failed\$t") }
 
   $results += [pscustomobject]@{ Test = $t; Status = $status; Seconds = $secs; Attempts = $attempts; Rc = $rc; Budget = $budget; OverBudget = $overBudget; TimedOut = $timedOut }
   if ($TimingsOut) { $null = Write-ShardTimings }

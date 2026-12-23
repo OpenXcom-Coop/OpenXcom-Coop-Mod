@@ -302,6 +302,7 @@ def row_landing(row, host, client, ctx):
     ctx["missions0"] = {gc.name: missions(gc, squad) for gc in (host, client)}
     ctx["files0"] = save_files(client)
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     row.ev["confirm"] = q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -550,6 +551,7 @@ def row_ironman(row, host, client, ctx):
     files0 = {"host": safe(lambda: IB.files(host), {}), "client": save_files(client)}
     st = PF.stage_landing_host(host, client, x, POINT)
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -661,6 +663,7 @@ def row_after_event(row, host, client, ctx):
     finally:
         PF.LANDING_SITE = keep
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
