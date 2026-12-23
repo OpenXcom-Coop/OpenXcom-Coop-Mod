@@ -39976,7 +39976,9 @@ void connectionTCP::startTCPHost()
 		{
 			// With a client attached the new connection waits for the receive step below. It can be
 			// that client's own password retry, and its first connection's close is not read yet.
-			if (!waitingSock)
+			// Only with a connection waiting: without one the call leaves the text "accept() failed", which SDL shares with
+			// every thread that it did not start, and a BMP picture that loads on the main thread meanwhile fails for it.
+			if (!waitingSock && SDLNet_SocketReady(listening))
 				waitingSock = SDLNet_TCP_Accept(listening);
 			if (waitingSock && !clientSock)
 			{

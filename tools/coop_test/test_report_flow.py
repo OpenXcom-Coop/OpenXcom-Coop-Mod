@@ -24,11 +24,15 @@ Rows and their cells:
   ASK     Ask every time: the window opens on top; DON'T SEND closes it, sends nothing, shows no notice (ASK-dont)
   NEVER   Never send: nothing sent; the notice "Desync detected and repaired" for a repaired desync and "Desync
           detected" for one that was not (NEVER-notice)
+  NAMES   four desync reports, desync texts and campaign desync reports, written directly after each other (report_write):
+     NAMES-desync, NAMES-campaign  four zips of each kind, each holding its own report, in the order of their names
+     NAMES-text                    four texts, each its own
   no_crash  no new crash_* file in harness.CRASH_DIR and the game exited 0
 A boot not settled on MainMenuState within 60 s fails every cell "boot" with ONE CAPTURE line. Polls 0.25 s, waits
 bounded. ONE EVIDENCE line per row, one PASS/FAIL line per cell. One run, in the foreground, no skip path; exit 0 iff
 every cell passes, else 2.
 """
+import json
 import os
 import re
 import sys
@@ -357,9 +361,38 @@ def row_never(g, relay, results):
     r.end(results)
 
 
-ROWS = (row_radio, row_always, row_failed, row_ask, row_never)
+def row_names(g, _relay, results):
+    """last: the campaign desync reports it writes stay pending"""
+    r = Row("NAMES", ["NAMES-desync", "NAMES-text", "NAMES-campaign"])
+    folder = os.path.join(g.user_dir, "desync-reports")
+    before = set(os.listdir(folder))
+    rep = q(g, {"cmd": "report_write", "count": 4})
+    new = sorted(n for n in os.listdir(folder) if n not in before)
+
+    def values(pattern, read):
+        return [read(os.path.join(folder, n)) for n in new if re.match(pattern, n)]
+
+    def desync(p):
+        with zipfile.ZipFile(p) as zf:
+            return json.loads(zf.read("desync-info.json").decode("utf-8"))["desync"]
+
+    def text(p):
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    r.ev = {"reply": {k: rep.get(k) for k in ("ok", "error")}, "new": new}
+    got = values(r"desync-\d{8}-\d{6}(_\d+)?\.zip$", lambda p: desync(p).get("seq"))
+    r.cell("NAMES-desync", "four desync zips, one per report", got == [0, 1, 2, 3], got)
+    got = values(r"desync-\d{8}-\d{6}-host-test(_\d+)?\.yaml$", text)
+    r.cell("NAMES-text", "four desync texts, one per text", got == ["text %d" % i for i in range(4)], got)
+    got = values(r"campaign-desync-\d{8}-\d{6}(_\d+)?\.zip$", lambda p: (desync(p).get("checksums") or {}).get("test"))
+    r.cell("NAMES-campaign", "four campaign desync zips, one per report", got == [0, 1, 2, 3], got)
+    r.end(results)
+
+
+ROWS = (row_radio, row_always, row_failed, row_ask, row_never, row_names)
 ALL_CELLS = ["RADIO-preset", "RADIO-kept", "RADIO-one", "RADIO-saved", "ALWAYS-upload", "ALWAYS-notice", "ALWAYS-window",
-             "ALWAYS-world", "FAILED-notice", "FAILED-send_once", "ASK-dont", "NEVER-notice", "no_crash"]
+             "ALWAYS-world", "FAILED-notice", "FAILED-send_once", "ASK-dont", "NEVER-notice", "NAMES-desync",
+             "NAMES-text", "NAMES-campaign", "no_crash"]
 
 
 def main():

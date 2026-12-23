@@ -235,7 +235,7 @@ def main():
         host.spawn(); client.spawn(); host.connect(); client.connect()
         r = host.ok({"cmd": "upgrade_run", "host": OLD_SAVE})
         assert r.get("success") is True, f"the upgrade failed: {r}"
-        print("upgrade report:", " | ".join(r["report"]))
+        print("upgrade report:", " | ".join(r["reportTexts"]))
         _, upgraded = read(os.path.join(folder, UPGRADED))
         check_file(rows, upgraded)
 

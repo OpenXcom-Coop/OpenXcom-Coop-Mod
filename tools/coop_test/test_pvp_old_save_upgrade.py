@@ -74,8 +74,7 @@ EVIDENCE.
                           name, every base and dead soldier with coop 0 ownerplayerid 1; funds, discovered, ids,
                           monthsPassed, daysPassed == the embedded world's; the embedded world is at month -1, so the
                           ufos / alienMissions / missionSites / alienBases counts == the embedded world's; report lines
-                          "Schema 4: ...", "All N base(s) now belong to <name>.", "Dropped the alien player's world (M
-                          base(s))." (M = the outer bases)
+                          SUMMARY_ONE_WORLD, SUMMARY_XCOM_BASES (<name>, N), SUMMARY_ALIEN_WORLD (M = the outer bases)
   alien_host_borrow_file  the same for the borrowed-battle save (its embedded world is past its first month), plus:
                           header mission, target, craftOrBase, turn, coopBattleProtocol, coopBattleId == the source
                           header's; battleGame turn and unit ids == the embedded world's; the alien player's alien
@@ -87,20 +86,19 @@ EVIDENCE.
                           target (the record's kind and coop id): exactly one entry in its list, inBattlescape true (an
                           alien base also discovered true), id == the craft's dest.id (a site or alien base keeps the
                           alien player's id, a UFO takes the craft's), the record's craft without its coopDest key and
-                          with the embedded world's dest.type, ids[dest.type] > dest.id; report adds "Kept the alien
-                          player's N alien mission(s), U UFO(s), S site(s) and B alien base(s)."
+                          with the embedded world's dest.type, ids[dest.type] > dest.id; report adds
+                          SUMMARY_ALIENS_KEPT (alien missions, UFOs, mission sites, alien bases)
   alien_host_start_file   upgrade_run of the start and start-synth saves: each success; header saveSchema 4, no
                           coopPvpBorrowed, time == the source header's; body monthsPassed -1, no bases, coop_gamemode 3,
                           coop_save_owner_player_id 0, no_bases false, no coopClientSaves, funds and saveID == the
-                          source's; report lines "Schema 4: ...", "The X-COM player places its first base when the
-                          campaign resumes.", "Removed M base(s) of the alien player."
+                          source's; report lines SUMMARY_ONE_WORLD, SUMMARY_FIRST_BASE, SUMMARY_ALIEN_BASES (M)
   alien_host_ironman_file upgrade_run of the ironman save: header ironman true, header name ends with the
                           " (upgraded to ...)" suffix; the Geoscape file's body checks hold
-  alien_host_refused      upgrade_run of the no-X-COM save (month 0): success false, the refusal names "The X-COM
-                          player's world is missing from this save", no upgraded file
+  alien_host_refused      upgrade_run of the no-X-COM save (month 0): success false, the refusal says that the
+                          X-COM player's world is missing (MISSING_XCOM), no upgraded file
   upgrade_summary         the replies of xcom_host_geo_file, xcom_host_synth_file, alien_host_geo_file,
-                          alien_host_borrow_file and alien_host_start_file: each a success, and no report line is
-                          "Schema 3: PvP campaign keeps one world per player."
+                          alien_host_borrow_file and alien_host_start_file: each a success, and the report starts with
+                          SUMMARY_ONE_WORLD (these saves are at format 2; the step to format 3 adds no line)
   alien_host_loads        disconnect_to_menu, load_save_menu of the upgraded alien-host Geoscape save, then the same
                           for the upgraded ironman save: each HostMenu within LOAD_S, no ErrorMessageState, no
                           SaveUpgradeDialogState; get_coop.gamemode 3; geo_state base names == the upgraded file's, each
@@ -197,11 +195,11 @@ A_NO_XCOM = "pvp_alien_host_no_xcom.sav"
 A_IRON = "pvp_alien_host_ironman.sav"
 SYNTH_BASES, SYNTH_OWNER, SYNTH_SOLDIERS = ["HostBase"], "HostGuy", [1, 2]
 STAND_IN_BASE = "AlienHQ"
-SCHEMA_LINE = "Schema 4: the PvP campaign is now one world, the X-COM player's."
-FIRST_BASE_LINE = "The X-COM player places its first base when the campaign resumes."
-OLD_STEP_LINE = "Schema 3: PvP campaign keeps one world per player."
-MISSING_XCOM = "The X-COM player's world is missing from this save"
-WRITTEN_PREFIX = "Upgraded save written: "
+# a summary line: its language key, then its names and numbers
+SCHEMA_LINE = ["STR_SAVE_UPGRADE_SUMMARY_ONE_WORLD"]
+FIRST_BASE_LINE = ["STR_SAVE_UPGRADE_SUMMARY_FIRST_BASE"]
+MISSING_XCOM = "STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING"
+WRITTEN_KEY = "STR_SAVE_UPGRADE_BACKUP_LABEL"
 BATTLE_KEYS = ("mission", "target", "craftOrBase", "turn", "coopBattleProtocol", "coopBattleId")
 ALIEN_LISTS = ("alienMissions", "ufos", "missionSites", "alienBases")
 # the borrowed-battle record's target kind -> (list, coop id key, craft destination key)
@@ -349,8 +347,9 @@ def detect(host, name):
 
 def upgrade(host, name, **extra):
     r = host.cmd(dict({"cmd": "upgrade_run", "host": name}, **extra))
-    return {k: r.get(k) for k in ("ok", "success", "needsUpgrade", "errors", "warnings", "errorMessage", "report",
-                                  "upgradedPath")}
+    out = {k: r.get(k) for k in ("ok", "success", "needsUpgrade", "errors", "warnings", "errorMessage", "upgradedPath")}
+    out["report"] = [[key, *args] for key, args in zip(r.get("report") or [], r.get("reportArgs") or [])]
+    return out
 
 
 def upgraded_name(name):
@@ -358,20 +357,20 @@ def upgraded_name(name):
 
 
 def lines_bad(report, want):
-    """The one-world report lines, from the schema-4 line to the 'Upgraded save written' line, against want."""
+    """The one-world report lines, from SCHEMA_LINE to the line that names the upgraded file, against want."""
     report = report or []
     if SCHEMA_LINE not in report:
         return [f"report {report} has no line {SCHEMA_LINE!r}"]
     i = report.index(SCHEMA_LINE)
-    j = next((k for k in range(i, len(report)) if report[k].startswith(WRITTEN_PREFIX)), len(report))
+    j = next((k for k in range(i, len(report)) if report[k][0] == WRITTEN_KEY), len(report))
     got = report[i:j]
     return [] if got == want else [f"one-world report lines {got} (want {want})"]
 
 
 def report_bad(report, owned, owner, dropped):
-    want = [SCHEMA_LINE, f"All {owned} base(s) now belong to {owner}."]
+    want = [SCHEMA_LINE, ["STR_SAVE_UPGRADE_SUMMARY_XCOM_BASES", owner, str(owned)]]
     if dropped is not None:
-        want.append(f"Dropped the alien player's world ({dropped} base(s)).")
+        want.append(["STR_SAVE_UPGRADE_SUMMARY_ALIEN_WORLD", str(dropped)])
     return lines_bad(report, want)
 
 
@@ -558,12 +557,11 @@ def alien_file_bad(src, up, run, ironman=False):
     if target is not None:
         tb, summary["target"] = target_bad(ob, xb, ub, record)
         bad += tb
-    want = [SCHEMA_LINE, f"All {len(want_bases)} base(s) now belong to {owner}.",
-            f"Dropped the alien player's world ({len(ob.get('bases') or [])} base(s))."]
+    want = [SCHEMA_LINE, ["STR_SAVE_UPGRADE_SUMMARY_XCOM_BASES", owner, str(len(want_bases))],
+            ["STR_SAVE_UPGRADE_SUMMARY_ALIEN_WORLD", str(len(ob.get("bases") or []))]]
     if carry:
-        n = {k: len(ob.get(k) or []) for k in ALIEN_LISTS}
-        want.append(f"Kept the alien player's {n['alienMissions']} alien mission(s), {n['ufos']} UFO(s), "
-                    f"{n['missionSites']} site(s) and {n['alienBases']} alien base(s).")
+        want.append(["STR_SAVE_UPGRADE_SUMMARY_ALIENS_KEPT"] +
+                    [str(len(ob.get(k) or [])) for k in ("alienMissions", "ufos", "missionSites", "alienBases")])
     bad += lines_bad(run.get("report"), want)
     return bad, summary
 
@@ -621,7 +619,7 @@ def start_file_bad(src, up, run):
     for k in ("funds", "saveID"):
         bad += [] if ub.get(k) == ob.get(k) else [f"body {k} {ub.get(k)!r} (want {ob.get(k)!r})"]
     removed = len(ob.get("bases") or [])
-    bad += lines_bad(run.get("report"), [SCHEMA_LINE, FIRST_BASE_LINE, f"Removed {removed} base(s) of the alien player."])
+    bad += lines_bad(run.get("report"), [SCHEMA_LINE, FIRST_BASE_LINE, ["STR_SAVE_UPGRADE_SUMMARY_ALIEN_BASES", str(removed)]])
     return bad, {"removed": removed, "report": run.get("report"), "time": oh.get("time"),
                  "body": {k: ub.get(k) for k in ("monthsPassed", "coop_gamemode", "coop_save_owner_player_id",
                                                  "no_bases", "saveID")}, "funds": (ob.get("funds") or [])[-1:]}
@@ -866,7 +864,8 @@ def row_summary(x, ev):
     for k in want:
         run = x["replies"].get(k) or {}
         bad += [] if run.get("success") is True else [f"{k}: not a success"]
-        bad += [f"{k}: report line {OLD_STEP_LINE!r}"] if OLD_STEP_LINE in (run.get("report") or []) else []
+        bad += [] if (run.get("report") or [None])[0] == SCHEMA_LINE else [f"{k}: the report {run.get('report')} does not start "
+                                                                           f"with {SCHEMA_LINE}"]
     bad += [] if any(k.startswith("alien_host_start_file ") for k in want) else ["no start upgrade reply"]
     cell("upgrade_summary", not bad, "; ".join(bad) or f"{len(want)} upgrades, each a success, no two-world line")
 

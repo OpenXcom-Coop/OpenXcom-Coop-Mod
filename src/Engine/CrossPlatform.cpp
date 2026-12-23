@@ -95,6 +95,7 @@
 #include "FileMap.h"
 #include "SDL2Helpers.h"
 #include "../version.h"
+#include "../CoopMod/CrashHandler.h" // coop
 
 namespace OpenXcom
 {
@@ -191,7 +192,8 @@ void showError(const std::string &error)
 #ifdef _WIN32
 	auto titleW = pathToWindows("OpenXcom Error", false);
 	auto errorW = pathToWindows(error, false);
-	MessageBoxW(NULL, errorW.c_str(), titleW.c_str(), MB_ICONERROR | MB_OK);
+	if (!std::getenv("OXC_TEST_PORT")) // coop: a test game runs without a person who could close the box
+		MessageBoxW(NULL, errorW.c_str(), titleW.c_str(), MB_ICONERROR | MB_OK);
 #else
 	if (errorDlg.empty())
 	{
@@ -1634,6 +1636,12 @@ static void writeCrashPendingMarker(const std::string &timestamp,
 	j << "  \"timestamp\": \"" << esc(timestamp) << "\",\n";
 	j << "  \"dump\": \"" << esc(dumpPath) << "\",\n";
 	j << "  \"log\": \"" << esc(logPath) << "\",\n";
+	const std::string firstDump = CrashHandler::firstErrorDump();
+	if (!firstDump.empty()) // this run survived an error before: its dump, and the crash log of the one that ended it
+	{
+		j << "  \"first_dump\": \"" << esc(firstDump) << "\",\n";
+		j << "  \"crash_log\": \"" << esc(CrashHandler::endingErrorLog()) << "\",\n";
+	}
 	j << "  \"version\": \"" << esc(version) << "\",\n";
 	j << "  \"exception\": \"" << esc(exceptionCode) << "\"\n";
 	j << "}\n";
@@ -1694,7 +1702,15 @@ void crashDump(void *ex, const std::string &err)
 	exceptionInformation.ThreadId = GetCurrentThreadId();
 	exceptionInformation.ExceptionPointers = exception;
 	exceptionInformation.ClientPointers = FALSE;
-	if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile, MiniDumpNormal, exception ? &exceptionInformation : NULL, NULL, NULL))
+	const std::string endingDump = CrashHandler::endingErrorDump(); // coop: written already, never a third dump
+	if (!endingDump.empty())
+	{
+		CloseHandle(dumpFile);
+		deleteFile(dumpName);
+		Log(LOG_FATAL) << "Crash dump generated at " << endingDump;
+		crashDumpPath = endingDump;
+	}
+	else if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile, MiniDumpNormal, exception ? &exceptionInformation : NULL, NULL, NULL))
 	{
 		Log(LOG_FATAL) << "Crash dump generated at " << dumpName;
 		crashDumpPath = dumpName; // only mark a dump that was actually written

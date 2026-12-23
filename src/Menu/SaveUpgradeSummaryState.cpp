@@ -28,6 +28,7 @@
 #include "../Interface/TextList.h"
 #include "../Savegame/SavedGame.h"
 #include "LoadGameState.h"
+#include "SaveUpgradeFlow.h"
 
 namespace OpenXcom
 {
@@ -79,8 +80,8 @@ SaveUpgradeSummaryState::SaveUpgradeSummaryState(OptionsOrigin origin, const std
 	_lstReport->setBackground(_window);
 	_lstReport->setMargin(4);
 	_lstReport->setWordWrap(true);
-	for (const std::string& line : _result.reportLines)
-		_lstReport->addRow(1, line.c_str());
+	for (const SaveUpgrade::UpgradeMessage& line : _result.reportLines)
+		_lstReport->addRow(1, SaveUpgradeUI::messageText(_game->getLanguage(), line).c_str());
 
 	// Rejoin + dead-client-file notes. The upgraded filename and "original unchanged"
 	// line are in the report list above (built by the runner).
