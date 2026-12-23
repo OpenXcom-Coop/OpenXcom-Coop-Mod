@@ -135,24 +135,25 @@ def open_page(gc, ev):
         gc.wait_for(state, lambda s=state: G3F.top(gc) == s or None, timeout=MENU_S)
 
 
-def click_option(gc, ev):
-    """Scrolls the page to its end with the mouse wheel, moves the pointer down the list until the help text is the
-    option's, and clicks there. The page is found by its help text, so no row position is pinned."""
+def click_option(gc, ev, help_text=HELP, scrolls=(40,)):
+    """Scrolls the page with the mouse wheel (to its end, or in the steps given), moves the pointer down the list until
+    the help text is the option's, and clicks there. The page is found by its help text, so no row position is pinned."""
     c = gc.ok({"cmd": "click_widget", "match": "MULTIPLAYER"})   # the open page's own button: only its window scale is used
     scale = c["winX"] / c["baseX"]
     box = next(w for w in widgets(gc) if w["type"].endswith("TextList") and w["visible"])
     x, top, bottom = (int((box["x"] + box["w"] / 3) * scale), int(box["y"] * scale), int((box["y"] + box["h"]) * scale))
     gc.wait_for("the options page", lambda: G3F.top(gc) == "OptionsMultiplayerState" or None, timeout=MENU_S)
-    for _ in range(40):
-        gc.ok({"cmd": "inject_input", "kind": "click", "x": x, "y": (top + bottom) // 2, "button": "wheeldown"})
-    for y in range(top + 4, bottom, 8):
-        gc.ok({"cmd": "inject_input", "kind": "motion", "x": x, "y": y})
-        time.sleep(0.05)   # two frames: Game::run hands the motion to the list, which sets the help text
-        if any(str(w.get("text", "")).startswith(HELP) for w in widgets(gc)):
-            ev["clickedAt"] = (x, y)
-            gc.ok({"cmd": "inject_input", "kind": "click", "x": x, "y": y})
-            return
-    raise AssertionError(f"no row of the page shows the help text '{HELP}...'")
+    for notches in scrolls:
+        for _ in range(notches):
+            gc.ok({"cmd": "inject_input", "kind": "click", "x": x, "y": (top + bottom) // 2, "button": "wheeldown"})
+        for y in range(top + 4, bottom, 8):
+            gc.ok({"cmd": "inject_input", "kind": "motion", "x": x, "y": y})
+            time.sleep(0.05)   # two frames: Game::run hands the motion to the list, which sets the help text
+            if any(str(w.get("text", "")).startswith(help_text) for w in widgets(gc)):
+                ev["clickedAt"] = (x, y)
+                gc.ok({"cmd": "inject_input", "kind": "click", "x": x, "y": y})
+                return
+    raise AssertionError(f"no row of the page shows the help text '{help_text}...'")
 
 
 def close_page(gc, ev):

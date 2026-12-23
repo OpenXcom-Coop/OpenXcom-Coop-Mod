@@ -74,6 +74,10 @@ class OptionsMultiplayerState : public OptionsBaseState
 	void init() override;
 	/// Fills settings list.
 	void updateList();
+	/// Is research shared in the running Separate campaign, or else in the session?
+	static bool sharedResearch(Game* game);
+	/// Switches Shared Research at once, for the other player too.
+	static void applySharedResearch(Game* game, bool on);
 	/// Handler for clicking a setting on the list.
 	void lstOptionsClick(Action* action);
 	/// Handler for moving the mouse over a setting.

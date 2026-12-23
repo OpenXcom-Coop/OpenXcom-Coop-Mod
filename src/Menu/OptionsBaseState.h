@@ -48,6 +48,7 @@ protected:
 	Text *_txtTooltip;
 	std::string _currentTooltip;
 	TextButton *_group;
+	int _coopResearchBefore = -1; // coop: Shared Research before the first click on it (1 / 0), -1 = not clicked
 public:
 	/// Creates the Options state.
 	OptionsBaseState(OptionsOrigin origin);
