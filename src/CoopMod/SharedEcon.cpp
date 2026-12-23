@@ -209,6 +209,7 @@ struct PendingCmd
 	int seat = 0;
 	int baseId = -1;
 	int baseKey = 0; // the base's coop id when the sender queued it (resolveBaseRef)
+	int hour = 0;    // host-origin: g_transferHour when it was queued
 	Json::Value payload;
 	bool remote = false;
 	bool separateProtocol = false;
@@ -220,6 +221,9 @@ std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
 int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
+
+// Host: the hour (GameTime::getTotalHours) its transfers' hours are counted down to (hostTransfersCounted).
+int g_transferHour = 0;
 
 // Per-machine monotonic command sequence stamp (protocol `seq`).
 std::atomic<int> g_seqCounter{0};
@@ -4832,7 +4836,7 @@ void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 // transfer_arrived payload: { arrived: [ {type, rule, qty, id?} ] }, id = the soldier's or the craft's (arrivedTransfer).
 // Both machines list a base's transfers in the order they were made, but a later one can arrive first: a move from another
 // base takes hours, a hire days. A soldier and a craft are therefore matched by id. Equal stacks of one item and equal
-// groups of scientists or engineers are interchangeable, so the first one that fits is delivered.
+// groups of scientists or engineers are interchangeable but for their hours, so the one that is due first is delivered.
 void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
@@ -4847,6 +4851,7 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 		std::string rule = d.get("rule", "").asString();
 		int qty = d.get("qty", 0).asInt();
 		const int id = d.get("id", -1).asInt(); // -1: an older host sends no id, the first of the type is delivered
+		auto due = transfers.end();
 		for (auto it = transfers.begin(); it != transfers.end(); ++it)
 		{
 			Transfer* t = *it;
@@ -4862,16 +4867,19 @@ void transferArrivedApply(Game* game, Json::Value& payload, Base* base, int /*se
 				// rule may be "" from an older host
 				match = (t->getSoldier() && (id >= 0 ? t->getSoldier()->getId() == id
 					: rule.empty() || t->getSoldier()->getRules()->getType() == rule));
-			if (!match) continue;
-
-			// Force delivery: advance() delivers exactly once when hours reach 0
-			// and sets _delivered, so the subsequent delete won't free a craft/
-			// soldier now owned by the base.
-			while (t->getHours() > 0) t->advance(base);
-			transfers.erase(it);
-			delete t;
-			break;
+			if (match && (due == transfers.end() || t->getArrivalHour() < (*due)->getArrivalHour()))
+				due = it;
 		}
+		if (due == transfers.end()) continue;
+
+		// Force delivery: advance() delivers exactly once when hours reach 0
+		// and sets _delivered, so the subsequent delete won't free a craft/
+		// soldier now owned by the base. A mod can order with 0 hours: like the
+		// host's next full hour, one advance() delivers that transfer too.
+		Transfer* t = *due;
+		do t->advance(base); while (t->getHours() > 0);
+		transfers.erase(due);
+		delete t;
 	}
 }
 
@@ -5376,6 +5384,10 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	const int hostBaseId = base ? baseIndex(game, base) : (pc.baseKey ? -1 : pc.baseId);
 	Json::Value cmdPayload = pc.payload;
 	resolvePayloadBaseRefs(game, cmdPayload);
+	// The host already ran a simulation result when it queued it; it runs any other command now.
+	using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
+	const SimValidator* fn = hit->second.validate.target<SimValidator>();
+	const bool simResult = fn && *fn == &simAccept;
 	// Schema-3 SEPARATE policy is intentionally stricter than SHARED.  A seat may
 	// mutate only bases carrying its player name. The explicit player-facing
 	// foreign-base exceptions are the agreed co-op services: purchasing into that
@@ -5399,10 +5411,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 			// the fail dialog locally) instead of dropping it silently. The host
 			// diagnostic keeps its own text for the harness. A host simulation
 			// result (simAccept validator) is not a player action: no dialog.
-			using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int,
-				int64_t&, std::string&);
-			const SimValidator* fn = hit->second.validate.target<SimValidator>();
-			if (fn && *fn == &simAccept)
+			if (simResult)
 				++g_failN;
 			else
 				rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
@@ -5456,6 +5465,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	apply["seat"] = pc.seat;
 	apply["baseId"] = hostBaseId;
 	apply["baseKey"] = baseKey;
+	apply["hour"] = simResult && !pc.remote ? pc.hour : g_transferHour; // what a new transfer's hours count from
 	apply["payload"] = payload;
 	apply["funds"] = Json::Value::Int64(save->getFunds());
 	if (pc.separateProtocol) apply["fundsPlayer"] = fundsPlayer;
@@ -5489,6 +5499,25 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 }
 
 // ---- Replica-side apply (main thread) ----------------------------------------
+// Every transfer without an arrival hour gets it: its hours were left at @a hour. The replica's clock can be past
+// that hour (the host's time and its commands travel apart), then the hours are counted down to the clock at once.
+void setArrivalHours(SavedGame* save, int hour)
+{
+	if (!save || !save->getTime()) return;
+	const int now = save->getTime()->getTotalHours();
+	for (auto* base : *save->getBases())
+		for (auto* transfer : *base->getTransfers())
+		{
+			transfer->setArrivalHour(hour);
+			if (now > hour) transfer->countDownTo(now);
+		}
+}
+
+int clockHour(SavedGame* save)
+{
+	return save && save->getTime() ? save->getTime()->getTotalHours() : 0;
+}
+
 void processApply(Game* game, const Json::Value& ap)
 {
 	SavedGame* save = game->getSavedGame();
@@ -5545,7 +5574,9 @@ void processApply(Game* game, const Json::Value& ap)
 	Json::Value payload = ap["payload"];
 	resolvePayloadBaseRefs(game, payload);
 	int seat = ap.get("seat", 0).asInt();
+	setArrivalHours(save, clockHour(save)); // the transfers of a world loaded since the last clock change
 	hit->second.apply(game, payload, base, seat);
+	setArrivalHours(save, ap.get("hour", clockHour(save)).asInt()); // the ones this command made
 	if (save && separateApply) save->clearSeparateFundsContext();
 	++g_applyN;
 
@@ -5950,6 +5981,8 @@ void update(Game* game)
 	// order, ahead of the apply drain below.
 	releaseHeldResults(game);
 
+	if (isHost()) hostTransfersCounted(game); // between two steps of the clock every full hour is counted
+
 	// 1) Host: drain queued commands -> validate, debit, apply, broadcast.
 	// the host fence - nothing is applied or broadcast while a
 	// world streams (the client would discard it); the queue runs in order once the completion message has left.
@@ -6068,6 +6101,7 @@ int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 		pc.seat = seat;
 		pc.baseId = baseId;
 		pc.baseKey = baseKey;
+		pc.hour = g_transferHour;
 		pc.payload = keyedPayload;
 		pc.remote = false;
 		pc.separateProtocol = separateProtocol;
@@ -7047,6 +7081,23 @@ Json::Value arrivedTransfer(Transfer* transfer)
 		d["id"] = transfer->getSoldier()->getId();
 	}
 	return d;
+}
+
+void hostTransfersCounted(Game* game)
+{
+	g_transferHour = clockHour(game ? game->getSavedGame() : nullptr);
+}
+
+void followTransferHours(Game* game, const GameTime& hostTime)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || !save->getTime()) return;
+	const int before = clockHour(save), now = hostTime.getTotalHours();
+	setArrivalHours(save, before); // a loaded world's hours belong to the time it was saved at
+	if (now == before) return;
+	for (auto* base : *save->getBases())
+		for (auto* transfer : *base->getTransfers())
+			transfer->countDownTo(now);
 }
 
 void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived)
@@ -9291,6 +9342,7 @@ std::string describeEventRewards(Game* game, Base* hq, const EventRewardSnapshot
 	r["transfers"] = transfers;
 	r["crafts"] = crafts;
 	r["ids"] = ids;
+	r["hour"] = g_transferHour; // what the new transfers' hours count from
 	return r.toStyledString();
 }
 
@@ -9331,6 +9383,7 @@ void applyEventRewards(Game* game, const Json::Value& r)
 	for (const auto& c : r["crafts"])
 		if (Craft* craft = newRewardCraft(game, hq, c))
 			hq->getCrafts()->push_back(craft);
+	setArrivalHours(save, clockHour(save));
 	for (const auto& d : r["transfers"])
 	{
 		Transfer* t = new Transfer(d.get("hours", 1).asInt());
@@ -9360,6 +9413,7 @@ void applyEventRewards(Game* game, const Json::Value& r)
 		if (made) hq->getTransfers()->push_back(t);
 		else delete t;
 	}
+	setArrivalHours(save, r.get("hour", clockHour(save)).asInt());
 }
 
 void noteWorldStreamProgress()

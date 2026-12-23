@@ -53,10 +53,6 @@ of the design, not a fudge):
                                   a craft's _dest label lags host-side AUTO-returns
                                   (a known gap). Craft IDENTITY and STATUS
                                   are compared.
-  * transfer `hours`            - a replica's sim is frozen, so its
-                                  Transfer objects never advance(); delivery is
-                                  forced by the transfer_arrived broadcast. The
-                                  transfer's existence/kind/qty IS compared.
   * research `spent`,           - progress rides day_tick, which is daily-granular
     production `timeSpent`,       by design; it drifts within a day and
     production `produced`         re-converges at the tick.
@@ -65,6 +61,10 @@ of the design, not a fudge):
                                   to a sentinel (known limits). Shared
                                   UFO/site visibility is asserted by test_shared_sim
                                   and test_shared_craft directly.
+
+Transfer `hours` ARE compared: a replica derives them from the host's clock, so
+they are equal at rest (set_geo_day jumps that clock, and moves only the replica's).
+The delivery itself stays with the transfer_arrived broadcast.
 
 Equality is EVENTUAL: assert_world_equal polls, because a shared_apply in flight
 is a legitimate transient skew (the same reason the desync detector
@@ -119,9 +119,8 @@ def world_dump(gc):
             "items": dict(sorted(b["items"].items())),
             "facilities": sorted(
                 (f["type"], f["x"], f["y"], f["buildTime"]) for f in b["facilities"]),
-            # `hours` excluded: a frozen replica never advance()s a Transfer.
             "transfers": sorted(
-                (t["type"], t["rule"], t["qty"]) for t in b["transfers"]),
+                (t["type"], t["rule"], t["qty"], t["hours"]) for t in b["transfers"]),
             # kinematics excluded (snapshot-driven); identity + status compared.
             "crafts": sorted(
                 (c["id"], c["type"], c["status"], c["weapons"]) for c in b["crafts"]),
