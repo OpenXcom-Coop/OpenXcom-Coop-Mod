@@ -97,6 +97,8 @@ def battle(host, client, key, alien_player, tag):
     _, ctx["hostS"] = AE.wait_until(lambda: G3F.top(host) in SCREENS, SCREEN_S)
     G3F.guarded(tag, lambda: session.dismiss_client_briefing(client), m)
     _, ctx["clientS"] = AE.wait_until(lambda: G3F.top(client) in SCREENS, SCREEN_S)
+    # the screens open before the client has applied the host's first events, and the hashes compare what both hold
+    G3F.guarded(tag, lambda: session.wait_seq_barrier(host, client, timeout=SCREEN_S), m)
     ctx.update(counted=((AE.es(host, "equip") or {}).get("counted") or [])[:2], stacks=both(G3F.stack, host, client),
                options=both(values, host, client), ground=both(AE.G, host, client))
     return ctx
