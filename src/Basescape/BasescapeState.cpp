@@ -321,7 +321,8 @@ void BasescapeState::init()
 void BasescapeState::think()
 {
 
-	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back
+	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back.
+	// The partner's base keeps its name whatever was typed.
 	if (_edtBase->isFocused())
 	{
 		if (!_typingName)
@@ -333,7 +334,11 @@ void BasescapeState::think()
 	else if (_typingName)
 	{
 		_typingName = false;
-		if (_edtBase->getText().empty())
+		if (_base->_isForeignBase)
+		{
+			_edtBase->setText(_base->getName());
+		}
+		else if (_edtBase->getText().empty())
 		{
 			_edtBase->setText(_nameBeforeTyping);
 			if (_base->getName() != _nameBeforeTyping)

@@ -11,8 +11,9 @@ Both players are visitors in turn: the host at ClientBase, the second player at 
                   owner cannot take the visitor's soldier, the visitor cannot take the partner's soldier, and a number
                   that is no player's is refused
   soldier look    the visitor picks another look for its own soldier at the partner's base: both machines have it
-  base name       a name the visitor types on BASE INFORMATION changes the base on neither machine, and the field shows
-                  the base's name again. The owner's name there reaches both machines
+  base name       a name the visitor types on BASES or on BASE INFORMATION changes the base on neither machine, and the
+                  field shows the base's name again. The owner's name reaches both machines, and on BASES the field keeps
+                  it while the answer to the order is still on its way
 
 Exit 0 = every row passed. Any other rc is a failure.
 """
@@ -298,34 +299,52 @@ def base_names(both, index):
     return [fixture.geo(gc)["bases"][i]["name"] for gc, i in zip(both, index)]
 
 
-def base_info(gc, base, name):
-    """Type a name on BASE INFORMATION and leave the field with a click; what the field shows then."""
+def type_base_name(gc, base, screen, name):
+    """Type a name on that screen, leave the field with a click, and what the field shows in the second after it."""
     gc.ok({"cmd": "open_screen", "base": base, "screen": "basescape"})
-    ui.click(gc, ui.button("BASE INFORMATION"))
-    ui.wait_top(gc, "BaseInfoState")
+    if screen == "BASE INFORMATION":
+        ui.click(gc, ui.button(screen))
+        ui.wait_top(gc, "BaseInfoState")
     ui.click(gc, ui.kind("TextEdit"), dx=8, dy=8)
     ui.type_text(gc, name)
-    ui.click_at(gc, 250, 30)   # no control there
-    time.sleep(1.0)            # an order would be on both machines by now
-    return ui.shown(gc, ui.kind("TextEdit"))["editText"]
+    ui.click_at(gc, 250, 30)   # no control there on either screen
+    seen, end = [], time.time() + 1.0   # an order would be on both machines by then
+    while time.time() < end:
+        text = ui.shown(gc, ui.kind("TextEdit"))["editText"]
+        if text not in seen[-1:]:
+            seen.append(text)
+    return seen
 
 
 def row_base_name(both, owner, visitor, base):
     index = [base_index(gc, base) for gc in both]
-    shown = base_info(visitor, base, "VISITED")
-    check(f"base name, {visitor.name} at {base}: the visitor renames nothing",
-          base_names(both, index) == [base, base] and shown == base,
-          f"names {base_names(both, index)}, the field shows {shown!r}")
-    ui.close_to_geoscape(visitor)
-    for gc, i in zip(both, index):
-        gc.ok({"cmd": "base_set_raw", "base": i, "name": base})
+
+    def back(gc):
+        ui.close_to_geoscape(gc)
+        for machine, i in zip(both, index):
+            machine.ok({"cmd": "base_set_raw", "base": i, "name": base})
+
+    for screen in ("BASES", "BASE INFORMATION"):
+        seen = type_base_name(visitor, base, screen, "VISITED")
+        check(f"base name, {visitor.name} at {base}, {screen}: the visitor renames nothing and the field says so",
+              base_names(both, index) == [base, base] and seen[-1] == base,
+              f"names {base_names(both, index)}, the field shows {seen}")
+        back(visitor)
     new = f"{owner.name} base".upper()
-    base_info(owner, base, new)
+    type_base_name(owner, base, "BASE INFORMATION", new)
     check(f"base name, {base}: the owner's name on BASE INFORMATION reaches both machines",
           base_names(both, index) == [new, new], f"names {base_names(both, index)}, typed {new!r}")
-    ui.close_to_geoscape(owner)
-    for gc, i in zip(both, index):
-        gc.ok({"cmd": "base_set_raw", "base": i, "name": base})
+    back(owner)
+    owner.ok({"cmd": "shared_update_defer", "on": True})   # no answer reaches the owner's machine, no order leaves the host's
+    seen = type_base_name(owner, base, "BASES", new)
+    held = owner.ok({"cmd": "shared_stats"})["applyQueued"] if owner is both[1] else len(new)
+    owner.ok({"cmd": "shared_update_defer", "on": False})
+    ui.poll(lambda: base_names(both, index) == [new, new], 5)
+    now = ui.shown(owner, ui.kind("TextEdit"))["editText"]
+    check(f"base name, {base}: on BASES the field keeps the owner's name while the answer is on its way",
+          held >= len(new) and seen == [new] and now == new and base_names(both, index) == [new, new],
+          f"the field shows {seen}, then {now!r}, typed {new!r}; {held} answers held; names {base_names(both, index)}")
+    back(owner)
 
 
 def main():
