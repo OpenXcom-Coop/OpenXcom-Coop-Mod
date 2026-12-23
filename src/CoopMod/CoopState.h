@@ -68,6 +68,8 @@ enum CoopDialogCode {
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
 	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
 	COOP_DLG_HOST_FAILED = 560,
+	// START HOST under another player name than the campaign's: the window names the player who can host it.
+	COOP_DLG_HOST_NOT_OWNER = 561,
 };
 
 /**
@@ -101,7 +103,7 @@ class CoopState : public State
 	// issue #91: the client's resume hold (68) has no button and no timeout, so a
 	// release that never arrives is a permanent freeze. Counts consecutive think
 	// gates spent held WHILE the host is demonstrably back on its geoscape (see
-	// CoopState::think); _holdGaveUp latches the disconnect offer so it is built
+	// CoopState::think); _holdGaveUp latches the disconnect offer (that one, or a failed repair's) so it is built
 	// once.
 	int _holdWatchTicks = 0;
 	bool _holdGaveUp = false;
@@ -135,6 +137,8 @@ class CoopState : public State
 	bool alienHostBaseWait() const;
 	/// The same dialog's wording once the wait is over.
 	std::string readyTitle() const;
+	/// The second player's hold after a repair of the battle that failed: it says so and gets a Disconnect button.
+	void showRepairFailed();
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);

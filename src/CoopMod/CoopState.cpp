@@ -444,7 +444,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// the host identity is locked to the save
-	if (state == 66)
+	if (state == COOP_DLG_HOST_NOT_OWNER)
 	{
 		std::string owner = "its creator";
 		if (_game->getSavedGame() && !_game->getSavedGame()->getCoopPlayers().empty())
@@ -1174,6 +1174,20 @@ std::string CoopState::getAbandonText() const
 bool CoopState::isAbandonVisible() const
 {
 	return _btnAbandon && _btnAbandon->getVisible();
+}
+
+/**
+ * The host has no RESUME after a failed repair, so nothing releases this hold any more: the words of the wait would be
+ * wrong. The button sits inside the hold's small window, below the two lines.
+ */
+void CoopState::showRepairFailed()
+{
+	_holdGaveUp = true; // the give-up of a silent hold has nothing left to offer
+	_txtTitle->setText(tr("STR_COOP_REPAIR_FAILED_HOLD"));
+	_txtTitle->setY(_window->getY() + 8);
+	_btnBack->setText(tr("STR_COOP_DISCONNECT"));
+	_btnBack->setY(_window->getY() + 31);
+	_btnBack->setVisible(true);
 }
 
 void CoopState::think()

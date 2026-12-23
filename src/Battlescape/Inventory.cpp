@@ -388,6 +388,9 @@ void Inventory::drawItems()
 			// check if item is in visible range
 			if (groundItem->getSlotX() < _groundOffset || groundItem->getSlotX() >= _groundOffset + _groundSlotsX)
 				continue;
+			// coop: the other machine's row number, which no ground arrangement on this screen has replaced yet
+			if (groundItem->getSlotY() < 0 || groundItem->getSlotY() >= _groundSlotsY)
+				continue;
 
 			// check if something was draw here before
 			auto& pos = occupiedSlots[groundItem->getSlotY()][groundItem->getSlotX() - _groundOffset];

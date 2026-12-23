@@ -136,13 +136,39 @@ struct SPSCQueue
 	}
 };
 
+// The received messages. It grows instead of refusing one: the other machine counts a message that arrived here as
+// delivered and never sends it again, so one thrown away here (a game that stood still while more than a fixed number
+// came in) was lost for good, and with it a step of the running battle.
+struct RxQueue
+{
+	std::deque<std::string> buf;
+	mutable std::mutex m;
+
+	bool push(std::string&& s)
+	{
+		std::lock_guard<std::mutex> lk(m);
+		buf.push_back(std::move(s));
+		return true;
+	}
+
+	bool pop(std::string& out)
+	{
+		std::lock_guard<std::mutex> lk(m);
+		if (buf.empty())
+			return false;
+		out = std::move(buf.front());
+		buf.pop_front();
+		return true;
+	}
+};
+
 namespace OpenXcom
 {
 
 // Shared network queues used by both connectionTCP and connectionUDP.
 // Definitions must exist exactly once in a .cpp file, normally connectionTCP.cpp:
 extern SPSCQueue<1024> g_txQ;
-extern SPSCQueue<1024> g_rxQ;
+extern RxQueue g_rxQ;
 extern int tcp_port;
 
 // Count of packets dropped because the TX queue was full (test harness reads

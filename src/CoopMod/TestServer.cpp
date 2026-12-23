@@ -2632,6 +2632,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		resp["armed"] = true;
 		resp["ok"] = true;
 	}
+	else if (cmd == "battle_ev_drop_next")
+	{
+		// coop (TEST-ONLY, the second player): {count: n} - the next n battle events that arrive are lost.
+		coopTestDropNextBattleEvsArm(req.get("count", 1).asInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "stall_main")
+	{
+		// coop (TEST-ONLY): {ms: n} - this game stops for n ms, its network thread does not.
+		coopTestStallMainArm(req.get("ms", 0).asInt());
+		resp["ok"] = true;
+	}
 	else
 	{
 		return false;
@@ -9917,11 +9929,20 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		}
 		else
 		{
+			// `payload` / `delta` (objects, sent as they are) stand in for a host that sends wrong values; `count`
+			// repeats the ev.
 			const std::string kind = req.get("kind", "spot").asString();
-			Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
-			if (req.isMember("unit"))
-				ev["payload"]["unit"] = req["unit"].asInt();
-			CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			for (int n = req.get("count", 1).asInt(); n > 0; --n)
+			{
+				Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
+				if (req.isMember("payload"))
+					ev["payload"] = req["payload"];
+				if (req.isMember("delta"))
+					ev["delta"] = req["delta"];
+				if (req.isMember("unit"))
+					ev["payload"]["unit"] = req["unit"].asInt();
+				CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			}
 			resp["ok"] = true;
 			resp["seq"] = CoopEmit::lastSeqEmitted(); // the seq sendEv() just minted
 		}
