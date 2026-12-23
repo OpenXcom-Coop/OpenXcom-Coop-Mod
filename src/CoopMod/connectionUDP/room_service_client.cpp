@@ -47,6 +47,7 @@ typedef RendezvousClient::CommonConfig CommonConfig;
 typedef std::array<unsigned char, crypto_scalarmult_BYTES> Key;
 
 const char* const CANCELLED = "rendezvous cancelled";
+const char* const BAD_SEAL = "bad_seal";
 
 const uint32_t GATHER_MS = 1000;       // longest wait for this machine's public address
 // Most connections work on one of the first tries, which libjuice makes in the first 1.5 s. On a slow one
@@ -310,19 +311,20 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 			Json::CharReaderBuilder rb;
 			std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
 			std::string errors;
+			const bool isOpened = sealed && sealed->open(answer.body, answer.body);
 			// Something else on the way may answer too, with a web page.
-			const bool isOurs = !sealed || sealed->open(answer.body, answer.body);
-			if (isOurs && reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
+			if (reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
 			{
-				call->status = answer.status;
-				if (sealed)
+				if (isOpened)
 				{
 					const Json::Value inner = call->body;
 					call->status = static_cast<int>(number(inner, "status", 0));
 					call->body = inner["body"];
 				}
+				else if (!sealed || call->refusal() == BAD_SEAL) // a service that has another key cannot seal that
+					call->status = answer.status;
 			}
-			else
+			if (call->status == 0)
 				call->trouble = "HTTP " + std::to_string(answer.status) + " without a readable answer";
 		}
 		call->done.store(true);
@@ -396,6 +398,8 @@ std::string refusalText(const std::string& refusal)
 		return "too many requests, try again in a minute";
 	if (refusal == "too_many_rooms")
 		return "there are too many rooms, try again later";
+	if (refusal == BAD_SEAL)
+		return "the server's key in rendezvous.json is out of date";
 	return refusal.empty() ? "unreadable answer" : refusal;
 }
 
