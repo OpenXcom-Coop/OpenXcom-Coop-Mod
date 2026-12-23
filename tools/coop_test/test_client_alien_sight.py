@@ -229,11 +229,12 @@ def fmt(s):
 
 
 class Sampler(threading.Thread):
-    """vis() on the host, then the client, every PERIOD s."""
+    """vis() on the host, then the client, every `period` s."""
 
-    def __init__(self, host, client):
+    def __init__(self, host, client, period=PERIOD):
         super().__init__(daemon=True)
         self.host, self.client, self.rows, self.t0, self.stop_ev = host, client, [], time.time(), threading.Event()
+        self.period = period
 
     def run(self):
         while not self.stop_ev.is_set():
@@ -242,7 +243,7 @@ class Sampler(threading.Thread):
                 self.rows.append({"t": round(ts - self.t0, 2), "h": vis(self.host), "c": vis(self.client)})
             except Exception as e:  # recorded, never retried
                 self.rows.append({"t": round(ts - self.t0, 2), "error": short(e, 200)})
-            dt = PERIOD - (time.time() - ts)
+            dt = self.period - (time.time() - ts)
             if dt > 0:
                 self.stop_ev.wait(dt)
 
@@ -252,7 +253,7 @@ class Sampler(threading.Thread):
         return [r for r in self.rows if "error" not in r], [r for r in self.rows if "error" in r]
 
 
-def alien_cycle(host, client, seed, hold, held_read=False):
+def alien_cycle(host, client, seed, hold, held_read=False, period=PERIOD):
     """END TURN (client first; host set_seed right before its press); the client's alien-side turn screen closed
     first, then the host's (its AI waits while that screen is up); the host's player-side screen closed; the client's
     player-side screen LEFT UP for `hold` s after the seq barrier (closing it runs updateSoldierInfo). held_read: both
@@ -260,7 +261,7 @@ def alien_cycle(host, client, seed, hold, held_read=False):
     rec = {"seq0": event_state(host).get("lastSeqEmitted") or 0, "marks": {}}
     turn0 = battle_state(host).get("turn")
     rec["pre"] = snap(host, client)
-    smp = Sampler(host, client)
+    smp = Sampler(host, client, period)
     smp.start()
     try:
         client.ok({"cmd": "battle_action", "action": "end_turn_button"})

@@ -19,6 +19,7 @@ replica's clock still advances (host `time` packet) and its globe still draws.
 Run:  python tools/coop_test/test_shared_sim.py
 """
 
+import json
 import os
 import sys
 import time
@@ -57,6 +58,20 @@ def _craft_pos(gc, cid):
             if c["id"] == cid:
                 return (c["lon"], c["lat"], c["status"])
     return None
+
+
+def _air_picture(host, client, cid, launch):
+    """What tells a craft that came back, one that never left and a wrong craft of the same number apart: on both
+    machines every craft, the clock, the speed and the screens, the host's craft at the launch, and the windows the
+    skip closed."""
+    out = {"launch": launch}
+    for gc in (host, client):
+        g, st = _geo(gc), gc.cmd({"cmd": "get_state"})
+        out[gc.name] = {"clock": g.get("time"), "stack": [s.rsplit("::", 1)[-1] for s in st.get("states") or []],
+                        "speed": g.get("timeSpeedIndex"),
+                        "crafts": [[b["name"], c["id"], c["type"], c["status"], c.get("fuel"), c.get("lowFuel"), c["lon"], c["lat"]]
+                                   for b in g["bases"] for c in b["crafts"]]}
+    return f"craft {cid}: {json.dumps(out, default=str)}"
 
 
 def main():
@@ -152,11 +167,12 @@ def main():
         assert fcr.get("ok"), f"fly_craft failed: {fcr}"
         cid = fcr["craftId"]
         blon, blat = fcr["baseLon"], fcr["baseLat"]
+        launch = {"clock": _geo(host).get("time"), "hostCraft": _craft_pos(host, cid), "clientCraft": _craft_pos(client, cid)}
 
-        geo.skip_realtime(host, client, 6, speed_idx=1)
+        launch["closed"] = geo.skip_realtime(host, client, 6, speed_idx=1)["dismissed"]
         p1 = _craft_pos(client, cid)
-        assert p1 is not None, "replica lost the craft"
-        assert p1[2] == "STR_OUT", f"replica craft not airborne: {p1[2]}"
+        assert p1 is not None, f"replica lost the {_air_picture(host, client, cid, launch)}"
+        assert p1[2] == "STR_OUT", f"replica craft not airborne: {p1[2]}; {_air_picture(host, client, cid, launch)}"
         left_base = abs(p1[0] - blon) > 1e-6 or abs(p1[1] - blat) > 1e-6
         assert left_base, f"replica craft did not leave base: {p1} base=({blon},{blat})"
 

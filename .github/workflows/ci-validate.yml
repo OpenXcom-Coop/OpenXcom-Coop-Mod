@@ -255,9 +255,17 @@ jobs:
   # test-gate is what keeps such a PR red. Every other result fails, "abandoned"
   # (no runner took a shard) included. So does a missing shard plan, which skips
   # the shards too.
+  #
+  # `!cancelled()`, here and on build-macos: without a status function the job would be
+  # skipped when a shard fails, and branch protection counts a skipped check as passed.
+  # `always()` prevents that too, but it also starts the job in a run that a newer push
+  # replaced or somebody cancelled, where it can only fail: a red run and a mail for
+  # nothing. cancelled() is about the run, not about a job in `needs`. In a cancelled
+  # run GitHub ends a waiting `!cancelled()` job as cancelled, not as skipped, and
+  # branch protection does not accept a cancelled check.
   coop-tests:
     needs: [shard-plan, coop-shard]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -777,10 +785,11 @@ jobs:
   # the PR, so this check passes with a warning, and ci-main builds macOS again
   # after the merge. A macOS build that did start must succeed. GitHub's message on
   # the job decides, not needs.<job>.result: that is "abandoned" when no runner took
-  # the job, a value GitHub does not document.
+  # the job, a value GitHub does not document. `!cancelled()`: see coop-tests. The run
+  # is not cancelled when GitHub ends that one job, so this check still runs then.
   build-macos:
     needs: build-macos-app
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
