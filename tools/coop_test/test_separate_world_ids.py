@@ -215,11 +215,11 @@ def production(gc, base, item):
 
 def base_output(gc, base):
     """What production puts at a base: docked crafts, stores and transfers in
-    (type, rule, qty; a frozen replica never counts hours down)."""
+    (type, rule, qty, hours)."""
     b = next(b for b in fixture.geo(gc)["bases"] if b["name"] == base)
     return (sorted((c["type"], c["id"]) for c in b["crafts"]),
             {k: v for k, v in b["items"].items() if v},
-            sorted((t["type"], t["rule"], t["qty"]) for t in b["transfers"]))
+            sorted((t["type"], t["rule"], t["qty"], t["hours"]) for t in b["transfers"]))
 
 
 def transit_soldiers(gc, base):
@@ -387,7 +387,8 @@ def main():
                 geo.drain_popups(client)
                 assert done, "the shipped productions did not finish on the host"
                 h = base_output(host, "ClientBase")
-                assert (TRANSFER_CRAFT, CRAFT, 1) in h[2] and (TRANSFER_ITEM, RIFLE, 1) in h[2], \
+                shipped_kinds = {t[:3] for t in h[2]}
+                assert {(TRANSFER_CRAFT, CRAFT, 1), (TRANSFER_ITEM, RIFLE, 1)} <= shipped_kinds, \
                     f"premise: the host ships the outputs: {h}"
                 deadline = time.time() + 15
                 while time.time() < deadline and base_output(client, "ClientBase") != h:

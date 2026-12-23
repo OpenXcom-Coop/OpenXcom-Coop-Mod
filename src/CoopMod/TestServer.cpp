@@ -240,6 +240,7 @@
 #include "../Basescape/CraftPilotsState.h" // open_craft_pilots / craft_pilots_probe
 #include "../Basescape/CraftPilotSelectState.h" // craft_pilots_probe (the select popup)
 #include "../Basescape/StoresState.h"
+#include "../Basescape/TransfersState.h"
 #include "../Basescape/ManufactureState.h"
 #include "../Basescape/ManufactureInfoState.h"
 #include "../Basescape/PlaceFacilityState.h"
@@ -1901,6 +1902,11 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			_game->pushState(new StoresState(target));
 			resp["ok"] = true;
 		}
+		else if (screen == "transfers")
+		{
+			_game->pushState(new TransfersState(target));
+			resp["ok"] = true;
+		}
 		else if (screen == "soldiers")
 		{
 			_game->pushState(new SoldiersState(target));
@@ -2070,6 +2076,22 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		else if (dynamic_cast<ResearchState*>(top))    resp["top"] = "research";
 		else if (dynamic_cast<ManufactureState*>(top)) resp["top"] = "manufacture";
 		else if (dynamic_cast<StoresState*>(top))      resp["top"] = "stores";
+		else if (auto* tr = dynamic_cast<TransfersState*>(top))
+		{
+			// the rows the player sees: [name, quantity, arrival time in hours], as drawn
+			resp["top"] = "transfers";
+			Json::Value rows(Json::arrayValue);
+			for (auto* s : tr->getSurfaces())
+				if (auto* tl = dynamic_cast<TextList*>(s))
+					for (size_t r = 0; r < tl->getTexts(); ++r)
+					{
+						Json::Value row(Json::arrayValue);
+						for (size_t c = 0; c < 3; ++c)
+							row.append(tl->getCellText(r, c));
+						rows.append(row);
+					}
+			resp["rows"] = rows;
+		}
 		else if (auto* ss = dynamic_cast<SoldiersState*>(top))
 		{
 			// Playtest: what the soldier-list SCREEN actually displays. In either
@@ -14752,11 +14774,11 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 			Json::Value arrived(Json::arrayValue);
 			for (Transfer* transfer : *target->getTransfers())
 			{
-				while (transfer->getHours() > 0)
+				do // one advance() delivers a transfer of 0 hours too
 				{
 					transfer->advance(target);
 					advanced++;
-				}
+				} while (transfer->getHours() > 0);
 				arrived.append(SharedEcon::arrivedTransfer(transfer));
 			}
 			SharedEcon::hostTransferArrived(

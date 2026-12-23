@@ -70,6 +70,7 @@ private:
 	int _itemQty, _scientists, _engineers;
 	bool _delivered;
 	std::string _ownerPlayerName;
+	int _arrivalHour; // coop: second player's machine only, see setArrivalHour; -1 = not set
 public:
 	/// Creates a new transfer.
 	Transfer(int hours);
@@ -106,6 +107,12 @@ public:
 	TransferType getType() const;
 	/// Advances the transfer.
 	void advance(Base *base);
+	/// coop: Sets when the transfer arrives, once, from the hours it had left at an hour of the host's clock.
+	void setArrivalHour(int hour);
+	/// coop: Gets the hour the transfer arrives (GameTime::getTotalHours), -1 if it is not set.
+	int getArrivalHour() const { return _arrivalHour; }
+	/// coop: Sets the hours remaining to what the host's clock leaves, without a delivery.
+	void countDownTo(int hour);
 	/// Get a pointer to the soldier being transferred.
 	Soldier *getSoldier();
 	std::string coopSoldierID();

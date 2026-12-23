@@ -174,6 +174,20 @@ int GameTime::getHour() const
 }
 
 /**
+ * coop: Returns the whole hours from a fixed date to this time, so that
+ * the difference of two times is exact over months and leap years.
+ * @return Hours.
+ */
+int GameTime::getTotalHours() const
+{
+	// the year counts from March, so that a leap day is its last day
+	const int year = _month > 2 ? _year : _year - 1;
+	const int month = (_month + 9) % 12;
+	const int days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 306 + 5) / 10 + _day;
+	return days * 24 + _hour;
+}
+
+/**
  * Returns the current ingame weekday.
  * @return Weekday (1-7), starts on Sunday.
  */

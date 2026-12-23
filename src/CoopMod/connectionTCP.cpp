@@ -38867,6 +38867,8 @@ void connectionTCP::updateCoopTask()
 
 			GameTime new_time(connectionTCP::_weekday, connectionTCP::_day, connectionTCP::_month, connectionTCP::_year, connectionTCP::_hour, connectionTCP::_minute, connectionTCP::_second);
 
+			if (isCampaignReplica())
+				SharedEcon::followTransferHours(_game, new_time); // before the clock takes it
 			_game->getSavedGame()->setTime(new_time);
 
 			// A new SEPARATE client world sits at monthsPassed -1 until its own
