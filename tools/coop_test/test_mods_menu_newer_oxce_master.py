@@ -26,6 +26,7 @@ Run:  py -3 tools/coop_test/test_mods_menu_newer_oxce_master.py
 
 import os
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -168,6 +169,10 @@ def main():
             where = top(gc)
         except Exception as probe:  # noqa: BLE001
             where = f"unknown ({type(probe).__name__})"
+            try:
+                gc.proc.wait(10)  # a game that ends takes a moment to write its crash files
+            except subprocess.TimeoutExpired:
+                pass
         results.append(("error", f"{type(e).__name__}: {e} (top={where}, exit code {gc.proc.poll()})"))
     failed = 0
     for name, problem in results:
