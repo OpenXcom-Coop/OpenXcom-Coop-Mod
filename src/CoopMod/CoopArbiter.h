@@ -428,10 +428,18 @@ const char* validateWalk(BattleUnit* unit, const Json::Value& intent,
 /// envelope is built: `BattlescapeGame::checkReservedTU` is evaluated per step
 /// over the previewed path with THIS machine's own getTUReserved()/
 /// getKneelReserved(), a violation at step 1 sends NOTHING (returning 0, with
-/// vanilla's own reserve warning already on screen because that first check is
-/// made with justChecking=false), and a violation at step k>1 ships the k-1
+/// vanilla's own reserve warning already on screen), and a violation at step
+/// k>1 shows the same warning and ships the k-1
 /// prefix with `tuBasis` over that prefix only, flagged `prefix`, with the
 /// clicked `dest`.
+///
+/// "turn" and "kneel" follow the same rule: a turn ends on the last octant that
+/// keeps this machine's own reserve (none left: nothing is sent), a kneel or
+/// stand-up that would dip into it is not sent. A right click on a door the unit
+/// already faces is a turn of no octants: only the host knows whether a door is
+/// there and what it costs, so the envelope carries this machine's reserve
+/// (`reserve`, `reserveKneel`, absent when nothing is reserved) for the host's
+/// door check.
 ///
 /// @a kind may also be "shoot", in which case @a combat
 /// carries the plan (CoopCombatIntentArgs above) and MUST be non-null; `tuBasis`
@@ -928,12 +936,9 @@ void coopOnUnitTurnFinished(BattleUnit* unit, bool aborted);
 /// outside namespace CoopArbiter for the same call-site-simplicity reason
 /// as coopOnChainQuiesced()/coopOnUnitTurnFinished()).
 ///
-/// @a succeeded is kneel()'s own return value. validateKneel()'s own doc
-/// comment (connectionTCP.cpp) names a deliberate gap: it does not
-/// replicate vanilla kneel()'s TU-RESERVATION half of its precondition
-/// (`(!isKneeled && getKneelReserved()) || checkReservedTU(...)`), so an
-/// admitted intent can rarely still fail here even though this code
-/// otherwise treats validateKneel() as authoritative. When @a succeeded is
+/// @a succeeded is kneel()'s own return value. The host's own kneel fails when
+/// its own TU reserve forbids it; an admitted intent is not held to that reserve
+/// (coopOrderReserveRefuses() below), so validateKneel() decides it. When @a succeeded is
 /// false this still emits a `halted:true` bt_action_end (no ev - nothing
 /// changed) and still pops the action context, so the initiating client's
 /// in-flight lock resolves instead of leaving the whole battle permanently
@@ -1053,14 +1058,17 @@ void coopNoteWalkHalt(BattleUnit* unit, const std::string& vanillaResult,
 /// byte-identical.
 bool coopWalkReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu, int energy);
 
-/// The turn's twin of coopWalkReserveRefuses(): replaces UnitTurnBState::think()'s
-/// `!_parent->checkReservedTU(_unit, tu, 0)` sub-expression. On the co-op host,
+/// The turn's and the kneel's twin of coopWalkReserveRefuses(): replaces the
+/// `!checkReservedTU(unit, tu, 0)` sub-expression of UnitTurnBState::think() and
+/// BattlescapeGame::kneel() (the stand-up at the start of a walk runs through
+/// kneel() as well). On the co-op host,
 /// inside a CLIENT-ORIGIN action (context origin "intent") it returns FALSE: the
 /// host's reserve is the host player's own setting (machine-local,
-/// saveBlob-excluded) and must not stop another seat's turn. Everywhere else it
+/// saveBlob-excluded) and must not stop another seat's order. The client applies
+/// its own in sendClientIntent(). Everywhere else it
 /// is exactly `!bg->checkReservedTU(unit, tu, 0)`, warning surface included, so
 /// single player is byte-identical.
-bool coopTurnReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu);
+bool coopOrderReserveRefuses(BattlescapeGame* bg, BattleUnit* unit, int tu);
 
 // =============================================================================
 // The spotting halt as a FIRST-CLASS EV (`ev spot`). One more thin hook

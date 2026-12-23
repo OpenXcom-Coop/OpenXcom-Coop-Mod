@@ -16963,6 +16963,9 @@ std::string TestServer::execute(const std::string& line)
 				{
 					BattleAction* curAction = bgame ? bgame->getCurrentAction() : nullptr;
 					resp["currentActionActorId"] = (curAction && curAction->actor) ? curAction->actor->getId() : -1;
+					// whether this machine is aiming, and the waypoints placed so far (a launch, a spray). Pure reads.
+					resp["currentActionTargeting"] = curAction ? curAction->targeting : false;
+					resp["currentActionWaypoints"] = curAction ? (int)curAction->waypoints.size() : -1;
 				}
 				// the two conditions BattlescapeState::mapClick checks
 				// BEFORE it ever calls primaryAction (:1102, :1106). Without them
