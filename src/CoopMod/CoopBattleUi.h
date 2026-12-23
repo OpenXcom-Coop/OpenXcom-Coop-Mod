@@ -258,6 +258,9 @@ void showCancel(const char* cause, const char* evKind);
 /// never prints another player's message. A HOST-origin walk keeps vanilla's own
 /// surface - BattlescapeGame::popState() already shows `_action.result` for the
 /// TU and energy halts, and vanilla shows nothing at all for a blocked one.
+///
+/// Also shown for the ordering client's own halted TURN (a right click on a door
+/// the unit could not pay for).
 void showWalkHalt(const char* reason);
 
 /// The
