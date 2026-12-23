@@ -30,6 +30,7 @@
 #include "../Interface/TextList.h"
 #include "../Savegame/Base.h"
 #include "../Savegame/Soldier.h"
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../Savegame/SoldierDiary.h"
 #include "../Mod/RuleCommendations.h"
 #include "../Engine/Action.h"
@@ -244,6 +245,7 @@ void SoldierDiaryPerformanceState::init()
 		_soldierId = 0;
 	}
 	_soldier = _list->at(_soldierId);
+	_coopSoldier = _soldier->getId(); // coop
 	_lstKillTotals->clearList();
 	_lstMissionTotals->clearList();
 	_commendationsListEntry.clear();
@@ -430,10 +432,7 @@ void SoldierDiaryPerformanceState::btnOkClick(Action *)
  */
 void SoldierDiaryPerformanceState::btnPrevClick(Action *)
 {
-	if (_soldierId == 0)
-		_soldierId = _list->size() - 1;
-	else
-		_soldierId--;
+	_soldierId = SharedEcon::nextOwnSoldier(_game, *_list, _soldierId, false); // coop: the partner's soldiers are skipped
 	init();
 }
 
@@ -443,9 +442,7 @@ void SoldierDiaryPerformanceState::btnPrevClick(Action *)
  */
 void SoldierDiaryPerformanceState::btnNextClick(Action *)
 {
-	_soldierId++;
-	if (_soldierId >= _list->size())
-		_soldierId = 0;
+	_soldierId = SharedEcon::nextOwnSoldier(_game, *_list, _soldierId, true); // coop: the partner's soldiers are skipped
 	init();
 }
 

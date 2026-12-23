@@ -81,6 +81,7 @@ private:
 	std::string _craftType;
 	/// SHARED: route a base<->craft item move through craft_equip
 	/// (absolute desired-on-craft count) instead of mutating this replica's stores.
+	void coopRefuseItems(); // coop
 	void submitSharedCraftEquip(const RuleItem* item, int signedChange);
 	/// Refreshes player-scoped crew/capacity figures shown in Separate campaigns.
 	void refreshCrewCapacity();
