@@ -35,6 +35,7 @@ OFFER = "a=candidate:1 1 UDP 1 %s 40000 typ host\r\n" % JOINER_ADDRESS
 ANSWER = "a=candidate:1 1 UDP 1 %s 50000 typ srflx\r\n" % HOST_ADDRESS
 HERE, GONE = '{"partner":true}', '{"partner":false}'  # what the relay says about the other player
 ALIVE_S = 1.5
+HOLD_S = 1.0
 ALONE_S = 1.5
 TICKET_S = 4.0
 JOIN_LIFE_S = 4.0
@@ -61,10 +62,19 @@ def expect_eq(got, want, what):
         raise Fail("%s: got %r, want %r" % (what, got, want))
 
 
+_ports, _ports_lock = set(), threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port that no other group of this run was given: each is opened only a moment later."""
+    with _ports_lock:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            if port not in _ports:
+                _ports.add(port)
+                return port
 
 
 # ---------------------------------------------------------------- a player's WebSocket
@@ -194,7 +204,8 @@ class Service:
 
     def __init__(self, work_dir, label, **variables):
         self.dir, self.label, self.answers, self._ip, self._starts = work_dir, label, [], 0, 0
-        self.vars = {"POLL_MS": 300, "SLOW_POLL_MS": 500, "JOIN_POLL_MS": 100, "ROOM_ALIVE_MS": int(ALIVE_S * 1000),
+        self.vars = {"POLL_MS": 300, "SLOW_POLL_MS": 500, "JOIN_POLL_MS": 100, "HOLD_MS": int(HOLD_S * 1000),
+                     "ROOM_ALIVE_MS": int(ALIVE_S * 1000),
                      "JOIN_LIFE_MS": int(JOIN_LIFE_S * 1000), "RELAY_ALONE_MS": int(ALONE_S * 1000)}
         self.vars.update(variables)
         self.start()
@@ -443,6 +454,65 @@ def row_bad_input(s):
     expect_eq((entry["name"], entry["hostName"]), ("\U0001F47D" * 48, "Host"), "cut name and empty host name")
     join = s.ok("joins/create", **s.join_fields(room))
     s.refused(400, "bad_field", "joins/offer", joinToken=join["joinToken"], offer="x" * 8193, joinerKey=JOINER_KEY)
+
+
+def row_held(s):
+    """a poll that waits is answered the moment there is news, and after its full time without any"""
+    room = s.host()
+    host, joiner = dict(hostToken=room["hostToken"], wait=True), {}
+
+    def held(name, fields, news):
+        """The answer to a poll that waits, and how long after `news` it came. The poll is 0.4 s old by then."""
+        got = []
+        thread = threading.Thread(target=lambda: got.append((s.call(name, **fields), time.time())))
+        thread.start()
+        time.sleep(0.4)
+        expect(not got, "%s did not wait: %r" % (name, got))
+        started = time.time()
+        news()
+        thread.join(10)
+        expect(got, "%s was not answered" % name)
+        late = got[0][1] - started
+        expect(late < 0.4, "%s was answered %.2f s after the news" % (name, late))
+        return got[0][0]
+
+    began = time.time()
+    expect_eq(s.ok("rooms/poll", **host), {"joins": [], "pollMs": 0}, "a poll without news")
+    expect(HOLD_S - 0.1 < time.time() - began < HOLD_S + 0.4, "held for %.2f s" % (time.time() - began))
+    join = s.ok("joins/create", **s.join_fields(room))
+    joiner.update(joinToken=join["joinToken"], wait=True)
+    offer = dict(joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    status, body = held("rooms/poll", host, lambda: s.ok("joins/offer", **offer))
+    expect_eq((status, [j["joinId"] for j in body["joins"]]), (200, [join["joinId"]]), "the host's news")
+    began = time.time()
+    s.ok("rooms/poll", **host)
+    expect(time.time() - began < 0.4, "an offer without an answer was held back")
+    answer = dict(hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    expect_eq(held("joins/poll", joiner, lambda: s.ok("rooms/answer", **answer)), (200, {"answer": ANSWER}), "the joiner's news")
+    first = held("rooms/poll", host, lambda: threading.Thread(target=s.call, args=("rooms/poll",), kwargs=host).start())
+    expect_eq(first, (200, {"joins": [], "pollMs": 0}), "the older of two polls")
+    status, body = held("rooms/poll", host, lambda: s.ok("rooms/close", hostToken=room["hostToken"]))
+    expect_eq((status, body), (404, {"error": "room_not_found"}), "a poll of a closed room")
+    room = s.host()
+    join = s.ok("joins/create", **s.join_fields(room))
+    joiner.update(joinToken=join["joinToken"])
+    status, body = held("joins/poll", joiner, lambda: s.ok("rooms/close", hostToken=room["hostToken"]))
+    expect_eq((status, body), (404, {"error": "join_not_found"}), "a joiner's poll of a closed room")
+
+
+def row_drop(s):
+    """a host that gives up on a joiner has its place free again, and the joiner is told"""
+    room, other = s.host(), s.host()
+    join = s.ok("joins/create", **s.join_fields(room))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    s.ok("rooms/answer", hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    expect(room["roomId"] not in s.listed(), "a full room is listed")
+    s.refused(404, "join_not_found", "rooms/drop", hostToken=other["hostToken"], joinId=join["joinId"])
+    s.ok("rooms/drop", hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "rooms/drop", hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "joins/poll", joinToken=join["joinToken"], wait=True)
+    expect(room["roomId"] in s.listed(), "the room is not listed again")
+    s.ok("joins/create", **s.join_fields(room))
 
 
 def row_expiry(s):
@@ -765,6 +835,7 @@ def row_slow_poll(s):
     room = s.host()
     seen = [s.ok("rooms/poll", hostToken=room["hostToken"])["pollMs"] for _ in range(10)]
     expect_eq((seen[0], seen[-1]), (300, 500), "pollMs of the first and the last poll")
+    expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"], wait=True)["pollMs"], 500, "pollMs of a poll that waits")
 
 
 def row_room_cap(s):
@@ -779,6 +850,7 @@ def row_room_cap(s):
 LONG = {"ROOM_ALIVE_MS": 60000, "JOIN_LIFE_MS": 60000}
 GROUPS = {
     "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_places, row_close, row_bad_input, row_rate]),
+    "held": (LONG, [row_held, row_drop]),
     "times": ({}, [row_expiry]),
     "keep": (LONG, [row_restart_keeps]),
     "drop": ({"SAVE_SEEN_MS": 100}, [row_restart_drops]),
@@ -819,6 +891,7 @@ def run_group(work_dir, label, results):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")
     work_dir = tempfile.mkdtemp(prefix="room-check-")
     print("wrangler logs in %s" % work_dir, flush=True)
     results = []

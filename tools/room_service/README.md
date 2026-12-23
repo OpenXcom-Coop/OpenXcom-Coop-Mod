@@ -11,7 +11,8 @@ the rendezvous server.
 
 ## How a join works
 
-1. The host creates a room and asks for joiners every few seconds (`poll`).
+1. The host creates a room and asks for joiners (`poll`). The service holds
+   the question open until somebody joins.
 2. The joiner asks to join. The service checks the game version, the mods,
    the password and the free places, in that order. A refused joiner learns
    only the reason.
@@ -34,13 +35,14 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 |---|---|---|
 | `/v1/rooms/list` | optional filters `version`, `modHash` | `rooms`: each `roomId`, `name`, `hostName`, `region`, `campaign`, `players`, `maxPlayers`, `passwordRequired`, `salt`, `version`, `modHash` |
 | `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `version`, `modHash`, `salt`, `passwordProof`, `hostKey` | `roomId`, `hostToken`, `pollMs` |
-| `/v1/rooms/poll` | `hostToken` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
+| `/v1/rooms/poll` | `hostToken`, `wait` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
 | `/v1/rooms/answer` | `hostToken`, `joinId`, `answer` | `{}` |
 | `/v1/rooms/connected` | `hostToken`, `joinId` | `{}` |
+| `/v1/rooms/drop` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/close` | `hostToken` | `{}` |
 | `/v1/joins/create` | `roomId`, `player`, `version`, `modHash`, `passwordProof` | `joinId`, `joinToken`, `hostKey`, `hostName`, `pollMs`, `relay` |
 | `/v1/joins/offer` | `joinToken`, `offer`, `joinerKey` | `{}` |
-| `/v1/joins/poll` | `joinToken` | `waiting` and `pollMs`, or `answer` |
+| `/v1/joins/poll` | `joinToken`, `wait` | `waiting` and `pollMs`, or `answer` |
 | `/v1/joins/close` | `joinToken` | `{}` |
 
 - `version`, `modHash` and `hostKey` (32 bytes in base64) are required to
@@ -49,6 +51,11 @@ with a JSON body and a JSON answer. Status 200 means it worked.
   `salt`. The password itself is never sent. Leave both out for a room
   without a password.
 - `hostToken` and `joinToken` are secrets of the player who got them.
+- With `wait` set to `true`, a poll that has no news is held for up to 20
+  seconds and is answered the moment there is some. A newer poll of the same
+  player ends the older one. Without `wait` it is answered at once.
+- `rooms/drop` is for a joiner that got an answer and never arrived. Its
+  place is free again.
 - `pollMs` is the time to wait before the next poll. The game follows it, so
   the service can slow hosts down on a busy day.
 - `relay` is this player's ticket for the relay, or `null` when the relay is
@@ -56,9 +63,9 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 - An offer is repeated on every poll until the host answers it, and an
   answer on every poll of the joiner, so a lost reply loses nothing.
 
-A room is gone when its host has not polled for 20 seconds. A joiner who
+A room is gone when its host has not polled for 30 seconds. A joiner who
 gives up calls `joins/close` to free its place. Otherwise the place is free
-again after 20 seconds without a poll, or 60 seconds after the join began.
+again after 30 seconds without a poll, or 60 seconds after the join began.
 
 ## The relay
 

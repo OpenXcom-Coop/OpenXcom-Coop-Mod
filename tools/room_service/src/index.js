@@ -89,12 +89,13 @@ const CALLS = {
 			hostKey: match(KEY_RE),
 		},
 	},
-	"/v1/rooms/poll": { method: "pollRoom", fields: { hostToken: token } },
+	"/v1/rooms/poll": { method: "pollRoom", fields: { hostToken: token, wait: flag(false) } },
 	"/v1/rooms/answer": {
 		method: "answerJoin",
 		fields: { hostToken: token, joinId: match(ID_RE), answer: description },
 	},
 	"/v1/rooms/connected": { method: "connectedDirectly", fields: { hostToken: token, joinId: match(ID_RE) } },
+	"/v1/rooms/drop": { method: "dropJoin", fields: { hostToken: token, joinId: match(ID_RE) } },
 	"/v1/rooms/close": { method: "closeRoom", fields: { hostToken: token } },
 	"/v1/joins/create": {
 		method: "createJoin",
@@ -111,7 +112,7 @@ const CALLS = {
 		method: "offerJoin",
 		fields: { joinToken: token, offer: description, joinerKey: match(KEY_RE) },
 	},
-	"/v1/joins/poll": { method: "pollJoin", fields: { joinToken: token } },
+	"/v1/joins/poll": { method: "pollJoin", fields: { joinToken: token, wait: flag(false) } },
 	"/v1/joins/close": { method: "closeJoin", fields: { joinToken: token } },
 };
 
@@ -215,6 +216,7 @@ export class Rooms extends DurableObject {
 		this.slowPollMs = num("SLOW_POLL_MS");
 		this.slowAbove = num("SLOW_POLL_ABOVE_REQUESTS");
 		this.joinPollMs = num("JOIN_POLL_MS");
+		this.holdMs = num("HOLD_MS");
 		this.roomAliveMs = num("ROOM_ALIVE_MS");
 		this.joinLifeMs = num("JOIN_LIFE_MS");
 		this.saveSeenMs = num("SAVE_SEEN_MS");
@@ -299,13 +301,40 @@ export class Rooms extends DurableObject {
 		return this.usedToday(Date.now()).all > this.slowAbove ? this.slowPollMs : this.pollMs;
 	}
 
-	// A host may miss two polls in a row, whatever the interval is.
+	// The time to the next poll after one that waited for news: none, except on
+	// a day when much of the free requests is gone.
+	afterHoldMs() {
+		const pollMs = this.hostPollMs();
+		return pollMs > this.pollMs ? pollMs : 0;
+	}
+
+	// A host may miss two polls in a row, whatever the interval is, and a poll
+	// that waits for news may last its full time.
 	aliveMs() {
-		return Math.max(this.roomAliveMs, 3 * this.hostPollMs());
+		const pollMs = this.hostPollMs();
+		return Math.max(this.roomAliveMs, 3 * pollMs, this.holdMs + 2 * pollMs);
+	}
+
+	// Resolves when there is news for this room or join, or after holdMs. A newer
+	// call ends the older one, whose player has most likely lost it.
+	news(of) {
+		this.tell(of);
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => this.tell(of), this.holdMs);
+			of.tell = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+		});
+	}
+
+	tell(of) {
+		of.tell?.();
+		of.tell = null;
 	}
 
 	liveRoom(id, data, lastPoll, savedSeen) {
-		return { id, data, lastPoll, savedSeen, joins: new Map(), wrong: { since: 0, count: 0 } };
+		return { id, data, lastPoll, savedSeen, joins: new Map(), wrong: { since: 0, count: 0 }, tell: null };
 	}
 
 	sweep(now) {
@@ -318,7 +347,7 @@ export class Rooms extends DurableObject {
 			for (const [id, join] of room.joins) {
 				// A joiner with an answer stops polling and connects.
 				const quiet = !join.answer && now - join.lastPoll > this.roomAliveMs;
-				if (quiet || now - join.created > this.joinLifeMs) room.joins.delete(id);
+				if (quiet || now - join.created > this.joinLifeMs) this.endJoin(room, id);
 			}
 		}
 	}
@@ -326,6 +355,13 @@ export class Rooms extends DurableObject {
 	dropRoom(room) {
 		this.rooms.delete(room.id);
 		this.sql.exec("DELETE FROM rooms WHERE id = ?", room.id);
+		this.tell(room);
+		for (const join of room.joins.values()) this.tell(join);
+	}
+
+	endJoin(room, joinId) {
+		this.tell(room.joins.get(joinId));
+		room.joins.delete(joinId);
 	}
 
 	places(room) {
@@ -429,7 +465,7 @@ export class Rooms extends DurableObject {
 		return { status: 200, body: { roomId: id, hostToken: data.hostToken, pollMs: this.hostPollMs() } };
 	}
 
-	pollRoom({ hostToken }, now) {
+	async pollRoom({ hostToken, wait }, now) {
 		const room = this.hostRoom(hostToken);
 		if (!room) return refuse(404, "room_not_found");
 		room.lastPoll = now;
@@ -437,15 +473,23 @@ export class Rooms extends DurableObject {
 			room.savedSeen = now;
 			this.sql.exec("UPDATE rooms SET seen = ? WHERE id = ?", now, room.id);
 		}
-		// An offer is repeated until it is answered, so a lost reply loses no joiner.
-		const joins = [];
+		if (wait && !this.offers(room).length) {
+			await this.news(room);
+			if (this.rooms.get(room.id) !== room) return refuse(404, "room_not_found");
+		}
+		return { status: 200, body: { joins: this.offers(room), pollMs: wait ? this.afterHoldMs() : this.hostPollMs() } };
+	}
+
+	// An offer is repeated until it is answered, so a lost reply loses no joiner.
+	offers(room) {
+		const offers = [];
 		for (const [joinId, join] of room.joins) {
 			if (join.offer && !join.answer) {
 				const { player, offer, joinerKey, hostRelay } = join;
-				joins.push({ joinId, player, offer, joinerKey, relay: hostRelay });
+				offers.push({ joinId, player, offer, joinerKey, relay: hostRelay });
 			}
 		}
-		return { status: 200, body: { joins, pollMs: this.hostPollMs() } };
+		return offers;
 	}
 
 	answerJoin({ hostToken, joinId, answer }, now) {
@@ -455,6 +499,15 @@ export class Rooms extends DurableObject {
 		const join = room.joins.get(joinId);
 		if (!join || !join.offer) return refuse(404, "join_not_found");
 		join.answer = answer;
+		this.tell(join);
+		return { status: 200, body: {} };
+	}
+
+	// The host's game gave up on this joiner, so its place is free again.
+	dropJoin({ hostToken, joinId }) {
+		const room = this.hostRoom(hostToken);
+		if (!room?.joins.has(joinId)) return refuse(404, "join_not_found");
+		this.endJoin(room, joinId);
 		return { status: 200, body: {} };
 	}
 
@@ -510,6 +563,7 @@ export class Rooms extends DurableObject {
 			answer: "",
 			hostRelay: null,
 			direct: false,
+			tell: null,
 		};
 		room.joins.set(joinId, join);
 		totals.joins++;
@@ -534,24 +588,30 @@ export class Rooms extends DurableObject {
 	}
 
 	offerJoin({ joinToken, offer, joinerKey }, now) {
-		const { join } = this.joinOf(joinToken);
+		const { room, join } = this.joinOf(joinToken);
 		if (!join) return refuse(404, "join_not_found");
 		if (join.offer) return refuse(409, "already_offered");
 		Object.assign(join, { offer, joinerKey, lastPoll: now });
+		this.tell(room);
 		return { status: 200, body: {} };
 	}
 
-	pollJoin({ joinToken }, now) {
+	async pollJoin({ joinToken, wait }, now) {
 		const { join } = this.joinOf(joinToken);
 		if (!join) return refuse(404, "join_not_found");
 		join.lastPoll = now;
-		return { status: 200, body: join.answer ? { answer: join.answer } : { waiting: true, pollMs: this.joinPollMs } };
+		if (wait && !join.answer) {
+			await this.news(join);
+			if (this.joinOf(joinToken).join !== join) return refuse(404, "join_not_found");
+		}
+		if (join.answer) return { status: 200, body: { answer: join.answer } };
+		return { status: 200, body: { waiting: true, pollMs: wait ? 0 : this.joinPollMs } };
 	}
 
 	closeJoin({ joinToken }) {
 		const { room, join } = this.joinOf(joinToken);
 		if (!join) return refuse(404, "join_not_found");
-		room.joins.delete(joinToken.split(".")[1]);
+		this.endJoin(room, joinToken.split(".")[1]);
 		return { status: 200, body: {} };
 	}
 }
