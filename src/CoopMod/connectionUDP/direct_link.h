@@ -60,6 +60,8 @@ public:
 	/// Takes the other player's description and starts to try the addresses.
 	bool setRemote(const std::string& description);
 	bool connected() const;
+	/// No pair of addresses works.
+	bool failed() const;
 
 	void send(const char* data, size_t size) override;
 	bool receive(std::string& packet) override;

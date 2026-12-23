@@ -103,6 +103,11 @@ bool DirectLink::connected() const
 	return state == JUICE_STATE_CONNECTED || state == JUICE_STATE_COMPLETED;
 }
 
+bool DirectLink::failed() const
+{
+	return juice_get_state(_agent) == JUICE_STATE_FAILED;
+}
+
 void DirectLink::send(const char* data, size_t size)
 {
 	juice_send(_agent, data, size);

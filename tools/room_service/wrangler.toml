@@ -45,6 +45,7 @@ RELAY_MESSAGES_PER_REQUEST = "20"
 RELAY_TICKET_MS = "86400000"
 # A player who is alone this long is disconnected.
 RELAY_ALONE_MS = "60000"
+RELAY_BEGAN_MS = "5000"
 # Limits for one pair. A game sends about 1,300 messages a minute.
 RELAY_MAX_MESSAGE_BYTES = "1048576"
 RELAY_MAX_MESSAGES_PER_MINUTE = "6000"

@@ -18,6 +18,7 @@
  */
 #include "room_service_client.h"
 #include "direct_link.h"
+#include "relay_link.h"
 #include "../CoopHttp.h"
 
 #include <SDL_net.h>
@@ -48,6 +49,10 @@ typedef std::array<unsigned char, crypto_scalarmult_BYTES> Key;
 const char* const CANCELLED = "rendezvous cancelled";
 
 const uint32_t GATHER_MS = 1000;       // longest wait for this machine's public address
+// Most connections work on one of the first tries, which libjuice makes in the first 1.5 s. On a slow one
+// every try takes longer, so the time follows the round trip to the service.
+const uint32_t DIRECT_MIN_MS = 2000, DIRECT_MAX_MS = 8000, DIRECT_ROUND_TRIPS = 10;
+const uint32_t RELAY_RETRY_MS = 500;
 const uint32_t JOINER_MS = 30000;      // a host gives up on a joiner that got its answer this long ago
 const uint32_t HELD_ANSWER_MS = 30000; // a poll that waits for news is held for up to 20 s
 const uint32_t OFFLINE_MS = 60000;     // a waiting host that cannot reach the service this long gives up
@@ -155,6 +160,7 @@ struct Call
 	int status = 0; ///< 0 = no usable answer came
 	Json::Value body;
 	std::string trouble; ///< why none came
+	uint64_t tookMs = 0;
 
 	std::string refusal() const { return text(body, "error"); }
 };
@@ -177,7 +183,9 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 
 	CallPtr call = std::make_shared<Call>();
 	std::thread([call, req]() {
+		const uint64_t began = nowMs();
 		const CoopHttp::Answer answer = CoopHttp::post(req);
+		call->tookMs = nowMs() - began;
 		call->trouble = answer.error;
 		if (answer.status != 0)
 		{
@@ -423,6 +431,71 @@ public:
 	}
 };
 
+/// How long the direct path is tried before the relay is used.
+uint32_t directMs(uint64_t roundTripMs)
+{
+	return static_cast<uint32_t>(std::min<uint64_t>(DIRECT_MAX_MS, std::max<uint64_t>(DIRECT_MIN_MS, DIRECT_ROUND_TRIPS * roundTripMs)));
+}
+
+/// The way over the relay. It is opened when the direct path has used half of its time, so that it is
+/// ready at the end of it. Most joins never open it.
+class RelayPath
+{
+	std::string _ticket;
+	Session _session;
+	bool _isHost = false, _isFull = false;
+	uint64_t _openAt = 0, _useAt = 0;
+	std::shared_ptr<RelayLink> _link;
+	Greeting _greeting;
+
+public:
+	/// The direct path starts at `now` and has `waitMs`. The joiner's side decides, the host's answers.
+	void start(const std::string& ticket, const Session& session, bool isHost, uint64_t now, uint32_t waitMs)
+	{
+		_ticket = ticket;
+		_isFull = ticket.empty();
+		_session = session;
+		_isHost = isHost;
+		_openAt = now + waitMs / 2;
+		_useAt = isHost ? 0 : now + waitMs;
+	}
+
+	/// There is no direct path to wait for.
+	void hurry()
+	{
+		if (_useAt != 0)
+			_openAt = _useAt = 0;
+	}
+
+	/// Call it every few milliseconds. True once both players agreed to play over the relay.
+	bool step(const CommonConfig& cfg, uint64_t now)
+	{
+		if (_ticket.empty() || now < _openAt)
+			return false;
+		if (!_link)
+		{
+			say(cfg, "no direct connection yet, opening the relay");
+			_link = RelayLink::open(cfg.serverHost, _ticket);
+			_greeting = Greeting(_session, _isHost);
+		}
+		std::string why;
+		if (_link->hasEnded(&why))
+		{
+			say(cfg, "the relay ended the connection: " + why);
+			_isFull = why == "relay_full" || why == "daily_limit";
+			if (_isFull || why == "bad_ticket")
+				_ticket.clear();
+			_link.reset();
+			_openAt = now + RELAY_RETRY_MS;
+			return false;
+		}
+		return now >= _useAt && _link->partnerIsHere() && _greeting.step(*_link);
+	}
+
+	bool isFull() const { return _isFull; }
+	const std::shared_ptr<RelayLink>& link() const { return _link; }
+};
+
 void fillResult(RendezvousClient::Result& out, const std::string& roomId, const std::string& peerName, bool isHost,
 	uint16_t localPort, const Session& session, const std::shared_ptr<PacketLink>& link)
 {
@@ -480,6 +553,8 @@ struct Joiner
 	Session session;
 	std::shared_ptr<DirectLink> link;
 	Greeting greeting;
+	RelayPath relay;
+	std::string ticket;
 	uint64_t since = 0, nextAnswer = 0;
 	CallPtr answer;
 	bool answered = false;
@@ -491,6 +566,7 @@ std::unique_ptr<Joiner> receiveJoiner(const RendezvousClient::CreateRoomConfig& 
 	std::unique_ptr<Joiner> joiner(new Joiner());
 	joiner->joinId = text(join, "joinId");
 	joiner->name = text(join, "player");
+	joiner->ticket = text(join, "relay");
 	joiner->since = now;
 	if (!joiner->session.derive(keys, text(join, "joinerKey"), true, roomId, joiner->joinId, cfg.password))
 		return nullptr;
@@ -670,6 +746,8 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					joiner->answered = joiner->answer->status == 200;
 					const bool gone = joiner->answer->status == 404;
+					if (joiner->answered)
+						joiner->relay.start(joiner->ticket, joiner->session, true, now, directMs(joiner->answer->tookMs));
 					joiner->answer.reset();
 					joiner->nextAnswer = now + 500;
 					if (gone)
@@ -680,13 +758,22 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 					of["answer"] = joiner->link->description();
 					joiner->answer = start(cfg, "rooms/answer", of);
 				}
+				std::shared_ptr<PacketLink> path;
 				if (joiner && joiner->link->connected() && joiner->greeting.step(*joiner->link))
+					path = joiner->link;
+				else if (joiner && joiner->relay.step(cfg, now))
+					path = joiner->relay.link();
+				if (path)
 				{
-					say(cfg, "the player is here after " + std::to_string(now - joiner->since) + " ms (" + joiner->link->describe() + ")");
-					fillResult(out, roomId, joiner->name, true, port, joiner->session, joiner->link);
+					say(cfg, "the player is here after " + std::to_string(now - joiner->since) + " ms (" + path->describe() + ")");
+					fillResult(out, roomId, joiner->name, true, port, joiner->session, path);
 					out.hostToken = token["hostToken"].asString();
 					// Nobody else can join now. A room without a poll would be gone in half a minute anyway.
-					callLater(cfg, {{"rooms/connected", of}, {"rooms/close", token}});
+					// The relay itself counts the players that use it.
+					if (path == joiner->link)
+						callLater(cfg, {{"rooms/connected", of}, {"rooms/close", token}});
+					else
+						callLater(cfg, {{"rooms/close", token}});
 					return true;
 				}
 				if (joiner && now - joiner->since > JOINER_MS)
@@ -776,15 +863,17 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 	CallPtr poll;
 	bool answered = false;
 	Greeting greeting(session, false);
-	std::string trouble = NO_ANSWER;
+	RelayPath relay;
+	const uint32_t waitMs = directMs(std::min(joined->tookMs, offered->tookMs));
+	std::shared_ptr<PacketLink> path;
 	uint64_t nextPoll = 0;
-	for (;;)
+	while (!path)
 	{
 		if (cancelled(cfg))
 			return leave(CANCELLED);
 		const uint64_t now = nowMs();
 		if (now >= deadline)
-			return leave(trouble);
+			return leave(!answered ? NO_ANSWER : relay.isFull() ? RELAY_FULL : NO_PATH);
 		if (!answered)
 		{
 			if (!poll && now >= nextPoll)
@@ -797,7 +886,7 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 					if (!link->setRemote(answer))
 						return leave("unreadable answer");
 					answered = true;
-					trouble = NO_PATH;
+					relay.start(text(joined->body, "relay"), session, false, now, waitMs);
 				}
 				else if (poll->status == 404)
 					return leave(refusalText(poll->refusal()));
@@ -809,12 +898,19 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 				poll.reset();
 			}
 		}
-		else if (link->connected() && greeting.step(*link))
-			break;
+		else
+		{
+			if (link->failed())
+				relay.hurry();
+			if (link->connected() && greeting.step(*link))
+				path = link;
+			else if (relay.step(cfg, now))
+				path = relay.link();
+		}
 		pauseMs(2);
 	}
-	say(cfg, "joined after " + std::to_string(nowMs() - began) + " ms (" + link->describe() + ")");
-	fillResult(out, cfg.roomId, text(joined->body, "hostName"), false, 0, session, link);
+	say(cfg, "joined after " + std::to_string(nowMs() - began) + " ms (" + path->describe() + ")");
+	fillResult(out, cfg.roomId, text(joined->body, "hostName"), false, 0, session, path);
 	return true;
 }
 

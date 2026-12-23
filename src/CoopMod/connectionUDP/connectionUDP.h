@@ -95,6 +95,8 @@ public:
     bool isRunning() const { return _running.load(); }
     bool isPeerReady() const { return _peerReady.load(); }
     uint64_t currentRttMs() const { return _rttMs.load(); }
+    // Why Config::link ended, or "" when something else ended the session. Read it once isRunning() is false.
+    std::string whyLinkEnded() const { return _running.load() ? std::string() : _whyLinkEnded; }
 
 private:
     enum PacketFlags : uint16_t
@@ -215,6 +217,10 @@ private:
     std::atomic<bool> _sessionLocked{false};
     std::atomic<uint64_t> _rttMs{0};
 
+    // Config::link delivers everything once and in order: nothing is repeated, and one ACK covers all before it.
+    bool _reliableLink = false;
+    std::string _whyLinkEnded;
+
     std::vector<IPaddress> _candidates;
     IPaddress _peer{};
     bool _hasPeer = false;
@@ -233,6 +239,8 @@ private:
     uint64_t _nextAckMs = 0;
     // Reliable data arrived since the last general ACK packet.
     bool _ackDue = false;
+    size_t _unackedPackets = 0;
+    uint64_t _askedForRttMs = 0;
     uint64_t _lastRxMs = 0;
     uint64_t _lastTxMs = 0;
 

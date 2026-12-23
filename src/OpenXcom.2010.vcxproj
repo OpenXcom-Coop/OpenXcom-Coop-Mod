@@ -388,6 +388,7 @@
       <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>JUICE_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="CoopMod\connectionUDP\relay_link.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\room_service_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_config.cpp" />
@@ -977,6 +978,7 @@
     <ClInclude Include="CoopMod\connectionUDP\connection_rendezvous_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\connection_udp_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\direct_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\relay_link.h" />
     <ClInclude Include="CoopMod\connectionUDP\packet_link.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\room_service_client.h" />

@@ -11,7 +11,7 @@ add_subdirectory ( ${ROOT}/libs/libjuice libjuice )
 
 set ( COOP ${ROOT}/src/CoopMod )
 add_executable ( room_check room_check.cpp ${COOP}/CoopHttp.cpp ${COOP}/connectionUDP/direct_link.cpp
-  ${COOP}/connectionUDP/room_service_client.cpp )
+  ${COOP}/connectionUDP/relay_link.cpp ${COOP}/connectionUDP/room_service_client.cpp )
 target_link_libraries ( room_check juice Threads::Threads ${CMAKE_DL_LIBS} )
 
 if ( MSVC )

@@ -20,6 +20,11 @@ namespace
     static const uint64_t kPunchIntervalMs = 250;
     static const uint64_t kKeepAliveMs = 500;
     static const uint64_t kAckIntervalMs = 15;
+    // Over a reliable link an ACK only makes room for more data, and every message may be counted. The other
+    // side's data carries it too.
+    static const uint64_t kReliableAckIntervalMs = 200;
+    static const size_t kReliableAckPackets = 64;
+    static const uint64_t kReliableKeepAliveMs = 4000;
     static const uint64_t kStateExpireMs = 30000;
 
     // Keep the UDP reliable layer from flooding the OS socket buffer during
@@ -150,6 +155,8 @@ bool connectionUDP::start(const Config& cfg)
         return false;
 
     _cfg = cfg;
+    _reliableLink = _cfg.link && _cfg.link->isReliable();
+    _whyLinkEnded.clear();
     _stop.store(false);
     _peerReady.store(false);
     _sessionLocked.store(false);
@@ -402,6 +409,11 @@ std::string connectionUDP::buildPacket(uint16_t flags,
     }
     else
     {
+        if (_reliableLink)
+        {
+            _ackDue = false; // this packet carries it
+            _unackedPackets = 0;
+        }
         h.ack = _highestCompleted;
         h.ackBits = 0;
         for (int i = 0; i < 32; ++i)
@@ -606,7 +618,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
             const bool sendCycleInProgress = pm.nextSendIndex > 0;
             const bool due = pm.lastSentMs == 0 ||
                              sendCycleInProgress ||
-                             now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount);
+                             (!_reliableLink && now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount));
 
             if (!due)
                 continue;
@@ -634,7 +646,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
         // probe on timeout so the peer has traffic to refresh reassembly/NACK
         // state, but avoid flooding the whole message over and over. Missing
         // fragments are repaired by handleFragNack().
-        if (now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount))
+        if (_reliableLink || now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount))
             continue;
 
         const size_t toSend = std::min(kLargeFragmentProbePackets, budget);
@@ -723,12 +735,31 @@ void connectionUDP::sendKeepAlive(uint64_t now)
     if (now < _nextKeepAliveMs)
         return;
 
+    if (_reliableLink)
+    {
+        // The peer answers it, which tells the round trip: an ACK waits for company here.
+        _nextKeepAliveMs = now + kReliableKeepAliveMs;
+        _askedForRttMs = now;
+        sendAuthOnly(F_PUNCH, _peer);
+        return;
+    }
+
     _nextKeepAliveMs = now + kKeepAliveMs;
     sendAuthOnly(F_KEEPALIVE, _peer);
 }
 
 void connectionUDP::handleAck(uint32_t ack, uint32_t ackBits)
 {
+    if (_reliableLink)
+    {
+        while (ack != 0 && !_pending.empty() && !seqLess(ack, _pending.begin()->first))
+        {
+            ++_statAckedMessages;
+            _pending.erase(_pending.begin());
+        }
+        return;
+    }
+
     if (ack != 0)
     {
         auto it = _pending.find(ack);
@@ -827,6 +858,7 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
         return;
 
     ++_statDataPackets;
+    ++_unackedPackets;
     _lastReliableRxMs = now;
 
     // If this sequence is older than the next message expected by ordered
@@ -883,7 +915,8 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
 
     if (!complete)
     {
-        maybeSendFragNack(r, now);
+        if (!_reliableLink)
+            maybeSendFragNack(r, now);
         return;
     }
 
@@ -904,7 +937,8 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
     // periodic ACK packet; if the normal ACK is lost and this sequence later
     // falls outside the 32-bit ACK window, the sender can otherwise keep it
     // pending for a very long time and delay newer gameplay messages.
-    sendAckFor(hdr.seq);
+    if (!_reliableLink)
+        sendAckFor(hdr.seq);
 
     deliverOrdered();
 }
@@ -982,7 +1016,12 @@ void connectionUDP::handleIncoming(const unsigned char* data, size_t len, const 
 
     // Not answered: the peer gets our own keepalive, and every packet carries an ACK.
     if (hdr.flags & F_KEEPALIVE)
+    {
+        if (_askedForRttMs != 0)
+            _rttMs.store(std::max<uint64_t>(1, now - _askedForRttMs));
+        _askedForRttMs = 0;
         return;
+    }
 
     if (hdr.flags & F_FRAG_NACK)
     {
@@ -1029,6 +1068,8 @@ void connectionUDP::maybeSendFragNack(Reassembly& r, uint64_t now)
 
 void connectionUDP::checkReassemblyNacks(uint64_t now)
 {
+    if (_reliableLink)
+        return; // the missing fragments are on their way
     for (auto& kv : _reassembly)
     {
         maybeSendFragNack(kv.second, now);
@@ -1183,6 +1224,8 @@ void connectionUDP::threadMain()
     _nextKeepAliveMs = 0;
     _nextAckMs = 0;
     _ackDue = false;
+    _unackedPackets = 0;
+    _askedForRttMs = 0;
     _lastRxMs = nowMs();
 
     while (!_stop.load())
@@ -1192,8 +1235,15 @@ void connectionUDP::threadMain()
         if (_cfg.link)
         {
             std::string packet;
+            const bool ended = _cfg.link->hasEnded(&_whyLinkEnded); // asked first: what it still holds is read below
             while (_cfg.link->receive(packet))
                 handleIncoming(reinterpret_cast<const unsigned char*>(packet.data()), packet.size(), _peer, now);
+            if (ended && !_stop.load())
+            {
+                log("the path to the other player has ended: " + _whyLinkEnded);
+                deliverOrdered();
+                _stop.store(true);
+            }
         }
         else
         {
@@ -1209,10 +1259,11 @@ void connectionUDP::threadMain()
 
         // Each completed message was already acknowledged on its own (sendAckFor). This general ACK repairs a
         // lost one, so it is only owed after data arrived. While nothing arrives, the keepalive carries it.
-        if (_hasPeer && _ackDue && now >= _nextAckMs)
+        if (_hasPeer && _ackDue && (now >= _nextAckMs || (_reliableLink && _unackedPackets >= kReliableAckPackets)))
         {
-            _nextAckMs = now + kAckIntervalMs;
+            _nextAckMs = now + (_reliableLink ? kReliableAckIntervalMs : kAckIntervalMs);
             _ackDue = false;
+            _unackedPackets = 0;
             sendAckNow();
         }
 

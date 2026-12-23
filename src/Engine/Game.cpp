@@ -56,6 +56,7 @@
 #include "../CoopMod/CoopPlayerColours.h" // coop: the player's own cursor colour
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
+#include "../CoopMod/connectionUDP/connection_rendezvous_glue.h" // coop: public rooms (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 #include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
@@ -150,6 +151,9 @@ Game::~Game()
 {
 	TestServer::instance().stop();
 	stopUdpPeer();
+	// A host may quit with its room still open: take it off the list, and stop the thread that answers searches on the
+	// local network, which would abort the exit. An unreachable service holds the exit for 2 s at most.
+	cancelRendezvousOperations(2000);
 
 	// Stop the co-op worker threads before the states, the saved game and SDL
 	// they use are torn down. Nothing deletes _tcpConnection, so its destructor,

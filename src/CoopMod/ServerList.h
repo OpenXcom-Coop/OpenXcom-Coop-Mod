@@ -128,6 +128,8 @@ protected:
 	DisableableComboBox* getServerCombo() const { return _cbxServer; }
 	/// Read-only access to the listed servers, in row order (test harness).
 	const std::vector<ServerInfo>& getServers() const { return _servers; }
+	/// The line about the selected server that is shown above the list, or "" (test harness).
+	std::string getNotice() const;
 };
 
 }

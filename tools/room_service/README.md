@@ -92,7 +92,8 @@ The room service is one more entry in the game's `rendezvous.json`:
 
 `stun` is the server that tells a player its public address. The game's side
 is `src/CoopMod/connectionUDP/room_service_client.cpp`. It connects the
-players directly, and does not use the relay yet.
+players directly. When that takes too long, both games also open the relay
+(`relay_link.cpp`), and the first path that works carries the game.
 
 A game that the test harness started contacts a room service on this machine
 only. The co-op tests use a stand-in, `tools/coop_test/room_service_stub.py`.
@@ -146,7 +147,9 @@ The service keeps one row per UTC day, for good:
 - rooms opened (campaign, single battle) and the most open at once
 - joins accepted, and joins refused by reason
 - games connected directly, as the host's game reports them
-- games that used the relay, the hours played on it and its messages
+- games that used the relay, the hours played on it and its messages. A pair
+  counts once both players are there for 5 seconds (`RELAY_BEGAN_MS`), so a
+  relay that was opened only in case it is needed is not a game
 - the game versions that opened rooms
 - the requests used
 

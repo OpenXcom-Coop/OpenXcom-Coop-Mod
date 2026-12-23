@@ -760,13 +760,17 @@ def row_totals(s):
         s.ok("rooms/connected", hostToken=room["hostToken"], joinId=join["joinId"])
     for r in (room, odd):
         s.ok("rooms/close", hostToken=r["hostToken"])
+    # Two players who opened the relay and then found a direct way are no game over the relay.
+    for player in s.pair():
+        player.close()
     # One game over the relay, for 2 seconds, then 3 seconds alone, then 1 second after both connected again.
     tickets = s.tickets()
     for seconds in (2, 1):
         host, joiner = Player(s, tickets[0]), Player(s, tickets[1])
         expect_eq((host.get(), joiner.get()), (HERE, HERE), "first messages")
-        play(host, joiner, 10)
+        play(host, joiner, 5)
         time.sleep(seconds)
+        play(host, joiner, 5)
         joiner.close()
         expect_eq(host.get(), GONE, "after the joiner left")
         time.sleep(seconds + 0.5)
@@ -778,9 +782,9 @@ def row_totals(s):
     seconds, requests = totals.pop("relaySeconds"), totals.pop("requests")
     expect(3 <= seconds < 4.5, "%.1f seconds on the relay" % seconds)
     expect_eq((totals, posted), ({
-        "relayMessages": 20, "campaignRooms": 2, "battleRooms": 2, "mostOpen": 3, "joins": 2, "direct": 1, "relayed": 1,
+        "relayMessages": 20, "campaignRooms": 2, "battleRooms": 3, "mostOpen": 3, "joins": 3, "direct": 1, "relayed": 1,
         "refused": {"wrong_password": 2, "incompatible_version": 1, "incompatible_mods": 1, "room_full": 1},
-        "versions": {VERSION: 2, "2.0.301.0": 1, "other": 1}, "warned": False}, 0), "stored totals")
+        "versions": {VERSION: 3, "2.0.301.0": 1, "other": 1}, "warned": False}, 0), "stored totals")
     totals.update(requests=1200, relayMessages=78000, relaySeconds=12600)
     old, quiet = dict(totals, joins=99), {"requests": 7}
     s.rows_of_days([("DELETE FROM days",)] + [("INSERT INTO days (day, totals) VALUES (?, ?)", (day, json.dumps(row))) for day, row in (
@@ -793,16 +797,16 @@ def row_totals(s):
         s.cron()
     expect_eq(s.discord.posts, [{"allowed_mentions": {"parse": []}, "content": "\n".join((
         "**Public rooms on %s**" % days_ago(1),
-        "Rooms opened: 4 (campaign 2, single battle 2), most open at once: 3",
-        "Joins accepted: 2, refused: 5 (wrong password 2, other game version 1, other mods 1, room full 1)",
+        "Rooms opened: 5 (campaign 2, single battle 3), most open at once: 3",
+        "Joins accepted: 3, refused: 5 (wrong password 2, other game version 1, other mods 1, room full 1)",
         "Connected directly: 1, over the relay: 1 (3.5 hours played)",
-        "Game versions: %s 2, 2.0.301.0 1, other 1" % VERSION,
+        "Game versions: %s 3, 2.0.301.0 1, other 1" % VERSION,
         "Free requests used: 5,100 of 100,000 (5%)"))}], "Discord posts")
     s.stop()
     days = s.rows_of_days()
     expect_eq({day: posted for day, (_, posted) in days.items()}, {days_ago(30): 0, days_ago(2): 1, days_ago(1): 1, days_ago(0): 0},
               "posted days")
-    expect_eq(days[days_ago(1)][0]["joins"], 2, "joins kept for the finished day")
+    expect_eq(days[days_ago(1)][0]["joins"], 3, "joins kept for the finished day")
 
 
 def row_warning(s):
@@ -897,11 +901,13 @@ GROUPS = {
     "sleep": (dict(LONG, RELAY_MESSAGES_PER_REQUEST=1, RELAY_REPORT_EVERY_MESSAGES=3, RELAY_REQUESTS_PER_DAY=3,
                    RELAY_ALONE_MS=60000), [row_relay_sleep]),
     "off": (dict(LONG, RELAY_ENABLED="false"), [row_relay_off]),
-    "totals": (dict(LONG, RELAY_ALONE_MS=60000), [row_totals]),
+    "totals": (dict(LONG, RELAY_ALONE_MS=60000, RELAY_BEGAN_MS=1000), [row_totals]),
     "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
 STUB_GROUPS = {label: (GROUPS[label][0], [row for row in GROUPS[label][1] if row is not row_rate])
                for label in ("calls", "held", "times", "limits")}
+STUB_GROUPS["relay"] = (LONG, [row_relay_passes, row_relay_leave, row_relay_alone])
+STUB_GROUPS["abuse"] = (GROUPS["abuse"][0], [row_relay_abuse])
 
 
 def run_group(kind, work_dir, label, settings, rows, results):

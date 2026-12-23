@@ -1436,6 +1436,11 @@ void ServerList::updateOfflineWarning()
 	// status == 0 (still probing): leave the textbox to updateFetchingAnimation().
 }
 
+std::string ServerList::getNotice() const
+{
+	return _txtOfflineWarning && _txtOfflineWarning->getVisible() ? _txtOfflineWarning->getText() : "";
+}
+
 /**
  * While the selected server's probe is still pending, animate a
  * "Fetching server list . . ." message in the same textbox as the offline

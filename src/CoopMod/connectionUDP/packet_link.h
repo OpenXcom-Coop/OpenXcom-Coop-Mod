@@ -23,8 +23,8 @@
 namespace OpenXcom
 {
 
-/// Carries packets to and from the other player over a path that is already connected. Packets may
-/// get lost, arrive twice or in another order. Safe to use from any thread.
+/// Carries packets to and from the other player over a path that is already connected. Unless it is
+/// reliable, packets may get lost, arrive twice or in another order. Safe to use from any thread.
 class PacketLink
 {
 public:
@@ -32,6 +32,10 @@ public:
 	virtual void send(const char* data, size_t size) = 0;
 	/// Takes the oldest waiting packet. False when there is none.
 	virtual bool receive(std::string& packet) = 0;
+	/// Packets arrive once and in order, or the path has ended. So nothing has to be sent again.
+	virtual bool isReliable() const { return false; }
+	/// The path can carry nothing more, and why. A path that cannot tell never ends.
+	virtual bool hasEnded(std::string* why) const { (void)why; return false; }
 	/// The kind of path, for the log. Holds no address.
 	virtual std::string describe() const = 0;
 };

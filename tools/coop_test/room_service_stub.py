@@ -4,13 +4,17 @@ It answers the same calls the same way. tools/room_service/check_local.py checks
     py -3 tools/room_service/check_local.py            the real service, run on this machine
     py -3 tools/room_service/check_local.py --stub     this file
 
-events(name) is what the games called, sent and got. hold_back / lose / delay_s stand for a bad connection."""
+events(name) is what the games called, sent and got. delay_s and lose stand for a bad connection to the service,
+direct for the one between the players. relay_log has what went over the relay."""
 
 import base64
+import hashlib
 import json
 import os
+import random
 import re
 import secrets
+import select
 import socket
 import threading
 import time
@@ -18,8 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _SETTINGS = {"POLL_MS": 3000, "SLOW_POLL_MS": 10000, "SLOW_POLL_ABOVE_REQUESTS": 90000, "JOIN_POLL_MS": 1000,
             "HOLD_MS": 20000, "ROOM_ALIVE_MS": 30000, "JOIN_LIFE_MS": 60000, "MAX_ROOMS": 500,
-            "WRONG_PASSWORDS_PER_MINUTE": 10}
+            "WRONG_PASSWORDS_PER_MINUTE": 10, "RELAY_ALONE_MS": 60000, "RELAY_MAX_MESSAGE_BYTES": 1048576,
+            "RELAY_MAX_MESSAGES_PER_MINUTE": 6000, "RELAY_MAX_BYTES_PER_MINUTE": 67108864, "RELAY_BEGAN_MS": 5000}
 MAX_BODY = 20 * 1024
+CLOSE_CODES = {"too_large": 1009, "replaced": 4000, "no_partner": 4001, "too_many_messages": 4002, "daily_limit": 4003}
 
 
 class BadField(Exception):
@@ -105,6 +111,102 @@ def refuse(status, error, **more):
     return status, dict(error=error, **more)
 
 
+class Forwarder:
+    """A UDP address on 127.0.0.1 that stands in front of a player's: what arrives there reaches the player `delay_s`
+    later, and the share `loss` of it never does. Without a target it swallows everything."""
+
+    def __init__(self, target=None, loss=0.0, delay_s=0.0, seed=1):
+        self.target, self.loss, self.delay_s, self.passed, self.lost = target, loss, delay_s, 0, 0
+        self._random, self._back, self._waiting = random.Random(seed), {}, []
+        self._front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._front.bind(("127.0.0.1", 0))
+        self.port = self._front.getsockname()[1]
+        self._open = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def close(self):
+        self._open = False
+
+    def _run(self):
+        # each sender gets a socket of its own towards the player, so that the answers find the way back
+        while self._open:
+            wait = max(0.0, min(0.05, self._waiting[0][0] - time.monotonic())) if self._waiting else 0.05
+            for sock in select.select([self._front] + list(self._back), [], [], wait)[0]:
+                try:
+                    data, sender = sock.recvfrom(65536)
+                except OSError:
+                    continue  # the other side's port is closed
+                if self.target is None:
+                    continue
+                if self._random.random() < self.loss:
+                    self.lost += 1
+                    continue
+                self.passed += 1
+                if sock is self._front:
+                    out = next((s for s, a in self._back.items() if a == sender), None)
+                    if out is None:
+                        out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        out.bind(("127.0.0.1", 0))
+                        self._back[out] = sender
+                    self._waiting.append((time.monotonic() + self.delay_s, out, data, self.target))
+                else:
+                    self._waiting.append((time.monotonic() + self.delay_s, self._front, data, self._back[sock]))
+            while self._waiting and self._waiting[0][0] <= time.monotonic():
+                _, out, data, to = self._waiting.pop(0)
+                try:
+                    out.sendto(data, to)
+                except OSError:
+                    pass
+        for sock in [self._front] + list(self._back):
+            sock.close()
+
+
+class RelaySocket:
+    """One player's WebSocket at the relay, from the relay's side."""
+
+    def __init__(self, conn, rfile):
+        self.conn, self.rfile, self.lock, self.open = conn, rfile, threading.Lock(), True
+
+    def send(self, opcode, body):
+        head = bytes([0x80 | opcode])
+        n = len(body)
+        head += bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big") if n < 65536 else b"\x7f" + n.to_bytes(8, "big")
+        with self.lock:
+            try:
+                self.conn.sendall(head + body)
+            except OSError:
+                self.open = False
+
+    def close(self, code, reason):
+        if self.open:
+            self.send(8, code.to_bytes(2, "big") + reason.encode())
+        self.open = False
+
+    def read(self):
+        """The next message: (opcode, bytes), or None at the end."""
+        message, first = b"", None
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2:
+                return None
+            opcode, size = head[0] & 15, head[1] & 127
+            if size > 125:
+                size = int.from_bytes(self.rfile.read(2 if size == 126 else 8), "big")
+            if not head[1] & 128:
+                return None  # a client has to mask
+            mask, body = self.rfile.read(4), self.rfile.read(size)
+            if len(body) < size:
+                return None
+            key = int.from_bytes((mask * (size // 4 + 1))[:size], "big")
+            body = (int.from_bytes(body, "big") ^ key).to_bytes(size, "big") if size else b""
+            if opcode >= 8:
+                return opcode, body
+            first = opcode or first
+            message += body
+            if head[0] & 128:
+                return first, message
+
+
 class RoomServiceStub:
     SETTINGS = _SETTINGS  # the same names and values as in wrangler.toml
 
@@ -117,6 +219,11 @@ class RoomServiceStub:
         # whether the n-th call of that name gets lost ("request": it never arrives, "answer": only its answer does)
         self.delay_s = 0.0
         self.lose = lambda name, n: None
+        # the way between the players: None = as it is, "blocked" = nothing gets through, or the settings of a Forwarder
+        self.direct, self.forwarders = None, []
+        # the relay: relay_full = its share of the day is used up; relay_log = dicts with t, pair, side, ev
+        # ("open", "refused", "message" with size, "close" with reason)
+        self.relay_full, self.relay_log, self.relayed, self._pairs = False, [], 0, {}
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -135,6 +242,12 @@ class RoomServiceStub:
                 self.wfile.write(raw)
 
             def do_GET(self):
+                if self.path == "/v1/relay":
+                    self.close_connection = True
+                    try:
+                        return stub._relay(self)
+                    except (OSError, ValueError):
+                        return None
                 name = self.path[4:] if self.path.startswith("/v1/") else ""
                 self.reply(405 if name in CALLS else 404, {"error": "post_only" if name in CALLS else "not_found"})
 
@@ -157,6 +270,15 @@ class RoomServiceStub:
         class Server(ThreadingHTTPServer):
             daemon_threads = True
             request_queue_size = 64
+            connections = set()
+
+            def process_request(self, request, client_address):
+                self.connections.add(request)
+                super().process_request(request, client_address)
+
+            def shutdown_request(self, request):
+                self.connections.discard(request)
+                super().shutdown_request(request)
 
             def handle_error(self, request, client_address):
                 pass  # a game that was closed in the middle of a call
@@ -175,8 +297,18 @@ class RoomServiceStub:
         with self._news:
             self._closing = True
             self._news.notify_all()
+            sockets = [s for pair in self._pairs.values() for s in pair["sockets"].values()]
+        for sock in sockets:
+            sock.close(1001, "going away")
+        for forwarder in self.forwarders:
+            forwarder.close()
         self._server.shutdown()
         self._server.server_close()
+        for connection in list(self._server.connections):  # the games keep theirs open between calls
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def write_config(self, path, **entry):
         """A rendezvous.json with this service as its only server."""
@@ -186,7 +318,8 @@ class RoomServiceStub:
         return path
 
     def events(self, name=None):
-        """The calls so far: dicts with t, ev (the call's name), fields (as sent), status and answer."""
+        """The calls so far: dicts with t, ev (the call's name), fields (as sent), status, answer and
+        lost: "request" or "answer" when that got lost."""
         with self._news:
             return [dict(c) for c in self._calls if name in (None, c["ev"])]
 
@@ -227,6 +360,118 @@ class RoomServiceStub:
                 self._joins_close(join["joinToken"])
             return True
 
+    def relay_messages(self, side=None):
+        with self._news:
+            return [e["size"] for e in self.relay_log if e["ev"] == "message" and side in (None, e["side"])]
+
+    def end_relays(self, reason):
+        """The relay ends the running games, for example with "daily_limit"."""
+        with self._news:
+            sockets = [s for pair in self._pairs.values() for s in pair["sockets"].values()]
+        for sock in sockets:
+            sock.close(CLOSE_CODES[reason], reason)
+
+    def _on_the_way(self, description):
+        """A player's addresses as the other one gets them, with `direct` applied."""
+        if self.direct is None:
+            return description
+
+        def replace(match):
+            settings = {} if self.direct == "blocked" else dict(self.direct, target=(match.group(2), int(match.group(3))))
+            self.forwarders.append(Forwarder(**settings))
+            return "%s 127.0.0.1 %d " % (match.group(1), self.forwarders[-1].port)
+        return re.sub(r"(a=candidate:\S+ \d+ \S+ \d+) (\S+) (\d+) ", replace, description)
+
+    # ------------------------------------------------------------- the relay
+
+    def _relay(self, handler):
+        ticket = re.sub(r"^Bearer ", "", handler.headers.get("Authorization") or "")
+        with self._news:
+            found = [(i, side) for i, p in self._pairs.items() for side in ("host", "joiner") if p[side] == ticket]
+            pair = self._pairs[found[0][0]] if found else None
+            pair_id, side = found[0] if found else (None, None)
+            other = "joiner" if side == "host" else "host"
+            partner = pair and pair["sockets"].get(other)
+
+            def note(ev, **more):
+                self.relay_log.append(dict(more, t=round(time.monotonic() - self._t0, 3), pair=pair_id, side=side, ev=ev))
+            if (handler.headers.get("Upgrade") or "").lower() != "websocket":
+                return handler.reply(426, {"error": "websocket_only"})
+            if not pair:
+                return handler.reply(403, {"error": "bad_ticket"})
+            if self.relay_full and not partner:
+                note("refused")
+                return handler.reply(503, {"error": "relay_full"})
+            accept = base64.b64encode(hashlib.sha1((handler.headers["Sec-WebSocket-Key"]
+                                                    + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            handler.connection.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                        "Sec-WebSocket-Accept: %s\r\n\r\n" % accept).encode())
+            sock = RelaySocket(handler.connection, handler.rfile)
+            old, pair["sockets"][side] = pair["sockets"].get(side), sock
+            note("open")
+            if partner:
+                pair["since"] = pair["since"] or self._now()
+        if old:
+            old.close(CLOSE_CODES["replaced"], "replaced")
+        if partner:
+            for s in (partner, sock):
+                s.send(1, b'{"partner":true}')
+        else:
+            threading.Timer(self.settings["RELAY_ALONE_MS"] / 1000.0, self._alone, (pair, side, sock)).start()
+        reason, s = "gone", self.settings
+        while sock.open:
+            try:
+                got = sock.read()
+            except OSError:
+                break
+            if got is None or got[0] == 8:
+                reason = "left" if got else "gone"
+                break
+            opcode, body = got
+            if opcode == 1 and body == b"ping":
+                sock.send(1, b"pong")
+                continue
+            if opcode not in (1, 2):
+                continue
+            with self._news:
+                note("message", size=len(body))
+                now, both = self._now(), list(pair["sockets"].values())
+                minute = pair["minute"]
+                if now - minute[0] > 60000:
+                    minute[:] = [now, 0, 0]
+                minute[1] += 1
+                minute[2] += len(body)
+                began = pair["since"] and now - pair["since"] >= s["RELAY_BEGAN_MS"] and not pair["began"]
+                if began:
+                    pair["began"] = True
+                    self.relayed += 1
+                to = pair["sockets"].get(other)
+            too = "too_large" if len(body) > s["RELAY_MAX_MESSAGE_BYTES"] else "too_many_messages" if \
+                minute[1] > s["RELAY_MAX_MESSAGES_PER_MINUTE"] or minute[2] > s["RELAY_MAX_BYTES_PER_MINUTE"] else None
+            if too:
+                for one in both:
+                    one.close(CLOSE_CODES[too], too)
+                break
+            if opcode == 2 and to:
+                to.send(2, body)
+        sock.close(1000, "")
+        with self._news:
+            note("close", reason=reason)
+            here = pair["sockets"].get(side) is sock
+            if here:
+                del pair["sockets"][side]
+                pair["since"] = 0
+            partner = here and pair["sockets"].get(other)
+        if partner:
+            partner.send(1, b'{"partner":false}')
+            threading.Timer(s["RELAY_ALONE_MS"] / 1000.0, self._alone, (pair, other, partner)).start()
+
+    def _alone(self, pair, side, sock):
+        with self._news:
+            alone = pair["sockets"].get(side) is sock and len(pair["sockets"]) == 1
+        if alone:
+            sock.close(CLOSE_CODES["no_partner"], "no_partner")
+
     # ------------------------------------------------------------- the service
 
     def _serve(self, name, raw):
@@ -234,7 +479,7 @@ class RoomServiceStub:
             n = sum(c["ev"] == name for c in self._calls)
             record = {"t": round(time.monotonic() - self._t0, 3), "ev": name, "fields": None, "status": 0, "answer": None}
             self._calls.append(record)
-        lost = self.lose(name, n)
+        lost = record["lost"] = self.lose(name, n)
         if self.delay_s:
             time.sleep(self.delay_s)
         try:
@@ -246,7 +491,7 @@ class RoomServiceStub:
             record["status"], record["answer"] = self._answer(name, fields)
         if self.log_path:
             with self._news, open(self.log_path, "a", encoding="ascii", newline="\n") as f:
-                f.write(json.dumps(dict(record, lost=lost)) + "\n")
+                f.write(json.dumps(record) + "\n")
         return (0, None) if lost else (record["status"], record["answer"])
 
     def _answer(self, name, given):
@@ -358,7 +603,7 @@ class RoomServiceStub:
         join = room["joins"].get(joinId)
         if not join or not join["offer"]:
             return refuse(404, "join_not_found")
-        join["answer"] = answer
+        join["answer"] = self._on_the_way(answer)
         self._news.notify_all()
         return 200, {}
 
@@ -407,7 +652,11 @@ class RoomServiceStub:
         join_id = secrets.token_urlsafe(9)
         join = {"token": "%s.%s.%s" % (roomId, join_id, secrets.token_urlsafe(24)), "player": player, "created": now,
                 "lastPoll": now, "offer": "", "joinerKey": "", "answer": "", "attempt": attempt,
-                "relay": secrets.token_urlsafe(24), "hostRelay": secrets.token_urlsafe(24)}
+                "relay": None, "hostRelay": None}
+        if not self.relay_full:
+            join.update(relay=secrets.token_urlsafe(24), hostRelay=secrets.token_urlsafe(24))
+            self._pairs[join_id] = {"host": join["hostRelay"], "joiner": join["relay"], "sockets": {}, "since": 0,
+                                    "began": False, "minute": [0, 0, 0]}
         room["joins"][join_id] = join
         return self._joined(room, join_id, join)
 
@@ -421,7 +670,7 @@ class RoomServiceStub:
             return refuse(404, "join_not_found")
         if join["offer"]:
             return refuse(409, "already_offered")
-        join.update(offer=offer, joinerKey=joinerKey, lastPoll=self._now())
+        join.update(offer=self._on_the_way(offer), joinerKey=joinerKey, lastPoll=self._now())
         self._news.notify_all()
         return 200, {}
 

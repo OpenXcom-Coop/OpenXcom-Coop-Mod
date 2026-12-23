@@ -194,6 +194,8 @@ static void startUdpPingThread()
                 // old TCP path used for a remote disconnect.
                 s_udpEnabled = false;
                 DebugLog("connectionUDP: peer disconnected / UDP worker stopped\n");
+                if (s_connectionUDP->whyLinkEnded() == "daily_limit")
+                    coopNoteConnectionEnd("The relay has reached today's free limit.\nIt resets at midnight UTC.");
                 handleUdpRemotePeerLost();
                 return;
             }
@@ -275,6 +277,7 @@ bool startUdpPeer(const std::string& remoteHost,
 	clearNetworkSessionQueues(!udpPausedBattleHeld());
 
 	s_connectionUDP.reset(new connectionUDP());
+	coopNoteConnectionEnd(std::string());
 
 	connectionUDP::Config cfg;
 	cfg.localPort = localPort;

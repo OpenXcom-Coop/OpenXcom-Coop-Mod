@@ -33,7 +33,9 @@ def joined_ms(gc):
     return (int(hits[-1].group(1)), hits[-1].group(2)) if hits and hits[-1] else None
 
 
-def row_direct_battle(host, client, stub, ctx):
+def battle(name, host, client, stub, ctx, path, reports):
+    """The client joins the host's public room, and both play a turn. path: how the client's log says it is connected;
+    reports: the answers that the host got to rooms/connected."""
     room = public_room(host, stub, "")
     host_name = stub.open_rooms()[room]["hostName"]
     skirmish_client_at_browser(client)
@@ -60,17 +62,21 @@ def row_direct_battle(host, client, stub, ctx):
     if after != turn + 1:
         fails.append("the battle is on turn %s after turn %s" % (after, turn))
     connected = [e["status"] for e in stub.events("rooms/connected")]
-    if connected != [200] or room in stub.open_rooms():
+    if connected != reports or room in stub.open_rooms():
         fails.append("rooms/connected answered %s, the room is open: %s" % (connected, room in stub.open_rooms()))
-    path = joined_ms(client)
-    if not path or not path[1].startswith("direct, host to "):
-        fails.append("the client's log says %s" % (path,))
+    joined = joined_ms(client)
+    if not joined or not joined[1].startswith(path):
+        fails.append("the client's log says %s" % (joined,))
     for gc in (host, client):
         if UR.coop(gc).get("udpActive") is not True:
             fails.append("%s has no UDP session: %s" % (gc.name, UR.coop(gc)))
-    UR.evidence("direct_battle", {"room": room, "joinMs": path and path[0], "path": path and path[1], "clickToPopupMs": popup_ms,
+    UR.evidence(name, {"room": room, "joinMs": joined and joined[0], "path": joined and joined[1], "clickToPopupMs": popup_ms,
                                   "turns": [turn, after], "battleId": ctx["B0"], "connected": connected})
     return fails
+
+
+def row_direct_battle(host, client, stub, ctx):
+    return battle("direct_battle", host, client, stub, ctx, "direct, host to ", [200])
 
 
 def main():

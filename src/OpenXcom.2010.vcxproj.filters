@@ -1418,6 +1418,7 @@
     <ClCompile Include="CoopMod\connectionUDP\connection_udp_glue.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\direct_link.cpp" />
+    <ClCompile Include="CoopMod\connectionUDP\relay_link.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\room_service_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_config.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_server.cpp" />
@@ -3125,6 +3126,7 @@
     <ClInclude Include="CoopMod\connectionUDP\connection_udp_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\direct_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\relay_link.h" />
     <ClInclude Include="CoopMod\connectionUDP\packet_link.h" />
     <ClInclude Include="CoopMod\connectionUDP\room_service_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_config.h" />

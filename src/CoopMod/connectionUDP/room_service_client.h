@@ -36,6 +36,7 @@ namespace RoomService
 /// The errors of a join that the service passed on to the host.
 const char* const NO_ANSWER = "the host did not answer";
 const char* const NO_PATH = "no direct connection to the host";
+const char* const RELAY_FULL = "no direct connection to the host, and the relay is used up for today";
 
 /// Whether a server's host names a room service: "http://..." or "https://...".
 bool isAddress(const std::string& host);

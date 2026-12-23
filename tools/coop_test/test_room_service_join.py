@@ -237,7 +237,7 @@ def main():
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)
     finally:
-        fails += jc.shutdown(host, (client,), rendezvous_host=True)
+        fails += jc.shutdown(host, (client,))
     try:
         row(row_service_address, stub, hdir)
     finally:

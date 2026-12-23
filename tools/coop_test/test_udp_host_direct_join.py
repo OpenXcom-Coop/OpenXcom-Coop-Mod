@@ -154,7 +154,7 @@ def main():
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)
     finally:
-        fails += jc.shutdown(host, (client,), rendezvous_host=True)
+        fails += jc.shutdown(host, (client,))
         stub.stop()
         os.environ.pop("OXC_RENDEZVOUS_CONFIG", None)
     print("wall %.1f s" % (time.time() - t0), flush=True)

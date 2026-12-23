@@ -173,6 +173,7 @@ set(coopmod_src
   CoopMod/connectionUDP/connection_udp_glue.cpp
   CoopMod/connectionUDP/connectionUDP.cpp
   CoopMod/connectionUDP/direct_link.cpp
+  CoopMod/connectionUDP/relay_link.cpp
   CoopMod/connectionUDP/rendezvous_client.cpp
   CoopMod/connectionUDP/room_service_client.cpp
   CoopMod/connectionUDP/rendezvous_config.cpp
