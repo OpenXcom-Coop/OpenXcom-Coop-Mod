@@ -48,6 +48,8 @@ private:
 	MiniBaseView *_mini;
 	TextButton *_btnOk, *_btnTransfers, *_btnStores, *_btnMonthlyCosts;
 	TextEdit *_edtBase;
+	bool _typingName = false;       // coop: the name field has the keyboard
+	std::string _nameBeforeTyping;  // coop: the base's name when it got it
 
 	Text *_txtPersonnel, *_txtSoldiers, *_txtEngineers, *_txtScientists;
 	Text *_numSoldiers, *_numEngineers, *_numScientists;
@@ -67,6 +69,8 @@ public:
 	~BaseInfoState();
 	/// Updates the base stats.
 	void init() override;
+	/// Puts the base's name back into an emptied name field.
+	void think() override;
 	/// Handler for changing the text on the Name edit.
 	void edtBaseChange(Action *action);
 	/// Handler for clicking the mini base view.

@@ -2118,10 +2118,12 @@ void facDismantleApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 
 // base_rename payload: { name }. Replaces the SEPARATE changeBaseName packet in
 // SHARED; host applies + broadcasts (last-write-wins).
-bool baseRenameValidate(Game* /*game*/, const Json::Value& /*payload*/, Base* base, int /*seat*/,
+bool baseRenameValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
                         int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
+	const Json::Value name = payload.get("name", Json::Value());
+	if (!name.isString() || name.asString().empty()) { failReason = "a base needs a name"; return false; }
 	cost = 0;
 	return true;
 }
@@ -10836,8 +10838,8 @@ std::string crashTimeString(const char* format)
 // ----- keeping a public report free of personal data -----
 // Reports are attached to public GitHub issues. Every text member of a report (the values of its
 // report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
-// folder ("C:\Users\<name>", "/home/<name>", "/Users/<name>"; any drive, any case, either separator)
-// becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>"; any drive, any case, either
+// separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
 // becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
 // 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
 
@@ -10852,6 +10854,21 @@ bool endsFolderName(char c)
 	return isPathSep(c) || (unsigned char)c < 0x20 || std::strchr("\"'*:<>?|[];,=+", c) != nullptr;
 }
 
+// The end of the folder name that starts at `at`. An apostrophe with a letter, a digit or a separator right after it is
+// part of the name ("Pat.O'Neil"); any other one closes a quoted path.
+size_t folderNameEnd(const std::string& s, size_t at)
+{
+	for (; at < s.size(); ++at)
+	{
+		const unsigned char next = at + 1 < s.size() ? (unsigned char)s[at + 1] : ' ';
+		if (s[at] == '\'' && (std::isalnum(next) || next >= 0x80 || isPathSep((char)next)))
+			continue;
+		if (endsFolderName(s[at]))
+			break;
+	}
+	return at;
+}
+
 bool equalsNoCase(const std::string& s, size_t at, const char* word)
 {
 	for (size_t k = 0; word[k]; ++k)
@@ -10862,7 +10879,8 @@ bool equalsNoCase(const std::string& s, size_t at, const char* word)
 	return true;
 }
 
-// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/Users/<name>") that starts at `at`, or 0.
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>") that
+// starts at `at`, or 0.
 size_t homePathAt(const std::string& s, size_t at)
 {
 	size_t i = at;
@@ -10883,7 +10901,9 @@ size_t homePathAt(const std::string& s, size_t at)
 	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
 	{
 		++i;
-		if (equalsNoCase(s, i, "home"))
+		if (equalsNoCase(s, i, "var/home")) // where some Linux systems keep the home folders
+			i += 8;
+		else if (equalsNoCase(s, i, "home"))
 			i += 4;
 		else if (equalsNoCase(s, i, "users"))
 			i += 5;
@@ -10897,8 +10917,7 @@ size_t homePathAt(const std::string& s, size_t at)
 	while (i < s.size() && isPathSep(s[i]))
 		++i;
 	const size_t name = i;
-	while (i < s.size() && !endsFolderName(s[i]))
-		++i;
+	i = folderNameEnd(s, i);
 	return i > name ? i - at : 0;
 }
 
@@ -10973,9 +10992,7 @@ std::string scrubReportText(const std::string& s)
 					++j;
 				if (j > i && equalsNoCase(s, j, ONEDRIVE_ORG))
 				{
-					size_t end = j + oneDriveLen;
-					while (end < s.size() && !endsFolderName(s[end]))
-						++end;
+					const size_t end = folderNameEnd(s, j + oneDriveLen);
 					out.append(s, i, j + oneDriveLen - i);
 					out += "<org>";
 					i = end;
@@ -11207,11 +11224,10 @@ void readLoggedReportContext(const std::string& path, Json::Value& context, Json
 }
 
 // Best-effort, never throws: a capped tail of the log file, or an empty
-// string if unreadable. Plain ifstream (binary) - no new SDL dependency for
-// a 2-3 member bundle.
+// string if unreadable.
 std::string readLogTail(size_t maxBytes)
 {
-	std::ifstream f(CrossPlatform::getLogFileName(), std::ios::binary | std::ios::ate);
+	std::ifstream f = CrossPlatform::openInput(CrossPlatform::getLogFileName(), std::ios::in | std::ios::binary | std::ios::ate);
 	if (!f)
 		return std::string();
 	const std::streamoff size = f.tellg();

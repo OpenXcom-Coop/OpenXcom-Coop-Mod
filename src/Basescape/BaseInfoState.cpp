@@ -436,11 +436,45 @@ void BaseInfoState::init()
 }
 
 /**
+ * Runs the timers and puts the base's name back into an emptied name field.
+ */
+void BaseInfoState::think()
+{
+	State::think();
+
+	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back
+	if (_edtBase->isFocused())
+	{
+		if (!_typingName)
+		{
+			_typingName = true;
+			_nameBeforeTyping = _base->getName();
+		}
+	}
+	else if (_typingName)
+	{
+		_typingName = false;
+		if (_edtBase->getText().empty())
+		{
+			_edtBase->setText(_nameBeforeTyping);
+			if (_base->getName() != _nameBeforeTyping)
+				edtBaseChange(nullptr);
+		}
+	}
+}
+
+/**
  * Changes the base name.
  * @param action Pointer to an action.
  */
 void BaseInfoState::edtBaseChange(Action *)
 {
+	// coop: an emptied field renames nothing: a base always keeps a name (think() shows it again when the typing ends)
+	if (_edtBase->getText().empty())
+	{
+		return;
+	}
+
 	_base->setName(_edtBase->getText());
 }
 

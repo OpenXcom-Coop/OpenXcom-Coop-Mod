@@ -18,12 +18,14 @@
  */
 #include "CoopGeoCursor.h"
 #include <algorithm>
+#include <exception>
 #include <string>
 #include <typeinfo>
 #include "connectionTCP.h"
 #include "CoopPlayerColours.h"
 #include "CoopSiteWatchState.h"
 #include "../Engine/Game.h"
+#include "../Engine/Logger.h"
 #include "../Engine/Screen.h"
 #include "../Engine/State.h"
 #include "../Engine/Surface.h"
@@ -50,7 +52,7 @@ int g_received = 0;
 int g_dropped = 0;
 Json::Value g_last(Json::objectValue);  ///< the last snapshot sent ({} = none yet)
 Uint32 g_lastSentAt = 0;                ///< when it was sent (SDL ticks)
-Json::Value g_partner[SEATS];           ///< each partner seat's newest snapshot (null = never heard)
+Snapshot g_partner[SEATS];              ///< each partner seat's newest snapshot (seat -1 = never heard)
 Uint32 g_heardAt[SEATS] = {};           ///< when it arrived (SDL ticks)
 Drawn g_drawn[SEATS];                   ///< what the globe screens drew for each partner seat in their last frame
 Uint32 g_drawnAt[SEATS] = {};           ///< when (SDL ticks, 0 = never)
@@ -214,6 +216,29 @@ Json::Value toJson(const Snapshot &snapshot)
 }
 
 /**
+ * A partner's `geo_cursor` message as a snapshot. A field that is missing keeps its default.
+ * @param v The message.
+ * @return The snapshot.
+ * @throws std::exception when a field has a wrong type.
+ */
+static Snapshot fromJson(const Json::Value &v)
+{
+	Snapshot s;
+	s.seat = v.get("seat", -1).asInt();
+	s.on = v.get("on", false).asBool();
+	const std::string screen = v.get("screen", "").asString();
+	s.screen = screen == "geoscape" ? SCREEN_GEOSCAPE : screen == "site" ? SCREEN_SITE
+		: screen == "destination" ? SCREEN_DESTINATION : SCREEN_NONE;
+	s.planet = v.get("planet", false).asBool();
+	s.lon = v.get("lon", 0.0).asDouble();
+	s.lat = v.get("lat", 0.0).asDouble();
+	s.region = v.get("region", "").asString() == "panel" ? REGION_PANEL : REGION_GLOBE;
+	s.fx = std::min(1.0, std::max(0.0, v.get("fx", 0.0).asDouble()));
+	s.fy = std::min(1.0, std::max(0.0, v.get("fy", 0.0).asDouble()));
+	return s;
+}
+
+/**
  * Sends this machine's snapshot while a Shared or Separate partner is connected: when it changed and the last one
  * went at least MIN_INTERVAL_MS ago, again every KEEPALIVE_MS while on a globe screen, and once with on false after
  * the player leaves the globe screens.
@@ -241,19 +266,29 @@ void pump(Game *game)
 }
 
 /**
- * Keeps a partner's snapshot as that seat's newest.
+ * Keeps a partner's snapshot as that seat's newest. A message with a field of a wrong type is dropped here: the globe
+ * screens draw the stored snapshot, and nothing there can handle a field that does not convert.
  * @param msg The `geo_cursor` message.
  */
 void onMessage(const Json::Value &msg)
 {
-	const int seat = msg.get("seat", -1).asInt();
+	Snapshot snapshot;
+	try
+	{
+		snapshot = fromJson(msg);
+	}
+	catch (const std::exception &e)
+	{
+		if (g_dropped++ == 0)
+			Log(LOG_WARNING) << "[coop-ui] a cursor message with a wrong field was dropped: " << e.what();
+		return;
+	}
+	const int seat = snapshot.seat;
 	if (!sharedSession() || seat < 0 || seat >= SEATS || seat == connectionTCP::localSeat())
 	{
 		++g_dropped;
 		return;
 	}
-	Json::Value snapshot = msg;
-	snapshot.removeMember("state");
 	g_partner[seat] = snapshot;
 	g_heardAt[seat] = SDL_GetTicks();
 	++g_received;
@@ -268,21 +303,9 @@ void onMessage(const Json::Value &msg)
  */
 bool partner(int seat, Snapshot &out, Uint32 &ageMs)
 {
-	if (seat < 0 || seat >= SEATS || g_partner[seat].isNull())
+	if (seat < 0 || seat >= SEATS || g_partner[seat].seat < 0)
 		return false;
-	const Json::Value &v = g_partner[seat];
-	const std::string screen = v.get("screen", "").asString();
-	out = Snapshot();
-	out.seat = seat;
-	out.on = v.get("on", false).asBool();
-	out.screen = screen == "geoscape" ? SCREEN_GEOSCAPE : screen == "site" ? SCREEN_SITE
-		: screen == "destination" ? SCREEN_DESTINATION : SCREEN_NONE;
-	out.planet = v.get("planet", false).asBool();
-	out.lon = v.get("lon", 0.0).asDouble();
-	out.lat = v.get("lat", 0.0).asDouble();
-	out.region = v.get("region", "").asString() == "panel" ? REGION_PANEL : REGION_GLOBE;
-	out.fx = std::min(1.0, std::max(0.0, v.get("fx", 0.0).asDouble()));
-	out.fy = std::min(1.0, std::max(0.0, v.get("fy", 0.0).asDouble()));
+	out = g_partner[seat];
 	ageMs = SDL_GetTicks() - g_heardAt[seat];
 	return true;
 }
@@ -317,10 +340,10 @@ Json::Value probe(Game *game)
 	const Uint32 now = SDL_GetTicks();
 	for (int seat = 0; seat < SEATS; ++seat)
 	{
-		if (g_partner[seat].isNull())
+		if (g_partner[seat].seat < 0)
 			continue;
 		Json::Value p(Json::objectValue);
-		p["snapshot"] = g_partner[seat];
+		p["snapshot"] = toJson(g_partner[seat]);
 		p["ageMs"] = (Json::UInt)(now - g_heardAt[seat]);
 		partners[std::to_string(seat)] = p;
 	}

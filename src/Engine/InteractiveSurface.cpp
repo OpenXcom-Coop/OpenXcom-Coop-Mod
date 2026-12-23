@@ -395,13 +395,6 @@ void InteractiveSurface::keyboardPress(Action *action, State *state)
  */
 void InteractiveSurface::keyboardRelease(Action *action, State *state)
 {
-
-	// coop
-	if (connectionTCP::_isChatActiveStatic == true)
-	{
-		return;
-	}
-
 	auto allHandler = _keyRelease.find(SDLK_ANY);
 	auto oneHandler = _keyRelease.find(action->getDetails()->key.keysym.sym);
 	if (allHandler != _keyRelease.end())
