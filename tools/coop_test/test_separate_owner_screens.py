@@ -219,7 +219,7 @@ def tracker_intercept(gc, sid):
     gc.ok({"cmd": "close_screens"})
     gc.ok({"cmd": "inject_input", "kind": "key", "key": ord("t")})
     assert wait(lambda: top(gc) == "UfoTrackerState"), f"setup: {gc.name}: no tracker: {stack(gc)}"
-    time.sleep(0.5)     # the window's opening animation drops a click
+    session.wait_widget_ready(gc, "Cancel")     # the window drops a click while it opens, which takes longer on a busy machine
     rows = gc.ok({"cmd": "top_list"})["rows"]
     row = next((r for r in rows if "terror" in r["text"].lower() and r["text"].endswith(f"-{sid}")), None)
     assert row, f"setup: {gc.name}: the tracker does not list site {sid}: {[r['text'] for r in rows]}"
