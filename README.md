@@ -160,5 +160,6 @@ by Meridian and its contributors. Co-op code is by the
 [OpenXcom Coop contributors](https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/graphs/contributors).
 
 Licensed under the GNU GPL v3. See [LICENSE.txt](LICENSE.txt). Uses modified
-code from SDL\_gfx (LGPL) with permission from its author. X-COM game data is
-not included and remains the property of its owners.
+code from SDL\_gfx (LGPL) with permission from its author, and a modified copy
+of [libjuice](libs/libjuice/README.md) (MPL 2.0). X-COM game data is not
+included and remains the property of its owners.
