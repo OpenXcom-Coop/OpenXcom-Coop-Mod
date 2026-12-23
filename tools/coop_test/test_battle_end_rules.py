@@ -44,10 +44,11 @@ Coop_TurnLimit_Test data mod is loaded on turn_limit's boot only:
       debriefing, display-only, with the same checks as turn_limit and
       all_xcom_down. Not asserted: battle_state.pvpWin (nothing writes it).
   pvp_host_abort  PvP gm2 host abort (the same gm2 boot as pvp_elimination).
-      No staging; the host runs battle_action abort, confirms its
-      AbortMissionState with dismiss_popup and the alien player votes YES (as
-      test_battle_end.py end_host_abort) -> the passed abort vote runs
-      setAborted(true) + finishBattle(true, inExit). Expected record (pinned
+      No staging; the host runs battle_action abort and confirms its
+      AbortMissionState with dismiss_popup -> without a vote,
+      setAborted(true) + finishBattle(true, inExit) run and the alien player
+      reads that X-COM has left (#344). The two entry briefings are checked
+      too: only the alien player's says to play the aliens (#345). Expected record (pinned
       from a capture run, as test_battle_end.py's host_abort): reason abort,
       aborted true, inExitArea 0, seat 0 abort and seat 1 win (the hostile
       seat takes `win` on an abort), tally {1, 7, 0}. The alien seat ends on
@@ -169,7 +170,7 @@ ROW_EXPECT = {
     "pvp_elimination": {"reason": "aliensDown", "aborted": False, "inExitArea": 7,
                         "verdicts": [(0, "win"), (1, "lose")],
                         "tally": {"liveAliens": 0, "liveSoldiers": 7, "inExit": 0}},
-    # finishBattle(true, inExit) from the passed abort vote (vanilla's AbortMissionState OK) in gm2; the hostile
+    # finishBattle(true, inExit) from X-COM's abort (vanilla's AbortMissionState OK, no vote) in gm2; the hostile
     # seat takes `win` on an abort; reason / aborted / inExitArea / tally from a capture run (as test_battle_end.py's
     # host_abort).
     "pvp_host_abort": {"reason": "abort", "aborted": True, "inExitArea": 0,
@@ -451,9 +452,10 @@ def end_pvp_elimination(host, client, ending):
 
 
 def end_pvp_host_abort(host, client, ending):
-    """pvp_host_abort ending (as test_battle_end.py end_host_abort): the host's abort, its
-    confirm and the alien player's YES (the confirm opens the abort vote; its
-    pass runs setAborted(true) + finishBattle(true, inExit)), on the gm2 boot."""
+    """pvp_host_abort ending on the gm2 boot: the host's abort and its confirm end the battle at once
+    (setAborted(true) + finishBattle(true, inExit)); no vote asks the alien player, who reads that X-COM has left. The
+    two briefings of the boot are checked here too: only the alien player's says to play the aliens."""
+    ending.extend(session.pvp_briefing_bad(host, client))
     try:
         host.ok({"cmd": "battle_action", "action": "abort"})
     except Exception as e:
@@ -464,11 +466,12 @@ def end_pvp_host_abort(host, client, ending):
     d = host.cmd({"cmd": "dismiss_popup"})
     if d.get("handled") != "AbortMissionState":
         ending.append(f"host dismiss_popup answered {d} (want handled AbortMissionState)")
+    out = {"confirm": d}
     try:
-        session.abort_vote_yes(host, client)
+        out["retreat"] = session.pvp_retreat(host, client)
     except Exception as e:
         ending.append(str(e))
-    return {"confirm": d}
+    return out
 
 
 # ===================== one row =====================

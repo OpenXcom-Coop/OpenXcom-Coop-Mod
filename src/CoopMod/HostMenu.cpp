@@ -586,7 +586,7 @@ void HostMenu::hostTCPGame(Action* action)
 		&& !_game->getSavedGame()->getCoopPlayers().empty()
 		&& _game->getSavedGame()->getCoopPlayers()[0] != _game->getCoopMod()->getHostName())
 	{
-		_game->pushState(new CoopState(66));
+		_game->pushState(new CoopState(COOP_DLG_HOST_NOT_OWNER));
 		return;
 	}
 

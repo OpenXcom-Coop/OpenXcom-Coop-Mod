@@ -835,6 +835,7 @@ void DebriefingState::init()
 	}
 	_game->getCoopMod()->coopSeparateBattleEndRoster(this); // coop
 	_game->getCoopMod()->coopDebriefHostSend(this); // coop: the host sends bt_debrief_result
+	_game->getCoopMod()->coopTellXcomRetreated(); // coop: a PvP alien player reads that X-COM has left
 }
 
 /**

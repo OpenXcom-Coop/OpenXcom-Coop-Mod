@@ -9,7 +9,7 @@ the host plays the aliens.
 
 Boots, in order (a boot is a fresh pair of processes; lobby key; user dirs pvp_final_<boot>_host / _client):
   host_xcom_win    53389  host_xcom, X-COM wins part 2
-  host_xcom_loss   53399  host_xcom, X-COM aborts part 2 and the alien player votes YES; the ending comes first
+  host_xcom_loss   53399  host_xcom, X-COM aborts part 2, which asks nobody; the ending comes first
   host_aliens_win  53401  host_aliens, X-COM wins part 2; the ending comes first
 "The ending comes first": the host sends the battle's last events and then the ending, and on a busy machine the client
 handles the ending before those events. The test-only hold_battle_events command forces that order. In host_aliens_win the
@@ -25,7 +25,7 @@ kill_unit_real on every alien (test_campaign_battle_gm2.kill_all); with no host 
 whose turn it is and the host's NextTurnState closed; both briefings, the spine. Killing every alien does not end part
 2 (its alien brain must be destroyed), so a win sets the battle's objectivesDestroyed to 1 on both machines (field_poke,
 client first) and the machine whose turn it is presses END TURN. A loss: the X-COM machine's abort, its
-AbortMissionState OK, the alien machine's YES (session.abort_vote_yes).
+AbortMissionState OK (session.pvp_retreat: no vote).
 A bring-up, setup, part-change or ending-step miss prints ONE "CAPTURE <boot>:" line (both stacks, battle_state
 phase / side / turn / missionType, coop_dialog_info, the last 40 engine log lines) and FAILs the boot's remaining cells
 "blocked: <why>".
@@ -296,7 +296,7 @@ def check_part_two(b):
 
 
 def end_steps(b):
-    """The win (objective destroyed, END TURN) or the loss (abort, OK, the alien machine's YES)."""
+    """The win (objective destroyed, END TURN) or the loss (abort, OK)."""
     h, c = b.host, b.client
     act = b.ev.setdefault("end", {})
     if b.outcome == "win":
@@ -319,9 +319,9 @@ def end_steps(b):
     if d.get("handled") != "AbortMissionState":
         b.capture(f"{x.name} dismiss_popup {d} (want handled AbortMissionState)")
     try:
-        act["vote"] = session.abort_vote_yes(h, b.alien)
+        act["retreat"] = session.pvp_retreat(h, b.alien)
     except Exception as e:  # noqa: BLE001
-        b.capture(f"session.abort_vote_yes(host, {b.alien.name}): {str(e)[:300]}")
+        b.capture(f"session.pvp_retreat(host, {b.alien.name}): {str(e)[:300]}")
 
 
 def check_ending(b):

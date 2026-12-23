@@ -10227,6 +10227,9 @@ bool saveBlobExcludedTopKey(std::string_view k)
 		// carries it in the battle block instead), same treatment as
 		// coopTurnMode above.
 		|| k == "coopDeployment" || k == "coopActiveSeat"
+		// the aliens' explored map in a PvP battle: only the host writes it, for its own save. The
+		// revealHostile bucket compares the live maps.
+		|| k == "coopHostileReveal"
 		// the host's carried item-id counter. Both
 		// machines write the same value once the adopt works, so this is
 		// belt-and-braces - but it also keeps a legitimately different value
