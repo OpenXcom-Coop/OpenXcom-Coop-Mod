@@ -21,7 +21,7 @@ Rows and cells (one PASS / FAIL line per cell, one EVIDENCE line and one ROW lin
 precondition was never reached, then each of its cells FAILs "blocked: <why>"):
   win, X-COM wins (host kill_unit_real every live alien; client END TURN; the host's DebriefingState):
      win-host, win-client, win-page3, win-return, win-alien, win-site, win-common.
-  abort (client ABORT, its AbortMissionState OK, the alien host's YES on the vote; the host's DebriefingState):
+  abort (client ABORT, its AbortMissionState OK, no vote, the alien host is told; the host's DebriefingState):
      abort-host, abort-client, abort-alien, abort-site, abort-return, abort-common.
   loss, X-COM loses (client END TURN; host kill_unit_real every live X-COM unit; host END TURN if needed; the host's
      DebriefingState): loss-host, loss-client, loss-alien, loss-site, loss-return, loss-common.
@@ -350,9 +350,9 @@ def act(row, host, client, ev):
         if d.get("handled") != "AbortMissionState":
             capture_boot(f"abort: client dismiss_popup {d} (want handled AbortMissionState)", host, client)
         try:
-            a["vote"] = session.abort_vote_yes(host, host)
+            a["retreat"] = session.pvp_retreat(host, host)
         except Exception as e:  # noqa: BLE001
-            capture_boot(f"abort: session.abort_vote_yes(host, host): {str(e)[:300]}", host, client)
+            capture_boot(f"abort: session.pvp_retreat(host, host): {str(e)[:300]}", host, client)
     else:
         a["endTurn"] = client.cmd({"cmd": "battle_action", "action": "end_turn_button"})
         try:

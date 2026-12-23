@@ -10,9 +10,9 @@ replica's clock still advances (host `time` packet) and its globe still draws.
        REMOVED, its scientists FREED, and identical funds (research_done).
   AC1b month-end: jump the host to month-end and roll it; the replica's funds +
        maintenance tail equal the host's (extended monthly_report packet).
-  AC2  facility freeze: a facility's buildTime decrements on the HOST every day
-       but NEVER on the replica -- until the host completes it and broadcasts
-       fac_done, which drives it to 0 on the replica.
+  AC2  facility construction: a facility's buildTime decrements on the HOST every
+       day and the replica shows the host's days left (day_tick), until the host
+       completes it and broadcasts fac_done, which drives it to 0 on the replica.
   AC3  positions: a craft launched on the host MOVES on the replica via the
        SHARED position snapshot (the replica never simulates it).
 
@@ -111,7 +111,7 @@ def main():
         print(f"PASS AC1b month-end: funds {gc['funds']}, "
               f"maintenance tail {gc['maintenanceTail']} match (monthsPassed {gc['monthsPassed']})")
 
-        # ---- AC2: facility construction freeze + fac_done ------------------
+        # ---- AC2: facility construction days + fac_done --------------------
         facs = _base0(_geo(host))["facilities"]
         idx = None
         for i, f in enumerate(facs):
@@ -125,12 +125,13 @@ def main():
         assert (sfc["x"], sfc["y"]) == (fx, fy), "facility position mismatch host/client"
 
         geo.skip_ingame_time(host, client, minutes=60 * 24 * 4, speed_idx=5, real_timeout=150)
+        geo.slow_clock(host, client)  # no day passes between the two reads
         hf = _facility(host, fx, fy)
         cf = _facility(client, fx, fy)
         assert hf["buildTime"] < BIG, f"host facility did not build: {hf['buildTime']}"
-        assert cf["buildTime"] == BIG, \
-            f"replica facility ticked locally: {cf['buildTime']} (should stay {BIG})"
-        print(f"PASS AC2 freeze: host facility {hf['buildTime']} < {BIG}, replica frozen at {cf['buildTime']}")
+        assert cf["buildTime"] == hf["buildTime"], \
+            f"replica shows {cf['buildTime']} days left, the host {hf['buildTime']}"
+        print(f"PASS AC2 days: host facility {hf['buildTime']} < {BIG}, replica {cf['buildTime']}")
 
         # finish it on the HOST only -> fac_done -> the replica facility goes to 0.
         host.ok({"cmd": "set_facility_build_time", "baseId": 0, "index": idx, "time": 1})

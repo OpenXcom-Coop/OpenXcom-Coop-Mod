@@ -41,13 +41,30 @@ namespace OpenXcom
  * @param filename Name of the host save being upgraded.
  */
 SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::string& filename)
-	: _origin(origin), _filename(filename), _selectedRow(-1)
+	: _origin(origin), _filename(filename), _selectedRow(-1), _askFile(false), _canSkip(false)
 {
 	_screen = false;
 
-	_window = new Window(this, 320, 200, 0, 0, POPUP_BOTH);
-	_txtTitle = new Text(300, 17, 10, 7);
-	_txtInstructions = new Text(300, 25, 10, 25);
+	{
+		SaveUpgrade::UpgradeRunner runner(_filename);
+		for (const SaveUpgrade::InputRequest& request : runner.requiredInputs())
+		{
+			if (request.type == SaveUpgrade::InputRequest::ClientSaveFile)
+			{
+				_askFile = true;
+				_canSkip = !request.required;
+			}
+		}
+	}
+
+	// Without the file list and the other player's name the window is lower and
+	// the host's name follows the instructions.
+	const int top = _askFile ? 0 : 40;
+	const int hostY = _askFile ? 141 : top + 58;
+	const int buttonsY = _askFile ? 176 : top + 90;
+	_window = new Window(this, 320, _askFile ? 200 : 116, 0, top, POPUP_BOTH);
+	_txtTitle = new Text(300, 17, 10, top + 7);
+	_txtInstructions = new Text(300, 25, 10, top + 25);
 	// Width 284 (not 292) keeps the scrollbar - drawn at x + width + 4, 13 wide -
 	// inside the 320px screen and off the window border, whose colors the track
 	// picks up (ScrollBar::drawTrack copies the background, offset -5 blocks).
@@ -58,16 +75,16 @@ SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::
 	_edtClientName = new TextEdit(this, 132, 9, 135, 112);
 	_txtClientWarn = new Text(300, 9, 10, 122);
 	_txtKeyEcho = new Text(300, 9, 10, 131);
-	_txtHostLbl = new Text(150, 9, 14, 141);
-	_edtHostName = new TextEdit(this, 132, 9, 135, 141);
-	_txtHostHint = new Text(300, 9, 10, 151);
+	_txtHostLbl = new Text(150, 9, 14, hostY);
+	_edtHostName = new TextEdit(this, 132, 9, 135, hostY);
+	_txtHostHint = new Text(300, 9, 10, hostY + 10);
 	// Uneven widths so every caption fits on one line: "Skip - fresh start" needs
 	// far more room than "Refresh"/"Cancel" (74px each clipped/wrapped it). The row
 	// still spans 8..316 with even 4px gaps.
-	_btnContinue = new TextButton(60, 16, 8, 176);
-	_btnRefresh = new TextButton(56, 16, 72, 176);
-	_btnSkip = new TextButton(120, 16, 132, 176);
-	_btnCancel = new TextButton(60, 16, 256, 176);
+	_btnContinue = new TextButton(60, 16, 8, buttonsY);
+	_btnRefresh = new TextButton(56, 16, 72, buttonsY);
+	_btnSkip = new TextButton(120, 16, 132, buttonsY);
+	_btnCancel = new TextButton(60, 16, 256, buttonsY);
 
 	setInterface("geoscape", true, battlePaletteSource(_origin == OPT_BATTLESCAPE));
 
@@ -93,10 +110,10 @@ SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::
 
 	_txtTitle->setBig();
 	_txtTitle->setAlign(ALIGN_CENTER);
-	_txtTitle->setText(tr("STR_SAVE_UPGRADE_INPUT_TITLE"));
+	_txtTitle->setText(tr(_askFile ? "STR_SAVE_UPGRADE_INPUT_TITLE" : "STR_SAVE_UPGRADE_TITLE"));
 
 	_txtInstructions->setWordWrap(true);
-	_txtInstructions->setText(tr("STR_SAVE_UPGRADE_PICK_INSTRUCTIONS"));
+	_txtInstructions->setText(tr(_askFile ? "STR_SAVE_UPGRADE_PICK_INSTRUCTIONS" : "STR_SAVE_UPGRADE_HOST_NAME_ONLY"));
 
 	_lstSaves->setColumns(1, 276);
 	_lstSaves->setSelectable(true);
@@ -121,7 +138,7 @@ SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::
 	_edtHostName->setColor(editColor);
 	_edtHostName->setText("");
 
-	_txtHostHint->setText(tr("STR_SAVE_UPGRADE_HOST_NAME_HINT"));
+	_txtHostHint->setText(tr("STR_SAVE_UPGRADE_HOST_NAME_WARNING"));
 
 	_btnContinue->setText(tr("STR_SAVE_UPGRADE_CONTINUE"));
 	_btnContinue->onMouseClick((ActionHandler)&SaveUpgradeClientState::btnContinueClick);
@@ -132,12 +149,17 @@ SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::
 	_btnSkip->setText(tr("STR_SAVE_UPGRADE_SKIP"));
 	_btnSkip->onMouseClick((ActionHandler)&SaveUpgradeClientState::btnSkipClick);
 	// A SEPARATE campaign keeps the other player's bases, soldiers and research
-	// in that player's save, so it is never upgraded without it. Only a
-	// PvP save, whose other world restarts on rejoin, may skip it.
+	// in that player's save, and a PvP campaign whose host plays the aliens keeps
+	// the X-COM world there, so neither is upgraded without it.
+	_btnSkip->setVisible(_canSkip);
+	if (!_askFile)
 	{
-		SaveUpgrade::UpgradeRunner runner(_filename);
-		const int gamemode = runner.detect().gamemode;
-		_btnSkip->setVisible(gamemode == 2 || gamemode == 3);
+		_lstSaves->setVisible(false);
+		_txtClientLbl->setVisible(false);
+		_edtClientName->setVisible(false);
+		_txtClientWarn->setVisible(false);
+		_txtKeyEcho->setVisible(false);
+		_btnRefresh->setVisible(false);
 	}
 
 	_btnCancel->setText(tr("STR_CANCEL_UC"));
@@ -149,7 +171,8 @@ SaveUpgradeClientState::SaveUpgradeClientState(OptionsOrigin origin, const std::
 		applyBattlescapeTheme("saveMenus");
 	}
 
-	refreshList();
+	if (_askFile)
+		refreshList();
 }
 
 SaveUpgradeClientState::~SaveUpgradeClientState()
@@ -283,25 +306,48 @@ void SaveUpgradeClientState::edtClientNameChange(Action*)
 }
 
 /**
+ * Tells the player which input is missing.
+ * @param textKey Language key of the message.
+ */
+void SaveUpgradeClientState::showMissing(const std::string& textKey)
+{
+	std::vector<std::string> lines;
+	lines.push_back(tr(textKey));
+	SaveUpgradeUI::pushMessage(_game, _origin, tr(_askFile ? "STR_SAVE_UPGRADE_INPUT_TITLE" : "STR_SAVE_UPGRADE_TITLE"), lines);
+}
+
+/**
+ * Checks the names the upgrade needs; a missing one is named to the player.
+ * @return True when none is missing.
+ */
+bool SaveUpgradeClientState::namesEntered()
+{
+	if (_askFile && _edtClientName->getText().empty())
+	{
+		showMissing("STR_SAVE_UPGRADE_NEED_OTHER_NAME");
+		return false;
+	}
+	if (_edtHostName->getText().empty())
+	{
+		showMissing("STR_SAVE_UPGRADE_NEED_HOST_NAME");
+		return false;
+	}
+	return true;
+}
+
+/**
  * Continues with the selected client save and names.
  * @param action Pointer to an action.
  */
 void SaveUpgradeClientState::btnContinueClick(Action*)
 {
-	if (_selectedFile.empty())
+	if (_askFile && _selectedFile.empty())
 	{
-		std::vector<std::string> lines;
-		lines.push_back(tr("STR_SAVE_UPGRADE_NEED_FILE"));
-		SaveUpgradeUI::pushMessage(_game, _origin, tr("STR_SAVE_UPGRADE_INPUT_TITLE"), lines);
+		showMissing(_canSkip ? "STR_SAVE_UPGRADE_NEED_FILE" : "STR_SAVE_UPGRADE_NEED_FILE_NO_SKIP");
 		return;
 	}
-	if (_edtClientName->getText().empty())
-	{
-		std::vector<std::string> lines;
-		lines.push_back(tr("STR_SAVE_UPGRADE_NEED_NAME"));
-		SaveUpgradeUI::pushMessage(_game, _origin, tr("STR_SAVE_UPGRADE_INPUT_TITLE"), lines);
+	if (!namesEntered())
 		return;
-	}
 
 	SaveUpgrade::UpgradeInputs inputs;
 	inputs.clientSaveFileName = _selectedFile;
@@ -322,13 +368,18 @@ void SaveUpgradeClientState::btnRefreshClick(Action*)
 }
 
 /**
- * Proceeds with no client world. The downstream warnings confirm makes the
+ * Proceeds with no client world. The other player still needs a name: the
+ * campaign lets only its registered players back in. The downstream warnings confirm makes the
  * consequence explicit (that player restarts fresh on rejoin).
  * @param action Pointer to an action.
  */
 void SaveUpgradeClientState::btnSkipClick(Action*)
 {
+	if (!namesEntered())
+		return;
+
 	SaveUpgrade::UpgradeInputs inputs;
+	inputs.clientName = _edtClientName->getText();
 	inputs.hostName = _edtHostName->getText();
 	inputs.skipClient = true;
 

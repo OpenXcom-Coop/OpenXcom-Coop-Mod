@@ -973,6 +973,7 @@
     <ClInclude Include="CoopMod\CoopSharedStart.h" />
     <ClInclude Include="CoopMod\CoopSiteWatchState.h" />
     <ClInclude Include="CoopMod\CoopPlayerColours.h" />
+    <ClInclude Include="CoopMod\CoopJson.h" />
     <ClInclude Include="CoopMod\CoopPlayerText.h" />
     <ClInclude Include="CoopMod\CoopTextArea.h" />
     <ClInclude Include="CoopMod\FeedbackIconButton.h" />

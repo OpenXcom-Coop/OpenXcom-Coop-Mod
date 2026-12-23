@@ -1,0 +1,6 @@
+name: "Coop order checks test"
+version: 1.0
+description: "Test-only fixture (order checks). Data only. Smoke grenades can be bought twice a month. Both machines
+  must load it."
+author: coop harness
+master: xcom1

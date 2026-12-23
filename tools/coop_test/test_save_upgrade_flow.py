@@ -18,6 +18,15 @@ a standalone client .sav). Then:
           a second client instance rejoins with the exact client name and gets its
           world streamed back (roster + base intact), zero-disk.
 
+  Window: the upgrade asks for what it does not have, and for nothing else.
+          A save that holds the other player's world (in the file, or in a
+          host_<id>_<name>.data file beside it) asks for the host's own name
+          only and says it is needed; the summary names the other player. An old
+          PvP save whose host plays X-COM can go on without the other player's
+          file: "Skip - fresh start" asks for that player's name, upgrades, and
+          that player joins the campaign under the name. When the host plays
+          the aliens the other player's world is the campaign: no Skip.
+
 Run:  python tools/coop_test/test_save_upgrade_flow.py
 """
 
@@ -266,7 +275,162 @@ def test_upgrade_and_rejoin(host_text, client_text):
         shutdown_clients(host, client)
 
 
+def window(gc):
+    """What the player sees of the top screen: {"buttons", "texts", "fields", "list"}."""
+    out = {"buttons": [], "texts": [], "fields": 0, "list": False}
+    for w in gc.ok({"cmd": "list_widgets"})["widgets"]:
+        kind = str(w.get("type", "")).split("::")[-1]
+        if not w.get("visible"):
+            continue
+        if kind == "TextButton":
+            out["buttons"].append(w["text"])
+        elif kind == "Text" and w.get("text"):
+            out["texts"].append(w["text"])
+        elif kind == "TextEdit":
+            out["fields"] += 1
+        elif kind == "TextList":
+            out["list"] = True
+    return out
+
+
+def open_input_window(gc, name):
+    """Load `name` from the menu and press "Create upgraded save"; returns the input window as window() reads it."""
+    gc.ok({"cmd": "load_save_menu", "file": name})
+    gc.wait_for("upgrade dialog", lambda: session.top_state(gc) == "SaveUpgradeDialogState", timeout=30, interval=0.1)
+    click(gc, "Create upgraded save")
+    gc.wait_for("upgrade input window", lambda: session.top_state(gc) == "SaveUpgradeClientState",
+                timeout=30, interval=0.1)
+    return window(gc)
+
+
+def click(gc, caption):
+    r = session.click_widget_ready(gc, caption)
+    assert r.get("ok"), f"'{caption}' was not clicked: {r}, the window shows {window(gc)}"
+
+
+def after_click(gc, caption, was="SaveUpgradeClientState"):
+    """Click `caption` on screen `was` and return (the screen that comes next, what it shows)."""
+    click(gc, caption)
+    top = gc.wait_for(f"answer to '{caption}'",
+                      lambda: session.top_state(gc) if session.top_state(gc) != was else None,
+                      timeout=30, interval=0.1)
+    return top, window(gc)
+
+
+def leave(gc, caption, back):
+    """Press `caption` until the screen `back` is on top again."""
+    click(gc, caption)
+    gc.wait_for(f"back on {back}", lambda: session.top_state(gc) == back, timeout=30, interval=0.1)
+
+
+def pvp_first_format(gamemode):
+    """fixtures/pvp_xcom_host_geoscape.sav (a loadable PvP save of the previous
+    build, the host plays X-COM) as the oldest format wrote it: no co-op header,
+    no embedded world, and one link to the other player's base."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pvp_xcom_host_geoscape.sav")
+    with open(path, "r", encoding="utf-8") as f:
+        text = strip_modern_coop_fields(f.read())
+    text = re.sub(r"(?m)^(\s+)coopbase: .*$", r"\g<1>coopbase: 4501", text, count=1)
+    assert "coopbase: 4501" in text and "\ncoop_gamemode: 2" in text
+    return text.replace("\ncoop_gamemode: 2", f"\ncoop_gamemode: {gamemode}")
+
+
+def test_windows():
+    """The input window per kind of save, driven as the player does. Every row is
+    checked before the test fails."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
+    import synth
+    fails = []
+
+    def check(row, ok, detail):
+        print(("PASS " if ok else "FAIL ") + f"window {row}: {detail}")
+        if not ok:
+            fails.append(row)
+
+    d = make_user_dir("upg_windows")
+    folder = os.path.join(d, "xcom1")
+    for name in os.listdir(folder):
+        if name.endswith((".sav", ".data")):
+            os.remove(os.path.join(folder, name))
+
+    def only(files):
+        for name in os.listdir(folder):
+            if name.endswith((".sav", ".data")):
+                os.remove(os.path.join(folder, name))
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+
+    host = GameClient("host", 48736, d)
+    client = GameClient("client", 48737, make_user_dir("upg_windows_client"))
+    try:
+        host.spawn(); client.spawn(); host.connect(); client.connect()
+
+        # 1. The other player's world is in the file, or beside it.
+        for kind, files, player in (
+                ("embed", {"embed_host.sav": synth.embed_host()}, "Bob"),
+                ("sidecar", {"sidecar_host.sav": synth.sidecar_host(),
+                             synth.sidecar_data_name(): synth.sidecar_data()}, "Carol")):
+            only(files)
+            name = kind + "_host.sav"
+            w = open_input_window(host, name)
+            check(f"{kind} asks", not w["list"] and w["fields"] == 1 and w["buttons"] == ["Continue", "CANCEL"],
+                  f"file list {w['list']}, text fields {w['fields']}, buttons {w['buttons']}")
+            stale = [t for t in w["texts"] if "optional" in t.lower() or "leave blank" in t.lower()
+                     or "copy the other" in t.lower()]
+            check(f"{kind} texts", not stale, f"texts that do not apply: {stale}")
+            top, shown = after_click(host, "Continue")
+            check(f"{kind} empty name", top == "SaveUpgradeMessageState"
+                  and any("Enter your own player name" in t for t in shown["texts"]),
+                  f"{top} shows {shown['texts']}")
+            leave(host, "OK", "SaveUpgradeClientState")
+            host.ok({"cmd": "set_text_edit", "nth": w["fields"] - 1, "text": "HostGuy"})
+            top, shown = after_click(host, "Continue")
+            check(f"{kind} goes on", top == "SaveUpgradeSummaryState", f"{top} shows {shown['texts']}")
+            if top == "SaveUpgradeSummaryState":
+                check(f"{kind} summary", any(f"join with the name '{player}'" in t for t in shown["texts"]),
+                      f"{shown['texts']}")
+
+        # 2. An old PvP save, the host plays the aliens: no Skip.
+        only({"pvp_old.sav": pvp_first_format(3)})
+        w = open_input_window(host, "pvp_old.sav")
+        check("alien host skip", w["list"] and "Skip - fresh start" not in w["buttons"],
+              f"file list {w['list']}, buttons {w['buttons']}")
+
+        # 3. The host plays X-COM: Skip asks for the other player's name, then goes on.
+        only({"pvp_old.sav": pvp_first_format(2)})
+        w = open_input_window(host, "pvp_old.sav")
+        check("skip offered", w["list"] and w["fields"] == 2 and "Skip - fresh start" in w["buttons"],
+              f"file list {w['list']}, text fields {w['fields']}, buttons {w['buttons']}")
+        host.ok({"cmd": "set_text_edit", "nth": 1, "text": HOST_NAME})
+        top, shown = after_click(host, "Skip")
+        check("skip without a name", top == "SaveUpgradeMessageState"
+              and any("Enter the other player's name" in t for t in shown["texts"]), f"{top} shows {shown['texts']}")
+        leave(host, "Cancel" if "Cancel" in shown["buttons"] else "OK", "SaveUpgradeClientState")
+        host.ok({"cmd": "set_text_edit", "nth": 0, "text": CLIENT_NAME})
+        top, shown = after_click(host, "Skip")
+        check("skip warns", top == "SaveUpgradeMessageState" and "Continue anyway" in shown["buttons"],
+              f"{top} shows {shown['texts']}, buttons {shown['buttons']}")
+        if "Continue anyway" in shown["buttons"]:
+            top, shown = after_click(host, "Continue anyway", was="SaveUpgradeMessageState")
+            check("skip goes on", top == "SaveUpgradeSummaryState", f"{top} shows {shown['texts']}")
+            check("skip summary", any(f"join with the name '{CLIENT_NAME}'" in t for t in shown["texts"]),
+                  f"{shown['texts']}")
+        done = os.path.exists(os.path.join(folder, "pvp_old_upgraded.sav"))
+        check("skip file", done, f"upgraded file written: {done}")
+        if done:
+            session.resume_campaign(host, client, "pvp_old_upgraded.sav", port="47951",
+                                    host_name=HOST_NAME, client_name=CLIENT_NAME)
+            bases = client.ok({"cmd": "get_soldiers"})["bases"]
+            check("skip rejoin", [b["name"] for b in bases] == ["XcomBase"],
+                  f"the other player is in the campaign and holds its world: {[b['name'] for b in bases]}")
+    finally:
+        shutdown_clients(host, client)
+    assert not fails, f"upgrade window rows failed: {fails}"
+
+
 def main():
+    test_windows()
     host_text, client_text, solo_text = generate_fixtures()
     print("derived legacy DUAL pair + a solo save from a real campaign save")
     test_gate(host_text)

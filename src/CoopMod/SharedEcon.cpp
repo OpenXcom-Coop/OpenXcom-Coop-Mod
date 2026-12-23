@@ -20,6 +20,7 @@
 
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopSharedStart.h"
 #include "CoopSide.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
@@ -451,6 +452,16 @@ int forcedSellAvailable(Base* base, const RuleItem* rule, bool critical)
 	return qty;
 }
 
+// Does the sell screen list the goods aboard craft and in transit too? The same question as SellState::delayedInit:
+// the forced screen always does, every other one while those goods alone are over the limit. A debriefing's sell page
+// lists what the battle recovered.
+bool sellListsAllGoods(const Json::Value& payload, Base* base)
+{
+	if (payload.get("origin", "").asString() == "forced") return true;
+	return Options::storageLimitsEnforced && !payload.get("debrief", false).asBool()
+		&& !payload.get("capToStores", false).asBool() && base->storesOverfullCritical();
+}
+
 // SellState::btnOkClick's own removal of one sold item (:739-946, ported verbatim): the base stock, then
 // each base craft's item container and then its weapons / vehicles (the launcher / clip remainders go to the stores),
 // then the transfers in list order (an item transfer shrinks or goes; a transfer craft is cleaned like a base craft).
@@ -688,6 +699,19 @@ bool baseHasCraft(Base* base, int id, const std::string& type)
 	return false;
 }
 
+// Applies a {item: delta} map (storesChange) to the stores of @a base.
+void applyStoresChange(const Mod* mod, Base* base, const Json::Value& stores)
+{
+	for (const std::string& k : stores.getMemberNames())
+	{
+		const RuleItem* rule = mod->getItem(k, false);
+		if (!rule) continue;
+		const int delta = stores[k].asInt();
+		if (delta > 0) base->getStorageItems()->addItem(rule, delta);
+		else if (delta < 0) base->getStorageItems()->removeItem(rule, -delta);
+	}
+}
+
 // Find a soldier at @a base by its vanilla unique id (Soldier::getId(), stable
 // across the shared world lineage - the same identity sack/sell match on).
 Soldier* findSoldier(Base* base, int id)
@@ -696,6 +720,15 @@ Soldier* findSoldier(Base* base, int id)
 	for (auto* s : *base->getSoldiers())
 		if (s->getId() == id) return s;
 	return nullptr;
+}
+
+// True when @a base already holds the soldier, there or in transit.
+bool baseHasSoldier(Base* base, int id)
+{
+	if (findSoldier(base, id)) return true;
+	for (auto* t : *base->getTransfers())
+		if (t->getSoldier() && t->getSoldier()->getId() == id) return true;
+	return false;
 }
 
 // a research project / a production is keyed by its ruleset NAME, which
@@ -727,6 +760,62 @@ Production* findProduction(Base* base, const std::string& name)
 // and replica, so the host serializes the hired soldier into shared_apply
 // (see serializeSoldier above).
 
+// Does the Purchase screen offer this row? PurchaseState's constructor filters, asked on the host. The research is the
+// buyer's: in a Separate campaign the command's funds context names that player.
+bool purchaseOffered(SavedGame* save, Mod* mod, Base* base, int type, const std::string& ruleName)
+{
+	const RuleBaseFacilityFunctions provided = base->getProvidedBaseFunc({});
+	auto common = [&](const auto* rule)
+	{
+		if (rule->getBuyCost() == 0 || !save->isResearched(rule->getRequirements())
+			|| (~provided & rule->getRequiresBuyBaseFunc()).any())
+			return false;
+		if (!rule->getRequiresBuyCountry().empty())
+			for (const auto* country : *save->getCountries())
+				if (country->getPact() && country->getRules()->getType() == rule->getRequiresBuyCountry())
+					return false;
+		return true;
+	};
+	switch (type)
+	{
+	case TRANSFER_ITEM:
+	{
+		const RuleItem* rule = mod->getItem(ruleName, false);
+		return rule && common(rule) && save->isResearched(rule->getBuyRequirements());
+	}
+	case TRANSFER_CRAFT:
+	{
+		const RuleCraft* rule = mod->getCraft(ruleName, false);
+		return rule && common(rule);
+	}
+	case TRANSFER_SOLDIER:
+	{
+		const RuleSoldier* rule = mod->getSoldier(ruleName, false);
+		return rule && common(rule);
+	}
+	case TRANSFER_SCIENTIST:
+		return (!mod->getHireScientistsUnlockResearch() || save->isResearched(mod->getHireScientistsUnlockResearch(), true))
+			&& (~provided & mod->getHireScientistsRequiresBaseFunc()).none();
+	case TRANSFER_ENGINEER:
+		return (!mod->getHireEngineersUnlockResearch() || save->isResearched(mod->getHireEngineersUnlockResearch(), true))
+			&& (~provided & mod->getHireEngineersRequiresBaseFunc()).none();
+	default:
+		return false;
+	}
+}
+
+// True when the list names one of its entries twice. A screen sends each soldier and each craft once.
+bool namesTwice(const Json::Value& rows)
+{
+	if (!rows.isArray()) return false;
+	std::set<std::string> seen;
+	for (const auto& row : rows)
+		if (!seen.insert(row.isObject()
+			? row.get("type", "").asString() + "#" + std::to_string(row.get("id", -1).asInt())
+			: std::to_string(row.asInt())).second) return true;
+	return false;
+}
+
 bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                  int64_t& cost, std::string& failReason)
 {
@@ -740,16 +829,25 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 
 	int64_t total = 0;
 	double storeAdd = 0.0;
-	int quartersAdd = 0;
-	int hangarsAdd = 0;
-	std::map<int, int> prisonAdd;
+	int64_t quartersAdd = 0;
+	int64_t hangarsAdd = 0;
+	std::map<int, int64_t> prisonAdd;
+	std::map<std::string, int64_t> limited; // pieces of each rule with a monthly limit, over all rows
+	const auto& limitLog = save->getMonthlyPurchaseLimitLog();
+	auto withinMonthlyLimit = [&](const auto* r, int qty)
+	{
+		if (r->getMonthlyBuyLimit() <= 0) return true;
+		const auto bought = limitLog.find(r->getType());
+		return (limited[r->getType()] += qty) + (bought == limitLog.end() ? 0 : bought->second) <= r->getMonthlyBuyLimit();
+	};
 
 	for (const auto& it : items)
 	{
 		int type = it.get("type", -1).asInt();
 		std::string rule = it.get("rule", "").asString();
 		int qty = it.get("qty", 0).asInt();
-		if (qty <= 0) continue;
+		if (qty < 0) { failReason = "bad amount"; return false; }
+		if (qty == 0) continue;
 		switch (type)
 		{
 		case TRANSFER_ITEM:
@@ -757,6 +855,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
 			total += (int64_t)qty * r->getBuyCostAdjusted(base, save);
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			storeAdd += (double)qty * r->getSize();
 			if (r->isAlien()) prisonAdd[r->getPrisonType()] += qty;
 			break;
@@ -773,6 +872,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 		{
 			RuleCraft* r = mod->getCraft(rule, false);
 			if (!r) { failReason = "unknown craft: " + rule; return false; }
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			total += (int64_t)qty * r->getBuyCost();
 			hangarsAdd += qty;
 			break;
@@ -785,6 +885,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			// reconstruct rather than re-roll.
 			RuleSoldier* r = mod->getSoldier(rule, false);
 			if (!r) { failReason = "unknown soldier: " + rule; return false; }
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			total += (int64_t)qty * r->getBuyCost();
 			quartersAdd += qty; // a hired soldier occupies living quarters
 			break;
@@ -793,6 +894,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			failReason = "unknown transfer type";
 			return false;
 		}
+		if (!purchaseOffered(save, mod, base, type, rule)) { failReason = "STR_COOP_NOT_FOR_SALE"; return false; }
 	}
 
 	// Funds checked first so an insufficient-funds rejection is unambiguous.
@@ -803,9 +905,10 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 	// full - storesOverfull(0.0) is true whenever the base is at/over capacity.
 	if (storeAdd > 0.0 && base->storesOverfull(storeAdd))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
-	if (quartersAdd > base->getAvailableQuarters() - base->getUsedQuarters())
+	// The same for living space and hangars: a base that is over either limit can still buy goods.
+	if (quartersAdd > 0 && quartersAdd > base->getAvailableQuarters() - base->getUsedQuarters())
 		{ failReason = "STR_NOT_ENOUGH_LIVING_SPACE"; return false; }
-	if (hangarsAdd > base->getAvailableHangars() - base->getUsedHangars())
+	if (hangarsAdd > 0 && hangarsAdd > base->getAvailableHangars() - base->getUsedHangars())
 		{ failReason = "STR_NO_FREE_HANGARS_FOR_PURCHASE"; return false; }
 	for (const auto& kv : prisonAdd)
 		if (kv.second > base->getAvailableContainment(kv.first) - base->getUsedContainment(kv.first))
@@ -985,12 +1088,14 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 	// screen lists - the crafts' and in-transit items too, as vanilla.
 	const bool forced = payload.get("origin", "").asString() == "forced";
 	if (forced && storageSolved(base)) { failReason = "coop_forced_resolved"; return false; }
-	const bool critical = forced && base->storesOverfullCritical();
+	const bool allGoods = sellListsAllGoods(payload, base);
+	const bool critical = allGoods && base->storesOverfullCritical();
 	SavedGame* save = game->getSavedGame();
 	Mod* mod = game->getMod();
 	if (!save || !mod) { failReason = "no world"; return false; }
 
 	int64_t credit = 0;
+	std::map<const RuleItem*, int64_t> selling; // the pieces of each item, over all rows
 
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
@@ -998,15 +1103,17 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 		{
 			std::string rule = it.get("rule", "").asString();
 			int qty = it.get("qty", 0).asInt();
-			if (qty <= 0) continue;
+			if (qty < 0) { failReason = "bad amount"; return false; }
+			if (qty == 0) continue;
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
 			if (payload.get("capToStores", false).asBool()) qty = std::min(qty, base->getStorageItems()->getItem(r)); // sell what is left
-			if ((forced ? forcedSellAvailable(base, r, critical) : base->getStorageItems()->getItem(r)) < qty)
+			if ((allGoods ? forcedSellAvailable(base, r, critical) : base->getStorageItems()->getItem(r)) < (selling[r] += qty))
 				{ failReason = "STR_NOT_ENOUGH_ITEMS_TO_SELL"; return false; }
 			credit += (int64_t)qty * r->getSellCostAdjusted(base, save);
 		}
 
+	if (namesTwice(payload["soldiers"]) || namesTwice(payload["crafts"])) { failReason = "listed twice"; return false; }
 	const Json::Value& soldiers = payload["soldiers"];
 	if (soldiers.isArray())
 		for (const auto& sid : soldiers)
@@ -1029,6 +1136,7 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 
 	int sci = payload.get("scientists", 0).asInt();
 	int eng = payload.get("engineers", 0).asInt();
+	if (sci < 0 || eng < 0) { failReason = "bad amount"; return false; }
 	if (sci > base->getAvailableScientists()) { failReason = "not enough scientists"; return false; }
 	if (eng > base->getAvailableEngineers()) { failReason = "not enough engineers"; return false; }
 
@@ -1050,15 +1158,17 @@ void sellApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 				payload["items"][i]["qty"] = std::min(payload["items"][i].get("qty", 0).asInt(), base->getStorageItems()->getItem(r));
 	// ORDER (items -> soldiers -> crafts -> scientists -> engineers) is fixed and
 	// identical on host and replica, so both worlds mutate the same way.
-	// a forced storage sale removes in vanilla's order (stock, crafts, transfers).
-	const bool forced = payload.get("origin", "").asString() == "forced";
+	// A sale from a screen that listed all goods removes in vanilla's order (stock, crafts, transfers). The host decides
+	// it before the first row and the replicas follow.
+	if (connectionTCP::getHost()) payload["allGoods"] = sellListsAllGoods(payload, base);
+	const bool allGoods = payload.get("allGoods", false).asBool();
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
 		for (const auto& it : items)
 		{
 			int qty = it.get("qty", 0).asInt();
 			RuleItem* r = mod->getItem(it.get("rule", "").asString(), false);
-			if (r && qty > 0 && forced) forcedSellRemove(base, r, qty);
+			if (r && qty > 0 && allGoods) forcedSellRemove(base, r, qty);
 			else if (r && qty > 0) base->getStorageItems()->removeItem(r, qty);
 		}
 
@@ -1118,16 +1228,18 @@ bool containmentValidate(Game* game, const Json::Value& payload, Base* base, int
 	bool sell = payload.get("sell", false).asBool();
 
 	int64_t credit = 0;
+	std::map<const RuleItem*, int64_t> leaving; // the prisoners of each kind, over all rows
 	const Json::Value& prisoners = payload["prisoners"];
 	if (!prisoners.isArray() || prisoners.empty()) { failReason = "no prisoners"; return false; }
 	for (const auto& p : prisoners)
 	{
 		std::string rule = p.get("rule", "").asString();
 		int qty = p.get("qty", 0).asInt();
-		if (qty <= 0) continue;
+		if (qty < 0) { failReason = "bad amount"; return false; }
+		if (qty == 0) continue;
 		RuleItem* r = mod->getItem(rule, false);
 		if (!r) { failReason = "unknown alien: " + rule; return false; }
-		if (base->getStorageItems()->getItem(r) < qty)
+		if (base->getStorageItems()->getItem(r) < (leaving[r] += qty))
 			{ failReason = "STR_NOT_ENOUGH_PRISONERS"; return false; }
 		if (sell) credit += (int64_t)qty * r->getSellCostAdjusted(base, save);
 	}
@@ -1199,6 +1311,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 	// the vanilla TransferItemsState gate does (any containment of that type
 	// without storage limits; free containment space with them).
 	std::map<int, int> incomingPrisoners;
+	std::map<const RuleItem*, int64_t> leaving; // the pieces of each item, over all rows
 
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
@@ -1206,10 +1319,11 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			std::string rule = it.get("rule", "").asString();
 			int qty = it.get("qty", 0).asInt();
-			if (qty <= 0) continue;
+			if (qty < 0) { failReason = "bad amount"; return false; }
+			if (qty == 0) continue;
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
-			if (fromBase->getStorageItems()->getItem(r) < qty)
+			if (fromBase->getStorageItems()->getItem(r) < (leaving[r] += qty))
 				{ failReason = "STR_NOT_ENOUGH_ITEMS_TO_TRANSFER"; return false; }
 			total += (int64_t)qty * itemCost;
 			storeAddTo += (double)qty * r->getSize();
@@ -1232,6 +1346,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 	// the destination cannot house, the same way the store limit is enforced.
 	int incomingPersonnel = 0;
 
+	if (namesTwice(payload["soldiers"]) || namesTwice(payload["crafts"])) { failReason = "listed twice"; return false; }
 	const Json::Value& soldiers = payload["soldiers"];
 	if (soldiers.isArray())
 		for (const auto& sid : soldiers)
@@ -1252,7 +1367,14 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			Craft* c = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!c) { failReason = "craft not transferable"; return false; }
-			total += craftCost;
+			// A craft in the air only changes its home base and pays no distance price, as on the Transfer screen
+			// (TransferItemsState). It must have the fuel to reach that base.
+			if (c->getStatus() != "STR_OUT")
+				total += craftCost;
+			else if (!Options::canTransferCraftsWhileAirborne)
+				{ failReason = "craft not transferable"; return false; }
+			else if (c->getFuel() < c->getFuelLimit(toBase))
+				{ failReason = "STR_NOT_ENOUGH_FUEL_TO_REACH_TARGET"; return false; }
 			incomingCrafts++;
 			// the crew rides along (see transferApply) and must be housed too
 			for (auto* s : *fromBase->getSoldiers())
@@ -1261,6 +1383,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	int sci = payload.get("scientists", 0).asInt();
 	int eng = payload.get("engineers", 0).asInt();
+	if (sci < 0 || eng < 0) { failReason = "bad amount"; return false; }
 	if (sci > fromBase->getAvailableScientists()) { failReason = "not enough scientists"; return false; }
 	if (eng > fromBase->getAvailableEngineers()) { failReason = "not enough engineers"; return false; }
 	total += (int64_t)sci * sciCost;
@@ -1279,7 +1402,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
 
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
-	if (Options::storageLimitsEnforced && toBase->storesOverfull(storeAddTo))
+	if (Options::storageLimitsEnforced && storeAddTo > 0.0 && toBase->storesOverfull(storeAddTo))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
 	if (incomingCrafts > 0
 		&& toBase->getAvailableHangars() - toBase->getUsedHangars() < incomingCrafts)
@@ -1346,13 +1469,22 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 			}
 		}
 
-	const Json::Value& crafts = payload["crafts"];
+	Json::Value& crafts = payload["crafts"];
 	if (crafts.isArray())
-		for (const auto& jc : crafts)
+		for (Json::Value& jc : crafts)
 		{
 			Craft* craft = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!craft) continue;
-			// Move the craft's assigned soldiers with it (non-airborne path).
+			// A craft in the air keeps flying, only its home base changes (TransferItemsState::completeTransfer). The host
+			// decides from its own craft what follows: a replica's fuel and destination lag behind.
+			if (connectionTCP::getHost())
+			{
+				jc["flying"] = craft->getStatus() == "STR_OUT";
+				jc["lowFuel"] = craft->getFuel() <= craft->getFuelLimit(toBase);
+				jc["returning"] = craft->getDestination() == (Target*)craft->getBase();
+			}
+			const bool flying = jc.get("flying", false).asBool();
+			// Move the craft's assigned soldiers with it.
 			for (auto it = fromBase->getSoldiers()->begin(); it != fromBase->getSoldiers()->end();)
 			{
 				Soldier* s = *it;
@@ -1361,15 +1493,32 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 					s->setPsiTraining(false);
 					if (s->isInTraining()) s->setReturnToTrainingWhenHealed(true);
 					s->setTraining(false);
-					Transfer* t = new Transfer(time);
-					t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
-					t->setSoldier(s);
-					toBase->getTransfers()->push_back(t);
+					if (flying)
+						toBase->getSoldiers()->push_back(s);
+					else
+					{
+						Transfer* t = new Transfer(time);
+						t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
+						t->setSoldier(s);
+						toBase->getTransfers()->push_back(t);
+					}
 					it = fromBase->getSoldiers()->erase(it);
 				}
 				else ++it;
 			}
 			fromBase->removeCraft(craft, false);
+			if (flying)
+			{
+				const bool lowFuel = jc.get("lowFuel", false).asBool();
+				toBase->getCrafts()->push_back(craft);
+				craft->setBase(toBase, false);
+				if (lowFuel || jc.get("returning", false).asBool())
+				{
+					craft->setLowFuel(lowFuel);
+					craft->returnToBase();
+				}
+				continue;
+			}
 			Transfer* t = new Transfer(time);
 			t->setOwnerPlayerName(transferOwner);
 			t->setCraft(craft);
@@ -2221,8 +2370,8 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // soldier to the other player must be host-authoritative in SHARED (the SEPARATE
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
-// stays in the one shared roster. Separate: only the soldier's own player gives it away, at any base. The new owner is
-// a player of the campaign, and never the opponent of a PvP campaign.
+// stays in the one shared roster. Only the soldier's own player gives it away, at any base. The new owner is a player
+// of the campaign, and never the opponent of a PvP campaign.
 bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
@@ -2234,7 +2383,7 @@ bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int
 	for (auto* s : *base->getSoldiers())
 		if (s->getId() == id)
 		{
-			if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+			if (s->getOwnerPlayerId() != seat) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 			cost = 0;
 			return true;
 		}
@@ -4136,6 +4285,8 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 // damageFacilities() is RNG-driven (WeightedOptions::choose), so a replica cannot re-roll
 // it; the host sends the resulting layout as an ABSOLUTE end-state and the replica adopts
 // it verbatim (same idiom as the equip commands).
+// The other fields say what went with the facilities (baseLossesApply); a missing one changes nothing.
+void baseLossesApply(Game* game, const Json::Value& payload, Base* base);
 void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -4143,6 +4294,9 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 	Mod* mod = game->getMod();
 	SavedGame* save = game->getSavedGame();
 	if (!mod || !save) return;
+
+	// What the lost facilities took along, before the layout changes.
+	baseLossesApply(game, payload, base);
 
 	// Adopt the host's post-damage facility layout wholesale.
 	auto* facs = base->getFacilities();
@@ -4157,8 +4311,16 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 		f->setX(jf[i].get("x", 0).asInt());
 		f->setY(jf[i].get("y", 0).asInt());
 		f->setBuildTime(jf[i].get("buildTime", 0).asInt());
+		f->setAmmo(jf[i].get("ammo", 0).asInt());
+		f->setDisabled(jf[i].get("disabled", false).asBool());
+		f->setIfHadPreviousFacility(jf[i].get("hadPreviousFacility", false).asBool());
 		facs->push_back(f);
 	}
+	auto* destroyed = base->getDestroyedFacilitiesCache(); // the window's list
+	destroyed->clear();
+	for (const auto& type : payload["destroyed"].getMemberNames())
+		if (const RuleBaseFacility* rule = mod->getBaseFacility(type, false))
+			(*destroyed)[rule] = payload["destroyed"][type].asInt();
 	save->stopHuntingXcomCrafts(base);
 	base->cleanupDefenses(true);
 
@@ -4182,6 +4344,16 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // RNG::percent(chanceToDetectAlienBaseEachMonth) and pick its own base, so host and client
 // could disagree about which base (if any) was found. The host now rolls alone and names
 // the winner here.
+// A replica's copy of the alien base a payload names. Alien base ids are counted per marker name, so the marker name is
+// matched too. A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
+// campaign on one world, the position snapshot) while its display id was still 0.
+AlienBase* findAlienBase(SavedGame* save, int id, const std::string& marker, int coopId)
+{
+	for (auto* ab : *save->getAlienBases())
+		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId)) return ab;
+	return nullptr;
+}
+
 void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -4189,20 +4361,7 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	GeoscapeState* gs = findGeoState(game);
 	if (!save || !gs) return;
 	const int id = payload.get("alienBaseId", -1).asInt();
-	// alien base ids are counted per marker name, so the marker name is matched too
-	const std::string marker = payload.get("type", "").asString();
-	AlienBase* found = nullptr;
-	for (auto* ab : *save->getAlienBases())
-	{
-		// A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
-		// campaign on one world, the position snapshot) while its display id was still 0.
-		const int coopId = payload.get("coopId", 0).asInt();
-		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId))
-		{
-			found = ab;
-			break;
-		}
-	}
+	AlienBase* found = findAlienBase(save, id, payload.get("type", "").asString(), payload.get("coopId", 0).asInt());
 	if (!found)
 	{
 		const std::string deploymentName = payload.get("deployment", "").asString();
@@ -4224,6 +4383,31 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	found->setDiscovered(true);
 	if (SeparateEcon::showsHostNotices(game))
 		gs->popup(new AlienBaseState(found, gs));
+}
+
+// alien_bases payload: { changed: [{id, type, coopId, deployment, race, startMonth}], gone: [{id, type, coopId}] }, id and
+// type as they were before the change. A base this machine does not know yet arrives whole with alien_base_found or a world
+// stream. A gone base waits for flushGoneAlienBases, because a window may still hold it.
+std::vector<Json::Value> g_goneAlienBases; // replica: entries of "gone" waiting for the geoscape
+
+AlienBase* alienBaseOf(SavedGame* save, const Json::Value& entry)
+{
+	return findAlienBase(save, entry.get("id", -1).asInt(), entry.get("type", "").asString(), entry.get("coopId", 0).asInt());
+}
+
+void alienBasesApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+{
+	if (connectionTCP::getHost() || !game->getSavedGame()) return; // the host's own step did it
+	for (const auto& entry : payload["changed"])
+		if (AlienBase* ab = alienBaseOf(game->getSavedGame(), entry))
+		{
+			if (AlienDeployment* deployment = game->getMod()->getDeployment(entry.get("deployment", "").asString(), false))
+				ab->setDeployment(deployment);
+			ab->setAlienRace(entry.get("race", ab->getAlienRace()).asString());
+			ab->setStartMonth(entry.get("startMonth", ab->getStartMonth()).asInt());
+		}
+	for (const auto& entry : payload["gone"]) g_goneAlienBases.push_back(entry);
+	Log(LOG_INFO) << "[SHARED] alien_bases: " << payload["changed"].size() << " changed, " << payload["gone"].size() << " gone";
 }
 
 // ---- generic informational-alert replication --------------------------------
@@ -4520,7 +4704,7 @@ void geoEventApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*
 			for (auto* c : *b->getCrafts())
 				if (craftKey(c) == craftKey(ci["craft"].asString(), ci["id"].asInt())) setItems(c->getItems(), ci["items"]);
 
-	// 4) score, region activity, id counters (stepped with getId, as prod_done keeps craft ids in step)
+	// 4) score, region activity, id counters (stepped with getId, as prod_fx keeps craft ids in step)
 	if (payload.isMember("score") && !save->getResearchScores().empty())
 		save->getResearchScores().back() = payload["score"].asInt();
 	const Json::Value& regions = payload["regions"];
@@ -4653,6 +4837,7 @@ void worldExtrasApply(Game* game, Json::Value& payload, Base* base, int seat);
 // transfers: [ {item, qty, hours, owner} ] }; baseId = the researching base.
 // The host's handlePrimaryResearchSideEffects results for one base's completed
 // topics (hostResearchSideEffects), sent after that base's research_done results.
+// Without a base and transfers: the projects a finished topic ruled out (hostProjectsRemoved).
 void researchEffectsApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // host already applied in time1Day
@@ -4802,6 +4987,39 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 	}
 }
 
+// arc_research payload: { topics: [name], owner, date: [y, m, d] } (baseId = the base the host filed them for). The host rolled
+// which topics the arcs grant; the replica files them as the host did, so private research credits the same player and
+// shared research both. The article opens for the owner of the pass, or for both players when the research is shared.
+void arcResearchApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (connectionTCP::getHost() || !base) return; // the host's own pass did it
+	SavedGame* save = game->getSavedGame();
+	Mod* mod = game->getMod();
+	const std::string owner = payload.get("owner", "").asString();
+	const bool showArticles = (owner.empty() || !save->usesSeparatePrivateResearch()
+		|| owner == connectionTCP::seatName(connectionTCP::localSeat())) && SeparateEcon::showsHostNotices(game);
+	const size_t diary = save->getResearchDiary().size();
+	std::vector<std::string> articles;
+	for (const auto& name : payload["topics"])
+	{
+		const RuleResearch* topic = mod->getResearch(name.asString(), false);
+		if (!topic) continue;
+		save->addFinishedResearch(topic, mod, base, false); // no score: the monthly report carries the ended month's
+		if (topic->getLookup()) save->addFinishedResearch(topic->getLookup(), mod, base, false);
+		articles.push_back(!topic->getLookup() ? topic->getName() : topic->getLookup()->getName());
+	}
+	const Json::Value& date = payload["date"]; // this machine's clock can be behind the host's month
+	if (date.isArray() && date.size() == 3)
+		for (size_t i = diary; i < save->getResearchDiary().size(); ++i)
+		{
+			ResearchDiaryEntry* e = save->getResearchDiary()[i];
+			e->year = date[0u].asUInt(); e->month = date[1u].asUInt(); e->day = date[2u].asUInt();
+		}
+	if (showArticles)
+		for (const auto& article : articles) Ufopaedia::openArticle(game, article);
+	Log(LOG_INFO) << "[SHARED] arc_research: " << articles.size() << " topic(s) at base " << baseIndex(game, base);
+}
+
 // fac_done payload: { x, y, type }.
 void facDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
@@ -4824,154 +5042,16 @@ void facDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 }
 
-// prod_done payload: { manufacture, units, progress, sell, craftIds, made?, final }.
-// units = what the host's step made this hour; final = the batch is done (an
-// older host sends only the finished batch, so a missing flag means done).
-// made = [[item, count], ...], what this step of a manufacture with random
-// outputs put into the stores or on the way (an older host sends none).
+// prod_done payload: { manufacture, progress, random? }. The batch is done. Every unit already reached this replica by
+// prod_fx in the hour the host made it.
 void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return;
 	if (!base) return;
-	SavedGame* save = game->getSavedGame();
-	Mod* mod = game->getMod();
-	if (!save || !mod) return;
+	if (!game->getSavedGame() || !game->getMod()) return;
 
 	const std::string mName = payload.get("manufacture", "").asString();
-	int units = payload.get("units", 0).asInt();
-	const bool batchDone = payload.get("final", true).asBool();
-	// The host Production's SELL flag. When set, Production::step() credited
-	// funds and added NOTHING to stores for the produced items; the authoritative
-	// funds ride this shared_apply as usual, so the replica must skip the storage add
-	// or its item count drifts ABOVE the host. The sell branch lives inside the
-	// NON-craft arm of Production::step(), so a produced CRAFT is never sold - the
-	// craft materialization below stays unconditional.
-	bool sell = payload.get("sell", false).asBool();
-	RuleManufacture* rule = mod->getManufacture(mName, false);
-	if (!rule) return;
-
-	// SHARED: every unit, sold or made, already reached this replica by prod_fx in the hour the host made it;
-	// prod_done only removes the production and shows the window. Separate: prod_done carries the units.
-	if (save->isSeparateSingleWorld())
-	{
-		// Materialize the output (items + crafts) where the host's
-		// Production::step() put it: the stores and the hangar, or a transfer when
-		// the manufacture ships its output (transferTimes: items first, crafts
-		// third). The host rolls random outputs: `made` lists every item this step
-		// made, whatever the sell flag says (sold ones are not in it). Spawned
-		// persons are rebuilt below.
-		const std::vector<int>& shipHours = rule->getTransferTimes();
-		const int itemHours = std::max(0, shipHours.empty() ? 0 : shipHours.front());
-		const int craftHours = std::max(0, shipHours.size() < 3 ? 0 : shipHours.at(2));
-		auto deliver = [&](const RuleItem* item, int qty)
-		{
-			if (itemHours > 0)
-			{
-				Transfer* t = new Transfer(itemHours);
-				t->setItems(item, qty);
-				base->getTransfers()->push_back(t);
-			}
-			else
-				base->getStorageItems()->addItem(item, qty);
-		};
-		if (payload["made"].isArray())
-		{
-			for (const auto& it : payload["made"])
-				if (it.isArray() && it.size() == 2)
-					if (const RuleItem* item = mod->getItem(it[0].asString(), false))
-						deliver(item, it[1].asInt());
-		}
-		else if (!sell)
-		{
-			for (int u = 0; u < units; ++u)
-				for (const auto& it : rule->getProducedItems())
-					deliver(it.first, it.second);
-		}
-		if (const RuleCraft* craftRule = rule->getProducedCraft())
-		{
-			const std::string& craftType = craftRule->getType();
-			auto build = [&](int craftId)
-			{
-				Craft* craft = new Craft(const_cast<RuleCraft*>(craftRule), base, craftId);
-				craft->initFixedWeapons(mod);
-				craft->checkup();
-				if (craftHours > 0)
-				{
-					Transfer* t = new Transfer(craftHours);
-					t->setCraft(craft);
-					base->getTransfers()->push_back(t);
-				}
-				else
-				{
-					base->getCrafts()->push_back(craft);
-				}
-			};
-			const Json::Value& craftIds = payload["craftIds"];
-			if (craftIds.isArray())
-			{
-				// The host's ids, never this machine's counter. A craft the replica
-				// already holds (it arrived in a world stream after the host built
-				// it) is not built twice.
-				for (const auto& jid : craftIds)
-				{
-					const int craftId = jid.asInt();
-					adoptCraftId(save, craftType, craftId);
-					if (!baseHasCraft(base, craftId, craftType))
-						build(craftId);
-				}
-			}
-			else
-			{
-				// Older host: no ids travel, mint in counter lock-step as before.
-				for (int c = 0; c < units; ++c)
-					build(save->getId(craftType));
-			}
-		}
-
-		// Spawned persons (spawnedPersonType) travel as on the host: one transfer
-		// per unit with the rule's personnel transfer time. A scientist or engineer
-		// is a count; a soldier is the host's own (id, name, stats, owner), never one
-		// this machine rolls. A soldier the replica already holds (a world stream
-		// after the host spawned it) is not added twice.
-		const std::string& person = rule->getSpawnedPersonType();
-		if (!person.empty())
-		{
-			const int personHours = std::max(1, shipHours.size() < 2 ? 24 : shipHours.at(1));
-			if (person == "STR_SCIENTIST" || person == "STR_ENGINEER")
-			{
-				for (int u = 0; u < units; ++u)
-				{
-					Transfer* t = new Transfer(personHours);
-					if (person == "STR_SCIENTIST") t->setScientists(1);
-					else t->setEngineers(1);
-					base->getTransfers()->push_back(t);
-				}
-			}
-			else
-			{
-				auto held = [&](int id)
-				{
-					if (findSoldier(base, id)) return true;
-					for (auto* t : *base->getTransfers())
-						if (t->getType() == TRANSFER_SOLDIER && t->getSoldier()
-							&& t->getSoldier()->getId() == id) return true;
-					return false;
-				};
-				for (const auto& yaml : payload["soldiers"])
-				{
-					Soldier* s = deserializeSoldier(game, yaml.asString());
-					if (!s) continue;
-					if (held(s->getId())) { delete s; continue; }
-					Transfer* t = new Transfer(personHours);
-					t->setSoldier(s);
-					base->getTransfers()->push_back(t);
-				}
-			}
-		}
-	}
-
-	// A unit inside the batch: the Production keeps running on both machines.
-	if (!batchDone) return;
+	if (!game->getMod()->getManufacture(mName, false)) return;
 
 	// Remove the matching Production (returns its engineers to the base pool) and
 	// mirror the completion popup.
@@ -4997,8 +5077,8 @@ void prodDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	}
 }
 
-// prod_fx payload: { manufacture, transfers: [yaml], crafts: [yaml], craftsRemoved: [{type, id}], stores?, engineers?, assigned?,
-// ids: {counter: value}, score? }. host-origin after each Production::step that changed its
+// prod_fx payload: { manufacture, transfers: [yaml], crafts: [yaml], craftsRemoved: [{type, id}], stores?: {item: delta},
+// engineers?, assigned?, ids: {counter: value}, score? }. host-origin after each Production::step that changed its
 // base - the replica adopts the host's result (new transfers / crafts are the host's own YAML: soldier, craft, names, ids, owner);
 // it never rolls. Funds ride the shared_apply. prod_done then only removes the production and shows the window.
 void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -5012,7 +5092,12 @@ void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	{
 		YAML::YamlRootNodeReader reader(YAML::YamlString{ y.asString() }, "prod_fx transfer");
 		auto* t = new Transfer(0);
-		if (t->load(reader["n"], base, mod, save)) base->getTransfers()->push_back(t); // false: load already deleted it
+		if (!t->load(reader["n"], base, mod, save)) continue; // load already deleted it
+		// A world stream after the host's step can have brought the soldier or the craft already.
+		const Soldier* s = t->getSoldier();
+		const Craft* c = t->getCraft();
+		if ((s && baseHasSoldier(base, s->getId())) || (c && baseHasCraft(base, c->getId(), c->getRules()->getType()))) delete t;
+		else base->getTransfers()->push_back(t);
 	}
 	for (const auto& y : payload["crafts"])
 	{
@@ -5021,16 +5106,18 @@ void prodFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		if (!cr) continue;
 		auto* c = new Craft(cr, base);
 		c->load(reader["n"], mod->getScriptGlobal(), mod, save);
-		base->getCrafts()->push_back(c);
+		if (baseHasCraft(base, c->getId(), cr->getType())) delete c;
+		else base->getCrafts()->push_back(c);
 	}
 	for (const auto& k : payload["craftsRemoved"])
-		if (Craft* c = findCraft(base, k.get("id", -1).asInt(), k.get("type", "").asString())) { base->removeCraft(c, true); delete c; }
-	if (payload.isMember("stores"))
-	{
-		base->getStorageItems()->clear();
-		for (const auto& k : payload["stores"].getMemberNames())
-			if (RuleItem* ri = mod->getItem(k, false)) base->getStorageItems()->addItem(ri, payload["stores"][k].asInt());
-	}
+		if (Craft* c = findCraft(base, k.get("id", -1).asInt(), k.get("type", "").asString()))
+		{
+			for (auto* s : *base->getSoldiers())
+				if (s->getCraft() == c) s->setCraft(0);
+			base->removeCraft(c, false); // what it carried comes back with the host's stores
+			delete c;
+		}
+	applyStoresChange(mod, base, payload["stores"]);
 	if (payload.isMember("engineers")) base->setEngineers(payload["engineers"].asInt());
 	if (payload.isMember("assigned"))
 		if (Production* p = findProduction(base, payload.get("manufacture", "").asString()))
@@ -5101,15 +5188,7 @@ void baseUpkeepApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's step wrote these
 	if (!game || !base || !game->getMod()) return;
-	const Json::Value& stores = payload["stores"];
-	for (const std::string& k : stores.getMemberNames())
-	{
-		RuleItem* rule = game->getMod()->getItem(k, false);
-		if (!rule) continue;
-		const int delta = stores[k].asInt();
-		if (delta > 0) base->getStorageItems()->addItem(rule, delta);
-		else if (delta < 0) base->getStorageItems()->removeItem(rule, -delta);
-	}
+	applyStoresChange(game->getMod(), base, payload["stores"]);
 }
 
 // the soldier_fx stats, named as the soldier_training_probe names them (UnitStats::fieldLoop order).
@@ -5141,9 +5220,8 @@ Json::Value soldierFxRecord(Soldier* s)
 	return r;
 }
 
-// day_tick payload: { productions:[{item,spent}],
 // day_tick payload: { soldiers:[soldierStepJson], productions:[{item,spent}],
-// research:[{project,spent}] }. The replica's timeXxx handlers are
+// research:[{project,spent}], facilities:[{x,y,days}] }. The replica's timeXxx handlers are
 // frozen, so production _timeSpent and research _spent never advance locally;
 // the host broadcasts the day's progress so the "days left" / "Progress" columns
 // render current on replicas. Display-only (completion is host-driven).
@@ -5191,6 +5269,10 @@ void dayTickApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 			ResearchProject* rp = findResearchProject(base, rr.get("project", "").asString());
 			if (rp) rp->setSpent(rr.get("spent", rp->getSpent()).asInt());
 		}
+	for (const auto& jf : payload["facilities"]) // under construction: the days left (fac_done finishes one)
+		for (auto* fac : *base->getFacilities())
+			if (fac->getX() == jf.get("x", -1).asInt() && fac->getY() == jf.get("y", -1).asInt())
+				fac->setBuildTime(jf.get("days", fac->getBuildTime()).asInt());
 }
 
 // soldier_fx payload: { soldiers: [soldierFxRecord] }. host-origin after the host's day / month
@@ -5248,6 +5330,73 @@ void craftLostApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	g_lostCrafts.push_back(std::make_pair(baseIndex(game, base), payload));
 }
 
+// The rest of base_damaged: { craftsRemoved: [{type, id}], productionsRemoved: [name], transfersRemoved: [arrivedTransfer],
+// research: {project: scientists}, productions: {name: engineers}, training: {soldier id: [psi, martial]},
+// scientists?, engineers?, stores? }. Every value is the host's own after the damage, so the order here cannot matter.
+void baseLossesApply(Game* game, const Json::Value& payload, Base* base)
+{
+	for (const auto& c : payload["craftsRemoved"])
+	{
+		const int id = c.get("id", -1).asInt();
+		const std::string type = c.get("type", "").asString();
+		Craft* craft = findCraft(base, id, type);
+		if (!craft) continue;
+		for (auto* s : *base->getSoldiers())
+			if (s->getCraft() == craft) s->setCraft(0);
+		bool inDogfight = false;
+		if (GeoscapeState* gs = findGeoState(game))
+			for (auto* df : gs->getDogfights())
+				if (df->getCraft() == craft) inDogfight = true;
+		if (inDogfight) // its window closes first, then flushLostCrafts removes it
+		{
+			Json::Value lost(Json::objectValue);
+			lost["craftId"] = id;
+			lost["craftType"] = type;
+			g_lostCrafts.push_back(std::make_pair(baseIndex(game, base), lost));
+			continue;
+		}
+		coopCloseMirrorHolders(game, { craft });
+		base->removeCraft(craft, false);
+		delete craft;
+	}
+	for (const auto& name : payload["productionsRemoved"])
+		if (Production* p = findProduction(base, name.asString())) base->removeProduction(p);
+	for (const auto& gone : payload["transfersRemoved"])
+	{
+		auto& transfers = *base->getTransfers();
+		for (auto it = transfers.begin(); it != transfers.end(); ++it)
+			if (arrivedTransfer(*it) == gone)
+			{
+				delete *it;
+				transfers.erase(it);
+				break;
+			}
+	}
+	for (const auto& name : payload["research"].getMemberNames())
+		if (ResearchProject* project = findResearchProject(base, name)) project->setAssigned(payload["research"][name].asInt());
+	for (const auto& name : payload["productions"].getMemberNames())
+		if (Production* p = findProduction(base, name)) p->setAssignedEngineers(payload["productions"][name].asInt());
+	for (auto* s : *base->getSoldiers())
+	{
+		const Json::Value& training = payload["training"][std::to_string(s->getId())];
+		if (!training.isArray() || training.size() != 2) continue;
+		s->setPsiTraining(training[0].asBool());
+		s->setTraining(training[1].asBool());
+	}
+	if (payload.isMember("scientists")) base->setScientists(payload["scientists"].asInt());
+	if (payload.isMember("engineers")) base->setEngineers(payload["engineers"].asInt());
+	if (payload.isMember("stores"))
+	{
+		base->getStorageItems()->clear();
+		for (const auto& type : payload["stores"].getMemberNames())
+			if (RuleItem* item = game->getMod()->getItem(type, false))
+				base->getStorageItems()->addItem(item, payload["stores"][type].asInt());
+	}
+	Log(LOG_INFO) << "[SHARED] base_damaged: base " << baseIndex(game, base) << " lost " << payload["craftsRemoved"].size()
+		<< " craft(s), " << payload["productionsRemoved"].size() << " production(s), " << payload["transfersRemoved"].size()
+		<< " transfer(s)";
+}
+
 // unassign_wounded payload: { ids: [soldier id] } (baseId = the debriefing base).
 // Host-origin at a SHARED or Separate campaign debriefing's OK - mirrors vanilla's host-only wounded loop (replicas only).
 void unassignWoundedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
@@ -5283,7 +5432,7 @@ bool selParseKey(const std::string& key, std::string& screen, char& variant, int
 // What the host's confirm validator would accept for @a row now. Sell (sellValidate's rules): i: =
 // base stock (forced: what the forced screen lists); s: 1 iff that soldier is at the base off its craft; c: 1 iff
 // the craft is there and not out; sci / eng <= available. Unknown or negative -> 0 (erased). Transfer the same
-// (transferValidate's, from the source; c: 1 iff the craft is there), containment i: = stock only (containmentValidate's).
+// (transferValidate's, from the source; c: also a craft in the air that transferValidate takes), containment i: = stock only (containmentValidate's).
 int selClamp(Game* game, const std::string& key, const std::string& row, int amount)
 {
 	std::string screen, extra; char variant = 'n'; int idx = -1;
@@ -5309,14 +5458,20 @@ int selClamp(Game* game, const std::string& key, const std::string& row, int amo
 	if (row.compare(0, 2, "i:") == 0)
 	{
 		const RuleItem* rule = game->getMod()->getItem(row.substr(2), false);
-		return !rule ? 0 : std::min(amount, screen == "sell" && variant == 'f'
+		const bool allGoods = screen == "sell" && (variant == 'f'
+			|| (variant == 'n' && Options::storageLimitsEnforced && base->storesOverfullCritical())); // sellListsAllGoods
+		return !rule ? 0 : std::min(amount, allGoods
 			? forcedSellAvailable(base, rule, base->storesOverfullCritical()) : base->getStorageItems()->getItem(rule));
 	}
 	for (auto* s : *base->getSoldiers())
 		if (row == "s:" + std::to_string(s->getId())) return s->getCraft() == 0 ? 1 : 0;
 	for (auto* c : *base->getCrafts())
 		if (row == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType())
-			return screen == "xfer" || c->getStatus() != "STR_OUT" ? 1 : 0;
+		{
+			if (c->getStatus() != "STR_OUT") return 1;
+			Base* toBase = screen == "xfer" ? resolveBase(game, std::atoi(extra.c_str())) : nullptr;
+			return toBase && Options::canTransferCraftsWhileAirborne && c->getFuel() >= c->getFuelLimit(toBase) ? 1 : 0;
+		}
 	if (row == "sci" || row == "eng") return std::min(amount, row == "sci" ? base->getAvailableScientists() : base->getAvailableEngineers());
 	return 0;
 }
@@ -5621,6 +5776,11 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	const int hostBaseId = base ? baseIndex(game, base) : (pc.baseKey ? -1 : pc.baseId);
 	Json::Value cmdPayload = pc.payload;
 	resolvePayloadBaseRefs(game, cmdPayload);
+	// A purchase's hired soldiers, craft ids and owners are the host's own results: never taken from an order.
+	if (pc.remote && pc.cmd == "buy" && cmdPayload["items"].isArray())
+		for (Json::Value& row : cmdPayload["items"])
+			for (const char* field : { "soldiers", "craftIds", "owner" })
+				if (row.isObject()) row.removeMember(field);
 	// The host already ran a simulation result when it queued it; it runs any other command now.
 	using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
 	const SimValidator* fn = hit->second.validate.target<SimValidator>();
@@ -5653,6 +5813,20 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 			else
 				rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
 			setLastFail("foreign base command rejected");
+			return;
+		}
+	}
+	// A flight order names a base and a craft, and the craft may be at another base (resolveOrderCraft): its own base
+	// decides whose craft it is.
+	if (pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->isSeparateSingleWorld()
+		&& (pc.cmd == "craft_launch" || pc.cmd == "craft_retarget" || pc.cmd == "craft_return"
+			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable"))
+	{
+		const Craft* craft = resolveOrderCraft(game, cmdPayload, base);
+		if (craft && craft->getBase() && !craft->getBase()->isOwnedByPlayer(connectionTCP::seatName(pc.seat)))
+		{
+			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+			setLastFail("foreign craft command rejected");
 			return;
 		}
 	}
@@ -5975,19 +6149,56 @@ bool ScreenRefresh::consume()
 	return true;
 }
 
+// The sentence for a refusal. A reason is an STR_ id with an entry in the language files, or one of the short texts the
+// handlers use (the log and the tests read those).
+static std::string failSentence(Game* game, const std::string& reason)
+{
+	static const std::map<std::string, std::string> sentences = {
+		{ "base not found", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "source base not found", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "bad destination base", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "craft not found", "STR_COOP_REFUSED_CRAFT_GONE" },
+		{ "craft not ready", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft not sellable", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft not transferable", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft out on mission", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "target not found", "STR_COOP_REFUSED_TARGET_GONE" },
+		{ "soldier not found", "STR_COOP_REFUSED_SOLDIER_GONE" },
+		{ "soldier not sellable", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not transferable", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not eligible", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier cannot train", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not owned by player", "STR_COOP_NOT_YOUR_SOLDIER" },
+		{ "not your soldier", "STR_COOP_NOT_YOUR_SOLDIER" },
+		{ "not enough scientists", "STR_NOT_ENOUGH_SCIENTISTS" },
+		{ "not enough engineers", "STR_NOT_ENOUGH_ENGINEERS" },
+		{ "not enough items", "STR_NOT_ENOUGH_ITEMS" },
+		{ "armor not in base stores", "STR_NOT_ENOUGH_ITEMS" },
+		{ "no free training space", "STR_COOP_REFUSED_NO_TRAINING_SPACE" },
+		{ "facility not found", "STR_COOP_REFUSED_FACILITY_GONE" },
+		{ "mind shield not found", "STR_COOP_REFUSED_FACILITY_GONE" },
+		{ "research not running", "STR_COOP_REFUSED_PROJECT_GONE" },
+		{ "production not running", "STR_COOP_REFUSED_PROJECT_GONE" },
+	};
+	// "research not running: <name>" is looked up without the name
+	const auto known = sentences.find(reason.substr(0, reason.find(':')));
+	const std::string id = known == sentences.end() ? reason : known->second;
+	const std::string text = game->getLanguage()->getString(id);
+	// No entry and no sentence of its own: say that the host refused, and keep the reason for a report.
+	if (text == id && (id.compare(0, 4, "STR_") == 0 || std::islower((unsigned char)id[0])))
+		return std::string(game->getLanguage()->getString("STR_COOP_REFUSED_OTHER")) + " (" + reason + ")";
+	return text;
+}
+
 void showFail(Game* game, const std::string& reason)
 {
 	if (!game) return;
 	if (reason == "coop_forced_resolved") return; // no box - the forced screen closes itself
 	if (reason == "coop_sel_dup") return; // a duplicate confirm is a success - no box
-	// The reason is the host validator's own string: an STR_ id where the vanilla
-	// rule already had one (STR_NOT_ENOUGH_MONEY, STR_NOT_ENOUGH_CRAFT_SPACE, ...),
-	// a plain sentence otherwise. Language::getString returns the id unchanged when
-	// it is not a known key, so one lookup covers both.
 	std::string text = "The host rejected your command.";
 	if (!reason.empty() && game->getLanguage())
 	{
-		text = game->getLanguage()->getString(reason);
+		text = failSentence(game, reason);
 	}
 	connectionTCP::sharedFailReason = text;
 	game->pushState(new CoopState(COOP_DLG_SHARED_FAIL));
@@ -6093,6 +6304,7 @@ void init()
 	// Host-authoritative alien-base discovery: a shared-world mutation, so the replica
 	// must NOT roll its own (it used to, and the two could disagree).
 	registerCmd("alien_base_found", &simAccept, &alienBaseFoundApply);
+	registerCmd("alien_bases", &simAccept, &alienBasesApply); // host-origin, replica-only
 	// Missile-UFO base bombardment: facilities lost host-side must reach the replica
 	// (shared world), and the "damaged but survived" dialog with it.
 	registerCmd("base_damaged", &simAccept, &baseDamagedApply);
@@ -6101,6 +6313,7 @@ void init()
 	registerCmd("research_done",    &simAccept, &researchDoneApply);
 	registerCmd("research_fx", &simAccept, &researchFxApply);
 	registerCmd("research_grant", &simAccept, &researchGrantApply);
+	registerCmd("arc_research", &simAccept, &arcResearchApply); // host-origin, Separate replica only
 	registerCmd("research_effects", &simAccept, &researchEffectsApply);
 	registerCmd("world_extras",     &simAccept, &worldExtrasApply);
 	registerCmd("fac_done",         &simAccept, &facDoneApply);
@@ -6159,7 +6372,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			PendingCmd pc;
 			pc.cmd = obj.get("cmd", "").asString();
 			pc.seq = obj.get("seq", 0).asInt();
-			pc.seat = obj.get("seat", 0).asInt();
+			// The order comes from the other player's connection, so it is that player's, whatever seat it names.
+			pc.seat = connectionTCP::partnerSeat();
 			pc.baseId = obj.get("baseId", -1).asInt();
 			pc.baseKey = obj.get("baseKey", 0).asInt();
 			pc.payload = obj["payload"];
@@ -6527,6 +6741,8 @@ void resetSessionQueues()
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
 	g_xcomArticles.clear(); // no article waits into the next session
+	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
+	g_goneAlienBases.clear(); // nor an alien base
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -7118,8 +7334,8 @@ bool sharedHost(Game* game)
 		&& game->getCoopMod()->getServerOwner();
 }
 
-// The SHARED host only: research_fx, prod_fx and geo_event. A Separate replica takes the same
-// results from its own commands (research_effects, prod_done, the replicated event window).
+// The SHARED host only: research_fx and geo_event. A Separate replica takes the same
+// results from its own commands (research_effects, the replicated event window).
 bool sharedCampaignHost(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
@@ -7225,6 +7441,45 @@ void hostResearchFx(Game* game, int baseId, const Json::Value& mark)
 	submitLocalCmd(game, "research_fx", baseId, p);
 }
 
+Json::Value projectsMark(Game* game)
+{
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	// A base never runs two projects of one topic, so (base index, topic) names a project.
+	Json::Value m(Json::arrayValue);
+	const auto& bases = *game->getSavedGame()->getBases();
+	for (size_t i = 0; i < bases.size(); ++i)
+		for (ResearchProject* proj : bases[i]->getResearch())
+		{
+			Json::Value r;
+			r["baseIdx"] = (int)i;
+			r["research"] = proj->getRules()->getName();
+			// Base::removeResearch refunds the needed item of an unfinished project.
+			r["refund"] = !proj->isFinished() && proj->getRules()->isHoldingNeededItem();
+			m.append(r);
+		}
+	return m;
+}
+
+namespace {
+// The entries of @a mark (projectsMark) whose project no longer runs.
+Json::Value projectsGone(Game* game, const Json::Value& mark)
+{
+	Json::Value gone(Json::arrayValue);
+	const auto& bases = *game->getSavedGame()->getBases();
+	for (const auto& r : mark)
+		if (!findResearchProject(bases[r["baseIdx"].asInt()], r["research"].asString())) gone.append(r);
+	return gone;
+}
+}
+
+void hostProjectsRemoved(Game* game, const Json::Value& mark)
+{
+	if (mark.isNull() || !sharedHost(game) || !game->getSavedGame()) return;
+	Json::Value p;
+	p["removed"] = projectsGone(game, mark);
+	if (!p["removed"].empty()) submitLocalCmd(game, "research_effects", -1, p);
+}
+
 void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>& topics,
                              Base* base)
 {
@@ -7236,37 +7491,13 @@ void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>&
 		save->handlePrimaryResearchSideEffects(topics, mod, base);
 		return;
 	}
-	// Every base's projects before the call. A base never runs two projects of
-	// one topic, so (base index, topic) names a project.
-	struct Project { int baseIdx; std::string research; bool refund; };
-	std::vector<Project> before;
-	auto& bases = *save->getBases();
-	int baseIdx = -1;
-	for (size_t i = 0; i < bases.size(); ++i)
-	{
-		if (bases[i] == base) baseIdx = (int)i;
-		for (ResearchProject* proj : bases[i]->getResearch())
-		{
-			const RuleResearch* rule = proj->getRules();
-			// Base::removeResearch refunds the needed item of an unfinished project.
-			before.push_back({ (int)i, rule->getName(),
-				!proj->isFinished() && rule->isHoldingNeededItem() });
-		}
-	}
+	const int baseIdx = baseIndex(game, base);
+	const Json::Value before = projectsMark(game);
 	const size_t transfersBefore = base->getTransfers()->size();
 	save->handlePrimaryResearchSideEffects(topics, mod, base);
 	if (baseIdx < 0) return;
 
-	Json::Value removed(Json::arrayValue);
-	for (const auto& proj : before)
-	{
-		if (findResearchProject(bases[proj.baseIdx], proj.research)) continue;
-		Json::Value r;
-		r["baseIdx"] = proj.baseIdx;
-		r["research"] = proj.research;
-		r["refund"] = proj.refund;
-		removed.append(r);
-	}
+	const Json::Value removed = projectsGone(game, before);
 	// handlePrimaryResearchSideEffects only appends the spawned item transfers.
 	Json::Value spawned(Json::arrayValue);
 	const auto& transfers = *base->getTransfers();
@@ -7298,23 +7529,12 @@ void hostFacilityDone(Game* game, int baseId, int x, int y, const std::string& f
 	submitLocalCmd(game, "fac_done", baseId, p);
 }
 
-void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
-                        int units, int progress, bool sell,
-                        const std::vector<int>& craftIds, bool batchDone,
-                        const std::vector<Soldier*>& soldiers,
-                        const std::vector<std::pair<std::string, int> >& madeItems)
+void hostProductionDone(Game* game, int baseId, const std::string& manufacture, int progress)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
 	p["manufacture"] = manufacture;
-	p["units"] = units;
 	p["progress"] = progress;
-	// The units this step made; the replica removes the Production only when
-	// the batch is done.
-	p["final"] = batchDone;
-	// Carry the host Production's SELL flag so the replica materializes
-	// exactly what the host did (sold -> funds only, nothing to stores).
-	p["sell"] = sell;
 	// the finished production's random-production list, absolute (GeoscapeState removes the production after this call)
 	if (Base* b = resolveBase(game, baseId))
 		if (Production* pr = findProduction(b, manufacture))
@@ -7323,40 +7543,6 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 				p["random"] = Json::Value(Json::objectValue);
 				for (const auto& kv : pr->getRandomProductionInfo()) p["random"][kv.first] = kv.second;
 			}
-	// The host rolls random outputs, so a replica takes the items it made.
-	if (game->getMod())
-		if (const RuleManufacture* rule = game->getMod()->getManufacture(manufacture, false))
-			if (!rule->getRandomProducedItems().empty())
-			{
-				Json::Value made(Json::arrayValue);
-				for (const auto& item : madeItems)
-				{
-					Json::Value entry(Json::arrayValue);
-					entry.append(item.first);
-					entry.append(item.second);
-					made.append(entry);
-				}
-				p["made"] = made;
-			}
-	// The crafts the host built, by id. Without them the replica minted ids from
-	// its own counter, which falls behind whenever the host builds a unit and a
-	// purchase lands before the batch finishes.
-	if (game->getMod())
-		if (const RuleManufacture* rule = game->getMod()->getManufacture(manufacture, false))
-			if (rule->getProducedCraft())
-			{
-				Json::Value ids(Json::arrayValue);
-				for (int id : craftIds) ids.append(id);
-				p["craftIds"] = ids;
-			}
-	// The soldiers it spawned, whole (id, name, stats, owner): the replica takes
-	// them instead of rolling its own.
-	if (!soldiers.empty())
-	{
-		Json::Value spawned(Json::arrayValue);
-		for (Soldier* s : soldiers) spawned.append(serializeSoldier(game, s));
-		p["soldiers"] = spawned;
-	}
 	submitLocalCmd(game, "prod_done", baseId, p);
 }
 
@@ -8216,11 +8402,74 @@ void hostPatrolPrompt(Game* game, Craft* craft)
 	submitLocalCmd(game, "patrol_prompt", craftBaseIndex(game, craft), p);
 }
 
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo)
+Json::Value baseDamageMark(Game* game, Base* base)
+{
+	if (!sharedHost(game) || !base) return Json::Value(Json::nullValue);
+	Json::Value m(Json::objectValue);
+	m["stores"] = Json::Value(Json::objectValue);
+	for (const auto& kv : *base->getStorageItems()->getContents()) m["stores"][kv.first->getType()] = kv.second;
+	m["scientists"] = base->getScientists();
+	m["engineers"] = base->getEngineers();
+	for (const char* list : { "crafts", "transfers" }) m[list] = Json::Value(Json::arrayValue);
+	for (const char* map : { "research", "productions", "training" }) m[map] = Json::Value(Json::objectValue);
+	for (const auto* c : *base->getCrafts())
+	{
+		Json::Value craft(Json::objectValue);
+		craft["type"] = c->getRules()->getType();
+		craft["id"] = c->getId();
+		m["crafts"].append(craft);
+	}
+	for (auto* t : *base->getTransfers()) m["transfers"].append(arrivedTransfer(t));
+	for (const auto* r : base->getResearch()) m["research"][r->getRules()->getName()] = r->getAssigned();
+	for (const auto* p : base->getProductions()) m["productions"][p->getRules()->getName()] = p->getAssignedEngineers();
+	for (auto* s : *base->getSoldiers())
+	{
+		Json::Value training(Json::arrayValue);
+		training.append(s->isInPsiTraining());
+		training.append(s->isInTraining());
+		m["training"][std::to_string(s->getId())] = training;
+	}
+	return m;
+}
+
+void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo, const Json::Value& mark)
 {
 	if (!sharedHost(game) || !base) return;
 	Json::Value p;
 	p["ufoId"] = ufo ? ufo->getId() : -1;
+	if (!mark.isNull())
+	{
+		const Json::Value now = baseDamageMark(game, base);
+		// Entries of the list @a was that the list @a is no longer has, equal ones counted.
+		auto gone = [](const Json::Value& was, const Json::Value& is)
+		{
+			Json::Value out(Json::arrayValue);
+			std::vector<Json::Value> left(is.begin(), is.end());
+			for (const auto& entry : was)
+			{
+				auto it = std::find(left.begin(), left.end(), entry);
+				if (it != left.end()) left.erase(it);
+				else out.append(entry);
+			}
+			return out;
+		};
+		p["craftsRemoved"] = gone(mark["crafts"], now["crafts"]);
+		p["transfersRemoved"] = gone(mark["transfers"], now["transfers"]);
+		p["productionsRemoved"] = Json::Value(Json::arrayValue);
+		for (const auto& name : mark["productions"].getMemberNames())
+			if (!now["productions"].isMember(name)) p["productionsRemoved"].append(name);
+		for (const char* map : { "research", "productions", "training" })
+		{
+			p[map] = Json::Value(Json::objectValue);
+			for (const auto& name : now[map].getMemberNames())
+				if (mark[map][name] != now[map][name]) p[map][name] = now[map][name];
+		}
+		for (const char* value : { "scientists", "engineers", "stores" })
+			if (mark[value] != now[value]) p[value] = now[value];
+	}
+	p["destroyed"] = Json::Value(Json::objectValue);
+	if (!mark.isNull())
+		for (const auto& kv : *base->getDestroyedFacilitiesCache()) p["destroyed"][kv.first->getType()] = kv.second;
 	Json::Value facs(Json::arrayValue);
 	for (const auto* f : *base->getFacilities())
 	{
@@ -8229,10 +8478,93 @@ void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo)
 		j["x"] = f->getX();
 		j["y"] = f->getY();
 		j["buildTime"] = f->getBuildTime();
+		j["ammo"] = f->getAmmo();
+		j["disabled"] = f->getDisabled();
+		j["hadPreviousFacility"] = f->getIfHadPreviousFacility();
 		facs.append(j);
 	}
 	p["facilities"] = facs;
 	submitLocalCmd(game, "base_damaged", baseIndex(game, base), p);
+}
+
+Json::Value alienBaseMark(Game* game)
+{
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	Json::Value m(Json::arrayValue);
+	for (auto* ab : *game->getSavedGame()->getAlienBases())
+	{
+		Json::Value entry(Json::objectValue);
+		entry["id"] = ab->getId();
+		entry["type"] = ab->getType(); // the marker name: ids are counted per marker name
+		entry["coopId"] = ab->_coop_alienbase_id;
+		entry["deployment"] = ab->getDeployment()->getType();
+		entry["race"] = ab->getAlienRace();
+		entry["startMonth"] = ab->getStartMonth();
+		m.append(entry);
+	}
+	return m;
+}
+
+void hostAlienBasesChanged(Game* game, const Json::Value& mark)
+{
+	if (mark.isNull() || !sharedHost(game)) return;
+	const Json::Value now = alienBaseMark(game); // the same order: these steps only remove or change
+	Json::Value changed(Json::arrayValue), gone(Json::arrayValue);
+	Json::ArrayIndex next = 0;
+	for (const auto& was : mark)
+	{
+		// An upgrade can change the marker name, so the display id and the coop id say which base it is.
+		if (next >= now.size() || now[next]["id"] != was["id"] || now[next]["coopId"] != was["coopId"])
+		{
+			gone.append(was);
+			continue;
+		}
+		if (now[next] != was)
+		{
+			Json::Value entry = now[next];
+			entry["type"] = was["type"];
+			changed.append(entry);
+		}
+		++next;
+	}
+	if (changed.empty() && gone.empty()) return;
+	Json::Value p(Json::objectValue);
+	p["changed"] = changed;
+	p["gone"] = gone;
+	submitLocalCmd(game, "alien_bases", 0, p);
+}
+
+void flushGoneAlienBases(Game* game)
+{
+	if (!game || !game->getSavedGame() || connectionTCP::getHost() || g_goneAlienBases.empty()) return;
+	SavedGame* save = game->getSavedGame();
+	std::vector<Json::Value> keep;
+	for (const auto& entry : g_goneAlienBases)
+	{
+		AlienBase* ab = alienBaseOf(save, entry);
+		if (!ab) continue;
+		if (!coopCloseMirrorHolders(game, { ab })) { keep.push_back(entry); continue; }
+		save->clearLinksForAlienBase(ab, game->getMod());
+		auto* bases = save->getAlienBases();
+		bases->erase(std::find(bases->begin(), bases->end(), ab));
+		delete ab; // sends the craft that flew to it home, as on the host
+	}
+	g_goneAlienBases.swap(keep);
+}
+
+void hostArcResearch(Game* game, Base* base, const std::string& owner, const std::vector<std::string>& topics)
+{
+	if (!sharedHost(game) || !game->getCoopMod()->isSeparateCampaign() || !base || topics.empty()) return;
+	const GameTime* time = game->getSavedGame()->getTime();
+	Json::Value p(Json::objectValue);
+	p["owner"] = owner;
+	p["topics"] = Json::Value(Json::arrayValue);
+	for (const auto& topic : topics) p["topics"].append(topic);
+	p["date"] = Json::Value(Json::arrayValue);
+	p["date"].append(time->getYear());
+	p["date"].append(time->getMonth());
+	p["date"].append(time->getDay());
+	submitLocalCmd(game, "arc_research", baseIndex(game, base), p);
 }
 
 void hostAlienBaseFound(Game* game, AlienBase* alienBase)
@@ -8362,6 +8694,20 @@ Json::Value geoItemMap(const ItemContainer* ic)
 	Json::Value m(Json::objectValue);
 	for (const auto& kv : *ic->getContents()) m[kv.first->getType()] = kv.second;
 	return m;
+}
+// What changed between two geoItemMaps, as {item: delta}: an order that waits in the queue at that moment keeps its effect.
+Json::Value storesChange(const Json::Value& before, const Json::Value& after)
+{
+	Json::Value change(Json::objectValue);
+	std::set<std::string> types;
+	for (const std::string& k : before.getMemberNames()) types.insert(k);
+	for (const std::string& k : after.getMemberNames()) types.insert(k);
+	for (const std::string& k : types)
+	{
+		const int delta = after.get(k, 0).asInt() - before.get(k, 0).asInt();
+		if (delta != 0) change[k] = delta;
+	}
+	return change;
 }
 template <typename F> std::string geoYaml(F save)
 {
@@ -8611,7 +8957,7 @@ void sendHeldXcomArticles(Game* game)
 // ---- prod_fx - the host side --------------------------------------------------------------
 Json::Value productionFxMark(Game* game, Base* base)
 {
-	if (!sharedCampaignHost(game) || !base || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	if (!sharedHost(game) || !base || !game->getSavedGame()) return Json::Value(Json::nullValue);
 	SavedGame* save = game->getSavedGame();
 	Json::Value m(Json::objectValue), crafts(Json::objectValue), ids(Json::objectValue);
 	m["stores"] = geoItemMap(base->getStorageItems());
@@ -8633,16 +8979,18 @@ Json::Value productionFxMark(Game* game, Base* base)
 
 void hostProductionFx(Game* game, Base* base, const std::string& manufacture, const Json::Value& mark)
 {
-	if (mark.isNull() || !sharedCampaignHost(game) || !base) return;
+	if (mark.isNull() || !sharedHost(game) || !base) return;
 	Mod* mod = game->getMod();
 	Production* prod = findProduction(base, manufacture);
+	int ownerSeat = SeparateEcon::baseOwnerSeat(game, base); // a produced soldier's owner. Separate: the base owner
+	if (ownerSeat < 0 && prod) ownerSeat = prod->getCoopStarterSeat(); // SHARED: who started the production
 	Json::Value p(Json::objectValue), transfers(Json::arrayValue), crafts(Json::arrayValue), removed(Json::arrayValue);
 	p["manufacture"] = manufacture;
 	for (size_t i = mark["transfers"].asUInt(); i < base->getTransfers()->size(); ++i) // Production::step only appends
 	{
 		Transfer* t = (*base->getTransfers())[i];
 		if (Soldier* s = t->getSoldier())
-			if (s->getOwnerPlayerId() == 999) s->setOwnerPlayerId(prod && prod->getCoopStarterSeat() >= 0 ? prod->getCoopStarterSeat() : s->getId() % 2); // the produced soldier's owner
+			if (s->getOwnerPlayerId() == 999) s->setOwnerPlayerId(ownerSeat >= 0 ? ownerSeat : s->getId() % 2);
 		transfers.append(geoYaml([&](YAML::YamlNodeWriter w) { t->save(w, base, mod); }));
 	}
 	std::set<std::string> now;
@@ -8655,9 +9003,13 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 	for (const auto& k : mark["crafts"].getMemberNames())
 		if (!now.count(k)) removed.append(mark["crafts"][k]); // startItem's required crafts
 	const Json::Value after = productionFxMark(game, base);
-	if (mark["stores"] != after["stores"]) p["stores"] = after["stores"];
-	if (mark["engineers"] != after["engineers"]) p["engineers"] = after["engineers"];
-	if (prod) p["assigned"] = prod->getAssignedEngineers();
+	const Json::Value stores = storesChange(mark["stores"], after["stores"]);
+	if (!stores.empty()) p["stores"] = stores;
+	if (mark["engineers"] != after["engineers"]) // the fallback production took free engineers
+	{
+		p["engineers"] = after["engineers"];
+		if (prod) p["assigned"] = prod->getAssignedEngineers();
+	}
 	p["ids"] = geoChanged(mark["ids"], after["ids"]);
 	if (mark["score"] != after["score"]) p["score"] = after["score"];
 	if (transfers.empty() && crafts.empty() && removed.empty() && !p.isMember("stores") && !p.isMember("engineers")
@@ -8685,17 +9037,7 @@ void hostUpkeep(Game* game, const Json::Value& mark)
 	if (bases.size() != mark.size()) return; // the upkeep adds or removes no base
 	for (size_t i = 0; i < bases.size(); ++i)
 	{
-		const Json::Value& before = mark[(Json::ArrayIndex)i];
-		const Json::Value after = geoItemMap(bases[i]->getStorageItems());
-		Json::Value stores(Json::objectValue);
-		std::set<std::string> types;
-		for (const std::string& k : before.getMemberNames()) types.insert(k);
-		for (const std::string& k : after.getMemberNames()) types.insert(k);
-		for (const std::string& k : types)
-		{
-			const int delta = after.get(k, 0).asInt() - before.get(k, 0).asInt();
-			if (delta != 0) stores[k] = delta;
-		}
+		const Json::Value stores = storesChange(mark[(Json::ArrayIndex)i], geoItemMap(bases[i]->getStorageItems()));
 		if (stores.empty()) continue;
 		Json::Value p;
 		p["stores"] = stores;
@@ -8888,12 +9230,23 @@ void hostDayTick(Game* game)
 			jr["spent"] = rp->getSpent();
 			research.append(jr);
 		}
-		if (!soldiers.empty() || !productions.empty() || !research.empty())
+		Json::Value facilities(Json::arrayValue);
+		for (auto* fac : *base->getFacilities())
+		{
+			if (fac->getBuildTime() <= 0) continue;
+			Json::Value jf;
+			jf["x"] = fac->getX();
+			jf["y"] = fac->getY();
+			jf["days"] = fac->getBuildTime();
+			facilities.append(jf);
+		}
+		if (!soldiers.empty() || !productions.empty() || !research.empty() || !facilities.empty())
 		{
 			Json::Value p;
 			p["soldiers"] = soldiers;
 			p["productions"] = productions;
 			p["research"] = research;
+			p["facilities"] = facilities;
 			submitLocalCmd(game, "day_tick", bi, p);
 		}
 	}
@@ -8971,6 +9324,8 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 	p["lostDogfight"] = save->getCraftLostDogfight(); // the host's total, this craft counted
 	submitLocalCmd(game, "craft_lost", baseIndex(game, base), p);
 }
+
+int pendingLostCrafts() { return (int)g_lostCrafts.size(); }
 
 void flushLostCrafts(Game* game, GeoscapeState* gs)
 {
@@ -9167,6 +9522,17 @@ int64_t chkProjects(SavedGame* save)
 	return chkValue(sum);
 }
 
+// Every facility by base, kind and place, with the days left of its construction.
+int64_t chkFacilities(SavedGame* save)
+{
+	uint64_t sum = 0;
+	const auto& bases = *save->getBases();
+	for (size_t i = 0; i < bases.size(); ++i)
+		for (const BaseFacility* fac : *bases[i]->getFacilities())
+			sum += chkEntry(fac->getRules()->getType(), ((int64_t)i << 16) | (fac->getX() << 8) | fac->getY(), fac->getBuildTime());
+	return chkValue(sum);
+}
+
 // Every base's stores by item type and quantity. This walks every stored item
 // type, so it is recomputed at most every CHK_STORES_MS of real time; the stale
 // value is far inside the RESYNC_DEBOUNCE_MS a mismatch must survive.
@@ -9302,6 +9668,7 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 	// project only one machine runs, a custom counter, a pending event).
 	msg["chkStores"] = Json::Value::Int64(chkStores(save));
 	msg["chkProjects"] = Json::Value::Int64(chkProjects(save));
+	msg["chkFacilities"] = Json::Value::Int64(chkFacilities(save));
 	msg["chkCounters"] = Json::Value::Int64(chkCounters(save, game->getMod()));
 	msg["chkEvents"] = Json::Value::Int64(chkEvents(save));
 	msg["chkSoldierStats"] = Json::Value::Int64(chkSoldierStats(save));
@@ -9346,6 +9713,8 @@ void notifyWorldAdopted()
 	g_applyHold = false; // the held shared applies drain onto the adopted world
 	g_postBattleWorldAwaited = false;
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
+	g_lostCrafts.clear(); // they are about the world this one replaces, and a restream snapshot already has them
+	g_goneAlienBases.clear();
 	if (g_restreamMarks > 0)
 	{
 		// This world is a restream snapshot. Results still queued from before its
@@ -9420,16 +9789,19 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// Content terms; absent from a host that predates them (agreement).
 	const int64_t myStores = chkStores(save), myProjects = chkProjects(save);
 	const int64_t myCounters = chkCounters(save, game->getMod()), myEvents = chkEvents(save);
-	const int64_t mySoldierStats = chkSoldierStats(save);
+	const int64_t mySoldierStats = chkSoldierStats(save), myFacilities = chkFacilities(save);
 	auto contentAgrees = [&msg](const char* key, int64_t mine)
 	{
 		return !msg.isMember(key) || msg[key].asInt64() == mine;
 	};
+	// While the host still builds the first base, this copy has none of its facilities yet: they come with the finished world.
+	const bool facilitiesAgree = CoopSharedStart::watchSitePick(game) || contentAgrees("chkFacilities", myFacilities);
 	const bool contentAgree = contentAgrees("chkStores", myStores)
 		&& contentAgrees("chkProjects", myProjects)
 		&& contentAgrees("chkCounters", myCounters)
 		&& contentAgrees("chkEvents", myEvents)
-		&& contentAgrees("chkSoldierStats", mySoldierStats);
+		&& contentAgrees("chkSoldierStats", mySoldierStats)
+		&& facilitiesAgree;
 	if (hostFunds == myFunds && hostBases == myBases && hostResearch == myResearch
 		&& playersAgree && contentAgree
 		&& (hostItems < 0 || hostItems == myItems)
@@ -9483,10 +9855,10 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			<< ", transfers host=" << hostTransfers << " replica=" << myTransfers
 			<< ", production host=" << hostProductions << " replica=" << myProductions
 			<< ", sites host=" << hostSites << " replica=" << mySites
-			<< ", content (stores/projects/counters/events/soldier stats) agree="
+			<< ", content (stores/projects/counters/events/soldier stats/facilities) agree="
 			<< contentAgrees("chkStores", myStores) << contentAgrees("chkProjects", myProjects)
 			<< contentAgrees("chkCounters", myCounters) << contentAgrees("chkEvents", myEvents)
-			<< contentAgrees("chkSoldierStats", mySoldierStats);
+			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree;
 		if (separate)
 			Log(LOG_WARNING) << "[SHARED] Separate player terms: wallets host="
 				<< namedTermsText(hostPlayerFunds) << " replica=" << namedTermsText(myPlayerFunds)
@@ -10402,6 +10774,9 @@ bool saveBlobExcludedTopKey(std::string_view k)
 		// carries it in the battle block instead), same treatment as
 		// coopTurnMode above.
 		|| k == "coopDeployment" || k == "coopActiveSeat"
+		// the aliens' explored map in a PvP battle: only the host writes it, for its own save. The
+		// revealHostile bucket compares the live maps.
+		|| k == "coopHostileReveal"
 		// the host's carried item-id counter. Both
 		// machines write the same value once the adopt works, so this is
 		// belt-and-braces - but it also keeps a legitimately different value

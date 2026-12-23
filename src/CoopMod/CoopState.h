@@ -63,11 +63,14 @@ enum CoopDialogCode {
 	COOP_DLG_SHARED_FAIL       = 556, // The host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
+	COOP_DLG_XCOM_RETREATED = 562, // the alien player of a PvP battle, over its debriefing: X-COM has left the battle
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
 	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
 	COOP_DLG_HOST_FAILED = 560,
+	// START HOST under another player name than the campaign's: the window names the player who can host it.
+	COOP_DLG_HOST_NOT_OWNER = 561,
 };
 
 /**
@@ -92,6 +95,7 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
+	unsigned _kickedClient = 0; // the player that "Kick this player?" is about (CoopSession::clientsAttached)
 	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.
@@ -100,7 +104,7 @@ class CoopState : public State
 	// issue #91: the client's resume hold (68) has no button and no timeout, so a
 	// release that never arrives is a permanent freeze. Counts consecutive think
 	// gates spent held WHILE the host is demonstrably back on its geoscape (see
-	// CoopState::think); _holdGaveUp latches the disconnect offer so it is built
+	// CoopState::think); _holdGaveUp latches the disconnect offer (that one, or a failed repair's) so it is built
 	// once.
 	int _holdWatchTicks = 0;
 	bool _holdGaveUp = false;
@@ -134,6 +138,8 @@ class CoopState : public State
 	bool alienHostBaseWait() const;
 	/// The same dialog's wording once the wait is over.
 	std::string readyTitle() const;
+	/// The second player's hold after a repair of the battle that failed: it says so and gets a Disconnect button.
+	void showRepairFailed();
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);

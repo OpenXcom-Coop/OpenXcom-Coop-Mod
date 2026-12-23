@@ -21,6 +21,7 @@
 #include "../../Engine/Logger.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
+#include "../CoopJson.h"
 // handleUdpRemotePeerLost() below needs
 // coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
 // gate - the same reason connectionTCP.cpp includes this header directly.
@@ -803,12 +804,8 @@ void handleUdpRemotePeerLost()
         std::string queuedMsg;
         while (g_rxQ.pop(queuedMsg))
         {
-            Json::CharReaderBuilder rb;
-            std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
             Json::Value queuedObj;
-            std::string errs;
-            if (reader->parse(queuedMsg.data(), queuedMsg.data() + queuedMsg.size(), &queuedObj, &errs)
-                && queuedObj.get("state", "").asString() == "battle_leave")
+            if (coopReadObject(queuedMsg, queuedObj) && queuedObj["state"] == "battle_leave")
                 coopBattleAuthority().peerLeftByChoice = true;
         }
     }

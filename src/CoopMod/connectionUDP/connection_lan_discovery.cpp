@@ -1,5 +1,6 @@
 #include "connection_lan_discovery.h"
 #include "../connectionTCP.h"
+#include "../CoopJson.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -34,12 +35,23 @@ namespace
         return Json::writeString(wb, v);
     }
 
-    bool parseJson(const std::string& s, Json::Value& v)
+    // Everybody on the network can send to these ports. False = the datagram is no message of this kind.
+    bool readLanMessage(const UDPpacket* pkt, const char* type, Json::Value& msg)
     {
-        Json::CharReaderBuilder rb;
-        std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-        std::string errs;
-        return reader->parse(s.data(), s.data() + s.size(), &v, &errs);
+        const std::string text(reinterpret_cast<const char*>(pkt->data), static_cast<size_t>(pkt->len));
+        if (!coopReadObject(text, msg) || msg["type"] != type)
+            return false;
+        // No field is a list or an object, and those that are read as a number are one.
+        for (const Json::Value& field : msg)
+            if (!field.isConvertibleTo(Json::stringValue))
+                return false;
+        for (const char* number : {"version", "udp_port", "players", "max_players"})
+            if (msg.isMember(number) && !msg[number].isUInt())
+                return false;
+        for (const char* flag : {"password_required", "is_campaign"})
+            if (msg.isMember(flag) && !msg[flag].isBool())
+                return false;
+        return msg["version"].asUInt() == kLanProtocolVersion;
     }
 
     std::string ipToString(const IPaddress& a)
@@ -82,11 +94,6 @@ namespace
                              bool compatibleOnly,
                              RendezvousClient::RoomInfo& room)
     {
-        if (msg.get("type", "").asString() != kRoomType)
-            return false;
-        if (msg.get("version", 0).asUInt() != kLanProtocolVersion)
-            return false;
-
         room = RendezvousClient::RoomInfo();
         room.isLan = true;
         room.roomId = msg.get("room_id", "").asString();
@@ -148,13 +155,8 @@ namespace
         {
             while (SDLNet_UDP_Recv(sock, pkt) > 0)
             {
-                std::string text(reinterpret_cast<char*>(pkt->data), static_cast<size_t>(pkt->len));
                 Json::Value req;
-                if (!parseJson(text, req))
-                    continue;
-                if (req.get("type", "").asString() != kDiscoverType)
-                    continue;
-                if (req.get("version", 0).asUInt() != kLanProtocolVersion)
+                if (!readLanMessage(pkt, kDiscoverType, req))
                     continue;
 
                 RendezvousClient::RoomInfo room;
@@ -287,13 +289,8 @@ void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
     {
         while (SDLNet_UDP_Recv(sock, pkt) > 0)
         {
-            std::string text(reinterpret_cast<char*>(pkt->data), static_cast<size_t>(pkt->len));
             Json::Value msg;
-            if (!parseJson(text, msg))
-                continue;
-            if (msg.get("type", "").asString() != kRoomType)
-                continue;
-            if (msg.get("version", 0).asUInt() != kLanProtocolVersion)
+            if (!readLanMessage(pkt, kRoomType, msg))
                 continue;
 
             RendezvousClient::RoomInfo room;
@@ -369,8 +366,7 @@ bool findLanRoomByAddress(const std::string& hostLanIp,
         while (SDLNet_UDP_Recv(sock, pkt) > 0)
         {
             Json::Value msg;
-            const std::string text(reinterpret_cast<char*>(pkt->data), static_cast<size_t>(pkt->len));
-            if (!parseJson(text, msg))
+            if (!readLanMessage(pkt, kRoomType, msg))
                 continue;
 
             RendezvousClient::RoomInfo room;
