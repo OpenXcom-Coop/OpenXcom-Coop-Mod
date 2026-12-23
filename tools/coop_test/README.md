@@ -545,8 +545,9 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`
   (`file` -> `kind`/`variant`/`schema`/`needsUpgrade`), `upgrade_run`
   (`host` [, `client`, `clientName`, `hostName`, `skip`] -> runs
-  `UpgradeRunner` preflight+execute; returns `errors`/`warnings`/`success`/
-  `backupPath`/`report`), `upgrade_selftest` (`runSelfTest` -> `pass` + `log`).
+  `UpgradeRunner` preflight+execute; returns `errors`/`warnings` (language
+  keys), `errorTexts`/`warningTexts` (what the player reads), `success`/
+  `upgradedPath`/`report`), `upgrade_selftest` (`runSelfTest` -> `pass` + `log`).
 
 Add a command by extending `TestServer::execute`. Add a test by composing
 `GameClient` calls and asserts in a new `test_*.py`.

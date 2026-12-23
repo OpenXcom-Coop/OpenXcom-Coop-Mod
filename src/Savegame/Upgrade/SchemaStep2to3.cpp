@@ -430,7 +430,7 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		const int campaignType = static_cast<int>(getInt(set.host.header(), "coopCampaignType", 0));
@@ -467,9 +467,9 @@ public:
 			{
 				std::string name = player.has_val() ? std::string(player.val().str, player.val().len) : std::string();
 				if (name.empty())
-					out.errors.push_back("Every player needs a non-empty name for base ownership.");
+					out.errors.push_back("STR_SAVE_UPGRADE_ERR_PLAYER_NAMES");
 				else if (!playerNames.insert(name).second)
-					out.errors.push_back("Player names must be unique for base ownership: " + name);
+					out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {name}));
 			}
 		}
 
@@ -477,23 +477,21 @@ public:
 		for (const ClientWorld& client : set.clients)
 			total += countBases(client.world.body());
 		if (total == 0)
-			out.errors.push_back("The separate campaign contains no bases.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_NO_BASES");
 		if (total > 8)
-			out.warnings.push_back("The separate campaign contains " + std::to_string(total)
-				+ " bases. They will all be preserved, but no new base can be built unless the total falls below 8.");
+			out.warnings.push_back(UpgradeMessage("STR_SAVE_UPGRADE_WARN_BASES", {std::to_string(total)}));
 		if (!hasFunds(set.host.body()))
-			out.errors.push_back("The host world has no funds history; refusing a lossy merge.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_HOST_FUNDS");
 		for (const ClientWorld& client : set.clients)
 			if (!hasFunds(client.world.body()))
-				out.errors.push_back("The player world for " + client.name
-					+ " has no funds history; refusing a lossy merge.");
+				out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_OTHER_FUNDS", {client.name}));
 
 		// A missing blob means part of the old separate campaign is unavailable.
 		// Refuse instead of silently producing a save which loses that player.
 		const size_t expectedClients = (!roster.invalid() && roster.is_seq() && roster.num_children() > 0)
 			? roster.num_children() - 1 : 0;
 		if (set.clients.size() < expectedClients)
-			out.errors.push_back("One or more player worlds are missing from coopClientSaves; refusing a lossy merge.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_OTHER_WORLD_MISSING");
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs&) const override

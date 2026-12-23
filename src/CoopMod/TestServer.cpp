@@ -20653,11 +20653,18 @@ std::string TestServer::execute(const std::string& line)
 				resp["variant"] = (int)d.variant;
 
 				SaveUpgrade::PreflightResult pf = runner.preflight(in);
-				Json::Value errs(Json::arrayValue), warns(Json::arrayValue);
-				for (const auto& e : pf.errors) errs.append(e);
-				for (const auto& w : pf.warnings) warns.append(w);
-				resp["errors"] = errs;
-				resp["warnings"] = warns;
+				// errors / warnings: the language keys; errorTexts / warningTexts: what the player reads
+				auto messages = [&](const char* keys, const char* texts, const std::vector<SaveUpgrade::UpgradeMessage>& list)
+				{
+					resp[keys] = resp[texts] = Json::Value(Json::arrayValue);
+					for (const auto& m : list)
+					{
+						resp[keys].append(m.key);
+						resp[texts].append(SaveUpgradeUI::messageText(_game->getLanguage(), m));
+					}
+				};
+				messages("errors", "errorTexts", pf.errors);
+				messages("warnings", "warningTexts", pf.warnings);
 
 				if (!pf.ok())
 				{
@@ -20671,6 +20678,8 @@ std::string TestServer::execute(const std::string& line)
 					resp["success"] = r.success;
 					resp["upgradedPath"] = r.upgradedPath;
 					resp["errorMessage"] = r.errorMessage;
+					if (!r.success)
+						messages("errors", "errorTexts", r.errors);
 					Json::Value report(Json::arrayValue);
 					for (const auto& l : r.reportLines) report.append(l);
 					resp["report"] = report;

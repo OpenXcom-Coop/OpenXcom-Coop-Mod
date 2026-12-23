@@ -316,7 +316,7 @@ def pvp_skip_rows(gc, xcom1, reset_fixtures, outp):
 
     reset_fixtures()
     r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True, "hostName": "HostGuy"})
-    check("needs the name", r["errors"] == ["A client player name is required."], f"errors {r['errors']}")
+    check("needs the name", r["errors"] == ["STR_SAVE_UPGRADE_NEED_OTHER_NAME"], f"errors {r['errors']}")
 
     # The host plays the aliens: the other player's world is the campaign.
     reset_fixtures()
@@ -326,7 +326,7 @@ def pvp_skip_rows(gc, xcom1, reset_fixtures, outp):
     edit_docs(os.path.join(xcom1, "pvp_dual_host.sav"), alien_host)
     r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True,
                "hostName": "HostGuy", "clientName": "Carol"})
-    check("alien host refused", r["success"] is False and any("X-COM player's world" in e for e in r["errors"]),
+    check("alien host refused", r["success"] is False and r["errors"] == ["STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING"],
           f"success {r['success']}, errors {r['errors']}")
     return fails
 
@@ -466,7 +466,7 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host.sav", "client": "dual_client.sav",
                    "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, r
-        assert any("preserved" in w and "below 8" in w for w in r["warnings"]), r["warnings"]
+        assert "STR_SAVE_UPGRADE_WARN_BASES" in r["warnings"] and any("9 bases" in t for t in r["warningTexts"]), r
         _, over = two_docs(outp("dual_host.sav"))
         assert len(over["bases"]) == 9, "over-cap migration lost a base"
         assert "coopClientSaves" not in over
@@ -566,18 +566,17 @@ def main():
         reset_fixtures()
         r = gc.cmd({"cmd": "upgrade_run", "host": "dual_host.sav",
                     "client": "dual_client_mode2.sav", "clientName": "Carol"})
-        assert r["success"] is False and any("game mode" in e for e in r["errors"]), r
+        assert r["success"] is False and "STR_SAVE_UPGRADE_ERR_MODE" in r["errors"], r
         print("PASS negative: gamemode mismatch refused")
 
         reset_fixtures()
         r = gc.cmd({"cmd": "upgrade_run", "host": "dual_host.sav", "skip": True,
                     "hostName": "HostGuy"})
         assert r["success"] is False, "unified migration must refuse a lossy missing-client merge"
-        assert any("missing" in e.lower() for e in r.get("errors", [])), r
         # The refusal names the missing input and never offers a
         # client-less continue for a Separate campaign.
-        assert any("save file" in e.lower() for e in r.get("errors", [])), r
-        assert not any("restart fresh" in w for w in r.get("warnings", [])), r
+        assert r["errors"] == ["STR_SAVE_UPGRADE_ERR_OTHER_SAVE_MISSING"], r
+        assert "STR_SAVE_UPGRADE_WARN_NO_OTHER_WORLD" not in r["warnings"], r
         print("PASS skip-client: schema-3 unified migration refuses lossy merge")
 
         # ---- 5c. PvP saves never take the Separate merge --------------------
@@ -649,7 +648,7 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host_mirror.sav",
                    "client": "dual_client.sav", "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, f"mirror upgrade should succeed: {r}"
-        assert not any("Duplicate soldier co-op name" in w for w in r["warnings"]), \
+        assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], \
             f"mirror must not raise a duplicate-coopname warning: {r['warnings']}"
         assert any("peer-mirror soldier" in l for l in r["report"]), r["report"]
         uh, ub = two_docs(outp("dual_host_mirror.sav"))
@@ -669,7 +668,7 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host_battle_mirror.sav",
                    "client": "dual_client.sav", "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, f"mid-battle mirror upgrade should succeed: {r}"
-        assert not any("Duplicate soldier co-op name" in w for w in r["warnings"]), r["warnings"]
+        assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], r["warnings"]
         assert not any("Dropped" in l and "peer-mirror" in l for l in r["report"]), \
             f"a mid-battle mirror must be KEPT, not dropped: {r['report']}"
         uh, ub = two_docs(outp("dual_host_battle_mirror.sav"))
