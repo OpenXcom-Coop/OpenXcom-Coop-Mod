@@ -31,7 +31,8 @@ at all reserves nothing, so the TU must cover it). Rows, in this order:
   own_snap_below_*        a soldier that cannot afford the reserved shot at all (9 TU of the 10) reserves nothing: the
                           turn (three octants) and the walk (two tiles) both run in full, as in vanilla.
   own_snap_door           a right click on a door the soldier faces, on 11 TU: opening it would dip into the reserved
-                          shot, so the door stays shut. The control leg (reserve none) opens it.
+                          shot, so the door stays shut. On fewer TU than the door costs, reserve none, it stays shut as
+                          well. Both say so on the client. The control leg (reserve none, 11 TU) opens it.
 Every row also asserts hash_now full (every bucket EQUAL) and desyncSeen false on both.
 
 One EVIDENCE line per row, one PASS / FAIL line per row. Every row runs after a failure. One run is the result, no
@@ -299,21 +300,22 @@ def own_reserve_row(host, client, tu, give, want, refused, client_kneel=False):
 
 
 def own_door_row(host, client):
-    """A right click on the door C faces, C on 11 TU: the client's own reserve snap keeps it shut, reserve none opens
-    it."""
+    """A right click on the door C faces: on 11 TU the client's own reserve snap keeps it shut, on DOOR_COST - 1 TU the
+    door's own cost does, and on 11 TU with reserve none it opens. A door that stays shut says so on the client."""
     ev, fails = {}, []
-    for mode, want_tu in (("snap", START_TU), ("none", START_TU - DOOR_COST)):
+    for case, mode, tu, want_tu in (("snap", "snap", START_TU, START_TU), ("short", "none", DOOR_COST - 1, DOOR_COST - 1),
+                                    ("none", "none", START_TU, START_TU - DOOR_COST)):
         notes = []
-        stage_c(host, client, START_TU, False, "none", mode)
+        stage_c(host, client, tu, False, "none", mode)
         CSH.both(host, client, {"cmd": "battle_teleport_unit", "unit": C_ID, "x": DOOR_TILE[0], "y": DOOR_TILE[1],
                                 "z": DOOR_TILE[2], "dir": DOOR_DIR}, ("to", "dir"))
         out = run_order(host, client, ui_right_click(client, DOOR_CLICK), notes)
-        ev[mode] = out
-        fails += notes + want_end(f"own reserve {mode}, door", out, direction=DOOR_DIR, tu=want_tu)
+        ev[case] = out
+        fails += notes + want_end(f"own reserve {mode}, {tu} TU, door", out, direction=DOOR_DIR, tu=want_tu)
         said = [w or "" for w in out["warning"]]
-        if said[0] or bool(said[1]) != (mode == "snap"):
-            fails.append(f"own reserve {mode}, door: warnings host/client {said} (want one on the client only, and "
-                         f"only when the reserve keeps the door shut)")
+        if said[0] or bool(said[1]) != (want_tu == tu):
+            fails.append(f"own reserve {mode}, {tu} TU, door: warnings host/client {said} (want one on the client only, "
+                         f"and only when the door stays shut)")
         fails += common(host, client)
     return fails, ev
 

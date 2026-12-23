@@ -17,3 +17,6 @@
   click, as it already did for walking.
 - Co-op battles: a joining player's soldier that has too few time units for the
   reserved shot walks the whole way again. It had stopped after one tile.
+- Co-op battles: a right click on a door that the joining player's soldier has
+  too few time units to open now says "Not Enough Time Units!". It showed
+  nothing before.
