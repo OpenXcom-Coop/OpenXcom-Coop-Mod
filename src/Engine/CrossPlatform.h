@@ -18,6 +18,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include <istream>
+#include <fstream>
 #include <SDL.h>
 #include <string>
 #include <vector>
@@ -245,6 +246,11 @@ namespace CrossPlatform
 	std::unique_ptr<std::istream> readFile(const std::string& filename);
 	/// Reads in a file
 	RawData readFileRaw(const std::string& filename);
+	/// coop: std::ifstream on a UTF-8 path. On Windows the plain constructor takes the path as the system code page, so
+	/// a folder with a letter such as an accented one in its name is not found.
+	std::ifstream openInput(const std::string& filename, std::ios_base::openmode mode = std::ios_base::in | std::ios_base::binary);
+	/// coop: std::ofstream on a UTF-8 path; an existing file is replaced.
+	std::ofstream openOutput(const std::string& filename, std::ios_base::openmode mode = std::ios_base::out | std::ios_base::trunc);
 	/// Reads file until "\n---" sequence is met or to the end. To be used only for savegames.
 	std::unique_ptr<std::istream> getYamlSaveHeader (const std::string& filename);
 	/// Reads file until "\n---" sequence is met or to the end. To be used only for savegames.

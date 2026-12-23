@@ -12,7 +12,7 @@ startup log line, read before the log is padded. PROBE is one log line holding a
 another account (PROBE_USER, the Windows one under "OneDrive - PROBE_ORG"), this account's home path in both slash
 forms, a public IP with a port, a LAN IP, a loopback address with a port and a 4-part version.
 Rows:
-  desync  two machines (key 48848, dirs report_bundle_info_host / _client): raw.bring_up_lobby, drive_to_battlescape
+  desync  two machines (key 48848, dirs report_bundle_info_h\u00f3st, whose accent the log and zip paths carry, and _client): raw.bring_up_lobby, drive_to_battlescape
      (set_seed SEED_MAP), each log padded with PAD_BYTES (> 256 KiB) of filler lines and then PROBE, the client-only
      `set_stat reactions` poke of H2 and the host's real-UI kneel of H (test_desync_notice's poke / kneel; H / H2 = the
      first two live seat-0 player units), then wait <= W_ZIP s for one new zip in each machine's desync-reports.
@@ -90,10 +90,23 @@ VERSION_RE = re.compile(r"OpenXcom Version: (.+)$")
 GENERATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 PROBE_USER, PROBE_ORG = "probeuser", "Probe Org"
 PUBLIC_IP, LAN_IP = "203.0.113.7", "192.168.1.20"
+# home folders with an apostrophe in the name and those of a Linux whose /home is a link to /var/home: (label, the path as
+# the log has it, what the report must hold). Each stands in PROBE as label|path|. A quote that closes a quoted path is
+# not part of the name, and a folder that only looks like a home folder stays.
+HOMES = (
+    ("apostrophe", "C:\\Users\\Pat.O'%s\\Documents" % PROBE_USER, "<home>\\Documents"),
+    ("apostrophe-end", "C:\\Users\\%s'\\Documents" % PROBE_USER, "<home>\\Documents"),
+    ("apostrophe-last", "C:/Users/Pat.O'%s" % PROBE_USER, "<home>"),
+    ("apostrophe-org", "C:\\Users\\%s\\OneDrive - O'%s\\x" % (PROBE_USER, PROBE_ORG), "<home>\\OneDrive - <org>\\x"),
+    ("quoted", "'C:\\Users\\%s' and 'D:\\games\\x'" % PROBE_USER, "'<home>' and 'D:\\games\\x'"),
+    ("var-home", "/var/home/%s/.local/x" % PROBE_USER, "<home>/.local/x"),
+    ("var-other", "/var/homework/x /srv/var/x", "/var/homework/x /srv/var/x"),
+)
 PROBE = ("[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-probe] win C:\\Users\\%s\\OneDrive - %s\\Documents\\x.sav "
          "mac /Users/%s/x linux /home/%s/x own %s own2 %s peer remote=%s:5000 lan %s loopback 127.0.0.1:65000 "
-         "mod v1.2.3.4\n" % (PROBE_USER, PROBE_ORG, PROBE_USER, PROBE_USER, os.path.join(HOME, "probe.sav"),
-                             HOME.replace("\\", "/").upper() + "/probe2.sav", PUBLIC_IP, LAN_IP))
+         "mod v1.2.3.4 %s\n" % (PROBE_USER, PROBE_ORG, PROBE_USER, PROBE_USER, os.path.join(HOME, "probe.sav"),
+                                HOME.replace("\\", "/").upper() + "/probe2.sav", PUBLIC_IP, LAN_IP,
+                                " ".join("%s|%s|" % (k, raw) for k, raw, _ in HOMES)))
 PROBE_KEEPS = ("<home>", "OneDrive - <org>", "<ip>:5000", "<lan-ip>", "127.0.0.1:65000", "v1.2.3.4")
 COMMON = {"schema", "report", "generated", "build", "mods", "options", "session"}
 SESSION_FIELDS = {"role", "mode", "screen", "mission", "turn"}
@@ -218,6 +231,8 @@ def scrub_checks(z, paths):
     chk = {"zip read": "error" not in z and bool(texts), "no leak in any text member": not leaks,
            "probe line in the log": len(probe) == 1,
            "probe keeps": bool(probe) and all(k in probe[0] for k in PROBE_KEEPS)}
+    for name, _, want in HOMES:
+        chk["probe %s reads %s" % (name, want)] = bool(probe) and "%s|%s|" % (name, want) in probe[0]
     for label, v in paths.items():
         chk[label + " starts <home>"] = isinstance(v, str) and v.startswith("<home>")
     ev = {"failed": [k for k, v in chk.items() if not v], "leaks": leaks, "probe": probe[:1],
@@ -306,7 +321,7 @@ def row_desync(results, walls, infos, x):
     t0 = time.time()
     cells = ("desync-client", "desync-host", "desync-scrub", "desync-notice", "desync-log_tail", "desync-session")
     try:
-        x.host = GameClient("host", 1, make_user_dir(TAG + "_host", mods=[MOD], options=options_for("host")))
+        x.host = GameClient("host", 1, make_user_dir(TAG + "_h\u00f3st", mods=[MOD], options=options_for("host")))
         x.client = GameClient("client", 2, make_user_dir(TAG + "_client", mods=[MOD], options=options_for("client")))
         raw.bring_up_lobby(x.host, x.client, KEY)
         session.drive_to_battlescape(x.host, x.client, {}, seat_count=2,

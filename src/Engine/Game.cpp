@@ -21,6 +21,7 @@
 #include "../resource.h"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <sstream>
 #include <typeinfo>
 #include <SDL_mixer.h>
@@ -215,6 +216,8 @@ void Game::run()
 	Sint16 yrel = 0;
 	SDLKey chatClosedByKey = SDLK_UNKNOWN; // coop: its release is swallowed too
 	Uint8 chatClosedByButton = 0; // coop: the mouse button whose press closed the chat; its release is swallowed too
+	std::set<SDLKey> keysBelow; // coop: the keys whose press reached the screen: their release does too, also with the chat open
+	Uint32 buttonsBelow = 0; // coop: the same for the mouse buttons (SDL_BUTTON masks)
 
 	// coop test automation (active only with OXC_TEST_PORT set)
 	TestServer::instance().startFromEnvironment(this);
@@ -407,7 +410,8 @@ void Game::run()
 					if (_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
 					{
 						// while the chat is open no click reaches the screen below. A click outside the chat window
-						// (left, middle or right button; not the wheel) closes it.
+						// (left, middle or right button; not the wheel) closes it. A button that went down before the chat
+						// opened is still let go on that screen: the globe turns while its arrow is held down.
 						if (_event.type == SDL_MOUSEBUTTONDOWN || _event.type == SDL_MOUSEBUTTONUP)
 						{
 							if (_event.type == SDL_MOUSEBUTTONDOWN && _event.button.button <= SDL_BUTTON_RIGHT)
@@ -419,6 +423,11 @@ void Game::run()
 									_tcpConnection->getChatMenu()->setActive(false);
 									chatClosedByButton = _event.button.button;
 								}
+							}
+							else if (_event.type == SDL_MOUSEBUTTONUP && (buttonsBelow & SDL_BUTTON(_event.button.button)))
+							{
+								buttonsBelow &= ~SDL_BUTTON(_event.button.button);
+								_states.back()->handle(&action);
 							}
 							break;
 						}
@@ -440,9 +449,15 @@ void Game::run()
 							}
 						}
 						// while the chat is open every key is the chat's: none reaches the screen below, so typed
-						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen)
+						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen). Only the
+						// release of a key that went down before the chat opened does: the globe and the battle map move
+						// until they see it.
 						if (_event.type == SDL_KEYDOWN || _event.type == SDL_KEYUP)
 						{
+							if (_event.type == SDL_KEYUP && keysBelow.erase(_event.key.keysym.sym) != 0)
+							{
+								_states.back()->handle(&action);
+							}
 							break;
 						}
 					}
@@ -547,6 +562,16 @@ void Game::run()
 						}
 
 					}
+
+					// coop
+					if (_event.type == SDL_KEYDOWN)
+						keysBelow.insert(_event.key.keysym.sym);
+					else if (_event.type == SDL_KEYUP)
+						keysBelow.erase(_event.key.keysym.sym);
+					else if (_event.type == SDL_MOUSEBUTTONDOWN)
+						buttonsBelow |= SDL_BUTTON(_event.button.button);
+					else if (_event.type == SDL_MOUSEBUTTONUP)
+						buttonsBelow &= ~SDL_BUTTON(_event.button.button);
 
 					_states.back()->handle(&action);
 					break;

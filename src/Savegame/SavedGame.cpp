@@ -1574,8 +1574,10 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 
 		// coop: the world a new Shared campaign streams to the second player while the host places and names its first
 		// base (at START CAMPAIGN, or to a second player that joins later) holds that base unnamed. That write alone
-		// lets the unnamed base through; every other write of this world still refuses it.
-		if ((base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))
+		// lets the unnamed base through; every other write before the first month refuses it. Later an empty name is only
+		// a name: a player could once save a base without one, and such a world is still written.
+		const bool unnamed = base->getName().empty() && _monthsPassed == -1;
+		if ((unnamed || (base->getLongitude() == 0 && base->getLatitude() == 0))
 			&& !(CoopSharedStart::writingEarlyWorld() && CoopSharedStart::firstBaseUnnamed(this)))
 		{
 			error = true;
@@ -1590,6 +1592,9 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	if ((error == true || (found == false && !lastBaseLost)) && connectionTCP::_coopCampaign == true)
 	{
 		connectionTCP::saveError = true;
+		// No copy is better than an older one: a reader would send that as the world of now.
+		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
+		(connectionTCP::getServerOwner() ? connectionTCP::coopFilesHost : connectionTCP::coopFilesClient).erase(key);
 		return;
 	}
 

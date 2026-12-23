@@ -114,6 +114,7 @@ allowed as long as its row says so.
 | STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with no screenshot key bound, and ADD SCREENSHOT's hint then (FeedbackState). |
 | STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG | WIRED | - | The bug report form's dialog after SEND with a blank description (FeedbackState). |
 | STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE | WIRED | - | The feature request form's dialog after SEND with a blank description (FeedbackState). |
+| STR_COOP_FEEDBACK_NOT_SAVED | WIRED | - | The corner notice after a report form closed whose draft could not be written to disk (FeedbackState::saveOnClose). |
 | STR_COOP_FEEDBACK_FULL | WIRED | - | The form's dialog when ADD SCREENSHOT is pressed with 10 screenshots (FeedbackState). |
 | STR_COOP_FEEDBACK_MODE_TITLE | WIRED | - | The first line of screenshot mode's reminder along the top edge (CoopFeedback::drawShotMode). |
 | STR_COOP_FEEDBACK_MODE_KEYS | WIRED | - | The second line of screenshot mode's reminder; {0} is the screenshot key, {1} Shift plus it (CoopFeedback::drawShotMode). |

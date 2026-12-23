@@ -121,6 +121,7 @@ en-US:
   STR_COOP_FEEDBACK_NO_SCREENSHOT_KEY: "Set a Screenshot key in the controls options first."
   STR_COOP_FEEDBACK_NEED_DESCRIPTION_BUG: "Describe the bug first."
   STR_COOP_FEEDBACK_NEED_DESCRIPTION_FEATURE: "Describe your idea first."
+  STR_COOP_FEEDBACK_NOT_SAVED: "Your text could not be saved. It is lost if you quit."
   STR_COOP_FEEDBACK_FULL: "A report holds at most 10 screenshots."
   STR_COOP_FEEDBACK_PREPARING: "Preparing..."
   STR_COOP_FEEDBACK_SENDING: "Sending..."
