@@ -136,7 +136,8 @@ public:
 	void addGeneratedEvent(const std::string& playerName, const std::string& eventName);
 	int getMissionRuns(const std::string& playerName, const std::string& name) const;
 	void addMissionRun(const std::string& playerName, const std::string& name);
-	int getMissionMarkerCount(const std::string& playerName, const std::string& name) const;
+	/// Mission sites and alien bases with the marker @a name that belong to a player other than @a playerName.
+	int getOtherPlayersMissionMarkers(const std::string& playerName, const std::string& name) const;
 	void addMissionMarker(const std::string& playerName, const std::string& name);
 	std::vector<int64_t>* getPlayerFunds(const std::string& playerName);
 	const std::vector<int64_t>* getPlayerFunds(const std::string& playerName) const;
@@ -299,8 +300,6 @@ void applyEquipmentTemplate(Game* game, Json::Value& payload, Base* base, int se
 /// global templates for that player's @a difficulty, as Mod::newSave gives
 /// a new world's own slots.
 void setStartingTemplates(Game* game, const std::string& playerName, int difficulty);
-/// Broadcast the host-authoritative post-bombardment facility layout.
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo);
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);

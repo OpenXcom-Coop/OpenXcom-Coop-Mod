@@ -1032,7 +1032,7 @@ bool isHostSimulationResult(const std::string& cmd)
 	return cmd == "research_done" || cmd == "research_effects" || cmd == "world_extras"
 		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
 		|| cmd == "patrol_prompt" || cmd == "base_damaged"
-		|| cmd == "alien_base_found" || cmd == "alert" || cmd == "day_tick"
+		|| cmd == "alien_base_found" || cmd == "alien_bases" || cmd == "arc_research" || cmd == "alert" || cmd == "day_tick"
 		|| cmd == "land_prompt" || cmd == "land_close" || cmd == "unassign_wounded" || cmd == "craft_lost"
 		|| cmd == "soldier_fx";
 }
@@ -1644,29 +1644,6 @@ void EquipmentTemplates::save(YAML::YamlNodeWriter writer) const
 	}
 }
 
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo)
-{
-	if (!game || !base || !game->getCoopMod()
-		|| !game->getCoopMod()->isSeparateCampaign()
-		|| !game->getCoopMod()->getServerOwner()) return;
-
-	Json::Value payload;
-	payload["ufoId"] = ufo ? ufo->getId() : -1;
-	Json::Value facilities(Json::arrayValue);
-	for (const BaseFacility* facility : *base->getFacilities())
-	{
-		if (!facility || !facility->getRules()) continue;
-		Json::Value item;
-		item["type"] = facility->getRules()->getType();
-		item["x"] = facility->getX();
-		item["y"] = facility->getY();
-		item["buildTime"] = facility->getBuildTime();
-		facilities.append(item);
-	}
-	payload["facilities"] = facilities;
-	submitLocalCmd(game, "base_damaged", findBaseIndex(game, base), payload);
-}
-
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
 {
 	if (!game || !craft || !(game->getCoopMod()->isSharedCampaign() || game->getCoopMod()->isSeparateCampaign())
@@ -2063,7 +2040,8 @@ void CampaignData::load(const YAML::YamlNodeReader& reader)
 		playerReader.tryRead("generatedEvents", generatedEvents);
 		player.generatedEvents.insert(generatedEvents.begin(), generatedEvents.end());
 		playerReader["missionRuns"].tryReadVal(player.missionRuns);
-		playerReader["missionMarkers"].tryReadVal(player.missionMarkers);
+		// "missionMarkers" of an older save counted the scripts that named a marker, not the markers: it is not read.
+		playerReader["ownMissionMarkers"].tryReadVal(player.missionMarkers);
 		playerReader["ufopediaRuleStatus"].tryReadVal(player.ufopediaRuleStatus);
 		player.equipmentTemplates.load(playerReader["equipmentTemplates"]);
 		playerReader.tryRead("customRuleCraftDeployments", player.craftDeployments);
@@ -2117,7 +2095,7 @@ void CampaignData::save(YAML::YamlNodeWriter writer) const
 		if (!entry.second.missionRuns.empty())
 			playerWriter.write("missionRuns", entry.second.missionRuns);
 		if (!entry.second.missionMarkers.empty())
-			playerWriter.write("missionMarkers", entry.second.missionMarkers);
+			playerWriter.write("ownMissionMarkers", entry.second.missionMarkers);
 		if (!entry.second.ufopediaRuleStatus.empty())
 			playerWriter.write("ufopediaRuleStatus", entry.second.ufopediaRuleStatus);
 		if (!entry.second.equipmentTemplates.empty())
@@ -2209,13 +2187,17 @@ void CampaignData::addMissionRun(const std::string& playerName, const std::strin
 	if (!playerName.empty() && !name.empty()) ++_players[playerName].missionRuns[name];
 }
 
-int CampaignData::getMissionMarkerCount(const std::string& playerName,
+int CampaignData::getOtherPlayersMissionMarkers(const std::string& playerName,
 	const std::string& name) const
 {
-	const PlayerState* player = getPlayer(playerName);
-	if (!player) return 0;
-	auto found = player->missionMarkers.find(name);
-	return found == player->missionMarkers.end() ? 0 : found->second;
+	int count = 0;
+	for (const auto& entry : _players)
+	{
+		if (entry.first == playerName) continue;
+		auto found = entry.second.missionMarkers.find(name);
+		if (found != entry.second.missionMarkers.end()) count += found->second;
+	}
+	return count;
 }
 
 void CampaignData::addMissionMarker(const std::string& playerName, const std::string& name)

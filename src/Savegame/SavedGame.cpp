@@ -5072,7 +5072,12 @@ bool SavedGame::canSpawnInstantEvent(const RuleEvent* eventRules, const std::str
 
 	if (!interrupted)
 	{
-		addGeneratedEvent(eventRules);
+		// a faction's own event stays in that player's history, as in spawnEvent
+		if (isSeparateCoopCampaign()
+			&& !ownerPlayerName.empty() && _separateCampaign.haveDifferentFactions())
+			_separateCampaign.addGeneratedEvent(ownerPlayerName, eventRules->getName());
+		else
+			addGeneratedEvent(eventRules);
 		return true;
 	}
 

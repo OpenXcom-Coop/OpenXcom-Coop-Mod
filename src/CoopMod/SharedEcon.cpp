@@ -4012,6 +4012,8 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 // damageFacilities() is RNG-driven (WeightedOptions::choose), so a replica cannot re-roll
 // it; the host sends the resulting layout as an ABSOLUTE end-state and the replica adopts
 // it verbatim (same idiom as the equip commands).
+// The other fields say what went with the facilities (baseLossesApply); a missing one changes nothing.
+void baseLossesApply(Game* game, const Json::Value& payload, Base* base);
 void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -4019,6 +4021,9 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 	Mod* mod = game->getMod();
 	SavedGame* save = game->getSavedGame();
 	if (!mod || !save) return;
+
+	// What the lost facilities took along, before the layout changes.
+	baseLossesApply(game, payload, base);
 
 	// Adopt the host's post-damage facility layout wholesale.
 	auto* facs = base->getFacilities();
@@ -4033,8 +4038,16 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 		f->setX(jf[i].get("x", 0).asInt());
 		f->setY(jf[i].get("y", 0).asInt());
 		f->setBuildTime(jf[i].get("buildTime", 0).asInt());
+		f->setAmmo(jf[i].get("ammo", 0).asInt());
+		f->setDisabled(jf[i].get("disabled", false).asBool());
+		f->setIfHadPreviousFacility(jf[i].get("hadPreviousFacility", false).asBool());
 		facs->push_back(f);
 	}
+	auto* destroyed = base->getDestroyedFacilitiesCache(); // the window's list
+	destroyed->clear();
+	for (const auto& type : payload["destroyed"].getMemberNames())
+		if (const RuleBaseFacility* rule = mod->getBaseFacility(type, false))
+			(*destroyed)[rule] = payload["destroyed"][type].asInt();
 	save->stopHuntingXcomCrafts(base);
 	base->cleanupDefenses(true);
 
@@ -4058,6 +4071,16 @@ void baseDamagedApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // RNG::percent(chanceToDetectAlienBaseEachMonth) and pick its own base, so host and client
 // could disagree about which base (if any) was found. The host now rolls alone and names
 // the winner here.
+// A replica's copy of the alien base a payload names. Alien base ids are counted per marker name, so the marker name is
+// matched too. A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
+// campaign on one world, the position snapshot) while its display id was still 0.
+AlienBase* findAlienBase(SavedGame* save, int id, const std::string& marker, int coopId)
+{
+	for (auto* ab : *save->getAlienBases())
+		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId)) return ab;
+	return nullptr;
+}
+
 void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host already applied its own roll
@@ -4065,20 +4088,7 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	GeoscapeState* gs = findGeoState(game);
 	if (!save || !gs) return;
 	const int id = payload.get("alienBaseId", -1).asInt();
-	// alien base ids are counted per marker name, so the marker name is matched too
-	const std::string marker = payload.get("type", "").asString();
-	AlienBase* found = nullptr;
-	for (auto* ab : *save->getAlienBases())
-	{
-		// A replica may already hold the base under its coop id (a world stream or, for the alien player of a PvP
-		// campaign on one world, the position snapshot) while its display id was still 0.
-		const int coopId = payload.get("coopId", 0).asInt();
-		if ((ab->getId() == id && ab->getType() == marker) || (coopId != 0 && ab->_coop_alienbase_id == coopId))
-		{
-			found = ab;
-			break;
-		}
-	}
+	AlienBase* found = findAlienBase(save, id, payload.get("type", "").asString(), payload.get("coopId", 0).asInt());
 	if (!found)
 	{
 		const std::string deploymentName = payload.get("deployment", "").asString();
@@ -4100,6 +4110,31 @@ void alienBaseFoundApply(Game* game, Json::Value& payload, Base* /*base*/, int /
 	found->setDiscovered(true);
 	if (SeparateEcon::showsHostNotices(game))
 		gs->popup(new AlienBaseState(found, gs));
+}
+
+// alien_bases payload: { changed: [{id, type, coopId, deployment, race, startMonth}], gone: [{id, type, coopId}] }, id and
+// type as they were before the change. A base this machine does not know yet arrives whole with alien_base_found or a world
+// stream. A gone base waits for flushGoneAlienBases, because a window may still hold it.
+std::vector<Json::Value> g_goneAlienBases; // replica: entries of "gone" waiting for the geoscape
+
+AlienBase* alienBaseOf(SavedGame* save, const Json::Value& entry)
+{
+	return findAlienBase(save, entry.get("id", -1).asInt(), entry.get("type", "").asString(), entry.get("coopId", 0).asInt());
+}
+
+void alienBasesApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+{
+	if (connectionTCP::getHost() || !game->getSavedGame()) return; // the host's own step did it
+	for (const auto& entry : payload["changed"])
+		if (AlienBase* ab = alienBaseOf(game->getSavedGame(), entry))
+		{
+			if (AlienDeployment* deployment = game->getMod()->getDeployment(entry.get("deployment", "").asString(), false))
+				ab->setDeployment(deployment);
+			ab->setAlienRace(entry.get("race", ab->getAlienRace()).asString());
+			ab->setStartMonth(entry.get("startMonth", ab->getStartMonth()).asInt());
+		}
+	for (const auto& entry : payload["gone"]) g_goneAlienBases.push_back(entry);
+	Log(LOG_INFO) << "[SHARED] alien_bases: " << payload["changed"].size() << " changed, " << payload["gone"].size() << " gone";
 }
 
 // ---- generic informational-alert replication --------------------------------
@@ -4676,6 +4711,39 @@ void researchGrantApply(Game* game, Json::Value& payload, Base* /*base*/, int /*
 	}
 }
 
+// arc_research payload: { topics: [name], owner, date: [y, m, d] } (baseId = the base the host filed them for). The host rolled
+// which topics the arcs grant; the replica files them as the host did, so private research credits the same player and
+// shared research both. The article opens for the owner of the pass, or for both players when the research is shared.
+void arcResearchApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+{
+	if (connectionTCP::getHost() || !base) return; // the host's own pass did it
+	SavedGame* save = game->getSavedGame();
+	Mod* mod = game->getMod();
+	const std::string owner = payload.get("owner", "").asString();
+	const bool showArticles = (owner.empty() || !save->usesSeparatePrivateResearch()
+		|| owner == connectionTCP::seatName(connectionTCP::localSeat())) && SeparateEcon::showsHostNotices(game);
+	const size_t diary = save->getResearchDiary().size();
+	std::vector<std::string> articles;
+	for (const auto& name : payload["topics"])
+	{
+		const RuleResearch* topic = mod->getResearch(name.asString(), false);
+		if (!topic) continue;
+		save->addFinishedResearch(topic, mod, base, false); // no score: the monthly report carries the ended month's
+		if (topic->getLookup()) save->addFinishedResearch(topic->getLookup(), mod, base, false);
+		articles.push_back(!topic->getLookup() ? topic->getName() : topic->getLookup()->getName());
+	}
+	const Json::Value& date = payload["date"]; // this machine's clock can be behind the host's month
+	if (date.isArray() && date.size() == 3)
+		for (size_t i = diary; i < save->getResearchDiary().size(); ++i)
+		{
+			ResearchDiaryEntry* e = save->getResearchDiary()[i];
+			e->year = date[0u].asUInt(); e->month = date[1u].asUInt(); e->day = date[2u].asUInt();
+		}
+	if (showArticles)
+		for (const auto& article : articles) Ufopaedia::openArticle(game, article);
+	Log(LOG_INFO) << "[SHARED] arc_research: " << articles.size() << " topic(s) at base " << baseIndex(game, base);
+}
+
 // fac_done payload: { x, y, type }.
 void facDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
@@ -5120,6 +5188,73 @@ void craftLostApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	if (connectionTCP::getHost()) return; // the host's vanilla block already did it
 	if (!game || !base) return;
 	g_lostCrafts.push_back(std::make_pair(baseIndex(game, base), payload));
+}
+
+// The rest of base_damaged: { craftsRemoved: [{type, id}], productionsRemoved: [name], transfersRemoved: [arrivedTransfer],
+// research: {project: scientists}, productions: {name: engineers}, training: {soldier id: [psi, martial]},
+// scientists?, engineers?, stores? }. Every value is the host's own after the damage, so the order here cannot matter.
+void baseLossesApply(Game* game, const Json::Value& payload, Base* base)
+{
+	for (const auto& c : payload["craftsRemoved"])
+	{
+		const int id = c.get("id", -1).asInt();
+		const std::string type = c.get("type", "").asString();
+		Craft* craft = findCraft(base, id, type);
+		if (!craft) continue;
+		for (auto* s : *base->getSoldiers())
+			if (s->getCraft() == craft) s->setCraft(0);
+		bool inDogfight = false;
+		if (GeoscapeState* gs = findGeoState(game))
+			for (auto* df : gs->getDogfights())
+				if (df->getCraft() == craft) inDogfight = true;
+		if (inDogfight) // its window closes first, then flushLostCrafts removes it
+		{
+			Json::Value lost(Json::objectValue);
+			lost["craftId"] = id;
+			lost["craftType"] = type;
+			g_lostCrafts.push_back(std::make_pair(baseIndex(game, base), lost));
+			continue;
+		}
+		coopCloseMirrorHolders(game, { craft });
+		base->removeCraft(craft, false);
+		delete craft;
+	}
+	for (const auto& name : payload["productionsRemoved"])
+		if (Production* p = findProduction(base, name.asString())) base->removeProduction(p);
+	for (const auto& gone : payload["transfersRemoved"])
+	{
+		auto& transfers = *base->getTransfers();
+		for (auto it = transfers.begin(); it != transfers.end(); ++it)
+			if (arrivedTransfer(*it) == gone)
+			{
+				delete *it;
+				transfers.erase(it);
+				break;
+			}
+	}
+	for (const auto& name : payload["research"].getMemberNames())
+		if (ResearchProject* project = findResearchProject(base, name)) project->setAssigned(payload["research"][name].asInt());
+	for (const auto& name : payload["productions"].getMemberNames())
+		if (Production* p = findProduction(base, name)) p->setAssignedEngineers(payload["productions"][name].asInt());
+	for (auto* s : *base->getSoldiers())
+	{
+		const Json::Value& training = payload["training"][std::to_string(s->getId())];
+		if (!training.isArray() || training.size() != 2) continue;
+		s->setPsiTraining(training[0].asBool());
+		s->setTraining(training[1].asBool());
+	}
+	if (payload.isMember("scientists")) base->setScientists(payload["scientists"].asInt());
+	if (payload.isMember("engineers")) base->setEngineers(payload["engineers"].asInt());
+	if (payload.isMember("stores"))
+	{
+		base->getStorageItems()->clear();
+		for (const auto& type : payload["stores"].getMemberNames())
+			if (RuleItem* item = game->getMod()->getItem(type, false))
+				base->getStorageItems()->addItem(item, payload["stores"][type].asInt());
+	}
+	Log(LOG_INFO) << "[SHARED] base_damaged: base " << baseIndex(game, base) << " lost " << payload["craftsRemoved"].size()
+		<< " craft(s), " << payload["productionsRemoved"].size() << " production(s), " << payload["transfersRemoved"].size()
+		<< " transfer(s)";
 }
 
 // unassign_wounded payload: { ids: [soldier id] } (baseId = the debriefing base).
@@ -5962,6 +6097,7 @@ void init()
 	// Host-authoritative alien-base discovery: a shared-world mutation, so the replica
 	// must NOT roll its own (it used to, and the two could disagree).
 	registerCmd("alien_base_found", &simAccept, &alienBaseFoundApply);
+	registerCmd("alien_bases", &simAccept, &alienBasesApply); // host-origin, replica-only
 	// Missile-UFO base bombardment: facilities lost host-side must reach the replica
 	// (shared world), and the "damaged but survived" dialog with it.
 	registerCmd("base_damaged", &simAccept, &baseDamagedApply);
@@ -5970,6 +6106,7 @@ void init()
 	registerCmd("research_done",    &simAccept, &researchDoneApply);
 	registerCmd("research_fx", &simAccept, &researchFxApply);
 	registerCmd("research_grant", &simAccept, &researchGrantApply);
+	registerCmd("arc_research", &simAccept, &arcResearchApply); // host-origin, Separate replica only
 	registerCmd("research_effects", &simAccept, &researchEffectsApply);
 	registerCmd("world_extras",     &simAccept, &worldExtrasApply);
 	registerCmd("fac_done",         &simAccept, &facDoneApply);
@@ -6396,6 +6533,8 @@ void resetSessionQueues()
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
 	g_xcomArticles.clear(); // no article waits into the next session
+	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
+	g_goneAlienBases.clear(); // nor an alien base
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -8021,11 +8160,74 @@ void hostPatrolPrompt(Game* game, Craft* craft)
 	submitLocalCmd(game, "patrol_prompt", craftBaseIndex(game, craft), p);
 }
 
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo)
+Json::Value baseDamageMark(Game* game, Base* base)
+{
+	if (!sharedHost(game) || !base) return Json::Value(Json::nullValue);
+	Json::Value m(Json::objectValue);
+	m["stores"] = Json::Value(Json::objectValue);
+	for (const auto& kv : *base->getStorageItems()->getContents()) m["stores"][kv.first->getType()] = kv.second;
+	m["scientists"] = base->getScientists();
+	m["engineers"] = base->getEngineers();
+	for (const char* list : { "crafts", "transfers" }) m[list] = Json::Value(Json::arrayValue);
+	for (const char* map : { "research", "productions", "training" }) m[map] = Json::Value(Json::objectValue);
+	for (const auto* c : *base->getCrafts())
+	{
+		Json::Value craft(Json::objectValue);
+		craft["type"] = c->getRules()->getType();
+		craft["id"] = c->getId();
+		m["crafts"].append(craft);
+	}
+	for (auto* t : *base->getTransfers()) m["transfers"].append(arrivedTransfer(t));
+	for (const auto* r : base->getResearch()) m["research"][r->getRules()->getName()] = r->getAssigned();
+	for (const auto* p : base->getProductions()) m["productions"][p->getRules()->getName()] = p->getAssignedEngineers();
+	for (auto* s : *base->getSoldiers())
+	{
+		Json::Value training(Json::arrayValue);
+		training.append(s->isInPsiTraining());
+		training.append(s->isInTraining());
+		m["training"][std::to_string(s->getId())] = training;
+	}
+	return m;
+}
+
+void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo, const Json::Value& mark)
 {
 	if (!sharedHost(game) || !base) return;
 	Json::Value p;
 	p["ufoId"] = ufo ? ufo->getId() : -1;
+	if (!mark.isNull())
+	{
+		const Json::Value now = baseDamageMark(game, base);
+		// Entries of the list @a was that the list @a is no longer has, equal ones counted.
+		auto gone = [](const Json::Value& was, const Json::Value& is)
+		{
+			Json::Value out(Json::arrayValue);
+			std::vector<Json::Value> left(is.begin(), is.end());
+			for (const auto& entry : was)
+			{
+				auto it = std::find(left.begin(), left.end(), entry);
+				if (it != left.end()) left.erase(it);
+				else out.append(entry);
+			}
+			return out;
+		};
+		p["craftsRemoved"] = gone(mark["crafts"], now["crafts"]);
+		p["transfersRemoved"] = gone(mark["transfers"], now["transfers"]);
+		p["productionsRemoved"] = Json::Value(Json::arrayValue);
+		for (const auto& name : mark["productions"].getMemberNames())
+			if (!now["productions"].isMember(name)) p["productionsRemoved"].append(name);
+		for (const char* map : { "research", "productions", "training" })
+		{
+			p[map] = Json::Value(Json::objectValue);
+			for (const auto& name : now[map].getMemberNames())
+				if (mark[map][name] != now[map][name]) p[map][name] = now[map][name];
+		}
+		for (const char* value : { "scientists", "engineers", "stores" })
+			if (mark[value] != now[value]) p[value] = now[value];
+	}
+	p["destroyed"] = Json::Value(Json::objectValue);
+	if (!mark.isNull())
+		for (const auto& kv : *base->getDestroyedFacilitiesCache()) p["destroyed"][kv.first->getType()] = kv.second;
 	Json::Value facs(Json::arrayValue);
 	for (const auto* f : *base->getFacilities())
 	{
@@ -8034,10 +8236,93 @@ void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo)
 		j["x"] = f->getX();
 		j["y"] = f->getY();
 		j["buildTime"] = f->getBuildTime();
+		j["ammo"] = f->getAmmo();
+		j["disabled"] = f->getDisabled();
+		j["hadPreviousFacility"] = f->getIfHadPreviousFacility();
 		facs.append(j);
 	}
 	p["facilities"] = facs;
 	submitLocalCmd(game, "base_damaged", baseIndex(game, base), p);
+}
+
+Json::Value alienBaseMark(Game* game)
+{
+	if (!sharedHost(game) || !game->getSavedGame()) return Json::Value(Json::nullValue);
+	Json::Value m(Json::arrayValue);
+	for (auto* ab : *game->getSavedGame()->getAlienBases())
+	{
+		Json::Value entry(Json::objectValue);
+		entry["id"] = ab->getId();
+		entry["type"] = ab->getType(); // the marker name: ids are counted per marker name
+		entry["coopId"] = ab->_coop_alienbase_id;
+		entry["deployment"] = ab->getDeployment()->getType();
+		entry["race"] = ab->getAlienRace();
+		entry["startMonth"] = ab->getStartMonth();
+		m.append(entry);
+	}
+	return m;
+}
+
+void hostAlienBasesChanged(Game* game, const Json::Value& mark)
+{
+	if (mark.isNull() || !sharedHost(game)) return;
+	const Json::Value now = alienBaseMark(game); // the same order: these steps only remove or change
+	Json::Value changed(Json::arrayValue), gone(Json::arrayValue);
+	Json::ArrayIndex next = 0;
+	for (const auto& was : mark)
+	{
+		// An upgrade can change the marker name, so the display id and the coop id say which base it is.
+		if (next >= now.size() || now[next]["id"] != was["id"] || now[next]["coopId"] != was["coopId"])
+		{
+			gone.append(was);
+			continue;
+		}
+		if (now[next] != was)
+		{
+			Json::Value entry = now[next];
+			entry["type"] = was["type"];
+			changed.append(entry);
+		}
+		++next;
+	}
+	if (changed.empty() && gone.empty()) return;
+	Json::Value p(Json::objectValue);
+	p["changed"] = changed;
+	p["gone"] = gone;
+	submitLocalCmd(game, "alien_bases", 0, p);
+}
+
+void flushGoneAlienBases(Game* game)
+{
+	if (!game || !game->getSavedGame() || connectionTCP::getHost() || g_goneAlienBases.empty()) return;
+	SavedGame* save = game->getSavedGame();
+	std::vector<Json::Value> keep;
+	for (const auto& entry : g_goneAlienBases)
+	{
+		AlienBase* ab = alienBaseOf(save, entry);
+		if (!ab) continue;
+		if (!coopCloseMirrorHolders(game, { ab })) { keep.push_back(entry); continue; }
+		save->clearLinksForAlienBase(ab, game->getMod());
+		auto* bases = save->getAlienBases();
+		bases->erase(std::find(bases->begin(), bases->end(), ab));
+		delete ab; // sends the craft that flew to it home, as on the host
+	}
+	g_goneAlienBases.swap(keep);
+}
+
+void hostArcResearch(Game* game, Base* base, const std::string& owner, const std::vector<std::string>& topics)
+{
+	if (!sharedHost(game) || !game->getCoopMod()->isSeparateCampaign() || !base || topics.empty()) return;
+	const GameTime* time = game->getSavedGame()->getTime();
+	Json::Value p(Json::objectValue);
+	p["owner"] = owner;
+	p["topics"] = Json::Value(Json::arrayValue);
+	for (const auto& topic : topics) p["topics"].append(topic);
+	p["date"] = Json::Value(Json::arrayValue);
+	p["date"].append(time->getYear());
+	p["date"].append(time->getMonth());
+	p["date"].append(time->getDay());
+	submitLocalCmd(game, "arc_research", baseIndex(game, base), p);
 }
 
 void hostAlienBaseFound(Game* game, AlienBase* alienBase)
@@ -8766,6 +9051,8 @@ void hostCraftLost(Game* game, Base* base, Craft* craft, const Json::Value& mark
 	submitLocalCmd(game, "craft_lost", baseIndex(game, base), p);
 }
 
+int pendingLostCrafts() { return (int)g_lostCrafts.size(); }
+
 void flushLostCrafts(Game* game, GeoscapeState* gs)
 {
 	if (!game || !gs || connectionTCP::getHost() || g_lostCrafts.empty()) return;
@@ -9140,6 +9427,8 @@ void notifyWorldAdopted()
 	g_applyHold = false; // the held shared applies drain onto the adopted world
 	g_postBattleWorldAwaited = false;
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
+	g_lostCrafts.clear(); // they are about the world this one replaces, and a restream snapshot already has them
+	g_goneAlienBases.clear();
 	if (g_restreamMarks > 0)
 	{
 		// This world is a restream snapshot. Results still queued from before its
