@@ -9,14 +9,16 @@ the host waits in the lobby of a PUBLIC (UDP) game with nobody else in it.
                      the server would go on listing
   silent             the server was restarted without the host hearing of it: the host finds out and opens the room again
   joined             the second player finds the room that the host opened again, and reaches the lobby
+  host_leaves        the host presses DISCONNECT while it tries to get the room back: it reads nothing afterwards, and when
+                     the server is there again it opens no room behind the host window
   server_gone        the server stays away for longer than the host waits for it (set to LIMIT_MS here): the host's game
                      does not keep a processor core busy, the host is told that the connection was lost, comes back to
                      the host window with its campaign, no longer answers searches on the local network, and can host again
   service_restarted  the room service lost the room: as in restarted
   service_gone       the room service does not answer any more: as in server_gone
 
-Only one game on the machine can hold the LAN discovery port 39002: never run this test beside another test that hosts a
-UDP room.
+Only one game on the machine can hold the LAN discovery port 39002, so every row that hosts waits until it is free. Do not
+start another test that hosts a UDP room beside this one.
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -41,6 +43,8 @@ HOSTS = iter(range(1, 100))        # one host player name per lobby, so the stub
 LAN_PORT = 39002
 REOPEN_S = 10.0                    # the server is there again at once
 SILENT_S = 30.0                    # the host speaks to its server every 15 s
+PORT_WAIT_S = 60.0                 # for the end of another test's game that holds the port
+LEFT_S = 4.0                       # more than two tries of a host that is still after its room
 LIMIT_MS = 4000                    # the host's patience in the rows where the server stays away (60 s for players)
 TOLD_S = 25.0                      # LIMIT_MS, and a connection attempt that Windows ends after 2 s
 CPU_S = 3.0
@@ -52,6 +56,11 @@ def verdict(name, fails, record):
     jc.evidence(name, record)
     print("%s %s%s" % ("PASS" if not fails else "FAIL", name, "" if not fails else ": " + "; ".join(fails)), flush=True)
     return ["%s: %s" % (name, f) for f in fails]
+
+
+def log_has(gc, needle):
+    with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as f:
+        return needle in f.read()
 
 
 def cpu_seconds(gc):
@@ -83,8 +92,21 @@ def lan_answer():
     return None
 
 
+def wait_lan_port():
+    end = time.time() + PORT_WAIT_S
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                return s.bind(("0.0.0.0", LAN_PORT))
+            except OSError:
+                if time.time() > end:
+                    raise AssertionError("another program holds UDP port %d" % LAN_PORT)
+        time.sleep(0.5)
+
+
 def press_host(host, stub):
     """HOST in the open host window, for a PUBLIC room. Returns (the room's id, the lobby's port, the host's name)."""
+    wait_lan_port()
     player, port = "HostPlayer%d" % next(HOSTS), str(next(KEYS))
     host.ok({"cmd": "host_menu_host", "visibility": 2, "server": "TestSrv", "port": port, "player": player, "password": ""})
     host.wait_for("host lobby", lambda: session.has_state(host, "LobbyMenu"), timeout=60)
@@ -130,6 +152,26 @@ def reopened(host, stub, lose, within_s, ctx):
     if now != before or dialog != -1:
         fails.append("the host left its lobby: %s, co-op dialog %s" % (now, dialog))
     return fails, {"lost": old, "new": new, "afterS": after, "foundOnTheNetwork": bool(found), "stack": now, "dialog": dialog}
+
+
+def leaves(host, stub):
+    room, _, player = campaign_lobby(host, stub)
+    stub.down()
+    host.wait_for("the first try to get the room back", lambda: log_has(host, "no room: ") or None, timeout=10)
+    t0 = time.time()
+    host.ok({"cmd": "lobby_disconnect"})
+    record = {"room": room, "disconnectS": round(time.time() - t0, 1)}
+    stub.up()
+    fails, want, end = [], ["GeoscapeState", "HostMenu"], time.time() + LEFT_S
+    while time.time() < end and not fails:
+        now, dialog = jc.stack(host), host.cmd({"cmd": "get_coop"}).get("coopDialog")
+        if now != want or dialog != -1:
+            fails.append("after DISCONNECT the host is on %s, co-op dialog %s" % (now, dialog))
+        time.sleep(0.05)
+    record.update(newRoom=stub.wait_room(player, after=room, timeout=0), lanAnswer=lan_answer())
+    if record["newRoom"] or record["lanAnswer"]:
+        fails.append("the host that left opened the room again: %s" % record)
+    return fails, record
 
 
 def told(host, stub):
@@ -207,7 +249,7 @@ def matchmaking_server(hdir):
     try:
         return run((("restarted", lambda: lost("closed", REOPEN_S)), ("unnoticed", lambda: lost("unnoticed", REOPEN_S)),
                     ("silent", lambda: lost("silent", SILENT_S)), ("joined", joined),
-                    ("server_gone", lambda: told(host, stub))))
+                    ("host_leaves", lambda: leaves(host, stub)), ("server_gone", lambda: told(host, stub))))
     finally:
         fails = jc.shutdown(host, (client,))
         stub.stop()

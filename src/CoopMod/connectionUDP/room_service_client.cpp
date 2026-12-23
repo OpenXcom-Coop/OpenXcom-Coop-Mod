@@ -681,14 +681,23 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 	}
 
 	// The room is made again when the service lost it, because this machine was offline for too long.
-	for (bool first = true;; first = false)
+	const auto gameGoesOn = [&cfg]() { return cfg.gameGoesOn && cfg.gameGoesOn(); };
+	for (bool first = !cfg.gameGoesOn;; first = false)
 	{
 		room["attempt"] = randomName();
-		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : hostOfflineMs()), error);
-		if (!created)
-			return false;
-		if (created->status != 200)
-			return fail(error, refusalText(created->refusal()));
+		std::string why;
+		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : hostOfflineMs()), &why);
+		if (created && created->status != 200)
+			why = refusalText(created->refusal());
+		if (!created || created->status != 200)
+		{
+			if (cancelled(cfg) || !gameGoesOn())
+				return fail(error, first || created || cancelled(cfg) ? why : ROOM_LOST + why);
+			say(cfg, "no room: " + why);
+			for (const uint64_t next = nowMs() + 5000; nowMs() < next && !cancelled(cfg);)
+				pauseMs(20);
+			continue;
+		}
 		const std::string roomId = text(created->body, "roomId");
 		const Json::Value token = withToken("hostToken", text(created->body, "hostToken"));
 		if (cfg.onRoomCreated)
@@ -742,8 +751,8 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					nextPoll = now + (poll->status == 429 ? 5000 : 1000);
 					say(cfg, "rooms/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
-					if (now - reached > hostOfflineMs() && !joiner)
-						return fail(error, "timed out: " + (poll->status ? refusalText(poll->refusal()) : poll->trouble));
+					if (now - reached > hostOfflineMs() && !joiner && !gameGoesOn())
+						return fail(error, ROOM_LOST + (poll->status ? refusalText(poll->refusal()) : poll->trouble));
 				}
 				poll.reset();
 			}

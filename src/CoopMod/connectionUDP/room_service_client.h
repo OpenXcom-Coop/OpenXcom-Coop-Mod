@@ -38,6 +38,9 @@ const char* const NO_ANSWER = "the host did not answer";
 const char* const NO_PATH = "no direct connection to the host";
 const char* const RELAY_FULL = "no direct connection to the host, and the relay is used up for today";
 
+/// How the error of a host starts that had a room, of either kind of server, and could not get it back. The cause follows.
+const std::string ROOM_LOST = "the room was lost: ";
+
 /// Whether a server's host names a room service: "http://..." or "https://...".
 bool isAddress(const std::string& host);
 

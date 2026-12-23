@@ -6,7 +6,8 @@ host window (HOST > PRIVATE (UDP) or HOST > PUBLIC (UDP)) on a port of its own a
 the server browser, presses Direct Connect, types 127.0.0.1 and that port, picks NETWORK: UDP and presses JOIN.
 
   <visibility>_port  the host lobby's details line ends with "on port <the port typed in the host window>"
-  <visibility>_join  the joiner reaches the lobby, and the stub refuses no request on the way
+  <visibility>_join  the joiner reaches the lobby, and the stub refuses no request on the way. A search as earlier
+                     versions send it gets the host's room and mod list
   silent_partner     a PUBLIC room that a partner joins on the server (the stub pairs the two) but whose game never
                      reaches the host: within RELIST_WAIT_S the host opens a new room, and the joiner's Direct Connect
                      then reaches the lobby. Before the fix the host waited on the used room forever, and every later
@@ -119,7 +120,10 @@ def visibility_rows(label, visibility, host, client, stub):
     e0 = len(stub.events("ERROR"))
     room, typed, _ = host_lobby(host, stub, visibility, port)
     fails = port_row("%s_port" % label, host, typed)
-    fails += join_row("%s_join" % label, client, stub, port, room, e0)
+    old = old_search() or {}
+    row_fails = [] if old.get("room_id") == room and old.get("mod_hash", "").startswith("xcom1:") else [
+        "an earlier version's search gets %s" % old]
+    fails += join_row("%s_join" % label, client, stub, port, room, e0, extra={"oldSearch": old}, fails=row_fails)
     return fails
 
 

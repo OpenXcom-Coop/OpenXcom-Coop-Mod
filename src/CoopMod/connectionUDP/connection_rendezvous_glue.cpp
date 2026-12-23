@@ -239,11 +239,9 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
     cfg.keys = keys;
     cfg.timeoutMs = 30000;
     cfg.cancelRequested = cancelledFromNowOn();
-    const bool isRoomService = RoomService::isAddress(rendezvousHost);
-    cfg.log = [isRoomService](const std::string& s) {
+    cfg.log = [](const std::string& s) {
         DebugLog(("Rendezvous: " + s + "\n").c_str());
-        if (isRoomService)
-            Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
+        Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
     };
 }
 
@@ -256,8 +254,15 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
         const std::string why = coopListenFailureText(localUdpPort, true);
         return why.empty() ? "The local UDP port could not be opened (" + err + ")." : why;
     }
+    if (err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0)
+    {
+        return "The connection to the matchmaking server was lost, and nobody can find your game any more ("
+            + err.substr(RoomService::ROOM_LOST.size()) + "). Check the internet connection and host again,"
+            " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
+    }
     if (err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
-        || err == "could not connect to rendezvous TCP server" || err.find("timed out") != std::string::npos)
+        || err == "could not connect to rendezvous TCP server" || err == "the matchmaking server ended the connection"
+        || err.find("timed out") != std::string::npos)
     {
         return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
@@ -273,6 +278,13 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
             " VISIBILITY: PRIVATE (TCP) and join by IP address.";
     }
     return "The matchmaking server answered: " + err + ".";
+}
+
+// The same for the host's dialog, which has a heading of its own for a game that never opened.
+static std::string hostingFailureText(const std::string& err, int localUdpPort)
+{
+    const bool lost = err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0;
+    return (lost ? "Your game is no longer open.\n\n" : "") + rendezvousFailureText(err, localUdpPort);
 }
 
 static void setOnConnectFromRendezvousJoinError(const std::string& err)
@@ -469,6 +481,22 @@ static void rememberLastHostConfig(const std::string& rendezvousHost,
     g_lastHostConfig.keys = keys;
 }
 
+// The host has no room any more and opens none: nobody finds it on the local network, and there is none to close.
+static void forgetHostRoom()
+{
+    stopLanDiscoveryHost();
+    std::lock_guard<std::mutex> lock(g_roomCloseMutex);
+    g_roomCloseRequested = false;
+    g_closeRoomId.clear();
+}
+
+// The campaign or the battle goes on and waits for the second player, who can only come back through a room.
+static bool gameGoesOnWithoutPeer()
+{
+    return coopBattleAuthority().peerAbsent.load() || CoopHandshake::coopStageWaitsForPeer()
+        || (connectionTCP::session.lobbyClosed && connectionTCP::session.lobbyMode != 0);
+}
+
 static void resetLobbyStateAfterRemoteDisconnect()
 {
     // Remote player is gone. The old TCP disconnect branch will keep the host
@@ -540,6 +568,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         cfg.desiredPlayers = 2;
         cfg.localUdpPort = cfgCopy.localUdpPort;
         cfg.timeoutMs = 0; // wait indefinitely for a new player
+        cfg.gameGoesOn = gameGoesOnWithoutPeer;
         cfg.onRoomCreated = [cfgCopy](const std::string& roomId,
                                       const std::string& hostToken,
                                       uint64_t,
@@ -567,6 +596,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
             g_rendezvousFlowActive.store(false);
             if (err != "rendezvous cancelled")
             {
+                forgetHostRoom();
                 coopNoteConnectFailure("The game could not be listed again for a new player. "
                                        + rendezvousFailureText(err, cfg.localUdpPort));
                 onConnect = -3;
@@ -1581,8 +1611,9 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         // host had opened since, as "Server connection lost" over the host window or the next room's browser.
         if (err != "rendezvous cancelled")
         {
+            forgetHostRoom();
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
-            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            coopNoteConnectFailure(hostingFailureText(err, cfg.localUdpPort));
             onConnect = -6;
         }
         return false;
@@ -2010,8 +2041,9 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         // coop: a wait the host cancelled itself reports nothing (see the other hostListedViaRendezvous above)
         if (err != "rendezvous cancelled")
         {
+            forgetHostRoom();
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
-            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            coopNoteConnectFailure(hostingFailureText(err, cfg.localUdpPort));
             onConnect = -6;
         }
         return false;
