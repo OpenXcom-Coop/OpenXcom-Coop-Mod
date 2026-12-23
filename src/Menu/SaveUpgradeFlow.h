@@ -42,7 +42,7 @@ void beginUpgrade(Game* game, OptionsOrigin origin, const std::string& filename,
 /// failure (the original save is left untouched by a failed execute()).
 void runExecute(Game* game, OptionsOrigin origin, const std::string& filename, const SaveUpgrade::UpgradeInputs& inputs);
 
-/// A warning or error of the upgrade in the player's language.
+/// A warning, error or summary line of the upgrade in the player's language.
 std::string messageText(const Language* lang, const SaveUpgrade::UpgradeMessage& message);
 
 /// Pushes a themed single-OK information/error dialog over the given origin.

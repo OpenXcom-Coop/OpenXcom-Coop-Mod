@@ -6,7 +6,7 @@
   had a letter such as é or ä in its name, a crash was never offered as a
   report, and with a letter that Windows does not have in its own language
   setting, such as ж, the memory dump and the crash log were not written.
-- Upgrading an old co-op save: every warning and error can now be translated
-  and says in plain words what to do. They were fixed English sentences, also
-  with another language chosen. They show in English until somebody translates
-  them.
+- Upgrading an old co-op save: every warning and error, and the list of
+  changes in the "Save Upgraded" window, can now be translated and is in plain
+  words. They were fixed English sentences, also with another language chosen.
+  New texts show in English until somebody translates them.

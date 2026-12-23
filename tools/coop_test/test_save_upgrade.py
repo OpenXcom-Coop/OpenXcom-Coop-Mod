@@ -556,8 +556,8 @@ def main():
         assert "battleGame" in ub, "host battleGame (the single battle authority) must be kept"
         assert sum(1 for b in ub["bases"] if b["name"] == "ClientBase") == 1
         assert "coopClientSaves" not in ub
-        assert any("host battle kept" in l for l in r["report"]), r["report"]
-        assert any("client battle snapshot" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_BATTLE_KEPT" in r["report"], r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_BATTLE_COPY" in r["report"], r["report"]
         assert gc.ok({"cmd": "upgrade_detect", "file": upgname("dual_host_battle.sav")})["kind"] == "current"
         print("PASS mid-battle: host battle kept, client battle dropped, loads as current")
 
@@ -634,7 +634,7 @@ def main():
         assert cs["coopname"] == "Carol", "client coopname must be preserved"
         assert "coopItems" not in client_base["crafts"][0], "client craft coopItems must be removed"
         # the report calls out the resets with counts
-        assert any("Reset stale co-op links" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_LINKS" in r["report"], r["report"]
         # and the upgraded strong save now reads as current
         assert gc.ok({"cmd": "upgrade_detect", "file": upgname("dual_host_strong.sav")})["kind"] == "current"
         print("PASS strong e2e: strong-marker detection + host/client link resets + coopname preserved")
@@ -650,7 +650,7 @@ def main():
         assert r["success"] is True, f"mirror upgrade should succeed: {r}"
         assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], \
             f"mirror must not raise a duplicate-coopname warning: {r['warnings']}"
-        assert any("peer-mirror soldier" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_COPIES" in r["report"], r["report"]
         uh, ub = two_docs(outp("dual_host_mirror.sav"))
         hnames = {s.get("coopname") or s.get("name") for s in ub["bases"][0]["soldiers"]}
         assert hnames == {"Alice", "Bravo"}, f"peer mirror must be dropped from host: {hnames}"
@@ -669,7 +669,7 @@ def main():
                    "client": "dual_client.sav", "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, f"mid-battle mirror upgrade should succeed: {r}"
         assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], r["warnings"]
-        assert not any("Dropped" in l and "peer-mirror" in l for l in r["report"]), \
+        assert "STR_SAVE_UPGRADE_SUMMARY_COPIES" not in r["report"], \
             f"a mid-battle mirror must be KEPT, not dropped: {r['report']}"
         uh, ub = two_docs(outp("dual_host_battle_mirror.sav"))
         assert "battleGame" in ub, "host battleGame must be kept"

@@ -153,7 +153,7 @@ struct SaveSet
 	int gamemode = 0;
 	std::vector<std::string> roster; // exactly [hostOrBlank, clientName] after a 1->2 step
 
-	std::vector<std::string> report; // human-readable lines accumulated by steps
+	std::vector<UpgradeMessage> report; // what the steps changed, for the summary
 };
 
 ////////////////////////////////////////////////////////////
