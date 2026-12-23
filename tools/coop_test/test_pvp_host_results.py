@@ -105,18 +105,19 @@ class Campaign:
     def __init__(self, tag, host, client):
         self.tag, self.host, self.client = tag, host, client
         self.xcom, self.alien = (host, client) if tag == "gm2" else (client, host)
-        self.articles = set()       # the article on the X-COM player's screen, as seen before it is closed
+        self.articles = set()       # the articles closed on the X-COM player's screen
 
     def run_clock(self, speed):
         """Both clocks at a speed, windows closed as they come."""
         for gc in (self.host, self.client):
             now = top(gc)
-            if gc is self.xcom and "Article" in now:
-                self.articles.add(gc.ok({"cmd": "pedia_state", "ids": []})["article"])
             if "CoopState" in now:
                 gc.cmd({"cmd": "coop_dialog_back"})
             elif now != GEO:
-                gc.cmd({"cmd": "dismiss_popup"})
+                # The reply names what it closed: a window can open after the read above.
+                closed = gc.cmd({"cmd": "dismiss_popup"})
+                if gc is self.xcom and closed.get("article"):
+                    self.articles.add(closed["article"])
             gc.cmd({"cmd": "geo_set_speed", "idx": speed})
 
     def run_to(self, what, pred, speed):
