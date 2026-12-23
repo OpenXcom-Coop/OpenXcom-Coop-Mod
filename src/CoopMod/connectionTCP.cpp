@@ -45700,19 +45700,29 @@ void connectionTCP::fixCoopSave()
 	}
 }
 
-bool valid_port(const std::string& s)
+bool parsePort(const std::string& text, uint16_t& outPort)
 {
-	if (s.empty())
+	if (text.empty())
 		return false;
 
-	if (!std::all_of(s.begin(), s.end(), [](unsigned char c)
+	if (!std::all_of(text.begin(), text.end(), [](unsigned char c)
 					 { return std::isdigit(c); }))
 	{
 		return false;
 	}
 
-	int port = std::stoi(s);
-	return port >= 0 && port <= 65535;
+	const unsigned long value = std::strtoul(text.c_str(), nullptr, 10); // too many digits give the highest value
+	if (value < 1 || value > 65535)
+		return false;
+
+	outPort = static_cast<uint16_t>(value);
+	return true;
+}
+
+bool valid_port(const std::string& s)
+{
+	uint16_t port = 0;
+	return s == "0" || parsePort(s, port); // 0 = the system picks one
 }
 
 void connectionTCP::hostTCPServer(std::string servername, std::string str_port)

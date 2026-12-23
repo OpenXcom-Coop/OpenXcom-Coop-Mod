@@ -105,6 +105,8 @@ const Uint32 kPeerLiveGraceMs = 1000;
 // need: the escape hatch and the RESUME/BEGIN action are mutually exclusive
 // (see setWaitAction), so the window never has to grow or leave a hole.
 const int kWaitH = kWaitPad + kWaitTitleH + kWaitGap + kWaitBtnH + kWaitPad;
+// the same with a second row, for CANCEL
+const int kLeaveH = kWaitH + kWaitGap + kWaitBtnH;
 }
 
 /**
@@ -145,7 +147,14 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kWaitH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
+	else if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_window = new Window(this, kWaitW, kLeaveH, x,
+							 kWaitCenterY - kLeaveH / 2, POPUP_BOTH);
+		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
+							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
+	}
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -270,6 +279,34 @@ CoopState::CoopState(int state, int value) : _value(value)
 							   : connectionTCP::sharedFailReason);
 
 		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_INVALID_PORT)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_INVALID_PORT"));
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	// The host window's CANCEL over a campaign that ran here: the wait dialogs' two ways out, and a way back.
+	if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_LEAVE_RUNNING_CAMPAIGN"));
+
+		layoutWaitRows(false);
+		_btnSaveQuit->setVisible(true);
+		_btnAbandon->setVisible(true);
+
+		_btnBack->setText(tr("STR_CANCEL"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setX(_window->getX() + (kWaitW - kWaitActionW) / 2);
+		_btnBack->setY(_btnSaveQuit->getY() + kWaitBtnH + kWaitGap);
 		_btnBack->setVisible(true);
 	}
 

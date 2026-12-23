@@ -344,7 +344,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 				if (port == "")
 				{
 					// port is empty
-					port = "3000";
+					port = "61008";
 				}
 
 
@@ -567,6 +567,13 @@ void HostMenu::hostTCPGame(Action* action)
 		return;
 	}
 
+	uint16_t hostPort = 0;
+	if (!parsePort(_port->getText(), hostPort))
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
 	// Legacy-save migration: the synthesized roster leaves the host slot
 	// blank (pre-redesign saves carry no host name). Whoever re-hosts the
 	// migrated save claims the slot - from then on the lock applies as usual.
@@ -728,8 +735,7 @@ void HostMenu::hostTCPGame(Action* action)
 
 		// coop: the lobby's "Waiting for ... on port N" line names tcp_port, which the TCP host sets in hostTCPServer.
 		// Set it here too, or a UDP host's lobby names 3000 (or the port of the last TCP game) instead of this port.
-		const int udpPort = std::stoi(_port->getText());
-		tcp_port = udpPort;
+		tcp_port = hostPort;
 
 		connectionTCP::session.beginHosting(); // the TCP host does it in hostTCPServer()
 
@@ -741,7 +747,7 @@ void HostMenu::hostTCPGame(Action* action)
 			str_hash,                              // Mod hash. Use this to check matching mod setup.
 			isListed,							   // Listed room flag. true = visible in server list, false = private/unlisted.
 			_game->getCoopMod()->getCoopCampaign(),// Is it Campaign or Custom Battle.
-			udpPort								   // Local UDP port. 0 = let the OS choose a free port automatically.
+			hostPort							   // Local UDP port. 0 = let the OS choose a free port automatically.
 		);
 
 	}
@@ -944,6 +950,12 @@ void HostMenu::btnCancelClick(Action*)
 	// the disconnect cleanup can reset lobbyMode (disconnect -> cancel path).
 	if (_game->getCoopMod()->inCoopCampaignContext())
 	{
+		// a campaign that ran here (DISCONNECT in its lobby led to this window) may hold unsaved progress: ask first
+		if (_game->getSavedGame()->wasCoopPlayedHere())
+		{
+			_game->pushState(new CoopState(COOP_DLG_LEAVE_CAMPAIGN));
+			return;
+		}
 		_game->setState(new GoToMainMenuState(false));
 		return;
 	}

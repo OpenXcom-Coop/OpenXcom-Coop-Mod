@@ -101,7 +101,6 @@ class DirectConnect : public State
 	static const int TFTD_DEPLOYMENTS = 22;
 	void convertUnits();
 	bool isUDP = false;
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
   public:
 	/// Creates the New Battle state.
 	DirectConnect();

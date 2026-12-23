@@ -169,6 +169,8 @@ allowed as long as its row says so.
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
 | STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
+| STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_LEAVE_RUNNING_CAMPAIGN | WIRED | - | The question (`COOP_DLG_LEAVE_CAMPAIGN`) on CANCEL in the HOST window over a co-op campaign that was started or resumed on this machine: SAVE & QUIT, ABANDON GAME or CANCEL. |
 | STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
 | STR_COOP_HOST_BUILDING_BASE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host builds the first base after naming it (the custom initial base option: access lift and start facilities); {0} is the host's name. |
 

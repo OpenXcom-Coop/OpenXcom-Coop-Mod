@@ -145,6 +145,9 @@ extern SPSCQueue<1024> g_txQ;
 extern SPSCQueue<1024> g_rxQ;
 extern int tcp_port;
 
+/// Reads a port that a player typed or a file holds. False unless the text is a whole number from 1 to 65535.
+bool parsePort(const std::string& text, uint16_t& outPort);
+
 // Count of packets dropped because the TX queue was full (test harness reads
 // this via the coop_stats command to detect the "TX queue full" backlog bug).
 extern std::atomic<uint64_t> g_txDropCount;

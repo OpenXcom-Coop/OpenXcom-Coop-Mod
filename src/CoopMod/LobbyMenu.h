@@ -60,6 +60,8 @@ protected:
 	/// sits on the stack underneath). The action button becomes RESUME GAME and just
 	/// returns to the live game instead of leaving disconnect as the only option.
 	bool _resumeToGame = false;
+	/// The last waitingText() put into the details line, so that a new one replaces a row's details but an old one does not.
+	std::string _waitingShown;
 	/// Campaign seat names come from the locked save roster. The connection
 	/// name fields are machine-relative and are only a pre-roster fallback.
 	std::string campaignSeatName(int seat) const;
@@ -132,6 +134,8 @@ protected:
 	/// "Waiting for players on port N". Used everywhere the line is (re)written, so a
 	/// mouse-over/out no longer overwrites the named form with the generic one.
 	std::string waitingText() const;
+	/// Does a click on a player's row switch its team here? Not in a resumed or running game.
+	bool teamsCanSwitch() const;
 	/// Serves every resuming player its world and waits for acks.
 	void resumeCampaign();
 	/// Introspection for the test harness.

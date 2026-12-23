@@ -63,6 +63,8 @@ campaign each run.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
+- `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports.
+- `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
   (NEW BATTLE > COOP > lobby > BATTLE SETTINGS > OK) must run the coop turn-init
   handshake: `battleInit` on both machines, exactly one with `coopTurn==2` +

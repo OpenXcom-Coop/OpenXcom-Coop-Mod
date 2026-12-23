@@ -277,24 +277,6 @@ void DirectConnect::convertUnits()
 	}
 }
 
-bool DirectConnect::parseUdpPort(const std::string& text, uint16_t& outPort)
-{
-	if (text.empty())
-		return false;
-
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
-}
-
 void DirectConnect::cbxNetworkProtocolChange(Action* action)
 {
 
@@ -327,6 +309,13 @@ void DirectConnect::testJoinWithFields(const std::string& ip, const std::string&
 
 void DirectConnect::joinTCPGame(Action* action)
 {
+
+	uint16_t hostPort = 0;
+	if (!parsePort(_port->getText(), hostPort))
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
 
 	// Save client settings to JSON
 	{
@@ -389,8 +378,6 @@ void DirectConnect::joinTCPGame(Action* action)
 	else
 	{
 
-		uint16_t hostUdpPort = 0;
-
 		_game->getCoopMod()->_waitBC = false;
 		_game->getCoopMod()->_waitBH = false;
 		_game->getCoopMod()->_battleWindow = false;
@@ -405,20 +392,13 @@ void DirectConnect::joinTCPGame(Action* action)
 		// Ensure the password check menu does not close immediately.
 		connectionTCP::forceClosePasswordCheckMenu = false;
 
-		if (!parseUdpPort(_port->getText(), hostUdpPort))
-		{
-			DebugLog(("Direct LAN: invalid host UDP port: " + _port->getText() + "\n").c_str());
-
-			return;
-		}
-		
 		OpenXcom::joinLanRoomByAddressViaRendezvousAsync(
 			_ipAddress->getText(),					// Host LAN IP from Direct Connect menu.
 			"",										// Must match host password. Empty is allowed.
 			_game->getCoopMod()->getHostName(),		// Client player name.
 			getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
-			hostUdpPort,							// client local UDP port, 0 = automatic
-			[this, hostUdpPort](bool ok)
+			hostPort,							// client local UDP port, 0 = automatic
+			[this, hostPort](bool ok)
 			{
 
 				if (ok)
@@ -438,7 +418,7 @@ void DirectConnect::joinTCPGame(Action* action)
 				// Direct LAN failed. Most likely wrong password, host not found,
 				// firewall, or wrong port.
 				// If this room/server requires a password, open passwordCheck menu.
-				_game->pushState(new PasswordCheckMenu(_ipAddress->getText(), _game->getCoopMod()->getHostName(), hostUdpPort, true, true));
+				_game->pushState(new PasswordCheckMenu(_ipAddress->getText(), _game->getCoopMod()->getHostName(), hostPort, true, true));
 			}
 		);
 		

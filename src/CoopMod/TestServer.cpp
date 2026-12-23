@@ -14088,10 +14088,28 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["region"] = s.region;
 				r["isCampaign"] = s.isCampaign;
 				r["modHash"] = s.modHash;
+				r["port"] = (Json::UInt)s.lanPort;
 				rows.append(r);
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ok"] = true;
+		}
+	}
+	else if (cmd == "set_edit_text")
+	{
+		// Puts "text" into the text field with index "idx" (as list_widgets numbers it) of the top state.
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		const int idx = req.get("idx", -1).asInt();
+		TextEdit* edit = (top && idx >= 0 && idx < (int)top->getSurfaces().size())
+			? dynamic_cast<TextEdit*>(top->getSurfaces()[idx]) : nullptr;
+		if (!edit)
+		{
+			resp["error"] = "set_edit_text: no text field with this index on top";
+		}
+		else
+		{
+			edit->setText(req.get("text", "").asString());
 			resp["ok"] = true;
 		}
 	}
@@ -18084,6 +18102,9 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a text field's content, and the row a drop-down list shows
+					else if (auto* te = dynamic_cast<TextEdit*>(s)) e["edit"] = te->getText();
+					else if (auto* cb = dynamic_cast<ComboBox*>(s)) e["selected"] = (Json::UInt)cb->getSelected();
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),

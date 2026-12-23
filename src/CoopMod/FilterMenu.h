@@ -105,7 +105,7 @@ class FilterMenu : public State
 	std::string selectedPassword = "With or without password";
 	std::string selectedModCompatibility = "All mods";
 	std::string selectedManualServers = "ANY SERVER";
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
+	void showSavedFilters();
   public:
 	/// Creates the New Battle state.
 	FilterMenu();

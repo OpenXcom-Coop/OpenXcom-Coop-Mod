@@ -227,6 +227,10 @@ en-US:
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.
   STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM: "The Alien team is not available in a Shared campaign. Start a Separate campaign to play as the aliens."
+  # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
+  STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."
+  # coop: the host leaves a running campaign through the HOST window's CANCEL: SAVE & QUIT, ABANDON GAME or CANCEL.
+  STR_COOP_LEAVE_RUNNING_CAMPAIGN: "Leave the campaign?\nUnsaved progress will be lost."
   # coop: a new Shared campaign: the second player's strip while the host places the first base ({0} = the host).
   STR_COOP_HOST_SELECTING_BASE_SITE: "{0} is selecting a site for the new base"
   STR_COOP_HOST_BUILDING_BASE: "{0} is building the base"

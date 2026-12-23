@@ -514,24 +514,6 @@ void ServerList::updateServerList()
 
 }
 
-bool ServerList::parseUdpPort(const std::string& text, uint16_t& outPort)
-{
-	if (text.empty())
-		return false;
-
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
-}
-
 void ServerList::loadServersFromJson()
 {
 
@@ -542,6 +524,7 @@ void ServerList::loadServersFromJson()
 						   return server.added;
 					   }),
 		_servers.end());
+	_hiddenAdded = 0;
 
 	std::string filename = Options::getMasterUserFolder() + "/servers.json";
 
@@ -573,8 +556,9 @@ void ServerList::loadServersFromJson()
 	}
 
 	// Loop all servers
-	for (const Json::Value& server : root["servers"])
+	for (Json::ArrayIndex i = 0; i < root["servers"].size(); ++i)
 	{
+		const Json::Value& server = root["servers"][i];
 		std::string servername = server.get("server", "").asString();
 		std::string ipAddress = server.get("ipAddress", "").asString();
 		std::string port = server.get("port", "").asString();
@@ -589,15 +573,12 @@ void ServerList::loadServersFromJson()
 
 		if (!isAllowedByFilters(region, false, isUDP, "", true, isCampaign))
 		{
+			_hiddenAdded++;
 			continue;
 		}
 
-		uint16_t hostUdpPort = 0;
-
-		if (!parseUdpPort(port, hostUdpPort))
-		{
-			DebugLog(("Direct LAN: invalid host UDP port: " + port + "\n").c_str());
-		}
+		uint16_t hostPort = 0;
+		parsePort(port, hostPort); // stays 0 for an invalid one: joinServer() refuses it
 
 		_servers.push_back(ServerInfo({"0",
 						servername,
@@ -610,10 +591,11 @@ void ServerList::loadServersFromJson()
 						"Unknown",
 						false,
 						ipAddress,
-						hostUdpPort,
+						hostPort,
 						"",
 						true,
-						isCampaign }));
+						isCampaign,
+						static_cast<int>(i) }));
 
 	}
 }
@@ -668,6 +650,7 @@ bool ServerList::removeManuallyAddedServerFromFile()
 	std::string targetRegion = _servers[removeID].region;
 	bool targetIsUDP = _servers[removeID].isUDP;
 	std::string targetHost = _servers[removeID].lanHost;
+	int targetIndex = _servers[removeID].savedIndex;
 
 	Json::Value root;
 
@@ -697,9 +680,10 @@ bool ServerList::removeManuallyAddedServerFromFile()
 		return false;
 	}
 
-	// Find matching server from JSON
-	for (Json::ArrayIndex i = 0; i < root["servers"].size(); ++i)
+	// The picked server is known by its place in the file: other entries can hold the same values
+	if (targetIndex >= 0 && targetIndex < static_cast<int>(root["servers"].size()))
 	{
+		const Json::ArrayIndex i = static_cast<Json::ArrayIndex>(targetIndex);
 		Json::Value server = root["servers"][i];
 
 		bool matches =
@@ -888,6 +872,9 @@ void ServerList::sortList(serverSort sort)
  */
 void ServerList::updateList()
 {
+	const int hidden = _hiddenAdded + _hiddenRooms;
+	_txtJoin->setText("Left click to join." + (hidden > 0 ? " " + std::to_string(hidden) + " hidden by the filter." : std::string()));
+
 	int row = 0;
 	int color = _lstServers->getSecondaryColor();
 	for (const auto& serverInfo : _servers)
@@ -967,6 +954,12 @@ void ServerList::lstServerMouseOut(Action*)
  */
 void ServerList::joinServer(int sel)
 {
+
+	if (_servers[sel].added && _servers[sel].lanPort == 0)
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
 
 	if (!_servers[sel].added && !_game->getCoopMod()->hasRequiredMods(_servers[sel].modHash))
 	{
@@ -1301,6 +1294,7 @@ void ServerList::think()
 								   return !server.added;
 							   }),
 				_servers.end());
+			_hiddenRooms = 0;
 
 			for (const auto& room : rooms)
 			{
@@ -1312,6 +1306,7 @@ void ServerList::think()
 
 				if (!isAllowedByFilters(room.region, room.passwordRequired, true, room.modHash, false, room.isCampaign))
 				{
+					_hiddenRooms++;
 					continue;
 				}
 
@@ -1331,7 +1326,8 @@ void ServerList::think()
 											   room.lanPort,
 											   room.modHash,
 											   false,
-											   room.isCampaign }));
+											   room.isCampaign,
+											   -1 }));
 			}
 
 			_lstServers->clearList();
@@ -1425,6 +1421,7 @@ void ServerList::updateOfflineWarning()
 			std::remove_if(_servers.begin(), _servers.end(),
 						   [](const ServerInfo& server) { return !server.added; }),
 			_servers.end());
+		_hiddenRooms = 0;
 		_lstServers->clearList();
 		sortList(Options::serverOrder);
 	}
