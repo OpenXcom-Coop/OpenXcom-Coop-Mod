@@ -68,10 +68,10 @@ enum CoopDialogCode {
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
 	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
 	COOP_DLG_HOST_FAILED = 560,
-	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
-	COOP_DLG_INVALID_PORT = 562,
 	// The host leaves a campaign that ran here through the host window: SAVE & QUIT, ABANDON GAME or back.
 	COOP_DLG_LEAVE_CAMPAIGN = 563,
+	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
+	COOP_DLG_INVALID_PORT = 564,
 };
 
 /**
