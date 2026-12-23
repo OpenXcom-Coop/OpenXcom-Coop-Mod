@@ -1,5 +1,5 @@
-"""PvP campaign on the host's one world: what X-COM gets outside a lab, and the items of a random production, reach the
-other machine at once, whoever plays X-COM.
+"""PvP campaign on the host's one world: what X-COM gets outside a lab, the items of a random production, and the hours of
+its transfers reach the other machine at once, whoever plays X-COM.
 
 Only the host runs these, so it must send each result. Rows, in gm2 (host = X-COM) and gm3 (client = X-COM), one campaign
 per layout with the mods Coop_ResearchGrant_Test, Coop_GeoEvent_Test and Coop_ProdFx_Test on both machines:
@@ -9,8 +9,11 @@ per layout with the mods Coop_ResearchGrant_Test, Coop_GeoEvent_Test and Coop_Pr
   random_production  one unit of a production with random output is made at X-COM's base.
   arc                the first month roll starts a story arc: its topic and its Ufopaedia article, which needs the topic. The
                      X-COM player's machine opens the article, the alien player's machine opens none.
+  transfers          the X-COM player hires a soldier and buys clips. COUNT_H hours or more later both are still on their way,
+                     with the same hours left on both machines. The clock then runs until the clips are in the stores.
 Within APPLY_S of the change on the host the other machine has the host's researched topics, their statuses, the research
-diary, running projects, research scores and the counter (random_production: the stores and transfers of X-COM's base).
+diary, running projects, research scores and the counter (random_production and transfers: the stores and transfers of
+X-COM's base).
 Then QUIET_S with the clock running: still equal, equal world checksums, no resync request and no desync report on either
 machine. "setup:" marks a row whose staging did not take.
 
@@ -43,7 +46,9 @@ ARC = "STR_GRANTTEST_ARC"
 TOPICS = [DESPAWN, FREE, EVENT_TOPIC, *EVENT_FREE, ARC]
 RANDOM, RANDOM_TIME = "STR_PRODFX_RANDOM", 10
 OUTPUTS = ("STR_SMALL_ROCKET", "STR_LARGE_ROCKET")
-ROWS = ("despawn", "event", "random_production", "arc")
+SOLDIER, CLIP, CLIPS = "STR_SOLDIER", "STR_RIFLE_CLIP", 4   # 72 and 24 hours on their way
+COUNT_H = 3
+ROWS = ("despawn", "event", "random_production", "arc", "transfers")
 SEEN = 1            # a topic's status up to here is each player's own "new" mark in the lab; above it the topic is closed
 RESULT_S = 60       # the host has the result
 ORDER_S = 15        # an order of the X-COM player is on both machines
@@ -175,8 +180,32 @@ def stage_arc(x, ev):
     x.run_to("the arc's topic", lambda: x.host.ok({"cmd": "is_researched", "topic": ARC})["researched"], 5)
 
 
+def stage_transfers(x, ev):
+    left = lambda gc: {t["rule"]: t["hours"] for t in x_base(gc)["transfers"]}
+    stock = x_base(x.host)["items"].get(CLIP, 0)
+    x.order("the hired soldier", {"cmd": "buy", "item": SOLDIER, "count": 1, "kind": "soldier", "base": BASE},
+            lambda gc: SOLDIER in left(gc))
+    x.order("the clips", {"cmd": "buy", "item": CLIP, "count": CLIPS, "base": BASE}, lambda gc: CLIP in left(gc))
+    ordered = left(x.host)
+    x.run_to(f"{COUNT_H} hours less for the clips", lambda: left(x.host).get(CLIP, 0) <= ordered[CLIP] - COUNT_H, 3)
+    x.run_clock(0)
+    t0 = time.time()
+    same = wait_until(lambda: not differences(stock_view(x.host), stock_view(x.client)), APPLY_S)
+    later = left(x.host)
+    ev["hours left"] = {"when ordered": ordered, "later": later, "client equal": [same, round(time.time() - t0, 2)]}
+    assert {SOLDIER, CLIP} <= set(later), f"setup: want both still on their way, the host has {later}"
+    assert same, (f"on their way since {ordered}, the client differs from the host [host, client] "
+                  f"{json.dumps(differences(stock_view(x.host), stock_view(x.client)))}")
+    x.run_to("the clips in the stores", lambda: CLIP not in left(x.host), 4)
+    x.run_clock(0)
+    got = x_base(x.host)["items"].get(CLIP, 0)
+    ev["clips in the host's stores"] = [stock, got]
+    assert got == stock + CLIPS, f"setup: the host's stores hold {got} clips, want {stock} + {CLIPS}"
+
+
 STAGES = {"despawn": (stage_despawn, research_view), "event": (stage_event, research_view),
-          "random_production": (stage_random_production, stock_view), "arc": (stage_arc, research_view)}
+          "random_production": (stage_random_production, stock_view), "arc": (stage_arc, research_view),
+          "transfers": (stage_transfers, stock_view)}
 
 
 def run_row(x, row):
