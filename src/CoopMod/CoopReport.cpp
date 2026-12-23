@@ -410,7 +410,7 @@ void send(Game* game, const Report& report)
 		}
 		else
 		{
-			std::ifstream in(r.zipPath.c_str(), std::ios::binary);
+			std::ifstream in = CrossPlatform::openInput(r.zipPath);
 			std::string body;
 			if (in)
 			{
