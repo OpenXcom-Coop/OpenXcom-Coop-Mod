@@ -216,6 +216,7 @@ def dismantle(gc, sc, name):
     rec["dfsS"] = wait_top(gc, "DismantleFacilityState", 5)
     must_click(gc, "OK", 5)
     time.sleep(0.3)
+    wait(lambda: name not in own_names(census(gc)), 10)  # on a busy machine the base goes later than that
     rec["ownAfterOk"] = own_names(census(gc))
     return rec
 def settle(c, secs):

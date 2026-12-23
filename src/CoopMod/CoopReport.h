@@ -87,6 +87,9 @@ void raise(Game* game, const Report& report);
 /// Starts the upload of @a report in the background; the result arrives through think().
 void send(Game* game, const Report& report);
 
+/// The relay's (and Discord's) limit for one report file.
+const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
+
 /// Where uploads go: OXC_REPORT_URL when it is set; else nothing under the test harness (OXC_TEST_PORT), so a
 /// test run never posts to the real channel; else the report relay.
 std::string relayUrl();
@@ -107,6 +110,9 @@ std::string newReportId();
 /// @a id cut to what a report id may hold (hex digits, at most 32); a peer's id is checked with it.
 std::string cleanReportId(const std::string& id);
 
+/// The loading screen is up, or the main menu is not back yet after it. The loading screen's second thread deletes the
+/// fonts, the rules and the language and loads them again, so nothing of the reports may be made, drawn or clicked.
+bool dataLoads(Game* game);
 /// Per frame (Game::run): delivers finished uploads and expires the corner notice.
 void think(Game* game);
 /// Draws the corner notice over everything but the cursor, on an 8-bit or a 32-bit frame (Game::run).

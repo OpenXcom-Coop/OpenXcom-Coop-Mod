@@ -15,6 +15,24 @@ void log(const std::string& message);
 /// never touches the heap. See Options::updateMods().
 void setModList(const std::string& mods);
 
+/// Runs the game's main function. On Windows an error on the main thread that nothing inside handles is seen here
+/// before the C runtime and SDL end the process for it: when an earlier error of this run already took the first
+/// dump, this one gets a log and a dump too. How the process ends does not change.
+int guard(int (*game)(int, char**), int argc, char** argv);
+
+/// The same for an error that reaches the last-chance filter on any thread (@a exceptionPointers is a
+/// PEXCEPTION_POINTERS). Does nothing when it is the run's only error, or when the ending error is already written.
+void endingError(void* exceptionPointers);
+
+/// The dump of the run's first error, which the game survived, and the log and dump of the error that ended it (its
+/// dump is empty when it could not be written). All empty in a run with one error, and always off Windows.
+std::string firstErrorDump();
+std::string endingErrorLog();
+std::string endingErrorDump();
+
+/// The line in the log of an ending error; the first error's dump name follows it.
+const char* const ENDED_LINE = "This error ended the game. The first error of this run: ";
+
 /// Directory where crash logs/dumps are written (for the test harness to locate
 /// a probe log and assert its format). Ensures the directory is resolved.
 std::string logDirectory();

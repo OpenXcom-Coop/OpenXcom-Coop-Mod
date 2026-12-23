@@ -452,7 +452,7 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		ryml::ConstNodeRef hb = set.host.body();
@@ -465,32 +465,29 @@ public:
 
 		// zero host bases is a blocking error.
 		if (countBases(hb) == 0)
-			out.errors.push_back("The host save has no bases; it cannot anchor a co-op campaign.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_NO_BASES");
 
 		const bool pvp = set.gamemode == 2 || set.gamemode == 3;
 		const bool skip = (set.variant == SchemaVariant::Dual && in.skipClient);
 		const bool haveClient = !set.clients.empty();
 		const std::string cname = effectiveClientName(set, in);
 		if (!validPlayerName(in.hostName))
-			out.errors.push_back("A valid host player name is required for base ownership.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_HOST_NAME");
 
 		if (!skip || pvp)
 		{
 			if (cname.empty())
-				out.errors.push_back("A client player name is required.");
+				out.errors.push_back("STR_SAVE_UPGRADE_NEED_OTHER_NAME");
 			else if (!validPlayerName(cname))
-				out.errors.push_back("The client player name contains characters that are not allowed.");
+				out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_OTHER_NAME", {cname}));
 		}
 		if (!in.hostName.empty() && !cname.empty() && in.hostName == cname)
-			out.errors.push_back("Host and client player names must be unique.");
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {cname}));
 
 		if ((skip || !haveClient) && !pvp)
-			out.errors.push_back("The other player's save file is missing. A SEPARATE campaign "
-				"keeps that player's bases, soldiers and research in it, so it cannot be "
-				"upgraded without it. Copy that player's save file into this game's saves "
-				"folder and select it.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_OTHER_SAVE_MISSING");
 		else if (skip || !haveClient)
-			out.warnings.push_back("No client world will be included; that player will restart fresh when they rejoin.");
+			out.warnings.push_back("STR_SAVE_UPGRADE_WARN_NO_OTHER_WORLD");
 
 		for (const ClientWorld& c : set.clients)
 		{
@@ -500,16 +497,16 @@ public:
 
 			int cgm = static_cast<int>(getInt(cb, "coop_gamemode", set.gamemode));
 			if (cgm != set.gamemode)
-				out.errors.push_back("The co-op game mode differs between the host and client saves.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_MODE");
 
 			if (readSeqStrings(set.host.header(), "mods") != readSeqStrings(c.world.header(), "mods"))
-				out.warnings.push_back("The mod lists differ between the host and client saves.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_MODS");
 
 			long long dh = std::llabs(absHours(set.host.header()) - absHours(c.world.header()));
 			if (dh > 24)
-				out.warnings.push_back("The host and client saves are more than 24 in-game hours apart; the client world may resurrect rolled-back state.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_DAYS_APART");
 			else if (dh > 0)
-				out.warnings.push_back("The host and client save times differ.");
+				out.warnings.push_back("STR_SAVE_UPGRADE_WARN_HOURS_APART");
 		}
 
 		// duplicate coopname after fill (warning only).
@@ -523,8 +520,11 @@ public:
 			if (!seen.insert(n).second)
 				dup.insert(n);
 		}
+		std::string twice;
 		for (const std::string& n : dup)
-			out.warnings.push_back("Duplicate soldier co-op name after fill: " + n);
+			twice += (twice.empty() ? "" : ", ") + n;
+		if (!twice.empty())
+			out.warnings.push_back(UpgradeMessage("STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES", {twice}));
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs& in) const override
@@ -623,34 +623,34 @@ public:
 			set.clients[0].name = clientName;
 
 		// --- report ---
-		set.report.push_back("Minted saveID " + std::to_string(newID) + ".");
-		set.report.push_back("Roster: host='" + set.roster[0] + "', client='" + set.roster[1] + "'.");
-		set.report.push_back("Co-op game mode: " + std::to_string(set.gamemode) + " (PVP/PVE variants are untested - please report issues).");
-		set.report.push_back("Campaign type: SEPARATE (the shared-world feature did not exist for this save).");
-		set.report.push_back("Host: " + std::to_string(hostBases) + " base(s), " + std::to_string(hostSoldiers) + " soldier(s) tagged owner 0.");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_SAVE_ID", {std::to_string(newID)}));
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYERS", {set.roster[0], set.roster[1]}));
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_GAME_MODE", {std::to_string(set.gamemode)}));
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_SEPARATE");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYER", {set.roster[0], std::to_string(hostBases), std::to_string(hostSoldiers)}));
 		if (mirrorsDropped > 0)
-			set.report.push_back("Dropped " + std::to_string(mirrorsDropped) + " peer-mirror soldier(s) (the other player's soldiers; their real copies live in that player's world).");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_COPIES", {std::to_string(mirrorsDropped)}));
 		if (hasKey(set.host.body(), "battleGame"))
-			set.report.push_back("Mid-battle: host battle kept (the single authority); the other player resumes into it on rejoin.");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_BATTLE_KEPT");
 		if (clientBattlesStripped > 0)
-			set.report.push_back("Dropped " + std::to_string(clientBattlesStripped) + " redundant client battle snapshot(s) (rehydrated from the host).");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_BATTLE_COPY", {std::to_string(clientBattlesStripped)}));
 		if (set.clients.empty())
-			set.report.push_back("No client world embedded (skip path); that player restarts fresh on rejoin.");
+			set.report.push_back("STR_SAVE_UPGRADE_REJOIN_FRESH");
 		else
-			set.report.push_back("Client '" + clientName + "': " + std::to_string(clientBases) + " base(s), " + std::to_string(clientSoldiers) + " soldier(s) tagged owner 1.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_PLAYER", {clientName, std::to_string(clientBases), std::to_string(clientSoldiers)}));
 
 		// stale session-link resets (report each class with counts).
 		if (resets.soldierVehicle || resets.craftItems || resets.craftDest || resets.ufoMission)
 		{
-			set.report.push_back("Reset stale co-op links from the dead session:");
-			set.report.push_back("  soldier/vehicle base+craft links cleared: " + std::to_string(resets.soldierVehicle) + ".");
-			set.report.push_back("  craft peer-item caches removed: " + std::to_string(resets.craftItems) + ".");
-			set.report.push_back("  craft cross-instance destinations cleared: " + std::to_string(resets.craftDest) + ".");
-			set.report.push_back("  ufo/mission cross-instance ids cleared: " + std::to_string(resets.ufoMission) + ".");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_LINKS");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_SOLDIERS", {std::to_string(resets.soldierVehicle)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_ITEMS", {std::to_string(resets.craftItems)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_CRAFT", {std::to_string(resets.craftDest)}));
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_LINKS_UFOS", {std::to_string(resets.ufoMission)}));
 		}
 		else
 		{
-			set.report.push_back("No stale co-op links to reset.");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_NO_LINKS");
 		}
 
 		// contamination (report only): duplicate UFO ids across worlds.
@@ -661,7 +661,7 @@ public:
 			for (long long id : collectUfoIds(c.world.body()))
 			{
 				if (hs.count(id))
-					set.report.push_back("Contamination note: UFO id " + std::to_string(id) + " appears in both host and client worlds (schema-1 sync-bug leakage; not stripped).");
+					set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_SAME_UFO", {std::to_string(id)}));
 			}
 		}
 	}
