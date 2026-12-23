@@ -19,9 +19,18 @@
  *         "gameVersion": "<version string>",
  *         "serverBoxPublicKey": "<base64 crypto_box public key>",
  *         "serverSignPublicKey": "<base64 crypto_sign public key>"
+ *       },
+ *       {
+ *         "name": "Room service",
+ *         "kind": "rooms",
+ *         "url": "https://rooms.example.org",
+ *         "stun": "stun.example.org:3478"
  *       }
  *     ]
  *   }
+ *
+ * An entry with "kind": "rooms" is a room service (tools/room_service). An entry
+ * without a kind is a rendezvous server, and an entry of any other kind is left out.
  *
  * Search order (first file that exists wins):
  *   1. path in env var OXC_RENDEZVOUS_CONFIG
@@ -85,7 +94,10 @@ bool getRendezvousServerConfig(size_t index,
 /// Host/ports/version of the ACTIVE server (empty if not configured).
 BuiltInRendezvousConfig getBuiltInRendezvousConfig();
 
-/// Decoded public keys of the ACTIVE server.
+/// The STUN server ("host:port") of the room service at `url`, "" if none is configured.
+std::string getRoomServiceStun(const std::string& url);
+
+/// Decoded public keys of the ACTIVE server. A room service has none.
 /// Returns false (and sets *error) if not configured or the keys are invalid.
 bool loadBuiltInRendezvousKeys(RendezvousClient::ServerKeys& outKeys, std::string* error = nullptr);
 

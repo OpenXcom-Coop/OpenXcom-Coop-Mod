@@ -753,7 +753,13 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	if (state == 20)
 	{
-		_txtTitle->setText(_game->getCoopMod()->getCurrentClientName() + " has left the server");
+		const std::string why = coopConnectionEnd();
+		if (!why.empty())
+		{
+			_txtTitle->setSmall();
+			_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		}
+		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
 		_btnBack->setVisible(true);
 
 		// disconnect
@@ -774,7 +780,13 @@ CoopState::CoopState(int state, int value) : _value(value)
 		const bool hadLiveBattle = _game->getSavedGame()
 			&& _game->getSavedGame()->getSavedBattle() != nullptr;
 		connectionTCP::_coopGamemode = 0;
-		_txtTitle->setText("Server connection lost");
+		const std::string why = coopConnectionEnd();
+		if (!why.empty())
+		{
+			_txtTitle->setSmall();
+			_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		}
+		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
 		if (hadLiveBattle)
@@ -1083,8 +1095,9 @@ std::string CoopState::waitingTitle() const
 			? "The other player has left the battle.\nWaiting for them to reconnect..."
 			: peer + " has left the battle.\nWaiting for them to reconnect...";
 	}
-	return peer.empty() ? "Waiting for players to reconnect..."
-						: "Waiting for " + peer + " to reconnect...";
+	const std::string why = coopConnectionEnd();
+	return (why.empty() ? "" : why + "\n") + (peer.empty() ? "Waiting for players to reconnect..."
+						: "Waiting for " + peer + " to reconnect...");
 }
 
 /**

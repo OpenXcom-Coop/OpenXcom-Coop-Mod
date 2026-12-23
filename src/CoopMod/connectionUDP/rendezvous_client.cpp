@@ -1,4 +1,5 @@
 #include "rendezvous_client.h"
+#include "room_service_client.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -604,6 +605,9 @@ bool RendezvousClient::listRooms(const ListConfig& cfg,
 								 std::vector<RoomInfo>& outRooms,
 								 std::string* error)
 {
+	if (RoomService::isAddress(cfg.serverHost))
+		return RoomService::listRooms(cfg, outRooms, error);
+
 	outRooms.clear();
 	if (!validateCommon(cfg, error))
 		return false;
@@ -691,6 +695,9 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 										 Result& out,
 										 std::string* error)
 {
+	if (RoomService::isAddress(cfg.serverHost))
+		return RoomService::createRoomAndWait(cfg, out, error);
+
 	if (cfg.playerName.empty())
 	{
 		setErr(error, "player name missing");
@@ -858,6 +865,9 @@ bool RendezvousClient::joinRoomAndWait(const JoinRoomConfig& cfg,
 									   Result& out,
 									   std::string* error)
 {
+	if (RoomService::isAddress(cfg.serverHost))
+		return RoomService::joinRoomAndWait(cfg, out, error);
+
 	if (cfg.roomId.empty() || cfg.playerName.empty())
 	{
 		setErr(error, "room id or player name missing");
@@ -878,6 +888,9 @@ bool RendezvousClient::joinRoomAndWait(const JoinRoomConfig& cfg,
 
 bool RendezvousClient::closeRoom(const RoomControlConfig& cfg, std::string* error)
 {
+	if (RoomService::isAddress(cfg.serverHost))
+		return RoomService::closeRoom(cfg, error);
+
 	if (cfg.roomId.empty() || cfg.hostToken.empty())
 	{
 		setErr(error, "room id or host token missing");

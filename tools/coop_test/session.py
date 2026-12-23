@@ -170,7 +170,7 @@ def new_campaign(host, client, port="47900",
                  host_base="HostBase", client_base="ClientBase",
                  campaign_mode="coop", transport="tcp",
                  host_difficulty=None, client_difficulty=None,
-                 host_settle_seconds=2):
+                 host_settle_seconds=2, connect=None):
     """Bring up a fresh co-op campaign through the redesigned flow.
 
     campaign_mode selects the New Game dropdown choice: "coop" (SEPARATE,
@@ -181,6 +181,9 @@ def new_campaign(host, client, port="47900",
     no rendezvous). UDP is opt-in per test: only a repro that needs the UDP
     background threads (e.g. a UDP-only crash) should ask for it. The host binds
     UDP on `port`; the client binds `port`+1 and dials the host.
+
+    connect(host, client) replaces the wire: it gets the host at its open host window, hosts from there, and starts
+    the client's join.
     """
 
     # host: New Game -> Co-op -> difficulty OK (world created, HostMenu opens)
@@ -199,7 +202,9 @@ def new_campaign(host, client, port="47900",
     client_udp_port = str(int(port) + 1)
 
     # host window -> lobby
-    if transport == "udp":
+    if connect:
+        connect(host, client)
+    elif transport == "udp":
         client_udp_port = str(int(port) + 1)
         host.ok({"cmd": "host_udp", "port": port, "player": host_name,
                  "password": udp_pw, "campaign": True})
@@ -220,14 +225,17 @@ def new_campaign(host, client, port="47900",
     # The lobby UI can appear one frame before a large mod's host transport has
     # completed its asynchronous startup. Stock data hides this race; give the
     # real socket a brief settling window before the peer dials it.
-    time.sleep(host_settle_seconds)
+    if not connect:
+        time.sleep(host_settle_seconds)
 
     # client joins and lands in the lobby (no ready button). Both machines then
     # show the "player joined" popup over the lobby; dismiss it the way a player
     # would so callers see the lobby as the top state. The UDP handshake
     # (hole-punch + INIT_SERVER) is async, so the client can take a few seconds
     # longer to surface the lobby than on TCP.
-    if transport == "udp":
+    if connect:
+        pass
+    elif transport == "udp":
         client.ok({"cmd": "join_udp", "ip": "127.0.0.1", "port": port,
                    "localport": client_udp_port, "player": client_name,
                    "password": udp_pw, "campaign": True})
@@ -346,23 +354,27 @@ def new_campaign(host, client, port="47900",
 
 
 def resume_campaign(host, client, save_file, port="47900",
-                    host_name="HostPlayer", client_name="ClientPlayer", wait_up=True):
+                    host_name="HostPlayer", client_name="ClientPlayer", wait_up=True, connect=None):
     """Resume a co-op campaign save through the redesigned flow: menu load ->
     host window -> resume lobby (gated on the registered roster) -> RESUME ->
     world served -> session up. `host` must be freshly at the main menu with
     the save in its user dir; `client` freshly at the main menu.
     wait_up=False returns at the host's RESUME, for a campaign that ends at its
-    first clock step and so leaves the geoscape at once."""
+    first clock step and so leaves the geoscape at once. connect: as in new_campaign."""
 
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (resume)", lambda: _has_state(host, "HostMenu"))
 
-    host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
+    if connect:
+        connect(host, client)
+    else:
+        host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
     host.wait_for("resume lobby", lambda: _has_state(host, "LobbyMenu"))
     ls = host.ok({"cmd": "lobby_state"})
     assert ls["lobbyMode"] == 2, f"expected resume lobby, got {ls}"
 
-    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
+    if not connect:
+        client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
     client.wait_for("client resume lobby", lambda: _has_state(client, "LobbyMenu"))
 
     # Both machines show the "player joined" popup over the lobby, the host's

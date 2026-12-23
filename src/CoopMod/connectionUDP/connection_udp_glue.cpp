@@ -15,6 +15,7 @@
  */
 
 #include "connection_udp_glue.h"
+#include "packet_link.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 #include "connection_rendezvous_glue.h"
@@ -193,6 +194,8 @@ static void startUdpPingThread()
                 // old TCP path used for a remote disconnect.
                 s_udpEnabled = false;
                 DebugLog("connectionUDP: peer disconnected / UDP worker stopped\n");
+                if (s_connectionUDP->whyLinkEnded() == "daily_limit")
+                    coopNoteConnectionEnd("The relay has reached today's free limit.\nIt resets at midnight UTC.");
                 handleUdpRemotePeerLost();
                 return;
             }
@@ -251,7 +254,8 @@ bool startUdpPeer(const std::string& remoteHost,
 				  const std::array<unsigned char, connectionUDP::kSessionKeyBytes>& sessionKey,
 				  bool isHost,
 				  const std::string& playerName,
-				  bool sendInitServerWhenClient)
+				  bool sendInitServerWhenClient,
+				  const std::shared_ptr<PacketLink>& link)
 {
 	DebugLog(("connectionUDP: startUdpPeer remote=" +
 			  remoteHost + ":" + std::to_string(remotePort) +
@@ -273,6 +277,7 @@ bool startUdpPeer(const std::string& remoteHost,
 	clearNetworkSessionQueues(!udpPausedBattleHeld());
 
 	s_connectionUDP.reset(new connectionUDP());
+	coopNoteConnectionEnd(std::string());
 
 	connectionUDP::Config cfg;
 	cfg.localPort = localPort;
@@ -284,6 +289,7 @@ bool startUdpPeer(const std::string& remoteHost,
 	cfg.sessionKey = sessionKey;
 	cfg.enablePortGuessing = true;
 	cfg.portGuessRadius = 32;
+	cfg.link = link;
 
 	// TX: read exactly the same queue that TCP used, then the geoscape conflation
 	// slots (the two full-state think() heartbeats bypass g_txQ; without this the
@@ -334,7 +340,7 @@ bool startUdpPeer(const std::string& remoteHost,
 
 	DebugLog("connectionUDP: UDP peer object started\n");
 	Log(LOG_INFO) << "[coop-udp] transport started: role=" << (isHost ? "host" : "client") << " localPort=" << localPort
-		<< " remote=" << remoteHost << ":" << remotePort;
+		<< (link ? " path=" + link->describe() : " remote=" + remoteHost + ":" + std::to_string(remotePort));
 
 	// Reuse existing connectionTCP/global state. Do not create duplicate UDP
 	// lobby variables.

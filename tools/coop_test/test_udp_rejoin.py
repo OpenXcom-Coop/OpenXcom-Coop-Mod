@@ -30,8 +30,6 @@ from rendezvous_stub import RendezvousStub
 
 REJOIN_KEY = "48511"           # this file's lobby key (in-process only; the host binds an ephemeral UDP port)
 REFUSAL = "offerRejoinBattle() called while the battle is not paused"
-HOST_TERM_RC = 0xC0000409      # a known, accepted host exit inside a rendezvous room (see teardown)
-TERM_LINE = "std::terminate called (no active exception)."
 CRASH_HEAD = ("==== Crash/Log", "Time:", "Version:", "Compiled:", "Module:", "ImageBase:", "Mods:")
 from harness import CRASH_DIR  # noqa: E402  (this harness slot's own crash folder)
 COOP_KEYS = ("udpActive", "rendezvousActive", "onConnect", "coopSession", "inBattle")
@@ -305,8 +303,7 @@ def run_failed_start(stub, out):
                       "HL": [ln[-200:] for ln in log_lines(host, "") if "coop-handshake" in ln or "[coop" in ln][-15:]}
 
 def teardown(host, client, client2):
-    """client2, client: rc 0; then the host, which may also exit 0xC0000409 (HOST_TERM_RC, a known, accepted exit
-    inside a rendezvous room) with exactly one crash log holding only TERM_LINE. Returns (record, failures)."""
+    """client2, client, then the host: rc 0, also when the host's room is still open. Returns (record, failures)."""
     rec, fails = {}, []
     crash_files = lambda: set(os.listdir(CRASH_DIR)) if os.path.isdir(CRASH_DIR) else set()  # noqa: E731
     for gc in [g for g in (client2, client) if g is not None and g.proc is not None]:
@@ -318,7 +315,7 @@ def teardown(host, client, client2):
     if host.proc is not None:
         before = crash_files()
         try:
-            host.shutdown(expected_returncodes=(0, HOST_TERM_RC))
+            host.shutdown()
         except Exception as e:
             fails.append(f"host shutdown: {short(e)}")
         rc, new = host.proc.returncode, sorted(crash_files() - before)
@@ -329,8 +326,6 @@ def teardown(host, client, client2):
                                                          for n in ns if n.endswith(".dmp")]
         rec["host"] = {"rc": rc, "crashLogs": logs, "crashText": body, "dmps": dmps}
         fails += [f"host .dmp {dmps}"] if dmps else []
-        if rc == HOST_TERM_RC and (len(logs) != 1 or body != [TERM_LINE]):
-            fails.append(f"host rc 0xC0000409 with crash text {body} in {logs} (accepted only with {TERM_LINE!r})")
     return rec, fails
 
 def crash_set():

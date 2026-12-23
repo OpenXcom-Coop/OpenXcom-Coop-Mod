@@ -30,6 +30,11 @@ namespace OpenXcom
 void coopNoteConnectFailure(const std::string& reason);
 std::string coopTakeConnectFailure();
 
+// Why the running connection was ended, when it was not the partner who left: shown by the dialogs that
+// tell a player about it (CoopState 20, 21 and the host's wait). Empty again once a new connection starts.
+void coopNoteConnectionEnd(const std::string& reason);
+std::string coopConnectionEnd();
+
 // Why this machine cannot listen on `port` right now, or "" when it can (or when port is 0).
 // `udp` checks a UDP port instead of a TCP one. Opens and closes a socket of its own.
 std::string coopListenFailureText(int port, bool udp);

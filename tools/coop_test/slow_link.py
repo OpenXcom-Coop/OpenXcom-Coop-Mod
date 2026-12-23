@@ -1,8 +1,10 @@
-"""A slow connection between two local games: a UDP relay that holds every packet for `delay_ms` in each direction.
+"""A slow connection between two local games: a UDP relay that holds every packet for `delay_ms` in each direction and,
+with `bytes_per_s`, passes no more than that many bytes a second each way.
 
     link = SlowLink(delay_ms=250)      # 500 ms ping
     link.attach(client)                # the client's next join_udp goes through the relay
     link.delay_ms = 0                  # may change at any time; the packets stay in order
+    link.bytes_per_s = 16000           # may change at any time; 0 = no limit
     link.close()
 
 Only a UDP join (new_campaign / bring_up with transport="udp") is relayed.
@@ -14,8 +16,9 @@ import time
 
 
 class SlowLink:
-    def __init__(self, delay_ms=0):
+    def __init__(self, delay_ms=0, bytes_per_s=0):
         self.delay_ms = delay_ms
+        self.bytes_per_s = bytes_per_s
         self.packets = 0            # relayed in both directions: 0 after a join means the relay was not used
         self._open = True
         self._sockets = []
@@ -82,13 +85,15 @@ class SlowLink:
         queue, filled = collections.deque(), threading.Event()
 
         def run():
+            line_free = 0.0         # when the last packet's bytes are through
             while self._open:
                 if not queue:
                     filled.wait(0.05)
                     filled.clear()
                     continue
-                due, data, addr = queue[0]
-                wait = due - time.monotonic()
+                came, delay, data, addr = queue[0]
+                line_free = max(line_free, came) + (len(data) / self.bytes_per_s if self.bytes_per_s else 0.0)
+                wait = line_free + delay - time.monotonic()
                 if wait > 0:
                     time.sleep(wait)
                 queue.popleft()
@@ -99,6 +104,6 @@ class SlowLink:
         threading.Thread(target=run, daemon=True).start()
 
         def put(data, addr):
-            queue.append((time.monotonic() + self.delay_ms / 1000.0, data, addr))
+            queue.append((time.monotonic(), self.delay_ms / 1000.0, data, addr))
             filled.set()
         return put

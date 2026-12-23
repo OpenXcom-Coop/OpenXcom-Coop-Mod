@@ -98,7 +98,7 @@ def main():
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)
     finally:
-        fails += jc.shutdown(host, (same, modver, order), rendezvous_host=False)
+        fails += jc.shutdown(host, (same, modver, order))
     print("wall %.1f s" % (time.time() - t0), flush=True)
     print("RESULT %s (%d failure(s))" % ("PASS" if not fails else "FAIL", len(fails)), flush=True)
     return 0 if not fails else 2

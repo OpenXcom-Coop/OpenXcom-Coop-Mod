@@ -15,7 +15,9 @@ every cell FAILs "boot".
 Row landing (one PASS / FAIL line per cell, one EVIDENCE line, one ROW line; a cell whose precondition was never
 reached FAILs "blocked"):
   log marks on both and the client's log cursor; client set_seed 1 + confirm_landing; every 0.02 s until both
-  battle_state.inBattle (<= 60 s) one sample (client coop_dialog_info, its stack, the host's top);
+  battle_state.inBattle (<= 60 s) one sample (client coop_dialog_info, its stack, the host's top). The client keeps back
+  its confirmation of the battle download's first piece until two samples are taken, so the wait lasts long enough
+  to be seen;
   session.briefings_to_battlescape; landing-common; the client log's "CLIENT phase Active" line (<= 5 s); the screen
   record ([coop-ui] lines after the cursor; HAND = the client's YES, its first CoopState push after the cursor; WIN =
   the events strictly between HAND and the first BattlescapeState push after it, ENTRY).
@@ -53,7 +55,7 @@ import test_campaign_battle_gm3 as G3B  # noqa: E402
 KEY = "48046"
 SEED_ENTRY = 1                # set on the X-COM CLIENT right before its confirm_landing (as in G3B)
 SQUAD = 2
-POLL_S = 0.02                 # a sample every ~0.03 s: the client's YES to its battle entry takes ~0.2-0.3 s
+POLL_S = 0.02                 # a sample every ~0.03 s
 BOTH_IN_S = 60
 LOG_S = 5
 OFFER = "[coop-handshake] battle_offer accepted"
@@ -202,14 +204,18 @@ def row_landing(host, client, client0, ev, phases, t0):
     crash0 = G3B.crash_set()
     cur_h, cur_c = G3B.log_mark(host), G3B.log_mark(client)
     cursor = geo._log_cursor(client)
+    client.ok({"cmd": "hold_blob_ack", "on": True})
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED_ENTRY}), client.cmd({"cmd": "confirm_landing"})
     t_c = time.time()
     if not sd.get("ok") or not cl.get("ok"):
         capture_boot(f"client set_seed {sd} / confirm_landing {cl}", host, client)
     ev["stacksAfterConfirm"] = [G3B.stack(host), G3B.stack(client)]
-    mon, both = [], False
+    mon, both, keeping = [], False, True
     while time.time() - t_c < BOTH_IN_S:
         mon.append(sample(host, client, t_c))
+        if keeping and len(mon) >= 2 and client.ok({"cmd": "hold_blob_ack"})["held"]:
+            client.ok({"cmd": "hold_blob_ack", "on": False})
+            keeping = False
         if G3B.in_battle(host) and G3B.in_battle(client):
             both = True
             break

@@ -50,20 +50,23 @@ WHAT THIS TEST DOES
   1) THROTTLE   at fast-forward speed, measure the replica's game-minutes-per-real-
                 second. Anything over 60 means RESYNC_COOLDOWN_MINUTES cannot
                 serialise two resyncs. (Deterministic; no networking involved.)
-  2) STORM      authoritative restreams back to back, so a later one starts
-                before the previous one's ack lands - what the throttle above
-                stops holding back. A request that arrives while the streamer is
-                busy is simply dropped, so ASKING REPEATEDLY for about one
-                stream's worth of time gets the next restream served the instant
-                the previous one's last chunk goes out: squarely inside the
-                un-acked window, with no timing luck. Then silence, so the
-                unreleased world is the one the client is left holding.
-  3) ASSERT     two ways, after every pair:
+  2) OVERLAP    pairs of authoritative restreams where the second one starts
+                before the ack of the first one lands - what the throttle above
+                stops holding back. The second one starts as soon as the client
+                begins to load the first, and the host keeps back its end until
+                the first is released, so the client adopts both. Then silence,
+                so an unreleased world is the one the client is left holding.
+  3) STORM      restreams asked for every 10 ms for 3 s. A world that arrives
+                while the client still loads the previous one replaces it, so
+                the client adopts fewer worlds than the host streams.
+  4) ASSERT     two ways, after every pair and after the storm:
                   * the client is not parked in dialog 68, and
                   * the host's log has one "released the client hold" for every
-                    "streaming authoritative world" - the invariant the one-shot
-                    flag breaks. This one trips even in the runs where a later
-                    restream's release happens to rescue the client.
+                    world the client's log shows as adopted (its resume hold
+                    opens) - the invariant the one-shot flag breaks. This one
+                    trips even in the runs where a later restream's release
+                    happens to rescue the client. In a pair both worlds must
+                    have been adopted.
 
 Expected result TODAY: fails on the first or second pair (the client left holding
 dialog 68 while the host sits on a plain GeoscapeState, or a restream adopted with
@@ -84,6 +87,8 @@ import geo
 COOP_DLG_CLIENT_RESUME_HOLD = 68
 RESYNC_COOLDOWN_MINUTES = 60   # SharedEcon.cpp:3458
 FAST = 5                       # geoscape speed index: 1 day per tick
+PAIRS = 3
+STORM_S = 3.0
 
 
 def _coop(gc):
@@ -107,19 +112,11 @@ def _snapshot(host, client, tag):
             f"resync={_resync(host)})")
 
 
-class HostLog:
-    """The host's own account of the restream handshake, from the point this
-    object is created (so the bootstrap stream - released by the operator's BEGIN,
-    not by the resync path - is never counted).
-
-    Two lines, one invariant: every "streaming authoritative world" that a client
-    adopts owes exactly one "released the client hold".
-    """
-
-    STREAM = "[coop-shared] streaming authoritative world to client"
-    RELEASE = "restream adopted; released the client hold"
+class EngineLog:
+    """What an engine log gained since this object was made."""
 
     def __init__(self, user_dir):
+        self.user_dir = user_dir
         self.path = os.path.join(user_dir, "openxcom.log")
         self.offset = os.path.getsize(self.path) if os.path.exists(self.path) else 0
 
@@ -128,9 +125,31 @@ class HostLog:
             f.seek(self.offset)
             return f.read()
 
+    def count(self, text):
+        return self.tail().count(text)
+
+
+class Handshake:
+    """Both machines' own account of the restream handshake, from the point this
+    object is created (so the bootstrap stream - released by the operator's BEGIN,
+    not by the resync path - is never counted).
+
+    One invariant: every streamed world that the client adopts owes exactly one
+    "released the client hold".
+    """
+
+    STREAM = "[coop-shared] streaming authoritative world to client"
+    RELEASE = "restream adopted; released the client hold"
+    LOADING = "[coop-ui] push class OpenXcom::LoadGameState"
+    ADOPTED = f"[coop-dialog] open code={COOP_DLG_CLIENT_RESUME_HOLD} "
+
+    def __init__(self, host_dir, client_dir):
+        self.host, self.client = EngineLog(host_dir), EngineLog(client_dir)
+
     def counts(self):
-        t = self.tail()
-        return t.count(self.STREAM), t.count(self.RELEASE)
+        """(worlds streamed, worlds the client adopted, releases sent)"""
+        t = self.host.tail()
+        return t.count(self.STREAM), self.client.count(self.ADOPTED), t.count(self.RELEASE)
 
 
 def _held(client):
@@ -152,9 +171,30 @@ def _settle(client, seconds=12.0, poll=0.25):
     return held_since is not None and (time.time() - held_since) >= 3.0
 
 
+def _overlapping_pair(host, client, log):
+    """Two restreams the client both adopts, the second one started before the first
+    one's ack. False = the ack was faster, the pair did not overlap."""
+    loading, released = log.client.count(log.LOADING), log.counts()[2]
+    host.cmd({"cmd": "force_resync"})
+    client.wait_for("the client loads the first world",
+                    lambda: log.client.count(log.LOADING) > loading or None, timeout=20, interval=0.001)
+    started = EngineLog(log.host.user_dir)
+    host.ok({"cmd": "hold_world_stream", "on": True})
+    try:
+        host.wait_for("the second restream started",
+                      lambda: host.cmd({"cmd": "force_resync"}) and started.count(log.STREAM) or None,
+                      timeout=20, interval=0.001)
+        host.wait_for("the first world's release", lambda: log.counts()[2] > released or None,
+                      timeout=20, interval=0.01)
+    finally:
+        host.ok({"cmd": "hold_world_stream", "on": False})
+    text = started.tail()
+    return log.RELEASE in text and text.index(log.STREAM) < text.index(log.RELEASE)
+
+
 def _strand_report(host, client, log, how):
     """The failure the issue describes, with the evidence that identifies it."""
-    streams, releases = log.counts()
+    streams, adopted, releases = log.counts()
     if _held(client):
         # The host is NOT in a dialog of its own - it is sitting on its geoscape,
         # exactly as reported, while the client waits for a resume nobody will
@@ -178,8 +218,8 @@ def _strand_report(host, client, log, how):
         "started before the previous one's resume_ack landed. The first ack "
         "consumed the one-shot release flag (connectionTCP.cpp:3183) and the next "
         "found it already false, so no campaign_begun was sent for the world the "
-        f"client had just adopted: {streams} restream(s) served, {releases} "
-        f"release(s) sent. {symptom}\n  {_snapshot(host, client, 'stranded')}")
+        f"client had just adopted: {streams} restream(s) served, {adopted} "
+        f"adopted, {releases} release(s) sent. {symptom}\n  {_snapshot(host, client, 'stranded')}")
 
 
 def main():
@@ -210,7 +250,7 @@ def main():
 
         host.ok({"cmd": "shared_reset_resync_stats"})
         client.ok({"cmd": "shared_reset_resync_stats"})
-        log = HostLog(js.host_dir)
+        log = Handshake(js.host_dir, js.client_dir)
 
         # Stop the world for the repro itself. The overlap is a packet-ordering
         # bug; a racing sim only adds noise (and popups) to the diagnosis. What
@@ -221,43 +261,40 @@ def main():
         geo.drain_popups(client)
 
         # ================================================================
-        # 2+3) STORM + ASSERT. Restreams that run back to back, so a later one
-        #      starts before the previous one's resume_ack lands. force_resync on
-        #      the HOST is the same sharedResyncStream() call a replica request
-        #      drives, so this is the replica's storm without its timing noise.
+        # 2+4) OVERLAP + ASSERT. force_resync on the HOST is the same
+        #      sharedResyncStream() call a replica request drives, so this is
+        #      the replica's storm without its timing noise.
         # ================================================================
-        # A PAIR, then silence. force_resync is dropped outright while the streamer
-        # is busy (connectionTCP.cpp:9540), so asking repeatedly for ~one stream's
-        # worth of time gets exactly one more restream served - and it is served
-        # the instant the first one's last chunk goes out, i.e. squarely inside the
-        # un-acked window. Nothing follows it, so the second world is the one the
-        # client is left holding: the permanent hang, not a transient one.
-        # The ask window is swept a little because a stream's length (and so the
-        # moment the streamer frees) depends on the world's size and the machine;
-        # the last, longest entry saturates outright and produces the same overlap
-        # several times over, which the release accounting catches even in the runs
-        # where the client's final adopt happens to be the one that gets released.
-        for ask_for in (0.40, 0.55, 0.30, 0.70, 3.00):
-            host.cmd({"cmd": "force_resync"})                 # restream A
-            t_end = time.time() + ask_for
-            while time.time() < t_end:                        # restream B, ASAP
-                host.cmd({"cmd": "force_resync"})
-                time.sleep(0.01)
-
+        def check(label, pair):
             stranded = _settle(client)
-            streams, releases = log.counts()
-            print(f"  pair(ask {ask_for:.2f}s): client dialog="
-                  f"{_coop(client)['coopDialog']}, host log: {streams} restream(s) "
-                  f"/ {releases} release(s)")
+            streams, adopted, releases = log.counts()
+            print(f"  {label}: client dialog={_coop(client)['coopDialog']}, "
+                  f"{streams} restream(s), {adopted} adopted, {releases} release(s)")
+            if stranded or releases < adopted:
+                raise _strand_report(host, client, log, label)
+            if pair:
+                assert streams == adopted, (f"{label}: the client adopted {adopted} of {streams} worlds")
 
-            if stranded or releases < streams:
-                raise _strand_report(host, client, log, "back-to-back restreams")
+        for n in range(1, PAIRS + 1):
+            tries = 1
+            while not _overlapping_pair(host, client, log):
+                assert tries < 10, f"pair {n}: no overlap in {tries} tries"
+                tries += 1
+                time.sleep(0.5)
+            check(f"overlapping pair {n} (try {tries})", True)
 
-        streams, releases = log.counts()
-        assert releases >= streams, (
-            f"host served {streams} restream(s) but sent only {releases} release(s)")
-        print(f"PASS storm: {streams} restream(s), {releases} release(s), client "
-              f"never stranded (dialog={_coop(client)['coopDialog']})")
+        # ================================================================
+        # 3+4) STORM + ASSERT. Nothing follows the last restream.
+        # ================================================================
+        t_end = time.time() + STORM_S
+        while time.time() < t_end:
+            host.cmd({"cmd": "force_resync"})
+            time.sleep(0.01)
+        check(f"storm ({STORM_S:.0f} s)", False)
+
+        streams, adopted, releases = log.counts()
+        print(f"PASS storm: {streams} restream(s), {adopted} adopted, {releases} release(s), "
+              f"client never stranded (dialog={_coop(client)['coopDialog']})")
         js.finish()
         print("ALL SHARED RESYNC STORM TESTS PASSED")
     finally:

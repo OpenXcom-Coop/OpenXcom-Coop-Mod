@@ -34,7 +34,10 @@ public:
 
     struct CommonConfig
     {
+        // A room service is given here as its web address, with no ports and keys.
+        // stunServer ("host:port") then tells this machine its public address.
         std::string serverHost;
+        std::string stunServer;
         uint16_t serverTcpPort = 0;
         uint16_t serverUdpPort = 0;
         ServerKeys keys;
@@ -144,6 +147,9 @@ public:
         uint32_t remotePlayerId = 0;
         std::array<unsigned char, connectionUDP::kSessionKeyBytes> sessionKey{};
         std::string peerPlayerName;
+
+        // Room service only: the path to the other player, in place of an address.
+        std::shared_ptr<PacketLink> link;
     };
 
     static bool listRooms(const ListConfig& cfg, std::vector<RoomInfo>& outRooms, std::string* error = nullptr);

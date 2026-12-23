@@ -1,4 +1,4 @@
-"""Separate campaign over a slow link (500 ms ping, real UDP transport): no false desync report.
+"""Separate campaign over a slow link (500 ms ping, little bandwidth, real UDP transport): no false desync report.
 
 While the host's campaign is on its way to the second player, that player's game still holds an older world. The host's
 heartbeat already carries the checksum of the new one, and a mismatch that lasts 3 s writes a report on both machines and
@@ -34,6 +34,7 @@ from slow_link import SlowLink  # noqa: E402
 
 COOP_PORT = "47231"
 SLOW_MS = 250           # each way
+SLOW_BYTES_PER_S = 16000  # each way: about twice what the running geoscape needs
 MIN_TRANSFER_S = checksum.DEBOUNCE_S + 1.0
 ADOPT_S = 60
 STAMP = re.compile(r"^\[(?:\d+-){2}\d+_(\d+)-(\d+)-([\d.]+)\]")
@@ -66,8 +67,12 @@ def assert_no_report(host, client, label, streams):
     assert tops == ["GeoscapeState"] * 2, (label + ": not on the geoscape", tops)
 
 
+def slow(link, on):
+    link.delay_ms, link.bytes_per_s = (SLOW_MS, SLOW_BYTES_PER_S) if on else (0, 0)
+
+
 def row_join(host, client, link):
-    link.delay_ms = SLOW_MS
+    slow(link, True)
     session.new_campaign(host, client, port=COOP_PORT, transport="udp")
     assert link.packets, "join setup: the join did not go through the slow link"
     sent = log_times(host, checksum.STREAM_LINE)[0]
@@ -79,7 +84,7 @@ def row_join(host, client, link):
 
 
 def row_after_battle(host, client, link):
-    link.delay_ms = 0
+    slow(link, False)
     for gc in (host, client):
         gc.ok({"cmd": "geo_set_speed", "idx": 0})
     ctx = {}
@@ -89,7 +94,7 @@ def row_after_battle(host, client, link):
     unit = next(u["id"] for u in session.battle_state(host)["units"] if "Guest" in (u.get("name") or ""))
     BES.guest_kill(host, client, unit, ctx)
     streams = len(log_times(host, checksum.STREAM_LINE))
-    link.delay_ms = SLOW_MS
+    slow(link, True)
     BES.end_turn_both(host, client)
     BES.close_host_nextturn(host)
     shown, _ = BES.wait_until(lambda: BES.top(host) == "DebriefingState", BES.DEBRIEF_S, 0.05)
@@ -112,7 +117,7 @@ def row_after_battle(host, client, link):
 
 
 def row_real_desync(host, client, link):
-    link.delay_ms = 0
+    slow(link, False)
     before = reports(host), reports(client)
     checksum.row_wallet(host, client)
     new = reports(host) - before[0], reports(client) - before[1]

@@ -367,6 +367,7 @@
     <ClCompile Include="CoopMod\CoopAlienView.cpp" />
     <ClCompile Include="CoopMod\SeparateResearchModeWarningState.cpp" />
     <ClCompile Include="CoopMod\CoopReport.cpp" />
+    <ClCompile Include="CoopMod\CoopHttp.cpp" />
     <ClCompile Include="CoopMod\CoopReportUpload.cpp" />
     <ClCompile Include="CoopMod\CoopFeedback.cpp" />
     <ClCompile Include="CoopMod\CoopGeoCursor.cpp" />
@@ -385,7 +386,13 @@
     <ClCompile Include="CoopMod\connectionUDP\connection_lan_discovery.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\connection_rendezvous_glue.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\connection_udp_glue.cpp" />
+    <ClCompile Include="CoopMod\connectionUDP\direct_link.cpp">
+      <AdditionalIncludeDirectories>$(JuiceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>JUICE_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="CoopMod\connectionUDP\relay_link.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_client.cpp" />
+    <ClCompile Include="CoopMod\connectionUDP\room_service_client.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_config.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\rendezvous_server.cpp" />
     <ClCompile Include="..\deps\src\jsoncpp\json_reader.cpp" />
@@ -958,6 +965,7 @@
     <ClInclude Include="CoopMod\CoopAlienView.h" />
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h" />
     <ClInclude Include="CoopMod\CoopReport.h" />
+    <ClInclude Include="CoopMod\CoopHttp.h" />
     <ClInclude Include="CoopMod\CoopReportUpload.h" />
     <ClInclude Include="CoopMod\CoopFeedback.h" />
     <ClInclude Include="CoopMod\CoopGeoCursor.h" />
@@ -976,7 +984,11 @@
     <ClInclude Include="CoopMod\connectionUDP\connection_lan_discovery.h" />
     <ClInclude Include="CoopMod\connectionUDP\connection_rendezvous_glue.h" />
     <ClInclude Include="CoopMod\connectionUDP\connection_udp_glue.h" />
+    <ClInclude Include="CoopMod\connectionUDP\direct_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\relay_link.h" />
+    <ClInclude Include="CoopMod\connectionUDP\packet_link.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_client.h" />
+    <ClInclude Include="CoopMod\connectionUDP\room_service_client.h" />
     <ClInclude Include="CoopMod\connectionUDP\rendezvous_config.h" />
     <ClInclude Include="..\libs\libjuice\include\juice\juice.h" />
     <ClInclude Include="..\libs\libjuice\src\addr.h" />

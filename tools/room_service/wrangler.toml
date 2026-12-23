@@ -4,18 +4,22 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 [vars]
-# How often a waiting host asks for joiners, in milliseconds. The game takes
-# the interval from the service, so it can change without a game release.
+# The game's polls wait for news here for up to HOLD_MS milliseconds, so a
+# host learns of a joiner at once and asks only three times a minute.
+HOLD_MS = "20000"
+# How often a host asks that does not wait. The game takes the interval from
+# the service, so it can change without a game release.
 # Above SLOW_POLL_ABOVE_REQUESTS requests in a day the slow one is used, to
-# stay inside the free plan's 100,000 a day. The relay's requests count too.
+# stay inside the free plan's 100,000 a day, also between polls that wait.
+# The relay's requests count too.
 POLL_MS = "3000"
 SLOW_POLL_MS = "10000"
 SLOW_POLL_ABOVE_REQUESTS = "90000"
-# How often a joiner asks for the host's answer.
+# How often a joiner asks for the host's answer when it does not wait.
 JOIN_POLL_MS = "1000"
 # A room whose host has not asked for this long is gone, and so is a joiner
-# who stops asking before it has an answer.
-ROOM_ALIVE_MS = "20000"
+# who stops asking before it has an answer. It must be longer than HOLD_MS.
+ROOM_ALIVE_MS = "30000"
 # A join gives its place back after this long, whatever happened to it. A
 # host that connected closes its room before that.
 JOIN_LIFE_MS = "60000"
@@ -41,6 +45,7 @@ RELAY_MESSAGES_PER_REQUEST = "20"
 RELAY_TICKET_MS = "86400000"
 # A player who is alone this long is disconnected.
 RELAY_ALONE_MS = "60000"
+RELAY_BEGAN_MS = "5000"
 # Limits for one pair. A game sends about 1,300 messages a minute.
 RELAY_MAX_MESSAGE_BYTES = "1048576"
 RELAY_MAX_MESSAGES_PER_MINUTE = "6000"

@@ -70,6 +70,15 @@ jobs:
           ./build-ice/Release/ice_check.exe
           ./build-ice/Release/ice_check.exe --network
 
+      # The game's room service client opens and joins a room of the stand-in that the co-op tests use.
+      - name: Check the room service client (Windows x64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S tools/room_check -B build-rooms -A x64
+          cmake --build build-rooms --config Release
+          python tools/room_check/run_with_stub.py build-rooms/Release/room_check.exe --network
+
       - name: Build x64 Release (serial)
         timeout-minutes: 60
         # Serial: /m can OOM the template-heavy TUs (C1060). Unique _MSPDBSRV_ENDPOINT_
@@ -499,6 +508,14 @@ jobs:
           ./build-ice/ice_check
           ./build-ice/ice_check --network
 
+      - name: Check the room service client (Linux x86_64)
+        run: |
+          set -euxo pipefail
+          export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/room_check -B build-rooms
+          cmake --build build-rooms
+          python3 tools/room_check/run_with_stub.py build-rooms/room_check --network
+
       - name: Configure + build (Linux x86_64)
         run: |
           set -euxo pipefail
@@ -648,6 +665,14 @@ jobs:
           cmake --build build-ice
           ./build-ice/ice_check
           ./build-ice/ice_check --network
+
+      - name: Check the room service client (macOS arm64)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -DCMAKE_BUILD_TYPE=Release -S tools/room_check -B build-rooms
+          cmake --build build-rooms
+          python3 tools/room_check/run_with_stub.py build-rooms/room_check --network
 
       - name: Configure + build macOS arm64 bundle
         shell: bash

@@ -16,6 +16,7 @@ bool isConnectionUDPActive();
 // sendTCPPacketStaticData(...), because connectionUDP reads the same g_txQ queue.
 void sendUDPPacketStaticData(std::string data);
 
+// With a link the players are connected already, and the addresses and ports are not used.
 bool startUdpPeer(const std::string& remoteHost,
                   uint16_t remotePort,
                   uint16_t localPort,
@@ -23,7 +24,8 @@ bool startUdpPeer(const std::string& remoteHost,
                   const std::array<unsigned char, connectionUDP::kSessionKeyBytes>& sessionKey,
                   bool isHost,
                   const std::string& playerName = std::string(),
-                  bool sendInitServerWhenClient = true);
+                  bool sendInitServerWhenClient = true,
+                  const std::shared_ptr<PacketLink>& link = nullptr);
 
 using DirectLanBoolCallback = std::function<void(bool ok)>;
 

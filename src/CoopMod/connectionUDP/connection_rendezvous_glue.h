@@ -252,7 +252,7 @@ void startViaRendezvousAsync(const std::string& roomId,
                              RendezvousBoolCallback callback = RendezvousBoolCallback());
 
 // Manual hook used by connectionTCP::disconnectTCP().
-void cancelRendezvousOperations();
+void cancelRendezvousOperations(uint32_t closeWithinMs = 5000);
 void disconnectRendezvousUdp();
 void handleUdpRemotePeerLost();
 bool closeListedRoomViaRendezvous();

@@ -14085,10 +14085,13 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["isUDP"] = s.isUDP;
 				r["added"] = s.added;
 				r["passwordRequired"] = s.passwordRequired;
+				r["region"] = s.region;
+				r["isCampaign"] = s.isCampaign;
 				r["modHash"] = s.modHash;
 				rows.append(r);
 			}
 			resp["rows"] = rows;
+			resp["notice"] = browser->getNotice();
 			resp["ok"] = true;
 		}
 	}
@@ -16036,6 +16039,7 @@ std::string TestServer::execute(const std::string& line)
 				// self-contained world dump for the shared_fixture equality helper (both
 				// are world-checksum fields; the helper must not need a second command).
 				resp["campaignType"] = static_cast<int>(sg->getCampaignType());
+				resp["missionStatistics"] = Json::UInt(sg->getMissionStatistics()->size());
 				{
 					std::vector<std::string> techs;
 					for (auto* r : sg->getDiscoveredResearch())
@@ -19075,7 +19079,7 @@ std::string TestServer::execute(const std::string& line)
 			connectionTCP::forceCloseCoopStateMenu = false;
 			connectionTCP::forceClosePasswordCheckMenu = false;
 			_game->pushState(new CoopState(15));
-			joinListedViaRendezvousAsync(room, password, player, 0);
+			joinListedViaRendezvousAsync(room, password, player, getReportedModList(_game->getMod()->getCoopModList()), 0);
 			resp["ok"] = true;
 		}
 		else if (cmd == "crashlog_probe")

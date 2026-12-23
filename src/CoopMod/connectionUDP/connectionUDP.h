@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -32,6 +33,8 @@
 
 namespace OpenXcom
 {
+
+class PacketLink;
 
 class connectionUDP
 {
@@ -50,6 +53,10 @@ public:
         uint16_t remotePort = 0;
         int portGuessRadius = 32;
         bool enablePortGuessing = true;
+
+        // A path to the other player that is already connected. With it there is no
+        // socket here and no punching, and the ports and the host above are not used.
+        std::shared_ptr<PacketLink> link;
 
         // Session values must come from authenticated rendezvous.
         uint64_t sessionId = 0;
@@ -88,6 +95,8 @@ public:
     bool isRunning() const { return _running.load(); }
     bool isPeerReady() const { return _peerReady.load(); }
     uint64_t currentRttMs() const { return _rttMs.load(); }
+    // Why Config::link ended, or "" when something else ended the session. Read it once isRunning() is false.
+    std::string whyLinkEnded() const { return _running.load() ? std::string() : _whyLinkEnded; }
 
 private:
     enum PacketFlags : uint16_t
@@ -166,7 +175,7 @@ private:
                             uint32_t ackOverride = 0,
                             uint32_t ackBitsOverride = 0);
 
-    bool parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::string& plain);
+    bool parseAndDecrypt(const unsigned char* data, size_t len, WireHeader& hdr, std::string& plain);
     void serializeHeader(const WireHeader& h, unsigned char* out) const;
     bool parseHeader(const unsigned char* data, size_t len, WireHeader& h) const;
 
@@ -180,7 +189,7 @@ private:
     void sendPunches(uint64_t now);
     void sendKeepAlive(uint64_t now);
 
-    void handleIncoming(const UDPpacket* pkt, uint64_t now);
+    void handleIncoming(const unsigned char* data, size_t len, const IPaddress& from, uint64_t now);
     void handleAck(uint32_t ack, uint32_t ackBits);
     void handleFragNack(const WireHeader& hdr, const std::string& plain, uint64_t now);
     void handleReliableData(const WireHeader& hdr, const std::string& plain, uint64_t now);
@@ -208,6 +217,10 @@ private:
     std::atomic<bool> _sessionLocked{false};
     std::atomic<uint64_t> _rttMs{0};
 
+    // Config::link delivers everything once and in order: nothing is repeated, and one ACK covers all before it.
+    bool _reliableLink = false;
+    std::string _whyLinkEnded;
+
     std::vector<IPaddress> _candidates;
     IPaddress _peer{};
     bool _hasPeer = false;
@@ -226,6 +239,8 @@ private:
     uint64_t _nextAckMs = 0;
     // Reliable data arrived since the last general ACK packet.
     bool _ackDue = false;
+    size_t _unackedPackets = 0;
+    uint64_t _askedForRttMs = 0;
     uint64_t _lastRxMs = 0;
     uint64_t _lastTxMs = 0;
 

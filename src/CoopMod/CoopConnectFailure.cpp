@@ -48,6 +48,7 @@ namespace OpenXcom
 // Written by the network threads at their failure sites, read by the main thread's failure dialogs.
 static std::mutex g_connectFailureMutex;
 static std::string g_connectFailure;
+static std::string g_connectionEnd;
 
 void coopNoteConnectFailure(const std::string& reason)
 {
@@ -62,6 +63,20 @@ std::string coopTakeConnectFailure()
 	std::string reason;
 	reason.swap(g_connectFailure);
 	return reason;
+}
+
+void coopNoteConnectionEnd(const std::string& reason)
+{
+	if (!reason.empty())
+		Log(LOG_WARNING) << "[coop-net] the connection was ended: " << reason;
+	std::lock_guard<std::mutex> lock(g_connectFailureMutex);
+	g_connectionEnd = reason;
+}
+
+std::string coopConnectionEnd()
+{
+	std::lock_guard<std::mutex> lock(g_connectFailureMutex);
+	return g_connectionEnd;
 }
 
 std::string coopSocketErrorText(int code)

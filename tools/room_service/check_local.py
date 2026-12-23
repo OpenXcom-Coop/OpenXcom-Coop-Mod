@@ -6,6 +6,9 @@ short times given with `--var`. The groups run at the same time. Prints one PASS
 
     py -3 tools/room_service/check_local.py
 
+With --stub the rows about rooms and joins run against tools/coop_test/room_service_stub.py instead, which stands in for
+the service in the game's tests. That takes a few seconds and needs no npx.
+
 Exit status 0 when every row passes, 1 otherwise.
 """
 import base64
@@ -35,6 +38,7 @@ OFFER = "a=candidate:1 1 UDP 1 %s 40000 typ host\r\n" % JOINER_ADDRESS
 ANSWER = "a=candidate:1 1 UDP 1 %s 50000 typ srflx\r\n" % HOST_ADDRESS
 HERE, GONE = '{"partner":true}', '{"partner":false}'  # what the relay says about the other player
 ALIVE_S = 1.5
+HOLD_S = 1.0
 ALONE_S = 1.5
 TICKET_S = 4.0
 JOIN_LIFE_S = 4.0
@@ -61,10 +65,19 @@ def expect_eq(got, want, what):
         raise Fail("%s: got %r, want %r" % (what, got, want))
 
 
+_ports, _ports_lock = set(), threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port that no other group of this run was given: each is opened only a moment later."""
+    with _ports_lock:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            if port not in _ports:
+                _ports.add(port)
+                return port
 
 
 # ---------------------------------------------------------------- a player's WebSocket
@@ -194,7 +207,8 @@ class Service:
 
     def __init__(self, work_dir, label, **variables):
         self.dir, self.label, self.answers, self._ip, self._starts = work_dir, label, [], 0, 0
-        self.vars = {"POLL_MS": 300, "SLOW_POLL_MS": 500, "JOIN_POLL_MS": 100, "ROOM_ALIVE_MS": int(ALIVE_S * 1000),
+        self.vars = {"POLL_MS": 300, "SLOW_POLL_MS": 500, "JOIN_POLL_MS": 100, "HOLD_MS": int(HOLD_S * 1000),
+                     "ROOM_ALIVE_MS": int(ALIVE_S * 1000),
                      "JOIN_LIFE_MS": int(JOIN_LIFE_S * 1000), "RELAY_ALONE_MS": int(ALONE_S * 1000)}
         self.vars.update(variables)
         self.start()
@@ -313,6 +327,20 @@ class Service:
         return {r["roomId"]: r for r in self.ok("rooms/list", **fields)["rooms"]}
 
 
+class StubService(Service):
+    """The stand-in that the game's tests use."""
+
+    def start(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(SERVICE_DIR), "coop_test"))
+        from room_service_stub import RoomServiceStub
+        own = {key: value for key, value in self.vars.items() if key in RoomServiceStub.SETTINGS}
+        self.stub = RoomServiceStub(**own).start()
+        self.port = self.stub.port
+
+    def stop(self):
+        self.stub.stop()
+
+
 # ---------------------------------------------------------------- rows
 
 def row_list(s):
@@ -370,10 +398,12 @@ def row_refusals(s):
             (403, "incompatible_version", dict(good, version="2.0.1")),
             (403, "incompatible_mods", dict(good, modHash="other")),
             (403, "wrong_password", dict(passwordProof="d3Jvbmc=")),
-            (403, "wrong_password", dict()),
             (403, "incompatible_version", dict(version="2.0.1", passwordProof="d3Jvbmc="))):
         body = s.refused(status, error, "joins/create", **s.join_fields(room, **fields))
         expect_eq(body, {"error": error}, "the whole refusal")
+    hidden = s.host(listed=False, salt=SALT, passwordProof=PROOF)
+    body = s.refused(403, "wrong_password", "joins/create", **s.join_fields(hidden))
+    expect_eq(body, {"error": "wrong_password", "salt": SALT}, "the answer without a password")
     expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"])["joins"], [], "joins")
     expect_eq(s.listed()[room["roomId"]]["players"], 1, "players")
 
@@ -387,6 +417,18 @@ def row_tries(s):
         s.refused(403, "wrong_password", "joins/create", **s.join_fields(room, passwordProof="d3Jvbmc="))
     s.refused(429, "too_many_tries", "joins/create", **s.join_fields(room, passwordProof=PROOF))
     s.ok("joins/create", **s.join_fields(other, passwordProof=PROOF))
+
+
+def row_repeats(s):
+    """a create call that is sent again, because its answer got lost, makes no second room or join"""
+    room = s.host(attempt="try-1")
+    expect_eq(s.host(attempt="try-1"), room, "the repeated room")
+    other = s.host(attempt="try-1", hostKey=JOINER_KEY)
+    expect(other["roomId"] != room["roomId"], "another host got this host's room")
+    join = s.ok("joins/create", **s.join_fields(room, attempt="try-2"))
+    expect_eq(s.ok("joins/create", **s.join_fields(room, attempt="try-2")), join, "the repeated join")
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room, attempt="try-3"))
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room))
 
 
 def row_places(s):
@@ -430,7 +472,7 @@ def row_bad_input(s):
     got, text = s.raw("POST", "/v1/rooms/list", b" " * 21000)
     expect_eq((got, json.loads(text)["error"]), (413, "too_large"), "21000 bytes")
     good = dict(version=VERSION, modHash=MODS, hostKey=HOST_KEY)
-    for field, value in (("version", None), ("version", "v" * 65), ("version", 2), ("modHash", ""), ("hostKey", "short"),
+    for field, value in (("version", None), ("version", "v" * 65), ("version", 2), ("modHash", ""), ("modHash", "m" * 8193), ("attempt", "no spaces"), ("hostKey", "short"),
                          ("maxPlayers", 1), ("maxPlayers", 5), ("maxPlayers", "2"), ("name", 7), ("listed", "yes"),
                          ("salt", "sp ace"), ("salt", None)):
         fields = dict(good, passwordProof=PROOF, salt=SALT)
@@ -438,11 +480,71 @@ def row_bad_input(s):
         if value is None:
             del fields[field]
         expect_eq(s.refused(400, "bad_field", "rooms/create", **fields)["field"], field, "field for %r" % (value,))
-    room = s.host(name="\U0001F47D" * 60, hostName="\x00\n")
-    entry = s.listed()[room["roomId"]]
+    mods = "".join("mod-%d:1.%d;" % (i, i) for i in range(400))
+    room = s.host(name="\U0001F47D" * 60, hostName="\x00\n", modHash=mods)
+    entry = s.listed(modHash=mods)[room["roomId"]]
     expect_eq((entry["name"], entry["hostName"]), ("\U0001F47D" * 48, "Host"), "cut name and empty host name")
-    join = s.ok("joins/create", **s.join_fields(room))
+    join = s.ok("joins/create", **s.join_fields(room, modHash=mods))
     s.refused(400, "bad_field", "joins/offer", joinToken=join["joinToken"], offer="x" * 8193, joinerKey=JOINER_KEY)
+
+
+def row_held(s):
+    """a poll that waits is answered the moment there is news, and after its full time without any"""
+    room = s.host()
+    host, joiner = dict(hostToken=room["hostToken"], wait=True), {}
+
+    def held(name, fields, news):
+        """The answer to a poll that waits, and how long after `news` it came. The poll is 0.4 s old by then."""
+        got = []
+        thread = threading.Thread(target=lambda: got.append((s.call(name, **fields), time.time())))
+        thread.start()
+        time.sleep(0.4)
+        expect(not got, "%s did not wait: %r" % (name, got))
+        started = time.time()
+        news()
+        thread.join(10)
+        expect(got, "%s was not answered" % name)
+        late = got[0][1] - started
+        expect(late < 0.4, "%s was answered %.2f s after the news" % (name, late))
+        return got[0][0]
+
+    began = time.time()
+    expect_eq(s.ok("rooms/poll", **host), {"joins": [], "pollMs": 0}, "a poll without news")
+    expect(HOLD_S - 0.1 < time.time() - began < HOLD_S + 0.4, "held for %.2f s" % (time.time() - began))
+    join = s.ok("joins/create", **s.join_fields(room))
+    joiner.update(joinToken=join["joinToken"], wait=True)
+    offer = dict(joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    status, body = held("rooms/poll", host, lambda: s.ok("joins/offer", **offer))
+    expect_eq((status, [j["joinId"] for j in body["joins"]]), (200, [join["joinId"]]), "the host's news")
+    began = time.time()
+    s.ok("rooms/poll", **host)
+    expect(time.time() - began < 0.4, "an offer without an answer was held back")
+    answer = dict(hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    expect_eq(held("joins/poll", joiner, lambda: s.ok("rooms/answer", **answer)), (200, {"answer": ANSWER}), "the joiner's news")
+    first = held("rooms/poll", host, lambda: threading.Thread(target=s.call, args=("rooms/poll",), kwargs=host).start())
+    expect_eq(first, (200, {"joins": [], "pollMs": 0}), "the older of two polls")
+    status, body = held("rooms/poll", host, lambda: s.ok("rooms/close", hostToken=room["hostToken"]))
+    expect_eq((status, body), (404, {"error": "room_not_found"}), "a poll of a closed room")
+    room = s.host()
+    join = s.ok("joins/create", **s.join_fields(room))
+    joiner.update(joinToken=join["joinToken"])
+    status, body = held("joins/poll", joiner, lambda: s.ok("rooms/close", hostToken=room["hostToken"]))
+    expect_eq((status, body), (404, {"error": "join_not_found"}), "a joiner's poll of a closed room")
+
+
+def row_drop(s):
+    """a host that gives up on a joiner has its place free again, and the joiner is told"""
+    room, other = s.host(), s.host()
+    join = s.ok("joins/create", **s.join_fields(room))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    s.ok("rooms/answer", hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    expect(room["roomId"] not in s.listed(), "a full room is listed")
+    s.refused(404, "join_not_found", "rooms/drop", hostToken=other["hostToken"], joinId=join["joinId"])
+    s.ok("rooms/drop", hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "rooms/drop", hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "joins/poll", joinToken=join["joinToken"], wait=True)
+    expect(room["roomId"] in s.listed(), "the room is not listed again")
+    s.ok("joins/create", **s.join_fields(room))
 
 
 def row_expiry(s):
@@ -658,13 +760,17 @@ def row_totals(s):
         s.ok("rooms/connected", hostToken=room["hostToken"], joinId=join["joinId"])
     for r in (room, odd):
         s.ok("rooms/close", hostToken=r["hostToken"])
+    # Two players who opened the relay and then found a direct way are no game over the relay.
+    for player in s.pair():
+        player.close()
     # One game over the relay, for 2 seconds, then 3 seconds alone, then 1 second after both connected again.
     tickets = s.tickets()
     for seconds in (2, 1):
         host, joiner = Player(s, tickets[0]), Player(s, tickets[1])
         expect_eq((host.get(), joiner.get()), (HERE, HERE), "first messages")
-        play(host, joiner, 10)
+        play(host, joiner, 5)
         time.sleep(seconds)
+        play(host, joiner, 5)
         joiner.close()
         expect_eq(host.get(), GONE, "after the joiner left")
         time.sleep(seconds + 0.5)
@@ -676,9 +782,9 @@ def row_totals(s):
     seconds, requests = totals.pop("relaySeconds"), totals.pop("requests")
     expect(3 <= seconds < 4.5, "%.1f seconds on the relay" % seconds)
     expect_eq((totals, posted), ({
-        "relayMessages": 20, "campaignRooms": 2, "battleRooms": 2, "mostOpen": 3, "joins": 2, "direct": 1, "relayed": 1,
+        "relayMessages": 20, "campaignRooms": 2, "battleRooms": 3, "mostOpen": 3, "joins": 3, "direct": 1, "relayed": 1,
         "refused": {"wrong_password": 2, "incompatible_version": 1, "incompatible_mods": 1, "room_full": 1},
-        "versions": {VERSION: 2, "2.0.301.0": 1, "other": 1}, "warned": False}, 0), "stored totals")
+        "versions": {VERSION: 3, "2.0.301.0": 1, "other": 1}, "warned": False}, 0), "stored totals")
     totals.update(requests=1200, relayMessages=78000, relaySeconds=12600)
     old, quiet = dict(totals, joins=99), {"requests": 7}
     s.rows_of_days([("DELETE FROM days",)] + [("INSERT INTO days (day, totals) VALUES (?, ?)", (day, json.dumps(row))) for day, row in (
@@ -691,16 +797,16 @@ def row_totals(s):
         s.cron()
     expect_eq(s.discord.posts, [{"allowed_mentions": {"parse": []}, "content": "\n".join((
         "**Public rooms on %s**" % days_ago(1),
-        "Rooms opened: 4 (campaign 2, single battle 2), most open at once: 3",
-        "Joins accepted: 2, refused: 5 (wrong password 2, other game version 1, other mods 1, room full 1)",
+        "Rooms opened: 5 (campaign 2, single battle 3), most open at once: 3",
+        "Joins accepted: 3, refused: 5 (wrong password 2, other game version 1, other mods 1, room full 1)",
         "Connected directly: 1, over the relay: 1 (3.5 hours played)",
-        "Game versions: %s 2, 2.0.301.0 1, other 1" % VERSION,
+        "Game versions: %s 3, 2.0.301.0 1, other 1" % VERSION,
         "Free requests used: 5,100 of 100,000 (5%)"))}], "Discord posts")
     s.stop()
     days = s.rows_of_days()
     expect_eq({day: posted for day, (_, posted) in days.items()}, {days_ago(30): 0, days_ago(2): 1, days_ago(1): 1, days_ago(0): 0},
               "posted days")
-    expect_eq(days[days_ago(1)][0]["joins"], 2, "joins kept for the finished day")
+    expect_eq(days[days_ago(1)][0]["joins"], 3, "joins kept for the finished day")
 
 
 def row_warning(s):
@@ -765,6 +871,7 @@ def row_slow_poll(s):
     room = s.host()
     seen = [s.ok("rooms/poll", hostToken=room["hostToken"])["pollMs"] for _ in range(10)]
     expect_eq((seen[0], seen[-1]), (300, 500), "pollMs of the first and the last poll")
+    expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"], wait=True)["pollMs"], 500, "pollMs of a poll that waits")
 
 
 def row_room_cap(s):
@@ -778,7 +885,8 @@ def row_room_cap(s):
 # label -> its settings, its rows. The groups run at the same time.
 LONG = {"ROOM_ALIVE_MS": 60000, "JOIN_LIFE_MS": 60000}
 GROUPS = {
-    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_places, row_close, row_bad_input, row_rate]),
+    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_repeats, row_places, row_close, row_bad_input, row_rate]),
+    "held": (LONG, [row_held, row_drop]),
     "times": ({}, [row_expiry]),
     "keep": (LONG, [row_restart_keeps]),
     "drop": ({"SAVE_SEEN_MS": 100}, [row_restart_drops]),
@@ -793,16 +901,19 @@ GROUPS = {
     "sleep": (dict(LONG, RELAY_MESSAGES_PER_REQUEST=1, RELAY_REPORT_EVERY_MESSAGES=3, RELAY_REQUESTS_PER_DAY=3,
                    RELAY_ALONE_MS=60000), [row_relay_sleep]),
     "off": (dict(LONG, RELAY_ENABLED="false"), [row_relay_off]),
-    "totals": (dict(LONG, RELAY_ALONE_MS=60000), [row_totals]),
+    "totals": (dict(LONG, RELAY_ALONE_MS=60000, RELAY_BEGAN_MS=1000), [row_totals]),
     "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
+STUB_GROUPS = {label: (GROUPS[label][0], [row for row in GROUPS[label][1] if row is not row_rate])
+               for label in ("calls", "held", "times", "limits")}
+STUB_GROUPS["relay"] = (LONG, [row_relay_passes, row_relay_leave, row_relay_alone])
+STUB_GROUPS["abuse"] = (GROUPS["abuse"][0], [row_relay_abuse])
 
 
-def run_group(work_dir, label, results):
-    settings, rows = GROUPS[label]
+def run_group(kind, work_dir, label, settings, rows, results):
     service, discord = None, MockDiscord()
     try:
-        service = Service(work_dir, label, DISCORD_USAGE_WEBHOOK_URL=discord.url, **settings)
+        service = kind(work_dir, label, DISCORD_USAGE_WEBHOOK_URL=discord.url, **settings)
         service.discord = discord
         for row in rows:
             title = "%s: %s" % (label, row.__doc__.strip())
@@ -819,10 +930,14 @@ def run_group(work_dir, label, results):
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")
+    kind, groups = (StubService, STUB_GROUPS) if "--stub" in sys.argv[1:] else (Service, GROUPS)
     work_dir = tempfile.mkdtemp(prefix="room-check-")
-    print("wrangler logs in %s" % work_dir, flush=True)
+    if kind is Service:
+        print("wrangler logs in %s" % work_dir, flush=True)
     results = []
-    threads = [threading.Thread(target=run_group, args=(work_dir, label, results)) for label in GROUPS]
+    threads = [threading.Thread(target=run_group, args=(kind, work_dir, label) + group + (results,))
+               for label, group in groups.items()]
     for t in threads:
         t.start()
     for t in threads:
@@ -830,7 +945,7 @@ def main():
     for passed, title in sorted(results, key=lambda r: r[1]):
         print("%s %s" % ("PASS" if passed else "FAIL", title), flush=True)
     failed = sum(not passed for passed, _ in results)
-    total = sum(len(rows) for _, rows in GROUPS.values())
+    total = sum(len(rows) for _, rows in groups.values())
     print("check_local: %d of %d rows passed" % (len(results) - failed, total), flush=True)
     return 0 if len(results) == total and not failed else 1
 

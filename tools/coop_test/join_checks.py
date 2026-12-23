@@ -25,8 +25,6 @@ import time
 import session
 from harness import GameClient, make_user_dir, CRASH_DIR
 
-HOST_TERM_RC = 0xC0000409      # a known, accepted host exit after hosting a rendezvous room (test_udp_rejoin.py)
-TERM_LINE = "std::terminate called (no active exception)."
 CRASH_HEAD = ("==== Crash/Log", "Time:", "Version:", "Compiled:", "Module:", "ImageBase:", "Mods:")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,9 +69,8 @@ def machines(tag):
     return host, same, modver, order
 
 
-def shutdown(host, clients, rendezvous_host=False):
-    """Every client exits 0. The host exits 0, or, when it hosted a rendezvous room, 0xC0000409 with exactly one
-    crash log holding only TERM_LINE (the exit test_udp_rejoin.py accepts). Returns the failure list."""
+def shutdown(host, clients):
+    """Every game exits 0, also a host whose room is still open. Returns the failure list."""
     fails = []
     crash_files = lambda: set(os.listdir(CRASH_DIR)) if os.path.isdir(CRASH_DIR) else set()  # noqa: E731
     for gc in clients:
@@ -86,7 +83,7 @@ def shutdown(host, clients, rendezvous_host=False):
     if host.proc is not None:
         before = crash_files()
         try:
-            host.shutdown(expected_returncodes=(0, HOST_TERM_RC) if rendezvous_host else (0,))
+            host.shutdown()
         except Exception as e:
             fails.append("host shutdown: %s" % e)
         rc, new = host.proc.returncode, sorted(crash_files() - before)
@@ -94,8 +91,6 @@ def shutdown(host, clients, rendezvous_host=False):
         body = [ln.strip() for n in logs for ln in open(os.path.join(CRASH_DIR, n), "r", errors="replace").read()
                 .splitlines() if ln.strip() and not ln.startswith(CRASH_HEAD)]
         evidence("host_exit", {"rc": rc, "crashLogs": logs, "crashText": body})
-        if rc == HOST_TERM_RC and (len(logs) != 1 or body != [TERM_LINE]):
-            fails.append("host rc 0xC0000409 with crash text %s in %s (accepted only with %r)" % (body, logs, TERM_LINE))
     for f in fails:
         print("FAIL teardown: %s" % f, flush=True)
     return fails

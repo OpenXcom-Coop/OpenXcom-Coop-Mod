@@ -1,4 +1,5 @@
 #include "connectionUDP.h"
+#include "packet_link.h"
 
 #include <algorithm>
 #include <chrono>
@@ -19,6 +20,11 @@ namespace
     static const uint64_t kPunchIntervalMs = 250;
     static const uint64_t kKeepAliveMs = 500;
     static const uint64_t kAckIntervalMs = 15;
+    // Over a reliable link an ACK only makes room for more data, and every message may be counted. The other
+    // side's data carries it too.
+    static const uint64_t kReliableAckIntervalMs = 200;
+    static const size_t kReliableAckPackets = 64;
+    static const uint64_t kReliableKeepAliveMs = 4000;
     static const uint64_t kStateExpireMs = 30000;
 
     // Keep the UDP reliable layer from flooding the OS socket buffer during
@@ -38,6 +44,10 @@ namespace
     static const uint64_t kFragNackInitialDelayMs = 60;
     static const uint64_t kFragNackIntervalMs = 100;
     static const size_t kMaxFragNackEntries = 256;
+    // Above this many packets a message counts as bulk: sending it again before the first copy had time to arrive
+    // floods a slow link.
+    static const size_t kBulkPackets = 4;
+    static const uint64_t kMaxTimeoutMs = 4000;
 
     static bool seqLess(uint32_t a, uint32_t b)
     {
@@ -50,6 +60,16 @@ namespace
         if (sendCount < 10) return 120;
         if (sendCount < 25) return 250;
         return 500;
+    }
+
+    /// `rttMs` = how long the last confirmed message took, its own transfer included. What is sent again before
+    /// that time is over was most likely not lost. The wait doubles with every try, or the resends of all waiting
+    /// messages together keep a slow link full for good.
+    static size_t retransmitTimeoutMs(int sendCount, size_t packets, uint64_t rttMs)
+    {
+        const uint64_t first = packets > kBulkPackets ? std::max<uint64_t>(100, rttMs * 2) : rttMs * 5 / 4;
+        const uint64_t wait = std::min(first << std::min(std::max(sendCount - 1, 0), 5), kMaxTimeoutMs);
+        return static_cast<size_t>(std::max<uint64_t>(retransmitTimeoutMs(sendCount), wait));
     }
 }
 
@@ -149,6 +169,8 @@ bool connectionUDP::start(const Config& cfg)
         return false;
 
     _cfg = cfg;
+    _reliableLink = _cfg.link && _cfg.link->isReliable();
+    _whyLinkEnded.clear();
     _stop.store(false);
     _peerReady.store(false);
     _sessionLocked.store(false);
@@ -178,6 +200,18 @@ bool connectionUDP::start(const Config& cfg)
     _statFragNackSent = 0;
     _statFragNackRx = 0;
     _statFragRepairPkts = 0;
+
+    if (_cfg.link)
+    {
+        // The other player has already answered on this path.
+        _candidates.clear();
+        _peer = IPaddress();
+        _hasPeer = true;
+        _peerReady.store(true);
+        _running.store(true);
+        _thread = std::thread(&connectionUDP::threadMain, this);
+        return true;
+    }
 
     if (SDLNet_Init() == -1)
     {
@@ -211,7 +245,7 @@ bool connectionUDP::start(const Config& cfg)
 
 void connectionUDP::stop()
 {
-    if (!_running.load() && _sock == nullptr)
+    if (!_running.load() && _sock == nullptr && !_cfg.link)
         return;
 
     _stop.store(true);
@@ -219,7 +253,7 @@ void connectionUDP::stop()
     if (_thread.joinable())
         _thread.join();
 
-    if (_hasPeer && _sock)
+    if (_hasPeer && (_sock || _cfg.link))
     {
         for (int i = 0; i < 3; ++i)
             sendAuthOnly(F_CLOSE, _peer);
@@ -243,7 +277,10 @@ void connectionUDP::stop()
 
     clearQueues();
     _running.store(false);
-    SDLNet_Quit();
+    if (_cfg.link)
+        _cfg.link.reset(); // closes the path unless somebody else still holds it
+    else
+        SDLNet_Quit();
 }
 
 void connectionUDP::lockSessionToCurrentPeer()
@@ -251,7 +288,7 @@ void connectionUDP::lockSessionToCurrentPeer()
     if (_hasPeer)
     {
         _sessionLocked.store(true);
-        log(std::string("UDP session locked to ") + endpointToString(_peer));
+        log(std::string("UDP session locked to ") + (_cfg.link ? _cfg.link->describe() : endpointToString(_peer)));
     }
 }
 
@@ -386,6 +423,11 @@ std::string connectionUDP::buildPacket(uint16_t flags,
     }
     else
     {
+        if (_reliableLink)
+        {
+            _ackDue = false; // this packet carries it
+            _unackedPackets = 0;
+        }
         h.ack = _highestCompleted;
         h.ackBits = 0;
         for (int i = 0; i < 32; ++i)
@@ -423,16 +465,15 @@ std::string connectionUDP::buildPacket(uint16_t flags,
     return out;
 }
 
-bool connectionUDP::parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::string& plain)
+bool connectionUDP::parseAndDecrypt(const unsigned char* data, size_t len, WireHeader& hdr, std::string& plain)
 {
-    if (!pkt || pkt->len < static_cast<int>(kHeaderSize + kTagBytes) || pkt->len > static_cast<int>(kMaxUdpPacket))
+    if (len < kHeaderSize + kTagBytes || len > kMaxUdpPacket)
         return false;
 
-    const unsigned char* data = reinterpret_cast<const unsigned char*>(pkt->data);
-    if (!parseHeader(data, static_cast<size_t>(pkt->len), hdr))
+    if (!parseHeader(data, len, hdr))
         return false;
 
-    const size_t cipherLen = static_cast<size_t>(pkt->len) - kHeaderSize;
+    const size_t cipherLen = len - kHeaderSize;
     if (cipherLen != static_cast<size_t>(hdr.plainLen) + kTagBytes)
         return false;
 
@@ -457,7 +498,18 @@ bool connectionUDP::parseAndDecrypt(const UDPpacket* pkt, WireHeader& hdr, std::
 
 void connectionUDP::sendPacketBytes(const std::string& bytes, const IPaddress& to)
 {
-    if (!_sock || !_tx || bytes.empty() || bytes.size() > kMaxUdpPacket)
+    if (bytes.empty() || bytes.size() > kMaxUdpPacket)
+        return;
+
+    if (_cfg.link)
+    {
+        _cfg.link->send(bytes.data(), bytes.size());
+        ++_statTxPacketsSent;
+        _lastTxMs = nowMs();
+        return;
+    }
+
+    if (!_sock || !_tx)
         return;
 
     _tx->address = to;
@@ -580,7 +632,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
             const bool sendCycleInProgress = pm.nextSendIndex > 0;
             const bool due = pm.lastSentMs == 0 ||
                              sendCycleInProgress ||
-                             now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount);
+                             (!_reliableLink && now - pm.lastSentMs >= retransmitTimeoutMs(pm.sendCount, pm.packets.size(), _rttMs.load()));
 
             if (!due)
                 continue;
@@ -608,7 +660,7 @@ void connectionUDP::sendPendingTimedOut(uint64_t now)
         // probe on timeout so the peer has traffic to refresh reassembly/NACK
         // state, but avoid flooding the whole message over and over. Missing
         // fragments are repaired by handleFragNack().
-        if (now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount))
+        if (_reliableLink || now - pm.lastSentMs < retransmitTimeoutMs(pm.sendCount, pm.packets.size(), _rttMs.load()))
             continue;
 
         const size_t toSend = std::min(kLargeFragmentProbePackets, budget);
@@ -697,12 +749,31 @@ void connectionUDP::sendKeepAlive(uint64_t now)
     if (now < _nextKeepAliveMs)
         return;
 
+    if (_reliableLink)
+    {
+        // The peer answers it, which tells the round trip: an ACK waits for company here.
+        _nextKeepAliveMs = now + kReliableKeepAliveMs;
+        _askedForRttMs = now;
+        sendAuthOnly(F_PUNCH, _peer);
+        return;
+    }
+
     _nextKeepAliveMs = now + kKeepAliveMs;
     sendAuthOnly(F_KEEPALIVE, _peer);
 }
 
 void connectionUDP::handleAck(uint32_t ack, uint32_t ackBits)
 {
+    if (_reliableLink)
+    {
+        while (ack != 0 && !_pending.empty() && !seqLess(ack, _pending.begin()->first))
+        {
+            ++_statAckedMessages;
+            _pending.erase(_pending.begin());
+        }
+        return;
+    }
+
     if (ack != 0)
     {
         auto it = _pending.find(ack);
@@ -801,6 +872,7 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
         return;
 
     ++_statDataPackets;
+    ++_unackedPackets;
     _lastReliableRxMs = now;
 
     // If this sequence is older than the next message expected by ordered
@@ -857,7 +929,8 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
 
     if (!complete)
     {
-        maybeSendFragNack(r, now);
+        if (!_reliableLink)
+            maybeSendFragNack(r, now);
         return;
     }
 
@@ -878,7 +951,8 @@ void connectionUDP::handleReliableData(const WireHeader& hdr, const std::string&
     // periodic ACK packet; if the normal ACK is lost and this sequence later
     // falls outside the 32-bit ACK window, the sender can otherwise keep it
     // pending for a very long time and delay newer gameplay messages.
-    sendAckFor(hdr.seq);
+    if (!_reliableLink)
+        sendAckFor(hdr.seq);
 
     deliverOrdered();
 }
@@ -909,13 +983,13 @@ void connectionUDP::deliverOrdered()
     }
 }
 
-void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
+void connectionUDP::handleIncoming(const unsigned char* data, size_t len, const IPaddress& from, uint64_t now)
 {
     ++_statUdpRxPackets;
 
     WireHeader hdr;
     std::string plain;
-    if (!parseAndDecrypt(pkt, hdr, plain))
+    if (!parseAndDecrypt(data, len, hdr, plain))
     {
         ++_statDecryptFail;
         return;
@@ -924,12 +998,12 @@ void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
     // Endpoint lock: before ready/lock, any valid authenticated packet from the
     // expected player may become the peer endpoint. After lock, only that exact
     // IP:port is accepted.
-    if (_hasPeer && _sessionLocked.load() && !sameEndpoint(pkt->address, _peer))
+    if (_hasPeer && _sessionLocked.load() && !sameEndpoint(from, _peer))
         return;
 
     if (!_hasPeer || !_peerReady.load())
     {
-        _peer = pkt->address;
+        _peer = from;
         _hasPeer = true;
         _peerReady.store(true);
         log(std::string("UDP peer authenticated at ") + endpointToString(_peer));
@@ -956,7 +1030,12 @@ void connectionUDP::handleIncoming(const UDPpacket* pkt, uint64_t now)
 
     // Not answered: the peer gets our own keepalive, and every packet carries an ACK.
     if (hdr.flags & F_KEEPALIVE)
+    {
+        if (_askedForRttMs != 0)
+            _rttMs.store(std::max<uint64_t>(1, now - _askedForRttMs));
+        _askedForRttMs = 0;
         return;
+    }
 
     if (hdr.flags & F_FRAG_NACK)
     {
@@ -975,15 +1054,13 @@ void connectionUDP::maybeSendFragNack(Reassembly& r, uint64_t now)
     if (!_hasPeer || r.seq == 0 || r.fragCount <= 1 || r.present.empty())
         return;
 
-    if (r.lastNackMs == 0)
-    {
-        if (now - r.firstTouchMs < kFragNackInitialDelayMs)
-            return;
-    }
-    else if (now - r.lastNackMs < kFragNackIntervalMs)
-    {
+    // While fragments arrive, the missing ones are on their way too. So are those that were just asked for. On a slow
+    // link the fragments of one message come far apart.
+    const uint64_t rttMs = _rttMs.load();
+    if (now - r.lastTouchMs < std::max(kFragNackInitialDelayMs, std::min(rttMs / 2, kMaxTimeoutMs)))
         return;
-    }
+    if (r.lastNackMs != 0 && now - r.lastNackMs < std::max(kFragNackIntervalMs, std::min(rttMs * 3 / 2, kMaxTimeoutMs)))
+        return;
 
     std::vector<uint16_t> missing;
     missing.reserve(std::min<size_t>(r.present.size(), kMaxFragNackEntries));
@@ -1003,6 +1080,8 @@ void connectionUDP::maybeSendFragNack(Reassembly& r, uint64_t now)
 
 void connectionUDP::checkReassemblyNacks(uint64_t now)
 {
+    if (_reliableLink)
+        return; // the missing fragments are on their way
     for (auto& kv : _reassembly)
     {
         maybeSendFragNack(kv.second, now);
@@ -1157,14 +1236,32 @@ void connectionUDP::threadMain()
     _nextKeepAliveMs = 0;
     _nextAckMs = 0;
     _ackDue = false;
+    _unackedPackets = 0;
+    _askedForRttMs = 0;
     _lastRxMs = nowMs();
 
     while (!_stop.load())
     {
         const uint64_t now = nowMs();
 
-        while (SDLNet_UDP_Recv(_sock, _rx) > 0)
-            handleIncoming(_rx, now);
+        if (_cfg.link)
+        {
+            std::string packet;
+            const bool ended = _cfg.link->hasEnded(&_whyLinkEnded); // asked first: what it still holds is read below
+            while (_cfg.link->receive(packet))
+                handleIncoming(reinterpret_cast<const unsigned char*>(packet.data()), packet.size(), _peer, now);
+            if (ended && !_stop.load())
+            {
+                log("the path to the other player has ended: " + _whyLinkEnded);
+                deliverOrdered();
+                _stop.store(true);
+            }
+        }
+        else
+        {
+            while (SDLNet_UDP_Recv(_sock, _rx) > 0)
+                handleIncoming(_rx->data, static_cast<size_t>(_rx->len), _rx->address, now);
+        }
 
         sendPunches(now);
         sendKeepAlive(now);
@@ -1174,10 +1271,11 @@ void connectionUDP::threadMain()
 
         // Each completed message was already acknowledged on its own (sendAckFor). This general ACK repairs a
         // lost one, so it is only owed after data arrived. While nothing arrives, the keepalive carries it.
-        if (_hasPeer && _ackDue && now >= _nextAckMs)
+        if (_hasPeer && _ackDue && (now >= _nextAckMs || (_reliableLink && _unackedPackets >= kReliableAckPackets)))
         {
-            _nextAckMs = now + kAckIntervalMs;
+            _nextAckMs = now + (_reliableLink ? kReliableAckIntervalMs : kAckIntervalMs);
             _ackDue = false;
+            _unackedPackets = 0;
             sendAckNow();
         }
 

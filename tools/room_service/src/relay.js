@@ -7,7 +7,9 @@
 // costs no run time, but clears the memory, so the count of messages is
 // attached to the sockets. The storage holds two values: "since", the time up
 // to which the pair's playing time is not reported yet, and "began", so that a
-// pair that connects again is not counted as another game.
+// pair that connects again is not counted as another game. A pair counts as a
+// game after a few seconds: the games also open the relay when their direct
+// connection is late, and leave at once when it comes after all.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -32,6 +34,8 @@ export class Relay extends DurableObject {
 		this.maxBytes = num("RELAY_MAX_BYTES_PER_MINUTE");
 		this.reportEvery = num("RELAY_REPORT_EVERY_MESSAGES");
 		this.ticketMs = num("RELAY_TICKET_MS");
+		this.beganMs = num("RELAY_BEGAN_MS");
+		this.began = false;
 		this.kv = ctx.storage.kv;
 		this.minute = { since: 0, messages: 0, bytes: 0 };
 		// Answered without waking the object, and free.
@@ -67,10 +71,6 @@ export class Relay extends DurableObject {
 			partner.send(partnerIs(true));
 			server.send(partnerIs(true));
 			if (!this.kv.get("since")) this.kv.put("since", Date.now());
-			if (!this.kv.get("began")) {
-				this.kv.put("began", true);
-				this.ctx.waitUntil(this.report(0, true));
-			}
 		} else {
 			this.kv.delete("since"); // left over when both connections were cut at once
 			await this.ctx.storage.setAlarm(Date.now() + this.aloneMs);
@@ -92,8 +92,18 @@ export class Relay extends DurableObject {
 		if (typeof message !== "string") this.partnerOf(this.ctx.getTags(ws)[0])?.send(message);
 
 		const unreported = ws.deserializeAttachment() + 1;
-		ws.serializeAttachment(unreported < this.reportEvery ? unreported : 0);
-		if (unreported >= this.reportEvery) await this.report(unreported);
+		const began = this.beginsNow(now);
+		const due = began || unreported >= this.reportEvery;
+		ws.serializeAttachment(due ? 0 : unreported);
+		if (due) await this.report(unreported, began);
+	}
+
+	// True once for a pair, when it has been together long enough to be a game.
+	beginsNow(now) {
+		if (this.began ||= this.kv.get("began") ?? false) return false;
+		if (now - (this.kv.get("since") ?? now) < this.beganMs) return false;
+		this.kv.put("began", true);
+		return true;
 	}
 
 	async webSocketClose(ws) {

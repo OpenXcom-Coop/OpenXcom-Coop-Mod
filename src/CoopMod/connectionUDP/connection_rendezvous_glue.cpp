@@ -17,6 +17,8 @@
 #include "connection_udp_glue.h"
 #include "connection_lan_discovery.h"
 #include "rendezvous_config.h"
+#include "room_service_client.h"
+#include "../../Engine/Logger.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 // handleUdpRemotePeerLost() below needs
@@ -50,7 +52,8 @@ namespace
     bool g_roomCloseRequested = false;
     bool g_roomCloseDone = false;
     bool g_roomCloseMonitorRunning = false;
-    std::atomic<bool> g_cancelRendezvous(false);
+    std::atomic<unsigned> g_rendezvousCancels(0); // how often the operations were cancelled
+    std::atomic<unsigned> g_relistCancels(0);     // that count when the host's relisting was last asked for
     std::atomic<bool> g_rendezvousFlowActive(false);
 
     std::string g_closeHost;
@@ -156,6 +159,7 @@ bool probeRendezvousServer(size_t serverIndex,
 
     RendezvousClient::ListConfig lc;
     lc.serverHost = cfg.host;
+    lc.stunServer = getRoomServiceStun(cfg.host);
     lc.serverTcpPort = cfg.tcpPort;
     lc.serverUdpPort = cfg.udpPort;
     lc.keys = keys;
@@ -214,6 +218,13 @@ static bool loadPinnedServerKeys(const std::string& serverBoxPublicKeyPath,
            readKeyFile(serverSignPublicKeyPath, keys.serverSignPublicKey.data(), keys.serverSignPublicKey.size());
 }
 
+// Tells an operation that starts now whether it was cancelled since. An operation that starts later does not undo that.
+static std::function<bool()> cancelledFromNowOn()
+{
+    const unsigned before = g_rendezvousCancels.load();
+    return [before]() { return g_rendezvousCancels.load() != before; };
+}
+
 static void fillCommon(RendezvousClient::CommonConfig& cfg,
                        const std::string& rendezvousHost,
                        uint16_t rendezvousTcpPort,
@@ -221,15 +232,17 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
                        const RendezvousClient::ServerKeys& keys)
 {
     cfg.serverHost = rendezvousHost;
+    cfg.stunServer = getRoomServiceStun(rendezvousHost);
     cfg.serverTcpPort = rendezvousTcpPort;
     cfg.serverUdpPort = rendezvousUdpPort;
     cfg.keys = keys;
     cfg.timeoutMs = 30000;
-    cfg.cancelRequested = []() -> bool {
-        return g_cancelRendezvous.load();
-    };
-    cfg.log = [](const std::string& s) {
+    cfg.cancelRequested = cancelledFromNowOn();
+    const bool isRoomService = RoomService::isAddress(rendezvousHost);
+    cfg.log = [isRoomService](const std::string& s) {
         DebugLog(("Rendezvous: " + s + "\n").c_str());
+        if (isRoomService)
+            Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
     };
 }
 
@@ -247,6 +260,16 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
     {
         return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
+    }
+    if (err == RoomService::RELAY_FULL)
+    {
+        return "No direct connection was possible, and the relay has reached today's free limit. It resets at"
+            " midnight UTC. Use VISIBILITY: PRIVATE (TCP) with a direct IP address, or try again tomorrow.";
+    }
+    if (err == RoomService::NO_ANSWER || err == RoomService::NO_PATH)
+    {
+        return "The host could not be reached (" + err + "). Try again, or ask the host for"
+            " VISIBILITY: PRIVATE (TCP) and join by IP address.";
     }
     return "The matchmaking server answered: " + err + ".";
 }
@@ -337,7 +360,8 @@ static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
                         rv.sessionKey,
                         isHost,
                         playerName,
-                        true);
+                        true,
+                        rv.link);
 }
 
 static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
@@ -405,7 +429,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
 
 
 
-static bool closeListedRoomNow();
+static bool closeListedRoomNow(uint32_t timeoutMs = 5000);
 static void rememberHostRoomForClose(const std::string& rendezvousHost,
                                      uint16_t rendezvousTcpPort,
                                      uint16_t rendezvousUdpPort,
@@ -460,6 +484,9 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
     LastHostConfig cfgCopy;
     {
         std::lock_guard<std::mutex> lock(g_relistMutex);
+        // One lost partner can ask twice, from the UDP thread and from the main thread, with a cancel in between: the
+        // relisting that runs goes on for the second one.
+        g_relistCancels = g_rendezvousCancels.load();
         if (!g_lastHostConfig.valid || g_relistInProgress)
             return;
 
@@ -467,14 +494,16 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         g_relistInProgress = true;
     }
 
-    std::thread([cfgCopy]() {
+    const std::function<bool()> cancelled = []() { return g_rendezvousCancels.load() != g_relistCancels.load(); };
+    std::thread([cfgCopy, cancelled]() {
 		// Give the old UDP socket time to close before opening a new one
 		// with the same local UDP port during relist.
 		std::this_thread::sleep_for(std::chrono::milliseconds(1000));
         // coop: the host gave up its role in that second - a failed co-op skirmish start
         // unwound to the main menu, whose init ended the session (MainMenuState::init: setServerOwner(false),
         // disconnectTCP(true), resetSession()). The session is over: relist nothing (no re-host behind the main menu).
-        if (!connectionTCP::getServerOwner())
+        // The host may already have opened another room, which must stay the only one.
+        if (cancelled() || !connectionTCP::getServerOwner())
         {
             std::lock_guard<std::mutex> lock(g_relistMutex);
             g_relistInProgress = false;
@@ -490,7 +519,6 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         onTcpHost = true;
         onConnect = 2; // host is alive and waiting for a replacement player
 
-        g_cancelRendezvous.store(false);
 
         RendezvousClient::CreateRoomConfig cfg;
         fillCommon(cfg,
@@ -498,6 +526,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
                    cfgCopy.rendezvousTcpPort,
                    cfgCopy.rendezvousUdpPort,
                    cfgCopy.keys);
+        cfg.cancelRequested = cancelled;
         cfg.roomName = cfgCopy.roomName;
         cfg.playerName = cfgCopy.playerName;
         cfg.region = cfgCopy.region;
@@ -575,7 +604,6 @@ static void setHostWaitingState()
     // after PEER_READY arrives and startUdpPeer(...) successfully starts the
     // real UDP peer connection.
     g_rendezvousFlowActive.store(true);
-    g_cancelRendezvous.store(false);
     coopSession = false;
     connectionTCP::session.role = CoopRole::Host;
     onTcpHost = true;
@@ -588,7 +616,7 @@ static void setHostWaitingState()
     connectionTCP::lobby_timer = -1;
 }
 
-static bool closeListedRoomNow()
+static bool closeListedRoomNow(uint32_t timeoutMs)
 {
     RendezvousClient::RoomControlConfig cfg;
     {
@@ -600,7 +628,7 @@ static bool closeListedRoomNow()
         cfg.serverTcpPort = g_closeTcpPort;
         cfg.serverUdpPort = g_closeUdpPort;
         cfg.keys = g_closeKeys;
-        cfg.timeoutMs = 5000;
+        cfg.timeoutMs = timeoutMs;
         cfg.roomId = g_closeRoomId;
         cfg.hostToken = g_closeHostToken;
         cfg.log = [](const std::string& s) {
@@ -680,14 +708,14 @@ static void rememberHostRoomForClose(const std::string& rendezvousHost,
     }).detach();
 }
 
-void cancelRendezvousOperations()
+void cancelRendezvousOperations(uint32_t closeWithinMs)
 {
-    g_cancelRendezvous.store(true);
+    ++g_rendezvousCancels;
     stopLanDiscoveryHost();
 
     // If the host has already received CREATE_ROOM_OK while waiting for a
     // second player, close/remove the room from the rendezvous list.
-    closeListedRoomNow();
+    closeListedRoomNow(closeWithinMs);
 
     {
         std::lock_guard<std::mutex> lock(g_roomCloseMutex);
@@ -1388,7 +1416,6 @@ bool refreshServerListViaRendezvous(const std::string& rendezvousHost,
                                     bool compatibleOnly,
                                     std::vector<RendezvousClient::RoomInfo>& outRooms)
 {
-    g_cancelRendezvous.store(false);
     outRooms.clear();
 
     RendezvousClient::ServerKeys keys;
@@ -1672,7 +1699,6 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
         return false;
 
     g_rendezvousFlowActive.store(true);
-    g_cancelRendezvous.store(false);
     clearJoinRefusal();
 
     RendezvousClient::JoinRoomConfig cfg;
@@ -1740,7 +1766,6 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 		return false;
 
 	g_rendezvousFlowActive.store(true);
-	g_cancelRendezvous.store(false);
 	clearJoinRefusal();
 
 	RendezvousClient::JoinRoomConfig cfg;
@@ -1761,6 +1786,15 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 			rememberRefusedRoom(cfg, roomIdFromServerList);
 		clearRendezvousFlowAfterFailedJoin(err);
 		return false;
+	}
+
+	// A room service has already connected the players, over the local network where that works.
+	if (rv.link)
+	{
+		const bool started = startUdpFromRendezvousResult(rv, playerName);
+		if (!started)
+			g_rendezvousFlowActive.store(false);
+		return started;
 	}
 
 	// Use the LAN endpoint only when LAN discovery returned a valid address.
@@ -1813,7 +1847,6 @@ bool startViaRendezvous(const std::string& rendezvousHost,
         return false;
 
     g_rendezvousFlowActive.store(true);
-    g_cancelRendezvous.store(false);
 
     RendezvousClient::Config cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -1860,7 +1893,6 @@ bool refreshServerListViaRendezvous(const std::string& rendezvousHost,
                                     const std::string& serverSignPublicKeyPath,
                                     std::vector<RendezvousClient::RoomInfo>& outRooms)
 {
-    g_cancelRendezvous.store(false);
     outRooms.clear();
 
     RendezvousClient::ServerKeys keys;
@@ -2020,7 +2052,6 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     }
 
     g_rendezvousFlowActive.store(true);
-    g_cancelRendezvous.store(false);
     clearJoinRefusal();
 
     RendezvousClient::JoinRoomConfig cfg;
@@ -2066,7 +2097,6 @@ bool startViaRendezvous(const std::string& rendezvousHost,
     }
 
     g_rendezvousFlowActive.store(true);
-    g_cancelRendezvous.store(false);
 
     RendezvousClient::Config cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
