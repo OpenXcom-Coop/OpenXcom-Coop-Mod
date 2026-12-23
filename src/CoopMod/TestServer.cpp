@@ -9713,13 +9713,14 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base"} (default
+			// coop: {on: true, scope: "blob" | "base" | "upload" | "world"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
-			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
+			// coop: scope "upload" (3): on the host, every world chunk's ack. Scope "world" (4): on the client, the same.
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : scope == "world" ? 4 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
-			if (!on && cleared > 0)
+			// {on: false, forget: true} sends nothing: the partner the acks were for is gone.
+			if (!on && cleared > 0 && !req.get("forget", false).asBool())
 			{
 				_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"WAIT_MAP_SENDER\"}");
 				sent = true;

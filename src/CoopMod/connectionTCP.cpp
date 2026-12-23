@@ -798,6 +798,9 @@ void CoopSession::resetSession()
 	customBattleSquadChosen = false;
 	g_customBattleSquads.clear();
 	g_customBattleSquadSent.clear();
+	// coop: a world that was still arriving ends with the session. The next world would be appended to its pieces.
+	mapData.clear();
+	g_coopStreamTotal = 0;
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
 	skirmishRejoinPending = false;
@@ -7717,6 +7720,7 @@ static bool coopTestHoldSaveReplyStash()
 // command; inert unless armed.
 // coop: 3 "upload": also, on the host, every world chunk while armed, so a partner's unasked upload parks after its
 // first chunk before a host save starts.
+// 4 "world": on the client, every world chunk while armed, so the client can leave in the middle of a download.
 static std::atomic<int> g_coopTestHoldBlobAckScope{0};
 
 void coopTestHoldBlobAckSetScope(int scope)
@@ -36397,10 +36401,13 @@ void connectionTCP::loopData()
 	// the harness (OXC_TEST_PORT set) polls the ack every 1 ms instead of every 20 ms; players keep 20 ms.
 	static const Uint32 ackPollMs = std::getenv("OXC_TEST_PORT") ? 1 : 20;
 	auto waitForMapAck = [&]() {
-		while (!isWaitMap)
+		for (;;)
 		{
+			// The teardown is checked first: it sets isWaitMap too, and nobody is there to answer the next piece.
 			if (_stop || (!sendFileClient && !sendFileHost))
 				throw StreamAbort{};
+			if (isWaitMap)
+				break;
 			SDL_Delay(ackPollMs);
 		}
 	};
@@ -36412,6 +36419,7 @@ void connectionTCP::loopData()
 		static const size_t pieceBytes = 48 * 1024;
 		const size_t size = world.size() - (!world.empty() && world.back() == '\n' ? 1 : 0);
 		size_t sent = 0;
+		isWaitMap = true; // no piece is on its way yet. A transfer that was given up can leave its last one unanswered
 		do
 		{
 			waitForMapAck();
@@ -37996,6 +38004,8 @@ static bool coopTestHoldBlobAckApplies(Game* game)
 	}
 	if (scope == 3) // coop (TEST-ONLY): "upload" - the host, every chunk while armed
 		return connectionTCP::getServerOwner();
+	if (scope == 4) // coop (TEST-ONLY): "world" - the client, every chunk while armed
+		return !connectionTCP::getServerOwner();
 	return false;
 }
 
@@ -44079,6 +44089,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		connectionTCP::saveID = saveID;
 
 		tcpPlayerName = obj.get("playername", tcpPlayerName).asString();
+
+		// The chat window ended with the last connection (disconnectTCP), and a rejoin into a running game shows no lobby
+		// that would make a new one.
+		if (!_chatMenu)
+		{
+			setChatMenu(new ChatMenu(_game->getMod()->getFont("FONT_SMALL"), _game));
+		}
 
 		// campaign lobby (new or resume): sit in the lobby until the host
 		// clicks START/RESUME CAMPAIGN. A mid-session

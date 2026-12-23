@@ -332,6 +332,7 @@
   "test_reaction_prox": 30.1,
   "test_reconnect_dialog": 44.6,
   "test_rejoin_alien_side": 61.2,
+  "test_rejoin_dropped_transfer": 75.0,
   "test_rejoin_end_turn": 41.4,
   "test_rejoin_end_turn_clear": 46.2,
   "test_rejoin_flow": 7.1,
