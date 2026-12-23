@@ -122,6 +122,13 @@ private:
 	struct DfMember { std::string craftType; int baseId; int craftId; int ufoId; bool ufoIsAttacking; int commandingSeat; };
 	int _dfEpoch = 0;
 	std::string _dfMembershipSig;
+	// A globe built anew (OK in Options, a world from the host) starts without this
+	// bookkeeping, while the other machine keeps its own. HOST: the set goes out whether it
+	// changed or not - the old globe's dogfights ended with it, or the second player asked.
+	// Only then: df_open also carries the host's funds, which hide a desync of that wallet.
+	// REPLICA: this globe has asked the host for the set.
+	bool _dfSetUnsent = false;
+	bool _dfSetRequested = false;
 	int _dfReplicaEpoch = 0;
 	std::vector<DfMember> _dfDesired;
 	// Dual-clock fix: the host's authoritative "any
@@ -134,7 +141,7 @@ private:
 	int _coopRearmBase = -1;
 	/// coop: starts the waiting base defense again (host, partner back, no battle in flight).
 	void coopStartRearmedBaseDefense();
-	/// HOST: emit df_open on a membership change + one df_state frame per tick.
+	/// HOST: emit df_open on a membership change (or when it is due, _dfSetUnsent) + one df_state frame per tick.
 	void sharedBroadcastDogfights();
 	/// REPLICA: reconcile render-only windows toward _dfDesired (open new, close gone).
 	void sharedReconcileReplicaDogfights();
@@ -291,6 +298,8 @@ public:
 	/// presentation policy: only the commanding seat gets the full window).
 	void startSharedDogfight(Craft* craft, Ufo* ufo, bool ufoIsAttacking,
 		bool startMinimized = false, bool harnessHold = false);
+	/// HOST: a replica's globe is new and knows no dogfight: send it the set (df_open) on the next tick, if there is one.
+	void sharedResendDogfightSet() { _dfSetUnsent = _dfSetUnsent || !_dogfights.empty() || !_dogfightsToBeStarted.empty(); }
 	/// REPLICA: adopt a df_open membership set (opens/closes windows).
 	void sharedApplyDogfightMembership(const Json::Value& dogfights, int epoch);
 	/// REPLICA: adopt a df_state frame set (epoch-guarded; routes each

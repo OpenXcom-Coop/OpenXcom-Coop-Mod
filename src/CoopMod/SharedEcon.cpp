@@ -6352,6 +6352,20 @@ void applyDogfightState(Game* game, const Json::Value& obj)
 	if (gs) gs->sharedApplyDogfightState(obj);
 }
 
+void requestDogfightSet(Game* game)
+{
+	if (!game || !game->getCoopMod()) return;
+	Json::Value req;
+	req["state"] = "df_request";
+	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
+}
+
+void resendDogfightSet(Game* game)
+{
+	if (!game || !connectionTCP::getServerOwner()) return;
+	if (GeoscapeState* gs = findGeoState(game)) gs->sharedResendDogfightSet();
+}
+
 void beginRestreamHold();
 void releaseHeldResults(Game* game);
 
@@ -9159,12 +9173,12 @@ void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& ord
 	submitLocalCmd(game, "soldier_order", baseIndex(game, base), p);
 }
 
-void hostPlayerNotice(Game* game, const std::string& playerName, const std::string& msg)
+void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text)
 {
 	if (!sharedHost(game)) return;
 	Json::Value p;
 	p["cls"] = "CraftErrorState";
-	p["msg"] = msg;
+	p["text"] = text;
 	p["player"] = playerName;
 	submitLocalCmd(game, "alert", 0, p);
 }

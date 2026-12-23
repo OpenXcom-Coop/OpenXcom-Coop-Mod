@@ -668,6 +668,10 @@ std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::strin
 /// matching render-only DogfightState windows. No-op on the host. (df_open rides
 /// the shared_apply lane via registerCmd and needs no public entry point.)
 void applyDogfightState(Game* game, const Json::Value& obj);
+/// Replica: this globe is new and shows no dogfight yet - ask the host for the set of live
+/// ones ("df_request", a raw top-level message). Host: answer with df_open.
+void requestDogfightSet(Game* game);
+void resendDogfightSet(Game* game);
 
 // ---- The landing broker -------------------------------------------
 // The host runs the only geoscape simulation, so ConfirmLandingState pops on the
@@ -705,9 +709,9 @@ bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visi
 /// Sends this player's soldier order at @a base (their own soldiers, in the new
 /// order) to the host (soldier_order); the roster changes when it lands.
 void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order);
-/// Host: send @a msg as a CraftErrorState "alert" that only @a playerName's
-/// machine shows (a replica of another player ignores it).
-void hostPlayerNotice(Game* game, const std::string& playerName, const std::string& msg);
+/// Host: send @a text (a text node, see textKey) as a CraftErrorState "alert" that only
+/// @a playerName's machine shows, in its own language (a replica of another player ignores it).
+void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text);
 
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 /// Playtest (Bug: waypoint arrival never reached clients): host broadcasts that a craft
