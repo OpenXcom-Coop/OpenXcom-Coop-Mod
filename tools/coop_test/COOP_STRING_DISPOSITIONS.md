@@ -188,6 +188,7 @@ allowed as long as its row says so.
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |
 | STR_COOP_LEAVE_RUNNING_CAMPAIGN | WIRED | - | The question (`COOP_DLG_LEAVE_CAMPAIGN`) on CANCEL in the HOST window over a co-op campaign that was started or resumed on this machine: SAVE & QUIT, ABANDON GAME or CANCEL. |
 | STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
+| STR_COOP_DISCONNECT_QUESTION | WIRED | - | The question (`CoopState` 565, YES / NO) that Escape opens over the second player's hold (`CoopState` 68) while it waits for the host to resume the game. |
 | STR_COOP_REPAIR_FAILED_HOLD | WIRED | - | The second player's hold (`CoopState` 68) after a repair of the battle that failed; its button is STR_COOP_DISCONNECT. |
 | STR_COOP_HOST_BUILDING_BASE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host builds the first base after naming it (the custom initial base option: access lift and start facilities); {0} is the host's name. |
 
