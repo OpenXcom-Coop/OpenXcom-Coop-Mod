@@ -65,11 +65,9 @@ def displayed(gc): return gc.cmd({"cmd": "screen_state"}).get("displayed")  # no
 def fr(p): return [p.get("funds"), rockets(p)]  # noqa: E704
 def brief(p, sid): return pick(one(p, sid), "where", "history", "stats", "craftId", "owner")  # noqa: E704
 
-def view(p, ids, hours=True):
-    """What the baseline compares: funds, stores, transfers, soldier counter and the row's soldiers. The baseline drops
-    the transfer hours: the host's clock (idx 0) advances its transfers between rows and a replica's never do."""
-    tr = [t if hours else {k: v for k, v in t.items() if k != "hours"} for t in p.get("transfers") or []]
-    return {"funds": p.get("funds"), "counter": p.get("soldierCounter"), "stores": p.get("stores"), "transfers": tr,
+def view(p, ids):
+    """What the baseline compares: funds, stores, transfers with their hours, soldier counter and the row's soldiers."""
+    return {"funds": p.get("funds"), "counter": p.get("soldierCounter"), "stores": p.get("stores"), "transfers": p.get("transfers") or [],
             "soldiers": [s for s in p.get("soldiers") or [] if s.get("id") in ids]}
 
 def captions(gc):
@@ -120,7 +118,7 @@ def take_baseline(r, x, staging=()):
         if top(h) != GEO or top(c) != GEO or rs(c)["pending"]:
             return None
         ph, pc = tp(h), tp(c)
-        return {"host": ph, "client": pc} if view(ph, r.ids, False) == view(pc, r.ids, False) else None
+        return {"host": ph, "client": pc} if view(ph, r.ids) == view(pc, r.ids) else None
     ok, p = wait_until(agreed, BASELINE_S, 0.25)
     d["agreeS"] = round(time.time() - t0, 2)
     r.ev["baseline"] = d

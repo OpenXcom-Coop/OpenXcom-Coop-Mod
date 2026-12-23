@@ -38,6 +38,7 @@ class Ufo;
 class Target;
 class Soldier;
 class Transfer;
+class GameTime;
 class AlienBase;
 class SavedBattleGame;
 class RuleEvent;
@@ -420,6 +421,17 @@ void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
 /// One transfer the host delivered, as the replica matches it: kind, rule, quantity
 /// and, for a soldier or a craft, its id.
 Json::Value arrivedTransfer(Transfer* transfer);
+
+/// Host: its transfers' hours are counted down to the current hour of its clock
+/// (time1Hour, after the transfer loop; update() keeps it current between steps).
+/// Commands and event rewards carry that hour, because a replica applies them when
+/// its own clock already shows another one.
+void hostTransfersCounted(Game* game);
+
+/// Replica: called with the host's new time before the replica's clock takes it.
+/// The hours left of every transfer follow it, at least 1: the delivery stays with
+/// the host's transfer_arrived.
+void followTransferHours(Game* game, const GameTime& hostTime);
 
 /// Transfers delivered on the host (time1Hour): replica delivers the matching
 /// pending transfers and removes them. @a arrived holds arrivedTransfer entries.

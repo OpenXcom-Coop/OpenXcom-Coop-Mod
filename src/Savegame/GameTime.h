@@ -58,6 +58,8 @@ public:
 	int getMinute() const;
 	/// Gets the ingame hour.
 	int getHour() const;
+	/// coop: Gets the whole hours from a fixed date to this time.
+	int getTotalHours() const;
 	/// Gets the ingame weekday.
 	int getWeekday() const;
 	// Gets a string version of the ingame weekday.
