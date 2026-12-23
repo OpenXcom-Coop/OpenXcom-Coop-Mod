@@ -56,11 +56,12 @@ const uint32_t DIRECT_MIN_MS = 2000, DIRECT_MAX_MS = 8000, DIRECT_ROUND_TRIPS = 
 const uint32_t RELAY_RETRY_MS = 500;
 const uint32_t JOINER_MS = 30000;      // a host gives up on a joiner that got its answer this long ago
 const uint32_t HELD_ANSWER_MS = 30000; // a poll that waits for news is held for up to 20 s
-const uint32_t OFFLINE_MS = 60000;     // a waiting host that cannot reach the service this long gives up
 const uint32_t CREATE_MS = 8000;       // a host learns this soon that the service cannot be reached
 const uint32_t CLOSE_MS = 1000;        // the longest wait for the answer when a room is closed
 const uint32_t PORT_MS = 1500;         // the last game's transport may still hold the port for a moment
 const size_t MAX_ANSWER = 2 * 1024 * 1024;
+
+std::atomic<uint32_t> g_hostOfflineMsForTest(0);
 
 uint64_t nowMs()
 {
@@ -637,6 +638,17 @@ bool listRooms(const RendezvousClient::ListConfig& cfg, std::vector<RendezvousCl
 	return true;
 }
 
+uint32_t hostOfflineMs()
+{
+	const uint32_t forTest = g_hostOfflineMsForTest.load();
+	return forTest ? forTest : 60000;
+}
+
+void setHostOfflineMsForTest(uint32_t ms)
+{
+	g_hostOfflineMsForTest.store(ms);
+}
+
 bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
 {
 	if (!allowed(cfg, error))
@@ -672,7 +684,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 	for (bool first = true;; first = false)
 	{
 		room["attempt"] = randomName();
-		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : OFFLINE_MS), error);
+		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : hostOfflineMs()), error);
 		if (!created)
 			return false;
 		if (created->status != 200)
@@ -730,7 +742,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					nextPoll = now + (poll->status == 429 ? 5000 : 1000);
 					say(cfg, "rooms/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
-					if (now - reached > OFFLINE_MS && !joiner)
+					if (now - reached > hostOfflineMs() && !joiner)
 						return fail(error, "timed out: " + (poll->status ? refusalText(poll->refusal()) : poll->trouble));
 				}
 				poll.reset();

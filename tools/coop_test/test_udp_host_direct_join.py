@@ -11,13 +11,20 @@ the server browser, presses Direct Connect, types 127.0.0.1 and that port, picks
                      reaches the host: within RELIST_WAIT_S the host opens a new room, and the joiner's Direct Connect
                      then reaches the lobby. Before the fix the host waited on the used room forever, and every later
                      join was refused with "room locked".
+  long_mod_list      both games report the same long list of mods: the PRIVATE room is in the joiner's server browser, and
+                     Direct Connect reaches the lobby
+  long_list_differs  the lists are as long as a room service takes and differ in the version of one mod: the joiner gets
+                     the incompatible-mods screen, which names that mod
+                     In both, a search by a game of a version that takes short answers only gets none, as before.
 
 Direct Connect over UDP finds the host's room by asking the host's address on the LAN discovery port (39002), which
 only one game on the machine can hold: never run this test beside another test that hosts a UDP room.
 
 Two games. ONE run; exit 0 only all PASS, else 2."""
 
+import json
 import os
+import socket
 import sys
 import time
 
@@ -25,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from rendezvous_stub import RendezvousStub
+from test_join_checks_udp import listed
 import join_checks as jc
 import session
 
@@ -115,6 +123,66 @@ def visibility_rows(label, visibility, host, client, stub):
     return fails
 
 
+def mods_of(length):
+    """A mod list of about `length` characters, as the games send it ("id:version;" for every mod)."""
+    return [["xcom1", ""]] + [["Test_Mod_With_A_Long_Name_%03d" % i, "1.0"] for i in range(length // 34)]
+
+
+def old_search():
+    """The answer to a search as earlier versions send it, or None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
+        asker.settimeout(1.0)
+        asker.sendto(json.dumps({"type": "OPENXCOM_LAN_DISCOVER", "version": 2, "game_version": "", "mod_hash": ""}).encode(),
+                     ("127.0.0.1", 39002))
+        try:
+            return json.loads(asker.recv(1200))
+        except OSError:
+            return None
+
+
+def long_mod_list_row(host, client, stub):
+    jc.to_menu(host, client)
+    mods = mods_of(1200)
+    for gc in (host, client):
+        jc.identity(gc, mods=mods)
+    port = str(next(PORTS))
+    room, _, _ = host_lobby(host, stub, 1, port)
+    skirmish_client_at_browser(client)
+    row = listed(client, room, 6.0)
+    extra = {"modListLength": sum(len(m[0]) + len(m[1]) + 2 for m in mods), "inBrowser": bool(row), "oldSearch": old_search()}
+    fails = [] if row else ["the room is not in the joiner's server browser"]
+    if extra["oldSearch"]:
+        fails.append("an earlier version gets an answer that it does not take: %s" % extra["oldSearch"])
+    jc.to_menu(client)
+    jc.identity(client, mods=mods)
+    return join_row("long_mod_list", client, stub, port, room, len(stub.events("ERROR")), extra=extra, fails=fails)
+
+
+def long_list_differs_row(host, client, stub):
+    jc.to_menu(host, client)
+    mods = mods_of(8000)
+    jc.identity(host, mods=mods)
+    other = [list(m) for m in mods]
+    other[-1][1] = "2.0"
+    jc.identity(client, mods=other)
+    port = str(next(PORTS))
+    host_lobby(host, stub, 1, port)
+    outcome, seen, last, dialog = direct_join(client, port)
+    info = client.cmd({"cmd": "mod_check_info"})
+    shown = {r.get("name"): r.get("status") for r in info.get("rows") or []}
+    different = {k: v for k, v in shown.items() if v != jc.ENABLED}
+    rec = {"modListLength": sum(len(m[0]) + len(m[1]) + 2 for m in mods), "outcome": outcome, "last": last, "dialog": dialog,
+           "modsShown": len(shown), "different": different, "buildLine": info.get("buildLine")}
+    jc.evidence("long_list_differs", rec)
+    f = []
+    if outcome != "ModCheckMenu":
+        f.append("no incompatible-mods screen: outcome %s, dialog %s, stack %s" % (outcome, dialog, last))
+    elif len(shown) != len(mods) or different != {mods[-1][0]: "Different version (host 1.0)."}:
+        f.append("the screen shows %d of %d mods, and as different %s" % (len(shown), len(mods), different))
+    print("%s long_list_differs%s" % ("PASS" if not f else "FAIL", "" if not f else ": " + "; ".join(f)), flush=True)
+    return f
+
+
 def silent_partner_row(host, client, stub):
     jc.to_menu(host, client)
     port = str(next(PORTS))
@@ -150,6 +218,8 @@ def main():
         fails += visibility_rows("private", 1, host, client, stub)
         fails += visibility_rows("public", 2, host, client, stub)
         fails += silent_partner_row(host, client, stub)
+        fails += long_mod_list_row(host, client, stub)
+        fails += long_list_differs_row(host, client, stub)
     except Exception as e:  # a staging step that could not run is a failure of the whole run
         fails.append("setup: %s" % e)
         print("FAIL setup: %s" % e, flush=True)

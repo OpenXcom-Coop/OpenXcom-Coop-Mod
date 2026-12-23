@@ -46,6 +46,10 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClient::Result& out, std::string* error);
 bool closeRoom(const RendezvousClient::RoomControlConfig& cfg, std::string* error);
 
+/// How long a waiting host goes on without its server, of either kind, before it gives up.
+uint32_t hostOfflineMs();
+void setHostOfflineMsForTest(uint32_t ms); ///< 0 = the real value again
+
 }
 
 }

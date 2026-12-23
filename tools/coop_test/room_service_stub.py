@@ -312,6 +312,19 @@ class RoomServiceStub:
             except OSError:
                 pass
 
+    def down(self):
+        """The service is gone, and its rooms with it: no call gets an answer."""
+        self.lose = lambda name, n: "request"
+        self.forget_rooms()
+
+    def up(self):
+        self.lose = lambda name, n: None
+
+    def forget_rooms(self):
+        with self._news:
+            self.rooms.clear()
+            self._news.notify_all()
+
     def write_config(self, path, **entry):
         """A rendezvous.json with this service as its only server."""
         server = dict({"name": "HarnessRooms", "kind": "rooms", "url": self.url}, **entry)
