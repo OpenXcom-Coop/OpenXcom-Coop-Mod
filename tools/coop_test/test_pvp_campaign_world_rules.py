@@ -29,6 +29,9 @@ the host's one world, the client holding a replica of it:
       after the host pressed DISCONNECT in the running campaign and hosted it again, and after both machines
       loaded the host's save.
   The campaign hosted again was never loaded from a save. It stays PvP (same cell prefix):
+    - rehost-button: the button of the host's new lobby reads RESUME CAMPAIGN, also when the host's network thread starts
+      after that lobby opened (held here until it has). It read RESUME GAME then: that closed the lobby and left the
+      joining player in its own;
     - rehost-lobby: both players' lobbies show each player's team before RESUME, the joining player's from the
       first moment;
     - rehost-leave: once the joining player leaves that lobby, no game mode is left on its machine; it joins again;
@@ -38,7 +41,7 @@ the host's one world, the client holding a replica of it:
       seat the aliens, none of them run by the AI, on both machines;
     - rehost-turns: after X-COM's END TURN the alien turn waits for the alien player, whose END TURN starts turn 2.
   co-op, for comparison (cells "co-op <cell>"): a Separate campaign that goes the same way stays co-op, with both
-  players on X-COM: rehost-lobby, rehost-leave, rehost-mode and rehost-save.
+  players on X-COM: rehost-button, rehost-lobby, rehost-leave, rehost-mode and rehost-save.
 
 Run:  py -3 tools/coop_test/test_pvp_campaign_world_rules.py
 Exit 0 = pass, 2 = failure.
@@ -71,6 +74,7 @@ TANK, SHELLS, SHELL_COUNT = "STR_TANK_CANNON", "STR_HWP_CANNON_SHELLS", 30  # on
 EVENT, EVENT_SOLDIERS = "STR_GEOEV_EV_TRANSFER", 2
 HIRES = 5                               # 8 + 5 + 2 = one soldier more than the craft holds
 NO_SPACE = "STR_NOT_ENOUGH_CRAFT_SPACE"
+RESUME = "RESUME CAMPAIGN"
 REFUSED, WAIT_PLAYERS, HOST_LEFT = 556, 62, 21   # dialogs: an order the host refused, the host's wait, the client's loss
 APPLY_S, GLOBE_S = 5, 60
 SITE_POINT = (0.35, 0.10)               # the landing's site, from the X-COM base (longitude, latitude)
@@ -125,9 +129,9 @@ def close_joined(host, client):
             gc.cmd({"cmd": "profile_ok", "top": True})
 
 
-def host_again(host, client, port, want_teams):
-    """The host disconnects in the running campaign through the pause menu and hosts it again. The client joins, leaves
-    the lobby, joins again, and the host resumes.
+def host_again(host, client, port, want_teams, cell):
+    """The host disconnects in the running campaign through the pause menu and hosts it again (cell rehost-button). The
+    client joins, leaves the lobby, joins again, and the host resumes.
     Returns {"first": the teams in the client's lobby when it first shows them, on each join; "resume": the teams in the
     host's and in the client's lobby before RESUME, read once both are want_teams or after LOBBY_S (a lobby redraws its
     rows once a second); "left": the client's session mode after it left}."""
@@ -137,8 +141,14 @@ def host_again(host, client, port, want_teams):
         on_top(host, screen)
     session.press_back_when_shown(client, "client: the host left", codes=(HOST_LEFT,))
     on_top(client, "MainMenuState")
+    host.ok({"cmd": "hold_host_thread", "on": True})
     host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "TestSrv", "port": port, "player": "HostPlayer"})
     on_top(host, "LobbyMenu")
+    host.ok({"cmd": "hold_host_thread", "on": False})
+    button = host.ok({"cmd": "lobby_state"})["buttonText"]
+    cell("rehost-button", button == RESUME, f"the button of the host's new lobby reads {button!r}, want {RESUME!r}")
+    if button != RESUME:
+        raise RuntimeError(f"the host cannot resume from a lobby whose button reads {button!r}")
     seen = {}
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
     seen["first"] = [PVP.first_teams(client)]
@@ -184,8 +194,8 @@ def saved_mode(host, name):
 
 class XcomCraft:
     """The X-COM player's Skyranger, crew and base in one layout."""
-    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost-lobby", "rehost-leave",
-             "rehost-mode", "rehost", "rehost-save", "rehost-battle", "rehost-turns", "reload")
+    CELLS = ("crew", "base-info", "soldier-owners", "tank", "full", "rejoin", "rehost-button", "rehost-lobby",
+             "rehost-leave", "rehost-mode", "rehost", "rehost-save", "rehost-battle", "rehost-turns", "reload")
     SAVE = "whole_craft.sav"
 
     def __init__(self, fails, gm, host, client, port):
@@ -350,7 +360,7 @@ class XcomCraft:
     def rehost(self):
         """The host disconnects in the running campaign, which it never loaded from a save, and hosts it again."""
         want = ["XCOM", "Alien"] if self.gm == 2 else ["Alien", "XCOM"]
-        seen = host_again(self.host, self.client, PORTS_AGAIN[self.gm][0], want)
+        seen = host_again(self.host, self.client, PORTS_AGAIN[self.gm][0], want, self.cell)
         self.globe("rehost")
         lobby_cells(self.cell, seen, want)
         modes = mode_and_sides(self.host, self.client)
@@ -642,7 +652,7 @@ def check_coop_hosted_again(fails):
         session.new_campaign(host, client, port=PORT_COOP)
         geo.slow_clock(host, client)
         want = ["XCOM", "XCOM"]
-        seen = host_again(host, client, PORT_COOP_AGAIN, want)
+        seen = host_again(host, client, PORT_COOP_AGAIN, want, cell)
         ok, _s, _closed = both_to_globe(host, client, GLOBE_S)
         if not ok:
             raise RuntimeError(f"not both on the globe within {GLOBE_S} s (host {session.states(host)}, client "

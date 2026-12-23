@@ -288,7 +288,7 @@ struct CoopSession
 	bool skirmishRejoinPending = false;
 
 	// --- named transitions (each logs; the log line is the lifecycle trace) ---
-	void beginHosting();     // main menu/new game -> hosting a lobby
+	void beginHosting();     // START HOST -> hosting a lobby, not locked yet (also over a campaign that was running)
 	void beginJoining();     // client connecting to a host
 	void clientAttached();   // a client passed every join gate
 	void campaignStarted();  // players/teams locked (START / campaign_start / ready-dance done)

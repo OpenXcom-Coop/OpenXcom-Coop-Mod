@@ -641,7 +641,12 @@ std::string connectionTCP::sharedFailReason = "";
 void CoopSession::beginHosting()
 {
 	role = CoopRole::Host;
-	Log(LOG_INFO) << "[coop-session] beginHosting (role=Host)";
+	// The lobby START HOST opens is a new one. A campaign that was running until now leaves its lock behind, and the
+	// lobby's constructor takes a locked session over a geoscape for a running game: its button would read RESUME GAME,
+	// which closes the lobby and leaves the joined player in its own. The network thread clears the lock as well, but it
+	// can start after the lobby was built.
+	sessionLocked = false;
+	Log(LOG_INFO) << "[coop-session] beginHosting (role=Host, sessionLocked=0)";
 }
 
 void CoopSession::beginJoining()
@@ -7729,6 +7734,18 @@ static void coopTestHoldWorldStreamWait()
 	if (waitedMs >= 60000)
 		Log(LOG_WARNING) << "[coop-test] hold_world_stream: 60 s safety cap reached - proceeding";
 	Log(LOG_INFO) << "[coop-test] hold_world_stream: released after " << waitedMs << " ms";
+}
+
+// hold_host_thread (HOST): while armed, the network thread that START HOST starts waits before its first step (10 ms
+// sleeps, a 10 s safety cap), as on a machine too busy to run it at once.
+static std::atomic<bool> g_coopTestHoldHostThread{false};
+
+void coopTestHoldHostThreadArm(bool on) { g_coopTestHoldHostThread.store(on); }
+
+void coopTestHoldHostThreadWait()
+{
+	for (int waitedMs = 0; g_coopTestHoldHostThread.load() && waitedMs < 10000; waitedMs += 10)
+		SDL_Delay(10);
 }
 
 // ----- the fatal-wounds vote's probe record (CoopArbiter.h coopFatalVoteProbe(),
@@ -39448,6 +39465,7 @@ client_cleanup:
 void connectionTCP::startTCPHost()
 {
 	DebugLog("startTCPHost\n");
+	coopTestHoldHostThreadWait();
 	resetCoopState(true); // host
 
 	// a failure here is -6 (this machine could not start hosting), not -3: no partner exists yet, and the

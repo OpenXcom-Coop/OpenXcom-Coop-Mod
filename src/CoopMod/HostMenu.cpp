@@ -731,6 +731,8 @@ void HostMenu::hostTCPGame(Action* action)
 		const int udpPort = std::stoi(_port->getText());
 		tcp_port = udpPort;
 
+		connectionTCP::session.beginHosting(); // the TCP host does it in hostTCPServer()
+
 		OpenXcom::hostListedViaRendezvousAsync(
 			_game->getCoopMod()->getHostServer(),  // Public room name shown in the server list.
 			udpPassword,						   // Room password. Empty string means public room without password.

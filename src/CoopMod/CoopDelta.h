@@ -388,6 +388,10 @@ void coopTestHoldWorldStreamArm(bool on);
 bool coopTestHoldWorldStreamArmed();
 void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
+// TEST-ONLY (TestServer hold_host_thread): while armed, the network thread that START HOST starts waits in
+// coopTestHoldHostThreadWait() before its first step. Inert unless armed; body: connectionTCP.cpp.
+void coopTestHoldHostThreadArm(bool on);
+void coopTestHoldHostThreadWait();
 
 // ----- Host combat cues -----
 // A cue is bt_ev{kind, actionId, payload}: its STATE effect is the envelope's

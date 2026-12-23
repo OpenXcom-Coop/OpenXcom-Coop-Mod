@@ -14210,6 +14210,13 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			resp["ok"] = true;
 		}
 	}
+	else if (cmd == "hold_host_thread")
+	{
+		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
+		// START HOST opens is then built before that thread has done anything.
+		coopTestHoldHostThreadArm(req.get("on", false).asBool());
+		resp["ok"] = true;
+	}
 	else if (cmd == "set_reported_identity")
 	{
 		// Replace the build version and/or mod list this game reports when it hosts or
