@@ -41419,9 +41419,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// silently wrong store. Consumed at the craft-landing entry
 			// (CoopState.cpp::coopMergeGuestContributions()), cleared by
 			// resetBattleAuthority().
-			if (getServerOwner())
+			// A Shared or Separate campaign has one world and no guests in it: nothing is taken there.
+			if (getServerOwner() && !isSharedCampaign() && !isSeparateCampaign())
 			{
-				const int seat = obj.get("seat", -1).asInt();
+				const int seat = partnerSeat(); // the sender's seat, whatever the message names
 				if (seat >= 0 && seat < 4)
 				{
 					// one entry per destination (craftId + craftType); an empty soldiers list drops that
@@ -41600,7 +41601,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			"research", "graph_requests", "update_graphs",
 			"sendProgressSaveRequest", "SEND_FILE_HOST_TRUE_SAVE_PROGRESS",
 			"SEND_FILE_HOST_SAVE_PROGRESS",
-			"sendCraft", "craftSoldiers", "changeHost", "changeHost3", "changeHost4"
+			"sendCraft", "craftSoldiers", "changeHost", "changeHost3", "changeHost4",
+			"giftSoldier" // a campaign's gift is the host's soldier_gift command
 		};
 		// SHARED keeps the graph refresh.
 		const bool sharedGraphPacket = isSharedCampaign()
@@ -41635,7 +41637,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 		if (getServerOwner() && !_pendingFactionFinaleOwner.empty())
 		{
-			_factionFinaleReadySeats.insert(obj.get("from", -1).asInt());
+			_factionFinaleReadySeats.insert(partnerSeat()); // the sender's seat, whatever the message names
 			tryStartFactionFinaleVote();
 		}
 		return;
@@ -41678,7 +41680,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 					obj.get("action", "").asString(),
 					obj.get("title", "VOTE").asString(),
 					obj.get("question", "").asString(),
-					obj.get("from", -1).asInt());
+					partnerSeat());
 			}
 		}
 		return;
@@ -41730,7 +41732,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		if (getServerOwner()
 			&& obj.get("vote_id", Json::UInt64(0)).asUInt64() == _activeVote.id)
 		{
-			acceptVote(obj.get("from", -1).asInt(), obj.get("yes", false).asBool());
+			acceptVote(partnerSeat(), obj.get("yes", false).asBool());
 		}
 		return;
 	}
@@ -41830,7 +41832,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		return;
 	}
 
-	if (stateString == "kick_player")
+	// only the host removes a player
+	if (stateString == "kick_player" && !getServerOwner())
 	{
 
 		disconnectTCP();
@@ -43400,7 +43403,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	}
 
-	if (stateString == "monthly_report")
+	// only the host sends its month
+	if (stateString == "monthly_report" && !getServerOwner() && _game->getSavedGame())
 	{
 
 		monthlyReportMonthsPassed = obj.get("monthsPassed", -1).asInt();

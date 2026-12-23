@@ -452,6 +452,16 @@ int forcedSellAvailable(Base* base, const RuleItem* rule, bool critical)
 	return qty;
 }
 
+// Does the sell screen list the goods aboard craft and in transit too? The same question as SellState::delayedInit:
+// the forced screen always does, every other one while those goods alone are over the limit. A debriefing's sell page
+// lists what the battle recovered.
+bool sellListsAllGoods(const Json::Value& payload, Base* base)
+{
+	if (payload.get("origin", "").asString() == "forced") return true;
+	return Options::storageLimitsEnforced && !payload.get("debrief", false).asBool()
+		&& !payload.get("capToStores", false).asBool() && base->storesOverfullCritical();
+}
+
 // SellState::btnOkClick's own removal of one sold item (:739-946, ported verbatim): the base stock, then
 // each base craft's item container and then its weapons / vehicles (the launcher / clip remainders go to the stores),
 // then the transfers in list order (an item transfer shrinks or goes; a transfer craft is cleaned like a base craft).
@@ -750,6 +760,62 @@ Production* findProduction(Base* base, const std::string& name)
 // and replica, so the host serializes the hired soldier into shared_apply
 // (see serializeSoldier above).
 
+// Does the Purchase screen offer this row? PurchaseState's constructor filters, asked on the host. The research is the
+// buyer's: in a Separate campaign the command's funds context names that player.
+bool purchaseOffered(SavedGame* save, Mod* mod, Base* base, int type, const std::string& ruleName)
+{
+	const RuleBaseFacilityFunctions provided = base->getProvidedBaseFunc({});
+	auto common = [&](const auto* rule)
+	{
+		if (rule->getBuyCost() == 0 || !save->isResearched(rule->getRequirements())
+			|| (~provided & rule->getRequiresBuyBaseFunc()).any())
+			return false;
+		if (!rule->getRequiresBuyCountry().empty())
+			for (const auto* country : *save->getCountries())
+				if (country->getPact() && country->getRules()->getType() == rule->getRequiresBuyCountry())
+					return false;
+		return true;
+	};
+	switch (type)
+	{
+	case TRANSFER_ITEM:
+	{
+		const RuleItem* rule = mod->getItem(ruleName, false);
+		return rule && common(rule) && save->isResearched(rule->getBuyRequirements());
+	}
+	case TRANSFER_CRAFT:
+	{
+		const RuleCraft* rule = mod->getCraft(ruleName, false);
+		return rule && common(rule);
+	}
+	case TRANSFER_SOLDIER:
+	{
+		const RuleSoldier* rule = mod->getSoldier(ruleName, false);
+		return rule && common(rule);
+	}
+	case TRANSFER_SCIENTIST:
+		return (!mod->getHireScientistsUnlockResearch() || save->isResearched(mod->getHireScientistsUnlockResearch(), true))
+			&& (~provided & mod->getHireScientistsRequiresBaseFunc()).none();
+	case TRANSFER_ENGINEER:
+		return (!mod->getHireEngineersUnlockResearch() || save->isResearched(mod->getHireEngineersUnlockResearch(), true))
+			&& (~provided & mod->getHireEngineersRequiresBaseFunc()).none();
+	default:
+		return false;
+	}
+}
+
+// True when the list names one of its entries twice. A screen sends each soldier and each craft once.
+bool namesTwice(const Json::Value& rows)
+{
+	if (!rows.isArray()) return false;
+	std::set<std::string> seen;
+	for (const auto& row : rows)
+		if (!seen.insert(row.isObject()
+			? row.get("type", "").asString() + "#" + std::to_string(row.get("id", -1).asInt())
+			: std::to_string(row.asInt())).second) return true;
+	return false;
+}
+
 bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                  int64_t& cost, std::string& failReason)
 {
@@ -763,16 +829,25 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 
 	int64_t total = 0;
 	double storeAdd = 0.0;
-	int quartersAdd = 0;
-	int hangarsAdd = 0;
-	std::map<int, int> prisonAdd;
+	int64_t quartersAdd = 0;
+	int64_t hangarsAdd = 0;
+	std::map<int, int64_t> prisonAdd;
+	std::map<std::string, int64_t> limited; // pieces of each rule with a monthly limit, over all rows
+	const auto& limitLog = save->getMonthlyPurchaseLimitLog();
+	auto withinMonthlyLimit = [&](const auto* r, int qty)
+	{
+		if (r->getMonthlyBuyLimit() <= 0) return true;
+		const auto bought = limitLog.find(r->getType());
+		return (limited[r->getType()] += qty) + (bought == limitLog.end() ? 0 : bought->second) <= r->getMonthlyBuyLimit();
+	};
 
 	for (const auto& it : items)
 	{
 		int type = it.get("type", -1).asInt();
 		std::string rule = it.get("rule", "").asString();
 		int qty = it.get("qty", 0).asInt();
-		if (qty <= 0) continue;
+		if (qty < 0) { failReason = "bad amount"; return false; }
+		if (qty == 0) continue;
 		switch (type)
 		{
 		case TRANSFER_ITEM:
@@ -780,6 +855,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
 			total += (int64_t)qty * r->getBuyCostAdjusted(base, save);
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			storeAdd += (double)qty * r->getSize();
 			if (r->isAlien()) prisonAdd[r->getPrisonType()] += qty;
 			break;
@@ -796,6 +872,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 		{
 			RuleCraft* r = mod->getCraft(rule, false);
 			if (!r) { failReason = "unknown craft: " + rule; return false; }
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			total += (int64_t)qty * r->getBuyCost();
 			hangarsAdd += qty;
 			break;
@@ -808,6 +885,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			// reconstruct rather than re-roll.
 			RuleSoldier* r = mod->getSoldier(rule, false);
 			if (!r) { failReason = "unknown soldier: " + rule; return false; }
+			if (!withinMonthlyLimit(r, qty)) { failReason = "STR_COOP_MONTHLY_LIMIT_REACHED"; return false; }
 			total += (int64_t)qty * r->getBuyCost();
 			quartersAdd += qty; // a hired soldier occupies living quarters
 			break;
@@ -816,6 +894,7 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 			failReason = "unknown transfer type";
 			return false;
 		}
+		if (!purchaseOffered(save, mod, base, type, rule)) { failReason = "STR_COOP_NOT_FOR_SALE"; return false; }
 	}
 
 	// Funds checked first so an insufficient-funds rejection is unambiguous.
@@ -826,9 +905,10 @@ bool buyValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*
 	// full - storesOverfull(0.0) is true whenever the base is at/over capacity.
 	if (storeAdd > 0.0 && base->storesOverfull(storeAdd))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
-	if (quartersAdd > base->getAvailableQuarters() - base->getUsedQuarters())
+	// The same for living space and hangars: a base that is over either limit can still buy goods.
+	if (quartersAdd > 0 && quartersAdd > base->getAvailableQuarters() - base->getUsedQuarters())
 		{ failReason = "STR_NOT_ENOUGH_LIVING_SPACE"; return false; }
-	if (hangarsAdd > base->getAvailableHangars() - base->getUsedHangars())
+	if (hangarsAdd > 0 && hangarsAdd > base->getAvailableHangars() - base->getUsedHangars())
 		{ failReason = "STR_NO_FREE_HANGARS_FOR_PURCHASE"; return false; }
 	for (const auto& kv : prisonAdd)
 		if (kv.second > base->getAvailableContainment(kv.first) - base->getUsedContainment(kv.first))
@@ -1008,12 +1088,14 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 	// screen lists - the crafts' and in-transit items too, as vanilla.
 	const bool forced = payload.get("origin", "").asString() == "forced";
 	if (forced && storageSolved(base)) { failReason = "coop_forced_resolved"; return false; }
-	const bool critical = forced && base->storesOverfullCritical();
+	const bool allGoods = sellListsAllGoods(payload, base);
+	const bool critical = allGoods && base->storesOverfullCritical();
 	SavedGame* save = game->getSavedGame();
 	Mod* mod = game->getMod();
 	if (!save || !mod) { failReason = "no world"; return false; }
 
 	int64_t credit = 0;
+	std::map<const RuleItem*, int64_t> selling; // the pieces of each item, over all rows
 
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
@@ -1021,15 +1103,17 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 		{
 			std::string rule = it.get("rule", "").asString();
 			int qty = it.get("qty", 0).asInt();
-			if (qty <= 0) continue;
+			if (qty < 0) { failReason = "bad amount"; return false; }
+			if (qty == 0) continue;
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
 			if (payload.get("capToStores", false).asBool()) qty = std::min(qty, base->getStorageItems()->getItem(r)); // sell what is left
-			if ((forced ? forcedSellAvailable(base, r, critical) : base->getStorageItems()->getItem(r)) < qty)
+			if ((allGoods ? forcedSellAvailable(base, r, critical) : base->getStorageItems()->getItem(r)) < (selling[r] += qty))
 				{ failReason = "STR_NOT_ENOUGH_ITEMS_TO_SELL"; return false; }
 			credit += (int64_t)qty * r->getSellCostAdjusted(base, save);
 		}
 
+	if (namesTwice(payload["soldiers"]) || namesTwice(payload["crafts"])) { failReason = "listed twice"; return false; }
 	const Json::Value& soldiers = payload["soldiers"];
 	if (soldiers.isArray())
 		for (const auto& sid : soldiers)
@@ -1052,6 +1136,7 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 
 	int sci = payload.get("scientists", 0).asInt();
 	int eng = payload.get("engineers", 0).asInt();
+	if (sci < 0 || eng < 0) { failReason = "bad amount"; return false; }
 	if (sci > base->getAvailableScientists()) { failReason = "not enough scientists"; return false; }
 	if (eng > base->getAvailableEngineers()) { failReason = "not enough engineers"; return false; }
 
@@ -1073,15 +1158,17 @@ void sellApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 				payload["items"][i]["qty"] = std::min(payload["items"][i].get("qty", 0).asInt(), base->getStorageItems()->getItem(r));
 	// ORDER (items -> soldiers -> crafts -> scientists -> engineers) is fixed and
 	// identical on host and replica, so both worlds mutate the same way.
-	// a forced storage sale removes in vanilla's order (stock, crafts, transfers).
-	const bool forced = payload.get("origin", "").asString() == "forced";
+	// A sale from a screen that listed all goods removes in vanilla's order (stock, crafts, transfers). The host decides
+	// it before the first row and the replicas follow.
+	if (connectionTCP::getHost()) payload["allGoods"] = sellListsAllGoods(payload, base);
+	const bool allGoods = payload.get("allGoods", false).asBool();
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
 		for (const auto& it : items)
 		{
 			int qty = it.get("qty", 0).asInt();
 			RuleItem* r = mod->getItem(it.get("rule", "").asString(), false);
-			if (r && qty > 0 && forced) forcedSellRemove(base, r, qty);
+			if (r && qty > 0 && allGoods) forcedSellRemove(base, r, qty);
 			else if (r && qty > 0) base->getStorageItems()->removeItem(r, qty);
 		}
 
@@ -1141,16 +1228,18 @@ bool containmentValidate(Game* game, const Json::Value& payload, Base* base, int
 	bool sell = payload.get("sell", false).asBool();
 
 	int64_t credit = 0;
+	std::map<const RuleItem*, int64_t> leaving; // the prisoners of each kind, over all rows
 	const Json::Value& prisoners = payload["prisoners"];
 	if (!prisoners.isArray() || prisoners.empty()) { failReason = "no prisoners"; return false; }
 	for (const auto& p : prisoners)
 	{
 		std::string rule = p.get("rule", "").asString();
 		int qty = p.get("qty", 0).asInt();
-		if (qty <= 0) continue;
+		if (qty < 0) { failReason = "bad amount"; return false; }
+		if (qty == 0) continue;
 		RuleItem* r = mod->getItem(rule, false);
 		if (!r) { failReason = "unknown alien: " + rule; return false; }
-		if (base->getStorageItems()->getItem(r) < qty)
+		if (base->getStorageItems()->getItem(r) < (leaving[r] += qty))
 			{ failReason = "STR_NOT_ENOUGH_PRISONERS"; return false; }
 		if (sell) credit += (int64_t)qty * r->getSellCostAdjusted(base, save);
 	}
@@ -1222,6 +1311,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 	// the vanilla TransferItemsState gate does (any containment of that type
 	// without storage limits; free containment space with them).
 	std::map<int, int> incomingPrisoners;
+	std::map<const RuleItem*, int64_t> leaving; // the pieces of each item, over all rows
 
 	const Json::Value& items = payload["items"];
 	if (items.isArray())
@@ -1229,10 +1319,11 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			std::string rule = it.get("rule", "").asString();
 			int qty = it.get("qty", 0).asInt();
-			if (qty <= 0) continue;
+			if (qty < 0) { failReason = "bad amount"; return false; }
+			if (qty == 0) continue;
 			RuleItem* r = mod->getItem(rule, false);
 			if (!r) { failReason = "unknown item: " + rule; return false; }
-			if (fromBase->getStorageItems()->getItem(r) < qty)
+			if (fromBase->getStorageItems()->getItem(r) < (leaving[r] += qty))
 				{ failReason = "STR_NOT_ENOUGH_ITEMS_TO_TRANSFER"; return false; }
 			total += (int64_t)qty * itemCost;
 			storeAddTo += (double)qty * r->getSize();
@@ -1255,6 +1346,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 	// the destination cannot house, the same way the store limit is enforced.
 	int incomingPersonnel = 0;
 
+	if (namesTwice(payload["soldiers"]) || namesTwice(payload["crafts"])) { failReason = "listed twice"; return false; }
 	const Json::Value& soldiers = payload["soldiers"];
 	if (soldiers.isArray())
 		for (const auto& sid : soldiers)
@@ -1275,7 +1367,14 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			Craft* c = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!c) { failReason = "craft not transferable"; return false; }
-			total += craftCost;
+			// A craft in the air only changes its home base and pays no distance price, as on the Transfer screen
+			// (TransferItemsState). It must have the fuel to reach that base.
+			if (c->getStatus() != "STR_OUT")
+				total += craftCost;
+			else if (!Options::canTransferCraftsWhileAirborne)
+				{ failReason = "craft not transferable"; return false; }
+			else if (c->getFuel() < c->getFuelLimit(toBase))
+				{ failReason = "STR_NOT_ENOUGH_FUEL_TO_REACH_TARGET"; return false; }
 			incomingCrafts++;
 			// the crew rides along (see transferApply) and must be housed too
 			for (auto* s : *fromBase->getSoldiers())
@@ -1284,6 +1383,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 
 	int sci = payload.get("scientists", 0).asInt();
 	int eng = payload.get("engineers", 0).asInt();
+	if (sci < 0 || eng < 0) { failReason = "bad amount"; return false; }
 	if (sci > fromBase->getAvailableScientists()) { failReason = "not enough scientists"; return false; }
 	if (eng > fromBase->getAvailableEngineers()) { failReason = "not enough engineers"; return false; }
 	total += (int64_t)sci * sciCost;
@@ -1302,7 +1402,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		total = std::max<int64_t>(1, total * mod->getGlobalTransferCostMultiplier() / mod->getGlobalTransferCostDivider());
 
 	if (save->getFunds() < total) { failReason = "STR_NOT_ENOUGH_MONEY"; return false; }
-	if (Options::storageLimitsEnforced && toBase->storesOverfull(storeAddTo))
+	if (Options::storageLimitsEnforced && storeAddTo > 0.0 && toBase->storesOverfull(storeAddTo))
 		{ failReason = "STR_NOT_ENOUGH_STORE_SPACE"; return false; }
 	if (incomingCrafts > 0
 		&& toBase->getAvailableHangars() - toBase->getUsedHangars() < incomingCrafts)
@@ -1369,13 +1469,22 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 			}
 		}
 
-	const Json::Value& crafts = payload["crafts"];
+	Json::Value& crafts = payload["crafts"];
 	if (crafts.isArray())
-		for (const auto& jc : crafts)
+		for (Json::Value& jc : crafts)
 		{
 			Craft* craft = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!craft) continue;
-			// Move the craft's assigned soldiers with it (non-airborne path).
+			// A craft in the air keeps flying, only its home base changes (TransferItemsState::completeTransfer). The host
+			// decides from its own craft what follows: a replica's fuel and destination lag behind.
+			if (connectionTCP::getHost())
+			{
+				jc["flying"] = craft->getStatus() == "STR_OUT";
+				jc["lowFuel"] = craft->getFuel() <= craft->getFuelLimit(toBase);
+				jc["returning"] = craft->getDestination() == (Target*)craft->getBase();
+			}
+			const bool flying = jc.get("flying", false).asBool();
+			// Move the craft's assigned soldiers with it.
 			for (auto it = fromBase->getSoldiers()->begin(); it != fromBase->getSoldiers()->end();)
 			{
 				Soldier* s = *it;
@@ -1384,15 +1493,32 @@ void transferApply(Game* game, Json::Value& payload, Base* fromBase, int seat)
 					s->setPsiTraining(false);
 					if (s->isInTraining()) s->setReturnToTrainingWhenHealed(true);
 					s->setTraining(false);
-					Transfer* t = new Transfer(time);
-					t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
-					t->setSoldier(s);
-					toBase->getTransfers()->push_back(t);
+					if (flying)
+						toBase->getSoldiers()->push_back(s);
+					else
+					{
+						Transfer* t = new Transfer(time);
+						t->setOwnerPlayerName(connectionTCP::seatName(s->getOwnerPlayerId()));
+						t->setSoldier(s);
+						toBase->getTransfers()->push_back(t);
+					}
 					it = fromBase->getSoldiers()->erase(it);
 				}
 				else ++it;
 			}
 			fromBase->removeCraft(craft, false);
+			if (flying)
+			{
+				const bool lowFuel = jc.get("lowFuel", false).asBool();
+				toBase->getCrafts()->push_back(craft);
+				craft->setBase(toBase, false);
+				if (lowFuel || jc.get("returning", false).asBool())
+				{
+					craft->setLowFuel(lowFuel);
+					craft->returnToBase();
+				}
+				continue;
+			}
 			Transfer* t = new Transfer(time);
 			t->setOwnerPlayerName(transferOwner);
 			t->setCraft(craft);
@@ -2245,13 +2371,20 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
 // stays in the one shared roster.
-bool soldierGiftValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
+bool soldierGiftValidate(Game* /*game*/, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
 	int id = payload.get("soldierId", -1).asInt();
+	const int newOwner = payload.get("newOwner", -1).asInt();
+	if (newOwner < 0 || newOwner >= connectionTCP::seatCount()) { failReason = "unknown player"; return false; }
 	for (auto* s : *base->getSoldiers())
-		if (s->getId() == id) { cost = 0; return true; }
+		if (s->getId() == id)
+		{
+			if (s->getOwnerPlayerId() != seat) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+			cost = 0;
+			return true;
+		}
 	failReason = "soldier not found";
 	return false;
 }
@@ -5209,7 +5342,7 @@ bool selParseKey(const std::string& key, std::string& screen, char& variant, int
 // What the host's confirm validator would accept for @a row now. Sell (sellValidate's rules): i: =
 // base stock (forced: what the forced screen lists); s: 1 iff that soldier is at the base off its craft; c: 1 iff
 // the craft is there and not out; sci / eng <= available. Unknown or negative -> 0 (erased). Transfer the same
-// (transferValidate's, from the source; c: 1 iff the craft is there), containment i: = stock only (containmentValidate's).
+// (transferValidate's, from the source; c: also a craft in the air that transferValidate takes), containment i: = stock only (containmentValidate's).
 int selClamp(Game* game, const std::string& key, const std::string& row, int amount)
 {
 	std::string screen, extra; char variant = 'n'; int idx = -1;
@@ -5235,14 +5368,20 @@ int selClamp(Game* game, const std::string& key, const std::string& row, int amo
 	if (row.compare(0, 2, "i:") == 0)
 	{
 		const RuleItem* rule = game->getMod()->getItem(row.substr(2), false);
-		return !rule ? 0 : std::min(amount, screen == "sell" && variant == 'f'
+		const bool allGoods = screen == "sell" && (variant == 'f'
+			|| (variant == 'n' && Options::storageLimitsEnforced && base->storesOverfullCritical())); // sellListsAllGoods
+		return !rule ? 0 : std::min(amount, allGoods
 			? forcedSellAvailable(base, rule, base->storesOverfullCritical()) : base->getStorageItems()->getItem(rule));
 	}
 	for (auto* s : *base->getSoldiers())
 		if (row == "s:" + std::to_string(s->getId())) return s->getCraft() == 0 ? 1 : 0;
 	for (auto* c : *base->getCrafts())
 		if (row == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType())
-			return screen == "xfer" || c->getStatus() != "STR_OUT" ? 1 : 0;
+		{
+			if (c->getStatus() != "STR_OUT") return 1;
+			Base* toBase = screen == "xfer" ? resolveBase(game, std::atoi(extra.c_str())) : nullptr;
+			return toBase && Options::canTransferCraftsWhileAirborne && c->getFuel() >= c->getFuelLimit(toBase) ? 1 : 0;
+		}
 	if (row == "sci" || row == "eng") return std::min(amount, row == "sci" ? base->getAvailableScientists() : base->getAvailableEngineers());
 	return 0;
 }
@@ -5547,6 +5686,11 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	const int hostBaseId = base ? baseIndex(game, base) : (pc.baseKey ? -1 : pc.baseId);
 	Json::Value cmdPayload = pc.payload;
 	resolvePayloadBaseRefs(game, cmdPayload);
+	// A purchase's hired soldiers, craft ids and owners are the host's own results: never taken from an order.
+	if (pc.remote && pc.cmd == "buy" && cmdPayload["items"].isArray())
+		for (Json::Value& row : cmdPayload["items"])
+			for (const char* field : { "soldiers", "craftIds", "owner" })
+				if (row.isObject()) row.removeMember(field);
 	// The host already ran a simulation result when it queued it; it runs any other command now.
 	using SimValidator = bool (*)(Game*, const Json::Value&, Base*, int, int64_t&, std::string&);
 	const SimValidator* fn = hit->second.validate.target<SimValidator>();
@@ -5579,6 +5723,20 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 			else
 				rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
 			setLastFail("foreign base command rejected");
+			return;
+		}
+	}
+	// A flight order names a base and a craft, and the craft may be at another base (resolveOrderCraft): its own base
+	// decides whose craft it is.
+	if (pc.separateProtocol && game->getSavedGame() && game->getSavedGame()->isSeparateSingleWorld()
+		&& (pc.cmd == "craft_launch" || pc.cmd == "craft_retarget" || pc.cmd == "craft_return"
+			|| pc.cmd == "craft_patrol" || pc.cmd == "craft_weapon_disable"))
+	{
+		const Craft* craft = resolveOrderCraft(game, cmdPayload, base);
+		if (craft && craft->getBase() && !craft->getBase()->isOwnedByPlayer(connectionTCP::seatName(pc.seat)))
+		{
+			rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
+			setLastFail("foreign craft command rejected");
 			return;
 		}
 	}
@@ -5901,19 +6059,56 @@ bool ScreenRefresh::consume()
 	return true;
 }
 
+// The sentence for a refusal. A reason is an STR_ id with an entry in the language files, or one of the short texts the
+// handlers use (the log and the tests read those).
+static std::string failSentence(Game* game, const std::string& reason)
+{
+	static const std::map<std::string, std::string> sentences = {
+		{ "base not found", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "source base not found", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "bad destination base", "STR_COOP_REFUSED_BASE_GONE" },
+		{ "craft not found", "STR_COOP_REFUSED_CRAFT_GONE" },
+		{ "craft not ready", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft not sellable", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft not transferable", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "craft out on mission", "STR_COOP_REFUSED_CRAFT_BUSY" },
+		{ "target not found", "STR_COOP_REFUSED_TARGET_GONE" },
+		{ "soldier not found", "STR_COOP_REFUSED_SOLDIER_GONE" },
+		{ "soldier not sellable", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not transferable", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not eligible", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier cannot train", "STR_COOP_REFUSED_SOLDIER_BUSY" },
+		{ "soldier not owned by player", "STR_COOP_NOT_YOUR_SOLDIER" },
+		{ "not your soldier", "STR_COOP_NOT_YOUR_SOLDIER" },
+		{ "not enough scientists", "STR_NOT_ENOUGH_SCIENTISTS" },
+		{ "not enough engineers", "STR_NOT_ENOUGH_ENGINEERS" },
+		{ "not enough items", "STR_NOT_ENOUGH_ITEMS" },
+		{ "armor not in base stores", "STR_NOT_ENOUGH_ITEMS" },
+		{ "no free training space", "STR_COOP_REFUSED_NO_TRAINING_SPACE" },
+		{ "facility not found", "STR_COOP_REFUSED_FACILITY_GONE" },
+		{ "mind shield not found", "STR_COOP_REFUSED_FACILITY_GONE" },
+		{ "research not running", "STR_COOP_REFUSED_PROJECT_GONE" },
+		{ "production not running", "STR_COOP_REFUSED_PROJECT_GONE" },
+	};
+	// "research not running: <name>" is looked up without the name
+	const auto known = sentences.find(reason.substr(0, reason.find(':')));
+	const std::string id = known == sentences.end() ? reason : known->second;
+	const std::string text = game->getLanguage()->getString(id);
+	// No entry and no sentence of its own: say that the host refused, and keep the reason for a report.
+	if (text == id && (id.compare(0, 4, "STR_") == 0 || std::islower((unsigned char)id[0])))
+		return std::string(game->getLanguage()->getString("STR_COOP_REFUSED_OTHER")) + " (" + reason + ")";
+	return text;
+}
+
 void showFail(Game* game, const std::string& reason)
 {
 	if (!game) return;
 	if (reason == "coop_forced_resolved") return; // no box - the forced screen closes itself
 	if (reason == "coop_sel_dup") return; // a duplicate confirm is a success - no box
-	// The reason is the host validator's own string: an STR_ id where the vanilla
-	// rule already had one (STR_NOT_ENOUGH_MONEY, STR_NOT_ENOUGH_CRAFT_SPACE, ...),
-	// a plain sentence otherwise. Language::getString returns the id unchanged when
-	// it is not a known key, so one lookup covers both.
 	std::string text = "The host rejected your command.";
 	if (!reason.empty() && game->getLanguage())
 	{
-		text = game->getLanguage()->getString(reason);
+		text = failSentence(game, reason);
 	}
 	connectionTCP::sharedFailReason = text;
 	game->pushState(new CoopState(COOP_DLG_SHARED_FAIL));
@@ -6082,7 +6277,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			PendingCmd pc;
 			pc.cmd = obj.get("cmd", "").asString();
 			pc.seq = obj.get("seq", 0).asInt();
-			pc.seat = obj.get("seat", 0).asInt();
+			// The order comes from the other player's connection, so it is that player's, whatever seat it names.
+			pc.seat = connectionTCP::partnerSeat();
 			pc.baseId = obj.get("baseId", -1).asInt();
 			pc.baseKey = obj.get("baseKey", 0).asInt();
 			pc.payload = obj["payload"];
