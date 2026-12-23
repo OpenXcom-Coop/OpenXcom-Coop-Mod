@@ -91,9 +91,10 @@ private:
 	// per-tick in df_state so every player renders the same marker. On the host it is
 	// refreshed from the live UFO in animate(); on a replica it is adopted from the frame.
 	int _ufoStance;
-	// The status line WITHOUT the stance marker, so the marker can be
-	// re-composed each frame (refreshStatus) and the streamed statusText stays marker-free.
-	std::string _statusBase;
+	// The status line's string id, WITHOUT the stance marker: refreshStatus() composes the
+	// line from it each frame, and df_state carries it, so every player reads its own language.
+	// A finished text works too: a text that is no string id is shown as it is.
+	std::string _statusId;
 	// SHARED: a render-only replica of a host-simulated dogfight. Set in the
 	// ctor = isSharedCampaign() && !host. On a replica update() applies the latest
 	// df_state frame + animate()s and returns - the entire sim body is skipped, no
@@ -115,7 +116,7 @@ private:
 	/// same 0..4 wire enum. Post-fix this always equals modeIndex(); a mismatch is
 	/// the "buttons not auto-synced / multiple active" desync.
 	int highlightIndex() const;
-	/// Re-compose the status line = _statusBase + the synced UFO stance marker.
+	/// Re-compose the status line = the text of _statusId + the synced UFO stance marker.
 	void refreshStatus();
 	/// REPLICA: emit a df_cmd (stance/weapon/disengage/selfDestruct) to the host.
 	void emitDfCmd(const std::string& action, int arg = -1);
@@ -267,6 +268,8 @@ public:
 	/// The UFO's synced attack posture for the harness (host reads the live
 	/// UFO; a replica returns the value adopted from df_state).
 	int harnessUfoStance() const;
+	/// The status line as it is on screen, stance marker included.
+	std::string harnessStatusText() const;
 	/// Weapon-enabled state for the harness (client weaponToggle assertions).
 	int harnessWeaponCount() const { return _weaponNum; }
 	bool harnessWeaponEnabled(int i) const { return i >= 0 && i < _weaponNum && _weaponEnabled[i]; }

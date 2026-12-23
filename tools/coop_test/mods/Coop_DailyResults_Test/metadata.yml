@@ -1,0 +1,6 @@
+name: "Coop daily-results test"
+version: 1.0
+description: "Test-only: productions that use up materials and craft for every unit, a production with random and shipped output, research topics that rule out other topics, and no early UFO."
+author: coop harness
+
+master: xcom1

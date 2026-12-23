@@ -1218,6 +1218,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 		else if (action == "standoff") df->btnStandoffPress(&a);
 		else if (action == "disengage") df->btnDisengagePress(&a);
 		else if (action == "minimize") df->setMinimized(true);
+		else if (action == "minimizeClick") df->btnMinimizeClick(&a);
 		else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 		else resp["error"] = "unknown action: " + action;
 	}
@@ -4827,8 +4828,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				++removed;
 			}
 			target->cleanupDefenses(true);
-			SharedEcon::hostBaseDamaged(_game, target, nullptr);
-			SeparateEcon::hostBaseDamaged(_game, target, nullptr);
+			SharedEcon::hostBaseDamaged(_game, target, nullptr, Json::Value());
 			resp["removed"] = removed;
 			resp["facilities"] = (int)facs->size();
 			resp["ok"] = true;
@@ -4903,6 +4903,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				j["coopId"] = ab->_coop_alienbase_id; // coop: read-only probe fields
 				j["coop"] = ab->_coop;
 				j["race"] = ab->getAlienRace();
+				j["deployment"] = ab->getDeployment()->getType();
+				j["startMonth"] = ab->getStartMonth();
 				j["inBattlescape"] = ab->isInBattlescape();
 				arr.append(j);
 			}
@@ -5403,6 +5405,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["base"] = df->getCraft() && df->getCraft()->getBase()
 					? df->getCraft()->getBase()->getName() : "";
 				jd["minimized"] = df->isMinimized();
+				jd["statusText"] = df->harnessStatusText();
 				jd["ended"] = df->dogfightEnded();
 				jd["dist"] = df->harnessCurrentDist();
 				jd["targetDist"] = df->harnessTargetDist();
@@ -14831,6 +14834,8 @@ bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeHostResults21(cmd, req, resp))
+		return true;
 	if (cmd != "remove_mission_site")
 		return false;
 	SavedGame* sg = _game->getSavedGame();
@@ -14851,6 +14856,67 @@ bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::V
 		}
 	}
 	resp["error"] = "no mission site id";
+	return true;
+}
+
+/**
+ * Results the host works out alone. lose_craft (host) removes the craft {base, craft_id, craft_type} of a campaign and
+ * reports the loss to the other player, as the geoscape step does for a craft that was shot down (an empty craft: nobody
+ * escapes or dies). lost_crafts (any machine) reads how many such results wait for the geoscape. send_to_alien_base
+ * (host) puts that craft on its way to the alien base with the co-op id {coopId}, from {lon, lat}.
+ * Same C1061 reason as the dispatchers above. executeHostAliensBattle19 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostResults21(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "lost_crafts")
+	{
+		resp["pending"] = SharedEcon::pendingLostCrafts();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "lose_craft" && cmd != "send_to_alien_base")
+		return false;
+	SavedGame* sg = _game->getSavedGame();
+	Base* base = nullptr;
+	Craft* craft = nullptr;
+	if (sg)
+		for (Base* b : *sg->getBases())
+			if (b->getName() == req.get("base", "").asString())
+				for (Craft* c : *b->getCrafts())
+					if (c->getId() == req.get("craft_id", -1).asInt()
+						&& c->getRules()->getType() == req.get("craft_type", "").asString())
+					{
+						base = b;
+						craft = c;
+					}
+	if (!craft)
+	{
+		resp["error"] = "no such craft";
+		return true;
+	}
+	if (cmd == "lose_craft")
+	{
+		const Json::Value mark = SharedEcon::craftLostMark(_game, base, craft);
+		sg->stopHuntingXcomCraft(craft);
+		base->removeCraft(craft, false);
+		SharedEcon::hostCraftLost(_game, base, craft, mark);
+		delete craft;
+		resp["ok"] = true;
+		return true;
+	}
+	for (AlienBase* ab : *sg->getAlienBases())
+		if (ab->_coop_alienbase_id == req.get("coopId", 0).asInt())
+		{
+			craft->setLongitude(req.get("lon", 0.0).asDouble());
+			craft->setLatitude(req.get("lat", 0.0).asDouble());
+			craft->setStatus("STR_OUT");
+			craft->setFuel(craft->getFuelMax());
+			craft->setDestination(ab);
+			craft->setSpeed(1); // it must still be on its way when the base is gone
+			resp["ok"] = true;
+			return true;
+		}
+	resp["error"] = "no alien base with that coopId";
 	return true;
 }
 
@@ -20243,7 +20309,15 @@ std::string TestServer::execute(const std::string& line)
 				resp["error"] = "unknown item: " + itemType;
 			else
 			{
-				target->getStorageItems()->addItem(rule, count);
+				// <transit_hours>: on the way to the base instead of in its stores
+				if (const int transit = req.get("transit_hours", 0).asInt())
+				{
+					Transfer* onTheWay = new Transfer(transit);
+					onTheWay->setItems(rule, count);
+					target->getTransfers()->push_back(onTheWay);
+				}
+				else
+					target->getStorageItems()->addItem(rule, count);
 				resp["stored"] = target->getStorageItems()->getItem(rule);
 				resp["ok"] = true;
 			}
@@ -20281,6 +20355,15 @@ std::string TestServer::execute(const std::string& line)
 					b->_isForeignBase = !b->isOwnedByPlayer(
 						connectionTCP::seatName(connectionTCP::localSeat()));
 				}
+				// optional finished facilities [{type, x, y}], for a test that needs room at the base
+				for (const auto& f : req["facilities"])
+					if (RuleBaseFacility* facRule = _game->getMod()->getBaseFacility(f.get("type", "").asString(), false))
+					{
+						BaseFacility* fac = new BaseFacility(facRule, b);
+						fac->setX(f.get("x", 0).asInt());
+						fac->setY(f.get("y", 0).asInt());
+						b->getFacilities()->push_back(fac);
+					}
 				sg->getBases()->push_back(b);
 				resp["coopBaseId"] = b->_coop_base_id;
 				resp["baseCount"] = (int)sg->getBases()->size();

@@ -96,6 +96,8 @@ private:
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
 	bool executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Results the host works out alone (lose_craft, lost_crafts, send_to_alien_base). executeHostAliensBattle19 tries it first.
+	bool executeHostResults21(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Base-defence window probe (base_defense_view). executeSides15 tries it first.
 	bool executeBaseDefense20(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
