@@ -5375,6 +5375,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			craft->setLatitude(ufo->getLatitude());
 			craft->setDestination(ufo);
 			craft->setStatus("STR_OUT");
+			// A held fight does not step. The fight that follows it does, and rolls no countdown of its own.
+			if (req.isMember("escape_countdown")) ufo->setEscapeCountdown(req["escape_countdown"].asInt());
 			geo->startSharedDogfight(craft, ufo, false, false, true);
 			resp["ok"] = true;
 		}
@@ -14361,6 +14363,12 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			resp["ok"] = true;
 		}
 	}
+	else if (cmd == "hold_udp_start")
+	{
+		// TEST-ONLY {ms}: this game's next UDP transport already receives while the game takes that much longer to go on.
+		coopTestHoldUdpStartArm(req.get("ms", 0).asInt());
+		resp["ok"] = true;
+	}
 	else if (cmd == "hold_host_thread")
 	{
 		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
@@ -14378,12 +14386,6 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 	{
 		// TEST-ONLY {ms}: the connect call of the next TCP join takes that much longer, as to an address that never answers.
 		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
-		resp["ok"] = true;
-	}
-	else if (cmd == "hold_udp_start")
-	{
-		// TEST-ONLY {ms}: this game's next UDP transport already receives while the game takes that much longer to go on.
-		coopTestHoldUdpStartArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else if (cmd == "set_reported_identity")
@@ -16589,6 +16591,8 @@ std::string TestServer::execute(const std::string& line)
 						jc["type"] = c->getRules()->getType();
 						jc["name"] = c->getName(_game->getLanguage()); // the name the geoscape craft window shows (read-only)
 						jc["status"] = c->getStatus();
+						jc["speed"] = c->getSpeed();
+						jc["speedMax"] = c->getCraftStats().speedMax;
 						jc["lon"] = c->getLongitude();
 						jc["lat"] = c->getLatitude();
 						jc["weapons"] = (int)c->getWeapons()->size();
@@ -16732,6 +16736,8 @@ std::string TestServer::execute(const std::string& line)
 					ju["coop"] = u->getCoop();
 					ju["crashId"] = u->getCrashId();
 					ju["damage"] = u->getDamage();
+					ju["speed"] = u->getSpeed();
+					ju["escapeCountdown"] = u->getEscapeCountdown(); // dogfight steps until it breaks off at full speed
 					ufos.append(ju);
 				}
 				resp["ufos"] = ufos;

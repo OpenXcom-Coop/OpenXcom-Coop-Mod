@@ -541,6 +541,7 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   row holds which player is not fixed, so check it rather than assuming).
   `lobby_row_click` is a real click on the row of player `name`: `left` changes the
   side, `right` asks "Kick this player?".
+- A busy host: `hold_udp_start` (`ms`) holds the game's next room connection once it receives, before the session's state is set.
 - Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
   sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
   (`Stranger`) and a server that answers with garbage (`Answerer`).
@@ -549,7 +550,6 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   the minute that a waiting host goes on without its server, and 0 puts it back.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
   join take that much longer, as to an address that never answers.
-- A busy host: `hold_udp_start` (`ms`) holds the game's next room connection once it receives, before the session's state is set.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`
