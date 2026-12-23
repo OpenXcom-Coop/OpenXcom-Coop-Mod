@@ -59,6 +59,7 @@
 #include <SDL.h>
 
 #include "../Engine/Action.h"
+#include "../Engine/Font.h" // (test-only): load_pictures
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
 #include "../Engine/Options.h"
@@ -750,7 +751,10 @@ void TestServer::ioThread(int port)
 		// 1 ms, not 50: a queued reply is sent only after this wait returns, and the harness sends nothing while it waits for it.
 		SDLNet_CheckSockets(set, 1);
 
-		if (TCPsocket fresh = SDLNet_TCP_Accept(listening))
+		// Only with a connection waiting: without one the call leaves the text "accept() failed", which SDL shares with every
+		// thread that it did not start, and SDL_LoadBMP_RW on the main thread takes any text for a failure of its own.
+		TCPsocket fresh = SDLNet_SocketReady(listening) ? SDLNet_TCP_Accept(listening) : nullptr;
+		if (fresh)
 		{
 			if (!client)
 			{
@@ -15858,6 +15862,48 @@ int errorStack(int depth)
 } // namespace
 
 /**
+ * TEST-ONLY load_pictures {times, file}: loads the letters of the loading screen (they are part of the program), or the
+ * picture <file> of an active mod, <times> times in a row on the main thread. The other threads go on meanwhile.
+ * Response {loaded, failed, error}: the text of the last failure.
+ */
+bool TestServer::executePictures(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "load_pictures")
+		return false;
+	const int times = req.get("times", 1).asInt();
+	const std::string file = req.get("file", "").asString();
+	int loaded = 0, failed = 0;
+	std::string error;
+	for (int i = 0; i < times; ++i)
+	{
+		try
+		{
+			if (file.empty())
+			{
+				Font font;
+				font.loadTerminal();
+			}
+			else
+			{
+				Surface picture(1, 1);
+				picture.loadImage(file);
+			}
+			++loaded;
+		}
+		catch (const std::exception& e)
+		{
+			++failed;
+			error = e.what();
+		}
+	}
+	resp["loaded"] = loaded;
+	resp["failed"] = failed;
+	resp["error"] = error;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * TEST-ONLY raise_error {kind}: a real error of the named kind in this process (Windows builds).
  * handled: a memory error that the C++ runtime catches and turns into an ordinary C++ error, which is caught here: the
  * game runs on and "text" answers that error's text. Every other kind ends the game and has no answer: memory (on the
@@ -17053,7 +17099,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp) || executePictures(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).
