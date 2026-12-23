@@ -331,7 +331,7 @@ bool connectionTCP::_enable_other_player_footsteps = true;
 
 bool connectionTCP::_enable_host_only_time_speed = false;
 
-bool connectionTCP::_enable_xcom_equipment_aliens_pvp = true;
+bool connectionTCP::_enable_xcom_equipment_aliens_pvp = false;
 
 bool connectionTCP::_unbalanced_craft_soldiers_limit = false;
 
@@ -7316,6 +7316,7 @@ static Json::Value coopEquipOpenForOffer(SavedBattleGame* battle)
 		}
 	}
 	equip["ready"] = coopEquipReadyJson();
+	equip["alienEquipment"] = connectionTCP::_enable_xcom_equipment_aliens_pvp; // coop
 	return equip;
 }
 
@@ -33234,6 +33235,7 @@ void offerRejoinBattle(Game* game)
 			equip["pile"] = pile;
 		}
 		equip["ready"] = coopEquipReadyJson();
+		equip["alienEquipment"] = connectionTCP::_enable_xcom_equipment_aliens_pvp; // coop
 		offer["equip"] = equip;
 	}
 
@@ -33842,6 +33844,13 @@ void onBlobChunkAppended(Game* game)
 		const Json::Value& ready = eq["ready"];
 		for (Json::ArrayIndex i = 0; ready.isArray() && i < ready.size() && i < 4; ++i)
 			g_equip.ready[i] = ready[i].asBool();
+		// coop: a player who comes back to a running New Battle does not run the join handshake that carries the host's
+		// options. Without the host's value the alien player would get no equipment screen while the host waits for it.
+		if (eq.isMember("alienEquipment"))
+		{
+			connectionTCP::_enable_xcom_equipment_aliens_pvp = eq["alienEquipment"].asBool();
+			Options::setSessionOverride(&Options::EnableXcomEquipmentAliensPVP, connectionTCP::_enable_xcom_equipment_aliens_pvp);
+		}
 		Log(LOG_INFO) << "[coop-equip] client: the offer opens the pre-battle equip phase (pile "
 			<< (g_equip.havePile.load() ? "set" : "none") << ")";
 	}

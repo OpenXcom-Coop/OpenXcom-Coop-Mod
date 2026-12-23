@@ -78,6 +78,7 @@ SINGLES = {"host_pick": "STR_GRENADE", "client_cancel": "STR_SMOKE_GRENADE", "pi
 GROUND, BELT = "STR_GROUND", "STR_BELT"
 GROUND_COLS, PARK_X = 20, 1000000  # the first ground page; arrangeGround's park column
 SEED_PVP, MISSION_PVP = 1, "STR_SMALL_SCOUT"   # test_alien_equip.py's boot client_aliens
+OPTIONS_PVP = {"EnableXcomEquipmentAliensPVP": True}   # off by default; the join gives the host's value to the client
 TEXT_ITEM_MISSING = "Order cancelled - item unavailable"   # STR_COOP_DENY_ITEM_MISSING
 W_HOLD, CLICK_WAIT_S, LAND_WAIT_S, ANSWER_WAIT_S, SETTLE_S, POLL_S = 2.0, 2.0, 10.0, 3.0, 0.5, 0.05
 BRIEFING_WAIT_S, ENTRY_WAIT_S, SCREEN_S = 30.0, 5.0, 15.0
@@ -561,9 +562,9 @@ def run_row(row, order, fn, host, client, ctx):
     return G3F.verdict(row, order, cells_, ev)
 
 
-def run_boot(tag, rows, setup, fns, host_dir, client_dir, alive_at_end):
+def run_boot(tag, rows, setup, fns, host_dir, client_dir, alive_at_end, host_options=None):
     """One boot: setup (a miss fails every row "boot"), then every row in order, each after any failure."""
-    host = GameClient("host", None, make_user_dir(host_dir))
+    host = GameClient("host", None, make_user_dir(host_dir, options=host_options))
     client = GameClient("client", None, make_user_dir(client_dir))
     try:
         try:
@@ -612,7 +613,7 @@ def main():
         fails = run_boot("coop", ROWS_COOP, boot_coop, FN_COOP, "equip_partner_hold_coop_host",
                          "equip_partner_hold_coop_client", up)
         fails += run_boot("pvp", ROWS_PVP, boot_pvp, FN_PVP, "equip_partner_hold_pvp_host",
-                          "equip_partner_hold_pvp_client", up)
+                          "equip_partner_hold_pvp_client", up, host_options=OPTIONS_PVP)
         crash = sorted(session._crash_log_snapshot() - crash0)
         fails += G3F.verdict("END", ROWS_END[0][1],
                              {"no_crash": (not crash and up.get("coop") is True and up.get("pvp") is True,
