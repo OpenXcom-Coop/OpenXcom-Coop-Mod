@@ -193,7 +193,7 @@ DirectConnect::DirectConnect() : _craft(0), _selectType(NewBattleSelectType::MIS
 
 		if (OpenXcom::CrossPlatform::fileExists(filepath))
 		{
-			std::ifstream file(filepath, std::ifstream::binary);
+			std::ifstream file = CrossPlatform::openInput(filepath);
 			if (file.is_open())
 			{
 				Json::Value root;
@@ -335,7 +335,7 @@ void DirectConnect::joinTCPGame(Action* action)
 		root["ip"] = _ipAddress->getText();
 		root["port"] = _port->getText();
 
-		std::ofstream file(filepath);
+		std::ofstream file = CrossPlatform::openOutput(filepath);
 		if (file.is_open())
 		{
 			Json::StreamWriterBuilder writer;

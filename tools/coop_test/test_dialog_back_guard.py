@@ -3,7 +3,7 @@ client holds hide their button and close themselves when the host releases them:
 (re)stream) and 65 (the base-placement hold). A `coop_dialog_back` that pressed the top CoopState's back button whatever
 it shows would disconnect the client on 68 and pop the hold early on 65, which no player can do. Boots:
   shared_campaign: a SHARED bring_up (labels 49324/49325, lobby 47304). save_refusal_button (guard: the replica's save
-      refusal 123 shows its button and is pressed as before), then resume_hold (the TEST-ONLY `dismiss_arm {type
+      refusal 123 shows its button and is pressed as before; its text says that the host saves, with an OK button only), then resume_hold (the TEST-ONLY `dismiss_arm {type
       CoopState, fire coop_dialog_back}` fires on the one-frame 68 after a forced repair).
   separate_campaign: a SEPARATE new_campaign (49326/49327, rejoiner 49328, lobby 47306). rejoin_hold (the rejoin hold
       68).
@@ -29,6 +29,7 @@ GONE_S = 5.0                   # "gone": within 5 s top MainMenuState / GoToMain
 GEO = ["GeoscapeState"]
 MENU = (["MainMenuState"], ["GoToMainMenuState"])
 DIAG = "[coop-test] coop_dialog_back:"
+SAVE_REFUSAL = "Only the host can save the campaign. The host's save holds the progress of both players."
 class GuardMiss(Exception): pass  # a guard cell failed: setup failure
 
 def short(x, n=300):
@@ -111,6 +112,10 @@ def row_save_refusal_button(r, ctx):
     v, secs = until(lambda: on_hold(snap(r.client), 123), 3.0)
     c = r.both("before")["client"]
     r.guard("123 shown on top", q.get("ok") and v and c["dlg"].get("backVisible") is True, {"save": q, "s": secs, "c": c})
+    shown = sorted(w["text"] for w in r.client.cmd({"cmd": "list_widgets"}).get("widgets", [])
+                   if "TextButton" in (w.get("type") or "") and w.get("visible") and w.get("text"))
+    r.cell("123 says that the host saves", [c["dlg"].get("title"), shown] == [SAVE_REFUSAL, ["OK"]],
+           {"title": c["dlg"].get("title"), "buttons": shown}, "want %r with an OK button only" % SAVE_REFUSAL)
     cur = geo._log_cursor(r.client)
     rep = r.ev["reply"] = r.client.cmd({"cmd": "coop_dialog_back"})
     v, secs = until(lambda: stk(r.client) == GEO, 2.0)

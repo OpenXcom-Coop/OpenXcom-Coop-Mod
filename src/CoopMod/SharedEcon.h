@@ -360,6 +360,12 @@ void hostResearchFx(Game* game, int baseId, const Json::Value& mark);
 /// the side effects on its own state.
 void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>& topics,
                              Base* base);
+/// HOST, right before the day's check for projects that a finished topic ruled out - every base's running projects;
+/// Json::nullValue unless this machine is a single-world host.
+Json::Value projectsMark(Game* game);
+/// HOST, right after that check - sends the projects it removed, with the item refunds, as research_effects; no-op on a
+/// null mark or when none was removed.
+void hostProjectsRemoved(Game* game, const Json::Value& mark);
 
 /// Host, every geoscape heartbeat: when the pending geoscape events (name, owner,
 /// shared flag) or the custom counters changed since the last call, sends the
@@ -392,7 +398,7 @@ void hostFacilityDone(Game* game, int baseId, int x, int y,
                       const std::string& facilityType);
 
 /// HOST, right before one production's hourly step - the base's stores, transfer count, crafts, engineers,
-/// id counters, research score and funds; Json::nullValue unless this machine is the SHARED host.
+/// id counters, research score and funds; Json::nullValue unless this machine is a single-world host.
 Json::Value productionFxMark(Game* game, Base* base);
 /// HOST, right after that step - sends prod_fx with everything the step changed at the base (new transfers
 /// and crafts as their own YAML); no-op on a null mark or when nothing changed.
@@ -402,21 +408,9 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 Json::Value upkeepMark(Game* game);
 /// HOST, right after that upkeep - sends base_upkeep per base with the store change it made; no-op on a null mark.
 void hostUpkeep(Game* game, const Json::Value& mark);
-/// Manufacture units finished on the host (time1Hour): replica materializes the
-/// @a units this step made (items/crafts, stored, docked or shipped as the host
-/// did). When @a batchDone it also removes the Production (freeing engineers)
-/// and mirrors the completion popup. craftIds are the ids the host gave the
-/// crafts this step built, so the replica builds the same crafts; soldiers are
-/// the soldiers it spawned (spawnedPersonType), sent whole so the replica holds
-/// the host's soldiers. madeItems are the items this step of a manufacture with random
-/// outputs made (Production::getCoopMadeItems). In SHARED every unit already arrived by prod_fx: the replica
-/// only removes the Production and mirrors the popup.
-void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
-                        int units, int progress, bool sell,
-                        const std::vector<int>& craftIds = std::vector<int>(),
-                        bool batchDone = true,
-                        const std::vector<Soldier*>& soldiers = std::vector<Soldier*>(),
-                        const std::vector<std::pair<std::string, int> >& madeItems = std::vector<std::pair<std::string, int> >());
+/// A production ended on the host (time1Hour): the replica removes it, which frees its engineers, and mirrors the
+/// completion popup. Its units already arrived by prod_fx.
+void hostProductionDone(Game* game, int baseId, const std::string& manufacture, int progress);
 
 /// One transfer the host delivered, as the replica matches it: kind, rule, quantity
 /// and, for a soldier or a craft, its id.
@@ -445,7 +439,8 @@ void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived);
 void hostSoldierStepBegin(Game* game, bool keepArmed);
 /// End-of-day changes on the host (time1Day): day_tick carries every soldier
 /// whose step state changed since hostSoldierStepBegin (the replica adopts it
-/// exactly) plus the production and research progress.
+/// exactly) plus the production and research progress and the days left of
+/// facilities under construction.
 void hostDayTick(Game* game);
 /// HOST, right before the month's psi training or a dogfight's pilot award - every soldier's training/recovery
 /// record keyed by id; Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
@@ -663,6 +658,10 @@ std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::strin
 /// matching render-only DogfightState windows. No-op on the host. (df_open rides
 /// the shared_apply lane via registerCmd and needs no public entry point.)
 void applyDogfightState(Game* game, const Json::Value& obj);
+/// Replica: this globe is new and shows no dogfight yet - ask the host for the set of live
+/// ones ("df_request", a raw top-level message). Host: answer with df_open.
+void requestDogfightSet(Game* game);
+void resendDogfightSet(Game* game);
 
 // ---- The landing broker -------------------------------------------
 // The host runs the only geoscape simulation, so ConfirmLandingState pops on the
@@ -697,9 +696,9 @@ bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visi
 /// Sends this player's soldier order at @a base (their own soldiers, in the new
 /// order) to the host (soldier_order); the roster changes when it lands.
 void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order);
-/// Host: send @a msg as a CraftErrorState "alert" that only @a playerName's
-/// machine shows (a replica of another player ignores it).
-void hostPlayerNotice(Game* game, const std::string& playerName, const std::string& msg);
+/// Host: send @a text (a text node, see textKey) as a CraftErrorState "alert" that only
+/// @a playerName's machine shows, in its own language (a replica of another player ignores it).
+void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text);
 
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 /// Playtest (Bug: waypoint arrival never reached clients): host broadcasts that a craft
@@ -716,11 +715,25 @@ void hostPatrolPrompt(Game* game, Craft* craft);
 /// Host-authoritative alien-base discovery (HOST -> all seats). Discovering a base is a
 /// shared-world mutation (setDiscovered), not just an alert, so only the host may roll for
 /// it; replicas apply the host's result and pop the same dialog.
+/// HOST of a SHARED or Separate campaign (else Json::nullValue), right before the daily or monthly step can remove, upgrade
+/// or change an alien base - every alien base with its deployment, race and start month.
+Json::Value alienBaseMark(Game* game);
+/// HOST, right after that step - sends alien_bases with the bases that changed since @a mark and those that are gone;
+/// no-op on a null mark.
+void hostAlienBasesChanged(Game* game, const Json::Value& mark);
+/// REPLICA, from GeoscapeState::think - removes the alien bases alien_bases reported gone, once no window can hold one.
+void flushGoneAlienBases(Game* game);
+/// HOST of a Separate campaign, after the arc scripts of a monthly pass - sends arc_research with the granted @a topics.
+/// @a base = the base they were filed for, @a owner = the player whose pass it was.
+void hostArcResearch(Game* game, Base* base, const std::string& owner, const std::vector<std::string>& topics);
+/// HOST, right before a missile-armed UFO damages @a base - what a destroyed facility can take along: crafts, stores,
+/// staff, projects, training and transfers. Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
+Json::Value baseDamageMark(Game* game, Base* base);
 /// A missile-armed UFO bombarded @a base (facilities destroyed/replaced, base survives).
 /// Only the host reaches that code and the roll is RNG-driven, so it broadcasts the
-/// resulting facility layout as an absolute end-state for replicas to adopt, plus the
-/// "damaged but survived" dialog. No battle is involved in this path.
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo);
+/// resulting facility layout as an absolute end-state for replicas to adopt, what else changed since
+/// @a mark (null: only the layout), plus the "damaged but survived" dialog. No battle is involved in this path.
+void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo, const Json::Value& mark);
 
 void hostAlienBaseFound(Game* game, AlienBase* alienBase);
 
@@ -769,6 +782,8 @@ void sendHeldXcomArticles(Game* game);
 /// REPLICA - shows the event windows that arrived while this machine was off the geoscape (or on its
 /// debriefing); called from GeoscapeState::init. No-op on the host and when nothing is queued.
 void flushEventWindows(Game* game, GeoscapeState* gs);
+/// REPLICA, read-only - how many craft_lost results wait for the geoscape (flushLostCrafts).
+int pendingLostCrafts();
 /// REPLICA, read-only - how many geo_event windows wait in the queue (geo_event_probe pendingWindows).
 int pendingEventWindows();
 /// drops every queued event window; called from the session teardown (CoopSession::resetSession), so
@@ -859,6 +874,7 @@ struct ResyncStats
 	bool pending;         // a resync is in flight, until adoption or timeout (replica)
 	bool gaveUp;          // throttled out: the "save and reload" popup was shown
 	int64_t lastGameMin;  // game-minute stamp of the last auto-resync, -1 = never
+	int heldResults;      // host results waiting for a streamed world's adoption (replica)
 };
 ResyncStats resyncStats();
 void resetResyncStats();

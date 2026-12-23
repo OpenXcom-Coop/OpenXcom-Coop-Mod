@@ -7755,16 +7755,20 @@ void coopTestForceServerError()
 // ----- TEST-ONLY world-stream holds.
 // hold_world_stream (HOST): while armed, the world streamer thread waits before its final MAP_RESULT_LOAD_PROGRESS
 // send (ONE guarded call in loopData; 10 ms sleeps, a 60 s safety cap that logs and proceeds), so sendFileClient
-// stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed). Inert
+// stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed).
+// hold_world_load (CLIENT): the same for a streamed world that LoadGameState loads (a restream, a join). Inert
 // unless armed: unarmed, the wait returns at once and logs nothing. Never read by game logic; never reset by a
 // battle reset (the TestServer commands arm and release them).
 static std::atomic<bool> g_coopTestHoldWorldStream{false};
 static std::atomic<bool> g_coopTestHoldWorldAdopt{false};
+static std::atomic<bool> g_coopTestHoldWorldLoad{false};
 
 void coopTestHoldWorldStreamArm(bool on) { g_coopTestHoldWorldStream.store(on); }
 bool coopTestHoldWorldStreamArmed() { return g_coopTestHoldWorldStream.load(); }
 void coopTestHoldWorldAdoptArm(bool on) { g_coopTestHoldWorldAdopt.store(on); }
 bool coopTestHoldWorldAdoptArmed() { return g_coopTestHoldWorldAdopt.load(); }
+void coopTestHoldWorldLoadArm(bool on) { g_coopTestHoldWorldLoad.store(on); }
+bool coopTestHoldWorldLoadArmed() { return g_coopTestHoldWorldLoad.load(); }
 
 // The streamer thread's guarded wait, called only right before a MAP_RESULT_LOAD_PROGRESS send. Gives up early when
 // the connection is torn down (disconnect forces sendFileClient false, the waitForMapAck abort signal).
@@ -41420,9 +41424,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// silently wrong store. Consumed at the craft-landing entry
 			// (CoopState.cpp::coopMergeGuestContributions()), cleared by
 			// resetBattleAuthority().
-			if (getServerOwner())
+			// A Shared or Separate campaign has one world and no guests in it: nothing is taken there.
+			if (getServerOwner() && !isSharedCampaign() && !isSeparateCampaign())
 			{
-				const int seat = obj.get("seat", -1).asInt();
+				const int seat = partnerSeat(); // the sender's seat, whatever the message names
 				if (seat >= 0 && seat < 4)
 				{
 					// one entry per destination (craftId + craftType); an empty soldiers list drops that
@@ -41601,7 +41606,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			"research", "graph_requests", "update_graphs",
 			"sendProgressSaveRequest", "SEND_FILE_HOST_TRUE_SAVE_PROGRESS",
 			"SEND_FILE_HOST_SAVE_PROGRESS",
-			"sendCraft", "craftSoldiers", "changeHost", "changeHost3", "changeHost4"
+			"sendCraft", "craftSoldiers", "changeHost", "changeHost3", "changeHost4",
+			"giftSoldier" // a campaign's gift is the host's soldier_gift command
 		};
 		// SHARED keeps the graph refresh.
 		const bool sharedGraphPacket = isSharedCampaign()
@@ -41636,7 +41642,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 		if (getServerOwner() && !_pendingFactionFinaleOwner.empty())
 		{
-			_factionFinaleReadySeats.insert(obj.get("from", -1).asInt());
+			_factionFinaleReadySeats.insert(partnerSeat()); // the sender's seat, whatever the message names
 			tryStartFactionFinaleVote();
 		}
 		return;
@@ -41679,7 +41685,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 					obj.get("action", "").asString(),
 					obj.get("title", "VOTE").asString(),
 					obj.get("question", "").asString(),
-					obj.get("from", -1).asInt());
+					partnerSeat());
 			}
 		}
 		return;
@@ -41731,7 +41737,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		if (getServerOwner()
 			&& obj.get("vote_id", Json::UInt64(0)).asUInt64() == _activeVote.id)
 		{
-			acceptVote(obj.get("from", -1).asInt(), obj.get("yes", false).asBool());
+			acceptVote(partnerSeat(), obj.get("yes", false).asBool());
 		}
 		return;
 	}
@@ -41831,7 +41837,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		return;
 	}
 
-	if (stateString == "kick_player")
+	// only the host removes a player
+	if (stateString == "kick_player" && !getServerOwner())
 	{
 
 		disconnectTCP();
@@ -43401,7 +43408,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 	}
 
-	if (stateString == "monthly_report")
+	// only the host sends its month
+	if (stateString == "monthly_report" && !getServerOwner() && _game->getSavedGame())
 	{
 
 		monthlyReportMonthsPassed = obj.get("monthsPassed", -1).asInt();
@@ -43615,6 +43623,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		SharedEcon::applyDogfightState(_game, obj);
 	}
 
+	// the second player's globe was built anew: the host sends its set of live dogfights again
+	if (stateString == "df_request")
+	{
+		SharedEcon::resendDogfightSet(_game);
+	}
+
 	// target positions
 	if (stateString == "target_positions")
 	{
@@ -43814,8 +43828,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			}
 
 			// alien bases (sent only to the alien player of a PvP campaign on one world): create-or-update by coop id,
-			// because an undiscovered base's display id is 0. An alien base leaves the world only through a battle,
-			// whose restream replaces this world, so none is removed here.
+			// because an undiscovered base's display id is 0. None is removed here: an alien base leaves the world through
+			// a battle, whose restream replaces this world, or in the host's daily step, which sends alien_bases.
 			if (obj.isMember("alienBases"))
 			{
 				for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)

@@ -40,6 +40,8 @@ WHAT THIS ASSERTS.
     not a global disable), the ownership term refuses a host press against a
     CLIENT-owned unit with its own not_your_unit string, and the chat-open
     guard suppresses a host press while the chat overlay has the keyboard.
+    A map scroll key that is down when the chat opens and is let go in it no
+    longer scrolls the map (the left and the right arrow key on the host).
     Everything in phase 2 is non-mutating, so the buckets stay EQUAL.
   PHASE 3 - THE NEGATIVE CONTROL, and it deliberately DIVERGES the two
     machines. Phase 1's "all buckets EQUAL after the press" would be VACUOUS
@@ -73,6 +75,7 @@ import session
 
 SDLK_TAB = 9        # Options::keyBattleNextUnit default (as in test_equip_freeze)
 SDLK_ESCAPE = 27    # Options::keyCancel - AbortMissionState's own cancel binding
+SDLK_RIGHT, SDLK_LEFT = 275, 276  # Options::keyBattleRight / keyBattleLeft defaults, they scroll the map while held
 COOP_SEAT_1 = 1
 
 # bin/common/Language/en-US.yml, VERBATIM. Exact text, never non-emptiness
@@ -482,6 +485,38 @@ def main():
             "the host opened the abort dialog WHILE THE CHAT WAS OPEN - "
             f"allowButtons()'s chat guard did not fire. stack={states(host)}")
         print("  PASS chat guard: abort suppressed while the chat holds the keyboard")
+
+        # a map scroll key held while the chat opens and let go in it --------
+        def map_offset():
+            o = host.ok({"cmd": "event_state"})["camera"]["offset"]
+            return (o["x"], o["y"], o["z"])
+
+        def scrolled_from(at):
+            return lambda: (map_offset() != at) or None
+
+        host.ok({"cmd": "inject_input", "kind": "key", "key": 27})
+        host.wait_for("host chat closed before the held key",
+                      lambda: (not battle_state(host).get("chatActive")) or None, timeout=15)
+        for key_down, key_name in ((SDLK_LEFT, "left"), (SDLK_RIGHT, "right")):
+            at = map_offset()
+            host.ok({"cmd": "inject_input", "kind": "keydown", "key": key_down})
+            host.wait_for(f"the map scrolls while the {key_name} arrow key is down", scrolled_from(at), timeout=5)
+            host.ok({"cmd": "inject_input", "kind": "key", "key": key_chat})
+            host.wait_for("host chat opened with the arrow key down",
+                          lambda: battle_state(host).get("chatActive") or None, timeout=15)
+            host.ok({"cmd": "inject_input", "kind": "keyup", "key": key_down})
+            time.sleep(0.1)  # one or two frames for the release itself
+            still = map_offset()
+            time.sleep(0.5)
+            now = map_offset()
+            assert now == still, (
+                f"the {key_name} arrow key was let go while the chat was open and the battle map still scrolls: "
+                f"{still} -> {now}")
+            if key_down == SDLK_LEFT:
+                host.ok({"cmd": "inject_input", "kind": "key", "key": 27})
+                host.wait_for("host chat closed after the held key",
+                              lambda: (not battle_state(host).get("chatActive")) or None, timeout=15)
+        print("  PASS held scroll key: the battle map stands still once the key is let go in the chat")
 
         host.ok({"cmd": "inject_input", "kind": "key", "key": 27})  # Escape closes; the chat key types its letter
         host.wait_for("host chat closed",
