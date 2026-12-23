@@ -1,6 +1,6 @@
 """PvP alien unit cycle on the pre-battle screen (boot alien_cycle, gm2 STR_MEDIUM_SCOUT: the client plays the five
-sectoids, seat 1; the host the seven X-COM soldiers, seat 0; default options, so "Enable XCOM Equipment for Aliens in
-PVP" is on and the alien seat gets its pre-battle screen, as in test_alien_equip): the PvP alien seat's PREV / NEXT on
+sectoids, seat 1; the host the seven X-COM soldiers, seat 0; the HOST's "Enable XCOM Equipment for Aliens in PVP" on, so
+the alien seat gets its pre-battle screen, as in test_alien_equip): the PvP alien seat's PREV / NEXT on
 the pre-battle screen cycle its OWN aliens, the X-COM host's cycle stays vanilla's, and turn 1 follows both OKs.
 
 Rules: ALIEN_IDS = the client seat's units with an inventory (faction HOSTILE, coop seat 1, not out, an armor with

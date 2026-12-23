@@ -589,7 +589,7 @@ void createAdvancedOptionsOTHER()
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableOtherPlayerFootsteps", &EnableOtherPlayerFootsteps, true,"Enable Other Player Footstep Sounds", "STR_BATTLESCAPE"));
 	// The option, row text and position of older versions; default OFF here.
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowPeerActions", &coopFollowPeerActions, false, "Follow Teammate Actions with Camera", "STR_BATTLESCAPE"));
-	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, true, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, false, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
 	// coop: the partners' cursors on the globe screens and the inventory screens, shown on this machine (Options.inc.h).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopShowPartnerCursors", &coopShowPartnerCursors, true, "Show Other Players' Cursors", "STR_AI"));
 	// coop: automatic desync and crash reports; the row shows Ask / Always / Never (OptionsMultiplayer.cpp).
