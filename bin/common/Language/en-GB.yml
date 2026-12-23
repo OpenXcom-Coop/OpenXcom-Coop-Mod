@@ -231,6 +231,8 @@ en-GB:
   STR_COOP_HOST_SELECTING_BASE_SITE: "{0} is selecting a site for the new base"
   STR_COOP_HOST_BUILDING_BASE: "{0} is building the base"
   STR_COOP_DISCONNECT: "Disconnect"
+  # coop: the second player's hold when the host could not repair the battle after a desync (with a Disconnect button).
+  STR_COOP_REPAIR_FAILED_HOLD: "The battle could not be repaired.{NEWLINE}The host must save and quit or abandon it."
   STR_OPENXCOM: "OpenXcom"
   STR_NEW_GAME: "New Game"
   STR_LOAD_SAVED_GAME: "Load Game"

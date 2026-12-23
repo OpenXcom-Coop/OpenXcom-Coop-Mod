@@ -58,10 +58,10 @@ void enqueue(const Json::Value& evOrEnd);
 
 /// Drain the queue in strict seq order (one monotonic stream, battle-wide,
 /// across all origins). Called from updateCoopTask(), gated on a live
-/// SavedBattleGame. A GAP (next seq != lastSeqApplied()+1) is a protocol bug:
-/// logs the gap and sets g_battleFrozen, then stops draining (the
-/// out-of-order entry is left queued, not discarded, in case a later
-/// desync report wants it). Never calls pushState/popState or any
+/// SavedBattleGame. A GAP (next seq != lastSeqApplied()+1) means that an event
+/// was lost: it freezes the battle and is reported like every other desync, so
+/// the host sends its battle again (the out-of-order entry is never applied).
+/// Never calls pushState/popState or any
 /// BState op - appliers set flags only. On a co-op client it also stops,
 /// leaving the in-order entry queued, while a shot ghost is still drawing
 /// its flight (CoopGhost::holdsApply()): the hit and everything behind it

@@ -1450,6 +1450,12 @@ bool coopResyncHoldArm(bool on);
 /// coop: TEST-ONLY `resync_ready_mismatch` hook (HOST, one-shot): the next automatic repair offer expects a wrong
 /// copy hash, so onReady() takes its resumed mismatch branch. Inert unless armed.
 void coopTestResyncReadyMismatchArm();
+/// coop: TEST-ONLY `battle_ev_drop_next` hook (the second player): the next @a count battle events that arrive are thrown
+/// away before the ordered queue sees them, as if they had been lost on the way. Inert unless armed.
+void coopTestDropNextBattleEvsArm(int count);
+/// coop: TEST-ONLY `stall_main` hook: the next updateCoopTask() pass sleeps @a ms once, so this game stops handling
+/// messages while its network thread keeps receiving. Inert unless armed.
+void coopTestStallMainArm(int ms);
 
 /// "Enable Reaction Fire in PvP". TRUE on the co-op
 /// HOST in a PvP battle (gamemode 2 / 3) whose host had the option off when the battle started (initBattleAuthority()
