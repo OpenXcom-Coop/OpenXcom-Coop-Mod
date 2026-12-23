@@ -19883,7 +19883,11 @@ std::string TestServer::execute(const std::string& line)
 			{
 				PlaceFacilityState* pf = new PlaceFacilityState(target, rule);
 				_game->pushState(pf);
+				// "shift": the click with Shift held, which keeps the screen open for the next one
+				const SDLMod modsBefore = SDL_GetModState();
+				if (req.get("shift", false).asBool()) SDL_SetModState((SDLMod)(modsBefore | KMOD_LSHIFT));
 				pf->harnessBuild(x, y); // real viewClick -> SHARED fac_build + popState
+				SDL_SetModState(modsBefore);
 				resp["ok"] = true;
 			}
 		}

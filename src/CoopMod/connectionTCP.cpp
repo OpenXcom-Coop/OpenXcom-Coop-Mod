@@ -40834,6 +40834,11 @@ static void readMirrorRadar(Base* base, const Json::Value& marker)
 void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 {
 
+	// Every message a host receives comes from its one client, so the player number in it is that client's, whatever
+	// number the message names: battle orders, END TURN and equip presses, pointers.
+	if (getServerOwner() && obj.isObject() && obj.isMember("seat"))
+		obj["seat"] = partnerSeat();
+
 	// A host world result that arrives during a resync restream waits for the
 	// adoption of that world, so it applies once, to the world it belongs to.
 	if (SharedEcon::holdResultDuringRestream(stateString, obj))

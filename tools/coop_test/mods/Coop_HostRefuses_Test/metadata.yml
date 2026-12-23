@@ -1,0 +1,6 @@
+name: "Coop host refuses test"
+version: 1.0
+description: "Test-only fixture (facility rules). Data only. One facility gives a base function, one needs it, one can be
+  built once per base. Both machines must load it."
+author: coop harness
+master: xcom1
