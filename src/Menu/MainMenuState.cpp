@@ -24,6 +24,7 @@
 #include "../Mod/Mod.h"
 #include "../Engine/LocalizedText.h"
 #include "../Engine/Screen.h"
+#include "../Engine/Sound.h"
 #include "../Interface/TextButton.h"
 #include "../Interface/Window.h"
 #include "../Interface/Text.h"
@@ -34,6 +35,7 @@
 #include "ModListState.h"
 #include "../Engine/Options.h"
 #include "../Savegame/SavedGame.h"
+#include "../Savegame/SavedBattleGame.h"
 #include "../Engine/FileMap.h"
 #include "../Engine/SDL2Helpers.h"
 #include "../CoopMod/SharedEcon.h" // coop: next-launch crash reporter
@@ -156,7 +158,14 @@ public:
 GoToMainMenuState::GoToMainMenuState(bool updateCheck, bool openNewGame, bool openServerList)
 	: _updateCheck(updateCheck), _openNewGame(openNewGame), _openServerList(openServerList)
 {
-	// empty
+	// coop: a battle's ambient sound ends with the battle, whatever leads here: a lost connection, DISCONNECT and SAVE & QUIT
+	// did not stop it. Not in init(): the second player's server list can lie over this state for as long as the player likes.
+	SavedGame* save = _game->getSavedGame();
+	const SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	if (battle && battle->getAmbientSound() != Mod::NO_SOUND)
+	{
+		_game->getMod()->getSoundByDepth(0, battle->getAmbientSound())->stopLoop();
+	}
 }
 
 bool MainMenuState::_openNewGameOnInit = false;

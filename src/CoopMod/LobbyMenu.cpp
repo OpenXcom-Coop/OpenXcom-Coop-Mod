@@ -26,7 +26,6 @@
 #include "../Engine/Action.h"
 #include "../Engine/Exception.h"
 #include "../Engine/Options.h"
-#include "../Engine/Sound.h"
 #include "../Engine/Unicode.h"
 #include "../Mod/Mod.h"
 #include "../Engine/LocalizedText.h"
@@ -1227,9 +1226,6 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 		_game->getCoopMod()->disconnectTCP(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->resetTouchButtonFlags();
-		const int ambientSound = _game->getSavedGame()->getSavedBattle()->getAmbientSound();
-		if (ambientSound != Mod::NO_SOUND)
-			_game->getMod()->getSoundByDepth(0, ambientSound)->stopLoop();
 		_game->setState(new GoToMainMenuState(false, false, true));
 	}
 	// Otherwise, do nothing and just return to the server list

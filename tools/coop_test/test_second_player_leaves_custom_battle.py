@@ -1,16 +1,20 @@
-"""test_second_player_leaves_custom_battle.py: the second player presses DISCONNECT in the CO-OP lobby over a custom battle.
+"""test_second_player_leaves_custom_battle.py: the second player leaves a custom battle by DISCONNECT in the CO-OP lobby over
+it, or loses its connection.
 
 The battle is the host's. The second player leaves it and stands in the server list as after NEW BATTLE, CO-OP: no battle
 is loaded, CANCEL leads back through NEW BATTLE to the main menu, HOST opens a lobby of its own for a new battle, and
 joining the host again brings the player back into the battle. The host waits for the player meanwhile.
+After "Server error. Connection closed." it stands in the main menu without a world, whatever window lay over the battle.
 
 Boot custom (NEW BATTLE co-op, key 49234):
   custom_join     DISCONNECT, then the player joins again from that server list. Equal battles, its soldier walks.
   custom_cancel   DISCONNECT, CANCEL, CANCEL, then a player's way back from the main menu: NEW BATTLE, CO-OP, join.
+  error_battle, error_pause, error_lobby   the player's connection fails with the battle, the pause menu or the lobby on
+                  top, OK, then the same way back.
   custom_host     DISCONNECT, HOST, START HOST (key 49237). The old host gives its battle up and joins: the lobby offers
                   BATTLE SETTINGS, not the battle that the player had left.
 Boot online (the same battle in a public room, key 49238): online_join, from the room in that server list.
-Boot pvp (NEW BATTLE co-op, the second player plays the aliens, key 49239): pvp_join.
+Boot pvp (NEW BATTLE co-op, the second player plays the aliens, key 49239): pvp_join, pvp_error (the lobby on top).
 No new crash log. Each cell prints PASS or FAIL with the values read. A row that cannot go on fails, and the rows after it in
 that boot fail as not run. ONE run is the result, no skip path; exit 0 only when every cell passes.
 
@@ -36,6 +40,7 @@ from test_room_not_opened_again import CLIENT, Rows, listed  # noqa: E402
 
 KEY_CUSTOM, KEY_OWN, KEY_ONLINE, KEY_PVP = "49234", "49237", "49238", "49239"
 NEW, LIST, LOBBY, WINDOW = "NewBattleState", "ServerList", "LobbyMenu", "HostMenu"
+SERVER_ERROR = 440
 
 
 def world(gc):
@@ -57,6 +62,26 @@ def leaves(name, host, client):
          and "has left the battle" in str(h["dialog"].get("title")) and h["battle"].get("peerAbsent") is True, h)
     if not ok:
         raise Stop("the battle is still under the server list")
+
+
+def loses_connection(name, host, client, window):
+    """the player's own connection fails while `window` lies over the battle"""
+    if window == PB.PAUSE:
+        LW.key(client, LW.ESC)
+        wait("the player's pause menu", lambda: top(client) == window, 10.0)
+    elif window == LOBBY:
+        PB.open_lobby(client)
+    client.ok({"cmd": "force_server_error"})
+    wait("the player reads that the connection is closed", lambda: dlg(client).get("code") == SERVER_ERROR, 10.0)
+    q(client, {"cmd": "coop_dialog_back"})
+    ok = seen(lambda: stack(client) == [MENU], 5.0)
+    now = world(client)
+    cell(name + " the player is in the main menu without a world", ok and now["world"] is False, now)
+    h = LW.host_waits(host)
+    cell(name + " the host waits for the player over its battle", h["stack"][-2:] == [BS, LW.CS]
+         and h["battle"].get("peerAbsent") is True, h)
+    if not ok:
+        raise Stop("not in the main menu")
 
 
 def comes_back(name, host, client, join):
@@ -102,6 +127,12 @@ def boot_custom():
             cell("custom_cancel and CANCEL there to the main menu without a world", ok and now["world"] is False, now)
             comes_back("custom_cancel", host, client, lambda: HA.join_from_list(host, client, KEY_CUSTOM))
 
+        def error(name, window):
+            def row():
+                loses_connection(name, host, client, window)
+                comes_back(name, host, client, lambda: HA.join_from_list(host, client, KEY_CUSTOM))
+            return name, row
+
         def custom_host():
             leaves("custom_host", host, client)
             client.ok({"cmd": "server_list_host"})
@@ -123,7 +154,8 @@ def boot_custom():
                 session.click_widget_ready(client, text)
                 cell("custom_host BATTLE SETTINGS opens NEW BATTLE", seen(lambda: stack(client) == [MENU, NEW], 10.0), world(client))
 
-        PB.run_rows((("custom_join", custom_join), ("custom_cancel", custom_cancel), ("custom_host", custom_host)))
+        PB.run_rows((("custom_join", custom_join), ("custom_cancel", custom_cancel), error("error_battle", BS),
+                     error("error_pause", PB.PAUSE), error("error_lobby", LOBBY), ("custom_host", custom_host)))
     finally:
         shutdown_clients(host, client)
 
@@ -181,7 +213,7 @@ def boot_pvp():
             modes = [q(gc, {"cmd": "get_coop"}).get("gamemode") for gc in (host, client)]
             cell("pvp_join the second player plays the aliens again", modes == [2, 2], modes)
 
-        PB.run_rows((("pvp_join", pvp_join),))
+        PB.run_rows((("pvp_join", pvp_join), ("pvp_error", lambda: loses_connection("pvp_error", host, client, LOBBY))))
     finally:
         shutdown_clients(host, client)
 

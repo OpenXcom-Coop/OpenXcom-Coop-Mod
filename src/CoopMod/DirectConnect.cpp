@@ -260,22 +260,6 @@ void DirectConnect::init()
 
 }
 
-void DirectConnect::convertUnits()
-{
-	// Mid-battle coop convert-and-join is not supported: the legacy per-machine conversion
-	// of an already-in-progress SavedBattleGame into coop/PvP/PvE2
-	// (BattleUnit::setCoop/setOriginalFaction, BattlescapeState::setCurrentTurn) needs
-	// coop-only battle-sim symbols that vanilla BattleUnit/BattlescapeState do not have.
-	// Every branch of that conversion only ever
-	// fired when a battle was already in progress (see the getSavedBattle() guards
-	// below), so tell the player and bail instead of mutating a battle nothing can
-	// finish setting up.
-	if (_game->getSavedGame()->getSavedBattle())
-	{
-		_game->pushState(new CoopState(COOP_DLG_BATTLE_UNAVAILABLE));
-	}
-}
-
 void DirectConnect::cbxNetworkProtocolChange(Action* action)
 {
 
@@ -306,7 +290,12 @@ void DirectConnect::testJoinWithFields(const std::string& ip, const std::string&
 	joinTCPGame(nullptr);
 }
 
-void DirectConnect::joinTCPGame(Action* action)
+void DirectConnect::joinTCPGame(Action*)
+{
+	join(false);
+}
+
+void DirectConnect::join(bool asked)
 {
 
 	uint16_t hostPort = 0;
@@ -319,6 +308,12 @@ void DirectConnect::joinTCPGame(Action* action)
 	if (!isHostAddress(_ipAddress->getText()))
 	{
 		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
+		return;
+	}
+
+	if (!asked && connectionTCP::holdsOwnCustomBattle())
+	{
+		_game->pushState(new CoopState(COOP_DLG_JOIN_LEAVES_BATTLE));
 		return;
 	}
 
@@ -343,34 +338,6 @@ void DirectConnect::joinTCPGame(Action* action)
 	_game->getCoopMod()->setCoopSession(false);
 
 	_game->getCoopMod()->setPlayerTurn(3);
-
-	bool convert = true;
-
-	if (_game->getSavedGame()->getSavedBattle())
-	{
-
-		// check if already converted units...
-		for (auto unit : *_game->getSavedGame()->getSavedBattle()->getUnits())
-		{
-
-			if ((int)unit->getCoopSeat() == 1)
-			{
-
-				convert = false;
-				break;
-			}
-		}
-	}
-	else
-	{
-
-		convert = false;
-	}
-
-	if (convert == true)
-	{
-		convertUnits();
-	}
 
 	_game->pushState(new CoopState(15));
 
