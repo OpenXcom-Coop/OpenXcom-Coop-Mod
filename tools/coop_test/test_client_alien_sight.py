@@ -16,7 +16,8 @@ cycle followed by closing the client's player-side turn screen. A mismatch with 
 Rows, in order (every row runs after a failure); a cell's name is <row>-<cell>:
   alien_walks_into_view    alien_cycle(SEED_WALK_IN): A walks into V's view during the alien turn; HOLD with the
       client's player-side turn screen left up. pre (A on A_START, vis false on both, client hiddenMovementShown true
-      in every side-0 sample, the walk is IN_PATH, >= 3 path samples), walk (here(client) true in every path sample),
+      in every side-0 sample, the walk is IN_PATH, >= 3 path samples), walk (here(client) true in every path sample
+      after the client applied the walk's sight ev),
       side (the host's side_transition evs of the cycle, read from the delta each one carried: >= 2 of them, V sees A
       on the host at the end of the cycle, and none of them sets A's `visible` false - an alien that stays in view is
       never sent hidden, so no client read can land on a hidden alien whatever the timing),
@@ -26,8 +27,8 @@ Rows, in order (every row runs after a failure); a cell's name is <row>-<cell>:
       list (V's visibleUnits [A] on both).
   alien_walks_out_of_view  alien_cycle(SEED_WALK_OUT): A walks out of V's view. pre (walk is OUT_PATH, no shot / hit /
       death / spot ev, V not out and facing V_TURN_SEE, >= 3 path samples), walk (here(client) false in every path
-      sample), after (vis and here false on both), list (host [], client equal), close (soldier 8 selected:
-      here(client) false; the client keeps soldier 8 at each X-COM side start).
+      sample after the walk's sight ev), after (vis and here false on both), list (host [], client equal), close
+      (soldier 8 selected: here(client) false; the client keeps soldier 8 at each X-COM side start).
   client_turn_loses_alien  client turn intent V -> V_TURN_LOSE. agree (vis and here equal on both and false).
   side_change_clears_flag  tele A to STICKY_TILE keeping its facing; V turn intent STICKY_FACE; A base TU 0 on both;
       V turn intent STICKY_AWAY; END TURN with the host held on its alien-side NextTurnState. pre (vis true on both),
@@ -229,7 +230,8 @@ def fmt(s):
 
 
 class Sampler(threading.Thread):
-    """vis() on the host, then the client, every `period` s."""
+    """vis() on the host, then the client, every `period` s; seq = the last ev the client had applied before its
+    vis()."""
 
     def __init__(self, host, client, period=PERIOD):
         super().__init__(daemon=True)
@@ -240,7 +242,8 @@ class Sampler(threading.Thread):
         while not self.stop_ev.is_set():
             ts = time.time()
             try:
-                self.rows.append({"t": round(ts - self.t0, 2), "h": vis(self.host), "c": vis(self.client)})
+                h, seq = vis(self.host), event_state(self.client).get("lastSeqApplied") or 0
+                self.rows.append({"t": round(ts - self.t0, 2), "h": h, "seq": seq, "c": vis(self.client)})
             except Exception as e:  # recorded, never retried
                 self.rows.append({"t": round(ts - self.t0, 2), "error": short(e, 200)})
             dt = self.period - (time.time() - ts)
@@ -348,6 +351,13 @@ def vh_pair(s, keys=("vis", "here")):
     return tuple(ua(s["h"]).get(k) for k in keys), tuple(ua(s["c"]).get(k) for k in keys)
 
 
+def here_after_sight(rec):
+    """The step that brings A into view or out of it and the sight that follows are two evs. Between them, for a frame, A
+    stands on the path and is shown as before. Returns the sight's seq and here(client) of the path samples after it."""
+    sight = next((q for q, k in rec["hev"] if k == "sight"), None)
+    return sight, [ua(r["c"]).get("here") for r in rec["pathSamples"] if sight is not None and r["seq"] >= sight]
+
+
 def common(host, client, row):
     try:
         assert_hash_clean(host, client, full=True, what=f"client_alien_sight {row}")
@@ -368,8 +378,8 @@ def row_walks_into_view(host, client):
     pre, post = rec["pre"], rec["post"]
     ps = rec["pathSamples"]
     hms = sorted({str(r["c"]["hms"]) for r in rec["rows"] if r["c"]["side"] == 0})  # the client's own side
-    here_c = [ua(r["c"]).get("here") for r in ps]
-    ev(f"alien_walks_into_view: pre {fmt(pre)} | walk {rec['path']} | host samples per path tile "
+    sight, here_c = here_after_sight(rec)
+    ev(f"alien_walks_into_view: pre {fmt(pre)} | walk {rec['path']} | sight ev {sight} | host samples per path tile "
        f"{rec['hostByTile']} | client path samples {len(ps)} here {here_c} | hms c {hms} | evs "
        f"{[k for _, k in rec['hev']]} | client camera.moves {rec['cam']} | sampler errors {rec['errors']} | hold end "
        f"{fmt(post)}")
@@ -379,8 +389,9 @@ def row_walks_into_view(host, client):
          and hms == ["True"] and rec["path"] == IN_PATH and len(ps) >= MIN_PATH_SAMPLES,
          f"A pos h/c {pa.get('pos')}/{pc.get('pos')} vis h/c {pa.get('vis')}/{pc.get('vis')}; hms {hms}; walk "
          f"{rec['path']} (want IN_PATH); path samples {len(ps)} (>= {MIN_PATH_SAMPLES})")
-    cell("alien_walks_into_view-walk", len(ps) >= MIN_PATH_SAMPLES and all(v is True for v in here_c),
-         f"here(client) in {len(ps)} path samples: {here_c} (want all True)")
+    cell("alien_walks_into_view-walk", len(here_c) >= MIN_PATH_SAMPLES and all(v is True for v in here_c),
+         f"here(client) in {len(here_c)} path samples after the sight ev {sight}: {here_c} (want >= {MIN_PATH_SAMPLES}, "
+         f"all True)")
     stv = side_transition_vis(host, rec["seq0"])
     sees_end = ua(post["h"], V_ID).get("sees") or []
     hidden = [q for q, v in stv if v is False]
@@ -417,18 +428,20 @@ def row_walks_out_of_view(host, client):
     rec = alien_cycle(host, client, SEED_WALK_OUT, HOLD)
     pre, post = rec["pre"], rec["post"]
     ps = rec["pathSamples"]
-    here_c = [ua(r["c"]).get("here") for r in ps]
+    sight, here_c = here_after_sight(rec)
     combat = [(q, k) for q, k in rec["hev"] if k in COMBAT_KINDS]
     vh = ua(post["h"], V_ID)
     ev(f"alien_walks_out_of_view: pre {fmt(pre)} | walk {rec['path']} | host samples per path tile "
-       f"{rec['hostByTile']} | client path samples {len(ps)} here {here_c} | evs {[k for _, k in rec['hev']]} | client "
+       f"{rec['hostByTile']} | sight ev {sight} | client path samples {len(ps)} here {here_c} | evs "
+       f"{[k for _, k in rec['hev']]} | client "
        f"camera.moves {rec['cam']} | sampler errors {rec['errors']} | hold end {fmt(post)}")
     cell("alien_walks_out_of_view-pre", rec["path"] == OUT_PATH and not combat and vh.get("out") is False
          and vh.get("dir") == V_TURN_SEE and len(ps) >= MIN_PATH_SAMPLES,
          f"walk {rec['path']} (want OUT_PATH); combat evs {combat}; V out {vh.get('out')} dir {vh.get('dir')} (want "
          f"{V_TURN_SEE}); path samples {len(ps)} (>= {MIN_PATH_SAMPLES})")
-    cell("alien_walks_out_of_view-walk", len(ps) >= MIN_PATH_SAMPLES and all(v is False for v in here_c),
-         f"here(client) in {len(ps)} path samples: {here_c} (want all False)")
+    cell("alien_walks_out_of_view-walk", len(here_c) >= MIN_PATH_SAMPLES and all(v is False for v in here_c),
+         f"here(client) in {len(here_c)} path samples after the sight ev {sight}: {here_c} (want >= "
+         f"{MIN_PATH_SAMPLES}, all False)")
     hv, cv = vh_pair(post)
     cell("alien_walks_out_of_view-after", hv == (False, False) and cv == (False, False),
          f"end of HOLD vis/here host {hv} client {cv} (want False)")

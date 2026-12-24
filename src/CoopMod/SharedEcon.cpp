@@ -5327,9 +5327,6 @@ void dayTickApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 				fac->setBuildTime(jf.get("days", fac->getBuildTime()).asInt());
 }
 
-// soldier_fx payload: { soldiers: [soldierFxRecord] }. host-origin after the host's day / month
-// soldier loops - the replica adopts the host's training and recovery results (it never rolls its own: time1Day is
-// frozen and time1MonthCoop's psi block is gated on a SHARED replica). Replica only; no RNG, no training call.
 // Replica: the month whose report its player has not closed yet, -1 = none.
 int openMonthReport(Game* game)
 {
@@ -5344,6 +5341,9 @@ int openMonthReport(Game* game)
 	return -1;
 }
 
+// soldier_fx payload: { soldiers: [soldierFxRecord] }. host-origin after the host's day / month
+// soldier loops - the replica adopts the host's training and recovery results (it never rolls its own: time1Day is
+// frozen and time1MonthCoop's psi block is gated on a SHARED replica). Replica only; no RNG, no training call.
 void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's own loops wrote these values
