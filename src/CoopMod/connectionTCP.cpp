@@ -112,6 +112,7 @@
 #include "../Savegame/Craft.h"
 #include "../Savegame/CraftWeapon.h"
 
+#include "../Menu/NewBattleState.h"
 #include "../Menu/NewGameState.h"
 #include "../Menu/LoadGameState.h"
 #include "../Basescape/BasescapeState.h"
@@ -827,6 +828,7 @@ void CoopSession::resetSession()
 	lobbyMode = 0;
 	clientInLobby = false;
 	sessionLocked = false;
+	joinsOverOwnBattle = false;
 	lobbyClosed = true;
 	resumeAck = false;
 	resumeBattlePending = false;
@@ -9266,6 +9268,46 @@ static void coopTestBattleSaveHold()
 	g_coopSaveHoldDone = true;
 	Log(LOG_INFO) << "[coop-test] battle_save_hold: goes on after " << (SDL_GetTicks() - start) << " ms, connection "
 		<< (g_coopSaveHoldLinkEnded ? "ended" : "still up");
+}
+
+// TEST-ONLY (the connection_end_hold command, TestServer.cpp): both players leave at the same moment. This machine's game
+// thread stops once, until the connection to the partner has ended (or timeoutMs have passed): "click" = in the frame that
+// handles the player's next click, behind the network step, so the click finds a loss that no network step has seen;
+// "teardown" = at the start of the next disconnectTCP(), so the loss comes behind what its caller has read.
+static std::string g_coopEndHoldAt; // empty = not armed
+static Uint32 g_coopEndHoldTimeoutMs = 0;
+static bool g_coopEndHoldDone = false;
+static bool g_coopEndHoldLinkEnded = false;
+
+void coopTestConnectionEndHoldArm(const std::string& at, Uint32 timeoutMs)
+{
+	g_coopEndHoldAt = at;
+	g_coopEndHoldTimeoutMs = timeoutMs;
+	g_coopEndHoldDone = g_coopEndHoldLinkEnded = false;
+}
+
+void coopTestConnectionEndHoldInfo(Json::Value& out)
+{
+	out["armed"] = !g_coopEndHoldAt.empty();
+	out["held"] = g_coopEndHoldDone;
+	out["linkEnded"] = g_coopEndHoldLinkEnded;
+}
+
+static void coopTestConnectionEndHold(const char* at)
+{
+	SDL_Event e;
+	if (g_coopEndHoldAt != at
+		|| (g_coopEndHoldAt == "click" && SDL_PeepEvents(&e, 1, SDL_PEEKEVENT, SDL_EVENTMASK(SDL_MOUSEBUTTONUP)) < 1))
+		return;
+	g_coopEndHoldAt.clear();
+	Log(LOG_INFO) << "[coop-test] connection_end_hold: held at " << at;
+	const Uint32 start = SDL_GetTicks();
+	while (connectionTCP::getCoopStatic() && SDL_GetTicks() - start < g_coopEndHoldTimeoutMs)
+		SDL_Delay(1);
+	g_coopEndHoldLinkEnded = !connectionTCP::getCoopStatic();
+	g_coopEndHoldDone = true;
+	Log(LOG_INFO) << "[coop-test] connection_end_hold: goes on after " << (SDL_GetTicks() - start) << " ms, connection "
+		<< (g_coopEndHoldLinkEnded ? "ended" : "still up");
 }
 
 // ----- a converted unit's
@@ -36591,6 +36633,38 @@ bool connectionTCP::inCoopCampaignContext() const
 		&& _game->getSavedGame()->isCoopSave();
 }
 
+bool connectionTCP::holdsOwnCustomBattle()
+{
+	return coopBattleLive(_staticGame)
+		&& _staticGame->getSavedGame()->getMonthsPassed() == -1
+		&& coopBattleAuthority().phase == CoopBattlePhase::Idle;
+}
+
+/// Another game has let this player in: the custom battle of its own that was loaded here ends (the player was asked before
+/// the join). The player stands on the screens of a player who joins from NEW BATTLE, with a new world for the lobby.
+static void coopLeaveOwnCustomBattle(Game* game)
+{
+	connectionTCP::session.joinsOverOwnBattle = false;
+	if (!connectionTCP::holdsOwnCustomBattle())
+	{
+		return;
+	}
+	Log(LOG_INFO) << "[coop] joined another game: the custom battle that was loaded here ends";
+	FeedbackLift lift(game, nullptr);
+	SavedBattleGame* battle = game->getSavedGame()->getSavedBattle();
+	if (battle->getAmbientSound() != Mod::NO_SOUND)
+	{
+		game->getMod()->getSoundByDepth(0, battle->getAmbientSound())->stopLoop();
+	}
+	game->resetTouchButtonFlags();
+	connectionTCP::session.finishCustomBattleResume();
+	Screen::updateScale(Options::geoscapeScale, Options::baseXGeoscape, Options::baseYGeoscape, true);
+	game->getScreen()->resetDisplay(false);
+	game->setState(new MainMenuState); // under the other windows: its init(), which ends the session, runs when the player is back there
+	game->pushState(new NewBattleState); // its new world replaces the battle's
+	game->pushState(new ServerList);
+}
+
 namespace {
 // Thrown by the streamer's ack-wait loops when the connection is
 // torn down mid-transfer, so the streamer abandons the stream instead of
@@ -39376,7 +39450,7 @@ void connectionTCP::updateCoopTask()
 		_game->pushState(new CoopState(16));
 	}
 
-
+	coopTestConnectionEndHold("click"); // TEST-ONLY, inert unless armed
 }
 
 std::vector<std::string> splitVector(std::string s, std::string delimiter)
@@ -39635,6 +39709,7 @@ unsigned begin()
 	if (++s_last == 0)
 		++s_last;
 	s_current = s_last;
+	connectionTCP::session.joinsOverOwnBattle = connectionTCP::holdsOwnCustomBattle();
 	return s_last;
 }
 
@@ -43121,6 +43196,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				}
 			}
 		}
+		else if (_game->getSavedGame() && !sendFileClient && !_game->getCoopMod()->getCoopCampaign())
+		{
+			// a custom battle that has not started has no world to give, and nothing of it starts a campaign
+			Log(LOG_WARNING) << "[coop] the second player asked for the world of a custom battle that has not started";
+		}
 		else if (_game->getSavedGame() && !sendFileClient)
 		{
 
@@ -44290,6 +44370,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// "Connecting..." window when the client later leaves the lobby.
 		closeConnectingDialog();
 
+		coopLeaveOwnCustomBattle(_game);
+
 		// Every successful join confirms itself with the "You have joined
 		// <host>'s game" popup, on top of whatever the join leads to (lobby or
 		// load-wait). It used to be suppressed entirely for campaign lobbies.
@@ -44381,6 +44463,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// joined: retire "Connecting..." before the popup covers it (the
 		// flag above only fires while the dialog is still the top state)
 		closeConnectingDialog();
+
+		coopLeaveOwnCustomBattle(_game);
+		// This host has no world to give before its battle starts. An id left from a battle that was hosted here made the join
+		// popup's OK ask for one.
+		connectionTCP::saveID = 0;
 
 		_game->pushState(new Profile);
 
@@ -46724,6 +46811,11 @@ void connectionTCP::setConnected(int state)
 // disconnect the connection
 void connectionTCP::disconnectTCP(bool isMain)
 {
+		coopTestConnectionEndHold("teardown"); // TEST-ONLY, inert unless armed
+		// The connection has ended and this player stays: the other player left, and a host waits for it. Never when this
+		// player leaves (isMain): a connection that ends in the same moment must not put the waiting window over the way out.
+		const auto partnerLost = [isMain]() { return !isMain && onConnect == -2; };
+
 		// A finished custom battle has already left the tactical world, so
 		// coopBattleLive() is false while its DebriefingState is still open.
 		// Remember that exact state before teardown resets the session: a client
@@ -46762,11 +46854,11 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// coop: the alien host of a gm3 PvP campaign whose X-COM player dropped (the session goes on) keeps the campaign's role - read here,
 		// before the resets below. A host's own leave (isMain) and every other teardown reset it, so a single-player game after the session
 		// never inherits the alien role.
-		const bool coopPvpAlienHost = !isMain && onConnect == -2 && session.role == CoopRole::Host && connectionTCP::_coopCampaign
+		const bool coopPvpAlienHost = partnerLost() && session.role == CoopRole::Host && connectionTCP::_coopCampaign
 			&& connectionTCP::_coopGamemode == 3;
 		// coop: the X-COM host of a gm2 PvP campaign whose alien player dropped keeps the campaign's mode too, so the rejoined alien player
 		// gets its alien side back (the world service and the lobby status carry the mode).
-		const bool coopPvpXcomHost = !isMain && onConnect == -2 && session.role == CoopRole::Host && connectionTCP::_coopCampaign
+		const bool coopPvpXcomHost = partnerLost() && session.role == CoopRole::Host && connectionTCP::_coopCampaign
 			&& connectionTCP::_coopGamemode == 2;
 		// A campaign host keeps its world through a peer drop too, and the game
 		// mode is part of that world: PvP is stored as a Separate campaign, so a
@@ -46777,7 +46869,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			&& keptWorld && keptWorld->isCoopSave()
 			&& keptWorld->getMonthsPassed() != -1;
 		// The host of a custom battle goes back to the lobby and waits for the next player, with the sides it picked there.
-		const bool hostKeepsLobby = !isMain && onConnect == -2 && session.role == CoopRole::Host && session.lobbyMode == 0
+		const bool hostKeepsLobby = partnerLost() && session.role == CoopRole::Host && session.lobbyMode == 0
 			&& !customBattleDebriefing;
 		if (!coopBattleLive(_game) && !coopPvpAlienHost && !coopPvpXcomHost && !hostKeepsCampaign && !hostKeepsLobby) // coop: a PvP campaign host keeps its mode
 		{
@@ -46820,7 +46912,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// coop: a rejoiner lost during its in-memory rejoin handshake (phase Handshake, opened by offerRejoinBattle() over a partner-drop
 		// pause) keeps the pause as a refused or mismatched rejoin does: the spare below, then the phase back to Active - not the full reset,
 		// which would leave the paused battle with no authority and refuse every later rejoin. Read here, before clearNetworkSessionQueues().
-		const bool rejoinLost = teardownAsHost && onConnect == -2 && CoopHandshake::coopHostRejoinPending();
+		const bool rejoinLost = teardownAsHost && partnerLost() && CoopHandshake::coopHostRejoinPending();
 
 		// A mid-`Active`-battle peer leave keeps the co-op battle authority
 		// ALIVE instead of tearing it down to Idle - the host survives, a
@@ -46831,7 +46923,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// ended) keeps the unconditional authority reset.
 		const bool spareAuthorityOnPeerAbsent =
 			teardownAsHost
-			&& onConnect == -2
+			&& partnerLost()
 			&& coopBattleLive(_game)
 			&& !campaignEnded()
 			&& (coopBattleAuthority().phase == CoopBattlePhase::Active || rejoinLost);
@@ -46843,7 +46935,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// coop: or the UDP monitor thread recorded the start before its own reset
 		// (handleUdpRemotePeerLost()); read and cleared in every call, so a record never outlives one teardown.
 		const bool startLostUdp = CoopHandshake::consumeFreshStartLostUdp();
-		const bool startLost = teardownAsHost && onConnect == -2
+		const bool startLost = teardownAsHost && partnerLost()
 			&& (CoopHandshake::coopHostFreshStartPending() || startLostUdp) && CoopHandshake::coopFailedStartInScope(_game);
 
 		// A DELIBERATE client leave (isMain - the
@@ -46879,7 +46971,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
 
 		CoopJoin::end();
-	    OpenXcom::disconnectRendezvousUdp();
+	    OpenXcom::disconnectRendezvousUdp(isMain);
 
 		// A client's battle_leave can already
 		// be sitting in g_rxQ the instant this HOST-side reactive teardown
@@ -46937,7 +47029,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// coop: the partner dropped from the host - every geoscape
 		// popup holding one of the objects deleteAllCoopBases() deletes below closes first, as its CANCEL does, so none reads or writes
 		// them after RESUME. Other teardowns leave for the main menu or pop their own states.
-		if (teardownAsHost && onConnect == -2)
+		if (teardownAsHost && partnerLost())
 			coopCloseMirrorHoldersAtDrop(_game);
 		deleteAllCoopBases();
 
@@ -46989,9 +47081,9 @@ void connectionTCP::disconnectTCP(bool isMain)
 			_game->setState(new GoToMainMenuState(false));
 		}
 
-		const bool h61HostDrop = teardownAsHost && onConnect == -2; // coop: read before the host arm sets onConnect = 1
+		const bool h61HostDrop = teardownAsHost && partnerLost(); // coop: read before the host arm sets onConnect = 1
 		// host
-		if (teardownAsHost && onConnect == -2)
+		if (teardownAsHost && partnerLost())
 		{
 
 			onConnect = 1;

@@ -57,6 +57,7 @@ protected:
 	Uint8 _serverComboColor, _serverComboDisabledColor;
 	OptionsOrigin _origin;
 	std::vector<ServerInfo> _servers;
+	int _askedRow = 0; // the row whose join asked whether the player's own battle may go
 	// selected
 	std::string selectedNetworkProtocol = "NETWORK: ANY";
 	std::string selectedRegion = "ANY REGION";
@@ -115,8 +116,11 @@ protected:
 	void lstServerMouseOut(Action *action);
 	/// Handler for clicking the Server list.
 	virtual void lstServerPress(Action *action);
-	/// Joins the server in row `sel` of the server list (a left click on it).
-	void joinServer(int sel);
+	/// Joins the server in row `sel` of the server list (a left click on it). Over a custom battle of its own the player
+	/// is asked first, unless `asked`.
+	void joinServer(int sel, bool asked = false);
+	/// The player said yes: goes on with the join that asked.
+	void joinAfterQuestion() { joinServer(_askedRow, true); }
 	/// Handler for clicking the Name arrow.
 	void sortNameClick(Action *action);
 	/// Handler for clicking the Date arrow.

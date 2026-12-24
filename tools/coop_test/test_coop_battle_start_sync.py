@@ -186,7 +186,8 @@ def separate_landing(host, client, lander):
             if "CoopState" in t:
                 gc.cmd({"cmd": "coop_dialog_back"})
             elif "GeoscapeState" not in t:
-                gc.cmd({"cmd": "dismiss_popup"})
+                # The prompt can appear between the two looks above: keep it.
+                gc.cmd({"cmd": "dismiss_popup", "keep": ["ConfirmLandingState"]})
         host.cmd({"cmd": "geo_set_speed", "idx": 2})
         return None
 

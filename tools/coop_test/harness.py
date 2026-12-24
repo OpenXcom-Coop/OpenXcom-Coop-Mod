@@ -477,6 +477,12 @@ class GameClient:
         if not env.get("OXC_HARNESS_WINDOWED"):
             env["SDL_VIDEODRIVER"] = "dummy"
             env["SDL_AUDIODRIVER"] = "dummy"
+        if env.get("OXC_HARNESS_SOUND_FILE"):
+            # What the game plays goes into audio.raw in its user folder (16 bit stereo), at about the speed of real
+            # playing. The game holds the file until it ends.
+            env["SDL_AUDIODRIVER"] = "disk"
+            env["SDL_DISKAUDIOFILE"] = os.path.join(self.user_dir, "audio.raw")
+            env["SDL_DISKAUDIODELAY"] = "40"
         # Kept for the opt-in windowed path: harmless under the dummy driver,
         # and it is what a windowed run wants.
         env["SDL_VIDEO_WINDOW_POS"] = "0,40" if "host" in self.name else "660,40"

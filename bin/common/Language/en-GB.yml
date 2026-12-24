@@ -344,6 +344,8 @@ en-GB:
   STR_COOP_DISCONNECT: "Disconnect"
   # coop: the second player presses Escape while it waits for the host to resume the game: YES or NO.
   STR_COOP_DISCONNECT_QUESTION: "Disconnect from the host?"
+  # coop: a player with a custom battle of its own joins another player's game: YES or NO.
+  STR_COOP_JOIN_LEAVES_BATTLE: "Leave your battle and join?\nUnsaved progress will be lost."
   # coop: the second player's hold when the host could not repair the battle after a desync (with a Disconnect button).
   STR_COOP_REPAIR_FAILED_HOLD: "The battle could not be repaired.{NEWLINE}The host must save and quit or abandon it."
   STR_OPENXCOM: "OpenXcom"
