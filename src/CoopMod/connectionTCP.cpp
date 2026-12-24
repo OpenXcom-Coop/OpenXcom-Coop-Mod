@@ -9314,7 +9314,8 @@ static void coopTestBattleSaveHold()
 // thread stops once, until the connection to the partner has ended (or timeoutMs have passed): "click" = in the frame that
 // handles the player's next click, behind the network step, so the click finds a loss that no network step has seen;
 // "teardown" = at the start of the next disconnectTCP(), so the loss comes behind what its caller has read.
-// "leave" (host) = while the other player's battle_leave waits for the game thread, so the loss comes before it is handled.
+// "leave" (host) = from now until the other player's battle_leave waits for the game thread and the connection has ended, so the loss
+// always comes before it is handled.
 // "thread" stops the TCP host's network thread instead: it has read the end of the connection and does not say so before
 // this player has ended the session itself.
 // "read" makes the TCP host's network thread late, as on a busy computer: from now on, whenever something from the other player waits to be
@@ -9363,10 +9364,14 @@ static void coopTestConnectionEndHoldLeave()
 {
 	if (g_coopEndHoldAt != "leave")
 		return;
+	const Uint32 start = SDL_GetTicks();
+	for (bool waits = false; !waits && SDL_GetTicks() - start < g_coopEndHoldTimeoutMs; SDL_Delay(1))
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
-		if (std::none_of(g_rxHold.begin(), g_rxHold.end(), isLeave))
-			return;
+		std::string message;
+		while (g_rxQ.pop(message))
+			g_rxHold.emplace_back(std::move(message));
+		waits = std::any_of(g_rxHold.begin(), g_rxHold.end(), isLeave);
 	}
 	coopTestConnectionEndHold("leave");
 }
