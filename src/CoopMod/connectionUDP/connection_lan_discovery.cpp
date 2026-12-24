@@ -34,7 +34,6 @@ namespace
     std::atomic<bool> g_lanStop(false);
     std::thread g_lanThread;
     std::mutex g_lanThreadMutex; // g_lanThread is started and ended by the game's thread and by the one that has the room
-    bool g_lanEnded = false;     // the game ends, under g_lanThreadMutex
 
     std::string compactJson(const Json::Value& v)
     {
@@ -243,7 +242,7 @@ void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::fu
 {
     // Whoever cancels stops the thread after that, under this lock: a room that opens late cannot start it again.
     std::lock_guard<std::mutex> threadLock(g_lanThreadMutex);
-    if (g_lanEnded || cancelled())
+    if (cancelled())
         return;
 
     {
@@ -279,15 +278,6 @@ void stopLanDiscoveryHost()
     g_lanStop.store(true);
     if (g_lanThread.joinable())
         g_lanThread.join();
-}
-
-void endLanDiscoveryHost()
-{
-    {
-        std::lock_guard<std::mutex> lock(g_lanThreadMutex);
-        g_lanEnded = true;
-    }
-    stopLanDiscoveryHost();
 }
 
 void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,

@@ -66,6 +66,7 @@ campaign each run.
 - `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
+- `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
   (NEW BATTLE > COOP > lobby > BATTLE SETTINGS > OK) must run the coop turn-init
@@ -548,7 +549,9 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 - A lost matchmaking server: `rendezvous_stub.py` has `drop_host` (the server and a waiting host lose each other),
   `down` and `up`, and `room_service_stub.py` has `down`, `up` and `forget_rooms`. `host_offline_limit` (`ms`) shortens
   the minute that a waiting host goes on without its server, and 0 puts it back. `hold_opened_room` (`ms`) holds the next
-  room that the room service opens until the host cancels, by DISCONNECT or by closing the game.
+  room that the room service opens until the host cancels, by DISCONNECT or by closing the game. `hold_arrived_player`
+  (`ms`) does the same with the next player who gets through to the host, or on a client with its own next join: the
+  connection between the two games then starts just too late.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
   join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,

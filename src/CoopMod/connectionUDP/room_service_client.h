@@ -54,6 +54,8 @@ uint32_t hostOfflineMs();
 void setHostOfflineMsForTest(uint32_t ms); ///< 0 = the real value again
 /// The game goes on with the next room that the service opens only once that operation is cancelled, or after `ms`.
 void holdOpenedRoomForTest(uint32_t ms);
+/// The same for the next player who arrives, on a host, and for this player's own next arrival, on a client.
+void holdArrivedPlayerForTest(uint32_t ms);
 
 }
 
