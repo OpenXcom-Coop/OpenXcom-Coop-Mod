@@ -969,18 +969,10 @@ void handleUdpRemotePeerLost()
     // (see sparePeerAbsentUdp above). stopUdpPeer()'s
     // later clear keeps the authority too while udpPausedBattleHeld().
     // The UDP twin of disconnectTCP()'s battle_leave peek. A
-    // battle_leave still queued in g_rxQ (mutex-guarded) would be wiped by the
+    // battle_leave still queued (mutex-guarded) would be wiped by the
     // clear below before onTCPMessage() saw it: read it on the way past.
     if (sparePeerAbsentUdp)
-    {
-        std::string queuedMsg;
-        while (g_rxQ.pop(queuedMsg))
-        {
-            Json::Value queuedObj;
-            if (coopReadObject(queuedMsg, queuedObj) && queuedObj["state"] == "battle_leave")
-                coopBattleAuthority().peerLeftByChoice = true;
-        }
-    }
+        readWaitingLeave();
     // coop: record a fresh co-op battle start in flight before the clear below resets
     // it, so the main thread's disconnectTCP() still unwinds it as a failed start (the TCP path reads it before its reset).
     if (connectionTCP::getServerOwner() && onConnect != -1)

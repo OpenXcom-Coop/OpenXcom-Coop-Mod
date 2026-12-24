@@ -228,6 +228,15 @@ void clearNetworkSessionQueues(bool resetAuthority = true);
 // thread reads every frame without a lock, and the main thread's own teardown
 // (disconnectTCP, from the "Server connection lost" dialog) resets it.
 void clearNetworkTransportQueues();
+// The second player's last message before it ends the connection is battle_leave (tellHostOfLeave). What the host has not read by the end can
+// be lost with the connection, so the host's network thread answers it at once, and the player's game waits a moment for that answer.
+// Network thread of a host: hands a message to the game thread, and answers a leave.
+bool queueReceived(std::string&& message);
+// Network thread of a client: true for the answer. It is not for the game thread.
+bool isLeaveAnswer(const std::string& message);
+// The connection to the second player has ended: reads its leave out of the messages that wait for the game thread, and drops the others in
+// g_rxQ. Call it before the queues are cleared.
+void readWaitingLeave();
 
 class Game;
 class Ufo;
@@ -977,6 +986,8 @@ class connectionTCP
 	int isConnected();
 	void setConnected(int state);
 	void disconnectTCP(bool isMain = false);
+	// The second player leaves a running battle on purpose: the host's waiting window says so. Before the connection ends.
+	void tellHostOfLeave();
 	ChatMenu* getChatMenu();
 	void setChatMenu(ChatMenu* menu);
 

@@ -321,10 +321,10 @@ bool startUdpPeer(const std::string& remoteHost,
 	// already reads before calling connectionTCP::onTCPMessage(...).
 	cfg.pushRx = [](std::string&& msg) -> bool
 	{
-		if (handleUdpInternalPingPong(msg))
+		if (handleUdpInternalPingPong(msg) || isLeaveAnswer(msg))
 			return true;
 
-		return g_rxQ.push(std::move(msg));
+		return queueReceived(std::move(msg));
 	};
 
 	cfg.log = [](const std::string& s)

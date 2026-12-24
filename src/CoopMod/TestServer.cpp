@@ -1428,7 +1428,10 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 
 	// coop (TEST-ONLY hook, either machine): {"at": "click" | "teardown", "timeoutMs": 15000} - this machine's game thread
 	// stops once until the connection to the partner has ended: in the frame that handles the next click, behind the network
-	// step, or at the start of the next disconnectTCP(). Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	// step, or at the start of the next disconnectTCP(). "leave" (host): from now until the other player's battle_leave
+	// waits for the game thread and the connection has ended. "thread" (TCP host): its network thread has read the end of the
+	// connection and stops before it says so, until this machine has left the session ("linkEnded"). "read" (TCP host): its network thread
+	// stops for timeoutMs whenever something waits to be read, until 0. Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
 	if (cmd == "connection_end_hold")
 	{
 		if (req.isMember("at"))
@@ -16029,14 +16032,19 @@ struct PureDerived : public PureBase { void pure() override {} };
 
 volatile int g_errorSink = 0;
 
-std::string errorHandledMemory()
+void errorTypeCheck()
 {
 	// the type check of an object whose memory is gone: the C++ runtime catches the memory error itself and throws
 	void* gone[4] = { (void*)0x10010, nullptr, nullptr, nullptr };
+	ErrorDerived* d = dynamic_cast<ErrorDerived*>(reinterpret_cast<ErrorBase*>(gone));
+	g_errorSink = d ? 1 : 0;
+}
+
+std::string errorHandledMemory()
+{
 	try
 	{
-		ErrorDerived* d = dynamic_cast<ErrorDerived*>(reinterpret_cast<ErrorBase*>(gone));
-		g_errorSink = d ? 1 : 0;
+		errorTypeCheck();
 	}
 	catch (const std::exception& e)
 	{
@@ -16052,6 +16060,21 @@ void errorMemory()
 }
 
 void (*volatile g_errorCall)() = errorMemory; // a call the compiler cannot see into: it may throw
+
+bool errorCaught()
+{
+#ifdef _MSC_VER
+	__try
+	{
+		g_errorCall();
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return true;
+	}
+#endif
+	return false;
+}
 
 void errorMemoryNoexcept() noexcept
 {
@@ -16180,14 +16203,38 @@ bool TestServer::executeLoading(const std::string& cmd, const Json::Value& req, 
 	return true;
 }
 
+// raise_error {kind: step | step_memory}
+static Uint32 g_errorStepUntil = 0; // 0 = not armed
+static bool g_errorStepMemory = false;
+static int g_errorStepCount = 0;
+
+void coopTestStepError()
+{
+	if (g_errorStepUntil == 0)
+		return;
+	if (SDL_GetTicks() >= g_errorStepUntil)
+	{
+		g_errorStepUntil = 0;
+		return;
+	}
+	++g_errorStepCount;
+	if (g_errorStepMemory)
+		errorTypeCheck();
+	throw std::runtime_error("raise_error step");
+}
+
 /**
  * TEST-ONLY raise_error {kind}: a real error of the named kind in this process (Windows builds).
  * handled: a memory error that the C++ runtime catches and turns into an ordinary C++ error, which is caught here: the
- * game runs on and "text" answers that error's text. Every other kind ends the game and has no answer: memory (on the
+ * game runs on and "text" answers that error's text. caught: the memory error of memory_noexcept, caught as it is; the
+ * game runs on. Every other kind ends the game and has no answer: memory (on the
  * main thread), memory_noexcept (below a function that may not throw), memory_terminate (the C++ runtime ends the game
  * while the memory error is still being handled), memory_thread and cpp_thread (on a thread of
  * their own), memory_twice (on two threads at the same moment), cpp (a C++ error that nobody catches on the main thread), divide (a whole number divided by zero), abort,
  * pure_call, heap (damaged heap memory), stack (no stack left).
+ * step and step_memory {ms}: an error that comes back in every frame. Each network step of the main loop fails for ms
+ * milliseconds, with a C++ error or with the memory error of "handled". The game runs on. "count" answers how often the
+ * step failed since the last such command (kind step_count only asks).
  */
 bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -16199,6 +16246,19 @@ bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, J
 	{
 		resp["text"] = errorHandledMemory();
 		resp["ok"] = !resp["text"].asString().empty();
+	}
+	else if (kind == "caught")
+		resp["ok"] = errorCaught();
+	else if (kind == "step" || kind == "step_memory" || kind == "step_count")
+	{
+		resp["count"] = g_errorStepCount;
+		if (kind != "step_count")
+		{
+			g_errorStepMemory = kind == "step_memory";
+			g_errorStepUntil = SDL_GetTicks() + req.get("ms", 1000u).asUInt();
+			g_errorStepCount = 0;
+		}
+		resp["ok"] = true;
 	}
 	else if (kind == "memory")
 		errorMemory();
