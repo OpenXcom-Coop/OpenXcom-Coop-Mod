@@ -713,9 +713,14 @@ void CoopSession::campaignStarted()
 
 void CoopSession::sessionLive()
 {
-	// waiting dialogs released; play begins/resumes. No boolean of its own -
-	// the surrounding flow already set lobbyClosed/campaignBegun; this is the
-	// lifecycle marker in the log.
+	// waiting dialogs released; play begins/resumes. The surrounding flow
+	// already set lobbyClosed/campaignBegun; this is the lifecycle marker in the log.
+	// A running campaign is locked again here: a UDP partner who left took the lock
+	// along, because the room for its return closes once the session is locked.
+	if (connectionTCP::_coopCampaign)
+	{
+		sessionLocked = true;
+	}
 	Log(LOG_INFO) << "[coop-session] sessionLive";
 }
 
