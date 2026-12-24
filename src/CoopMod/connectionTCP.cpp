@@ -42164,16 +42164,13 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			"delete_base", "place_facility", "dismantle_facility",
 			"purchase", "purchase_completed", "purchase_failed",
 			"transfer", "transfer_completed", "transfer_failed", "guest_census",
-			"research", "graph_requests", "update_graphs",
+			"research",
 			"sendProgressSaveRequest", "SEND_FILE_HOST_TRUE_SAVE_PROGRESS",
 			"SEND_FILE_HOST_SAVE_PROGRESS",
 			"sendCraft", "craftSoldiers", "changeHost", "changeHost3", "changeHost4",
 			"giftSoldier" // a campaign's gift is the host's soldier_gift command
 		};
-		// SHARED keeps the graph refresh.
-		const bool sharedGraphPacket = isSharedCampaign()
-			&& (stateString == "graph_requests" || stateString == "update_graphs");
-		if (!bootstrapProgressPacket && !sharedGraphPacket
+		if (!bootstrapProgressPacket
 			&& legacyWorldPackets.find(stateString) != legacyWorldPackets.end())
 			return;
 	}
@@ -43778,187 +43775,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		{
 
 			_deleteCoopFacility.append(obj);
-
-		}
-
-	}
-
-	if (stateString == "update_graphs")
-	{
-
-		if (_game->getSavedGame() && getServerOwner() == false)
-		{
-			// income
-			// countries
-			const Json::Value& countries = obj["countries"];
-
-			for (const Json::Value& c : countries)
-			{
-
-				const std::string type = c["type"].asString();
-				const Json::Value& fundingJson = c["funding"];
-				const Json::Value& activityXcomJson = c["activityXcom"];
-				const Json::Value& activityAlienJson = c["activityAlien"];
-
-				Country* local = nullptr;
-				for (auto* country : *_game->getSavedGame()->getCountries())
-				{
-					if (country->getRules()->getType() == type)
-					{
-						local = country;
-						break;
-					}
-				}
-				if (!local)
-					continue;
-
-				// funding
-				auto& fundingVec = local->getFunding();
-				fundingVec.clear();
-				fundingVec.reserve(fundingJson.size());
-
-				for (const Json::Value& v : fundingJson)
-					fundingVec.push_back(v.asInt());
-
-				// activityXcom
-				auto& activityXcomVec = local->getActivityXcom();
-				activityXcomVec.clear();
-				activityXcomVec.reserve(activityXcomJson.size());
-
-				for (const Json::Value& v : activityXcomJson)
-					activityXcomVec.push_back(v.asInt());
-
-				// activityAlien
-				auto& activityAlienVec = local->getActivityAlien();
-				activityAlienVec.clear();
-				activityAlienVec.reserve(activityAlienJson.size());
-
-				for (const Json::Value& v : activityAlienJson)
-					activityAlienVec.push_back(v.asInt());
-			}
-
-			// regions
-			const Json::Value& regions = obj["regions"];
-
-			for (const Json::Value& r : regions)
-			{
-
-				const std::string type = r["type"].asString();
-				const Json::Value& activityXcomJson = r["activityXcom"];
-				const Json::Value& activityAlienJson = r["activityAlien"];
-
-				Region* local = nullptr;
-				for (auto* region : *_game->getSavedGame()->getRegions())
-				{
-					if (region->getRules()->getType() == type)
-					{
-						local = region;
-						break;
-					}
-				}
-				if (!local)
-					continue;
-
-				// activityXcom
-				auto& activityXcomVec = local->getActivityXcom();
-				activityXcomVec.clear();
-				activityXcomVec.reserve(activityXcomJson.size());
-
-				for (const Json::Value& v : activityXcomJson)
-					activityXcomVec.push_back(v.asInt());
-
-				// activityAlien
-				auto& activityAlienVec = local->getActivityAlien();
-				activityAlienVec.clear();
-				activityAlienVec.reserve(activityAlienJson.size());
-
-				for (const Json::Value& v : activityAlienJson)
-					activityAlienVec.push_back(v.asInt());
-			}
-		}
-
-	}
-
-	if (stateString == "graph_requests")
-	{
-
-		if (_game->getSavedGame() && playerInsideCoopBase == false && getServerOwner() == true)
-		{
-
-			Json::Value root;
-
-			root["state"] = "update_graphs";
-
-			// countries
-			Json::Value countries(Json::arrayValue);
-
-			for (auto* country : *_game->getSavedGame()->getCountries())
-			{
-
-				Json::Value c;
-
-				c["type"] = country->getRules()->getType();
-
-				Json::Value funding(Json::arrayValue);
-
-				for (int f : country->getFunding())
-					funding.append(f);
-
-				c["funding"] = funding;
-
-				// activityXcom
-				Json::Value activityXcom(Json::arrayValue);
-
-				for (int x : country->getActivityXcom())
-					activityXcom.append(x);
-
-				c["activityXcom"] = activityXcom;
-
-				// activityAlien
-				Json::Value activityAlien(Json::arrayValue);
-
-				for (int a : country->getActivityAlien())
-					activityAlien.append(a);
-
-				c["activityAlien"] = activityAlien;
-
-				countries.append(c);
-			}
-
-			root["countries"] = countries;
-
-			// regions
-			Json::Value regions(Json::arrayValue);
-
-			for (auto* region : *_game->getSavedGame()->getRegions())
-			{
-
-				Json::Value r;
-
-				r["type"] = region->getRules()->getType();
-
-				// activityXcom
-				Json::Value activityXcom(Json::arrayValue);
-
-				for (int x : region->getActivityXcom())
-					activityXcom.append(x);
-
-				r["activityXcom"] = activityXcom;
-
-				// activityAlien
-				Json::Value activityAlien(Json::arrayValue);
-
-				for (int a : region->getActivityAlien())
-					activityAlien.append(a);
-
-				r["activityAlien"] = activityAlien;
-
-				regions.append(r);
-			}
-
-			root["regions"] = regions;
-
-			sendTCPPacketData(root.toStyledString());
 
 		}
 

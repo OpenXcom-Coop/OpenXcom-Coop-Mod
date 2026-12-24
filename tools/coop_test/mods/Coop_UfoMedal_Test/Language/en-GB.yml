@@ -3,3 +3,5 @@ en-GB:
   STR_COOP_UFO_MEDAL_TEST_DESC: "Test-only commendation: awarded for shooting down UFOs."
   STR_COOP_MISSION_MEDAL_TEST: "Coop Mission Medal Test"
   STR_COOP_MISSION_MEDAL_TEST_DESC: "Test-only commendation: awarded on a soldier's first mission."
+  STR_COOP_UFO_DAMAGE_MEDAL_TEST: "Coop UFO Damage Medal Test"
+  STR_COOP_UFO_DAMAGE_MEDAL_TEST_DESC: "Test-only commendation: awarded for the damage of the UFOs shot down."

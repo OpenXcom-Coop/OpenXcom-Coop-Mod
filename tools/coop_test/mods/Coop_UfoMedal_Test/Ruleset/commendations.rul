@@ -9,3 +9,11 @@ commendations:
     sprite: 0
     criteria:
       totalMissions: [1]
+  - type: STR_COOP_UFO_DAMAGE_MEDAL_TEST
+    description: STR_COOP_UFO_DAMAGE_MEDAL_TEST_DESC
+    sprite: 0
+    criteria:
+      totalUfosDamage: [1]
+crafts:
+  - type: STR_AVENGER
+    pilots: 1

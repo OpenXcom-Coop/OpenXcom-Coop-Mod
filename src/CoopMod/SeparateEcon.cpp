@@ -1046,7 +1046,7 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote,
 
 bool isHostSimulationResult(const std::string& cmd)
 {
-	return cmd == "research_done" || cmd == "research_effects" || cmd == "world_extras"
+	return cmd == "research_done" || cmd == "research_effects" || cmd == "world_extras" || cmd == "month_scores"
 		|| cmd == "fac_done" || cmd == "prod_done" || cmd == "prod_fx" || cmd == "transfer_arrived" || cmd == "base_upkeep" || cmd == "base_destroyed"
 		|| cmd == "patrol_prompt" || cmd == "base_damaged"
 		|| cmd == "alien_base_found" || cmd == "alien_bases" || cmd == "arc_research" || cmd == "alert" || cmd == "day_tick"

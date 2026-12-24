@@ -374,6 +374,18 @@ void hostProjectsRemoved(Game* game, const Json::Value& mark);
 /// event that fired, research side effects, mission-site and battle counters.
 void hostWorldExtras(Game* game);
 
+/// Host, at the end of every geoscape pass and before its month ends: when score points of the running month changed since the last call (the
+/// research score, a region's or country's X-COM or alien activity, a Separate player's faction score), sends their new
+/// values as month_scores. The replica takes them over. This one hook covers every writer: UFOs, mission sites, alien
+/// bases, shot down and lost craft, events, productions and research.
+void hostMonthScores(Game* game);
+/// Replica, after it rolled its own month: the month_scores that came while the host's month end waited for that roll.
+void applyHeldMonthScores(Game* game);
+/// Either machine, when its player closed a monthly report and the month's medals are given. A UFO that the host's craft
+/// shoots down after the host closed its report belongs to the next month's medals. A replica whose report was still
+/// open kept that count back (soldier_fx) and takes it over now.
+void monthReportClosed(Game* game);
+
 /// What an event's eventLogic changed at its owner's bases, captured on a
 /// Separate host so the replica can apply the same result (separate_geoscape_event
 /// "rewards"): store and craft-item deltas, the transfers and crafts it added at
