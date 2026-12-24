@@ -109,11 +109,11 @@ void AbandonGameState::btnYesClick(Action *)
 	// this machine counts as a solo one, which may save.
 	const bool coopReplica = _game->getCoopMod()->isCampaignReplica();
 
-	// coop: a host leaves its session also when the connection to the other player has just ended: it waits for nobody
-	const bool coopHost = _game->getCoopMod()->getServerOwner();
-	if (_game->getCoopMod()->getCoopStatic() == true || coopHost)
+	// coop: this player leaves on purpose, and the second player's game says so to the host. A host leaves its session
+	// also when the connection to the other player has just ended: it waits for nobody
+	if (_game->getCoopMod()->getCoopStatic() == true || _game->getCoopMod()->getServerOwner())
 	{
-		_game->getCoopMod()->disconnectTCP(coopHost);
+		_game->getCoopMod()->disconnectTCP(true);
 	}
 
 

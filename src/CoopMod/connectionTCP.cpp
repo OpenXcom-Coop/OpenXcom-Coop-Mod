@@ -46945,6 +46945,26 @@ void connectionTCP::setConnected(int state)
 	onConnect = state;
 }
 
+void connectionTCP::tellHostOfLeave()
+{
+	if (session.role == CoopRole::Host || onConnect < 0 || !coopBattleLive(_game)
+		|| coopBattleAuthority().phase != CoopBattlePhase::Active)
+		return;
+	Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
+	CoopEmit::sendBattle(leave);
+	// Best-effort bounded drain: give the socket sender thread (the
+	// SPSC consumer of g_txQ) a window to pop this message before it
+	// races clearNetworkSessionQueues()'s own drain-and-discard loop
+	// in disconnectTCP(). Same bounded-wait shape as coopEmitBlockingPush()'s wait on
+	// a full g_txQ; capped at 100ms so a dead transport (onConnect<0,
+	// nothing will ever drain g_txQ again) cannot stall a
+	// deliberate quit.
+	for (int i = 0; i < 50 && !g_txQ.empty() && onConnect >= 0; ++i)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+}
+
 // disconnect the connection
 void connectionTCP::disconnectTCP(bool isMain)
 {
@@ -47086,23 +47106,8 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// latency - liveness detection alone already raises the pause
 		// dialog in ~0.1s for a graceful quit or a kill() alike; its only
 		// value is the label).
-		if (isMain && !teardownAsHost && coopBattleLive(_game)
-			&& coopBattleAuthority().phase == CoopBattlePhase::Active)
-		{
-			Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
-			CoopEmit::sendBattle(leave);
-			// Best-effort bounded drain: give the socket sender thread (the
-			// SPSC consumer of g_txQ) a window to pop this message before it
-			// races clearNetworkSessionQueues()'s own drain-and-discard loop
-			// below. Same bounded-wait shape as coopEmitBlockingPush()'s wait on
-			// a full g_txQ; capped at 100ms so a dead transport (onConnect<0,
-			// nothing will ever drain g_txQ again) cannot stall a
-			// deliberate quit.
-			for (int i = 0; i < 50 && !g_txQ.empty() && onConnect >= 0; ++i)
-			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			}
-		}
+		if (isMain)
+			tellHostOfLeave();
 
 		if (teardownAsHost && !spareAuthorityOnPeerAbsent && coopBattleLive(_game))
 			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
