@@ -78,6 +78,8 @@ class OptionsMultiplayerState : public OptionsBaseState
 	static bool sharedResearch(Game* game);
 	/// Switches Shared Research at once, for the other player too.
 	static void applySharedResearch(Game* game, bool on);
+	/// Keeps the host's settings of the running session over a reset of the options.
+	static void keepSessionSettings();
 	/// Handler for clicking a setting on the list.
 	void lstOptionsClick(Action* action);
 	/// Handler for moving the mouse over a setting.

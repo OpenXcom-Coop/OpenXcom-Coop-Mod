@@ -443,14 +443,11 @@ def run_client_save_disabled():
             f"client PauseState's SAVE GAME button is VISIBLE (should be hidden): {save_widget}")
         print("PASS client_save_disabled: client's PauseState hides SAVE GAME")
 
-        # A second ESCAPE sent right after list_widgets (no round trip between
-        # them) was reliably swallowed: PauseState stayed open until the
-        # unrelated peer-liveness teardown fired ~10 s later, while every
-        # diagnostic run with an extra round trip here closed it within 1 s. A
-        # short settle before the close press clears it every time: the same
-        # kind of UI-settle wait as the click-ready settle in
-        # session.assert_seat_commands, not a retry over a failed assertion.
-        time.sleep(0.5)
+        # The menu's window takes no key while it is still opening: an ESCAPE sent
+        # right after list_widgets was swallowed and PauseState stayed open. Wait
+        # until its buttons show.
+        assert session.wait_widget_ready(client, "ABANDON GAME") is not None, (
+            f"the client's pause menu never finished opening: {client.cmd({'cmd': 'list_widgets'})}")
         client.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_ESCAPE})
         _wait_client_with_host_keepalive(
             client, host, "client back on BattlescapeState",

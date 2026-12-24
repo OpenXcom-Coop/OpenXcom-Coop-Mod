@@ -595,7 +595,11 @@ class GameClient:
         self.sock.sendall((json.dumps(request) + "\n").encode())
         while True:
             while b"\n" not in self.buf:
-                chunk = self.sock.recv(65536)
+                try:
+                    chunk = self.sock.recv(65536)
+                except socket.timeout as exc:
+                    raise TimeoutError(f"{self.name}: no reply to {obj.get('cmd')} within "
+                                       f"{self.sock.gettimeout():g} s, timed out") from exc
                 if not chunk:
                     raise ConnectionError(f"{self.name}: socket closed")
                 self.buf += chunk

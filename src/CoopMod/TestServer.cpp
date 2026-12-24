@@ -1316,6 +1316,8 @@ static std::string coopSoldierRosterDiag(SavedGame* save, int wantId)
  * ours (and @a resp was filled).
  */
 void coopTestStreamKeyMissSet(bool on); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldArm(int unit, Uint32 timeoutMs); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldInfo(Json::Value& out);          // the same
 
 bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -1405,6 +1407,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	{
 		coopTestStreamKeyMissSet(req.get("on", false).asBool());
 		resp["on"] = req.get("on", false).asBool();
+		resp["ok"] = true;
+		return true;
+	}
+
+	// coop (TEST-ONLY hook, either machine): {"unit": 0.., "timeoutMs": 15000} - the next battle this machine writes (for
+	// its hash or for a save) stops in front of that unit record (0 = ahead of everything) until the connection to the
+	// partner has ended. Without "unit" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	if (cmd == "battle_save_hold")
+	{
+		if (req.isMember("unit"))
+			coopTestBattleSaveHoldArm(req["unit"].asInt(), req.get("timeoutMs", 15000u).asUInt());
+		coopTestBattleSaveHoldInfo(resp["hold"]);
 		resp["ok"] = true;
 		return true;
 	}

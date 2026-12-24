@@ -177,7 +177,8 @@ class Boot:
         return self.bst().get("selectedId") == uid
 
     def settle(self, timeout=15, boxes=None):
-        """<= timeout: isBusy false and no NextTurnState; a message box is closed (its text is EVIDENCE)."""
+        """<= timeout: isBusy false and no NextTurnState; a message box is closed (its text is EVIDENCE).
+        The sides swap on the frame after the turn screen closes: side 0 (whoever plays has it) says that the swap is done."""
         time.sleep(0.1)
         end = time.time() + timeout
         b, st = {}, []
@@ -188,7 +189,7 @@ class Boot:
                     boxes.append({"state": st[-1], "texts": self.texts()})
                 self.gc.cmd({"cmd": "dismiss_popup"})
                 continue
-            if not b.get("isBusy") and "NextTurnState" not in st:
+            if not b.get("isBusy") and "NextTurnState" not in st and b.get("side") == 0:
                 return True, b, st
             time.sleep(0.1)
         return False, b, st

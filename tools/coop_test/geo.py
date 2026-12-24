@@ -273,10 +273,14 @@ def slow_clock(host, client, settle=0.3):
 
     At speed 0 a game hour takes ~58 real seconds, so no hourly step (production,
     transfers, craft maintenance) can fire inside a sub-second setup sequence.
-    Call it BEFORE the setup, then let the next skip_* re-apply the fast speed."""
-    _apply_speed(host, client, 0)
-    time.sleep(settle)
-    _apply_speed(host, client, 0)
+    Call it BEFORE the setup, then let the next skip_* re-apply the fast speed.
+
+    The speed is set under an open window too: a window that is passed over closes onto a clock that still runs, at
+    speed 5 about six game days a second."""
+    for pause in (settle, 0):
+        for gc in (host, client):
+            gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+        time.sleep(pause)
 
 
 def _step_dialogs(host, client, interest, do_dismiss, dismissed):
