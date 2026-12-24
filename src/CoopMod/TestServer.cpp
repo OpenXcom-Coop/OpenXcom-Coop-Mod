@@ -1318,6 +1318,8 @@ static std::string coopSoldierRosterDiag(SavedGame* save, int wantId)
 void coopTestStreamKeyMissSet(bool on); // coop: connectionTCP.cpp (TEST-ONLY hook)
 void coopTestBattleSaveHoldArm(int unit, Uint32 timeoutMs); // coop: connectionTCP.cpp (TEST-ONLY hook)
 void coopTestBattleSaveHoldInfo(Json::Value& out);          // the same
+void coopTestConnectionEndHoldArm(const std::string& at, Uint32 timeoutMs); // the same
+void coopTestConnectionEndHoldInfo(Json::Value& out);                       // the same
 
 bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -1419,6 +1421,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		if (req.isMember("unit"))
 			coopTestBattleSaveHoldArm(req["unit"].asInt(), req.get("timeoutMs", 15000u).asUInt());
 		coopTestBattleSaveHoldInfo(resp["hold"]);
+		resp["ok"] = true;
+		return true;
+	}
+
+	// coop (TEST-ONLY hook, either machine): {"at": "click" | "teardown", "timeoutMs": 15000} - this machine's game thread
+	// stops once until the connection to the partner has ended: in the frame that handles the next click, behind the network
+	// step, or at the start of the next disconnectTCP(). Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	if (cmd == "connection_end_hold")
+	{
+		if (req.isMember("at"))
+			coopTestConnectionEndHoldArm(req["at"].asString(), req.get("timeoutMs", 15000u).asUInt());
+		coopTestConnectionEndHoldInfo(resp["hold"]);
 		resp["ok"] = true;
 		return true;
 	}

@@ -552,6 +552,9 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   room that the room service opens until the host cancels, by DISCONNECT or by closing the game. `hold_arrived_player`
   (`ms`) does the same with the next player who gets through to the host, or on a client with its own next join: the
   connection between the two games then starts just too late.
+- Both players leave at once: `connection_end_hold` (`at`, `timeoutMs`) stops this machine's game thread once until the
+  connection to the other player has ended: `click` in the frame that handles its next click, `teardown` at the start of
+  its next disconnect. The loss then falls into the moment of its own leave.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
   join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
