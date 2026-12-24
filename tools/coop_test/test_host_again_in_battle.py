@@ -112,8 +112,6 @@ def go_on(name, host, client, before, button, join):
         d = dlg(host)
         if d.get("code") == WAIT_PLAYERS and d.get("backVisible") is True:
             q(host, {"cmd": "coop_dialog_back"})
-        elif top(host) == PAUSE:  # a campaign's RESUME leads back to the menu that the lobby was opened from
-            key(host, ESC)
         return top(host) == top(client) == BS and q(host, {"cmd": "get_coop"}).get("coopSession") is True
     ok = seen(playing, BATTLE_S, 0.2)
     cell(name + " both are in the battle", ok, {"client": LW.view(client), "host": LW.host_view(host)})

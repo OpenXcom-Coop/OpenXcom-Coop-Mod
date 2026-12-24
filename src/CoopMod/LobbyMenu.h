@@ -68,7 +68,7 @@ protected:
 	/// Roster label shown in the lobby. Different-faction Separate campaigns
 	/// append the player's faction while same-faction games stay uncluttered.
 	std::string campaignSeatDisplayName(int seat) const;
-	/// Pop the coop-menu states back down to the running game geoscape.
+	/// Pop the coop-menu states back down to the running game: the battle, or else the geoscape.
 	void returnToRunningGame();
 	int _countdown = 30; // seconds
 	void updateArrows();
@@ -93,7 +93,7 @@ protected:
 	/// Returns to the server browser, reusing one already in the stack.
 	void pushServerListUnlessPresent();
 	// Pop everything stacked above the LobbyMenu (inclusive) and mark the
-	// session's lobby closed. Shared by startCampaign() and resumeCampaign().
+	// session's lobby closed. What the lobby was opened from stays open.
 	void closeLobby();
 	/// Host pressed BATTLE SETTINGS in the skirmish lobby (mode 0).
 	void openBattleSettings();

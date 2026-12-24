@@ -291,6 +291,9 @@ struct CoopSession
 	// players/teams locked (campaign started, resume began, or legacy ready
 	// dance completed)
 	bool sessionLocked = false;
+	// The player joins while a custom battle of its own is loaded. That battle ends when the host lets the player in
+	// (coopLeaveOwnCustomBattle), so a join that fails before leaves it as it is.
+	bool joinsOverOwnBattle = false;
 	// the lobby UI has been dismissed - the session is considered live.
 	// Defaults TRUE (historical isLobbyMenuClosed semantics: "no lobby open");
 	// LobbyMenu's constructor clears it.
@@ -1296,6 +1299,9 @@ class connectionTCP
 	// campaign world is loaded). Prefer this over session.lobbyMode for
 	// host-side routing decisions: lobby mode is transport-lifecycle state.
 	bool inCoopCampaignContext() const;
+	// A custom battle is loaded here that no running session plays: this player's own. It ends when another game lets the
+	// player in, so the server list and Direct Connect ask before they join.
+	static bool holdsOwnCustomBattle();
 
 	// The single owner of session-lifecycle state: see CoopSession above the
 	// class. Mutate via its named transitions / the two reset methods.

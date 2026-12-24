@@ -40,6 +40,7 @@
 #include "CoopState.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
+#include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
 #include "SeparateResearchModeWarningState.h"
@@ -183,6 +184,13 @@ CoopState::CoopState(int state, int value) : _value(value)
 		// a question over the resume hold, just large enough to cover that window
 		_window = new Window(this, 216, 64, x, 68, POPUP_BOTH);
 		_txtTitle = new Text(206, 9, x + 5, 82);
+	}
+	else if (state == COOP_DLG_JOIN_LEAVES_BATTLE)
+	{
+		// the same question window with two lines, centered over the server list or the Direct Connect window
+		x = 52;
+		_window = new Window(this, 216, 64, x, 68, POPUP_BOTH);
+		_txtTitle = new Text(206, 18, x + 5, 76);
 	}
 	else
 	{
@@ -344,10 +352,10 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_CONFIRM_DISCONNECT)
+	if (state == COOP_DLG_CONFIRM_DISCONNECT || state == COOP_DLG_JOIN_LEAVES_BATTLE)
 	{
 		_txtTitle->setSmall();
-		_txtTitle->setText(tr("STR_COOP_DISCONNECT_QUESTION"));
+		_txtTitle->setText(tr(state == COOP_DLG_CONFIRM_DISCONNECT ? "STR_COOP_DISCONNECT_QUESTION" : "STR_COOP_JOIN_LEAVES_BATTLE"));
 
 		_btnYes->setX(_window->getX() + 20);
 		_btnYes->setY(_window->getY() + 34);
@@ -774,6 +782,11 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 
 		const std::string reason = coopTakeConnectFailure();
+		// The second player of a running custom battle loses the host's battle with the connection, whatever window lies over
+		// it. Read before the teardown. A campaign's second player is on the way to the main menu after it.
+		_leavesHostsBattle = connectionTCP::session.role == CoopRole::Client && !_game->getCoopMod()->getCoopCampaign()
+			&& _game->getSavedGame() && _game->getSavedGame()->getSavedBattle()
+			&& !connectionTCP::session.joinsOverOwnBattle;
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
@@ -781,7 +794,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->getCoopMod()->disconnectTCP();
-		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
+		if (!_leavesHostsBattle)
+			FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -857,6 +871,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		// survivor's ABANDON/SAVE&QUIT (CoopState::btnAbandonClick).
 		const bool hadLiveBattle = _game->getSavedGame()
 			&& _game->getSavedGame()->getSavedBattle() != nullptr;
+		_ownBattleStays = hadLiveBattle && connectionTCP::session.joinsOverOwnBattle;
 		connectionTCP::_coopGamemode = 0;
 		const std::string why = coopConnectionEnd();
 		if (!why.empty())
@@ -867,7 +882,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		if (hadLiveBattle)
+		if (hadLiveBattle && !_ownBattleStays)
 		{
 			Log(LOG_INFO) << "[coop] battle ended: reason=\"seatLeft\" (host connection lost, local teardown, no debrief)";
 		}
@@ -1619,7 +1634,13 @@ void CoopState::previous(Action *)
 	// be handed a solo game to carry on with. OK is an acknowledgement, and the
 	// acknowledgement is what takes the player out. (The teardown used to jump to
 	// the main menu on its own, wiping this message before it could be read.)
-	else if (global_state == 21)
+	// A join that failed before the host let this player in has taken nothing from its own custom battle: back to the list.
+	else if (global_state == 21 && _ownBattleStays)
+	{
+		_game->popState();
+		_game->getCoopMod()->closeConnectingDialog();
+	}
+	else if (global_state == 21 || _leavesHostsBattle)
 	{
 		_game->setState(new GoToMainMenuState(false));
 	}
@@ -1709,6 +1730,22 @@ void CoopState::btnYesClick(Action *)
 		if (CoopState *hold = resumeHoldBelow())
 		{
 			hold->previous(nullptr);
+		}
+		return;
+	}
+
+	if (global_state == COOP_DLG_JOIN_LEAVES_BATTLE)
+	{
+		// back to the window that asked, which goes on with the join
+		_game->popState();
+		State* asked = _game->getStates().back();
+		if (ServerList* list = dynamic_cast<ServerList*>(asked))
+		{
+			list->joinAfterQuestion();
+		}
+		else if (DirectConnect* direct = dynamic_cast<DirectConnect*>(asked))
+		{
+			direct->joinAfterQuestion();
 		}
 		return;
 	}

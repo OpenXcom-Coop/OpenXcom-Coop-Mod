@@ -37,6 +37,7 @@
 #include "../Interface/ArrowButton.h"
 
 #include "HostMenu.h"
+#include "BattleAuthority.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
 #include "CoopSharedStart.h"
@@ -46,6 +47,7 @@
 #include "../Geoscape/BaseNameState.h"
 #include "../Geoscape/BuildNewBaseState.h"
 #include "../Basescape/PlaceLiftState.h"
+#include "../Menu/MainMenuState.h"
 #include "../Menu/NewBattleState.h"
 #include "../Menu/NewGameState.h"
 #include "../Savegame/Base.h"
@@ -746,7 +748,7 @@ void LobbyMenu::resumeCampaign()
 		connectionTCP::session.lobbyMode = 1;
 		Json::Value start = connectionTCP::buildCampaignStartPacket(_game->getSavedGame());
 		_game->getCoopMod()->sendTCPPacketData(start.toStyledString());
-		closeLobby();
+		returnToRunningGame();
 		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
 		return;
 	}
@@ -769,8 +771,9 @@ void LobbyMenu::resumeCampaign()
 	}
 
 	// close the lobby (popping anything stacked above it) and hold until
-	// every player reports its world loaded
-	closeLobby();
+	// every player reports its world loaded. A host that disconnected in its running campaign and hosted it again has
+	// the pause menu under the lobby: that closes too, so RESUME leads back to the globe or the battle.
+	returnToRunningGame();
 
 	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
 	// under the wait dialog, and the second player watches it as at START CAMPAIGN
@@ -1213,6 +1216,18 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 		_game->getCoopMod()->disconnectTCP();
 		_game->getCoopMod()->setServerOwner(false);
 		pushServerListUnlessPresent();
+	}
+	// The second player leaves the host's running custom battle: that battle is the host's, so it goes, as with ABANDON
+	// GAME. The server list opens over a new NEW BATTLE window, where joining and hosting work as from the main menu.
+	// The phase tells the session's battle from one that was loaded here before this player joined.
+	else if (_game->getCoopMod()->getServerOwner() == false
+		&& _game->getSavedGame() && _game->getSavedGame()->getSavedBattle()
+		&& coopBattleAuthority().phase != CoopBattlePhase::Idle)
+	{
+		_game->getCoopMod()->disconnectTCP(true);
+		_game->getCoopMod()->setServerOwner(false);
+		_game->resetTouchButtonFlags();
+		_game->setState(new GoToMainMenuState(false, false, true));
 	}
 	// Otherwise, do nothing and just return to the server list
 	else
