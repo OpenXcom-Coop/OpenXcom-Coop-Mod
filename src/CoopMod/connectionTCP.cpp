@@ -112,6 +112,7 @@
 #include "../Savegame/Craft.h"
 #include "../Savegame/CraftWeapon.h"
 
+#include "../Menu/NewBattleState.h"
 #include "../Menu/NewGameState.h"
 #include "../Menu/LoadGameState.h"
 #include "../Basescape/BasescapeState.h"
@@ -827,6 +828,7 @@ void CoopSession::resetSession()
 	lobbyMode = 0;
 	clientInLobby = false;
 	sessionLocked = false;
+	joinsOverOwnBattle = false;
 	lobbyClosed = true;
 	resumeAck = false;
 	resumeBattlePending = false;
@@ -36631,6 +36633,38 @@ bool connectionTCP::inCoopCampaignContext() const
 		&& _game->getSavedGame()->isCoopSave();
 }
 
+bool connectionTCP::holdsOwnCustomBattle()
+{
+	return coopBattleLive(_staticGame)
+		&& _staticGame->getSavedGame()->getMonthsPassed() == -1
+		&& coopBattleAuthority().phase == CoopBattlePhase::Idle;
+}
+
+/// Another game has let this player in: the custom battle of its own that was loaded here ends (the player was asked before
+/// the join). The player stands on the screens of a player who joins from NEW BATTLE, with a new world for the lobby.
+static void coopLeaveOwnCustomBattle(Game* game)
+{
+	connectionTCP::session.joinsOverOwnBattle = false;
+	if (!connectionTCP::holdsOwnCustomBattle())
+	{
+		return;
+	}
+	Log(LOG_INFO) << "[coop] joined another game: the custom battle that was loaded here ends";
+	FeedbackLift lift(game, nullptr);
+	SavedBattleGame* battle = game->getSavedGame()->getSavedBattle();
+	if (battle->getAmbientSound() != Mod::NO_SOUND)
+	{
+		game->getMod()->getSoundByDepth(0, battle->getAmbientSound())->stopLoop();
+	}
+	game->resetTouchButtonFlags();
+	connectionTCP::session.finishCustomBattleResume();
+	Screen::updateScale(Options::geoscapeScale, Options::baseXGeoscape, Options::baseYGeoscape, true);
+	game->getScreen()->resetDisplay(false);
+	game->setState(new MainMenuState); // under the other windows: its init(), which ends the session, runs when the player is back there
+	game->pushState(new NewBattleState); // its new world replaces the battle's
+	game->pushState(new ServerList);
+}
+
 namespace {
 // Thrown by the streamer's ack-wait loops when the connection is
 // torn down mid-transfer, so the streamer abandons the stream instead of
@@ -39675,6 +39709,7 @@ unsigned begin()
 	if (++s_last == 0)
 		++s_last;
 	s_current = s_last;
+	connectionTCP::session.joinsOverOwnBattle = connectionTCP::holdsOwnCustomBattle();
 	return s_last;
 }
 
@@ -43164,6 +43199,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				}
 			}
 		}
+		else if (_game->getSavedGame() && !sendFileClient && !_game->getCoopMod()->getCoopCampaign())
+		{
+			// a custom battle that has not started has no world to give, and nothing of it starts a campaign
+			Log(LOG_WARNING) << "[coop] the second player asked for the world of a custom battle that has not started";
+		}
 		else if (_game->getSavedGame() && !sendFileClient)
 		{
 
@@ -44514,6 +44554,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// "Connecting..." window when the client later leaves the lobby.
 		closeConnectingDialog();
 
+		coopLeaveOwnCustomBattle(_game);
+
 		// Every successful join confirms itself with the "You have joined
 		// <host>'s game" popup, on top of whatever the join leads to (lobby or
 		// load-wait). It used to be suppressed entirely for campaign lobbies.
@@ -44605,6 +44647,11 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// joined: retire "Connecting..." before the popup covers it (the
 		// flag above only fires while the dialog is still the top state)
 		closeConnectingDialog();
+
+		coopLeaveOwnCustomBattle(_game);
+		// This host has no world to give before its battle starts. An id left from a battle that was hosted here made the join
+		// popup's OK ask for one.
+		connectionTCP::saveID = 0;
 
 		_game->pushState(new Profile);
 

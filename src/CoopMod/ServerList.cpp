@@ -963,7 +963,7 @@ void ServerList::lstServerMouseOut(Action*)
  * Joins the server in row `sel` of the server list.
  * @param sel Index into the listed servers.
  */
-void ServerList::joinServer(int sel)
+void ServerList::joinServer(int sel, bool asked)
 {
 
 	if (_servers[sel].added && _servers[sel].lanPort == 0)
@@ -983,6 +983,13 @@ void ServerList::joinServer(int sel)
 
 		_game->pushState(new ModCheckMenu(_servers[sel].modHash));
 
+		return;
+	}
+
+	if (!asked && connectionTCP::holdsOwnCustomBattle())
+	{
+		_askedRow = sel;
+		_game->pushState(new CoopState(COOP_DLG_JOIN_LEAVES_BATTLE));
 		return;
 	}
 

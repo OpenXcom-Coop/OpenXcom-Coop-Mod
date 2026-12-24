@@ -79,6 +79,8 @@ enum CoopDialogCode {
 	COOP_DLG_CONFIRM_DISCONNECT = 565,
 	// No address in a window, or in a saved server.
 	COOP_DLG_NO_ADDRESS = 566,
+	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
+	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 };
 
 /**
@@ -116,6 +118,8 @@ class CoopState : public State
 	// once.
 	int _holdWatchTicks = 0;
 	bool _holdGaveUp = false;
+	bool _leavesHostsBattle = false; // 440 over the host's custom battle: OK leads to the main menu, as 21's does
+	bool _ownBattleStays = false; // 21 for a join that failed over the player's own custom battle: OK only closes the dialog
   public:
 	/// Creates the Pause state.
 	CoopState(int state, int value = 0);
