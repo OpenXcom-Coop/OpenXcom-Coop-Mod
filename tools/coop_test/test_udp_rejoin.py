@@ -186,18 +186,25 @@ def row_server_outage(host, client, stub, ctx):
         return ["no room to lose"]
     host.ok({"cmd": "host_offline_limit", "ms": OUTAGE_LIMIT_MS})
     stub.down()
+    down_at = time.time()
     time.sleep(OUTAGE_S)
+    # When the room service still says that the room is gone, the host tries to open a new one and gives up on that
+    # after 8 s too (CREATE_MS), so the window may say it a moment later.
+    while NOBODY not in (dialog(host).get("title") or "") and time.time() - down_at < OUTAGE_S + 5:
+        time.sleep(0.05)
+    waited = round(time.time() - down_at, 2)
     (phase, a), st, d = auth(host), session.states_stripped(host), dialog(host)
     stub.up()
     lost, ctx["room2"] = ctx["room2"], stub.wait_room("HostPlayer", after=ctx["room2"], timeout=15)
     host.ok({"cmd": "host_offline_limit", "ms": 0})
     evidence("server_outage", {"phase": phase, "authority": a, "stack": st, "lost": lost, "relist": ctx["room2"],
+                               "outageS": waited,
                                "dialog": {k: d.get(k) for k in ("present", "code", "title")}, "hostCoop": coop(host)})
     f = [] if phase == "Active" and a.get("battleId") == ctx["B0"] and d.get("code") == COOP_DLG_WAIT_PLAYERS else [
         f"without the server the host has phase {phase}, battleId {a.get('battleId')} (B0 {ctx['B0']}), screens {st}, "
         f"dialog {d.get('code')} {d.get('title')!r}"]
     if NOBODY not in (d.get("title") or ""):
-        f.append(f"without the server for {OUTAGE_S} s the waiting window says {d.get('title')!r} (want {NOBODY!r})")
+        f.append(f"without the server for {waited} s the waiting window says {d.get('title')!r} (want {NOBODY!r})")
     if ctx["room2"]:
         end = time.time() + 5
         while time.time() < end and NOBODY in (dialog(host).get("title") or ""):
