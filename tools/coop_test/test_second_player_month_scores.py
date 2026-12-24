@@ -22,8 +22,9 @@ faction scores, the debug display's score and the average rating, every month of
   screen       the second player opens a base (the alien player: the Graphs) and comes back
   rejoin       the second player's game ends and a new one joins the running campaign
   next_month   some hours and the next month's end
+  repair       shared only: points that only the second player's machine has are noticed, and the host's world repairs them
 While the clock runs, the second player's alien activity may never go down within one month. No resync may be requested
-and no desync report written.
+and no desync report written (before the repair step).
 
 One PASS or FAIL line per step. "setup:" marks a step whose staging did not take. Exit 0 only when every step passes.
 
@@ -119,9 +120,10 @@ class Run:
         view = scores(self.client)
         now = {f"{kind} {name}": sides["alien"][-1] for kind in ("regions", "countries")
                for name, sides in view[kind].items() if sides["alien"]}
-        if self.last and self.last[0] == view["monthsPassed"]:
+        month = max(len(sides["alien"]) for sides in view["regions"].values())  # rolls a moment before monthsPassed
+        if self.last and self.last[0] == month:
             self.drops += [f"{k} {self.last[1][k]} -> {v}" for k, v in now.items() if v < self.last[1].get(k, v)]
-        self.last = (view["monthsPassed"], now)
+        self.last = (month, now)
 
     def run_clock(self, speed, until, timeout, keep=()):
         """Both clocks at this step until the condition holds; every popup but the kept ones is closed."""
@@ -270,6 +272,18 @@ class Run:
         self.verdict("no_desync", [f"resync requests {asked}, reports {len(reports)}"]
                      if any(asked.values()) or reports else [])
 
+    def repair(self):
+        self.client.ok({"cmd": "add_research_score", "points": 7})
+        assert differences(self.host, self.client), "setup: the second player's points did not change"
+        end = time.time() + 20
+        while differences(self.host, self.client) and time.time() < end:
+            for gc in self.both():
+                geo.drain_popups(gc)
+            time.sleep(0.1)
+        asked = self.client.ok({"cmd": "shared_resync_stats"})["requests"]
+        self.verdict("repair", [] if asked == 1 and not differences(self.host, self.client)
+                     else [f"requests {asked}, want 1; differences {differences(self.host, self.client)}"])
+
     def play(self):
         self.compare("start")
         self.spawn_ufos("ufos")
@@ -290,6 +304,8 @@ class Run:
         self.hours(3)
         self.compare("next_month_after")
         self.no_desync()
+        if self.mode == "shared":
+            self.repair()
 
 
 def main(wanted):
