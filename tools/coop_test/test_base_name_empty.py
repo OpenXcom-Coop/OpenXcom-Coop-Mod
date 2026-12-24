@@ -4,7 +4,7 @@ campaign, two games).
   SCREEN  on each machine, on the BASES screen and on BASE INFORMATION: Escape (on the client's BASES screen: Backspace,
           letter by letter) empties the name field, a click outside the field ends the typing. Both machines still hold
           the old name and the field shows it again. Typing a new name afterwards, as fast as the keys can come, still
-          renames the base.
+          renames the base, for both players on both screens.
   ORDER   an order for an empty name, for a name that is not text and for no name at all (shared_cmd from the client)
           is refused by the host: one failed order each, the old name on both machines.
   COPY    the host's base has an empty name (as an older save can hold one) and the host's money changed: the client's
@@ -146,7 +146,7 @@ def restore(js, name):
 
 def screens(js):
     name = base_name(js.host)
-    for gc, new in ((js.host, "Echo"), (js.client, "Delta")):
+    for gc, new, newer in ((js.host, "Echo", "Foxtrot"), (js.client, "Delta", "Golf")):
         if not cell(f"SCREEN {gc.name} precondition: the BASES screen opens", bool(to_screen(gc, "BASES", "BasescapeState")),
                     "BasescapeState", top(gc)):
             continue
@@ -158,6 +158,9 @@ def screens(js):
         if cell(f"SCREEN {gc.name} precondition: BASE INFORMATION opens",
                 bool(to_screen(gc, "BASE INFORMATION", "BaseInfoState")), "BaseInfoState", top(gc)):
             empty_name(js, gc, "BASE INFORMATION", name)
+            restore(js, name)
+            rename(js, gc, "BASE INFORMATION", newer)
+            name = newer
             restore(js, name)
         leave(gc)
     return name

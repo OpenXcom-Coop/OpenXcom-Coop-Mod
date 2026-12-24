@@ -336,7 +336,8 @@ void SoldierDiaryOverviewState::lstDiaryInfoClick(Action *)
 {
 	int absoluteRowEntry = _lstDiary->getSelectedRow();
 	_doNotReset = true;
-	_game->pushState(new SoldierDiaryMissionState(_soldier, absoluteRowEntry));
+	// coop: the soldier in the list, which the host's answer to an earlier order can have replaced
+	_game->pushState(new SoldierDiaryMissionState(_list->at(_soldierId), absoluteRowEntry, _base));
 }
 
 }

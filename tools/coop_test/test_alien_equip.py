@@ -1,5 +1,5 @@
 """PvP alien equipment, gm2 (boot client_aliens, Small Scout: the client plays the aliens, seat 1; the host the seven
-X-COM soldiers, seat 0; default options, so "Enable XCOM Equipment for Aliens in PVP" is on): the PvP alien seat equips
+X-COM soldiers, seat 0; the HOST's "Enable XCOM Equipment for Aliens in PVP" on): the PvP alien seat equips
 its own aliens on the pre-battle screen from the ONE X-COM craft pile both sides share. A drop from either side lands on
 the pile and is visible to both, either side may take anything on it, nothing is refused, the aliens' starting gear
 stays in their hands, and after the equip screen every drop lands on the dropping unit's own tile.
@@ -68,6 +68,7 @@ from test_client_shoot import new_contexts  # noqa: E402
 KEY = "49065"
 SEED = 1                          # set_seed on the host before its lobby and right before newbattle_ok
 MISSION = "STR_SMALL_SCOUT"
+HOST_OPTIONS = {"EnableXcomEquipmentAliensPVP": True}   # off by default; the join gives the host's value to the client
 GROUND, BACK, BELT, LH, RH = "STR_GROUND", "STR_BACK_PACK", "STR_BELT", "STR_LEFT_HAND", "STR_RIGHT_HAND"
 SDLK_RIGHT, COLS, GROUND_ROWS = 275, 20, 3   # vanilla's ground-scroll key (keyBattleRight); one ground page is 20 x 3
 STEP_S, SCREEN_S, LAND_S, ORDER_S, CLICK_S, POLL_S = 30, 15, 10, 20, 2, 0.1
@@ -726,7 +727,7 @@ FN = {"alien_screen_opens": row_alien_screen_opens, "alien_takes_rifle": row_ali
 
 def run_boot(tag, rows, fns, setup, host_dir, client_dir):
     """One boot: setup (a Miss fails every row "boot"), then every row in order, each after any failure."""
-    host = GameClient("host", None, make_user_dir(host_dir))
+    host = GameClient("host", None, make_user_dir(host_dir, options=HOST_OPTIONS))
     client = GameClient("client", None, make_user_dir(client_dir))
     crash0 = session._crash_log_snapshot()
     try:

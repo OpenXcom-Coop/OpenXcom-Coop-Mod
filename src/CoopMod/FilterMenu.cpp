@@ -150,7 +150,9 @@ FilterMenu::FilterMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION),
 
 	_btnAdd->setText("OK");
 	_btnAdd->onMouseClick((ActionHandler)&FilterMenu::btnOKClick);
-	_btnAdd->onKeyboardPress((ActionHandler)&FilterMenu::btnOKClick);
+	_btnAdd->onKeyboardPress((ActionHandler)&FilterMenu::btnOKClick, Options::keyOk);
+
+	showSavedFilters();
 
 }
 
@@ -170,22 +172,38 @@ void FilterMenu::init()
 
 }
 
-bool FilterMenu::parseUdpPort(const std::string& text, uint16_t& outPort)
+/**
+ * Puts the saved filters into the boxes. What is not saved keeps its first entry, which filters nothing.
+ */
+void FilterMenu::showSavedFilters()
 {
-	if (text.empty())
-		return false;
+	std::ifstream inputFile = CrossPlatform::openInput(Options::getMasterUserFolder() + "/filters.json");
+	Json::Value root;
+	Json::CharReaderBuilder reader;
+	JSONCPP_STRING errors;
+	if (!inputFile.is_open() || !Json::parseFromStream(reader, inputFile, &root, &errors) || !root.isObject())
+	{
+		return;
+	}
 
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
+	auto show = [&root](const char* key, const std::vector<std::string>& types, ComboBox* box, std::string& selected)
+	{
+		const Json::Value& saved = root[key];
+		for (size_t i = 0; saved.isString() && i < types.size(); ++i)
+		{
+			if (types[i] == saved.asString())
+			{
+				box->setSelected(i);
+				selected = types[i];
+			}
+		}
+	};
+	show("NetworkProtocol", _networkProtocolTypes, _cbxNetworkProtocol, selectedNetworkProtocol);
+	show("Region", _regionTypes, _cbxRegions, selectedRegion);
+	show("Campaign", _campaignTypes, _cbxCampaign, selectedCampaign);
+	show("Password", _passwordTypes, _cbxPassword, selectedPassword);
+	show("ModCompatibility", _modCompatibilityTypes, _cbxModCompatibility, selectedModCompatibility);
+	show("ManualServers", _manualServerTypes, _cbxManualServers, selectedManualServers);
 }
 
 void FilterMenu::cbxNetworkProtocolChange(Action* action)

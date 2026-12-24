@@ -219,6 +219,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
 #include "connectionUDP/connection_udp_glue.h" // get_coop udpActive
 #include "connectionUDP/rendezvous_config.h" // set_reported_identity
+#include "connectionUDP/room_service_client.h" // host_offline_limit, hold_opened_room
 #include "PasswordCheckMenu.h"
 #include "ModCheckMenu.h"
 #include "../Engine/Screen.h"
@@ -307,6 +308,8 @@ namespace OpenXcom
 // coop: connectionTCP.cpp's inbound blob buffer
 // (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
 extern std::string mapData;
+// the host's stream to the client is in flight, read only by hold_stream_end below.
+extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -9738,13 +9741,14 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base"} (default
+			// coop: {on: true, scope: "blob" | "base" | "upload" | "world"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
-			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
+			// coop: scope "upload" (3): on the host, every world chunk's ack. Scope "world" (4): on the client, the same.
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : scope == "world" ? 4 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
-			if (!on && cleared > 0)
+			// {on: false, forget: true} sends nothing: the partner the acks were for is gone.
+			if (!on && cleared > 0 && !req.get("forget", false).asBool())
 			{
 				_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"WAIT_MAP_SENDER\"}");
 				sent = true;
@@ -12310,6 +12314,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// TextButtons; rows [{row, c0, c1, c2}] = the first TextList of the top state's surfaces, cells 0-2, read only on the
 		// two transformation screens (SoldierTransformationListState: name, materials, eligible soldiers; and
 		// SoldierTransformationState), whose every row has three cells (TextList::getCellText has no column bound).
+		// shownStats: the cells of the "current stats" row of a SoldierTransformationState on top (time units first).
 		SavedGame* sgTP = _game->getSavedGame();
 		const std::string baseTP = req.get("base", "").asString();
 		Base* targetTP = nullptr;
@@ -12321,7 +12326,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		const std::string topNameTP = topTP ? typeid(*topTP).name() : "none";
 		resp["top"] = topNameTP;
 		Json::Value buttonsTP(Json::arrayValue), rowsTP(Json::arrayValue);
-		TextList* listTP = nullptr;
+		TextList *listTP = nullptr, *statsTP = nullptr;
 		if (topTP)
 			for (auto* srf : topTP->getSurfaces())
 			{
@@ -12331,9 +12336,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					b["text"] = tb->getText(); b["visible"] = tb->getVisible();
 					buttonsTP.append(b);
 				}
-				else if (!listTP)
-					listTP = dynamic_cast<TextList*>(srf);
+				else if (auto* tl = dynamic_cast<TextList*>(srf))
+					(listTP ? statsTP : listTP) = tl;
 			}
+		if (statsTP && dynamic_cast<SoldierTransformationState*>(topTP) && statsTP->getTexts() > 1)
+			for (size_t c = 1; c < 12; ++c) resp["shownStats"].append(statsTP->getCellText(1, c));
 		if (listTP && topNameTP.find("SoldierTransformation") != std::string::npos)
 			for (size_t r = 0; r < listTP->getTexts(); ++r)
 			{
@@ -14200,10 +14207,28 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["region"] = s.region;
 				r["isCampaign"] = s.isCampaign;
 				r["modHash"] = s.modHash;
+				r["port"] = (Json::UInt)s.lanPort;
 				rows.append(r);
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ok"] = true;
+		}
+	}
+	else if (cmd == "set_edit_text")
+	{
+		// Puts "text" into the text field with index "idx" (as list_widgets numbers it) of the top state.
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		const int idx = req.get("idx", -1).asInt();
+		TextEdit* edit = (top && idx >= 0 && idx < (int)top->getSurfaces().size())
+			? dynamic_cast<TextEdit*>(top->getSurfaces()[idx]) : nullptr;
+		if (!edit)
+		{
+			resp["error"] = "set_edit_text: no text field with this index on top";
+		}
+		else
+		{
+			edit->setText(req.get("text", "").asString());
 			resp["ok"] = true;
 		}
 	}
@@ -14375,6 +14400,25 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
 		// START HOST opens is then built before that thread has done anything.
 		coopTestHoldHostThreadArm(req.get("on", false).asBool());
+		resp["ok"] = true;
+	}
+	else if (cmd == "host_offline_limit")
+	{
+		// TEST-ONLY {ms}: how long a waiting host goes on without its matchmaking server. 0 = the real value again.
+		RoomService::setHostOfflineMsForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_opened_room")
+	{
+		// TEST-ONLY {ms}: the next room that the room service opens for this host is held until the host cancels, by
+		// DISCONNECT or by closing the game, and goes on just after that. At most ms. The log says when it is held.
+		RoomService::holdOpenedRoomForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_join_connect")
+	{
+		// TEST-ONLY {ms}: the connect call of the next TCP join takes that much longer, as to an address that never answers.
+		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else if (cmd == "set_reported_identity")
@@ -17419,24 +17463,29 @@ std::string TestServer::execute(const std::string& line)
 			resp["held"] = coopTestHoldBattleReadyHeld();
 			resp["ok"] = true;
 		}
-		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load")
+		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load" || cmd == "hold_stream_end")
 		{
 			// TEST-ONLY, one branch for
-			// the three test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
+			// the four test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
 			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
-			// a restreamed world then waits unloaded. {on: false} disarms (a parked stream then completes).
-			// Without `on` it only reports. Response {ok, armed}. Inert unless armed.
-			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load");
+			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
+			// steps that end a stream; `holding` = it waits there now, `busy` = this host still counts as sending and turns
+			// a resync request away. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed, holding, busy}. Inert unless armed.
+			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load"), end = (cmd == "hold_stream_end");
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on); else coopTestHoldWorldAdoptArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on);
+				else if (end) coopTestHoldStreamEndArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
-				: load ? coopTestHoldWorldLoadArmed() : coopTestHoldWorldAdoptArmed();
+				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
+			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
+			if (end) resp["busy"] = sendFileClient.load();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -18819,9 +18868,12 @@ std::string TestServer::execute(const std::string& line)
 						e["editText"] = te->getText();
 						e["focused"] = te->isFocused();
 					}
-					// a list: the text of every cell, row by row
+					// the row a drop-down list shows
+					else if (auto* cb = dynamic_cast<ComboBox*>(s)) e["selected"] = (Json::UInt)cb->getSelected();
+					// a list: how many rows it has, and the text of every cell, row by row
 					else if (auto* tl = dynamic_cast<TextList*>(s))
 					{
+						e["rowCount"] = (int)tl->getTexts();
 						e["rows"] = Json::Value(Json::arrayValue);
 						for (size_t r = 0; r < tl->getTexts(); ++r)
 						{
@@ -19445,15 +19497,22 @@ std::string TestServer::execute(const std::string& line)
 					int p = probeEphemeralPort(visibility == 0 ? SOCK_STREAM : SOCK_DGRAM);
 					if (p > 0) hmPort = std::to_string(p);
 				}
-				hm->testHostWithFields(visibility,
-									   req.get("server", "").asString(),
-									   hmPort,
-									   req.get("password", "").asString());
-				if (!hmPort.empty())
+				if (hmPort == "0" && visibility != 3)
 				{
-					resp["port"] = hmPort;
+					resp["error"] = "the system gave no free port to host on";
 				}
-				resp["ok"] = true;
+				else
+				{
+					hm->testHostWithFields(visibility,
+										   req.get("server", "").asString(),
+										   hmPort,
+										   req.get("password", "").asString());
+					if (!hmPort.empty())
+					{
+						resp["port"] = hmPort;
+					}
+					resp["ok"] = true;
+				}
 			}
 		}
 		else if (cmd == "host_menu_state")
@@ -20631,7 +20690,11 @@ std::string TestServer::execute(const std::string& line)
 			{
 				PlaceFacilityState* pf = new PlaceFacilityState(target, rule);
 				_game->pushState(pf);
+				// "shift": the click with Shift held, which keeps the screen open for the next one
+				const SDLMod modsBefore = SDL_GetModState();
+				if (req.get("shift", false).asBool()) SDL_SetModState((SDLMod)(modsBefore | KMOD_LSHIFT));
 				pf->harnessBuild(x, y); // real viewClick -> SHARED fac_build + popState
+				SDL_SetModState(modsBefore);
 				resp["ok"] = true;
 			}
 		}

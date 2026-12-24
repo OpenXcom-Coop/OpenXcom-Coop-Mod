@@ -45,6 +45,9 @@ class RendezvousStub:
         self.host, self.log_path, self.tcp_port, self.udp_port = host, log_path, 0, 0
         self._lock, self._stop, self._t0 = threading.RLock(), threading.Event(), time.monotonic()
         self._events, self._rooms, self._threads, self._socks, self._seq, self._conn = [], {}, [], set(), 0, 0
+        self._down = False
+        self.hold_ready = False   # True: a room whose players are all there does not start, so a join goes on waiting
+
     def log(self, ev, **kw):
         rec = dict(t=round(time.monotonic() - self._t0, 3), ev=ev, **kw)
         with self._lock:
@@ -99,6 +102,30 @@ class RendezvousStub:
                 if inner.get("kind") in ("PEER_READY", "ERROR"):
                     self.log("silent_join", room=room_id, player=player_name, kind=inner["kind"]); return inner
         self.log("silent_join", room=room_id, player=player_name, kind=None); return None
+    def drop_host(self, room_id, how="closed"):
+        """The server and the host of a waiting room lose each other.
+        closed     the server ends the connection and drops the room, as when it is restarted
+        unnoticed  the connection ends at the host only: the server goes on listing the room
+        silent     the server was restarted and the host has not heard of it: the room is gone, and the connection
+                   ends when the host sends something"""
+        with self._lock:
+            room = self._rooms[room_id]; player = room["players"][0]
+            if how == "unnoticed": player["unnoticed"] = True
+            else: room["gone"] = True
+            if how == "silent": player["silent"] = True
+        self.log("drop_host", room=room_id, how=how)
+        if how != "silent": player["sock"].shutdown(socket.SHUT_RDWR)
+    def down(self):  # nobody listens on the TCP port any more, and every open connection ends
+        self._down = True; close_quiet(self._tcp)
+        with self._lock: socks = [s for s in self._socks if s.type == socket.SOCK_STREAM]
+        for s in socks:
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+        self.log("down")
+    def up(self):
+        self._down, self._tcp = False, socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._tcp.bind((self.host, self.tcp_port)); self._tcp.listen(16)
+        self._spawn(self._accept_loop); self.log("up")
     def write_config(self, path):
         cfg = {"servers": [{"name": "HarnessStub", "host": self.host, "tcpPort": self.tcp_port, "udpPort": self.udp_port,
                             "serverBoxPublicKey": b64e(self.box_pk), "serverSignPublicKey": b64e(self.sign_pk)}]}
@@ -126,6 +153,7 @@ class RendezvousStub:
             try: s, addr = self._tcp.accept()
             except socket.timeout: continue
             except OSError: break
+            if self._down: close_quiet(s); break
             s.settimeout(0.5)
             with self._lock: self._conn += 1; cid = self._conn; self._socks.add(s)
             self.log("tcp_accept", conn=cid, src="%s:%d" % addr); self._spawn(self._serve, s, cid)
@@ -172,6 +200,7 @@ class RendezvousStub:
                 extra = self._recv_frame(s, buf)
                 if extra is None: break
                 self.log("tcp_in_ignored", conn=cid, len=len(extra))
+                if player.get("silent"): break
         finally:
             self._closed(s, cid, player)
     def _closed(self, s, cid, player):  # socket closed: drop the player if the room has no session key yet
@@ -179,7 +208,7 @@ class RendezvousStub:
         with self._lock:
             self._socks.discard(s)
             room = self._rooms.get(player["room"]) if player else None
-            if room is not None and room["session_key"] is None and any(p is player for p in room["players"]):
+            if room is not None and room["session_key"] is None and any(p is player for p in room["players"]) and not player.get("unnoticed"):
                 room["players"] = [p for p in room["players"] if p is not player]
                 dropped, gone = True, not room["players"]; room["gone"] = gone
         close_quiet(s)
@@ -269,6 +298,7 @@ class RendezvousStub:
     def _maybe_ready(self, room):
         with self._lock:
             ps = room["players"]
+            if self.hold_ready: return
             if len(ps) != 2 or len(ps) < room["desired"] or not all(p["registered"] for p in ps): return
             if room["session_key"] is None: room["session_key"] = os.urandom(32)
             key_sha = hashlib.sha256(room["session_key"]).hexdigest()[:16]

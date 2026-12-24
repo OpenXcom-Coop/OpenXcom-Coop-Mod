@@ -22,6 +22,8 @@ read SETTLE_S later:
                 (host_aliens: aliens seat 0, X-COM seat 1; partner_aliens: X-COM seat 0, aliens seat 1), civilians -1
   <row>-side    (side, turn) == the seed's on both
   <row>-explored  the aliens' explored map holds as many tiles on both machines as when the battle was saved (#358)
+partner_aliens saves the loaded battle again before anyone joins and goes on from that second file: without the co-op data
+of the first one its mode, side and explored cells fail.
   <row>-turn    the side to move (host_aliens: the partner; partner_aliens: the host) presses END TURN: side 1 of the
                 saved turn on both; since the press one side_transition and one side_begin on the host, the partner's
                 seqs equal; both in battle
@@ -52,7 +54,7 @@ from test_battle_end_rules import wait_until  # noqa: E402
 from test_pvp_gm3 import (Miss, stack, top, log_count, bview, hash_now, capture, guarded, common,  # noqa: E402
                              reactions_zero, verdict, shut)
 
-KEY = "49253"
+KEY, SAVE_AGAIN = "49253", "saved_pvp_again.sav"
 SEED_ROSTER = 1                   # set_seed on the host before its lobby, as test_pvp_gm3 does
 LOAD_S, CLIENT_S = 120, 120       # the menu load / the partner in battle after CONTINUE BATTLE (0.1 s / 0.95 s)
 STEP_S, SETTLE_S = 30, 2          # each test command / side change (<= 3.7 s); the read delay after arrival
@@ -189,6 +191,12 @@ def resume_boot(row, host, client, r):
     guarded(row, lambda: (host.spawn(), host.connect(), client.spawn(), client.connect()), m)
     guarded(row, lambda: host.ok({"cmd": "load_save_menu", "file": save}), m)
     ok, r["loadS"] = wait_until(lambda: battle_state(host).get("inBattle") and top(host) == "BattlescapeState", LOAD_S, 0.25)
+    if ok and row == "partner_aliens":
+        guarded(row, lambda: (host.ok({"cmd": "save_game", "file": SAVE_AGAIN}),
+                              host.ok({"cmd": "load_save_menu", "file": SAVE_AGAIN})), m)
+        ok, r["loadAgainS"] = wait_until(lambda: battle_state(host).get("inBattle") and top(host) == "BattlescapeState",
+                                         LOAD_S, 0.25)
+        r["savedAgain"] = saved_keys(os.path.join(host.user_dir, "xcom1", SAVE_AGAIN))
     r["locked"] = guarded(row, lambda: coop(host, "sessionLocked"), m)
     if not ok or r["locked"]:
         missed(row, f"the loaded battle on top {ok} in {r['loadS']} s (bound {LOAD_S}); sessionLocked {r['locked']} "

@@ -24,6 +24,12 @@ hold, and the replica adopts it whole.
            equal and the replica never asks for a second one. A stream lasts only
            a few milliseconds here, so the row holds its end on the host and the
            adoption on the replica.
+  LATE     the replica asks for the world at the very moment a stream ends on the
+           host (held there between its two last steps). That request must not
+           spoil the lane: it is turned away as busy, or it is served. The next
+           request is served, and the replica holds the host's world. A stream
+           that ends in the wrong order wipes the name of the world it was just
+           asked for, and no request is served any more.
 
 Run:  python tools/coop_test/test_shared_resync.py
 """
@@ -252,6 +258,52 @@ def main():
         print(f"PASS race: a host result made during the restream was applied "
               f"once after the adoption; 1 restream, 0 replica requests, rifles "
               f"{rifles_pre}+2 and funds {_funds(host)} on both")
+
+        # ================================================================
+        # 6) LATE. A request that arrives while the host ends a stream.
+        # ================================================================
+        hlog = _Log(js.host_dir)
+        host.ok({"cmd": "hold_stream_end", "on": True})
+        host.ok({"cmd": "force_resync"})
+        host.wait_for("late: the host is between the last steps of a stream",
+                      lambda: host.ok({"cmd": "hold_stream_end"})["holding"] or None,
+                      timeout=30, interval=0.02)
+        client.ok({"cmd": "force_resync"})
+        host.wait_for("late: the host has the request",
+                      lambda: (hlog.count(STREAM_LINE) + hlog.count(BUSY_LINE) == 2) or None,
+                      timeout=30, interval=0.02)
+        during = [hlog.count(STREAM_LINE) - 1, hlog.count(BUSY_LINE)]
+        host.ok({"cmd": "hold_stream_end", "on": False})
+        # The client can be back in its world before the hold is lifted. The host
+        # turns requests away until its stream is over, and a client that was
+        # turned away asks again only after 30 s.
+        host.wait_for("late: the held stream is over",
+                      lambda: (not host.ok({"cmd": "hold_stream_end"})["busy"]) or None,
+                      timeout=30, interval=0.02)
+        client.wait_for("late: released after the held stream",
+                        lambda: (hlog.count(RELEASE_LINE) >= 1
+                                 and _coop(client)["coopDialog"] != COOP_DLG_CLIENT_RESUME_HOLD) or None,
+                        timeout=30, interval=0.1)
+        released = hlog.count(RELEASE_LINE)
+        client.ok({"cmd": "set_funds", "value": BOGUS})
+        client.ok({"cmd": "force_resync"})
+        try:
+            client.wait_for("late: the next request brings the world",
+                            lambda: (hlog.count(RELEASE_LINE) > released
+                                     and _funds(client) == _funds(host)) or None,
+                            timeout=20, interval=0.1)
+        except TimeoutError:
+            pass
+        assert _funds(client) == _funds(host), (
+            f"late: after a request at the end of a stream (served / turned away "
+            f"{during}) the next one brought no world within 20 s: funds host="
+            f"{_funds(host)} client={_funds(client)}; host log: streams "
+            f"{hlog.count(STREAM_LINE)}, busy {hlog.count(BUSY_LINE)}")
+        client.wait_for("late: client released",
+                        lambda: (_coop(client)["coopDialog"] != COOP_DLG_CLIENT_RESUME_HOLD) or None,
+                        timeout=30, interval=0.1)
+        print(f"PASS late: a request at the end of a stream (served / turned away "
+              f"{during}) left the lane usable; the next one brought the world")
 
         # The shared final-state assertions (world equality +
         # the replica's zero-disk invariant).

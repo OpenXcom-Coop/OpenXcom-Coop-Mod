@@ -57,6 +57,7 @@
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
+#include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
 #include <cstdint>
@@ -106,6 +107,8 @@ const Uint32 kPeerLiveGraceMs = 1000;
 // need: the escape hatch and the RESUME/BEGIN action are mutually exclusive
 // (see setWaitAction), so the window never has to grow or leave a hole.
 const int kWaitH = kWaitPad + kWaitTitleH + kWaitGap + kWaitBtnH + kWaitPad;
+// the same with a second row, for CANCEL
+const int kLeaveH = kWaitH + kWaitGap + kWaitBtnH;
 }
 
 /**
@@ -146,7 +149,14 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kWaitH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
+	else if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_window = new Window(this, kWaitW, kLeaveH, x,
+							 kWaitCenterY - kLeaveH / 2, POPUP_BOTH);
+		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
+							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
+	}
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -277,6 +287,34 @@ CoopState::CoopState(int state, int value) : _value(value)
 							   : connectionTCP::sharedFailReason);
 
 		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT" : "STR_COOP_NO_ADDRESS"));
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	// The host window's CANCEL over a campaign that ran here: the wait dialogs' two ways out, and a way back.
+	if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_LEAVE_RUNNING_CAMPAIGN"));
+
+		layoutWaitRows(false);
+		_btnSaveQuit->setVisible(true);
+		_btnAbandon->setVisible(true);
+
+		_btnBack->setText(tr("STR_CANCEL"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setX(_window->getX() + (kWaitW - kWaitActionW) / 2);
+		_btnBack->setY(_btnSaveQuit->getY() + kWaitBtnH + kWaitGap);
 		_btnBack->setVisible(true);
 	}
 
@@ -755,7 +793,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
-		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		const bool hasHeading = reason.find("\n\n") != std::string::npos;
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : hasHeading ? reason : "Could not start hosting.\n\n" + reason);
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
 	}
@@ -1046,9 +1085,18 @@ int CoopState::getWindowHeight() const
  */
 void CoopState::layoutWaitRows(bool withAction)
 {
+	// two lines, or as many as the title has
+	const int titleH = std::max(kWaitTitleH, _txtTitle->getTextHeight());
+	const int windowH = kWaitH + titleH - kWaitTitleH;
+	if (_window->getHeight() != windowH)
+	{
+		_window->setHeight(windowH);
+		_window->setY(kWaitCenterY - windowH / 2);
+		_txtTitle->setHeight(titleH);
+	}
 	const int wx = _window->getX();
 	const int wy = _window->getY();
-	const int row = wy + kWaitPad + kWaitTitleH + kWaitGap;
+	const int row = wy + kWaitPad + titleH + kWaitGap;
 
 	_txtTitle->setX(wx + kWaitPad);
 	_txtTitle->setY(wy + kWaitPad);
@@ -1110,6 +1158,13 @@ std::string CoopState::waitingTitle() const
 		return "Waiting for players to load...";
 	}
 	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	const HostRoomTrouble noRoom = hostRoomTrouble();
+	if (!noRoom.textId.empty())
+	{
+		const std::string why = tr(noRoom.textId).arg(noRoom.detail);
+		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(why)) + "\n"
+			+ (peer.empty() ? "Waiting for players to reconnect..." : "Waiting for " + peer + " to reconnect...");
+	}
 	// A deliberate leave (battle_leave{reasonKey})
 	// names itself instead of reading as a silent connection loss. Keeps
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
@@ -1405,6 +1460,7 @@ void CoopState::think()
 				// still waiting, but WHO we are waiting on can change under us
 				// (the loading client just dropped) - re-word in place
 				_txtTitle->setText(waitingTitle());
+				layoutWaitRows(false);
 			}
 
 		}
@@ -1544,11 +1600,6 @@ void CoopState::previous(Action *)
 	if (global_state == 1 || global_state == 88 || global_state == 3 || global_state == 4 || global_state == 15 || isWorldDownloadDialog(global_state)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
-
-		if (global_state == 15)
-		{
-			_game->getCoopMod()->cancel_connect = true;
-		}
 
 		_game->getCoopMod()->disconnectTCP();
 		// coop: on a client that

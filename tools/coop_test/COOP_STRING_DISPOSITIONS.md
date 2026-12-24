@@ -182,10 +182,20 @@ allowed as long as its row says so.
 | STR_COOP_REFUSED_SOLDIER_BUSY | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_NO_TRAINING_SPACE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_FACILITY_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
+| STR_COOP_REFUSED_FACILITY_LIMIT | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the base has the maximum number of that facility. |
+| STR_COOP_REFUSED_FACILITY_NEEDS | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the base lacks a base function that the facility requires. |
 | STR_COOP_REFUSED_PROJECT_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_REFUSED_OTHER | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
 | STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
+| STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_NO_ADDRESS | WIRED | - | The dialog (`COOP_DLG_NO_ADDRESS`) over DIRECT CONNECT, ADD SERVER or the server list when the typed or saved address is empty or still the placeholder. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_NOBODY_CAN_JOIN | WIRED | - | The host's waiting window while its running game waits for the second player and the last try to open a room for them failed, or the server that has the room has been silent for a minute. `{0}` = one of the STR_COOP_NO_ROOM_* texts. The "Waiting for ... to reconnect" line follows. |
+| STR_COOP_NO_ROOM_PORT_IN_USE | WIRED | - | The reason in STR_COOP_NOBODY_CAN_JOIN: another program has the host's port (`{0}`). Picked by `waitingHostTrouble()`, as the three below. The HOST window has a text of its own, which advises another port. |
+| STR_COOP_NO_ROOM_PORT | WIRED | - | The reason in STR_COOP_NOBODY_CAN_JOIN: the host's port (`{0}`) cannot be opened, and no other program has it. |
+| STR_COOP_NO_ROOM_SERVER_SILENT | WIRED | - | The reason in STR_COOP_NOBODY_CAN_JOIN: the matchmaking server does not answer. `{0}` = the technical reason. |
+| STR_COOP_NO_ROOM_REFUSED | WIRED | - | The reason in STR_COOP_NOBODY_CAN_JOIN: the matchmaking server refused the room. `{0}` = its answer. |
+| STR_COOP_LEAVE_RUNNING_CAMPAIGN | WIRED | - | The question (`COOP_DLG_LEAVE_CAMPAIGN`) on CANCEL in the HOST window over a co-op campaign that was started or resumed on this machine: SAVE & QUIT, ABANDON GAME or CANCEL. |
 | STR_COOP_DISCONNECT | WIRED | - | The Disconnect button of the second player's watch strip (`CoopSiteWatchState`): leaves the session for the main menu. |
 | STR_COOP_DISCONNECT_QUESTION | WIRED | - | The question (`CoopState` 565, YES / NO) that Escape opens over the second player's hold (`CoopState` 68) while it waits for the host to resume the game. |
 | STR_COOP_REPAIR_FAILED_HOLD | WIRED | - | The second player's hold (`CoopState` 68) after a repair of the battle that failed; its button is STR_COOP_DISCONNECT. |

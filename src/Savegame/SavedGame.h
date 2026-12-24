@@ -130,6 +130,7 @@ struct ServerInfo
 	std::string modHash;
 	bool added;
 	bool isCampaign;
+	int savedIndex; // an added server's place in servers.json
 };
 
 struct playerInfo
@@ -182,6 +183,7 @@ private:
 	int _worldGamemode = 0;
 	// coop: what this save says about the local hotseat mode (coopHotseatAdopt)
 	CoopHotseatSaved _hotseatSaved;
+	bool _coopPlayedHere = false; // not saved
 	// SHARED vs SEPARATE economy model; immutable after campaign start.
 	CoopCampaignType _campaignType;
 	std::vector<std::string> _coopPlayers;
@@ -311,6 +313,9 @@ private:
 	int getWorldGamemode() const { return _worldGamemode; }
 	CoopHotseatSaved& getHotseatSaved() { return _hotseatSaved; }
 	const CoopHotseatSaved& getHotseatSaved() const { return _hotseatSaved; }
+	/// Did the host start or resume this co-op campaign since it was created or loaded? Then leaving can lose progress.
+	bool wasCoopPlayedHere() const { return _coopPlayedHere; }
+	void setCoopPlayedHere() { _coopPlayedHere = true; }
 	void setWorldGamemode(int gamemode) { _worldGamemode = gamemode; }
 	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }

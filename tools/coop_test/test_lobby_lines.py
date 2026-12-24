@@ -1,0 +1,264 @@
+"""test_lobby_lines.py: what the lobby tells the players, and leaving a running campaign from the HOST window.
+
+Two games, TCP, buttons and rows pressed with the mouse. One line per row, all rows in one boot.
+
+  line_custom_battle   New Battle > CO-OP: the lobby's line says that the second player is missing, and once it is there it
+                       says so on both machines and who acts next. The team hint shows, and a click switches the team
+  line_new_campaign    the same in the lobby of a new Separate campaign
+  cancel_new_campaign  DISCONNECT and CANCEL before the campaign has started: the main menu at once, no question
+  cancel_running       Options, CO-OP, DISCONNECT, CANCEL in a running campaign: a question first. CANCEL there goes back
+                       to the HOST window, SAVE & QUIT writes the campaign as it was and leaves for the main menu
+  line_resumed         the lobby of that saved campaign: the missing player's name, then both there and the host's button.
+                       No team hint, since a click on a row changes nothing
+  cancel_loaded        CANCEL in the HOST window of a loaded campaign that was not continued: no question
+  abandon_running      the question's ABANDON GAME: the main menu, and no save was written
+
+ONE run; exit 0 only all PASS, else 2."""
+
+import glob
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from harness import GameClient, make_user_dir, shutdown_clients
+from repro_atom_kneel import skirmish_client_at_browser
+import geo
+import session
+
+KEY_ESCAPE = 27
+SAVE, EARLIER = "Kept campaign", "Earlier.sav"
+HINT = "switch player"
+
+
+class Pair:
+    def __init__(self):
+        self.host = GameClient("host", 48992, make_user_dir("lines_host"))
+        self.client = GameClient("client", 48993, make_user_dir("lines_client"))
+        self.fails, self.minutes = [], None
+
+    def run(self, name, fn, *args):
+        t0 = time.time()
+        try:
+            found = fn(*args)
+        except Exception as e:
+            found = ["%s: %s" % (type(e).__name__, str(e)[:300]), "host %s" % session.states_stripped(self.host)]
+        print("%s %s (%.1f s)%s" % ("FAIL" if found else "PASS", name, time.time() - t0,
+                                    ": " + "; ".join(found) if found else ""), flush=True)
+        self.fails += found
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def wait_top(gc, state, timeout=30):
+        gc.wait_for(state, lambda: session.top_state(gc) == state or None, timeout=timeout)
+
+    def press(self, gc, caption):
+        r = session.click_widget_ready(gc, caption)
+        assert r.get("ok") and r["readyS"] is not None, \
+            "no button %r on %s: %s" % (caption, session.top_state(gc), r)
+
+    def to_menu(self):
+        for gc in (self.client, self.host):
+            gc.ok({"cmd": "disconnect_to_menu"})
+        for gc in (self.client, self.host):
+            gc.wait_for("main menu", lambda: (session.top_state(gc) == "MainMenuState" and not gc.cmd(
+                {"cmd": "get_state"}).get("mainMenuInitPending")) or None)
+
+    def line(self, gc):
+        return gc.ok({"cmd": "lobby_state"}).get("detailsText", "").replace("\n", " ")
+
+    def want_line(self, gc, *parts):
+        """The lobby's line holds every part within a few of its one-second updates."""
+        end, text = time.time() + 5, ""
+        while time.time() < end:
+            text = self.line(gc)
+            if all(p in text for p in parts):
+                return []
+            time.sleep(0.1)
+        return ["%s reads %r, want %s" % (gc.name, text, list(parts))]
+
+    def widgets(self, gc):
+        return gc.ok({"cmd": "list_widgets"})["widgets"]
+
+    def hint(self, gc):
+        return any(HINT in w.get("text", "") and w["visible"] for w in self.widgets(gc))
+
+    def teams(self):
+        return self.host.ok({"cmd": "lobby_state"}).get("playerTeams")
+
+    def click_row(self, row):
+        def shown():  # a window that is still opening hides its list, and a hidden list takes no click
+            found = [w for w in self.widgets(self.host) if "TextList" in w["type"]][0]
+            return None if found["hidden"] else found
+        box = self.host.wait_for("the open lobby", shown)
+        self.host.ok({"cmd": "inject_input", "kind": "click",  # the test window is twice the game's screen
+                      "x": 2 * (box["x"] + 30), "y": 2 * (box["y"] + 8 * row + 4)})
+
+    def join(self, port):
+        self.client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
+        for gc in (self.host, self.client):
+            gc.wait_for("the join popup", lambda: session.has_state(gc, "Profile"))
+            gc.ok({"cmd": "profile_ok"})
+            self.wait_top(gc, "LobbyMenu")
+
+    def host_window(self, port):
+        self.wait_top(self.host, "HostMenu")
+        r = self.host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "Lines", "port": port, "player": "HostPlayer"})
+        self.wait_top(self.host, "LobbyMenu")
+        return str(r["port"])
+
+    def both_there(self, host_part, client_part):
+        """Both lines once the second player is in, the hint, and one switch of a team by a click."""
+        found = self.want_line(self.host, "All players connected", host_part)
+        found += self.want_line(self.client, "All players connected", client_part)
+        if not self.hint(self.host):
+            found.append("no team hint in a lobby whose teams can be switched")
+        if self.hint(self.client):
+            found.append("the second player sees the team hint")
+        before = self.teams()
+        self.click_row(1)
+        try:
+            self.host.wait_for("a switched team", lambda: self.teams() != before or None, timeout=5)
+        except TimeoutError:
+            found.append("a click did not switch the team: %s" % self.teams())
+        return found
+
+    # ------------------------------------------------------------------ rows
+    def line_custom_battle(self):
+        self.host.ok({"cmd": "open_new_battle"})
+        self.host.ok({"cmd": "newbattle_coop"})
+        self.wait_top(self.host, "ServerList")
+        self.host.ok({"cmd": "server_list_host"})
+        port = self.host_window("0")
+        found = self.want_line(self.host, "Waiting for players on port " + port)
+        skirmish_client_at_browser(self.client)
+        self.join(port)
+        return found + self.both_there("BATTLE SETTINGS", "HostPlayer")
+
+    def line_new_campaign(self):
+        self.to_menu()
+        self.host.ok({"cmd": "open_new_game", "mode": "coop"})
+        self.wait_top(self.host, "NewGameState")
+        self.host.ok({"cmd": "newgame_ok"})
+        port = self.host_window("0")
+        found = self.want_line(self.host, "Waiting for players on port " + port)
+        self.join(port)
+        return found + self.both_there("START CAMPAIGN", "HostPlayer")
+
+    def cancel_new_campaign(self):
+        self.press(self.host, "DISCONNECT")
+        self.wait_top(self.host, "HostMenu")
+        self.press(self.host, "CANCEL")
+        self.wait_top(self.host, "MainMenuState", 10)
+        return []
+
+    def saves(self):
+        return sorted(os.path.basename(p) for p in glob.glob(os.path.join(self.host.user_dir, "xcom1", "*.*sav")))
+
+    def to_question(self):
+        """The host's way out of the running campaign: Options, CO-OP, DISCONNECT, CANCEL."""
+        self.wait_top(self.host, "GeoscapeState")
+        self.host.ok({"cmd": "inject_input", "kind": "key", "key": KEY_ESCAPE})
+        self.wait_top(self.host, "PauseState")
+        self.press(self.host, "CO-OP")
+        self.wait_top(self.host, "LobbyMenu")
+        self.press(self.host, "DISCONNECT")
+        self.wait_top(self.host, "HostMenu")
+        return self.ask()
+
+    def ask(self):
+        self.press(self.host, "CANCEL")
+        self.host.wait_for("an answer to CANCEL",
+                           lambda: session.top_state(self.host) != "HostMenu" or None, timeout=10)
+        time.sleep(0.5)
+        d = self.host.cmd({"cmd": "coop_dialog_info"})
+        if session.top_state(self.host) == "CoopState" and d.get("saveQuitVisible") and d.get("abandonVisible"):
+            return []
+        return ["CANCEL led to %s without a question, saves %s" % (session.top_state(self.host), self.saves())]
+
+    def running_campaign(self, port):
+        self.to_menu()
+        session.new_campaign(self.host, self.client, port=port)
+        geo.skip_ingame_time(self.host, self.client, 60)
+        geo.slow_clock(self.host, self.client)
+
+    def cancel_running(self):
+        self.running_campaign("47951")
+        self.host.ok({"cmd": "save_game", "file": EARLIER})
+        before = self.saves()
+        found = self.to_question()
+        if found:
+            return found
+        self.press(self.host, "CANCEL")
+        self.wait_top(self.host, "HostMenu", 10)
+        self.minutes = geo.game_minutes(self.host)
+        found = self.ask()
+        self.press(self.host, "SAVE & QUIT")
+        self.wait_top(self.host, "ListSaveState", 10)
+        self.host.ok({"cmd": "list_save_confirm", "name": SAVE})
+        self.wait_top(self.host, "MainMenuState")
+        new = [s for s in self.saves() if s not in before]
+        return found + ([] if new == [SAVE + ".sav"] else ["new saves: %s" % new])
+
+    def line_resumed(self):
+        kept = SAVE + ".sav" in self.saves()  # else cancel_running failed: the lobby is still worth a look
+        self.to_menu()
+        self.host.ok({"cmd": "load_save_menu", "file": SAVE + ".sav" if kept else EARLIER})
+        self.wait_top(self.host, "HostMenu")
+        found = []
+        if kept and geo.game_minutes(self.host) != self.minutes:
+            found.append("saved at minute %s, left at %s" % (geo.game_minutes(self.host), self.minutes))
+        port = self.host_window("0")
+        found += self.want_line(self.host, "Waiting for ClientPlayer on port " + port)
+        self.join(port)
+        found += self.want_line(self.host, "All players connected", "RESUME CAMPAIGN")
+        found += self.want_line(self.client, "All players connected", "HostPlayer")
+        before = self.teams()
+        self.click_row(1)
+        time.sleep(1.5)  # one update of the list
+        if self.teams() != before:
+            found.append("a click changed the teams of a resumed campaign: %s" % self.teams())
+        elif self.hint(self.host):
+            found.append("the team hint shows, and a click on a row changes nothing")
+        return found
+
+    def cancel_loaded(self):
+        self.press(self.host, "DISCONNECT")
+        self.wait_top(self.host, "HostMenu")
+        self.press(self.host, "CANCEL")
+        self.wait_top(self.host, "MainMenuState", 10)
+        return []
+
+    def abandon_running(self):
+        self.running_campaign("47952")
+        before = self.saves()
+        found = self.to_question()
+        if found:
+            return found
+        self.press(self.host, "ABANDON GAME")
+        self.wait_top(self.host, "MainMenuState", 10)
+        return [] if self.saves() == before else ["saves %s, before %s" % (self.saves(), before)]
+
+
+def main():
+    p = Pair()
+    try:
+        for gc in (p.host, p.client):
+            gc.spawn()
+        for gc in (p.host, p.client):
+            gc.connect()
+        p.run("line_custom_battle", p.line_custom_battle)
+        p.run("line_new_campaign", p.line_new_campaign)
+        p.run("cancel_new_campaign", p.cancel_new_campaign)
+        p.run("cancel_running", p.cancel_running)
+        p.run("line_resumed", p.line_resumed)
+        p.run("cancel_loaded", p.cancel_loaded)
+        p.run("abandon_running", p.abandon_running)
+    finally:
+        shutdown_clients(p.host, p.client)
+    print("RESULT: %s" % ("PASS" if not p.fails else "FAIL (%d)" % len(p.fails)))
+    return 2 if p.fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

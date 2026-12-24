@@ -15,6 +15,7 @@ path is printed; diagnostics do not retry a denied read or change its failure.
 import atexit
 from collections import deque
 import datetime
+import glob
 import json
 import errno
 import os
@@ -425,6 +426,7 @@ class GameClient:
         self.port = self._fixed_port
         self.proc = None
         self._shutdown_proc = None
+        self._spawned_at = None
         self.sock = None
         self.buf = b""
         self._request_id = 0
@@ -480,6 +482,7 @@ class GameClient:
         env["SDL_VIDEO_WINDOW_POS"] = "0,40" if "host" in self.name else "660,40"
         # the game writes its crash files into this lane's own folder.
         os.makedirs(CRASH_DIR, exist_ok=True)
+        self._spawned_at = time.time()
         env["OXC_CRASHLOG_DIR"] = CRASH_DIR
         exe_dir = os.path.dirname(EXE) or "."
         if os.name == "nt":
@@ -708,7 +711,8 @@ class GameClient:
             if last:
                 return last
             time.sleep(interval)
-        _print_pair_states()  # a timed-out wait shows where each coop pair's connection stands
+        _print_waiting_game(self)  # a timed-out wait shows what this game has on its screen,
+        _print_pair_states()  # and where each coop pair's connection stands
         raise TimeoutError(f"{self.name}: timed out waiting for {desc} (last={last!r})")
 
     def kill(self):
@@ -762,6 +766,7 @@ class GameClient:
             print("[harness-port-file] " + json.dumps(event), flush=True)
             _timelog("spawn_end", "%s port=%s" % (self.name, self.port))
         if self.proc and (forced_kill or returncode not in expected_returncodes):
+            _print_crash_logs(self, returncode)
             exc = RuntimeError(
                 f"{self.name}: shutdown failed: rc={returncode}, "
                 f"expected={expected_returncodes}, forced_kill={forced_kill}")
@@ -852,6 +857,39 @@ def _wait_host_listening(host, key, port, joiner):
     if host.user_dir:
         _report_port_file_error("listen_wait_failed", exc, host.user_dir, **dump)
     raise exc
+
+
+def _print_waiting_game(gc):
+    """on a wait_for deadline, print one [harness-wait] line: the waiting game's screens and its open co-op dialog with
+    its text. Read-only requests; never raises."""
+    if gc.sock is None or (gc.proc is not None and gc.proc.poll() is not None):
+        return
+    try:
+        view = {"screens": gc._send({"cmd": "get_state"}).get("states")}
+        dialog = gc._send({"cmd": "coop_dialog_info"})
+        view["dialog"] = {k: dialog.get(k) for k in ("code", "title")} if dialog.get("present") else None
+    except Exception as exc:
+        view = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    print("[harness-wait] " + json.dumps(dict(view, name=gc.name), default=str), flush=True)
+
+
+def _print_crash_logs(gc, returncode):
+    """a game that ended with a wrong exit code: print one [harness-crash] line per crash log that this lane's games
+    wrote since that game started (the newest three), with the log's text (CI keeps no crash folder), or that there is
+    none. Never raises."""
+    if gc._spawned_at is None:
+        return
+    try:
+        logs = [p for p in sorted(glob.glob(os.path.join(CRASH_DIR, "crash_*.log")))
+                if os.path.getmtime(p) >= gc._spawned_at]
+        for path in logs[-3:] or [None]:
+            line = {"name": gc.name, "rc": returncode, "crashLog": path}
+            if path:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    line["text"] = f.read(6000).splitlines()
+            print("[harness-crash] " + json.dumps(line), flush=True)
+    except Exception as exc:
+        print("[harness-crash] %s: %s: %s" % (gc.name, type(exc).__name__, exc), flush=True)
 
 
 def _print_pair_states():

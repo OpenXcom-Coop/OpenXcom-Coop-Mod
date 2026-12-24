@@ -335,7 +335,13 @@ void PlaceFacilityState::viewClick(Action *)
 					SharedEcon::submitLocalCmd(_game, "fac_build", baseId, payload);
 				else
 					SeparateEcon::submitLocalCmd(_game, "fac_build", baseId, payload);
-				if (!_game->isShiftPressed())
+				// Shift keeps this screen open for the next one, unless this order builds the last one the base may have:
+				// the host refuses any more.
+				int number = 1;
+				for (const auto* fac : *_base->getFacilities())
+					if (fac->getRules() == _rule) ++number;
+				const bool last = _rule->getMaxAllowedPerBase() > 0 && number >= _rule->getMaxAllowedPerBase();
+				if (!_game->isShiftPressed() || last)
 					_game->popState();
 				return;
 			}

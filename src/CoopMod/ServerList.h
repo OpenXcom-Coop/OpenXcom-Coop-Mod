@@ -65,16 +65,21 @@ protected:
 	std::string selectedModCompatibility = "All mods";
 	std::string selectedManualServers = "ANY SERVER";
 	unsigned int _firstValidRow = 0;
+	// what the filters keep out of the list: servers the player added, and rooms
+	int _hiddenAdded = 0, _hiddenRooms = 0;
 	bool _sortable;
 	void updateArrows();
-	void updateServerList();
+	/// Reads the saved servers again and asks for the rooms. While a request runs, only with askAgain: for another server,
+	/// a list that was opened again, or REFRESH.
+	void updateServerList(bool askAgain = false);
+	/// Forgets the rooms, which come from the picked server, and keeps the servers that the player added.
+	void removeRooms();
 	void loadServersFromJson();
 	void loadFilters();
 	bool removeManuallyAddedServerFromFile();
 	void savePlayerNameToIpAddressFile(std::string playerName);
 	bool isAllowedBySearch(std::string serverName);
 	bool isAllowedByFilters(std::string region, bool passwordRequired, bool isUDP, std::string modHash, bool added, bool isCampaign);
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
 	// Rendezvous-server selector helpers.
 	void startServerProbes();
 	void rebuildServerCombo();

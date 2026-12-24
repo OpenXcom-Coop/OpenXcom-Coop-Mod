@@ -63,6 +63,7 @@
 #include "../CoopMod/CoopAlienView.h" // coop: the alien player's view (notes closed)
 #include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
 #include "../CoopMod/connectionUDP/connection_rendezvous_glue.h" // coop: public rooms (shutdown)
+#include "../CoopMod/connectionUDP/connection_lan_discovery.h" // coop: public rooms (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 #include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
@@ -158,7 +159,9 @@ Game::~Game()
 	TestServer::instance().stop();
 	stopUdpPeer();
 	// A host may quit with its room still open: take it off the list, and stop the thread that answers searches on the
-	// local network, which would abort the exit. An unreachable service holds the exit for 2 s at most.
+	// local network, which would abort the exit. For good, because another thread may be opening a room right now. An
+	// unreachable service holds the exit for 2 s at most.
+	endLanDiscoveryHost();
 	cancelRendezvousOperations(2000);
 
 	// Stop the co-op worker threads before the states, the saved game and SDL
@@ -842,17 +845,17 @@ bool State::coopCraftGone(const Base *base, const std::pair<std::string, int> &i
 }
 
 /**
- * coop: in a co-op world, is the soldier with this number gone from @a base? A soldier that is still there may have moved
- * in the list: @a index follows it.
+ * coop: in a co-op world, is the soldier with this number gone from @a base (no base: from the dead)? A soldier that is
+ * still there may have moved in the list: @a index follows it.
  */
 bool State::coopSoldierGone(Base *base, int id, size_t &index)
 {
 	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
-	if (!base || id < 0 || !save || !save->isCoopSave())
+	if (id < 0 || !save || !save->isCoopSave())
 	{
 		return false;
 	}
-	const auto &soldiers = *base->getSoldiers();
+	const auto &soldiers = base ? *base->getSoldiers() : *save->getDeadSoldiers();
 	for (size_t i = 0; i < soldiers.size(); ++i)
 	{
 		if (soldiers[i]->getId() == id)
@@ -862,6 +865,24 @@ bool State::coopSoldierGone(Base *base, int id, size_t &index)
 		}
 	}
 	return true;
+}
+
+/// coop: the same for a screen that keeps the soldier itself. The host's answer to an order can put a new object in the
+/// place of the old one, which is deleted: @a soldier follows the number.
+bool State::coopSoldierGone(Base *base, int id, Soldier *&soldier)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (id < 0 || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	size_t index = 0;
+	if (coopSoldierGone(base, id, index))
+	{
+		return true;
+	}
+	soldier = (base ? base->getSoldiers() : save->getDeadSoldiers())->at(index);
+	return false;
 }
 
 /**

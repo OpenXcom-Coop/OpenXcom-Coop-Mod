@@ -50,15 +50,15 @@ int GiftSoldierMenu::resolveOwnerId(Soldier *soldier)
 	return connectionTCP::localSeat();
 }
 
-GiftSoldierMenu::GiftSoldierMenu(Soldier *soldier, int currentOwnerId)
-	: _soldier(soldier), _battleUnit(nullptr),
+GiftSoldierMenu::GiftSoldierMenu(Soldier *soldier, int currentOwnerId, Base *base)
+	: _soldier(soldier), _base(base), _soldierId(soldier ? soldier->getId() : -1), _battleUnit(nullptr),
 	  _unitName(soldier ? soldier->getName() : "UNIT")
 {
 	init(currentOwnerId);
 }
 
 GiftSoldierMenu::GiftSoldierMenu(BattleUnit *battleUnit, int currentOwnerId)
-	: _soldier(nullptr), _battleUnit(battleUnit),
+	: _soldier(nullptr), _base(nullptr), _soldierId(-1), _battleUnit(battleUnit),
 	  _unitName(battleUnit ? battleUnit->getName(_game->getLanguage()) : "UNIT")
 {
 	init(currentOwnerId);

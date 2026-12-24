@@ -63,6 +63,10 @@ campaign each run.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
+- `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
+- `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
+- `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
+- `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
   (NEW BATTLE > COOP > lobby > BATTLE SETTINGS > OK) must run the coop turn-init
   handshake: `battleInit` on both machines, exactly one with `coopTurn==2` +
@@ -541,6 +545,12 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 - Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
   sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
   (`Stranger`) and a server that answers with garbage (`Answerer`).
+- A lost matchmaking server: `rendezvous_stub.py` has `drop_host` (the server and a waiting host lose each other),
+  `down` and `up`, and `room_service_stub.py` has `down`, `up` and `forget_rooms`. `host_offline_limit` (`ms`) shortens
+  the minute that a waiting host goes on without its server, and 0 puts it back. `hold_opened_room` (`ms`) holds the next
+  room that the room service opens until the host cancels, by DISCONNECT or by closing the game.
+- Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
+  join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`

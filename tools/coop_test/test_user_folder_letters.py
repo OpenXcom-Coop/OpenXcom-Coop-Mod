@@ -134,6 +134,10 @@ def menus(g, folder):
 
     path = os.path.join(folder, "servers.json")
     open_menu(g, "ADD SERVER", "AddServerMenu")
+    # ADD takes an address and a port from 1 to 65535 only
+    for shown, typed in (("IP-ADDRESS", "127.0.0.1"), ("PORT", "5997")):
+        field = next(w for w in g.ok({"cmd": "list_widgets"})["widgets"] if w.get("editText") == shown)
+        g.ok({"cmd": "set_edit_text", "idx": field["idx"], "text": typed})
     session.click_widget_ready(g, "ADD")
     wait(lambda: top(g) == "ServerList")
     got = len((read_json(path) or {}).get("servers", []))

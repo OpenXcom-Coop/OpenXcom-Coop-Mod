@@ -86,22 +86,46 @@ namespace
     std::mutex g_relistMutex;
     LastHostConfig g_lastHostConfig;
     bool g_relistInProgress = false;
+    HostRoomTrouble g_hostRoomTrouble; // see hostRoomTrouble()
 
     std::mutex g_clientCompatMutex;
     std::string g_lastClientGameVersion;
     std::string g_lastClientModHash;
 
     // the last join attempt's refusal for another build version or mod list
-    std::atomic<bool> g_joinRefusedIncompatible(false);
     std::mutex g_joinRefusalMutex;
     std::string g_joinRefusalHostMods;
     bool g_joinRefusalVersionKnown = false;
     std::string g_joinRefusalHostVersion;
+
+    // the game of the last join by address has a password, and none was given
+    bool g_joinPasswordRequested = false;
+    std::string g_joinPasswordAddress;
+    uint16_t g_joinPasswordPort = 0;
+
+    // the join (CoopJoin) this thread works on, 0 on every other thread
+    thread_local unsigned t_join = 0;
 }
 
-bool lastJoinRefusedIncompatible()
+// Does what changes the session. On the thread of a join only while that join is the current one: returns false when it is over.
+static bool whileJoinRuns(const std::function<void()>& what)
 {
-    return g_joinRefusedIncompatible.load();
+    if (t_join != 0)
+        return CoopJoin::whileCurrent(t_join, what);
+    what();
+    return true;
+}
+
+// Runs one join on a thread of its own.
+static void startJoin(std::function<bool()> join, RendezvousBoolCallback callback)
+{
+    const unsigned attempt = CoopJoin::begin();
+    std::thread([attempt, join, callback]() {
+        t_join = attempt;
+        const bool ok = join();
+        if (callback)
+            callback(ok);
+    }).detach();
 }
 
 std::string lastJoinRefusalHostMods()
@@ -117,15 +141,38 @@ bool lastJoinRefusalHostVersion(std::string& version)
     return g_joinRefusalVersionKnown;
 }
 
-// A join attempt starts: no refusal yet.
-static void clearJoinRefusal()
+bool takeJoinPasswordRequest(std::string& address, uint16_t& port)
 {
-    coopTakeConnectFailure(); // a new join attempt: drop any failure reason no dialog showed
-    g_joinRefusedIncompatible.store(false);
     std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-    g_joinRefusalHostMods.clear();
-    g_joinRefusalVersionKnown = false;
-    g_joinRefusalHostVersion.clear();
+    const bool requested = g_joinPasswordRequested;
+    g_joinPasswordRequested = false;
+    address = g_joinPasswordAddress;
+    port = g_joinPasswordPort;
+    return requested;
+}
+
+// A join attempt starts: no refusal yet. False if it is over already.
+static bool clearJoinRefusal()
+{
+    return whileJoinRuns([]() {
+        coopTakeConnectFailure(); // a new join attempt: drop any failure reason no dialog showed
+        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+        g_joinRefusalHostMods.clear();
+        g_joinRefusalVersionKnown = false;
+        g_joinRefusalHostVersion.clear();
+        g_joinPasswordRequested = false;
+    });
+}
+
+// The same for a join that goes through the rendezvous server.
+static bool startJoinFlow()
+{
+    return whileJoinRuns([]() { g_rendezvousFlowActive.store(true); }) && clearJoinRefusal();
+}
+
+static void endJoinFlow()
+{
+    whileJoinRuns([]() { g_rendezvousFlowActive.store(false); });
 }
 
 // Refused for another build version or mod list. The host's build version and
@@ -133,15 +180,43 @@ static void clearJoinRefusal()
 // reads them.
 static void refuseJoinAsIncompatible(const std::string& hostVersion, const std::string& hostMods)
 {
-    {
-        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-        g_joinRefusalHostMods = hostMods;
-        g_joinRefusalVersionKnown = true;
-        g_joinRefusalHostVersion = hostVersion;
-    }
-    g_joinRefusedIncompatible.store(true);
-    g_rendezvousFlowActive.store(false);
-    onConnect = -4;
+    whileJoinRuns([&]() {
+        {
+            std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+            g_joinRefusalHostMods = hostMods;
+            g_joinRefusalVersionKnown = true;
+            g_joinRefusalHostVersion = hostVersion;
+        }
+        g_rendezvousFlowActive.store(false);
+        onConnect = -4;
+    });
+}
+
+// The game has a password, and the player who typed its address was not asked for one yet: the main thread asks.
+static void requestJoinPassword(const std::string& address, uint16_t port)
+{
+    whileJoinRuns([&]() {
+        {
+            std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+            g_joinPasswordRequested = true;
+            g_joinPasswordAddress = address;
+            g_joinPasswordPort = port;
+        }
+        g_rendezvousFlowActive.store(false);
+        onConnect = -5;
+    });
+}
+
+HostRoomTrouble hostRoomTrouble()
+{
+    std::lock_guard<std::mutex> lock(g_relistMutex);
+    return g_hostRoomTrouble;
+}
+
+static void setHostRoomTrouble(const HostRoomTrouble& trouble)
+{
+    std::lock_guard<std::mutex> lock(g_relistMutex);
+    g_hostRoomTrouble = trouble;
 }
 
 bool isRendezvousConnectionActive()
@@ -224,7 +299,10 @@ static bool loadPinnedServerKeys(const std::string& serverBoxPublicKeyPath,
 static std::function<bool()> cancelledFromNowOn()
 {
     const unsigned before = g_rendezvousCancels.load();
-    return [before]() { return g_rendezvousCancels.load() != before; };
+    const unsigned join = t_join; // a join may have been cancelled before it got here
+    return [before, join]() {
+        return g_rendezvousCancels.load() != before || (join != 0 && !CoopJoin::isCurrent(join));
+    };
 }
 
 static void fillCommon(RendezvousClient::CommonConfig& cfg,
@@ -240,25 +318,38 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
     cfg.keys = keys;
     cfg.timeoutMs = 30000;
     cfg.cancelRequested = cancelledFromNowOn();
-    const bool isRoomService = RoomService::isAddress(rendezvousHost);
-    cfg.log = [isRoomService](const std::string& s) {
+    cfg.log = [](const std::string& s) {
         DebugLog(("Rendezvous: " + s + "\n").c_str());
-        if (isRoomService)
-            Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
+        Log(LOG_INFO) << "[coop-rooms] " << s; // a few lines for each room and join, and no address
     };
+}
+
+static const char* const NO_LOCAL_PORT = "could not open local UDP socket for rendezvous registration";
+
+// The rendezvous client error of a server that cannot be reached.
+static bool isServerUnreachable(const std::string& err)
+{
+    return err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
+        || err == "could not connect to rendezvous TCP server" || err == "the matchmaking server ended the connection"
+        || err.find("timed out") != std::string::npos;
 }
 
 // Plain words for a rendezvous client error, for the failure dialogs. `localUdpPort` is the
 // port this machine asked for (0 = any), used to explain a local socket that would not open.
 static std::string rendezvousFailureText(const std::string& err, int localUdpPort)
 {
-    if (err == "could not open local UDP socket for rendezvous registration")
+    if (err == NO_LOCAL_PORT)
     {
         const std::string why = coopListenFailureText(localUdpPort, true);
         return why.empty() ? "The local UDP port could not be opened (" + err + ")." : why;
     }
-    if (err == "could not resolve rendezvous TCP host" || err == "could not resolve rendezvous UDP host"
-        || err == "could not connect to rendezvous TCP server" || err.find("timed out") != std::string::npos)
+    if (err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0)
+    {
+        return "The connection to the matchmaking server was lost, and nobody can find your game any more ("
+            + err.substr(RoomService::ROOM_LOST.size()) + "). Check the internet connection and host again,"
+            " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
+    }
+    if (isServerUnreachable(err))
     {
         return "The matchmaking server could not be reached (" + err + "). Check the internet connection,"
             " or use VISIBILITY: PRIVATE (TCP) with a direct IP address.";
@@ -276,6 +367,30 @@ static std::string rendezvousFailureText(const std::string& err, int localUdpPor
     return "The matchmaking server answered: " + err + ".";
 }
 
+// The same for the host's dialog, which has a heading of its own for a game that never opened.
+static std::string hostingFailureText(const std::string& err, int localUdpPort)
+{
+    const bool lost = err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0;
+    return (lost ? "Your game is no longer open.\n\n" : "") + rendezvousFailureText(err, localUdpPort);
+}
+
+// The same for the window in which a running game waits for its second player. It advises only what the host can do
+// there: the port and the visibility are chosen in the host window.
+static HostRoomTrouble waitingHostTrouble(const std::string& err, int localUdpPort)
+{
+    if (err == NO_LOCAL_PORT)
+    {
+        bool usedByOther = false;
+        coopListenFailureText(localUdpPort, true, &usedByOther);
+        return {usedByOther ? "STR_COOP_NO_ROOM_PORT_IN_USE" : "STR_COOP_NO_ROOM_PORT", std::to_string(localUdpPort)};
+    }
+    if (err.compare(0, RoomService::ROOM_LOST.size(), RoomService::ROOM_LOST) == 0)
+        return {"STR_COOP_NO_ROOM_SERVER_SILENT", err.substr(RoomService::ROOM_LOST.size())};
+    if (isServerUnreachable(err))
+        return {"STR_COOP_NO_ROOM_SERVER_SILENT", err};
+    return {"STR_COOP_NO_ROOM_REFUSED", err};
+}
+
 static void setOnConnectFromRendezvousJoinError(const std::string& err)
 {
     if (err == "wrong room password")
@@ -286,7 +401,6 @@ static void setOnConnectFromRendezvousJoinError(const std::string& err)
 
     if (err == "incompatible mods")
     {
-        g_joinRefusedIncompatible.store(true);
         onConnect = -4;
         return;
     }
@@ -324,18 +438,22 @@ static void rememberRefusedRoom(const RendezvousClient::CommonConfig& joinCfg, c
             }
         }
     }
-    std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
-    g_joinRefusalHostMods = hostMods;
-    g_joinRefusalVersionKnown = found;
-    g_joinRefusalHostVersion = hostVersion;
+    whileJoinRuns([&]() {
+        std::lock_guard<std::mutex> lock(g_joinRefusalMutex);
+        g_joinRefusalHostMods = hostMods;
+        g_joinRefusalVersionKnown = found;
+        g_joinRefusalHostVersion = hostVersion;
+    });
 }
 
 static void clearRendezvousFlowAfterFailedJoin(const std::string& err)
 {
     // A failed client join attempt must not leave disconnectTCP() thinking
     // this process still owns a rendezvous/server-list flow.
-    g_rendezvousFlowActive.store(false);
-    setOnConnectFromRendezvousJoinError(err);
+    whileJoinRuns([&]() {
+        g_rendezvousFlowActive.store(false);
+        setOnConnectFromRendezvousJoinError(err);
+    });
 }
 
 static void rememberClientCompatibility(const std::string& gameVersion, const std::string& modHash)
@@ -355,15 +473,19 @@ static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
                                          const std::string& playerName)
 {
     const bool isHost = rv.localPlayerId == 1;
-    return startUdpPeer(rv.remoteHost,
-                        rv.remotePort,
-                        rv.localPort,
-                        rv.sessionId,
-                        rv.sessionKey,
-                        isHost,
-                        playerName,
-                        true,
-                        rv.link);
+    bool started = false;
+    whileJoinRuns([&]() {
+        started = startUdpPeer(rv.remoteHost,
+                               rv.remotePort,
+                               rv.localPort,
+                               rv.sessionId,
+                               rv.sessionKey,
+                               isHost,
+                               playerName,
+                               true,
+                               rv.link);
+    });
+    return started;
 }
 
 static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
@@ -372,7 +494,7 @@ static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
     if (!loadBuiltInRendezvousKeys(keys, &err))
     {
         DebugLog(("Rendezvous built-in key load failed: " + err + "\n").c_str());
-        onConnect = -3;
+        whileJoinRuns([]() { onConnect = -3; });
         return false;
     }
     return true;
@@ -403,7 +525,8 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
                                        const std::string& modHash,
                                        bool isCampaign,
                                        uint32_t desiredPlayers,
-                                       uint16_t localUdpPort)
+                                       uint16_t localUdpPort,
+                                       const std::function<bool()>& cancelled)
 {
     if (roomId.empty() || localUdpPort == 0)
         return;
@@ -423,7 +546,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
     room.isLan = true;
     room.lanPort = localUdpPort;
 
-    startLanDiscoveryHost(room);
+    startLanDiscoveryHost(room, cancelled);
     DebugLog(("LAN discovery: advertising room " + roomId + " on UDP " +
               std::to_string(kLanDiscoveryPort) + ", game UDP port " +
               std::to_string(localUdpPort) + "\n").c_str());
@@ -468,6 +591,22 @@ static void rememberLastHostConfig(const std::string& rendezvousHost,
     g_lastHostConfig.listed = listed;
     g_lastHostConfig.localUdpPort = localUdpPort;
     g_lastHostConfig.keys = keys;
+}
+
+// The host has no room any more and opens none: nobody finds it on the local network, and there is none to close.
+static void forgetHostRoom()
+{
+    stopLanDiscoveryHost();
+    std::lock_guard<std::mutex> lock(g_roomCloseMutex);
+    g_roomCloseRequested = false;
+    g_closeRoomId.clear();
+}
+
+// The campaign or the battle goes on and waits for the second player, who can only come back through a room.
+static bool gameGoesOnWithoutPeer()
+{
+    return coopBattleAuthority().peerAbsent.load() || CoopHandshake::coopStageWaitsForPeer()
+        || (connectionTCP::session.lobbyClosed && connectionTCP::session.lobbyMode != 0);
 }
 
 static void resetLobbyStateAfterRemoteDisconnect()
@@ -541,11 +680,16 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         cfg.desiredPlayers = 2;
         cfg.localUdpPort = cfgCopy.localUdpPort;
         cfg.timeoutMs = 0; // wait indefinitely for a new player
-        cfg.onRoomCreated = [cfgCopy](const std::string& roomId,
-                                      const std::string& hostToken,
-                                      uint64_t,
-                                      uint32_t,
-                                      uint16_t actualLocalUdpPort) {
+        cfg.gameGoesOn = gameGoesOnWithoutPeer;
+        cfg.onServerLost = [cfgCopy](const std::string& why) {
+            setHostRoomTrouble(why.empty() ? HostRoomTrouble() : waitingHostTrouble(why, cfgCopy.localUdpPort));
+        };
+        cfg.onRoomCreated = [cfgCopy, cancelled](const std::string& roomId,
+                                                 const std::string& hostToken,
+                                                 uint64_t,
+                                                 uint32_t,
+                                                 uint16_t actualLocalUdpPort) {
+            setHostRoomTrouble(HostRoomTrouble());
             RendezvousClient::Result partial;
             partial.roomId = roomId;
             partial.hostToken = hostToken;
@@ -556,21 +700,34 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
                                      partial);
             publishLanRoomForDiscovery(roomId, cfgCopy.roomName, cfgCopy.playerName, cfgCopy.region,
                                        !cfgCopy.roomPassword.empty(), cfgCopy.gameVersion,
-                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort);
+                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort, cancelled);
         };
 
         RendezvousClient::Result rv;
         std::string err;
-        const bool ok = RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        bool ok = RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        // A running game waits for its player for as long as the host likes, who reads meanwhile why nobody can join.
+        while (!ok && !cancelled() && gameGoesOnWithoutPeer())
+        {
+            cfg.log("no room: " + err);
+            forgetHostRoom();
+            setHostRoomTrouble(waitingHostTrouble(err, cfg.localUdpPort));
+            const auto next = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < next && !cancelled())
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            ok = !cancelled() && RendezvousClient::createRoomAndWait(cfg, rv, &err);
+        }
+        setHostRoomTrouble(HostRoomTrouble());
         if (!ok)
         {
             DebugLog(("Rendezvous relist after disconnect failed: " + err + "\n").c_str());
             g_rendezvousFlowActive.store(false);
-            if (err != "rendezvous cancelled")
+            if (!cancelled())
             {
-                coopNoteConnectFailure("The game could not be listed again for a new player. "
-                                       + rendezvousFailureText(err, cfg.localUdpPort));
-                onConnect = -3;
+                forgetHostRoom();
+                // the host sits in a lobby: -6 returns to the host window with the world kept (updateCoopTask)
+                coopNoteConnectFailure("Your game is no longer open.\n\n" + rendezvousFailureText(err, cfg.localUdpPort));
+                onConnect = -6;
             }
 
             std::lock_guard<std::mutex> lock(g_relistMutex);
@@ -1067,17 +1224,21 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
                                        uint16_t localUdpPort)
 {
     const BuiltInRendezvousConfig cfg = getBuiltInRendezvousConfig();
-    clearJoinRefusal();
+    if (!clearJoinRefusal())
+        return false;
+    coopTestHoldJoinConnectWait();
 
     RendezvousClient::RoomInfo room;
     if (!findLanRoomByAddress(hostLanIp, room, std::string(), std::string(), false, 750))
     {
         DebugLog(("LAN direct connect: no rendezvous LAN room found at " + hostLanIp + ":" +
                   std::to_string(kLanDiscoveryPort) + "\n").c_str());
-        g_rendezvousFlowActive.store(false);
-        coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
-                               " and that the host is hosting with UDP.");
-        onConnect = -3;
+        whileJoinRuns([&]() {
+            g_rendezvousFlowActive.store(false);
+            coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
+                                   " and that the host is hosting with UDP.");
+            onConnect = -3;
+        });
         return false;
     }
 
@@ -1092,6 +1253,12 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
 
     DebugLog(("LAN direct connect: discovered room=" + room.roomId +
               " endpoint=" + room.lanHost + ":" + std::to_string(room.lanPort) + "\n").c_str());
+
+    if (room.passwordRequired && roomPassword.empty())
+    {
+        requestJoinPassword(hostLanIp, localUdpPort);
+        return false;
+    }
 
     return joinLanRoomViaRendezvous(room.roomId,
                                     room.lanHost,
@@ -1281,17 +1448,16 @@ void joinListedViaRendezvousAsync(const std::string& roomId,
                                   uint16_t localUdpPort,
                                   RendezvousBoolCallback callback)
 {
-    std::thread([roomId, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
+    startJoin([=]() {
         // Intentional async delay before joining. This does not freeze the UI.
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-        const bool ok = joinListedViaRendezvous(roomId,
-                                                roomPassword,
-                                                playerName,
-                                                modHash,
-                                                localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+        return joinListedViaRendezvous(roomId,
+                                       roomPassword,
+                                       playerName,
+                                       modHash,
+                                       localUdpPort);
+    }, std::move(callback));
 }
 
 void joinLanRoomViaRendezvousAsync(const std::string& roomId,
@@ -1321,19 +1487,18 @@ void joinLanRoomViaRendezvousAsync(const std::string& roomId,
                                    uint16_t localUdpPort,
                                    RendezvousBoolCallback callback)
 {
-    std::thread([roomId, lanHost, lanPort, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
+    startJoin([=]() {
         // Same async delay as internet join. This runs in the worker thread.
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-        const bool ok = joinLanRoomViaRendezvous(roomId,
-                                                 lanHost,
-                                                 lanPort,
-                                                 roomPassword,
-                                                 playerName,
-                                                 modHash,
-                                                 localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+        return joinLanRoomViaRendezvous(roomId,
+                                        lanHost,
+                                        lanPort,
+                                        roomPassword,
+                                        playerName,
+                                        modHash,
+                                        localUdpPort);
+    }, std::move(callback));
 }
 
 void joinLanRoomByAddressViaRendezvousAsync(const std::string& hostLanIp,
@@ -1357,14 +1522,13 @@ void joinLanRoomByAddressViaRendezvousAsync(const std::string& hostLanIp,
                                             uint16_t localUdpPort,
                                             RendezvousBoolCallback callback)
 {
-    std::thread([hostLanIp, roomPassword, playerName, modHash, localUdpPort, callback]() mutable {
-        const bool ok = joinLanRoomByAddressViaRendezvous(hostLanIp,
-                                                          roomPassword,
-                                                          playerName,
-                                                          modHash,
-                                                          localUdpPort);
-        callBoolCallback(std::move(callback), ok);
-    }).detach();
+    startJoin([=]() {
+        return joinLanRoomByAddressViaRendezvous(hostLanIp,
+                                                 roomPassword,
+                                                 playerName,
+                                                 modHash,
+                                                 localUdpPort);
+    }, std::move(callback));
 }
 
 void startDirectLanHostAsync(const std::string& roomName,
@@ -1557,6 +1721,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     cfg.desiredPlayers = 2;
     cfg.localUdpPort = hostGameUdpPort;
     cfg.timeoutMs = 0; // Host may wait indefinitely for the second player.
+    const std::function<bool()> cancelled = cfg.cancelRequested;
     cfg.onRoomCreated = [=, &keys](const std::string& roomId,
                                    const std::string& hostToken,
                                    uint64_t,
@@ -1567,7 +1732,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort);
+                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort, cancelled);
     };
 
     RendezvousClient::Result rv;
@@ -1582,8 +1747,9 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         // host had opened since, as "Server connection lost" over the host window or the next room's browser.
         if (err != "rendezvous cancelled")
         {
+            forgetHostRoom();
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
-            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            coopNoteConnectFailure(hostingFailureText(err, cfg.localUdpPort));
             onConnect = -6;
         }
         return false;
@@ -1696,8 +1862,8 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     if (!loadBuiltInKeysOrFail(keys))
         return false;
 
-    g_rendezvousFlowActive.store(true);
-    clearJoinRefusal();
+    if (!startJoinFlow())
+        return false;
 
     RendezvousClient::JoinRoomConfig cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -1720,7 +1886,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     }
     const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
     if (!udpOk)
-        g_rendezvousFlowActive.store(false);
+        endJoinFlow();
     return udpOk;
 }
 
@@ -1763,8 +1929,8 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	if (!loadBuiltInKeysOrFail(keys))
 		return false;
 
-	g_rendezvousFlowActive.store(true);
-	clearJoinRefusal();
+	if (!startJoinFlow())
+		return false;
 
 	RendezvousClient::JoinRoomConfig cfg;
 	fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -1791,7 +1957,7 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	{
 		const bool started = startUdpFromRendezvousResult(rv, playerName);
 		if (!started)
-			g_rendezvousFlowActive.store(false);
+			endJoinFlow();
 		return started;
 	}
 
@@ -1819,15 +1985,17 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	if (rv.remoteHost.empty() || rv.remotePort == 0)
 	{
 		DebugLog("Rendezvous LAN join failed: no valid remote UDP endpoint\n");
-		g_rendezvousFlowActive.store(false);
-		coopNoteConnectFailure("The host's network address could not be found.");
-		onConnect = -3;
+		whileJoinRuns([]() {
+			g_rendezvousFlowActive.store(false);
+			coopNoteConnectFailure("The host's network address could not be found.");
+			onConnect = -3;
+		});
 		return false;
 	}
 
 	const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
 	if (!udpOk)
-		g_rendezvousFlowActive.store(false);
+		endJoinFlow();
 
 	return udpOk;
 }
@@ -1989,6 +2157,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
     cfg.desiredPlayers = 2;
     cfg.localUdpPort = hostGameUdpPort;
     cfg.timeoutMs = 0; // Host may wait indefinitely for the second player.
+    const std::function<bool()> cancelled = cfg.cancelRequested;
     cfg.onRoomCreated = [=, &keys](const std::string& roomId,
                                    const std::string& hostToken,
                                    uint64_t,
@@ -1999,7 +2168,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, false, 2, actualLocalUdpPort);
+                                   gameVersion, modHash, false, 2, actualLocalUdpPort, cancelled);
     };
 
     RendezvousClient::Result rv;
@@ -2011,8 +2180,9 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         // coop: a wait the host cancelled itself reports nothing (see the other hostListedViaRendezvous above)
         if (err != "rendezvous cancelled")
         {
+            forgetHostRoom();
             // no partner yet: -6 returns to the host window with the world kept (updateCoopTask)
-            coopNoteConnectFailure(rendezvousFailureText(err, cfg.localUdpPort));
+            coopNoteConnectFailure(hostingFailureText(err, cfg.localUdpPort));
             onConnect = -6;
         }
         return false;
@@ -2049,8 +2219,8 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
         return false;
     }
 
-    g_rendezvousFlowActive.store(true);
-    clearJoinRefusal();
+    if (!startJoinFlow())
+        return false;
 
     RendezvousClient::JoinRoomConfig cfg;
     fillCommon(cfg, rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys);
@@ -2071,7 +2241,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
     }
     const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
     if (!udpOk)
-        g_rendezvousFlowActive.store(false);
+        endJoinFlow();
     return udpOk;
 }
 

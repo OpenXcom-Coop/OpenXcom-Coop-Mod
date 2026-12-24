@@ -439,7 +439,9 @@ def row_bad_type():
                     good.get("on") is True and good.get("screen") == "geoscape", "on true, geoscape", good):
             return False
         p = p0
-        for i, (field, wrong) in enumerate(BAD_FIELDS):
+        # The host puts the sender's own player number into every message, so a wrong one is no wrong field there.
+        fields = [x for x in BAD_FIELDS if receiver is not HOST or x[0] != "seat"]
+        for i, (field, wrong) in enumerate(fields):
             msg = {k: v for k, v in good.items()}
             msg.update({"state": "geo_cursor", field: wrong})
             r = sender.cmd({"cmd": "send_peer_message", "message": msg})

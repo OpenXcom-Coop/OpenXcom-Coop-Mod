@@ -490,8 +490,8 @@ def assert_reader_is_wired():
     save_at = src.find("void SavedBattleGame::save(")
     assert load_at >= 0 and save_at > load_at, (
         "could not locate SavedBattleGame::load/save to bound the hook check")
-    assert "coopLoadTurnMode(reader);" in src[load_at:save_at], (
-        "`coopLoadTurnMode(reader);` is not called inside SavedBattleGame::load - "
+    assert "coopLoadTurnMode(reader, this);" in src[load_at:save_at], (
+        "`coopLoadTurnMode(reader, this);` is not called inside SavedBattleGame::load - "
         "the read half is not wired, so a resumed battle would silently come back "
         "in the wrong turn mode")
     assert "coopSaveTurnMode(writer);" in src[save_at:], (

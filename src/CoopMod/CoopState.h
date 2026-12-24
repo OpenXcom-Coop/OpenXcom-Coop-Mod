@@ -71,8 +71,14 @@ enum CoopDialogCode {
 	COOP_DLG_HOST_FAILED = 560,
 	// START HOST under another player name than the campaign's: the window names the player who can host it.
 	COOP_DLG_HOST_NOT_OWNER = 561,
+	// The host leaves a campaign that ran here through the host window: SAVE & QUIT, ABANDON GAME or back.
+	COOP_DLG_LEAVE_CAMPAIGN = 563,
+	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
+	COOP_DLG_INVALID_PORT = 564,
 	// The second player pressed the cancel key on its resume hold (68): disconnect, yes or no.
 	COOP_DLG_CONFIRM_DISCONNECT = 565,
+	// No address in a window, or in a saved server.
+	COOP_DLG_NO_ADDRESS = 566,
 };
 
 /**

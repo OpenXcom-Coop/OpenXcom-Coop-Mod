@@ -7,6 +7,8 @@ test_room_service_relay.py.
   large_world     the client leaves, the host quits at once, loads that campaign with the statistics of thousands of
                   missions in it, several MB, and hosts it, and the client rejoins: the world went over the relay, both
                   hold the same one, and no room of the ended session is left in the list
+  service_outage  the client leaves, and the service is away for longer than a host in the lobby waits for it (shortened
+                  here): the host's campaign stays open and waits, and the room is back once the service is
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -97,6 +99,25 @@ def row_large_world(host, client, stub, ctx):
     return fails
 
 
+def row_service_outage(host, client, stub, ctx):
+    client.ok({"cmd": "disconnect_to_menu"})
+    room = stub.wait_room("HostPlayer", after=ctx["rooms"], timeout=30)
+    if not room:
+        return ["the host listed no room for a new player"]
+    host.wait_for("the host waits", lambda: UR.dialog(host).get("code") == UR.COOP_DLG_WAIT_PLAYERS or None, timeout=30)
+    host.ok({"cmd": "host_offline_limit", "ms": UR.OUTAGE_LIMIT_MS})
+    stub.down()
+    time.sleep(UR.OUTAGE_S)
+    screens, dialog = session.states_stripped(host), UR.dialog(host)
+    stub.up()
+    again = stub.wait_room("HostPlayer", after=ctx["rooms"] + [room], timeout=15)
+    host.ok({"cmd": "host_offline_limit", "ms": 0})
+    UR.evidence("service_outage", {"screens": screens, "dialog": [dialog.get("code"), dialog.get("title")], "lost": room, "again": again})
+    fails = [] if "GeoscapeState" in screens and dialog.get("code") == UR.COOP_DLG_WAIT_PLAYERS else [
+        "without the service the host is on %s, dialog %s %r" % (screens, dialog.get("code"), dialog.get("title"))]
+    return fails + ([] if again else ["no room within 15 s of the service's return"])
+
+
 def main():
     t0, ctx, results = time.time(), {"rooms": []}, {}
     hdir = make_user_dir("rooms_campaign_host")
@@ -109,7 +130,8 @@ def main():
         for gc in (host, client):
             gc.spawn()
             gc.connect()
-        for name, fn in (("new_campaign", row_new_campaign), ("large_world", row_large_world)):
+        for name, fn in (("new_campaign", row_new_campaign), ("large_world", row_large_world),
+                         ("service_outage", row_service_outage)):
             if results and not ctx.get("booted"):
                 results[name] = ["no campaign"]
                 continue

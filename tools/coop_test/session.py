@@ -449,8 +449,8 @@ def save_and_resume(host, client, save_file, port):
 
 def resume_campaign_battle(host, client, save_file, port="47900",
                            host_name="HostPlayer", client_name="ClientPlayer",
-                           timeout=120, interval=2.0):
-    """Resume a MID-BATTLE co-op save.
+                           timeout=120, interval=2.0, connect=None):
+    """Resume a MID-BATTLE co-op save. connect: as in new_campaign.
 
     Like resume_campaign(), but the save carries a battleGame, so this must NOT
     wait on the geoscape-resume `resumeAck` / BEGIN handshake: for a battle-
@@ -476,12 +476,16 @@ def resume_campaign_battle(host, client, save_file, port="47900",
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (battle resume)", lambda: _has_state(host, "HostMenu"))
 
-    host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
+    if connect:
+        connect(host, client)
+    else:
+        host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
     host.wait_for("resume lobby", lambda: _has_state(host, "LobbyMenu"))
     ls = host.ok({"cmd": "lobby_state"})
     assert ls["lobbyMode"] == 2, f"expected resume lobby, got {ls}"
 
-    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
+    if not connect:
+        client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
     client.wait_for("client resume lobby", lambda: _has_state(client, "LobbyMenu"))
 
     # The join notification Profile can cover either lobby. LobbyMenu cannot

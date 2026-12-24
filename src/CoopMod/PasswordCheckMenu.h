@@ -93,14 +93,14 @@ class PasswordCheckMenu : public State
 	Text *_txtTitle, *_txtInfo, *_lblPassword;
 	bool _isUDP = false;
 	bool _isDirect = false;
-	ServerInfo *_serverinfo;
+	ServerInfo _serverinfo = {}; // the picked row of the server list: a copy, because the list changes when it is refreshed
 	void initMenu();
 	std::string _ipAddress = "";
 	std::string _player = "";
 	uint16_t _port = 0;
   public:
 	/// Creates the New Battle state.
-	PasswordCheckMenu(ServerInfo* serverinfo, std::string player, bool isUDP, bool isDirect);
+	PasswordCheckMenu(const ServerInfo& serverinfo, std::string player, bool isUDP, bool isDirect);
 	PasswordCheckMenu(std::string ipAddress, std::string player, uint16_t port, bool isUDP, bool isDirect);
 	/// Cleans up the New Battle state.
 	~PasswordCheckMenu();

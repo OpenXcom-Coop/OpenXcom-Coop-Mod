@@ -307,19 +307,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		_txtChangeTeam->setText("Left click to switch player to the other team.");
 	}
 
-	if (_game->getCoopMod()->getServerOwner() == true)
-	{
-		_txtChangeTeam->setVisible(true);
-	}
-	else
-	{
-		_txtChangeTeam->setVisible(false);
-	}
-
-	if (connectionTCP::session.sessionLocked == true)
-	{
-		_txtChangeTeam->setVisible(false);
-	}
+	_txtChangeTeam->setVisible(teamsCanSwitch());
 
 	connectionTCP::forceCloseCoopStateMenu = false;
 	connectionTCP::forceClosePasswordCheckMenu = false;
@@ -347,7 +335,8 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	}
 
 	_txtDetails->setWordWrap(true);
-	_txtDetails->setText(tr("STR_DETAILS").arg(waitingText()));
+	_waitingShown = waitingText();
+	_txtDetails->setText(tr("STR_DETAILS").arg(_waitingShown));
 
 	_sortName->setX(_sortName->getX() + _txtName->getTextWidth() + 5);
 	_sortName->onMouseClick((ActionHandler)&LobbyMenu::sortNameClick);
@@ -734,6 +723,7 @@ void LobbyMenu::resumeCampaign()
 	}
 
 	connectionTCP::session.campaignStarted();
+	_game->getSavedGame()->setCoopPlayedHere();
 
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
@@ -856,6 +846,7 @@ void LobbyMenu::startCampaign()
 
 	// lock players and teams (change_team refuses while locked)
 	connectionTCP::session.campaignStarted();
+	_game->getSavedGame()->setCoopPlayedHere();
 
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
 	// (a second campaign in the same process must not reuse the first
@@ -1245,30 +1236,50 @@ void LobbyMenu::btnChatClick(Action* action)
 }
 
 /**
- * The "waiting" details line for the CURRENT lobby mode. Resuming a saved co-op campaign
+ * The details line: who is missing, or that all are here and who acts next. Resuming a saved co-op campaign
  * (lobbyMode 2) knows its roster, so it names who is still missing; a NEW game has no
  * roster yet and stays generic. Centralised so the mouse-over/out handlers below cannot
  * overwrite the named form with the generic one.
  */
 std::string LobbyMenu::waitingText() const
 {
-	if (connectionTCP::session.lobbyMode == 2)
+	const bool host = _game->getCoopMod()->getServerOwner();
+	const std::vector<std::string> missing = host && connectionTCP::session.lobbyMode == 2 ? missingPlayers() : std::vector<std::string>();
+	if (!missing.empty())
 	{
-		std::vector<std::string> missing = missingPlayers();
-		if (!missing.empty())
+		std::string wait = "Waiting for ";
+		for (size_t i = 0; i < missing.size(); ++i)
 		{
-			std::string wait = "Waiting for ";
-			for (size_t i = 0; i < missing.size(); ++i)
-			{
-				if (i > 0) wait += ", ";
-				wait += missing[i];
-			}
-			wait += " on port " + std::to_string(tcp_port);
-			return wait;
+			if (i > 0) wait += ", ";
+			wait += missing[i];
 		}
-		return "All players connected";
+		wait += " on port " + std::to_string(tcp_port);
+		return wait;
 	}
-	return "Waiting for players on port " + std::to_string(tcp_port);
+	if (host && !startEligible())
+	{
+		return "Waiting for players on port " + std::to_string(tcp_port);
+	}
+
+	// the second player sees this lobby only while it is connected
+	std::string text = "All players connected";
+	if (_resumeToGame || connectionTCP::session.sessionLocked)
+	{
+		return text;
+	}
+	if (host)
+	{
+		return text + ". Press " + _btnCancel->getText() + ".";
+	}
+	return text + ". Waiting for " + campaignSeatName(0)
+		+ (connectionTCP::session.lobbyMode == 0 ? " to start the battle."
+			: connectionTCP::session.lobbyMode == 1 ? " to start the campaign." : " to resume the campaign.");
+}
+
+bool LobbyMenu::teamsCanSwitch() const
+{
+	return _game->getCoopMod()->getServerOwner() == true && connectionTCP::session.sessionLocked == false
+		&& connectionTCP::session.lobbyMode != 2 && !connectionTCP::session.customBattleResumePending;
 }
 
 /**
@@ -1580,14 +1591,10 @@ void LobbyMenu::think()
 					{
 						_btnCancel->setText("RESUME CAMPAIGN");
 						_btnCancel->setVisible(startEligible());
-						_txtDetails->setText(tr("STR_DETAILS").arg("All players connected"));
 					}
 					else
 					{
 						_btnCancel->setVisible(false);
-						// merged form: names AND port (waitingText() owns the wording so
-						// a mouse-over/out cannot replace it with the generic line)
-						_txtDetails->setText(tr("STR_DETAILS").arg(waitingText()));
 					}
 				}
 			}
@@ -1627,6 +1634,14 @@ void LobbyMenu::think()
 		{
 			_btnCancel->setText("RESUME GAME");
 			_btnCancel->setVisible(true);
+		}
+
+		// a player came or left (waitingText() owns the wording, as for a mouse-over/out)
+		const std::string waiting = waitingText();
+		if (waiting != _waitingShown)
+		{
+			_waitingShown = waiting;
+			_txtDetails->setText(tr("STR_DETAILS").arg(waiting));
 		}
 
 		// funds

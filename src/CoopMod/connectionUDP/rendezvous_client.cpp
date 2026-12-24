@@ -23,6 +23,10 @@ static const uint32_t kProtocolVersion = 2;
 static const size_t kMaxFrame = 64 * 1024;
 static const size_t kUdpRegisterNonceBytes = 24;
 static const size_t kUdpRegisterTokenBytes = 32;
+static const uint32_t kSignOfLifeMs = 15000;   // a waiting host sends its server this often something
+static const uint32_t kRoomAnswerMs = 10000;   // the longest wait for the answer to CREATE_ROOM
+static const char* const kConnectionEnded = "the matchmaking server ended the connection";
+static const char* const kCancelled = "rendezvous cancelled";
 
 uint64_t nowMs()
 {
@@ -106,16 +110,20 @@ bool pollFrame(TCPsocket sock,
 			   SDLNet_SocketSet set,
 			   std::vector<unsigned char>& buffer,
 			   std::string& out,
-			   uint32_t timeoutMs)
+			   uint32_t timeoutMs,
+			   bool& closed)
 {
 	const int ready = SDLNet_CheckSockets(set, timeoutMs);
+	if (ready < 0)
+		closed = true;
 	if (ready > 0 && SDLNet_SocketReady(sock))
 	{
 		unsigned char tmp[4096];
 		const int n = SDLNet_TCP_Recv(sock, tmp, sizeof(tmp));
 		if (n <= 0)
-			return false;
-		buffer.insert(buffer.end(), tmp, tmp + n);
+			closed = true; // from now on the socket is always ready, so whoever waits has to stop
+		else
+			buffer.insert(buffer.end(), tmp, tmp + n);
 	}
 
 	if (buffer.size() < 4)
@@ -317,6 +325,7 @@ struct TcpCtx
 {
 	TCPsocket tcp = nullptr;
 	SDLNet_SocketSet set = nullptr;
+	bool closed = false; // the connection has ended
 	std::vector<unsigned char> rx;
 	unsigned char clientPk[crypto_box_PUBLICKEYBYTES];
 	unsigned char clientSk[crypto_box_SECRETKEYBYTES];
@@ -364,7 +373,7 @@ bool receiveSignedMessage(TcpCtx& ctx,
 						  std::string* error)
 {
 	std::string frame;
-	if (!pollFrame(ctx.tcp, ctx.set, ctx.rx, frame, timeoutMs))
+	if (!pollFrame(ctx.tcp, ctx.set, ctx.rx, frame, timeoutMs, ctx.closed))
 		return false;
 	if (!decryptAndVerifyServerMessage(frame,
 									   ctx.clientPk,
@@ -467,7 +476,12 @@ bool waitForPeerReady(const RendezvousClient::CommonConfig& cfg,
 		Json::Value msg;
 		std::string localErr;
 		if (!receiveSignedMessage(tcp, cfg, msg, 300, &localErr))
-			continue;
+		{
+			if (!tcp.closed)
+				continue;
+			setErr(error, kConnectionEnded);
+			return false;
+		}
 
 		const std::string kind = msg.get("kind", "").asString();
 		if (kind == "ERROR")
@@ -645,7 +659,13 @@ bool RendezvousClient::listRooms(const ListConfig& cfg,
 		Json::Value msg;
 		std::string localErr;
 		if (!receiveSignedMessage(tcp, cfg, msg, 300, &localErr))
-			continue;
+		{
+			if (!tcp.closed)
+				continue;
+			cleanup();
+			setErr(error, kConnectionEnded);
+			return false;
+		}
 
 		const std::string kind = msg.get("kind", "").asString();
 		if (kind == "ERROR")
@@ -684,13 +704,13 @@ bool RendezvousClient::listRooms(const ListConfig& cfg,
 	return false;
 }
 
-bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
-										 Result& out,
-										 std::string* error)
+// Opens one room and waits in it. trouble = the server was not reached or the connection to it ended.
+static bool openRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg,
+							RendezvousClient::Result& out,
+							std::string* error,
+							bool& trouble)
 {
-	if (RoomService::isAddress(cfg.serverHost))
-		return RoomService::createRoomAndWait(cfg, out, error);
-
+	out = RendezvousClient::Result();
 	if (cfg.playerName.empty())
 	{
 		setErr(error, "player name missing");
@@ -739,6 +759,7 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 
 	if (!openTcp(cfg, tcp, error))
 	{
+		trouble = true;
 		cleanup();
 		return false;
 	}
@@ -746,6 +767,7 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 	IPaddress udpAddr{};
 	if (SDLNet_ResolveHost(&udpAddr, cfg.serverHost.c_str(), cfg.serverUdpPort) == -1)
 	{
+		trouble = true;
 		cleanup();
 		setErr(error, "could not resolve rendezvous UDP host");
 		return false;
@@ -769,6 +791,7 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 
 	if (!sendEncryptedRequest(tcp.tcp, "CREATE_ROOM", req, tcp.clientPk, cfg.keys.serverBoxPublicKey.data()))
 	{
+		trouble = true;
 		cleanup();
 		setErr(error, "failed to send CREATE_ROOM");
 		return false;
@@ -779,14 +802,16 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 	std::vector<unsigned char> udpToken;
 	uint64_t nextUdpRegisterMs = 0;
 	const bool infiniteWait = (cfg.timeoutMs == 0);
-	const uint64_t deadline = infiniteWait ? 0 : (nowMs() + cfg.timeoutMs);
+	const uint64_t began = nowMs();
+	const uint64_t deadline = infiniteWait ? 0 : (began + cfg.timeoutMs);
+	uint64_t nextSignOfLifeMs = began + kSignOfLifeMs;
 
 	while (infiniteWait || nowMs() < deadline)
 	{
 		if (isCancelled(cfg))
 		{
 			cleanup();
-			setErr(error, "rendezvous cancelled");
+			setErr(error, kCancelled);
 			return false;
 		}
 
@@ -796,9 +821,26 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 			nextUdpRegisterMs = nowMs() + 300;
 		}
 
+		// The server ignores this. A side that never sends anything does not hear that the other one has forgotten
+		// the connection, for example because it was started again while the line was down.
+		if (nowMs() >= nextSignOfLifeMs)
+		{
+			if (!sendFrame(tcp.tcp, "{}"))
+				tcp.closed = true;
+			nextSignOfLifeMs = nowMs() + kSignOfLifeMs;
+		}
+
 		Json::Value msg;
 		if (!receiveSignedMessage(tcp, cfg, msg, 300, error))
-			continue;
+		{
+			const bool noAnswer = playerId == 0 && nowMs() - began > kRoomAnswerMs;
+			if (!tcp.closed && !noAnswer)
+				continue;
+			trouble = true;
+			cleanup();
+			setErr(error, noAnswer ? "timed out: no answer to CREATE_ROOM" : kConnectionEnded);
+			return false;
+		}
 		const std::string kind = msg.get("kind", "").asString();
 		if (kind == "ERROR")
 		{
@@ -852,6 +894,67 @@ bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
 	cleanup();
 	setErr(error, "CREATE_ROOM timed out before peer was ready");
 	return false;
+}
+
+bool RendezvousClient::createRoomAndWait(const CreateRoomConfig& cfg,
+										 Result& out,
+										 std::string* error)
+{
+	if (RoomService::isAddress(cfg.serverHost))
+		return RoomService::createRoomAndWait(cfg, out, error);
+
+	RoomControlConfig last; // the room that this machine opened last
+	static_cast<CommonConfig&>(last) = cfg;
+	last.timeoutMs = 3000;
+	bool opened = false;
+	CreateRoomConfig room = cfg;
+	room.onRoomCreated = [&](const std::string& roomId, const std::string& hostToken, uint64_t sessionId,
+							 uint32_t playerId, uint16_t localUdpPort)
+	{
+		opened = true;
+		// The server does not always notice that a connection has ended, and would go on listing the old room.
+		if (!last.roomId.empty())
+			closeRoom(last);
+		last.roomId = roomId;
+		last.hostToken = hostToken;
+		if (cfg.onRoomCreated && !isCancelled(cfg))
+			cfg.onRoomCreated(roomId, hostToken, sessionId, playerId, localUdpPort);
+	};
+
+	// The server drops a waiting room when the connection to its host ends, so the host opens it again.
+	std::string said;
+	for (uint64_t lostAt = cfg.gameGoesOn ? nowMs() : 0;;)
+	{
+		std::string why;
+		bool trouble = false;
+		opened = false;
+		if (openRoomAndWait(room, out, &why, trouble))
+			return true;
+		if (isCancelled(cfg))
+			why = kCancelled;
+		if (opened)
+			lostAt = nowMs();
+		if (isCancelled(cfg) || !trouble || lostAt == 0) // without a server from the start, the host learns that at once
+		{
+			setErr(error, why);
+			return false;
+		}
+		if (cfg.log && (opened || why != said)) // once, not for every try
+			cfg.log("no room: " + why);
+		said = why;
+		if (nowMs() - lostAt > RoomService::hostOfflineMs())
+		{
+			if (!(cfg.gameGoesOn && cfg.gameGoesOn()))
+			{
+				setErr(error, RoomService::ROOM_LOST + why);
+				return false;
+			}
+			if (cfg.onServerLost)
+				cfg.onServerLost(RoomService::ROOM_LOST + why);
+		}
+		for (const uint64_t next = nowMs() + 1000; nowMs() < next && !isCancelled(cfg);)
+			SDL_Delay(20);
+	}
 }
 
 bool RendezvousClient::joinRoomAndWait(const JoinRoomConfig& cfg,
@@ -931,7 +1034,13 @@ bool RendezvousClient::closeRoom(const RoomControlConfig& cfg, std::string* erro
 		Json::Value msg;
 		std::string localErr;
 		if (!receiveSignedMessage(tcp, cfg, msg, 300, &localErr))
-			continue;
+		{
+			if (!tcp.closed)
+				continue;
+			cleanup();
+			setErr(error, kConnectionEnded);
+			return false;
+		}
 
 		const std::string kind = msg.get("kind", "").asString();
 		if (kind == "ERROR")

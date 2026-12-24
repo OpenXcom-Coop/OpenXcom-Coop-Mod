@@ -34,7 +34,8 @@ client_walk_muted-host_voice, client_walk_muted-own, client_walk_muted-own_voice
 host_walk_muted-client_voice, and passes every other cell. One EVIDENCE line per row, one PASS/FAIL line per cell, then
 the row verdict; every row runs after a failure. A boot step past its bound prints ONE CAPTURE line and fails every row
 "boot"; a staging step that fails fails its row's cells. run in the foreground to completion. ONE run is the result, no
-skip path; exit 0 only when every cell passes, else 2. test_footsteps_pvp.py imports this file's helpers.
+skip path; exit 0 only when every cell passes, else 2. test_footsteps_pvp.py and test_host_options_kept.py import this
+file's helpers.
 
 Run:  python tools/coop_test/test_footsteps.py
 """
@@ -255,9 +256,9 @@ def row_host_walk_muted(host, client, crash0):
 # ===================== the boot =====================
 
 
-def bring_up(host, client):
+def bring_up(host, client, key=KEY):
     """test_reaction_prox.boot, copied with the lobby key as a parameter."""
-    bring_up_lobby_roster_pinned(host, client, KEY)
+    bring_up_lobby_roster_pinned(host, client, key)
     seated = {}
     session.drive_to_battlescape(host, client, seated, seat_count=2,
                                  pre_ok=lambda h: h.ok({"cmd": "set_seed", "seed": RPX.SEED_MAP}))
