@@ -554,7 +554,8 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   connection between the two games then starts just too late.
 - Both players leave at once: `connection_end_hold` (`at`, `timeoutMs`) stops this machine's game thread once until the
   connection to the other player has ended: `click` in the frame that handles its next click, `teardown` at the start of
-  its next disconnect. The loss then falls into the moment of its own leave.
+  its next disconnect. The loss then falls into the moment of its own leave. `thread` (TCP host) stops the network thread
+  instead, which has read the end of the connection: it says so only after this machine has left.
 - An error that comes back in every frame: `raise_error` with `kind` `step` (a C++ error) or `step_memory` (a memory error
   that becomes one) fails every network step for `ms`. `step_count` answers how many failed.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
