@@ -381,6 +381,10 @@ void hostWorldExtras(Game* game);
 void hostMonthScores(Game* game);
 /// Replica, after it rolled its own month: the month_scores that came while the host's month end waited for that roll.
 void applyHeldMonthScores(Game* game);
+/// Either machine, when its player closed a monthly report and the month's medals are given. A UFO that the host's craft
+/// shoots down after the host closed its report belongs to the next month's medals. A replica whose report was still
+/// open kept that count back (soldier_fx) and takes it over now.
+void monthReportClosed(Game* game);
 
 /// What an event's eventLogic changed at its owner's bases, captured on a
 /// Separate host so the replica can apply the same result (separate_geoscape_event

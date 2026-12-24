@@ -42,6 +42,7 @@
 #include "../Mod/RuleInterface.h"
 #include "../Mod/RuleVideo.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/SharedEcon.h"
 
 #include "../Mod/RuleRegion.h"
 
@@ -426,6 +427,7 @@ void MonthlyReportState::btnOkClick(Action *)
 				}
 			}
 		}
+		SharedEcon::monthReportClosed(_game); // coop
 		// coop: the medals are earned in the world either way; the alien player of a PvP campaign is not shown
 		// X-COM's soldiers
 		if (!_soldiersMedalled.empty() && SeparateEcon::showsHostNotices(_game))

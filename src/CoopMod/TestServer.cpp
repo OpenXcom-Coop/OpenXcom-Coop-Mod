@@ -1241,6 +1241,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 	else if (action == "standoff") df->btnStandoffSimulateLeftPress(&a);
 	else if (action == "disengage") df->btnDisengageSimulateLeftPress(&a);
 	else if (action == "minimize") df->setMinimized(true);
+	else if (action == "restore") df->setMinimized(false);
 	else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 	else resp["error"] = "unknown action: " + action;
 	if (!resp.isMember("error")) resp["ok"] = true;

@@ -154,6 +154,7 @@
 #include "../Savegame/ResearchDiary.h"       // geo_event diary entries
 #include "../Geoscape/AlienBaseState.h"
 #include "../Geoscape/BaseDestroyedState.h"
+#include "../Geoscape/MonthlyReportState.h"
 #include "../Savegame/AlienBase.h"
 #include "../Mod/RuleEvent.h"
 #include "../Mod/AlienDeployment.h"
@@ -285,6 +286,8 @@ bool g_mismatchLogged = false;
 int g_scoresNumber = -1;    // the number of the last month_scores: host, the one it sent; replica, the one it applied (-1: none to its world)
 int64_t g_scoresSent = 0;   // host: chkScores right after it sent that one
 Json::Value g_scoresHeld;   // replica: month_scores of a month it has not rolled yet
+int g_reportClosed = -1;    // host: the month whose report its player closed last
+std::map<int, std::pair<int, int>> g_ufoCountsHeld; // replica: soldier id -> UFOs shot down and their damage (monthReportClosed)
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
@@ -5265,6 +5268,7 @@ Json::Value soldierFxRecord(Soldier* s)
 	r["dogfightXp"]["firing"] = (int)xp->firing; r["dogfightXp"]["reactions"] = (int)xp->reactions; r["dogfightXp"]["bravery"] = (int)xp->bravery;
 	r["ufosShotDown"] = s->getDiary()->getUfosShotDown(); // the diary's two counts of the craft's fights: medals depend on them
 	r["ufosDamage"] = s->getDiary()->getUfosDamage();
+	r["reportClosed"] = g_reportClosed;
 	return r;
 }
 
@@ -5326,6 +5330,20 @@ void dayTickApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 // soldier_fx payload: { soldiers: [soldierFxRecord] }. host-origin after the host's day / month
 // soldier loops - the replica adopts the host's training and recovery results (it never rolls its own: time1Day is
 // frozen and time1MonthCoop's psi block is gated on a SHARED replica). Replica only; no RNG, no training call.
+// Replica: the month whose report its player has not closed yet, -1 = none.
+int openMonthReport(Game* game)
+{
+	const connectionTCP* coop = game->getCoopMod();
+	if (coop->show_coop_monthly_report) return coop->monthlyReportMonthsPassed; // not shown yet
+	auto isReport = [](State* state) { return dynamic_cast<MonthlyReportState*>(state) != nullptr; };
+	const std::list<State*>& states = game->getStates();
+	const GeoscapeState* gs = findGeoState(game);
+	if (std::any_of(states.begin(), states.end(), isReport)
+		|| (gs && std::any_of(gs->coopQueuedPopups().begin(), gs->coopQueuedPopups().end(), isReport)))
+		return game->getSavedGame()->getMonthsPassed();
+	return -1;
+}
+
 void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host's own loops wrote these values
@@ -5336,6 +5354,7 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	SavedGame* save = game->getSavedGame();
 	// the stat string with THIS player's display option (psiStrengthEval is not a synced option)
 	const bool psiStrengthEval = Options::psiStrengthEval && save && save->isResearched(mod->getPsiRequirements());
+	const int openReport = openMonthReport(game);
 	int adopted = 0;
 	for (const auto& r : soldiers)
 	{
@@ -5358,8 +5377,12 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		xp->reactions = (UnitStats::Type)jx.get("reactions", (int)xp->reactions).asInt();
 		xp->bravery = (UnitStats::Type)jx.get("bravery", (int)xp->bravery).asInt();
 		SoldierDiary* diary = s->getDiary();
-		diary->setUfosShotDown(r.get("ufosShotDown", diary->getUfosShotDown()).asInt(),
-			r.get("ufosDamage", diary->getUfosDamage()).asInt());
+		const int ufos = r.get("ufosShotDown", diary->getUfosShotDown()).asInt();
+		const int damage = r.get("ufosDamage", diary->getUfosDamage()).asInt();
+		// Each machine gives the month's medals when its player closes the report, so a UFO of the time after the host
+		// closed it waits here until this player closes it too.
+		if (openReport >= 0 && r.get("reportClosed", -1).asInt() == openReport) g_ufoCountsHeld[s->getId()] = { ufos, damage };
+		else diary->setUfosShotDown(ufos, damage);
 		s->calcStatString(mod->getStatStrings(), psiStrengthEval);
 		++adopted;
 	}
@@ -6833,6 +6856,8 @@ void resetSessionQueues()
 	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
 	g_goneAlienBases.clear(); // nor an alien base
 	dropMonthScores();
+	g_ufoCountsHeld.clear();
+	g_reportClosed = -1;
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -9378,6 +9403,19 @@ Json::Value soldierFxMark(Game* game)
 	return m;
 }
 
+void monthReportClosed(Game* game)
+{
+	if (!game || !game->getSavedGame()) return;
+	if (sharedHost(game)) g_reportClosed = game->getSavedGame()->getMonthsPassed();
+	for (auto* base : *game->getSavedGame()->getBases())
+		for (auto* s : *base->getSoldiers())
+		{
+			auto held = g_ufoCountsHeld.find(s->getId());
+			if (held != g_ufoCountsHeld.end()) s->getDiary()->setUfosShotDown(held->second.first, held->second.second);
+		}
+	g_ufoCountsHeld.clear();
+}
+
 void hostSoldierFx(Game* game, const Json::Value& mark)
 {
 	if (mark.isNull() || !sharedHost(game) || !game->getSavedGame()) return;
@@ -9849,6 +9887,7 @@ void notifyWorldAdopted()
 	g_lostCrafts.clear(); // they are about the world this one replaces, and a restream snapshot already has them
 	g_goneAlienBases.clear();
 	dropMonthScores();
+	g_ufoCountsHeld.clear(); // the adopted world has them
 	if (g_restreamMarks > 0)
 	{
 		// This world is a restream snapshot. Results still queued from before its

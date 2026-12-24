@@ -12,9 +12,10 @@ experience, one medal needs one shot down UFO and one needs one point of UFO dam
   rejoin        separate only: the second player's game ends and a new one joins; the counts are still equal
   medals        the month ends, both players close the report: each pilot has both medals once on both machines, nobody
                 else has one, and both machines showed the medals window
-  late          shared only: a fight that is minimized when the next month ends. The host closes its report and shoots
-                the UFO down while the second player still reads its own: the medal for the second UFO is not given on
-                one machine only
+  late          shared only: a fight is minimized when the next month ends. The host closes its report and shoots the
+                UFO down while the second player still reads its own report: when that is closed too, both machines have
+                the UFO in the diary and neither has a medal for it
+  late_medals   the month after: that pilot has both medals once on both machines
 No resync may be requested and no desync report written.
 
 One PASS or FAIL line per step. "setup:" marks a step whose staging did not take. Exit 0 only when every step passes.
@@ -34,7 +35,7 @@ import shared_fixture  # noqa: E402
 import test_second_player_month_scores as scores_test  # noqa: E402
 from harness import shutdown_clients  # noqa: E402
 
-AVENGER, CANNON = "STR_AVENGER", "STR_CANNON_UC"
+AVENGER, WEAPON = "STR_AVENGER", "STR_PLASMA_BEAM_UC"      # its range keeps the fights short
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_UfoMedal_Test")
 COUNT_MEDAL, DAMAGE_MEDAL = "STR_COOP_UFO_MEDAL_TEST", "STR_COOP_UFO_DAMAGE_MEDAL_TEST"
 PORTS = {"shared": (0, 0, 48668), "separate": (0, 0, 48669)}
@@ -84,7 +85,7 @@ class Medals(scores_test.Run):
                 if s["owner"] == seat and s["id"] not in self.pilots]
         assert free, f"setup: seat {seat} has no soldier left: {rosters}"
         _, pilot, base = min(free)      # one without a craft if there is one
-        ids = [gc.ok({"cmd": "spawn_craft", "type": AVENGER, "weapon": CANNON, "base": base})["craft_id"]
+        ids = [gc.ok({"cmd": "spawn_craft", "type": AVENGER, "weapon": WEAPON, "base": base})["craft_id"]
                for gc in self.both()]
         assert ids[0] == ids[1], f"setup: craft ids {ids}"
         for gc in self.both():
@@ -155,7 +156,7 @@ class Medals(scores_test.Run):
         return [[t for op, t, _ in geo._read_coop_ui(gc, cursors[gc.name])[0] if op == "push" and t == MEDALS]
                 for gc in self.both()]
 
-    def medals(self):
+    def medals(self, step):
         self.to_report()
         cursors = {gc.name: geo._log_cursor(gc) for gc in self.both()}
         geo.slow_clock(self.host, self.client)
@@ -165,7 +166,7 @@ class Medals(scores_test.Run):
         shown = self.windows(cursors)
         both_medals = [(DAMAGE_MEDAL, 0), (COUNT_MEDAL, 0)]
         self.compare_diaries(
-            "medals", lambda d: all(d[i][2] == (both_medals if i in self.pilots else []) for i in d),
+            step, lambda d: all(d[i][2] == (both_medals if i in self.pilots else []) for i in d),
             [] if shown == [[MEDALS], [MEDALS]] else [f"medal windows (host, second player): {shown}, want one each"])
 
     def late(self):
@@ -176,7 +177,7 @@ class Medals(scores_test.Run):
         self.to_report()
         geo.slow_clock(self.host, self.client)
         geo.drain_popups(self.host)
-        self.host.cmd({"cmd": "dogfight_action", "action": "minimizeClick", "craft_id": craft, "ufo_id": ufo})
+        self.host.cmd({"cmd": "dogfight_action", "action": "restore", "craft_id": craft, "ufo_id": ufo})
         self.shoot(owner, craft, ufo, pilot, closing=False)
         reading = geo.top_state(self.client).split("::")[-1]
         time.sleep(1)
@@ -191,9 +192,10 @@ class Medals(scores_test.Run):
         if self.mode == "separate":
             self.rejoin()
             self.compare_diaries("rejoin_counts", lambda d: all(d[i][0] == 1 for i in self.pilots))
-        self.medals()
+        self.medals("medals")
         if self.mode == "shared":
             self.late()
+            self.medals("late_medals")
         self.no_desync()
 
 
