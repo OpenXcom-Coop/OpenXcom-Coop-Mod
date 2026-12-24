@@ -565,5 +565,7 @@
   "test_walk_zero_step": 9.9,
   "test_world_dump_fields": 10.1,
   "test_wrong_host_name": 3.0,
-  "test_zombie": 26.0
+  "test_zombie": 26.0,
+  "test_second_player_month_scores": 61.0,
+  "test_second_player_ufo_medals": 57.0
 }

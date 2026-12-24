@@ -315,4 +315,4 @@ def main(wanted):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or ["shared", "separate"]))
+    sys.exit(main(sys.argv[1:] or list(PORTS)))

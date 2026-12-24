@@ -452,7 +452,8 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 ## Command catalog (TestServer::execute)
 
 - Introspection: `ping`, `get_state`, `get_coop`, `get_soldiers`,
-  `get_mirror_soldiers`, `has_coop_file`, `coop_stats`, `set_option`.
+  `get_mirror_soldiers`, `has_coop_file`, `coop_stats`, `set_option`,
+  `month_scores` (every month's score points on this machine).
 - Session flow: `load_save`, `load_save_menu` (real LoadGameState routing),
   `save_game`, `save_game_ui` (through the real SaveGameState funnel: `type` =
   `quick` | `auto_geoscape`), `open_new_game` (`mode`: `solo` | `coop`),
