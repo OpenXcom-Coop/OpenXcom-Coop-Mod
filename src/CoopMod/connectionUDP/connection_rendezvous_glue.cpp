@@ -896,7 +896,7 @@ void cancelRendezvousOperations(uint32_t closeWithinMs)
     }
 }
 
-void disconnectRendezvousUdp()
+void disconnectRendezvousUdp(bool ownLeave)
 {
     // connectionTCP::disconnectTCP() is still shared by the old TCP-only path
     // and the rendezvous/UDP path. If this process is not currently using
@@ -908,7 +908,8 @@ void disconnectRendezvousUdp()
     // connectionTCP::disconnectTCP() decides the branch from the current
     // onConnect value. Do not overwrite full-close state here.
     const bool hostFullDisconnect = connectionTCP::getServerOwner() && onConnect == -1;
-    const bool remotePeerLeftHostAlive = connectionTCP::getServerOwner() && onConnect == -2;
+    // A host that leaves in the moment in which the other player is lost opens no room for the next one.
+    const bool remotePeerLeftHostAlive = !ownLeave && connectionTCP::getServerOwner() && onConnect == -2;
 
     cancelRendezvousOperations();
     stopUdpPeer();
