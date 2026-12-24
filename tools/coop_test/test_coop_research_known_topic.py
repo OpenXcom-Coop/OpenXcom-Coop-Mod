@@ -59,10 +59,9 @@ class Inconclusive(Exception):
 
 
 def crash_logs():
-    hits = []
-    for root in (harness.TEST_ROOT, harness.CRASH_DIR):  # this lane's crash folder only
-        hits += glob.glob(os.path.join(root, "**", "crash_*.log"), recursive=True)
-    return set(hits)
+    # This lane's crash folder only: every game this test starts writes its crash logs there (OXC_CRASHLOG_DIR). The
+    # user dirs in TEMP also hold those of other lanes, whose tests crash on purpose, and thousands of older ones.
+    return set(glob.glob(os.path.join(harness.CRASH_DIR, "**", "crash_*.log"), recursive=True))
 
 
 def is_real_crash(path):
