@@ -271,11 +271,12 @@ def start_steps(row, key):
 
 
 def close_profiles(*gcs):
-    """Press OK on each machine's join popup; returns the machines that had one."""
+    """Press OK on each machine's join popup; returns the machines that had one. Only a popup on top is pressed: over the
+    one of a machine that rejoins, the state that loads the host's world opens at once, and the press would close that."""
     closed = []
     for gc in gcs:
         if gc is not None and safe(lambda gc=gc: session.has_state(gc, "Profile"), False) is True:
-            if q(gc, "profile_ok").get("ok"):
+            if q(gc, "profile_ok", top=True).get("ok"):
                 closed.append(gc)
     return closed
 

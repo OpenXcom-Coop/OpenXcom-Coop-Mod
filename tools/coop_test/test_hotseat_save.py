@@ -190,7 +190,8 @@ class Boot:
         return False
 
     def settle(self, timeout=10):
-        """<= timeout: isBusy false and no NextTurnState on the stack. -> (settled, battle_state, stack, popups)."""
+        """<= timeout: isBusy false and no NextTurnState on the stack. -> (settled, battle_state, stack, popups).
+        The sides swap on the frame after the turn screen closes: side 0 (whoever plays has it) says that the swap is done."""
         time.sleep(0.1)
         end = time.time() + timeout
         b, st, pops = {}, [], []
@@ -198,7 +199,7 @@ class Boot:
             b, st = self.bst(), self.states()
             if self.popups(st, pops):
                 continue
-            if not b.get("isBusy") and "NextTurnState" not in st:
+            if not b.get("isBusy") and "NextTurnState" not in st and b.get("side") == 0:
                 return True, b, st, pops
             time.sleep(0.1)
         return False, b, st, pops
