@@ -250,9 +250,22 @@ def resume(x, ev):
         ev["RESUME"] = {"error": short(e, 300)}
     return (ev.get("RESUME") or {}).get("ok") is True
 
+def no_return_fire(h, c2, uid):
+    """Every living unit that is not on uid's side gets reactions 0 on both machines. The battle is rolled anew in every
+    run, and a shot at the walker could stun it: the message box about that takes the test's next key press."""
+    units = session.units_by_id(session.battle_state(h))
+    for u in units.values():
+        if u.get("faction") != units[uid].get("faction") and not u.get("isOut"):
+            for gc in (c2, h):
+                r = gc.cmd({"cmd": "battle_action", "action": "set_stat", "unit": u["id"], "stat": "reactions", "value": 0})
+                assert r.get("ok"), "reactions 0 for unit %s on %s: %s" % (u["id"], gc.name, r)
+    session.wait_seq_barrier(h, c2)
+
 def walk_far(h, c2, uid, wev):
     """client2 walks uid to the free tile at radius 1-3 (its level, one down, one up) with the LARGEST minimum distance to
-    any living non-player, farthest first, the pathfinder judging reachability (no iseq = unroutable) -> the host's lastWalk ({}: none)"""
+    any living non-player, farthest first, the pathfinder judging reachability (no iseq = unroutable) -> the host's lastWalk ({}: none).
+    Nobody shoots at it (no_return_fire)."""
+    no_return_fire(h, c2, uid)
     st = session.battle_state(h)
     u, npc = session.units_by_id(st)[uid], session.living_non_players(st)
     occ, prev = {session.pos_of(v) for v in st["units"] if not v.get("isOut")}, session.walk_action_id(h)
