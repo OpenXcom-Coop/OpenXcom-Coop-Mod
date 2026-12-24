@@ -556,6 +556,9 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   connection to the other player has ended: `click` in the frame that handles its next click, `teardown` at the start of
   its next disconnect. The loss then falls into the moment of its own leave. `thread` (TCP host) stops the network thread
   instead, which has read the end of the connection: it says so only after this machine has left.
+- The last message of a player who leaves a battle: `connection_end_hold` with `leave` (host) stops the game thread while
+  that message waits for it, until the connection has ended. `read` (TCP host) makes the network thread late, as on a busy
+  computer: it stops for `timeoutMs` whenever something waits to be read, until the next call with 0.
 - An error that comes back in every frame: `raise_error` with `kind` `step` (a C++ error) or `step_memory` (a memory error
   that becomes one) fails every network step for `ms`. `step_count` answers how many failed.
 - Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next

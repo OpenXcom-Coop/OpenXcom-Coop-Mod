@@ -1177,6 +1177,48 @@ RxQueue g_rxQ;
 static std::mutex g_rxHoldMutex;
 static std::deque<std::string> g_rxHold;
 
+static const std::string LEAVE_ANSWER = "{\"type\":\"LEAVE_READ\"}";
+static constexpr Uint32 LEAVE_ANSWER_MS = 100;  // so long the leaving player waits for it at most
+static std::atomic<bool> g_leaveAnswered{false};
+
+static bool isLeave(const std::string& message)
+{
+	Json::Value obj;
+	return message.find("\"battle_leave\"") != std::string::npos && coopReadObject(message, obj) && obj["state"] == "battle_leave";
+}
+
+bool queueReceived(std::string&& message)
+{
+	const bool leave = isLeave(message);
+	const bool queued = g_rxQ.push(std::move(message));
+	if (leave && queued)
+		sendTCPPacketStaticData(LEAVE_ANSWER);
+	return queued;
+}
+
+bool isLeaveAnswer(const std::string& message)
+{
+	if (message != LEAVE_ANSWER)
+		return false;
+	g_leaveAnswered = true;
+	return true;
+}
+
+void readWaitingLeave()
+{
+	bool leave = false;
+	std::string message;
+	while (g_rxQ.pop(message))
+		leave = isLeave(message) || leave;
+	{
+		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
+		for (const std::string& held : g_rxHold)
+			leave = isLeave(held) || leave;
+	}
+	if (leave)
+		coopBattleAuthority().peerLeftByChoice = true;
+}
+
 // TX-queue drop counter (test harness diagnostic; see connectionTCP.h).
 std::atomic<uint64_t> g_txDropCount{0};
 
@@ -9272,25 +9314,30 @@ static void coopTestBattleSaveHold()
 // thread stops once, until the connection to the partner has ended (or timeoutMs have passed): "click" = in the frame that
 // handles the player's next click, behind the network step, so the click finds a loss that no network step has seen;
 // "teardown" = at the start of the next disconnectTCP(), so the loss comes behind what its caller has read.
+// "leave" (host) = while the other player's battle_leave waits for the game thread, so the loss comes before it is handled.
 // "thread" stops the TCP host's network thread instead: it has read the end of the connection and does not say so before
 // this player has ended the session itself.
+// "read" makes the TCP host's network thread late, as on a busy computer: from now on, whenever something from the other player waits to be
+// read, it stops for timeoutMs and sends a message before it reads (coopTestConnectionEndHoldRead).
 static std::string g_coopEndHoldAt; // empty = not armed
 static Uint32 g_coopEndHoldTimeoutMs = 0;
 static bool g_coopEndHoldDone = false;
 static bool g_coopEndHoldLinkEnded = false;
 static std::atomic<bool> g_coopEndHoldThread{false}; // "thread" is armed
+static std::atomic<Uint32> g_coopEndHoldReadMs{0};   // "read" is armed
 
 void coopTestConnectionEndHoldArm(const std::string& at, Uint32 timeoutMs)
 {
-	g_coopEndHoldAt = at == "thread" ? "" : at;
+	g_coopEndHoldAt = at == "thread" || at == "read" ? "" : at;
 	g_coopEndHoldTimeoutMs = timeoutMs;
 	g_coopEndHoldDone = g_coopEndHoldLinkEnded = false;
 	g_coopEndHoldThread = at == "thread";
+	g_coopEndHoldReadMs = at == "read" ? timeoutMs : 0;
 }
 
 void coopTestConnectionEndHoldInfo(Json::Value& out)
 {
-	out["armed"] = !g_coopEndHoldAt.empty() || g_coopEndHoldThread;
+	out["armed"] = !g_coopEndHoldAt.empty() || g_coopEndHoldThread || g_coopEndHoldReadMs != 0;
 	out["held"] = g_coopEndHoldDone;
 	out["linkEnded"] = g_coopEndHoldLinkEnded;
 }
@@ -9310,6 +9357,18 @@ static void coopTestConnectionEndHold(const char* at)
 	g_coopEndHoldDone = true;
 	Log(LOG_INFO) << "[coop-test] connection_end_hold: goes on after " << (SDL_GetTicks() - start) << " ms, connection "
 		<< (g_coopEndHoldLinkEnded ? "ended" : "still up");
+}
+
+static void coopTestConnectionEndHoldLeave()
+{
+	if (g_coopEndHoldAt != "leave")
+		return;
+	{
+		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
+		if (std::none_of(g_rxHold.begin(), g_rxHold.end(), isLeave))
+			return;
+	}
+	coopTestConnectionEndHold("leave");
 }
 
 static void coopTestConnectionEndHoldThread()
@@ -38759,6 +38818,8 @@ void connectionTCP::updateCoopTask()
 		}
 	}
 
+	coopTestConnectionEndHoldLeave(); // TEST-ONLY, inert unless armed
+
 	for (;;)
 	{
 		size_t passCount = 0;
@@ -40250,7 +40311,7 @@ void connectionTCP::startTCPClient(unsigned attempt, const std::string& hostPass
 					if (maybeHandlePingOnClient(obj))
 						continue;
 
-					if (maybeHandlePongOnClient(obj))
+					if (maybeHandlePongOnClient(obj) || isLeaveAnswer(message))
 						continue;
 
 					g_rxQ.push(std::move(message));
@@ -40289,6 +40350,21 @@ client_cleanup:
 	SDLNet_TCP_Close(sock);
 	SDLNet_Quit();
 	return;
+}
+
+static void coopTestConnectionEndHoldRead(TCPsocket sock)
+{
+	const Uint32 ms = g_coopEndHoldReadMs;
+	if (!ms)
+		return;
+	g_coopEndHoldDone = true;
+	SDL_Delay(ms);
+	Json::Value pong;
+	pong["type"] = "PONG";
+	pong["ts"] = Json::UInt64(now_ms());
+	std::string out;
+	appendFramed(out, compactJson(pong));
+	sendAll(sock, out.data(), (int)out.size());
 }
 
 // ===== Host thread (single client) =====
@@ -40450,6 +40526,7 @@ void connectionTCP::startTCPHost()
 		int ready = SDLNet_CheckSockets(socketSet, 0); // 0 ms timeout
 		if (ready > 0 && clientSock && SDLNet_SocketReady(clientSock))
 		{
+			coopTestConnectionEndHoldRead(clientSock); // TEST-ONLY, inert unless armed
 			for (;;)
 			{
 				char buf[16 * 1024];
@@ -40507,7 +40584,7 @@ void connectionTCP::startTCPHost()
 					else if (maybeHandlePingOnHost(obj) || maybeHandlePongOnHost(obj))
 						continue;
 
-					g_rxQ.push(std::move(message));
+					queueReceived(std::move(message));
 				}
 			}
 		}
@@ -41812,12 +41889,15 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// Host-inbound. The departing seat told us
 			// BEFORE its own transport went down - name the reason in the
 			// pause dialog rather than defaulting to a silent connection
-			// loss. Self-guarded on isCoopBattle() (Active): a leave sent
+			// loss. Self-guarded on the phase (Active): a leave sent
 			// outside an active battle (there is no caller that
 			// would, but a stray/late packet costs nothing to ignore) has
-			// no pause to label. resetBattleAuthority()/the rejoin's onReady are the
+			// no pause to label. Not on isCoopBattle(): that asks for the
+			// connection too, which the player ends right behind this message,
+			// so it can be gone already when the game thread gets here.
+			// resetBattleAuthority()/the rejoin's onReady are the
 			// only two places that ever clear this back to false.
-			if (isCoopBattle())
+			if (coopBattleAuthority().phase == CoopBattlePhase::Active)
 			{
 				coopBattleAuthority().peerLeftByChoice = true;
 			}
@@ -46977,18 +47057,18 @@ void connectionTCP::tellHostOfLeave()
 		|| coopBattleAuthority().phase != CoopBattlePhase::Active)
 		return;
 	Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
+	g_leaveAnswered = false;
 	CoopEmit::sendBattle(leave);
-	// Best-effort bounded drain: give the socket sender thread (the
-	// SPSC consumer of g_txQ) a window to pop this message before it
-	// races clearNetworkSessionQueues()'s own drain-and-discard loop
-	// in disconnectTCP(). Same bounded-wait shape as coopEmitBlockingPush()'s wait on
-	// a full g_txQ; capped at 100ms so a dead transport (onConnect<0,
-	// nothing will ever drain g_txQ again) cannot stall a
-	// deliberate quit.
-	for (int i = 0; i < 50 && !g_txQ.empty() && onConnect >= 0; ++i)
+	// The connection stays until the host's network thread has the message. A TCP socket that closes while the host is late takes away what
+	// the host has not read, and a room sends a lost packet again only as long as it is open. A connection that has ended, or a
+	// host that does not answer, does not hold the player up.
+	const Uint32 start = SDL_GetTicks();
+	while (!g_leaveAnswered && onConnect >= 0 && SDL_GetTicks() - start < LEAVE_ANSWER_MS)
 	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
+	Log(LOG_INFO) << "[coop-net] this player leaves the battle: " << (g_leaveAnswered ? "the host has the message" : "no answer from the host")
+		<< " after " << (SDL_GetTicks() - start) << " ms";
 }
 
 // disconnect the connection
@@ -47155,24 +47235,10 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// onTCPMessage's own handler does. Scoped to spareAuthorityOnPeerAbsent:
 		// peerLeftByChoice is only ever read by the partner-drop pause it is about to
 		// enter, so there is nothing to preserve on a full teardown.
+		// Every other queued message is stale for the paused battle - it
+		// resumes only via a fresh rejoin-restream.
 		if (spareAuthorityOnPeerAbsent)
-		{
-			std::string queuedMsg;
-			while (g_rxQ.pop(queuedMsg))
-			{
-				Json::Value queuedObj;
-				if (coopReadObject(queuedMsg, queuedObj) && queuedObj["state"] == "battle_leave")
-				{
-					coopBattleAuthority().peerLeftByChoice = true;
-				}
-				// every other queued message is stale for the paused battle
-				// - it resumes only via a fresh rejoin-restream - so
-				// dropping it here is the SAME "stale queues must still
-				// drop" call clearNetworkSessionQueues() makes a few lines
-				// below; this loop is that same drain, done one step
-				// earlier, only so battle_leave can be read on the way past.
-			}
-		}
+			readWaitingLeave();
 
 		// Clear all shared TCP/UDP packet queues after the transport is stopped.
 		// This prevents stale packets from the previous session from affecting

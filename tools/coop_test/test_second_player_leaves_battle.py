@@ -5,12 +5,21 @@ Boot custom (NEW BATTLE co-op over TCP, key 49441):
   custom_abandon   the pause menu, ABANDON GAME, YES: the main menu, no world, no save written on the player's machine.
   custom_close     it comes back, the host presses RESUME, the player closes its game: the game ends at once with code 0.
   custom_killed    the control: it comes back and its process is killed. The host only waits for it to reconnect.
+  custom_late      it comes back and leaves by ABANDON GAME while the host's network thread is late, as on a busy computer: the
+                   connection ends before the host has read the player's last message, unless the player's game waits for it.
+  custom_ended     it comes back and leaves by ABANDON GAME, and the connection has ended before the host's game thread gets to
+                   that message.
+  custom_silent    it comes back and leaves by ABANDON GAME, and the host's network thread stands still: the player is on the
+                   main menu all the same, without a long wait for the host's answer.
   custom_no_link   it comes back and leaves by ABANDON GAME in the moment in which the host's process ends: the main menu,
                    without a wait for a message that nobody takes.
 Boot shared (SHARED campaign over TCP, key 49442):
   shared_lobby     CO-OP in the pause menu, DISCONNECT in the lobby: the server list, CANCEL leads to the main menu.
   shared_wait      it comes back and leaves the window "Waiting for host to resume the game." by Escape, YES.
-Boot online (the custom battle in a public room): online_abandon, online_close.
+Boot online (the custom battle in a public room):
+  online_abandon   ABANDON GAME.
+  online_ended     as custom_ended.
+  online_close     the player closes its game.
 Host cell of every row: dialog 62, SAVE & QUIT and ABANDON GAME offered, the title, authority.peerLeftByChoice.
 No new crash log. Each cell prints PASS or FAIL with the values read. A row that cannot go on fails, and the rows after it in
 that boot fail as not run. ONE run is the result, no skip path; exit 0 only when every cell passes.
@@ -41,6 +50,9 @@ KEY_CUSTOM, KEY_SHARED = "49441", "49442"
 LEFT = "ClientPlayer has left the battle.\nWaiting for them to reconnect..."
 LOST = "Waiting for ClientPlayer to reconnect..."
 CLOSE_S = 5.0  # the game writes its options and ends the connection, both take well under a second
+LATE_MS = 25  # the host's network thread is this late: longer than a leaving game needs to close, well under its wait of 100 ms
+STILL_MS = 3000  # ... and stands still this long: far longer than the wait
+ANSWER = "[coop-net] this player leaves the battle: "
 
 
 def host_reads(name, host, title):
@@ -72,6 +84,23 @@ def close(name, host, client):
         rc = "still running"
     cell(name + " the player's game ends", rc == 0, {"rc": rc, "seconds": round(time.time() - t0, 2)})
     host_reads(name, host, LEFT)
+
+
+def forced(name, host, client, at, ms, title=LEFT):
+    """the player leaves by ABANDON GAME while connection_end_hold holds the host at the moment `at`"""
+    press, n = TB.pause_menu_yes(client), len(TB.marks(client, ANSWER))
+    host.ok({"cmd": "connection_end_hold", "at": at, "timeoutMs": ms})
+    t0 = time.time()
+    press()
+    LW.out(client, name)
+    took = int((time.time() - t0) * 1000)
+    said = [m.split(ANSWER)[1] for m in TB.marks(client, ANSWER)[n:]]
+    if title:
+        host_reads(name, host, title)
+    held = q(host, {"cmd": "connection_end_hold"}).get("hold")
+    q(host, {"cmd": "connection_end_hold", "at": "read", "timeoutMs": 0})
+    cell(name + " the moment came", held.get("held") is True, held)
+    return said, took
 
 
 def back(host, client, join, resume=True):
@@ -112,6 +141,26 @@ def boot_custom():
             client.kill()
             host_reads("custom_killed", host, LOST)
 
+        def custom_late():
+            for _ in range(3):  # a computer too busy for an answer within the 100 ms gets another try
+                back(host, client, join)
+                said, _ = forced("custom_late", host, client, "read", LATE_MS, title=None)
+                if len(said) != 1 or "no answer" not in said[0]:
+                    break
+                LW.host_waits(host)
+            cell("custom_late the player's game waited until the host had the message", len(said) == 1 and "the host has" in said[0], said)
+            host_reads("custom_late", host, LEFT)
+
+        def custom_ended():
+            back(host, client, join)
+            forced("custom_ended", host, client, "leave", 15000)
+
+        def custom_silent():
+            back(host, client, join)
+            said, ms = forced("custom_silent", host, client, "read", STILL_MS, title=None)
+            cell("custom_silent the player does not wait long", len(said) == 1 and "no answer" in said[0] and ms < 2000, {"said": said, "ms": ms})
+            LW.host_waits(host)
+
         def custom_no_link():
             back(host, client, join)
             press, n = TB.pause_menu_yes(client), len(TB.marks(client, TB.HELD))
@@ -127,7 +176,8 @@ def boot_custom():
                  and ms < 2000, {"hold": hold, "ms": ms})
 
         PB.run_rows((("custom_abandon", lambda: abandon("custom_abandon", host, client)), ("custom_close", custom_close),
-                     ("custom_killed", custom_killed), ("custom_no_link", custom_no_link)))
+                     ("custom_killed", custom_killed), ("custom_late", custom_late), ("custom_ended", custom_ended),
+                     ("custom_silent", custom_silent), ("custom_no_link", custom_no_link)))
     finally:
         shutdown_clients(host, client)
 
@@ -190,11 +240,16 @@ def boot_online():
         session.drive_to_battlescape(host, client, {}, seat_count=2)
         session.wait_host_idle(host, client)
 
+        def online_ended():
+            back(host, client, join)
+            forced("online_ended", host, client, "leave", 15000)
+
         def online_close():
             back(host, client, join)
             close("online_close", host, client)
 
-        PB.run_rows((("online_abandon", lambda: abandon("online_abandon", host, client)), ("online_close", online_close)))
+        PB.run_rows((("online_abandon", lambda: abandon("online_abandon", host, client)), ("online_ended", online_ended),
+                     ("online_close", online_close)))
     finally:
         shutdown_clients(host, client)
         stub.stop()

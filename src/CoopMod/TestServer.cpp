@@ -1427,8 +1427,10 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 
 	// coop (TEST-ONLY hook, either machine): {"at": "click" | "teardown", "timeoutMs": 15000} - this machine's game thread
 	// stops once until the connection to the partner has ended: in the frame that handles the next click, behind the network
-	// step, or at the start of the next disconnectTCP(). "thread" (TCP host): its network thread has read the end of the
-	// connection and stops before it says so, until this machine has left the session ("linkEnded"). Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	// step, or at the start of the next disconnectTCP(). "leave" (host): while the other player's battle_leave waits for the
+	// game thread. "thread" (TCP host): its network thread has read the end of the
+	// connection and stops before it says so, until this machine has left the session ("linkEnded"). "read" (TCP host): its network thread
+	// stops for timeoutMs whenever something waits to be read, until 0. Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
 	if (cmd == "connection_end_hold")
 	{
 		if (req.isMember("at"))
