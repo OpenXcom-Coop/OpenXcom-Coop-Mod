@@ -17,6 +17,9 @@ does not answer, or another program holds the host's UDP port.
   campaign_rejoin     the player joins that room, and the campaign goes on
   campaign_port_held  the player leaves again and another program takes the host's port: the waiting window says so, and
                       the room is open once the port is free
+  campaign_lobby_open the player comes back, both open the CO-OP lobby over the running campaign, which offers RESUME
+                      GAME, and the player leaves: the host's waiting window comes over the lobby and says that nobody can
+                      join and why, and the room is open once the service takes rooms again
   loaded_lobby        the host loads that campaign. While another program has the port in the HOST window, the message
                       there says to choose another one. Then the player leaves the lobby: as in campaign_lobby
   closed_reopening    the player leaves that lobby again, and the host closes the game in the moment in which its room is
@@ -333,6 +336,25 @@ class Rows:
             hold.close()
         return fails + self.open_again()
 
+    def campaign_lobby_open(self):
+        self.campaign_rejoin()
+        buttons = []
+        for gc in (self.client, self.host):
+            gc.ok({"cmd": "open_coop_menu"})
+            gc.wait_for("the lobby", lambda gc=gc: jc.stack(gc)[-1:] == ["LobbyMenu"] or None, timeout=10)
+            lobby = gc.ok({"cmd": "lobby_state"})
+            buttons.append(lobby.get("buttonText") if lobby.get("buttonVisible") else None)
+        self.take_rooms(False)
+        self.client_leaves()
+        fails = [] if buttons == ["RESUME GAME"] * 2 else ["the lobby over the running campaign offers [client, host] %s" % buttons]
+        fails += self.waits_and_says(TOO_MANY)
+        stack = jc.stack(self.host)
+        self.record.update(buttons=buttons, stack=stack)
+        if stack[-2:] != ["LobbyMenu", "CoopState"]:
+            fails.append("the host is on %s" % stack)
+        self.take_rooms(True)
+        return fails + self.open_again()
+
     def closed_reopening(self):
         self.join()
         self.both_in_lobby()
@@ -372,7 +394,7 @@ def main():
             gc.spawn()
             gc.connect()
         for name in ("campaign_lobby", "battle_lobby", "campaign_refused", "campaign_lost_touch", "campaign_no_answer",
-                     "campaign_rejoin", "campaign_port_held", "loaded_lobby", "closed_reopening"):
+                     "campaign_rejoin", "campaign_port_held", "campaign_lobby_open", "loaded_lobby", "closed_reopening"):
             rows.run(name)
     except Exception as e:
         fails.append("setup: %s" % e)

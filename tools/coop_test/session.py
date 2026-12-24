@@ -3366,8 +3366,24 @@ def assert_seat_commands(host, client, seat1_actor_id, seat0_actor_id=None, host
        `_warning`, which `battle_state.warningText` exposes instead;
        TestServer.cpp:7175 vs :7197 confirm the two are distinct probes), and
        `selectedId` is NOT that unit.
+
+    The aliens and civilians are pinned first (pin_ai_neutral), and they stay pinned
+    for the rest of the battle: an armed alien in sight of the step can kill the actor
+    by reaction fire, and a dead unit keeps the position that check 1 wants while the
+    host's click in check 3 finds an empty tile.
     """
     tag = f" {what}" if what else ""
+    pin_ai_neutral(host, client, tag=f"seat_commands{tag}")
+
+    def assert_in_action(when):
+        for gc in (host, client):
+            u = unit_of(gc, seat1_actor_id)
+            assert not u.get("isOut"), (
+                f"seat_commands{tag}: seat-1 actor {seat1_actor_id} is out of action {when} on {gc.name} "
+                f"(status={u.get('status')} health={u.get('health')} stun={u.get('stun')}) - "
+                f"nothing can be read from its commands")
+
+    assert_in_action("at the start")
 
     # ---- 1. ADMITTED: client turns (octant by octant, if needed) then walks ----
     actor = unit_of(client, seat1_actor_id)
@@ -3420,6 +3436,7 @@ def assert_seat_commands(host, client, seat1_actor_id, seat0_actor_id=None, host
     assert after_h == after_c, (
         f"seat_commands{tag}: seat-1 actor position now DIFFERS between machines "
         f"(host={after_h} client={after_c})")
+    assert_in_action("after its step")
     assert_hash_clean(host, client, full=True, what=f"seat_commands{tag} after the admitted walk")
     print(f"PASS seat_commands{tag}: client's own seat-1 unit {seat1_actor_id} admitted "
           f"{before_c} -> {dest}, EQUAL on both, hash clean")

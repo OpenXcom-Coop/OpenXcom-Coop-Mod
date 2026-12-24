@@ -22,6 +22,7 @@ bool isUdpPeerStarting();
 void sendUDPPacketStaticData(std::string data);
 
 // With a link the players are connected already, and the addresses and ports are not used.
+// Does nothing and returns false once `cancelled` says that this player has left.
 bool startUdpPeer(const std::string& remoteHost,
                   uint16_t remotePort,
                   uint16_t localPort,
@@ -30,7 +31,8 @@ bool startUdpPeer(const std::string& remoteHost,
                   bool isHost,
                   const std::string& playerName = std::string(),
                   bool sendInitServerWhenClient = true,
-                  const std::shared_ptr<PacketLink>& link = nullptr);
+                  const std::shared_ptr<PacketLink>& link = nullptr,
+                  const std::function<bool()>& cancelled = nullptr);
 
 using DirectLanBoolCallback = std::function<void(bool ok)>;
 

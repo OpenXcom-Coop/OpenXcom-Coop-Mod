@@ -219,7 +219,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
 #include "connectionUDP/connection_udp_glue.h" // get_coop udpActive
 #include "connectionUDP/rendezvous_config.h" // set_reported_identity
-#include "connectionUDP/room_service_client.h" // host_offline_limit, hold_opened_room
+#include "connectionUDP/room_service_client.h" // host_offline_limit, hold_opened_room, hold_arrived_player
 #include "PasswordCheckMenu.h"
 #include "ModCheckMenu.h"
 #include "../Engine/Screen.h"
@@ -1316,6 +1316,8 @@ static std::string coopSoldierRosterDiag(SavedGame* save, int wantId)
  * ours (and @a resp was filled).
  */
 void coopTestStreamKeyMissSet(bool on); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldArm(int unit, Uint32 timeoutMs); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldInfo(Json::Value& out);          // the same
 
 bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -1405,6 +1407,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	{
 		coopTestStreamKeyMissSet(req.get("on", false).asBool());
 		resp["on"] = req.get("on", false).asBool();
+		resp["ok"] = true;
+		return true;
+	}
+
+	// coop (TEST-ONLY hook, either machine): {"unit": 0.., "timeoutMs": 15000} - the next battle this machine writes (for
+	// its hash or for a save) stops in front of that unit record (0 = ahead of everything) until the connection to the
+	// partner has ended. Without "unit" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	if (cmd == "battle_save_hold")
+	{
+		if (req.isMember("unit"))
+			coopTestBattleSaveHoldArm(req["unit"].asInt(), req.get("timeoutMs", 15000u).asUInt());
+		coopTestBattleSaveHoldInfo(resp["hold"]);
 		resp["ok"] = true;
 		return true;
 	}
@@ -14413,6 +14427,13 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 		// TEST-ONLY {ms}: the next room that the room service opens for this host is held until the host cancels, by
 		// DISCONNECT or by closing the game, and goes on just after that. At most ms. The log says when it is held.
 		RoomService::holdOpenedRoomForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_arrived_player")
+	{
+		// TEST-ONLY {ms}: the same for the next player who arrives through the room service (HOST), and for this game's own
+		// next join (CLIENT). The connection to the other player starts just after that.
+		RoomService::holdArrivedPlayerForTest(req.get("ms", 0).asUInt());
 		resp["ok"] = true;
 	}
 	else if (cmd == "hold_join_connect")

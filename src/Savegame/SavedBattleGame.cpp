@@ -1712,6 +1712,9 @@ void SavedBattleGame::endTurn()
 		prepareNewTurn();
 		_turn++;
 		_side = FACTION_PLAYER;
+		// coop: the player to move was kept for the turn before (a loaded battle, or one whose session ended, that the host
+		// plays on alone). When it is hosted now, the new turn starts with its first player.
+		coopResume.activeSeat = -1;
 		// The THIRD of the three selection paths that get the seat filter. This
 		// restore writes _selectedUnit DIRECTLY, bypassing
 		// selectPlayerUnit()'s seat filter entirely, so a seat whose last

@@ -56,6 +56,7 @@ namespace
     bool g_roomCloseMonitorRunning = false;
     std::atomic<unsigned> g_rendezvousCancels(0); // how often the operations were cancelled
     std::atomic<unsigned> g_relistCancels(0);     // that count when the host's relisting was last asked for
+    std::atomic<bool> g_rendezvousEnded(false);   // the game ends: every operation is cancelled, also one that starts later
     std::atomic<bool> g_rendezvousFlowActive(false);
 
     std::string g_closeHost;
@@ -301,7 +302,7 @@ static std::function<bool()> cancelledFromNowOn()
     const unsigned before = g_rendezvousCancels.load();
     const unsigned join = t_join; // a join may have been cancelled before it got here
     return [before, join]() {
-        return g_rendezvousCancels.load() != before || (join != 0 && !CoopJoin::isCurrent(join));
+        return g_rendezvousEnded.load() || g_rendezvousCancels.load() != before || (join != 0 && !CoopJoin::isCurrent(join));
     };
 }
 
@@ -470,7 +471,8 @@ static std::string lastClientModHash()
 }
 
 static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
-                                         const std::string& playerName)
+                                         const std::string& playerName,
+                                         const std::function<bool()>& cancelled)
 {
     const bool isHost = rv.localPlayerId == 1;
     bool started = false;
@@ -483,7 +485,8 @@ static bool startUdpFromRendezvousResult(const RendezvousClient::Result& rv,
                                isHost,
                                playerName,
                                true,
-                               rv.link);
+                               rv.link,
+                               cancelled);
     });
     return started;
 }
@@ -635,7 +638,9 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         g_relistInProgress = true;
     }
 
-    const std::function<bool()> cancelled = []() { return g_rendezvousCancels.load() != g_relistCancels.load(); };
+    const std::function<bool()> cancelled = []() {
+        return g_rendezvousEnded.load() || g_rendezvousCancels.load() != g_relistCancels.load();
+    };
     std::thread([cfgCopy, cancelled]() {
 		// Give the old UDP socket time to close before opening a new one
 		// with the same local UDP port during relist.
@@ -736,7 +741,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         }
 
         DebugLog(("Rendezvous relist got new peer, room=" + rv.roomId + "\n").c_str());
-        const bool udpOk = startUdpFromRendezvousResult(rv, cfgCopy.playerName);
+        const bool udpOk = startUdpFromRendezvousResult(rv, cfgCopy.playerName, cancelled);
         if (udpOk)
         {
             rememberHostRoomForClose(cfgCopy.rendezvousHost,
@@ -865,6 +870,14 @@ static void rememberHostRoomForClose(const std::string& rendezvousHost,
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
     }).detach();
+}
+
+void endRendezvousOperations()
+{
+    g_rendezvousEnded.store(true); // first: what could start late looks at it under the lock that its stop takes
+    stopUdpPeer();
+    // An unreachable service holds the exit for this long at most.
+    cancelRendezvousOperations(2000);
 }
 
 void cancelRendezvousOperations(uint32_t closeWithinMs)
@@ -1757,7 +1770,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
 
     DebugLog(("Rendezvous created room " + rv.roomId + ", peer=" + rv.peerPlayerName + "\n").c_str());
 
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (udpOk)
     {
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, rv);
@@ -1884,7 +1897,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
         clearRendezvousFlowAfterFailedJoin(err);
         return false;
     }
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (!udpOk)
         endJoinFlow();
     return udpOk;
@@ -1955,7 +1968,7 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 	// A room service has already connected the players, over the local network where that works.
 	if (rv.link)
 	{
-		const bool started = startUdpFromRendezvousResult(rv, playerName);
+		const bool started = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
 		if (!started)
 			endJoinFlow();
 		return started;
@@ -1993,7 +2006,7 @@ bool joinLanRoomViaRendezvous(const std::string& rendezvousHost,
 		return false;
 	}
 
-	const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+	const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
 	if (!udpOk)
 		endJoinFlow();
 
@@ -2031,7 +2044,7 @@ bool startViaRendezvous(const std::string& rendezvousHost,
         clearRendezvousFlowAfterFailedJoin(err);
         return false;
     }
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (!udpOk)
         g_rendezvousFlowActive.store(false);
     return udpOk;
@@ -2190,7 +2203,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
 
     DebugLog(("Rendezvous created room " + rv.roomId + ", peer=" + rv.peerPlayerName + "\n").c_str());
 
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (udpOk)
     {
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, rv);
@@ -2239,7 +2252,7 @@ bool joinListedViaRendezvous(const std::string& rendezvousHost,
         clearRendezvousFlowAfterFailedJoin(err);
         return false;
     }
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (!udpOk)
         endJoinFlow();
     return udpOk;
@@ -2283,7 +2296,7 @@ bool startViaRendezvous(const std::string& rendezvousHost,
         clearRendezvousFlowAfterFailedJoin(err);
         return false;
     }
-    const bool udpOk = startUdpFromRendezvousResult(rv, playerName);
+    const bool udpOk = startUdpFromRendezvousResult(rv, playerName, cfg.cancelRequested);
     if (!udpOk)
         g_rendezvousFlowActive.store(false);
     return udpOk;

@@ -121,8 +121,8 @@ struct comparePlayerLatency
 LobbyMenu::LobbyMenu() : _sortable(true)
 {
 
-	// Detect the "opened mid-game" case BEFORE markLobbyOpen flips the
-	// lobby flag - there has to be a running game underneath to return to.
+	// Detect the "opened mid-game" case: there has to be a running game underneath
+	// to return to.
 	//
 	// A tactical map alone is proof enough: a battle cannot exist before a session
 	// starts, and issue #93's drop teardown clears sessionLocked, so demanding it
@@ -150,7 +150,12 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		&& (connectionTCP::session.lobbyMode != 2 || connectionTCP::session.sessionLocked)
 		&& !connectionTCP::session.customBattleResumePending;
 
-	connectionTCP::session.markLobbyOpen();
+	// Over a game that the partner is in, this lobby is a menu like any other: the session stays past its lobby, so a
+	// partner who leaves gets the waiting window and a paused battle, and one who comes back gets the running game.
+	if (!_resumeToGame || !_game->getCoopMod()->isCoopSession())
+	{
+		connectionTCP::session.markLobbyOpen();
+	}
 
 	// coop chat menu
 	if (!_game->getCoopMod()->getChatMenu())
@@ -794,7 +799,7 @@ void LobbyMenu::openStartConfirmDialog()
  * Return from the mid-game coop menu to the running game. The lobby was
  * opened over a live session; the connection and shared world stay up, so just pop the
  * coop-menu states (this lobby + the pause menu it came from) back down to it.
- * Restores the lobby-closed flag that this menu's ctor cleared.
+ * Restores the lobby-closed flag in case this menu's ctor cleared it.
  *
  * Issue #93: "the running game" is whatever the menu was opened OVER, which mid-mission
  * is the BATTLE, not the geoscape. Every co-op battle has a geoscape at the bottom of
@@ -1187,6 +1192,7 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 {
 
 	connectionTCP::session.markLobbyClosed();
+	Options::clearSessionOverrides(); // the host can host again from the next window, with its own values
 
 	_game->popState();
 

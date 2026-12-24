@@ -607,6 +607,12 @@ void HostMenu::hostTCPGame(Action* action)
 	{
 		connectionTCP::session.lobbyMode = _game->getSavedGame()->getCoopPlayers().empty() ? 1 : 2;
 	}
+	// A running Custom Battle hosted again, after DISCONNECT in the lobby over it, goes on as from CO-OP in its pause menu:
+	// the lobby offers CONTINUE BATTLE once a player has joined, and that player gets the battle.
+	else if (_game->getSavedGame() && _game->getSavedGame()->getSavedBattle())
+	{
+		connectionTCP::session.adoptCustomBattleResume();
+	}
 
 	// Save host settings to JSON
 	{
