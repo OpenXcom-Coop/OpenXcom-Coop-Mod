@@ -70,6 +70,7 @@
 #include "../Savegame/Base.h"
 #include "../Savegame/BaseFacility.h"
 #include "../Savegame/Region.h"
+#include "../Savegame/SoldierDiary.h"
 #include "../Savegame/Craft.h"
 #include "../Savegame/ItemContainer.h"
 #include "../Savegame/Transfer.h"
@@ -5243,7 +5244,8 @@ const std::pair<const char*, UnitStats::Ptr> kSoldierFxStats[] = {
 	{"psiSkill", &UnitStats::psiSkill}, {"melee", &UnitStats::melee}, {"mana", &UnitStats::mana}};
 
 // one soldier's training / recovery record for soldier_fx (absolute values): the 12 current stats, this
-// month's psi improvements, the three training flags, health / mana missing, the exact wound recovery and today's pilot experience.
+// month's psi improvements, the three training flags, health / mana missing, the exact wound recovery, today's pilot
+// experience and the UFOs a pilot has shot down.
 Json::Value soldierFxRecord(Soldier* s)
 {
 	Json::Value r(Json::objectValue), st(Json::objectValue);
@@ -5261,6 +5263,8 @@ Json::Value soldierFxRecord(Soldier* s)
 	r["recovery"] = (double)s->getWoundRecoveryExact(); // exact; replaces day_tick's cached ceil
 	UnitStats* xp = s->getDailyDogfightExperienceCache(); // today's pilot experience
 	r["dogfightXp"]["firing"] = (int)xp->firing; r["dogfightXp"]["reactions"] = (int)xp->reactions; r["dogfightXp"]["bravery"] = (int)xp->bravery;
+	r["ufosShotDown"] = s->getDiary()->getUfosShotDown(); // the diary's two counts of the craft's fights: medals depend on them
+	r["ufosDamage"] = s->getDiary()->getUfosDamage();
 	return r;
 }
 
@@ -5353,6 +5357,9 @@ void soldierFxApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		xp->firing = (UnitStats::Type)jx.get("firing", (int)xp->firing).asInt();
 		xp->reactions = (UnitStats::Type)jx.get("reactions", (int)xp->reactions).asInt();
 		xp->bravery = (UnitStats::Type)jx.get("bravery", (int)xp->bravery).asInt();
+		SoldierDiary* diary = s->getDiary();
+		diary->setUfosShotDown(r.get("ufosShotDown", diary->getUfosShotDown()).asInt(),
+			r.get("ufosDamage", diary->getUfosDamage()).asInt());
 		s->calcStatString(mod->getStatStrings(), psiStrengthEval);
 		++adopted;
 	}

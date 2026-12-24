@@ -12898,6 +12898,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				}
 				diary["missionIdList"] = ids; diary["missions"] = missions; diary["killList"] = kills;
 				diary["commendations"] = comms;
+				diary["ufosShotDown"] = s->getDiary()->getUfosShotDown();
+				diary["ufosDamage"] = s->getDiary()->getUfosDamage();
+				diary["monthsService"] = s->getDiary()->getMonthsService();
 				r["diary"] = diary;
 				records.append(r);
 			};
