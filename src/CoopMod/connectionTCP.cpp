@@ -8984,13 +8984,25 @@ static const SavedBattleGame::CoopResume* coopWaitingBattle()
 }
 
 // Is the battle being saved a co-op battle: one past its start, or a loaded one that has not gone on yet?
+// The battle's phase says it, never the connection: the network thread can end that while the battle is being written, and
+// then only the first units had the co-op values. A running battle's phase changes on the main thread only, which also
+// writes the battle.
 static bool coopBattleInSave()
 {
-	return (connectionTCP::getCoopStatic() && coopBattleAuthority().phase.load() != CoopBattlePhase::Idle) || coopWaitingBattle();
+	return coopBattleAuthority().phase.load() != CoopBattlePhase::Idle || coopWaitingBattle();
 }
+
+// The same for the values only a running battle has (its turn mode, whose turn it is).
+static bool coopRunningBattleInSave()
+{
+	return coopBattleAuthority().phase.load() == CoopBattlePhase::Active;
+}
+
+static void coopTestBattleSaveHold(); // TEST-ONLY, see its definition below
 
 void coopSaveTurnMode(YAML::YamlNodeWriter& writer)
 {
+	coopTestBattleSaveHold();
 	// The BATTLE save block carries the mode
 	// the battle was PLAYED in, so a mid-battle save resumes in that mode even
 	// after a full host restart. SP and every non-coop battle write NOTHING - the
@@ -9000,7 +9012,7 @@ void coopSaveTurnMode(YAML::YamlNodeWriter& writer)
 	// Options::CoopTurnMode: a client's preference is irrelevant and
 	// writing it would make the two machines' battle blocks differ.
 	const auto* waiting = coopWaitingBattle();
-	if (!isCoopBattle() && !waiting)
+	if (!coopRunningBattleInSave() && !waiting)
 		return;
 	const CoopTurnMode mode = !waiting ? coopBattleAuthority().turnMode.load()
 		: waiting->traditional ? CoopTurnMode::Traditional : CoopTurnMode::Parallel;
@@ -9042,7 +9054,7 @@ void coopSaveDeployment(YAML::YamlNodeWriter& writer)
 	// re-derive on its own. SP and any non-coop battle write NOTHING - the
 	// key is simply ABSENT, so an SP save stays byte-identical.
 	const auto* waiting = coopWaitingBattle();
-	if (!waiting && (!isCoopBattle() || !CoopHandshake::missionLabelsCarried()))
+	if (!waiting && (!coopRunningBattleInSave() || !CoopHandshake::missionLabelsCarried()))
 		return;
 	const std::string& deployment = waiting ? waiting->deployment : CoopHandshake::carriedDeploymentType();
 	if (deployment.empty())
@@ -9072,7 +9084,7 @@ void coopSaveActiveSeat(YAML::YamlNodeWriter& writer)
 	// restore the EXACT holder instead of re-seeding to the first live seat in seat order
 	// (host first, then join order). SP and any non-coop battle write NOTHING - byte-identical.
 	const auto* waiting = coopWaitingBattle();
-	if (!isCoopBattle() && !waiting)
+	if (!coopRunningBattleInSave() && !waiting)
 		return;
 	writer.write("coopActiveSeat", waiting ? waiting->activeSeat : CoopEndTurn::batonSeat());
 }
@@ -9102,7 +9114,7 @@ void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
 		return;
 	}
 	std::vector<std::uint8_t> reveal;
-	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
+	if (!coopRunningBattleInSave() || !coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
 		|| !CoopFog::snapshot(reveal))
 		return;
 	std::string map = "m"; // a leading letter keeps an all-digit map a YAML string
@@ -9192,11 +9204,52 @@ void coopLoadItemIdCtr(const YAML::YamlNodeReader& reader, SavedBattleGame* batt
 int coopItemIdCtrAdopted() { return g_coopItemIdCtrAdopted.load(); }
 unsigned int coopItemIdCtrRefused() { return g_coopItemIdCtrRefused.load(); }
 
+// TEST-ONLY (the battle_save_hold command, TestServer.cpp): the next battle this machine writes, to hash it or to save it,
+// stops in front of its `unit`-th unit record (0 = the battle's own values, ahead of all units) until the connection to
+// the partner has ended (or timeoutMs have passed). A test can so end a connection in the middle of a battle document.
+// Main thread only, as every battle save.
+static int g_coopSaveHoldUnit = -1; // -1 = not armed
+static int g_coopSaveHoldSeen = -1;
+static Uint32 g_coopSaveHoldTimeoutMs = 0;
+static bool g_coopSaveHoldDone = false;
+static bool g_coopSaveHoldLinkEnded = false;
+
+void coopTestBattleSaveHoldArm(int unit, Uint32 timeoutMs)
+{
+	g_coopSaveHoldUnit = unit;
+	g_coopSaveHoldTimeoutMs = timeoutMs;
+	g_coopSaveHoldSeen = -1;
+	g_coopSaveHoldDone = g_coopSaveHoldLinkEnded = false;
+}
+
+void coopTestBattleSaveHoldInfo(Json::Value& out)
+{
+	out["armed"] = g_coopSaveHoldUnit >= 0;
+	out["held"] = g_coopSaveHoldDone;
+	out["linkEnded"] = g_coopSaveHoldLinkEnded;
+}
+
+static void coopTestBattleSaveHold()
+{
+	if (g_coopSaveHoldUnit < 0 || ++g_coopSaveHoldSeen < g_coopSaveHoldUnit)
+		return;
+	g_coopSaveHoldUnit = -1;
+	Log(LOG_INFO) << "[coop-test] battle_save_hold: held at unit record " << g_coopSaveHoldSeen;
+	const Uint32 start = SDL_GetTicks();
+	while (connectionTCP::getCoopStatic() && SDL_GetTicks() - start < g_coopSaveHoldTimeoutMs)
+		SDL_Delay(1);
+	g_coopSaveHoldLinkEnded = !connectionTCP::getCoopStatic();
+	g_coopSaveHoldDone = true;
+	Log(LOG_INFO) << "[coop-test] battle_save_hold: goes on after " << (SDL_GetTicks() - start) << " ms, connection "
+		<< (g_coopSaveHoldLinkEnded ? "ended" : "still up");
+}
+
 // ----- a converted unit's
 // spawnUnitFaction rides its own unit record (BattleAuthority.h) -----
 
 void coopSaveSpawnUnitFaction(YAML::YamlNodeWriter& writer, const BattleUnit* unit)
 {
+	coopTestBattleSaveHold();
 	// Only a unit vanilla's save leaves without the key (no spawn unit) whose value the load default
 	// (FACTION_HOSTILE, BattleUnit.h) would not restore: SavedBattleGame::convertUnit copies the victim's value onto
 	// every new unit, a type without a spawn unit too. The coopSaveItemIdCtr guard: both machines, every co-op
