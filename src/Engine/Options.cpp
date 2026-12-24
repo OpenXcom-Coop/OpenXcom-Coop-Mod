@@ -684,30 +684,38 @@ static void _setDefaultMods()
 /// The player's own values of options a multiplayer host overrides for the
 /// current session only.
 static std::map<bool*, bool> _sessionOriginals;
+static std::map<std::string*, std::string> _sessionOriginalTexts;
 
 namespace
 {
 /// Puts the player's own values in place of the session's while the options are read, reset or written. Afterwards the
 /// session's values are back, and what was read or reset is the player's own.
-struct SessionOverrideSwap
+template <typename T>
+struct SessionOverrideSwapOf
 {
-	std::vector<std::pair<bool*, bool>> sessionValues;
-	SessionOverrideSwap()
+	std::map<T*, T>& originals;
+	std::vector<std::pair<T*, T>> sessionValues;
+	SessionOverrideSwapOf(std::map<T*, T>& own) : originals(own)
 	{
-		for (const auto& original : _sessionOriginals)
+		for (const auto& original : originals)
 		{
 			sessionValues.push_back(std::make_pair(original.first, *original.first));
 			*original.first = original.second;
 		}
 	}
-	~SessionOverrideSwap()
+	~SessionOverrideSwapOf()
 	{
 		for (const auto& value : sessionValues)
 		{
-			_sessionOriginals[value.first] = *value.first;
+			originals[value.first] = *value.first;
 			*value.first = value.second;
 		}
 	}
+};
+struct SessionOverrideSwap
+{
+	SessionOverrideSwapOf<bool> flags{_sessionOriginals};
+	SessionOverrideSwapOf<std::string> texts{_sessionOriginalTexts};
 };
 }
 
@@ -1416,11 +1424,23 @@ void setSessionOverride(bool *option, bool sessionValue)
 	*option = sessionValue;
 }
 
+void setSessionOverride(std::string *option, const std::string &sessionValue)
+{
+	if (!option)
+		return;
+	if (_sessionOriginalTexts.find(option) == _sessionOriginalTexts.end())
+		_sessionOriginalTexts[option] = *option;
+	*option = sessionValue;
+}
+
 void clearSessionOverrides()
 {
 	for (const auto& original : _sessionOriginals)
 		*original.first = original.second;
 	_sessionOriginals.clear();
+	for (const auto& original : _sessionOriginalTexts)
+		*original.first = original.second;
+	_sessionOriginalTexts.clear();
 }
 
 /**

@@ -1187,6 +1187,7 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 {
 
 	connectionTCP::session.markLobbyClosed();
+	Options::clearSessionOverrides(); // the host can host again from the next window, with its own values
 
 	_game->popState();
 

@@ -25,6 +25,7 @@
 #include "../Engine/Options.h"
 #include "../Savegame/SavedGame.h"
 #include "../CoopMod/OptionsMultiplayer.h" // coop
+#include "../CoopMod/connectionTCP.h" // coop
 
 namespace OpenXcom
 {
@@ -91,6 +92,13 @@ OptionsDefaultsState::~OptionsDefaultsState()
  */
 void OptionsDefaultsState::btnYesClick(Action *action)
 {
+	// coop: a session goes on with the host's settings and the turn mode it was hosted with. The defaults are saved now and
+	// count for the host once the session ends.
+	if (_game->getCoopMod()->getCoopStatic() && _game->getCoopMod()->getServerOwner())
+	{
+		OptionsMultiplayerState::keepSessionSettings();
+		Options::setSessionOverride(&Options::CoopTurnMode, Options::CoopTurnMode);
+	}
 	Options::resetDefault(false);
 	Options::save(true);
 	// coop: Shared Research counts at once, as after a click on it. Nothing changes for the second player's own machine.

@@ -126,6 +126,7 @@ namespace Options
 	/// The player's own value is remembered, written by save() and restored by
 	/// clearSessionOverrides(), so it never becomes the client's saved option.
 	void setSessionOverride(bool *option, bool sessionValue);
+	void setSessionOverride(std::string *option, const std::string &sessionValue);
 	/// Puts back every value replaced by setSessionOverride (session end).
 	void clearSessionOverrides();
 	/// Gets the game's data folder.
