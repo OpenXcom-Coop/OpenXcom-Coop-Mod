@@ -153,12 +153,14 @@ public:
 	}
 };
 
-GoToMainMenuState::GoToMainMenuState(bool updateCheck, bool openNewGame) : _updateCheck(updateCheck), _openNewGame(openNewGame)
+GoToMainMenuState::GoToMainMenuState(bool updateCheck, bool openNewGame, bool openServerList)
+	: _updateCheck(updateCheck), _openNewGame(openNewGame), _openServerList(openServerList)
 {
 	// empty
 }
 
 bool MainMenuState::_openNewGameOnInit = false;
+bool MainMenuState::_openServerListOnInit = false;
 
 GoToMainMenuState::~GoToMainMenuState()
 {
@@ -187,6 +189,10 @@ void GoToMainMenuState::init()
 	if (_openNewGame)
 	{
 		MainMenuState::openNewGameOnInit(); // coop: the HOTSEAT window's START NEW CO-OP CAMPAIGN
+	}
+	if (_openServerList)
+	{
+		MainMenuState::openServerListOnInit(); // coop: DISCONNECT in the lobby over another player's custom battle
 	}
 	_game->setState(new MainMenuState(_updateCheck));
 
@@ -464,6 +470,14 @@ void MainMenuState::init()
 	{
 		_openNewGameOnInit = false;
 		_game->pushState(new NewGameModeState);
+	}
+
+	// coop: a second player who left the host's custom battle goes on in the server list, as after NEW BATTLE, COOP
+	if (_openServerListOnInit)
+	{
+		_openServerListOnInit = false;
+		_game->pushState(new NewBattleState);
+		_game->getCoopMod()->createCoopMenu();
 	}
 }
 

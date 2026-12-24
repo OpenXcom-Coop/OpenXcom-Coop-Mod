@@ -31,10 +31,11 @@ class GoToMainMenuState : public State
 {
 private:
 	bool _updateCheck;
-	bool _openNewGame;
+	bool _openNewGame, _openServerList;
 public:
 	/// @param openNewGame coop: the main menu opens its New Game dropdown at once (a solo campaign's HOTSEAT window).
-	GoToMainMenuState(bool updateCheck = false, bool openNewGame = false);
+	/// @param openServerList coop: the main menu opens NEW BATTLE and its server list at once (a left custom battle).
+	GoToMainMenuState(bool updateCheck = false, bool openNewGame = false, bool openServerList = false);
 	~GoToMainMenuState();
 	void init() override;
 };
@@ -53,6 +54,8 @@ private:
 	bool _coopInitDone = false;
 	// coop: set by GoToMainMenuState(.., openNewGame): the next init() opens the New Game dropdown
 	static bool _openNewGameOnInit;
+	// coop: set by GoToMainMenuState(.., openServerList): the next init() opens NEW BATTLE and its server list
+	static bool _openServerListOnInit;
 #ifdef _WIN32
 	bool _debugInVisualStudio;
 	std::string _newVersion;
@@ -62,6 +65,8 @@ public:
 	MainMenuState(bool updateCheck = false);
 	/// coop: the next main menu opens its New Game dropdown at once.
 	static void openNewGameOnInit() { _openNewGameOnInit = true; }
+	/// coop: the next main menu opens NEW BATTLE and its server list at once.
+	static void openServerListOnInit() { _openServerListOnInit = true; }
 	/// Cleans up the Main Menu state.
 	~MainMenuState();
 	/// Handler for clicking the New Game button.
