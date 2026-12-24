@@ -106,7 +106,7 @@ FAIL_S = 5.0
 FOUND_S = 1.0
 GLOBE_S, GLOBE_WATCH_S = 1.0, 5.0  # the bound for a change to show on the alien player's globe, and how long it is watched
 MOVES = 4  # of the 12 clock steps in a second
-STAND_S = 1.5  # the host's clock stops at most a second after the alien player opened a screen
+PEER_QUIET_MS = 1000  # the game's own limit: the host's clock stops after this long without the partner's globe
 GLOBE_LON_OFF = {"running": 1.6, "standing": 2.0}  # radians of longitude from the X-COM base, far outside its radar
 FAST = 3000  # knots: about 50 nautical miles in a second at the 5-second clock
 SAVE_S = 15.0
@@ -270,6 +270,18 @@ def at(row, lon, lat):
 def clock(gc):
     r = gc.ok({"cmd": "geo_clock"})
     return [r[k] for k in ("year", "month", "day", "hour", "minute", "second")]
+
+
+def wait_clock_stands(gc, timeout=10):
+    """Wait until the host's clock stands because the partner left its globe. The game's limit counts from the last
+    message that the host has read, so on a busy PC it ends later than a fixed time after the partner's click. Two
+    answers in a row: a game that was busy answers before it reads the messages that came in meanwhile."""
+    quiet = []
+
+    def stands():
+        quiet.append(gc.ok({"cmd": "geo_clock"})["peerAgeMs"] > PEER_QUIET_MS)
+        return quiet[-2:] == [True, True] or None
+    gc.wait_for("the host's clock stands", stands, timeout=timeout, interval=0.1)
 
 
 class Run:
@@ -973,7 +985,7 @@ class Run:
             if state == "standing":
                 session.click_widget_ready(c, "UFOP")
                 c.wait_for("the Ufopaedia", lambda: top(c) == "UfopaediaStartState" or None, timeout=5, interval=0.02)
-                time.sleep(STAND_S)
+                wait_clock_stands(h)
             before = clock(h)
             tops.add((state, top(h), top(c)))
             self.globe_pass(state, base, took)
