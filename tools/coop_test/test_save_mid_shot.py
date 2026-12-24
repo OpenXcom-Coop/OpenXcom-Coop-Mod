@@ -6,7 +6,9 @@ unit hit.
 
 Fixture: a SEPARATE campaign guest battle (session.bring_up_separate_guest_battle, key 48562). S = the host squad's
 first battle unit, stripped on both (client first, deleted sets equal, barrier), given a rifle + clip and full TU on
-both (test_delta_core.both), the host's fire dial at 1. T = the tile AIM_STEPS steps from S along its facing,
+both (test_delta_core.both), the host's fire dial at 1. Every alien and civilian has reactions 0 on both
+(repro_atom_spot.pin_reaction_fire): an alien that shoots back can stun a soldier, and the message box about it holds
+the shot's end until somebody presses OK. T = the tile AIM_STEPS steps from S along its facing,
 clamped into the map, same level. The host fires an autoshot at T and requests a quick-save at once. After the shot
 context closes and the deferred save is written, `post` is recorded on both; both quit; the host resumes the file
 with a client on an EMPTY user dir (key 48563) and presses RESUME (session.press_back_when_shown). Every staging pair
@@ -29,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir  # noqa: E402
 import session  # noqa: E402
 import test_delta_core as dc  # noqa: E402
+from repro_atom_spot import pin_reaction_fire  # noqa: E402
 
 KEY, RESUME_KEY = "48562", "48563"
 AIM_STEPS = 4            # the target rule: T is this many steps from S along its facing
@@ -138,6 +141,7 @@ def main():
         sid = [u for u in session.battle_state(host)["units"]
                if u.get("soldierId") in host_squad and not u.get("isOut")][0]["id"]
         ev["S"] = sid
+        pin_reaction_fire(host, client)
         ev["stripped"] = strip_both(host, client, sid)
         g = dc.both(host, client, {"cmd": "battle_give", "unit": sid, "item": "STR_RIFLE", "ammo": "STR_RIFLE_CLIP",
                                    "clear_hands": True}, ("weaponId", "ammoId"))
