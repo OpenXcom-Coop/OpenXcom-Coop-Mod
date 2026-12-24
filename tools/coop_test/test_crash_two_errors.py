@@ -18,6 +18,11 @@ On disk (harness.CRASH_DIR), one game per row:
   TWICE        two threads fail at the same moment: two whole dumps, no third one, ONE report with both.
   NOEXCEPT, TERMINATE, THREAD, CPP, CPP_THREAD, ABORT, PURE_CALL, HEAP, STACK
                handled, then the error of that kind: two dumps, and the ending log names the first one.
+  REPEATED     an error that comes back in every frame (step, then step_memory) and a normal exit: three logs of each
+               error, one dump, the game answers all the time, its own log counts the errors (1, 10, 100). The next start
+               sends one report with that log in it.
+  REPEATED_END the same memory error five times, each one survived, then once more as the end of the run: the ending
+               error has its own log and dump although its kind already had its three logs.
 Fabricated files, one start each:
   NO_END_DUMP  the ending error got its log and no dump: the report holds that log and the first pair, and says so.
   TOO_LARGE    both dumps do not fit into 20 MiB: the report goes out without the ending error's dump and says so.
@@ -296,6 +301,55 @@ def row_ends(row):
          two_pairs(o, 2 + after, after) and (last[0] if last else None) == code and (rc is None or o["rc"] == "0x%X" % rc), o)
 
 
+def flood(g, kind, ms):
+    """the error comes back in every frame for ms milliseconds -> (failed frames, the slowest answer in seconds)"""
+    r = g.cmd({"cmd": "raise_error", "kind": kind, "ms": ms})
+    if not r.get("ok"):
+        raise RuntimeError("raise_error %s: %s" % (kind, r))
+    slowest, t0 = 0.0, time.time()
+    while time.time() - t0 < ms / 1000.0 + 0.2:
+        t1 = time.time()
+        g.cmd({"cmd": "ping"})
+        slowest = max(slowest, time.time() - t1)
+        time.sleep(0.02)
+    return g.cmd({"cmd": "raise_error", "kind": "step_count"}).get("count"), round(slowest, 3)
+
+
+def row_repeated():
+    d, before = user_dir("REPEATED", 1), names()
+    g, _top = start(d)
+    cxx, memory = flood(g, "step", 1000), flood(g, "step_memory", 1000)
+    g.shutdown()
+    new = sorted(names() - before, key=seq)
+    made.update(new)
+    logs, dumps = [text(n) for n in new if n.endswith(".log")], [n for n in new if n.endswith(".dmp")]
+    kinds = [sum(needle in t for t in logs) for needle in ("Exception in updateCoopTask: raise_error step", "SEH exception",
+                                                           "Exception in updateCoopTask: Access violation")]
+    counted = [line.split("[crash-log] ")[1] for line in read(os.path.join(d, "openxcom.log")).decode("utf-8", "replace").splitlines()
+               if "[crash-log] " in line]
+    ev = {"failed frames, slowest answer": [cxx, memory], "logs": len(logs), "of each error": kinds, "dumps": dumps, "game log": counted}
+    print("EVIDENCE REPEATED: %s" % json.dumps(ev), flush=True)
+    cell("REPEATED-alive", "both errors came back in many frames and the game answered", min(cxx[0], memory[0]) >= 20
+         and max(cxx[1], memory[1]) < 3.0 and g.proc.poll() == 0, ev)
+    cell("REPEATED-files", "three logs of each error and one dump", len(logs) == 9 and kinds == [3, 3, 3] and len(dumps) == 1, ev)
+    cell("REPEATED-counted", "the game's log names both errors, the first time and the 10th", all(
+        [said in c for c in counted if "times in this run" not in c].count(True) == 1
+        and any(said in c and "(10 times in this run)" in c for c in counted) for said in ("raise_error step", "Access violation"))
+        and len(counted) <= 8, counted)
+    with MockRelay() as relay:
+        next_start("REPEATED", d, None, relay, 1, lambda m, x: (one_pair_report(m, x)[0] and b"(10 times in this run)" in m["openxcom.log"],
+                                                               sorted(m)), "one pair, the game's log with the count")
+
+
+def row_repeated_end():
+    d = user_dir("REPEATED_END", 1)
+    o = crash_run("REPEATED_END", ["caught"] * 5 + ["memory_noexcept"], d)
+    cell("REPEATED_END-files", "three logs of the survived errors, then the ending one's log; two dumps, both of a write to 0",
+         two_pairs(o, 4) and o["errors"] == [(AV, 1, 0)] * 2, o)
+    with MockRelay() as relay:
+        next_start("REPEATED_END", d, o, relay, 1, lambda m, x: report_ok(m, x, b"raise_error caught"), "both pairs, each under its name")
+
+
 def fabricate(n, dump, ended=None):
     base = os.path.join(D, "crash_%s_%03d_%d" % (time.strftime("%Y%m%d_%H%M%S"), n % 1000, n))
     os.makedirs(D, exist_ok=True)
@@ -336,6 +390,7 @@ def main():
     rows = [("SURVIVED", row_survived), ("SINGLE", row_single), ("MEMORY", row_memory), ("DIVIDE", row_divide),
             ("TWICE", row_twice)]
     rows += [(k, lambda k=k: row_ends(k)) for k in ENDS]
+    rows += [("REPEATED", row_repeated), ("REPEATED_END", row_repeated_end)]
     rows += [("NO_END_DUMP", lambda: row_fabricated("NO_END_DUMP", b"FIRST-DUMP" * 50, None, "could not be written")),
              ("TOO_LARGE", lambda: row_fabricated("TOO_LARGE", os.urandom(12 << 20), os.urandom(12 << 20), "larger than 20 MiB"))]
     only = sys.argv[1:]

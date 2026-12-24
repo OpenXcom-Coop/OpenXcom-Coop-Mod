@@ -3,7 +3,8 @@
 The host's own leave wins: it gets where its button leads, without the window "Waiting for ... to reconnect" on the way.
 The two leaves have to fall into one frame, so the test command connection_end_hold stops the host's game thread until the
 connection has ended: "click" in the frame that handles the host's click, behind the network step, "teardown" once the
-button has begun to end the session. For SAVE & QUIT battle_save_hold does the same while the save is written.
+button has begun to end the session. For SAVE & QUIT battle_save_hold does the same while the save is written. "thread"
+stops the host's network thread, which has read the loss, until the host has left: it then speaks last.
 
 Boot custom (NEW BATTLE co-op, key 49281, "traditional" turn mode, left in the second player's turn):
   custom_disconnect  DISCONNECT in the CO-OP lobby over the battle: the server list. The battle keeps its co-op data. The
@@ -12,6 +13,8 @@ Boot custom (NEW BATTLE co-op, key 49281, "traditional" turn mode, left in the s
 Boot online (the same battle in a public room, key 49282): online_disconnect, online_abandon. After the second one no room
   is open for a next player.
 Boot shared (SHARED campaign, key 49283):
+  shared_late_loss   the player leaves the geoscape, the host presses DISCONNECT in the lobby before its network thread has
+                     told it: the host window, the campaign still loaded. The host hosts again, both are back.
   shared_save        the player leaves the battle and comes back while the host picks a name after SAVE & QUIT; it leaves
                      again while the save is written: the main menu, and the save holds the battle's co-op data.
 Boot ironman (SEPARATE ironman campaign on the geoscape, key 49148):
@@ -113,6 +116,41 @@ def kept(name, host, before):
          {"before": HA.short_of(before), "now, where it differs": HA.differences(before, now)})
 
 
+def late_loss(name, host, client, press):
+    """the player leaves first. The host's network thread has read it, and says so only after the host's own click"""
+    before = len(marks(host, HELD))
+    host.ok({"cmd": "connection_end_hold", "at": "thread", "timeoutMs": int(LINK_S * 1000)})
+    LW.pause_menu_leave(client)
+    wait("the host's network thread is held", lambda: len(marks(host, HELD)) > before, 10.0)
+    press()
+    ok = seen(lambda: q(host, {"cmd": "connection_end_hold"}).get("hold") == {"armed": False, "held": True, "linkEnded": True}, 10.0)
+    if not ok:
+        raise Stop("%s: the host's network thread did not speak last: %s" % (name, q(host, {"cmd": "connection_end_hold"}).get("hold")))
+
+
+def campaign_again(name, host, client, port):
+    """from the host window of a loaded campaign back to the geoscape on both machines"""
+    LW.to_menu(client)
+    HA.start_host(host, port)
+    LW.join(host, client, port)
+
+    def offered():
+        LW.popups(host, client)
+        return HA.lobby(host).get("buttonVisible") is True and HA.lobby(host).get("buttonText") == "RESUME CAMPAIGN"
+    wait("RESUME CAMPAIGN", offered, HA.JOIN_S)
+    session.click_widget_ready(host, "RESUME CAMPAIGN")
+
+    def playing():
+        d = q(host, {"cmd": "coop_dialog_info"})
+        if d.get("code") == WAIT_PLAYERS and d.get("backVisible") is True:
+            q(host, {"cmd": "coop_dialog_back"})
+        elif top(host) == HA.PAUSE:
+            key(host, ESC)
+        return top(host) == top(client) == GEO and q(host, {"cmd": "get_coop"}).get("coopSession") is True
+    cell(name + " both are back on the geoscape", seen(playing, HA.BATTLE_S, 0.2),
+         {"host": LW.host_view(host), "client": LW.view(client)})
+
+
 def boot_custom():
     host, client = HA.pair("both_leave_custom", (1, 2), HA.TRADITIONAL)
     try:
@@ -192,6 +230,16 @@ def boot_shared():
     try:
         geo.slow_clock(host, client)
 
+        def shared_late_loss():
+            geo.drain_popups(host)
+            geo.drain_popups(client)
+            late_loss("shared_late_loss", host, client, lobby_disconnect(host))
+            arrives("shared_late_loss", host, [GEO, HA.PAUSE, HA.WINDOW])
+            world = q(host, {"cmd": "world_state"})
+            cell("shared_late_loss the campaign is still loaded", world.get("has_save") is True, world.get("has_save"))
+            campaign_again("shared_late_loss", host, client, KEY_SHARED)
+            geo.slow_clock(host, client)
+
         def shared_save():
             session.bring_up_shared_mixed_battle(js, {0: 0, 1: 1})
             HA.second_players_turn(host, client)
@@ -219,7 +267,7 @@ def boot_shared():
             saved = SB.battle_keys(path) if os.path.exists(path) else None
             cell("shared_save the save holds the battle's co-op data", saved == before[HA.MOVE], {"before": before[HA.MOVE], "saved": saved})
 
-        PB.run_rows((("shared_save", shared_save),))
+        PB.run_rows((("shared_late_loss", shared_late_loss), ("shared_save", shared_save)))
     finally:
         js.shutdown()
 
@@ -237,25 +285,7 @@ def boot_ironman():
         def ironman_disconnect():
             same_moment("ironman_disconnect", host, client, lobby_disconnect(host), "click")
             arrives("ironman_disconnect", host, [GEO, HA.PAUSE, HA.WINDOW])
-            LW.to_menu(client)
-            HA.start_host(host, KEY_IRONMAN)
-            LW.join(host, client, KEY_IRONMAN)
-
-            def offered():
-                LW.popups(host, client)
-                return HA.lobby(host).get("buttonVisible") is True and HA.lobby(host).get("buttonText") == "RESUME CAMPAIGN"
-            wait("RESUME CAMPAIGN", offered, HA.JOIN_S)
-            session.click_widget_ready(host, "RESUME CAMPAIGN")
-
-            def playing():
-                d = q(host, {"cmd": "coop_dialog_info"})
-                if d.get("code") == WAIT_PLAYERS and d.get("backVisible") is True:
-                    q(host, {"cmd": "coop_dialog_back"})
-                elif top(host) == HA.PAUSE:
-                    key(host, ESC)
-                return top(host) == top(client) == GEO and q(host, {"cmd": "get_coop"}).get("coopSession") is True
-            cell("ironman_disconnect both are back on the geoscape", seen(playing, HA.BATTLE_S, 0.2),
-                 {"host": LW.host_view(host), "client": LW.view(client)})
+            campaign_again("ironman_disconnect", host, client, KEY_IRONMAN)
 
         def ironman_abandon():
             press, name = pause_menu_yes(host), IR.NAMES["separate"] + ".sav"

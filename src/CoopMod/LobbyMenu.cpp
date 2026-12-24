@@ -1212,6 +1212,7 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 	// If the client presses Disconnect, disconnect and return to the main menu
 	else if (_game->getCoopMod()->getCoopCampaign() == true && _game->getCoopMod()->getServerOwner() == false)
 	{
+		_game->getCoopMod()->tellHostOfLeave();
 		_game->getCoopMod()->disconnectTCP();
 		_game->getCoopMod()->setServerOwner(false);
 		pushServerListUnlessPresent();

@@ -812,6 +812,9 @@ Json::Value coopWalkPace();
 // only; never read by game logic; rings capped, never reset (tests read the records of their own walk by seq).
 void coopNoteWalkTiming(const char* what, const Json::Value& ev, int ghostMs = -1);
 void coopNoteFrameTick();
+// TEST-ONLY (raise_error {kind: step | step_memory}): throws in every network step until its time is over. Inert unless
+// armed; body: TestServer.cpp.
+void coopTestStepError();
 Json::Value coopWalkTiming();
 
 } // namespace OpenXcom

@@ -660,6 +660,12 @@ void Game::run()
 		}
 	}
 
+	// coop: the second player closes its game during a battle: the host is told that it has left
+	if (_tcpConnection)
+	{
+		_tcpConnection->tellHostOfLeave();
+	}
+
 	Options::save();
 }
 

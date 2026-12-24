@@ -977,6 +977,8 @@ class connectionTCP
 	int isConnected();
 	void setConnected(int state);
 	void disconnectTCP(bool isMain = false);
+	// The second player leaves a running battle on purpose: the host's waiting window says so. Before the connection ends.
+	void tellHostOfLeave();
 	ChatMenu* getChatMenu();
 	void setChatMenu(ChatMenu* menu);
 

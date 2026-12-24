@@ -1595,6 +1595,7 @@ void CoopState::previous(Action *)
 	// itself; the explicit setState covers the gates where it does not.
 	if (global_state == COOP_DLG_CLIENT_RESUME_HOLD)
 	{
+		_game->getCoopMod()->tellHostOfLeave();
 		_game->getCoopMod()->disconnectTCP();
 
 		// issue #82: GoToMainMenuState is the chokepoint that drops the world on the

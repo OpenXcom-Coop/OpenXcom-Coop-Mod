@@ -9274,21 +9274,25 @@ static void coopTestBattleSaveHold()
 // thread stops once, until the connection to the partner has ended (or timeoutMs have passed): "click" = in the frame that
 // handles the player's next click, behind the network step, so the click finds a loss that no network step has seen;
 // "teardown" = at the start of the next disconnectTCP(), so the loss comes behind what its caller has read.
+// "thread" stops the TCP host's network thread instead: it has read the end of the connection and does not say so before
+// this player has ended the session itself.
 static std::string g_coopEndHoldAt; // empty = not armed
 static Uint32 g_coopEndHoldTimeoutMs = 0;
 static bool g_coopEndHoldDone = false;
 static bool g_coopEndHoldLinkEnded = false;
+static std::atomic<bool> g_coopEndHoldThread{false}; // "thread" is armed
 
 void coopTestConnectionEndHoldArm(const std::string& at, Uint32 timeoutMs)
 {
-	g_coopEndHoldAt = at;
+	g_coopEndHoldAt = at == "thread" ? "" : at;
 	g_coopEndHoldTimeoutMs = timeoutMs;
 	g_coopEndHoldDone = g_coopEndHoldLinkEnded = false;
+	g_coopEndHoldThread = at == "thread";
 }
 
 void coopTestConnectionEndHoldInfo(Json::Value& out)
 {
-	out["armed"] = !g_coopEndHoldAt.empty();
+	out["armed"] = !g_coopEndHoldAt.empty() || g_coopEndHoldThread;
 	out["held"] = g_coopEndHoldDone;
 	out["linkEnded"] = g_coopEndHoldLinkEnded;
 }
@@ -9308,6 +9312,19 @@ static void coopTestConnectionEndHold(const char* at)
 	g_coopEndHoldDone = true;
 	Log(LOG_INFO) << "[coop-test] connection_end_hold: goes on after " << (SDL_GetTicks() - start) << " ms, connection "
 		<< (g_coopEndHoldLinkEnded ? "ended" : "still up");
+}
+
+static void coopTestConnectionEndHoldThread()
+{
+	if (!g_coopEndHoldThread.exchange(false))
+		return;
+	Log(LOG_INFO) << "[coop-test] connection_end_hold: held at thread";
+	const Uint32 start = SDL_GetTicks();
+	while (onConnect != -1 && SDL_GetTicks() - start < g_coopEndHoldTimeoutMs)
+		SDL_Delay(1);
+	g_coopEndHoldLinkEnded = onConnect == -1;
+	g_coopEndHoldDone = true;
+	Log(LOG_INFO) << "[coop-test] connection_end_hold: goes on after " << (SDL_GetTicks() - start) << " ms, onConnect " << onConnect;
 }
 
 // ----- a converted unit's
@@ -38317,6 +38334,7 @@ static bool isPasswordPromptOpen(Game* game)
 void connectionTCP::updateCoopTask()
 {
 	coopNoteFrameTick(); // TEST-ONLY walk-timing probe's frame gaps (CoopDelta.h)
+	coopTestStepError(); // TEST-ONLY, inert unless armed (raise_error, TestServer.cpp)
 	if (g_coopTestStallMainMs > 0) // TEST-ONLY, inert unless armed
 	{
 		const int stallMs = g_coopTestStallMainMs;
@@ -39898,12 +39916,20 @@ public:
 		_since = now_ms();
 		_refusal.clear();
 	}
-	/// Returns true if the connection that ended was the second player's.
-	bool close()
+	/// Returns true if the connection that ended was the second player's. The game is told by status, but not a host that has
+	/// left the session meanwhile.
+	bool close(int status)
 	{
+		coopTestConnectionEndHoldThread(); // TEST-ONLY, inert unless armed
 		std::lock_guard<std::mutex> lock(_mutex);
 		const bool joined = _stage == JOINED;
 		_stage = FREE;
+		if (joined && onConnect != -1)
+		{
+			if (status == -3)
+				g_coopHostDroppedPeerOnSend.store(true); // coop
+			onConnect = status;
+		}
 		return joined;
 	}
 	bool joined()
@@ -39936,6 +39962,12 @@ public:
 	}
 
 	// ---- game thread
+	/// This player has ended the session.
+	void leave()
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		onConnect = -1;
+	}
 	/// Is the connection that sent this greeting still there, without an answer?
 	bool waitsForAnswer(const Json::Value& greeting)
 	{
@@ -40354,14 +40386,8 @@ void connectionTCP::startTCPHost()
 		SDLNet_TCP_Close(clientSock);
 		clientSock = nullptr;
 		recvBuffer.clear();
-		if (!g_hostSeat.close())
-		{
+		if (!g_hostSeat.close(status))
 			DebugLog("Host: a connection ended that had not joined\n");
-			return;
-		}
-		if (status == -3)
-			g_coopHostDroppedPeerOnSend.store(true); // coop
-		onConnect = status;
 	};
 
 	onConnect = 1;
@@ -40543,7 +40569,7 @@ void connectionTCP::startTCPHost()
 	}
 
 	// ---- Cleanup ----
-	g_hostSeat.close();
+	g_hostSeat.close(-1);
 	if (clientSock)
 	{
 		SDLNet_TCP_DelSocket(socketSet, clientSock);
@@ -46992,6 +47018,26 @@ void connectionTCP::setConnected(int state)
 	onConnect = state;
 }
 
+void connectionTCP::tellHostOfLeave()
+{
+	if (session.role == CoopRole::Host || onConnect < 0 || !coopBattleLive(_game)
+		|| coopBattleAuthority().phase != CoopBattlePhase::Active)
+		return;
+	Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
+	CoopEmit::sendBattle(leave);
+	// Best-effort bounded drain: give the socket sender thread (the
+	// SPSC consumer of g_txQ) a window to pop this message before it
+	// races clearNetworkSessionQueues()'s own drain-and-discard loop
+	// in disconnectTCP(). Same bounded-wait shape as coopEmitBlockingPush()'s wait on
+	// a full g_txQ; capped at 100ms so a dead transport (onConnect<0,
+	// nothing will ever drain g_txQ again) cannot stall a
+	// deliberate quit.
+	for (int i = 0; i < 50 && !g_txQ.empty() && onConnect >= 0; ++i)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+}
+
 // disconnect the connection
 void connectionTCP::disconnectTCP(bool isMain)
 {
@@ -47133,23 +47179,8 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// latency - liveness detection alone already raises the pause
 		// dialog in ~0.1s for a graceful quit or a kill() alike; its only
 		// value is the label).
-		if (isMain && !teardownAsHost && coopBattleLive(_game)
-			&& coopBattleAuthority().phase == CoopBattlePhase::Active)
-		{
-			Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
-			CoopEmit::sendBattle(leave);
-			// Best-effort bounded drain: give the socket sender thread (the
-			// SPSC consumer of g_txQ) a window to pop this message before it
-			// races clearNetworkSessionQueues()'s own drain-and-discard loop
-			// below. Same bounded-wait shape as coopEmitBlockingPush()'s wait on
-			// a full g_txQ; capped at 100ms so a dead transport (onConnect<0,
-			// nothing will ever drain g_txQ again) cannot stall a
-			// deliberate quit.
-			for (int i = 0; i < 50 && !g_txQ.empty() && onConnect >= 0; ++i)
-			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			}
-		}
+		if (isMain)
+			tellHostOfLeave();
 
 		if (teardownAsHost && !spareAuthorityOnPeerAbsent && coopBattleLive(_game))
 			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
@@ -47365,7 +47396,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		else
 		{
 
-			onConnect = -1;
+			g_hostSeat.leave();
 
 			// The client's world came from the host and is re-streamed on the
 			// next join; drop the session's blobs.
