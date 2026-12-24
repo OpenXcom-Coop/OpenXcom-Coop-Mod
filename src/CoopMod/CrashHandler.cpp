@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 
+#include "../Engine/Logger.h"
 #include "../version.h"
 
 #ifdef _WIN32
@@ -40,6 +41,32 @@ std::atomic<unsigned> g_fileSeq{0};
 // plain fixed buffer. The crash writer only fputs this buffer, so it never walks
 // the (possibly corrupt) heap at crash time. See CrashHandler::setModList.
 char g_modList[8192] = "(not captured)";
+
+// An error that the game survives can come back in every frame. Its first files say what there is to say, so a run writes
+// no more than these for the same error and counts the rest. The error that ends the run is not counted here: it always
+// gets its files. A fixed table, because the vectored handler counts too and must not use the heap.
+const unsigned SAME_ERROR_FILES = 3;
+struct CountedError
+{
+	std::atomic<unsigned long long> key; // 0: a free entry
+	std::atomic<unsigned> times;
+};
+CountedError g_countedErrors[64];
+
+// How often the run has seen this error, this time included. When the table is full, a new error counts as one that
+// already has its files.
+unsigned countError(unsigned long long key)
+{
+	if (key == 0)
+		key = 1;
+	for (CountedError& error : g_countedErrors)
+	{
+		unsigned long long used = 0;
+		if (error.key.compare_exchange_strong(used, key) || used == key)
+			return ++error.times;
+	}
+	return SAME_ERROR_FILES + 1;
+}
 
 #ifdef _WIN32
 // Windows gets every path in UTF-16: its system code page does not have every letter a folder can be named with, and the
@@ -573,7 +600,8 @@ LONG WINAPI vectoredHandler(PEXCEPTION_POINTERS info)
 
 	unsigned seq = 0; // shared between the .log and the .dmp
 	char logPath[CRASH_PATH];
-	FILE* f = openCrashFile(&seq, logPath);
+	const unsigned times = countError(((unsigned long long)code << 32) ^ (size_t)info->ExceptionRecord->ExceptionAddress);
+	FILE* f = times <= SAME_ERROR_FILES || !g_dumpWritten ? openCrashFile(&seq, logPath) : nullptr; // the first one gets the dump below
 	if (f)
 	{
 		void* addr = info->ExceptionRecord->ExceptionAddress;
@@ -662,7 +690,7 @@ void writeEndingException(PEXCEPTION_POINTERS info)
 		writeEnding(t_seen.seq, t_seen.logPath, info);
 		return;
 	}
-	// a C++ error, which the vectored handler does not log
+	// a C++ error, which the vectored handler does not log, or one that has come too often to get its log there
 	unsigned seq = 0;
 	char logPath[CRASH_PATH];
 	FILE* f = openCrashFile(&seq, logPath);
@@ -914,6 +942,24 @@ void log(const std::string& message)
 #endif
 
 	std::fclose(f);
+}
+
+void logError(const char* file, int line, const std::string& message)
+{
+	const std::string text = std::string(file) + ":" + std::to_string(line) + ": " + message;
+	const unsigned times = countError(std::hash<std::string>()(text));
+	if (times <= SAME_ERROR_FILES)
+		log(text);
+
+	using namespace OpenXcom;
+	unsigned power = times;
+	while (power % 10 == 0)
+		power /= 10;
+	if (power == 1)
+	{
+		Log(LOG_ERROR) << "[crash-log] " << text.substr(text.find_last_of("/\\", std::strlen(file)) + 1)
+			<< (times > 1 ? " (" + std::to_string(times) + " times in this run)" : "");
+	}
 }
 
 void setModList(const std::string& mods)

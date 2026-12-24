@@ -9,6 +9,10 @@ void install();
 /// Manual logging you can call from your own catch blocks.
 void log(const std::string& message);
 
+/// The same for an error that the game survives. It can come back in every frame: only its first three files of a run are
+/// written, the rest is counted. The game's own log gets the error too, the 1st, 10th, 100th, ... time.
+void logError(const char* file, int line, const std::string& message);
+
 /// Snapshot the active mod list (id + version, comma-separated) into a static
 /// buffer so a crash report can record which mods were loaded. Call from a
 /// healthy point after mods (re)load - the crash writer only reads the buffer, it
@@ -40,4 +44,4 @@ std::string logDirectory();
 
 /// Helper macro: logs message + file + line.
 #define CRASH_LOG(msg) \
-	CrashHandler::log(std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": " + (msg))
+	CrashHandler::logError(__FILE__, __LINE__, (msg))

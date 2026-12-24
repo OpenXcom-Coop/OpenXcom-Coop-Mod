@@ -38283,6 +38283,7 @@ static bool isPasswordPromptOpen(Game* game)
 void connectionTCP::updateCoopTask()
 {
 	coopNoteFrameTick(); // TEST-ONLY walk-timing probe's frame gaps (CoopDelta.h)
+	coopTestStepError(); // TEST-ONLY, inert unless armed (raise_error, TestServer.cpp)
 	if (g_coopTestStallMainMs > 0) // TEST-ONLY, inert unless armed
 	{
 		const int stallMs = g_coopTestStallMainMs;
