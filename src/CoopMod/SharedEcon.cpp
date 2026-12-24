@@ -281,6 +281,9 @@ std::deque<std::pair<std::string, Json::Value>> g_heldResults;
 // The checksum rides the geoscape `time` heartbeat, about ten per second. Log a
 // mismatch ONCE per episode, not once per heartbeat.
 bool g_mismatchLogged = false;
+int g_scoresNumber = -1;    // the number of the last month_scores: host, the one it sent; replica, the one it applied (-1: none to its world)
+int64_t g_scoresSent = 0;   // host: chkScores right after it sent that one
+Json::Value g_scoresHeld;   // replica: month_scores of a month it has not rolled yet
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
@@ -291,6 +294,12 @@ void endMismatchStreak()
 {
 	g_mismatchSinceMs = -1;
 	g_mismatchLogged = false;
+}
+
+void dropMonthScores()
+{
+	g_scoresNumber = -1;
+	g_scoresHeld = Json::Value();
 }
 
 bool isHost() { return connectionTCP::getHost(); }
@@ -4864,8 +4873,9 @@ void researchDoneApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 		}
 }
 
-// world_extras: defined beside the world checksum terms it shares (hostWorldExtras).
+// world_extras and month_scores: defined beside the world checksum terms they share (hostWorldExtras, hostMonthScores).
 void worldExtrasApply(Game* game, Json::Value& payload, Base* base, int seat);
+void monthScoresApply(Game* game, Json::Value& payload, Base* base, int seat);
 
 // research_effects payload: { removed: [ {baseIdx, research, refund} ],
 // transfers: [ {item, qty, hours, owner} ] }; baseId = the researching base.
@@ -6373,6 +6383,7 @@ void init()
 	registerCmd("arc_research", &simAccept, &arcResearchApply); // host-origin, Separate replica only
 	registerCmd("research_effects", &simAccept, &researchEffectsApply);
 	registerCmd("world_extras",     &simAccept, &worldExtrasApply);
+	registerCmd("month_scores",     &simAccept, &monthScoresApply); // host-origin, replica-only
 	registerCmd("fac_done",         &simAccept, &facDoneApply);
 	registerCmd("prod_done",        &simAccept, &prodDoneApply);
 	registerCmd("transfer_arrived", &simAccept, &transferArrivedApply);
@@ -6814,6 +6825,7 @@ void resetSessionQueues()
 	g_xcomArticles.clear(); // no article waits into the next session
 	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
 	g_goneAlienBases.clear(); // nor an alien base
+	dropMonthScores();
 	Log(LOG_INFO) << "[SHARED] session reset: dropped " << cmds << " command(s), " << applies << " apply(s), " << fails
 		<< " failure(s); apply hold was " << (held ? "on" : "off") << " (resetSessionQueues)";
 }
@@ -9703,6 +9715,22 @@ bool separateChecksumTerms(SavedGame* save, Json::Value& funds, Json::Value& res
 	return true;
 }
 
+// The score points of the running month. They can change with every step of the clock, so the host's heartbeat also
+// names the month_scores that told these points, and a replica compares only when that is the last one it applied.
+int64_t chkScores(SavedGame* save)
+{
+	auto last = [](const std::vector<int>& months) { return months.empty() ? 0 : months.back(); };
+	uint64_t sum = chkEntry("research", last(save->getResearchScores()), 0);
+	for (Region* region : *save->getRegions())
+		sum += chkEntry("region " + region->getRules()->getType(), last(region->getActivityXcom()), last(region->getActivityAlien()));
+	for (Country* country : *save->getCountries())
+		sum += chkEntry("country " + country->getRules()->getType(), last(country->getActivityXcom()), last(country->getActivityAlien()));
+	if (save->isSeparateCoopCampaign())
+		for (const auto& player : save->getSeparateCampaign().getPlayers())
+			if (const int points = last(player.second.factionScores)) sum += chkEntry("player " + player.first, points, 0);
+	return chkValue(sum);
+}
+
 // Name-keyed integer maps compared by value (a parsed and a locally built
 // Json::Value may differ in integer type).
 bool sameNamedTerms(const Json::Value& a, const Json::Value& b)
@@ -9767,6 +9795,9 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 	msg["chkCounters"] = Json::Value::Int64(chkCounters(save, game->getMod()));
 	msg["chkEvents"] = Json::Value::Int64(chkEvents(save));
 	msg["chkSoldierStats"] = Json::Value::Int64(chkSoldierStats(save));
+	const int64_t scores = chkScores(save);
+	msg["chkScores"] = Json::Value::Int64(scores);
+	if (g_scoresNumber >= 0 && scores == g_scoresSent) msg["scoresNumber"] = g_scoresNumber; // what this month_scores told
 }
 
 bool requestResync(Game* game, const std::string& why, bool force)
@@ -9810,6 +9841,7 @@ void notifyWorldAdopted()
 	g_craftStage = Json::Value(Json::nullValue); // an adopted world ends any open staging window
 	g_lostCrafts.clear(); // they are about the world this one replaces, and a restream snapshot already has them
 	g_goneAlienBases.clear();
+	dropMonthScores();
 	if (g_restreamMarks > 0)
 	{
 		// This world is a restream snapshot. Results still queued from before its
@@ -9891,12 +9923,16 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	};
 	// While the host still builds the first base, this copy has none of its facilities yet: they come with the finished world.
 	const bool facilitiesAgree = CoopSharedStart::watchSitePick(game) || contentAgrees("chkFacilities", myFacilities);
+	// A replica that still has to roll its month, or whose world is newer than the last month_scores it applied, has no
+	// month_scores in common with the host yet.
+	const bool scoresAgree = game->getCoopMod()->show_coop_monthly_report || g_scoresNumber < 0
+		|| msg.get("scoresNumber", -1).asInt() != g_scoresNumber || contentAgrees("chkScores", chkScores(save));
 	const bool contentAgree = contentAgrees("chkStores", myStores)
 		&& contentAgrees("chkProjects", myProjects)
 		&& contentAgrees("chkCounters", myCounters)
 		&& contentAgrees("chkEvents", myEvents)
 		&& contentAgrees("chkSoldierStats", mySoldierStats)
-		&& facilitiesAgree;
+		&& facilitiesAgree && scoresAgree;
 	if (hostFunds == myFunds && hostBases == myBases && hostResearch == myResearch
 		&& playersAgree && contentAgree
 		&& (hostItems < 0 || hostItems == myItems)
@@ -9950,10 +9986,10 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			<< ", transfers host=" << hostTransfers << " replica=" << myTransfers
 			<< ", production host=" << hostProductions << " replica=" << myProductions
 			<< ", sites host=" << hostSites << " replica=" << mySites
-			<< ", content (stores/projects/counters/events/soldier stats/facilities) agree="
+			<< ", content (stores/projects/counters/events/soldier stats/facilities/scores) agree="
 			<< contentAgrees("chkStores", myStores) << contentAgrees("chkProjects", myProjects)
 			<< contentAgrees("chkCounters", myCounters) << contentAgrees("chkEvents", myEvents)
-			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree;
+			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree << scoresAgree;
 		if (separate)
 			Log(LOG_WARNING) << "[SHARED] Separate player terms: wallets host="
 				<< namedTermsText(hostPlayerFunds) << " replica=" << namedTermsText(myPlayerFunds)
@@ -10101,6 +10137,74 @@ void worldExtrasApply(Game* game, Json::Value& payload, Base* /*base*/, int /*se
 	save->setAllIds(ids);
 }
 
+void takeFactionScores(SavedGame* save, const Json::Value& factions)
+{
+	if (factions.empty()) return;
+	save->getSeparateCampaign().ensureFactionScores(save->getCoopPlayers(), save->getResearchScores().size());
+	for (const std::string& name : factions.getMemberNames())
+		if (SeparateEcon::CampaignData::PlayerState* player = save->getSeparateCampaign().getPlayer(name))
+			if (!player->factionScores.empty()) player->factionScores.back() = factions[name].asInt();
+}
+
+// month_scores payload: { month (monthsPassed), number, research, regions: { type: [xcom, alien] },
+// countries: { type: [xcom, alien] }, factions: { player: points } }. The host's values of the running month, only
+// those that changed; a missing one stays as it is.
+void takeMonthScores(SavedGame* save, const Json::Value& scores)
+{
+	auto take = [](std::vector<int>& months, const Json::Value& value)
+	{
+		if (!months.empty() && value.isInt()) months.back() = value.asInt();
+	};
+	take(save->getResearchScores(), scores["research"]);
+	const Json::Value& regions = scores["regions"];
+	for (Region* region : *save->getRegions())
+		if (regions.isMember(region->getRules()->getType()))
+		{
+			const Json::Value& points = regions[region->getRules()->getType()];
+			take(region->getActivityXcom(), points[0]);
+			take(region->getActivityAlien(), points[1]);
+		}
+	const Json::Value& countries = scores["countries"];
+	for (Country* country : *save->getCountries())
+		if (countries.isMember(country->getRules()->getType()))
+		{
+			const Json::Value& points = countries[country->getRules()->getType()];
+			take(country->getActivityXcom(), points[0]);
+			take(country->getActivityAlien(), points[1]);
+		}
+	takeFactionScores(save, scores["factions"]);
+	g_scoresNumber = scores.get("number", -1).asInt();
+}
+
+void monthScoresApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+{
+	if (connectionTCP::getHost()) return;
+	SavedGame* save = game->getSavedGame();
+	if (!save) return;
+	const connectionTCP* coop = game->getCoopMod();
+	// The host's month end brings the final points of the month, so points of an older month are out of date. It writes
+	// the activity at once, but the research and faction scores get their new month only when this machine rolls its own.
+	const bool rollWaits = coop->show_coop_monthly_report;
+	const int month = payload.get("month", -1).asInt();
+	const int newest = rollWaits ? coop->monthlyReportMonthsPassed : save->getMonthsPassed();
+	if (month < newest)
+	{
+		// Only a player's own faction points are not part of the month end.
+		if (rollWaits && month == newest - 1) takeFactionScores(save, payload["factions"]);
+		return;
+	}
+	if (!rollWaits)
+	{
+		takeMonthScores(save, payload);
+		return;
+	}
+	for (const std::string& key : payload.getMemberNames())
+	{
+		if (!payload[key].isObject()) g_scoresHeld[key] = payload[key];
+		else for (const std::string& name : payload[key].getMemberNames()) g_scoresHeld[key][name] = payload[key][name];
+	}
+}
+
 std::map<std::string, int> itemCounts(const ItemContainer* items)
 {
 	std::map<std::string, int> out;
@@ -10147,6 +10251,67 @@ Json::Value rewardCraft(Craft* craft)
 	return c;
 }
 } // namespace
+
+void hostMonthScores(Game* game)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || !sharedHost(game)) return;
+	static const SavedGame* lastSave = nullptr;
+	static int lastMonth = -1;
+	static std::vector<int> last;
+	std::vector<int> now;
+	auto add = [&now](const std::vector<int>& months) { now.push_back(months.empty() ? 0 : months.back()); };
+	add(save->getResearchScores());
+	for (Region* region : *save->getRegions()) { add(region->getActivityXcom()); add(region->getActivityAlien()); }
+	for (Country* country : *save->getCountries()) { add(country->getActivityXcom()); add(country->getActivityAlien()); }
+	const bool separate = save->isSeparateCoopCampaign();
+	if (separate)
+		for (const auto& player : save->getSeparateCampaign().getPlayers()) add(player.second.factionScores);
+	const int month = save->getMonthsPassed();
+	const bool all = save != lastSave || month != lastMonth || now.size() != last.size();
+	if (!all && now == last) return;
+
+	Json::Value p(Json::objectValue);
+	size_t i = 0; // walks the values in the order above
+	auto changed = [&](size_t count)
+	{
+		bool differs = all;
+		for (size_t n = 0; n < count && !differs; ++n) differs = now[i + n] != last[i + n];
+		i += count;
+		return differs;
+	};
+	auto points = [&]()
+	{
+		Json::Value pair(Json::arrayValue);
+		pair.append(now[i - 2]);
+		pair.append(now[i - 1]);
+		return pair;
+	};
+	if (changed(1)) p["research"] = now[0];
+	for (Region* region : *save->getRegions())
+		if (changed(2)) p["regions"][region->getRules()->getType()] = points();
+	for (Country* country : *save->getCountries())
+		if (changed(2)) p["countries"][country->getRules()->getType()] = points();
+	if (separate)
+		for (const auto& player : save->getSeparateCampaign().getPlayers())
+			if (changed(1)) p["factions"][player.first] = now[i - 1];
+	p["month"] = month;
+	p["number"] = ++g_scoresNumber;
+	g_scoresSent = chkScores(save);
+	lastSave = save;
+	lastMonth = month;
+	last = now;
+	submitLocalCmd(game, "month_scores", -1, p);
+}
+
+void applyHeldMonthScores(Game* game)
+{
+	if (!game || !game->getSavedGame() || !game->getCoopMod()->isSharedReplica()) return;
+	g_scoresNumber = -1; // the month's end brought its own values
+	const Json::Value held = g_scoresHeld;
+	g_scoresHeld = Json::Value();
+	if (!held.isNull()) takeMonthScores(game->getSavedGame(), held);
+}
 
 EventRewardSnapshot snapshotEventRewards(Game* game, Base* hq)
 {

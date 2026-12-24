@@ -1,0 +1,8 @@
+name: "Coop month scores test"
+version: 1.0
+description: "Test-only fixture (score points of the running month). Data only. Two events that give score points,
+  STR_COOP_SCORE_WORLD (no region: the research score) and STR_COOP_SCORE_REGION (North America's X-COM activity), and a
+  manufacture project with score points, STR_COOP_SCORE_ITEM. The Veteran level has its own starting base, which makes
+  the players of a Separate campaign choose a faction each."
+author: coop harness
+master: xcom1

@@ -13764,6 +13764,10 @@ static void describeEquipmentTemplates(SavedGame* save, Json::Value& out)
  *                  FPS counter's colour.
  *  open_graphs     pushes the Graphs screen.
  *  open_article    {id} pushes that Ufopaedia article through Ufopaedia::openArticle (only an available one opens).
+ *  month_scores    read-only: this machine's score points of every month it keeps, oldest month first: the research
+ *                  scores, the X-COM and alien activity of every region and country, each player's own faction scores.
+ *                  globeScore is the number the debug display shows instead of the funds, averageRating the one the
+ *                  Statistics screen shows.
  * Returns true if @a cmd was one of ours.
  */
 bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp)
@@ -13822,6 +13826,57 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 	if (cmd == "open_graphs")
 	{
 		_game->pushState(new GraphsState());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "month_scores")
+	{
+		SavedGame* save = _game->getSavedGame();
+		if (!save)
+		{
+			resp["error"] = "no save loaded";
+			return true;
+		}
+		auto list = [](const std::vector<int>& values)
+		{
+			Json::Value out(Json::arrayValue);
+			for (int v : values) out.append(v);
+			return out;
+		};
+		auto sum = [](const std::vector<int>& values)
+		{
+			int total = 0;
+			for (int v : values) total += v;
+			return total;
+		};
+		Json::Value regions(Json::objectValue), countries(Json::objectValue), factions(Json::objectValue);
+		int total = sum(save->getResearchScores());
+		for (auto* region : *save->getRegions())
+		{
+			Json::Value& r = regions[region->getRules()->getType()];
+			r["xcom"] = list(region->getActivityXcom());
+			r["alien"] = list(region->getActivityAlien());
+			total += sum(region->getActivityXcom()) - sum(region->getActivityAlien());
+		}
+		for (auto* country : *save->getCountries())
+		{
+			Json::Value& c = countries[country->getRules()->getType()];
+			c["xcom"] = list(country->getActivityXcom());
+			c["alien"] = list(country->getActivityAlien());
+		}
+		for (const auto& player : save->getSeparateCampaign().getPlayers())
+			factions[player.first] = list(player.second.factionScores);
+		resp["monthsPassed"] = save->getMonthsPassed();
+		resp["month"] = save->getTime()->getMonth();
+		resp["day"] = save->getTime()->getDay();
+		resp["hour"] = save->getTime()->getHour();
+		resp["minute"] = save->getTime()->getMinute();
+		resp["research"] = list(save->getResearchScores());
+		resp["regions"] = regions;
+		resp["countries"] = countries;
+		resp["factions"] = factions;
+		resp["globeScore"] = save->getCurrentScore(save->getMonthsPassed() + 1);
+		resp["averageRating"] = save->getResearchScores().empty() ? 0 : total / (int)save->getResearchScores().size();
 		resp["ok"] = true;
 		return true;
 	}

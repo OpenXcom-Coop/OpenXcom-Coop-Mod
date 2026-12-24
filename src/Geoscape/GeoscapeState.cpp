@@ -1057,19 +1057,6 @@ void GeoscapeState::init()
 
 	}
 
-	// Graph requests (co-op). SHARED keeps the refresh of the country and
-	// region graph series; only the one-world Separate campaign skips it.
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getServerOwner() == false
-		&& !_game->getCoopMod()->isSeparateCampaign())
-	{
-
-		Json::Value root;
-		root["state"] = "graph_requests";
-
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-
-	}
-
 	// IF A CLIENT PLAYER IS INSIDE ANOTHER PLAYER'S BASE EVEN THOUGH A COOP MISSION SHOULD START (SPECIAL CASE)
 	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_battle == true)
 	{
@@ -2022,7 +2009,10 @@ void GeoscapeState::think()
 	if (_game->getCoopMod() && (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 	{
 		if (_game->getCoopMod()->getServerOwner())
+		{
 			sharedBroadcastDogfights();
+			SharedEcon::hostMonthScores(_game);
+		}
 		else
 		{
 			if (!_dfSetRequested && _game->getCoopMod()->getCoopStatic())
@@ -4958,6 +4948,7 @@ void GeoscapeState::time1Month()
 		return;
 	}
 
+	SharedEcon::hostMonthScores(_game); // coop: the last points of the month that ends here
 	// coop host: snapshot the soldiers before the month's psi training; the
 	// day step that follows (time1Day) carries the changes in its day_tick.
 	SharedEcon::hostSoldierStepBegin(_game, false);
@@ -5130,6 +5121,7 @@ void GeoscapeState::time1MonthCoop()
 		_game->getCoopMod()->separateMonthlyPending = false;
 		_game->getCoopMod()->sharedMonthlyPending = false;
 	}
+	SharedEcon::applyHeldMonthScores(_game);
 
 	popup(new MonthlyReportState(_globe));
 
