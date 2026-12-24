@@ -263,6 +263,10 @@ void startViaRendezvousAsync(const std::string& roomId,
 
 // Manual hook used by connectionTCP::disconnectTCP().
 void cancelRendezvousOperations(uint32_t closeWithinMs = 5000);
+// The game ends: takes an open room off the list, and stops the connection to the other player and the answers to searches
+// on the local network. For good: another thread may be opening a room or have found a player right now, and what it
+// started after this would abort the exit, or use what the game has deleted.
+void endRendezvousOperations();
 void disconnectRendezvousUdp();
 void handleUdpRemotePeerLost();
 bool closeListedRoomViaRendezvous();

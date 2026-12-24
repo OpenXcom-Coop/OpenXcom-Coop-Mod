@@ -63,6 +63,7 @@ const size_t MAX_ANSWER = 2 * 1024 * 1024;
 
 std::atomic<uint32_t> g_hostOfflineMsForTest(0);
 std::atomic<uint32_t> g_holdOpenedRoomMsForTest(0);
+std::atomic<uint32_t> g_holdArrivedPlayerMsForTest(0);
 
 uint64_t nowMs()
 {
@@ -93,19 +94,19 @@ bool cancelled(const CommonConfig& cfg)
 	return cfg.cancelRequested && cfg.cancelRequested();
 }
 
-// Test only, see holdOpenedRoomForTest. A few ms after the cancel, the search on the local network has been stopped, and
-// a game that ends still runs.
-void holdOpenedRoom(const CommonConfig& cfg)
+// Test only, see holdOpenedRoomForTest and holdArrivedPlayerForTest. A few ms after the cancel, what the cancel stops has
+// been stopped, and a game that ends still runs.
+void holdForTest(const CommonConfig& cfg, std::atomic<uint32_t>& armedMs, const std::string& what)
 {
-	const uint32_t ms = g_holdOpenedRoomMsForTest.exchange(0);
+	const uint32_t ms = armedMs.exchange(0);
 	if (ms == 0)
 		return;
-	say(cfg, "test: the opened room is held");
+	say(cfg, "test: " + what + " is held");
 	const uint64_t until = nowMs() + ms;
 	while (!cancelled(cfg) && nowMs() < until)
 		pauseMs(1);
 	pauseMs(5);
-	say(cfg, cancelled(cfg) ? "test: the opened room was held until the cancel" : "test: the opened room was not cancelled");
+	say(cfg, "test: " + what + (cancelled(cfg) ? " was held until the cancel" : " was not cancelled"));
 }
 
 std::string text(const Json::Value& v, const char* name)
@@ -670,6 +671,11 @@ void holdOpenedRoomForTest(uint32_t ms)
 	g_holdOpenedRoomMsForTest.store(ms);
 }
 
+void holdArrivedPlayerForTest(uint32_t ms)
+{
+	g_holdArrivedPlayerMsForTest.store(ms);
+}
+
 bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
 {
 	if (!allowed(cfg, error))
@@ -716,7 +722,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 			return fail(error, soon || created || cancelled(cfg) ? why : ROOM_LOST + why);
 		const std::string roomId = text(created->body, "roomId");
 		const Json::Value token = withToken("hostToken", text(created->body, "hostToken"));
-		holdOpenedRoom(cfg);
+		holdForTest(cfg, g_holdOpenedRoomMsForTest, "the opened room");
 		if (cfg.onRoomCreated)
 			cfg.onRoomCreated(roomId, token["hostToken"].asString(), 0, 1, port);
 		say(cfg, first ? "room is open" : "room is open again");
@@ -818,6 +824,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 						callLater(cfg, {{"rooms/connected", of}, {"rooms/close", token}});
 					else
 						callLater(cfg, {{"rooms/close", token}});
+					holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
 					return true;
 				}
 				if (joiner && now - joiner->since > JOINER_MS)
@@ -955,6 +962,7 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 	}
 	say(cfg, "joined after " + std::to_string(nowMs() - began) + " ms (" + path->describe() + ")");
 	fillResult(out, cfg.roomId, text(joined->body, "hostName"), false, 0, session, path);
+	holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
 	return true;
 }
 

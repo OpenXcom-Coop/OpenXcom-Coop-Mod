@@ -252,6 +252,7 @@
   "test_ownerless_units": 21.8,
   "test_pause_on_leave": 256.3,
   "test_pause_on_leave_alien_turn": 11.4,
+  "test_player_arrives_too_late": 25.0,
   "test_player_report_form": 36.0,
   "test_player_report_pause_menu": 21.5,
   "test_player_report_screenshot": 73.1,

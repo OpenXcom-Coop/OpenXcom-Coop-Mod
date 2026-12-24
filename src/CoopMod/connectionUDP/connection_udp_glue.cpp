@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -54,6 +55,7 @@ extern std::string current_ping;
 //   static std::unique_ptr<connectionUDP> connectionUDP;
 // and define it in connectionTCP.cpp instead.
 static std::unique_ptr<connectionUDP> s_connectionUDP;
+static std::mutex s_udpPeerMutex; // it is started by the thread that has the other player, and stopped by the game's thread
 static bool s_udpEnabled = false;
 static std::thread s_udpPingThread;
 static std::atomic<bool> s_udpPingStop(false);
@@ -253,8 +255,17 @@ bool startUdpPeer(const std::string& remoteHost,
 				  bool isHost,
 				  const std::string& playerName,
 				  bool sendInitServerWhenClient,
-				  const std::shared_ptr<PacketLink>& link)
+				  const std::shared_ptr<PacketLink>& link,
+				  const std::function<bool()>& cancelled)
 {
+	// Whoever cancels stops the transport after that, under this lock: a player who arrives late cannot start it again.
+	std::lock_guard<std::mutex> lock(s_udpPeerMutex);
+	if (cancelled && cancelled())
+	{
+		Log(LOG_INFO) << "[coop-udp] transport not started: this game has left";
+		return false;
+	}
+
 	DebugLog(("connectionUDP: startUdpPeer remote=" +
 			  remoteHost + ":" + std::to_string(remotePort) +
 			  " localPort=" + std::to_string(localPort) +
@@ -483,6 +494,7 @@ void lockUdpSessionWhenBothReady()
 
 void stopUdpPeer()
 {
+	std::lock_guard<std::mutex> lock(s_udpPeerMutex);
 	stopUdpPingThread();
 
 	if (s_connectionUDP)
