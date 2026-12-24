@@ -182,6 +182,7 @@
   "test_held_resubmit": 17.4,
   "test_hidden_press": 17.0,
   "test_hit_log": 33.6,
+  "test_host_again_in_battle": 60.0,
   "test_host_bmp_pictures": 4.6,
   "test_host_combat": 34.8,
   "test_host_combat_terrain": 35.8,

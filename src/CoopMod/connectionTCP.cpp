@@ -9098,23 +9098,42 @@ void coopLoadActiveSeat(const YAML::YamlNodeReader& reader, SavedBattleGame* bat
 }
 
 // ----- the aliens' explored map rides the battle save -----
-void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
+// The aliens' explored map of the battle that this machine runs, as a save holds it. Empty = not a PvP battle.
+static std::string coopHostileRevealMap()
 {
-	if (const auto* waiting = coopWaitingBattle())
-	{
-		if (!waiting->hostileReveal.empty())
-			writer.write("coopHostileReveal", waiting->hostileReveal);
-		return;
-	}
 	std::vector<std::uint8_t> reveal;
-	if (!isCoopBattle() || !coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
+	if (!coopBattleAuthority().hostSim || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode())
 		|| !CoopFog::snapshot(reveal))
-		return;
+		return std::string();
 	std::string map = "m"; // a leading letter keeps an all-digit map a YAML string
 	map.reserve(reveal.size() + 1);
 	for (std::uint8_t b : reveal)
 		map.push_back((char)('0' + (b & 7)));
-	writer.write("coopHostileReveal", map);
+	return map;
+}
+
+void coopSaveHostileReveal(YAML::YamlNodeWriter& writer)
+{
+	const auto* waiting = coopWaitingBattle();
+	if (!waiting && !isCoopBattle())
+		return;
+	const std::string map = waiting ? waiting->hostileReveal : coopHostileRevealMap();
+	if (!map.empty())
+		writer.write("coopHostileReveal", map);
+}
+
+// HOST: its session ends and the battle stays (DISCONNECT in the lobby over it). The battle keeps what a save would hold of
+// the session, so the host can save it and host it again, and it goes on in the same turn mode with the same player to move.
+static void coopKeepBattleForResume(SavedBattleGame* battle)
+{
+	if (coopBattleAuthority().phase.load() != CoopBattlePhase::Active || !coopBattleAuthority().hostSim)
+		return;
+	SavedBattleGame::CoopResume& kept = battle->coopResume;
+	kept.coop = true;
+	kept.traditional = coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional;
+	kept.activeSeat = CoopEndTurn::batonSeat();
+	kept.deployment = CoopHandshake::carriedDeploymentType();
+	kept.hostileReveal = coopHostileRevealMap();
 }
 
 void coopLoadHostileReveal(const YAML::YamlNodeReader& reader, SavedBattleGame* battle)
@@ -46986,6 +47005,9 @@ void connectionTCP::disconnectTCP(bool isMain)
 				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 			}
 		}
+
+		if (teardownAsHost && !spareAuthorityOnPeerAbsent && coopBattleLive(_game))
+			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
 
 		CoopJoin::end();
 	    OpenXcom::disconnectRendezvousUdp();
