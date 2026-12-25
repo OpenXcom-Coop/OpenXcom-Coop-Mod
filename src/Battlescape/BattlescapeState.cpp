@@ -2969,8 +2969,8 @@ void BattlescapeState::setCoopEndTurnArmed(bool armed)
  * (CoopEndTurn.h).
  * @param notReady True paints the text red (palette colour 32, the base red
  * blinkVisibleUnitButtons() uses for the spotted-enemy buttons): this
- * machine's player can still end the turn and has not. False paints it the
- * indicator green.
+ * machine's player can still end the turn and has not, or the line names the
+ * other side while that side plays (PvP). False paints it the indicator green.
  */
 void BattlescapeState::setCoopEndTurnNotReady(bool notReady)
 {

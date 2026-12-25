@@ -9,7 +9,7 @@ at side 0 turn 1 (the partner's). Partner orders are intents (session.send_walk,
 command).
   alien_offturn_screen  the alien host during X-COM's turn (side 0 turn 1, the host idle).
       alien_offturn_screen-screen (the host's hiddenMovementShown True), alien_offturn_screen-label (the host's line
-      TEXT_XCOM in the indicator's green, the client's line empty), alien_offturn_screen-gray (coopOffBatonGray host
+      TEXT_XCOM in red, the client's line empty), alien_offturn_screen-gray (coopOffBatonGray host
       True, client False).
   alien_looks_around  the host moves its own view meanwhile, by real input (HM.look_cells).
       alien_looks_around-level, alien_looks_around-scroll, alien_looks_around-inert.
@@ -26,7 +26,7 @@ command).
       unseen_shot-shot (one new host context {intent, shoot, 13}; coopIntentsSent.shoot +1), unseen_shot-shown,
       unseen_shot-still.
   xcom_offturn_screen  the X-COM partner during the aliens' turn: the partner's END TURN -> side 1 turn 1; the client
-      idle. xcom_offturn_screen-screen, xcom_offturn_screen-label (the client's line TEXT_ALIEN, the host's empty),
+      idle. xcom_offturn_screen-screen, xcom_offturn_screen-label (the client's line TEXT_ALIEN in red, the host's empty),
       xcom_offturn_screen-gray (client True, host False). xcom_offturn_screen is the last row.
 Common cell (<row>-common): every hash bucket EQUAL, desyncSeen false on both, no new file in this harness slot's crash
 folder.

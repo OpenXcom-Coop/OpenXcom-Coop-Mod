@@ -312,8 +312,9 @@ public:
 	/// setCoopEndTurnArmed().
 	bool getCoopEndTurnArmed() const;
 	/// coop: colour of the END TURN tally text. True paints it red (this
-	/// player can still end the turn and has not), false paints the indicator
-	/// green. Colour only; text and visibility stay setCoopEndTurnText()'s.
+	/// player can still end the turn and has not, or the other side plays in
+	/// PvP), false paints the indicator green. Colour only; text and
+	/// visibility stay setCoopEndTurnText()'s.
 	void setCoopEndTurnNotReady(bool notReady);
 	/// coop: read-only companion to setCoopEndTurnNotReady(), for test
 	/// introspection only.

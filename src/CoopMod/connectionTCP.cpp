@@ -30773,8 +30773,9 @@ void resetBannerState()
 static void drainMessages(BattlescapeState* bs);
 
 /// The END TURN text's line off this machine's side in PvP (coopPvpOffTurn()): it names the opponent's side, because
-/// the count it holds on the player's own turn means nothing then. Run in every frame, so a rebuilt battle screen, a
-/// rejoin and a loaded battle show it too. Back on the player's own side the line is empty until the next count.
+/// the count it holds on the player's own turn means nothing then. Red, as the count of a player who has yet to end the
+/// turn. Run in every frame, so a rebuilt battle screen, a rejoin and a loaded battle show it too. Back on the player's
+/// own side the line is empty until the next count.
 static void showOffTurnSide(BattlescapeState* bs)
 {
 	if (!isCoopBattle() || !connectionTCP::isBattlescapeStateLive(bs) || !bs->getGame())
@@ -30785,11 +30786,12 @@ static void showOffTurnSide(BattlescapeState* bs)
 	const bool shown = bs->getCoopEndTurnText() == opponent;
 	if (coopPvpOffTurn() && !shown)
 	{
-		bs->setCoopEndTurnNotReady(false);
+		bs->setCoopEndTurnNotReady(true);
 		bs->setCoopEndTurnText(opponent);
 	}
 	else if (!coopPvpOffTurn() && shown)
 	{
+		bs->setCoopEndTurnNotReady(false);
 		bs->setCoopEndTurnText(std::string());
 	}
 }

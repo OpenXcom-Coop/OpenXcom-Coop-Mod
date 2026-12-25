@@ -17,7 +17,7 @@ the host's END TURN -> side 1 turn 1, the client's END TURN -> side 0 turn 2. Ho
 client's order is an intent (session.send_walk).
   alien_offturn_screen  the alien player during X-COM's turn (side 0 turn 2, the client idle).
       alien_offturn_screen-screen (the client's hiddenMovementShown True), alien_offturn_screen-label (the client's
-      line TEXT_XCOM in the indicator's green, the host's line empty), alien_offturn_screen-gray (coopOffBatonGray
+      line TEXT_XCOM in red, the host's line empty), alien_offturn_screen-gray (coopOffBatonGray
       client True, host False).
   alien_looks_around  it moves its own view meanwhile, by real input on the client.
       alien_looks_around-level (the level-up button 0 -> 1, the level-down button back), alien_looks_around-scroll (the
@@ -34,7 +34,7 @@ client's order is an intent (session.send_walk).
       UNSEEN_TILE. unseen_shot-shot (one new host context {host, shoot, 13}), unseen_shot-shown, unseen_shot-still.
   xcom_sees_alien_walk  the X-COM host during the aliens' turn: the host's END TURN -> side 1 turn 2; A in the host's
       spotted (else "staging"); the host's camera at FAR; the client's send_walk(A, ALIEN_WALK_DEST).
-      xcom_sees_alien_walk-label (the host's line TEXT_ALIEN, the client's empty), xcom_sees_alien_walk-gray (host
+      xcom_sees_alien_walk-label (the host's line TEXT_ALIEN in red, the client's empty), xcom_sees_alien_walk-gray (host
       True, client False), xcom_sees_alien_walk-shown (every host sample True), xcom_sees_alien_walk-follow (the host's
       offset moved; viewLevel 0). xcom_sees_alien_walk is the last row.
 Common cell (<row>-common): every hash bucket EQUAL, desyncSeen false on both, no new file in this harness slot's crash
@@ -70,6 +70,7 @@ from test_host_combat import evs_since  # noqa: E402
 KEY = "48956"
 A_ID = RM.A_ID                    # 1000000: the only alien (STR_SECTOID_SOLDIER), the client's seat 1
 S9, U13 = 9, 13
+RED = 32                          # the palette index of the red END TURN line
 # 9 (18,6,0) two tiles SW, inside A's view sector (a one-tile walk leaves no window)
 SEEN_WALK_DEST = (16, 8, 0)
 UNSEEN_WALK_DEST = (31, 33, 0)    # 13 (33,33,0) two tiles W, out of A's sight
@@ -172,9 +173,9 @@ def turn_cells(row, watcher, player, label, ev):
     ev["tops"] = {gc.name: G3F.top(gc) for gc in (watcher, player)}
     text, other = w.get("coopEndTurnText"), p.get("coopEndTurnText")
     grays = (w.get("coopOffBatonGray"), p.get("coopOffBatonGray"))
-    return {f"{row}-label": (text == label and w.get("coopEndTurnNotReady") is False and other == "",
-                             f"{watcher.name} line {text!r} (want {label!r}), its red state "
-                             f"{w.get('coopEndTurnNotReady')} (want False); {player.name} line {other!r} (want '')"),
+    return {f"{row}-label": (text == label and w.get("coopEndTurnTextColor") == RED and other == "",
+                             f"{watcher.name} line {text!r} (want {label!r}), its colour "
+                             f"{w.get('coopEndTurnTextColor')} (want {RED}, red); {player.name} line {other!r} (want '')"),
             f"{row}-gray": (grays == (True, False),
                             f"coopOffBatonGray {watcher.name} {grays[0]} (want True), {player.name} {grays[1]} "
                             f"(want False)")}
