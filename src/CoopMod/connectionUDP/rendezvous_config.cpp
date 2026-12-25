@@ -27,7 +27,7 @@ namespace
         uint16_t udpPort = 0;
         std::string serverBoxPublicKeyB64;
         std::string serverSignPublicKeyB64;
-        std::string stun; // room service only
+        std::string stun, serviceKey; // room service only
     };
 
     std::once_flag g_loadOnce;
@@ -88,6 +88,7 @@ namespace
             {
                 e.host = s.get("url", "").asString();
                 e.stun = s.get("stun", "").asString();
+                e.serviceKey = s.get("key", "").asString();
                 if (!RoomService::isAddress(e.host))
                     continue;
             }
@@ -302,14 +303,17 @@ BuiltInRendezvousConfig getBuiltInRendezvousConfig()
     return cfg;
 }
 
-std::string getRoomServiceStun(const std::string& url)
+void addRoomServiceSettings(RendezvousClient::CommonConfig& cfg)
 {
     for (const auto& e : servers())
     {
-        if (e.host == url)
-            return e.stun;
+        if (e.host == cfg.serverHost)
+        {
+            cfg.stunServer = e.stun;
+            cfg.serviceKey = e.serviceKey;
+            return;
+        }
     }
-    return std::string();
 }
 
 bool loadBuiltInRendezvousKeys(RendezvousClient::ServerKeys& outKeys, std::string* error)

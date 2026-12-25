@@ -23,6 +23,7 @@
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 #include "../CoopJson.h"
+#include "../CoopThread.h"
 // handleUdpRemotePeerLost() below needs
 // coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
 // gate - the same reason connectionTCP.cpp includes this header directly.
@@ -121,12 +122,12 @@ static bool whileJoinRuns(const std::function<void()>& what)
 static void startJoin(std::function<bool()> join, RendezvousBoolCallback callback)
 {
     const unsigned attempt = CoopJoin::begin();
-    std::thread([attempt, join, callback]() {
+    coopStartDetached([attempt, join, callback]() {
         t_join = attempt;
         const bool ok = join();
         if (callback)
             callback(ok);
-    }).detach();
+    });
 }
 
 std::string lastJoinRefusalHostMods()
@@ -237,7 +238,7 @@ bool probeRendezvousServer(size_t serverIndex,
 
     RendezvousClient::ListConfig lc;
     lc.serverHost = cfg.host;
-    lc.stunServer = getRoomServiceStun(cfg.host);
+    addRoomServiceSettings(lc);
     lc.serverTcpPort = cfg.tcpPort;
     lc.serverUdpPort = cfg.udpPort;
     lc.keys = keys;
@@ -265,7 +266,7 @@ void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback 
     const size_t count = getRendezvousServerCount();
     for (size_t i = 0; i < count; ++i)
     {
-        std::thread([i, timeoutMs, callback]() {
+        coopStartDetached([i, timeoutMs, callback]() {
             RendezvousProbeResult res;
             res.index = i;
             std::string err;
@@ -275,7 +276,7 @@ void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback 
                 res.rooms = std::move(rooms);
             if (callback)
                 callback(res);
-        }).detach();
+        });
     }
 }
 
@@ -313,7 +314,7 @@ static void fillCommon(RendezvousClient::CommonConfig& cfg,
                        const RendezvousClient::ServerKeys& keys)
 {
     cfg.serverHost = rendezvousHost;
-    cfg.stunServer = getRoomServiceStun(rendezvousHost);
+    addRoomServiceSettings(cfg);
     cfg.serverTcpPort = rendezvousTcpPort;
     cfg.serverUdpPort = rendezvousUdpPort;
     cfg.keys = keys;
@@ -641,7 +642,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
     const std::function<bool()> cancelled = []() {
         return g_rendezvousEnded.load() || g_rendezvousCancels.load() != g_relistCancels.load();
     };
-    std::thread([cfgCopy, cancelled]() {
+    coopStartDetached([cfgCopy, cancelled]() {
 		// Give the old UDP socket time to close before opening a new one
 		// with the same local UDP port during relist.
 		std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -757,7 +758,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
 
         std::lock_guard<std::mutex> lock(g_relistMutex);
         g_relistInProgress = false;
-    }).detach();
+    });
 }
 
 static void setHostWaitingState()
@@ -789,6 +790,7 @@ static bool closeListedRoomNow(uint32_t timeoutMs)
             return g_roomCloseDone;
 
         cfg.serverHost = g_closeHost;
+        addRoomServiceSettings(cfg);
         cfg.serverTcpPort = g_closeTcpPort;
         cfg.serverUdpPort = g_closeUdpPort;
         cfg.keys = g_closeKeys;
@@ -844,7 +846,7 @@ static void rememberHostRoomForClose(const std::string& rendezvousHost,
         g_roomCloseMonitorRunning = true;
     }
 
-    std::thread([]() {
+    coopStartDetached([]() {
         // The game/lobby code sets this static flag when every player has
         // clicked Ready. Only then do we close/remove the listed room from
         // the rendezvous server.
@@ -869,7 +871,7 @@ static void rememberHostRoomForClose(const std::string& rendezvousHost,
 
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
-    }).detach();
+    });
 }
 
 void endRendezvousOperations()
@@ -1313,11 +1315,11 @@ void refreshServerListViaRendezvousAsync(const std::string& modHash,
                                          bool compatibleOnly,
                                          RendezvousListCallback callback)
 {
-    std::thread([modHash, compatibleOnly, callback]() mutable {
+    coopStartDetached([modHash, compatibleOnly, callback]() mutable {
         std::vector<RendezvousClient::RoomInfo> rooms;
         const bool ok = refreshServerListViaRendezvous(modHash, compatibleOnly, rooms);
         callListCallback(std::move(callback), ok, std::move(rooms));
-    }).detach();
+    });
 }
 
 void hostListedViaRendezvousAsync(const std::string& roomName,
@@ -1419,7 +1421,7 @@ void hostListedViaRendezvousAsync(const std::string& roomName,
                                   uint16_t localUdpPort,
                                   RendezvousBoolCallback callback)
 {
-    std::thread([roomName, roomPassword, playerName, region, modHash, listed, isCampaign, localUdpPort, callback]() mutable {
+    coopStartDetached([roomName, roomPassword, playerName, region, modHash, listed, isCampaign, localUdpPort, callback]() mutable {
         coopTestHoldHostThreadWait();
         const bool ok = hostListedViaRendezvous(roomName,
                                                 roomPassword,
@@ -1430,7 +1432,7 @@ void hostListedViaRendezvousAsync(const std::string& roomName,
                                                 isCampaign,
                                                 localUdpPort);
         callBoolCallback(std::move(callback), ok);
-    }).detach();
+    });
 }
 
 void joinListedViaRendezvousAsync(const std::string& roomId,
@@ -1566,13 +1568,13 @@ void startViaRendezvousAsync(const std::string& roomId,
                              uint16_t localUdpPort,
                              RendezvousBoolCallback callback)
 {
-    std::thread([roomId, roomPassword, playerName, localUdpPort, callback]() mutable {
+    coopStartDetached([roomId, roomPassword, playerName, localUdpPort, callback]() mutable {
         const bool ok = startViaRendezvous(roomId,
                                            roomPassword,
                                            playerName,
                                            localUdpPort);
         callBoolCallback(std::move(callback), ok);
-    }).detach();
+    });
 }
 
 // Simple API: uses public keys compiled into rendezvous_config.cpp.
@@ -1818,7 +1820,7 @@ void hostListedViaRendezvousAsync(const std::string& rendezvousHost,
     // pressed. The worker thread will do the blocking rendezvous wait.
     setHostWaitingState();
 
-    std::thread([=]() {
+    coopStartDetached([=]() {
         const bool ok = hostListedViaRendezvous(rendezvousHost,
                                                 rendezvousTcpPort,
                                                 rendezvousUdpPort,
@@ -1832,7 +1834,7 @@ void hostListedViaRendezvousAsync(const std::string& rendezvousHost,
                                                 localUdpPort);
         if (onComplete)
             onComplete(ok);
-    }).detach();
+    });
 }
 
 bool joinListedViaRendezvous(const std::string& rendezvousHost,

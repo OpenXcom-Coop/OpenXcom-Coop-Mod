@@ -45,6 +45,7 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 | `/v1/joins/offer` | `joinToken`, `offer`, `joinerKey` | `{}` |
 | `/v1/joins/poll` | `joinToken`, `wait` | `waiting` and `pollMs`, or `answer` |
 | `/v1/joins/close` | `joinToken` | `{}` |
+| `/v1/key` | nothing | `key`: the service's public key, in base64 |
 
 - `version`, `modHash` and `hostKey` (32 bytes in base64) are required to
   create a room. `version` and `modHash` must be equal to join.
@@ -73,6 +74,35 @@ A room is gone when its host has not polled for 30 seconds. A joiner who
 gives up calls `joins/close` to free its place. Otherwise the place is free
 again after 30 seconds without a poll, or 60 seconds after the join began.
 
+## Windows XP
+
+Windows XP's secure connections are too old for Cloudflare, so the game
+cannot call the service over `https` there. It calls the same paths over
+plain `http` instead and seals each call (`src/sealed.js`):
+
+- The body, with the content type `application/x-openxcom-sealed`, is a new
+  X25519 public key (32 bytes), a nonce (12) and the JSON fields, encrypted
+  with ChaCha20-Poly1305 for the service's public key.
+- The answer has status 200 and the same content type. It is a nonce and the
+  encrypted `{"status": ..., "body": ...}`, which only that game can read.
+
+So nobody on the way can read or change a call or an answer. The relay's
+ticket is the exception, on every system: the game opens the relay without
+`https`, so somebody on the way could use the ticket to disrupt that one
+game. They cannot read or change it, because the game encrypts its messages.
+
+The game takes the key from its `rendezvous.json` and never from the
+service, because over plain `http` anybody could answer. The service makes
+its key pair on its first start and keeps it in its storage, together with
+the relay's key. Deploying again does not change it. To read the public key:
+
+```powershell
+Invoke-RestMethod -Method Post -ContentType application/json -Body '{}' https://<worker>.<subdomain>.workers.dev/v1/key
+```
+
+A service that loses its storage gets a new key. Then games on Windows XP
+need a new `rendezvous.json`, and other games notice nothing.
+
 ## Using it in the game
 
 The room service is one more entry in the game's `rendezvous.json`:
@@ -84,22 +114,26 @@ The room service is one more entry in the game's `rendezvous.json`:
       "name": "Room service",
       "kind": "rooms",
       "url": "https://<worker>.<subdomain>.workers.dev",
-      "stun": "stun.cloudflare.com:3478"
+      "stun": "stun.cloudflare.com:3478",
+      "key": "<the service's public key>"
     }
   ]
 }
 ```
 
-`stun` is the server that tells a player its public address. The game's side
-is `src/CoopMod/connectionUDP/room_service_client.cpp`. It connects the
-players directly. When that takes too long, both games also open the relay
-(`relay_link.cpp`), and the first path that works carries the game.
+`stun` is the server that tells a player its public address. `key` is what
+Windows XP needs (see above). Without it, public rooms do not work there. The
+game's side is `src/CoopMod/connectionUDP/room_service_client.cpp`. It
+connects the players directly. When that takes too long, both games also open
+the relay (`relay_link.cpp`), and the first path that works carries the game.
 
 A game that the test harness started contacts a room service on this machine
 only. The co-op tests use a stand-in, `tools/coop_test/room_service_stub.py`.
 
 `tools/room_check` is a small program that opens and joins a room with the
-game's code. CI runs it against the stand-in on Windows, Linux and macOS.
+game's code. CI runs it against the stand-in on Windows, Linux and macOS. The
+Windows XP version is built there too (artifact `checks-winxp`), to be run by
+hand.
 
 ## The relay
 
@@ -187,15 +221,16 @@ The answer is `{"error": "<code>"}`.
 | 426 | `websocket_only` | `/v1/relay` was called without a WebSocket upgrade. |
 | 429 | `slow_down` | Too many calls from one IP address in a minute: 180, or 20 that create a room or a join or open the relay. |
 | 400 | `bad_json`, `bad_field` | Not a JSON object, or the field named in `field` is missing or wrong. |
+| 400 | `bad_seal` | A sealed call that was made for another key or path, or was changed on the way. This answer is not sealed. |
 | 413, 405, 404 | `too_large`, `post_only`, `not_found` | Over 20 KiB, not a `POST`, or no such call. |
 
 ## What is stored
 
 One Durable Object holds all rooms. Its storage keeps the rooms, the daily
-totals, the key that signs the relay's tickets and nothing about joins, so
-players' addresses are never stored. Cloudflare's stored logs are off for
-the same reason. Each pair on the relay has an object of its own, which
-stores none of the messages.
+totals, the key that signs the relay's tickets, the private key for sealed
+calls and nothing about joins, so players' addresses are never stored.
+Cloudflare's stored logs are off for the same reason. Each pair on the relay
+has an object of its own, which stores none of the messages.
 
 ## Deploying
 

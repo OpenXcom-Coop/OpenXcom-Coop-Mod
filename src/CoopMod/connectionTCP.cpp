@@ -21,6 +21,7 @@
 #include "connectionTCP.h"
 #include "CoopConnectFailure.h"
 #include "CoopJson.h"
+#include "CoopThread.h"
 
 #include <algorithm>
 #include <array>
@@ -40169,7 +40170,7 @@ TcpConnection connectToHost(const std::string& address, int port, const std::fun
 		TcpConnection result;
 	};
 	const auto call = std::make_shared<Call>();
-	std::thread([call, address, port]()
+	coopStartDetached([call, address, port]()
 	{
 		const TcpConnection result = openTcpConnection(address, port);
 		std::lock_guard<std::mutex> lock(call->mutex);
@@ -40180,7 +40181,7 @@ TcpConnection connectToHost(const std::string& address, int port, const std::fun
 			SDLNet_TCP_Close(result.sock);
 			SDLNet_Quit();
 		}
-	}).detach();
+	});
 	for (;;)
 	{
 		{

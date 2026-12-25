@@ -173,6 +173,15 @@ Answer post(const Request& req)
 	return res;
 }
 
+bool canUseHttps()
+{
+	OSVERSIONINFOEXW vista;
+	ZeroMemory(&vista, sizeof(vista));
+	vista.dwOSVersionInfoSize = sizeof(vista);
+	vista.dwMajorVersion = 6;
+	return VerifyVersionInfoW(&vista, VER_MAJORVERSION, VerSetConditionMask(0, VER_MAJORVERSION, VER_GREATER_EQUAL)) != 0;
+}
+
 #else
 
 namespace
@@ -323,6 +332,11 @@ Answer post(const Request& req)
 	std::lock_guard<std::mutex> lock(c.idleMutex);
 	c.idle.push_back(h);
 	return res;
+}
+
+bool canUseHttps()
+{
+	return true;
 }
 
 #endif

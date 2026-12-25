@@ -35,9 +35,11 @@ public:
     struct CommonConfig
     {
         // A room service is given here as its web address, with no ports and keys.
-        // stunServer ("host:port") then tells this machine its public address.
+        // stunServer ("host:port") then tells this machine its public address. With
+        // serviceKey, calls that go over plain HTTP are encrypted to this public key.
         std::string serverHost;
         std::string stunServer;
+        std::string serviceKey;
         uint16_t serverTcpPort = 0;
         uint16_t serverUdpPort = 0;
         ServerKeys keys;
