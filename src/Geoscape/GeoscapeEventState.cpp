@@ -23,6 +23,7 @@
 #include "../Basescape/SellState.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/SeparateEcon.h"
 #include "../Engine/Game.h"
 #include "../Engine/LocalizedText.h"
 #include "../Engine/RNG.h"
@@ -702,7 +703,8 @@ void GeoscapeEventState::btnOkClick(Action *)
 	if (_game->getSavedGame()->getEnding() == END_NONE)
 	{
 		Base* base = _game->getSavedGame()->getCoopHqBase(); // coop: the stores check reads the base the rewards went to
-		if (_game->getSavedGame()->getMonthsPassed() > -1 && Options::storageLimitsEnforced && base != 0 && base->storesOverfull())
+		if (_game->getSavedGame()->getMonthsPassed() > -1 && Options::storageLimitsEnforced && base != 0 && base->storesOverfull()
+			&& SeparateEcon::showBaseNotification(_game, base)) // coop: a player with no base left gets the partner's base here, and only its owner can sell there
 		{
 			_game->pushState(new SellState(base, 0));
 			_game->pushState(new ErrorMessageState(tr("STR_STORAGE_EXCEEDED").arg(base->getName()), _palette, _game->getMod()->getInterface("debriefing")->getElement("errorMessage")->color, "BACK01.SCR", _game->getMod()->getInterface("debriefing")->getElement("errorPalette")->color));
