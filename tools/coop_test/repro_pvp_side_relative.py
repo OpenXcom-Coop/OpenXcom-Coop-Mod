@@ -20,13 +20,12 @@ PHASE is last because its divergence is permanent):
   BOOT PHASE - boot gm2, pin_ai_neutral, the non-vacuity gate (one live
       seat-1 FACTION_HOSTILE unit, coop==1 on both machines), authority
       sanity.
-  PLAYER-SIDE BANNER PHASE - hidden movement on the PLAYER side (host
-      asserted, client only printed - not a discriminator here, see the
-      OWN-SIDE BANNER CHECK).
+  PLAYER-SIDE BANNER PHASE - the map is drawn on both machines on the PLAYER
+      side (the client keeps it while the other side plays).
   PLAYER-SIDE END-TURN PHASE - allowButtons() on the PLAYER side: the client
       cannot reach the HOST's own end-turn readiness tally.
   OWN-SIDE PHASE - cross to the client's OWN (hostile) side:
-      OWN-SIDE BANNER CHECK - hidden movement, the discriminating pair;
+      OWN-SIDE BANNER CHECK - the map is drawn on both machines;
       OWN-SIDE FOG CHECK - per-side fog census, both sets EQUAL across
          machines and NOT equal to each other (non-degeneracy);
       OWN-SIDE BUCKET CHECK - all hash buckets EQUAL (assert_hash_clean).
@@ -182,12 +181,9 @@ def phase_hidden_movement_player_side(host, client):
         f"commands the active PLAYER side) - got {hs.get('hiddenMovementShown')}")
 
     cs = battle_state(client)
-    print(f"PLAYER-SIDE BANNER PHASE: client hiddenMovementShown={cs.get('hiddenMovementShown')} "
-          "- NOT asserted here: on the player side the client's own selected "
-          "unit may be a FACTION_PLAYER soldier, whose getVisible() "
-          "short-circuits true, so that term alone can satisfy the gate and "
-          "the value is not a discriminator. The discriminating pair is "
-          "OWN-SIDE BANNER CHECK.")
+    assert cs.get("hiddenMovementShown") is True, (
+        f"PLAYER-SIDE BANNER PHASE: client hiddenMovementShown expected True (not its side, "
+        f"the map stays) - got {cs.get('hiddenMovementShown')}")
     print("PASS: PLAYER-SIDE BANNER PHASE (hidden movement, player side)")
 
 
@@ -221,11 +217,12 @@ def phase_allow_buttons_player_side(host, client):
     cs = battle_state(client)
     assert cs.get("coopEndTurnArmed") is False, (
         f"PLAYER-SIDE END-TURN PHASE: client coopEndTurnArmed expected False, got {cs.get('coopEndTurnArmed')}")
-    assert cs.get("coopEndTurnText") == "", (
-        f"PLAYER-SIDE END-TURN PHASE: client coopEndTurnText expected empty, got {cs.get('coopEndTurnText')!r}")
+    assert cs.get("coopEndTurnText") == "X-COM movement", (
+        f"PLAYER-SIDE END-TURN PHASE: client coopEndTurnText expected 'X-COM movement', got "
+        f"{cs.get('coopEndTurnText')!r}")
     print(f"PLAYER-SIDE END-TURN PHASE: coopEndTurnTalliesSeen unchanged on both machines "
           f"(host {seen0_h}->{seen1_h}, client {seen0_c}->{seen1_c}); "
-          "client armed=False text=''")
+          "client armed=False text='X-COM movement'")
     print("PASS: PLAYER-SIDE END-TURN PHASE (allowButtons refuses the client on the player side)")
 
 
@@ -235,23 +232,23 @@ def phase_cross_to_hostile_side(host, client):
     host.ok({"cmd": "battle_action", "action": "end_turn_button"})
     drive_side_change(host, client, FACTION_HOSTILE, timeout=40)
 
-    # OWN-SIDE BANNER CHECK - hidden movement, the discriminating pair. On the
+    # OWN-SIDE BANNER CHECK - the map is drawn on both machines. On the
     # client's own side every other term of Map::hiddenMovementShown() is
     # false here (its selected unit is its own alien, whose getVisible() is
     # _visible==false; no unit dying, no projectile, no explosion, debug off),
     # so only the side-relative term (coopSideIsMine) keeps the terrain drawn.
     # A vanilla getSide()==FACTION_PLAYER test is false here and would show
-    # HIDDEN MOVEMENT on the client's own turn.
+    # HIDDEN MOVEMENT on the client's own turn. The host keeps its map while the
+    # other side plays (coopPvpOffTurn).
     cs = battle_state(client)
     hs = battle_state(host)
     assert cs.get("hiddenMovementShown") is True, (
         f"OWN-SIDE BANNER CHECK: client hiddenMovementShown expected True (its own side, "
         f"terrain drawn) - got {cs.get('hiddenMovementShown')}")
-    assert hs.get("hiddenMovementShown") is False, (
-        f"OWN-SIDE BANNER CHECK: host hiddenMovementShown expected False (not its side, "
-        f"banner up) - got {hs.get('hiddenMovementShown')}")
-    print(f"OWN-SIDE BANNER CHECK: client hiddenMovementShown=True (own side), host=False "
-          "(not its side) - the discriminating pair")
+    assert hs.get("hiddenMovementShown") is True, (
+        f"OWN-SIDE BANNER CHECK: host hiddenMovementShown expected True (not its side, "
+        f"the map stays) - got {hs.get('hiddenMovementShown')}")
+    print("OWN-SIDE BANNER CHECK: hiddenMovementShown=True on both machines")
 
     # OWN-SIDE FOG CHECK - per-side fog: each machine keeps a player set and a
     # hostile set, and reads the set of the side it plays.

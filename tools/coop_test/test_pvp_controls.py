@@ -1,7 +1,7 @@
 """test_pvp_controls.py: the alien player's battle controls in a gm2 PvP battle (the client plays the aliens, seat 1;
 the host the seven X-COM soldiers, seat 0). On its own turn the alien player gets X-COM's own-turn controls for its
-aliens (the selection arrow, the Alt markers, map level up / down, Ctrl-F; Alt-C marks its own alien), and during
-X-COM's turn its level buttons and Ctrl-F do nothing, as on vanilla's alien turn.
+aliens (the selection arrow, the Alt markers, map level up / down, Ctrl-F; Alt-C marks its own alien). During X-COM's
+turn it keeps the map and its level keys, and Ctrl-F does nothing, as on vanilla's alien turn.
 
 The constants below were measured on two boots with the draw probe and agreed.
 
@@ -22,23 +22,21 @@ live unit's reactions 0, RM.stage_tiles(RM.TILES) (A (15,2,0) facing 4), the hos
   marker_overlay  the Alt overlay shows its own marked alien: set_touch_modifiers {alt true} on the client, then {alt
       false}
       marker_overlay-mark  DP(client).marks holds {unit A, kind custom} drawn now
-  xcom_turn_inert  levels and Ctrl-F do nothing during X-COM's turn: the client's END TURN -> side 0 turn 2 (A stays
-      selected)
-      xcom_turn_inert-level  the client's level-up key leaves camera.viewLevel unchanged (restored by level-down if it
-          moved)
-      xcom_turn_inert-ctrlf  Ctrl+F opens no InfoboxState within 2 s (closed if it opens)
+  xcom_turn  the map levels work during X-COM's turn, Ctrl-F does nothing: the client's END TURN -> side 0 turn 2 (A
+      stays selected)
+      xcom_turn-level  the client's level-up key raises camera.viewLevel by 1, the level-down key takes it back
+      xcom_turn-ctrlf  Ctrl+F opens no InfoboxState within 2 s (closed if it opens)
   xcom_controls  the X-COM host's controls are unchanged (guard; side 0 turn 2, the host's own turn)
       xcom_controls-ctl  the host's selectedId HOST_SELECTED_ID; DP(host).arrowUnit == HOST_SELECTED_ID drawn now; the
           host's level up -> +1 and back; Ctrl+F -> the box (closed); Alt+C on HOST_SELECTED_ID's tile -> the host's
           units[HOST_SELECTED_ID].customMarker 1
       xcom_controls is the last row.
 DP(gc) = event_state(gc).drawProbe (the test-only draw probe); "drawn now" = the record's frame equals DP.frame within
-DRAWN_S of polling. Off its own side a PvP machine shows HIDDEN MOVEMENT and its frame stands still: every DP cell reads
-the machine whose side plays. Key chords: inject_input {key K, mod M}, then {kind modstate, mod none}. Common cell after
+DRAWN_S of polling. Every DP cell reads the machine whose side plays. Key chords: inject_input {key K, mod M}, then {kind modstate, mod none}. Common cell after
 each row (<row>-common): every hash bucket EQUAL, desyncSeen false on both, no new file in the lane crash folder.
 
 Without the fix, own_arrow-draw, own_levels-up, fatal_box-box, own_marker-own, own_marker-opp, marker_overlay-mark,
-xcom_turn_inert-level and xcom_turn_inert-ctrlf FAIL; every other cell PASSes. One EVIDENCE line per row, one PASS/FAIL
+xcom_turn-level and xcom_turn-ctrlf FAIL; every other cell PASSes. One EVIDENCE line per row, one PASS/FAIL
 line per cell, then the row verdict; every row runs after a failure. A boot step past its bound prints ONE CAPTURE line
 and fails every row "boot"; a staging step past its bound fails the rows that need it "staging". Run in the foreground
 to completion. ONE run is the result, no skip path; exit 0 only when every cell passes, else 2.
@@ -74,7 +72,7 @@ ROWS = (("own_arrow", ("own_arrow-pre", "own_arrow-draw", "own_arrow-common")),
         ("fatal_box", ("fatal_box-box", "fatal_box-common")),
         ("own_marker", ("own_marker-own", "own_marker-opp", "own_marker-common")),
         ("marker_overlay", ("marker_overlay-mark", "marker_overlay-common")),
-        ("xcom_turn_inert", ("xcom_turn_inert-level", "xcom_turn_inert-ctrlf", "xcom_turn_inert-common")),
+        ("xcom_turn", ("xcom_turn-level", "xcom_turn-ctrlf", "xcom_turn-common")),
         ("xcom_controls", ("xcom_controls-ctl", "xcom_controls-common")))
 
 
@@ -256,23 +254,23 @@ def row_marker_overlay(me, other, host, client, crash0, sfx, mine=A_ID):
             f"marker_overlay{sfx}-common": G3F.common(host, client, crash0)}, ev
 
 
-def row_xcom_turn_inert(me, other, host, client, crash0, sfx, ev, guard=""):
-    """The alien seat during X-COM's turn (`ev` holds the side change): the level-up key must not move its view
-    (restored by level-down if it did); Ctrl+F must open no box (closed if one opens). `guard` names a guard cell."""
+def row_xcom_turn(me, other, host, client, crash0, sfx, ev, guard=""):
+    """The alien seat during X-COM's turn (`ev` holds the side change): the level keys move its view up and back;
+    Ctrl+F must open no box (closed if one opens). `guard` names a guard cell."""
     ev["me"], ev["other"] = bsv(me), bsv(other)
-    lv = level_key(me, KEY_LEVEL_UP, None)
-    ev["levelUp"] = lv
-    if lv[1] != lv[0]:
-        ev["restore"] = level_key(me, KEY_LEVEL_DOWN, lv[0])
+    v0 = view_level(me)
+    up = level_key(me, KEY_LEVEL_UP, (v0 or 0) + 1)
+    down = level_key(me, KEY_LEVEL_DOWN, v0)
+    ev.update(up=up, down=down)
     cf = ctrl_f(me, NOBOX_S)
     ev["ctrlF"] = cf
-    return {f"xcom_turn_inert{sfx}-level": (lv[1] == lv[0],
-                                            f"{me.name} viewLevel {lv[0]} -> {lv[1]} after the level-up key on "
-                                            f"X-COM's turn ({lv[2]} s; want unchanged)"),
-            f"xcom_turn_inert{sfx}-ctrlf": (not cf["box"],
-                                            f"{me.name} Ctrl+F: InfoboxState {cf['box']} in {cf['s']} s (want none in "
-                                            f"{NOBOX_S} s), texts {cf.get('texts')}, closed {cf.get('closed')}{guard}"),
-            f"xcom_turn_inert{sfx}-common": G3F.common(host, client, crash0)}, ev
+    return {f"xcom_turn{sfx}-level": (up[1] == (v0 or 0) + 1 and down[1] == v0,
+                                      f"{me.name} viewLevel {up[0]} -> {up[1]} after the level-up key on X-COM's turn "
+                                      f"({up[2]} s), {down[1]} after the level-down key (want +1 and back)"),
+            f"xcom_turn{sfx}-ctrlf": (not cf["box"],
+                                      f"{me.name} Ctrl+F: InfoboxState {cf['box']} in {cf['s']} s (want none in "
+                                      f"{NOBOX_S} s), texts {cf.get('texts')}, closed {cf.get('closed')}{guard}"),
+            f"xcom_turn{sfx}-common": G3F.common(host, client, crash0)}, ev
 
 
 def xcom_ctl(gc, uid=None):
@@ -303,7 +301,7 @@ def xcom_ctl(gc, uid=None):
 def row_xcom_controls(host, client, crash0, side_ok):
     if not side_ok:
         return {"xcom_controls-ctl": (False,
-                                      "staging (the client's END TURN -> side 0 turn 2 failed in xcom_turn_inert)"),
+                                      "staging (the client's END TURN -> side 0 turn 2 failed in xcom_turn)"),
                 "xcom_controls-common": G3F.common(host, client, crash0)}, {}
     bad, ev = xcom_ctl(host, HOST_SELECTED_ID)
     ev["altc"] = alt_c(host, G3F.pos(host, HOST_SELECTED_ID))
@@ -368,12 +366,12 @@ def run_boot():
         inert_ev = {}
         side_ok = side2(host, client, client, inert_ev)
         if side_ok:
-            fails += G3F.run_row("xcom_turn_inert", rows["xcom_turn_inert"],
-                                 lambda: row_xcom_turn_inert(client, host, host, client, crash0, "", inert_ev))
+            fails += G3F.run_row("xcom_turn", rows["xcom_turn"],
+                                 lambda: row_xcom_turn(client, host, host, client, crash0, "", inert_ev))
         else:
-            fails += G3F.verdict("xcom_turn_inert", rows["xcom_turn_inert"],
+            fails += G3F.verdict("xcom_turn", rows["xcom_turn"],
                                  {n: (False, f"staging (side change: {inert_ev.get('sideError')})")
-                                  for n in rows["xcom_turn_inert"]}, inert_ev)
+                                  for n in rows["xcom_turn"]}, inert_ev)
         fails += G3F.run_row("xcom_controls", rows["xcom_controls"],
                              lambda: row_xcom_controls(host, client, crash0, side_ok))
         return fails

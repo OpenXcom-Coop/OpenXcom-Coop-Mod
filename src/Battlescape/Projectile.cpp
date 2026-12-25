@@ -34,6 +34,8 @@
 #include "../fmath.h"
 #include "../CoopMod/CoopSpeed.h"
 #include "../CoopMod/CoopDelta.h"
+#include "../CoopMod/BattleAuthority.h"
+#include "../CoopMod/CoopFog.h"
 
 namespace OpenXcom
 {
@@ -633,6 +635,10 @@ void Projectile::addVaporCloud()
 {
 	RNG::RandomState rng = RNG::globalRandomState().subSequence();
 	if (rng.percent(_vaporProbability) == false)
+	{
+		return;
+	}
+	if (coopPvpOffTurn() && !coopTileSeenHere(_save->getTile(getPosition().toTile()))) // coop: the map stays drawn, so the trail follows the shot's own sight test (Map::draw)
 	{
 		return;
 	}

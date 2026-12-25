@@ -372,7 +372,8 @@ void BattlescapeGame::handleAI(BattleUnit *unit)
 		if (_save->getSelectedUnit())
 		{
 			_parentState->updateSoldierInfo();
-			getMap()->getCamera()->centerOnPosition(_save->getSelectedUnit()->getPosition());
+			if (!coopPvpOffTurnHidesUnit(_save->getSelectedUnit())) // coop: the map is shown, an unseen unit stays unseen
+				getMap()->getCamera()->centerOnPosition(_save->getSelectedUnit()->getPosition());
 			if (_save->getSelectedUnit()->getId() <= unit->getId())
 			{
 				_AISecondMove = true;
@@ -523,7 +524,8 @@ void BattlescapeGame::handleAI(BattleUnit *unit)
 		if (_save->getSelectedUnit())
 		{
 			_parentState->updateSoldierInfo();
-			getMap()->getCamera()->centerOnPosition(_save->getSelectedUnit()->getPosition());
+			if (!coopPvpOffTurnHidesUnit(_save->getSelectedUnit())) // coop: the map is shown, an unseen unit stays unseen
+				getMap()->getCamera()->centerOnPosition(_save->getSelectedUnit()->getPosition());
 			if (_save->getSelectedUnit()->getId() <= unit->getId())
 			{
 				_AISecondMove = true;
@@ -1432,7 +1434,7 @@ void BattlescapeGame::popState()
 							_debugPlay = true;
 						}
 					}
-					if (_save->getSelectedUnit())
+					if (_save->getSelectedUnit() && !coopPvpOffTurnHidesUnit(_save->getSelectedUnit())) // coop: the map is shown, an unseen unit stays unseen
 					{
 						getMap()->getCamera()->centerOnPosition(_save->getSelectedUnit()->getPosition());
 					}

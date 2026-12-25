@@ -1166,6 +1166,9 @@ void BattlescapeState::mapClick(Action *action)
 		coopGiftSelectAt(_game, _save, giftPos.x, giftPos.y, giftPos.z);
 	}
 
+	// coop: a PvP player looks at the map while the other side plays, and orders nothing
+	if (coopPvpOffTurn()) return;
+
 	// don't accept leftclicks if there is no cursor or there is an action busy
 	if (_map->getCursorType() == CT_NONE || _battleGame->isBusy()) return;
 
@@ -1264,7 +1267,7 @@ void BattlescapeState::btnUnitDownClick(Action *)
  */
 void BattlescapeState::btnMapUpClick(Action *)
 {
-	if (coopSideIsMine(_save) || _save->getDebugMode()) // coop: the side this machine plays
+	if (coopSideIsMine(_save) || coopPvpOffTurn() || _save->getDebugMode()) // coop: the side this machine plays, or a PvP player looking around
 		_map->getCamera()->up();
 }
 
@@ -1274,7 +1277,7 @@ void BattlescapeState::btnMapUpClick(Action *)
  */
 void BattlescapeState::btnMapDownClick(Action *)
 {
-	if (coopSideIsMine(_save) || _save->getDebugMode()) // coop: the side this machine plays
+	if (coopSideIsMine(_save) || coopPvpOffTurn() || _save->getDebugMode()) // coop: the side this machine plays, or a PvP player looking around
 		_map->getCamera()->down();
 }
 
