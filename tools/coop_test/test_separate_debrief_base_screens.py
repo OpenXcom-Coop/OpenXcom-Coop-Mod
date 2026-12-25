@@ -11,6 +11,8 @@ is taken alive into a full prison and the base is over its storage limit at the 
                 geoscape without a base screen. The second player sells a recovered item from its debriefing, then its OK
                 opens the three screens. It solves the storage and the containment one.
   host_base     the host's own base: the same, with the players swapped.
+While the owner's storage screen is open, the other player is on the globe, opens its own base from there, buys an item
+and builds a facility: both orders are in both worlds before the owner has sold anything.
 Checks: which machine shows each screen; the owner's sales and removal are in both worlds, the money goes to the owner,
 nothing is refused and both worlds are equal at the end. "setup:" marks a row whose staging did not take.
 
@@ -35,6 +37,7 @@ import separate_campaign_fixture as sep  # noqa: E402
 import session  # noqa: E402
 import test_shared_page3 as p3  # noqa: E402
 
+BUILD, ORDERED = "STR_GENERAL_STORES", 3      # what the other player builds and buys meanwhile, on the prison's grid cell
 PRISON, PRISON_X, PRISON_Y, PRISON_ROOM = "STR_ALIEN_CONTAINMENT", 0, 3, 10     # a free cell of the starting base
 ALIEN = "STR_SECTOID_SOLDIER"
 RIFLE, RIFLES, RIFLE_SIZE = "STR_RIFLE", 300, 0.2       # 60 of stores, about the starting base's whole limit
@@ -170,6 +173,37 @@ def recovered_page(host, client, owner, other, base, ev):
     return fails + arrives(host, client, base, item, had - 1, f"{owner.name}'s sale of a recovered item")
 
 
+def play_on(host, client, other, owner, ev):
+    """The owner's storage message is open. The other player goes on: globe, BASES, its own base, two orders."""
+    own = "HostBase" if other is host else "ClientBase"
+    reached, left = ending.drain(other, timeout=SCREEN_S, interval=0.1)     # promotions and medals are for both players
+    if not reached:
+        return [f"meanwhile: {other.name} is not on the globe: {left} {ending.stack(other)}"]
+    session.click_widget_ready(other, "BASES")
+    ending.wait_until(lambda: ending.top(other) == "BasescapeState", SCREEN_S, 0.1)
+    shown = other.cmd({"cmd": "screen_base"}).get("base")
+    if ending.top(other) != "BasescapeState" or shown != own:
+        return [f"meanwhile: BASES shows {other.name} {shown!r}, want its {own}: {ending.stack(other)}"]
+    bought = other.cmd({"cmd": "buy", "base": own, "item": RIFLE, "count": ORDERED})
+    built = other.cmd({"cmd": "fac_build", "base": own, "facility": BUILD, "x": PRISON_X, "y": PRISON_Y})
+
+    def result(gc):
+        facs = sep.geo(gc)["bases"][base_index(gc, own)]["facilities"]
+        return (gc.ok({"cmd": "incoming_transfers", "base": own})["items"].get(RIFLE, 0),
+                any((f["type"], f["x"], f["y"]) == (BUILD, PRISON_X, PRISON_Y) for f in facs))
+
+    ending.wait_until(lambda: all(result(gc) == (ORDERED, True) for gc in (host, client)), SCREEN_S, 0.1)
+    ev["meanwhile"] = {"base": shown, "bought and built": {gc.name: result(gc) for gc in (host, client)},
+                       owner.name: ending.stack(owner)}
+    fails = [f"meanwhile: {other.name}'s orders for its {own} are not in {gc.name}'s world: {result(gc)}, "
+             f"{bought} {built}" for gc in (host, client) if result(gc) != (ORDERED, True)]
+    if ending.stack(owner)[-2:] != [STORAGE, BOX]:
+        fails.append(f"meanwhile: {owner.name}'s storage screen did not stay open: {ending.stack(owner)}")
+    session.click_widget_ready(other, "GEOSCAPE")
+    back, _ = ending.wait_until(lambda: ending.top(other) == "GeoscapeState", SCREEN_S, 0.1)
+    return fails if back else fails + [f"meanwhile: {other.name} is not back on the globe: {ending.stack(other)}"]
+
+
 def solve(owner, base, over, ev):
     """From the top of the owner's screens after its OK: the storage box and screen, then the containment ones."""
     fails, texts = [], []
@@ -220,6 +254,10 @@ def run_row(name):
                 ev[f"{other.name}'s sale"] = {**refusals(other), "rifles": stock(host, base, RIFLE),
                                               "dialog": other.cmd({"cmd": "coop_dialog_info"}).get("code")}
         else:
+            had = wallets(host)
+            fails += play_on(host, client, other, owner, ev)
+            now = wallets(host)
+            money = {p: money[p] + now[p] - had[p] for p in money}      # without the price of these orders
             fails += solve(owner, base, over, ev)
             fails += arrives(host, client, base, ALIEN, PRISON_ROOM, f"{owner.name}'s removal of a prisoner")
             ending.wait_until(lambda: ending.top(owner) == REEQUIP, SCREEN_S, 0.1)
