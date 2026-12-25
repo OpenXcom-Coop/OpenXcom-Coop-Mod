@@ -99,9 +99,7 @@ class DirectConnect : public State
 	bool _isRightClick;
 	std::vector<size_t> _filtered;
 	static const int TFTD_DEPLOYMENTS = 22;
-	void convertUnits();
 	bool isUDP = false;
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
   public:
 	/// Creates the New Battle state.
 	DirectConnect();
@@ -111,6 +109,10 @@ class DirectConnect : public State
 	void init() override;
 	void btnCancelClick(Action *action);
 	void joinTCPGame(Action *action);
+	/// Joins; over a custom battle of its own the player is asked first, unless `asked`.
+	void join(bool asked);
+	/// The player said yes: goes on with the join that asked.
+	void joinAfterQuestion() { join(true); }
 	void cbxNetworkProtocolChange(Action* action);
 	/// Test hook: fill the address and port, pick TCP or UDP, then press JOIN.
 	void testJoinWithFields(const std::string& ip, const std::string& port, bool udp);

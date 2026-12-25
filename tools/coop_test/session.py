@@ -87,6 +87,17 @@ def click_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S):
     return r
 
 
+def press_options_ok(gc, captions=("options", "game options", "ok"), timeout=15):
+    """From the globe: OPTIONS, GAME OPTIONS, OK with real clicks and no change made. The game answers OK with a new
+    globe. Returns once that globe is on top. `captions` are the three buttons' texts in the game's language."""
+    click_widget_ready(gc, captions[0])
+    gc.wait_for("pause menu", lambda: top_state(gc) == "PauseState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[1])
+    gc.wait_for("options screen", lambda: top_state(gc) == "OptionsGeoscapeState" or None, timeout=timeout, interval=0.05)
+    click_widget_ready(gc, captions[2])
+    gc.wait_for("the globe after OK", lambda: top_state(gc) == "GeoscapeState" or None, timeout=timeout, interval=0.05)
+
+
 def wait_coop_session(gc, timeout=5.0, interval=0.02):
     """wait until `gc`'s get_coop coopSession is true; returns the seconds waited, or None when it stayed false for
     `timeout` (the caller goes on and its own check reports the miss). After a rejoin the host logs sessionLive first and
@@ -438,8 +449,8 @@ def save_and_resume(host, client, save_file, port):
 
 def resume_campaign_battle(host, client, save_file, port="47900",
                            host_name="HostPlayer", client_name="ClientPlayer",
-                           timeout=120, interval=2.0):
-    """Resume a MID-BATTLE co-op save.
+                           timeout=120, interval=2.0, connect=None):
+    """Resume a MID-BATTLE co-op save. connect: as in new_campaign.
 
     Like resume_campaign(), but the save carries a battleGame, so this must NOT
     wait on the geoscape-resume `resumeAck` / BEGIN handshake: for a battle-
@@ -465,12 +476,16 @@ def resume_campaign_battle(host, client, save_file, port="47900",
     host.ok({"cmd": "load_save_menu", "file": save_file})
     host.wait_for("host window (battle resume)", lambda: _has_state(host, "HostMenu"))
 
-    host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
+    if connect:
+        connect(host, client)
+    else:
+        host.ok({"cmd": "host_tcp", "server": "TestSrv", "port": port, "player": host_name})
     host.wait_for("resume lobby", lambda: _has_state(host, "LobbyMenu"))
     ls = host.ok({"cmd": "lobby_state"})
     assert ls["lobbyMode"] == 2, f"expected resume lobby, got {ls}"
 
-    client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
+    if not connect:
+        client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": client_name})
     client.wait_for("client resume lobby", lambda: _has_state(client, "LobbyMenu"))
 
     # The join notification Profile can cover either lobby. LobbyMenu cannot
@@ -871,6 +886,34 @@ def abort_vote_yes(host, voter, timeout=20):
             return {"voteId": v.get("id"), "secs": round(time.time() - t0, 2)}
         time.sleep(0.1)
     raise TimeoutError(f"the host's abort vote did not pass within {timeout}s of the partner's YES")
+
+
+COOP_DLG_XCOM_RETREATED = 562   # CoopState.h: the alien player's message that X-COM has left the battle
+
+
+def pvp_retreat(host, alien, timeout=30):
+    """X-COM has confirmed its AbortMissionState in a PvP battle (`host` runs the battle, `alien` is the machine of the
+    alien player, which can be the same): the battle ends without a vote and the alien player reads that X-COM has left.
+    The message is closed here. An abort that ends the campaign shows the ending instead of the message.
+    Raises AssertionError when a vote opens, TimeoutError when the battle does not end or the message does not come."""
+    t0, end = time.time(), {}
+    while time.time() - t0 < timeout:
+        votes = {gc.name: gc.cmd({"cmd": "vote_state"}) for gc in (host, alien)}
+        asked = [name for name, v in votes.items() if v.get("active")]
+        if asked:
+            raise AssertionError(f"X-COM's retreat opened a vote on {asked}: {votes[asked[0]].get('action')!r}")
+        end = event_state(host).get("battleEnd") or {}
+        if end.get("emitted") and end.get("aborted") is True:
+            break
+        time.sleep(0.05)
+    else:
+        raise TimeoutError(f"the battle did not end within {timeout} s of X-COM's OK (host battleEnd {end}, "
+                           f"abortVote {event_state(host).get('abortVote')})")
+    out = {"secs": round(time.time() - t0, 2), "gameOver": end.get("gameOver") is True}
+    if not out["gameOver"]:
+        press_back_when_shown(alien, "the message that X-COM has left", codes=(COOP_DLG_XCOM_RETREATED,), timeout=timeout)
+        out["toldS"] = round(time.time() - t0, 2)
+    return out
 
 
 def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
@@ -2544,6 +2587,8 @@ def briefings_to_battlescape(host, client):
     ready toggle and turn 1 starts when every seat with something to equip is
     ready; the client then sees vanilla's Turn-1 screen too.
 
+    Each machine's briefing texts are kept on its GameClient as `entry_briefing`.
+
     Steps: the host's BriefingState -> the client's BriefingState (<= 90 s) ->
     the host's briefing OK -> dismiss_client_briefing(client) ->
     equip_both_ready() -> the host's Turn-1 screen -> the client's. Returns with
@@ -2552,11 +2597,26 @@ def briefings_to_battlescape(host, client):
                   timeout=60)
     client.wait_for("client entry briefing (both briefings at once)",
                     lambda: has_state(client, "BriefingState") or None, timeout=90)
+    for gc in (host, client):
+        gc.entry_briefing = [w["text"] for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
+                             if w.get("visible") and w.get("text")]
     host.ok({"cmd": "click_widget", "match": "ok"})
     dismiss_client_briefing(client)
     equip_both_ready(host, client)
     dismiss_battle_start_overlays(host)
     dismiss_battle_start_overlays(client)
+
+
+def pvp_briefing_bad(xcom, aliens):
+    """What is wrong with the two entry briefings of a PvP battle: the alien player's names its side and its goal, the
+    X-COM player's does not. [] when both are right."""
+    line = "You command the aliens. Stop the X-COM squad."
+    texts = {gc.name: " ".join(getattr(gc, "entry_briefing", [])) for gc in (xcom, aliens)}
+    bad = [] if line in texts[aliens.name] else [f"the alien player's briefing ({aliens.name}) lacks {line!r}: "
+                                                 f"{texts[aliens.name][:300]!r}"]
+    if not texts[xcom.name] or "You command the aliens" in texts[xcom.name]:
+        bad.append(f"the X-COM player's briefing ({xcom.name}): {texts[xcom.name][:300]!r}")
+    return bad
 
 
 def equip_both_ready(host, client, timeout=90):
@@ -3306,8 +3366,24 @@ def assert_seat_commands(host, client, seat1_actor_id, seat0_actor_id=None, host
        `_warning`, which `battle_state.warningText` exposes instead;
        TestServer.cpp:7175 vs :7197 confirm the two are distinct probes), and
        `selectedId` is NOT that unit.
+
+    The aliens and civilians are pinned first (pin_ai_neutral), and they stay pinned
+    for the rest of the battle: an armed alien in sight of the step can kill the actor
+    by reaction fire, and a dead unit keeps the position that check 1 wants while the
+    host's click in check 3 finds an empty tile.
     """
     tag = f" {what}" if what else ""
+    pin_ai_neutral(host, client, tag=f"seat_commands{tag}")
+
+    def assert_in_action(when):
+        for gc in (host, client):
+            u = unit_of(gc, seat1_actor_id)
+            assert not u.get("isOut"), (
+                f"seat_commands{tag}: seat-1 actor {seat1_actor_id} is out of action {when} on {gc.name} "
+                f"(status={u.get('status')} health={u.get('health')} stun={u.get('stun')}) - "
+                f"nothing can be read from its commands")
+
+    assert_in_action("at the start")
 
     # ---- 1. ADMITTED: client turns (octant by octant, if needed) then walks ----
     actor = unit_of(client, seat1_actor_id)
@@ -3360,6 +3436,7 @@ def assert_seat_commands(host, client, seat1_actor_id, seat0_actor_id=None, host
     assert after_h == after_c, (
         f"seat_commands{tag}: seat-1 actor position now DIFFERS between machines "
         f"(host={after_h} client={after_c})")
+    assert_in_action("after its step")
     assert_hash_clean(host, client, full=True, what=f"seat_commands{tag} after the admitted walk")
     print(f"PASS seat_commands{tag}: client's own seat-1 unit {seat1_actor_id} admitted "
           f"{before_c} -> {dest}, EQUAL on both, hash clean")

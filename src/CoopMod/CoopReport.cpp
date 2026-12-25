@@ -41,6 +41,7 @@
 #include "../Battlescape/BattlescapeState.h"
 #include "../Geoscape/GeoscapeState.h"
 #include "../Menu/MainMenuState.h"
+#include "../Menu/StartState.h"
 #include "../Interface/Text.h"
 #include "../Interface/TextButton.h"
 #include "../Interface/Window.h"
@@ -50,6 +51,7 @@
 #include "../version.h"
 #include "FeedbackState.h"
 #include "OptionsMultiplayer.h"
+#include "SharedEcon.h"
 
 namespace OpenXcom
 {
@@ -62,8 +64,6 @@ namespace
 
 /// The relay that passes reports on to the developers' Discord channel (tools/report_relay).
 const char* const RELAY_URL = "https://oxc-coop-reports.openxcom-coop.workers.dev/report";
-/// The relay's (and Discord's) limit for one report file.
-const long long MAX_REPORT_BYTES = 20LL * 1024 * 1024;
 /// How long the corner notice stays up.
 const Uint32 NOTICE_MS = 5000;
 
@@ -410,7 +410,7 @@ void send(Game* game, const Report& report)
 		}
 		else
 		{
-			std::ifstream in(r.zipPath.c_str(), std::ios::binary);
+			std::ifstream in = CrossPlatform::openInput(r.zipPath);
 			std::string body;
 			if (in)
 			{
@@ -498,8 +498,26 @@ static void thinkPending(Game* game)
 		raise(game, r);
 }
 
+bool dataLoads(Game* game)
+{
+	for (State* s : game->getStates())
+	{
+		if (dynamic_cast<StartState*>(s) || dynamic_cast<GoToMainMenuState*>(s))
+			return true;
+	}
+	return false;
+}
+
 void think(Game* game)
 {
+	if (dataLoads(game))
+	{
+		// what arrives waits in its queue; a notice that is up comes back on the main menu with its full time and is laid
+		// out again there, with the new fonts
+		clearDrawn();
+		g_notice.shownAt = SDL_GetTicks();
+		return;
+	}
 	thinkPending(game);
 	std::deque<Finished> done;
 	{
@@ -659,7 +677,7 @@ bool windowOnTop(Game* game)
 
 void drawNotice(Game* game, SDL_Surface* screen)
 {
-	if (!g_notice.visible || !game || !screen || windowOnTop(game))
+	if (!g_notice.visible || !game || !screen || windowOnTop(game) || dataLoads(game))
 		return;
 	const SDL_Color* pal = screen->format->palette ? screen->format->palette->colors : nullptr;
 	if (g_notice.drawn.empty() || g_notice.builtFor != pal || g_notice.builtBpp != screen->format->BitsPerPixel)
@@ -684,7 +702,8 @@ bool handleNotice(Game* game, Action* action)
 		g_notice.swallowUp = false;
 		return true; // the release of the click that opened the window
 	}
-	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game))
+	if (!g_notice.visible || ev->type != SDL_MOUSEBUTTONDOWN || ev->button.button != SDL_BUTTON_LEFT || windowOnTop(game)
+		|| dataLoads(game))
 		return false;
 	Screen* screen = game->getScreen();
 	const int x = (int)((ev->button.x - screen->getCursorLeftBlackBand()) / screen->getXScale());
@@ -789,6 +808,22 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 	{
 		// The Multiplayer options screen, where the report setting's row is.
 		game->pushState(new OptionsMultiplayerState(OPT_MENU));
+		resp["ok"] = true;
+	}
+	else if (cmd == "report_write")
+	{
+		// Writes `count` desync reports, desync texts and campaign desync reports directly after each other.
+		const int count = req.get("count", 1).asInt();
+		Json::Value paths(Json::arrayValue);
+		for (int i = 0; i < count; ++i)
+		{
+			paths.append(SharedEcon::writeDesyncBundle("test", "a", "b", (std::uint32_t)i, "test"));
+			paths.append(SharedEcon::writeDesyncText("host-test.yaml", "text " + std::to_string(i)));
+			Json::Value sums(Json::objectValue);
+			sums["test"] = i;
+			SharedEcon::reportWorldDesync(game, sums, "client", std::string(), -1);
+		}
+		resp["paths"] = paths;
 		resp["ok"] = true;
 	}
 	else if (cmd == "report_hide_notice")

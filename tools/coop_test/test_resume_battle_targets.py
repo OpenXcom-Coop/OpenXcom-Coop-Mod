@@ -13,8 +13,8 @@ craft_assign, equal on both machines <= SEAT_S (missions0 read after it); the HO
 client's copy of it (same id; an alien base discovered) <= COPY_S (0.1 s polls); the host's craft_force of the
 Skyranger to X + POINT - (0.01, 0) (mission false; the UFO is its destination "ufo:<id>", the alien base is set by the
 client's own destination order, shared_cmd craft_retarget target "abase"); both clocks at speed index 2, plain popups
-drained on both, until the client's landing prompt (<= LANDING_S), then speed index 0; client set_seed 1 +
-confirm_landing; both inBattle; the spine; 0 new [coop-pvp] log lines on both since the row start; client END TURN to
+drained on both, until the client's landing prompt (<= LANDING_S), then speed index 0; both set_seed 1,
+client confirm_landing; both inBattle; the spine; 0 new [coop-pvp] log lines on both since the row start; client END TURN to
 side 1, host END TURN to (turn 2, side 0) = SAVED; the host's quick save (one new .asav); the file read (PyYAML); both
 shut down; the host relaunched on its dir, client2 on an EMPTY dir; the resume through the real host window with ONE
 hook: right after the menu load, while HostMenu is up, the host's own target; the host's RESUME; the action
@@ -280,6 +280,7 @@ def stage_to_prompt(row, host, client, xb, client0, ev):
 
 def land_to_saved(row, host, client, cur, ev):
     """The entry, the spine, no [coop-pvp] line since the row start, turn 2 side 0. Returns SAVED."""
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
     if not sd.get("ok") or not cl.get("ok"):
         capture_boot(f"client set_seed {sd} / confirm_landing {cl}", host, client)
@@ -458,9 +459,9 @@ def act(row, host, c2, ev):
     if d.get("handled") != "AbortMissionState":
         capture_boot(f"ufo_landed: client2 dismiss_popup {d} (want handled AbortMissionState)", host, c2)
     try:
-        a["vote"] = session.abort_vote_yes(host, host)
+        a["retreat"] = session.pvp_retreat(host, host)
     except Exception as e:  # noqa: BLE001
-        capture_boot(f"ufo_landed: session.abort_vote_yes(host, host): {str(e)[:300]}", host, c2)
+        capture_boot(f"ufo_landed: session.pvp_retreat(host, host): {str(e)[:300]}", host, c2)
 
 
 def end_cells(row, host, c2, tid, sq, m0, client0, ev):

@@ -1,5 +1,6 @@
 """PvP campaign where the host plays the aliens (game mode 3): the X-COM player's craft deployment, the pre-battle
 screens, the debriefing's page 3, the forced storage screen and the save rules of a battle on the host's one world.
+The host has "Enable XCOM Equipment for Aliens in PVP" on.
 
 The world keeps one craft deployment, the X-COM player's, and the host's battles place the squad by it. The alien host
 equips its aliens and sees only the starting Ufopaedia in battle. After the battle the X-COM player works page 3 and the
@@ -101,6 +102,7 @@ BASE, CP, SKYR = "XcomBase", "ClientPlayer", "STR_SKYRANGER"
 POINT = (0.35, 0.10)
 ALLOYS, ALLOY_SIZE, OVER = "STR_ALIEN_ALLOYS", 0.1, 0.5   # OVER: stores used past the limit before the landing
 N_NOTHING = "[coop-equip] nothing to equip on this machine"
+HOST_OPTIONS = {"EnableXcomEquipmentAliensPVP": True}   # off by default
 STORAGE_MARK, SELL_OK = "STORAGE SPACE EXCEEDED", "Sell/Sack"
 XCOM_SCREENS = ("CommendationLateState", "CommendationState", "PromotionsState", "CannotReequipState",
                 "ManageAlienContainmentState", "ErrorMessageState", "SellState")
@@ -300,6 +302,7 @@ def row_landing(row, host, client, ctx):
     ctx["missions0"] = {gc.name: missions(gc, squad) for gc in (host, client)}
     ctx["files0"] = save_files(client)
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     row.ev["confirm"] = q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -548,6 +551,7 @@ def row_ironman(row, host, client, ctx):
     files0 = {"host": safe(lambda: IB.files(host), {}), "client": save_files(client)}
     st = PF.stage_landing_host(host, client, x, POINT)
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -659,6 +663,7 @@ def row_after_event(row, host, client, ctx):
     finally:
         PF.LANDING_SITE = keep
     row.ev["landing"] = st
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     q(client, "confirm_landing")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S)
@@ -768,7 +773,7 @@ def check_sides(host, client, gm):
 
 
 def run_boot(tag, names, up, mods=()):
-    host = GameClient("host", None, make_user_dir(f"pvp_ha_battle_end_{tag}_host", mods=mods))
+    host = GameClient("host", None, make_user_dir(f"pvp_ha_battle_end_{tag}_host", mods=mods, options=HOST_OPTIONS))
     client = GameClient("client", None, make_user_dir(f"pvp_ha_battle_end_{tag}_client", mods=mods))
     ctx = {"host": host}
     try:

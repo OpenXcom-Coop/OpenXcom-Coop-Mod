@@ -18,6 +18,7 @@
 #include "packet_link.h"
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
+#include "../CoopJson.h"
 #include "connection_rendezvous_glue.h"
 #include "../BattleAuthority.h"
 #include "../../Engine/Logger.h"
@@ -27,6 +28,7 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -53,6 +55,7 @@ extern std::string current_ping;
 //   static std::unique_ptr<connectionUDP> connectionUDP;
 // and define it in connectionTCP.cpp instead.
 static std::unique_ptr<connectionUDP> s_connectionUDP;
+static std::mutex s_udpPeerMutex; // it is started by the thread that has the other player, and stopped by the game's thread
 static bool s_udpEnabled = false;
 static std::thread s_udpPingThread;
 static std::atomic<bool> s_udpPingStop(false);
@@ -116,16 +119,6 @@ static bool deriveDirectLanSession(const std::string& password,
 	return true;
 }
 
-static bool parseJsonForUdpControl(const std::string& msg, Json::Value& out)
-{
-	Json::CharReaderBuilder rb;
-	std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-	std::string errs;
-	const char* begin = msg.data();
-	const char* end = begin + msg.size();
-	return reader->parse(begin, end, &out, &errs);
-}
-
 static void sendUdpPingNow()
 {
 	Json::Value ping;
@@ -152,18 +145,18 @@ static bool handleUdpInternalPingPong(const std::string& msg)
 		return false;
 	}
 
+	// What is no ping goes on to the game thread, which drops the partner for a message it cannot handle.
 	Json::Value obj;
-	if (!parseJsonForUdpControl(msg, obj))
+	if (!coopReadObject(msg, obj) || !obj.get("ts", Json::UInt64(0)).isUInt64())
 		return false;
 
-	const std::string type = obj.get("type", "").asString();
-	if (type == "PING")
+	if (obj["type"] == "PING")
 	{
 		sendUdpPong(obj.get("ts", Json::UInt64(0)).asUInt64());
 		return true;
 	}
 
-	if (type == "PONG")
+	if (obj["type"] == "PONG")
 	{
 		const uint64_t sent = obj.get("ts", Json::UInt64(0)).asUInt64();
 		if (sent != 0)
@@ -234,6 +227,13 @@ bool isConnectionUDPActive()
 	return s_udpEnabled && s_connectionUDP && s_connectionUDP->isRunning();
 }
 
+static std::atomic<bool> s_udpPeerStarting{false};
+
+bool isUdpPeerStarting()
+{
+	return s_udpPeerStarting.load();
+}
+
 // Use this when replacing sendTCPPacketStaticData(...) in connectionTCP.cpp.
 // It pushes into the same queue as TCP, so loopData()/game code does not need
 // to know whether the active transport is TCP or UDP.
@@ -255,14 +255,29 @@ bool startUdpPeer(const std::string& remoteHost,
 				  bool isHost,
 				  const std::string& playerName,
 				  bool sendInitServerWhenClient,
-				  const std::shared_ptr<PacketLink>& link)
+				  const std::shared_ptr<PacketLink>& link,
+				  const std::function<bool()>& cancelled)
 {
+	// Whoever cancels stops the transport after that, under this lock: a player who arrives late cannot start it again.
+	std::lock_guard<std::mutex> lock(s_udpPeerMutex);
+	if (cancelled && cancelled())
+	{
+		Log(LOG_INFO) << "[coop-udp] transport not started: this game has left";
+		return false;
+	}
+
 	DebugLog(("connectionUDP: startUdpPeer remote=" +
 			  remoteHost + ":" + std::to_string(remotePort) +
 			  " localPort=" + std::to_string(localPort) +
 			  " sessionId=" + std::to_string(sessionId) +
 			  " isHost=" + std::to_string(isHost ? 1 : 0) + "\n")
 				 .c_str());
+
+	struct Starting
+	{
+		Starting() { s_udpPeerStarting.store(true); }
+		~Starting() { s_udpPeerStarting.store(false); }
+	} starting;
 
 	stopUdpPingThread();
 
@@ -306,10 +321,10 @@ bool startUdpPeer(const std::string& remoteHost,
 	// already reads before calling connectionTCP::onTCPMessage(...).
 	cfg.pushRx = [](std::string&& msg) -> bool
 	{
-		if (handleUdpInternalPingPong(msg))
+		if (handleUdpInternalPingPong(msg) || isLeaveAnswer(msg))
 			return true;
 
-		return g_rxQ.push(std::move(msg));
+		return queueReceived(std::move(msg));
 	};
 
 	cfg.log = [](const std::string& s)
@@ -479,6 +494,7 @@ void lockUdpSessionWhenBothReady()
 
 void stopUdpPeer()
 {
+	std::lock_guard<std::mutex> lock(s_udpPeerMutex);
 	stopUdpPingThread();
 
 	if (s_connectionUDP)

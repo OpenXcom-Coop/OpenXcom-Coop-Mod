@@ -64,6 +64,7 @@ MAP_FP = -4.48310638993e+18        # the host's mapFingerprint at SEED_MAP 1
 C_IDS = [8, 9]                     # the client's seated units
 H_IDS = [10, 11, 12, 13, 14]       # the host's own soldiers
 SEED_PVP, MISSION_PVP = 1, "STR_SMALL_SCOUT"   # test_alien_equip.py's boot client_aliens
+OPTIONS_PVP = {"EnableXcomEquipmentAliensPVP": True}   # off by default; the join gives the host's value to the client
 SCALE = 2                          # window 640x400 / the 320x200 logical screen (cursor_pos measured)
 CLIENT_PT, HOST_PT, MOVED_PT = (150, 120), (60, 150), (230, 60)   # on the Inventory surface; off OK / PREV / NEXT
 CLIENT_NAME, HOST_NAME = "ClientPlayer", "HostPlayer"   # get_coop's peer field on host / client
@@ -474,9 +475,9 @@ def run_row(row, order, fn, host, client, ctx):
     return G3F.verdict(row, order, cells, ev)
 
 
-def run_boot(tag, rows, setup, fns, host_dir, client_dir):
+def run_boot(tag, rows, setup, fns, host_dir, client_dir, host_options=None):
     """One boot: setup (a miss fails every row "boot"), then every row in order, each after any failure."""
-    host = GameClient("host", None, make_user_dir(host_dir))
+    host = GameClient("host", None, make_user_dir(host_dir, options=host_options))
     client = GameClient("client", None, make_user_dir(client_dir))
     try:
         try:
@@ -515,7 +516,7 @@ def main():
         fails = run_boot("coop", ROWS_COOP, boot_coop, FN_COOP, "equip_partner_pointer_coop_host",
                          "equip_partner_pointer_coop_client")
         fails += run_boot("pvp", ROWS_PVP, boot_pvp, FN_PVP, "equip_partner_pointer_pvp_host",
-                          "equip_partner_pointer_pvp_client")
+                          "equip_partner_pointer_pvp_client", host_options=OPTIONS_PVP)
     finally:
         if cpu is not None:
             cpu.terminate()

@@ -69,6 +69,16 @@ the geoscape palette: the host's shades 0-4 are 7, 7, 8, 8, 8, the client's 245-
   pick          the host opens the destination pick for its own Skyranger (open_select_destination) with its mouse on
                 the front point: the client draws `point` for the host's `destination` screen. The host goes back to
                 the geoscape and opens the Graphs: within RECV_S the client draws `none` for seat 0.
+Two rows about what a machine must survive, run between `dropped` and the drawing rows:
+  bad_type      each machine sends the other one `geo_cursor` message per entry of BAD_FIELDS (send_peer_message), each
+                right but for one field of a wrong type: every one is dropped (the dropped count rises by one each), the
+                receiver still draws and answers, the newest snapshot it keeps for that seat is still one with numbers,
+                and no crash file appears.
+  held_key      on each machine: the left arrow key goes down and the chat key opens the chat in one frame, then the
+                arrow key goes up with the chat open. The globe's view then stands still (two reads HELD_S apart) with the
+                chat open and after Escape closes it. Precondition: the view turned while the key was down. The same with
+                the on-screen rotate-left button held by the mouse. A key pressed and let go in the chat does not turn
+                the globe.
 A point out of the receiver's view gets an arrow just inside the globe area's border, on the line from the globe's
 centre toward the point's projection, pointing out at the screen's edge (`edge`). Each edge row reads a frame drawn
 after the client's view or zoom changed, with the host's mouse back on the front point:
@@ -113,6 +123,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness  # noqa: E402
 from harness import GameClient, cpu_load, cpu_text, make_user_dir, shutdown_clients  # noqa: E402
 import session  # noqa: E402
 import test_shared_start_funds as shared_start  # noqa: E402  (main-guarded: bring_up)
@@ -152,6 +163,10 @@ FRESH_MS = 500
 SHOW_OPT = "coopShowPartnerCursors"  # this machine's "Show Other Players' Cursors" option, default on
 KEY_OPT = "keyPartnerCursors"        # the key that flips it
 SYM_H = 104                          # SDLK_h, that key's default
+SYM_LEFT, SYM_ESCAPE = 276, 27        # SDLK_LEFT (the default key to turn the globe left), SDLK_ESCAPE
+HELD_S = 0.6
+BAD_FIELDS = [("lon", "east"), ("lat", "north"), ("fx", "left"), ("fy", "top"), ("on", [1]), ("planet", "yes"),
+              ("screen", ["geoscape"]), ("region", ["globe"]), ("seat", "one")]
 KEEPALIVE_S = 2.0                    # an unchanged snapshot is re-sent once a second: a sent count rises within this
 EDGE_ZOOMS = (1, ZOOM_MAX)  # zoom 1: the smallest zoom where the arrow beside the globe does not fit; if it does fit
                             # there, the next zoom where it does not
@@ -407,6 +422,127 @@ def row_dropped():
         p = probe(gc)
         cell(f"dropped {gc.name} dropped no snapshot", p.get("ok") is True and num(p, "dropped") == 0, 0,
              [p.get("dropped"), f"sent {p.get('sent')}, received {p.get('received')}"])
+
+
+def crash_files():
+    d = harness.CRASH_DIR
+    return set(n for n in os.listdir(d) if n.startswith("crash_")) if os.path.isdir(d) else set()
+
+
+def row_bad_type():
+    row = "bad_type"
+    for sender, receiver in ((CLIENT, HOST), (HOST, CLIENT)):
+        seat, before = SEAT[sender.name], crash_files()
+        p0 = probe(receiver)
+        good, _ = partner(p0, seat)
+        if not cell(f"{row} {receiver.name} precondition: seat {seat}'s cursor is on its geoscape",
+                    good.get("on") is True and good.get("screen") == "geoscape", "on true, geoscape", good):
+            return False
+        p = p0
+        # The host puts the sender's own player number into every message, so a wrong one is no wrong field there.
+        fields = [x for x in BAD_FIELDS if receiver is not HOST or x[0] != "seat"]
+        for i, (field, wrong) in enumerate(fields):
+            msg = {k: v for k, v in good.items()}
+            msg.update({"state": "geo_cursor", field: wrong})
+            r = sender.cmd({"cmd": "send_peer_message", "message": msg})
+            want = (num(p0, "dropped") or 0) + i + 1
+            t0 = time.time()
+            while time.time() - t0 < RECV_S:
+                p = probe(receiver)
+                if "error" in p or (num(p, "dropped") or 0) >= want:
+                    break
+                time.sleep(0.02)
+            ok = p.get("ok") is True and num(p, "dropped") == want
+            if not cell(f"{row} {receiver.name} drops a cursor whose {field} is {json.dumps(wrong)}", ok,
+                        f"dropped {want}", {"sent": r.get("ok"), "dropped": p.get("dropped"), "error": p.get("error"),
+                                            "exit code": receiver.proc.poll()}):
+                return False
+        snap, _ = partner(p, seat)
+        cell(f"{row} {receiver.name} keeps a snapshot of the right types",
+             all(isinstance(snap.get(k), (int, float)) for k in ("lon", "lat", "fx", "fy")) and snap.get("on") is True,
+             "numbers, on true", snap)
+        new = sorted(crash_files() - before)
+        cell(f"{row} {receiver.name} wrote no crash file", not new, [], new)
+    return True
+
+
+def lon_of(gc):
+    return (view_of(marks(gc)) or {}).get("lon")
+
+
+def chat_open(gc):
+    return gc.cmd({"cmd": "get_coop"}).get("chatActive")
+
+
+def wait_chat(gc, want):
+    t0 = time.time()
+    while time.time() - t0 < RECV_S:
+        if chat_open(gc) is want:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def turned(gc, start, timeout=RECV_S):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        now = lon_of(gc)
+        if now is not None and start is not None and abs(now - start) > ANGLE_EPS:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def held_press(gc, row, down, up):
+    """`down` and the chat key in one frame, `up` with the chat open: the globe must stand still from then on."""
+    chat = gc.cmd({"cmd": "get_coop"}).get("keyChat")
+    start = lon_of(gc)
+    gc.cmd(down)
+    moving = turned(gc, start)
+    gc.cmd({"cmd": "inject_input", "kind": "key", "key": chat, "unicode": chat})
+    opened = wait_chat(gc, True)
+    gc.cmd(up)
+    time.sleep(0.1)  # one or two frames for the release itself
+    a = lon_of(gc)
+    time.sleep(HELD_S)
+    b = lon_of(gc)
+    gc.cmd({"cmd": "inject_input", "kind": "key", "key": SYM_ESCAPE, "unicode": SYM_ESCAPE})
+    closed = wait_chat(gc, False)
+    c = lon_of(gc)
+    time.sleep(HELD_S)
+    d = lon_of(gc)
+    if cell(f"{row} {gc.name} precondition: the globe turned while it was held, the chat opened and closed",
+            moving and opened and closed, "turned, opened, closed", [moving, opened, closed]):
+        cell(f"{row} {gc.name} the globe stands still once it is let go, with the chat open", a == b, a, b)
+        cell(f"{row} {gc.name} and after the chat is closed", c == d, c, d)
+    gc.cmd(down), gc.cmd(up)  # stops a globe that still turns, for the rows that follow
+    time.sleep(0.1)
+
+
+def row_held_key():
+    for gc in (HOST, CLIENT):
+        held_press(gc, "held_key arrow key", {"cmd": "inject_input", "kind": "keydown", "key": SYM_LEFT},
+                   {"cmd": "inject_input", "kind": "keyup", "key": SYM_LEFT})
+    # the rotate-left button is the leftmost of the four 12 x 10 arrows on the side panel
+    arrows = [w for w in HOST.cmd({"cmd": "list_widgets"}).get("widgets", [])
+              if w.get("interactive") and (w.get("w"), w.get("h")) == (12, 10)]
+    if cell("held_key precondition: the rotate-left button is on the screen", bool(arrows), "a 12 x 10 control",
+            [(w.get("x"), w.get("y")) for w in arrows]):
+        s, at = probe(HOST)["scale"], min(arrows, key=lambda w: w["x"])
+        x, y = round((at["x"] + 6) * s["x"] + s["left"]), round((at["y"] + 5) * s["y"] + s["top"])
+        held_press(HOST, "held_key mouse button", {"cmd": "inject_input", "kind": "down", "x": x, "y": y},
+                   {"cmd": "inject_input", "kind": "up", "x": x, "y": y})
+    chat = HOST.cmd({"cmd": "get_coop"}).get("keyChat")
+    HOST.cmd({"cmd": "inject_input", "kind": "key", "key": chat, "unicode": chat})
+    opened = wait_chat(HOST, True)
+    a = lon_of(HOST)
+    HOST.cmd({"cmd": "inject_input", "kind": "keydown", "key": SYM_LEFT})
+    time.sleep(HELD_S)
+    b = lon_of(HOST)
+    HOST.cmd({"cmd": "inject_input", "kind": "keyup", "key": SYM_LEFT})
+    HOST.cmd({"cmd": "inject_input", "kind": "key", "key": SYM_ESCAPE, "unicode": SYM_ESCAPE})
+    cell("held_key host an arrow key pressed in the chat does not turn the globe", opened and wait_chat(HOST, False)
+         and a == b == lon_of(HOST), a, [b, lon_of(HOST)])
 
 
 # ---- the partner's cursor drawn on the receiver's own globe screens -------------------------------------------------
@@ -1252,6 +1388,8 @@ def main():
         row_keepalive()
         row_leaving()
         row_dropped()
+        if row_bad_type():
+            row_held_key()
         if row_views():
             row_front()
             row_far()

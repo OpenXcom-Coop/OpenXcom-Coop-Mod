@@ -58,7 +58,7 @@ import test_campaign_resume_roles as RR  # noqa: E402
 KEY = "49143"
 NAME = "IronAlien"                    # every ListSaveState answered with it
 LIST_SAVES = 2                        # ListSaveStates after BEGIN in an ironman boot (measured: 2 in every boot)
-SEED = 1                              # the client's set_seed before its confirm_landing
+SEED = 1                              # set_seed on both before the client's confirm_landing
 ESC, F5, F6 = 27, 286, 287            # Options keyQuickSave / keyInstaSave (the host's options.cfg reads 286 / 287)
 NGS_SETTLE = 0.2
 SAVE_AND_ABANDON, ABANDON = "SAVE AND ABANDON GAME", "ABANDON GAME"
@@ -264,6 +264,7 @@ def land(host, client, ev):
         BR.stage_to_prompt(host, client, xb, {"sky": {"type": sky.get("type"), "id": sky.get("id")}}, ev)
     except BR.FixtureMiss as e:
         raise FixtureMiss(f"BR.stage_to_prompt: {e}")
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     client.cmd({"cmd": "set_seed", "seed": SEED})
     client.cmd({"cmd": "confirm_landing"})
     if not wait(lambda: G3B.in_battle(host) and G3B.in_battle(client), ENTRY_S)[0]:

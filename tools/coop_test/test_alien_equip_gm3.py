@@ -1,5 +1,5 @@
 """PvP alien equipment, gm3 (boot host_aliens, Small Scout: the HOST plays the aliens, seat 0; the client the seven
-X-COM soldiers, seat 1; default options, so "Enable XCOM Equipment for Aliens in PVP" is on): the gm3 alien host equips
+X-COM soldiers, seat 1; the HOST's "Enable XCOM Equipment for Aliens in PVP" on): the gm3 alien host equips
 its own aliens on the pre-battle screen from the ONE X-COM craft pile both sides share, nothing is refused, the aliens'
 starting gear stays in their hands, and after the equip screen every drop lands on the dropping unit's own tile.
 

@@ -26,6 +26,7 @@ namespace OpenXcom
 {
 
 class Game;
+class Language;
 
 /// Shared orchestration for the in-game save upgrade UI (Phase B). These free
 /// functions push the appropriate follow-up state; they never write to disk
@@ -40,6 +41,9 @@ void beginUpgrade(Game* game, OptionsOrigin origin, const std::string& filename,
 /// Runs execute(): pushes the summary state on success, or an error dialog on
 /// failure (the original save is left untouched by a failed execute()).
 void runExecute(Game* game, OptionsOrigin origin, const std::string& filename, const SaveUpgrade::UpgradeInputs& inputs);
+
+/// A warning, error or summary line of the upgrade in the player's language.
+std::string messageText(const Language* lang, const SaveUpgrade::UpgradeMessage& message);
 
 /// Pushes a themed single-OK information/error dialog over the given origin.
 void pushMessage(Game* game, OptionsOrigin origin, const std::string& header, const std::vector<std::string>& lines);

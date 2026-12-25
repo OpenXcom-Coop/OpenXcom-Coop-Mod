@@ -60,6 +60,21 @@ void ownSoldiers(ryml::NodeRef soldiers, int seat)
 			setInt(soldier, "ownerplayerid", seat);
 }
 
+/// The soldiers of a base, the ones still on their way to it included, belong to the X-COM seat.
+void ownBaseSoldiers(ryml::NodeRef base, int seat)
+{
+	ownSoldiers(base.find_child("soldiers"), seat);
+	ryml::NodeRef transfers = base.find_child("transfers");
+	if (transfers.invalid() || !transfers.is_seq())
+		return;
+	for (ryml::NodeRef transfer : transfers.children())
+	{
+		ryml::NodeRef soldier = transfer.find_child("soldier");
+		if (!soldier.invalid() && soldier.is_map() && getInt(soldier, "coop", 0) == 0)
+			setInt(soldier, "ownerplayerid", seat);
+	}
+}
+
 /// Tree::duplicate from another tree leaves every key and value pointing into
 /// the source tree's arena. The source world is dropped before the save is
 /// written, so the copied strings move into the destination tree's own arena.
@@ -110,17 +125,17 @@ void raiseIdCounter(ryml::NodeRef body, const std::string& key, long long next)
 		setInt(ids, name, next);
 }
 
-/// The lists of the alien activity of a world, with the words a report names them by.
+/// The lists of the alien activity of a world, with the summary's line for one the X-COM player's world already holds.
 struct AlienList
 {
 	const char* key;
-	const char* words;
+	const char* held;
 };
 const AlienList ALIEN_LISTS[] = {
-	{ "alienMissions", "alien missions" },
-	{ "ufos", "UFOs" },
-	{ "missionSites", "mission sites" },
-	{ "alienBases", "alien bases" },
+	{ "alienMissions", "STR_SAVE_UPGRADE_SUMMARY_HELD_MISSIONS" },
+	{ "ufos", "STR_SAVE_UPGRADE_SUMMARY_HELD_UFOS" },
+	{ "missionSites", "STR_SAVE_UPGRADE_SUMMARY_HELD_SITES" },
+	{ "alienBases", "STR_SAVE_UPGRADE_SUMMARY_HELD_BASES" },
 };
 
 int countList(ryml::ConstNodeRef body, const char* key)
@@ -239,17 +254,16 @@ size_t copyBattleTarget(ryml::ConstNodeRef record, ryml::NodeRef alienBody, ryml
 /// counters rise to at least the alien player's, except the craft, soldier and
 /// waypoint numbering, so no new object takes a carried id. A list the X-COM
 /// world already holds (@a xcomHeld) is not carried. Returns the report lines.
-std::vector<std::string> copyAlienWorld(ryml::NodeRef alienBody, ryml::NodeRef xcomBody, size_t battleTarget,
+std::vector<UpgradeMessage> copyAlienWorld(ryml::NodeRef alienBody, ryml::NodeRef xcomBody, size_t battleTarget,
 	const std::vector<std::string>& xcomHeld)
 {
-	std::vector<std::string> report;
+	std::vector<UpgradeMessage> report;
 	std::vector<int> kept;
 	for (const AlienList& kind : ALIEN_LISTS)
 	{
 		const bool held = std::find(xcomHeld.begin(), xcomHeld.end(), kind.key) != xcomHeld.end();
 		if (held)
-			report.push_back(std::string("The X-COM player's world already holds ") + kind.words
-				+ "; the alien player's were not carried over.");
+			report.push_back(kind.held);
 		const bool ufos = std::string(kind.key) == "ufos";
 		int count = 0;
 		ryml::NodeRef sources = alienBody.find_child(ryml::to_csubstr(kind.key));
@@ -298,9 +312,8 @@ std::vector<std::string> copyAlienWorld(ryml::NodeRef alienBody, ryml::NodeRef x
 				raiseIdCounter(xcomBody, name, getInt(ids, counter.key(), 0));
 		}
 
-	report.push_back("Kept the alien player's " + std::to_string(kept[0]) + " alien mission(s), "
-		+ std::to_string(kept[1]) + " UFO(s), " + std::to_string(kept[2]) + " site(s) and "
-		+ std::to_string(kept[3]) + " alien base(s).");
+	report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_ALIENS_KEPT",
+		{std::to_string(kept[0]), std::to_string(kept[1]), std::to_string(kept[2]), std::to_string(kept[3])}));
 	return report;
 }
 
@@ -322,7 +335,7 @@ void hostPlaysAliensToOneWorld(SaveSet& set)
 	const std::string xcomName = roster.size() > 1 ? roster[1] : std::string();
 	const int alienBases = countBases(set.host.body());
 	const bool firstBasePending = set.clients.empty();
-	std::vector<std::string> carried;
+	std::vector<UpgradeMessage> carried;
 	if (!firstBasePending)
 	{
 		SaveWorld& xcom = set.clients.front().world;
@@ -363,7 +376,7 @@ void hostPlaysAliensToOneWorld(SaveSet& set)
 		for (ryml::NodeRef base : bases.children())
 		{
 			yamlutil::setStr(base, "ownerplayername", xcomName);
-			ownSoldiers(base.find_child("soldiers"), xcomSeat);
+			ownBaseSoldiers(base, xcomSeat);
 			++owned;
 		}
 	ownSoldiers(body.find_child("deadSoldiers"), xcomSeat);
@@ -376,15 +389,15 @@ void hostPlaysAliensToOneWorld(SaveSet& set)
 	yamlutil::setBool(body, "no_bases", false);
 
 	set.schema = 4;
-	set.report.push_back("Schema 4: the PvP campaign is now one world, the X-COM player's.");
+	set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_ONE_WORLD");
 	if (firstBasePending)
 	{
-		set.report.push_back("The X-COM player places its first base when the campaign resumes.");
-		set.report.push_back("Removed " + std::to_string(alienBases) + " base(s) of the alien player.");
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_FIRST_BASE");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_ALIEN_BASES", {std::to_string(alienBases)}));
 		return;
 	}
-	set.report.push_back("All " + std::to_string(owned) + " base(s) now belong to " + xcomName + ".");
-	set.report.push_back("Dropped the alien player's world (" + std::to_string(alienBases) + " base(s)).");
+	set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_XCOM_BASES", {xcomName, std::to_string(owned)}));
+	set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_ALIEN_WORLD", {std::to_string(alienBases)}));
 	set.report.insert(set.report.end(), carried.begin(), carried.end());
 }
 
@@ -403,36 +416,36 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		const int gamemode = gamemodeOf(set);
 		if (gamemode != 2 && gamemode != 3)
 		{
-			out.errors.push_back("This build cannot upgrade this campaign to one world.");
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_NO_PATH", {std::to_string(fromSchema())}));
 			return;
 		}
 		const std::vector<std::string> roster = rosterOf(set);
 		if (roster.size() < 2 || roster[0].empty() || roster[1].empty())
-			out.errors.push_back("Every player needs a non-empty name for base ownership.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_PLAYER_NAMES");
 		else if (roster[0] == roster[1])
-			out.errors.push_back("Player names must be unique for base ownership: " + roster[0]);
+			out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {roster[0]}));
 		if (gamemode == 3)
 		{
 			// The host plays the aliens: the X-COM player's world is the file's one
 			// embedded world. A file made before that world reached the host holds
 			// none and is still at month -1.
 			if (set.clients.size() > 1)
-				out.errors.push_back("The save holds more than one player world; it cannot become one world.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_TOO_MANY_WORLDS");
 			else if (set.clients.empty() && getInt(set.host.body(), "monthsPassed", 0) != -1)
-				out.errors.push_back("The X-COM player's world is missing from this save; it cannot become one world.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING");
 			else if (!set.clients.empty() && (!set.clients.front().world.valid()
 				|| countBases(set.clients.front().world.body()) == 0))
-				out.errors.push_back("The X-COM player's world has no base.");
+				out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_NO_BASE");
 			return;
 		}
 		if (countBases(set.host.body()) == 0)
-			out.errors.push_back("The X-COM player's world has no base.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_XCOM_NO_BASE");
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs&) const override
@@ -459,7 +472,7 @@ public:
 			for (ryml::NodeRef base : bases.children())
 			{
 				yamlutil::setStr(base, "ownerplayername", xcomName);
-				ownSoldiers(base.find_child("soldiers"), xcomSeat);
+				ownBaseSoldiers(base, xcomSeat);
 				++owned;
 			}
 		ownSoldiers(body.find_child("deadSoldiers"), xcomSeat);
@@ -476,10 +489,10 @@ public:
 		yamlutil::setBool(body, "no_bases", false);
 
 		set.schema = 4;
-		set.report.push_back("Schema 4: the PvP campaign is now one world, the X-COM player's.");
-		set.report.push_back("All " + std::to_string(owned) + " base(s) now belong to " + xcomName + ".");
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_ONE_WORLD");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_XCOM_BASES", {xcomName, std::to_string(owned)}));
 		if (droppedWorlds)
-			set.report.push_back("Dropped the alien player's world (" + std::to_string(dropped) + " base(s)).");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_ALIEN_WORLD", {std::to_string(dropped)}));
 	}
 };
 

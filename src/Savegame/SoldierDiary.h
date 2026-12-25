@@ -143,6 +143,10 @@ public:
 	void addUfoShotDown(int damage);
 	/// Get the total UFOs shot down.
 	int getUfosShotDown() const { return _ufosShotDownTotal; }
+	/// Gets the total damage of the UFOs shot down.
+	int getUfosDamage() const { return _ufosDamageTotal; }
+	/// Sets the UFOs shot down and their total damage.
+	void setUfosShotDown(int count, int damage) { _ufosShotDownTotal = count; _ufosDamageTotal = damage; }
 	/// Get the mission id list.
 	std::vector<int> &getMissionIdList();
 	const std::vector<int>& getMissionIdList() const;

@@ -10,15 +10,16 @@ replica's clock still advances (host `time` packet) and its globe still draws.
        REMOVED, its scientists FREED, and identical funds (research_done).
   AC1b month-end: jump the host to month-end and roll it; the replica's funds +
        maintenance tail equal the host's (extended monthly_report packet).
-  AC2  facility freeze: a facility's buildTime decrements on the HOST every day
-       but NEVER on the replica -- until the host completes it and broadcasts
-       fac_done, which drives it to 0 on the replica.
+  AC2  facility construction: a facility's buildTime decrements on the HOST every
+       day and the replica shows the host's days left (day_tick), until the host
+       completes it and broadcasts fac_done, which drives it to 0 on the replica.
   AC3  positions: a craft launched on the host MOVES on the replica via the
        SHARED position snapshot (the replica never simulates it).
 
 Run:  python tools/coop_test/test_shared_sim.py
 """
 
+import json
 import os
 import sys
 import time
@@ -57,6 +58,20 @@ def _craft_pos(gc, cid):
             if c["id"] == cid:
                 return (c["lon"], c["lat"], c["status"])
     return None
+
+
+def _air_picture(host, client, cid, launch):
+    """What tells a craft that came back, one that never left and a wrong craft of the same number apart: on both
+    machines every craft, the clock, the speed and the screens, the host's craft at the launch, and the windows the
+    skip closed."""
+    out = {"launch": launch}
+    for gc in (host, client):
+        g, st = _geo(gc), gc.cmd({"cmd": "get_state"})
+        out[gc.name] = {"clock": g.get("time"), "stack": [s.rsplit("::", 1)[-1] for s in st.get("states") or []],
+                        "speed": g.get("timeSpeedIndex"),
+                        "crafts": [[b["name"], c["id"], c["type"], c["status"], c.get("fuel"), c.get("lowFuel"), c["lon"], c["lat"]]
+                                   for b in g["bases"] for c in b["crafts"]]}
+    return f"craft {cid}: {json.dumps(out, default=str)}"
 
 
 def main():
@@ -111,7 +126,7 @@ def main():
         print(f"PASS AC1b month-end: funds {gc['funds']}, "
               f"maintenance tail {gc['maintenanceTail']} match (monthsPassed {gc['monthsPassed']})")
 
-        # ---- AC2: facility construction freeze + fac_done ------------------
+        # ---- AC2: facility construction days + fac_done --------------------
         facs = _base0(_geo(host))["facilities"]
         idx = None
         for i, f in enumerate(facs):
@@ -125,12 +140,13 @@ def main():
         assert (sfc["x"], sfc["y"]) == (fx, fy), "facility position mismatch host/client"
 
         geo.skip_ingame_time(host, client, minutes=60 * 24 * 4, speed_idx=5, real_timeout=150)
+        geo.slow_clock(host, client)  # no day passes between the two reads
         hf = _facility(host, fx, fy)
         cf = _facility(client, fx, fy)
         assert hf["buildTime"] < BIG, f"host facility did not build: {hf['buildTime']}"
-        assert cf["buildTime"] == BIG, \
-            f"replica facility ticked locally: {cf['buildTime']} (should stay {BIG})"
-        print(f"PASS AC2 freeze: host facility {hf['buildTime']} < {BIG}, replica frozen at {cf['buildTime']}")
+        assert cf["buildTime"] == hf["buildTime"], \
+            f"replica shows {cf['buildTime']} days left, the host {hf['buildTime']}"
+        print(f"PASS AC2 days: host facility {hf['buildTime']} < {BIG}, replica {cf['buildTime']}")
 
         # finish it on the HOST only -> fac_done -> the replica facility goes to 0.
         host.ok({"cmd": "set_facility_build_time", "baseId": 0, "index": idx, "time": 1})
@@ -151,11 +167,12 @@ def main():
         assert fcr.get("ok"), f"fly_craft failed: {fcr}"
         cid = fcr["craftId"]
         blon, blat = fcr["baseLon"], fcr["baseLat"]
+        launch = {"clock": _geo(host).get("time"), "hostCraft": _craft_pos(host, cid), "clientCraft": _craft_pos(client, cid)}
 
-        geo.skip_realtime(host, client, 6, speed_idx=1)
+        launch["closed"] = geo.skip_realtime(host, client, 6, speed_idx=1)["dismissed"]
         p1 = _craft_pos(client, cid)
-        assert p1 is not None, "replica lost the craft"
-        assert p1[2] == "STR_OUT", f"replica craft not airborne: {p1[2]}"
+        assert p1 is not None, f"replica lost the {_air_picture(host, client, cid, launch)}"
+        assert p1[2] == "STR_OUT", f"replica craft not airborne: {p1[2]}; {_air_picture(host, client, cid, launch)}"
         left_base = abs(p1[0] - blon) > 1e-6 or abs(p1[1] - blat) > 1e-6
         assert left_base, f"replica craft did not leave base: {p1} base=({blon},{blat})"
 

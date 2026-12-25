@@ -395,12 +395,10 @@ def main():
 
         # Dismiss PauseState (its own `_btnCancel` is bound to the SAME key,
         # PauseState.cpp:112/119 - unaffected by this file's freeze, which only
-        # ever hooks BattlescapeState::handle). A short settle first: pressing a
-        # second key immediately after the state that just opened has not yet
-        # had a pump cycle to process its OWN init is unreliable in this
-        # harness (measured - every other UI-transition site in this directory
-        # sleeps for the same reason, e.g. repro_atom_turn.py's tile_click).
-        time.sleep(0.3)
+        # ever hooks BattlescapeState::handle). The menu's window takes no key
+        # while it is still opening: wait until its buttons show.
+        assert session.wait_widget_ready(host, "ABANDON GAME") is not None, (
+            f"the pause menu never finished opening: {host.cmd({'cmd': 'list_widgets'})}")
         host.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_ESCAPE})
         time.sleep(0.3)
         host.wait_for("host back on BattlescapeState after PauseState",

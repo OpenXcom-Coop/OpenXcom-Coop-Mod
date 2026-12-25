@@ -154,15 +154,16 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
 	// lives in src/CoopMod (BattleAuthority.h). Presence-gated, so an SP load and
 	// any save written before the key existed read nothing and change nothing
 	// (no key = parallel).
-	coopLoadTurnMode(reader);
+	coopLoadTurnMode(reader, this);
 	// the mission deployment
 	// label and the traditional-mode baton holder, same thin guarded shape
 	// and presence-gating as coopLoadTurnMode above; all logic lives in
 	// src/CoopMod (BattleAuthority.h). An SP load and any save written
 	// before this reads nothing and changes nothing.
-	coopLoadDeployment(reader);
-	coopLoadActiveSeat(reader);
-	coopLoadHotseat(reader); // coop: a hotseat battle resumes as hotseat; absent in every other save
+	coopLoadDeployment(reader, this);
+	coopLoadActiveSeat(reader, this);
+	coopLoadHotseat(reader, savedGame->getHotseatSaved()); // coop: a hotseat battle resumes as hotseat; absent in every other save
+	coopLoadHostileReveal(reader, this); // coop: the aliens' explored map in a PvP battle; absent in every other save
 	reader.tryRead("battleOwnerPlayerName", _battleOwnerPlayerName);
 	reader.tryRead("factionScoreOwnerPlayerName", _factionScoreOwnerPlayerName);
 	if (reader["startingConditionType"])
@@ -573,6 +574,7 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
 	coopSaveDeployment(writer);
 	coopSaveActiveSeat(writer);
 	coopSaveHotseat(writer); // coop: nothing outside a hotseat battle (an SP save stays byte-identical)
+	coopSaveHostileReveal(writer); // coop: nothing outside a PvP battle
 	// coop: the host's true _itemId,
 	// so the loading machine ADOPTS it instead of re-deriving max(id)+1 - see
 	// the matching ADOPT call in load() below and BattleAuthority.h. Self-
@@ -1710,6 +1712,9 @@ void SavedBattleGame::endTurn()
 		prepareNewTurn();
 		_turn++;
 		_side = FACTION_PLAYER;
+		// coop: the player to move was kept for the turn before (a loaded battle, or one whose session ended, that the host
+		// plays on alone). When it is hosted now, the new turn starts with its first player.
+		coopResume.activeSeat = -1;
 		// The THIRD of the three selection paths that get the seat filter. This
 		// restore writes _selectedUnit DIRECTLY, bypassing
 		// selectPlayerUnit()'s seat filter entirely, so a seat whose last

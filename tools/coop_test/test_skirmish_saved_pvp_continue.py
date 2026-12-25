@@ -7,7 +7,9 @@ over with END TURN. The test checks existing behaviour; it needs no product chan
 Each row is a seed pair (dirs saved_pvp_<row>_seed_host / _client): the host's set_seed SEED_ROSTER; the PvP lobby
 (host_aliens: the HOST on the Alien team, gamemode 3; partner_aliens: the partner, gamemode 2); the PvP battle entry
 (PSR.drive_to_gm2_battlescape: STR_SMALL_SCOUT, map seed 1); pin_ai_neutral; the host idle. Precondition: both in battle
-in the row's mode, side 0 turn 1, every bucket EQUAL, a live soldier and a live alien, equal map fingerprints. The
+in the row's mode, side 0 turn 1, every bucket EQUAL, a live soldier and a live alien, equal map fingerprints. One
+round is played (explore): X-COM ends its turn, the alien player turns one alien right round and ends its turn, so the
+aliens have explored ground that no alien sees any more; the save is made in X-COM's turn 2. The
 record P (per unit id: coop, faction, isOut, x, y, z); the host saves (the battle block carries coopTurnMode and
 coopItemIdCtr, as every save from this version does). Then a resume pair (dirs saved_pvp_<row>_res_host / _client): a
 fresh host with the save (default options) loads it from the menu; open_pause_coop (HostMenu,
@@ -19,6 +21,9 @@ read SETTLE_S later:
   <row>-seats   per unit host == partner == P; live aliens (faction 1) and X-COM (faction 0) on the mode's seats
                 (host_aliens: aliens seat 0, X-COM seat 1; partner_aliens: X-COM seat 0, aliens seat 1), civilians -1
   <row>-side    (side, turn) == the seed's on both
+  <row>-explored  the aliens' explored map holds as many tiles on both machines as when the battle was saved (#358)
+partner_aliens saves the loaded battle again before anyone joins and goes on from that second file: without the co-op data
+of the first one its mode, side and explored cells fail.
   <row>-turn    the side to move (host_aliens: the partner; partner_aliens: the host) presses END TURN: side 1 of the
                 saved turn on both; since the press one side_transition and one side_begin on the host, the partner's
                 seqs equal; both in battle
@@ -47,20 +52,21 @@ from repro_atom_side_begin import drive_side_change  # noqa: E402
 from test_host_combat import evs_since  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 from test_pvp_gm3 import (Miss, stack, top, log_count, bview, hash_now, capture, guarded, common,  # noqa: E402
-                             verdict, shut)
+                             reactions_zero, verdict, shut)
 
-KEY = "49253"
+KEY, SAVE_AGAIN = "49253", "saved_pvp_again.sav"
 SEED_ROSTER = 1                   # set_seed on the host before its lobby, as test_pvp_gm3 does
 LOAD_S, CLIENT_S = 120, 120       # the menu load / the partner in battle after CONTINUE BATTLE (0.1 s / 0.95 s)
 STEP_S, SETTLE_S = 30, 2          # each test command / side change (<= 3.7 s); the read delay after arrival
 N_OFFER = "[coop] CONTINUE BATTLE offers the loaded Custom Battle"
 FACTION_PLAYER, FACTION_HOSTILE, FACTION_NEUTRAL = 0, 1, 2
+SIDE_XCOM = 0
 SIDE_ALIENS = 1                   # the side END TURN hands to (side 0 = X-COM moves first in both modes)
 KINDS = ("side_transition", "side_begin")
 # row: (the lobby's alien_player, gamemode, END TURN presser, save file, the aliens' seat, X-COM's seat)
 ROWS = {"host_aliens": ("host", 3, "client", "saved_pvp_gm3.sav", 0, 1),
         "partner_aliens": ("client", 2, "host", "saved_pvp_gm2.sav", 1, 0)}
-CELLS = ("arrive", "mode", "seats", "side", "turn", "common")
+CELLS = ("arrive", "mode", "seats", "side", "explored", "turn", "common")
 
 
 def ptable(gc):
@@ -89,6 +95,41 @@ def saved_keys(path):
         lines = [ln.strip() for ln in f]
     return {k: [ln.split(":", 1)[1].strip() for ln in lines if ln.startswith(k + ":")]
             for k in ("coopTurnMode", "coopItemIdCtr", "coop_gamemode")}
+
+
+def alien_map(gc):
+    """How much the aliens have explored on this machine: [floors, west walls, north walls]."""
+    h = gc.ok({"cmd": "reveal_state"})["hostile"]
+    return [h["floor"], h["westwall"], h["northwall"]]
+
+
+def explore(row, host, client, uid):
+    """One round: X-COM's END TURN, alien `uid` turned right round by its player, the alien player's END TURN. Returns
+    the aliens' explored map before the turn-round and after the round."""
+    xcom, aliens = (client, host) if ROWS[row][2] == "client" else (host, client)
+    reactions_zero(host, client)
+    xcom.ok({"cmd": "battle_action", "action": "end_turn_button"})
+    drive_side_change(host, client, SIDE_ALIENS, timeout=STEP_S)
+    session.wait_host_idle(host, client, timeout=STEP_S)
+    before = alien_map(host)
+
+    def facing(gc):
+        return next(u["direction"] for u in battle_state(gc)["units"] if u["id"] == uid)
+    start = facing(host)
+    for step in range(1, 5):
+        want = (start + step) % 8
+        if aliens is host:
+            host.ok({"cmd": "battle_action", "action": "select", "unit": uid})
+            host.ok({"cmd": "battle_action", "action": "turn", "unit": uid})
+        else:
+            client.ok({"cmd": "battle_intent", "kind": "turn", "actor": uid, "toDir": want})
+        if not wait_until(lambda: [facing(g) for g in (host, client)] == [want, want], STEP_S, 0.1)[0]:
+            raise RuntimeError(f"alien {uid} did not turn to {want}: {[facing(g) for g in (host, client)]}")
+        session.wait_host_idle(host, client, timeout=STEP_S)
+    aliens.ok({"cmd": "battle_action", "action": "end_turn_button"})
+    drive_side_change(host, client, SIDE_XCOM, timeout=STEP_S)
+    session.wait_host_idle(host, client, timeout=STEP_S)
+    return before, alien_map(host)
 
 
 def missed(row, err, machines):
@@ -126,6 +167,11 @@ def seed_pair(row, ev):
                 and s["fp"][0] == s["fp"][1]):
             missed(row, f"seed precondition: {s} (want both in battle, gamemode {gm} on both, side 0 turn 1, every bucket "
                         f"EQUAL, P equal on both, a live soldier and a live alien, equal map fingerprints)", m)
+        s["explored0"], s["explored"] = guarded(row, lambda: explore(row, host, client, min(live[FACTION_HOSTILE])), m)
+        s.update(guarded(row, lambda: {"P": ptable(host), "sideTurn": [side_turn(g) for g in m]}, m))
+        if s["sideTurn"] != [[0, 2], [0, 2]] or s["explored"][0] < s["explored0"][0] + 50 or s["P"] != ptable(client):
+            missed(row, f"the round before the save: (side, turn) {s['sideTurn']} (want (0, 2) on both), the aliens' "
+                        f"explored map {s['explored0']} -> {s['explored']} (want 50 floors more)", m)
         guarded(row, lambda: host.ok({"cmd": "save_game", "file": save}), m)
         path = os.path.join(host.user_dir, "xcom1", save)
         ok, s["saveS"] = wait_until(lambda: os.path.exists(path), 10, 0.2)
@@ -145,6 +191,12 @@ def resume_boot(row, host, client, r):
     guarded(row, lambda: (host.spawn(), host.connect(), client.spawn(), client.connect()), m)
     guarded(row, lambda: host.ok({"cmd": "load_save_menu", "file": save}), m)
     ok, r["loadS"] = wait_until(lambda: battle_state(host).get("inBattle") and top(host) == "BattlescapeState", LOAD_S, 0.25)
+    if ok and row == "partner_aliens":
+        guarded(row, lambda: (host.ok({"cmd": "save_game", "file": SAVE_AGAIN}),
+                              host.ok({"cmd": "load_save_menu", "file": SAVE_AGAIN})), m)
+        ok, r["loadAgainS"] = wait_until(lambda: battle_state(host).get("inBattle") and top(host) == "BattlescapeState",
+                                         LOAD_S, 0.25)
+        r["savedAgain"] = saved_keys(os.path.join(host.user_dir, "xcom1", SAVE_AGAIN))
     r["locked"] = guarded(row, lambda: coop(host, "sessionLocked"), m)
     if not ok or r["locked"]:
         missed(row, f"the loaded battle on top {ok} in {r['loadS']} s (bound {LOAD_S}); sessionLocked {r['locked']} "
@@ -231,6 +283,14 @@ def resume_row(row, save, seed, crash0, ev):
         st = [side_turn(g) for g in m]
         return st == seed["sideTurn"], f"(side, turn) host/partner {st} (want the seed's {seed['sideTurn']})"
 
+    def explored():
+        want = seed["explored"]
+        wait_until(lambda: alien_map(host) == alien_map(client), STEP_S, 0.2)   # the partner's copy follows the host's
+        got = [alien_map(g) for g in m]
+        r["explored"] = {"got": got, "before turning round": seed["explored0"]}
+        return got == [want, want], (f"the aliens' explored floors, west and north walls host/partner {got} (want the "
+                                     f"{want} of the save on both)")
+
     def turn():
         r["hashBefore"] = hash_now(host, client)   # the common cell's hash, right before the press
         seq0 = event_state(host).get("lastSeqEmitted") or 0
@@ -253,7 +313,7 @@ def resume_row(row, save, seed, crash0, ev):
                 f"host/partner {st} (want {want} on both); inBattle {ib} (want True on both); since seq {seq0} host "
                 f"{hk} (want one each), partner {ck} (want the same)")
 
-    steps = {"arrive": arrive, "mode": mode, "seats": seats, "side": side, "turn": turn,
+    steps = {"arrive": arrive, "mode": mode, "seats": seats, "side": side, "explored": explored, "turn": turn,
              "common": lambda: common(host, client, crash0, r.get("hashBefore"))}
     try:
         try:

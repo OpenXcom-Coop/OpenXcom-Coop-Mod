@@ -22,6 +22,10 @@ row's cells are "not reached (motion)".
   client_ok        the client's real OK (inventory_click ok); W_PTR: ok_sends_pointer_off (the host's peer = the client's
                    explicit `on false`, a new receive), pointer_hidden_after_ok (guard: the host's drawn.ptr false); then
                    the client's soldiers_ok
+  bad_type         the client, back on the geoscape, sends one `base_equip_ptr` message per entry of BAD_FIELDS
+                   (send_peer_message), each right but for one field of a wrong type, and rests LINGER_S after each:
+                   every one is dropped (the host's dropped count rises by one), the host keeps no part of it, and no
+                   frame of the host's co-op work fails on it (each failed frame writes a crash file)
   other_pile       the client opens SKY's Equipment inventory (test_shared_base_equip's open_craft_screen),
                    move(client, PT1); watch the host for W_PTR: peer_key_is_client_key (the host's peer.key = the client's
                    localKey, which differs from the host's), host_draws_nothing (guard: the host draws nothing
@@ -64,11 +68,19 @@ CELLS = {
     "host_pointer": ["host_pointer_drawn", "host_pointer_pos", "host_pointer_name"],
     "resting_pointer": ["keepalive_while_resting"],
     "client_ok": ["ok_sends_pointer_off", "pointer_hidden_after_ok"],
+    "bad_type": ["bad_messages_dropped", "bad_messages_not_kept", "frames_do_not_fail"],
     "other_pile": ["peer_key_is_client_key", "host_draws_nothing", "client_draws_nothing"],
     "geoscape_quiet": ["nothing_sent_on_geoscape"],
     "crash_check": ["no_new_crash_file"],
 }
-ORDER = ["client_pointer", "host_pointer", "resting_pointer", "client_ok", "other_pile", "geoscape_quiet", "crash_check"]
+ORDER = ["client_pointer", "host_pointer", "resting_pointer", "client_ok", "bad_type", "other_pile", "geoscape_quiet",
+         "crash_check"]
+HELD = {"type": "STR_RIFLE", "from": "soldier", "soldier": 1, "slot": "STR_RIGHT_HAND", "x": 0, "y": 0}  # what a held item sends
+BAD_FIELDS = [("key", []), ("held", ["STR_RIFLE"])] + [
+    ("held", dict(HELD, **{field: wrong})) for field, wrong in (("type", []), ("from", {}), ("soldier", "one"), ("slot", []),
+                                                               ("x", "left"), ("y", []))] + [
+    ("x", "left"), ("on", {})]
+LINGER_S = 0.3                    # some frames with the message kept, if it is kept
 EV = {}  # every row's EVIDENCE, by row id, plus the spine (kept for a caller of main)
 
 
@@ -312,6 +324,35 @@ def row_client_ok(x, r):
     r.ev["client at geoscape"] = poll(lambda: top(c) == GEO, SCREEN_S)
 
 
+def row_bad_type(x, r):
+    h, c = x.host, x.client
+    if top(h) != INV or top(c) != GEO:
+        r.why = f"precondition: the host's inventory open, the client on the geoscape ({stack(h)} / {stack(c)})"
+        return
+    good = {"state": "base_equip_ptr", "key": bp(h).get("localKey"), "seat": x.seats["client"], "on": True,
+            "x": PT1[0], "y": PT1[1]}
+    q(c, {"cmd": "send_peer_message", "message": dict(good, held=HELD)})
+    ok, _ = poll(lambda: (bp(h).get("peer") or {}).get("held") == HELD, W_PTR)
+    if not ok:
+        r.why = f"precondition: a right message is kept ({bp(h).get('peer')})"
+        return
+    seen = r.ev["messages"] = []
+    for field, wrong in BAD_FIELDS:
+        b0, files = bp(h), session._crash_log_snapshot()
+        q(c, {"cmd": "send_peer_message", "message": dict(good, **{field: wrong})})
+        poll(lambda: num(bp(h), "dropped") > num(b0, "dropped"), 1.0)
+        time.sleep(LINGER_S)
+        b1 = bp(h)
+        seen.append({"field": field, "wrong": wrong, "dropped": num(b1, "dropped") - num(b0, "dropped"),
+                     "kept": b1.get("peer") != b0.get("peer"), "failedFrames": len(session._crash_log_snapshot() - files)})
+        q(c, {"cmd": "send_peer_message", "message": dict(good, held=HELD)})
+        poll(lambda: (bp(h).get("peer") or {}).get("held") == HELD, W_PTR)
+    r.cell("bad_messages_dropped", all(m["dropped"] == 1 for m in seen), [m for m in seen if m["dropped"] != 1])
+    r.cell("bad_messages_not_kept", not any(m["kept"] for m in seen), [m for m in seen if m["kept"]])
+    r.cell("frames_do_not_fail", not any(m["failedFrames"] for m in seen), [m for m in seen if m["failedFrames"]])
+    q(c, {"cmd": "send_peer_message", "message": dict(good, on=False)})
+
+
 def row_other_pile(x, r):
     h, c = x.host, x.client
     to_geo(c, r.ev.setdefault("cleanup before", []))
@@ -374,7 +415,7 @@ def row_crash_check(x, r):
 
 
 FNS = {"client_pointer": row_client_pointer, "host_pointer": row_host_pointer, "resting_pointer": row_resting_pointer,
-       "client_ok": row_client_ok, "other_pile": row_other_pile, "geoscape_quiet": row_geoscape_quiet,
+       "client_ok": row_client_ok, "bad_type": row_bad_type, "other_pile": row_other_pile, "geoscape_quiet": row_geoscape_quiet,
        "crash_check": row_crash_check}
 
 

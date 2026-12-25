@@ -41,7 +41,9 @@ private:
 	Text *_txtTitle, *_txtName, *_txtRank, *_txtDate, *_txtRecruited, *_txtLost;
 	TextList *_lstSoldiers;
 	std::vector<int> _indices;
+	std::vector<int> _coopDead; // coop: the numbers of the dead that the screen shows
 	void fillMemorialList();
+	void showTotals();
 public:
 	/// Creates the Soldiers state.
 	SoldierMemorialState();
@@ -49,6 +51,8 @@ public:
 	~SoldierMemorialState();
 	/// Initializes the state.
 	void init() override;
+	/// Follows a list of the dead that changes while the screen is open.
+	void think() override;
 	/// Handler for clicking the OK button.
 	void btnOkClick(Action *action);
 	/// Handlers for Quick Search.

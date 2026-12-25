@@ -43,8 +43,9 @@ class SoldierDiaryPerformanceState : public State
 {
 private:
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
-	size_t _soldierId;
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopSoldierGone(_base, _coopSoldier, _soldierId); } // coop
+	mutable size_t _soldierId; // coop: follows the soldier when an earlier one leaves the base
+	int _coopSoldier = -1; // coop: the number of the soldier shown
 	SoldierDiaryOverviewState *_soldierDiaryOverviewState;
 	Soldier *_soldier;
 	std::vector<Soldier*> *_list;

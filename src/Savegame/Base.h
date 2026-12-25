@@ -348,6 +348,8 @@ public:
 	std::vector<Vehicle*> *getVehicles();
 	/// Gets the list of recently destroyed base facilities.
 	std::map<const RuleBaseFacility*, int> *getDestroyedFacilitiesCache() { return &_destroyedFacilitiesCache; }
+	/// Gives each finished hangar its craft, as the base view does when it is drawn.
+	void assignCraftsToHangars();
 	/// Damage and/or destroy facilities after a missile impact.
 	void damageFacilities(Ufo *ufo);
 	/// Damage a given facility.

@@ -147,7 +147,8 @@ def abort_battle(host, client, shared):
         if "CoopState" in t:
             host.cmd({"cmd": "coop_dialog_back"})
         elif "GeoscapeState" not in t:
-            host.cmd({"cmd": "dismiss_popup"})
+            # The prompt can appear between the two looks above: keep it.
+            host.cmd({"cmd": "dismiss_popup", "keep": ["ConfirmLandingState"]})
         host.cmd({"cmd": "geo_set_speed", "idx": 2})
         return None
 

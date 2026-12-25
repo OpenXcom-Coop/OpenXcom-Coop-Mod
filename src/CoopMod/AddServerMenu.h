@@ -103,7 +103,6 @@ class AddServerMenu : public State
 	std::vector<size_t> _filtered;
 	static const int TFTD_DEPLOYMENTS = 22;
 	bool isUDP = false;
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
   public:
 	/// Creates the New Battle state.
 	AddServerMenu();

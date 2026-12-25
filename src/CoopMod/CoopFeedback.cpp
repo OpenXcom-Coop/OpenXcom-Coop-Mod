@@ -61,6 +61,7 @@ namespace
 const int DRAFT_VERSION = 1;
 /// A changed text is written to disk this long after the first unsaved change.
 const Uint32 DRAFT_SAVE_MS = 1000;
+const Uint32 DRAFT_RETRY_MS = 5000; ///< the wait after a write that failed
 
 struct KindState
 {
@@ -69,6 +70,8 @@ struct KindState
 	Draft draft;
 	bool dirty = false;       ///< the texts changed since the last write
 	Uint32 dirtySince = 0;
+	bool writeFailed = false; ///< the last write of the draft failed
+	Uint32 failedAt = 0;      ///< when
 	bool sending = false;
 	Status status = Status::Idle;
 	Reason reason = Reason::None;
@@ -263,6 +266,8 @@ bool writeDraft(KindState &ks, Kind kind)
 		ks.dirty = false;
 		return true;
 	}
+	ks.writeFailed = true; // until it is written
+	ks.failedAt = SDL_GetTicks();
 	if (!ensureFolder(ks.dir))
 		return false;
 	Json::Value root(Json::objectValue);
@@ -285,6 +290,7 @@ bool writeDraft(KindState &ks, Kind kind)
 		Log(LOG_ERROR) << "[coop-feedback] cannot write the " << kindName(kind) << " draft " << path;
 		return false;
 	}
+	ks.writeFailed = false;
 	ks.dirty = false;
 	return true;
 }
@@ -665,6 +671,8 @@ SendResult send(Game *game, Kind kind)
 
 void think(Game *game)
 {
+	if (CoopReport::dataLoads(game))
+		return; // finished sends and the form's return wait for the main menu
 	std::deque<Finished> done;
 	{
 		std::lock_guard<std::mutex> lock(doneMutex());
@@ -708,7 +716,8 @@ void think(Game *game)
 	for (Kind kind : {Kind::Bug, Kind::Feature})
 	{
 		KindState &ks = kindState(kind);
-		if (ks.loaded && ks.dirty && !ks.sending && SDL_GetTicks() - ks.dirtySince >= DRAFT_SAVE_MS)
+		if (ks.loaded && ks.dirty && !ks.sending && SDL_GetTicks() - ks.dirtySince >= DRAFT_SAVE_MS
+			&& (!ks.writeFailed || SDL_GetTicks() - ks.failedAt >= DRAFT_RETRY_MS))
 			writeDraft(ks, kind);
 	}
 	// screenshot mode ended by the key: the form opens again over the screen the player is on
@@ -862,7 +871,7 @@ bool takeShotTooLarge(Kind kind)
 	return true;
 }
 
-bool handleShotKey(const SDL_Event &ev)
+bool handleShotKey(Game *game, const SDL_Event &ev)
 {
 	if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP)
 		return false;
@@ -874,7 +883,8 @@ bool handleShotKey(const SDL_Event &ev)
 			g_mode.latch = SDLK_UNKNOWN;
 		return true;
 	}
-	if (!g_mode.active || ev.type != SDL_KEYDOWN || sym == SDLK_UNKNOWN || sym != Options::keyScreenshot)
+	if (!g_mode.active || ev.type != SDL_KEYDOWN || sym == SDLK_UNKNOWN || sym != Options::keyScreenshot
+		|| CoopReport::dataLoads(game))
 		return false;
 	g_mode.latch = sym;
 	if (ev.key.keysym.mod & KMOD_SHIFT)
@@ -894,7 +904,7 @@ bool handleShotKey(const SDL_Event &ev)
 
 void captureShot(Game *game, SDL_Surface *frame)
 {
-	if (!g_mode.active || !g_mode.capturePending || !game || !frame)
+	if (!g_mode.active || !g_mode.capturePending || !game || !frame || CoopReport::dataLoads(game))
 		return;
 	const auto t0 = std::chrono::steady_clock::now();
 	const Kind kind = g_mode.kind;
@@ -942,6 +952,11 @@ void drawShotMode(Game *game, SDL_Surface *frame)
 {
 	if (!g_mode.active || !game || !frame || frame->w < 8 || frame->h < 8)
 		return;
+	if (CoopReport::dataLoads(game))
+	{
+		clearShotLines(); // laid out again with the new fonts and language
+		return;
+	}
 	const int bytes = frame->format->BytesPerPixel;
 	if (bytes != 1 && bytes != 4)
 		return;

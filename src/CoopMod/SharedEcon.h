@@ -360,6 +360,12 @@ void hostResearchFx(Game* game, int baseId, const Json::Value& mark);
 /// the side effects on its own state.
 void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>& topics,
                              Base* base);
+/// HOST, right before the day's check for projects that a finished topic ruled out - every base's running projects;
+/// Json::nullValue unless this machine is a single-world host.
+Json::Value projectsMark(Game* game);
+/// HOST, right after that check - sends the projects it removed, with the item refunds, as research_effects; no-op on a
+/// null mark or when none was removed.
+void hostProjectsRemoved(Game* game, const Json::Value& mark);
 
 /// Host, every geoscape heartbeat: when the pending geoscape events (name, owner,
 /// shared flag) or the custom counters changed since the last call, sends the
@@ -367,6 +373,18 @@ void hostResearchSideEffects(Game* game, const std::vector<const RuleResearch*>&
 /// it. This one hook covers every writer: event scripts at the month roll, an
 /// event that fired, research side effects, mission-site and battle counters.
 void hostWorldExtras(Game* game);
+
+/// Host, at the end of every geoscape pass and before its month ends: when score points of the running month changed since the last call (the
+/// research score, a region's or country's X-COM or alien activity, a Separate player's faction score), sends their new
+/// values as month_scores. The replica takes them over. This one hook covers every writer: UFOs, mission sites, alien
+/// bases, shot down and lost craft, events, productions and research.
+void hostMonthScores(Game* game);
+/// Replica, after it rolled its own month: the month_scores that came while the host's month end waited for that roll.
+void applyHeldMonthScores(Game* game);
+/// Either machine, when its player closed a monthly report and the month's medals are given. A UFO that the host's craft
+/// shoots down after the host closed its report belongs to the next month's medals. A replica whose report was still
+/// open kept that count back (soldier_fx) and takes it over now.
+void monthReportClosed(Game* game);
 
 /// What an event's eventLogic changed at its owner's bases, captured on a
 /// Separate host so the replica can apply the same result (separate_geoscape_event
@@ -392,7 +410,7 @@ void hostFacilityDone(Game* game, int baseId, int x, int y,
                       const std::string& facilityType);
 
 /// HOST, right before one production's hourly step - the base's stores, transfer count, crafts, engineers,
-/// id counters, research score and funds; Json::nullValue unless this machine is the SHARED host.
+/// id counters, research score and funds; Json::nullValue unless this machine is a single-world host.
 Json::Value productionFxMark(Game* game, Base* base);
 /// HOST, right after that step - sends prod_fx with everything the step changed at the base (new transfers
 /// and crafts as their own YAML); no-op on a null mark or when nothing changed.
@@ -402,21 +420,9 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 Json::Value upkeepMark(Game* game);
 /// HOST, right after that upkeep - sends base_upkeep per base with the store change it made; no-op on a null mark.
 void hostUpkeep(Game* game, const Json::Value& mark);
-/// Manufacture units finished on the host (time1Hour): replica materializes the
-/// @a units this step made (items/crafts, stored, docked or shipped as the host
-/// did). When @a batchDone it also removes the Production (freeing engineers)
-/// and mirrors the completion popup. craftIds are the ids the host gave the
-/// crafts this step built, so the replica builds the same crafts; soldiers are
-/// the soldiers it spawned (spawnedPersonType), sent whole so the replica holds
-/// the host's soldiers. madeItems are the items this step of a manufacture with random
-/// outputs made (Production::getCoopMadeItems). In SHARED every unit already arrived by prod_fx: the replica
-/// only removes the Production and mirrors the popup.
-void hostProductionDone(Game* game, int baseId, const std::string& manufacture,
-                        int units, int progress, bool sell,
-                        const std::vector<int>& craftIds = std::vector<int>(),
-                        bool batchDone = true,
-                        const std::vector<Soldier*>& soldiers = std::vector<Soldier*>(),
-                        const std::vector<std::pair<std::string, int> >& madeItems = std::vector<std::pair<std::string, int> >());
+/// A production ended on the host (time1Hour): the replica removes it, which frees its engineers, and mirrors the
+/// completion popup. Its units already arrived by prod_fx.
+void hostProductionDone(Game* game, int baseId, const std::string& manufacture, int progress);
 
 /// One transfer the host delivered, as the replica matches it: kind, rule, quantity
 /// and, for a soldier or a craft, its id.
@@ -445,7 +451,8 @@ void hostTransferArrived(Game* game, int baseId, const Json::Value& arrived);
 void hostSoldierStepBegin(Game* game, bool keepArmed);
 /// End-of-day changes on the host (time1Day): day_tick carries every soldier
 /// whose step state changed since hostSoldierStepBegin (the replica adopts it
-/// exactly) plus the production and research progress.
+/// exactly) plus the production and research progress and the days left of
+/// facilities under construction.
 void hostDayTick(Game* game);
 /// HOST, right before the month's psi training or a dogfight's pilot award - every soldier's training/recovery
 /// record keyed by id; Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
@@ -623,6 +630,21 @@ void submitSoldierNationality(Game* game, Base* base, Soldier* soldier);
 /// SoldierVoiceState's local write; submits the soldier's current voice set as an absolute end-state,
 /// last-write-wins (soldier_voice).
 void submitSoldierVoice(Game* game, Soldier* soldier);
+/// As submitSoldierVoice, for the look SoldierAvatarState's OK keeps (soldier_look).
+void submitSoldierLook(Game* game, Soldier* soldier);
+
+/// The name field of the BASES screen and of BASE INFORMATION: names @a base here at once and for the partner. SHARED and
+/// SEPARATE: the order base_rename, last-write-wins. Any other co-op game: the changeBaseName message. The partner's base
+/// keeps its name.
+void renameBase(Game* game, Base* base, const std::string& name);
+
+/// SHARED, and SEPARATE (this player's own craft) - no-op otherwise; called AFTER CraftInfoState's local write; submits the
+/// craft's name (craft_rename) or skin (craft_skin) as an absolute end-state, last-write-wins.
+void submitCraftName(Game* game, Craft* craft);
+void submitCraftSkin(Game* game, Craft* craft);
+/// SHARED and SEPARATE - no-op otherwise and for the alien player of a PvP campaign; called AFTER TargetInfoState's local
+/// write; submits the name of a mission site, an alien base or a waypoint (target_rename), last-write-wins.
+void submitTargetName(Game* game, Target* target);
 
 /// SHARED and a real base only - no-op otherwise; called AFTER vanilla's local write
 /// (AllocatePsiTrainingState); submits the soldier's psi training as an absolute end-state. The host
@@ -663,6 +685,10 @@ std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::strin
 /// matching render-only DogfightState windows. No-op on the host. (df_open rides
 /// the shared_apply lane via registerCmd and needs no public entry point.)
 void applyDogfightState(Game* game, const Json::Value& obj);
+/// Replica: this globe is new and shows no dogfight yet - ask the host for the set of live
+/// ones ("df_request", a raw top-level message). Host: answer with df_open.
+void requestDogfightSet(Game* game);
+void resendDogfightSet(Game* game);
 
 // ---- The landing broker -------------------------------------------
 // The host runs the only geoscape simulation, so ConfirmLandingState pops on the
@@ -685,6 +711,9 @@ std::vector<Soldier*> visibleSoldiers(Game* game, Base* base);
 /// True if this machine's player owns @a soldier (co-op campaign owner==localSeat;
 /// solo always true).
 bool ownsSoldier(Game* game, const Soldier* soldier);
+/// The place in @a list of the soldier after (@a forward) or before @a place that this machine's player owns; the list
+/// wraps around. Every soldier counts outside SHARED and SEPARATE.
+size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward);
 /// coop: the base-roster index of display row @a row of visibleSoldiers(@a game, @a base);
 /// @a row unchanged outside SHARED or when it is out of range.
 size_t visibleRowToRosterIndex(Game* game, Base* base, size_t row);
@@ -697,9 +726,9 @@ bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visi
 /// Sends this player's soldier order at @a base (their own soldiers, in the new
 /// order) to the host (soldier_order); the roster changes when it lands.
 void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order);
-/// Host: send @a msg as a CraftErrorState "alert" that only @a playerName's
-/// machine shows (a replica of another player ignores it).
-void hostPlayerNotice(Game* game, const std::string& playerName, const std::string& msg);
+/// Host: send @a text (a text node, see textKey) as a CraftErrorState "alert" that only
+/// @a playerName's machine shows, in its own language (a replica of another player ignores it).
+void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text);
 
 void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
 /// Playtest (Bug: waypoint arrival never reached clients): host broadcasts that a craft
@@ -716,11 +745,25 @@ void hostPatrolPrompt(Game* game, Craft* craft);
 /// Host-authoritative alien-base discovery (HOST -> all seats). Discovering a base is a
 /// shared-world mutation (setDiscovered), not just an alert, so only the host may roll for
 /// it; replicas apply the host's result and pop the same dialog.
+/// HOST of a SHARED or Separate campaign (else Json::nullValue), right before the daily or monthly step can remove, upgrade
+/// or change an alien base - every alien base with its deployment, race and start month.
+Json::Value alienBaseMark(Game* game);
+/// HOST, right after that step - sends alien_bases with the bases that changed since @a mark and those that are gone;
+/// no-op on a null mark.
+void hostAlienBasesChanged(Game* game, const Json::Value& mark);
+/// REPLICA, from GeoscapeState::think - removes the alien bases alien_bases reported gone, once no window can hold one.
+void flushGoneAlienBases(Game* game);
+/// HOST of a Separate campaign, after the arc scripts of a monthly pass - sends arc_research with the granted @a topics.
+/// @a base = the base they were filed for, @a owner = the player whose pass it was.
+void hostArcResearch(Game* game, Base* base, const std::string& owner, const std::vector<std::string>& topics);
+/// HOST, right before a missile-armed UFO damages @a base - what a destroyed facility can take along: crafts, stores,
+/// staff, projects, training and transfers. Json::nullValue unless this machine is the host of a SHARED or Separate campaign.
+Json::Value baseDamageMark(Game* game, Base* base);
 /// A missile-armed UFO bombarded @a base (facilities destroyed/replaced, base survives).
 /// Only the host reaches that code and the roll is RNG-driven, so it broadcasts the
-/// resulting facility layout as an absolute end-state for replicas to adopt, plus the
-/// "damaged but survived" dialog. No battle is involved in this path.
-void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo);
+/// resulting facility layout as an absolute end-state for replicas to adopt, what else changed since
+/// @a mark (null: only the layout), plus the "damaged but survived" dialog. No battle is involved in this path.
+void hostBaseDamaged(Game* game, Base* base, const Ufo* ufo, const Json::Value& mark);
 
 void hostAlienBaseFound(Game* game, AlienBase* alienBase);
 
@@ -769,6 +812,8 @@ void sendHeldXcomArticles(Game* game);
 /// REPLICA - shows the event windows that arrived while this machine was off the geoscape (or on its
 /// debriefing); called from GeoscapeState::init. No-op on the host and when nothing is queued.
 void flushEventWindows(Game* game, GeoscapeState* gs);
+/// REPLICA, read-only - how many craft_lost results wait for the geoscape (flushLostCrafts).
+int pendingLostCrafts();
 /// REPLICA, read-only - how many geo_event windows wait in the queue (geo_event_probe pendingWindows).
 int pendingEventWindows();
 /// drops every queued event window; called from the session teardown (CoopSession::resetSession), so
@@ -859,6 +904,7 @@ struct ResyncStats
 	bool pending;         // a resync is in flight, until adoption or timeout (replica)
 	bool gaveUp;          // throttled out: the "save and reload" popup was shown
 	int64_t lastGameMin;  // game-minute stamp of the last auto-resync, -1 = never
+	int heldResults;      // host results waiting for a streamed world's adoption (replica)
 };
 ResyncStats resyncStats();
 void resetResyncStats();
@@ -1026,7 +1072,8 @@ std::string writeDesyncText(const std::string& suffix, const std::string& text);
 /// A missing, corrupt, or stale marker (its files gone) is deleted and ignored. Never throws.
 void maybeReportPreviousCrash(Game* game);
 /// Re-reads + validates the marker at @a markerPath, zips the dump, the openxcom.log
-/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip,
+/// tail and a system-info json into <user folder>/crash-reports/crash-<ts>.zip (in a run that survived an error before
+/// the one that ended it, that error's dump and log too, as first-error.dmp and first-error-log.txt),
 /// deletes the marker, and raises the report. Returns false and KEEPS the marker on any failure.
 bool bundleCrashReportFromMarker(Game* game, const std::string& markerPath);
 /// Deletes the marker so this crash is never raised again.
@@ -1035,6 +1082,7 @@ void deleteCrashMarkerFile(const std::string& markerPath);
 /// crash_<ts>_<seq>.{dmp,log} to <exe>/crashlogs (issue #124 VEH, the robust
 /// catch-all crashDump misses). maybeReportPreviousCrash also scans that dir for
 /// an unseen entry (per-user crash-seen.json ledger dedups) and bundles it with this.
+/// The two pairs of a run with two errors go into one report, as above.
 bool bundleCrashReportFromCrashlog(Game* game, const std::string& dmpPath, const std::string& logPath);
 /// Records a crashlog's .dmp basename in the seen ledger.
 void markCrashlogSeenPath(const std::string& dmpPath);

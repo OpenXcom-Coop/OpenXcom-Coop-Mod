@@ -27,6 +27,13 @@ Covers:
   its save embeds no player world and names the host on every base. Solo and
   SHARED saves stay at schema 2 so the previous release can still open them.
   Every one of those saves loads back on this build with no upgrade dialog.
+- every soldier a player owns gets that player as its owner: the fallen ones and
+  the ones on their way to a base too, in a Separate and in a PvP campaign. A
+  fallen battle copy of the other player's soldier is never the host's
+- a PvP save made by the oldest format upgrades without the other player's file
+  (skip) when the host plays X-COM; the other player's name is still needed.
+  When the host plays the aliens the other player's world is the campaign, so
+  it stays required
 - a PvP save that embeds the other player's world (two worlds) is upgraded to
   one world at schema 4: the alien player's world is dropped.
 
@@ -214,6 +221,116 @@ def mode_rows():
     return fails
 
 
+def edit_docs(path, change):
+    """Rewrite the save at `path` after change(header, body)."""
+    header, body = two_docs(path)
+    change(header, body)
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump_all([header, body], f, sort_keys=False)
+
+
+def old_soldier(sid, name, **extra):
+    """A soldier as the oldest format writes it: no owner."""
+    s = {"type": "STR_SOLDIER", "id": sid, "name": name, "coopbase": -1, "coop": 0,
+         "coopcraft": -1, "coopcrafttype": "", "coopname": name, "ownerplayerid": 999}
+    s.update(extra)
+    return s
+
+
+def owners_of(body):
+    """{(place, name): [owner, ...]} of the soldiers on their way and the fallen ones."""
+    out = {}
+    for base in body["bases"]:
+        for t in base.get("transfers") or []:
+            if t.get("soldier"):
+                key = (base["name"], t["soldier"]["name"])
+                out.setdefault(key, []).append(t["soldier"].get("ownerplayerid"))
+    for s in body.get("deadSoldiers") or []:
+        out.setdefault(("memorial", s["name"]), []).append(s.get("ownerplayerid"))
+    return out
+
+
+def soldier_owner_rows(gc, xcom1, reset_fixtures, outp):
+    """Soldiers in transit and fallen soldiers of a schema-1 pair. Returns the failed row lines."""
+    fails = []
+
+    def check(row, got, want):
+        if got == want:
+            print(f"PASS soldier owners {row}: {got}")
+        else:
+            fails.append(f"soldier owners {row}: {got}, want {want}")
+            print("FAIL " + fails[-1])
+
+    def host_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "Hire")}]
+        # Zed and Yan are the other player's soldiers who fell in a battle the
+        # host's craft fought. Only Zed is in that player's own memorial.
+        body["deadSoldiers"] = [old_soldier(21, "Fallen"), old_soldier(22, "Zed", coop=1),
+                                old_soldier(23, "Yan", coop=1)]
+
+    def client_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "ClientHire")}]
+        body["deadSoldiers"] = [old_soldier(22, "Zed")]
+
+    reset_fixtures()
+    edit_docs(os.path.join(xcom1, "dual_host.sav"), host_world)
+    edit_docs(os.path.join(xcom1, "dual_client.sav"), client_world)
+    r = gc.ok({"cmd": "upgrade_run", "host": "dual_host.sav", "client": "dual_client.sav",
+               "clientName": "Carol", "hostName": "HostGuy"})
+    assert r["success"] is True, f"upgrade failed: {r}"
+    check("separate", owners_of(two_docs(outp("dual_host.sav"))[1]),
+          {("HostBase", "Hire"): [0], ("ClientBase", "ClientHire"): [1],
+           ("memorial", "Fallen"): [0], ("memorial", "Yan"): [1], ("memorial", "Zed"): [1]})
+
+    def pvp_world(_header, body):
+        body["bases"][0]["transfers"] = [{"hours": 10, "soldier": old_soldier(20, "Hire")}]
+        body["deadSoldiers"] = [old_soldier(21, "Fallen")]
+    reset_fixtures()
+    edit_docs(os.path.join(xcom1, "pvp_embed_host.sav"), pvp_world)
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_embed_host.sav"})
+    assert r["success"] is True, f"PvP upgrade failed: {r}"
+    check("pvp", owners_of(two_docs(outp("pvp_embed_host.sav"))[1]),
+          {("HostBase", "Hire"): [0], ("memorial", "Fallen"): [0]})
+    return fails
+
+
+def pvp_skip_rows(gc, xcom1, reset_fixtures, outp):
+    """A schema-1 PvP save upgraded without the other player's file. Returns the failed row lines."""
+    fails = []
+
+    def check(row, ok, detail):
+        print(("PASS " if ok else "FAIL ") + f"pvp skip {row}: {detail}")
+        if not ok:
+            fails.append(f"pvp skip {row}")
+
+    reset_fixtures()
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True,
+               "hostName": "HostGuy", "clientName": "Carol"})
+    check("runs", r["success"] is True, f"success {r['success']}, errors {r.get('errors')}")
+    if r["success"]:
+        header, body = two_docs(outp("pvp_dual_host.sav"))
+        check("roster", header.get("coopPlayers") == ["HostGuy", "Carol"], f"{header.get('coopPlayers')}")
+        owners = [(b["name"], b.get("ownerplayername")) for b in body["bases"]]
+        check("world", (header.get("saveSchema"), owners) == (MODE_SCHEMA["pvp"], [("HostBase", "HostGuy")]),
+              f"schema {header.get('saveSchema')}, bases {owners}")
+
+    reset_fixtures()
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True, "hostName": "HostGuy"})
+    check("needs the name", r["errors"] == ["STR_SAVE_UPGRADE_NEED_OTHER_NAME"], f"errors {r['errors']}")
+
+    # The host plays the aliens: the other player's world is the campaign.
+    reset_fixtures()
+
+    def alien_host(_header, body):
+        body["coop_gamemode"] = 3
+    edit_docs(os.path.join(xcom1, "pvp_dual_host.sav"), alien_host)
+    r = gc.ok({"cmd": "upgrade_run", "host": "pvp_dual_host.sav", "skip": True,
+               "hostName": "HostGuy", "clientName": "Carol"})
+    check("alien host refused", r["success"] is False and r["errors"] == ["STR_SAVE_UPGRADE_ERR_XCOM_WORLD_MISSING"],
+          f"success {r['success']}, errors {r['errors']}")
+    return fails
+
+
 def two_docs(path):
     with open(path, "r", encoding="utf-8") as f:
         docs = list(yaml.safe_load_all(f.read()))
@@ -349,7 +466,7 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host.sav", "client": "dual_client.sav",
                    "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, r
-        assert any("preserved" in w and "below 8" in w for w in r["warnings"]), r["warnings"]
+        assert "STR_SAVE_UPGRADE_WARN_BASES" in r["warnings"] and any("9 bases" in t for t in r["warningTexts"]), r
         _, over = two_docs(outp("dual_host.sav"))
         assert len(over["bases"]) == 9, "over-cap migration lost a base"
         assert "coopClientSaves" not in over
@@ -439,8 +556,8 @@ def main():
         assert "battleGame" in ub, "host battleGame (the single battle authority) must be kept"
         assert sum(1 for b in ub["bases"] if b["name"] == "ClientBase") == 1
         assert "coopClientSaves" not in ub
-        assert any("host battle kept" in l for l in r["report"]), r["report"]
-        assert any("client battle snapshot" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_BATTLE_KEPT" in r["report"], r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_BATTLE_COPY" in r["report"], r["report"]
         assert gc.ok({"cmd": "upgrade_detect", "file": upgname("dual_host_battle.sav")})["kind"] == "current"
         print("PASS mid-battle: host battle kept, client battle dropped, loads as current")
 
@@ -449,18 +566,17 @@ def main():
         reset_fixtures()
         r = gc.cmd({"cmd": "upgrade_run", "host": "dual_host.sav",
                     "client": "dual_client_mode2.sav", "clientName": "Carol"})
-        assert r["success"] is False and any("game mode" in e for e in r["errors"]), r
+        assert r["success"] is False and "STR_SAVE_UPGRADE_ERR_MODE" in r["errors"], r
         print("PASS negative: gamemode mismatch refused")
 
         reset_fixtures()
         r = gc.cmd({"cmd": "upgrade_run", "host": "dual_host.sav", "skip": True,
                     "hostName": "HostGuy"})
         assert r["success"] is False, "unified migration must refuse a lossy missing-client merge"
-        assert any("missing" in e.lower() for e in r.get("errors", [])), r
         # The refusal names the missing input and never offers a
         # client-less continue for a Separate campaign.
-        assert any("save file" in e.lower() for e in r.get("errors", [])), r
-        assert not any("restart fresh" in w for w in r.get("warnings", [])), r
+        assert r["errors"] == ["STR_SAVE_UPGRADE_ERR_OTHER_SAVE_MISSING"], r
+        assert "STR_SAVE_UPGRADE_WARN_NO_OTHER_WORLD" not in r["warnings"], r
         print("PASS skip-client: schema-3 unified migration refuses lossy merge")
 
         # ---- 5c. PvP saves never take the Separate merge --------------------
@@ -518,7 +634,7 @@ def main():
         assert cs["coopname"] == "Carol", "client coopname must be preserved"
         assert "coopItems" not in client_base["crafts"][0], "client craft coopItems must be removed"
         # the report calls out the resets with counts
-        assert any("Reset stale co-op links" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_LINKS" in r["report"], r["report"]
         # and the upgraded strong save now reads as current
         assert gc.ok({"cmd": "upgrade_detect", "file": upgname("dual_host_strong.sav")})["kind"] == "current"
         print("PASS strong e2e: strong-marker detection + host/client link resets + coopname preserved")
@@ -532,9 +648,9 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host_mirror.sav",
                    "client": "dual_client.sav", "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, f"mirror upgrade should succeed: {r}"
-        assert not any("Duplicate soldier co-op name" in w for w in r["warnings"]), \
+        assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], \
             f"mirror must not raise a duplicate-coopname warning: {r['warnings']}"
-        assert any("peer-mirror soldier" in l for l in r["report"]), r["report"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_COPIES" in r["report"], r["report"]
         uh, ub = two_docs(outp("dual_host_mirror.sav"))
         hnames = {s.get("coopname") or s.get("name") for s in ub["bases"][0]["soldiers"]}
         assert hnames == {"Alice", "Bravo"}, f"peer mirror must be dropped from host: {hnames}"
@@ -552,8 +668,8 @@ def main():
         r = gc.ok({"cmd": "upgrade_run", "host": "dual_host_battle_mirror.sav",
                    "client": "dual_client.sav", "clientName": "Carol", "hostName": "HostGuy"})
         assert r["success"] is True, f"mid-battle mirror upgrade should succeed: {r}"
-        assert not any("Duplicate soldier co-op name" in w for w in r["warnings"]), r["warnings"]
-        assert not any("Dropped" in l and "peer-mirror" in l for l in r["report"]), \
+        assert "STR_SAVE_UPGRADE_WARN_SOLDIER_NAMES" not in r["warnings"], r["warnings"]
+        assert "STR_SAVE_UPGRADE_SUMMARY_COPIES" not in r["report"], \
             f"a mid-battle mirror must be KEPT, not dropped: {r['report']}"
         uh, ub = two_docs(outp("dual_host_battle_mirror.sav"))
         assert "battleGame" in ub, "host battleGame must be kept"
@@ -562,6 +678,10 @@ def main():
         assert carol[0].get("coop") == 1, "kept mirror must stay coop=1 (not laundered to 0)"
         assert carol[0].get("ownerplayerid", 999) == 999, "kept mirror must not be tagged owner 0"
         print("PASS mid-battle mirror: kept (coop=1, owner 999), not dropped, not laundered")
+
+        # ---- 6d. owners of soldiers in transit and fallen soldiers, PvP skip --
+        late_fails = soldier_owner_rows(gc, xcom1, reset_fixtures, outp)
+        late_fails += pvp_skip_rows(gc, xcom1, reset_fixtures, outp)
 
         # ---- 7. F6: SavedGame::load defensive schema throw -------------------
         # A legacy save handed straight to SavedGame::load (bypassing the gate) must
@@ -577,6 +697,9 @@ def main():
 
     if mode_fails:
         print("FAIL save version per game mode: " + "; ".join(mode_fails))
+        sys.exit(1)
+    if late_fails:
+        print("FAIL test_save_upgrade: " + "; ".join(late_fails))
         sys.exit(1)
     print("ALL PASS test_save_upgrade")
 

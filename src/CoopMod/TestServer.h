@@ -91,10 +91,13 @@ private:
 	bool executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// The month-zero probe (month_zero_runs). executeAlienScreens17 tries it first.
 	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	bool executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle staging where the host plays the aliens (remove_mission_site). executeSides15 tries it first.
 	bool executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Results the host works out alone (lose_craft, lost_crafts, send_to_alien_base). executeHostAliensBattle19 tries it first.
+	bool executeHostResults21(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Base-defence window probe (base_defense_view). executeSides15 tries it first.
 	bool executeBaseDefense20(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Own-cursor colour hooks (cursor_colours, open_graphs, open_article). executeIntrospect13 tries it after
@@ -110,8 +113,18 @@ private:
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Top screen hooks (top_lists, set_text_edit). executeIntrospect13 tries them after the scripted battle values hook.
+	bool executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
+	bool executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// raise_error (test_crash_two_errors.py): a real error that the game survives, or one that ends it.
+	bool executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// load_pictures (test_mods_menu_newer_oxce_master.py, test_host_bmp_pictures.py): loads one picture many times.
+	/// inject_at_load (test_report_during_reload.py): input that arrives while the loading screen is up.
+	bool executeLoading(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	void injectAtLoad();
 
 	Game* _game = nullptr;
 	std::thread _thread;

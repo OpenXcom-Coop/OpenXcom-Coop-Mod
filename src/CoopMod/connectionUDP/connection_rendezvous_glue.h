@@ -36,13 +36,23 @@ bool probeRendezvousServer(size_t serverIndex,
 // do not modify UI directly from it.
 void probeAllRendezvousServersAsync(uint32_t timeoutMs, RendezvousProbeCallback callback);
 
+// Why nobody can join the host's running game, which waits for the second player,
+// at the moment: the last try to open a room for that player failed, or the server
+// that has the room does not answer any more. The game keeps trying.
+struct HostRoomTrouble
+{
+    std::string textId; // a language file's text, "" when a room is open or none is needed
+    std::string detail; // its {0}
+};
+HostRoomTrouble hostRoomTrouble();
+
 // True when the current multiplayer flow uses rendezvous/server-list/UDP.
 // TCP-only disconnects use this to avoid closing stale rendezvous state.
 bool isRendezvousConnectionActive();
 
-// True when the last join attempt was refused for another build version or mod
-// list (onConnect -4): its failure callback must not open the password prompt.
-bool lastJoinRefusedIncompatible();
+// True once after a join by address reached a game that has a password while the
+// player had given none (onConnect -5): the address and port to ask it for.
+bool takeJoinPasswordRequest(std::string& address, uint16_t& port);
 
 // The published mod list (coopModListString) of the room the last join attempt
 // was refused against, for the incompatible-mods screen; "" when unknown.
@@ -253,7 +263,11 @@ void startViaRendezvousAsync(const std::string& roomId,
 
 // Manual hook used by connectionTCP::disconnectTCP().
 void cancelRendezvousOperations(uint32_t closeWithinMs = 5000);
-void disconnectRendezvousUdp();
+// The game ends: takes an open room off the list, and stops the connection to the other player and the answers to searches
+// on the local network. For good: another thread may be opening a room or have found a player right now, and what it
+// started after this would abort the exit, or use what the game has deleted.
+void endRendezvousOperations();
+void disconnectRendezvousUdp(bool ownLeave); // ownLeave: this player leaves, not only the other one
 void handleUdpRemotePeerLost();
 bool closeListedRoomViaRendezvous();
 

@@ -411,6 +411,60 @@ OptionInfo* OptionsMultiplayerState::getSetting(size_t sel)
 }
 
 /**
+ * Is research shared: in the Separate campaign that is played, else in the session?
+ */
+bool OptionsMultiplayerState::sharedResearch(Game* game)
+{
+	return game->getSavedGame() && game->getCoopMod()->isSeparateEconomy()
+		? game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled()
+		: game->getCoopMod()->_enable_research_sync;
+}
+
+/**
+ * Switches Shared Research at once: on this machine, in its Separate campaign and, from the host, for the other
+ * player. The handshake already distributes the host's initial value.
+ */
+void OptionsMultiplayerState::applySharedResearch(Game* game, bool on)
+{
+	connectionTCP* coop = game->getCoopMod();
+	coop->_enable_research_sync = on;
+	if (!on)
+	{
+		coop->waitedResearch.clear();
+	}
+	if (game->getSavedGame() && coop->isSeparateEconomy())
+		game->getSavedGame()->setSeparateResearchSharingEnabled(on, game->getMod());
+	if (coop->getCoopStatic() && coop->getServerOwner())
+	{
+		Json::Value root;
+		root["state"] = "research_sync_option";
+		root["enabled"] = on;
+		coop->sendTCPPacketData(root.toStyledString());
+	}
+}
+
+/// The settings that a session takes from the host at a join and keeps until it ends.
+static bool* const sessionFixedSettings[] = {
+	&Options::EnableHostOnlyTimeSpeed,
+	&Options::UnbalancedCraftSoldiersLimit,
+	&Options::EnableReactionFirePvp,
+	&Options::EnableOtherPlayerFootsteps,
+	&Options::EnableXcomEquipmentAliensPVP,
+};
+
+/**
+ * The settings that the session fixes stay as they are until it ends, also when the options are reset. What a reset gives
+ * them becomes the host's own values.
+ */
+void OptionsMultiplayerState::keepSessionSettings()
+{
+	for (bool* setting : sessionFixedSettings)
+	{
+		Options::setSessionOverride(setting, *setting);
+	}
+}
+
+/**
  * Changes the clicked setting.
  * @param action Pointer to an action.
  */
@@ -438,11 +492,8 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 	if (setting->type() == OPTION_BOOL)
 	{
 		bool* b = setting->asBool();
-		const bool sessionFixed = b == &Options::EnableHostOnlyTimeSpeed
-			|| b == &Options::UnbalancedCraftSoldiersLimit
-			|| b == &Options::EnableReactionFirePvp
-			|| b == &Options::EnableOtherPlayerFootsteps
-			|| b == &Options::EnableXcomEquipmentAliensPVP;
+		const bool sessionFixed = std::find(std::begin(sessionFixedSettings), std::end(sessionFixedSettings), b)
+			!= std::end(sessionFixedSettings);
 		// These values are negotiated once by the host. Changing only the local
 		// Options value during a live session used to make the menu lie about the
 		// active rules. Shared Research is the sole live-changeable exception.
@@ -458,28 +509,12 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 		{
 			return;
 		}
+		if (b == &Options::EnableResearchSync && _coopResearchBefore == -1)
+			_coopResearchBefore = sharedResearch(_game) ? 1 : 0;
 		*b = !*b;
 		settingText = *b ? tr("STR_YES") : tr("STR_NO");
-		if (b == &Options::EnableResearchSync && _game->getCoopMod())
-		{
-			// Make an in-session change effective immediately on this peer.  The
-			// handshake already distributes the host's initial value to the client.
-			_game->getCoopMod()->_enable_research_sync = *b;
-			if (!*b)
-			{
-				_game->getCoopMod()->waitedResearch.clear();
-			}
-			if (_game->getSavedGame() && _game->getCoopMod()->isSeparateEconomy())
-				_game->getSavedGame()->setSeparateResearchSharingEnabled(*b, _game->getMod());
-			if (_game->getCoopMod()->getCoopStatic()
-				&& _game->getCoopMod()->getServerOwner())
-			{
-				Json::Value root;
-				root["state"] = "research_sync_option";
-				root["enabled"] = *b;
-				_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-			}
-		}
+		if (b == &Options::EnableResearchSync)
+			applySharedResearch(_game, *b);
 		if (b == &Options::lazyLoadResources && !*b)
 		{
 			Options::reload = true; // reload when turning lazy loading off

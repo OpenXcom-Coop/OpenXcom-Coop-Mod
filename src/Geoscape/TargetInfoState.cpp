@@ -30,7 +30,10 @@
 #include "../Savegame/MissionSite.h"
 #include "../Engine/Options.h"
 #include "InterceptState.h"
+#include "CraftErrorState.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/SeparateEcon.h" // coop
 #include "../Engine/Action.h"
 #include "../Battlescape/BriefingLightState.h"
 
@@ -154,6 +157,13 @@ TargetInfoState::~TargetInfoState()
  */
 void TargetInfoState::btnInterceptClick(Action *)
 {
+	if (!SeparateEcon::ownsMissionTarget(_game, _target)) // coop
+	{
+		_game->pushState(new CraftErrorState(0,
+			tr("STR_COOP_MISSION_BELONGS_TO_PLAYER").arg(
+				SeparateEcon::missionTargetOwner(_target))));
+		return;
+	}
 	_game->pushState(new InterceptState(_globe, false, 0, _target));
 }
 
@@ -189,6 +199,7 @@ void TargetInfoState::edtTitleChange(Action *action)
 	{
 		_target->setName(_edtTitle->getText());
 	}
+	SharedEcon::submitTargetName(_game, _target); // coop: the name to the other machine
 	if (action->getDetails()->key.keysym.sym == SDLK_RETURN ||
 		action->getDetails()->key.keysym.sym == SDLK_KP_ENTER)
 	{

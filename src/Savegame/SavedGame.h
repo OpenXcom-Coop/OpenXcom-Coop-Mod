@@ -33,6 +33,7 @@
 #include "../Engine/Script.h"
 #include "ResearchDiary.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopHotseat.h"
 
 namespace OpenXcom
 {
@@ -129,6 +130,7 @@ struct ServerInfo
 	std::string modHash;
 	bool added;
 	bool isCampaign;
+	int savedIndex; // an added server's place in servers.json
 };
 
 struct playerInfo
@@ -179,6 +181,9 @@ private:
 	// coop: the game mode this world is played in, set when it is created, loaded from a file or adopted from the
 	// host (0 when unknown). Not a save key of its own: the body's coop_gamemode is written from CoopSide::gamemode().
 	int _worldGamemode = 0;
+	// coop: what this save says about the local hotseat mode (coopHotseatAdopt)
+	CoopHotseatSaved _hotseatSaved;
+	bool _coopPlayedHere = false; // not saved
 	// SHARED vs SEPARATE economy model; immutable after campaign start.
 	CoopCampaignType _campaignType;
 	std::vector<std::string> _coopPlayers;
@@ -306,6 +311,11 @@ private:
 	int getCoopLoadedGamemode() const { return _coopLoadedGamemode; }
 	/// coop: the game mode this world is played in (0 when unknown); CoopSide::gamemode() reads it.
 	int getWorldGamemode() const { return _worldGamemode; }
+	CoopHotseatSaved& getHotseatSaved() { return _hotseatSaved; }
+	const CoopHotseatSaved& getHotseatSaved() const { return _hotseatSaved; }
+	/// Did the host start or resume this co-op campaign since it was created or loaded? Then leaving can lose progress.
+	bool wasCoopPlayedHere() const { return _coopPlayedHere; }
+	void setCoopPlayedHere() { _coopPlayedHere = true; }
 	void setWorldGamemode(int gamemode) { _worldGamemode = gamemode; }
 	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }

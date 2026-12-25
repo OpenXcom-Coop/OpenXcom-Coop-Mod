@@ -25,12 +25,12 @@ reached FAILs "blocked: <why>"):
                 closed) both stage-2 BriefingState <= STAGE_S; after the spine both BattlescapeState, turn 1,
                 STR_MARS_THE_FINAL_ASSAULT, map and battleId equal (> stage 1's); census as seat_census with faction 0
                 a non-empty subset of SQ.
-  abort_ending  (client abort, its AbortMissionState OK, abort_vote_yes(host, host); then a poll every POLL_END_S, never
+  abort_ending  (client abort, its AbortMissionState OK, which asks nobody; then a poll every POLL_END_S, never
                 a dismiss) within END_S both ending_state {ending 2, statistics true}; no DebriefingState at any poll;
                 Slideshow / VideoState seen on both; the client's battleEnd {applied 1, reason abort, gameOver true},
                 hashVerify (else lastHashVerify) = {battle_end, host seq}.
   main_menu     (host statistics_ok, then client) both [MainMenuState] <= MENU_S; both processes alive.
-  no_desync     desyncSeen false on both before the vote; assert_hash_clean(full=True) EQUAL after each spine; 0 new
+  no_desync     desyncSeen false on both before the abort; assert_hash_clean(full=True) EQUAL after each spine; 0 new
                 crash files.
 A failure looks like this: exit 2 - entry FAILs when the client's globe or destination picker shows between its YES and
 the battle, or when the host starts no battle (seat_census .. no_desync then FAIL "blocked: both machines never reached
@@ -272,6 +272,7 @@ def stage(host, client, client0, ev):
                      host, client)
     w0 = BES.log_count(client, WARN)
     pvp0 = [BES.log_count(host, PVP_LINE), BES.log_count(client, PVP_LINE)]
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd = client.cmd({"cmd": "set_seed", "seed": SEED})
     t_confirm = time.time()
     cf = client.cmd({"cmd": "confirm_cydonia"})
@@ -357,7 +358,7 @@ def check_stage_two(host, client, sq, ev, ctx):
 
 def check_ending(host, client, ev, ctx):
     ctx["desync"] = [event_state(host).get("desyncSeen"), event_state(client).get("desyncSeen")]
-    v = ev.setdefault("vote", {})
+    v = ev.setdefault("retreat", {})
     v["abort"] = client.cmd({"cmd": "battle_action", "action": "abort"})
     ok, v["abortStateS"] = BES.wait_until(lambda: (stack(client) or [None])[-1] == "AbortMissionState", ABORT_S, 0.1)
     if not ok:
@@ -367,9 +368,9 @@ def check_ending(host, client, ev, ctx):
     if d.get("handled") != "AbortMissionState":
         capture_boot(f"client dismiss_popup {d} (want handled AbortMissionState)", host, client)
     try:
-        v["vote"] = session.abort_vote_yes(host, host)
+        v["retreat"] = session.pvp_retreat(host, host)
     except Exception as e:  # noqa: BLE001
-        capture_boot(f"session.abort_vote_yes(host, host): {str(e)[:300]}", host, client)
+        capture_boot(f"session.pvp_retreat(host, host): {str(e)[:300]}", host, client)
     p = ev.setdefault("poll", {"debrief": {}, "slideshow": {}, "video": {}, "statistics": {}, "polls": []})
     tv = time.time()
     while True:
@@ -392,7 +393,7 @@ def check_ending(host, client, ev, ctx):
     both = sorted(p["statistics"]) == ["client", "host"]
     bad = [] if both else [f"ending {END_LOSE} + statistics not on both within {END_S} s: {p['statistics']} (last host {ending(host)} "
                            f"client {ending(client)})"]
-    bad += [f"a DebriefingState on a stack (s after the vote): {p['debrief']}"] if p["debrief"] else []
+    bad += [f"a DebriefingState on a stack (s after the abort): {p['debrief']}"] if p["debrief"] else []
     seen = {n for k in ("slideshow", "video") for n in p[k]}
     bad += [f"SlideshowState / VideoState seen on {sorted(seen)} (want both)"] if seen != {"client", "host"} else []
     bad += [f"client battleEnd {k} {cbe.get(k)!r} (want {w!r})" for k, w in (("applied", 1), ("reason", "abort"), ("gameOver", True))
@@ -416,14 +417,14 @@ def check_menu(host, client, ev):
 
 
 def check_common(host, client, ctx, crash0):
-    if "desync" not in ctx:          # the vote never ran (stage_two blocked it): desyncSeen now
+    if "desync" not in ctx:          # the abort never ran (stage_two blocked it): desyncSeen now
         ctx["desync"] = [event_state(host).get("desyncSeen"), event_state(client).get("desyncSeen")]
     new = sorted(crash_set() - crash0)
-    bad = [f"desyncSeen before the vote host {ctx['desync'][0]!r} client {ctx['desync'][1]!r} (want false on both)"] \
+    bad = [f"desyncSeen before the abort host {ctx['desync'][0]!r} client {ctx['desync'][1]!r} (want false on both)"] \
         if ctx["desync"] != [False, False] else []
     bad += [f"hash_now full after the {w} spine: {d}" for w, ok, d in ctx["hash"] if not ok]
     bad += [f"{len(new)} new crash file(s) since the row's start (first {os.path.basename(new[0])})"] if new else []
-    cell("no_desync", not bad, "; ".join(bad) or f"desyncSeen false on both before the vote; hash EQUAL after "
+    cell("no_desync", not bad, "; ".join(bad) or f"desyncSeen false on both before the abort; hash EQUAL after "
          f"{len(ctx['hash'])} spine(s); 0 new crash files")
 
 

@@ -19,6 +19,9 @@
  */
 
 #include "AddServerMenu.h"
+#include "CoopState.h"
+#include "connectionTCP.h"
+#include "../Engine/CrossPlatform.h"
 #include "../Engine/Surface.h"
 
 namespace OpenXcom
@@ -115,7 +118,7 @@ AddServerMenu::AddServerMenu() : _craft(0), _selectType(NewBattleSelectType::MIS
 	_ipAddress->setBorderColor(color);
 	_ipAddress->setAllowOverflow(true);
 	_ipAddress->setAllowClipboardPaste(true, true);
-	_ipAddress->setText("IP-ADDRESS");
+	_ipAddress->setText(ADDRESS_PLACEHOLDER);
 	_ipAddress->setVisible(true);
 
 	// port
@@ -163,7 +166,7 @@ AddServerMenu::AddServerMenu() : _craft(0), _selectType(NewBattleSelectType::MIS
 
 	_btnAdd->setText("ADD");
 	_btnAdd->onMouseClick((ActionHandler)&AddServerMenu::btnCAddServerClick);
-	_btnAdd->onKeyboardPress((ActionHandler)&AddServerMenu::btnCAddServerClick);
+	_btnAdd->onKeyboardPress((ActionHandler)&AddServerMenu::btnCAddServerClick, Options::keyOk);
 
 	// labels
 	_lblServerName->setBig();
@@ -197,24 +200,6 @@ AddServerMenu::~AddServerMenu()
 void AddServerMenu::init()
 {
 
-}
-
-bool AddServerMenu::parseUdpPort(const std::string& text, uint16_t& outPort)
-{
-	if (text.empty())
-		return false;
-
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
 }
 
 void AddServerMenu::cbxNetworkProtocolChange(Action* action)
@@ -278,6 +263,19 @@ void AddServerMenu::btnCancelClick(Action*)
 void AddServerMenu::btnCAddServerClick(Action* action)
 {
 
+	uint16_t port = 0;
+	if (!parsePort(_port->getText(), port))
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
+	if (!isHostAddress(_ipAddress->getText()))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
+		return;
+	}
+
 	// Define the file path
 	std::string filename = Options::getMasterUserFolder() + "/servers.json";
 
@@ -286,7 +284,7 @@ void AddServerMenu::btnCAddServerClick(Action* action)
 
 	// Try to read existing JSON file
 	{
-		std::ifstream inputFile(filename);
+		std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 		if (inputFile.is_open())
 		{
@@ -322,7 +320,7 @@ void AddServerMenu::btnCAddServerClick(Action* action)
 	root["servers"].append(server);
 
 	// Write updated JSON back to file
-	std::ofstream outputFile(filename);
+	std::ofstream outputFile = CrossPlatform::openOutput(filename);
 
 	if (outputFile.is_open())
 	{

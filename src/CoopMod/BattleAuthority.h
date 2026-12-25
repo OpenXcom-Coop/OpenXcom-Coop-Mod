@@ -79,8 +79,10 @@ CoopTurnMode coopSessionTurnModeFromOptions();
 /// support a parallel->traditional transition through save/load.
 ///
 /// SP AND NON-COOP STAY BYTE-IDENTICAL: coopSaveTurnMode() writes NOTHING unless
-/// this is an active co-op battle, so the key is simply ABSENT from every SP
-/// save. The CAMPAIGN save block deliberately does not carry the mode.
+/// this is an active co-op battle or a loaded one that has not gone on yet
+/// (SavedBattleGame::coopResume), so the key is simply ABSENT from every SP
+/// save. That holds for every hook below. The CAMPAIGN save block deliberately
+/// does not carry the mode.
 ///
 /// The key is on `SharedEcon.cpp`'s saveBlobExcludedTopKey list so session
 /// configuration never rides the saveBlob hash; both machines agree on the value
@@ -89,7 +91,8 @@ CoopTurnMode coopSessionTurnModeFromOptions();
 /// On a resume, the `resumed:true` offer carries the mode loaded here instead
 /// of Options::CoopTurnMode.
 void coopSaveTurnMode(YAML::YamlNodeWriter& writer);
-void coopLoadTurnMode(const YAML::YamlNodeReader& reader);
+/// @a battle keeps what was read (SavedBattleGame::coopResume) for the offer of the loaded battle.
+void coopLoadTurnMode(const YAML::YamlNodeReader& reader, SavedBattleGame* battle = nullptr);
 
 /// the BATTLE-SAVE hook pair for the
 /// resolved mission deployment type, same shape and guard as the turn-mode
@@ -102,7 +105,7 @@ void coopLoadTurnMode(const YAML::YamlNodeReader& reader);
 /// The key is on SharedEcon.cpp's saveBlobExcludedTopKey list (both machines
 /// already agree on the value via the offer, same as coopTurnMode).
 void coopSaveDeployment(YAML::YamlNodeWriter& writer);
-void coopLoadDeployment(const YAML::YamlNodeReader& reader);
+void coopLoadDeployment(const YAML::YamlNodeReader& reader, SavedBattleGame* battle);
 
 /// the BATTLE-SAVE hook pair for the
 /// traditional-mode baton holder (CoopEndTurn::batonSeat(), HOST-only, -1 in
@@ -115,7 +118,14 @@ void coopLoadDeployment(const YAML::YamlNodeReader& reader);
 /// inside a coop battle - byte-identical outside one. Hash-excluded, same
 /// list as coopTurnMode.
 void coopSaveActiveSeat(YAML::YamlNodeWriter& writer);
-void coopLoadActiveSeat(const YAML::YamlNodeReader& reader);
+void coopLoadActiveSeat(const YAML::YamlNodeReader& reader, SavedBattleGame* battle);
+
+/// the BATTLE-SAVE hook pair for the aliens' explored map (CoopFog.h) of a battle with a human alien player. The host
+/// writes key `coopHostileReveal`: an "m", then one digit (0-7, the reveal bits) per tile. The load keeps the map until the
+/// resumed battle reaches phase Active on the host, which puts it back before the first hostile sight pass. A save
+/// without the key (any other battle, an older version) resumes with the aliens' current sight only.
+void coopSaveHostileReveal(YAML::YamlNodeWriter& writer);
+void coopLoadHostileReveal(const YAML::YamlNodeReader& reader, SavedBattleGame* battle);
 
 /// coop: the HOST's true
 /// SavedBattleGame::_itemId, carried in the BATTLE save block so the machine

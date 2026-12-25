@@ -34,6 +34,7 @@
 #include "../Savegame/Soldier.h"
 #include "../Mod/RuleSoldier.h"
 #include "../CoopMod/SharedEcon.h" // coop
+#include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
 {
@@ -43,6 +44,8 @@ namespace OpenXcom
  */
 CraftPilotsState::CraftPilotsState(Base *base, size_t craft) : _base(base), _craft(craft)
 {
+	_coopCraft = _base->getCrafts()->at(_craft)->getUniqueId();
+
 	// Create objects
 	_window = new Window(this, 320, 200, 0, 0);
 	_btnOk = new TextButton(300, 20, 10, 170);
@@ -236,6 +239,7 @@ void CraftPilotsState::btnOkClick(Action *)
 */
 void CraftPilotsState::btnAddClick(Action *)
 {
+	if (SeparateEcon::refuseForeignCraftChange(_game, _base)) return; // coop
 	_game->pushState(new CraftPilotSelectState(_base, _craft));
 }
 
@@ -245,6 +249,7 @@ void CraftPilotsState::btnAddClick(Action *)
 */
 void CraftPilotsState::btnRemoveAllClick(Action *)
 {
+	if (SeparateEcon::refuseForeignCraftChange(_game, _base)) return; // coop
 	Craft *c = _base->getCrafts()->at(_craft);
 
 	if (SharedEcon::removeOwnCraftPilots(_game, c)) { updateUI(); return; } // coop: SHARED - your own pilots only; the host applies it

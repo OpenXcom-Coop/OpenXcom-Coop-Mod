@@ -43,6 +43,7 @@
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleUi.h"
+#include "../CoopMod/CoopDelta.h"
 #include "../CoopMod/CoopSharedStart.h"
 #include "../Savegame/Upgrade/SaveUpgrade.h"
 #include "SaveUpgradeDialogState.h"
@@ -221,6 +222,10 @@ void LoadGameState::think()
 	{
 		_firstRun++;
 	}
+	else if (!_coopKey.empty() && coopTestHoldWorldLoadArmed())
+	{
+		// coop (TEST-ONLY hold_world_load): the streamed world waits here, unread. Inert unless armed.
+	}
 	else
 	{
 		// Remove this state before doing the synchronous work.
@@ -287,6 +292,7 @@ void LoadGameState::think()
 			}
 
 			_game->setSavedGame(s);
+			coopHotseatAdopt(s); // coop: hotseat on or off as this save says
 
 			// Separate Research sharing is a negotiated session policy, not save
 			// data.  Loading an authoritative campaign world replaces SavedGame and

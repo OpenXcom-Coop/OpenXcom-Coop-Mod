@@ -1,12 +1,14 @@
 """test_desync_resync_fail.py: an automatic desync repair whose re-sent battle is refused, or whose copy does not
 match, leaves the battle paused for good: no further repair, no RESUME, the host keeps SAVE & QUIT / ABANDON, and the
-waiting screen says the battle could not be repaired. Two boots, one row each, each shut down before the next:
+waiting screens of both players say the battle could not be repaired. The second player's has a Disconnect button
+(TOLD: CoopState 68 on top, HOLD_FAILED, the button's text DISCONNECT, shown <= W_TOLD). Two boots, one row each, each
+shut down before the next:
   refused_battle (key "48753", dirs resync_fail_refused_host / _client) the re-sent battle is refused: the host arms
       the TEST-ONLY `corrupt_next_blob`, the client pokes H2's reactions (+7, client-only), the host's real-UI kneel
       of H raises the desync; wait <= 30 s for the host's `rejoin refused (corrupt)` line, then REPORT, then
       <= W_TITLE for the 62 title to leave "Repairing the battle", then HOLD_S. refused_battle-1 GUARD the repair was
-      offered, the test hook fired on it, the client refused it (reason=corrupt), client phase Idle, client top
-      CoopStageHold; refused_battle-2 FIX host RS failed +1, lastFail "refused"; refused_battle-3 GUARD at every HOLD_S
+      offered, the test hook fired on it, the client refused it (reason=corrupt), client phase Idle;
+      refused_battle-8 FIX TOLD; refused_battle-2 FIX host RS failed +1, lastFail "refused"; refused_battle-3 GUARD at every HOLD_S
       poll: host phase Active, peerAbsent true, 62 on top with back hidden and SAVE & QUIT / ABANDON shown, offered
       unchanged (no loop), client top unchanged, client desyncSeen true; refused_battle-4 GUARD the escape: host
       ABANDON -> host MainMenuState <= 60 s, client code 21 <= 30 s, client OK -> MainMenuState <= 60 s;
@@ -15,11 +17,12 @@ waiting screen says the battle could not be repaired. Two boots, one row each, e
   copy_mismatch (key "48754", dirs resync_fail_mismatch_host / _client) the re-sent copy does not match: the host
       arms the TEST-ONLY `resync_ready_mismatch`, the same chain; wait <= 30 s for the host's `battle_ready saveBlob
       MISMATCH` line, then REPORT, then <= W_TITLE for the 62 title to leave "Repairing the battle", then HOLD_S.
-      copy_mismatch-1 GUARD offered +1, client RS loaded +1, host `rejoin desync` +1, client top CoopState 68;
+      copy_mismatch-9 FIX TOLD; copy_mismatch-1 GUARD offered +1, client RS loaded +1, host `rejoin desync` +1, client top CoopState 68;
       copy_mismatch-2 FIX no RESUME: back hidden at every HOLD_S poll; copy_mismatch-3 FIX host RS failed +1, lastFail
       "ready mismatch"; copy_mismatch-4 GUARD no second offer, host peerAbsent true, the client still on 68 at every
-      poll; copy_mismatch-5 FIX as refused_battle-5; copy_mismatch-6 FIX the escape as refused_battle-4 (a refused
-      ABANDON fails the cell at once and the row ends with the capture); copy_mismatch-7 FIX REPORT held;
+      poll; copy_mismatch-5 FIX as refused_battle-5; copy_mismatch-6 FIX the second player's own way out: its
+      Disconnect -> its MainMenuState <= 60 s, the host's 62 then waits for it to reconnect (SAVE & QUIT / ABANDON
+      shown, no RESUME), and ABANDON -> host MainMenuState <= 60 s; copy_mismatch-7 FIX REPORT held;
       copy_mismatch-8 GUARD CRASH 0.
 REPORT: the host's desync report window (CoopReportState; the default setting, Ask every time) is on top of the 62
 <= W_REPORT, says the battle was not repaired (kind battle, repaired false, status NOT_REPAIRED_TEXT...), and its DON'T
@@ -64,6 +67,8 @@ UNHANDLED_TITLE = {"refused_battle": "Waiting for players to load...", "copy_mis
 OFFER = "rejoin battle_offer sent (battleId="
 CORRUPT_FIRED = "[coop-resync] TEST-ONLY corrupt_next_blob fired on the repair offer"
 MISMATCH_FIRED = "[coop-resync] TEST-ONLY resync_ready_mismatch fired"
+HOLD_FAILED = "The battle could not be repaired.\nThe host must save and quit or abandon it."
+DISCONNECT, W_TOLD = "Disconnect", 5.0
 REFUSE_RECV = "battle_refuse received (battleId=%s, reason=corrupt)"
 SHA_MISMATCH = "battle blob sha MISMATCH (battleId=%s,"
 REFUSED = "rejoin refused (corrupt)"
@@ -259,6 +264,33 @@ def hold(x, rh0):
     return polls
 
 
+def told(x):
+    """TOLD: the second player's window says that the repair failed and has the Disconnect button -> (ok, evidence)"""
+    def seen():
+        d = q(x.client, {"cmd": "coop_dialog_info"})
+        ev["dialog"] = {k: d.get(k) for k in ("code", "title", "backText", "backVisible")}
+        return ev["dialog"] == {"code": 68, "title": HOLD_FAILED, "backText": DISCONNECT, "backVisible": True}
+    ev = {}
+    ev["s"] = wait_t(seen, W_TOLD)
+    ev["client top"] = stack(x.client)[-1:]
+    return ev["s"] is not None and ev["client top"] == [CSTATE], ev
+
+
+def leave_hold(x):
+    """the second player's Disconnect -> its MainMenuState; the host's 62 waits for it to reconnect; ABANDON -> the host's
+    MainMenuState -> (ok, ev)"""
+    h, c = x.host, x.client
+    ev = {"back": q(c, {"cmd": "coop_dialog_back"})}
+    ev["client MainMenuState s"] = wait_t(lambda: top(c) == MENU, W_CLIENT_MENU)
+    ev["host title s"] = wait_t(lambda: (dlg(h).get("title") or "").endswith("to reconnect..."), W_CLIENT_21)
+    d = ev["host 62"] = dlg(h)
+    ev["abandon"] = q(h, {"cmd": "coop_dialog_abandon"})
+    ev["host MainMenuState s"] = wait_t(lambda: top(h) == MENU, W_HOST_MENU)
+    return (ev["back"].get("ok") is True and ev["client MainMenuState s"] is not None and ev["host title s"] is not None
+            and d.get("backVisible") is False and d.get("saveQuitVisible") is True and d.get("abandonVisible") is True
+            and ev["host MainMenuState s"] is not None), ev
+
+
 def distinct(polls, key):
     out = {}
     for p in polls:
@@ -296,7 +328,7 @@ def title_cell(r, cid, polls, rid):
 
 
 def row_refused_battle(x, results, walls):
-    r = Row("refused_battle", ["refused_battle-%d" % i for i in range(1, 7)], x)
+    r = Row("refused_battle", ["refused_battle-%d" % i for i in (1, 8, 2, 3, 4, 5, 6)], x)
     h, c, cap = x.host, x.client, None
     try:
         rh0, rc0, nh, nc = rs(h), rs(c), len(log(h)), len(log(c))
@@ -310,11 +342,15 @@ def row_refused_battle(x, results, walls):
             raise Stop("WAIT the host's %r line: timed out after %.0f s" % (REFUSED, W_FAIL))
         fired, rr, sm = since(h, nh, CORRUPT_FIRED), since(h, nh, REFUSE_RECV % x.b0), since(c, nc, SHA_MISMATCH % x.b0)
         r.cell("refused_battle-1", "GUARD", "the repair offered (host RS offered +1), the test hook fired on it +1, "
-               "the client refused it (reason=corrupt), client phase Idle, client top %s" % HOLD,
+               "the client refused it (reason=corrupt), client phase Idle",
                delta(rh0, rh, "offered") == 1 and len(fired) == 1 and len(rr) == 1 and len(sm) == 1
-               and ec.get("phase") == "Idle" and cst[-1:] == [HOLD],
+               and ec.get("phase") == "Idle",
                {"offered": delta(rh0, rh, "offered"), "hook": fired, "host refuse": rr, "client sha": sm,
                 "client phase": ec.get("phase"), "client top": cst[-1:]})
+        tok, tev = told(x)
+        cst = stack(c)
+        r.cell("refused_battle-8", "FIX", "the second player's window says that the repair failed, with Disconnect "
+               "<= %.0f s (without the fix: %s, no text and no button)" % (W_TOLD, HOLD), tok, tev)
         rok, rev = report_window(x)
         # the 62 re-words its title on its own 500 ms think gate (CoopState::think), up to 500 ms after it is back on
         # top; wait (bounded) until the title has left the repair-in-flight wording, then HOLD_S as written
@@ -347,7 +383,7 @@ def row_refused_battle(x, results, walls):
 
 
 def row_copy_mismatch(x, results, walls):
-    r = Row("copy_mismatch", ["copy_mismatch-%d" % i for i in range(1, 8)], x)
+    r = Row("copy_mismatch", ["copy_mismatch-%d" % i for i in (1, 9, 2, 3, 4, 5, 6, 7)], x)
     h, c, cap = x.host, x.client, None
     try:
         rh0, rc0, nh, nc = rs(h), rs(c), len(log(h)), len(log(c))
@@ -367,6 +403,9 @@ def row_copy_mismatch(x, results, walls):
                delta(rh0, rh, "offered") == 1 and delta(rc0, rc, "loaded") == 1 and len(rd) == 1 and cst[-1:] == [CSTATE]
                and cd.get("code") == 68, {"offered": delta(rh0, rh, "offered"), "loaded": delta(rc0, rc, "loaded"), "rejoin desync": rd,
                                           "client top": cst[-1:], "client dialog": cd})
+        tok, tev = told(x)
+        r.cell("copy_mismatch-9", "FIX", "the second player's window says that the repair failed, with Disconnect <= %.0f s "
+               "(without the fix: 'Waiting for host to resume the game.', no button)" % W_TOLD, tok, tev)
         rok, rev = report_window(x)
         # as in refused_battle: the 62 re-words its title on its own 500 ms think gate (CoopState::think), up to 500 ms
         # after it is back on top; wait (bounded) until the title has left the repair-in-flight wording, then HOLD_S as
@@ -390,9 +429,9 @@ def row_copy_mismatch(x, results, walls):
                {"violations": bad[:3], "offered": delta(rh0, rh, "offered"), "peerAbsent seen": distinct(polls, "peerAbsent"),
                 "client code seen": distinct(polls, "client code")})
         title_cell(r, "copy_mismatch-5", polls, "copy_mismatch")
-        eok, eev, cap = escape(x)
-        r.cell("copy_mismatch-6", "FIX", "the escape as refused_battle-4 (without failed-repair handling the 62 shows "
-               "RESUME and hides ABANDON: the refused ABANDON fails at once)", eok, eev)
+        eok, eev = leave_hold(x)
+        r.cell("copy_mismatch-6", "FIX", "the second player's Disconnect -> its MainMenuState; the host's 62 waits for it to "
+               "reconnect (no RESUME, SAVE & QUIT / ABANDON shown); ABANDON -> host MainMenuState", eok, eev)
         r.cell("copy_mismatch-7", "FIX", "as refused_battle-6: the host's report window, then DON'T SEND onto the 62",
                rok, rev)
     except Exception as e:

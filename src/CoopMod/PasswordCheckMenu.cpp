@@ -111,7 +111,7 @@ void PasswordCheckMenu::initMenu()
  * Initializes all the elements in the new PasswordCheck Menu.
  * @param game Pointer to the core game.
  */
-PasswordCheckMenu::PasswordCheckMenu(ServerInfo* serverinfo, std::string player, bool isUDP, bool isDirect) : _serverinfo(serverinfo), _player(player), _isUDP(isUDP), _isDirect(isDirect)
+PasswordCheckMenu::PasswordCheckMenu(const ServerInfo& serverinfo, std::string player, bool isUDP, bool isDirect) : _serverinfo(serverinfo), _player(player), _isUDP(isUDP), _isDirect(isDirect)
 {
 	initMenu();
 }
@@ -156,18 +156,16 @@ void PasswordCheckMenu::joinTCPGame(Action* action)
 	_game->getCoopMod()->coopMissionEnd = false;
 	_game->getCoopMod()->inventory_battle_window = true;
 
-	connectionTCP::password = _password->getText();
-
-	if (_serverinfo && _isUDP && !_isDirect)
+	if (_isUDP && !_isDirect)
 	{
 
-		if (_serverinfo->isLanDiscovery = true)
+		if (_serverinfo.isLanDiscovery)
 		{
 
 			OpenXcom::joinLanRoomViaRendezvousAsync(
-				_serverinfo->id,                     // Rendezvous room id.
-				_serverinfo->lanHost,                // LAN IP found by UDP discovery, e.g. 192.168.1.50.
-				_serverinfo->lanPort,                // Host LAN UDP port, usually 3001 if 3000 is discovery.
+				_serverinfo.id,                     // Rendezvous room id.
+				_serverinfo.lanHost,                // LAN IP found by UDP discovery, e.g. 192.168.1.50.
+				_serverinfo.lanPort,                // Host LAN UDP port, usually 3001 if 3000 is discovery.
 				_password->getText(),                // Empty if no password.
 				_player,                             // Local player name.
 				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
@@ -178,7 +176,7 @@ void PasswordCheckMenu::joinTCPGame(Action* action)
 		{
 
 			OpenXcom::joinListedViaRendezvousAsync(
-				_serverinfo->id,                      // Room ID from the selected server-list entry. This identifies which room to join.
+				_serverinfo.id,                      // Room ID from the selected server-list entry. This identifies which room to join.
 				_password->getText(),                 // Room password. Empty string means no password; must match host password if one is set.
 				_game->getCoopMod()->getHostName(),   // Local player name sent to the rendezvous server / shown to the host or lobby.
 				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
@@ -203,7 +201,7 @@ void PasswordCheckMenu::joinTCPGame(Action* action)
 	else if (!_isUDP && _isDirect)
 	{
 
-		_game->getCoopMod()->connectTCPServer(_ipAddress, std::to_string(_port));
+		_game->getCoopMod()->connectTCPServer(_ipAddress, std::to_string(_port), _password->getText());
 
 	}
 
@@ -245,7 +243,18 @@ void PasswordCheckMenu::think()
 void PasswordCheckMenu::btnCancelClick(Action*)
 {
 	connectionTCP::forceCloseCoopStateMenu = true;
-	_game->popState();
+
+	// The TCP connection on which the host asked for the password is still open.
+	if (!_isUDP)
+	{
+		_game->getCoopMod()->disconnectTCP();
+	}
+
+	// disconnectTCP() may have replaced every screen by the main menu already
+	if (!_game->getStates().empty() && _game->getStates().back() == this)
+	{
+		_game->popState();
+	}
 
 }
 

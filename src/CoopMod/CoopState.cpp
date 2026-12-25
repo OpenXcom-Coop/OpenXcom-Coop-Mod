@@ -40,6 +40,7 @@
 #include "CoopState.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
+#include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
 #include "SeparateResearchModeWarningState.h"
@@ -57,9 +58,11 @@
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
+#include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 
 #include "../Menu/SaveGameState.h"
 #include "../Menu/LoadGameState.h"
@@ -105,6 +108,8 @@ const Uint32 kPeerLiveGraceMs = 1000;
 // need: the escape hatch and the RESUME/BEGIN action are mutually exclusive
 // (see setWaitAction), so the window never has to grow or leave a hole.
 const int kWaitH = kWaitPad + kWaitTitleH + kWaitGap + kWaitBtnH + kWaitPad;
+// the same with a second row, for CANCEL
+const int kLeaveH = kWaitH + kWaitGap + kWaitBtnH;
 }
 
 /**
@@ -145,7 +150,14 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kWaitH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == 440 || state == 16)
+	else if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_window = new Window(this, kWaitW, kLeaveH, x,
+							 kWaitCenterY - kLeaveH / 2, POPUP_BOTH);
+		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
+							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
+	}
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -161,11 +173,24 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
 	}
-	else if (state == COOP_DLG_VOTE_COOLDOWN)
+	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
 	{
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
 		_txtTitle = new Text(196, 18, 62, 78);
+	}
+	else if (state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		// a question over the resume hold, just large enough to cover that window
+		_window = new Window(this, 216, 64, x, 68, POPUP_BOTH);
+		_txtTitle = new Text(206, 9, x + 5, 82);
+	}
+	else if (state == COOP_DLG_JOIN_LEAVES_BATTLE)
+	{
+		// the same question window with two lines, centered over the server list or the Direct Connect window
+		x = 52;
+		_window = new Window(this, 216, 64, x, 68, POPUP_BOTH);
+		_txtTitle = new Text(206, 18, x + 5, 76);
 	}
 	else
 	{
@@ -273,6 +298,34 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT" : "STR_COOP_NO_ADDRESS"));
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	// The host window's CANCEL over a campaign that ran here: the wait dialogs' two ways out, and a way back.
+	if (state == COOP_DLG_LEAVE_CAMPAIGN)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_LEAVE_RUNNING_CAMPAIGN"));
+
+		layoutWaitRows(false);
+		_btnSaveQuit->setVisible(true);
+		_btnAbandon->setVisible(true);
+
+		_btnBack->setText(tr("STR_CANCEL"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setX(_window->getX() + (kWaitW - kWaitActionW) / 2);
+		_btnBack->setY(_btnSaveQuit->getY() + kWaitBtnH + kWaitGap);
+		_btnBack->setVisible(true);
+	}
+
 	// Custom Battle: equipment is shared against one fixed craft type. The host
 	// confirms this irreversible session transition before the equipment screen
 	// is opened and before clients receive their EQUIP CRAFT lobby button.
@@ -299,6 +352,24 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
+	if (state == COOP_DLG_CONFIRM_DISCONNECT || state == COOP_DLG_JOIN_LEAVES_BATTLE)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setText(tr(state == COOP_DLG_CONFIRM_DISCONNECT ? "STR_COOP_DISCONNECT_QUESTION" : "STR_COOP_JOIN_LEAVES_BATTLE"));
+
+		_btnYes->setX(_window->getX() + 20);
+		_btnYes->setY(_window->getY() + 34);
+		_btnYes->setVisible(true);
+
+		_btnBack->setText(tr("STR_NO"));
+		_btnBack->onKeyboardPress((ActionHandler)&CoopState::previous, Options::keyCancel);
+		_btnBack->setX(_window->getX() + 116);
+		_btnBack->setY(_window->getY() + 34);
+		_btnBack->setWidth(80);
+		_btnBack->setHeight(20);
+		_btnBack->setVisible(true);
+	}
+
 	// A player may start at most one vote every 30 seconds. The host sends the
 	// authoritative remaining time, and this ordinary CoopState explains why
 	// the new vote request was rejected.
@@ -314,6 +385,19 @@ CoopState::CoopState(int state, int value) : _value(value)
 			+ " before starting another vote.");
 
 		_btnBack->setText(tr("OK"));
+		_btnBack->setX(110);
+		_btnBack->setY(105);
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_XCOM_RETREATED)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setAlign(ALIGN_CENTER);
+		_txtTitle->setText(tr("STR_COOP_XCOM_HAS_LEFT"));
+
+		_btnBack->setText(tr("STR_OK"));
 		_btnBack->setX(110);
 		_btnBack->setY(105);
 		_btnBack->setVisible(true);
@@ -431,6 +515,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		if (state == COOP_DLG_CLIENT_RESUME_HOLD)
 		{
 			_txtTitle->setText("Waiting for host to resume the game.");
+			// this window shows no button, so its text takes the cancel key
+			_txtTitle->onKeyboardPress((ActionHandler)&CoopState::resumeHoldCancelPress, Options::keyCancel);
 		}
 		else
 		{
@@ -444,7 +530,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	}
 
 	// the host identity is locked to the save
-	if (state == 66)
+	if (state == COOP_DLG_HOST_NOT_OWNER)
 	{
 		std::string owner = "its creator";
 		if (_game->getSavedGame() && !_game->getSavedGame()->getCoopPlayers().empty())
@@ -696,6 +782,11 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 
 		const std::string reason = coopTakeConnectFailure();
+		// The second player of a running custom battle loses the host's battle with the connection, whatever window lies over
+		// it. Read before the teardown. A campaign's second player is on the way to the main menu after it.
+		_leavesHostsBattle = connectionTCP::session.role == CoopRole::Client && !_game->getCoopMod()->getCoopCampaign()
+			&& _game->getSavedGame() && _game->getSavedGame()->getSavedBattle()
+			&& !connectionTCP::session.joinsOverOwnBattle;
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
@@ -703,7 +794,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->setServerOwner(false);
 		_game->getCoopMod()->disconnectTCP();
-		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
+		if (!_leavesHostsBattle)
+			FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
 
 	}
 
@@ -715,7 +807,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
-		_txtTitle->setText(reason.empty() ? "Could not start hosting." : "Could not start hosting.\n\n" + reason);
+		const bool hasHeading = reason.find("\n\n") != std::string::npos;
+		_txtTitle->setText(reason.empty() ? "Could not start hosting." : hasHeading ? reason : "Could not start hosting.\n\n" + reason);
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
 	}
@@ -762,8 +855,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
 		_btnBack->setVisible(true);
 
-		// disconnect
-		connectionTCP::_coopGamemode = 0;
+		// disconnect: the lobby keeps the sides
 		_game->getCoopMod()->disconnectTCP();
 	}
 
@@ -779,6 +871,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		// survivor's ABANDON/SAVE&QUIT (CoopState::btnAbandonClick).
 		const bool hadLiveBattle = _game->getSavedGame()
 			&& _game->getSavedGame()->getSavedBattle() != nullptr;
+		_ownBattleStays = hadLiveBattle && connectionTCP::session.joinsOverOwnBattle;
 		connectionTCP::_coopGamemode = 0;
 		const std::string why = coopConnectionEnd();
 		if (!why.empty())
@@ -789,7 +882,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
-		if (hadLiveBattle)
+		if (hadLiveBattle && !_ownBattleStays)
 		{
 			Log(LOG_INFO) << "[coop] battle ended: reason=\"seatLeft\" (host connection lost, local teardown, no debrief)";
 		}
@@ -855,6 +948,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 		std::string message =
 			"Kick this player?";
+		_kickedClient = connectionTCP::session.clientsAttached;
 
 		_txtTitle->setSmall();
 		_txtTitle->setText(message);
@@ -900,31 +994,17 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	}
 
-	// Client-side error
+	// The second player asked for a save: the host holds the only one
 	if (state == 123)
 	{
-
-		std::string message =
-			"Saving this file is not recommended\n"
-			"due to detected desync problems.\n\n"
-			"Are you sure you want to proceed?";
-
 		_txtTitle->setSmall();
-		_txtTitle->setText(message);
-		_btnBack->setVisible(true);
-
-		_btnBack->setText(tr("STR_NO"));
-
-		_btnBack->setX(136);
-		_btnBack->setY(150);
-		_btnBack->setWidth(80);
-		_btnBack->setHeight(20);
-
+		_txtTitle->setWordWrap(true);
 		_txtTitle->setHeight(40);
-		_txtTitle->setY(80);
+		_txtTitle->setY(_txtTitle->getY() - 20);
+		_txtTitle->setText(tr("STR_COOP_CLIENT_CANNOT_SAVE"));
 
-		_btnYes->setVisible(true);
-
+		_btnBack->setText(tr("STR_OK"));
+		_btnBack->setVisible(true);
 	}
 
 }
@@ -1020,9 +1100,18 @@ int CoopState::getWindowHeight() const
  */
 void CoopState::layoutWaitRows(bool withAction)
 {
+	// two lines, or as many as the title has
+	const int titleH = std::max(kWaitTitleH, _txtTitle->getTextHeight());
+	const int windowH = kWaitH + titleH - kWaitTitleH;
+	if (_window->getHeight() != windowH)
+	{
+		_window->setHeight(windowH);
+		_window->setY(kWaitCenterY - windowH / 2);
+		_txtTitle->setHeight(titleH);
+	}
 	const int wx = _window->getX();
 	const int wy = _window->getY();
-	const int row = wy + kWaitPad + kWaitTitleH + kWaitGap;
+	const int row = wy + kWaitPad + titleH + kWaitGap;
 
 	_txtTitle->setX(wx + kWaitPad);
 	_txtTitle->setY(wy + kWaitPad);
@@ -1084,6 +1173,13 @@ std::string CoopState::waitingTitle() const
 		return "Waiting for players to load...";
 	}
 	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	const HostRoomTrouble noRoom = hostRoomTrouble();
+	if (!noRoom.textId.empty())
+	{
+		const std::string why = tr(noRoom.textId).arg(noRoom.detail);
+		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(why)) + "\n"
+			+ (peer.empty() ? "Waiting for players to reconnect..." : "Waiting for " + peer + " to reconnect...");
+	}
 	// A deliberate leave (battle_leave{reasonKey})
 	// names itself instead of reading as a silent connection loss. Keeps
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
@@ -1176,10 +1272,59 @@ bool CoopState::isAbandonVisible() const
 	return _btnAbandon && _btnAbandon->getVisible();
 }
 
+/**
+ * The host has no RESUME after a failed repair, so nothing releases this hold any more: the words of the wait would be
+ * wrong. The button sits inside the hold's small window, below the two lines.
+ */
+void CoopState::showRepairFailed()
+{
+	_holdGaveUp = true; // the give-up of a silent hold has nothing left to offer
+	_txtTitle->setText(tr("STR_COOP_REPAIR_FAILED_HOLD"));
+	_txtTitle->setY(_window->getY() + 8);
+	_btnBack->setText(tr("STR_COOP_DISCONNECT"));
+	_btnBack->setY(_window->getY() + 31);
+	_btnBack->setVisible(true);
+}
+
+/**
+ * The cancel key on the second player's resume hold asks whether to disconnect. Not once the hold shows its own button
+ * (a failed repair, a release that never came), and not when the host's release is here: the hold closes by itself then.
+ */
+void CoopState::resumeHoldCancelPress(Action *)
+{
+	if (!isBackVisible() && !connectionTCP::session.campaignBegun)
+	{
+		_game->pushState(new CoopState(COOP_DLG_CONFIRM_DISCONNECT));
+	}
+}
+
+CoopState *CoopState::resumeHoldBelow() const
+{
+	const std::list<State*> &states = _game->getStates();
+	if (states.size() < 2 || states.back() != this)
+	{
+		return nullptr;
+	}
+	CoopState *below = dynamic_cast<CoopState*>(*std::prev(states.end(), 2));
+	return below && below->global_state == COOP_DLG_CLIENT_RESUME_HOLD ? below : nullptr;
+}
+
 void CoopState::think()
 {
 
 	State::think();
+
+	// The disconnect question lives only as long as the window under it waits for the host. That window does not think
+	// while the question covers it: once the question is gone it acts on the release, or shows its own button.
+	if (global_state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		const CoopState *hold = resumeHoldBelow();
+		if (!hold || hold->isBackVisible() || connectionTCP::session.campaignBegun)
+		{
+			_game->popState();
+		}
+		return;
+	}
 
 	// coop: the host plays the aliens and started no battle for this X-COM player's request: the "Waiting for" box closes
 	// once it is the top state again and shows the reason, if any
@@ -1330,6 +1475,7 @@ void CoopState::think()
 				// still waiting, but WHO we are waiting on can change under us
 				// (the loading client just dropped) - re-word in place
 				_txtTitle->setText(waitingTitle());
+				layoutWaitRows(false);
 			}
 
 		}
@@ -1449,6 +1595,7 @@ void CoopState::previous(Action *)
 	// itself; the explicit setState covers the gates where it does not.
 	if (global_state == COOP_DLG_CLIENT_RESUME_HOLD)
 	{
+		_game->getCoopMod()->tellHostOfLeave();
 		_game->getCoopMod()->disconnectTCP();
 
 		// issue #82: GoToMainMenuState is the chokepoint that drops the world on the
@@ -1470,11 +1617,6 @@ void CoopState::previous(Action *)
 		|| global_state == COOP_DLG_BATTLE_DOWNLOAD || global_state == COOP_DLG_CAMPAIGN_RETURN) // coop: their Disconnect tears the link down too
 	{
 
-		if (global_state == 15)
-		{
-			_game->getCoopMod()->cancel_connect = true;
-		}
-
 		_game->getCoopMod()->disconnectTCP();
 		// coop: on a client that
 		// holds a campaign world, disconnectTCP() has already replaced the whole state stack, this dialog included, with
@@ -1492,7 +1634,13 @@ void CoopState::previous(Action *)
 	// be handed a solo game to carry on with. OK is an acknowledgement, and the
 	// acknowledgement is what takes the player out. (The teardown used to jump to
 	// the main menu on its own, wiping this message before it could be read.)
-	else if (global_state == 21)
+	// A join that failed before the host let this player in has taken nothing from its own custom battle: back to the list.
+	else if (global_state == 21 && _ownBattleStays)
+	{
+		_game->popState();
+		_game->getCoopMod()->closeConnectingDialog();
+	}
+	else if (global_state == 21 || _leavesHostsBattle)
 	{
 		_game->setState(new GoToMainMenuState(false));
 	}
@@ -1576,6 +1724,32 @@ void CoopState::btnAbandonClick(Action *)
 void CoopState::btnYesClick(Action *)
 {
 
+	if (global_state == COOP_DLG_CONFIRM_DISCONNECT)
+	{
+		// the hold's own Disconnect: it replaces the whole stack, this question included
+		if (CoopState *hold = resumeHoldBelow())
+		{
+			hold->previous(nullptr);
+		}
+		return;
+	}
+
+	if (global_state == COOP_DLG_JOIN_LEAVES_BATTLE)
+	{
+		// back to the window that asked, which goes on with the join
+		_game->popState();
+		State* asked = _game->getStates().back();
+		if (ServerList* list = dynamic_cast<ServerList*>(asked))
+		{
+			list->joinAfterQuestion();
+		}
+		else if (DirectConnect* direct = dynamic_cast<DirectConnect*>(asked))
+		{
+			direct->joinAfterQuestion();
+		}
+		return;
+	}
+
 	if (global_state == COOP_DLG_CONFIRM_EQUIP_CRAFT)
 	{
 		NewBattleState* newBattle = nullptr;
@@ -1597,13 +1771,6 @@ void CoopState::btnYesClick(Action *)
 		return;
 	}
 
-	if (global_state == 123)
-	{
-
-		_game->pushState(new ListSaveState(_origin));
-
-	}
-
 	if (global_state == 1234)
 	{
 
@@ -1616,10 +1783,14 @@ void CoopState::btnYesClick(Action *)
 	if (global_state == 12345)
 	{
 
-		Json::Value root;
-		root["state"] = "kick_player";
+		// The player may have left while the question was open, and another one may have come.
+		if (connectionTCP::session.clientInLobby && connectionTCP::session.clientsAttached == _kickedClient)
+		{
+			Json::Value root;
+			root["state"] = "kick_player";
 
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+		}
 
 		_game->popState();
 
@@ -1882,7 +2053,15 @@ void coopMergeGuestContributions(Game* game, Craft* craft)
 			if (yaml.empty())
 				continue;
 
-			Soldier* soldier = coopDeserializeGuestSoldier(game, yaml);
+			Soldier* soldier = nullptr;
+			try
+			{
+				soldier = coopDeserializeGuestSoldier(game, yaml);
+			}
+			catch (const std::exception& e)
+			{
+				Log(LOG_WARNING) << "[coop] a guest soldier that cannot be read is left out: " << e.what();
+			}
 			if (!soldier)
 				continue;
 

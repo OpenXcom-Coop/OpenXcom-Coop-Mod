@@ -37,6 +37,7 @@
 #include "../Interface/ArrowButton.h"
 
 #include "HostMenu.h"
+#include "BattleAuthority.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
 #include "CoopSharedStart.h"
@@ -46,6 +47,7 @@
 #include "../Geoscape/BaseNameState.h"
 #include "../Geoscape/BuildNewBaseState.h"
 #include "../Basescape/PlaceLiftState.h"
+#include "../Menu/MainMenuState.h"
 #include "../Menu/NewBattleState.h"
 #include "../Menu/NewGameState.h"
 #include "../Savegame/Base.h"
@@ -121,8 +123,8 @@ struct comparePlayerLatency
 LobbyMenu::LobbyMenu() : _sortable(true)
 {
 
-	// Detect the "opened mid-game" case BEFORE markLobbyOpen flips the
-	// lobby flag - there has to be a running game underneath to return to.
+	// Detect the "opened mid-game" case: there has to be a running game underneath
+	// to return to.
 	//
 	// A tactical map alone is proof enough: a battle cannot exist before a session
 	// starts, and issue #93's drop teardown clears sessionLocked, so demanding it
@@ -150,7 +152,12 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		&& (connectionTCP::session.lobbyMode != 2 || connectionTCP::session.sessionLocked)
 		&& !connectionTCP::session.customBattleResumePending;
 
-	connectionTCP::session.markLobbyOpen();
+	// Over a game that the partner is in, this lobby is a menu like any other: the session stays past its lobby, so a
+	// partner who leaves gets the waiting window and a paused battle, and one who comes back gets the running game.
+	if (!_resumeToGame || !_game->getCoopMod()->isCoopSession())
+	{
+		connectionTCP::session.markLobbyOpen();
+	}
 
 	// coop chat menu
 	if (!_game->getCoopMod()->getChatMenu())
@@ -307,19 +314,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 		_txtChangeTeam->setText("Left click to switch player to the other team.");
 	}
 
-	if (_game->getCoopMod()->getServerOwner() == true)
-	{
-		_txtChangeTeam->setVisible(true);
-	}
-	else
-	{
-		_txtChangeTeam->setVisible(false);
-	}
-
-	if (connectionTCP::session.sessionLocked == true)
-	{
-		_txtChangeTeam->setVisible(false);
-	}
+	_txtChangeTeam->setVisible(teamsCanSwitch());
 
 	connectionTCP::forceCloseCoopStateMenu = false;
 	connectionTCP::forceClosePasswordCheckMenu = false;
@@ -347,7 +342,8 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	}
 
 	_txtDetails->setWordWrap(true);
-	_txtDetails->setText(tr("STR_DETAILS").arg(waitingText()));
+	_waitingShown = waitingText();
+	_txtDetails->setText(tr("STR_DETAILS").arg(_waitingShown));
 
 	_sortName->setX(_sortName->getX() + _txtName->getTextWidth() + 5);
 	_sortName->onMouseClick((ActionHandler)&LobbyMenu::sortNameClick);
@@ -734,6 +730,7 @@ void LobbyMenu::resumeCampaign()
 	}
 
 	connectionTCP::session.campaignStarted();
+	_game->getSavedGame()->setCoopPlayedHere();
 
 	// battle save: after the geoscape world ack, stream the battle (2c)
 	connectionTCP::session.armResumeHandshake(_game->getSavedGame()->getSavedBattle() != nullptr);
@@ -751,7 +748,7 @@ void LobbyMenu::resumeCampaign()
 		connectionTCP::session.lobbyMode = 1;
 		Json::Value start = connectionTCP::buildCampaignStartPacket(_game->getSavedGame());
 		_game->getCoopMod()->sendTCPPacketData(start.toStyledString());
-		closeLobby();
+		returnToRunningGame();
 		_game->pushState(new CoopState(COOP_DLG_WAIT_BASES));
 		return;
 	}
@@ -774,8 +771,9 @@ void LobbyMenu::resumeCampaign()
 	}
 
 	// close the lobby (popping anything stacked above it) and hold until
-	// every player reports its world loaded
-	closeLobby();
+	// every player reports its world loaded. A host that disconnected in its running campaign and hosted it again has
+	// the pause menu under the lobby: that closes too, so RESUME leads back to the globe or the battle.
+	returnToRunningGame();
 
 	// coop: a Shared campaign saved at START CAMPAIGN, before its first base was named: the host places the base again,
 	// under the wait dialog, and the second player watches it as at START CAMPAIGN
@@ -804,7 +802,7 @@ void LobbyMenu::openStartConfirmDialog()
  * Return from the mid-game coop menu to the running game. The lobby was
  * opened over a live session; the connection and shared world stay up, so just pop the
  * coop-menu states (this lobby + the pause menu it came from) back down to it.
- * Restores the lobby-closed flag that this menu's ctor cleared.
+ * Restores the lobby-closed flag in case this menu's ctor cleared it.
  *
  * Issue #93: "the running game" is whatever the menu was opened OVER, which mid-mission
  * is the BATTLE, not the geoscape. Every co-op battle has a geoscape at the bottom of
@@ -856,6 +854,7 @@ void LobbyMenu::startCampaign()
 
 	// lock players and teams (change_team refuses while locked)
 	connectionTCP::session.campaignStarted();
+	_game->getSavedGame()->setCoopPlayedHere();
 
 	// A NEW campaign always mints a fresh saveID and starts with no stale transfers
 	// (a second campaign in the same process must not reuse the first
@@ -1196,6 +1195,7 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 {
 
 	connectionTCP::session.markLobbyClosed();
+	Options::clearSessionOverrides(); // the host can host again from the next window, with its own values
 
 	_game->popState();
 
@@ -1212,9 +1212,22 @@ void LobbyMenu::btnDisconnectClick(Action* action)
 	// If the client presses Disconnect, disconnect and return to the main menu
 	else if (_game->getCoopMod()->getCoopCampaign() == true && _game->getCoopMod()->getServerOwner() == false)
 	{
+		_game->getCoopMod()->tellHostOfLeave();
 		_game->getCoopMod()->disconnectTCP();
 		_game->getCoopMod()->setServerOwner(false);
 		pushServerListUnlessPresent();
+	}
+	// The second player leaves the host's running custom battle: that battle is the host's, so it goes, as with ABANDON
+	// GAME. The server list opens over a new NEW BATTLE window, where joining and hosting work as from the main menu.
+	// The phase tells the session's battle from one that was loaded here before this player joined.
+	else if (_game->getCoopMod()->getServerOwner() == false
+		&& _game->getSavedGame() && _game->getSavedGame()->getSavedBattle()
+		&& coopBattleAuthority().phase != CoopBattlePhase::Idle)
+	{
+		_game->getCoopMod()->disconnectTCP(true);
+		_game->getCoopMod()->setServerOwner(false);
+		_game->resetTouchButtonFlags();
+		_game->setState(new GoToMainMenuState(false, false, true));
 	}
 	// Otherwise, do nothing and just return to the server list
 	else
@@ -1245,30 +1258,50 @@ void LobbyMenu::btnChatClick(Action* action)
 }
 
 /**
- * The "waiting" details line for the CURRENT lobby mode. Resuming a saved co-op campaign
+ * The details line: who is missing, or that all are here and who acts next. Resuming a saved co-op campaign
  * (lobbyMode 2) knows its roster, so it names who is still missing; a NEW game has no
  * roster yet and stays generic. Centralised so the mouse-over/out handlers below cannot
  * overwrite the named form with the generic one.
  */
 std::string LobbyMenu::waitingText() const
 {
-	if (connectionTCP::session.lobbyMode == 2)
+	const bool host = _game->getCoopMod()->getServerOwner();
+	const std::vector<std::string> missing = host && connectionTCP::session.lobbyMode == 2 ? missingPlayers() : std::vector<std::string>();
+	if (!missing.empty())
 	{
-		std::vector<std::string> missing = missingPlayers();
-		if (!missing.empty())
+		std::string wait = "Waiting for ";
+		for (size_t i = 0; i < missing.size(); ++i)
 		{
-			std::string wait = "Waiting for ";
-			for (size_t i = 0; i < missing.size(); ++i)
-			{
-				if (i > 0) wait += ", ";
-				wait += missing[i];
-			}
-			wait += " on port " + std::to_string(tcp_port);
-			return wait;
+			if (i > 0) wait += ", ";
+			wait += missing[i];
 		}
-		return "All players connected";
+		wait += " on port " + std::to_string(tcp_port);
+		return wait;
 	}
-	return "Waiting for players on port " + std::to_string(tcp_port);
+	if (host && !startEligible())
+	{
+		return "Waiting for players on port " + std::to_string(tcp_port);
+	}
+
+	// the second player sees this lobby only while it is connected
+	std::string text = "All players connected";
+	if (_resumeToGame || connectionTCP::session.sessionLocked)
+	{
+		return text;
+	}
+	if (host)
+	{
+		return text + ". Press " + _btnCancel->getText() + ".";
+	}
+	return text + ". Waiting for " + campaignSeatName(0)
+		+ (connectionTCP::session.lobbyMode == 0 ? " to start the battle."
+			: connectionTCP::session.lobbyMode == 1 ? " to start the campaign." : " to resume the campaign.");
+}
+
+bool LobbyMenu::teamsCanSwitch() const
+{
+	return _game->getCoopMod()->getServerOwner() == true && connectionTCP::session.sessionLocked == false
+		&& connectionTCP::session.lobbyMode != 2 && !connectionTCP::session.customBattleResumePending;
 }
 
 /**
@@ -1580,14 +1613,10 @@ void LobbyMenu::think()
 					{
 						_btnCancel->setText("RESUME CAMPAIGN");
 						_btnCancel->setVisible(startEligible());
-						_txtDetails->setText(tr("STR_DETAILS").arg("All players connected"));
 					}
 					else
 					{
 						_btnCancel->setVisible(false);
-						// merged form: names AND port (waitingText() owns the wording so
-						// a mouse-over/out cannot replace it with the generic line)
-						_txtDetails->setText(tr("STR_DETAILS").arg(waitingText()));
 					}
 				}
 			}
@@ -1627,6 +1656,14 @@ void LobbyMenu::think()
 		{
 			_btnCancel->setText("RESUME GAME");
 			_btnCancel->setVisible(true);
+		}
+
+		// a player came or left (waitingText() owns the wording, as for a mouse-over/out)
+		const std::string waiting = waitingText();
+		if (waiting != _waitingShown)
+		{
+			_waitingShown = waiting;
+			_txtDetails->setText(tr("STR_DETAILS").arg(waiting));
 		}
 
 		// funds

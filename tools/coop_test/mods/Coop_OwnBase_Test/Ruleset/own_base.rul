@@ -1,0 +1,80 @@
+# Test-only mod for test_separate_owner_screens.py and test_separate_owner_notices.py.
+research:
+  # Keeps running, so a base has a row in the research overview.
+  - name: STR_COOP_OWN_LONG
+    cost: 100000
+  # One topic per base. Each one unlocks a topic, a production, an item to buy, a craft and a facility.
+  - name: STR_COOP_OWN_FOUND_H
+    cost: 1000
+  - name: STR_COOP_OWN_FOUND_C
+    cost: 1000
+  - name: STR_COOP_OWN_NEXT_H
+    cost: 1000
+    dependencies:
+      - STR_COOP_OWN_FOUND_H
+  - name: STR_COOP_OWN_NEXT_C
+    cost: 1000
+    dependencies:
+      - STR_COOP_OWN_FOUND_C
+
+manufacture:
+  # Keeps running, so a base has a row in the production overview.
+  - name: STR_COOP_OWN_JOB
+    category: STR_WEAPON
+    space: 1
+    time: 100000
+    cost: 0
+    producedItems:
+      STR_RIFLE: 1
+  - name: STR_COOP_OWN_MAKE_H
+    category: STR_WEAPON
+    requires:
+      - STR_COOP_OWN_FOUND_H
+    space: 1
+    time: 1000
+    cost: 0
+    producedItems:
+      STR_RIFLE: 1
+  - name: STR_COOP_OWN_MAKE_C
+    category: STR_WEAPON
+    requires:
+      - STR_COOP_OWN_FOUND_C
+    space: 1
+    time: 1000
+    cost: 0
+    producedItems:
+      STR_RIFLE: 1
+
+items:
+  - type: STR_HC_HE_AMMO
+    requiresBuy:
+      - STR_COOP_OWN_FOUND_H
+  - type: STR_HC_I_AMMO
+    requiresBuy:
+      - STR_COOP_OWN_FOUND_C
+
+crafts:
+  # Tells its player when it is fuelled up.
+  - type: STR_INTERCEPTOR
+    notifyWhenRefueled: true
+    requires:
+      - STR_COOP_OWN_FOUND_H
+  # Refuels with an item no base has.
+  - type: STR_SKYRANGER
+    refuelItem: STR_ELERIUM_115
+    requires:
+      - STR_COOP_OWN_FOUND_C
+
+facilities:
+  # Room for 10 live aliens in every base.
+  - type: STR_ACCESS_LIFT
+    aliens: 10
+  - type: STR_LARGE_RADAR_SYSTEM
+    requires:
+      - STR_COOP_OWN_FOUND_H
+  - type: STR_GENERAL_STORES
+    requires:
+      - STR_COOP_OWN_FOUND_C
+  # A psi lab without its research.
+  - type: STR_PSIONIC_LABORATORY
+    requires: []

@@ -23,7 +23,6 @@
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "connectionUDP/rendezvous_config.h"
 #include "../Mod/Mod.h"
-#include "PasswordCheckMenu.h"
 
 namespace OpenXcom
 {
@@ -193,7 +192,7 @@ DirectConnect::DirectConnect() : _craft(0), _selectType(NewBattleSelectType::MIS
 
 		if (OpenXcom::CrossPlatform::fileExists(filepath))
 		{
-			std::ifstream file(filepath, std::ifstream::binary);
+			std::ifstream file = CrossPlatform::openInput(filepath);
 			if (file.is_open())
 			{
 				Json::Value root;
@@ -261,40 +260,6 @@ void DirectConnect::init()
 
 }
 
-void DirectConnect::convertUnits()
-{
-	// Mid-battle coop convert-and-join is not supported: the legacy per-machine conversion
-	// of an already-in-progress SavedBattleGame into coop/PvP/PvE2
-	// (BattleUnit::setCoop/setOriginalFaction, BattlescapeState::setCurrentTurn) needs
-	// coop-only battle-sim symbols that vanilla BattleUnit/BattlescapeState do not have.
-	// Every branch of that conversion only ever
-	// fired when a battle was already in progress (see the getSavedBattle() guards
-	// below), so tell the player and bail instead of mutating a battle nothing can
-	// finish setting up.
-	if (_game->getSavedGame()->getSavedBattle())
-	{
-		_game->pushState(new CoopState(COOP_DLG_BATTLE_UNAVAILABLE));
-	}
-}
-
-bool DirectConnect::parseUdpPort(const std::string& text, uint16_t& outPort)
-{
-	if (text.empty())
-		return false;
-
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
-}
-
 void DirectConnect::cbxNetworkProtocolChange(Action* action)
 {
 
@@ -325,8 +290,32 @@ void DirectConnect::testJoinWithFields(const std::string& ip, const std::string&
 	joinTCPGame(nullptr);
 }
 
-void DirectConnect::joinTCPGame(Action* action)
+void DirectConnect::joinTCPGame(Action*)
 {
+	join(false);
+}
+
+void DirectConnect::join(bool asked)
+{
+
+	uint16_t hostPort = 0;
+	if (!parsePort(_port->getText(), hostPort))
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
+	if (!isHostAddress(_ipAddress->getText()))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
+		return;
+	}
+
+	if (!asked && connectionTCP::holdsOwnCustomBattle())
+	{
+		_game->pushState(new CoopState(COOP_DLG_JOIN_LEAVES_BATTLE));
+		return;
+	}
 
 	// Save client settings to JSON
 	{
@@ -335,7 +324,7 @@ void DirectConnect::joinTCPGame(Action* action)
 		root["ip"] = _ipAddress->getText();
 		root["port"] = _port->getText();
 
-		std::ofstream file(filepath);
+		std::ofstream file = CrossPlatform::openOutput(filepath);
 		if (file.is_open())
 		{
 			Json::StreamWriterBuilder writer;
@@ -350,34 +339,6 @@ void DirectConnect::joinTCPGame(Action* action)
 
 	_game->getCoopMod()->setPlayerTurn(3);
 
-	bool convert = true;
-
-	if (_game->getSavedGame()->getSavedBattle())
-	{
-
-		// check if already converted units...
-		for (auto unit : *_game->getSavedGame()->getSavedBattle()->getUnits())
-		{
-
-			if ((int)unit->getCoopSeat() == 1)
-			{
-
-				convert = false;
-				break;
-			}
-		}
-	}
-	else
-	{
-
-		convert = false;
-	}
-
-	if (convert == true)
-	{
-		convertUnits();
-	}
-
 	_game->pushState(new CoopState(15));
 
 	// TCP
@@ -388,8 +349,6 @@ void DirectConnect::joinTCPGame(Action* action)
 	// UDP
 	else
 	{
-
-		uint16_t hostUdpPort = 0;
 
 		_game->getCoopMod()->_waitBC = false;
 		_game->getCoopMod()->_waitBH = false;
@@ -405,41 +364,12 @@ void DirectConnect::joinTCPGame(Action* action)
 		// Ensure the password check menu does not close immediately.
 		connectionTCP::forceClosePasswordCheckMenu = false;
 
-		if (!parseUdpPort(_port->getText(), hostUdpPort))
-		{
-			DebugLog(("Direct LAN: invalid host UDP port: " + _port->getText() + "\n").c_str());
-
-			return;
-		}
-		
 		OpenXcom::joinLanRoomByAddressViaRendezvousAsync(
 			_ipAddress->getText(),					// Host LAN IP from Direct Connect menu.
 			"",										// Must match host password. Empty is allowed.
 			_game->getCoopMod()->getHostName(),		// Client player name.
 			getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
-			hostUdpPort,							// client local UDP port, 0 = automatic
-			[this, hostUdpPort](bool ok)
-			{
-
-				if (ok)
-				{
-					// Direct LAN connection started.
-					return;
-				}
-
-				// another build or mod list: the incompatible-mods screen opens instead
-				if (OpenXcom::lastJoinRefusedIncompatible())
-				{
-					return;
-				}
-
-				connectionTCP::forceCloseCoopStateMenu = true;
-
-				// Direct LAN failed. Most likely wrong password, host not found,
-				// firewall, or wrong port.
-				// If this room/server requires a password, open passwordCheck menu.
-				_game->pushState(new PasswordCheckMenu(_ipAddress->getText(), _game->getCoopMod()->getHostName(), hostUdpPort, true, true));
-			}
+			hostPort								// client local UDP port, 0 = automatic
 		);
 		
 	}

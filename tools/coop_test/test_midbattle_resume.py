@@ -1,7 +1,8 @@
 """test_midbattle_resume.py: resuming a mid-battle co-op save, in three scenarios.
   resume_turn_mode: the battle's turn mode and the exact END TURN baton holder come back from the save, even when the
-      host's turn-mode option changed; a save without the baton key restarts the baton at the first live seat, and one
-      without the mode key too resumes in parallel mode, without a refusal.
+      host's turn-mode option changed and the client joins the resumed campaign from the online list, over UDP; a
+      save without the baton key restarts the baton at the first live seat, and one without the mode key too resumes
+      in parallel mode, without a refusal.
   protocol_stamp: a mid-battle save carrying another battle protocol stamp is refused; one without the stamp (an older
       version's shape) converts and loads; a geoscape co-op save and a solo battle save carry no stamp.
   client_save_disabled: the client cannot save in battle (its save writes no file and its pause menu hides SAVE GAME);
@@ -27,6 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 from harness import shutdown_clients  # _build_midbattle_save's cleanup
 import session
+from room_service_stub import RoomServiceStub
+from test_room_service_campaign import connect_through_a_room
 
 SDLK_ESCAPE = 27
 
@@ -94,7 +97,7 @@ def run_resume_turn_mode():
     client_dir = make_user_dir("midbattle_resume_mode_client")
     host = GameClient("host", 48920, host_dir)
     client = GameClient("client", 48921, client_dir)
-    host2 = client2 = None
+    host2 = client2 = stub = None
     savepath = None
     try:
         host.spawn(); client.spawn(); host.connect(); client.connect()
@@ -129,14 +132,17 @@ def run_resume_turn_mode():
         host.shutdown(); client.shutdown()
 
         # ---- (i) the saved turn mode survives (the host option flips to parallel before relaunch)
-        # and the exact baton holder comes back -----------------------------
+        # and the exact baton holder comes back, also when the client joins over UDP, whose start clears
+        # what an earlier connection left behind -----------------------------
+        stub = RoomServiceStub(log_path=os.path.join(host_dir, "stub_events.jsonl")).start()
+        os.environ["OXC_RENDEZVOUS_CONFIG"] = stub.write_config(os.path.join(host_dir, "stub.json"))   # before the spawns
         host2 = GameClient("host", 48923, make_user_dir("midbattle_resume_mode_host_kept",
                                                         options={"CoopTurnMode": "parallel"}))
         client2 = GameClient("client", 48924, make_user_dir("midbattle_resume_mode_client_kept"))
         shutil.copyfile(savepath, os.path.join(host2.user_dir, savefile))
         host2.spawn(); client2.spawn(); host2.connect(); client2.connect()
-        session.resume_campaign_battle(host2, client2, os.path.basename(savefile),
-                                       port="48925", timeout=180)
+        session.resume_campaign_battle(host2, client2, os.path.basename(savefile), timeout=180,
+                                       connect=connect_through_a_room(stub, []))
         for gc, tag in ((host2, "host"), (client2, "client")):
             es = session.event_state(gc)
             assert es.get("turnMode") == "traditional", (
@@ -157,6 +163,7 @@ def run_resume_turn_mode():
               "the exact baton holder (seat 1) came back")
         host2.shutdown(); client2.shutdown()
         host2 = client2 = None
+        os.environ.pop("OXC_RENDEZVOUS_CONFIG", None)
 
         # ---- (ii) DEGRADE (baton): strip only coopActiveSeat -------------------
         host2 = GameClient("host", 48926, make_user_dir("midbattle_resume_mode_host_no_seat"))
@@ -201,6 +208,9 @@ def run_resume_turn_mode():
             host2.shutdown()
         if client2:
             client2.shutdown()
+        if stub:
+            stub.stop()
+            os.environ.pop("OXC_RENDEZVOUS_CONFIG", None)
 
 
 # =========================== protocol_stamp ==============================================
@@ -433,14 +443,11 @@ def run_client_save_disabled():
             f"client PauseState's SAVE GAME button is VISIBLE (should be hidden): {save_widget}")
         print("PASS client_save_disabled: client's PauseState hides SAVE GAME")
 
-        # A second ESCAPE sent right after list_widgets (no round trip between
-        # them) was reliably swallowed: PauseState stayed open until the
-        # unrelated peer-liveness teardown fired ~10 s later, while every
-        # diagnostic run with an extra round trip here closed it within 1 s. A
-        # short settle before the close press clears it every time: the same
-        # kind of UI-settle wait as the click-ready settle in
-        # session.assert_seat_commands, not a retry over a failed assertion.
-        time.sleep(0.5)
+        # The menu's window takes no key while it is still opening: an ESCAPE sent
+        # right after list_widgets was swallowed and PauseState stayed open. Wait
+        # until its buttons show.
+        assert session.wait_widget_ready(client, "ABANDON GAME") is not None, (
+            f"the client's pause menu never finished opening: {client.cmd({'cmd': 'list_widgets'})}")
         client.ok({"cmd": "inject_input", "kind": "key", "key": SDLK_ESCAPE})
         _wait_client_with_host_keepalive(
             client, host, "client back on BattlescapeState",

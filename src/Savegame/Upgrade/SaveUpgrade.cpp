@@ -264,17 +264,29 @@ bool sidecarPresent(const std::string& folder, long long saveID)
 	return false;
 }
 
-std::string joinLines(const std::vector<std::string>& v, const std::string& sep)
+// Messages as one line for the log: "KEY; KEY (argument)".
+std::string joinMessages(const std::vector<UpgradeMessage>& v)
 {
 	std::string out;
-	for (size_t i = 0; i < v.size(); ++i)
+	for (const UpgradeMessage& m : v)
 	{
-		if (i)
-			out += sep;
-		out += v[i];
+		if (!out.empty())
+			out += "; ";
+		out += m.key;
+		for (const std::string& a : m.args)
+			out += " (" + a + ")";
 	}
 	return out;
 }
+
+// An error with a message for the player. what() is the detail for the log.
+class UpgradeError : public Exception
+{
+public:
+	UpgradeError(const UpgradeMessage& m, const std::string& detail) : Exception(detail), message(m) {}
+
+	UpgradeMessage message;
+};
 
 // The steps from schema `from` up to `target`, the schema of the save's game mode.
 std::vector<const SchemaStep*> buildChain(int from, int target)
@@ -301,17 +313,9 @@ std::vector<const SchemaStep*> buildChain(int from, int target)
 	return chain;
 }
 
-// Framework ingestion: decode the host + every client world into the
-// SaveSet according to the detected variant. Never routes through SavedGame.
-void ingestSaveSet(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& in, const std::string& fileName)
+// The part of ingestSaveSet that decodes the client worlds.
+void ingestClients(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& in)
 {
-	set.schema = d.schema;
-	set.variant = d.variant;
-
-	set.host.ingestStream(readFileText(fileName));
-	set.saveID = yamlutil::getInt(set.host.body(), "saveID", 0);
-	set.gamemode = static_cast<int>(yamlutil::getInt(set.host.body(), "coop_gamemode", 0));
-
 	switch (d.variant)
 	{
 	case SchemaVariant::Embed:
@@ -385,6 +389,27 @@ void ingestSaveSet(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& i
 	}
 	default:
 		break;
+	}
+}
+
+// Framework ingestion: decode the host + every client world into the
+// SaveSet according to the detected variant. Never routes through SavedGame.
+void ingestSaveSet(SaveSet& set, const DetectedSchema& d, const UpgradeInputs& in, const std::string& fileName)
+{
+	set.schema = d.schema;
+	set.variant = d.variant;
+
+	set.host.ingestStream(readFileText(fileName));
+	set.saveID = yamlutil::getInt(set.host.body(), "saveID", 0);
+	set.gamemode = static_cast<int>(yamlutil::getInt(set.host.body(), "coop_gamemode", 0));
+
+	try
+	{
+		ingestClients(set, d, in);
+	}
+	catch (const std::exception& e)
+	{
+		throw UpgradeError("STR_SAVE_UPGRADE_ERR_OTHER_UNREADABLE", std::string("the other player's world: ") + e.what());
 	}
 }
 
@@ -696,11 +721,11 @@ void atomicWriteFile(const std::string& fileName, const std::string& content)
 	const std::string folder = Options::getMasterUserFolder();
 	const std::string tmp = fileName + ".upgrade_tmp";
 	if (!CrossPlatform::writeFile(folder + tmp, content))
-		throw Exception("failed to write temp file " + tmp);
+		throw UpgradeError(UpgradeMessage("STR_SAVE_UPGRADE_ERR_WRITE", {fileName}), "failed to write temp file " + tmp);
 	if (!CrossPlatform::moveFile(folder + tmp, folder + fileName))
 	{
 		CrossPlatform::deleteFile(folder + tmp);
-		throw Exception("failed to replace " + fileName);
+		throw UpgradeError(UpgradeMessage("STR_SAVE_UPGRADE_ERR_WRITE", {fileName}), "failed to replace " + fileName);
 	}
 }
 
@@ -1006,6 +1031,7 @@ std::vector<InputRequest> UpgradeRunner::requiredInputs()
 	SaveSet probe;
 	probe.schema = d.schema;
 	probe.variant = d.variant;
+	probe.gamemode = d.gamemode;
 	for (const SchemaStep* step : buildChain(d.schema, d.target))
 	{
 		std::vector<InputRequest> si = step->requiredInputs(probe);
@@ -1021,12 +1047,12 @@ PreflightResult UpgradeRunner::preflight(const UpgradeInputs& in)
 
 	if (d.kind == DetectedSchema::Malformed)
 	{
-		r.errors.push_back("Save file could not be parsed.");
+		r.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 		return r;
 	}
 	if (d.kind == DetectedSchema::UnknownFuture)
 	{
-		r.errors.push_back("Save was made by a newer version (schema " + std::to_string(d.schema) + ") and cannot be upgraded by this build.");
+		r.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_FUTURE", {std::to_string(d.schema)}));
 		return r;
 	}
 	if (!d.needsUpgrade())
@@ -1035,7 +1061,7 @@ PreflightResult UpgradeRunner::preflight(const UpgradeInputs& in)
 	std::vector<const SchemaStep*> chain = buildChain(d.schema, d.target);
 	if (chain.empty() || chain.back()->toSchema() != d.target)
 	{
-		r.errors.push_back("This build cannot upgrade schema " + std::to_string(d.schema) + ".");
+		r.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_NO_PATH", {std::to_string(d.schema)}));
 		return r;
 	}
 
@@ -1051,9 +1077,15 @@ PreflightResult UpgradeRunner::preflight(const UpgradeInputs& in)
 			step->apply(set, in); // advance so later steps validate the right shape
 		}
 	}
+	catch (const UpgradeError& e)
+	{
+		Log(LOG_ERROR) << "[save-upgrade] " << _fileName << " preflight failed: " << e.what();
+		r.errors.push_back(e.message);
+	}
 	catch (const std::exception& e)
 	{
-		r.errors.push_back(std::string("Upgrade preflight failed: ") + e.what());
+		Log(LOG_ERROR) << "[save-upgrade] " << _fileName << " preflight failed: " << e.what();
+		r.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_UNEXPECTED", {e.what()}));
 	}
 	return r;
 }
@@ -1065,12 +1097,14 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 
 	if (!d.needsUpgrade())
 	{
+		res.errors.push_back("STR_SAVE_UPGRADE_ERR_NOT_NEEDED");
 		res.errorMessage = "Save does not need upgrading.";
 		return res;
 	}
 	std::vector<const SchemaStep*> chain = buildChain(d.schema, d.target);
 	if (chain.empty() || chain.back()->toSchema() != d.target)
 	{
+		res.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_NO_PATH", {std::to_string(d.schema)}));
 		res.errorMessage = "This build cannot upgrade schema " + std::to_string(d.schema) + ".";
 		return res;
 	}
@@ -1091,7 +1125,8 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 			}
 			if (!pf.ok())
 			{
-				res.errorMessage = "Upgrade blocked: " + joinLines(pf.errors, "; ");
+				res.errors = pf.errors;
+				res.errorMessage = "Upgrade blocked: " + joinMessages(pf.errors);
 				return res;
 			}
 		}
@@ -1104,6 +1139,11 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 		for (const SchemaStep* step : chain)
 			step->apply(set, in);
 		res.reportLines.insert(res.reportLines.end(), set.report.begin(), set.report.end());
+		{
+			ryml::ConstNodeRef roster = set.host.header().find_child("coopPlayers");
+			if (!roster.invalid() && roster.is_seq() && roster.num_children() > 1 && roster.child(1).has_val())
+				res.clientName = std::string(roster.child(1).val().str, roster.child(1).val().len);
+		}
 
 		// 3. Distinguish the new save in the load list, then emit + post-flight verify.
 		{
@@ -1117,6 +1157,7 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 		std::string why;
 		if (!postflightVerify(upgraded, why))
 		{
+			res.errors.push_back("STR_SAVE_UPGRADE_ERR_CHECK");
 			res.errorMessage = "Post-flight verification failed: " + why + " (original untouched)";
 			return res;
 		}
@@ -1125,12 +1166,19 @@ ExecuteResult UpgradeRunner::execute(const UpgradeInputs& in)
 		std::string upgradedName = chooseUpgradedName(_fileName);
 		atomicWriteFile(upgradedName, upgraded);
 		res.upgradedPath = Options::getMasterUserFolder() + upgradedName;
-		res.reportLines.push_back("Upgraded save written: " + upgradedName);
-		res.reportLines.push_back("Your original '" + _fileName + "' is unchanged.");
+		res.reportLines.push_back(UpgradeMessage("STR_SAVE_UPGRADE_BACKUP_LABEL", {upgradedName}));
+		res.reportLines.push_back("STR_SAVE_UPGRADE_ORIGINAL_UNTOUCHED");
 		res.success = true;
+	}
+	catch (const UpgradeError& e)
+	{
+		res.errors.push_back(e.message);
+		res.errorMessage = std::string("Upgrade failed: ") + e.what();
+		res.success = false;
 	}
 	catch (const std::exception& e)
 	{
+		res.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_UNEXPECTED", {e.what()}));
 		res.errorMessage = std::string("Upgrade failed: ") + e.what();
 		res.success = false;
 	}

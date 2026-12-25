@@ -165,7 +165,6 @@ def host_again(host, client, port, want_teams, cell):
         close_joined(host, client)
         return seen["resume"] == [want_teams, want_teams]
     join_and_resume(host, client, port, lambda: BES.wait_until(read_teams, LOBBY_S, 0.1))
-    session.click_widget_ready(host, "CANCEL")      # the pause menu the host opened
     return seen
 
 

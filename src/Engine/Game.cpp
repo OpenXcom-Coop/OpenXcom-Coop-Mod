@@ -21,6 +21,7 @@
 #include "../resource.h"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <sstream>
 #include <typeinfo>
 #include <SDL_mixer.h>
@@ -34,6 +35,10 @@
 #include "../Interface/FpsCounter.h"
 #include "../Mod/Mod.h"
 #include "../Savegame/SavedGame.h"
+#include "../Savegame/Base.h"
+#include "../Savegame/BaseFacility.h"
+#include "../Savegame/Craft.h"
+#include "../Savegame/Soldier.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "Action.h"
 #include "Exception.h"
@@ -56,8 +61,7 @@
 #include "../CoopMod/CoopPlayerColours.h" // coop: the player's own cursor colour
 #include "../CoopMod/CoopArbiter.h" // coop: the covered-battle driver
 #include "../CoopMod/CoopAlienView.h" // coop: the alien player's view (notes closed)
-#include "../CoopMod/connectionUDP/connection_udp_glue.h" // coop UDP transport (shutdown)
-#include "../CoopMod/connectionUDP/connection_rendezvous_glue.h" // coop: public rooms (shutdown)
+#include "../CoopMod/connectionUDP/connection_rendezvous_glue.h" // coop: rooms and the UDP connection (shutdown)
 #include "../Interface/TextEdit.h" // coop: a chat key that types a character goes to a focused text field
 #include "../CoopMod/CoopTextArea.h" // coop: so does the text box of a bug report
 
@@ -151,10 +155,7 @@ Game::Game(const std::string &title) : _screen(0), _cursor(0), _lang(0), _save(0
 Game::~Game()
 {
 	TestServer::instance().stop();
-	stopUdpPeer();
-	// A host may quit with its room still open: take it off the list, and stop the thread that answers searches on the
-	// local network, which would abort the exit. An unreachable service holds the exit for 2 s at most.
-	cancelRendezvousOperations(2000);
+	endRendezvousOperations(); // coop: the room, the UDP connection and their threads
 
 	// Stop the co-op worker threads before the states, the saved game and SDL
 	// they use are torn down. Nothing deletes _tcpConnection, so its destructor,
@@ -215,6 +216,8 @@ void Game::run()
 	Sint16 yrel = 0;
 	SDLKey chatClosedByKey = SDLK_UNKNOWN; // coop: its release is swallowed too
 	Uint8 chatClosedByButton = 0; // coop: the mouse button whose press closed the chat; its release is swallowed too
+	std::set<SDLKey> keysBelow; // coop: the keys whose press reached the screen: their release does too, also with the chat open
+	Uint32 buttonsBelow = 0; // coop: the same for the mouse buttons (SDL_BUTTON masks)
 
 	// coop test automation (active only with OXC_TEST_PORT set)
 	TestServer::instance().startFromEnvironment(this);
@@ -377,7 +380,7 @@ void Game::run()
 				default:
 
 					// coop: screenshot mode takes the screenshot key, and the rest of that press, before anything sees it
-					if (CoopFeedback::handleShotKey(_event))
+					if (CoopFeedback::handleShotKey(this, _event))
 					{
 						break;
 					}
@@ -407,7 +410,8 @@ void Game::run()
 					if (_tcpConnection->getChatMenu() && _tcpConnection->getChatMenu()->isActive())
 					{
 						// while the chat is open no click reaches the screen below. A click outside the chat window
-						// (left, middle or right button; not the wheel) closes it.
+						// (left, middle or right button; not the wheel) closes it. A button that went down before the chat
+						// opened is still let go on that screen: the globe turns while its arrow is held down.
 						if (_event.type == SDL_MOUSEBUTTONDOWN || _event.type == SDL_MOUSEBUTTONUP)
 						{
 							if (_event.type == SDL_MOUSEBUTTONDOWN && _event.button.button <= SDL_BUTTON_RIGHT)
@@ -419,6 +423,11 @@ void Game::run()
 									_tcpConnection->getChatMenu()->setActive(false);
 									chatClosedByButton = _event.button.button;
 								}
+							}
+							else if (_event.type == SDL_MOUSEBUTTONUP && (buttonsBelow & SDL_BUTTON(_event.button.button)))
+							{
+								buttonsBelow &= ~SDL_BUTTON(_event.button.button);
+								_states.back()->handle(&action);
 							}
 							break;
 						}
@@ -440,9 +449,15 @@ void Game::run()
 							}
 						}
 						// while the chat is open every key is the chat's: none reaches the screen below, so typed
-						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen)
+						// text cannot fire a hotkey there (Escape, number keys, any key that closes a screen). Only the
+						// release of a key that went down before the chat opened does: the globe and the battle map move
+						// until they see it.
 						if (_event.type == SDL_KEYDOWN || _event.type == SDL_KEYUP)
 						{
+							if (_event.type == SDL_KEYUP && keysBelow.erase(_event.key.keysym.sym) != 0)
+							{
+								_states.back()->handle(&action);
+							}
 							break;
 						}
 					}
@@ -548,6 +563,16 @@ void Game::run()
 
 					}
 
+					// coop
+					if (_event.type == SDL_KEYDOWN)
+						keysBelow.insert(_event.key.keysym.sym);
+					else if (_event.type == SDL_KEYUP)
+						keysBelow.erase(_event.key.keysym.sym);
+					else if (_event.type == SDL_MOUSEBUTTONDOWN)
+						buttonsBelow |= SDL_BUTTON(_event.button.button);
+					else if (_event.type == SDL_MOUSEBUTTONUP)
+						buttonsBelow &= ~SDL_BUTTON(_event.button.button);
+
 					_states.back()->handle(&action);
 					break;
 			}
@@ -633,6 +658,12 @@ void Game::run()
 			case SLOWED: case PAUSED:
 				SDL_Delay(100); break; //More slowing down.
 		}
+	}
+
+	// coop: the second player closes its game during a battle: the host is told that it has left
+	if (_tcpConnection)
+	{
+		_tcpConnection->tellHostOfLeave();
 	}
 
 	Options::save();
@@ -789,6 +820,91 @@ bool State::coopBasesGone(const std::vector<Base*> &bases)
 	return false;
 }
 
+/**
+ * coop: in a co-op world, is the craft with this type and number gone from @a base (sold, sent away or used up by the
+ * other player)? A craft that is still there may have moved in the list: @a index follows it.
+ */
+bool State::coopCraftGone(const Base *base, const std::pair<std::string, int> &id, size_t &index)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (!base || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	const auto &crafts = *base->getCrafts();
+	for (size_t i = 0; i < crafts.size(); ++i)
+	{
+		if (crafts[i]->getUniqueId() == id)
+		{
+			index = i;
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * coop: in a co-op world, is the soldier with this number gone from @a base (no base: from the dead)? A soldier that is
+ * still there may have moved in the list: @a index follows it.
+ */
+bool State::coopSoldierGone(Base *base, int id, size_t &index)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (id < 0 || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	const auto &soldiers = base ? *base->getSoldiers() : *save->getDeadSoldiers();
+	for (size_t i = 0; i < soldiers.size(); ++i)
+	{
+		if (soldiers[i]->getId() == id)
+		{
+			index = i;
+			return false;
+		}
+	}
+	return true;
+}
+
+/// coop: the same for a screen that keeps the soldier itself. The host's answer to an order can put a new object in the
+/// place of the old one, which is deleted: @a soldier follows the number.
+bool State::coopSoldierGone(Base *base, int id, Soldier *&soldier)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (id < 0 || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	size_t index = 0;
+	if (coopSoldierGone(base, id, index))
+	{
+		return true;
+	}
+	soldier = (base ? base->getSoldiers() : save->getDeadSoldiers())->at(index);
+	return false;
+}
+
+/**
+ * coop: in a co-op world, is @a facility gone from @a base? The pointer is compared first, so a freed facility may be
+ * passed; the rule tells a new facility that got the memory of the old one.
+ */
+bool State::coopFacilityGone(Base *base, const BaseFacility *facility, const RuleBaseFacility *rule)
+{
+	SavedGame *save = _game ? _game->getSavedGame() : nullptr;
+	if (!base || !facility || !save || !save->isCoopSave())
+	{
+		return false;
+	}
+	for (const BaseFacility *live : *base->getFacilities())
+	{
+		if (live == facility)
+		{
+			return live->getRules() != rule;
+		}
+	}
+	return true;
+}
+
 /// coop: the default close of a screen whose base is gone - a plain pop, as the eleven SHARED base screens do.
 void State::coopCloseGoneBase()
 {
@@ -807,7 +923,7 @@ void Game::coopCloseGoneBaseHolders()
 	{
 		State *top = _states.back();
 		const size_t before = _states.size();
-		Log(LOG_INFO) << "[coop] removed base: closed " << typeid(*top).name() << " - the base it shows is gone";
+		Log(LOG_INFO) << "[coop] removed base: closed " << typeid(*top).name() << " - the base it shows is gone, or the object of the base";
 		top->coopCloseGoneBase();
 		if (_states.size() >= before)
 		{

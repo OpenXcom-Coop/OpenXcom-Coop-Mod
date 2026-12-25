@@ -53,9 +53,10 @@ private:
 	TextList *_lstEquipment;
 	size_t _lstScroll;
 	Timer *_timerLeft, *_timerRight;
-	size_t _sel, _craft;
+	size_t _sel;
+	mutable size_t _craft; // coop: follows the craft when an earlier one leaves the base
 	Base *_base;
-	bool coopHoldsGoneBase() const override { return coopBaseGone(_base); } // coop
+	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopCraftGone(_base, { _craftType, _craftId }, _craft); } // coop
 	std::vector<std::string> _items;
 	int _totalItems;
 	double _totalItemStorageSize;
@@ -80,6 +81,7 @@ private:
 	std::string _craftType;
 	/// SHARED: route a base<->craft item move through craft_equip
 	/// (absolute desired-on-craft count) instead of mutating this replica's stores.
+	void coopRefuseItems(); // coop
 	void submitSharedCraftEquip(const RuleItem* item, int signedChange);
 	/// Refreshes player-scoped crew/capacity figures shown in Separate campaigns.
 	void refreshCrewCapacity();

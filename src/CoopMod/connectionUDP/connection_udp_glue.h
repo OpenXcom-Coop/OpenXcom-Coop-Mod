@@ -12,11 +12,17 @@ namespace OpenXcom
 
 bool isConnectionUDPActive();
 
+// True while startUdpPeer() runs, on a thread of its own when a room service found the player. The transport may have the
+// player's first messages before the session's state is set. The game leaves them in the queue until then: it would take
+// them for a TCP player's.
+bool isUdpPeerStarting();
+
 // Optional compatibility function. Normal gameplay code can keep using
 // sendTCPPacketStaticData(...), because connectionUDP reads the same g_txQ queue.
 void sendUDPPacketStaticData(std::string data);
 
 // With a link the players are connected already, and the addresses and ports are not used.
+// Does nothing and returns false once `cancelled` says that this player has left.
 bool startUdpPeer(const std::string& remoteHost,
                   uint16_t remotePort,
                   uint16_t localPort,
@@ -25,7 +31,8 @@ bool startUdpPeer(const std::string& remoteHost,
                   bool isHost,
                   const std::string& playerName = std::string(),
                   bool sendInitServerWhenClient = true,
-                  const std::shared_ptr<PacketLink>& link = nullptr);
+                  const std::shared_ptr<PacketLink>& link = nullptr,
+                  const std::function<bool()>& cancelled = nullptr);
 
 using DirectLanBoolCallback = std::function<void(bool ok)>;
 

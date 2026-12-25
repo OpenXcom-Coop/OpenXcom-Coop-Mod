@@ -324,7 +324,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 
 	if (OpenXcom::CrossPlatform::fileExists(filepath))
 	{
-		std::ifstream file(filepath, std::ifstream::binary);
+		std::ifstream file = CrossPlatform::openInput(filepath);
 		if (file.is_open())
 		{
 			Json::Value root;
@@ -344,7 +344,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 				if (port == "")
 				{
 					// port is empty
-					port = "3000";
+					port = "61008";
 				}
 
 
@@ -477,6 +477,9 @@ void HostMenu::convertUnits()
 	connectionTCP::_coopGamemode = 1;
 	coopBattleAuthority().turnMode = coopSessionTurnModeFromOptions();
 	coopBattleAuthority().activeSeat = -1;
+	battle->coopResume.coop = true;
+	battle->coopResume.traditional = coopBattleAuthority().turnMode == CoopTurnMode::Traditional;
+	battle->coopResume.activeSeat = -1;
 	Log(LOG_INFO) << "[coop] the single-player Custom Battle is now co-op: " << soldiers << " soldier(s), seat 1: "
 		<< seat1 << ", seat 0: " << seat0 << " + " << others << " other unit(s), " << unseated << " unit(s) unseated, turn mode "
 		<< coopTurnModeName(coopBattleAuthority().turnMode.load());
@@ -567,6 +570,13 @@ void HostMenu::hostTCPGame(Action* action)
 		return;
 	}
 
+	uint16_t hostPort = 0;
+	if (!parsePort(_port->getText(), hostPort))
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
 	// Legacy-save migration: the synthesized roster leaves the host slot
 	// blank (pre-redesign saves carry no host name). Whoever re-hosts the
 	// migrated save claims the slot - from then on the lock applies as usual.
@@ -586,7 +596,7 @@ void HostMenu::hostTCPGame(Action* action)
 		&& !_game->getSavedGame()->getCoopPlayers().empty()
 		&& _game->getSavedGame()->getCoopPlayers()[0] != _game->getCoopMod()->getHostName())
 	{
-		_game->pushState(new CoopState(66));
+		_game->pushState(new CoopState(COOP_DLG_HOST_NOT_OWNER));
 		return;
 	}
 
@@ -597,6 +607,12 @@ void HostMenu::hostTCPGame(Action* action)
 	{
 		connectionTCP::session.lobbyMode = _game->getSavedGame()->getCoopPlayers().empty() ? 1 : 2;
 	}
+	// A running Custom Battle hosted again, after DISCONNECT in the lobby over it, goes on as from CO-OP in its pause menu:
+	// the lobby offers CONTINUE BATTLE once a player has joined, and that player gets the battle.
+	else if (_game->getSavedGame() && _game->getSavedGame()->getSavedBattle())
+	{
+		connectionTCP::session.adoptCustomBattleResume();
+	}
 
 	// Save host settings to JSON
 	{
@@ -606,7 +622,7 @@ void HostMenu::hostTCPGame(Action* action)
 		root["port"] = _port->getText();
 		root["password"] = _password->getText();
 
-		std::ofstream file(filepath);
+		std::ofstream file = CrossPlatform::openOutput(filepath);
 		if (file.is_open())
 		{
 			Json::StreamWriterBuilder writer;
@@ -728,8 +744,7 @@ void HostMenu::hostTCPGame(Action* action)
 
 		// coop: the lobby's "Waiting for ... on port N" line names tcp_port, which the TCP host sets in hostTCPServer.
 		// Set it here too, or a UDP host's lobby names 3000 (or the port of the last TCP game) instead of this port.
-		const int udpPort = std::stoi(_port->getText());
-		tcp_port = udpPort;
+		tcp_port = hostPort;
 
 		connectionTCP::session.beginHosting(); // the TCP host does it in hostTCPServer()
 
@@ -741,7 +756,7 @@ void HostMenu::hostTCPGame(Action* action)
 			str_hash,                              // Mod hash. Use this to check matching mod setup.
 			isListed,							   // Listed room flag. true = visible in server list, false = private/unlisted.
 			_game->getCoopMod()->getCoopCampaign(),// Is it Campaign or Custom Battle.
-			udpPort								   // Local UDP port. 0 = let the OS choose a free port automatically.
+			hostPort							   // Local UDP port. 0 = let the OS choose a free port automatically.
 		);
 
 	}
@@ -944,6 +959,12 @@ void HostMenu::btnCancelClick(Action*)
 	// the disconnect cleanup can reset lobbyMode (disconnect -> cancel path).
 	if (_game->getCoopMod()->inCoopCampaignContext())
 	{
+		// a campaign that ran here (DISCONNECT in its lobby led to this window) may hold unsaved progress: ask first
+		if (_game->getSavedGame()->wasCoopPlayedHere())
+		{
+			_game->pushState(new CoopState(COOP_DLG_LEAVE_CAMPAIGN));
+			return;
+		}
 		_game->setState(new GoToMainMenuState(false));
 		return;
 	}

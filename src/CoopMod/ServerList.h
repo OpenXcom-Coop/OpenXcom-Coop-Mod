@@ -57,6 +57,7 @@ protected:
 	Uint8 _serverComboColor, _serverComboDisabledColor;
 	OptionsOrigin _origin;
 	std::vector<ServerInfo> _servers;
+	int _askedRow = 0; // the row whose join asked whether the player's own battle may go
 	// selected
 	std::string selectedNetworkProtocol = "NETWORK: ANY";
 	std::string selectedRegion = "ANY REGION";
@@ -65,16 +66,21 @@ protected:
 	std::string selectedModCompatibility = "All mods";
 	std::string selectedManualServers = "ANY SERVER";
 	unsigned int _firstValidRow = 0;
+	// what the filters keep out of the list: servers the player added, and rooms
+	int _hiddenAdded = 0, _hiddenRooms = 0;
 	bool _sortable;
 	void updateArrows();
-	void updateServerList();
+	/// Reads the saved servers again and asks for the rooms. While a request runs, only with askAgain: for another server,
+	/// a list that was opened again, or REFRESH.
+	void updateServerList(bool askAgain = false);
+	/// Forgets the rooms, which come from the picked server, and keeps the servers that the player added.
+	void removeRooms();
 	void loadServersFromJson();
 	void loadFilters();
 	bool removeManuallyAddedServerFromFile();
 	void savePlayerNameToIpAddressFile(std::string playerName);
 	bool isAllowedBySearch(std::string serverName);
 	bool isAllowedByFilters(std::string region, bool passwordRequired, bool isUDP, std::string modHash, bool added, bool isCampaign);
-	bool parseUdpPort(const std::string& text, uint16_t& outPort);
 	// Rendezvous-server selector helpers.
 	void startServerProbes();
 	void rebuildServerCombo();
@@ -110,8 +116,11 @@ protected:
 	void lstServerMouseOut(Action *action);
 	/// Handler for clicking the Server list.
 	virtual void lstServerPress(Action *action);
-	/// Joins the server in row `sel` of the server list (a left click on it).
-	void joinServer(int sel);
+	/// Joins the server in row `sel` of the server list (a left click on it). Over a custom battle of its own the player
+	/// is asked first, unless `asked`.
+	void joinServer(int sel, bool asked = false);
+	/// The player said yes: goes on with the join that asked.
+	void joinAfterQuestion() { joinServer(_askedRow, true); }
 	/// Handler for clicking the Name arrow.
 	void sortNameClick(Action *action);
 	/// Handler for clicking the Date arrow.

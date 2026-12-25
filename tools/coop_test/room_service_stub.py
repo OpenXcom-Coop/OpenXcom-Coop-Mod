@@ -230,6 +230,8 @@ class RoomServiceStub:
         # the relay: relay_full = its share of the day is used up; relay_log = dicts with t, pair, side, ev
         # ("open", "refused", "message" with size, "close" with reason)
         self.relay_full, self.relay_log, self.relayed, self._pairs = False, [], 0, {}
+        # the calls (or "relay") that are answered with 300 open brackets, which is more than a JSON reader takes
+        self.garbled = set()
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -241,6 +243,8 @@ class RoomServiceStub:
 
             def reply(self, status, body, seal=None):
                 raw = json.dumps({"status": status, "body": body} if seal else body).encode()
+                if self.path[4:] in stub.garbled:
+                    raw, seal = b"[" * 300, None
                 raw = seal(raw) if seal else raw
                 self.send_response(200 if seal else status)
                 self.send_header("Content-Type", sealed_calls.TYPE if seal else "application/json; charset=utf-8")
@@ -322,6 +326,19 @@ class RoomServiceStub:
                 connection.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    def down(self):
+        """The service is gone, and its rooms with it: no call gets an answer."""
+        self.lose = lambda name, n: "request"
+        self.forget_rooms()
+
+    def up(self):
+        self.lose = lambda name, n: None
+
+    def forget_rooms(self):
+        with self._news:
+            self.rooms.clear()
+            self._news.notify_all()
 
     def write_config(self, path, **entry):
         """A rendezvous.json with this service as its only server."""
@@ -412,7 +429,7 @@ class RoomServiceStub:
                 return handler.reply(426, {"error": "websocket_only"})
             if not pair:
                 return handler.reply(403, {"error": "bad_ticket"})
-            if self.relay_full and not partner:
+            if (self.relay_full or "relay" in self.garbled) and not partner:
                 note("refused")
                 return handler.reply(503, {"error": "relay_full"})
             accept = base64.b64encode(hashlib.sha1((handler.headers["Sec-WebSocket-Key"]

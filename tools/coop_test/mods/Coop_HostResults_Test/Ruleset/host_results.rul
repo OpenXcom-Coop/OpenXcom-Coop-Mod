@@ -1,0 +1,130 @@
+# Test mod for test_host_results_second_player.py (raw keys, no language file).
+# A Battleship bombards a base with enough missile power for every facility but the access lift.
+# The living quarters train soldiers, so their loss ends a training.
+# STR_HOSTRES_ARCS grants one topic from month 1 on, to whoever does not have it.
+# STR_HOSTRES_ONCE may run once. STR_HOSTRES_AFTER waits for that run, STR_HOSTRES_MARKED for a terror site on the globe.
+# Their mission never sends a UFO within the test, so each run stays in the list of alien missions.
+# STR_HOSTRES_EVENTS sends STR_HOSTRES_EVENT once, also when a despawned terror site has already sent it.
+# An alien base is upgraded after a month and changes its race; the upgraded one ends with STR_HOSTRES_DESTRUCT.
+ufos:
+  - type: STR_BATTLESHIP
+    missilePower: 100
+facilities:
+  - type: STR_LIVING_QUARTERS
+    trainingRooms: 8
+research:
+  - name: STR_HOSTRES_PROJECT
+    cost: 1000
+  - name: STR_HOSTRES_LOCK
+    cost: 1000
+  - name: STR_HOSTRES_ARC
+    cost: 1000
+    points: 11
+    dependencies: [STR_HOSTRES_LOCK]
+  - name: STR_HOSTRES_DESTRUCT
+    cost: 1000
+    dependencies: [STR_HOSTRES_LOCK]
+manufacture:
+  - name: STR_HOSTRES_GOODS
+    category: STR_EQUIPMENT
+    space: 1
+    time: 10000
+    cost: 0
+    producedItems:
+      STR_RIFLE: 1
+arcScripts:
+  - type: STR_HOSTRES_ARCS
+    firstMonth: 1
+    sequentialArcs: [STR_HOSTRES_ARC]
+events:
+  - name: STR_HOSTRES_EVENT
+    description: STR_HOSTRES_EVENT
+    timer: 600000
+eventScripts:
+  - type: STR_HOSTRES_EVENTS
+    firstMonth: 1
+    oneTimeSequentialEvents: [STR_HOSTRES_EVENT]
+alienMissions:
+  - type: STR_HOSTRES_MISSION
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_HOSTRES_MISSION_AFTER
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_HOSTRES_MISSION_MARKED
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+missionScripts:
+  - type: STR_HOSTRES_ONCE
+    firstMonth: 1
+    maxRuns: 1
+    varName: hostresOnce
+    useTable: false
+    missionWeights:
+      0:
+        STR_HOSTRES_MISSION: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_HOSTRES_AFTER
+    firstMonth: 2
+    maxRuns: 1
+    varName: hostresAfter
+    missionVarName: hostresOnce
+    counterMin: 1
+    useTable: false
+    missionWeights:
+      0:
+        STR_HOSTRES_MISSION_AFTER: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_HOSTRES_MARKED
+    firstMonth: 1
+    maxRuns: 1
+    varName: hostresMarked
+    missionMarkerName: STR_TERROR_SITE
+    counterMin: 1
+    useTable: false
+    missionWeights:
+      0:
+        STR_HOSTRES_MISSION_MARKED: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+alienDeployments:
+  - type: STR_TERROR_MISSION
+    despawnEvents:
+      STR_HOSTRES_EVENT: 100
+  - type: STR_ALIEN_BASE_ASSAULT
+    alienBaseUpgrades:
+      1:
+        STR_HOSTRES_BASE_UPGRADED: 100
+    alienRaceEvolution:
+      - [1, STR_SECTOID, STR_FLOATER]
+  - type: STR_HOSTRES_BASE_UPGRADED
+    markerName: STR_ALIEN_BASE
+    alienRaceEvolution:
+      - [1, STR_SECTOID, STR_FLOATER]
+    baseSelfDestructCode: STR_HOSTRES_DESTRUCT

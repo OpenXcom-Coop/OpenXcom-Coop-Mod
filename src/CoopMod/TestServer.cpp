@@ -45,6 +45,7 @@
 #include "TestServer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -58,6 +59,7 @@
 #include <SDL.h>
 
 #include "../Engine/Action.h"
+#include "../Engine/Font.h" // (test-only): load_pictures
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
 #include "../Engine/Options.h"
@@ -173,6 +175,7 @@
 #include "../Engine/RNG.h"
 #include "../Mod/RuleCraftWeapon.h"
 #include "../Basescape/CraftInfoState.h" // open_craft_info
+#include "../Geoscape/TargetInfoState.h" // open_target_info
 #include "../Mod/RuleCraft.h"
 #include "../Mod/RuleResearch.h"
 #include "../Mod/RuleEvent.h"
@@ -216,6 +219,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
 #include "connectionUDP/connection_udp_glue.h" // get_coop udpActive
 #include "connectionUDP/rendezvous_config.h" // set_reported_identity
+#include "connectionUDP/room_service_client.h" // host_offline_limit, hold_opened_room, hold_arrived_player
 #include "PasswordCheckMenu.h"
 #include "ModCheckMenu.h"
 #include "../Engine/Screen.h"
@@ -304,6 +308,8 @@ namespace OpenXcom
 // coop: connectionTCP.cpp's inbound blob buffer
 // (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
 extern std::string mapData;
+// the host's stream to the client is in flight, read only by hold_stream_end below.
+extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -678,7 +684,7 @@ void TestServer::ioThread(int port)
 	{
 		const std::string finalPath = portFilePath;
 		const std::string tmpPath = finalPath + ".tmp";
-		std::ofstream pf(tmpPath.c_str(), std::ios::out | std::ios::trunc);
+		std::ofstream pf = CrossPlatform::openOutput(tmpPath, std::ios::out | std::ios::trunc);
 		pubOpenStamp = portFileStampNow();
 		if (pf)
 		{
@@ -694,7 +700,11 @@ void TestServer::ioThread(int port)
 			pubCloseFail = pf.fail();
 			pubCloseBad = pf.bad();
 			pubCloseStamp = portFileStampNow();
+#ifdef _WIN32
+			pubRenameRc = CrossPlatform::moveFile(tmpPath, finalPath) ? 0 : -1; // any letter in the path
+#else
 			pubRenameRc = std::rename(tmpPath.c_str(), finalPath.c_str());
+#endif
 			pubRenameErrno = errno;
 			pubRenameNativeError = portFileNativeError(pubRenameRc);
 			pubRenameStamp = portFileStampNow();
@@ -745,7 +755,10 @@ void TestServer::ioThread(int port)
 		// 1 ms, not 50: a queued reply is sent only after this wait returns, and the harness sends nothing while it waits for it.
 		SDLNet_CheckSockets(set, 1);
 
-		if (TCPsocket fresh = SDLNet_TCP_Accept(listening))
+		// Only with a connection waiting: without one the call leaves the text "accept() failed", which SDL shares with every
+		// thread that it did not start, and SDL_LoadBMP_RW on the main thread takes any text for a failure of its own.
+		TCPsocket fresh = SDLNet_SocketReady(listening) ? SDLNet_TCP_Accept(listening) : nullptr;
+		if (fresh)
 		{
 			if (!client)
 			{
@@ -1034,6 +1047,18 @@ bool TestServer::pumpHold(const std::string& line, std::string& resp)
 	return true;
 }
 
+namespace
+{
+bool g_errorThrowInPump = false; // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+
+bool takeErrorThrow()
+{
+	const bool now = g_errorThrowInPump;
+	g_errorThrowInPump = false;
+	return now;
+}
+} // namespace
+
 void TestServer::pump()
 {
 	if (!_running.load())
@@ -1049,6 +1074,7 @@ void TestServer::pump()
 	{
 		if (dynamic_cast<StartState*>(s))
 		{
+			injectAtLoad(); // TEST-ONLY inject_at_load, see its comment
 			return;
 		}
 	}
@@ -1085,6 +1111,8 @@ void TestServer::pump()
 			_outbox.push_back(resp);
 		}
 	}
+	if (takeErrorThrow()) // TEST-ONLY raise_error {kind: cpp}, see executeErrors
+		throw std::runtime_error("raise_error cpp");
 	armKeyTick(_game); // TEST-ONLY battle_arm_key, see its own comment
 	if (g_u7ArmArmed) // TEST-ONLY dismiss_arm, see its comment above pump()
 	{
@@ -1203,6 +1231,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 		else if (action == "standoff") df->btnStandoffPress(&a);
 		else if (action == "disengage") df->btnDisengagePress(&a);
 		else if (action == "minimize") df->setMinimized(true);
+		else if (action == "minimizeClick") df->btnMinimizeClick(&a);
 		else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 		else resp["error"] = "unknown action: " + action;
 	}
@@ -1212,6 +1241,7 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 	else if (action == "standoff") df->btnStandoffSimulateLeftPress(&a);
 	else if (action == "disengage") df->btnDisengageSimulateLeftPress(&a);
 	else if (action == "minimize") df->setMinimized(true);
+	else if (action == "restore") df->setMinimized(false);
 	else if (action == "weaponToggle") df->harnessToggleWeapon(warg);
 	else resp["error"] = "unknown action: " + action;
 	if (!resp.isMember("error")) resp["ok"] = true;
@@ -1287,6 +1317,10 @@ static std::string coopSoldierRosterDiag(SavedGame* save, int wantId)
  * ours (and @a resp was filled).
  */
 void coopTestStreamKeyMissSet(bool on); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldArm(int unit, Uint32 timeoutMs); // coop: connectionTCP.cpp (TEST-ONLY hook)
+void coopTestBattleSaveHoldInfo(Json::Value& out);          // the same
+void coopTestConnectionEndHoldArm(const std::string& at, Uint32 timeoutMs); // the same
+void coopTestConnectionEndHoldInfo(Json::Value& out);                       // the same
 
 bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -1376,6 +1410,33 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	{
 		coopTestStreamKeyMissSet(req.get("on", false).asBool());
 		resp["on"] = req.get("on", false).asBool();
+		resp["ok"] = true;
+		return true;
+	}
+
+	// coop (TEST-ONLY hook, either machine): {"unit": 0.., "timeoutMs": 15000} - the next battle this machine writes (for
+	// its hash or for a save) stops in front of that unit record (0 = ahead of everything) until the connection to the
+	// partner has ended. Without "unit" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	if (cmd == "battle_save_hold")
+	{
+		if (req.isMember("unit"))
+			coopTestBattleSaveHoldArm(req["unit"].asInt(), req.get("timeoutMs", 15000u).asUInt());
+		coopTestBattleSaveHoldInfo(resp["hold"]);
+		resp["ok"] = true;
+		return true;
+	}
+
+	// coop (TEST-ONLY hook, either machine): {"at": "click" | "teardown", "timeoutMs": 15000} - this machine's game thread
+	// stops once until the connection to the partner has ended: in the frame that handles the next click, behind the network
+	// step, or at the start of the next disconnectTCP(). "leave" (host): from now until the other player's battle_leave
+	// waits for the game thread and the connection has ended. "thread" (TCP host): its network thread has read the end of the
+	// connection and stops before it says so, until this machine has left the session ("linkEnded"). "read" (TCP host): its network thread
+	// stops for timeoutMs whenever something waits to be read, until 0. Without "at" it only reports. Response {ok, hold: {armed, held, linkEnded}}.
+	if (cmd == "connection_end_hold")
+	{
+		if (req.isMember("at"))
+			coopTestConnectionEndHoldArm(req["at"].asString(), req.get("timeoutMs", 15000u).asUInt());
+		coopTestConnectionEndHoldInfo(resp["hold"]);
 		resp["ok"] = true;
 		return true;
 	}
@@ -1812,13 +1873,15 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 	else if (cmd == "shared_resync_stats")
 	{
 		// Auto-resync bookkeeping (replica: mismatches seen + repairs
-		// asked for; host: repairs served).
+		// asked for, and the host results it holds until it adopts a streamed world;
+		// host: repairs served).
 		SharedEcon::ResyncStats rs = SharedEcon::resyncStats();
 		resp["mismatches"] = Json::Value::UInt64(rs.mismatches);
 		resp["requests"] = Json::Value::UInt64(rs.requests);
 		resp["pending"] = rs.pending;
 		resp["gaveUp"] = rs.gaveUp;
 		resp["lastGameMin"] = Json::Value::Int64(rs.lastGameMin);
+		resp["heldResults"] = rs.heldResults;
 		resp["ok"] = true;
 	}
 	else if (cmd == "shared_reset_resync_stats")
@@ -2630,6 +2693,18 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		// coop (TEST-ONLY, HOST): one-shot - the next automatic repair offer expects a wrong copy hash. {ok, armed}.
 		coopTestResyncReadyMismatchArm();
 		resp["armed"] = true;
+		resp["ok"] = true;
+	}
+	else if (cmd == "battle_ev_drop_next")
+	{
+		// coop (TEST-ONLY, the second player): {count: n} - the next n battle events that arrive are lost.
+		coopTestDropNextBattleEvsArm(req.get("count", 1).asInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "stall_main")
+	{
+		// coop (TEST-ONLY): {ms: n} - this game stops for n ms, its network thread does not.
+		coopTestStallMainArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else
@@ -4800,8 +4875,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				++removed;
 			}
 			target->cleanupDefenses(true);
-			SharedEcon::hostBaseDamaged(_game, target, nullptr);
-			SeparateEcon::hostBaseDamaged(_game, target, nullptr);
+			SharedEcon::hostBaseDamaged(_game, target, nullptr, Json::Value());
 			resp["removed"] = removed;
 			resp["facilities"] = (int)facs->size();
 			resp["ok"] = true;
@@ -4876,6 +4950,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				j["coopId"] = ab->_coop_alienbase_id; // coop: read-only probe fields
 				j["coop"] = ab->_coop;
 				j["race"] = ab->getAlienRace();
+				j["deployment"] = ab->getDeployment()->getType();
+				j["startMonth"] = ab->getStartMonth();
 				j["inBattlescape"] = ab->isInBattlescape();
 				arr.append(j);
 			}
@@ -4912,7 +4988,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// Drive the generic SHARED alert lane exactly as the host's geoscape sim does
 		// (SharedEcon::hostAlert). Only the host runs that sim, so this is how a test proves
 		// an informational popup actually reaches the frozen replica.
-		// Params: cls (dialog class), msg, craft_id, names[], ids[], flag.
+		// Params: cls (dialog class), msg, craft_id (+ craft_type: ids count per type), names[], ids[], flag.
 		std::vector<std::string> alertNames;
 		for (const auto& n : req["names"]) alertNames.push_back(n.asString());
 		std::vector<int> alertIds;
@@ -4924,7 +5000,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		SharedEcon::hostAlert(_game, req.get("cls", "").asString(),
 			req.get("msg", "").asString(), alertBase,
 			req.get("craft_id", -1).asInt(), alertNames, alertIds,
-			req.get("flag", false).asBool(), req.get("rows", Json::Value()));
+			req.get("flag", false).asBool(), req.get("rows", Json::Value()), Json::Value(),
+			req.get("craft_type", "").asString());
 		resp["ok"] = true;
 	}
 	else if (cmd == "items_arriving_goto")
@@ -5352,6 +5429,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			craft->setLatitude(ufo->getLatitude());
 			craft->setDestination(ufo);
 			craft->setStatus("STR_OUT");
+			// A held fight does not step. The fight that follows it does, and rolls no countdown of its own.
+			if (req.isMember("escape_countdown")) ufo->setEscapeCountdown(req["escape_countdown"].asInt());
 			geo->startSharedDogfight(craft, ufo, false, false, true);
 			resp["ok"] = true;
 		}
@@ -5375,6 +5454,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["base"] = df->getCraft() && df->getCraft()->getBase()
 					? df->getCraft()->getBase()->getName() : "";
 				jd["minimized"] = df->isMinimized();
+				jd["statusText"] = df->harnessStatusText();
 				jd["ended"] = df->dogfightEnded();
 				jd["dist"] = df->harnessCurrentDist();
 				jd["targetDist"] = df->harnessTargetDist();
@@ -9000,6 +9080,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
+	if (executeTopScreen(cmd, req, resp))
+		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
 	if (executeBattleEvents(cmd, req, resp))
@@ -9691,13 +9773,14 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		if (req.isMember("on"))
 		{
 			const bool on = req.get("on", false).asBool();
-			// coop: {on: true, scope: "blob" | "base"} (default
+			// coop: {on: true, scope: "blob" | "base" | "upload" | "world"} (default
 			// "blob", as before; an unknown name is "blob"). {on: false} resets the scope to "blob".
 			const std::string scope = req.get("scope", "blob").asString();
-			// coop: scope "upload" (3): on the host, every world chunk's ack.
-			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : 0);
+			// coop: scope "upload" (3): on the host, every world chunk's ack. Scope "world" (4): on the client, the same.
+			coopTestHoldBlobAckSetScope(!on ? 0 : scope == "base" ? 1 : scope == "upload" ? 3 : scope == "world" ? 4 : 0);
 			const int cleared = coopTestHoldBlobAckArm(on);
-			if (!on && cleared > 0)
+			// {on: false, forget: true} sends nothing: the partner the acks were for is gone.
+			if (!on && cleared > 0 && !req.get("forget", false).asBool())
 			{
 				_game->getCoopMod()->sendTCPPacketData("{\"state\" : \"WAIT_MAP_SENDER\"}");
 				sent = true;
@@ -9914,11 +9997,20 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		}
 		else
 		{
+			// `payload` / `delta` (objects, sent as they are) stand in for a host that sends wrong values; `count`
+			// repeats the ev.
 			const std::string kind = req.get("kind", "spot").asString();
-			Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
-			if (req.isMember("unit"))
-				ev["payload"]["unit"] = req["unit"].asInt();
-			CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			for (int n = req.get("count", 1).asInt(); n > 0; --n)
+			{
+				Json::Value ev = CoopWire::makeEv(0u, 0u, kind.c_str());
+				if (req.isMember("payload"))
+					ev["payload"] = req["payload"];
+				if (req.isMember("delta"))
+					ev["delta"] = req["delta"];
+				if (req.isMember("unit"))
+					ev["payload"]["unit"] = req["unit"].asInt();
+				CoopEmit::sendEv(ev); // stamps + mints the real next seq
+			}
 			resp["ok"] = true;
 			resp["seq"] = CoopEmit::lastSeqEmitted(); // the seq sendEv() just minted
 		}
@@ -12254,6 +12346,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// TextButtons; rows [{row, c0, c1, c2}] = the first TextList of the top state's surfaces, cells 0-2, read only on the
 		// two transformation screens (SoldierTransformationListState: name, materials, eligible soldiers; and
 		// SoldierTransformationState), whose every row has three cells (TextList::getCellText has no column bound).
+		// shownStats: the cells of the "current stats" row of a SoldierTransformationState on top (time units first).
 		SavedGame* sgTP = _game->getSavedGame();
 		const std::string baseTP = req.get("base", "").asString();
 		Base* targetTP = nullptr;
@@ -12265,7 +12358,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		const std::string topNameTP = topTP ? typeid(*topTP).name() : "none";
 		resp["top"] = topNameTP;
 		Json::Value buttonsTP(Json::arrayValue), rowsTP(Json::arrayValue);
-		TextList* listTP = nullptr;
+		TextList *listTP = nullptr, *statsTP = nullptr;
 		if (topTP)
 			for (auto* srf : topTP->getSurfaces())
 			{
@@ -12275,9 +12368,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					b["text"] = tb->getText(); b["visible"] = tb->getVisible();
 					buttonsTP.append(b);
 				}
-				else if (!listTP)
-					listTP = dynamic_cast<TextList*>(srf);
+				else if (auto* tl = dynamic_cast<TextList*>(srf))
+					(listTP ? statsTP : listTP) = tl;
 			}
+		if (statsTP && dynamic_cast<SoldierTransformationState*>(topTP) && statsTP->getTexts() > 1)
+			for (size_t c = 1; c < 12; ++c) resp["shownStats"].append(statsTP->getCellText(1, c));
 		if (listTP && topNameTP.find("SoldierTransformation") != std::string::npos)
 			for (size_t r = 0; r < listTP->getTexts(); ++r)
 			{
@@ -12821,6 +12916,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				}
 				diary["missionIdList"] = ids; diary["missions"] = missions; diary["killList"] = kills;
 				diary["commendations"] = comms;
+				diary["ufosShotDown"] = s->getDiary()->getUfosShotDown();
+				diary["ufosDamage"] = s->getDiary()->getUfosDamage();
+				diary["monthsService"] = s->getDiary()->getMonthsService();
 				r["diary"] = diary;
 				records.append(r);
 			};
@@ -13687,6 +13785,10 @@ static void describeEquipmentTemplates(SavedGame* save, Json::Value& out)
  *                  FPS counter's colour.
  *  open_graphs     pushes the Graphs screen.
  *  open_article    {id} pushes that Ufopaedia article through Ufopaedia::openArticle (only an available one opens).
+ *  month_scores    read-only: this machine's score points of every month it keeps, oldest month first: the research
+ *                  scores, the X-COM and alien activity of every region and country, each player's own faction scores.
+ *                  globeScore is the number the debug display shows instead of the funds, averageRating the one the
+ *                  Statistics screen shows.
  * Returns true if @a cmd was one of ours.
  */
 bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp)
@@ -13745,6 +13847,57 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 	if (cmd == "open_graphs")
 	{
 		_game->pushState(new GraphsState());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "month_scores")
+	{
+		SavedGame* save = _game->getSavedGame();
+		if (!save)
+		{
+			resp["error"] = "no save loaded";
+			return true;
+		}
+		auto list = [](const std::vector<int>& values)
+		{
+			Json::Value out(Json::arrayValue);
+			for (int v : values) out.append(v);
+			return out;
+		};
+		auto sum = [](const std::vector<int>& values)
+		{
+			int total = 0;
+			for (int v : values) total += v;
+			return total;
+		};
+		Json::Value regions(Json::objectValue), countries(Json::objectValue), factions(Json::objectValue);
+		int total = sum(save->getResearchScores());
+		for (auto* region : *save->getRegions())
+		{
+			Json::Value& r = regions[region->getRules()->getType()];
+			r["xcom"] = list(region->getActivityXcom());
+			r["alien"] = list(region->getActivityAlien());
+			total += sum(region->getActivityXcom()) - sum(region->getActivityAlien());
+		}
+		for (auto* country : *save->getCountries())
+		{
+			Json::Value& c = countries[country->getRules()->getType()];
+			c["xcom"] = list(country->getActivityXcom());
+			c["alien"] = list(country->getActivityAlien());
+		}
+		for (const auto& player : save->getSeparateCampaign().getPlayers())
+			factions[player.first] = list(player.second.factionScores);
+		resp["monthsPassed"] = save->getMonthsPassed();
+		resp["month"] = save->getTime()->getMonth();
+		resp["day"] = save->getTime()->getDay();
+		resp["hour"] = save->getTime()->getHour();
+		resp["minute"] = save->getTime()->getMinute();
+		resp["research"] = list(save->getResearchScores());
+		resp["regions"] = regions;
+		resp["countries"] = countries;
+		resp["factions"] = factions;
+		resp["globeScore"] = save->getCurrentScore(save->getMonthsPassed() + 1);
+		resp["averageRating"] = save->getResearchScores().empty() ? 0 : total / (int)save->getResearchScores().size();
 		resp["ok"] = true;
 		return true;
 	}
@@ -13955,6 +14108,62 @@ bool TestServer::executeSiteWatch(const std::string& cmd, const Json::Value& req
 }
 
 /**
+ * Generic hooks for the top screen. Same C1061 reason as the dispatchers above.
+ *  top_lists      read-only: {state, lists: [{visible, rows: [[cell text]]}]} of every TextList of the top screen, in the
+ *                 order they were added to it.
+ *  set_text_edit  {nth, text}: puts the text into the nth VISIBLE TextEdit of the top screen, as typing it would.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "top_lists" && cmd != "set_text_edit")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	resp["state"] = top ? typeid(*top).name() : "none";
+	Json::Value lists(Json::arrayValue);
+	TextEdit* edit = nullptr;
+	int nth = req.get("nth", 0).asInt();
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			if (TextList* list = dynamic_cast<TextList*>(surface))
+			{
+				Json::Value one(Json::objectValue), rows(Json::arrayValue);
+				for (size_t r = 0; r < list->getTexts(); ++r)
+				{
+					Json::Value cells(Json::arrayValue);
+					for (size_t c = 0; c < list->getCellCount(r); ++c)
+						cells.append(list->getCellText(r, c));
+					rows.append(cells);
+				}
+				one["visible"] = list->getVisible();
+				one["rows"] = rows;
+				lists.append(one);
+			}
+			TextEdit* field = dynamic_cast<TextEdit*>(surface);
+			if (field && field->getVisible() && nth-- == 0)
+				edit = field;
+		}
+	}
+	if (cmd == "top_lists")
+	{
+		resp["lists"] = lists;
+	}
+	else if (!edit)
+	{
+		resp["error"] = "set_text_edit: the top screen has no such text field";
+		return true;
+	}
+	else
+	{
+		edit->setText(req.get("text", "").asString());
+	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * battle_script_values, read-only: the battle values that only mod scripts change during a battle, as this machine holds
  * them. Same C1061 reason as the dispatchers above.
  *  units  id -> stats (the 12 maximum stats in UnitStats field order), moveType, moveCost (base, fly, climb, normal, each
@@ -14088,10 +14297,28 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["region"] = s.region;
 				r["isCampaign"] = s.isCampaign;
 				r["modHash"] = s.modHash;
+				r["port"] = (Json::UInt)s.lanPort;
 				rows.append(r);
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ok"] = true;
+		}
+	}
+	else if (cmd == "set_edit_text")
+	{
+		// Puts "text" into the text field with index "idx" (as list_widgets numbers it) of the top state.
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		const int idx = req.get("idx", -1).asInt();
+		TextEdit* edit = (top && idx >= 0 && idx < (int)top->getSurfaces().size())
+			? dynamic_cast<TextEdit*>(top->getSurfaces()[idx]) : nullptr;
+		if (!edit)
+		{
+			resp["error"] = "set_edit_text: no text field with this index on top";
+		}
+		else
+		{
+			edit->setText(req.get("text", "").asString());
 			resp["ok"] = true;
 		}
 	}
@@ -14252,11 +14479,43 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			resp["ok"] = true;
 		}
 	}
+	else if (cmd == "hold_udp_start")
+	{
+		// TEST-ONLY {ms}: this game's next UDP transport already receives while the game takes that much longer to go on.
+		coopTestHoldUdpStartArm(req.get("ms", 0).asInt());
+		resp["ok"] = true;
+	}
 	else if (cmd == "hold_host_thread")
 	{
 		// TEST-ONLY {on: true}: the network thread that START HOST starts waits until {on: false}. The lobby that
 		// START HOST opens is then built before that thread has done anything.
 		coopTestHoldHostThreadArm(req.get("on", false).asBool());
+		resp["ok"] = true;
+	}
+	else if (cmd == "host_offline_limit")
+	{
+		// TEST-ONLY {ms}: how long a waiting host goes on without its matchmaking server. 0 = the real value again.
+		RoomService::setHostOfflineMsForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_opened_room")
+	{
+		// TEST-ONLY {ms}: the next room that the room service opens for this host is held until the host cancels, by
+		// DISCONNECT or by closing the game, and goes on just after that. At most ms. The log says when it is held.
+		RoomService::holdOpenedRoomForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_arrived_player")
+	{
+		// TEST-ONLY {ms}: the same for the next player who arrives through the room service (HOST), and for this game's own
+		// next join (CLIENT). The connection to the other player starts just after that.
+		RoomService::holdArrivedPlayerForTest(req.get("ms", 0).asUInt());
+		resp["ok"] = true;
+	}
+	else if (cmd == "hold_join_connect")
+	{
+		// TEST-ONLY {ms}: the connect call of the next TCP join takes that much longer, as to an address that never answers.
+		coopTestHoldJoinConnectArm(req.get("ms", 0).asInt());
 		resp["ok"] = true;
 	}
 	else if (cmd == "set_reported_identity")
@@ -14558,6 +14817,8 @@ bool TestServer::executeAlienGlobe16(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeOwnerScreens(cmd, req, resp))
+		return true;
 	if (executeHostAliens18(cmd, req, resp))
 		return true;
 	if (cmd != "alien_screens")
@@ -14657,6 +14918,63 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
 }
 
 /**
+ * Whose base a screen works on, and what a list offers. screen_base: {state, base, owner} of the top screen (base "" when
+ * the top screen is none of these). top_list: the top state's first visible list, {state, rows: [{row, text (the first
+ * cell), wx, wy (the row's centre in window pixels, only while the row is scrolled into view)}]}. Read-only.
+ * executeAlienScreens17 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	(void)req;
+	if (cmd != "screen_base" && cmd != "top_list")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	const std::string name = top ? typeid(*top).name() : "none";
+	const size_t colons = name.rfind("::");
+	resp["state"] = colons == std::string::npos ? name : name.substr(colons + 2);
+	resp["ok"] = true;
+	if (cmd == "screen_base")
+	{
+		Base* base = nullptr;
+		if (auto* research = dynamic_cast<ResearchState*>(top)) base = research->harnessBase();
+		else if (auto* manufacture = dynamic_cast<ManufactureState*>(top)) base = manufacture->harnessBase();
+		else if (auto* purchase = dynamic_cast<PurchaseState*>(top)) base = purchase->harnessBase();
+		else if (auto* prison = dynamic_cast<ManageAlienContainmentState*>(top)) base = prison->harnessBase();
+		else if (auto* sell = dynamic_cast<SellState*>(top)) base = sell->harnessBase();
+		else if (auto* view = dynamic_cast<BasescapeState*>(top))
+		{
+			for (Base* b : *_game->getSavedGame()->getBases())
+				if (b->getName() == view->harnessBaseName()) base = b;
+		}
+		resp["base"] = base ? base->getName() : std::string();
+		resp["owner"] = base ? base->getOwnerPlayerName() : std::string();
+		return true;
+	}
+	Json::Value rows(Json::arrayValue);
+	TextList* list = nullptr;
+	if (top)
+		for (auto* s : top->getSurfaces())
+			if (auto* tl = dynamic_cast<TextList*>(s))
+				if (tl->getVisible()) { list = tl; break; }
+	const size_t count = list ? list->getTexts() : 0;
+	Screen* scr = _game->getScreen();
+	for (size_t r = 0; r < count; ++r)
+	{
+		Json::Value row(Json::objectValue);
+		row["row"] = (Json::Int)r;
+		row["text"] = list->getCellText(r, 0);
+		if (r >= list->getScroll() && r < list->getScroll() + list->getVisibleRows())
+		{
+			row["wx"] = (int)((list->getX() + list->getWidth() / 3.0) * scr->getXScale() + scr->getCursorLeftBlackBand());
+			row["wy"] = (int)((list->getRowY(r) + 4.0) * scr->getYScale() + scr->getCursorTopBlackBand());
+		}
+		rows.append(row);
+	}
+	resp["rows"] = rows;
+	return true;
+}
+
+/**
  * Month-zero probe (month_zero_runs): how many times this process ran month zero. executeAlienScreens17 tries it
  * first. True = @a cmd was handled here.
  */
@@ -14677,6 +14995,8 @@ bool TestServer::executeHostAliens18(const std::string& cmd, const Json::Value& 
  */
 bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (executeHostResults21(cmd, req, resp))
+		return true;
 	if (cmd != "remove_mission_site")
 		return false;
 	SavedGame* sg = _game->getSavedGame();
@@ -14697,6 +15017,67 @@ bool TestServer::executeHostAliensBattle19(const std::string& cmd, const Json::V
 		}
 	}
 	resp["error"] = "no mission site id";
+	return true;
+}
+
+/**
+ * Results the host works out alone. lose_craft (host) removes the craft {base, craft_id, craft_type} of a campaign and
+ * reports the loss to the other player, as the geoscape step does for a craft that was shot down (an empty craft: nobody
+ * escapes or dies). lost_crafts (any machine) reads how many such results wait for the geoscape. send_to_alien_base
+ * (host) puts that craft on its way to the alien base with the co-op id {coopId}, from {lon, lat}.
+ * Same C1061 reason as the dispatchers above. executeHostAliensBattle19 tries it first. True = @a cmd was handled here.
+ */
+bool TestServer::executeHostResults21(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "lost_crafts")
+	{
+		resp["pending"] = SharedEcon::pendingLostCrafts();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "lose_craft" && cmd != "send_to_alien_base")
+		return false;
+	SavedGame* sg = _game->getSavedGame();
+	Base* base = nullptr;
+	Craft* craft = nullptr;
+	if (sg)
+		for (Base* b : *sg->getBases())
+			if (b->getName() == req.get("base", "").asString())
+				for (Craft* c : *b->getCrafts())
+					if (c->getId() == req.get("craft_id", -1).asInt()
+						&& c->getRules()->getType() == req.get("craft_type", "").asString())
+					{
+						base = b;
+						craft = c;
+					}
+	if (!craft)
+	{
+		resp["error"] = "no such craft";
+		return true;
+	}
+	if (cmd == "lose_craft")
+	{
+		const Json::Value mark = SharedEcon::craftLostMark(_game, base, craft);
+		sg->stopHuntingXcomCraft(craft);
+		base->removeCraft(craft, false);
+		SharedEcon::hostCraftLost(_game, base, craft, mark);
+		delete craft;
+		resp["ok"] = true;
+		return true;
+	}
+	for (AlienBase* ab : *sg->getAlienBases())
+		if (ab->_coop_alienbase_id == req.get("coopId", 0).asInt())
+		{
+			craft->setLongitude(req.get("lon", 0.0).asDouble());
+			craft->setLatitude(req.get("lat", 0.0).asDouble());
+			craft->setStatus("STR_OUT");
+			craft->setFuel(craft->getFuelMax());
+			craft->setDestination(ab);
+			craft->setSpeed(1); // it must still be on its way when the base is gone
+			resp["ok"] = true;
+			return true;
+		}
+	resp["error"] = "no alien base with that coopId";
 	return true;
 }
 
@@ -14813,6 +15194,74 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 		resp["ok"] = true;
 		return true;
 	}
+	if (cmd == "base_set_raw")
+	{
+		// TEST-ONLY: writes the base at list index <base> directly, with no screen and no order: "name" (may be empty, as
+		// an older save can hold it), "lon" / "lat" (0 and 0: a base that was never placed). Answers the values now.
+		SavedGame* save = _game->getSavedGame();
+		const int index = req.get("base", 0).asInt();
+		if (!save || index < 0 || index >= (int)save->getBases()->size())
+		{
+			resp["error"] = "base_set_raw: no such base";
+			return true;
+		}
+		Base* base = save->getBases()->at(index);
+		if (req.isMember("name")) base->setName(req["name"].asString());
+		if (req.isMember("lon")) base->setLongitude(req["lon"].asDouble());
+		if (req.isMember("lat")) base->setLatitude(req["lat"].asDouble());
+		resp["name"] = base->getName();
+		resp["lon"] = base->getLongitude();
+		resp["lat"] = base->getLatitude();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "send_peer_text")
+	{
+		// Sends {text} to the partner as it is: a message no game would send.
+		_game->getCoopMod()->sendTCPPacketData(req["text"].asString());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "lobby_row_click")
+	{
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		TextList* rows = nullptr;
+		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
+			for (auto* s : lobby->getSurfaces())
+				if (auto* list = dynamic_cast<TextList*>(s))
+					rows = list;
+		size_t row = 0;
+		while (rows && row < rows->getTexts() && rows->getCellText(row, 0) != req["name"].asString())
+			++row;
+		if (!rows || row >= rows->getTexts())
+		{
+			resp["error"] = "no LobbyMenu on top with that player";
+			return true;
+		}
+		Screen* scr = _game->getScreen();
+		const double x = rows->getX() + rows->getWidth() / 2.0;
+		const double y = rows->getRowY(row) + rows->getTextHeight(row) / 2.0;
+		SDL_Event ev;
+		memset(&ev, 0, sizeof(ev));
+		ev.type = SDL_MOUSEMOTION;
+		ev.motion.x = (Uint16)(x * scr->getXScale() + scr->getCursorLeftBlackBand());
+		ev.motion.y = (Uint16)(y * scr->getYScale() + scr->getCursorTopBlackBand());
+		const Uint16 wx = ev.motion.x, wy = ev.motion.y;
+		SDL_PushEvent(&ev);
+		for (int press = 1; press >= 0; --press)
+		{
+			memset(&ev, 0, sizeof(ev));
+			ev.type = press ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+			ev.button.button = req.get("button", "left").asString() == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+			ev.button.state = press ? SDL_PRESSED : SDL_RELEASED;
+			ev.button.x = wx;
+			ev.button.y = wy;
+			SDL_PushEvent(&ev);
+		}
+		resp["row"] = (int)row;
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "pvp_bases_found")
 	{
 		// Pure read: each base of this machine's world and whether a UFO has found it (retaliation target).
@@ -14845,6 +15294,93 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 {
 	connectionTCP* coop = _game->getCoopMod();
 	(void)coop;
+	if (cmd == "craft_record")
+	{
+		// TEST command - READ-ONLY: the craft {craftId, craftType} at the base named {base} (either player's) as THIS
+		// machine's world holds it. Reply {ok, name (the typed one, "" = none), skin, pilots, weapons [{type, disabled}],
+		// items {type: count}}.
+		Craft* craft = nullptr;
+		if (_game->getSavedGame())
+			for (auto* b : *_game->getSavedGame()->getBases())
+				for (auto* c : *b->getCrafts())
+					if (!craft && b->getName() == req.get("base", "").asString() && c->getId() == req.get("craftId", -1).asInt()
+						&& c->getRules()->getType() == req.get("craftType", "").asString()) craft = c;
+		if (!craft) { resp["error"] = "craft_record: craft not found"; return true; }
+		YAML::YamlRootNodeWriter w;
+		w.setAsMap();
+		craft->save(w["craft"], _game->getMod()->getScriptGlobal());
+		YAML::YamlRootNodeReader rd(w.emit(), "craft_record");
+		std::string name;
+		std::vector<int> pilots;
+		rd["craft"].tryRead("name", name);
+		rd["craft"].tryRead("pilots", pilots);
+		resp["name"] = name;
+		resp["skin"] = craft->getSkinIndex();
+		resp["pilots"] = Json::Value(Json::arrayValue);
+		for (int id : pilots) resp["pilots"].append(id);
+		resp["weapons"] = Json::Value(Json::arrayValue);
+		for (auto* cw : *craft->getWeapons())
+		{
+			Json::Value jw;
+			jw["type"] = cw ? cw->getRules()->getType() : "";
+			jw["disabled"] = cw && cw->isDisabled();
+			resp["weapons"].append(jw);
+		}
+		resp["items"] = Json::Value(Json::objectValue);
+		for (const auto& it : *craft->getItems()->getContents()) resp["items"][it.first->getType()] = it.second;
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "roster_record")
+	{
+		// TEST command - READ-ONLY: the soldiers of the base named {base} (either player's) in roster order, as THIS
+		// machine's world holds them. Reply {ok, soldiers [{id, owner, name, gender, look, lookVariant, rank, armor}]}.
+		for (auto* b : *_game->getSavedGame()->getBases())
+		{
+			if (b->getName() != req.get("base", "").asString()) continue;
+			resp["soldiers"] = Json::Value(Json::arrayValue);
+			for (auto* s : *b->getSoldiers())
+			{
+				Json::Value js;
+				js["id"] = s->getId(); js["owner"] = s->getOwnerPlayerId(); js["name"] = s->getName();
+				js["gender"] = (int)s->getGender(); js["look"] = (int)s->getLook(); js["lookVariant"] = s->getLookVariant();
+				js["rank"] = (int)s->getRank(); js["armor"] = s->getArmor()->getType();
+				resp["soldiers"].append(js);
+			}
+			resp["ok"] = true;
+			return true;
+		}
+		resp["error"] = "roster_record: base not found";
+		return true;
+	}
+	if (cmd == "target_names" || cmd == "open_target_info")
+	{
+		// TEST commands on THIS machine's mission sites ("site"), alien bases ("abase") and waypoints ("waypoint").
+		// target_names, READ-ONLY: {ok, targets [{kind, id, marker, name (the typed one, "" = none)}]}.
+		// open_target_info {kind, id}: push the REAL TargetInfoState for that target.
+		SavedGame* sg = _game->getSavedGame();
+		std::vector<std::pair<std::string, Target*>> all;
+		for (auto* t : *sg->getMissionSites()) all.push_back({ "site", t });
+		for (auto* t : *sg->getAlienBases()) all.push_back({ "abase", t });
+		for (auto* t : *sg->getWaypoints()) all.push_back({ "waypoint", t });
+		resp["targets"] = Json::Value(Json::arrayValue);
+		Target* wanted = nullptr;
+		for (const auto& entry : all)
+		{
+			Json::Value jt;
+			jt["kind"] = entry.first; jt["id"] = entry.second->getId(); jt["marker"] = entry.second->getType();
+			const std::string shown = entry.second->getName(_game->getLanguage());
+			jt["name"] = shown == entry.second->getDefaultName(_game->getLanguage()) ? "" : shown;
+			resp["targets"].append(jt);
+			if (entry.first == req.get("kind", "").asString() && entry.second->getId() == req.get("id", -1).asInt())
+				wanted = entry.second;
+		}
+		GeoscapeState* gs = findState<GeoscapeState>(_game);
+		if (cmd == "open_target_info" && (!wanted || !gs)) { resp["error"] = "open_target_info: target not found"; return true; }
+		if (cmd == "open_target_info") _game->pushState(new TargetInfoState(wanted, gs->getGlobe()));
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "craft_deassign")
 	{
 		// The Select Squad screen's de-assign buttons, through the real handlers:
@@ -15479,6 +16015,388 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 	return true;
 }
 
+namespace
+{
+// TEST-ONLY raise_error, below: one function per way an error can start or end a run.
+struct ErrorBase { virtual ~ErrorBase() {} };
+struct ErrorDerived : public ErrorBase { int value = 0; };
+
+struct PureBase
+{
+	PureBase() { callIt(); }
+	virtual ~PureBase() {}
+	void callIt() { pure(); }
+	virtual void pure() = 0;
+};
+struct PureDerived : public PureBase { void pure() override {} };
+
+volatile int g_errorSink = 0;
+
+void errorTypeCheck()
+{
+	// the type check of an object whose memory is gone: the C++ runtime catches the memory error itself and throws
+	void* gone[4] = { (void*)0x10010, nullptr, nullptr, nullptr };
+	ErrorDerived* d = dynamic_cast<ErrorDerived*>(reinterpret_cast<ErrorBase*>(gone));
+	g_errorSink = d ? 1 : 0;
+}
+
+std::string errorHandledMemory()
+{
+	try
+	{
+		errorTypeCheck();
+	}
+	catch (const std::exception& e)
+	{
+		return e.what();
+	}
+	return std::string();
+}
+
+void errorMemory()
+{
+	volatile int* boom = nullptr;
+	*boom = 0xE11;
+}
+
+void (*volatile g_errorCall)() = errorMemory; // a call the compiler cannot see into: it may throw
+
+bool errorCaught()
+{
+#ifdef _MSC_VER
+	__try
+	{
+		g_errorCall();
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return true;
+	}
+#endif
+	return false;
+}
+
+void errorMemoryNoexcept() noexcept
+{
+	g_errorCall();
+	g_errorSink = 2;
+}
+
+void errorMemoryTerminate()
+{
+#ifdef _MSC_VER
+	__try
+	{
+		errorMemory();
+	}
+	__except (std::terminate(), 0)
+	{
+	}
+#endif
+}
+
+void errorMemoryTwice()
+{
+	std::atomic<int> ready(0);
+	auto fail = [&ready]() { ++ready; while (ready < 2) {} errorMemory(); };
+	std::thread one(fail), two(fail);
+	one.join();
+	two.join();
+}
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4717) // it recurses on purpose
+#endif
+int errorStack(int depth)
+{
+	volatile char room[512];
+	room[depth % 512] = (char)depth;
+	return errorStack(depth + 1) + room[(depth + 1) % 512];
+}
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+} // namespace
+
+namespace
+{
+std::vector<std::string> g_atLoad; // TEST-ONLY inject_at_load: the inject_input requests that wait for the loading screen
+Uint32 g_atLoadSeen = 0;           // when the loading screen was first seen with requests waiting; 0 = not yet
+} // namespace
+
+/**
+ * TEST-ONLY inject_at_load: hands the waiting requests to inject_input once the loading screen has been up for 200 ms.
+ */
+void TestServer::injectAtLoad()
+{
+	if (g_atLoad.empty())
+		return;
+	const Uint32 now = SDL_GetTicks();
+	if (g_atLoadSeen == 0)
+		g_atLoadSeen = now;
+	if (now - g_atLoadSeen < 200)
+		return;
+	const std::vector<std::string> lines = std::move(g_atLoad);
+	g_atLoad.clear();
+	g_atLoadSeen = 0;
+	Log(LOG_INFO) << "[test] input while the data loads: " << lines.size();
+	for (const std::string& line : lines)
+		execute(line);
+}
+
+/**
+ * TEST-ONLY commands for the loading screen and for pictures. Returns false for any other command.
+ * inject_at_load {events: [{kind, key, x, y, ...}]}: no command runs while the loading screen is up. The events (fields as
+ * for inject_input) wait here and are pushed during the next load of the data.
+ * load_pictures {times, file}: loads the letters of the loading screen (they are part of the program), or the
+ * picture <file> of an active mod, <times> times in a row on the main thread. The other threads go on meanwhile.
+ * Response {loaded, failed, error}: the text of the last failure.
+ */
+bool TestServer::executeLoading(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "inject_at_load")
+	{
+		Json::FastWriter w;
+		for (Json::Value event : req["events"])
+		{
+			event["cmd"] = "inject_input";
+			g_atLoad.push_back(w.write(event));
+		}
+		g_atLoadSeen = 0;
+		resp["waiting"] = (int)g_atLoad.size();
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "load_pictures")
+		return false;
+	const int times = req.get("times", 1).asInt();
+	const std::string file = req.get("file", "").asString();
+	int loaded = 0, failed = 0;
+	std::string error;
+	for (int i = 0; i < times; ++i)
+	{
+		try
+		{
+			if (file.empty())
+			{
+				Font font;
+				font.loadTerminal();
+			}
+			else
+			{
+				Surface picture(1, 1);
+				picture.loadImage(file);
+			}
+			++loaded;
+		}
+		catch (const std::exception& e)
+		{
+			++failed;
+			error = e.what();
+		}
+	}
+	resp["loaded"] = loaded;
+	resp["failed"] = failed;
+	resp["error"] = error;
+	resp["ok"] = true;
+	return true;
+}
+
+// raise_error {kind: step | step_memory}
+static Uint32 g_errorStepUntil = 0; // 0 = not armed
+static bool g_errorStepMemory = false;
+static int g_errorStepCount = 0;
+
+void coopTestStepError()
+{
+	if (g_errorStepUntil == 0)
+		return;
+	if (SDL_GetTicks() >= g_errorStepUntil)
+	{
+		g_errorStepUntil = 0;
+		return;
+	}
+	++g_errorStepCount;
+	if (g_errorStepMemory)
+		errorTypeCheck();
+	throw std::runtime_error("raise_error step");
+}
+
+/**
+ * TEST-ONLY raise_error {kind}: a real error of the named kind in this process (Windows builds).
+ * handled: a memory error that the C++ runtime catches and turns into an ordinary C++ error, which is caught here: the
+ * game runs on and "text" answers that error's text. caught: the memory error of memory_noexcept, caught as it is; the
+ * game runs on. Every other kind ends the game and has no answer: memory (on the
+ * main thread), memory_noexcept (below a function that may not throw), memory_terminate (the C++ runtime ends the game
+ * while the memory error is still being handled), memory_thread and cpp_thread (on a thread of
+ * their own), memory_twice (on two threads at the same moment), cpp (a C++ error that nobody catches on the main thread), divide (a whole number divided by zero), abort,
+ * pure_call, heap (damaged heap memory), stack (no stack left).
+ * step and step_memory {ms}: an error that comes back in every frame. Each network step of the main loop fails for ms
+ * milliseconds, with a C++ error or with the memory error of "handled". The game runs on. "count" answers how often the
+ * step failed since the last such command (kind step_count only asks).
+ */
+bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "raise_error")
+		return false;
+	const std::string kind = req.get("kind", "").asString();
+	Log(LOG_INFO) << "[coop-test] raise_error " << kind;
+	if (kind == "handled")
+	{
+		resp["text"] = errorHandledMemory();
+		resp["ok"] = !resp["text"].asString().empty();
+	}
+	else if (kind == "caught")
+		resp["ok"] = errorCaught();
+	else if (kind == "step" || kind == "step_memory" || kind == "step_count")
+	{
+		resp["count"] = g_errorStepCount;
+		if (kind != "step_count")
+		{
+			g_errorStepMemory = kind == "step_memory";
+			g_errorStepUntil = SDL_GetTicks() + req.get("ms", 1000u).asUInt();
+			g_errorStepCount = 0;
+		}
+		resp["ok"] = true;
+	}
+	else if (kind == "memory")
+		errorMemory();
+	else if (kind == "memory_noexcept")
+		errorMemoryNoexcept();
+	else if (kind == "memory_thread")
+		std::thread([]() { errorMemory(); }).join();
+	else if (kind == "memory_terminate")
+		errorMemoryTerminate();
+	else if (kind == "memory_twice")
+		errorMemoryTwice();
+	else if (kind == "cpp_thread")
+		std::thread([]() { throw std::runtime_error("raise_error cpp_thread"); }).join();
+	else if (kind == "cpp")
+	{
+		g_errorThrowInPump = true;
+		resp["ok"] = true;
+	}
+	else if (kind == "divide")
+	{
+		volatile int zero = 0;
+		g_errorSink = 7 / zero;
+	}
+	else if (kind == "abort")
+		std::abort();
+	else if (kind == "pure_call")
+		PureDerived();
+#ifdef _WIN32
+	else if (kind == "heap")
+	{
+		char* block = (char*)HeapAlloc(GetProcessHeap(), 0, 64);
+		HeapFree(GetProcessHeap(), 0, block);
+		HeapFree(GetProcessHeap(), 0, block);
+		resp["error"] = "raise_error: the damaged heap was not noticed";
+	}
+#endif
+	else if (kind == "stack")
+		g_errorSink = errorStack(1);
+	else
+		resp["error"] = "raise_error: unknown kind";
+	return true;
+}
+
+/**
+ * Open base window hooks: window_open leaves one of the windows that hold a live object of a base open, as a player does
+ * who has not answered it yet; window_craft names the craft that the open crew armor screen works on.
+ * window_open {window: production | research (item: rule name, a new one unless running: true, people: how many to
+ * assign) | dismantle (x, y) | craft_info | craft_weapons (weapon) | craft_armor | craft_pilots (craft_type, craft_id),
+ * base: index, default 0}.
+ */
+bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	SavedGame* save = _game->getSavedGame();
+	if (cmd == "window_craft")
+	{
+		CraftArmorState* armor = findState<CraftArmorState>(_game);
+		const int baseId = req.get("base", 0).asInt();
+		if (!armor || !save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		{
+			resp["error"] = "window_craft: no crew armor screen, or a bad base index";
+			return true;
+		}
+		const auto& crafts = *save->getBases()->at(baseId)->getCrafts();
+		const size_t index = armor->harnessCraftIndex();
+		resp["index"] = (int)index;
+		resp["craftId"] = index < crafts.size() ? crafts[index]->getId() : -1;
+		resp["craftType"] = index < crafts.size() ? crafts[index]->getRules()->getType() : "";
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "window_open")
+		return false;
+	const std::string window = req.get("window", "").asString();
+	const std::string item = req.get("item", "").asString();
+	const bool running = req.get("running", false).asBool();
+	const int people = req.get("people", 0).asInt();
+	const int baseId = req.get("base", 0).asInt();
+	resp["error"] = "window_open: nothing to open for " + window;
+	if (!save || baseId < 0 || baseId >= (int)save->getBases()->size())
+		return true;
+	Base* base = save->getBases()->at(baseId);
+	State* opened = nullptr;
+	if (window == "production")
+	{
+		ManufactureInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getProductions())
+				if (p->getRules()->getName() == item) info = new ManufactureInfoState(base, p);
+		}
+		else if (RuleManufacture* rule = _game->getMod()->getManufacture(item, false))
+		{
+			_game->pushState(new ManufactureState(base)); // a new production closes the window under it too
+			info = new ManufactureInfoState(base, rule);
+		}
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "research")
+	{
+		ResearchInfoState* info = nullptr;
+		if (running)
+		{
+			for (auto* p : base->getResearch())
+				if (p->getRules()->getName() == item) info = new ResearchInfoState(base, p);
+		}
+		else if (RuleResearch* rule = _game->getMod()->getResearch(item, false))
+			info = new ResearchInfoState(base, rule);
+		if (info && people > 0) info->harnessAssign(people);
+		opened = info;
+	}
+	else if (window == "dismantle")
+	{
+		for (auto* f : *base->getFacilities())
+			if (f->getX() == req.get("x", -1).asInt() && f->getY() == req.get("y", -1).asInt())
+				opened = new DismantleFacilityState(base, nullptr, f); // the view is for the campaigns that apply it here
+	}
+	else
+	{
+		for (size_t i = 0; i < base->getCrafts()->size(); ++i)
+		{
+			const Craft* c = base->getCrafts()->at(i);
+			if (c->getId() != req.get("craft_id", -1).asInt() || c->getRules()->getType() != req.get("craft_type", "").asString()) continue;
+			if (window == "craft_info") opened = new CraftInfoState(base, i);
+			else if (window == "craft_weapons") opened = new CraftWeaponsState(base, i, req.get("weapon", 0).asUInt());
+			else if (window == "craft_armor") opened = new CraftArmorState(base, i);
+			else if (window == "craft_pilots") opened = new CraftPilotsState(base, i);
+		}
+	}
+	if (!opened)
+		return true;
+	_game->pushState(opened);
+	resp.removeMember("error");
+	resp["window"] = window;
+	resp["ok"] = true;
+	return true;
+}
+
 std::string TestServer::execute(const std::string& line)
 {
 	Json::Value req;
@@ -16090,6 +17008,8 @@ std::string TestServer::execute(const std::string& line)
 						jc["type"] = c->getRules()->getType();
 						jc["name"] = c->getName(_game->getLanguage()); // the name the geoscape craft window shows (read-only)
 						jc["status"] = c->getStatus();
+						jc["speed"] = c->getSpeed();
+						jc["speedMax"] = c->getCraftStats().speedMax;
 						jc["lon"] = c->getLongitude();
 						jc["lat"] = c->getLatitude();
 						jc["weapons"] = (int)c->getWeapons()->size();
@@ -16233,6 +17153,8 @@ std::string TestServer::execute(const std::string& line)
 					ju["coop"] = u->getCoop();
 					ju["crashId"] = u->getCrashId();
 					ju["damage"] = u->getDamage();
+					ju["speed"] = u->getSpeed();
+					ju["escapeCountdown"] = u->getEscapeCountdown(); // dogfight steps until it breaks off at full speed
 					ufos.append(ju);
 				}
 				resp["ufos"] = ufos;
@@ -16518,7 +17440,7 @@ std::string TestServer::execute(const std::string& line)
 					resp["error"] = want ? "craft refused the soldier" : "soldier could not be unseated";
 			}
 		}
-		else if (executeBaseScreens(cmd, req, resp))
+		else if (executeBaseScreens(cmd, req, resp) || executeOpenWindows(cmd, req, resp) || executeErrors(cmd, req, resp) || executeLoading(cmd, req, resp))
 		{
 			// handled by the base-screen sub-dispatcher (executeBaseScreens), split off to
 			// stay under MSVC's C1061 nested-block limit (same reason as executeShared10).
@@ -16695,22 +17617,29 @@ std::string TestServer::execute(const std::string& line)
 			resp["held"] = coopTestHoldBattleReadyHeld();
 			resp["ok"] = true;
 		}
-		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt")
+		else if (cmd == "hold_world_stream" || cmd == "hold_world_adopt" || cmd == "hold_world_load" || cmd == "hold_stream_end")
 		{
 			// TEST-ONLY, one branch for
-			// both test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
+			// the four test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
 			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
-			// {on: true} arms the hold the pump's adoption step reads. {on: false} disarms (a parked stream then
-			// completes). Without `on` it only reports. Response {ok, armed}. Inert unless armed.
-			const bool stream = (cmd == "hold_world_stream");
+			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
+			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
+			// steps that end a stream; `holding` = it waits there now, `busy` = this host still counts as sending and turns
+			// a resync request away. {on: false} disarms (a parked stream then completes).
+			// Without `on` it only reports. Response {ok, armed, holding, busy}. Inert unless armed.
+			const bool stream = (cmd == "hold_world_stream"), load = (cmd == "hold_world_load"), end = (cmd == "hold_stream_end");
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else coopTestHoldWorldAdoptArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on);
+				else if (end) coopTestHoldStreamEndArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}
-			resp["armed"] = stream ? coopTestHoldWorldStreamArmed() : coopTestHoldWorldAdoptArmed();
+			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
+				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
+			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
+			if (end) resp["busy"] = sendFileClient.load();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -16910,6 +17839,9 @@ std::string TestServer::execute(const std::string& line)
 				{
 					BattleAction* curAction = bgame ? bgame->getCurrentAction() : nullptr;
 					resp["currentActionActorId"] = (curAction && curAction->actor) ? curAction->actor->getId() : -1;
+					// whether this machine is aiming, and the waypoints placed so far (a launch, a spray). Pure reads.
+					resp["currentActionTargeting"] = curAction ? curAction->targeting : false;
+					resp["currentActionWaypoints"] = curAction ? (int)curAction->waypoints.size() : -1;
 				}
 				// the two conditions BattlescapeState::mapClick checks
 				// BEFORE it ever calls primaryAction (:1102, :1106). Without them
@@ -18084,6 +19016,27 @@ std::string TestServer::execute(const std::string& line)
 					// BriefingState actually rendered, e.g. the carried mission labels
 					// after ctrl-B on a thin client.
 					else if (auto* tx = dynamic_cast<Text*>(s)) e["text"] = tx->getText();
+					// a text field: what it shows and whether it has the keyboard
+					else if (auto* te = dynamic_cast<TextEdit*>(s))
+					{
+						e["editText"] = te->getText();
+						e["focused"] = te->isFocused();
+					}
+					// the row a drop-down list shows
+					else if (auto* cb = dynamic_cast<ComboBox*>(s)) e["selected"] = (Json::UInt)cb->getSelected();
+					// a list: how many rows it has, and the text of every cell, row by row
+					else if (auto* tl = dynamic_cast<TextList*>(s))
+					{
+						e["rowCount"] = (int)tl->getTexts();
+						e["rows"] = Json::Value(Json::arrayValue);
+						for (size_t r = 0; r < tl->getTexts(); ++r)
+						{
+							Json::Value row(Json::arrayValue);
+							for (size_t c = 0; c < tl->getCellCount(r); ++c)
+								row.append(tl->getCellText(r, c));
+							e["rows"].append(row);
+						}
+					}
 					// a report button's icon: its name, its box on the screen, the colour of its last draw, its
 					// pixels read back from the button ('X' where the pixel has that colour), the count of
 					// pixels of that colour in the label's area (inside the button's frame, right of the icon),
@@ -18537,6 +19490,7 @@ std::string TestServer::execute(const std::string& line)
 			s->load(file, _game->getMod(), _game->getLanguage());
 			coop->resetGiftSessionState();
 			_game->setSavedGame(s);
+			coopHotseatAdopt(s);
 			_game->setState(new GeoscapeState);
 			resp["ok"] = true;
 		}
@@ -18697,15 +19651,22 @@ std::string TestServer::execute(const std::string& line)
 					int p = probeEphemeralPort(visibility == 0 ? SOCK_STREAM : SOCK_DGRAM);
 					if (p > 0) hmPort = std::to_string(p);
 				}
-				hm->testHostWithFields(visibility,
-									   req.get("server", "").asString(),
-									   hmPort,
-									   req.get("password", "").asString());
-				if (!hmPort.empty())
+				if (hmPort == "0" && visibility != 3)
 				{
-					resp["port"] = hmPort;
+					resp["error"] = "the system gave no free port to host on";
 				}
-				resp["ok"] = true;
+				else
+				{
+					hm->testHostWithFields(visibility,
+										   req.get("server", "").asString(),
+										   hmPort,
+										   req.get("password", "").asString());
+					if (!hmPort.empty())
+					{
+						resp["port"] = hmPort;
+					}
+					resp["ok"] = true;
+				}
 			}
 		}
 		else if (cmd == "host_menu_state")
@@ -19797,7 +20758,15 @@ std::string TestServer::execute(const std::string& line)
 				resp["error"] = "unknown item: " + itemType;
 			else
 			{
-				target->getStorageItems()->addItem(rule, count);
+				// <transit_hours>: on the way to the base instead of in its stores
+				if (const int transit = req.get("transit_hours", 0).asInt())
+				{
+					Transfer* onTheWay = new Transfer(transit);
+					onTheWay->setItems(rule, count);
+					target->getTransfers()->push_back(onTheWay);
+				}
+				else
+					target->getStorageItems()->addItem(rule, count);
 				resp["stored"] = target->getStorageItems()->getItem(rule);
 				resp["ok"] = true;
 			}
@@ -19835,6 +20804,15 @@ std::string TestServer::execute(const std::string& line)
 					b->_isForeignBase = !b->isOwnedByPlayer(
 						connectionTCP::seatName(connectionTCP::localSeat()));
 				}
+				// optional finished facilities [{type, x, y}], for a test that needs room at the base
+				for (const auto& f : req["facilities"])
+					if (RuleBaseFacility* facRule = _game->getMod()->getBaseFacility(f.get("type", "").asString(), false))
+					{
+						BaseFacility* fac = new BaseFacility(facRule, b);
+						fac->setX(f.get("x", 0).asInt());
+						fac->setY(f.get("y", 0).asInt());
+						b->getFacilities()->push_back(fac);
+					}
 				sg->getBases()->push_back(b);
 				resp["coopBaseId"] = b->_coop_base_id;
 				resp["baseCount"] = (int)sg->getBases()->size();
@@ -19866,7 +20844,11 @@ std::string TestServer::execute(const std::string& line)
 			{
 				PlaceFacilityState* pf = new PlaceFacilityState(target, rule);
 				_game->pushState(pf);
+				// "shift": the click with Shift held, which keeps the screen open for the next one
+				const SDLMod modsBefore = SDL_GetModState();
+				if (req.get("shift", false).asBool()) SDL_SetModState((SDLMod)(modsBefore | KMOD_LSHIFT));
 				pf->harnessBuild(x, y); // real viewClick -> SHARED fac_build + popState
+				SDL_SetModState(modsBefore);
 				resp["ok"] = true;
 			}
 		}
@@ -20089,11 +21071,18 @@ std::string TestServer::execute(const std::string& line)
 				resp["variant"] = (int)d.variant;
 
 				SaveUpgrade::PreflightResult pf = runner.preflight(in);
-				Json::Value errs(Json::arrayValue), warns(Json::arrayValue);
-				for (const auto& e : pf.errors) errs.append(e);
-				for (const auto& w : pf.warnings) warns.append(w);
-				resp["errors"] = errs;
-				resp["warnings"] = warns;
+				// errors / warnings / report: the language keys; errorTexts / warningTexts / reportTexts: what the player reads
+				auto messages = [&](const char* keys, const char* texts, const std::vector<SaveUpgrade::UpgradeMessage>& list)
+				{
+					resp[keys] = resp[texts] = Json::Value(Json::arrayValue);
+					for (const auto& m : list)
+					{
+						resp[keys].append(m.key);
+						resp[texts].append(SaveUpgradeUI::messageText(_game->getLanguage(), m));
+					}
+				};
+				messages("errors", "errorTexts", pf.errors);
+				messages("warnings", "warningTexts", pf.warnings);
 
 				if (!pf.ok())
 				{
@@ -20107,9 +21096,17 @@ std::string TestServer::execute(const std::string& line)
 					resp["success"] = r.success;
 					resp["upgradedPath"] = r.upgradedPath;
 					resp["errorMessage"] = r.errorMessage;
-					Json::Value report(Json::arrayValue);
-					for (const auto& l : r.reportLines) report.append(l);
-					resp["report"] = report;
+					if (!r.success)
+						messages("errors", "errorTexts", r.errors);
+					messages("report", "reportTexts", r.reportLines);
+					// the names and numbers of each line
+					resp["reportArgs"] = Json::Value(Json::arrayValue);
+					for (const auto& l : r.reportLines)
+					{
+						Json::Value args(Json::arrayValue);
+						for (const auto& a : l.args) args.append(a);
+						resp["reportArgs"].append(args);
+					}
 					resp["ok"] = true;
 				}
 			}

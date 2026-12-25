@@ -20,6 +20,7 @@
 #include "direct_link.h"
 #include "relay_link.h"
 #include "../CoopHttp.h"
+#include "../CoopJson.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -56,11 +57,14 @@ const uint32_t DIRECT_MIN_MS = 2000, DIRECT_MAX_MS = 8000, DIRECT_ROUND_TRIPS = 
 const uint32_t RELAY_RETRY_MS = 500;
 const uint32_t JOINER_MS = 30000;      // a host gives up on a joiner that got its answer this long ago
 const uint32_t HELD_ANSWER_MS = 30000; // a poll that waits for news is held for up to 20 s
-const uint32_t OFFLINE_MS = 60000;     // a waiting host that cannot reach the service this long gives up
 const uint32_t CREATE_MS = 8000;       // a host learns this soon that the service cannot be reached
 const uint32_t CLOSE_MS = 1000;        // the longest wait for the answer when a room is closed
 const uint32_t PORT_MS = 1500;         // the last game's transport may still hold the port for a moment
 const size_t MAX_ANSWER = 2 * 1024 * 1024;
+
+std::atomic<uint32_t> g_hostOfflineMsForTest(0);
+std::atomic<uint32_t> g_holdOpenedRoomMsForTest(0);
+std::atomic<uint32_t> g_holdArrivedPlayerMsForTest(0);
 
 uint64_t nowMs()
 {
@@ -89,6 +93,21 @@ void say(const CommonConfig& cfg, const std::string& message)
 bool cancelled(const CommonConfig& cfg)
 {
 	return cfg.cancelRequested && cfg.cancelRequested();
+}
+
+// Test only, see holdOpenedRoomForTest and holdArrivedPlayerForTest. A few ms after the cancel, what the cancel stops has
+// been stopped, and a game that ends still runs.
+void holdForTest(const CommonConfig& cfg, std::atomic<uint32_t>& armedMs, const std::string& what)
+{
+	const uint32_t ms = armedMs.exchange(0);
+	if (ms == 0)
+		return;
+	say(cfg, "test: " + what + " is held");
+	const uint64_t until = nowMs() + ms;
+	while (!cancelled(cfg) && nowMs() < until)
+		pauseMs(1);
+	pauseMs(5);
+	say(cfg, "test: " + what + (cancelled(cfg) ? " was held until the cancel" : " was not cancelled"));
 }
 
 std::string text(const Json::Value& v, const char* name)
@@ -308,18 +327,18 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 		call->trouble = answer.error;
 		if (answer.status != 0)
 		{
-			Json::CharReaderBuilder rb;
-			std::unique_ptr<Json::CharReader> reader(rb.newCharReader());
-			std::string errors;
 			const bool isOpened = sealed && sealed->open(answer.body, answer.body);
 			// Something else on the way may answer too, with a web page.
-			if (reader->parse(answer.body.data(), answer.body.data() + answer.body.size(), &call->body, &errors) && call->body.isObject())
+			if (coopReadObject(answer.body, call->body))
 			{
 				if (isOpened)
 				{
 					const Json::Value inner = call->body;
-					call->status = static_cast<int>(number(inner, "status", 0));
-					call->body = inner["body"];
+					if (inner["body"].isObject())
+					{
+						call->status = static_cast<int>(number(inner, "status", 0));
+						call->body = inner["body"];
+					}
 				}
 				else if (!sealed || call->refusal() == BAD_SEAL) // a service that has another key cannot seal that
 					call->status = answer.status;
@@ -743,6 +762,27 @@ bool listRooms(const RendezvousClient::ListConfig& cfg, std::vector<RendezvousCl
 	return true;
 }
 
+uint32_t hostOfflineMs()
+{
+	const uint32_t forTest = g_hostOfflineMsForTest.load();
+	return forTest ? forTest : 60000;
+}
+
+void setHostOfflineMsForTest(uint32_t ms)
+{
+	g_hostOfflineMsForTest.store(ms);
+}
+
+void holdOpenedRoomForTest(uint32_t ms)
+{
+	g_holdOpenedRoomMsForTest.store(ms);
+}
+
+void holdArrivedPlayerForTest(uint32_t ms)
+{
+	g_holdArrivedPlayerMsForTest.store(ms);
+}
+
 bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
 {
 	if (!allowed(cfg, error))
@@ -775,16 +815,21 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 	}
 
 	// The room is made again when the service lost it, because this machine was offline for too long.
-	for (bool first = true;; first = false)
+	const auto gameGoesOn = [&cfg]() { return cfg.gameGoesOn && cfg.gameGoesOn(); };
+	for (bool first = !cfg.gameGoesOn;; first = false)
 	{
 		room["attempt"] = randomName();
-		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (first ? CREATE_MS : OFFLINE_MS), error);
-		if (!created)
-			return false;
-		if (created->status != 200)
-			return fail(error, refusalText(created->refusal()));
+		std::string why;
+		// The host of a running game is told soon as well: the caller tries again.
+		const bool soon = first || gameGoesOn();
+		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (soon ? CREATE_MS : hostOfflineMs()), &why);
+		if (created && created->status != 200)
+			why = refusalText(created->refusal());
+		if (!created || created->status != 200)
+			return fail(error, soon || created || cancelled(cfg) ? why : ROOM_LOST + why);
 		const std::string roomId = text(created->body, "roomId");
 		const Json::Value token = withToken("hostToken", text(created->body, "hostToken"));
+		holdForTest(cfg, g_holdOpenedRoomMsForTest, "the opened room");
 		if (cfg.onRoomCreated)
 			cfg.onRoomCreated(roomId, token["hostToken"].asString(), 0, 1, port);
 		say(cfg, first ? "room is open" : "room is open again");
@@ -811,6 +856,8 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				if (poll->status == 200)
 				{
 					reached = now;
+					if (cfg.onServerLost)
+						cfg.onServerLost("");
 					nextPoll = now + number(poll->body, "pollMs", 1000);
 					const Json::Value& joins = poll->body["joins"];
 					if (joins.isArray() && !joins.empty())
@@ -836,8 +883,14 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					nextPoll = now + (poll->status == 429 ? 5000 : 1000);
 					say(cfg, "rooms/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
-					if (now - reached > OFFLINE_MS && !joiner)
-						return fail(error, "timed out: " + (poll->status ? refusalText(poll->refusal()) : poll->trouble));
+					if (now - reached > hostOfflineMs() && !joiner)
+					{
+						const std::string lost = ROOM_LOST + (poll->status ? refusalText(poll->refusal()) : poll->trouble);
+						if (!gameGoesOn())
+							return fail(error, lost);
+						if (cfg.onServerLost)
+							cfg.onServerLost(lost);
+					}
 				}
 				poll.reset();
 			}
@@ -878,6 +931,7 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 						callLater(cfg, {{"rooms/connected", of}, {"rooms/close", token}});
 					else
 						callLater(cfg, {{"rooms/close", token}});
+					holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
 					return true;
 				}
 				if (joiner && now - joiner->since > JOINER_MS)
@@ -1015,6 +1069,7 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 	}
 	say(cfg, "joined after " + std::to_string(nowMs() - began) + " ms (" + path->describe() + ")");
 	fillResult(out, cfg.roomId, text(joined->body, "hostName"), false, 0, session, path);
+	holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
 	return true;
 }
 

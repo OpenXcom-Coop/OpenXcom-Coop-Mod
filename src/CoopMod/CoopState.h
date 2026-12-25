@@ -63,11 +63,24 @@ enum CoopDialogCode {
 	COOP_DLG_SHARED_FAIL       = 556, // The host rejected a SHARED command
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
+	COOP_DLG_XCOM_RETREATED = 562, // the alien player of a PvP battle, over its debriefing: X-COM has left the battle
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
 	// This machine could not start hosting (onConnect -6): the reason, over the host window, with the world kept.
 	COOP_DLG_HOST_FAILED = 560,
+	// START HOST under another player name than the campaign's: the window names the player who can host it.
+	COOP_DLG_HOST_NOT_OWNER = 561,
+	// The host leaves a campaign that ran here through the host window: SAVE & QUIT, ABANDON GAME or back.
+	COOP_DLG_LEAVE_CAMPAIGN = 563,
+	// The port in a window, or of a saved server, is not a whole number from 1 to 65535.
+	COOP_DLG_INVALID_PORT = 564,
+	// The second player pressed the cancel key on its resume hold (68): disconnect, yes or no.
+	COOP_DLG_CONFIRM_DISCONNECT = 565,
+	// No address in a window, or in a saved server.
+	COOP_DLG_NO_ADDRESS = 566,
+	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
+	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 };
 
 /**
@@ -92,6 +105,7 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
+	unsigned _kickedClient = 0; // the player that "Kick this player?" is about (CoopSession::clientsAttached)
 	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.
@@ -100,10 +114,12 @@ class CoopState : public State
 	// issue #91: the client's resume hold (68) has no button and no timeout, so a
 	// release that never arrives is a permanent freeze. Counts consecutive think
 	// gates spent held WHILE the host is demonstrably back on its geoscape (see
-	// CoopState::think); _holdGaveUp latches the disconnect offer so it is built
+	// CoopState::think); _holdGaveUp latches the disconnect offer (that one, or a failed repair's) so it is built
 	// once.
 	int _holdWatchTicks = 0;
 	bool _holdGaveUp = false;
+	bool _leavesHostsBattle = false; // 440 over the host's custom battle: OK leads to the main menu, as 21's does
+	bool _ownBattleStays = false; // 21 for a join that failed over the player's own custom battle: OK only closes the dialog
   public:
 	/// Creates the Pause state.
 	CoopState(int state, int value = 0);
@@ -134,6 +150,12 @@ class CoopState : public State
 	bool alienHostBaseWait() const;
 	/// The same dialog's wording once the wait is over.
 	std::string readyTitle() const;
+	/// The second player's hold after a repair of the battle that failed: it says so and gets a Disconnect button.
+	void showRepairFailed();
+	/// The cancel key on the second player's resume hold: asks whether to disconnect.
+	void resumeHoldCancelPress(Action *);
+	/// The resume hold right under this disconnect question, or null.
+	CoopState *resumeHoldBelow() const;
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);

@@ -57,6 +57,8 @@ std::vector<OpenXcom::RendezvousClient::RoomInfo> _pendingRooms;
 bool _pendingRoomsOk = false;
 bool _hasPendingRooms = false;
 bool _isRefreshingServers = false;
+// The number of the newest request. A request outlives its window, and an older one's answer may come in last: it is dropped.
+unsigned _newestRoomsRequest = 0;
 
 // Health-probe results, filled by worker threads and drained on the UI thread.
 std::mutex _probeMutex;
@@ -258,7 +260,7 @@ ServerList::ServerList() : _sortable(true)
 
 		if (OpenXcom::CrossPlatform::fileExists(filepath))
 		{
-			std::ifstream file(filepath, std::ifstream::binary);
+			std::ifstream file = CrossPlatform::openInput(filepath);
 			if (file.is_open())
 			{
 				Json::Value root;
@@ -394,7 +396,7 @@ ServerList::ServerList() : _sortable(true)
 		_cbxServer->setVisible(names.size() > 1);
 	}
 
-	updateServerList();
+	updateServerList(true);
 
 	// Probe all configured servers so offline ones can be flagged in the combo.
 	startServerProbes();
@@ -487,7 +489,7 @@ void ServerList::updateArrows()
 
 }
 
-void ServerList::updateServerList()
+void ServerList::updateServerList(bool askAgain)
 {
 
 	loadFilters();
@@ -497,39 +499,30 @@ void ServerList::updateServerList()
 	_lstServers->clearList();
 	sortList(Options::serverOrder);
 
-	if (_isRefreshingServers)
+	if (_isRefreshingServers && !askAgain)
 		return;
 
 	_isRefreshingServers = true;
 
+	unsigned request = 0;
+	{
+		std::lock_guard<std::mutex> lock(_serverListMutex);
+		request = ++_newestRoomsRequest;
+		_hasPendingRooms = false;
+	}
+
 	OpenXcom::refreshServerListViaRendezvousAsync(
-		[this](bool ok, std::vector<OpenXcom::RendezvousClient::RoomInfo> rooms)
+		[request](bool ok, std::vector<OpenXcom::RendezvousClient::RoomInfo> rooms)
 		{
 			std::lock_guard<std::mutex> lock(_serverListMutex);
 
+			if (request != _newestRoomsRequest)
+				return;
 			_pendingRoomsOk = ok;
 			_pendingRooms = std::move(rooms);
 			_hasPendingRooms = true;
 		});
 
-}
-
-bool ServerList::parseUdpPort(const std::string& text, uint16_t& outPort)
-{
-	if (text.empty())
-		return false;
-
-	char* end = nullptr;
-	long value = std::strtol(text.c_str(), &end, 10);
-
-	if (*end != '\0')
-		return false;
-
-	if (value < 1 || value > 65535)
-		return false;
-
-	outPort = static_cast<uint16_t>(value);
-	return true;
 }
 
 void ServerList::loadServersFromJson()
@@ -542,10 +535,11 @@ void ServerList::loadServersFromJson()
 						   return server.added;
 					   }),
 		_servers.end());
+	_hiddenAdded = 0;
 
 	std::string filename = Options::getMasterUserFolder() + "/servers.json";
 
-	std::ifstream inputFile(filename);
+	std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 	if (!inputFile.is_open())
 	{
@@ -573,8 +567,9 @@ void ServerList::loadServersFromJson()
 	}
 
 	// Loop all servers
-	for (const Json::Value& server : root["servers"])
+	for (Json::ArrayIndex i = 0; i < root["servers"].size(); ++i)
 	{
+		const Json::Value& server = root["servers"][i];
 		std::string servername = server.get("server", "").asString();
 		std::string ipAddress = server.get("ipAddress", "").asString();
 		std::string port = server.get("port", "").asString();
@@ -589,15 +584,12 @@ void ServerList::loadServersFromJson()
 
 		if (!isAllowedByFilters(region, false, isUDP, "", true, isCampaign))
 		{
+			_hiddenAdded++;
 			continue;
 		}
 
-		uint16_t hostUdpPort = 0;
-
-		if (!parseUdpPort(port, hostUdpPort))
-		{
-			DebugLog(("Direct LAN: invalid host UDP port: " + port + "\n").c_str());
-		}
+		uint16_t hostPort = 0;
+		parsePort(port, hostPort); // stays 0 for an invalid one: joinServer() refuses it
 
 		_servers.push_back(ServerInfo({"0",
 						servername,
@@ -610,10 +602,11 @@ void ServerList::loadServersFromJson()
 						"Unknown",
 						false,
 						ipAddress,
-						hostUdpPort,
+						hostPort,
 						"",
 						true,
-						isCampaign }));
+						isCampaign,
+						static_cast<int>(i) }));
 
 	}
 }
@@ -623,7 +616,7 @@ void ServerList::loadFilters()
 
 	std::string filename = Options::getMasterUserFolder() + "/filters.json";
 
-	std::ifstream inputFile(filename);
+	std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 	if (!inputFile.is_open())
 	{
@@ -668,12 +661,13 @@ bool ServerList::removeManuallyAddedServerFromFile()
 	std::string targetRegion = _servers[removeID].region;
 	bool targetIsUDP = _servers[removeID].isUDP;
 	std::string targetHost = _servers[removeID].lanHost;
+	int targetIndex = _servers[removeID].savedIndex;
 
 	Json::Value root;
 
 	// Read servers.json
 	{
-		std::ifstream inputFile(filename);
+		std::ifstream inputFile = CrossPlatform::openInput(filename);
 
 		if (!inputFile.is_open())
 		{
@@ -697,9 +691,10 @@ bool ServerList::removeManuallyAddedServerFromFile()
 		return false;
 	}
 
-	// Find matching server from JSON
-	for (Json::ArrayIndex i = 0; i < root["servers"].size(); ++i)
+	// The picked server is known by its place in the file: other entries can hold the same values
+	if (targetIndex >= 0 && targetIndex < static_cast<int>(root["servers"].size()))
 	{
+		const Json::ArrayIndex i = static_cast<Json::ArrayIndex>(targetIndex);
 		Json::Value server = root["servers"][i];
 
 		bool matches =
@@ -715,7 +710,7 @@ bool ServerList::removeManuallyAddedServerFromFile()
 			root["servers"].removeIndex(i, &removedServer);
 
 			// Write updated JSON back to file
-			std::ofstream outputFile(filename, std::ios::out | std::ios::trunc);
+			std::ofstream outputFile = CrossPlatform::openOutput(filename);
 
 			if (!outputFile.is_open())
 			{
@@ -744,7 +739,7 @@ void ServerList::savePlayerNameToIpAddressFile(std::string playerName)
 	Json::Value root;
 	root["name"] = playerName;
 
-	std::ofstream file(filepath);
+	std::ofstream file = CrossPlatform::openOutput(filepath);
 	if (file.is_open())
 	{
 		Json::StreamWriterBuilder writer;
@@ -888,6 +883,9 @@ void ServerList::sortList(serverSort sort)
  */
 void ServerList::updateList()
 {
+	const int hidden = _hiddenAdded + _hiddenRooms;
+	_txtJoin->setText("Left click to join." + (hidden > 0 ? " " + std::to_string(hidden) + " hidden by the filter." : std::string()));
+
 	int row = 0;
 	int color = _lstServers->getSecondaryColor();
 	for (const auto& serverInfo : _servers)
@@ -927,7 +925,7 @@ void ServerList::btnSearchClick(Action* action)
 
 void ServerList::btnRefreshClick(Action* action)
 {
-	updateServerList();
+	updateServerList(true);
 }
 
 void ServerList::btnHostClick(Action* action)
@@ -965,8 +963,20 @@ void ServerList::lstServerMouseOut(Action*)
  * Joins the server in row `sel` of the server list.
  * @param sel Index into the listed servers.
  */
-void ServerList::joinServer(int sel)
+void ServerList::joinServer(int sel, bool asked)
 {
+
+	if (_servers[sel].added && _servers[sel].lanPort == 0)
+	{
+		_game->pushState(new CoopState(COOP_DLG_INVALID_PORT));
+		return;
+	}
+
+	if (_servers[sel].added && !isHostAddress(_servers[sel].lanHost))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_ADDRESS));
+		return;
+	}
 
 	if (!_servers[sel].added && !_game->getCoopMod()->hasRequiredMods(_servers[sel].modHash))
 	{
@@ -976,13 +986,20 @@ void ServerList::joinServer(int sel)
 		return;
 	}
 
+	if (!asked && connectionTCP::holdsOwnCustomBattle())
+	{
+		_askedRow = sel;
+		_game->pushState(new CoopState(COOP_DLG_JOIN_LEAVES_BATTLE));
+		return;
+	}
+
 	if (_servers[sel].isUDP == true && _servers[sel].added == false)
 	{
 
 		if (_servers[sel].passwordRequired == "YES")
 		{
 
-			_game->pushState(new PasswordCheckMenu(&_servers[sel], _game->getCoopMod()->getHostName(), true, false));
+			_game->pushState(new PasswordCheckMenu(_servers[sel], _game->getCoopMod()->getHostName(), true, false));
 
 		}
 		else
@@ -1067,28 +1084,8 @@ void ServerList::joinServer(int sel)
 				"",                                 // Must match host password. Empty is allowed.
 				_game->getCoopMod()->getHostName(), // Client player name.
 				getReportedModList(_game->getMod()->getCoopModList()), // This game's mod list, compared with the host's.
-				port,                               // client local UDP port, 0 = automatic
-				[this, port, ipAddress](bool ok)
-				{
-					if (ok)
-					{
-						// Direct LAN connection started.
-						return;
-					}
-
-					// another build or mod list: the incompatible-mods screen opens instead
-					if (OpenXcom::lastJoinRefusedIncompatible())
-					{
-						return;
-					}
-
-					connectionTCP::forceCloseCoopStateMenu = true;
-
-					// Direct LAN failed. Most likely wrong password, host not found,
-					// firewall, or wrong port.
-					// If this room/server requires a password, open passwordCheck menu.
-					_game->pushState(new PasswordCheckMenu(ipAddress, _game->getCoopMod()->getHostName(), port, true, true));
-				});
+				port                                // client local UDP port, 0 = automatic
+			);
 
 		}
 		else
@@ -1301,6 +1298,7 @@ void ServerList::think()
 								   return !server.added;
 							   }),
 				_servers.end());
+			_hiddenRooms = 0;
 
 			for (const auto& room : rooms)
 			{
@@ -1312,6 +1310,7 @@ void ServerList::think()
 
 				if (!isAllowedByFilters(room.region, room.passwordRequired, true, room.modHash, false, room.isCampaign))
 				{
+					_hiddenRooms++;
 					continue;
 				}
 
@@ -1331,7 +1330,8 @@ void ServerList::think()
 											   room.lanPort,
 											   room.modHash,
 											   false,
-											   room.isCampaign }));
+											   room.isCampaign,
+											   -1 }));
 			}
 
 			_lstServers->clearList();
@@ -1421,10 +1421,7 @@ void ServerList::updateOfflineWarning()
 	{
 		_txtOfflineWarning->setText("Selected rendezvous server is offline. Pick another from the list or direct connect with TCP.");
 		_txtOfflineWarning->setVisible(true);
-		_servers.erase(
-			std::remove_if(_servers.begin(), _servers.end(),
-						   [](const ServerInfo& server) { return !server.added; }),
-			_servers.end());
+		removeRooms();
 		_lstServers->clearList();
 		sortList(Options::serverOrder);
 	}
@@ -1434,6 +1431,15 @@ void ServerList::updateOfflineWarning()
 		_txtOfflineWarning->setVisible(false);
 	}
 	// status == 0 (still probing): leave the textbox to updateFetchingAnimation().
+}
+
+void ServerList::removeRooms()
+{
+	_servers.erase(
+		std::remove_if(_servers.begin(), _servers.end(),
+					   [](const ServerInfo& server) { return !server.added; }),
+		_servers.end());
+	_hiddenRooms = 0;
 }
 
 std::string ServerList::getNotice() const
@@ -1481,7 +1487,7 @@ std::string ServerList::loadSavedServerName()
 	if (!OpenXcom::CrossPlatform::fileExists(path))
 		return std::string();
 
-	std::ifstream file(path, std::ifstream::binary);
+	std::ifstream file = CrossPlatform::openInput(path);
 	if (!file.is_open())
 		return std::string();
 
@@ -1503,7 +1509,7 @@ void ServerList::saveSelectedServerName(const std::string& name)
 	root["name"] = name;
 
 	Json::StreamWriterBuilder builder;
-	std::ofstream file(selectionFilePath(), std::ofstream::binary);
+	std::ofstream file = CrossPlatform::openOutput(selectionFilePath(), std::ios::out | std::ios::trunc | std::ios::binary);
 	if (file.is_open())
 		file << Json::writeString(builder, root);
 }
@@ -1524,8 +1530,8 @@ void ServerList::cbxServerChange(Action*)
 		saveSelectedServerName(names[sel]);
 
 	_txtOfflineWarning->setVisible(false);
-	_lstServers->clearList();
-	updateServerList();
+	removeRooms(); // they are the other server's
+	updateServerList(true);
 	updateOfflineWarning();
 }
 

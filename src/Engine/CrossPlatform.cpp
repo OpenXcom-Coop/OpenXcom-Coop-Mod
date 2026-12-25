@@ -95,6 +95,7 @@
 #include "FileMap.h"
 #include "SDL2Helpers.h"
 #include "../version.h"
+#include "../CoopMod/CrashHandler.h" // coop
 
 namespace OpenXcom
 {
@@ -191,7 +192,8 @@ void showError(const std::string &error)
 #ifdef _WIN32
 	auto titleW = pathToWindows("OpenXcom Error", false);
 	auto errorW = pathToWindows(error, false);
-	MessageBoxW(NULL, errorW.c_str(), titleW.c_str(), MB_ICONERROR | MB_OK);
+	if (!std::getenv("OXC_TEST_PORT")) // coop: a test game runs without a person who could close the box
+		MessageBoxW(NULL, errorW.c_str(), titleW.c_str(), MB_ICONERROR | MB_OK);
 #else
 	if (errorDlg.empty())
 	{
@@ -1172,6 +1174,36 @@ RawData readFileRaw(const std::string& filename)
 }
 
 /**
+ * coop: Opens a file for reading, as std::ifstream does, from a UTF-8 path.
+ * @param filename - what to open
+ * @param mode - the open mode
+ * @return the stream; is_open() is false when the file cannot be opened
+ */
+std::ifstream openInput(const std::string& filename, std::ios_base::openmode mode)
+{
+#ifdef _WIN32
+	return std::ifstream(pathToWindows(filename).c_str(), mode);
+#else
+	return std::ifstream(filename.c_str(), mode);
+#endif
+}
+
+/**
+ * coop: Opens a file for writing, as std::ofstream does, from a UTF-8 path.
+ * @param filename - what to open
+ * @param mode - the open mode
+ * @return the stream; is_open() is false when the file cannot be opened
+ */
+std::ofstream openOutput(const std::string& filename, std::ios_base::openmode mode)
+{
+#ifdef _WIN32
+	return std::ofstream(pathToWindows(filename).c_str(), mode);
+#else
+	return std::ofstream(filename.c_str(), mode);
+#endif
+}
+
+/**
  * Gets an istream to a file's bytes at least up to and including first "\n---" sequence.
  * To be used only for savegames.
  * @param filename - what to read
@@ -1604,6 +1636,12 @@ static void writeCrashPendingMarker(const std::string &timestamp,
 	j << "  \"timestamp\": \"" << esc(timestamp) << "\",\n";
 	j << "  \"dump\": \"" << esc(dumpPath) << "\",\n";
 	j << "  \"log\": \"" << esc(logPath) << "\",\n";
+	const std::string firstDump = CrashHandler::firstErrorDump();
+	if (!firstDump.empty()) // this run survived an error before: its dump, and the crash log of the one that ended it
+	{
+		j << "  \"first_dump\": \"" << esc(firstDump) << "\",\n";
+		j << "  \"crash_log\": \"" << esc(CrashHandler::endingErrorLog()) << "\",\n";
+	}
 	j << "  \"version\": \"" << esc(version) << "\",\n";
 	j << "  \"exception\": \"" << esc(exceptionCode) << "\"\n";
 	j << "}\n";
@@ -1659,12 +1697,20 @@ void crashDump(void *ex, const std::string &err)
 	crashTimestamp = now();
 	std::string dumpName = Options::getUserFolder();
 	dumpName += crashTimestamp + ".dmp";
-	HANDLE dumpFile = CreateFileA(dumpName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE dumpFile = CreateFileW(pathToWindows(dumpName).c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	MINIDUMP_EXCEPTION_INFORMATION exceptionInformation;
 	exceptionInformation.ThreadId = GetCurrentThreadId();
 	exceptionInformation.ExceptionPointers = exception;
 	exceptionInformation.ClientPointers = FALSE;
-	if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile, MiniDumpNormal, exception ? &exceptionInformation : NULL, NULL, NULL))
+	const std::string endingDump = CrashHandler::endingErrorDump(); // coop: written already, never a third dump
+	if (!endingDump.empty())
+	{
+		CloseHandle(dumpFile);
+		deleteFile(dumpName);
+		Log(LOG_FATAL) << "Crash dump generated at " << endingDump;
+		crashDumpPath = endingDump;
+	}
+	else if (MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile, MiniDumpNormal, exception ? &exceptionInformation : NULL, NULL, NULL))
 	{
 		Log(LOG_FATAL) << "Crash dump generated at " << dumpName;
 		crashDumpPath = dumpName; // only mark a dump that was actually written

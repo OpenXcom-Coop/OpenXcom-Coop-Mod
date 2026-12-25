@@ -255,6 +255,7 @@ def part1(row, host, client, ctx):
                        q(client, "open_cydonia", craft_id=sky["id"]), stack(client)]
     if stack(client) != ROUTE:
         return f"the route: client stack {stack(client)} (want {ROUTE})"
+    q(host, "set_seed", seed=1)
     q(client, "set_seed", seed=1)
     row.ev["confirm"] = q(client, "confirm_cydonia")
     ok, secs = wait(lambda: in_battle(host) and in_battle(client), BOTH_IN_S, 0.1)

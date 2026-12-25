@@ -47,6 +47,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -209,14 +210,26 @@ def _kill_tree(proc):
         proc.kill()
 
 
+def _linked_dirs(folder, names):
+    """The entries of `folder` that are links: a mod folder a test links into the user dir can hold gigabytes."""
+    def linked(path):
+        try:
+            return os.path.islink(path) or bool(getattr(os.lstat(path), "st_file_attributes", 0)
+                                                & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        except OSError:
+            return False
+    return [n for n in names if linked(os.path.join(folder, n))]
+
+
 def _copy_fail_dirs(name, slot, t0, fail_dir):
     """Copy this lane's s<slot>_* user dirs whose openxcom.log changed at or
-    after the test's start - 1 s to fail_dir/<test>/<dir>. Returns the path or None."""
+    after the test's start - 1 s to fail_dir/<test>/<dir>, without the folders
+    they link to. Returns the path or None."""
     dest = os.path.join(fail_dir, name)
     for d in sorted(glob.glob(os.path.join(TEST_ROOT, "s%d_*" % slot))):
         try:
             if os.path.getmtime(os.path.join(d, "openxcom.log")) >= t0 - 1.0:
-                shutil.copytree(d, os.path.join(dest, os.path.basename(d)), dirs_exist_ok=True)
+                shutil.copytree(d, os.path.join(dest, os.path.basename(d)), dirs_exist_ok=True, ignore=_linked_dirs)
         except OSError as exc:  # no openxcom.log = not this test's dir; else a partial copy
             if os.path.isdir(os.path.join(dest, os.path.basename(d))):
                 print("  !! fail copy of %s incomplete: %s" % (d, exc), flush=True)

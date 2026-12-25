@@ -19,14 +19,30 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// the battle-save hook pair takes YAML nodes (forward-declared, as BattleAuthority.h does).
-namespace YAML { class YamlNodeReader; class YamlNodeWriter; }
+#include <cstdint>
+#include <vector>
 
 namespace OpenXcom
 {
 
+// the save hook pairs take YAML nodes. Declared inside OpenXcom, where Engine/Yaml.h defines them: every file that
+// includes SavedGame.h includes this header.
+namespace YAML { class YamlNodeReader; class YamlNodeWriter; }
+
 class BattlescapeState;
 class SavedBattleGame;
+class SavedGame;
+
+/// What a save says about hotseat, read while the save loads and kept on its SavedGame. The running game takes it over
+/// with coopHotseatAdopt() once the whole save has loaded, so a save that fails to load changes nothing.
+struct CoopHotseatSaved
+{
+	bool on = false;
+	bool reactionFire = false;
+	int phase = 0;                   // the battle's: whose turn it is (CoopHotseatPhase)
+	std::vector<std::uint8_t> stash; // the battle's: the explored map of the player not at the keyboard
+	int lastAlien = -1;              // the battle's: the alien player 2 commanded last
+};
 
 /**
  * the battle half of
@@ -63,8 +79,9 @@ bool coopHotseatAlienTurn();
 /// aliens' turn screen runs BattlescapeState::think() before BattlescapeState::init() hands the battle over.
 bool coopHotseatAwaitsPlayer2(const SavedBattleGame* s);
 
-/// BattlescapeState's constructor: a battle (or a mission stage) starts on player 1's turn, no stash.
-void coopHotseatOnBattleStart(SavedBattleGame* s);
+/// The briefing's OK: a battle (or a mission stage) starts on player 1's turn, no stash. A battle screen that is only
+/// built again (the options' OK) or that shows a loaded battle keeps the turn and both maps.
+void coopHotseatOnBattleStart();
 
 /// BattlescapeState::init()'s first statement: once the aliens' turn screen has closed (side
 /// FACTION_HOSTILE right after player 1's turn), hand the battle to player 2.
@@ -115,10 +132,18 @@ struct CoopHotseatRealFactions
 
 /// the BATTLE-save hook pair, beside BattleAuthority.h's coopSaveActiveSeat /
 /// coopLoadActiveSeat in SavedBattleGame::save() / ::load(). A hotseat battle's save carries whose turn it
-/// is, the stashed explored map, player 2's last alien and the REACT FIRE toggle; loading one arms hotseat
-/// and resumes that turn. Outside hotseat nothing is written (an SP save stays byte-identical); loading a
-/// battle without the keys disarms an armed toggle.
+/// is, the stashed explored map, player 2's last alien and the REACT FIRE toggle; the load keeps them in @a saved.
+/// Outside hotseat nothing is written (an SP save stays byte-identical); a battle without the keys is no hotseat battle.
 void coopSaveHotseat(YAML::YamlNodeWriter& writer);
-void coopLoadHotseat(const YAML::YamlNodeReader& reader);
+void coopLoadHotseat(const YAML::YamlNodeReader& reader, CoopHotseatSaved& saved);
+
+/// The CAMPAIGN-save pair, in SavedGame::save() / ::load(): a campaign that plays its battles in hotseat says so in its
+/// save, with the REACT FIRE toggle. Nothing is written for any other game.
+void coopSaveCampaignHotseat(YAML::YamlNodeWriter& writer, bool campaign);
+void coopLoadCampaignHotseat(const YAML::YamlNodeReader& reader, CoopHotseatSaved& saved);
+
+/// A loaded game becomes the running game: hotseat is on or off as that save says, and a hotseat battle resumes its
+/// turn and maps. Called by every loader after Game::setSavedGame().
+void coopHotseatAdopt(const SavedGame* save);
 
 } // namespace OpenXcom

@@ -143,6 +143,39 @@ void copyTemplateKeys(ryml::NodeRef player, ryml::NodeRef sourceBody)
 	}
 }
 
+/// A soldier with a co-op seat and no owner is the battle copy of the other
+/// player's soldier, whose own record is in that player's world.
+bool isBattleCopy(ryml::ConstNodeRef soldier)
+{
+	return getInt(soldier, "coop", 0) != 0 && getInt(soldier, "ownerplayerid", 999) == 999;
+}
+
+/// Removes the battle copies from the bases and the fallen soldiers of a world
+/// without a battle: older builds wrote the save after a battle before they
+/// deleted them. Returns the number removed.
+int dropBattleCopies(ryml::NodeRef body)
+{
+	int dropped = 0;
+	auto dropFrom = [&dropped](ryml::NodeRef list)
+	{
+		if (list.invalid() || !list.is_seq())
+			return;
+		std::vector<ryml::id_type> ids;
+		for (ryml::NodeRef soldier : list.children())
+			if (isBattleCopy(soldier))
+				ids.push_back(soldier.id());
+		for (ryml::id_type id : ids)
+			list.tree()->remove(id);
+		dropped += static_cast<int>(ids.size());
+	};
+	ryml::NodeRef bases = body.find_child("bases");
+	if (!bases.invalid() && bases.is_seq())
+		for (ryml::NodeRef base : bases.children())
+			dropFrom(base.find_child("soldiers"));
+	dropFrom(body.find_child("deadSoldiers"));
+	return dropped;
+}
+
 void tagBaseTree(ryml::NodeRef base, const std::string& ownerName, int ownerSeat)
 {
 	yamlutil::setStr(base, "ownerplayername", ownerName);
@@ -157,6 +190,15 @@ void tagBaseTree(ryml::NodeRef base, const std::string& ownerName, int ownerSeat
 			if (getInt(soldier, "coop", 0) != 0)
 				continue;
 			setInt(soldier, "ownerplayerid", ownerSeat);
+		}
+	// A soldier still on its way to the base is the base owner's too.
+	ryml::NodeRef transfers = base.find_child("transfers");
+	if (!transfers.invalid() && transfers.is_seq())
+		for (ryml::NodeRef transfer : transfers.children())
+		{
+			ryml::NodeRef soldier = transfer.find_child("soldier");
+			if (!soldier.invalid() && soldier.is_map() && getInt(soldier, "coop", 0) == 0)
+				setInt(soldier, "ownerplayerid", ownerSeat);
 		}
 }
 
@@ -388,7 +430,7 @@ public:
 	{
 		if (!set.host.valid())
 		{
-			out.errors.push_back("The host save is not a valid two-document YAML stream.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_UNREADABLE");
 			return;
 		}
 		const int campaignType = static_cast<int>(getInt(set.host.header(), "coopCampaignType", 0));
@@ -425,9 +467,9 @@ public:
 			{
 				std::string name = player.has_val() ? std::string(player.val().str, player.val().len) : std::string();
 				if (name.empty())
-					out.errors.push_back("Every player needs a non-empty name for base ownership.");
+					out.errors.push_back("STR_SAVE_UPGRADE_ERR_PLAYER_NAMES");
 				else if (!playerNames.insert(name).second)
-					out.errors.push_back("Player names must be unique for base ownership: " + name);
+					out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_SAME_NAME", {name}));
 			}
 		}
 
@@ -435,23 +477,21 @@ public:
 		for (const ClientWorld& client : set.clients)
 			total += countBases(client.world.body());
 		if (total == 0)
-			out.errors.push_back("The separate campaign contains no bases.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_NO_BASES");
 		if (total > 8)
-			out.warnings.push_back("The separate campaign contains " + std::to_string(total)
-				+ " bases. They will all be preserved, but no new base can be built unless the total falls below 8.");
+			out.warnings.push_back(UpgradeMessage("STR_SAVE_UPGRADE_WARN_BASES", {std::to_string(total)}));
 		if (!hasFunds(set.host.body()))
-			out.errors.push_back("The host world has no funds history; refusing a lossy merge.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_HOST_FUNDS");
 		for (const ClientWorld& client : set.clients)
 			if (!hasFunds(client.world.body()))
-				out.errors.push_back("The player world for " + client.name
-					+ " has no funds history; refusing a lossy merge.");
+				out.errors.push_back(UpgradeMessage("STR_SAVE_UPGRADE_ERR_OTHER_FUNDS", {client.name}));
 
 		// A missing blob means part of the old separate campaign is unavailable.
 		// Refuse instead of silently producing a save which loses that player.
 		const size_t expectedClients = (!roster.invalid() && roster.is_seq() && roster.num_children() > 0)
 			? roster.num_children() - 1 : 0;
 		if (set.clients.size() < expectedClients)
-			out.errors.push_back("One or more player worlds are missing from coopClientSaves; refusing a lossy merge.");
+			out.errors.push_back("STR_SAVE_UPGRADE_ERR_OTHER_WORLD_MISSING");
 	}
 
 	void apply(SaveSet& set, const UpgradeInputs&) const override
@@ -460,7 +500,7 @@ public:
 		setInt(header, "saveSchema", 3);
 		if (getInt(header, "coopCampaignType", 0) == 1)
 		{
-			set.report.push_back("Schema 3: SHARED campaign already uses one authoritative world.");
+			set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_SHARED");
 			return;
 		}
 		if (isPvp(set))
@@ -494,6 +534,17 @@ public:
 			hostBases = yamlutil::mapChild(hostBody, "bases");
 			hostBases |= ryml::SEQ;
 		}
+		// The host's battle needs the copies of the other player's soldiers it was
+		// fought with. A player world's own battle is not kept, so its copies go.
+		int copiesDropped = hasKey(hostBody, "battleGame") ? 0 : dropBattleCopies(hostBody);
+		for (ClientWorld& client : set.clients)
+			copiesDropped += dropBattleCopies(client.world.body());
+		// The host's own memorial: a fallen soldier without an owner is the host's.
+		ryml::NodeRef ownDead = hostBody.find_child("deadSoldiers");
+		if (!ownDead.invalid() && ownDead.is_seq())
+			for (ryml::NodeRef dead : ownDead.children())
+				if (getInt(dead, "ownerplayerid", 999) == 999 && getInt(dead, "coop", 0) == 0)
+					setInt(dead, "ownerplayerid", 0);
 		const std::string hostName = set.roster.empty() ? std::string() : set.roster[0];
 		for (ryml::NodeRef base : hostBases.children())
 			tagBaseTree(base, hostName, 0);
@@ -621,26 +672,21 @@ public:
 		setInt(hostBody, "coop_save_owner_player_id", 0);
 		set.clients.clear(); // emitter must never recreate schema-2 blobs
 		set.schema = 3;
-		set.report.push_back("Unified SEPARATE campaign into the host save; imported "
-			+ std::to_string(imported) + " client base(s).");
-		set.report.push_back("All bases now carry unique ownerplayername values; client-world blobs removed.");
-		set.report.push_back("Preserved each player's faction and independent funds history in the unified save.");
+		set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_MERGED", {std::to_string(imported)}));
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_OWNERS");
+		set.report.push_back("STR_SAVE_UPGRADE_SUMMARY_MONEY");
+		if (copiesDropped)
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_BATTLE_SOLDIERS", {std::to_string(copiesDropped)}));
 		if (craftsSentHome)
-			set.report.push_back(std::to_string(craftsSentHome)
-				+ " imported craft(s) were flying to a target of their old world and now return to base.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_CRAFT_HOME", {std::to_string(craftsSentHome)}));
 		if (craftsRenumbered)
-			set.report.push_back("Renumbered " + std::to_string(craftsRenumbered)
-				+ " imported craft(s) whose id the host world already used.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_CRAFT_NUMBERS", {std::to_string(craftsRenumbered)}));
 		if (soldiersRelocated)
-			set.report.push_back("Moved " + std::to_string(soldiersRelocated)
-				+ " soldier(s) stationed at the other player's base into that base.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_STATIONED", {std::to_string(soldiersRelocated)}));
 		if (deadImported)
-			set.report.push_back("Kept " + std::to_string(deadImported)
-				+ " fallen soldier(s) from the other player's memorial.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_SUMMARY_MEMORIAL", {std::to_string(deadImported)}));
 		if (hostBases.num_children() > 8)
-			set.report.push_back("Grandfathered over-cap campaign: all "
-				+ std::to_string(hostBases.num_children())
-				+ " bases were preserved; construction remains locked while the total is 8 or more.");
+			set.report.push_back(UpgradeMessage("STR_SAVE_UPGRADE_WARN_BASES", {std::to_string(hostBases.num_children())}));
 	}
 };
 

@@ -321,6 +321,31 @@ void BasescapeState::init()
 void BasescapeState::think()
 {
 
+	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back.
+	// The partner's base keeps its name whatever was typed.
+	if (_edtBase->isFocused())
+	{
+		if (!_typingName)
+		{
+			_typingName = true;
+			_nameBeforeTyping = _base->getName();
+		}
+	}
+	else if (_typingName)
+	{
+		_typingName = false;
+		if (_base->_isForeignBase)
+		{
+			_edtBase->setText(_base->getName());
+		}
+		else if (_edtBase->getText().empty())
+		{
+			_edtBase->setText(_nameBeforeTyping);
+			if (_base->getName() != _nameBeforeTyping)
+				edtBaseChange(nullptr);
+		}
+	}
+
 	// A funds-label screen: update the Text directly, with no full
 	// rebuild. Cheap enough to do unconditionally on any apply, and it also
 	// re-draws the facility grid so a peer's fac_build/fac_dismantle shows up
@@ -477,7 +502,11 @@ void BasescapeState::sharedRefresh()
 
 	_view->setBase(_base);
 	_mini->draw();
-	_edtBase->setText(_base->getName());
+	// the host's answer to one typed letter arrives while the player types the next ones: the field keeps those
+	if (!_edtBase->isFocused())
+	{
+		_edtBase->setText(_base->getName());
+	}
 	updateFundsLabel();
 }
 
@@ -1079,46 +1108,13 @@ void BasescapeState::handleKeyPress(Action *action)
 void BasescapeState::edtBaseChange(Action *)
 {
 
-	// SHARED: renames ride the base_rename shared_cmd (host applies +
-	// broadcasts, last-write-wins). The local setName below still runs for
-	// immediate UI feedback - the shared_apply re-asserts the same (or the
-	// winning) name authoritatively on every machine.
-	if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) && _base->_isForeignBase == false)
-	{
-		int baseId = 0;
-		auto* bases = _game->getSavedGame()->getBases();
-		for (size_t i = 0; i < bases->size(); ++i)
-			if (bases->at(i) == _base) { baseId = (int)i; break; }
-		Json::Value payload;
-		payload["name"] = _edtBase->getText();
-		if (_game->getCoopMod()->isSharedCampaign())
-			SharedEcon::submitLocalCmd(_game, "base_rename", baseId, payload);
-		else
-			SeparateEcon::submitLocalCmd(_game, "base_rename", baseId, payload);
-		_base->setName(_edtBase->getText());
-		return;
-	}
-
-	// coop
-	if (_base->_isForeignBase == true)
+	// coop: an emptied field renames nothing: a base always keeps a name (think() shows it again when the typing ends)
+	if (_edtBase->getText().empty())
 	{
 		return;
 	}
-	else if (_game->getCoopMod()->getCoopStatic() == true)
-	{
 
-		Json::Value root;
-
-		root["state"] = "changeBaseName";
-
-		root["oldName"] = _base->getName();
-		root["newName"] = _edtBase->getText();
-
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-
-	}
-
-	_base->setName(_edtBase->getText());
+	SharedEcon::renameBase(_game, _base, _edtBase->getText()); // coop: for both players
 }
 
 /**

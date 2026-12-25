@@ -31,6 +31,7 @@
 #include "../Interface/TextList.h"
 #include "../Savegame/Base.h"
 #include "../Savegame/Soldier.h"
+#include "../CoopMod/SharedEcon.h" // coop
 #include "../Savegame/SoldierDeath.h"
 #include "../Savegame/SoldierDiary.h"
 #include "../Savegame/SavedGame.h"
@@ -194,6 +195,7 @@ void SoldierDiaryOverviewState::init()
 		_soldierId = 0;
 	}
 	_soldier = _list->at(_soldierId);
+	_coopSoldier = _soldier->getId(); // coop
 	_txtTitle->setText(_soldier->getName());
 
 	if (!_base && _soldier->getDeath())
@@ -265,6 +267,7 @@ void SoldierDiaryOverviewState::init()
 void SoldierDiaryOverviewState::setSoldierId(size_t soldier)
 {
 	_soldierId = soldier;
+	_coopSoldier = soldier < _list->size() ? _list->at(soldier)->getId() : -1; // coop
 }
 
 /**
@@ -311,10 +314,7 @@ void SoldierDiaryOverviewState::btnCommendationsClick(Action *)
  */
 void SoldierDiaryOverviewState::btnPrevClick(Action *)
 {
-	if (_soldierId == 0)
-		_soldierId = _list->size() - 1;
-	else
-		_soldierId--;
+	_soldierId = SharedEcon::nextOwnSoldier(_game, *_list, _soldierId, false); // coop: the partner's soldiers are skipped
 	init();
 }
 
@@ -324,9 +324,7 @@ void SoldierDiaryOverviewState::btnPrevClick(Action *)
  */
 void SoldierDiaryOverviewState::btnNextClick(Action *)
 {
-	_soldierId++;
-	if (_soldierId >= _list->size())
-		_soldierId = 0;
+	_soldierId = SharedEcon::nextOwnSoldier(_game, *_list, _soldierId, true); // coop: the partner's soldiers are skipped
 	init();
 }
 
@@ -338,7 +336,8 @@ void SoldierDiaryOverviewState::lstDiaryInfoClick(Action *)
 {
 	int absoluteRowEntry = _lstDiary->getSelectedRow();
 	_doNotReset = true;
-	_game->pushState(new SoldierDiaryMissionState(_soldier, absoluteRowEntry));
+	// coop: the soldier in the list, which the host's answer to an earlier order can have replaced
+	_game->pushState(new SoldierDiaryMissionState(_list->at(_soldierId), absoluteRowEntry, _base));
 }
 
 }

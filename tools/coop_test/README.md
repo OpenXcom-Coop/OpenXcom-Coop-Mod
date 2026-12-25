@@ -63,6 +63,11 @@ campaign each run.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
+- `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
+- `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
+- `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
+- `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
+- `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
   (NEW BATTLE > COOP > lobby > BATTLE SETTINGS > OK) must run the coop turn-init
   handshake: `battleInit` on both machines, exactly one with `coopTurn==2` +
@@ -320,6 +325,8 @@ finally:
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
+| `test_separate_owner_screens.py` | the production, research and prisoner overviews, the soldier window, the first containment check after a load and INTERCEPT in the UFO tracker lead each player to its own bases and missions only |
+| `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 
 The 40K/ROSIGMA tests and `test_separate_campaign_parallel_resume_selection.py` (needs a SAVE argument) are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods or save they exit non-zero with a "needs ... at <path>" message.
 
@@ -445,7 +452,8 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
 ## Command catalog (TestServer::execute)
 
 - Introspection: `ping`, `get_state`, `get_coop`, `get_soldiers`,
-  `get_mirror_soldiers`, `has_coop_file`, `coop_stats`, `set_option`.
+  `get_mirror_soldiers`, `has_coop_file`, `coop_stats`, `set_option`,
+  `month_scores` (every month's score points on this machine).
 - Session flow: `load_save`, `load_save_menu` (real LoadGameState routing),
   `save_game`, `save_game_ui` (through the real SaveGameState funnel: `type` =
   `quick` | `auto_geoscape`), `open_new_game` (`mode`: `solo` | `coop`),
@@ -486,9 +494,10 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   reliable resend on a membership change).
 - Dogfights (shared JOINT): `dogfight_state` (per-open-fight introspection on each
   machine: `craftId/ufoId/currentDist/targetDist/mode/ufoIsAttacking/minimized/
-  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount`, plus the
-  machine's membership `epoch`), `dogfight_action` (drive a fight's stance / weapon
-  toggle / minimize / disengage; targets a specific `(craft_id,ufo_id)` fight or
+  ended/isReplicaView/epoch/ufoStance/weaponEnabled[]/projectileCount/statusText`,
+  plus the machine's membership `epoch`), `dogfight_action` (drive a fight's stance /
+  weapon toggle / minimize / disengage, `minimizeClick` = the minimise button of the
+  second player's window; targets a specific `(craft_id,ufo_id)` fight or
   the first live one), `spawn_ufo`, `set_ufo_damage`, `set_ufo_hunt` (make a UFO an
   HK hunting a craft), `assign_crew` (seat a soldier on a craft, call on both), and
   `award_dogfight_xp` (HOST-only: award deterministic dogfight XP to a live fight's
@@ -532,13 +541,38 @@ its own staged data (`tools/worktree_bootstrap.ps1`).
   game mode - both XCOM = PVE (1), client Alien = PVP (2), host Alien = PVP2 (3),
   both Alien = PVE2 (4); the reply carries the resulting `gamemode`, and which
   row holds which player is not fixed, so check it rather than assuming).
+  `lobby_row_click` is a real click on the row of player `name`: `left` changes the
+  side, `right` asks "Kick this player?".
+- A busy host: `hold_udp_start` (`ms`) holds the game's next room connection once it receives, before the session's state is set.
+- Hostile messages: `send_peer_text` sends the partner a raw text as if the game had
+  sent it. `test_tcp_host_safety.py` has a plain socket for the host's game port
+  (`Stranger`) and a server that answers with garbage (`Answerer`).
+- A lost matchmaking server: `rendezvous_stub.py` has `drop_host` (the server and a waiting host lose each other),
+  `down` and `up`, and `room_service_stub.py` has `down`, `up` and `forget_rooms`. `host_offline_limit` (`ms`) shortens
+  the minute that a waiting host goes on without its server, and 0 puts it back. `hold_opened_room` (`ms`) holds the next
+  room that the room service opens until the host cancels, by DISCONNECT or by closing the game. `hold_arrived_player`
+  (`ms`) does the same with the next player who gets through to the host, or on a client with its own next join: the
+  connection between the two games then starts just too late.
+- Both players leave at once: `connection_end_hold` (`at`, `timeoutMs`) stops this machine's game thread once until the
+  connection to the other player has ended: `click` in the frame that handles its next click, `teardown` at the start of
+  its next disconnect. The loss then falls into the moment of its own leave. `thread` (TCP host) stops the network thread
+  instead, which has read the end of the connection: it says so only after this machine has left.
+- The last message of a player who leaves a battle: `connection_end_hold` with `leave` (host) stops the game thread at once,
+  until that message waits for it and the connection has ended. `read` (TCP host) makes the network thread late, as on a busy
+  computer: it stops for `timeoutMs` whenever something waits to be read, until the next call with 0.
+- An error that comes back in every frame: `raise_error` with `kind` `step` (a C++ error) or `step_memory` (a memory error
+  that becomes one) fails every network step for `ms`. `step_count` answers how many failed.
+- Slow joins: `hold_join_connect` (`ms`, client) makes the connect call of the next
+  join take that much longer, as to an address that never answers.
 - Server browser: `open_server_browser`, `server_combo`, `combo_open`,
   `screenshot`.
 - Save upgrader (drives the Phase A engine headless, no UI): `upgrade_detect`
   (`file` -> `kind`/`variant`/`schema`/`needsUpgrade`), `upgrade_run`
   (`host` [, `client`, `clientName`, `hostName`, `skip`] -> runs
-  `UpgradeRunner` preflight+execute; returns `errors`/`warnings`/`success`/
-  `backupPath`/`report`), `upgrade_selftest` (`runSelfTest` -> `pass` + `log`).
+  `UpgradeRunner` preflight+execute; returns `errors`/`warnings`/`report`
+  (language keys), `errorTexts`/`warningTexts`/`reportTexts` (what the player
+  reads), `reportArgs` (the names and numbers of each report line),
+  `success`/`upgradedPath`), `upgrade_selftest` (`runSelfTest` -> `pass` + `log`).
 
 Add a command by extending `TestServer::execute`. Add a test by composing
 `GameClient` calls and asserts in a new `test_*.py`.

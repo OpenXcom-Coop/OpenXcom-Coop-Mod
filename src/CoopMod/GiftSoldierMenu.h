@@ -26,6 +26,7 @@
 namespace OpenXcom
 {
 
+class Base;
 class BattleUnit;
 class Window;
 class Text;
@@ -45,7 +46,10 @@ private:
 	Text *_txtTitle;
 	std::vector<TextButton*> _btnTargets;
 	TextButton *_btnCancel;
-	Soldier *_soldier;
+	mutable Soldier *_soldier; // follows the soldier when the host's answer to an earlier order replaced it
+	Base *_base; // the soldier's base
+	int _soldierId; // its number
+	bool coopHoldsGoneBase() const override { return _base && (coopBaseGone(_base) || coopSoldierGone(_base, _soldierId, _soldier)); }
 	BattleUnit *_battleUnit;
 	std::string _unitName;
 	// Target player ids matching _btnTargets by index.
@@ -55,7 +59,7 @@ private:
 
 public:
 	/// Creates the dialog for a persistent campaign soldier.
-	GiftSoldierMenu(Soldier *soldier, int currentOwnerId);
+	GiftSoldierMenu(Soldier *soldier, int currentOwnerId, Base *base = nullptr);
 	/// Creates the same dialog for a Battlescape unit, including Custom Battle.
 	GiftSoldierMenu(BattleUnit *battleUnit, int currentOwnerId);
 	/// Resolves who currently owns a soldier from its persistent owner id,

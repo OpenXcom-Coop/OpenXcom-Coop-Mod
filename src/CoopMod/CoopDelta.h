@@ -279,7 +279,7 @@ void absorbItemRemoved(int id);
 /// write): {emitted, applied, seq, reason, aborted, inExitArea,
 /// perSeatVerdict:[{seat, verdict}], tally:{liveAliens, liveSoldiers, inExit},
 /// actionIdAtEmit, quiescentAtEmit, hBuckets:[], evsAfter, stageSkips,
-/// skirmish, latchedMs, tornDownMs, teardownInDrain, quiescentAtTeardown,
+/// retreat (X-COM left a PvP battle: no vote), skirmish, latchedMs, tornDownMs, teardownInDrain, quiescentAtTeardown,
 /// desyncAtTeardown, bstatePushesAtTeardown, queueDepthAtTeardown,
 /// lastSeqApplied, hashVerify (null, or {seq, kind, buckets:[]})}.
 Json::Value battleEndRecord();
@@ -382,16 +382,30 @@ bool equipOkPressed();
 
 } // namespace CoopDelta
 
-// TEST-ONLY world-stream holds (TestServer hold_world_stream / hold_world_adopt),
+// TEST-ONLY world-stream holds (TestServer hold_world_stream / hold_stream_end / hold_world_adopt / hold_world_load),
 // inert unless armed; bodies: connectionTCP.cpp beside hold_battle_ready.
 void coopTestHoldWorldStreamArm(bool on);
 bool coopTestHoldWorldStreamArmed();
+void coopTestHoldStreamEndArm(bool on);
+bool coopTestHoldStreamEndArmed();
+bool coopTestHoldStreamEndHolding();
 void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
+void coopTestHoldWorldLoadArm(bool on);
+bool coopTestHoldWorldLoadArmed();
+// TEST-ONLY: the next start of the UDP transport over a room service takes `ms` longer once it receives, as on a machine that
+// gives the thread no time just then. Inert unless armed; body: connectionTCP.cpp.
+void coopTestHoldUdpStartArm(int ms);
+void coopTestHoldUdpStartWait();
 // TEST-ONLY (TestServer hold_host_thread): while armed, the network thread that START HOST starts waits in
 // coopTestHoldHostThreadWait() before its first step. Inert unless armed; body: connectionTCP.cpp.
 void coopTestHoldHostThreadArm(bool on);
 void coopTestHoldHostThreadWait();
+
+// Test-only: `hold_join_connect {ms}` (CLIENT). The next TCP join's connect call takes that much longer, as to an address
+// that never answers. Inert unless armed; body: connectionTCP.cpp.
+void coopTestHoldJoinConnectArm(int ms);
+void coopTestHoldJoinConnectWait();
 // TEST-ONLY (TestServer hold_battle_events), CLIENT, main thread: while armed, CoopPump::drainApplyQueue() leaves every
 // battle event queued. The hold ends by itself once the campaign's ending has been on this machine for afterEndingMs (0 =
 // in the pass that brought the ending). Inert unless armed; bodies: connectionTCP.cpp.
@@ -798,6 +812,9 @@ Json::Value coopWalkPace();
 // only; never read by game logic; rings capped, never reset (tests read the records of their own walk by seq).
 void coopNoteWalkTiming(const char* what, const Json::Value& ev, int ghostMs = -1);
 void coopNoteFrameTick();
+// TEST-ONLY (raise_error {kind: step | step_memory}): throws in every network step until its time is over. Inert unless
+// armed; body: TestServer.cpp.
+void coopTestStepError();
 Json::Value coopWalkTiming();
 
 } // namespace OpenXcom

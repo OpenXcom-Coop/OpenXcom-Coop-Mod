@@ -71,14 +71,14 @@ namespace CoopApply
 /// the named unit does not resolve on this machine.
 void applyEvPayload(SavedBattleGame* save, const Json::Value& ev);
 
-/// Applies one bt_action_end's "final" object ({unit, pos, dir, tu, energy,
+/// Applies the "final" object of the bt_action_end @a end ({unit, pos, dir, tu, energy,
 /// kneeled}; the caller resolves @a unit from "unit") to @a unit - EXCEPT "pos" (see this namespace's own
 /// doc comment: turn/kneel never move a unit, applying position is out of
 /// this applier's scope). No-op if @a unit is null (the caller's actionId
 /// correlation - connectionTCP.cpp's CoopDisplayQueue::onApplied() - is
 /// what can produce a null here, e.g. a foreign actionId this machine never
 /// saw the opening bt_ev for).
-void applyActionEndFinal(BattleUnit* unit, const Json::Value& final);
+void applyActionEndFinal(BattleUnit* unit, const Json::Value& end);
 
 } // namespace CoopApply
 

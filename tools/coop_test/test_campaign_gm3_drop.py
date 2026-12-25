@@ -252,6 +252,7 @@ def force(host, xb, client0, site_id, point):
 
 
 def confirm(row, host, client):
+    host.ok({"cmd": "set_seed", "seed": SEED})   # the host makes the battle
     sd, cl = client.cmd({"cmd": "set_seed", "seed": SEED}), client.cmd({"cmd": "confirm_landing"})
     if not sd.get("ok") or not cl.get("ok"):
         capture_boot(f"{row}: {client.name} set_seed {sd} / confirm_landing {cl}", host, client)

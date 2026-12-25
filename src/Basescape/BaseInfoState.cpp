@@ -32,6 +32,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/Base.h"
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/SharedEcon.h" // coop
 #include "MonthlyCostsState.h"
 #include "TransfersState.h"
 #include "StoresState.h"
@@ -436,12 +437,51 @@ void BaseInfoState::init()
 }
 
 /**
+ * Runs the timers and puts the base's name back into an emptied name field.
+ */
+void BaseInfoState::think()
+{
+	State::think();
+
+	// coop: a base always keeps a name: when the typing ends on an empty field, the name from before it comes back.
+	// The partner's base keeps its name whatever was typed.
+	if (_edtBase->isFocused())
+	{
+		if (!_typingName)
+		{
+			_typingName = true;
+			_nameBeforeTyping = _base->getName();
+		}
+	}
+	else if (_typingName)
+	{
+		_typingName = false;
+		if (_base->_isForeignBase)
+		{
+			_edtBase->setText(_base->getName());
+		}
+		else if (_edtBase->getText().empty())
+		{
+			_edtBase->setText(_nameBeforeTyping);
+			if (_base->getName() != _nameBeforeTyping)
+				edtBaseChange(nullptr);
+		}
+	}
+}
+
+/**
  * Changes the base name.
  * @param action Pointer to an action.
  */
 void BaseInfoState::edtBaseChange(Action *)
 {
-	_base->setName(_edtBase->getText());
+	// coop: an emptied field renames nothing: a base always keeps a name (think() shows it again when the typing ends)
+	if (_edtBase->getText().empty())
+	{
+		return;
+	}
+
+	SharedEcon::renameBase(_game, _base, _edtBase->getText()); // coop: for both players
 }
 
 /**

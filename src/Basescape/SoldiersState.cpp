@@ -53,6 +53,7 @@
 #include "../CoopMod/connectionTCP.h" // coop
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/SharedEcon.h" // coop (soldier ownership parity)
+#include "../CoopMod/CoopSide.h"
 
 namespace OpenXcom
 {
@@ -973,13 +974,14 @@ void SoldiersState::lstSoldiersGiveUnitPress(Action *)
 	{
 		return;
 	}
+	if (CoopSide::pvpOneWorld(_game->getSavedGame())) return; // no gift to the opponent
 	unsigned int row = _lstSoldiers->getSelectedRow();
 	if (row >= _filteredListOfSoldiers.size())
 	{
 		return;
 	}
 	Soldier *soldier = _filteredListOfSoldiers[row];
-	_game->pushState(new GiftSoldierMenu(soldier, GiftSoldierMenu::resolveOwnerId(soldier)));
+	_game->pushState(new GiftSoldierMenu(soldier, GiftSoldierMenu::resolveOwnerId(soldier), _base));
 }
 
 /**
