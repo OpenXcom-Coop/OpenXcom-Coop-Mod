@@ -21,6 +21,7 @@
 #include "relay_link.h"
 #include "../CoopHttp.h"
 #include "../CoopJson.h"
+#include "../CoopThread.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -320,7 +321,7 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 			return call;
 		}
 	}
-	std::thread([call, req, sealed]() {
+	coopStartDetached([call, req, sealed]() {
 		const uint64_t began = nowMs();
 		CoopHttp::Answer answer = CoopHttp::post(req);
 		call->tookMs = nowMs() - began;
@@ -347,7 +348,7 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 				call->trouble = "HTTP " + std::to_string(answer.status) + " without a readable answer";
 		}
 		call->done.store(true);
-	}).detach();
+	});
 	return call;
 }
 
@@ -388,10 +389,10 @@ void callLater(const CommonConfig& cfg, const std::vector<std::pair<const char*,
 {
 	CommonConfig own = cfg;
 	own.cancelRequested = nullptr;
-	std::thread([own, calls]() {
+	coopStartDetached([own, calls]() {
 		for (const auto& call : calls)
 			callUntilAnswered(own, call.first, call.second, nowMs() + 20000, nullptr);
-	}).detach();
+	});
 }
 
 Json::Value withToken(const char* name, const std::string& token)
