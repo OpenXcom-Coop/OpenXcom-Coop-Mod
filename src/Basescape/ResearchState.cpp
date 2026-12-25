@@ -247,6 +247,7 @@ void ResearchState::init()
 		_game->popState(); // coop: a SHARED removal took this base while a window above it was open
 		return;
 	}
+	_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: the global research list opens this screen too
 	fillProjectList(0);
 
 	// Silent live refresh. A peer's res_start/res_alloc/res_cancel (or the

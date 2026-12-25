@@ -378,6 +378,8 @@ void SellState::init()
 	delayedInit();
 
 	State::init();
+	if (!_debriefingState)
+		_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: an event that overfills the stores opens this screen too
 
 	if (_reset)
 	{

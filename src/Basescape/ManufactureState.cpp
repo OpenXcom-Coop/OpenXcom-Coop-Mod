@@ -142,6 +142,7 @@ ManufactureState::~ManufactureState()
 void ManufactureState::init()
 {
 	State::init();
+	_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: the global production list opens this screen too
 	fillProductionList(0);
 
 	// Silent live refresh - see ResearchState::init. day_tick included:

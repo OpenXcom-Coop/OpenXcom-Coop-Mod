@@ -6,7 +6,8 @@ One campaign, every row played for both players. Both starting bases can hold 10
                    where the player came from. The base's owner, who closes one of its own soldiers there, gets the storage
                    message and the Sell screen.
   overview         the production, research and prisoner overviews (keys P, C and J on the globe) list the player's own base
-                   and not the other player's. A click on the own row opens that base.
+                   and not the other player's. A click on the own row opens that base, and the player's "+" mark on the
+                   other player's globe goes from the speed button to BASES.
   tracker          INTERCEPT in the window the UFO tracker (key T) opens for a mission site: with different factions a site
                    that belongs to the other player gets "This mission belongs to <player>", as on the globe, and the host
                    refuses a craft order for it. The owner can send its craft. With one faction both players can.
@@ -31,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geo  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
+from test_partner_mark_in_base import MARKS, mark_stays_on, marks  # noqa: E402
 
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_OwnBase_Test")
 OPTIONS = {"storageLimitsEnforced": True, "coopAutoReport": 2}
@@ -174,8 +176,10 @@ def start_jobs(host, client, bases):
         give(host, client, base, ALIEN, 1)
 
 
-def row_overview(gc, own, other, name, key, screen, opened):
+def row_overview(gc, partner, own, other, name, key, screen, opened):
     gc.ok({"cmd": "close_screens"})
+    # the mark has left the screen of the row before
+    assert wait(lambda: marks(partner) in [[b] for b in MARKS[:6]]), f"setup: {partner.name}'s marks: {marks(partner)}"
     gc.ok({"cmd": "inject_input", "kind": "key", "key": key})
     assert wait(lambda: top(gc) == screen), f"setup: {gc.name}: no {name} overview: {stack(gc)}"
     session.wait_widget_ready(gc, "OK")
@@ -201,6 +205,9 @@ def row_overview(gc, own, other, name, key, screen, opened):
         got = follow(own)
         check(f"overview: a click on the row opens {gc.name}'s own base ({name})",
               (got["state"], got["base"]) == (opened, own), got)
+        ok, seen = mark_stays_on(partner, "BASES")
+        check(f"overview: {partner.name} sees {gc.name}'s mark on BASES only while it is on that screen ({name})", ok,
+              f"marks seen: {seen}")
     gc.ok({"cmd": "close_screens"})
 
 
@@ -393,9 +400,9 @@ def separate():
         row_soldier_window(host, client, host, client, "HostBase", guest_c)
         row_soldier_window(host, client, client, host, "ClientBase", guest_h)
         start_jobs(host, client, ((host, "HostBase"), (client, "ClientBase")))
-        for gc, own, other in ((host, "HostBase", "ClientBase"), (client, "ClientBase", "HostBase")):
+        for gc, partner, own, other in ((host, client, "HostBase", "ClientBase"), (client, host, "ClientBase", "HostBase")):
             for overview in OVERVIEWS:
-                row_overview(gc, own, other, *overview)
+                row_overview(gc, partner, own, other, *overview)
         row_tracker(host, client)
         row_containment(host, client, 47463)
     finally:
@@ -412,7 +419,7 @@ def shared():
         base = base_list(client)[0]["name"]
         start_jobs(host, client, ((host, base),))
         for overview in OVERVIEWS:
-            row_overview(client, base, "", *overview)
+            row_overview(client, host, base, "", *overview)
         state, _ = tracker_intercept(client, spawn_site(host, client, base, "HostPlayer"))
         check("shared: the second player can intercept any site", state == "InterceptState", state)
         give(host, client, base, RIFLE, RIFLES)

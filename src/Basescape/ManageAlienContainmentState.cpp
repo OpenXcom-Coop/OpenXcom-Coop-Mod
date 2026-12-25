@@ -196,6 +196,8 @@ ManageAlienContainmentState::~ManageAlienContainmentState()
 void ManageAlienContainmentState::init()
 {
 	State::init();
+	if (_origin != OPT_BATTLESCAPE)
+		_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: the global prisoner list opens this screen too
 
 	// coming back from TechTreeViewer
 	if (_doNotReset)

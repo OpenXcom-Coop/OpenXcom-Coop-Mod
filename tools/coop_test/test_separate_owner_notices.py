@@ -12,7 +12,8 @@ a psi lab).
   psi        month end, psi training once a month. A psi lab at the second player's base only: the second player gets the
              psi training window with its base, the host gets no window. A month later the host's base has a lab too and
              a soldier of the second player lives there: the second player's window has both bases, its page for the host's
-             base lists only its own soldier, and the host's window has only the host's base.
+             base lists only its own soldier, and the host's window has only the host's base. While a player is on a base's
+             page, its mark on the partner's globe sits on BASES (after the monthly report it sat on FUNDING).
 
 A shared campaign keeps its behaviour (row "shared"): both players get the fuel, dogfight and psi training windows, and the
 buttons open the shared base.
@@ -36,6 +37,7 @@ from test_separate_owner_screens import (  # noqa: E402
     wait)
 
 NOTICE, REPORT, PSI, PSI_PAGE = "CraftErrorState", "MonthlyReportState", "PsiTrainingState", "AllocatePsiTrainingState"
+BASES_MARK = 1            # peer_marks' peerScreen: INTERCEPT 0, BASES 1, ... FUNDING 5
 PSI_LAB, PSI_CELL = "STR_PSIONIC_LABORATORY", (0, 3)       # a free cell of the starting base
 # the window -> its second button and the screen that opens
 UNLOCKS = {"NewPossibleResearchState": ("ALLOCATE RESEARCH", "ResearchState"),
@@ -199,6 +201,10 @@ def month_end(host, client, last_day):
         for base in [t for t in texts(gc) if t in names]:
             click(gc, base)
             wait(lambda: top(gc) == PSI_PAGE)
+            other = client if gc is host else host
+            check(f"psi: {other.name} sees {gc.name}'s mark on BASES while it is on the page of {base}",
+                  wait(lambda: other.ok({"cmd": "peer_marks"})["peerScreen"] == BASES_MARK, 3),
+                  other.ok({"cmd": "peer_marks"})["peerScreen"])
             page = wait(lambda: gc.ok({"cmd": "alloc_screen_probe", "base": base}).get("rows"), 3) or []
             seen[gc.name][base] = sorted(r["soldierId"] for r in page)
             click(gc, "OK")

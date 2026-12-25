@@ -340,6 +340,7 @@ void AllocatePsiTrainingState::btnPlusClick(Action *action)
 void AllocatePsiTrainingState::init()
 {
 	State::init();
+	_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: the monthly report's training window opens this screen
 	_sharedRefresh.bind(_game, this, _base);
 
 	// coming back from SoldierInfoState
