@@ -46844,6 +46844,13 @@ void connectionTCP::coopGeoHeartbeatPump()
 	if (!_geoHeartbeatLive || !_game || _game->getStates().empty()
 		|| dynamic_cast<GeoscapeState*>(_game->getStates().back()))
 		return;
+	sendCoopGeoAway();
+}
+
+void connectionTCP::sendCoopGeoAway()
+{
+	if (!_geoHeartbeatLive)
+		return;
 	_geoHeartbeatLive = false;
 	if (!getCoopStatic())
 		return;
@@ -46855,6 +46862,21 @@ void connectionTCP::coopGeoHeartbeatPump()
 			away[key] = _geoHeartbeat[key];
 	away["away"] = true;
 	sendCoopSnapshot(SNAP_GEO_TIME, compactJson(away));
+}
+
+void connectionTCP::sendCoopFocus(int screen)
+{
+	if (!getCoopStatic())
+		return;
+	// The network thread sends the queued messages first and the snapshot slots after them. A heartbeat still in its
+	// slot would reach the partner after this message and put the mark back on the geoscape, so the "away" copy,
+	// which leaves the mark alone, takes its place first.
+	sendCoopGeoAway();
+
+	Json::Value root;
+	root["state"] = "geo_focus";
+	root["screen"] = screen;
+	sendTCPPacketData(root.toStyledString());
 }
 
 std::string connectionTCP::coopPeerClockSpeed() const

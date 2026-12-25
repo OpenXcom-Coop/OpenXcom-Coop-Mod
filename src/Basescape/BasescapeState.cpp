@@ -241,6 +241,7 @@ BasescapeState::~BasescapeState()
 void BasescapeState::init()
 {
 	State::init();
+	_game->getCoopMod()->sendCoopFocus(1); // coop: the ally's mark for this player goes to BASES, whatever window opened the base
 
 	// coop fix (SEPARATE mirror machinery: reassigns soldiers/crafts by the
 	// _isForeignBase/_coopCraft marker fields. Fenced in SHARED - the shared
