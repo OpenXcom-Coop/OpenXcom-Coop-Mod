@@ -22,6 +22,7 @@
 #include "../Engine/Options.h"
 #include "../Engine/Timer.h"
 #include "../fmath.h"
+#include "../CoopMod/BattleAuthority.h"
 
 namespace OpenXcom
 {
@@ -124,7 +125,7 @@ void Camera::mouseRelease(Action *action, State *)
  */
 void Camera::mouseOver(Action *action, State *)
 {
-	if (_map->getCursorType() == CT_NONE)
+	if (_map->getCursorType() == CT_NONE && !coopPvpOffTurn()) // coop: a PvP player looks around while the other side plays
 	{
 		return;
 	}
@@ -233,7 +234,7 @@ void Camera::mouseOver(Action *action, State *)
  */
 void Camera::keyboardPress(Action *action, State *)
 {
-	if (_map->getCursorType() == CT_NONE)
+	if (_map->getCursorType() == CT_NONE && !coopPvpOffTurn()) // coop: a PvP player looks around while the other side plays
 	{
 		return;
 	}
@@ -274,7 +275,7 @@ void Camera::keyboardPress(Action *action, State *)
  */
 void Camera::keyboardRelease(Action *action, State *)
 {
-	if (_map->getCursorType() == CT_NONE)
+	if (_map->getCursorType() == CT_NONE && !coopPvpOffTurn()) // coop: a PvP player looks around while the other side plays
 	{
 		return;
 	}

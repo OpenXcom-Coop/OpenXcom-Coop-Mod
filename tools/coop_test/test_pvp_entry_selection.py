@@ -16,7 +16,8 @@ STR_SMALL_SCOUT, map seed 1).
   host_offturn_screen  the host's off-turn screen while X0 stands in its alien's sight: RM.stage_tiles (A on (15,2,0)
       facing south, X0 on (15,9,0)), the partner's send_walk(X0, WALK_DEST), G3F.walk_done. host_offturn_screen-walk one
       new host context {intent, walk, X0} and X0 on WALK_DEST on both; host_offturn_screen-seen X0 in HU;
-      host_offturn_screen-screen host hiddenMovementShown false 0.5 s and 1.5 s after the walk's context closed;
+      host_offturn_screen-screen host hiddenMovementShown true (the map stays drawn) 0.5 s and 1.5 s after the walk's
+      context closed;
       host_offturn_screen-sel host selectedId -1.
   host_own_turn  the partner's END TURN -> side 1 turn 1: host_own_turn-own host selectedId A, cursorType 1; the
       host's END TURN -> side 0 turn 2: host_own_turn-off2 host selectedId -1.
@@ -194,9 +195,9 @@ def row_host_offturn_screen(host, client, crash0):
                                           f"{txt}; X0 host/partner {at} (want {WALK_DEST} on both); context closed "
                                           f"{bool(closed)} in {ev['closeS']} s"),
              "host_offturn_screen-seen": (X0 in h, f"HU {h} (want X0 {X0} in it)"),
-             "host_offturn_screen-screen": (all(r["hm"] is False for r in reads.values()),
+             "host_offturn_screen-screen": (all(r["hm"] is True for r in reads.values()),
                                             f"host hiddenMovementShown {[(r['atS'], r['hm']) for r in reads.values()]} "
-                                            f"s after the walk's context closed (want False at {SCREEN_READS[0]} s and "
+                                            f"s after the walk's context closed (want True at {SCREEN_READS[0]} s and "
                                             f"{SCREEN_READS[1]} s)"),
              "host_offturn_screen-sel": (bh.get("selectedId") == -1,
                                          f"host selectedId {bh.get('selectedId')} after the walk (want -1)"),

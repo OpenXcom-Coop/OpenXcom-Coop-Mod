@@ -390,7 +390,9 @@ bool Map::hiddenMovementShown() const
 {
 	if (coopHotseatHidesMap(_save)) // coop: off the player side both hotseat players see HIDDEN MOVEMENT
 		return false;
-	return coopHiddenMovementActorTerm(_save) || _unitDying || coopSideIsMine(_save) || _save->getDebugMode() || _projectileInFOV || _explosionInFOV; // coop: off a PvP side, the acting unit
+	if (coopPvpOffTurn()) // coop: a PvP player keeps looking at the map while the other side plays
+		return true;
+	return coopHiddenMovementActorTerm(_save) || _unitDying || coopSideIsMine(_save) || _save->getDebugMode() || _projectileInFOV || _explosionInFOV; // coop: a client's acting unit
 }
 
 void Map::refreshAIProgress(int progress)
@@ -514,6 +516,26 @@ int getShadePulseForFrame(int shade, int frame)
 	return shade;
 }
 
+}
+
+/**
+ * coop: a wall's sprite as this machine's player may see it. Vanilla's, but a UFO door that is open while no unit of
+ * the player's side sees either side of it is drawn closed off its turn in PvP: it closes again before the player's
+ * own turn, so the open door would only give the unseen unit in it away.
+ * @param save The battle.
+ * @param tile Tile that holds the wall.
+ * @param part O_WESTWALL or O_NORTHWALL.
+ * @return The sprite to draw.
+ */
+static SurfaceRaw<const Uint8> coopWallSprite(const SavedBattleGame* save, const Tile* tile, TilePart part)
+{
+	if (tile->isUfoDoorOpen(part) && coopPvpOffTurnHidesTile(tile)
+		&& coopPvpOffTurnHidesTile(save->getTile(tile->getPosition() - (part == O_WESTWALL ? Position(1, 0, 0) : Position(0, 1, 0)))))
+	{
+		const MapData* door = tile->getMapData(part);
+		return door->getDataset()->getSurfaceset()->getFrame(door->getSprite(0));
+	}
+	return tile->getSprite(part);
 }
 
 /**
@@ -832,6 +854,7 @@ void Map::drawTerrain(Surface *surface)
 
 	const int halfAnimFrame = (_animFrame / 2) % 4;
 	const int halfAnimFrameRest = (_animFrame % 2);
+	const bool offTurn = coopPvpOffTurn(); // coop: the player looks at the map but has no order to aim, so no cursor box
 
 	NumberText *_numWaypid = 0;
 
@@ -1028,7 +1051,7 @@ void Map::drawTerrain(Surface *surface)
 					auto* unit = tile->getUnit();
 
 					// Draw cursor back
-					if (_cursorType != CT_NONE && _selectorX > itX - _cursorSize && _selectorY > itY - _cursorSize && _selectorX < itX+1 && _selectorY < itY+1 && !_save->getBattleState()->getMouseOverIcons())
+					if (_cursorType != CT_NONE && !offTurn && _selectorX > itX - _cursorSize && _selectorY > itY - _cursorSize && _selectorX < itX+1 && _selectorY < itY+1 && !_save->getBattleState()->getMouseOverIcons())
 					{
 						if (_camera->getViewLevel() == itZ)
 						{
@@ -1076,7 +1099,7 @@ void Map::drawTerrain(Surface *surface)
 					// Draw walls
 					{
 						// Draw west wall
-						tmpSurface = tile->getSprite(O_WESTWALL);
+						tmpSurface = coopWallSprite(_save, tile, O_WESTWALL); // coop: an unseen open UFO door
 						if (tmpSurface)
 						{
 							int wallShade = getWallShade(O_WESTWALL, tile);
@@ -1086,7 +1109,7 @@ void Map::drawTerrain(Surface *surface)
 								Surface::blitRaw(surface, tmpSurface, screenPosition.x, screenPosition.y - tile->getYOffset(O_WESTWALL), wallShade, false, _nvColor);
 						}
 						// Draw north wall
-						tmpSurface = tile->getSprite(O_NORTHWALL);
+						tmpSurface = coopWallSprite(_save, tile, O_NORTHWALL); // coop: an unseen open UFO door
 						if (tmpSurface)
 						{
 							int wallShade = getWallShade(O_NORTHWALL, tile);
@@ -1399,7 +1422,7 @@ void Map::drawTerrain(Surface *surface)
 						}
 					}
 					// Draw cursor front
-					if (_cursorType != CT_NONE && _selectorX > itX - _cursorSize && _selectorY > itY - _cursorSize && _selectorX < itX+1 && _selectorY < itY+1 && !_save->getBattleState()->getMouseOverIcons())
+					if (_cursorType != CT_NONE && !offTurn && _selectorX > itX - _cursorSize && _selectorY > itY - _cursorSize && _selectorX < itX+1 && _selectorY < itY+1 && !_save->getBattleState()->getMouseOverIcons())
 					{
 						if (_camera->getViewLevel() == itZ)
 						{

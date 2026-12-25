@@ -141,6 +141,9 @@ en-GB:
   STR_COOP_WAIT_FOR_PLAYER_ACTION: "Please wait for {0}'s action to finish"
   # coop (PRD-P8): end-turn readiness gate.
   STR_COOP_END_TURN_TALLY: "END TURN {0}/{1}"
+  # coop: the same line in PvP while the other player's side plays.
+  STR_COOP_XCOM_MOVEMENT: "X-COM movement"
+  STR_COOP_ALIEN_MOVEMENT: "Alien movement"
   # coop: the report window's manual buttons (CoopReport.cpp)
   STR_COOP_DESYNC_OPEN_FOLDER: "OPEN FOLDER"
   STR_COOP_DESYNC_REPORT_GITHUB: "REPORT ON GITHUB"

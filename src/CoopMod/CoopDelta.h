@@ -745,6 +745,8 @@ bool coopHostDivertUnitMessage(const BattleUnit* about, const char* key, const B
 /// berserk, a reaction shot by the partner's soldier). The `intent` term applies only in co-op (gamemode not 2/3).
 /// In PvP every intent is the opponent's order: only the partner term applies, never true with one seat per side.
 /// An `endturn` base is never suppressed. Writes no battle state.
+/// Also TRUE for "hitLevel", "walkLevel" and "panic" of a unit that this machine's player does not see while it looks
+/// at the map off its turn in PvP (coopPvpOffTurnHidesUnit()): the write would give the unit's place or level away.
 bool coopHostPartnerCamera(const BattleUnit* actor, const char* what);
 
 /// TRUE iff THIS machine's own

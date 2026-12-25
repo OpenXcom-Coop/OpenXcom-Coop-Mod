@@ -461,7 +461,9 @@ static const unsigned int kCoopBannerDwellMs = 6000u;
 /// The same pass also runs in parallel mode while this machine's own END TURN is
 /// pressed (CoopEndTurn::localSeatReadied()); then the keep rect
 /// (@a keepX, @a keepY, @a keepW, @a keepH: the END TURN button) is left in its
-/// own colours. The keep rect is ignored for the traditional off-baton pass.
+/// own colours. The keep rect is ignored for the traditional off-baton pass and
+/// for the PvP pass: off this machine's side (coopPvpOffTurn()) the whole bar is
+/// gray in either turn mode.
 void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h,
 	int keepX, int keepY, int keepW, int keepH);
 

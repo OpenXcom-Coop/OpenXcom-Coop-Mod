@@ -10377,6 +10377,26 @@ bool coopSideIsMine(const SavedBattleGame* s)
 	return coopBattleAuthority().mySideActive(s);
 }
 
+// See BattleAuthority.h.
+bool coopPvpOffTurn()
+{
+	if (!isCoopBattle() || !CoopSide::isPvpMode(connectionTCP::getCoopGamemode()))
+		return false;
+	const SavedBattleGame* save = connectionTCP::getStaticBattle();
+	return save && !coopBattleAuthority().mySideActive(save);
+}
+
+bool coopPvpOffTurnHidesUnit(const BattleUnit* actor)
+{
+	return coopPvpOffTurn() && !coopUnitVisibleHere(actor);
+}
+
+static bool coopSideSeesTileNow(const Tile* t, int side); // defined with coopTileSeenHere() below
+bool coopPvpOffTurnHidesTile(const Tile* tile)
+{
+	return coopPvpOffTurn() && !coopSideSeesTileNow(tile, coopBattleAuthority().factionOf(coopBattleAuthority().localSeat.load()));
+}
+
 // coop: the side-relative
 // camera / sight reads - see CoopDelta.h and CoopFog.h. Each is vanilla's literal outside an active co-op battle and on a
 // player-side seat, so single player and classic / SHARED co-op are byte-identical.
@@ -10409,17 +10429,24 @@ bool coopTileSeenHere(const Tile* t)
 	// holds only the tiles of units its side spots: a player-side client keeps those and adds its side's tile sight below.
 	if (mine == (int)FACTION_PLAYER && t->getVisible() != 0)
 		return true;
+	return coopSideSeesTileNow(t, mine);
+}
+
+// Vanilla's tile sight (TileEngine::calculateTilesInFOV) for ONE tile, per live unit of @a side: the 2D view
+// distance, the view sector, the eyes-above-the-floor bump and one bresenham line per eye, the blocked end dropped.
+// Not Tile::getVisible(): vanilla adds 2 to that count for each tile a unit sees and takes 1 back when the unit's sight
+// is computed again, so on the host it stays above 0 for a tile that X-COM has ever seen.
+static bool coopSideSeesTileNow(const Tile* t, int side)
+{
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
 	TileEngine* te = save ? save->getTileEngine() : nullptr;
-	if (!te)
+	if (!t || !te)
 		return false;
-	// Vanilla's tile sight (TileEngine::calculateTilesInFOV) for ONE tile, per live unit of this side: the 2D view
-	// distance, the view sector, the eyes-above-the-floor bump and one bresenham line per eye, the blocked end dropped.
 	const Position target = t->getPosition();
 	std::vector<Position> trajectory;
 	for (BattleUnit* u : *save->getUnits())
 	{
-		if (u->isOut() || !u->getTile() || (int)u->getFaction() != mine)
+		if (u->isOut() || !u->getTile() || (int)u->getFaction() != side)
 			continue;
 		Position eye = u->getPosition();
 		if (Position::distance2dSq(eye, target) > te->getMaxViewDistanceSq())
@@ -11751,36 +11778,15 @@ static std::map<std::uint32_t, int> g_coopClientActionActor;
 // applies, cleared at every side_transition and with the rest of the arbiter state. Read only by busyOwnerSeat().
 static std::map<std::uint32_t, int> g_coopClientOpenActor;
 
-// coop (off-turn: the hidden-movement screen except where own units have LOS, side-relative vanilla behavior): see BattleAuthority.h. Off its own side a
-// PvP machine has no acting unit selected (the host's selection is empty, a client keeps its own unit selected), so the
-// acting unit is read from the running order: the HOST's action context (its base entry's actor), a CLIENT's open
-// action (the lowest actionId whose evs applied and whose bt_action_end has not).
+// coop: see BattleAuthority.h. A CLIENT keeps its own soldier selected through the alien side, so the acting unit is
+// read from its open action (the lowest actionId whose evs applied and whose bt_action_end has not). In PvP the map is
+// drawn off this machine's side without asking this term (coopPvpOffTurn()).
 bool coopHiddenMovementActorTerm(const SavedBattleGame* s)
 {
 	const BattleUnit* sel = s ? s->getSelectedUnit() : nullptr;
-	const int gamemode = connectionTCP::getCoopGamemode();
-	// a classic / SHARED co-op
-	// CLIENT reads the acting unit too (its own soldier stays selected through the alien side); a co-op HOST keeps
-	// vanilla's term (its AI selects the acting alien).
-	if (!s || !isCoopBattle() || (gamemode != 2 && gamemode != 3 && coopBattleAuthority().hostSim) || coopBattleAuthority().mySideActive(s))
+	if (!s || !isCoopBattle() || coopBattleAuthority().hostSim || coopBattleAuthority().mySideActive(s))
 		return sel && coopUnitVisibleHere(sel);
-	int actorId = -1;
-	if (coopBattleAuthority().hostSim)
-	{
-		if (!g_coopActionContextStack.empty())
-		{
-			actorId = g_coopActionContextStack.front().actorId;
-			if (actorId < 0)
-				actorId = g_coopPendingChainActorId; // intent / host base entries keep the actor here
-		}
-		// the host has no CoopIdMaps; CoopArbiter::findUnitById is forward-declared above (TCP :5762)
-		const BattleUnit* hostActor = actorId >= 0 ? CoopArbiter::findUnitById(const_cast<SavedBattleGame*>(s), actorId) : nullptr;
-		return hostActor && coopUnitVisibleHere(hostActor);
-	}
-	else if (!g_coopClientActionActor.empty())
-	{
-		actorId = g_coopClientActionActor.begin()->second;
-	}
+	const int actorId = g_coopClientActionActor.empty() ? -1 : g_coopClientActionActor.begin()->second;
 	const BattleUnit* actor = actorId >= 0 ? CoopIdMaps::unit(actorId) : nullptr;
 	return actor && coopUnitVisibleHere(actor);
 }
@@ -17966,6 +17972,13 @@ bool coopHostPartnerCamera(const BattleUnit* actor, const char* what)
 {
 	if (!isCoopBattle() || !coopBattleAuthority().hostSim.load())
 		return false;
+	const std::string write = what ? what : "";
+	if ((write == "walkLevel" || write == "hitLevel" || write == "panic") && coopPvpOffTurnHidesUnit(actor))
+	{
+		// the player looks at the map: an unseen unit's walk, hit or panic does not move it
+		CoopGhost::noteCameraSuppressed(what);
+		return true;
+	}
 	if (coopCameraFollowsPartner(actor))
 		return false; // the option on - the partner's unit moves this camera as an own unit does
 	std::string origin;
@@ -26434,7 +26447,7 @@ void cameraImpact(SavedBattleGame* save, Map* map, const Json::Value& ev, const 
 			cameraCentre(map, seq, "explosion", actorId, voxel.toTile(), false);
 		return;
 	}
-	if (follows)
+	if (follows && !coopPvpOffTurnHidesUnit(actor)) // an unseen opponent's hit does not move the level the player looks at
 		cameraLevel(map, seq, "hit_level", actorId, voxel.z / 24);
 	const int hitId = p.get("unit", -1).asInt();
 	const BattleUnit* hitUnit = hitId >= 0 ? CoopIdMaps::unit(hitId) : nullptr;
@@ -26451,7 +26464,8 @@ void cameraImpact(SavedBattleGame* save, Map* map, const Json::Value& ev, const 
 /// After a `walk_step` ev that started or took over a walk ghost has applied (afterEvApplied) - an enemy-turn walker:
 /// centre on its destination when it is visible here (@a visible, read before the step applied) and off screen
 /// (walker_centre), then the view level of its destination, seen or not (walker_level, vanilla UnitWalkBState
-/// :202/:204); an own walker: the view level only (own_walker_level); a partner's walker: nothing - or, while
+/// :202/:204), but only when seen while a PvP player looks at the map off its turn (coopPvpOffTurn()); an own walker:
+/// the view level only (own_walker_level); a partner's walker: nothing - or, while
 /// coopCameraFollowsPartner(), the enemy-turn walker's moves. A walker record carries its decision inputs `visible`
 /// and `onScreen`.
 void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t seq, const Position& toPos, bool visible)
@@ -26468,7 +26482,8 @@ void cameraWalker(SavedBattleGame* save, const BattleUnit* unit, std::uint32_t s
 		const bool onScreen = map->getCamera()->isOnScreen(toPos, true, size, false);
 		if (visible && !onScreen)
 			cameraCentre(map, seq, "walker_centre", unit->getId(), toPos, true, visible, onScreen);
-		cameraLevel(map, seq, "walker_level", unit->getId(), toPos.z, visible, onScreen);
+		if (visible || !coopPvpOffTurn()) // an unseen opponent's walk does not move the level the player looks at
+			cameraLevel(map, seq, "walker_level", unit->getId(), toPos.z, visible, onScreen);
 	}
 	else if (term == "own")
 	{
@@ -26507,7 +26522,7 @@ void cameraPanic(SavedBattleGame* save, const Json::Value& ev)
 	Map* map = combatLiveMap();
 	if (!u || !map || (std::string(coopActorRelation(u)) == "partner" && !coopCameraFollowsPartner(u))) // the option on - the partner's unit too
 		return;
-	if (coopUnitVisibleHere(u) || !Options::noAlienPanicMessages) // seen by the side this machine plays
+	if (coopUnitVisibleHere(u) || (!Options::noAlienPanicMessages && !coopPvpOffTurn())) // seen by the side this machine plays
 		cameraCentre(map, ev.get("seq", 0u).asUInt(), "panic_centre", unitId, u->getPosition(), true);
 }
 
@@ -30757,6 +30772,30 @@ void resetBannerState()
 // the client's battle-message drain, defined with the message store below.
 static void drainMessages(BattlescapeState* bs);
 
+/// The END TURN text's line off this machine's side in PvP (coopPvpOffTurn()): it names the opponent's side, because
+/// the count it holds on the player's own turn means nothing then. Red, as the count of a player who has yet to end the
+/// turn. Run in every frame, so a rebuilt battle screen, a rejoin and a loaded battle show it too. Back on the player's
+/// own side the line is empty until the next count.
+static void showOffTurnSide(BattlescapeState* bs)
+{
+	if (!isCoopBattle() || !connectionTCP::isBattlescapeStateLive(bs) || !bs->getGame())
+		return;
+	Language* lang = bs->getGame()->getLanguage();
+	const std::string opponent = lang->getString(coopFactionIsMine(FACTION_PLAYER) ? "STR_COOP_ALIEN_MOVEMENT"
+		: "STR_COOP_XCOM_MOVEMENT");
+	const bool shown = bs->getCoopEndTurnText() == opponent;
+	if (coopPvpOffTurn() && !shown)
+	{
+		bs->setCoopEndTurnNotReady(true);
+		bs->setCoopEndTurnText(opponent);
+	}
+	else if (!coopPvpOffTurn() && shown)
+	{
+		bs->setCoopEndTurnNotReady(false);
+		bs->setCoopEndTurnText(std::string());
+	}
+}
+
 void tick()
 {
 	// 1. The intent timeout. Self-guarded; runs even with no live
@@ -30770,6 +30809,8 @@ void tick()
 	// The CLIENT's battle-message
 	// drain - one queued message per frame while the live BattlescapeState is the Game's top state.
 	drainMessages(bs);
+
+	showOffTurnSide(bs);
 
 	// 2. The AUTO-CLEAR rule for terminal answers. Without it the only thing
 	//    that clears one is the player's own next
@@ -31258,14 +31299,17 @@ static void clearSpectatorNotice()
 // The off-baton gray bottom
 // bar. See CoopBattleUi.h's own doc comments for the contract; nothing here
 // is reachable outside a live coop battle (coopOffBatonGrayActive() is the
-// traditional gate, read by both the pass below and the test probe; the pass
-// also runs while CoopEndTurn::localSeatReadied() in parallel mode).
+// not-your-turn gate - traditional mode off the baton, PvP off this machine's
+// side in either mode - read by both the pass below and the test probe; the
+// pass also runs while CoopEndTurn::localSeatReadied() in parallel mode).
 // ---------------------------------------------------------------------------
 
 bool coopOffBatonGrayActive()
 {
 	if (!isCoopBattle())
 		return false;
+	if (coopPvpOffTurn())
+		return true;
 	if (coopBattleAuthority().turnMode.load() != CoopTurnMode::Traditional)
 		return false;
 	return coopBattleAuthority().activeSeat.load() != coopBattleAuthority().localSeat.load();
@@ -31295,7 +31339,8 @@ void coopGrayBottomBar(SDL_Surface* surface, int x, int y, int w, int h,
 	int keepX, int keepY, int keepW, int keepH)
 {
 	// Gate: CoopMod is the ONLY reader. Acts off the baton in traditional mode,
-	// and in parallel mode while this machine's END TURN is pressed; then the
+	// off this machine's side in PvP, and in parallel mode while this machine's
+	// END TURN is pressed; then the
 	// keep rect (the END TURN button) stays in its own colours. Never with effect
 	// in single player (both terms are false there). Also requires an 8bpp surface.
 	const bool offBaton = coopOffBatonGrayActive();

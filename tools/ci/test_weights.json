@@ -569,5 +569,6 @@
   "test_wrong_host_name": 3.0,
   "test_zombie": 26.0,
   "test_second_player_month_scores": 75.0,
-  "test_second_player_ufo_medals": 55.0
+  "test_second_player_ufo_medals": 55.0,
+  "test_pvp_unseen_ufo_door": 16.0
 }

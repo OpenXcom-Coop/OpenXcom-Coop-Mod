@@ -41,6 +41,7 @@ class RuleResearch;
 class BattleState;
 class SavedBattleGame;
 class SavedGame;
+class Tile;
 
 /**
   * coop: the session's TURN MODE. Chosen by the HOST, stamped onto every
@@ -584,12 +585,26 @@ bool coopUnitIsSpottedEnemyHere(const BattleUnit* u);
 /// sim/serializer/hash read.
 bool coopSideIsMine(const SavedBattleGame* s);
 
-/// coop (PvP off-turn: the hidden-movement screen except where own units have LOS): Map::hiddenMovementShown()'s
-/// first term. Vanilla's own term (the selected
-/// unit is visible here) outside an active co-op battle, in classic / SHARED co-op (gamemode not 2 / 3) and on this
-/// machine's own side; off its own side in PvP, the unit acting in the running order (the host's action context, a
-/// client's open action) is visible here. PRESENTATION-ONLY; nothing written.
+/// coop: Map::hiddenMovementShown()'s first term. Vanilla's own term (the selected unit is visible here) outside an
+/// active co-op battle, on the host (its AI selects the acting alien) and on this machine's own side; on a client off
+/// its own side, the unit acting in the client's open action is visible here. PRESENTATION-ONLY; nothing written.
 bool coopHiddenMovementActorTerm(const SavedBattleGame* s);
+
+/// coop: true in an active PvP battle (gamemode 2 / 3) while another side than this machine's plays: the opponent's or
+/// the civilians'. The player then keeps the map (no HIDDEN MOVEMENT screen), scrolls it and changes its level, with
+/// the bottom bar gray and the opponent's side named on the END TURN text's line. The player gives no order: every
+/// button but the two level buttons stays inert. False outside a co-op battle and in every other mode.
+/// PRESENTATION-ONLY, never a sim / serializer / hash read.
+bool coopPvpOffTurn();
+
+/// coop: coopPvpOffTurn() and this machine's side does not see @a actor now (none counts as unseen). Vanilla moves the
+/// camera for units the player does not see and counts on the HIDDEN MOVEMENT screen to cover it. With the map shown,
+/// that move would give the unit's place or level away, so each such camera write is skipped while this is true.
+bool coopPvpOffTurnHidesUnit(const BattleUnit* actor);
+
+/// coop: coopPvpOffTurn() and no unit of this machine's side sees @a tile now (none counts as unseen). For a UFO door
+/// that an unseen unit opens: the map draws doors without a sight test.
+bool coopPvpOffTurnHidesTile(const Tile* tile);
 
 /// coop: returns true when the caller
 /// must refuse - i.e. !coopMayCommand(u, s) - and, ONLY when the failing
