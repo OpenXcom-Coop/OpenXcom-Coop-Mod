@@ -224,6 +224,7 @@ CraftInfoState::~CraftInfoState()
 void CraftInfoState::init()
 {
 	State::init();
+	_game->getCoopMod()->sendCoopFocus(1); // coop: BASES for the ally's mark: the Intercept window opens this screen too
 
 	_edtCraft->setText(_craft->getName(_game->getLanguage()));
 

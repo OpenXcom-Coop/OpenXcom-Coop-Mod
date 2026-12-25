@@ -9,7 +9,12 @@ vanilla full-destruction path, so a base is lost without a battle.
 
   1. HostBase falls (the host dismisses its own dialog): the client still has
      ClientBase, so the campaign continues on both machines.
-  2. ClientBase falls: no base-destroyed dialog on the host, the base is gone on
+  2. A geoscape event is shown to both players while ClientBase is over its
+     storage limit. The host, who has no base left, closes the window and is
+     back on the globe: it is not asked to make room in the client's base, where
+     its sale would be refused ("Action refused"). The client closes the window
+     and gets the storage message and the Sell screen of its own base.
+  3. ClientBase falls: no base-destroyed dialog on the host, the base is gone on
      both without any host click, and the campaign ends in defeat on both
      machines (no base left). The host closes its own notice at once. The
      client's message stays up until the client's OK, and only then does the
@@ -36,17 +41,25 @@ import session
 METADATA = """\
 name: "Coop nuclear UFO test"
 version: 1.0
-description: "Test-only: the Battleship destroys a base with a nuclear payload."
+description: "Test-only: the Battleship destroys a base with a nuclear payload; an event without a reward."
 author: coop harness
 
 master: xcom1
 """
 
-RULESET = """\
+EVENT = "STR_COOP_BASE_LOSS_EVENT"
+RULESET = f"""\
 ufos:
   - type: STR_BATTLESHIP
     missilePower: -1
+events:
+  - name: {EVENT}
+    description: {EVENT}
+    points: 0
 """
+OPTIONS = {"storageLimitsEnforced": True}
+RIFLE, RIFLES = "STR_RIFLE", 300  # 60 of stores, more than the starting base has
+SELL, BOX = "SellState", "ErrorMessageState"
 
 
 def make_mod(root):
@@ -171,6 +184,77 @@ def expect_campaign_continues(host, client, label):
         f"while the other player still has a base", endings)
 
 
+def over_globe(gc):
+    """The screens above this machine's globe."""
+    s = session.states_stripped(gc)
+    return s[s.index("GeoscapeState") + 1:]
+
+
+def stock(gc, base_name):
+    return gc.ok({"cmd": "base_report", "base": base_name})["storage"].get(RIFLE, 0)
+
+
+def sell_rifles(gc):
+    """Close the storage message, mark every rifle on the Sell screen behind it and press its button."""
+    gc.ok({"cmd": "dismiss_popup"})
+    assert wait_until(lambda: top(gc) == SELL and gc.cmd({"cmd": "screen_rows"}).get("rows"), 10), states(gc)
+    gc.ok({"cmd": "screen_set_amount", "item": RIFLE, "amount": RIFLES})
+    session.click_widget_ready(gc, "Sell/Sack")
+
+
+def event_without_a_base(host, client, base_name):
+    """Both players close the same event window while `base_name`, the client's and the last base, is overfull."""
+    geo.slow_clock(host, client)
+    for gc in (host, client):
+        drain(gc)
+    host.ok({"cmd": "spawn_event", "name": EVENT, "owner": ""})  # comes up within one hour
+    deadline = time.time() + 60
+    while time.time() < deadline and not all(top(gc) == "GeoscapeEventState" for gc in (host, client)):
+        for gc in (host, client):
+            drain(gc, "GeoscapeEventState")
+            if geo.on_geoscape(gc):
+                gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+        time.sleep(0.1)
+    assert all(over_globe(gc) == ["GeoscapeEventState"] for gc in (host, client)), (
+        "setup: the event window is not open on both", states(host), states(client))
+    # Now, and not before: the hourly storage check would open the client's Sell screen ahead of the event.
+    for gc in (client, host):
+        gc.ok({"cmd": "give_items", "base": base_name, "item": RIFLE, "count": RIFLES})
+    r = host.ok({"cmd": "base_report", "base": base_name})
+    assert r["usedStores"] > r["availableStores"], f"setup: {base_name} is not overfull: {r['usedStores']}"
+    refused = {gc.name: gc.ok({"cmd": "shared_stats"})["failCount"] for gc in (host, client)}
+
+    opened = {}
+    for gc in (host, client):
+        session.click_widget_ready(gc, "OK")
+        assert wait_until(lambda: "GeoscapeEventState" not in states(gc)[-1] and "GeoscapeEventState" not in over_globe(gc),
+                          10), f"setup: the event window stays open on {gc.name}: {states(gc)}"
+        opened[gc.name] = over_globe(gc)
+    bad = []
+    if opened["host"]:
+        # What the player without a base can do there.
+        sell_rifles(host)
+        wait_until(lambda: top(host) == "CoopState", 10)
+        fail = host.ok({"cmd": "shared_stats"})
+        bad.append(f"the host, who has no base, is asked to make room in {base_name}: {opened['host']}; its sale: "
+                   f"{host.cmd({'cmd': 'coop_dialog_info'}).get('title')!r} ({fail['lastFail']}), "
+                   f"{stock(host, base_name)} rifles are still there")
+        host.ok({"cmd": "close_screens"})
+    if opened["client"] != [SELL, BOX]:
+        bad.append(f"the client is not asked to make room in its own {base_name}: {opened['client']}")
+    else:
+        sell_rifles(client)
+        if not wait_until(lambda: stock(host, base_name) == stock(client, base_name) < RIFLES, 10):
+            bad.append(f"the client's sale did not count: {stock(host, base_name)} / {stock(client, base_name)}")
+        for gc in (host, client):
+            if not wait_until(lambda: top(gc) == "GeoscapeState", 10):
+                bad.append(f"{gc.name} is not back on the globe: {states(gc)}")
+        now = {gc.name: gc.ok({"cmd": "shared_stats"})["failCount"] for gc in (host, client)}
+        if not opened["host"] and now != refused:
+            bad.append(f"an order was refused: {refused} -> {now}")
+    assert not bad, "event window with one base left: " + "; ".join(bad)
+
+
 def expect_defeat(host, client, label):
     deadline = time.time() + 60
     endings = {}
@@ -272,7 +356,7 @@ def lose_last_base(host, client, base_name, shared=False):
 
 
 def scenario(tag, ports, mod, order):
-    js = fixture.bring_up(tag, ports, mods=[mod])
+    js = fixture.bring_up(tag, ports, mods=[mod], host_options=OPTIONS, client_options=OPTIONS)
     host, client = js.host, js.client
     try:
         fixture.assert_fresh_named_world(host, client)
@@ -289,6 +373,9 @@ def scenario(tag, ports, mod, order):
         print(f"PASS {tag}: {first} lost; the campaign continues for both players")
 
         assert second == "ClientBase", second
+        event_without_a_base(host, client, second)
+        print(f"PASS {tag}: after an event only {second}'s owner is asked to make room there")
+
         how = lose_last_base(host, client, second)
         print(f"PASS {tag}: {second} lost; no base left ends the campaign on both, the client's ending after its OK "
               f"on the message ({how})")
@@ -313,7 +400,8 @@ def main():
     if failures:
         print(f"FAILED scenarios: {failures}")
         sys.exit(1)
-    print("PASS Separate base loss: owner-only notices, defeat only with no base left, the message before the ending")
+    print("PASS Separate base loss: owner-only notices and storage screens, defeat only with no base left, the message "
+          "before the ending")
 
 
 if __name__ == "__main__":

@@ -771,6 +771,9 @@ class connectionTCP
 	// Once per main-loop pass: when another screen covers the geoscape, sends the last heartbeat again marked
 	// "away", so the partner's clock stops counting on this player's speed at once.
 	void coopGeoHeartbeatPump();
+	// Tells the partner where this player's "+" mark belongs on its geoscape: 0..5 = the Intercept, Bases, Graphs,
+	// Ufopaedia, Options or Funding button. The next heartbeat from the geoscape puts it back on the speed button.
+	void sendCoopFocus(int screen);
 	// The geoscape speed the partner plays at right now, for the shared clock: "" while the partner is off the
 	// geoscape or its heartbeat is late.
 	std::string coopPeerClockSpeed() const;
@@ -1130,6 +1133,8 @@ class connectionTCP
 	// coop: this machine's last heartbeat, and whether the geoscape it came from is still the top screen.
 	Json::Value _geoHeartbeat;
 	bool _geoHeartbeatLive = false;
+	// coop: sends this machine's last heartbeat again, marked "away", unless that is done already.
+	void sendCoopGeoAway();
 	// coop: wall-clock ms of the last "time" heartbeat received from the peer,
 	// updated on both sides. The peer sends one after every clock step and at least
 	// every 100 ms while it is on the geoscape; if it goes stale the peer is away

@@ -257,6 +257,7 @@
   "test_order_checks": 20.0,
   "test_ownerless_units": 21.8,
   "test_partner_leaves_behind_lobby": 55.0,
+  "test_partner_mark_in_base": 17.1,
   "test_pause_on_leave": 256.3,
   "test_pause_on_leave_alien_turn": 11.4,
   "test_player_arrives_too_late": 25.0,

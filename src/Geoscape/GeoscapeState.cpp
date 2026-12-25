@@ -2193,13 +2193,7 @@ void GeoscapeState::updatePeerSpeedIndicators()
  */
 void GeoscapeState::sendCoopFocus(int screen)
 {
-	if (!_game->getCoopMod()->getCoopStatic())
-		return;
-
-	Json::Value root;
-	root["state"] = "geo_focus";
-	root["screen"] = screen;
-	_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+	_game->getCoopMod()->sendCoopFocus(screen);
 }
 
 /**
@@ -2384,7 +2378,7 @@ void GeoscapeState::timeAdvance()
 			SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace;
 		if (_game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame()))
 		{
-			// The client's popup push reports focus 0 on the reliable queue, while its last heartbeat (focus -1,
+			// The client's popup push reports focus 0 on the reliable queue, while its last heartbeat (marked away,
 			// hold set) rides the snapshot slot; the send thread can deliver them in either order. The hold flag
 			// is set in both orders, so it keeps the clock stopped while the client's popup is open.
 			if (_game->getCoopMod()->peerFocusScreen >= 0 || peerStale
