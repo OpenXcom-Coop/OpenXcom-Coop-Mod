@@ -24,12 +24,14 @@
  *         "name": "Room service",
  *         "kind": "rooms",
  *         "url": "https://rooms.example.org",
- *         "stun": "stun.example.org:3478"
+ *         "stun": "stun.example.org:3478",
+ *         "key": "<base64 public key of the room service>"
  *       }
  *     ]
  *   }
  *
- * An entry with "kind": "rooms" is a room service (tools/room_service). An entry
+ * An entry with "kind": "rooms" is a room service (tools/room_service). Its "key" is
+ * for Windows XP, which cannot use https and encrypts its calls with it. An entry
  * without a kind is a rendezvous server, and an entry of any other kind is left out.
  *
  * Search order (first file that exists wins):
@@ -94,8 +96,8 @@ bool getRendezvousServerConfig(size_t index,
 /// Host/ports/version of the ACTIVE server (empty if not configured).
 BuiltInRendezvousConfig getBuiltInRendezvousConfig();
 
-/// The STUN server ("host:port") of the room service at `url`, "" if none is configured.
-std::string getRoomServiceStun(const std::string& url);
+/// Fills in what the file says about the room service at cfg.serverHost: its STUN server and its key.
+void addRoomServiceSettings(RendezvousClient::CommonConfig& cfg);
 
 /// Decoded public keys of the ACTIVE server. A room service has none.
 /// Returns false (and sets *error) if not configured or the keys are invalid.

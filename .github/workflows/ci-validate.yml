@@ -407,19 +407,24 @@ jobs:
             sdl sdl_net sdl_gfx sdl_mixer sdl_image \
             yaml-cpp jsoncpp libsodium
 
-      # The check cannot run here. It is kept to be run on Windows XP by hand.
-      - name: Build the libjuice check (WinXP i686 static)
+      # The checks cannot run here. They are kept, like the game, to be run on Windows XP by hand.
+      - name: Build the libjuice and room service checks (WinXP i686 static)
         run: |
           set -euxo pipefail
           export PATH="$GITHUB_WORKSPACE/mxe/usr/bin:$PATH"
           i686-w64-mingw32.static-cmake -DCMAKE_BUILD_TYPE=Release -S tools/ice_check -B build-ice
           make -C build-ice
           i686-w64-mingw32.static-strip build-ice/ice_check.exe
+          i686-w64-mingw32.static-cmake -DCMAKE_BUILD_TYPE=Release -S tools/room_check -B build-rooms
+          make -C build-rooms -j"$(nproc)"
+          i686-w64-mingw32.static-strip build-rooms/room_check.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ice-check-winxp
-          path: build-ice/ice_check.exe
+          name: checks-winxp
+          path: |
+            build-ice/ice_check.exe
+            build-rooms/room_check.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -449,6 +454,13 @@ jobs:
           cp LICENSE.txt build/bin/
           echo "CI validation build - not for distribution" > build/bin/HOW_TO_RUN.txt
           sh tools/ci/assert_package_dir.sh build/bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-winxp
+          path: build/bin
+          if-no-files-found: error
+          retention-days: 7
 
   # Native Linux (x86_64) build via GCC - the other platform ci-main.yml ships.
   build-linux:

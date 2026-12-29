@@ -18,6 +18,7 @@
  */
 #include "CoopReport.h"
 #include "CoopReportUpload.h"
+#include "CoopThread.h"
 #include <algorithm>
 #include <cstring>
 #include <atomic>
@@ -401,7 +402,7 @@ void send(Game* game, const Report& report)
 	Log(LOG_INFO) << "[coop-report] send " << kindName(r.kind) << " id=" << r.reportId << " to "
 				  << (url.empty() ? std::string("(none: test harness)") : url);
 	++g_inFlight;
-	std::thread([r, url, version, kind]() {
+	coopStartDetached([r, url, version, kind]() {
 		Finished done;
 		done.report = r;
 		if (url.empty())
@@ -446,7 +447,7 @@ void send(Game* game, const Report& report)
 			doneQueue().push_back(done);
 		}
 		--g_inFlight;
-	}).detach();
+	});
 }
 
 /// The pending reports think() may raise now: a settled one once the geoscape, a battle or the main menu is

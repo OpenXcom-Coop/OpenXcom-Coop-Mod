@@ -3,7 +3,7 @@
 // directly.
 //
 // Every call is a POST with a JSON body (see README.md), except the relay's
-// WebSocket. The Worker checks the request and passes it to one Durable
+// WebSocket. A game without HTTPS encrypts the body (sealed.js). The Worker checks the request and passes it to one Durable
 // Object that holds every room. There is exactly one such object: the free
 // plan's run time covers one that is awake all day, not two.
 //
@@ -14,6 +14,7 @@
 
 import { createHmac } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
+import { SEALED_TYPE, Seal, newPrivateKey } from "./sealed.js";
 import { DailyTotals, countVersion, postToDiscord, summaryText, warningText, wasPlayed } from "./totals.js";
 
 export { Relay } from "./relay.js";
@@ -119,6 +120,7 @@ const CALLS = {
 	},
 	"/v1/joins/poll": { method: "pollJoin", fields: { joinToken: token, wait: flag(false) } },
 	"/v1/joins/close": { method: "closeJoin", fields: { joinToken: token } },
+	"/v1/key": { method: "publicKey", fields: {} },
 };
 
 // ------------------------------------------------------------------- Worker
@@ -158,6 +160,32 @@ async function openRelay(request, env, rooms) {
 	return relay.fetch(`https://relay/?side=${pair.side}&full=${pair.full}`, { headers: { Upgrade: "websocket" } });
 }
 
+// The key does not change, so this Worker asks for it once.
+let sealWanted = null;
+
+function sealOf(rooms) {
+	sealWanted ??= Promise.resolve(rooms.privateKey())
+		.then((key) => new Seal(key))
+		.catch((err) => {
+			sealWanted = null;
+			throw err;
+		});
+	return sealWanted;
+}
+
+// The contents of a call and the way to answer it. Null for a sealed one that
+// cannot be opened.
+async function openCall(request, path, raw, rooms) {
+	if (request.headers.get("Content-Type") !== SEALED_TYPE) return { content: raw, answer: reply };
+	const opened = (await sealOf(rooms)).open(path, raw);
+	if (!opened) return null;
+	const answer = (status, body) =>
+		new Response(opened.seal(JSON.stringify({ status, body })), {
+			headers: { "Content-Type": SEALED_TYPE, "Cache-Control": "no-store" },
+		});
+	return { content: opened.content, answer };
+}
+
 export default {
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
@@ -169,27 +197,30 @@ export default {
 		const key = request.headers.get("CF-Connecting-IP") || "unknown";
 		const limits = [env.REQUEST_LIMITER.limit({ key })];
 		if (isRelay || call.creates) limits.push(env.CREATE_LIMITER.limit({ key }));
-		if ((await Promise.all(limits)).some((limit) => !limit.success)) {
-			return reply(429, { error: "slow_down" }, { "Retry-After": "60" });
-		}
+		const tooMany = (await Promise.all(limits)).some((limit) => !limit.success);
+		const slowDown = (answer) => answer(429, { error: "slow_down" }, { "Retry-After": "60" });
 		const rooms = env.ROOMS.get(env.ROOMS.idFromName("rooms"));
-		if (isRelay) return openRelay(request, env, rooms);
+		if (isRelay) return tooMany ? slowDown(reply) : openRelay(request, env, rooms);
 
 		if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
-		const raw = await request.arrayBuffer();
-		if (raw.byteLength > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
+		const raw = Buffer.from(await request.arrayBuffer());
+		if (raw.length > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
+		const opened = await openCall(request, pathname, raw, rooms);
+		if (!opened) return reply(400, { error: "bad_seal" });
+		const { content, answer } = opened;
+		if (tooMany) return slowDown(answer);
 		let input;
 		try {
-			input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+			input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content));
 		} catch {
-			return reply(400, { error: "bad_json" });
+			return answer(400, { error: "bad_json" });
 		}
-		if (typeof input !== "object" || input === null || Array.isArray(input)) return reply(400, { error: "bad_json" });
+		if (typeof input !== "object" || input === null || Array.isArray(input)) return answer(400, { error: "bad_json" });
 		const { out, bad } = readFields(call.fields, input);
-		if (bad) return reply(400, { error: "bad_field", field: bad });
+		if (bad) return answer(400, { error: "bad_field", field: bad });
 
 		const { status, body } = await rooms.handle(call.method, out);
-		return reply(status, body);
+		return answer(status, body);
 	},
 
 	// Once a day, see the cron trigger in wrangler.toml.
@@ -241,8 +272,9 @@ export class Rooms extends DurableObject {
 				"CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
 		);
 		// Signs the relay's tickets, so none has to be stored.
-		this.sql.exec("INSERT OR IGNORE INTO secrets (name, value) VALUES ('ticket', ?)", randomText(32));
-		this.ticketKey = this.sql.exec("SELECT value FROM secrets WHERE name = 'ticket'").one().value;
+		this.ticketKey = this.secret("ticket", () => randomText(32));
+		// Opens the sealed calls. The games have its public half.
+		this.sealKey = this.secret("seal", newPrivateKey);
 		this.totals = new DailyTotals(this.sql);
 		// The time of a host's last poll is saved only now and then. A room that
 		// can still be alive by the saved time counts as just polled, so a
@@ -253,6 +285,18 @@ export class Rooms extends DurableObject {
 			if (now - row.seen > this.saveSeenMs + this.aliveMs()) this.sql.exec("DELETE FROM rooms WHERE id = ?", row.id);
 			else this.rooms.set(row.id, this.liveRoom(row.id, JSON.parse(row.data), now, row.seen));
 		}
+	}
+
+	// Made on the first start and kept for good.
+	secret(name, make) {
+		const saved = () => this.sql.exec("SELECT value FROM secrets WHERE name = ?", name).toArray()[0]?.value;
+		if (!saved()) this.sql.exec("INSERT INTO secrets (name, value) VALUES (?, ?)", name, make());
+		return saved();
+	}
+
+	// For the Worker only, no call reaches it.
+	privateKey() {
+		return this.sealKey;
 	}
 
 	async handle(method, input) {
@@ -430,6 +474,10 @@ export class Rooms extends DurableObject {
 	}
 
 	// ---- calls
+
+	publicKey() {
+		return { status: 200, body: { key: new Seal(this.sealKey).publicKey.toString("base64") } };
+	}
 
 	listRooms({ version, modHash }) {
 		const rooms = [];

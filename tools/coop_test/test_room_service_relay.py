@@ -1,7 +1,8 @@
 """test_room_service_relay.py: a co-op battle between two games that cannot reach each other directly.
 
 The service and its relay are room_service_stub.py on 127.0.0.1. It gives each game an address for the other one at which
-nothing gets through, so both have to use the relay.
+nothing gets through, so both have to use the relay. Their rendezvous.json names the service's key, so they seal their
+calls to it, as a game on Windows XP does.
 
   relay_battle    both reach the same battle over the relay and play a full turn with equal state; the host did not report
                   a direct connection; prints how long the join took
@@ -29,6 +30,9 @@ def row_relay_battle(host, client, stub, ctx):
     sizes = {side: stub.relay_messages(side) for side in ("host", "joiner")}
     UR.evidence("relay", {side: {"messages": len(got), "bytes": sum(got), "largest": max(got or [0])}
                           for side, got in sizes.items()})
+    readable = [e["ev"] for e in stub.events() if not e["sealed"]]
+    if readable:
+        fails.append("calls that were not sealed: %s" % readable)
     if not all(sizes.values()):
         fails.append("the relay passed %s messages" % {side: len(got) for side, got in sizes.items()})
     return fails
@@ -60,7 +64,7 @@ def main():
     hdir = make_user_dir("rooms_relay_host")
     stub = RoomServiceStub(log_path=os.path.join(hdir, "stub_events.jsonl")).start()
     stub.direct = "blocked"
-    os.environ["OXC_RENDEZVOUS_CONFIG"] = stub.write_config(os.path.join(hdir, "stub.json"))  # before any spawn
+    os.environ["OXC_RENDEZVOUS_CONFIG"] = stub.write_config(os.path.join(hdir, "stub.json"), key=stub.key)  # before any spawn
     host = GameClient("host", None, hdir)
     client = GameClient("client", None, make_user_dir("rooms_relay_client"))
     try:

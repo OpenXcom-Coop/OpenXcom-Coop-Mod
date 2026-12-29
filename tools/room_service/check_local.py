@@ -28,6 +28,10 @@ import threading
 import time
 
 SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(SERVICE_DIR), "coop_test"))
+import sealed_calls  # noqa: E402
+from room_service_stub import RoomServiceStub  # noqa: E402
+
 WRANGLER = "wrangler@4.173.1"
 VERSION, MODS = "2.0.302.0", "mods-hash-1"
 SALT, PROOF = "c2FsdHNhbHRzYWx0", "cHJvb2Y="
@@ -203,10 +207,11 @@ class MockDiscord:
 # ---------------------------------------------------------------- wrangler dev
 
 class Service:
-    """The room service under `wrangler dev`. Every answer it gives is kept in `answers`."""
+    """The room service under `wrangler dev`. Every answer it gives is kept in `answers`. With `key`, its public key, the
+    calls are sealed."""
 
     def __init__(self, work_dir, label, **variables):
-        self.dir, self.label, self.answers, self._ip, self._starts = work_dir, label, [], 0, 0
+        self.dir, self.label, self.answers, self._ip, self._starts, self.key = work_dir, label, [], 0, 0, None
         self.vars = {"POLL_MS": 300, "SLOW_POLL_MS": 500, "JOIN_POLL_MS": 100, "HOLD_MS": int(HOLD_S * 1000),
                      "ROOM_ALIVE_MS": int(ALIVE_S * 1000),
                      "JOIN_LIFE_MS": int(JOIN_LIFE_S * 1000), "RELAY_ALONE_MS": int(ALONE_S * 1000)}
@@ -251,15 +256,27 @@ class Service:
         self._ip += 1
         return "10.78.%d.%d" % (self._ip // 250, self._ip % 250 + 1)
 
-    def raw(self, method, path, body, ip=None):
-        ip = ip or self.next_ip()
+    def send(self, method, path, body, ip=None, content_type="application/json"):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
-            conn.request(method, path, body=body, headers={"CF-Connecting-IP": ip, "Content-Type": "application/json"})
+            conn.request(method, path, body=body, headers={"CF-Connecting-IP": ip or self.next_ip(), "Content-Type": content_type})
             resp = conn.getresponse()
-            return resp.status, resp.read().decode()
+            return resp.status, resp.getheader("Content-Type"), resp.read()
         finally:
             conn.close()
+
+    def raw(self, method, path, body, ip=None):
+        if self.key and method == "POST":
+            sealed, unseal = sealed_calls.seal_call(self.key, path, body)
+            status, content_type, answer = self.send(method, path, sealed, ip, sealed_calls.TYPE)
+            if content_type == sealed_calls.TYPE:
+                expect_eq(status, 200, "status of a sealed answer")
+                inner = json.loads(unseal(answer).decode())
+                return inner["status"], json.dumps(inner["body"], ensure_ascii=False)
+            expect(status in (404, 413), "status %d with an answer that is not sealed: %r" % (status, answer[:200]))
+        else:
+            status, _, answer = self.send(method, path, body, ip)
+        return status, answer.decode()
 
     def call(self, name, /, ip=None, **fields):
         status, text = self.raw("POST", "/v1/" + name, json.dumps(fields).encode(), ip)
@@ -331,8 +348,6 @@ class StubService(Service):
     """The stand-in that the game's tests use."""
 
     def start(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(SERVICE_DIR), "coop_test"))
-        from room_service_stub import RoomServiceStub
         own = {key: value for key, value in self.vars.items() if key in RoomServiceStub.SETTINGS}
         self.stub = RoomServiceStub(**own).start()
         self.port = self.stub.port
@@ -486,6 +501,39 @@ def row_bad_input(s):
     expect_eq((entry["name"], entry["hostName"]), ("\U0001F47D" * 48, "Host"), "cut name and empty host name")
     join = s.ok("joins/create", **s.join_fields(room, modHash=mods))
     s.refused(400, "bad_field", "joins/offer", joinToken=join["joinToken"], offer="x" * 8193, joinerKey=JOINER_KEY)
+
+
+def row_seal(s):
+    """a sealed call works, and one that was changed, sent elsewhere or made for another key is refused"""
+    key = base64.b64decode(s.ok("key")["key"])
+    expect_eq((len(key), base64.b64decode(s.ok("key")["key"]) == key), (32, True), "key length and the same key again")
+    path = "/v1/rooms/list"
+
+    def post(body, to=path):
+        return s.send("POST", to, body, content_type=sealed_calls.TYPE)
+
+    room = s.host()
+    call, unseal = sealed_calls.seal_call(key, path, b"{}")
+    answers = [post(call)[2] for _ in range(2)]
+    for answer in answers:
+        inner = json.loads(unseal(answer))
+        expect_eq((inner["status"], [r["roomId"] for r in inner["body"]["rooms"]]), (200, [room["roomId"]]), "the sealed list")
+    expect(answers[0][:12] != answers[1][:12], "the same nonce twice")
+    expect(room["roomId"].encode() not in answers[0], "a sealed answer can be read")
+    bad = [("byte %d changed" % at, call[:at] + bytes([call[at] ^ 1]) + call[at + 1:], path) for at in (0, 31, 32, 43, 44, len(call) - 1)]
+    bad += [("cut to %d bytes" % size, call[:size], path) for size in (0, 31, 59, 60, len(call) - 1)]
+    bad += [("sent to another path", call, "/v1/rooms/close"),
+            ("for another key", sealed_calls.seal_call(sealed_calls.x25519(b"k" * 32), path, b"{}")[0], path),
+            ("an unusable public key", bytes(32) + call[32:], path), ("not sealed at all", b'{"version":"2"}' * 9, path)]
+    for what, body, to in bad * 20:  # many, because the first ones may only damage the service
+        status, content_type, answer = post(body, to)
+        expect_eq((status, answer), (400, b'{"error": "bad_seal"}' if isinstance(s, StubService) else b'{"error":"bad_seal"}'), what)
+    expect_eq(json.loads(unseal(post(call)[2]))["status"], 200, "status after the bad calls")
+
+
+def use_seal(s):
+    """from here on every call of the group is sealed"""
+    s.key = base64.b64decode(s.ok("key")["key"])
 
 
 def row_held(s):
@@ -844,10 +892,11 @@ def row_restart_keeps(s):
     """a restart keeps a waiting host's room and token and all relay tickets, and forgets joins"""
     room = s.host(name="Kept", salt=SALT, passwordProof=PROOF)
     join = s.ok("joins/create", **s.join_fields(room, passwordProof=PROOF))
-    tickets = s.tickets()
+    tickets, key = s.tickets(), s.ok("key")
     s.stop()
     s.start()
     expect_eq(s.listed().get(room["roomId"], {}).get("name"), "Kept", "name after the restart")
+    expect_eq(s.ok("key"), key, "key after the restart")
     s.ok("rooms/poll", hostToken=room["hostToken"])
     s.refused(404, "join_not_found", "joins/poll", joinToken=join["joinToken"])
     players = [Player(s, ticket) for ticket in tickets]
@@ -886,6 +935,7 @@ def row_room_cap(s):
 LONG = {"ROOM_ALIVE_MS": 60000, "JOIN_LIFE_MS": 60000}
 GROUPS = {
     "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_repeats, row_places, row_close, row_bad_input, row_rate]),
+    "sealed": (LONG, [row_seal, use_seal, row_list, row_join, row_refusals, row_bad_input, row_held, row_rate]),
     "held": (LONG, [row_held, row_drop]),
     "times": ({}, [row_expiry]),
     "keep": (LONG, [row_restart_keeps]),
@@ -905,7 +955,7 @@ GROUPS = {
     "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
 STUB_GROUPS = {label: (GROUPS[label][0], [row for row in GROUPS[label][1] if row is not row_rate])
-               for label in ("calls", "held", "times", "limits")}
+               for label in ("calls", "sealed", "held", "times", "limits")}
 STUB_GROUPS["relay"] = (LONG, [row_relay_passes, row_relay_leave, row_relay_alone])
 STUB_GROUPS["abuse"] = (GROUPS["abuse"][0], [row_relay_abuse])
 

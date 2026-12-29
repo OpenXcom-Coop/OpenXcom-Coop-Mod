@@ -45,6 +45,7 @@
 #include "../Mod/Mod.h"
 #include "CoopReport.h"
 #include "CoopReportUpload.h"
+#include "CoopThread.h"
 #include "FeedbackState.h"
 #include "SharedEcon.h"
 
@@ -647,7 +648,7 @@ SendResult send(Game *game, Kind kind)
 	Log(LOG_INFO) << "[coop-feedback] send " << kindName(kind) << ": " << parts << " to "
 				  << (url.empty() ? std::string("(none: test harness)") : url);
 	const std::string header = kindName(kind);
-	std::thread([kind, url, version, header, parts, files, body = std::move(body)]() {
+	coopStartDetached([kind, url, version, header, parts, files, body = std::move(body)]() {
 		Finished done;
 		done.kind = kind;
 		done.files = files;
@@ -665,7 +666,7 @@ SendResult send(Game *game, Kind kind)
 		}
 		std::lock_guard<std::mutex> lock(doneMutex());
 		doneQueue().push_back(done);
-	}).detach();
+	});
 	return SendResult::Started;
 }
 

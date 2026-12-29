@@ -39,11 +39,15 @@ int msSince(Clock::time_point start)
 	return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 }
 
-void fill(RendezvousClient::CommonConfig& cfg, const std::string& name, const std::string& service, const std::string& stun)
+/// What the program was started with.
+std::string service, stun, key;
+
+void fill(RendezvousClient::CommonConfig& cfg, const std::string& name)
 {
 	static std::mutex printing;
 	cfg.serverHost = service;
 	cfg.stunServer = stun;
+	cfg.serviceKey = key;
 	cfg.log = [name](const std::string& line) {
 		std::lock_guard<std::mutex> lock(printing);
 		std::cout << "  " << name << ": " << line << std::endl;
@@ -78,13 +82,13 @@ size_t exchange(PacketLink& link, char own, char other, std::atomic<int>& finish
 
 }
 
-int listOnly(const std::string& service)
+int listOnly()
 {
 	bool passed = true;
 	for (int i = 0; i < 3; ++i) // the first call opens the connection, the others use it again
 	{
 		RendezvousClient::ListConfig cfg;
-		fill(cfg, "list", service, "");
+		fill(cfg, "list");
 		cfg.timeoutMs = 10000;
 		std::vector<RendezvousClient::RoomInfo> rooms;
 		std::string error;
@@ -98,14 +102,24 @@ int listOnly(const std::string& service)
 
 int main(int argc, char** argv)
 {
-	if (argc == 3 && std::string(argv[1]) == "--list")
-		return listOnly(argv[2]);
-	if (argc < 2)
+	bool isListOnly = false;
+	for (int i = 1; i < argc; ++i)
 	{
-		std::cout << "usage: room_check <service address> [<STUN host:port>]  or  room_check --list <service address>" << std::endl;
+		const std::string arg = argv[i];
+		if (arg == "--list")
+			isListOnly = true;
+		else if (arg == "--key" && i + 1 < argc)
+			key = argv[++i];
+		else
+			(service.empty() ? service : stun) = arg;
+	}
+	if (service.empty())
+	{
+		std::cout << "usage: room_check [--list] <service address> [<STUN host:port>] [--key <the service's public key>]" << std::endl;
 		return 2;
 	}
-	const std::string service = argv[1], stun = argc > 2 ? argv[2] : "";
+	if (isListOnly)
+		return listOnly();
 
 	std::mutex mutex;
 	std::string roomId, hostToken, hostError, joinError, wrongError;
@@ -117,7 +131,7 @@ int main(int argc, char** argv)
 	std::atomic<int> openMs{0};
 	std::thread hostThread([&]() {
 		RendezvousClient::CreateRoomConfig cfg;
-		fill(cfg, "host", service, stun);
+		fill(cfg, "host");
 		cfg.roomName = "room_check";
 		cfg.playerName = "Host";
 		cfg.password = "a password";
@@ -138,7 +152,7 @@ int main(int argc, char** argv)
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
 	RendezvousClient::JoinRoomConfig cfg;
-	fill(cfg, "joiner", service, stun);
+	fill(cfg, "joiner");
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		cfg.roomId = roomId;
@@ -167,7 +181,7 @@ int main(int argc, char** argv)
 		toJoiner = exchange(*joiner.link, 'j', 'h', finished);
 		other.join();
 		RendezvousClient::RoomControlConfig close;
-		fill(close, "host", service, stun);
+		fill(close, "host");
 		close.timeoutMs = 5000;
 		close.hostToken = hostToken;
 		closed = RoomService::closeRoom(close, nullptr);

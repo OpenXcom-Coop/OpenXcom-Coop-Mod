@@ -19,6 +19,7 @@
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 #include "../CoopJson.h"
+#include "../CoopThread.h"
 #include "connection_rendezvous_glue.h"
 #include "../BattleAuthority.h"
 #include "../../Engine/Logger.h"
@@ -380,7 +381,7 @@ bool startUdpPeer(const std::string& remoteHost,
 	{
 		DebugLog("connectionUDP: waiting before INIT_SERVER until peer ready\n");
 
-		std::thread([playerName]()
+		coopStartDetached([playerName]()
 					{
             for (int i = 0; i < 300; ++i) // 30 seconds max
             {
@@ -400,8 +401,7 @@ bool startUdpPeer(const std::string& remoteHost,
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
 
-            DebugLog("connectionUDP: INIT_SERVER timeout waiting for peer ready\n"); })
-			.detach();
+            DebugLog("connectionUDP: INIT_SERVER timeout waiting for peer ready\n"); });
 	}
 
 	return true;

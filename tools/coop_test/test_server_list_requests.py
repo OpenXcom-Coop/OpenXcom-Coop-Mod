@@ -33,9 +33,9 @@ class SlowStub(ListeningStub):
         super().__init__(**settings)
         self.hold, self.held, self._go = False, 0, threading.Event()
 
-    def _serve(self, name, raw):
+    def _serve(self, name, raw, sealed=False):
         hold, go = self.hold and name == "rooms/list", self._go
-        answer = super()._serve(name, raw)
+        answer = super()._serve(name, raw, sealed)
         if hold:
             self.held += 1
             go.wait(20)

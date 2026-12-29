@@ -18,6 +18,7 @@
  */
 #include "relay_link.h"
 #include "../CoopJson.h"
+#include "../CoopThread.h"
 
 #include <SDL_net.h>
 #include <json/json.h>
@@ -391,7 +392,7 @@ std::shared_ptr<RelayLink> RelayLink::open(const std::string& service, const std
 	if (colon != std::string::npos)
 		state->port = static_cast<uint16_t>(std::atoi(address.c_str() + colon + 1));
 	state->ticket = ticket;
-	std::thread([state]() { state->run(); }).detach();
+	coopStartDetached([state]() { state->run(); });
 	return std::shared_ptr<RelayLink>(new RelayLink(state));
 }
 
