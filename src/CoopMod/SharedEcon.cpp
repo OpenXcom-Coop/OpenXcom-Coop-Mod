@@ -8105,12 +8105,13 @@ void baseEquipOk(Game* game, Base* base)
 
 namespace
 {
-/// The machines whose template saves go to the host world's own slots: every Shared player, and the X-COM player of
-/// a PvP campaign on one world, whose templates are the world's slots.
+/// The machines whose template saves go to the host world's own slots: every Shared player, and the one X-COM player of
+/// a PvP campaign on one world, whose templates are the world's slots. Several X-COM players keep theirs in their profiles.
 bool sendsWorldTemplates(Game* game)
 {
 	return game->getCoopMod()->isSharedCampaign()
-		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica());
+		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica()
+			&& !game->getCoopMod()->isSeparateEconomy());
 }
 }
 
@@ -10229,7 +10230,7 @@ void worldExtrasApply(Game* game, Json::Value& payload, Base* /*base*/, int /*se
 void takeFactionScores(SavedGame* save, const Json::Value& factions)
 {
 	if (factions.empty()) return;
-	save->getSeparateCampaign().ensureFactionScores(save->getCoopPlayers(), save->getResearchScores().size());
+	save->getSeparateCampaign().ensureFactionScores(save->economyPlayers(), save->getResearchScores().size());
 	for (const std::string& name : factions.getMemberNames())
 		if (SeparateEcon::CampaignData::PlayerState* player = save->getSeparateCampaign().getPlayer(name))
 			if (!player->factionScores.empty()) player->factionScores.back() = factions[name].asInt();

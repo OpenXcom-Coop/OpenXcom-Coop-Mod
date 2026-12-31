@@ -540,7 +540,7 @@ void DebriefingState::init()
 	if (privateFactionMissionScore)
 	{
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
-		separate.ensureFactionScores(_game->getSavedGame()->getCoopPlayers(),
+		separate.ensureFactionScores(_game->getSavedGame()->economyPlayers(),
 			_game->getSavedGame()->getResearchScores().size());
 		separate.addFactionScore(factionScoreOwner, total);
 	}

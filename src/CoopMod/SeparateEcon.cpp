@@ -449,7 +449,7 @@ int playerMaintenance(Game* game, const std::string& playerName)
 		if (!base) continue;
 		// An ownerless (legacy) base is the host's: billed once.
 		const bool billed = base->getOwnerPlayerName().empty()
-			? !save->getCoopPlayers().empty() && playerName == save->getCoopPlayers().front()
+			? !save->getCoopPlayers().empty() && playerName == save->economyPlayers().front()
 			: base->isOwnedByPlayer(playerName);
 		if (!playerName.empty() && billed)
 		{
@@ -464,6 +464,9 @@ int localPlayerMaintenance(Game* game)
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
 	if (!save || !game->getCoopMod() || !game->getCoopMod()->isSeparateEconomy())
 		return save ? save->getBaseMaintenance() : 0;
+	// coop: an alien player sees X-COM as a whole, the upkeep of all bases
+	if (save->pvpOneWorldAlienHere())
+		return save->getBaseMaintenance();
 
 	const std::string playerName = connectionTCP::seatName(connectionTCP::localSeat());
 	int total = playerMaintenance(game, playerName);
@@ -790,7 +793,7 @@ void setUfopediaRuleStatus(Game* game, const std::string& rule, int status)
 	if (!game || !game->getSavedGame() || rule.empty()) return;
 	game->getSavedGame()->setUfopediaRuleStatus(rule, status);
 	if (!game->getCoopMod() || !game->getCoopMod()->isSeparateEconomy()
-		|| game->getCoopMod()->getServerOwner())
+		|| game->getCoopMod()->getServerOwner() || game->getSavedGame()->pvpOneWorldAlienHere())
 		return;
 	Json::Value msg;
 	msg["state"] = "separate_ufopedia_status";
@@ -1302,12 +1305,13 @@ namespace
 /// The marker EquipmentLayoutItem writes for an empty slot in ammoItemSlots.
 const char* const EmptyAmmoSlot = "NONE";
 
-/// Only a co-op Separate client sends its saved templates to its own player profile: the host's own set stays in its world's template slots, and a PvP player's templates are the world's slots (SharedEcon).
+/// Only a client with a wallet of its own sends its saved templates to its player profile: the host's own set stays in its world's template slots, and the templates of a PvP campaign's one X-COM player are the world's slots (SharedEcon).
 bool sendsOwnTemplates(Game* game)
 {
 	return game && game->getSavedGame() && game->getCoopMod()
 		&& game->getCoopMod()->isSeparateEconomy()
-		&& game->getCoopMod()->isCampaignReplica();
+		&& game->getCoopMod()->isCampaignReplica()
+		&& !game->getSavedGame()->pvpOneWorldAlienHere();
 }
 
 LayoutTemplate layoutTemplateFromJson(const Json::Value& payload)
@@ -1962,7 +1966,7 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);
-	for (const std::string& playerName : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& playerName : game->getSavedGame()->economyPlayers())
 		playerFunds[playerName] = Json::Value::Int64(
 			game->getSavedGame()->getSeparatePlayerFunds(playerName));
 	msg["playerFunds"] = playerFunds;
@@ -2552,9 +2556,9 @@ bool resolveFactionFinalOutcome(Game* game, const std::string& ownerPlayerName,
 	if (!victory) return true;
 	campaign.completePlayerFaction(ownerPlayerName);
 	const bool allCompleted = campaign.allPlayerFactionsCompleted(
-		game->getSavedGame()->getCoopPlayers());
+		game->getSavedGame()->economyPlayers());
 	if (!allCompleted)
-		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->getCoopPlayers());
+		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->economyPlayers());
 	return allCompleted;
 }
 
@@ -2569,7 +2573,7 @@ bool factionFinalOutcomeEndsCampaign(Game* game, const std::string& ownerPlayerN
 	// allPlayerFactionsCompleted() with the owner's faction counted as done.
 	const std::string ownerFaction = campaign.getPlayerFaction(ownerPlayerName);
 	bool anyFaction = false;
-	for (const std::string& name : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& name : game->getSavedGame()->economyPlayers())
 	{
 		const std::string faction = campaign.getPlayerFaction(name);
 		if (faction.empty()) continue;
