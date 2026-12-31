@@ -17,7 +17,7 @@ import party  # noqa: E402
 import session  # noqa: E402
 
 BATTLES = (("opponents", {1: "Alien"}, False), ("allies", {}, True))
-MISSION = "STR_SMALL_SCOUT"
+MISSION = "STR_MEDIUM_SCOUT"
 
 
 def lines(gc):
@@ -38,7 +38,7 @@ def main():
     bad = []
     for name, teams, arrives in BATTLES:
         with party.Party("own_side_" + name, players=2) as p:
-            p.start_battle(MISSION, seats={0: 4, 1: 4} if arrives else {0: 4}, teams=teams)
+            p.start_battle(MISSION, teams=teams)
             state = session.battle_state(p.host)
             aliens = [u["id"] for u in state["units"] if u["id"] >= 1000000]
             for sender, reader, unit in ((p.host, p.seat(1), aliens[0]), (p.seat(1), p.host, aliens[1])):
