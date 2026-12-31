@@ -1,0 +1,5 @@
+# Test-only mod: the campaign goes on after a final mission that ends in its first part.
+alienDeployments:
+  - type: STR_MARS_CYDONIA_LANDING
+    loseCutscene: ""
+    abortCutscene: ""
