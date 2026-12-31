@@ -246,6 +246,7 @@ class RoomServiceStub:
         self.lose = lambda name, n: None
         # the way between the players: None = as it is, "blocked" = nothing gets through, or the settings of a Forwarder
         self.direct, self.forwarders = None, []
+        self.direct_of = {}  # joiner's name -> the same for this one only
         # the relay: relay_full = its share of the day is used up; relay_log = dicts with t, pair, side, ev
         # ("open", "refused", "message" with size, "close" with reason)
         self.relay_full, self.relay_log, self.relayed, self._pairs = False, [], 0, {}
@@ -420,13 +421,14 @@ class RoomServiceStub:
         for sock in sockets:
             sock.close(CLOSE_CODES[reason], reason)
 
-    def _on_the_way(self, description):
+    def _on_the_way(self, description, joiner):
         """A player's addresses as the other one gets them, with `direct` applied."""
-        if self.direct is None:
+        direct = self.direct_of.get(joiner, self.direct)
+        if direct is None:
             return description
 
         def replace(match):
-            settings = {} if self.direct == "blocked" else dict(self.direct, target=(match.group(2), int(match.group(3))))
+            settings = {} if direct == "blocked" else dict(direct, target=(match.group(2), int(match.group(3))))
             self.forwarders.append(Forwarder(**settings))
             return "%s 127.0.0.1 %d " % (match.group(1), self.forwarders[-1].port)
         return re.sub(r"(a=candidate:\S+ \d+ \S+ \d+) (\S+) (\d+) ", replace, description)
@@ -663,7 +665,7 @@ class RoomServiceStub:
         join = room["joins"].get(joinId)
         if not join or not join["offer"] or join["refused"]:
             return refuse(404, "join_not_found")
-        join["answer"] = self._on_the_way(answer)
+        join["answer"] = self._on_the_way(answer, join["player"])
         self._news.notify_all()
         return 200, {}
 
@@ -748,7 +750,7 @@ class RoomServiceStub:
             return refuse(404, "join_not_found")
         if join["offer"]:
             return refuse(409, "already_offered")
-        join.update(offer=self._on_the_way(offer), joinerKey=joinerKey, lastPoll=self._now())
+        join.update(offer=self._on_the_way(offer, join["player"]), joinerKey=joinerKey, lastPoll=self._now())
         self._news.notify_all()
         return 200, {}
 
