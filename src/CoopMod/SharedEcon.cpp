@@ -2453,7 +2453,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // campaign base is made at campaign start, host-side pre-stream). baseId is -1 (no existing base);
 // the applier appends the new base at the SAME index on host and every replica so
 // the index stays in lock-step. Host debits the region base cost once.
-bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int /*seat*/,
+bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int seat,
                      int64_t& cost, std::string& failReason)
 {
 	SavedGame* save = game->getSavedGame();
@@ -2461,7 +2461,8 @@ bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int
 	if (!save || !mod) { failReason = "no world"; return false; }
 	// The eight-base limit is campaign-wide in both co-op campaign types.  It
 	// must not scale with the number of seats.
-	if (save->getBases()->size() >= 8) { failReason = "STR_MAXIMUM_NUMBER_OF_BASES_REACHED"; return false; }
+	failReason = newBaseRefusal(save, payload.get("ownerPlayerName", connectionTCP::seatName(seat)).asString());
+	if (!failReason.empty()) return false;
 	double lon = payload.get("lon", 0.0).asDouble();
 	double lat = payload.get("lat", 0.0).asDouble();
 	int regionCost = -1;
@@ -6723,6 +6724,29 @@ bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
 		return false;
 	g_endingAfterNotice = cutsceneId;
 	return true;
+}
+
+std::string newBaseRefusal(const SavedGame* save, const std::string& player)
+{
+	const size_t limit = 8; // MiniBaseView::MAX_BASES, the places on the base strip
+	const std::vector<Base*>* bases = save ? const_cast<SavedGame*>(save)->getBases() : nullptr;
+	if (!bases) return "";
+	if (bases->size() >= limit) return "STR_MAXIMUM_NUMBER_OF_BASES_REACHED";
+	if (!save->isSeparateCoopCampaign()) return "";
+	auto hasBase = [bases](const std::string& name)
+	{
+		for (const Base* base : *bases)
+			if (base->isOwnedByPlayer(name)) return true;
+		return false;
+	};
+	if (!hasBase(player)) return "";
+	size_t kept = 0;
+	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
+	{
+		const std::string name = connectionTCP::seatName(seat);
+		if (!name.empty() && !hasBase(name)) ++kept;
+	}
+	return bases->size() + kept < limit ? "" : "STR_COOP_BASE_PLACE_KEPT";
 }
 
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,

@@ -110,6 +110,8 @@ en-US:
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
   STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
+  # coop: the answer to an order for a base when the free places are kept for players who have none.
+  STR_COOP_BASE_PLACE_KEPT: "One place is kept free for each player without a base."
   # coop: why the host refused an order (SharedEcon::showFail)
   STR_NOT_ENOUGH_ITEMS_TO_SELL: "There are not enough of these items left to sell."
   STR_NOT_ENOUGH_ITEMS_TO_TRANSFER: "There are not enough of these items left to transfer."

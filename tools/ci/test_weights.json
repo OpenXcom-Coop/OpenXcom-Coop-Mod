@@ -398,6 +398,7 @@
   "test_seat_pacing": 55.8,
   "test_second_player_leaves_custom_battle": 36.9,
   "test_select_destination_recopy": 20.3,
+  "test_separate_base_limit": 20.0,
   "test_separate_campaign_core": 14.0,
   "test_separate_campaign_craft": 14.3,
   "test_separate_campaign_dogfight": 18.3,
