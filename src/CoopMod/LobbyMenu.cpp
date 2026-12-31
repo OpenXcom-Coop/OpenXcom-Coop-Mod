@@ -1763,6 +1763,17 @@ void LobbyMenu::think()
 
 		}
 
+		// the third and the fourth player: a row for as long as the player is connected
+		_connectedPlayers.erase(std::remove_if(_connectedPlayers.begin(), _connectedPlayers.end(),
+			[](const playerInfo& p) { return p.id > 2; }), _connectedPlayers.end());
+		for (int seat = 2; seat < COOP_MAX_SEATS; ++seat)
+		{
+			const CoopPlayer player = CoopPlayers::player(seat);
+			if (player.connected() && player.state != CoopPlayerState::Joining)
+				_connectedPlayers.push_back(playerInfo{seat + 1, player.name, std::to_string(std::max(0, player.pingMs)), false,
+					player.side == 0 ? "XCOM" : "Alien", ""});
+		}
+
 		_lstPlayers->clearList();
 		sortList(Options::playerOrder);
 
