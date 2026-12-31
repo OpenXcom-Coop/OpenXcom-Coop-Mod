@@ -2402,13 +2402,14 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
 // stays in the one shared roster. Only the soldier's own player gives it away, at any base. The new owner is a player
-// of the campaign, and never the opponent of a PvP campaign.
+// of the campaign, and never an opponent of a PvP campaign.
 bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
 	const int newOwner = payload.get("newOwner", -1).asInt();
-	if (CoopSide::pvpOneWorld(game->getSavedGame()) || newOwner < 0 || newOwner >= connectionTCP::seatCount())
+	const bool opponent = CoopSide::pvpOneWorld(game->getSavedGame()) && !CoopSide::sameSide(game->getSavedGame(), seat, newOwner);
+	if (opponent || newOwner < 0 || newOwner >= connectionTCP::seatCount())
 		{ failReason = "STR_COOP_ACTION_REFUSED"; return false; }
 	int id = payload.get("soldierId", -1).asInt();
 	for (auto* s : *base->getSoldiers())

@@ -31,6 +31,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/Soldier.h"
+#include "CoopSide.h"
 #include "connectionTCP.h"
 
 namespace OpenXcom
@@ -85,6 +86,10 @@ void GiftSoldierMenu::init(int currentOwnerId)
 		if (playerId == currentOwnerId)
 		{
 			continue;
+		}
+		if (CoopSide::pvpOneWorld(_game->getSavedGame()) && !CoopSide::sameSide(_game->getSavedGame(), currentOwnerId, playerId))
+		{
+			continue; // never to an opponent
 		}
 
 		std::string name = connectionTCP::seatName(playerId);

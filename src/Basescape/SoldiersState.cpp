@@ -974,7 +974,8 @@ void SoldiersState::lstSoldiersGiveUnitPress(Action *)
 	{
 		return;
 	}
-	if (CoopSide::pvpOneWorld(_game->getSavedGame())) return; // no gift to the opponent
+	if (CoopSide::pvpOneWorld(_game->getSavedGame())
+		&& !CoopSide::seatHasAlly(_game->getSavedGame(), connectionTCP::localSeat())) return; // no gift to an opponent
 	unsigned int row = _lstSoldiers->getSelectedRow();
 	if (row >= _filteredListOfSoldiers.size())
 	{

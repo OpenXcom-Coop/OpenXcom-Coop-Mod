@@ -37136,6 +37136,12 @@ void connectionTCP::clearGiftSelectedBattleUnit()
 	_giftSelectedBattleUnitId = -1;
 }
 
+// The faction of the units that the player in @a seat may give away: its own side's.
+static int coopGiftFaction(int seat)
+{
+	return coopBattleAuthority().seatMapped(seat) ? coopBattleAuthority().factionOf(seat) : (int)FACTION_PLAYER;
+}
+
 bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 {
 	if (!unit || !_game || !_game->getSavedGame() || !_game->getSavedGame()->getSavedBattle())
@@ -37145,7 +37151,12 @@ bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 
 	// and only in an active co-op battle, never while
 	// the pre-battle equipment screens are open.
-	if (!getCoopStatic() || getCoopGamemode() == 2 || getCoopGamemode() == 3 || !isCoopBattle() || coopEquipOpen())
+	if (!getCoopStatic() || !isCoopBattle() || coopEquipOpen())
+	{
+		return false;
+	}
+	// Between opponents nothing is given: a side with one player has nobody to give to.
+	if (CoopSide::pvpOneWorld(_game->getSavedGame()) && !CoopSide::seatHasAlly(_game->getSavedGame(), localSeat()))
 	{
 		return false;
 	}
@@ -37153,7 +37164,7 @@ bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 	// Ownership, not the active turn, decides whether the transfer is legal.
 	// This lets both peers gift different soldiers at the same time without
 	// allowing either peer to transfer a soldier controlled by somebody else.
-	return unit->getFaction() == FACTION_PLAYER
+	return (int)unit->getFaction() == coopGiftFaction(localSeat())
 		&& !unit->isOut()
 		&& unit->getHealth() > 0
 		&& (int)unit->getCoopSeat() == localSeat();
@@ -37322,8 +37333,8 @@ static const char* coopGiftRefusal(const BattleUnit* unit, int giverSeat, int ta
 {
 	if (!unit || !isCoopBattle() || !coopBattleAuthority().hostSim)
 		return "no_battle";
-	const int gamemode = connectionTCP::getCoopGamemode();
-	if (gamemode == 2 || gamemode == 3)
+	const SavedGame* save = connectionTCP::getStaticSave();
+	if (CoopSide::pvpOneWorld(save) && !CoopSide::sameSide(save, giverSeat, target))
 		return "pvp";
 	if (coopEquipOpen())
 		return "equip_phase";
@@ -37331,7 +37342,7 @@ static const char* coopGiftRefusal(const BattleUnit* unit, int giverSeat, int ta
 		return "bad_target";
 	if ((int)unit->getCoopSeat() != giverSeat)
 		return "not_owner";
-	if (unit->getFaction() != FACTION_PLAYER || unit->isOut() || unit->getHealth() <= 0)
+	if ((int)unit->getFaction() != coopGiftFaction(giverSeat) || unit->isOut() || unit->getHealth() <= 0)
 		return "not_giftable";
 	if (coopGiftUnitActing(unit->getId()))
 		return "acting";
