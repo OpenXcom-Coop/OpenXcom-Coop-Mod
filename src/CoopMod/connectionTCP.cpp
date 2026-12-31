@@ -8132,9 +8132,10 @@ bool coopWalkSoundSilenced(const BattleUnit* walker, bool sneak, bool startVoice
 		if (seat != me && a.seatMapped(seat) && a.commandsUnit(walker, seat))
 			other = true;
 	}
-	const int gamemode = connectionTCP::getCoopGamemode();
-	const bool optionSilences = other && (!connectionTCP::_enable_other_player_footsteps
-		|| (sneak && (gamemode == 2 || gamemode == 3)));
+	// an opponent's sneaking unit is silent, an ally's is not
+	const bool enemy = other && a.seatMapped(me) && !a.commandsUnit(walker, me)
+		&& (int)walker->getFaction() != a.factionOf(me);
+	const bool optionSilences = other && (!connectionTCP::_enable_other_player_footsteps || (sneak && enemy));
 	const bool silenced = startVoice ? (optionSilences || !(own || other)) : optionSilences;
 	coopNoteWalkSound(walker, startVoice, silenced);
 	return silenced;
