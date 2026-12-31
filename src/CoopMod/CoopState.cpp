@@ -1061,11 +1061,7 @@ static std::string loadingDots(const char* dots)
 
 std::string CoopState::battleDownloadTitle(int percent, const char* dots) const
 {
-	// the host's seat (0) from the roster; a skirmish has none, and with two players the peer is the host
-	// (seatDisplayName()'s two-player bridge)
-	std::string host = connectionTCP::seatName(0);
-	if (host.empty() && _game->getCoopMod())
-		host = _game->getCoopMod()->getCurrentClientName();
+	std::string host = CoopPlayers::name(0);
 	if (host.empty())
 		host = "The host";
 	// the moving dots last, padded to three, so the line around them stays put as they move
