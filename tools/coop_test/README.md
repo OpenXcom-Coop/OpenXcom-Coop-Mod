@@ -89,10 +89,12 @@ with fewer games than it names.
 `run_parallel.py --silent 1` runs the existing files with two more players who
 join and do nothing (`silent.py`): players 3 and 4, or players 2 and 3 with
 `--silent 2`, where the test's client is player 4. At the end of a test the
-worlds of all four must be equal. The test files stay as they are. A test that
-names its client by number uses `harness.CLIENT_SEAT`, and a file that cannot
-run this way says why in a line `SILENT_SKIP = "reason"`. The runner prints these
-files and their reasons.
+worlds of all four must be equal. The test files stay as they are: with
+`--silent 2` the harness exchanges the numbers of players 2 and 4 in every
+command and answer, so a test always finds its client at seat 1. Only what a
+test reads from a save, a log or a report has the real number, that is
+`harness.CLIENT_SEAT`. A file that cannot run this way says why in a line
+`SILENT_SKIP = "reason"`. The runner prints these files and their reasons.
 
 ## Tests
 

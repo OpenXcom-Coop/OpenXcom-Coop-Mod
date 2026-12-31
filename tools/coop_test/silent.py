@@ -5,7 +5,9 @@
     python run_parallel.py --silent 1 [tests]           # all files, one after the other
     python silent.py 1 test_buy_sell.py                 # one file
 
-The test itself does not change. The harness lets the silent players in when the test's client joins, closes the join
+The test itself does not change. In way 2 the harness renames the seats in every command and answer, 1 and 3 change
+places, so the test still reads and names its client as seat 1. In saves, logs and reports the client is seat 3, there a
+test uses harness.CLIENT_SEAT. The harness lets the silent players in when the test's client joins, closes the join
 windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
 A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
 READY and END TURN when the others wait for it, and votes YES. It gives no order.
@@ -28,6 +30,37 @@ FASTEST = 5                 # the slowest speed counts, so the silent players le
 START_COMMANDS = ("lobby_action", "lobby_ready", "lobby_start_campaign", "lobby_resume_campaign")
 WINDOW_COMMANDS = ("profile_ok", "dismiss_popup", "click_widget", "inject_input", "lobby_state")
 JOIN_S = 90
+
+# Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
+SEAT_FIELDS = frozenset((
+    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
+    "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
+    "starterSeat", "unpublishedPlayer"))
+SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
+LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
+SWAP = {1: 3, 3: 1}
+DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
+
+
+def renamed(value, field=None):
+    """The same command or answer with seats 1 and 3 in each other's place."""
+    if isinstance(value, dict):
+        # the owner of an item in a battle is a unit, not a player
+        unit_owner = "slot" in value and "owner" in value
+        return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        if field in LISTS_BY_SEAT and len(value) == 4:
+            return [value[0], value[3], value[2], value[1]]
+        return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
+    if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
+        return SWAP.get(value, value)
+    return value
+
+
+def renamed_command(obj):
+    if obj.get("cmd") in DEFAULT_SEAT_1:
+        obj = dict({"seat": 1}, **obj)
+    return renamed(obj)
 
 
 def states(gc):

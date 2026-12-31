@@ -480,8 +480,8 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
-# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client: a test that
-# names its client by number uses it, because behind two silent players the client is player 4.
+# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs
+# and reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
 SILENT, CLIENT_SEAT = None, 1
 if os.environ.get("OXC_SILENT_PLAYERS"):
     import silent
@@ -718,9 +718,9 @@ class GameClient:
         if SILENT is None:
             return self._cmd(obj)
         SILENT.before(self, obj)
-        answer = self._cmd(obj)
+        answer = self._cmd(silent.renamed_command(obj) if CLIENT_SEAT != 1 else obj)
         SILENT.after(self, obj)
-        return answer
+        return silent.renamed(answer) if CLIENT_SEAT != 1 else answer
 
     def _cmd(self, obj):
         # Ephemeral coop ports (see the module header). A coop HOST command is
