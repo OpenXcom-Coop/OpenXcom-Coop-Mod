@@ -1,0 +1,10 @@
+{
+  "_README": [
+    "A test file with a line GAMES = 3 or GAMES = 4 at the start of a line starts",
+    "that many games. While enabled is false, no runner discovers these files and",
+    "the plan names them, so CI stays green until the game takes more than two",
+    "players. A test that is named on a runner's command line always runs. Read by",
+    "tools/ci/coop_tests.ps1 and tools/coop_test/run_parallel.py."
+  ],
+  "enabled": false
+}

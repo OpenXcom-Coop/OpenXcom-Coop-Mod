@@ -65,8 +65,8 @@ def run_row(row, letters, kinds):
 def main():
     t0 = time.time()
     if os.name != "nt":
-        print("PASS: only the Windows build writes crash dumps")
-        return 0
+        print("WINDOWS ONLY: no other build writes crash dumps, nothing was tested")
+        return 3
     for row, letters, kinds in ROWS:
         t1 = time.time()
         try:

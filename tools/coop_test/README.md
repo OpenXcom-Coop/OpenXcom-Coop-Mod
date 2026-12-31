@@ -8,8 +8,20 @@ and client stay in sync. No human input, no external mod, no pre-existing save.
 ## Requirements
 
 - A built `bin/x64/Release/OpenXcom.exe` (see the top-level build docs).
-- Python 3.8+ on Windows (the driver uses `subprocess` window placement and
-  spawns the Windows exe; the in-game server itself is portable).
+- Python 3.8+ on Windows or Linux.
+
+On Linux, build with CMake and stage the game where the tests look for it. The
+UFO data is only linked. Run the script again after every build:
+
+```
+sh tools/ci/stage_data.sh <folder with the UFO data>
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+python3 tools/coop_test/boot_check.py
+```
+
+`windows_only_tests.json` lists the tests of things that only the Windows build
+has, with the reason. Everything else runs on both systems. A hung game leaves
+the stacks of its threads as text when `gdb` is installed.
 
 ## Quick start
 
@@ -53,6 +65,14 @@ capture off, and a 640x400 window. OpenXcom defaults every other key and
 resolves data (`UFO`/`TFTD`/`standard`/`common`) from the exe's own directory.
 No local config is read and no save is needed: the tests bootstrap a brand-new
 campaign each run.
+
+## Tests with three or four games
+
+A file that starts more than two games says so in a line `GAMES = 3` or
+`GAMES = 4` at the start of a line. The runners read it: CI gives such a test a
+whole machine, `run_parallel.py` and `tools/ci/run_local_suite.ps1` run these
+tests last, on half as many lanes. While `tools/ci/many_games.json` says
+`"enabled": false` they are left out, except when they are named.
 
 ## Tests
 

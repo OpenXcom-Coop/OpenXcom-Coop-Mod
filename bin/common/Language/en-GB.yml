@@ -174,7 +174,19 @@ en-GB:
   STR_COOP_REPORT_MODE_ASK: "ASK"
   STR_COOP_REPORT_MODE_ALWAYS: "ALWAYS"
   STR_COOP_REPORT_MODE_NEVER: "NEVER"
-  STR_COOP_REPORT_OPTION_DESC: "When a desync or crash is detected. Ask: show a window each time. Always: send a report to the developers. Never: keep reports on this computer only."
+  STR_COOP_REPORT_OPTION_DESC: "When a desync or a crash is found. Ask: a window each time. Always: send a report to the developers. Never: keep it on this computer."
+  STR_COOP_OPTION_FOOTSTEPS_DESC: "Play the footsteps of the other players' soldiers in the Battlescape."
+  STR_COOP_OPTION_CAMERA_DESC: "The camera follows the other players' soldiers while they act. Off: it stays where you put it."
+  STR_COOP_OPTION_CANCEL_SPOTTED_DESC: "An order of yours that still waits for another soldier to finish is cancelled when an enemy is spotted."
+  STR_COOP_OPTION_CANCEL_HIT_DESC: "An order of yours that still waits for another soldier to finish is cancelled when one of your soldiers is hit."
+  STR_COOP_OPTION_CANCEL_CONTACT_DESC: "An order of yours that still waits for another soldier to finish is cancelled when more enemies come into view."
+  STR_COOP_OPTION_CANCEL_ACTION_DESC: "An order of yours that still waits for another soldier to finish is cancelled by anything but a move, a turn, a kneel or a door."
+  STR_COOP_OPTION_TIMEOUT_DESC: "For players who joined: how long an order waits for the host's answer before it is given up. 0: no limit."
+  STR_COOP_OPTION_ANIMATE_DESC: "For players who joined: show the moves and shots of the others step by step. Off: only where they end."
+  STR_COOP_OPTION_DEBUG_DESC: "The log file also gets the messages of the multiplayer mod, if the next option is on too."
+  STR_COOP_OPTION_LOG_INFO_DESC: "Write the messages of the multiplayer mod to the log file, if the option above is on too."
+  STR_COOP_OPTION_LOG_PACKETS_DESC: "Write everything the players' games send each other to the log files. The files grow fast."
+  STR_COOP_OPTION_LOG_HOTSEAT_DESC: "Write a line to the log file each time the turn changes hands in a hotseat battle."
   STR_COOP_REPORT_NOTICE_DESYNC_SENT: "Desync detected and automatically reported to developers"
   STR_COOP_REPORT_NOTICE_CRASH_SENT: "Crash automatically reported to developers"
   STR_COOP_REPORT_NOTICE_DESYNC_SENT_ONCE: "Desync report sent to developers"
@@ -313,6 +325,11 @@ en-GB:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
+  # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
+  STR_COOP_NAMES_LAST: "{0} and {1}"
+  STR_COOP_NAMES_NEXT: "{0}, {1}"
+  # coop: a player whose name is not known yet ({0} = the number of the seat, the host is 1).
+  STR_COOP_PLAYER_NUMBER: "Player {0}"
   STR_COOP_SYNCED_OPTION_CHANGED: "{0} changed {1} to {2}"
   STR_COOP_SYNCED_OPTION: "[Synced] {0}"
   # coop: the presence line on a SHARED Sell / Transfer / Alien Containment screen.
