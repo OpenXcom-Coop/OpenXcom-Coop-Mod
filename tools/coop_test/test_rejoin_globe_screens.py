@@ -14,6 +14,10 @@ returning player.
   dogfight        the host's interceptor fights a UFO. The fight stands still under the window and goes on afterwards.
   final_mission   the question before the final mission is open on the host.
   month_end       the monthly report is open on both screens. The host keeps its report.
+  sell_list       Shared only: both have the Sell list open and each has changed a row. The host keeps the list, both
+                  amounts and its place in it, and the player who dropped is no longer named on it. The returning player
+                  who opens the list again sees the same amounts.
+  gift_sent       Shared only: the second player gives a soldier away and is gone at once. Done or not done, on both.
 
 One EVIDENCE line and one PASS / FAIL line per cell. Every row runs after a failure. Exit 0 only when every cell passes,
 else 2.
@@ -30,6 +34,7 @@ import geo  # noqa: E402
 import separate_campaign_fixture as SC  # noqa: E402
 import session  # noqa: E402
 import shared_fixture as SH  # noqa: E402
+import test_shared_selection as SEL  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 
 KEYS = {"coop": "48646", "shared": "48650"}
@@ -215,9 +220,51 @@ def row_dogfight(g):
     wait(lambda: fight() is None, 30.0)
 
 
+def row_sell_list(g):
+    rifle, pistol = "STR_RIFLE", "STR_PISTOL"
+    for gc in (g.client, g.host):
+        for item in (rifle, pistol):
+            gc.ok({"cmd": "give_items", "base": "HostBase", "item": item, "count": 5})
+    for gc in (g.host, g.client):
+        gc.ok({"cmd": "open_screen", "screen": "sell", "base": "HostBase"})
+        wait(lambda gc=gc: SEL.screen_ready(gc), 10.0)
+    SEL.set_amount(g.client, 2, item=rifle)
+    SEL.set_amount(g.host, 1, item=pistol)
+
+    def seen(gc):
+        e = SEL.sel(gc, SEL.SEL_KEY) or {}
+        return {"rows": {k: v for k, v in (e.get("rows") or {}).items() if v}, "viewers": e.get("viewers")}
+    want = {"i:" + rifle: 2, "i:" + pistol: 1}
+    both = wait(lambda: seen(g.host)["rows"] == want and seen(g.client)["rows"] == want, 5.0)
+    cell(g.name + "-both_changed_a_row", both and seen(g.host)["viewers"] == [0, 1], {"host": seen(g.host), "client": seen(g.client)})
+    g.drop_and_return(g.name, watch=lambda: seen(g.host))
+    host = seen(g.host)
+    cell(g.name + "-the_amounts_stay", host == {"rows": want, "viewers": [0]}, host)
+    wait(lambda: D.stk(g.client) == [GLOBE], 10.0)
+    g.client.ok({"cmd": "open_screen", "screen": "sell", "base": "HostBase"})
+    again = wait(lambda: SEL.screen_ready(g.client) and seen(g.client)["rows"] == want and seen(g.host)["viewers"] == [0, 1], 10.0)
+    cell(g.name + "-seen_again", again, {"host": seen(g.host), "client": seen(g.client), "stack": D.stk(g.client)})
+    for gc in (g.client, g.host):
+        SEL.click(gc, SEL.CANCEL)
+
+
+def row_gift_sent(g):
+    def owners():
+        return [{s["name"]: s["owner"] for s in SEL.roster(gc)} for gc in (g.host, g.client)]
+    before = owners()[0]
+    name = next(n for n, o in sorted(before.items()) if o == 1)
+    g.client.ok({"cmd": "gift", "name": name, "owner": 0})
+    g.drop_and_return(g.name)
+    after = owners()
+    cell(g.name + "-not_half", after[0] == after[1] and after[0][name] in (0, 1)
+         and {k: v for k, v in after[0].items() if k != name} == {k: v for k, v in before.items() if k != name},
+         {"soldier": name, "host": after[0].get(name), "client": after[1].get(name)})
+
+
 GLOBE_ROWS = {"base_screen": row_base_screen, "popup": row_popup, "landing_host": row_landing_host,
               "landing_client": row_landing_client, "dogfight": row_dogfight, "final_mission": row_final_mission,
-              "month_end": row_month_end}
+              "month_end": row_month_end, "sell_list": row_sell_list, "gift_sent": row_gift_sent}
+ONLY = {"landing_client": False, "sell_list": True, "gift_sent": True}     # row: is it for a Shared campaign
 
 
 def run(shared, want):
@@ -239,7 +286,7 @@ def run(shared, want):
 
 
 def main():
-    every = list(GLOBE_ROWS) + ["shared:" + r for r in GLOBE_ROWS if r != "landing_client"]
+    every = [r for r in GLOBE_ROWS if not ONLY.get(r)] + ["shared:" + r for r in GLOBE_ROWS if ONLY.get(r, True)]
     want = sys.argv[1:] or every
     crash0 = session._crash_log_snapshot()
     for shared in (False, True):
