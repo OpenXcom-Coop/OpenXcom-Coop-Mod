@@ -83,6 +83,8 @@ enum CoopDialogCode {
 	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 	// OK in the battle settings while a player in the lobby has not pressed READY
 	COOP_DLG_NOT_READY = 568,
+	// HOST or JOIN without a player name
+	COOP_DLG_NO_PLAYER_NAME = 569,
 };
 
 /**

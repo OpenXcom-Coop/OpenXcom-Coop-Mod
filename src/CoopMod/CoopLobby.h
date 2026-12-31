@@ -59,6 +59,8 @@ bool ready(int seat);
 std::vector<int> notReady();
 /// Their names, separated by commas.
 std::string notReadyNames(Game *game);
+/// This machine's player has no name (empty, or only blanks), and can neither host nor join.
+bool nameMissing(Game *game);
 /// HOST: may the campaign or the battle start? Looks for a changed setting first.
 bool everybodyReady(Game *game);
 /// The last change of a setting took READY back, and this player has not pressed it again.

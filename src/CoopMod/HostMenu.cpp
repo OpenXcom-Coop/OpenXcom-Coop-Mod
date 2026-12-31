@@ -24,6 +24,7 @@
 #include "../Menu/LoadGameState.h"
 #include "../Menu/MainMenuState.h"
 #include "CoopState.h"
+#include "CoopLobby.h"
 #include "CoopConnectFailure.h"
 #include "../Mod/ExtraSprites.h"
 #include "../Engine/Surface.h"
@@ -567,6 +568,13 @@ void HostMenu::hostTCPGame(Action* action)
 		&& !_game->getSavedGame()->isCoopSave())
 	{
 		_game->pushState(new CoopState(61));
+		return;
+	}
+
+	// The name says whose base, soldiers and money something is: no game without one.
+	if (CoopLobby::nameMissing(_game))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_PLAYER_NAME));
 		return;
 	}
 

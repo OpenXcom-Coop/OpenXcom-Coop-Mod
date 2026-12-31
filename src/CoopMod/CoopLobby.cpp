@@ -172,6 +172,11 @@ std::vector<int> notReady()
 	return seats;
 }
 
+bool nameMissing(Game *game)
+{
+	return game->getCoopMod()->getHostName().find_first_not_of(" \t") == std::string::npos;
+}
+
 std::string notReadyNames(Game *game)
 {
 	std::string names;

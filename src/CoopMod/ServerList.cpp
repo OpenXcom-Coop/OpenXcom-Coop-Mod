@@ -42,6 +42,7 @@
 
 #include  "HostMenu.h"
 #include "DirectConnect.h"
+#include "CoopLobby.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "connectionUDP/rendezvous_config.h"
 #include "PasswordCheckMenu.h"
@@ -930,6 +931,13 @@ void ServerList::btnRefreshClick(Action* action)
 
 void ServerList::btnHostClick(Action* action)
 {
+	// The name says whose base, soldiers and money something is: no game without one.
+	if (CoopLobby::nameMissing(_game))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_PLAYER_NAME));
+		return;
+	}
+
 	_game->pushState(new HostMenu);
 }
 
@@ -965,6 +973,13 @@ void ServerList::lstServerMouseOut(Action*)
  */
 void ServerList::joinServer(int sel, bool asked)
 {
+
+	// The name says whose base, soldiers and money something is: no game without one.
+	if (CoopLobby::nameMissing(_game))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NO_PLAYER_NAME));
+		return;
+	}
 
 	if (_servers[sel].added && _servers[sel].lanPort == 0)
 	{

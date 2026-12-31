@@ -158,7 +158,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == 440 || state == 16)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_NO_PLAYER_NAME || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -294,11 +294,12 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS)
+	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_NO_PLAYER_NAME)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
-		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT" : "STR_COOP_NO_ADDRESS"));
+		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT"
+			: state == COOP_DLG_NO_ADDRESS ? "STR_COOP_NO_ADDRESS" : "STR_COOP_NO_PLAYER_NAME"));
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
