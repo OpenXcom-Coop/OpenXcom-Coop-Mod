@@ -60,6 +60,9 @@ Craft* requestedCraft(Game* game, const Json::Value& req)
  * machine's player has on that craft, and its vehicles with the seats of their owners.
  * craft_crew_raw: TEST-ONLY write on this machine alone. The first `count` soldiers of the base are the craft's crew,
  * past every check (base, craft_id, craft_type).
+ * soldier_split: this world as a game of `players` players whose soldiers have no owner yet, saved and loaded again
+ * beside the running game. The number and the seat of every soldier, in the order of the roster. `start` = dealt as at
+ * the start of a new campaign instead.
  */
 bool TestServer::executeCrews(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
@@ -112,6 +115,36 @@ bool TestServer::executeCrews(const std::string& cmd, const Json::Value& req, Js
 		int left = req.get("count", 0).asInt();
 		for (Soldier* soldier : *craft->getBase()->getSoldiers())
 			soldier->setCraft(left-- > 0 ? craft : nullptr);
+		return true;
+	}
+	if (cmd == "soldier_split")
+	{
+		const std::string file = "harness_soldier_split.sav";
+		std::vector<std::string> names;
+		for (int seat = 0; seat < req.get("players", 2).asInt(); ++seat)
+			names.push_back("Player " + std::to_string(seat + 1));
+		SavedGame world;
+		_game->getSavedGame()->save(file, _game->getMod());
+		world.load(file, _game->getMod(), _game->getLanguage());
+		world.setCoopPlayers(names);
+		for (Base* base : *world.getBases())
+			for (Soldier* soldier : *base->getSoldiers())
+				soldier->setOwnerPlayerId(999);
+		if (req.get("start", false).asBool())
+			world.dealSharedStartingSoldiers();
+		world.save(file, _game->getMod());
+		SavedGame loaded;
+		loaded.load(file, _game->getMod(), _game->getLanguage());
+		resp["soldiers"] = Json::Value(Json::arrayValue);
+		for (Base* base : *loaded.getBases())
+			for (Soldier* soldier : *base->getSoldiers())
+			{
+				Json::Value row(Json::objectValue);
+				row["id"] = soldier->getId();
+				row["seat"] = soldier->getOwnerPlayerId();
+				resp["soldiers"].append(row);
+			}
+		resp["ok"] = true;
 		return true;
 	}
 	return false;

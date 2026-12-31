@@ -92,7 +92,7 @@ private:
 	/// The month-zero probe (month_zero_runs). executeAlienScreens17 tries it first.
 	bool executeHostAliens18(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	bool executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp);
-	/// Crew hooks (craft_seat_shares, craft_crew_raw), in TestServerCrew.cpp. executeOwnerScreens tries it first.
+	/// Crew hooks (craft_seat_shares, craft_crew_raw, soldier_split), in TestServerCrew.cpp. executeOwnerScreens tries it first.
 	bool executeCrews(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// PvP one-world probes (pvp_funds_shown, send_peer_message, pvp_bases_found). executeSides15 tries it first.
 	bool executePvpWorld16(const std::string& cmd, const Json::Value& req, Json::Value& resp);
