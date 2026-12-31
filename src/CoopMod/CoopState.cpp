@@ -58,11 +58,13 @@
 #include "../Mod/RuleSoldier.h"
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
+#include "CraftSeats.h"
 #include "BattleAuthority.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
 #include <algorithm>
+#include <map>
 #include <cstdint>
 #include <iterator>
 
@@ -2116,6 +2118,15 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	if (squads.empty())
 		return;
 	int merged = 0, full = 0;
+	// The places of the craft are dealt to the players in turn, the host first, and every player's own EQUIP CRAFT
+	// offers that share. Without shares (the option for an uneven crew) the squads fill what the host's crew leaves.
+	const int capacity = craft ? craft->getMaxUnitsClamped() : 0;
+	const std::vector<int> sharers = CraftSeats::sharers();
+	const bool shares = !connectionTCP::_unbalanced_craft_soldiers_limit;
+	const int hostShare = CraftSeats::share(capacity, sharers, 0, 0);
+	int hostUsed = craft ? craft->getSpaceUsed() : 0;
+	std::map<int, int> squadUsed; // per seat
+	const size_t hostRoster = base->getSoldiers()->size(); // the soldiers of the squads are added behind them
 	for (const auto& entry : squads)
 	{
 		Soldier* soldier = coopDeserializeGuestSoldier(game, entry.second);
@@ -2124,10 +2135,26 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		// The craft's free places, not Craft::getSpaceAvailable(): in a co-op battle that is the host's own share of
 		// the craft, which the host's crew fills by default. validateAddingSoldier() then applies the soldier's armor
 		// size and the craft's own limits, as the craft screen does.
-		const int room = craft ? craft->getMaxUnitsClamped() - craft->getSpaceUsed() : 0;
+		const int size = soldier->getArmor()->getTotalSize();
+		int room = craft ? capacity - craft->getSpaceUsed() : 0;
+		if (craft && shares)
+		{
+			const int left = CraftSeats::share(capacity, sharers, 0, entry.first) - squadUsed[entry.first];
+			// The host chose more than its share, before all players were there: its last soldiers make room.
+			for (size_t i = hostRoster; i-- > 0 && size <= left && room < size && hostUsed > hostShare;)
+			{
+				Soldier* last = base->getSoldiers()->at(i);
+				if (last->getCraft() != craft)
+					continue;
+				last->setCraft(nullptr);
+				hostUsed -= last->getArmor()->getTotalSize();
+				room = capacity - craft->getSpaceUsed();
+			}
+			room = std::min(room, left);
+		}
 		if (craft && craft->validateAddingSoldier(room, soldier) != CPE_None)
 		{
-			delete soldier; // no room left on the craft: the host's own crew boards first
+			delete soldier; // no room left for this player on the craft
 			++full;
 			continue;
 		}
@@ -2144,6 +2171,7 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		base->getSoldiers()->push_back(soldier);
 		if (craft)
 			soldier->setCraftAndMoveEquipment(craft, base, true); // a Custom Battle (monthsPassed -1)
+		squadUsed[entry.first] += size;
 		++merged;
 	}
 	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "

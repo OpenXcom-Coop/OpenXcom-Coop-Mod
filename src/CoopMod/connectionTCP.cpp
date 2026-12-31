@@ -39222,6 +39222,11 @@ void connectionTCP::updateCoopTask()
 	// The abort vote's pump, before the deferred-save / pause latches. Self-guarded.
 	abortVotePump(coopQuiescentNow);
 
+	// The landing questions that players still have to answer.
+	for (State* state : _game->getStates())
+		if (GeoscapeState* globe = dynamic_cast<GeoscapeState*>(state))
+			globe->updateLandingQuestions();
+
 	// The deferred battle save: consumed FIRST when both latches are ready at one
 	// quiescence (the pause modal would otherwise sit over the
 	// SaveGameState) - re-push the SAME SaveGameState with the stored

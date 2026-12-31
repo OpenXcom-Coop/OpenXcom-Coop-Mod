@@ -297,6 +297,8 @@ public:
 	bool isDestroyed() const;
 	/// Gets the amount of space available inside a craft.
 	int getSpaceAvailable() const;
+	/// Gets how many places are left for one player of a craft that the players share.
+	int getSpaceAvailableTo(int seat) const;
 	/// Gets the amount of space used inside a craft.
 	int getSpaceUsed() const;
 	/// Gets soldier space used by one co-op owner seat.

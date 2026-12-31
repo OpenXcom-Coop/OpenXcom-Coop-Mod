@@ -18,6 +18,7 @@
  */
 #include "CraftErrorState.h"
 #include "ConfirmLandingState.h"
+#include "GeoscapeState.h"
 #include <sstream>
 #include "../Engine/Game.h"
 #include "../Engine/LocalizedText.h"
@@ -165,19 +166,33 @@ void ConfirmLandingState::init()
 }
 
 /**
- * Playtest: a brokered landing dialog is shown on every seat. Once ANY seat answers,
- * the host resolves it and marks/broadcasts the resolution; the remaining copies
- * close themselves here so no stale "assault?" dialog lingers on the losing seats.
+ * A brokered question can be open on several machines. Once it is decided, the windows of the players who have not
+ * answered yet close here.
  */
 void ConfirmLandingState::think()
 {
 	State::think();
-	if (_sharedBroker && _craft
-		&& _game->getCoopMod()->consumeLandingResolved(_craft->getId())
-		&& !_game->getStates().empty() && _game->getStates().back() == this)
+	if (_closed && !_game->getStates().empty() && _game->getStates().back() == this)
 	{
 		_game->popState();
 	}
+}
+
+/**
+ * Reports the answer to a brokered question. This copy only asks: the host owns the world and does the rest.
+ */
+void ConfirmLandingState::answerBrokered(bool yes, bool patrol)
+{
+	for (State* state : _game->getStates())
+		if (GeoscapeState* globe = dynamic_cast<GeoscapeState*>(state))
+			globe->landingAnswered(_question);
+	// Close this copy first: on a Separate host the answer to its own craft's prompt
+	// starts the battle at once, and the briefing it pushes must stay on top.
+	_game->popState();
+	if (_game->getCoopMod()->isSharedCampaign())
+		SharedEcon::submitLandReply(_game, _craft, yes, patrol);
+	else
+		SeparateEcon::submitLandReply(_game, _craft, yes, patrol);
 }
 
 /**
@@ -276,13 +291,7 @@ void ConfirmLandingState::btnYesClick(Action *)
 	// touch the shared world. Report the answer; the host does the rest.
 	if (_sharedBroker)
 	{
-		// Close this copy first: on a Separate host the answer to its own craft's prompt
-		// starts the battle at once, and the briefing it pushes must stay on top.
-		_game->popState();
-		if (_game->getCoopMod()->isSharedCampaign())
-			SharedEcon::submitLandReply(_game, _craft, true, false);
-		else
-			SeparateEcon::submitLandReply(_game, _craft, true, false);
+		answerBrokered(true, false);
 		// coop: the X-COM player of a campaign where the host plays the aliens waits for the host's battle in the
 		// "Waiting for" box; the battle's start or the host's refusal closes it.
 		if (CoopSide::xcomReplicaOnOneWorld(_game->getSavedGame()))
@@ -556,11 +565,7 @@ void ConfirmLandingState::btnNoClick(Action *)
 	// still means "patrol here" rather than "return to base"; the host applies it.
 	if (_sharedBroker)
 	{
-		if (_game->getCoopMod()->isSharedCampaign())
-			SharedEcon::submitLandReply(_game, _craft, false, _game->isCtrlPressed());
-		else
-			SeparateEcon::submitLandReply(_game, _craft, false, _game->isCtrlPressed());
-		_game->popState();
+		answerBrokered(false, _game->isCtrlPressed());
 		return;
 	}
 

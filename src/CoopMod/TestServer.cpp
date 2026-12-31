@@ -2060,6 +2060,7 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		else
 		{
 			resp["pending"] = gs->hasSharedLandingPending();
+			resp["questions"] = gs->landingQuestions();
 			resp["ok"] = true;
 		}
 	}
@@ -9088,6 +9089,10 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeCursorColours(cmd, req, resp))
 		return true;
+	if (executeClockRule(cmd, req, resp))
+		return true;
+	if (executeVoteRule(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeSeats(cmd, req, resp))
@@ -13982,6 +13987,63 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	return true;
 }
 
+/// coop: what the answers of several players add up to (vote_rule), without a vote.
+/// rows: [{rule: "firstYes" | "allYes" | "majority", answers: [-1 none, 0 NO, 1 YES, one per player]}]
+bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "vote_rule")
+		return false;
+	Json::Value results(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		const std::string name = row.get("rule", "").asString();
+		const CoopVoteRule::Rule rule = name == "firstYes" ? CoopVoteRule::Rule::FirstYes
+			: name == "allYes" ? CoopVoteRule::Rule::AllYes : CoopVoteRule::Rule::Majority;
+		CoopVoteRule::Ballot ballot;
+		for (const Json::Value& answer : row["answers"])
+			ballot.voters.push_back(CoopVoteRule::Voter{ static_cast<int>(ballot.voters.size()), answer.asInt() });
+		const CoopVoteRule::Result result = ballot.result(rule);
+		results.append(result == CoopVoteRule::Result::Yes ? "yes" : result == CoopVoteRule::Result::No ? "no" : "open");
+	}
+	resp["results"] = results;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  clock_rule_players  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
+ *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
+ *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
+ *              now). Returns steps, one number per row.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "clock_rule_players")
+		return false;
+	Json::Value steps(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		std::vector<CoopClockRule::Player> players;
+		for (const Json::Value& p : row["players"])
+		{
+			CoopClockRule::Player player;
+			player.speed = p.get("speed", -1).asInt();
+			player.screen = p.get("screen", -1).asInt();
+			player.away = p.get("away", false).asBool();
+			player.hold = p.get("hold", false).asBool();
+			player.dogfightStops = p.get("dogfightStops", false).asBool();
+			player.ageMs = p.get("ageMs", 0).asUInt();
+			players.push_back(player);
+		}
+		steps.append(CoopClockRule::step(row.get("host", 0).asInt(), players));
+	}
+	resp["steps"] = steps;
+	resp["ok"] = true;
+	return true;
+}
+
 /**
  * Geoscape cursor hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  geo_cursors  read-only: the cursor snapshots this machine sent, received and dropped; the last one sent; per partner
@@ -14989,7 +15051,8 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
  */
 bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
-	(void)req;
+	if (executeCrews(cmd, req, resp))
+		return true;
 	if (cmd != "screen_base" && cmd != "top_list")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();

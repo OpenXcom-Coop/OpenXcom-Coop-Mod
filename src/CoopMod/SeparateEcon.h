@@ -312,7 +312,7 @@ void applyEquipmentTemplate(Game* game, Json::Value& payload, Base* base, int se
 /// global templates for that player's @a difficulty, as Mod::newSave gives
 /// a new world's own slots.
 void setStartingTemplates(Game* game, const std::string& playerName, int difficulty);
-void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
+void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number, const std::vector<int>& answered);
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);
 void requestCydonia(Game* game, Craft* craft);

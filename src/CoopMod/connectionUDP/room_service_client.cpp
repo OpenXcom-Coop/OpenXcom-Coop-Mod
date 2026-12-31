@@ -32,6 +32,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -166,10 +168,12 @@ bool allowed(const CommonConfig& cfg, std::string* error)
 	return fail(error, trouble);
 }
 
-DirectLink::Config linkConfig(const CommonConfig& cfg, uint16_t localPort)
+/// A host gives its port, which all its players use. A joiner gives 0.
+DirectLink::Config linkConfig(const CommonConfig& cfg, uint16_t hostPort)
 {
 	DirectLink::Config c;
-	c.localPort = localPort;
+	c.localPort = hostPort;
+	c.sharesPort = hostPort != 0;
 	if (underTest())
 		c.bindAddress = "127.0.0.1";
 	const std::string host = hostOf(cfg.stunServer);
@@ -402,14 +406,15 @@ Json::Value withToken(const char* name, const std::string& token)
 	return v;
 }
 
-std::string refusalText(const std::string& refusal)
+/// What the player reads for a call that the service refused.
+std::string errorText(const std::string& refusal)
 {
 	if (refusal == "wrong_password")
 		return "wrong room password";
 	if (refusal == "incompatible_version" || refusal == "incompatible_mods")
 		return "incompatible mods";
 	if (refusal == "room_full")
-		return "room full";
+		return GAME_FULL;
 	if (refusal == "room_not_found" || refusal == "join_not_found")
 		return "room not found";
 	if (refusal == "too_many_tries")
@@ -652,6 +657,8 @@ uint16_t choosePort(uint16_t wanted)
 {
 	if (wanted != 0)
 	{
+		if (DirectLink::isShared(wanted)) // by the players who are here
+			return wanted;
 		const uint64_t deadline = nowMs() + PORT_MS;
 		while (!isPortFree(wanted))
 		{
@@ -674,32 +681,75 @@ uint16_t choosePort(uint16_t wanted)
 struct Joiner
 {
 	std::string joinId, name;
+	Json::Value call; // the host's token and the join, for every call about this joiner
 	Session session;
 	std::shared_ptr<DirectLink> link;
 	Greeting greeting;
 	RelayPath relay;
 	std::string ticket;
+	const char* turnAway = nullptr; // the call that ends the join, in place of an answer
 	uint64_t since = 0, nextAnswer = 0;
 	CallPtr answer;
 	bool answered = false;
 };
 
-std::unique_ptr<Joiner> receiveJoiner(const RendezvousClient::CreateRoomConfig& cfg, const Json::Value& join, const KeyPair& keys,
-	const std::string& roomId, uint16_t port, uint64_t now)
+bool prepare(Joiner& joiner, const RendezvousClient::CreateRoomConfig& cfg, const Json::Value& join, const KeyPair& keys,
+	const std::string& roomId, uint16_t port)
 {
-	std::unique_ptr<Joiner> joiner(new Joiner());
-	joiner->joinId = text(join, "joinId");
-	joiner->name = text(join, "player");
-	joiner->ticket = text(join, "relay");
-	joiner->since = now;
-	if (!joiner->session.derive(keys, text(join, "joinerKey"), true, roomId, joiner->joinId, cfg.password))
-		return nullptr;
-	joiner->greeting = Greeting(joiner->session, true);
-	joiner->link = DirectLink::create(linkConfig(cfg, port));
+	joiner.ticket = text(join, "relay");
+	if (!joiner.session.derive(keys, text(join, "joinerKey"), true, roomId, joiner.joinId, cfg.password))
+		return false;
+	joiner.greeting = Greeting(joiner.session, true);
+	joiner.link = DirectLink::create(linkConfig(cfg, port));
 	// The other order would make this side the one that decides between the paths.
-	if (!joiner->link || !joiner->link->setRemote(text(join, "offer")) || !joiner->link->gather())
-		return nullptr;
-	return joiner;
+	return joiner.link && joiner.link->setRemote(text(join, "offer")) && joiner.link->gather();
+}
+
+enum class JoinStep { GOES_ON, IS_HERE, IS_GONE };
+
+/// Call it every few milliseconds. With IS_HERE, `path` is the one to play over.
+JoinStep step(const CommonConfig& cfg, Joiner& joiner, uint64_t now, std::shared_ptr<PacketLink>& path)
+{
+	if (joiner.answer && joiner.answer->done.load())
+	{
+		const CallPtr answer = joiner.answer;
+		joiner.answer.reset();
+		joiner.nextAnswer = now + 500;
+		if (joiner.turnAway && answer->refusal() == "not_found") // a service that does not know this call
+			joiner.turnAway = "rooms/drop";
+		else if (answer->status == 404 || (joiner.turnAway && answer->status == 200))
+			return JoinStep::IS_GONE;
+		else if (answer->status == 200)
+		{
+			joiner.answered = true;
+			joiner.relay.start(joiner.ticket, joiner.session, true, now, directMs(answer->tookMs));
+		}
+	}
+	else if (!joiner.answered && !joiner.answer && now >= joiner.nextAnswer)
+	{
+		if (joiner.turnAway)
+			joiner.answer = start(cfg, joiner.turnAway, joiner.call);
+		else if (joiner.link->gathered() || now - joiner.since > GATHER_MS)
+		{
+			Json::Value answer = joiner.call;
+			answer["answer"] = joiner.link->description();
+			joiner.answer = start(cfg, "rooms/answer", answer);
+		}
+	}
+	if (!joiner.turnAway)
+	{
+		if (joiner.link->connected() && joiner.greeting.step(*joiner.link))
+			path = joiner.link;
+		else if (joiner.relay.step(cfg, now))
+			path = joiner.relay.link();
+		if (path)
+			return JoinStep::IS_HERE;
+	}
+	if (now - joiner.since <= JOINER_MS)
+		return JoinStep::GOES_ON;
+	say(cfg, "the player did not arrive");
+	callLater(cfg, {{"rooms/drop", joiner.call}});
+	return JoinStep::IS_GONE;
 }
 
 }
@@ -737,7 +787,7 @@ bool listRooms(const RendezvousClient::ListConfig& cfg, std::vector<RendezvousCl
 	if (!call)
 		return false;
 	if (call->status != 200 || !call->body["rooms"].isArray())
-		return fail(error, refusalText(call->refusal()));
+		return fail(error, errorText(call->refusal()));
 
 	std::map<std::string, std::string> salts;
 	for (const Json::Value& r : call->body["rooms"])
@@ -784,7 +834,11 @@ void holdArrivedPlayerForTest(uint32_t ms)
 	g_holdArrivedPlayerMsForTest.store(ms);
 }
 
-bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
+namespace
+{
+
+/// Opens the room and brings the joiners in. With `only`, the first player who is here ends that and closes the room.
+bool host(const KeepRoomConfig& cfg, RendezvousClient::Result* only, std::string* error)
 {
 	if (!allowed(cfg, error))
 		return false;
@@ -805,6 +859,8 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 	room["version"] = cfg.gameVersion;
 	room["modHash"] = cfg.modHash;
 	room["hostKey"] = base64(keys.publicKey.data(), keys.publicKey.size());
+	if (cfg.running)
+		room["running"] = true;
 	if (!cfg.password.empty())
 	{
 		unsigned char salt[crypto_pwhash_SALTBYTES];
@@ -815,17 +871,22 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 			return fail(error, "the password could not be prepared, there is too little memory");
 	}
 
+	// Of a room that ends with its first player, the service only has to know the joiners.
+	const auto players = [&cfg, only]() { return only ? 0 : 1 + cfg.guests->count(); };
+	const auto gameGoesOn = [&cfg, &players]() { return (cfg.gameGoesOn && cfg.gameGoesOn()) || players() > 1; };
 	// The room is made again when the service lost it, because this machine was offline for too long.
-	const auto gameGoesOn = [&cfg]() { return cfg.gameGoesOn && cfg.gameGoesOn(); };
 	for (bool first = !cfg.gameGoesOn;; first = false)
 	{
+		uint32_t told = players(); // the last number that the service got
+		if (!only)
+			room["players"] = told;
 		room["attempt"] = randomName();
 		std::string why;
 		// The host of a running game is told soon as well: the caller tries again.
 		const bool soon = first || gameGoesOn();
 		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (soon ? CREATE_MS : hostOfflineMs()), &why);
 		if (created && created->status != 200)
-			why = refusalText(created->refusal());
+			why = errorText(created->refusal());
 		if (!created || created->status != 200)
 			return fail(error, soon || created || cancelled(cfg) ? why : ROOM_LOST + why);
 		const std::string roomId = text(created->body, "roomId");
@@ -838,9 +899,13 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 		Json::Value waiting = token;
 		waiting["wait"] = true;
 		CallPtr poll;
-		std::unique_ptr<Joiner> joiner;
-		uint64_t reached = nowMs(), nextPoll = 0;
-		for (bool roomIsGone = false; !roomIsGone || joiner;)
+		std::list<Joiner> joiners;
+		// The players who are here and whom the service does not count yet. One call after another, because each brings
+		// the number of players.
+		std::deque<Json::Value> arrivals;
+		CallPtr arrival;
+		uint64_t reached = nowMs(), nextPoll = 0, nextArrival = 0;
+		for (bool roomIsGone = false; !roomIsGone || !joiners.empty();)
 		{
 			if (cancelled(cfg))
 			{
@@ -849,9 +914,31 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 			}
 			const uint64_t now = nowMs();
 
+			if (arrival && arrival->done.load())
+			{
+				if (arrival->status != 0)
+					arrivals.pop_front();
+				arrival.reset();
+				nextArrival = now + (arrivals.empty() ? 0 : 100);
+			}
+			if (!arrival && !arrivals.empty() && now >= nextArrival)
+			{
+				arrivals.front()["players"] = told = players();
+				arrival = start(cfg, "rooms/arrived", arrivals.front());
+			}
+
 			// The service repeats an offer until it has the answer, so the next question waits for that.
-			if (!poll && !roomIsGone && now >= nextPoll && (!joiner || joiner->answered))
+			const bool allAnswered = std::all_of(joiners.begin(), joiners.end(), [](const Joiner& j) { return j.answered; });
+			// It ends a call that waits there when it gets a new one.
+			if (poll && arrivals.empty() && players() != told)
+				poll.reset();
+			if (!poll && !roomIsGone && now >= nextPoll && allAnswered)
+			{
+				told = players();
+				if (!only)
+					waiting["players"] = told;
 				poll = start(cfg, "rooms/poll", waiting, HELD_ANSWER_MS);
+			}
 			if (poll && poll->done.load())
 			{
 				if (poll->status == 200)
@@ -861,20 +948,28 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 						cfg.onServerLost("");
 					nextPoll = now + number(poll->body, "pollMs", 1000);
 					const Json::Value& joins = poll->body["joins"];
-					if (joins.isArray() && !joins.empty())
+					for (Json::ArrayIndex i = 0; joins.isArray() && i < joins.size(); ++i)
 					{
-						// There is one place, so an earlier joiner has left it.
-						joiner.reset(); // first, it has the port
-						const std::string joinId = text(joins[0], "joinId");
+						joiners.emplace_back();
+						Joiner& joiner = joiners.back();
+						joiner.joinId = text(joins[i], "joinId");
+						joiner.name = text(joins[i], "player");
+						joiner.since = now;
+						joiner.call = token;
+						joiner.call["joinId"] = joiner.joinId;
+						const std::string refusal = cfg.refusal ? cfg.refusal(joiner.name) : std::string();
+						if (!refusal.empty())
+						{
+							say(cfg, "a player is turned away: " + refusal);
+							joiner.call["reason"] = refusal;
+							joiner.turnAway = "rooms/refuse";
+							continue;
+						}
 						say(cfg, "a player joins");
-						joiner = receiveJoiner(cfg, joins[0], keys, roomId, port, now);
-						if (!joiner)
+						if (!prepare(joiner, cfg, joins[i], keys, roomId, port))
 						{
 							say(cfg, "the player's offer cannot be used");
-							Json::Value drop = token;
-							drop["joinId"] = joinId;
-							callLater(cfg, {{"rooms/drop", drop}});
-							nextPoll = now + 1000;
+							joiner.turnAway = "rooms/drop";
 						}
 					}
 				}
@@ -884,9 +979,9 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				{
 					nextPoll = now + (poll->status == 429 ? 5000 : 1000);
 					say(cfg, "rooms/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
-					if (now - reached > hostOfflineMs() && !joiner)
+					if (now - reached > hostOfflineMs() && joiners.empty())
 					{
-						const std::string lost = ROOM_LOST + (poll->status ? refusalText(poll->refusal()) : poll->trouble);
+						const std::string lost = ROOM_LOST + (poll->status ? errorText(poll->refusal()) : poll->trouble);
 						if (!gameGoesOn())
 							return fail(error, lost);
 						if (cfg.onServerLost)
@@ -896,56 +991,84 @@ bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, Rendezvous
 				poll.reset();
 			}
 
-			if (joiner)
+			for (auto it = joiners.begin(); it != joiners.end();)
 			{
-				Json::Value of = token;
-				of["joinId"] = joiner->joinId;
-				if (!joiner->answered && joiner->answer && joiner->answer->done.load())
-				{
-					joiner->answered = joiner->answer->status == 200;
-					const bool gone = joiner->answer->status == 404;
-					if (joiner->answered)
-						joiner->relay.start(joiner->ticket, joiner->session, true, now, directMs(joiner->answer->tookMs));
-					joiner->answer.reset();
-					joiner->nextAnswer = now + 500;
-					if (gone)
-						joiner.reset();
-				}
-				else if (!joiner->answered && !joiner->answer && now >= joiner->nextAnswer && (joiner->link->gathered() || now - joiner->since > GATHER_MS))
-				{
-					of["answer"] = joiner->link->description();
-					joiner->answer = start(cfg, "rooms/answer", of);
-				}
 				std::shared_ptr<PacketLink> path;
-				if (joiner && joiner->link->connected() && joiner->greeting.step(*joiner->link))
-					path = joiner->link;
-				else if (joiner && joiner->relay.step(cfg, now))
-					path = joiner->relay.link();
-				if (path)
+				const JoinStep how = step(cfg, *it, now, path);
+				if (how == JoinStep::GOES_ON)
 				{
-					say(cfg, "the player is here after " + std::to_string(now - joiner->since) + " ms (" + path->describe() + ")");
-					fillResult(out, roomId, joiner->name, true, port, joiner->session, path);
-					out.hostToken = token["hostToken"].asString();
-					// Nobody else can join now. A room without a poll would be gone in half a minute anyway.
-					// The relay itself counts the players that use it.
-					if (path == joiner->link)
-						callLater(cfg, {{"rooms/connected", of}, {"rooms/close", token}});
-					else
-						callLater(cfg, {{"rooms/close", token}});
+					++it;
+					continue;
+				}
+				if (how == JoinStep::IS_HERE)
+				{
+					say(cfg, "the player is here after " + std::to_string(now - it->since) + " ms (" + path->describe() + ")");
+					RendezvousClient::Result player;
+					fillResult(player, roomId, it->name, true, port, it->session, path);
+					player.hostToken = token["hostToken"].asString();
+					if (only)
+					{
+						*only = player;
+						// Nobody else can join now. A room without a poll would be gone in half a minute anyway.
+						// The relay itself counts the players that use it.
+						if (path == it->link)
+							callLater(cfg, {{"rooms/connected", it->call}, {"rooms/close", token}});
+						else
+							callLater(cfg, {{"rooms/close", token}});
+						holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
+						return true;
+					}
+					cfg.guests->add(path);
+					arrivals.push_back(it->call);
+					arrivals.back()["direct"] = path == it->link;
 					holdForTest(cfg, g_holdArrivedPlayerMsForTest, "the arrived player");
-					return true;
+					cfg.onArrived(player);
 				}
-				if (joiner && now - joiner->since > JOINER_MS)
-				{
-					say(cfg, "the player did not arrive");
-					callLater(cfg, {{"rooms/drop", of}});
-					joiner.reset();
-				}
+				it = joiners.erase(it);
 			}
-			pauseMs(joiner ? 2 : 20);
+			pauseMs(joiners.empty() ? 20 : 2);
 		}
 		say(cfg, "the service no longer has the room");
 	}
+}
+
+}
+
+bool createRoomAndWait(const RendezvousClient::CreateRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
+{
+	KeepRoomConfig own;
+	static_cast<RendezvousClient::CreateRoomConfig&>(own) = cfg;
+	return host(own, &out, error);
+}
+
+bool keepRoom(const KeepRoomConfig& cfg, std::string* error)
+{
+	return host(cfg, nullptr, error);
+}
+
+void Guests::add(const std::shared_ptr<PacketLink>& link)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	_links.push_back(link);
+}
+
+uint32_t Guests::count() const
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	_links.erase(std::remove_if(_links.begin(), _links.end(), [](const std::weak_ptr<PacketLink>& link) { return link.expired(); }),
+		_links.end());
+	return static_cast<uint32_t>(_links.size());
+}
+
+std::string refusalText(const std::string& reason)
+{
+	if (reason == NAME_IN_USE)
+		return "That player name is already in use.";
+	if (reason == NOT_IN_CAMPAIGN)
+		return "You are not a player in this campaign.";
+	if (reason == HAS_STARTED)
+		return "The battle has already started.";
+	return "the host refused: " + reason; // of a newer version
 }
 
 bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClient::Result& out, std::string* error)
@@ -983,7 +1106,7 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 			break;
 		// A room that is not listed tells its salt here.
 		if (joined->refusal() != "wrong_password" || cfg.password.empty() || !salt.empty() || text(joined->body, "salt").empty())
-			return fail(error, refusalText(joined->refusal()));
+			return fail(error, errorText(joined->refusal()));
 		salt = text(joined->body, "salt");
 	}
 
@@ -1015,7 +1138,7 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 		return leave(why);
 	// 409: an earlier try arrived and only its answer got lost.
 	if (offered->status != 200 && offered->status != 409)
-		return leave(refusalText(offered->refusal()));
+		return leave(errorText(offered->refusal()));
 
 	Json::Value waiting = token;
 	waiting["wait"] = true;
@@ -1047,8 +1170,10 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 					answered = true;
 					relay.start(text(joined->body, "relay"), session, false, now, waitMs);
 				}
+				else if (poll->status == 409 && poll->refusal() == "refused")
+					return fail(error, refusalText(text(poll->body, "reason"))); // the place is free already
 				else if (poll->status == 404)
-					return leave(refusalText(poll->refusal()));
+					return leave(errorText(poll->refusal()));
 				else if (poll->status != 200)
 				{
 					say(cfg, "joins/poll failed: " + (poll->status ? poll->refusal() : poll->trouble));
@@ -1090,7 +1215,7 @@ bool closeRoom(const RendezvousClient::RoomControlConfig& cfg, std::string* erro
 	}
 	// 404: it is closed already, which the host's side does itself once the players are connected.
 	return call->status == 200 || call->status == 404
-		|| fail(error, call->status ? refusalText(call->refusal()) : call->trouble);
+		|| fail(error, call->status ? errorText(call->refusal()) : call->trouble);
 }
 
 }
