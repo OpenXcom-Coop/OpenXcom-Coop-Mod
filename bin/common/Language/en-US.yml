@@ -108,8 +108,12 @@ en-US:
   STR_COOP_MISSION_OWNER: "Owner: {0}"
   STR_COOP_SHARED: "Shared"
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
+  # coop: a craft cannot be transferred with another player's soldier aboard. {0} = the owners' names.
+  STR_COOP_CRAFT_OTHERS_ABOARD: "Soldiers of {0} are aboard this craft. It can only be transferred without them."
   STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
+  # coop: the answer to an order for a base when the free places are kept for players who have none.
+  STR_COOP_BASE_PLACE_KEPT: "One place is kept free for each player without a base."
   # coop: why the host refused an order (SharedEcon::showFail)
   STR_NOT_ENOUGH_ITEMS_TO_SELL: "There are not enough of these items left to sell."
   STR_NOT_ENOUGH_ITEMS_TO_TRANSFER: "There are not enough of these items left to transfer."
@@ -334,6 +338,10 @@ en-US:
   STR_COOP_SYNCED_OPTION: "[Synced] {0}"
   # coop: the presence line on a SHARED Sell / Transfer / Alien Containment screen.
   STR_COOP_ALSO_ON_SCREEN: "Also on this screen: {0}"
+  # coop: the sale after a battle in a Separate campaign: each player's share ({0}, instead of the funds) and the line
+  # over the buttons that names the other players who had a unit in the battle.
+  STR_COOP_EACH_PLAYER_GETS: "EACH PLAYER GETS: {ALT}{0}"
+  STR_COOP_SPLIT_WITH: "Split with: {0}"
   # coop: a PvP campaign's alien player, when its missiles destroy an X-COM base ({0} = the base's name).
   STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE: "Alien missiles have destroyed the X-COM base {0}"
   # coop: a PvP battle's briefing for the player who plays the aliens.

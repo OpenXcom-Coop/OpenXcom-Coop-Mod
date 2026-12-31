@@ -172,6 +172,7 @@ set(coopmod_src
   CoopMod/CoopSharedStart.cpp
   CoopMod/CoopSiteWatchState.cpp
   CoopMod/CoopPlayerColours.cpp
+  CoopMod/CoopBattleSale.cpp
   CoopMod/CoopNames.cpp
   CoopMod/CoopPlayerText.cpp
   CoopMod/CoopTextArea.cpp

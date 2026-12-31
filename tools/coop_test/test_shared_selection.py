@@ -20,7 +20,7 @@ Fixtures:
          with OPTS = {storageLimitsEnforced, canSellLiveAliens, oxceAutoSell} on BOTH user dirs (oxceAutoSell:
          getAutosell reads false while the local option is off) and set_autosell {T, on: true} on both (client first)
          before the battle; pre-cell adds screen_rows {autosell: [T]} true on both after the client's adoption.
-  Probes / test commands: sel_state ({localSeat, keys: {key: {rows, editors, eseqs, rev, viewers}}}, key
+  Probes / test commands: sel_state ({localSeat, keys: {key: {rows, editors, edits, rev, viewers}}}, key
   "<screen>|<variant>|<baseIdx>|<extra>": `sell|n|0|` normal, `sell|d|0|` page 3, `sell|f|0|` forced), set_autosell
   {item, on} (a TEST-ONLY world write), screen_rows / screen_set_amount (the top Sell screen; columns name,
   remaining, amount, value), shared_update_defer {on} (a "hold": that machine's per-frame SharedEcon drain waits;

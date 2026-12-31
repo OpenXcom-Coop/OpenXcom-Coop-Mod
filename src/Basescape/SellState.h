@@ -81,6 +81,8 @@ private:
 	bool isHidden(int sel) const;
 	/// Gets the row of the current selection.
 	TransferRow &getRow() { return _items[_rows[_sel]]; }
+	/// Shows what the selected goods bring.
+	void showSaleTotal();
 public:
 	Base *harnessBase() const { return _base; } // coop: the base this screen works on, read by a test
 	/// Creates the Sell state.

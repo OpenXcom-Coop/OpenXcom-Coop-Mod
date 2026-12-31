@@ -254,6 +254,8 @@ std::string clientNameFromKey(const std::string& key)
 
 bool sidecarPresent(const std::string& folder, long long saveID)
 {
+	if (folder.empty()) // runSelfTest() works without a disk
+		return false;
 	const std::string prefix = "host_" + std::to_string(saveID) + "_";
 	for (const auto& item : CrossPlatform::getFolderContents(folder, "data"))
 	{
