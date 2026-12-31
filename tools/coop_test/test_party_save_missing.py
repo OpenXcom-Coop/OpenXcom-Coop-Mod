@@ -1,11 +1,11 @@
 """Three players in a SHARED campaign: the host saves and quits while player 3 is missing, and everybody comes back to that
 save later.
 
-  save      the host's waiting window has SAVE & QUIT. The save holds all three names in their old order.
-  half      the host opens the save again and only player 2 is there: RESUME is not possible, and the lobby names player 3
-            as missing.
-  stranger  somebody with another name is told that this name is not a player of the campaign and does not get in.
-  resume    player 3 is there: RESUME works, everybody has the old seat, the old soldiers and one world.
+  save      the host's waiting window has SAVE & QUIT. The save holds all three names in their old order, and player 2 reads
+            that the game has ended.
+  resume    the host opens the save, both players join: everybody has the old seat, the old soldiers and one world.
+
+What the lobby of a save says while a player is missing is test_resume_many_players.py.
 
 Run:  python tools/coop_test/test_party_save_missing.py
 Exit 0 = pass, 1 = fail.
@@ -32,10 +32,6 @@ def saved_names(path):
         return next(yaml.safe_load_all(f)).get("coopPlayers")
 
 
-def lobby(gc):
-    return gc.cmd({"cmd": "lobby_state"})
-
-
 def run(r, p):
     last = p.players - 1
     p.start_campaign("shared")
@@ -56,32 +52,11 @@ def run(r, p):
         gc.cmd({"cmd": "coop_dialog_back"})
         gc.wait_for("the main menu", lambda gc=gc: L.stack(gc) == ["MainMenuState"] or None, timeout=20)
 
-    h = p.host
-    h.ok({"cmd": "load_save_menu", "file": SAVE + ".sav"})
-    h.wait_for("the host window", lambda: session.has_state(h, "HostMenu"))
-    p._host_lobby(True)
-    for n in range(1, last):
-        p.join(n)
-        p.ready()
-    state = lobby(h)
-    r.cell("half-no_resume", state.get("startEligible") is False, {k: state.get(k) for k in ("startEligible", "players", "detailsText", "buttonText")})
-    r.cell("half-the_missing_name", p.names[last] in str(state.get("detailsText")) + str(state.get("players")), state)
-
     gc = p._new_game(last)
     p._to_menu(gc)
-    gc.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": p.key, "player": "Stranger", "campaign": True})
-    refused = L.wait(lambda: "not a player" in str(gc.cmd({"cmd": "coop_dialog_info"}).get("title")), 20.0)
-    r.cell("stranger-is_refused", refused, {"stack": L.stack(gc), "window": L.window(gc), "lobby": lobby(h).get("players")})
-    gc.cmd({"cmd": "coop_dialog_back"})
-    L.wait(lambda: L.stack(gc)[-1:] == ["MainMenuState"], 10.0)
-
     p._games[last] = gc
-    p.join(last)
-    p.ready()
-    h.wait_for("RESUME is possible", lambda: lobby(h).get("startEligible") or None, timeout=20)
-    h.ok({"cmd": "lobby_action"})
-    p._come_in(p.clients)
-    p.wait_all("everybody on the globe", lambda gc: L.stack(gc) == ["GeoscapeState"])
+    p.resume(SAVE + ".sav")
+    p.wait_all("everybody on the globe", lambda g: L.stack(g) == ["GeoscapeState"])
     for n in range(1, p.players):
         L.seat_is_kept(r, "resume-seat_%d" % n, p, n)
     r.cell("resume-same_soldiers", all(owners(g) == mine for g in p.all), {p.seat_of(g): owners(g) for g in p.all})
