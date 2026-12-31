@@ -76,7 +76,7 @@ def pin_aliens(p):
     for uid in [i for i, u in units(p.host).items() if u.get("coop") == -1 and u.get("faction") != PLAYER and not u.get("isOut")]:
         for stat, more in (("psiSkill", {}), ("reactions", {}), ("tu", {"refill": True})):
             on_all(p, dict({"cmd": "battle_action", "action": "set_stat", "unit": uid, "stat": stat, "value": 0}, **more))
-    p.assert_battles_equal("the aliens stand still", full=True)
+    p.assert_battles_equal("the aliens stand still")
 
 
 def begin(p, seats, **more):

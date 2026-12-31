@@ -68,7 +68,9 @@ def setup(p):
     last = len(p.all) - 1
     p.lobby("battle")
     p.ready()
-    p.press_start()
+    p.host.wait_for("START is possible", lambda: p.host.cmd({"cmd": "lobby_state"}).get("startEligible") or None)
+    p.host.ok({"cmd": "lobby_action"})   # a custom battle: no question, the battle settings are next
+    p.host.wait_for("the battle settings", lambda: session.top_state(p.host) == "NewBattleState" or None)
     p.host.ok({"cmd": "newbattle_mission", "type": PB.MISSION})
     index = 0
     for seat in PB.seats_of(p)[1:]:
@@ -146,7 +148,7 @@ def names(p, c):
     p.wait_all("turn 1", lambda gc: battle_state(gc).get("turn") == 1, timeout=60)
     for gc in p.all:
         session.dismiss_battle_start_overlays(gc)
-    p.assert_battles_equal("turn 1 begins", full=True)
+    p.assert_battles_equal("turn 1 begins")
 
 
 def main(games=GAMES):

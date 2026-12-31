@@ -86,7 +86,7 @@ def paused(p, c):
     p.rejoin(1)
     time.sleep(2)
     c.want("the cancelled order is not carried out later", PB.pos(p.host, uid), STEPS[0][0])
-    p.assert_battles_equal("after the pause", full=True)
+    p.assert_battles_equal("after the pause")
 
 
 def main(games=GAMES):

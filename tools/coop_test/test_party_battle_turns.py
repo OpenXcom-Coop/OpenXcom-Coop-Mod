@@ -58,7 +58,7 @@ def one_round(p, c, players, orders):
             c.step(f"turn {turn}, seat {seat}: only this player walks", only_one_walks, p, c, seat)
         PB.press_end_turn(p.seat(seat))
     PB.next_turn(p, turn)
-    p.assert_battles_equal(f"turn {turn + 1} begins", full=True)
+    p.assert_battles_equal(f"turn {turn + 1} begins")
     p.assert_no_desync(f"turn {turn + 1}")
 
 

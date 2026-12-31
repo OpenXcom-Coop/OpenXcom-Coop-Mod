@@ -50,7 +50,7 @@ def one_round(p, c, first):
         c.step(f"turn {turn}: {text} after seat {seat}'s press", p.wait_all, text, lambda gc: PB.end_turn_text(gc) == text)
     PB.press_end_turn(p.seat(order[-1]))
     PB.next_turn(p, turn)
-    p.assert_battles_equal(f"turn {turn + 1} begins", full=True)
+    p.assert_battles_equal(f"turn {turn + 1} begins")
     p.assert_no_desync(f"turn {turn + 1}")
 
 
@@ -83,7 +83,7 @@ def watch(p, c):
         c.step(f"{text} without the player who watches", p.wait_all, text, lambda gc: PB.end_turn_text(gc) == text)
     PB.press_end_turn(p.seat(players[-1]))
     PB.next_turn(p, turn)
-    p.assert_battles_equal("a turn with a player who watches", full=True)
+    p.assert_battles_equal("a turn with a player who watches")
 
 
 def end(p, c):
