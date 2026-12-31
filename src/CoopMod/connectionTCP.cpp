@@ -146,6 +146,7 @@
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
 #include "CoopReport.h"
+#include "CoopBattleSale.h" // coop: who shares the sale after a Separate battle
 #include "FeedbackState.h" // the report form stays on top when a dialog under it closes
 #include "BattleWire.h"
 #include "BattlePump.h"
@@ -21115,7 +21116,7 @@ bool connectionTCP::coopDebriefClientFill(DebriefingState* db)
 	// both would open a base screen with no base. _base is left
 	// uninitialized by the ctor (only prepareDebriefing() sets it), so it is
 	// nulled here to make "a display-only client has no base" hold.
-	db->_showSellButton = false;
+	db->_showSellButton = db->_showTransferButton = false;
 	db->_base = nullptr;
 
 	if (!CoopDelta::debriefResultStored())
@@ -21324,6 +21325,11 @@ static std::vector<CoopDebriefName> g_coopDebriefNames;
 static const DebriefingState* g_coopDebriefNamesOf = nullptr;
 static const Json::Value* g_coopPromotionRowsArmed = nullptr; // promotions[] while the chain builds PromotionsState
 static int coopOwnerSeat(const Soldier* s) { return s->getOwnerPlayerId() == 999 ? 0 : s->getOwnerPlayerId(); }
+// The screens of the base after a battle are for the player who owns it: anybody, except in a Separate campaign.
+static bool coopOwnsDebriefBase(Game* game, const Base* base)
+{
+	return !game->getSavedGame() || !game->getSavedGame()->isSeparateCoopCampaign() || SeparateEcon::ownsBase(game, base);
+}
 
 // `[<seat name>] <name>` for another seat's soldier on
 // every co-op debrief, campaign and Custom Battle (ItemsArrivingState :42-52's shape); single player and this seat plain. A
@@ -21753,7 +21759,11 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 
 	// coop: Separate - the mission's base is the second player's own, so page 3 and the forced screens are its, not the host's.
 	const bool partnerBase = campaign && !db->_destroyBase && !SeparateEcon::showBaseNotification(_game, db->_base);
-	if (campaign && (isSharedCampaign() || xcomPage3 || partnerBase)) // coop: the X-COM player's page 3 and forced screens too
+	// coop: Separate - every player who had a unit in the battle sells the recovered items, whoever owns the base.
+	const bool shareSale = campaign && !db->_destroyBase && db->_base && sg->isSeparateCoopCampaign();
+	if (shareSale)
+		debrief["sale"] = CoopBattleSale::toJson();
+	if (campaign && (isSharedCampaign() || xcomPage3 || partnerBase || shareSale)) // coop: the X-COM player's page 3 and forced screens too
 	{
 		// the SHARED second player's page 3 - the host's Sell/Transfer
 		// visibility, a destroyed base (vanilla's inert buttons) and the debriefing's base by index in the pushed world.
@@ -21780,9 +21790,11 @@ void connectionTCP::coopDebriefHostSend(DebriefingState* db)
 			&& db->_base->storesOverfull(); // record only
 	}
 
-	// coop: the alien player never sells or moves X-COM's recovered items, and a Separate host never those at the second
-	// player's base.
-	if (xcomPage3 || partnerBase)
+	// coop: the alien player never sells or moves X-COM's recovered items. In Separate the players who had a unit in the
+	// battle sell them, and only the base's owner moves them.
+	if (shareSale)
+		db->limitSellTransferButtons(CoopBattleSale::shares(seatName(localSeat())), !partnerBase);
+	else if (xcomPage3 || partnerBase)
 		db->hideSellTransferButtons();
 	Json::Value msg = CoopWire::makeDebriefResult(a.battleId.load(), debrief);
 	if (held)
@@ -32248,7 +32260,7 @@ void connectionTCP::coopCampaignFollowupChain(DebriefingState* db)
 		chain.append("PromotionsState");
 	}
 	const Json::Value& missing = d["missingItems"];
-	if (shared && db && db->_base && missing.isArray() && !missing.empty())
+	if (shared && db && db->_base && coopOwnsDebriefBase(_game, db->_base) && missing.isArray() && !missing.empty())
 	{
 		std::vector<ReequipStat> items;
 		for (const Json::Value& m : missing)
@@ -47911,6 +47923,12 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 	deb->_destroyBase = d.get("destroyBase", false).asBool();
 	deb->_base = (sg && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
 	deb->_showSellButton = d.get("showSell", false).asBool() && (deb->_base != nullptr || deb->_destroyBase);
+	deb->_showTransferButton = deb->_showSellButton;
+	if (deb->_base && d.isMember("sale")) // Separate: who had a unit in the battle sells, the base's owner transfers
+	{
+		CoopBattleSale::fromJson(d["sale"]);
+		deb->limitSellTransferButtons(CoopBattleSale::shares(seatName(localSeat())), SeparateEcon::ownsBase(_game, deb->_base));
+	}
 	deb->applyVisibility();
 	Json::Value page3 = CoopDelta::battleEndRecord()["page3"];
 	page3["live"] = 1;
@@ -47926,7 +47944,7 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 // solved never shows. Vanilla's strings, colours, background and the debriefing's palette (setState only queued it).
 void connectionTCP::coopSharedForcedScreens(Game* game, DebriefingState* db)
 {
-	if (!game || !db || db->_destroyBase || !db->_base)
+	if (!game || !db || db->_destroyBase || !db->_base || !coopOwnsDebriefBase(game, db->_base))
 		return;
 	const Json::Value msg = CoopDelta::debriefResultCopy();
 	const Json::Value& d = msg["debrief"];

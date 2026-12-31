@@ -31,13 +31,13 @@ Fixtures (a pre-cell failure is a setup failure: one CAPTURE line, every row of 
   list's), highlightColor (the top screen's interface button2).
 
 Rows (cells checked in order; a failed cell ends its row and the rest are reported "not reached"):
-  Boot presence (port 47265): label_and_highlight, unseen_row_confirm, sell_list_geometry, disconnect_leaves_list
+  Boot presence (port 47265): label_and_row_colour, unseen_row_confirm, sell_list_geometry, disconnect_leaves_list
   (last: the client disconnects).
-  label_and_highlight (1) both Sell screens: the host's textItems hold "Also on this screen: ClientPlayer" visible,
+  label_and_row_colour (1) both Sell screens: the host's textItems hold "Also on this screen: ClientPlayer" visible,
            the client's "Also on this screen: HostPlayer" visible, within SEL_S.
-       (2) client X = 2: on the host X's color == highlightColor (within SEL_S); on the client X's color ==
-           secondaryColor.
-       (3) host Y = 1: on the client Y's color == highlightColor (within SEL_S).
+       (2) client X = 2: on the host X's color == secondaryColor (within SEL_S), and on the client too: a changed row
+           looks the same whoever changed it (test_shared_list_marks.py reads the plus signs that name the player).
+       (3) host Y = 1: on the client Y's color == secondaryColor (within SEL_S).
        (4) client Sell/Sack: its SellState gone within PAGE_S; the host's top stays SellState (rebuilt: X lists the new
            stock), and within SEL_S no row in highlightColor, every amount 0, the label hidden.
   unseen_row_confirm (1) the client sets ONLY its own soldier's row to 1; the host's screen_rows lists no row named
@@ -52,7 +52,7 @@ Rows (cells checked in order; a failed cell ends its row and the rest are report
            rect between the list's bottom and the Cancel button's top, within SEL_S.
        (3) the host Cancels: the client's list height stays 112, its label hidden, within SEL_S.
   disconnect_leaves_list (1) host open_screen sell, then client open_screen sell: the host's sel_state sell|n|0|
-           viewers [0, 1] within SEL_S (no label clause here - label_and_highlight (1) asserts the label).
+           viewers [0, 1] within SEL_S (no label clause here - label_and_row_colour (1) asserts the label).
        (2) client disconnect_to_menu: within DROP_S the host's sel_state sell|n|0| viewers [0].
   Boot stunned_containment (port 47264): containment_shared.
   containment_shared (1) both OKs (test_shared_forced_storage.both_oks_forced, class ManageAlienContainmentState,
@@ -64,7 +64,7 @@ Rows (cells checked in order; a failed cell ends its row and the rest are report
 Guard on every row: no new crash log; stunned_containment also host event_state.fatalVote.armed 0; the client
 zero-disk at each boot's end.
 
-Without these changes: label_and_highlight fails on cell 1 (no label), unseen_row_confirm on cell 2 (the soldier
+Without these changes: label_and_row_colour fails on cell 1 (no label), unseen_row_confirm on cell 2 (the soldier
 stays in base 0 on both: the host's confirm submitted nothing), disconnect_leaves_list on cell 2 (the host's viewers
 stay [0, 1]), containment_shared on cell 2 (the host's L amount stays 0), sell_list_geometry on cell 1 (the list
 keeps vanilla's 120).
@@ -89,7 +89,7 @@ import test_shared_selection_screens as scr
 # ----- fixture values -----
 X, Y = selection.X, selection.Y          # STR_RIFLE, STR_PISTOL (looked up by type)
 SEL_KEY = selection.SEL_KEY              # "sell|n|0|"
-HIGHLIGHT_X, HIGHLIGHT_Y = 2, 1          # label_and_highlight's amounts
+COLOUR_X, COLOUR_Y = 2, 1          # label_and_row_colour's amounts
 SELL_OK, CANCEL = selection.SELL_OK, selection.CANCEL  # "Sell/Sack", "Cancel"
 L = fct.L                                # STR_SECTOID_SOLDIER (the containment fixture's live alien)
 STUN_UNITS = (1000000, 1000001)          # stunned_containment: two of the live-recoverable sectoids
@@ -144,7 +144,7 @@ def row_color(r, item):
 
 
 def highlighted(r):
-    """The names of the rows drawn in the screen's highlight colour."""
+    """The names of the rows drawn in the colour of the screen's buttons, which no row uses."""
     hc = r.get("highlightColor")
     return [(row.get("cells") or [""])[0] for row in (r.get("rows") or []) if hc is not None and row.get("color") == hc]
 
@@ -247,7 +247,7 @@ def boot_of(ctx):
     return scr.boot_of(ctx)
 
 
-def label_and_highlight_cells(host, client, ctx):
+def label_and_row_colour_cells(host, client, ctx):
     names = boot_of(ctx)["names"]
 
     def c1():
@@ -255,42 +255,43 @@ def label_and_highlight_cells(host, client, ctx):
         return scr.labels_cell(host, client, names, ctx, "c1labels")
 
     def c2():
-        f = selection.set_ok(client, HIGHLIGHT_X, ctx, "c2set", item=X)
+        f = selection.set_ok(client, COLOUR_X, ctx, "c2set", item=X)
         if f:
             return f
         last = {}
 
-        def host_hl():
+        def host_row():
             r = rows(host)
-            last.update({"row": row_color(r, X), "highlightColor": r.get("highlightColor")})
-            return (last["row"] == (HIGHLIGHT_X, r.get("highlightColor"))
-                    and r.get("highlightColor") is not None), dict(last)
-        ok, got, secs = poll(host_hl, SEL_S)
+            last.update({"row": row_color(r, X), "secondaryColor": r.get("secondaryColor")})
+            return (last["row"] == (COLOUR_X, r.get("secondaryColor"))
+                    and r.get("secondaryColor") is not None and not highlighted(r)), dict(last)
+        ok, got, secs = poll(host_row, SEL_S)
         ctx["c2host"] = {"ok": ok, "seen": got, "secs": secs}
         if not ok:
             return [f"the host's {X} (amount, color) {got.get('row')} {SEL_S}s after the client's edit (want "
-                    f"({HIGHLIGHT_X}, highlightColor {got.get('highlightColor')}): a row another player set is "
-                    f"highlighted)"]
+                    f"({COLOUR_X}, secondaryColor {got.get('secondaryColor')}): a changed row looks the same whoever "
+                    f"changed it)"]
         rc = rows(client)
         ctx["c2client"] = {"row": row_color(rc, X), "secondaryColor": rc.get("secondaryColor")}
         if row_color(rc, X)[1] != rc.get("secondaryColor"):
             return [f"the client's own {X} color {row_color(rc, X)[1]} (want secondaryColor {rc.get('secondaryColor')}: "
-                    f"a row the player set itself keeps vanilla's colour)"]
+                    f"a changed row keeps vanilla's colour)"]
         return []
 
     def c3():
-        f = selection.set_ok(host, HIGHLIGHT_Y, ctx, "c3set", item=Y)
+        f = selection.set_ok(host, COLOUR_Y, ctx, "c3set", item=Y)
         if f:
             return f
 
-        def client_hl():
+        def client_row():
             r = rows(client)
-            return row_color(r, Y) == (HIGHLIGHT_Y, r.get("highlightColor")) and r.get("highlightColor") is not None, {
-                "row": row_color(r, Y), "highlightColor": r.get("highlightColor")}
-        ok, got, secs = poll(client_hl, SEL_S)
+            sc = r.get("secondaryColor")
+            return row_color(r, Y) == (COLOUR_Y, sc) and sc is not None and not highlighted(r), {
+                "row": row_color(r, Y), "secondaryColor": sc}
+        ok, got, secs = poll(client_row, SEL_S)
         ctx["c3client"] = {"ok": ok, "seen": got, "secs": secs}
         return [] if ok else [f"the client's {Y} (amount, color) {got.get('row')} {SEL_S}s after the host's edit (want "
-                              f"({HIGHLIGHT_Y}, highlightColor {got.get('highlightColor')}))"]
+                              f"({COLOUR_Y}, secondaryColor {got.get('secondaryColor')}))"]
 
     def c4():
         s0 = ctx["stock0"]["host"][X]
@@ -298,7 +299,7 @@ def label_and_highlight_cells(host, client, ctx):
         f = selection.gone(client, ctx, "c4clientGone")
         if f:
             return f
-        f = selection.stays_rebuilt(host, X, s0 - HIGHLIGHT_X, ctx, "c4hostRebuilt")
+        f = selection.stays_rebuilt(host, X, s0 - COLOUR_X, ctx, "c4hostRebuilt")
         if f:
             return f
 
@@ -314,8 +315,8 @@ def label_and_highlight_cells(host, client, ctx):
                               f"0, the label hidden: the list cleared and the client left)"]
     return [
         ("1 both Sell screens name the other player", c1),
-        ("2 the client's edit is highlighted on the host's screen, not on its own", c2),
-        ("3 the host's edit is highlighted on the client's screen", c3),
+        ("2 the client's edit is drawn in the changed-row colour on both screens", c2),
+        ("3 the host's edit is drawn in the changed-row colour on the client's screen", c3),
         ("4 the client's confirm: the host's rebuilt screen has no highlight, zero amounts, no label", c4),
     ]
 
@@ -495,7 +496,7 @@ def bring_up_containment(tag, port):
 
 
 BOOTS = (("presence", "shared_selection_presence", scr.bring_up_sel, presence_pre,
-          (("label_and_highlight", label_and_highlight_cells), ("unseen_row_confirm", unseen_row_confirm_cells),
+          (("label_and_row_colour", label_and_row_colour_cells), ("unseen_row_confirm", unseen_row_confirm_cells),
            ("sell_list_geometry", sell_list_geometry_cells), ("disconnect_leaves_list", disconnect_leaves_list_cells)),
           False),
          ("stunned_containment", "shared_selection_containment", bring_up_containment, containment_pre,

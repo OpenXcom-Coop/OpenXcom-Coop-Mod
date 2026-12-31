@@ -49,6 +49,9 @@ bool seatShades(int seat, const std::string &palette, Uint8 shades[SHADES]);
 /// shade the position of @a colors (position 0 excluded) nearest to that shade on @a standardPalette.
 void playerShades(const Mod *mod, const std::string &palette, const SDL_Color *colors, const std::string &standardPalette,
 	Uint8 shades[SEATS][SHADES]);
+/// Gets the shades that draw a text in a seat's colour with a dark outline, as the base screens draw their own texts:
+/// the clear stroke, then darker and darker. On a palette that is not the base screens' the nearest colours.
+void outlinedShades(const Mod *mod, const SDL_Color *colors, int seat, Uint8 shades[SHADES]);
 /// True while this machine has a partner connected: the host has an attached client, a client is connected to its host.
 bool sessionLive();
 /// Draws the game's cursor for the screen being shown: its own colour run, or this player's shades while a session
