@@ -509,13 +509,16 @@ void BasescapeState::sharedRefresh()
 		_edtBase->setText(_base->getName());
 	}
 	updateFundsLabel();
+	updateBaseAccessButtons(); // the player's last own base can fall, or a new one arrive, while a base is open
 }
 
 void BasescapeState::updateFundsLabel()
 {
+	// A player without an own base builds, buys and hires from the partner's base with their own money, so that is shown.
 	int64_t funds = _game->getSavedGame()->getFunds();
 	if (_base && _game->getCoopMod()->isSeparateEconomy()
-		&& !_base->getOwnerPlayerName().empty())
+		&& !_base->getOwnerPlayerName().empty()
+		&& !isPartnerBaseWithoutOwnBase())
 	{
 		funds = _game->getSavedGame()->getSeparatePlayerFunds(
 			_base->getOwnerPlayerName());
@@ -573,6 +576,25 @@ void BasescapeState::setBase(Base *base)
 	updateBaseAccessButtons();
 }
 
+/**
+ * coop: in a Separate campaign BASES opens the partner's base for a player who has lost the last own base. That player
+ * builds the next base from here: no other screen of a running campaign opens the build screen.
+ * @return True on the partner's base while no base in the world is this player's own.
+ */
+bool BasescapeState::isPartnerBaseWithoutOwnBase() const
+{
+	if (!_base->_isForeignBase || !_game->getCoopMod()->isSeparateEconomy())
+		return false;
+
+	const std::string localName = connectionTCP::seatName(connectionTCP::localSeat());
+	for (const auto* xbase : *_game->getSavedGame()->getBases())
+	{
+		if (xbase->isOwnedByPlayer(localName))
+			return false;
+	}
+	return true;
+}
+
 void BasescapeState::updateBaseAccessButtons()
 {
 	if (!_base)
@@ -589,8 +611,10 @@ void BasescapeState::updateBaseAccessButtons()
 		_base->_coopIcon = false;
 	}
 
+	const bool withoutOwnBase = isPartnerBaseWithoutOwnBase();
 	bool canBuildNew = _game->getSavedGame()->getBases()->size() < MiniBaseView::MAX_BASES;
-	if (_game->getMod()->getNewBaseUnlockResearch()
+	// coop: the research a mod asks for is about more bases, not about replacing the last one, and this player has no lab.
+	if (!withoutOwnBase && _game->getMod()->getNewBaseUnlockResearch()
 		&& !_game->getSavedGame()->isResearched(_game->getMod()->getNewBaseUnlockResearch(), true))
 	{
 		canBuildNew = false;
@@ -621,7 +645,13 @@ void BasescapeState::updateBaseAccessButtons()
 			&& !_base->getOwnerPlayerName().empty())
 		{
 			// Replace the unavailable build button with a plain ownership label.
-			_btnNewBase->setVisible(false);
+			// A player without an own base has the button, and the label then
+			// takes the free line under the funds.
+			const bool showNewBase = withoutOwnBase && canBuildNew;
+			_btnNewBase->setVisible(showNewBase);
+			_txtBaseOwner->setX(showNewBase ? _txtFunds->getX() : _btnNewBase->getX());
+			_txtBaseOwner->setY(showNewBase ? _txtFunds->getY() + 8 : _btnNewBase->getY());
+			_txtBaseOwner->setHeight(showNewBase ? _txtFunds->getHeight() : _btnNewBase->getHeight());
 			_txtBaseOwner->setText("Owner: " + _base->getOwnerPlayerName());
 			_txtBaseOwner->setVisible(true);
 		}
@@ -655,7 +685,7 @@ void BasescapeState::btnNewBaseClick(Action *)
 {
 
 	// coop
-	if (_base->_isForeignBase == true)
+	if (_base->_isForeignBase == true && !isPartnerBaseWithoutOwnBase())
 	{
 		return;
 	}
@@ -1139,7 +1169,8 @@ std::string BasescapeState::harnessFundsText() const
 int64_t BasescapeState::harnessDisplayedFunds() const
 {
 	if (_base && _game->getCoopMod()->isSeparateEconomy()
-		&& !_base->getOwnerPlayerName().empty())
+		&& !_base->getOwnerPlayerName().empty()
+		&& !isPartnerBaseWithoutOwnBase())
 	{
 		return _game->getSavedGame()->getSeparatePlayerFunds(
 			_base->getOwnerPlayerName());

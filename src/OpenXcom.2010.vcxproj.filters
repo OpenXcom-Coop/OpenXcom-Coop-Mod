@@ -1338,6 +1338,7 @@
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\TestServerCrew.cpp">
+    <ClCompile Include="CoopMod\TestServerSeats.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\SharedEcon.cpp">

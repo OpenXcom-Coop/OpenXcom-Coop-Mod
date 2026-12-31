@@ -376,12 +376,14 @@
     <ClCompile Include="CoopMod\CoopSharedStart.cpp" />
     <ClCompile Include="CoopMod\CoopSiteWatchState.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerColours.cpp" />
+    <ClCompile Include="CoopMod\CoopNames.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerText.cpp" />
     <ClCompile Include="CoopMod\CoopTextArea.cpp" />
     <ClCompile Include="CoopMod\FeedbackIconButton.cpp" />
     <ClCompile Include="CoopMod\FeedbackState.cpp" />
     <ClCompile Include="CoopMod\TestServer.cpp" />
     <ClCompile Include="CoopMod\TestServerCrew.cpp" />
+    <ClCompile Include="CoopMod\TestServerSeats.cpp" />
     <ClCompile Include="CoopMod\VoteMenu.cpp" />
     <ClCompile Include="CoopMod\connectionTCP.cpp" />
     <ClCompile Include="CoopMod\connectionUDP\connectionUDP.cpp" />
@@ -978,6 +980,7 @@
     <ClInclude Include="CoopMod\CoopPlayerColours.h" />
     <ClInclude Include="CoopMod\CoopJson.h" />
     <ClInclude Include="CoopMod\CoopThread.h" />
+    <ClInclude Include="CoopMod\CoopNames.h" />
     <ClInclude Include="CoopMod\CoopPlayerText.h" />
     <ClInclude Include="CoopMod\CoopTextArea.h" />
     <ClInclude Include="CoopMod\FeedbackIconButton.h" />
