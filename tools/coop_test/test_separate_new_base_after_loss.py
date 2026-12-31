@@ -13,8 +13,8 @@ for a player without a base, at the player's own cost. The players start with on
        after     BASES opens the new base with every button, the partner's base looks as in 1, and the new base takes a
                  hangar, a craft (INTERCEPT lists it), a hired soldier and a transfer
   3. The second player's base falls in a defence battle. The second player: opens, a month passes, the second player's
-     game is started again and rejoins, the host takes all eight bases (no BUILD NEW BASE, as on an own base) and loses
-     one of them, then no money, builds and after as above.
+     game is started again and rejoins, the host takes every base it can get (seven: the eighth place is kept for the
+     player without a base, who still has BUILD NEW BASE), then no money, builds and after as above.
 
 The test's rules lock new bases behind a research topic, as a mod can. The host knows the topic, so its own base has
 BUILD NEW BASE as in the stock game. The second player does not: no button on an own base, before the loss and after it,
@@ -419,29 +419,29 @@ class Test:
         assert wait_until(lambda: top(client) == "GeoscapeState", 30), states(client)
         self.slow()
 
-    def all_bases_taken(self, gc):
-        """The host builds until every base the game allows is taken, while this player has the partner's base open.
-        Then one of them falls."""
+    def others_take_the_rest(self, gc):
+        """The host builds every base it can get, while this player has the partner's base open. The last place is kept
+        for this player, and the host has no BUILD NEW BASE any more."""
         host = self.host
         self.open_bases(gc)
         host.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 50000000})
         self.client.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 50000000})
-        more = [f"more{i}" for i in range(MAX_BASES - len(base_names(host)))]
+        more = [f"more{i}" for i in range(MAX_BASES - 1 - len(base_names(host)))]
         spots = [(LAND_LON + 0.05 * x, LAND_LAT - 0.05 * y) for y in range(6, 12) for x in range(-4, 5)]  # north of SITES
         spots = [s for s in spots if host.ok({"cmd": "globe_point", "lon": s[0], "lat": s[1]})["land"]]
         for (lon, lat), name in zip(spots, more):
             host.ok({"cmd": "build_new_base", "lon": lon, "lat": lat, "name": name})
             assert wait_until(lambda: all(name in base_names(m) for m in self.both()), 15), (name, base_names(host))
-        wait_until(lambda: "newBase" not in base_screen(gc)["buttons"], 5)
         look = base_screen(gc)
-        self.shot(gc, f"{gc.name}_all_bases_taken")
+        self.shot(gc, f"{gc.name}_others_took_the_rest")
         self.globe(gc)
-        self.cell(f"{gc.name}: all {MAX_BASES} bases taken", [
-            f"{len(base_names(host))} bases" if len(base_names(host)) != MAX_BASES else "",
-            f"buttons {sorted(look['buttons'])}" if look["buttons"] != PARTNER_MENU else "",
-            f"the owner line is at {look['ownerAt']}" if look["ownerAt"] != self.partner_look[gc.name]["ownerAt"] else ""],
-            f"{BUILD} left the open screen")
-        self.lose_to_missiles(host, more[-1])
+        hosts = self.open_bases(host)
+        self.globe(host)
+        self.cell(f"{gc.name}: the host has {len(more) + 1} bases", [
+            f"{len(base_names(host))} bases" if len(base_names(host)) != MAX_BASES - 1 else "",
+            f"buttons {sorted(look['buttons'])}" if look["buttons"] != PARTNER_MENU | {"newBase"} else "",
+            f"the host still has {BUILD}" if "newBase" in hosts["buttons"] else ""],
+            f"{BUILD} stays on the open screen, the host has none")
 
     def run(self, port, mod):
         host, client = self.both()
@@ -475,7 +475,7 @@ class Test:
             self.rejoin(port, mod)
             client = self.client
             there = self.opens(client, {NEW["host"]}, "rejoined")
-            self.all_bases_taken(client)
+            self.others_take_the_rest(client)
             there = self.opens(client, base_names(host), "one place free")
             self.no_money(client)
         self.builds(client, there)

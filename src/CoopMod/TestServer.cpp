@@ -285,6 +285,7 @@
 #include "CoopFog.h"
 #include "CoopDoor.h"
 #include "CoopGhost.h" // event_state's ghostEnqueued/ghostCompleted/ghostQueueDepth
+#include "CoopNet.h"
 #include "CoopEndTurn.h" // battle_end_turn_ready test command + event_state's coopEndTurn* fields
 #include "CoopSpeed.h" // event_state's speed + three set_option arms
 #include "CoopDelta.h" // event_state's delta probes + the delta_drop_next test command
@@ -871,6 +872,29 @@ static void testServerPushKey(int sym, int unicode = -1)
 	ev.key.keysym.sym = (SDLKey)sym;
 	ev.key.keysym.mod = SDL_GetModState();
 	SDL_PushEvent(&ev);
+}
+
+/// The co-op seats whose colour is drawn in a part of a surface of @a screen, by where each colour starts, left to right.
+static Json::Value seatsDrawnIn(const State* screen, Surface* surface, int left, int top, int width, int height)
+{
+	std::map<int, int> starts; // x -> seat
+	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
+	{
+		Uint8 shades[CoopPlayerColours::SHADES];
+		if (!screen->getPlayerShades(seat, shades))
+			continue;
+		int first = -1;
+		for (int x = std::max(0, left); x < left + width && x < surface->getWidth() && first < 0; ++x)
+			for (int y = std::max(0, top); y < top + height && y < surface->getHeight() && first < 0; ++y)
+				if (std::find(shades, shades + CoopPlayerColours::SHADES, surface->getPixel(x, y)) != shades + CoopPlayerColours::SHADES)
+					first = x;
+		if (first >= 0)
+			starts[first] = seat;
+	}
+	Json::Value seats(Json::arrayValue);
+	for (const auto& start : starts)
+		seats.append(start.second);
+	return seats;
 }
 
 static std::string armKeyStateName(const State* s)
@@ -11781,6 +11805,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// change functions increaseByValue(d) / decreaseByValue(-d) after harnessSelectRow(row).
 		// Also a top PurchaseState (name, cost, stock, amount = column 3; OK = its first
 		// TextButton; "buyMenu"); its rows exist from the constructor, so `screen` does not prove its init() ran.
+		// screen_rows {marks: true} adds to each row in view `marks` and to each text item `seats`: the seats whose colour
+		// is drawn in the row's name cell / in the text, left to right, read from the drawn pixels.
+		// screen_rows {show: <item type>} scrolls the list until that item's row is the top one (or the list ends).
 		State* topSR = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		SellState* sellSR = dynamic_cast<SellState*>(topSR);
 		TransferItemsState* xferSR = dynamic_cast<TransferItemsState*>(topSR);
@@ -11826,6 +11853,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					Json::Value ti(Json::objectValue);
 					ti["text"] = stripSR(tx->getText());
 					ti["visible"] = tx->getVisible();
+					if (req.get("marks", false).asBool()) ti["seats"] = seatsDrawnIn(topSR, tx, 0, 0, tx->getWidth(), tx->getHeight());
 					textItemsSR.append(ti);
 				}
 			}
@@ -11856,6 +11884,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			const auto it = trToTypeSR.find(cells[0u].asString());
 			row["item"] = it == trToTypeSR.end() ? std::string() : it->second;
 			row["color"] = (int)listSR->harnessCellColor(r, 0); // the row's drawn colour
+			if (req.isMember("show") && row["item"].asString() == req["show"].asString())
+				listSR->scrollTo(r);
+			if (req.get("marks", false).asBool() && r >= listSR->getScroll() && r < listSR->getScroll() + listSR->getVisibleRows())
+				row["marks"] = seatsDrawnIn(topSR, listSR, 0, listSR->getRowY(r) - listSR->getY(),
+					listSR->getColumnX(1) - listSR->getX(), listSR->getTextHeight(r));
 			rowsSR.append(row);
 		}
 		if (cmd == "screen_set_amount")
@@ -12935,7 +12968,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// TEST INTROSPECTION ONLY -
 		// read-only. THIS machine's shared selection store (the host's truth / a replica's mirror):
-		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, eseqs, rev, viewers}}}.
+		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, edits, rev, viewers}}}.
 		resp["localSeat"] = connectionTCP::localSeat();
 		resp["keys"] = SharedEcon::selectionSnapshot();
 		resp["ok"] = true;
@@ -14396,6 +14429,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["id"] = s.id;
 				r["name"] = s.name;
 				r["player"] = s.player;
+				r["players"] = std::to_string(s.currentPlayers) + "/" + std::to_string(s.maxPlayers);
 				r["isUDP"] = s.isUDP;
 				r["added"] = s.added;
 				r["passwordRequired"] = s.passwordRequired;
@@ -14407,6 +14441,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ownMods"] = getReportedModList(_game->getMod()->getCoopModList()); // a room with other mods is not joined
 			resp["ok"] = true;
 		}
 	}
@@ -15294,11 +15329,15 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 			resp["error"] = "send_peer_message needs message.state";
 			return true;
 		}
-		resp["ok"] = true;
-		if (req.isMember("seat")) // on the host, to that player only
-			resp["ok"] = CoopNet::sendTo(req["seat"].asInt(), message);
-		else
-			_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
+		// {seat: 1..3} on the host: to this player alone
+		const int seat = faultSeat(cmd, req, resp);
+		if (seat > 0)
+			resp["ok"] = CoopNet::sendTo(seat, message);
+		else if (seat == 0)
+		{
+			CoopNet::sendToHost(message);
+			resp["ok"] = true;
+		}
 		return true;
 	}
 	if (cmd == "base_set_raw")

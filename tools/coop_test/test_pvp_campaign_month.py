@@ -151,6 +151,10 @@ def test_month_roll(fails, alien_player, expect_mode):
         print(f"    host_funds: {hf0} -> {hf1}")
         print(f"    client_funds: {cf0} -> {cf1}")
 
+        # The clock goes to its slowest step before the windows are closed, on a machine with an open window too: at one
+        # day per step new alerts open faster than the loops below close them.
+        geo.slow_clock(host, client)
+
         # Drain month-end popups
         for gc, label in ((host, "host"), (client, "client")):
             for _ in range(10):
@@ -189,30 +193,22 @@ def test_month_roll(fails, alien_player, expect_mode):
         else:
             _fail(fails, f"{tag}: alien player is shown {alien.get('fundsShown')!r} (want {SHOWN_FUNDS}; reply {alien})")
 
-        # Both machines should still be on geoscape.
-        # The monthly report popup + CoopState hold need draining.
+        # Both machines must come back to the geoscape. Each one is judged by the look that found it there: a second look
+        # later can meet the alert of the next half hour.
         for gc, label in ((host, "host"), (client, "client")):
             deadline = time.time() + 60
-            while time.time() < deadline:
+            on_geo = False
+            while not on_geo and time.time() < deadline:
                 st = _states(gc)
-                if st and "GeoscapeState" in st[-1]:
-                    break
-                # Only use dismiss_popup — coop_dialog_back triggers disconnect
-                gc.cmd({"cmd": "dismiss_popup"})
-                time.sleep(0.5)
-
-        for gc, label in ((host, "host"), (client, "client")):
-            st = _states(gc)
-            top = st[-1] if st else ""
-            on_geo = "GeoscapeState" in top
-            has_report = "MonthlyReportState" in str(st)
+                on_geo = bool(st) and "GeoscapeState" in st[-1]
+                if not on_geo:
+                    # Only use dismiss_popup — coop_dialog_back triggers disconnect
+                    gc.cmd({"cmd": "dismiss_popup"})
+                    time.sleep(0.5)
             if on_geo:
                 print(f"PASS {tag}: {label} on geoscape after month roll")
-            elif has_report:
-                print(f"    {tag}: {label} has MonthlyReportState "
-                      f"(month-end popup not auto-dismissed)")
             else:
-                _fail(fails, f"{tag}: {label} not on geoscape: {st[-3:]}")
+                _fail(fails, f"{tag}: {label} not on geoscape within 60 s: {_states(gc)[-3:]}")
 
     except Exception as e:
         print(f"[ERROR] {tag}: {e}")

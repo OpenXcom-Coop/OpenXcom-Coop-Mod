@@ -41,12 +41,13 @@ class Transfer;
 class GameTime;
 class AlienBase;
 class SavedBattleGame;
+class SavedGame;
 class RuleEvent;
 class RuleResearch;
 class State;
 class GeoscapeState;
 class SellState; // the SelectionBinder's screen
-class TransferItemsState; class ManageAlienContainmentState; class Text;
+class TransferItemsState; class ManageAlienContainmentState; class Text; class CoopPlayerText; class TextList; class Surface;
 class PurchaseState; // the binder on the Purchase/Hire screen
 class BattleItem;
 class EquipmentLayoutItem;
@@ -232,6 +233,8 @@ public:
 	/// Opened through init() on a SHARED screen (false for the harness test commands: an immediate pop).
 	bool opened() const { return _opened; }
 private:
+	void layout(State* screen, TextList* list, Surface* buttons, const char* cat, bool shrink, const std::function<std::string(size_t)>& rowKey);
+	void present(State* screen, TextList* list, uint64_t rowsSig);
 	static std::string keyOf(Game* game, SellState* screen);
 	static Json::Value rowsOf(SellState* screen);
 	static std::string keyOf(Game* game, TransferItemsState* screen);
@@ -248,8 +251,10 @@ private:
 	bool _opened = false, _inert = false, _acked = false, _seen = false, _carried = false, _applying = false;
 	std::map<std::string, int> _lastSent; // row -> this instance's latest own eseq
 	TransferItemsState* _xfer = nullptr; ManageAlienContainmentState* _cont = nullptr; Text* _label = nullptr;
-	std::string _labelShown; uint64_t _contSig = 0; // the names the label shows; containment's amounts as last seen
-	uint64_t _hlSig = 0; std::map<std::string, int> _hlOn; // what the highlight was drawn for; the rows lit
+	std::string _labelShown; uint64_t _contSig = 0; // the players the label names; containment's amounts as last seen
+	uint64_t _signSig = 0;                          // what the signs were last drawn for
+	CoopPlayerText* _names[4] = {};                 // by seat: the player's name on the label (the screen's)
+	CoopPlayerText* _signs[4] = {};                 // by seat: the plus sign on a row that player changed (the binder's)
 	PurchaseState* _buy = nullptr;
 };
 
@@ -281,6 +286,11 @@ std::string baseDestroyedText(Game* game, bool missiles);
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
                     const Json::Value& payload);
 
+/// Why this player gets no further base now, as a text's key, or empty when there is a place. A campaign holds eight
+/// bases, for whoever builds first. In Separate one place stays free for each other player who has no base; a player
+/// without a base may always take one that is free.
+std::string newBaseRefusal(SavedGame* save, const std::string& player);
+
 // ---- confirms wait for the host's answer ----
 // Screen keys "<screen>|<variant>|<baseIdx>|<extra>": screen sell / xfer / cont; variant n normal, f forced (the
 // post-battle origin, no debriefing), d page 3; extra = the destination base index (xfer) or p<prisonType> (cont).
@@ -305,7 +315,7 @@ bool contScreenShouldClose(Game* game, Base* base, int prisonType, bool battlesc
 bool buyScreenShouldClose(Game* game, Base* base, bool reequip); // answered
 /// A session reset drops the queued commands / applies / failures, answers and apply hold.
 void resetSessionQueues();
-Json::Value selectionSnapshot(); // the shared selection store {key: {rows, editors, eseqs, rev, viewers}} for TestServer sel_state
+Json::Value selectionSnapshot(); // the shared selection store {key: {rows, editors, edits, rev, viewers}} for TestServer sel_state
 void onPeerLeft(int seat); // host - the seat (< 0: every other seat) leaves every shared list
 /// Low-level validated command engine shared by the two one-world protocols.
 /// Public UI code must call SharedEcon or SeparateEcon, never this directly.
@@ -711,6 +721,10 @@ std::vector<Soldier*> visibleSoldiers(Game* game, Base* base);
 /// True if this machine's player owns @a soldier (co-op campaign owner==localSeat;
 /// solo always true).
 bool ownsSoldier(Game* game, const Soldier* soldier);
+
+/// Why this machine's player may not transfer @a craft of @a base, as the text to show, or empty. A craft takes its crew
+/// along, and nobody moves another player's soldier: with one aboard the craft stays, and the text names the owners.
+std::string craftTransferRefusal(Game* game, const Base* base, const Craft* craft);
 /// The place in @a list of the soldier after (@a forward) or before @a place that this machine's player owns; the list
 /// wraps around. Every soldier counts outside SHARED and SEPARATE.
 size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward);
