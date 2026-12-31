@@ -84,6 +84,22 @@ def player_count(value):
     return value
 
 
+def players_now(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 4:
+        raise BadField()
+    return value
+
+
+def needed(check):
+    def checked(value):
+        if value in (None, ""):
+            raise BadField()
+        return check(value)
+    return checked
+
+
 KEY = match(r"[A-Za-z0-9+/_-]{43}=?")
 SECRET = match(r"[A-Za-z0-9+/_=-]{1,128}", "")
 TOKEN = match(r"[A-Za-z0-9_.-]{1,128}")
@@ -94,10 +110,13 @@ DESCRIPTION = exact(8192)
 CALLS = {
     "rooms/list": {"version": exact(64, ""), "modHash": exact(8192, "")},
     "rooms/create": {"name": shown(48, "Game"), "hostName": shown(32, "Host"), "region": shown(32, ""),
-                     "campaign": flag(False), "listed": flag(True), "maxPlayers": player_count, "version": exact(64),
+                     "campaign": flag(False), "listed": flag(True), "maxPlayers": player_count, "players": players_now,
+                     "running": flag(False), "version": exact(64),
                      "modHash": exact(8192), "salt": SECRET, "passwordProof": SECRET, "hostKey": KEY, "attempt": ATTEMPT},
-    "rooms/poll": {"hostToken": TOKEN, "wait": flag(False)},
+    "rooms/poll": {"hostToken": TOKEN, "wait": flag(False), "players": players_now, "running": flag(None)},
     "rooms/answer": {"hostToken": TOKEN, "joinId": ID, "answer": DESCRIPTION},
+    "rooms/arrived": {"hostToken": TOKEN, "joinId": ID, "players": needed(players_now), "direct": flag(False)},
+    "rooms/refuse": {"hostToken": TOKEN, "joinId": ID, "reason": match(r"[a-z_]{1,32}")},
     "rooms/connected": {"hostToken": TOKEN, "joinId": ID},
     "rooms/drop": {"hostToken": TOKEN, "joinId": ID},
     "rooms/close": {"hostToken": TOKEN},
@@ -586,17 +605,23 @@ class RoomServiceStub:
     def _key(self):
         return 200, {"key": self.key}
 
+    @staticmethod
+    def _players(room):
+        return (room["players"] or 1) + sum(not j["refused"] for j in room["joins"].values())
+
     def _rooms_list(self, version, modHash):
         rooms = []
         for room_id, r in self.rooms.items():
-            if not r["listed"] or len(r["joins"]) >= r["maxPlayers"] - 1:
+            if not r["listed"] or self._players(r) >= r["maxPlayers"]:
                 continue
             if (version and r["version"] != version) or (modHash and r["modHash"] != modHash):
                 continue
             rooms.append({"roomId": room_id, "name": r["name"], "hostName": r["hostName"], "region": r["region"],
-                          "campaign": r["campaign"], "players": 1 + len(r["joins"]), "maxPlayers": r["maxPlayers"],
+                          "campaign": r["campaign"], "players": self._players(r), "maxPlayers": r["maxPlayers"],
                           "passwordRequired": r["passwordProof"] != "", "salt": r["salt"], "version": r["version"],
                           "modHash": r["modHash"]})
+            if r["running"]:
+                rooms[-1]["running"] = True
         return 200, {"rooms": rooms[:128]}
 
     def _rooms_create(self, **fields):
@@ -613,15 +638,16 @@ class RoomServiceStub:
         self._news.notify_all()
         return 200, {"roomId": room_id, "hostToken": token, "pollMs": self._host_poll_ms()}
 
-    def _rooms_poll(self, hostToken, wait):
+    def _rooms_poll(self, hostToken, wait, players, running):
         room = self._host_room(hostToken)
         if not room:
             return refuse(404, "room_not_found")
         room["lastPoll"] = self._now()
+        room.update({k: v for k, v in (("players", players), ("running", running)) if v is not None})
 
         def offers():
             return [{"joinId": i, "player": j["player"], "offer": j["offer"], "joinerKey": j["joinerKey"], "relay": j["hostRelay"]}
-                    for i, j in room["joins"].items() if j["offer"] and not j["answer"]]
+                    for i, j in room["joins"].items() if j["offer"] and not j["answer"] and not j["refused"]]
         if wait:
             self._hold(room, lambda: offers() or self._host_room(hostToken) is not room)
             if self._host_room(hostToken) is not room:
@@ -635,9 +661,27 @@ class RoomServiceStub:
             return refuse(404, "room_not_found")
         room["lastPoll"] = self._now()
         join = room["joins"].get(joinId)
-        if not join or not join["offer"]:
+        if not join or not join["offer"] or join["refused"]:
             return refuse(404, "join_not_found")
         join["answer"] = self._on_the_way(answer)
+        self._news.notify_all()
+        return 200, {}
+
+    def _rooms_arrived(self, hostToken, joinId, players, direct):
+        room = self._host_room(hostToken)
+        if not room:
+            return refuse(404, "room_not_found")
+        room.update(lastPoll=self._now(), players=players)
+        room["joins"].pop(joinId, None)
+        self._news.notify_all()
+        return 200, {}
+
+    def _rooms_refuse(self, hostToken, joinId, reason):
+        room = self._host_room(hostToken)
+        join = room["joins"].get(joinId) if room else None
+        if not join or not join["offer"] or join["answer"]:
+            return refuse(404, "join_not_found")
+        room["lastPoll"], join["refused"] = self._now(), reason
         self._news.notify_all()
         return 200, {}
 
@@ -681,11 +725,11 @@ class RoomServiceStub:
         for join_id, join in room["joins"].items():
             if attempt and join["attempt"] == attempt:
                 return self._joined(room, join_id, join)
-        if len(room["joins"]) >= room["maxPlayers"] - 1:
+        if self._players(room) >= room["maxPlayers"]:
             return refuse(409, "room_full")
         join_id = secrets.token_urlsafe(9)
         join = {"token": "%s.%s.%s" % (roomId, join_id, secrets.token_urlsafe(24)), "player": player, "created": now,
-                "lastPoll": now, "offer": "", "joinerKey": "", "answer": "", "attempt": attempt,
+                "lastPoll": now, "offer": "", "joinerKey": "", "answer": "", "refused": "", "attempt": attempt,
                 "relay": None, "hostRelay": None}
         if not self.relay_full:
             join.update(relay=secrets.token_urlsafe(24), hostRelay=secrets.token_urlsafe(24))
@@ -713,10 +757,12 @@ class RoomServiceStub:
         if not join:
             return refuse(404, "join_not_found")
         join["lastPoll"] = self._now()
-        if wait and not join["answer"]:
-            self._hold(join, lambda: join["answer"] or self._join_of(joinToken)[1] is not join)
+        if wait and not join["answer"] and not join["refused"]:
+            self._hold(join, lambda: join["answer"] or join["refused"] or self._join_of(joinToken)[1] is not join)
             if self._join_of(joinToken)[1] is not join:
                 return refuse(404, "join_not_found")
+        if join["refused"]:
+            return refuse(409, "refused", reason=join["refused"])
         if join["answer"]:
             return 200, {"answer": join["answer"]}
         return 200, {"waiting": True, "pollMs": 0 if wait else self.settings["JOIN_POLL_MS"]}
