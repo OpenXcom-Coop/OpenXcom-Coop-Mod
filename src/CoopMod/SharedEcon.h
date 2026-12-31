@@ -62,8 +62,8 @@ class ItemContainer;
  *
  *   shared_cmd   client -> host   "please apply this mutation" (client mutates
  *                                 nothing locally)
- *   shared_ok    host   -> client "accepted" (correlated by seq)
- *   shared_fail  host   -> client "rejected: reason"
+ *   shared_ok    host   -> client "accepted" (correlated by seq; `for` = the seat that gave the order)
+ *   shared_fail  host   -> client "rejected: reason" (seq and `for` as above)
  *   shared_apply host   -> ALL    "validated + applied; here is the mutation and
  *                                 the new authoritative funds" (replicas apply
  *                                 from this ONLY)
