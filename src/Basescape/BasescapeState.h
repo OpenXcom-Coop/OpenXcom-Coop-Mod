@@ -63,7 +63,7 @@ private:
 	void updateBaseAccessButtons();
 	/// Is this the partner's base, shown to a Separate player who has no own base left?
 	bool isPartnerBaseWithoutOwnBase() const;
-	/// Show the wallet belonging to the displayed base owner in Separate.
+	/// Show the wallet belonging to the displayed base owner in Separate, or the player's own without an own base.
 	void updateFundsLabel();
 public:
 	/// Creates the Basescape state.

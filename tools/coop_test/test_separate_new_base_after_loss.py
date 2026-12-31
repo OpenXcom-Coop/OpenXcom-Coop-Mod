@@ -117,6 +117,7 @@ def base_screen(gc):
     return {"base": menu["base"], "foreign": menu["foreign"],
             "buttons": {name for name, shown in menu["visible"].items() if shown},
             "owner": menu["baseOwnerText"] if menu["baseOwnerVisible"] else "",
+            "funds": menu["fundsText"], "money": int(re.sub(r"\D", "", menu["fundsText"])),
             "buildAt": build[0] if build else None, "ownerAt": owner[0] if owner else None, "overlaps": overlaps(gc)}
 
 
@@ -196,6 +197,8 @@ class Test:
         self.globe(gc)
         want = self.partner_look.setdefault(gc.name, look)
         partner = SEATS[self.other(gc).name]
+        money = wallets(gc)
+        assert money[partner] != money[SEATS[gc.name]], f"setup: both players have the same money {money}"
         self.cell(f"{gc.name} {step}: the partner's base", [
             f"the screen shows {look['base']}" if look["base"] != base else "",
             f"buttons {sorted(look['buttons'])}" if look["buttons"] != PARTNER_MENU else "",
@@ -203,16 +206,19 @@ class Test:
             f"the owner line is at {look['ownerAt']}, not at the place of {BUILD} {look['buildAt']}"
             if look["ownerAt"] != look["buildAt"] else "",
             f"the owner line moved from {want['ownerAt']} to {look['ownerAt']}" if look["ownerAt"] != want["ownerAt"] else "",
+            f"the money line is {look['funds']!r}, {partner} has {money[partner]}" if look["money"] != money[partner] else "",
             f"overlap: {look['overlaps']}" if look["overlaps"] else ""],
-            f"no {BUILD}, the owner's name in its place")
+            f"no {BUILD}, the owner's name in its place, {partner}'s money")
 
     def opens(self, gc, partner_bases, step):
         """BASES of a player without a base. Returns whether BUILD NEW BASE is there."""
         look = self.open_bases(gc)
         self.shot(gc, f"{gc.name}_{step}_no_base")
         there = "newBase" in look["buttons"]
-        partner = SEATS[self.other(gc).name]
+        seat, partner = SEATS[gc.name], SEATS[self.other(gc).name]
         place = self.partner_look[gc.name]["buildAt"]
+        money = wallets(gc)
+        assert money[partner] != money[seat], f"setup: both players have the same money {money}"
         self.cell(f"{gc.name} {step}: BASES without a base", [
             f"BASES opened {look['base']} (partner's: {look['foreign']})"
             if look["base"] not in partner_bases or not look["foreign"] else "",
@@ -220,8 +226,11 @@ class Test:
             f"{BUILD} is at {look['buildAt']}, on an own base at {place}" if look["buildAt"] != place else "",
             f"other buttons {sorted(look['buttons'] - {'newBase'})}" if look["buttons"] - {"newBase"} != PARTNER_MENU else "",
             f"owner line {look['owner']!r}" if look["owner"] != f"Owner: {partner}" else "",
+            f"the money line is {look['funds']!r}, {seat} has {money[seat]} and {partner} {money[partner]}"
+            if look["money"] != money[seat] else "",
             f"overlap: {look['overlaps']}" if look["overlaps"] else ""],
-            f"{look['base']} of {partner}, with {BUILD} at {look['buildAt']} and the owner's name at {look['ownerAt']}")
+            f"{look['base']} of {partner}, with {BUILD} at {look['buildAt']}, the owner's name at {look['ownerAt']} "
+            f"and {seat}'s own money")
         return there
 
     # ----- building -----
@@ -438,6 +447,8 @@ class Test:
         host, client = self.both()
         self.slow()
         host.ok({"cmd": "discover_research", "topic": TOPIC})
+        for gc in self.both():  # both start with the same money, and the base screens are asked whose money they show
+            gc.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 3000000})
         for gc in self.both():
             look = self.open_bases(gc)
             self.cell(f"{gc.name} start: BASES", [

@@ -514,9 +514,11 @@ void BasescapeState::sharedRefresh()
 
 void BasescapeState::updateFundsLabel()
 {
+	// A player without an own base builds, buys and hires from the partner's base with their own money, so that is shown.
 	int64_t funds = _game->getSavedGame()->getFunds();
 	if (_base && _game->getCoopMod()->isSeparateEconomy()
-		&& !_base->getOwnerPlayerName().empty())
+		&& !_base->getOwnerPlayerName().empty()
+		&& !isPartnerBaseWithoutOwnBase())
 	{
 		funds = _game->getSavedGame()->getSeparatePlayerFunds(
 			_base->getOwnerPlayerName());
@@ -1167,7 +1169,8 @@ std::string BasescapeState::harnessFundsText() const
 int64_t BasescapeState::harnessDisplayedFunds() const
 {
 	if (_base && _game->getCoopMod()->isSeparateEconomy()
-		&& !_base->getOwnerPlayerName().empty())
+		&& !_base->getOwnerPlayerName().empty()
+		&& !isPartnerBaseWithoutOwnBase())
 	{
 		return _game->getSavedGame()->getSeparatePlayerFunds(
 			_base->getOwnerPlayerName());
