@@ -17,6 +17,9 @@ Rows and cells, in this order, one campaign:
   buy         charge      the X-COM player buys 3 rifles: both machines' funds fall by the whole price
   production  charge      the X-COM player makes 2 units: the first unit is paid with the order, the second when it
                           starts, both from the one wallet, and both machines agree
+  research    one_list    the X-COM player's project ends: the topic is researched on both machines and no machine holds a
+                          research list, a faction or a score of a single player
+              windows     the X-COM machine shows the research window, the alien machine none
   warning     xcom        on the month's last day the X-COM machine shows the economy warning, and its four sums are
                           funds, whole income, whole upkeep and the whole missing amount
               alien       the alien machine shows no such window
@@ -233,6 +236,30 @@ class Layout:
                                                  "made": {"host": WIDGET_QTY, "client": WIDGET_QTY}},
                    "funds after the order and at the end, units made")
 
+    def row_research(self):
+        def researched(gc):
+            return gc.ok({"cmd": "is_researched", "topic": topic})["researched"]
+        topic = self.xcom.ok({"cmd": "available_research", "base": BASE})["topics"][0]
+        self.xcom.ok({"cmd": "research_start", "topic": topic, "scientists": 1, "base": BASE})
+        assert wait(lambda: any(p["name"] == topic for p in base_of(self.host)["research"]), APPLY_S), \
+            f"{topic} never reached the host's world"
+        self.host.ok({"cmd": "set_research_cost", "topic": topic, "cost": 1, "base": BASE})
+        cursor = {gc.name: geo._log_cursor(gc) for gc in self.both()}
+        assert self.run(lambda: researched(self.host), DAY_S, 3), f"{topic} never ended"
+        wait(lambda: researched(self.client), APPLY_S)
+
+        def windows(gc):
+            return [t for op, t, _ in geo._read_coop_ui(gc, cursor[gc.name])[0]
+                    if op == "push" and t in ("ResearchCompleteState", "NewPossibleResearchState")]
+        self.run(lambda: windows(self.xcom), 5, 0)
+        got = self.by_machine(lambda gc: [researched(gc), gc.ok({"cmd": "separate_profile_state"})["players"]])
+        self.evidence("research", topic=topic, windows=self.by_machine(windows))
+        self.equal("research", "one_list", got, {"host": [True, []], "client": [True, []]},
+                   f"{topic} researched, players with an own record")
+        self.cell("research", "windows", "ResearchCompleteState" in windows(self.xcom) and not windows(self.alien),
+                  f"X-COM machine {windows(self.xcom)}, alien machine {windows(self.alien)}")
+        self.to_globe()
+
     def row_warning(self):
         month = self.host.ok({"cmd": "month_report"})
         upkeep = self.host.ok({"cmd": "base_report", "base": BASE})["monthlyMaintenance"]
@@ -297,7 +324,7 @@ class Layout:
 
 
 ROWS = (("start", ("funds", "no_wallets")), ("buy", ("charge",)), ("production", ("charge",)),
-        ("warning", ("xcom", "alien")),
+        ("research", ("one_list", "windows")), ("warning", ("xcom", "alien")),
         ("month", ("bonus_paid", "funds", "series", "report", "no_costs", "balance", "no_wallets")))
 
 
