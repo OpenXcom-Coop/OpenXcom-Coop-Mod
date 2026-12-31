@@ -22,7 +22,8 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
-from shared_players import (Rows, STAY_S, on_the_way, open_list, seats, soldiers, soldiers_of, stack, until)  # noqa: E402
+from shared_players import (Rows, STAY_S, answer_reports, on_the_way, open_list, seats, soldiers, soldiers_of,  # noqa: E402
+                            stack, until)
 
 GAMES = 3
 
@@ -76,7 +77,7 @@ def row_two_at_once(r, p):
     r.check("two_at_once", ok and asked == {n: 1 if n else len(wrong) for n in seats(p)}
             and all(len(new[n]) == 1 for n in wrong) and new[0] == sorted((new[n][0] for n in wrong), key=str),
             {"seconds": took, "asked (host: served)": asked, "report numbers by seat": new})
-    p.wait_globe()  # closes the report windows
+    answer_reports(p)
     p.assert_worlds_equal("both repaired")
 
 
@@ -111,7 +112,7 @@ def row_others_play(r, p):
             {"repaired": ok, "the order of the other player ran": ran, "stacks while held": held, "after": after,
              "rows": amounts, "asked (host: served)": counts, "on the way": [on_the_way(gc, OTHER_ITEM) for gc in p.all]})
     p.each({"cmd": "close_screens"}, seats=others)
-    p.wait_globe()
+    answer_reports(p)
 
 
 def row_seat_stays(r, p):

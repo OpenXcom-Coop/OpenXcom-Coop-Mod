@@ -43,8 +43,16 @@ def field(gc):
     return site(gc)["popup"].get("field")
 
 
+def comes_in(p, seat):
+    """Closes the windows that a join opens. True when that player and the host have none left."""
+    joining = [gc for gc in (p.host, p.seat(seat)) if session.has_state(gc, "Profile")]
+    for gc in joining:
+        gc.cmd({"cmd": "profile_ok"})
+    return not joining
+
+
 def main():
-    with party.Party("spstart", players=GAMES, relay=(GAMES - 1,)) as p:
+    with party.Party("spstart", players=GAMES, relay=range(1, GAMES)) as p:
         p.lobby("shared")
         p.ready()
         r, slow = Rows(), seats(p)[-1]
@@ -78,8 +86,8 @@ def main():
             p.drop(gone)
             named = until(lambda: all(p.names[gone] in (box_text(p.seat(n)) or "") for n in stay), FAST_S)
             texts = {n: box_text(p.seat(n)) for n in stay}
-            p.rejoin(gone)
-            back = until(lambda: field(p.seat(gone)) == field(p.host), FAST_S)
+            p.rejoin(gone, wait=False)
+            back = until(lambda: comes_in(p, gone) and field(p.seat(gone)) == field(p.host), SLOW_S)
             kept = all(site(p.seat(n))["watch"]["open"] for n in stay if n)
             if not r.check("come_back", named and back and kept and not any(o in t for t in texts.values() for o in others),
                            {"windows": texts, "back with the host's text": back, "the others kept their strip": kept}):

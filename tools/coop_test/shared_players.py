@@ -76,6 +76,18 @@ def close_boxes(p):
             time.sleep(0.2)
 
 
+def answer_reports(p):
+    """Every machine answers its report windows with DON'T SEND, late ones too. Then everybody is on the globe."""
+    quiet = time.time()
+    while time.time() - quiet < STAY_S:
+        for gc in p.all:
+            if stack(gc)[-1:] == ["CoopReportState"]:
+                session.click_widget_ready(gc, "DON'T SEND")
+                quiet = time.time()
+        time.sleep(0.1)
+    p.wait_globe()
+
+
 def open_list(gc, screen, state, item=None, amount=0):
     """Opens the Sell or Purchase screen of the first base and sets one amount."""
     gc.ok({"cmd": "open_screen", "screen": screen})

@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
-from shared_players import (Rows, STAY_S, open_list, seats, soldiers, soldiers_of, stack, until)  # noqa: E402
+from shared_players import (Rows, STAY_S, answer_reports, open_list, seats, soldiers, soldiers_of, stack, until)  # noqa: E402
 
 GAMES = 4
 
@@ -89,7 +89,7 @@ def row_wrong_owner(r, p):
             and all(s[-1] == "SellState" for s in stacks.values()) and all("2" in v[0] for v in rows.values()),
             {"soldier": sid, "asked (host: served)": asked, "stacks of the others": stacks, "their rows": rows})
     p.each({"cmd": "close_screens"}, seats=others)
-    p.wait_globe()
+    answer_reports(p)
 
 
 def main():
