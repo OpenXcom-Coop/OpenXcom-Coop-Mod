@@ -1,0 +1,520 @@
+/*
+ * Copyright 2010-2016 OpenXcom Developers.
+ * Copyright 2023-2026 XComCoopTeam (https://www.moddb.com/mods/openxcom-coop-mod)
+ *
+ * This file is part of OpenXcom.
+ *
+ * OpenXcom is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * OpenXcom is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+ */
+#include "CoopPlayers.h"
+#include "CoopNet.h"
+#include "CoopSide.h"
+#include "connectionTCP.h"
+#include "../Engine/Logger.h"
+#include "../Savegame/SavedGame.h"
+#include <array>
+#include <mutex>
+#include <random>
+
+namespace OpenXcom
+{
+
+namespace
+{
+
+struct Table
+{
+	std::array<CoopPlayer, COOP_MAX_SEATS> rows;
+	int mySeat = -1;
+	std::uint32_t number = 0; // the session's
+	bool host = false;
+	bool started = false;     // host: a player who leaves keeps the place
+};
+
+std::mutex g_tableMutex; // the network threads read the table too
+Table g_table;
+
+const char* const STATE_NAMES[] = { "free", "joining", "lobby", "loading", "playing", "gone" };
+
+CoopPlayerState stateFromName(const std::string& name)
+{
+	for (int i = 0; i < 6; ++i)
+		if (name == STATE_NAMES[i])
+			return static_cast<CoopPlayerState>(i);
+	return CoopPlayerState::Free;
+}
+
+const char* stateName(CoopPlayerState state)
+{
+	return STATE_NAMES[static_cast<int>(state)];
+}
+
+bool validSeat(int seat)
+{
+	return seat >= 0 && seat < COOP_MAX_SEATS;
+}
+
+Table tableCopy()
+{
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	return g_table;
+}
+
+std::vector<std::function<void(const CoopPlayerEvent&)>>& listeners()
+{
+	static std::vector<std::function<void(const CoopPlayerEvent&)>> list;
+	return list;
+}
+
+void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true)
+{
+	CoopPlayerEvent event;
+	event.kind = kind;
+	event.seat = seat;
+	event.ok = ok;
+	// by number: a listener may register another one
+	for (size_t i = 0; i < listeners().size(); ++i)
+		listeners()[i](event);
+}
+
+template <typename Wanted>
+std::vector<int> pick(const Wanted& wanted)
+{
+	const Table table = tableCopy();
+	std::vector<int> seats;
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+		if (table.rows[seat].state != CoopPlayerState::Free && wanted(table.rows[seat], table))
+			seats.push_back(seat);
+	return seats;
+}
+
+Json::Value rowsToJson(const Table& table)
+{
+	Json::Value rows(Json::arrayValue);
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+	{
+		const CoopPlayer& row = table.rows[seat];
+		if (row.state == CoopPlayerState::Free)
+			continue;
+		Json::Value out;
+		out["seat"] = seat;
+		out["name"] = row.name;
+		out["state"] = stateName(row.state);
+		if (row.pingMs >= 0)
+			out["ping"] = row.pingMs;
+		if (row.leftByChoice)
+			out["byChoice"] = true;
+		if (row.repairing)
+			out["repair"] = true;
+		rows.append(out);
+	}
+	return rows;
+}
+
+void rowsFromJson(const Json::Value& rows, Table& table)
+{
+	table.rows = std::array<CoopPlayer, COOP_MAX_SEATS>();
+	if (!rows.isArray())
+		return;
+	for (const Json::Value& in : rows)
+	{
+		const int seat = in.get("seat", -1).asInt();
+		if (!validSeat(seat))
+			continue;
+		CoopPlayer& row = table.rows[seat];
+		row.name = in.get("name", "").asString();
+		row.state = stateFromName(in.get("state", "").asString());
+		row.pingMs = in.get("ping", -1).asInt();
+		row.leftByChoice = in.get("byChoice", false).asBool();
+		row.repairing = in.get("repair", false).asBool();
+	}
+}
+
+bool sameRow(const CoopPlayer& a, const CoopPlayer& b)
+{
+	return a.name == b.name && a.state == b.state && a.leftByChoice == b.leftByChoice && a.repairing == b.repairing;
+}
+
+/// Puts @a next in place, sends it to the clients when this machine is the host, and tells the listeners what changed.
+void commit(const Table& next)
+{
+	Table before;
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		before = g_table;
+		g_table = next;
+	}
+	bool changed = false;
+	std::string text;
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+	{
+		const CoopPlayer& row = next.rows[seat];
+		changed = changed || !sameRow(before.rows[seat], row);
+		if (row.state != CoopPlayerState::Free)
+			text += std::string(" ") + std::to_string(seat) + "=" + stateName(row.state) + (row.repairing ? "(repair)" : "");
+	}
+	if (!changed)
+		return;
+	Log(LOG_INFO) << "[coop-players] seats:" << (text.empty() ? " none" : text);
+	if (next.host)
+	{
+		Json::Value message;
+		message["state"] = "players";
+		message["players"] = rowsToJson(next);
+		// a player who joins right now gets the table with the answer
+		for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
+			if (before.rows[seat].connected() && next.rows[seat].connected())
+				CoopNet::sendTo(seat, message);
+	}
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+	{
+		const CoopPlayer& was = before.rows[seat];
+		const CoopPlayer& now = next.rows[seat];
+		if (was.connected() && !now.connected())
+			tell(CoopPlayerEvent::Left, seat);
+		else if (!was.connected() && now.connected())
+			tell(CoopPlayerEvent::Joined, seat);
+		else if (was.state == CoopPlayerState::Loading && now.playing() && !was.repairing)
+			tell(CoopPlayerEvent::Loaded, seat);
+		if (now.connected() && !was.repairing && now.repairing)
+			tell(CoopPlayerEvent::RepairStarted, seat);
+		if (was.repairing && !now.repairing)
+			tell(CoopPlayerEvent::RepairEnded, seat, now.playing());
+	}
+}
+
+/// The place that @a name gets in @a table, -1 = none.
+int placeFor(const Table& table, const std::string& name)
+{
+	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
+		if (table.rows[seat].state != CoopPlayerState::Free && table.rows[seat].name == name)
+			return table.rows[seat].state == CoopPlayerState::Gone ? seat : -1;
+	if (table.started)
+		return -1; // nobody new joins a running game
+	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
+		if (table.rows[seat].state == CoopPlayerState::Free)
+			return seat;
+	return -1;
+}
+
+std::uint32_t newSessionNumber()
+{
+	std::random_device source;
+	std::uint32_t number = 0;
+	while (number == 0)
+		number = static_cast<std::uint32_t>(source());
+	return number;
+}
+
+}
+
+namespace CoopPlayers
+{
+
+int mySeat()
+{
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	return g_table.mySeat;
+}
+
+CoopPlayer player(int seat)
+{
+	CoopPlayer row;
+	if (validSeat(seat))
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		row = g_table.rows[seat];
+	}
+	row.seat = seat;
+	if (row.state != CoopPlayerState::Free)
+	{
+		const SavedGame* save = connectionTCP::getStaticSave();
+		const int mode = CoopSide::gamemode(save);
+		// in mode 4 both players play the aliens against the game's X-COM
+		row.side = mode == 4 || CoopSide::seatPlaysAliens(mode, seat) ? 1 : 0;
+	}
+	return row;
+}
+
+std::string name(int seat)
+{
+	if (!validSeat(seat))
+		return std::string();
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	return g_table.rows[seat].name;
+}
+
+int seatOf(const std::string& name)
+{
+	if (name.empty())
+		return -1;
+	const std::vector<int> found = pick([&name](const CoopPlayer& row, const Table&) { return row.name == name; });
+	return found.empty() ? -1 : found.front();
+}
+
+int count()
+{
+	return static_cast<int>(seats().size());
+}
+
+std::vector<int> seats()
+{
+	return pick([](const CoopPlayer&, const Table&) { return true; });
+}
+
+std::vector<int> others()
+{
+	std::vector<int> list = seats();
+	const int me = mySeat();
+	for (size_t i = 0; i < list.size(); ++i)
+	{
+		if (list[i] == me)
+		{
+			list.erase(list.begin() + i);
+			break;
+		}
+	}
+	return list;
+}
+
+std::vector<int> clients()
+{
+	std::vector<int> list = seats();
+	if (!list.empty() && list.front() == 0)
+		list.erase(list.begin());
+	return list;
+}
+
+std::vector<int> connected()
+{
+	return pick([](const CoopPlayer& row, const Table&) { return row.connected(); });
+}
+
+std::vector<int> missing()
+{
+	return pick([](const CoopPlayer& row, const Table&) { return row.state == CoopPlayerState::Gone; });
+}
+
+std::vector<int> loading()
+{
+	return pick([](const CoopPlayer& row, const Table&) { return row.state == CoopPlayerState::Loading; });
+}
+
+std::vector<int> onSide(int side)
+{
+	std::vector<int> list;
+	for (int seat : seats())
+		if (player(seat).side == side)
+			list.push_back(seat);
+	return list;
+}
+
+bool isConnected(int seat)
+{
+	if (!validSeat(seat))
+		return false;
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	return g_table.rows[seat].connected();
+}
+
+bool allPlaying()
+{
+	const std::vector<int> open = pick([](const CoopPlayer& row, const Table&) { return !row.playing(); });
+	return open.empty();
+}
+
+std::string names(const std::vector<int>& seats)
+{
+	std::string text;
+	for (int seat : seats)
+	{
+		const std::string one = name(seat);
+		if (!one.empty())
+			text += (text.empty() ? "" : ", ") + one;
+	}
+	return text;
+}
+
+std::uint32_t sessionNumber()
+{
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	return g_table.number;
+}
+
+void listen(std::function<void(const CoopPlayerEvent&)> what)
+{
+	listeners().push_back(std::move(what));
+}
+
+}
+
+namespace CoopPlayersKeeper
+{
+
+void startHost(const std::string& hostName, const std::vector<std::string>& savedNames)
+{
+	Table next;
+	next.host = true;
+	next.mySeat = 0;
+	next.number = newSessionNumber();
+	next.rows[0].name = hostName;
+	next.rows[0].state = CoopPlayerState::Lobby;
+	for (size_t i = 1; i < savedNames.size() && i < static_cast<size_t>(COOP_MAX_SEATS); ++i)
+	{
+		next.rows[i].name = savedNames[i];
+		next.rows[i].state = CoopPlayerState::Gone;
+	}
+	next.started = savedNames.size() > 1;
+	{
+		// a new table, not a change of the old one: nobody joined and nobody left
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		g_table = next;
+	}
+	Log(LOG_INFO) << "[coop-players] this machine is the host, " << CoopPlayers::count() << " players, session " << next.number;
+}
+
+int admit(const std::string& name)
+{
+	Table next = tableCopy();
+	const int seat = placeFor(next, name);
+	if (seat < 0)
+		return -1;
+	next.rows[seat].name = name;
+	next.rows[seat].state = CoopPlayerState::Joining;
+	next.rows[seat].pingMs = -1;
+	next.rows[seat].leftByChoice = false;
+	next.rows[seat].repairing = false;
+	commit(next);
+	return seat;
+}
+
+bool hasPlaceFor(const std::string& name)
+{
+	return placeFor(tableCopy(), name) >= 0;
+}
+
+void setStarted(bool started)
+{
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	if (g_table.host)
+		g_table.started = started;
+}
+
+void setState(const std::vector<int>& seats, CoopPlayerState state)
+{
+	Table next = tableCopy();
+	if (!next.host)
+		return;
+	for (int seat : seats)
+		if (validSeat(seat) && next.rows[seat].connected())
+			next.rows[seat].state = state;
+	commit(next);
+}
+
+void setPing(int seat, int pingMs)
+{
+	if (!validSeat(seat))
+		return;
+	std::lock_guard<std::mutex> lock(g_tableMutex);
+	g_table.rows[seat].pingMs = pingMs;
+}
+
+void beginRepair(int seat)
+{
+	Table next = tableCopy();
+	if (!next.host || !validSeat(seat) || !next.rows[seat].connected())
+		return;
+	next.rows[seat].repairing = true;
+	next.rows[seat].state = CoopPlayerState::Loading;
+	commit(next);
+}
+
+void endRepair(int seat, bool ok)
+{
+	Table next = tableCopy();
+	if (!next.host || !validSeat(seat) || !next.rows[seat].repairing)
+		return;
+	next.rows[seat].repairing = false;
+	next.rows[seat].state = ok ? CoopPlayerState::Playing : CoopPlayerState::Loading;
+	commit(next);
+}
+
+void left(int seat, bool byChoice)
+{
+	Table next = tableCopy();
+	if (!next.host || !validSeat(seat) || seat == 0 || !next.rows[seat].connected())
+		return;
+	if (next.started)
+	{
+		next.rows[seat].state = CoopPlayerState::Gone;
+		next.rows[seat].leftByChoice = byChoice;
+		next.rows[seat].pingMs = -1;
+		next.rows[seat].repairing = false;
+	}
+	else
+	{
+		next.rows[seat] = CoopPlayer();
+	}
+	commit(next);
+}
+
+void end()
+{
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		if (g_table.mySeat < 0)
+			return;
+		g_table = Table();
+	}
+	Log(LOG_INFO) << "[coop-players] the session has ended on this machine";
+	tell(CoopPlayerEvent::SessionEnded, -1);
+}
+
+bool startClient(const Json::Value& answer)
+{
+	const int seat = answer.get("seat", -1).asInt();
+	if (seat <= 0 || seat >= COOP_MAX_SEATS)
+		return false;
+	Table next;
+	next.mySeat = seat;
+	next.number = answer.get("session", 0u).asUInt();
+	rowsFromJson(answer["players"], next);
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		g_table = next;
+	}
+	Log(LOG_INFO) << "[coop-players] this machine has seat " << seat << ", session " << next.number;
+	return true;
+}
+
+void adopt(const Json::Value& message)
+{
+	Table next = tableCopy();
+	if (next.host || next.mySeat < 0)
+		return;
+	rowsFromJson(message["players"], next);
+	commit(next);
+}
+
+void writeAnswer(Json::Value& answer, int seat)
+{
+	const Table table = tableCopy();
+	answer["seat"] = seat;
+	answer["session"] = table.number;
+	answer["players"] = rowsToJson(table);
+}
+
+}
+
+}

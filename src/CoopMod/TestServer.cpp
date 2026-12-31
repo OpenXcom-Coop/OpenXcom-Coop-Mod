@@ -120,6 +120,7 @@
 #include "CoopPlayerColours.h" // (test-only): cursor_colours
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
+#include "CoopNames.h" // (test-only): name_list
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -878,11 +879,7 @@ static std::string armKeyStateName(const State* s)
 {
 	if (!s)
 		return "none";
-	std::string n = typeid(*s).name();
-	const std::string prefix = "class OpenXcom::";
-	if (n.compare(0, prefix.size(), prefix) == 0)
-		n = n.substr(prefix.size());
-	return n;
+	return SharedEcon::reportScreenName(s);
 }
 
 static void armKeyTick(Game* game)
@@ -9074,6 +9071,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeSeats(cmd, req, resp))
+		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
@@ -9081,6 +9080,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
 	if (executeTopScreen(cmd, req, resp))
+		return true;
+	if (executeTexts(cmd, req, resp))
 		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
@@ -11784,11 +11785,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		PurchaseState* buySR = dynamic_cast<PurchaseState*>(topSR);
 		const size_t colsSR = macSR ? 5 : 4, amountColSR = (macSR || buySR) ? 3 : 2;
 		std::vector<TextButton*> tbsSR;
-		auto classSR = [](State* s) {
-			const std::string n = s ? typeid(*s).name() : "none";
-			const size_t p = n.rfind("::");
-			return p == std::string::npos ? n : n.substr(p + 2);
-		};
+		auto classSR = [](State* s) { return s ? SharedEcon::reportScreenName(s) : std::string("none"); };
 		auto stripSR = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -12511,11 +12508,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// fills its rows in init() (:110-124), the other three in their ctors: read rows only while `isTop`.
 		// Reply {ok, state ("" = none), isTop, rows [[cells]], stack [class names, bottom to top]}.
 		const auto& statesFU = _game->getStates();
-		auto classFU = [](State* s) {
-			const std::string n = s ? typeid(*s).name() : "none";
-			const size_t p = n.rfind("::");
-			return p == std::string::npos ? n : n.substr(p + 2);
-		};
+		auto classFU = [](State* s) { return s ? SharedEcon::reportScreenName(s) : std::string("none"); };
 		auto stripFU = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -14164,6 +14157,58 @@ bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req
 }
 
 /**
+ * Text hooks. Same C1061 reason as the dispatchers above.
+ *  name_list  {names: [..]} or {seats: [..]}: the text that windows and messages show for a list of players.
+ *  top_texts  read-only: {state, texts: [{text, visible, x, y, w, h, textW, textH, lines}]} of every Text of the top
+ *             screen, in the order they were added to it. w and h are the field, textW and textH the space the text needs.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "name_list")
+	{
+		std::vector<std::string> names;
+		std::vector<int> seats;
+		for (const auto& name : req["names"])
+			names.push_back(name.asString());
+		for (const auto& seat : req["seats"])
+			seats.push_back(seat.asInt());
+		resp["text"] = req.isMember("seats") ? CoopNames::ofSeats(_game->getLanguage(), seats)
+			: CoopNames::list(_game->getLanguage(), names);
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "top_texts")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	Json::Value texts(Json::arrayValue);
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			Text* text = dynamic_cast<Text*>(surface);
+			if (!text)
+				continue;
+			Json::Value one(Json::objectValue);
+			one["text"] = text->getText();
+			one["visible"] = text->getVisible();
+			one["x"] = text->getX();
+			one["y"] = text->getY();
+			one["w"] = text->getWidth();
+			one["h"] = text->getHeight();
+			one["textW"] = text->getTextWidth();
+			one["textH"] = text->getTextHeight();
+			one["lines"] = text->getNumLines();
+			texts.append(one);
+		}
+	}
+	resp["state"] = top ? typeid(*top).name() : "none";
+	resp["texts"] = texts;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * battle_script_values, read-only: the battle values that only mod scripts change during a battle, as this machine holds
  * them. Same C1061 reason as the dispatchers above.
  *  units  id -> stats (the 12 maximum stats in UnitStats field order), moveType, moveCost (base, fly, climb, normal, each
@@ -14954,9 +14999,7 @@ bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& 
 	if (cmd != "screen_base" && cmd != "top_list")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
-	const std::string name = top ? typeid(*top).name() : "none";
-	const size_t colons = name.rfind("::");
-	resp["state"] = colons == std::string::npos ? name : name.substr(colons + 2);
+	resp["state"] = top ? SharedEcon::reportScreenName(top) : std::string("none");
 	resp["ok"] = true;
 	if (cmd == "screen_base")
 	{
@@ -17351,14 +17394,26 @@ std::string TestServer::execute(const std::string& line)
 			// Call on BOTH machines to build a deterministic mixed-owner squad
 			// (the shared world stays byte-identical), standing in for a real hire
 			// until a SHARED battle exercises ownership end to end.
+			// transit:true takes a soldier on the way to a base instead.
 			int sid = req.get("soldier_id", -1).asInt();
 			int owner = req.get("owner", 999).asInt();
 			const std::string ownerBase = req.get("base", "").asString();
+			const bool ownerTransit = req.get("transit", false).asBool();
 			bool found = false;
 			if (_game->getSavedGame())
 				for (auto* b : *_game->getSavedGame()->getBases())
 				{
 					if (!ownerBase.empty() && b->getName() != ownerBase) continue;
+					if (ownerTransit)
+					{
+						for (auto* t : *b->getTransfers())
+							if (t->getSoldier() && t->getSoldier()->getId() == sid)
+							{
+								t->getSoldier()->setOwnerPlayerId(owner);
+								found = true;
+							}
+						continue;
+					}
 					for (auto* s : *b->getSoldiers())
 						if (s->getId() == sid)
 						{
@@ -19012,9 +19067,7 @@ std::string TestServer::execute(const std::string& line)
 				top = nullptr;
 				for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend() && !top; ++it)
 				{
-					const std::string name = typeid(**it).name();
-					const size_t colons = name.rfind("::");
-					if ((colons == std::string::npos ? name : name.substr(colons + 2)) == wantState)
+					if (SharedEcon::reportScreenName(*it) == wantState)
 						top = *it;
 				}
 			}
@@ -19635,13 +19688,15 @@ std::string TestServer::execute(const std::string& line)
 			coop->setCoopCampaign(campaign);
 			coop->hostDirectLanUDP(port, player, password);
 			coop->setServerOwner(true);
-			if (campaign)
+			// "lobby": also for a custom battle. The server list under its host window opens the lobby itself.
+			if (campaign || req.get("lobby", false).asBool())
 			{
 				if (topState<HostMenu>(_game))
 				{
 					_game->popState();
 				}
-				_game->pushState(new LobbyMenu());
+				if (campaign)
+					_game->pushState(new LobbyMenu());
 			}
 			resp["campaign"] = campaign;
 			resp["port"] = port;

@@ -23,7 +23,7 @@ import glob
 import os
 import time
 
-from harness import LAND_LON, LAND_LAT, EXE as _GAME_EXE
+from harness import LAND_LON, LAND_LAT, EXE as _GAME_EXE, machines
 
 HOST_LON, HOST_LAT = 0.35, 0.85
 
@@ -861,8 +861,21 @@ def abort_vote_yes(host, voter, timeout=20):
     its abortVote.passes grown, or its stage / battleEnd record newly emitted with aborted true (the host drops the
     vote once the battle ended, and a stage hand-off's initBattleAuthority clears the abortVote record).
     One `timeout` for both waits.
+    `voter` may be a list of clients: each of them says YES.
     Raises TimeoutError("the partner's abort vote never opened ...") / AssertionError; a row appends str(e)."""
     t0, v = time.time(), {}
+    voters = machines(host, voter)[1:]
+    for voter in voters[1:]:
+        while not (v.get("active") and v.get("action") == "abandon_mission" and v.get("menuOpen")):
+            if time.time() - t0 >= timeout:
+                raise TimeoutError(f"the abort vote never opened on {voter.name} within {timeout}s: {v}")
+            time.sleep(0.1)
+            v = voter.cmd({"cmd": "vote_state"})
+        r = voter.cmd({"cmd": "vote_cast", "id": v.get("id"), "yes": True})
+        if not r.get("accepted"):
+            raise AssertionError(f"the abort YES of {voter.name} was not accepted: {r}")
+        v = {}
+    voter = voters[0]
     while time.time() - t0 < timeout:
         v = voter.cmd({"cmd": "vote_state"})
         if v.get("active") and v.get("action") == "abandon_mission" and v.get("menuOpen"):
@@ -959,8 +972,10 @@ def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
     abort_vote_yes(host, client)  # the OK opened the vote; the partner's YES passes it
 
     deadline = time.time() + drain_timeout
-    machines = ((host, "host"), (client, "client")) if expect_both else ((host, "host"),)
-    for gc, name in machines:
+    everybody = machines(host, client)
+    back = [(gc, "host" if gc is host else "client" if len(everybody) == 2 else gc.name)
+            for gc in (everybody if expect_both else [host])]
+    for gc, name in back:
         try:
             gc.wait_for("back on the geoscape after debriefing",
                         lambda gc=gc: drain_to_geoscape(gc, deadline, interval),
@@ -969,8 +984,7 @@ def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
             raise TimeoutError(
                 f"host-authoritative abort: {name} never reached the geoscape "
                 f"within {drain_timeout}s\n"
-                f"  host:   {states(host)[-3:]}\n"
-                f"  client: {states(client)[-3:]}")
+                + "\n".join(f"  {m.name}: {states(m)[-3:]}" for m in everybody))
 
     print("host-authoritative abort: %s back on the geoscape"
           % ("both machines" if expect_both else "host (the client leaves through its own debriefing)"))
@@ -2437,7 +2451,7 @@ def staging_tiles(gc, near, far, occupied, self_pos=None):
 
 def wait_host_idle(host, client, timeout=30):
     """The host has NO action context open and NO live BState chain, and the
-    client has caught up.
+    client (or every client of a list) has caught up.
 
     `lastSeqApplied == lastSeqEmitted` ALONE IS NOT ENOUGH:
     a turn emits its `bt_ev` from UnitTurnBState and its `bt_action_end` from
@@ -2449,13 +2463,14 @@ def wait_host_idle(host, client, timeout=30):
     `busyOwnerSeat == -1` on the HOST is
     the shipped predicate for BOTH halves at once:
     `!bg->isBusy() && currentActionId() == 0` (connectionTCP.cpp:4545-4551)."""
-    client.wait_for("host idle (no action context, no BState chain), client caught up",
-                    lambda: (event_state(host).get("busyOwnerSeat") == -1
-                             and event_state(client).get("lastSeqApplied", 0)
-                             == event_state(host).get("lastSeqEmitted", 0)
-                             and event_state(client).get("queueDepth") == 0
-                             and event_state(host).get("queueDepth") == 0) or None,
-                    timeout=timeout)
+    clients = machines(host, client)[1:]
+    clients[0].wait_for("host idle (no action context, no BState chain), client caught up",
+                        lambda: (event_state(host).get("busyOwnerSeat") == -1
+                                 and all(event_state(c).get("lastSeqApplied", 0)
+                                         == event_state(host).get("lastSeqEmitted", 0)
+                                         and event_state(c).get("queueDepth") == 0 for c in clients)
+                                 and event_state(host).get("queueDepth") == 0) or None,
+                        timeout=timeout)
 
 
 SEQ_BARRIER_KEYS = ("lastSeqEmitted", "lastSeqApplied", "queueDepth", "busyOwnerSeat", "desyncSeen", "phase")
@@ -2477,22 +2492,24 @@ def wait_seq_barrier(host, client, timeout=30):
     stays covered: busyOwnerSeat and lastSeqEmitted come from ONE host event_state (one main-thread
     TestServer::execute), and CoopArbiter pops the action context and emits its bt_action_end in the
     same onChainQuiesced call, so a host snapshot with no open context already counts that end.
-    On timeout: raises with both machines' last values."""
+    With a list of clients every client is read before the host, so the argument holds for each.
+    On timeout: raises with every machine's last values."""
     last = {}
+    clients = machines(host, client)[1:]
 
     def settled():
-        c = event_state(client)
+        reads = {c.name: event_state(c) for c in clients}
         h = event_state(host)
-        last["client"] = {k: c.get(k) for k in SEQ_BARRIER_KEYS}
+        last["client"] = {n: {k: c.get(k) for k in SEQ_BARRIER_KEYS} for n, c in reads.items()}
         last["host"] = {k: h.get(k) for k in SEQ_BARRIER_KEYS}
         return (h.get("busyOwnerSeat") == -1
-                and isinstance(c.get("lastSeqApplied"), int)
-                and c.get("lastSeqApplied") == h.get("lastSeqEmitted")
-                and c.get("queueDepth") == 0
+                and all(isinstance(c.get("lastSeqApplied"), int)
+                        and c.get("lastSeqApplied") == h.get("lastSeqEmitted")
+                        and c.get("queueDepth") == 0 for c in reads.values())
                 and h.get("queueDepth") == 0) or None
 
     try:
-        client.wait_for("seq barrier (client read, then host read: host idle, client applied every "
+        clients[0].wait_for("seq barrier (client read, then host read: host idle, client applied every "
                         "host ev, both queues empty)", settled, timeout=timeout)
     except TimeoutError as e:
         raise TimeoutError(f"{e}; last reads: client={last.get('client')} host={last.get('host')}") from None
@@ -2606,19 +2623,23 @@ def briefings_to_battlescape(host, client):
     Steps: the host's BriefingState -> the client's BriefingState (<= 90 s) ->
     the host's briefing OK -> dismiss_client_briefing(client) ->
     equip_both_ready() -> the host's Turn-1 screen -> the client's. Returns with
-    turn 1 on both machines and BattlescapeState on top of both stacks."""
+    turn 1 on both machines and BattlescapeState on top of both stacks.
+    `client` may be a list of clients."""
+    clients = machines(host, client)[1:]
     host.wait_for("host briefing", lambda: has_state(host, "BriefingState"),
                   timeout=60)
-    client.wait_for("client entry briefing (both briefings at once)",
-                    lambda: has_state(client, "BriefingState") or None, timeout=90)
-    for gc in (host, client):
+    for c in clients:
+        c.wait_for("client entry briefing (both briefings at once)",
+                   lambda c=c: has_state(c, "BriefingState") or None, timeout=90)
+    for gc in machines(host, client):
         gc.entry_briefing = [w["text"] for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
                              if w.get("visible") and w.get("text")]
     host.ok({"cmd": "click_widget", "match": "ok"})
-    dismiss_client_briefing(client)
+    for c in clients:
+        dismiss_client_briefing(c)
     equip_both_ready(host, client)
-    dismiss_battle_start_overlays(host)
-    dismiss_battle_start_overlays(client)
+    for gc in machines(host, client):
+        dismiss_battle_start_overlays(gc)
 
 
 def pvp_briefing_bad(xcom, aliens):
@@ -2643,12 +2664,15 @@ def equip_both_ready(host, client, timeout=90):
     shows one, so the loop presses each screen when it appears. Returns once
     `battle_state.turn` is 1 on both machines and neither stack holds an
     InventoryState (the barrier closed both screens). Prints one line: which
-    machine pressed, each seat's `equip.counted` flag on the host, the wall."""
+    machine pressed, each seat's `equip.counted` flag on the host, the wall.
+    `client` may be a list of clients."""
     t0 = time.time()
     pressed = {}
+    everybody = machines(host, client)
+    tags = ["host", "client"] if len(everybody) == 2 else [gc.name for gc in everybody]
 
     def step():
-        for tag, gc in (("host", host), ("client", client)):
+        for tag, gc in zip(tags, everybody):
             if tag in pressed:
                 continue
             st = states(gc)
@@ -2660,9 +2684,9 @@ def equip_both_ready(host, client, timeout=90):
                     f"{tag}: the InventoryState on top is not the pre-battle equip screen with the equip "
                     f"phase open (battle_inventory ok -> {r}); stack={states(gc)}")
                 pressed[tag] = "noop" if r.get("noop") else "ready"
-        if any("InventoryState" in s for gc in (host, client) for s in states(gc)):
+        if any("InventoryState" in s for gc in everybody for s in states(gc)):
             return None
-        return (battle_state(host).get("turn") == 1 and battle_state(client).get("turn") == 1) or None
+        return all(battle_state(gc).get("turn") == 1 for gc in everybody) or None
 
     host.wait_for("both pre-battle equip screens ready and closed, turn 1 on both machines", step,
                   timeout=timeout, interval=0.1)
@@ -2728,12 +2752,14 @@ def drive_both_to_tactical(host, client, timeout=240):
     is the ordering every campaign battle-entry fixture here (the
     SEPARATE guest battle, the SHARED mixed battle) needs. Returns True once both machines are on
     BattlescapeState, False on timeout (the caller raises with both machines'
-    top states, which names the fixture problem instead of hanging silently)."""
+    top states, which names the fixture problem instead of hanging silently).
+    `client` may be a list of clients."""
+    everybody = machines(host, client)
     deadline = time.time() + timeout
     while time.time() < deadline:
         done = True
         seen = []
-        for gc in (host, client):
+        for gc in everybody:
             st = states(gc)
             seen.append(st)
             top = st[-1] if st else ""
@@ -2752,7 +2778,7 @@ def drive_both_to_tactical(host, client, timeout=240):
             # settle the coop-init handshake a couple ticks (at most three rounds).
             for _ in range(3):
                 moved = False
-                for gc in (host, client):
+                for gc in everybody:
                     st = states(gc)
                     if not st or "BattlescapeState" not in st[-1]:
                         gc.cmd({"cmd": "dismiss_popup"})
@@ -2763,7 +2789,7 @@ def drive_both_to_tactical(host, client, timeout=240):
             return True
         # the next round once either stack moves from what this round saw (a press landed or the
         # partner moved on), at most 1.0 s
-        _wait_stacks_change((host, client), seen, 1.0)
+        _wait_stacks_change(everybody, seen, 1.0)
     return False
 
 

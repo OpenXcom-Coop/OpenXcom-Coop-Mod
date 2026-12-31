@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <cctype>
 #include <iterator>
-#include <typeinfo>
 #include <SDL.h>
 #include "../lodepng.h"
 #include "../Battlescape/BattlescapeState.h"
@@ -41,6 +40,7 @@
 #include "../Savegame/SavedGame.h"
 #include "CoopReport.h"
 #include "CoopTextArea.h"
+#include "SharedEcon.h"
 
 namespace OpenXcom
 {
@@ -85,11 +85,7 @@ const int DIALOG_BUTTON_MIN_W = 64;
 
 std::string bareName(const State *s)
 {
-	std::string n = s ? typeid(*s).name() : "none";
-	const std::string prefix = "class OpenXcom::";
-	if (n.compare(0, prefix.size(), prefix) == 0)
-		n = n.substr(prefix.size());
-	return n;
+	return s ? SharedEcon::reportScreenName(s) : std::string("none");
 }
 
 /// Is a battle on the screen stack?

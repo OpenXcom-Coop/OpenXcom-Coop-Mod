@@ -445,8 +445,49 @@ if os.name != "nt":
         return _GameLog(f) if str(path).endswith("openxcom.log") and "r" in mode else f
 
     builtins.open = _open_log
-    ctypes.windll = types.SimpleNamespace(kernel32=types.SimpleNamespace(  # CPU evidence reads None, no sleep to hold off
-        GetSystemTimes=lambda *a: 1, SetThreadExecutionState=lambda *a: 1))
+
+    def _proc_stat_times():
+        """(idle, kernel with idle, user) of all processors in 100 ns units, as GetSystemTimes gives them."""
+        if not os.path.exists("/proc/stat"):
+            return 0, 0, 0
+        with _open("/proc/stat") as f:
+            user, nice, system, idle, iowait, irq, softirq = [int(x) for x in f.readline().split()[1:8]]
+        unit = 10000000 // os.sysconf("SC_CLK_TCK")
+        idle += iowait
+        return idle * unit, (system + irq + softirq + idle) * unit, (user + nice) * unit
+
+    def _get_system_times(*refs):
+        """kernel32.GetSystemTimes for the tests that read it: fills the FILETIMEs behind the three byref()s."""
+        for ref, value in zip(refs, _proc_stat_times()):
+            ref._obj.dwHighDateTime, ref._obj.dwLowDateTime = value >> 32, value & 0xFFFFFFFF
+        return 1
+    ctypes.windll = types.SimpleNamespace(kernel32=types.SimpleNamespace(
+        GetSystemTimes=_get_system_times, SetThreadExecutionState=lambda *a: 1))
+
+
+def process_cpu_seconds(proc):
+    """The processor time that a running process (a Popen) has used so far, in seconds."""
+    if os.name != "nt":
+        with open("/proc/%d/stat" % proc.pid, encoding="ascii", errors="replace") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    times = [ctypes.c_ulonglong() for _ in range(4)]
+    if not ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(proc._handle)), *[ctypes.byref(t) for t in times]):
+        raise OSError("GetProcessTimes failed")
+    return (times[2].value + times[3].value) / 1e7
+
+
+def machines(host, client):
+    """[host, client] as a flat list. `client` may be a list of clients: the helpers that take a pair also drive a game
+    with three or four players that way."""
+    return [host] + (list(client) if isinstance(client, (list, tuple)) else [client])
+
+
+def file_created(path):
+    """When a file was created, in seconds since 1970. st_ctime says that on Windows only."""
+    if os.name == "nt":
+        return os.stat(path).st_ctime
+    return float(subprocess.check_output(["stat", "-c", "%.9W", path]))
 
 
 class GameClient:
@@ -962,14 +1003,41 @@ def _print_pair_states():
 _HANG_DUMP_TYPE = 0x00000004 | 0x00000020 | 0x00001000
 
 
+def _dump_hung_game_text(proc, name):
+    """_dump_hung_game where there is no dbghelp: the stack of every thread as text, written by gdb. Without gdb (or when
+    it may not attach) the name and the state of every thread. Never raises."""
+    t0 = time.monotonic()
+    path = os.path.join(TEMP_ROOT, "oxc-coop-port-diagnostics", "hang-%s-%d-%d.txt" % (name, proc.pid, time.time_ns()))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = why = ""
+        if shutil.which("gdb"):
+            r = subprocess.run(["gdb", "-p", str(proc.pid), "-batch", "-nx", "-ex", "set pagination off",
+                                "-ex", "thread apply all bt 40"], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, errors="replace", timeout=60)
+            text, why = r.stdout, r.stderr[-300:]
+        if "\nThread " not in text:
+            text = "no stacks: %s\n" % (why or "gdb is not installed")
+            for tid in sorted(os.listdir("/proc/%d/task" % proc.pid), key=int):
+                with open("/proc/%d/task/%s/status" % (proc.pid, tid), encoding="utf-8", errors="replace") as f:
+                    text += "\nThread %s: %s" % (tid, " ".join(f.read().split("\n")[:3]))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return {"dump": path, "dumpBytes": os.path.getsize(path), "dumpMs": int((time.monotonic() - t0) * 1000)}
+    except Exception as exc:
+        return {"dumpError": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def _dump_hung_game(proc, name):
     """write a minidump of a game that did not exit 15 s after quit, before shutdown() kills it:
     System32 dbghelp.dll MiniDumpWriteDump through ctypes (every thread's stack and context, handles, modules) into
     the diagnostics dir, which make_user_dir never erases. Read it with the Windows SDK's cdb and that build's PDB,
     no symbol server: cdb -z <dump> -y <exe dir> -c "~*k 30; q". Uses the Popen's own process handle, never a pid
     lookup, so a reused pid is never dumped. Never raises: returns the dump path or why there is none."""
+    if os.name != "nt":
+        return _dump_hung_game_text(proc, name)
     handle = getattr(proc, "_handle", None)
-    if os.name != "nt" or handle is None:
+    if handle is None:
         return {"dumpSkipped": "no Windows process handle"}
     try:
         path = os.path.join(TEMP_ROOT, "oxc-coop-port-diagnostics",
@@ -1282,6 +1350,20 @@ if os.name == "nt":
         finally:
             _CloseHandle(snap)
 
+else:
+    def _system_times():
+        return (time.monotonic(),) + _proc_stat_times()
+
+    def _process_names(prefix):
+        names = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/comm" % pid, encoding="utf-8", errors="replace") as f:
+                    names.append(f.read().strip())
+            except OSError:
+                pass
+        return [n for n in names if n.lower().startswith(prefix.lower())]
+
 
 def _cpu_sampler():
     while True:
@@ -1295,8 +1377,6 @@ def _cpu_sampler():
 def cpu_load(window=2.0):
     """{"cpu": % of every core busy over about the last `window` s (None when unreadable), "wardogs": [the names of
     the running Wardogs* processes]}. The first call in a process starts the sampler and measures a 0.25 s window."""
-    if os.name != "nt":
-        return {"cpu": None, "wardogs": []}
     cpu = None
     try:
         if not _cpu_thread:
