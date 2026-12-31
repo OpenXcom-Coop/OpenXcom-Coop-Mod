@@ -39,8 +39,11 @@
 #include "ChatMenu.h"
 #include "CoopArbiter.h"
 #include "CoopBattleSetup.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "connectionTCP.h"
+#include "connectionUDP/connection_rendezvous_glue.h"
+#include "connectionUDP/connection_udp_glue.h"
 
 namespace OpenXcom
 {
@@ -277,7 +280,95 @@ void scanMark(Game* game, const Json::Value& req, Json::Value& resp)
 	resp["error"] = "battle_scan_mark: no battle or no such unit";
 }
 
+// how many players the connection takes in, the host included
+const int CONNECTED_PLAYERS_MAX = 2;
+
+const char* stateName(CoopPlayerState state)
+{
+	switch (state)
+	{
+	case CoopPlayerState::Joining: return "joining";
+	case CoopPlayerState::Lobby: return "lobby";
+	case CoopPlayerState::Loading: return "loading";
+	case CoopPlayerState::Playing: return "playing";
+	case CoopPlayerState::Gone: return "gone";
+	default: return "free";
+	}
+}
+
+/**
+ * session_seats: who plays, as this machine knows it, one row for every place. A client knows less than the host, and
+ * a value that this machine does not know is left out of the row.
+ * Reply {ok, localSeat, maxPlayers, players, sessionNumber (0 = no session), seats: [{seat, name, state, local, host,
+ * side: "xcom" | "alien", connected, leftByChoice, repairing, pingMs, vote: "none" | "open" | "yes" | "no",
+ * transport, speed, screen (-1 = the globe), away, ageMs}]}.
+ */
+void sessionSeats(Game* game, Json::Value& resp)
+{
+	connectionTCP* coop = game->getCoopMod();
+	const int mySeat = CoopPlayers::mySeat();
+	resp["localSeat"] = mySeat;
+	resp["maxPlayers"] = CONNECTED_PLAYERS_MAX;
+	resp["players"] = CoopPlayers::count();
+	resp["sessionNumber"] = CoopPlayers::sessionNumber();
+	resp["seats"] = Json::arrayValue;
+	const VoteSession& vote = coop->getActiveVoteForTest();
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+	{
+		const CoopPlayer player = CoopPlayers::player(seat);
+		Json::Value row;
+		row["seat"] = seat;
+		row["name"] = player.name;
+		row["state"] = stateName(player.state);
+		if (player.state != CoopPlayerState::Free)
+		{
+			row["local"] = seat == mySeat;
+			row["host"] = seat == 0;
+			row["side"] = player.side == 0 ? "xcom" : "alien";
+			row["connected"] = player.connected();
+			row["leftByChoice"] = player.leftByChoice;
+			row["repairing"] = player.repairing;
+			if (player.pingMs >= 0)
+				row["pingMs"] = player.pingMs;
+			const int cast = vote.active && seat < (int)vote.votes.size() ? vote.votes[seat] : -2;
+			row["vote"] = cast == VoteSession::VOTED_YES ? "yes" : cast == VoteSession::VOTED_NO ? "no"
+				: cast == VoteSession::NOT_VOTED ? "open" : "none";
+			// the one connection of this machine
+			if (seat != mySeat && player.connected() && (seat == 0 || mySeat == 0))
+			{
+				row["transport"] = isRendezvousConnectionActive() ? "relay" : isConnectionUDPActive() ? "udp" : "tcp";
+				row["speed"] = coop->peerTimeSpeedId;
+				row["screen"] = coop->peerFocusScreen.load();
+				row["away"] = coop->peerGeoAway;
+				row["ageMs"] = (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load());
+			}
+		}
+		resp["seats"].append(row);
+	}
+	resp["ok"] = true;
+}
+
 } // namespace
+
+/**
+ * Whose connection a fault command is about. On the host: req["seat"], or the only client when just one is connected.
+ * On a client: 0, the host. -1 when no player can be named, and then @a resp says why.
+ */
+int TestServer::faultSeat(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (CoopPlayers::mySeat() > 0)
+		return 0;
+	std::vector<int> connected;
+	for (int seat : CoopPlayers::clients())
+		if (CoopPlayers::isConnected(seat))
+			connected.push_back(seat);
+	const int seat = req.get("seat", connected.size() == 1 ? connected[0] : -1).asInt();
+	if (seat > 0 && CoopPlayers::isConnected(seat))
+		return seat;
+	resp["error"] = req.isMember("seat") ? cmd + ": nobody is connected at seat " + std::to_string(seat)
+		: cmd + ": " + std::to_string(connected.size()) + " players are connected, name a seat";
+	return -1;
+}
 
 /**
  * Returns true if @a cmd was one of ours (and @a resp was filled).
@@ -312,6 +403,11 @@ bool TestServer::executeSeats(const std::string& cmd, const Json::Value& req, Js
 	if (cmd == "new_unit_seat")
 	{
 		newUnitSeat(_game, req, resp);
+		return true;
+	}
+	if (cmd == "session_seats")
+	{
+		sessionSeats(_game, resp);
 		return true;
 	}
 	return false;

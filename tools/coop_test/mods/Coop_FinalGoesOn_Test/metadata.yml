@@ -1,0 +1,8 @@
+name: "Coop final mission that goes on"
+version: 1.0
+description: "Test-only fixture (final mission). Data only. The first part of the stock final mission
+  (STR_MARS_CYDONIA_LANDING) without its lose and abort cutscenes, so a final mission that is lost or
+  aborted there goes back to the globe, as in X-Com Files. Both machines in a co-op pair must load it."
+author: coop harness
+
+master: xcom1

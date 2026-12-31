@@ -26,7 +26,9 @@ A player who does nothing wrong must not be refused:
   too_many_craft_buys_goods   more craft than hangars: ammunition is bought. Control: a craft is still refused.
   full_stores_takes_people    a scientist moves to a base over its storage limit ("Enforce storage limits" on).
   flying_craft_transfer       a craft in the air: it keeps flying to its point, its home and its crew's home change, no
-                              transfer, no distance price. Sent back while it returns: it turns to its new home.
+                              transfer, no distance price. Sent back while it returns: it turns to its new home. The
+                              whole crew is the ordering player's (a craft with others aboard stays, see
+                              test_craft_transfer_others_aboard.py).
                               Control: without the fuel to reach the base the order is refused.
   critical_stores_sale        400 rifles on the way put a base far over its limit: the sell screen lists them and the
                               goods aboard craft, and both players can sell all of them.
@@ -380,6 +382,22 @@ def flying_craft(w, gc, home):
         ok = w.order(gc, "craft_assign", home, dict(ref, soldierId=man["id"], onOff=True, soldierOwner=seat))
         assert ok[0], ok
     man = man["id"]
+    others = {s["id"]: s["owner"] for s in w.soldiers(gc, home) if s["craftId"] == craft_id and s["owner"] != seat}
+    own_crew(w, others, seat)
+    try:
+        flying_craft_with_own_crew(w, gc, home, seat, craft_id, ref, man)
+    finally:
+        for sid, owner in others.items():
+            own_crew(w, [sid], owner)
+
+
+def own_crew(w, soldiers, seat):
+    for m in w.both:
+        for sid in soldiers:
+            m.ok({"cmd": "set_soldier_owner", "soldier_id": sid, "owner": seat})
+
+
+def flying_craft_with_own_crew(w, gc, home, seat, craft_id, ref, man):
     ok = w.order(gc, "craft_launch", home, dict(POINT, targetType="point", **ref))
     assert ok[0], ok
 

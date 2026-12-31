@@ -366,6 +366,7 @@
     <ClCompile Include="CoopMod\SeparateEcon.cpp" />
     <ClCompile Include="CoopMod\CoopSide.cpp" />
     <ClCompile Include="CoopMod\CraftSeats.cpp" />
+    <ClCompile Include="CoopMod\CoopClockRule.cpp" />
     <ClCompile Include="CoopMod\CoopPlayers.cpp" />
     <ClCompile Include="CoopMod\CoopNet.cpp" />
     <ClCompile Include="CoopMod\CoopMessages.cpp" />
@@ -380,6 +381,7 @@
     <ClCompile Include="CoopMod\CoopSharedStart.cpp" />
     <ClCompile Include="CoopMod\CoopSiteWatchState.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerColours.cpp" />
+    <ClCompile Include="CoopMod\CoopBattleSale.cpp" />
     <ClCompile Include="CoopMod\CoopNames.cpp" />
     <ClCompile Include="CoopMod\CoopPlayerText.cpp" />
     <ClCompile Include="CoopMod\CoopTextArea.cpp" />
@@ -972,6 +974,8 @@
     <ClInclude Include="CoopMod\SeparateEcon.h" />
     <ClInclude Include="CoopMod\CoopSide.h" />
     <ClInclude Include="CoopMod\CraftSeats.h" />
+    <ClInclude Include="CoopMod\CoopClockRule.h" />
+    <ClInclude Include="CoopMod\CoopVoteRule.h" />
     <ClInclude Include="CoopMod\CoopPlayers.h" />
     <ClInclude Include="CoopMod\CoopNet.h" />
     <ClInclude Include="CoopMod\CoopAlienView.h" />
@@ -987,6 +991,7 @@
     <ClInclude Include="CoopMod\CoopPlayerColours.h" />
     <ClInclude Include="CoopMod\CoopJson.h" />
     <ClInclude Include="CoopMod\CoopThread.h" />
+    <ClInclude Include="CoopMod\CoopBattleSale.h" />
     <ClInclude Include="CoopMod\CoopNames.h" />
     <ClInclude Include="CoopMod\CoopPlayerText.h" />
     <ClInclude Include="CoopMod\CoopTextArea.h" />

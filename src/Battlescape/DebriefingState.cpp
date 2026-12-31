@@ -28,6 +28,7 @@
 #include "../CoopMod/CoopScriptOwner.h" // coop: CoopScriptDebriefOwner around postMissionProcedures
 #include "../CoopMod/CoopBattleSetup.h" // coop: coopGuestTankRecovered
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopBattleSale.h" // coop: who shares the sale of the recovered items
 #include "../Engine/Action.h"
 #include "../Engine/Game.h"
 #include "../Engine/LocalizedText.h"
@@ -89,7 +90,7 @@ namespace OpenXcom
  */
 DebriefingState::DebriefingState() :
 	_eventToSpawn(nullptr), _region(0), _country(0),
-	_positiveScore(true), _destroyBase(false), _promotions(false), _showSellButton(true), _initDone(false),
+	_positiveScore(true), _destroyBase(false), _promotions(false), _showSellButton(true), _showTransferButton(true), _initDone(false),
 	_pageNumber(0)
 {
 	_missionStatistics = new MissionStatistics();
@@ -382,7 +383,7 @@ void DebriefingState::applyVisibility()
 
 	// Set text on toggle button accordingly
 	_btnSell->setVisible(showItems && _showSellButton);
-	_btnTransfer->setVisible(showItems && _showSellButton && _game->getSavedGame()->getBases()->size() > 1);
+	_btnTransfer->setVisible(showItems && _showTransferButton && _game->getSavedGame()->getBases()->size() > 1);
 	if (showScore)
 	{
 		_btnStats->setText(tr("STR_STATS"));
@@ -407,7 +408,12 @@ void DebriefingState::init()
 	}
 	_initDone = true;
 
-	if (!_game->getCoopMod()->coopDebriefClientFill(this)) prepareDebriefing(); // coop: a display-only client fills from the host's bt_debrief_result
+	if (!_game->getCoopMod()->coopDebriefClientFill(this)) // coop: a display-only client fills from the host's bt_debrief_result
+	{
+		CoopBattleSale::noteUnits(_game->getSavedGame()); // coop: who shares the sale of the recovered items
+		prepareDebriefing();
+		CoopBattleSale::noteBase(_game->getSavedGame(), _base);
+	}
 
 	for (const auto& sse : _soldierStats)
 	{
@@ -2963,8 +2969,21 @@ void DebriefingState::decreaseRecoveredItemCount(const RuleItem *rule, int amoun
 void DebriefingState::hideSellTransferButtons()
 {
 	_showSellButton = false;
+	_showTransferButton = false;
 	_btnSell->setVisible(_showSellButton);
-	_btnTransfer->setVisible(_showSellButton);
+	_btnTransfer->setVisible(_showTransferButton);
+}
+
+/**
+ * Hides the SELL and / or the TRANSFER button for a player who may not use it. Shows neither again.
+ * @param sell May this player sell the recovered items?
+ * @param transfer May this player transfer them?
+ */
+void DebriefingState::limitSellTransferButtons(bool sell, bool transfer)
+{
+	_showSellButton = _showSellButton && sell;
+	_showTransferButton = _showTransferButton && transfer;
+	applyVisibility();
 }
 
 }

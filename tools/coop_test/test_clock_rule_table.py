@@ -5,7 +5,8 @@ button of both players and on what the host knows about the other one: how old i
 that the player left the globe ("away") or has a window open ("hold"), and which screen the player opened.
 
 SAME and OTHER are the table. For every kind of campaign and every state of the other player:
-  SAME   both chose the same speed         "speed" = the steps of that speed, "5s" = one step, "stop" = none
+  SAME   both chose the same speed         "speed" = the steps of the slower one of the two speeds, "5s" = one step,
+                                           "stop" = none
   OTHER  they chose different speeds       the same words
 FRESH is the plain case written out: both on the globe, all 36 pairs of speeds.
 
@@ -23,7 +24,7 @@ Rows:
   <campaign>-client    the client's own clock never runs a step, whatever the state is
   <campaign>-hostonly  the option that lets the host alone choose the speed: the client's button follows the host's, the
                        host's own rule stays the same
-  shared-live          both at 1 Min: ticks of 12 steps. Host 1 Min, client 5 Mins: only ticks of one step
+  shared-live          both at 1 Min: ticks of 12 steps. Host 1 Min, client 5 Mins: ticks of 12 steps too
 ONE run, every row runs after a failure. Exit 0 iff every row passes, else 2.
 Run: python tools/coop_test/test_clock_rule_table.py
 """
@@ -45,11 +46,11 @@ STEPS = (1, 12, 60, 360, 720, 17280)    # 5-second steps of one tick at each spe
 # both players on the globe: FRESH[host's speed][client's speed]
 FRESH = (
     (1,  1,  1,   1,   1,     1),
-    (1, 12,  1,   1,   1,     1),
-    (1,  1, 60,   1,   1,     1),
-    (1,  1,  1, 360,   1,     1),
-    (1,  1,  1,   1, 720,     1),
-    (1,  1,  1,   1,   1, 17280),
+    (1, 12, 12,  12,  12,    12),
+    (1, 12, 60,  60,  60,    60),
+    (1, 12, 60, 360, 360,   360),
+    (1, 12, 60, 360, 720,   720),
+    (1, 12, 60, 360, 720, 17280),
 )
 
 # what the host knows about the other player. The limits of the rule are 300 ms (late) and 1000 ms (silent).
@@ -72,19 +73,19 @@ CAMPAIGNS = ("shared", "separate", "pvp_xcom", "pvp_alien")
 #                shared            separate          pvp_xcom          pvp_alien
 #                same     other    same     other    same     other    same     other
 TABLE = {
-    "globe":       ("speed", "5s",   "speed", "5s",   "speed", "5s",   "speed", "5s"),
-    "globe_250ms": ("speed", "5s",   "speed", "5s",   "speed", "5s",   "speed", "5s"),
+    "globe":       ("speed", "speed", "speed", "speed", "speed", "speed", "speed", "speed"),
+    "globe_250ms": ("speed", "speed", "speed", "speed", "speed", "speed", "speed", "speed"),
     "late":        ("5s",    "5s",   "5s",    "5s",   "5s",    "5s",   "5s",    "5s"),
     "late_950ms":  ("5s",    "5s",   "5s",    "5s",   "5s",    "5s",   "5s",    "5s"),
     "silent":      ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
-    "away":        ("5s",    "5s",   "5s",    "5s",   "5s",    "5s",   "5s",    "5s"),
+    "away":        ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
     "away_silent": ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
     "window":      ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
     "away_window": ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
-    "dogfight":    ("speed", "5s",   "stop",  "stop", "stop",  "stop", "speed", "5s"),
-    "bases":       ("speed", "5s",   "stop",  "stop", "stop",  "stop", "speed", "5s"),
-    "bases_away":  ("5s",    "5s",   "stop",  "stop", "stop",  "stop", "5s",    "5s"),
-    "funding":     ("speed", "5s",   "stop",  "stop", "stop",  "stop", "speed", "5s"),
+    "dogfight":    ("speed", "speed", "stop", "stop", "stop",  "stop", "speed", "speed"),
+    "bases":       ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
+    "bases_away":  ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
+    "funding":     ("stop",  "stop", "stop",  "stop", "stop",  "stop", "stop",  "stop"),
 }
 PAIRS = [(own, other) for own in range(6) for other in range(6)]
 results = {}
@@ -109,7 +110,7 @@ def ask(gc, state, host_only=False):
 def want(campaign, state, own, other):
     i = CAMPAIGNS.index(campaign) * 2
     word = TABLE[state][i if own == other else i + 1]
-    return {"speed": STEPS[own], "5s": 1, "stop": 0}[word]
+    return {"speed": STEPS[min(own, other)], "5s": 1, "stop": 0}[word]
 
 
 def check_campaign(campaign, host, client):
@@ -165,8 +166,8 @@ def check_live(host, client):
     bad = []
     if len(same) < 8 or same.count(STEPS[1]) < len(same) * 0.5:
         bad.append("both at 1 Min: most ticks run 12 steps, seen %s" % same)
-    if len(mixed) < 8 or mixed.count(1) < len(mixed) * 0.5 or max(mixed) >= STEPS[1]:
-        bad.append("host 1 Min, client 5 Mins: ticks of one step, seen %s" % mixed)
+    if len(mixed) < 8 or mixed.count(STEPS[1]) < len(mixed) * 0.5:
+        bad.append("host 1 Min, client 5 Mins: most ticks run 12 steps, seen %s" % mixed)
     row("shared-live", bad, {"same": same, "mixed": mixed})
 
 

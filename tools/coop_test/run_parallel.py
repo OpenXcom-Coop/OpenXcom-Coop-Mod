@@ -118,6 +118,9 @@ PINNED = frozenset((
 # host has the cores/RAM to spare.
 MAX_SAFE_SLOTS = 4
 
+# a test with two silent players runs four games, so it gets this many times its budget
+SILENT_BUDGET_MULT = 2.5
+
 
 def local_only():
     """Tests excluded from discovery (local_only_tests.json): they need a mod
@@ -294,16 +297,19 @@ OWN_GROUP = {} if os.name == "nt" else {"start_new_session": True}
 
 
 def _run_once(name, slot, base_env, hard_timeout, log_path=None):
-    path = os.path.join(TESTDIR, name + ".py")
+    command = [sys.executable, os.path.join(TESTDIR, name + ".py")]
     env = dict(base_env)
+    way = env.get("OXC_SILENT_PLAYERS")
+    if way:
+        command[1:1] = [os.path.join(TESTDIR, "silent.py"), way]
     env["OXC_HARNESS_SLOT"] = str(slot)
     t0 = time.time()
     if log_path is None:
-        proc = subprocess.Popen([sys.executable, path], env=env, **OWN_GROUP)
+        proc = subprocess.Popen(command, env=env, **OWN_GROUP)
     else:  # --log-dir: its own file, unbuffered so a hard-killed test keeps its tail
         env["PYTHONUNBUFFERED"] = "1"
         with open(log_path, "w", encoding="utf-8") as logf:
-            proc = subprocess.Popen([sys.executable, path], env=env,
+            proc = subprocess.Popen(command, env=env,
                                     stdout=logf, stderr=subprocess.STDOUT, **OWN_GROUP)
     try:
         rc = proc.wait(timeout=hard_timeout)
@@ -320,6 +326,8 @@ def _run_lane(slot, queue, base_env, results, lock, run_start, quiet, budget_cfg
     default_budget, hard_mult, exceptions = budget_cfg
     for name in queue:
         budget = exceptions.get(name, default_budget)
+        if base_env.get("OXC_SILENT_PLAYERS"):
+            budget *= SILENT_BUDGET_MULT
         hard = max(1.0, budget * hard_mult)
         s0 = round(time.time() - run_start, 1)
         log_path = os.path.join(log_dir, name + ".log") if log_dir else None
@@ -375,8 +383,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help="test names/paths; default = whole suite")
-    ap.add_argument("-k", "--slots", type=int, default=MAX_SAFE_SLOTS,
-                    help="number of lanes (default %d; >%d is CPU-bound, not "
+    ap.add_argument("-k", "--slots", type=int, default=None,
+                    help="number of lanes (default %d, with --silent 1; >%d is CPU-bound, not "
                          "port-bound)" % (MAX_SAFE_SLOTS, MAX_SAFE_SLOTS))
     ap.add_argument("--file", help="read test names from this file, one per line")
     ap.add_argument("--json", help="write machine-readable results here")
@@ -387,11 +395,15 @@ def main():
     ap.add_argument("--log-dir", help="write each test's stdout+stderr to LOG_DIR/<test>.log")
     ap.add_argument("--fail-copy-dir", help="after a non-PASS test, copy its lane's fresh "
                     "s<slot>_* user dirs to FAIL_COPY_DIR/<test>/")
+    ap.add_argument("--silent", type=int, choices=(1, 2), help="two more players join every session and do nothing "
+                    "(silent.py): 1 = as players 3 and 4, 2 = as players 2 and 3")
     args = ap.parse_args()
     base = (args.slot_base if args.slot_base is not None
             else int(os.environ.get("OXC_HARNESS_SLOT", "0")))
     if base < 0:
         ap.error("--slot-base must be >= 0")
+    if args.slots is None:
+        args.slots = 1 if args.silent else MAX_SAFE_SLOTS
 
     if args.slots < 1:
         ap.error("--slots must be >= 1")
@@ -416,6 +428,15 @@ def main():
     missing = [t for t in tests if not os.path.exists(os.path.join(TESTDIR, t + ".py"))]
     if missing:
         ap.error("no such test(s): %s" % ", ".join(missing))
+
+    if args.silent:
+        import silent
+        for t in list(tests):
+            reason = ("starts more than two games itself" if games_of(t) > 2
+                      else silent.skip_reason(os.path.join(TESTDIR, t + ".py"), args.silent))
+            if reason:
+                print("left out in silent way %d: %s (%s)" % (args.silent, t, reason))
+                tests.remove(t)
 
     weights = load_weights()
     budget_cfg = load_budget()
@@ -449,6 +470,8 @@ def main():
         return 0
 
     base_env = os.environ.copy()
+    if args.silent:
+        base_env["OXC_SILENT_PLAYERS"] = str(args.silent)
     if not base_env.get("OXC_HARNESS_WINDOWED"):
         base_env["SDL_VIDEODRIVER"] = "dummy"
         base_env["SDL_AUDIODRIVER"] = "dummy"
