@@ -1,0 +1,382 @@
+"""Silent players: two more games in every session that a test starts, which join and do nothing.
+
+    OXC_SILENT_PLAYERS=1    players 3 and 4 are silent, the test's client is player 2 as always
+    OXC_SILENT_PLAYERS=2    players 2 and 3 are silent, the test's client is player 4: harness.CLIENT_SEAT is 3
+    python run_parallel.py --silent 1 [tests]           # all files, one after the other
+    python silent.py 1 test_buy_sell.py                 # one file
+
+The test itself does not change. The harness lets the silent players in when the test's client joins, closes the join
+windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
+A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
+READY and END TURN when the others wait for it, and votes YES. It gives no order.
+
+A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
+    SILENT_SKIP = "counts the players in the lobby"         # both ways
+    SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+"""
+import os
+import sys
+import threading
+import time
+import traceback
+
+WAY = int(os.environ.get("OXC_SILENT_PLAYERS") or 0)
+NAMES = ("Silent1", "Silent2")
+BASES = ("SilentBase1", "SilentBase2")
+PLACES = ((4.45, -0.70), (1.70, -0.60), (5.20, 0.45), (2.40, 0.55))     # apart from the bases of the tests
+FASTEST = 5                 # the slowest speed counts, so the silent players leave the choice to the others
+START_COMMANDS = ("lobby_action", "lobby_ready", "lobby_start_campaign", "lobby_resume_campaign")
+WINDOW_COMMANDS = ("profile_ok", "dismiss_popup", "click_widget", "inject_input", "lobby_state")
+JOIN_S = 90
+
+
+def states(gc):
+    return [s.split("::")[-1].strip() for s in gc._cmd({"cmd": "get_state"}).get("states") or []]
+
+
+class Autopilot:
+    """Drives games that nobody plays: each step looks at the top window and does the one thing that lets the others go
+    on. `take` hands it a game, `run` starts its thread, `with pilot.lock:` keeps it still for as long as the block takes.
+    A test may go on asking a game that it has handed over, one command at a time."""
+
+    def __init__(self, names=NAMES, bases=BASES, places=PLACES):
+        self.names, self.bases, self.places = names, bases, places
+        self.games = []
+        self.lock = threading.RLock()
+        self.done = []              # (seconds, game, what)
+        self.error = None
+        self._stop = threading.Event()
+        self._thread = None
+        self._speed_set = {}
+        self._pressed = {}
+        self._t0 = time.monotonic()
+
+    def take(self, gc):
+        send = gc._send
+
+        def one_at_a_time(obj):
+            with self.lock:
+                return send(obj)
+        gc._send = one_at_a_time
+        self.games.append(gc)
+
+    def run(self):
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=30)
+
+    def _loop(self):
+        while not self._stop.wait(0.1):
+            with self.lock:
+                for i, gc in enumerate(self.games):
+                    if gc.sock is None:
+                        continue
+                    try:
+                        self.step(i, gc)
+                    except (OSError, ValueError) as e:      # the game has ended
+                        self.error = "%s: %s: %s" % (gc.name, type(e).__name__, e)
+                        gc.sock = None
+                    except Exception:  # noqa: BLE001
+                        self.error = traceback.format_exc()
+                        gc.sock = None
+
+    def _did(self, gc, what):
+        self.done.append((round(time.monotonic() - self._t0, 1), gc.name, what))
+
+    def step(self, i, gc):
+        """One look at one game. Returns what it did, or None."""
+        stack = states(gc)
+        top = stack[-1] if stack else ""
+        what = None
+        if top != "GeoscapeState":
+            self._speed_set.pop(gc.name, None)
+        if top in ("", "MainMenuState", "StartState", "ServerList", "NewBattleState", "HostMenu"):
+            return None
+        if top == "GeoscapeState":
+            if not self._speed_set.get(gc.name):
+                gc._cmd({"cmd": "geo_set_speed", "idx": FASTEST})
+                self._speed_set[gc.name] = True
+                what = "speed"
+        elif top == "Profile":
+            gc._cmd({"cmd": "profile_ok", "top": True})
+            what = "join window closed"
+        elif top == "LobbyMenu":
+            ls = gc._cmd({"cmd": "lobby_state"})
+            if ls.get("buttonVisible") and str(ls.get("buttonText")).strip().upper() == "READY":
+                gc._cmd({"cmd": "lobby_action"})
+                what = "READY"
+        elif top == "NewGameState":
+            gc._cmd({"cmd": "newgame_ok"})
+            what = "difficulty"
+        elif "BuildNewBaseState" in stack:
+            what = self._place_base(i, gc)
+        elif top == "BriefingState":
+            gc._cmd({"cmd": "close_briefing"})
+            what = "briefing closed"
+        elif top == "InventoryState":
+            gc._cmd({"cmd": "battle_inventory", "action": "ok"})
+            what = "equip OK"
+        elif top == "BattlescapeState":
+            what = self._end_turn(gc)
+        elif top == "VoteMenu":
+            v = gc._cmd({"cmd": "vote_state"})
+            if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
+                gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
+                what = "YES to " + str(v.get("action"))
+        elif top == "CoopState":
+            d = gc._cmd({"cmd": "coop_dialog_info"})
+            if d.get("backVisible") is True and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
+                what = "message %s closed" % d.get("code")
+        else:
+            r = gc._cmd({"cmd": "dismiss_popup"})
+            if r.get("ok"):
+                what = "closed " + top
+        if what:
+            self._did(gc, what)
+        return what
+
+    def _place_base(self, i, gc):
+        for lon, lat in self.places[i:] + self.places[:i]:
+            if gc._cmd({"cmd": "place_first_base", "lon": lon, "lat": lat, "name": self.bases[i]}).get("ok"):
+                return "first base placed"
+        return None
+
+    def _end_turn(self, gc):
+        """END TURN when it is this player's turn alone, or when somebody else has pressed it. Once per turn."""
+        e = gc._cmd({"cmd": "event_state"})
+        tally, seat, turn = e.get("coopEndTurnTally") or {}, e.get("localSeat"), e.get("coopEndTurnPhaseCounter")
+        ready = tally.get("ready") or []
+        mine = e.get("coopActiveSeat") == seat or (e.get("coopActiveSeat") == -1 and ready and seat not in ready
+                                                   and (tally.get("needed") or 0) > len(ready))
+        if not mine or self._pressed.get(gc.name) == (e.get("battleId"), turn):
+            return None
+        self._pressed[gc.name] = (e.get("battleId"), turn)
+        gc._cmd({"cmd": "battle_action", "action": "end_turn_button"})
+        return "END TURN"
+
+
+class SilentPlayers:
+    """The two games of one test, and when they come in."""
+
+    def __init__(self):
+        self.pilot = Autopilot()
+        self.host = None
+        self.waiting = None         # (the test's client, its join command) of way 1
+        self.busy = False
+        self.joined = 0             # how often the silent players came into a session
+        self.compared = 0
+
+    # ---- called by the harness for every command and every end of a game -------------------------------------------
+
+    def before(self, gc, obj):
+        """A test is about to give this command."""
+        if self.busy or gc in self.pilot.games:
+            return
+        name = obj.get("cmd")
+        if self.waiting and name in START_COMMANDS and gc is self._host_of(self.waiting[1]):
+            self._come_in()
+
+    def before_join(self, gc, obj):
+        """The test's client is about to join. obj is its command with the real port."""
+        if self.busy or gc in self.pilot.games:
+            return
+        if WAY == 2:
+            self.waiting = (gc, dict(obj))
+            self._come_in()
+        else:
+            self.waiting = (gc, dict(obj))
+
+    def after(self, gc, obj):
+        """Way 1: as soon as the test has closed the join windows of the host and of its own client."""
+        if self.busy or not self.waiting or WAY != 1 or obj.get("cmd") not in WINDOW_COMMANDS:
+            return
+        host, client = self._host_of(self.waiting[1]), self.waiting[0]
+        if host is None or gc not in (host, client):
+            return
+        with _Busy(self):
+            ready = all(states(m)[-1:] == ["LobbyMenu"] and self._in_lobby(m) for m in (host, client))
+        if ready:
+            self._come_in()
+
+    def before_end(self, gc):
+        """The test ends or kills one of its games."""
+        if self.busy or gc in self.pilot.games or not self.pilot.games:
+            return
+        if gc is self.host or gc is getattr(self, "client", None):
+            if sys.exc_info()[0] is None:
+                self.compare()
+
+    # ---- coming in --------------------------------------------------------------------------------------------------
+
+    def _host_of(self, join):
+        import harness
+        for key, (gc, port, _wire) in harness._COOP_HOSTS.items():
+            if str(join.get("port")) == str(port):
+                return gc
+        return None
+
+    def _in_lobby(self, gc):
+        ls = gc._cmd({"cmd": "lobby_state"})
+        return ls.get("lobbyOpen") and len([p for p in ls.get("players") or [] if str(p).strip()]) >= 2
+
+    def _spawn(self):
+        from harness import GameClient, make_user_dir
+        for i in range(2):
+            gc = GameClient("silent%d" % (i + 1), 0, make_user_dir("silent_%d" % (i + 1)))
+            gc.silent = True
+            gc.spawn()
+            self.pilot.take(gc)
+        for gc in self.pilot.games:
+            gc.connect(timeout=120)
+            gc.wait_for("the main menu", lambda gc=gc: "MainMenuState" in states(gc) or None, timeout=120)
+        self.pilot.run()
+
+    def _come_in(self):
+        client, join = self.waiting
+        self.waiting = None
+        self.client = client
+        self.host = self._host_of(join)
+        if self.host is None:
+            raise RuntimeError("silent players: the host of %s is not known" % join)
+        with _Busy(self):
+            if not self.pilot.games:
+                self._spawn()
+            self.host.wait_for("the lobby for the silent players", lambda: "LobbyMenu" in states(self.host) or None, timeout=60)
+            for i, gc in enumerate(self.pilot.games):
+                self._join(i, gc, join, [self.host] + ([client] if WAY == 1 else []))
+            self.joined += 1
+            print("[silent] way %d: %s are in the lobby" % (WAY, " and ".join(NAMES)), flush=True)
+
+    def _join(self, i, gc, join, others):
+        with self.pilot.lock:
+            stack = states(gc)
+            if stack[-1:] != ["MainMenuState"]:
+                gc._cmd({"cmd": "disconnect_to_menu"})
+        gc.wait_for("the main menu", lambda: states(gc)[-1:] == ["MainMenuState"] or None, timeout=60)
+        with self.pilot.lock:
+            gc._wait_menu_init()
+            gc._cmd(dict(join, player=NAMES[i]))
+
+        def there():
+            for m in others:
+                if states(m)[-1:] == ["Profile"]:
+                    m._cmd({"cmd": "profile_ok", "top": True})
+            for m in others + [gc]:
+                ls = m._cmd({"cmd": "lobby_state"})
+                if not any(NAMES[i] in str(p) for p in ls.get("players") or []) or "Profile" in states(m):
+                    return None
+            return True
+        try:
+            self.host.wait_for("%s in every lobby" % NAMES[i], there, timeout=JOIN_S, interval=0.1)
+        except TimeoutError as e:
+            raise TimeoutError("%s; %s: %s" % (e, gc.name, states(gc))) from e
+
+    # ---- the end ----------------------------------------------------------------------------------------------------
+
+    def compare(self, timeout=45):
+        """All worlds, or all battles, are equal. Only when the session still runs: a test may have ended it."""
+        import session
+        import shared_fixture
+        import separate_campaign_fixture as separate
+        with _Busy(self):
+            c = self.host._cmd({"cmd": "get_coop"})
+            in_session = c.get("coopStatic") and c.get("hasSave") and c.get("lobbyClosed")
+            clients = [gc for gc in [self.client] + self.pilot.games if gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic")]
+            if not in_session or not all(gc in clients for gc in self.pilot.games):
+                print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
+                return
+            if c.get("inBattle"):
+                session.wait_seq_barrier(self.host, clients, timeout=timeout)
+                with self.pilot.lock:
+                    for gc in clients:
+                        session.assert_hash_clean(self.host, gc, full=True, what="silent run, " + gc.name)
+            else:
+                same = shared_fixture.assert_world_equal if c.get("shared") else \
+                    lambda h, m, tag, timeout: separate.assert_same_world(h, m, tag, timeout)
+                for gc in clients:
+                    same(self.host, gc, "silent run, " + gc.name, timeout)
+            self.compared += 1
+            print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if c.get("inBattle") else "world"), flush=True)
+
+    def close(self):
+        self.pilot.stop()
+        errors = []
+        with _Busy(self):
+            for gc in self.pilot.games:
+                try:
+                    gc.shutdown()
+                except Exception as e:  # noqa: BLE001
+                    errors.append(str(e))
+        for line in self.pilot.done:
+            print("[silent] %6.1f s %s: %s" % line)
+        if self.pilot.error:
+            print("[silent] a silent game stopped answering: %s" % self.pilot.error)
+        return errors
+
+
+class _Busy:
+    """The commands of the silent players themselves are not the test's."""
+
+    def __init__(self, players):
+        self.players = players
+
+    def __enter__(self):
+        self.before = self.players.busy
+        self.players.busy = True
+
+    def __exit__(self, *exc):
+        self.players.busy = self.before
+        return False
+
+
+def skip_reason(path, way=None):
+    """Why this file does not run in a silent way, None when it does."""
+    import ast
+    way = way or WAY
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("SILENT_SKIP"):
+                reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
+                return reason.get(way) if isinstance(reason, dict) else reason
+    return None
+
+
+def main():
+    """silent.py <way> <test file>: runs the file with the silent players. Exit code 3 = the file does not run so."""
+    import runpy
+    way, path = int(sys.argv[1]), os.path.abspath(sys.argv[2])
+    reason = skip_reason(path, way)
+    if reason:
+        print("SKIP in silent way %d: %s" % (way, reason))
+        return 3
+    os.environ["OXC_SILENT_PLAYERS"] = str(way)
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    import harness
+    sys.argv = sys.argv[2:]
+    code = 0
+    try:
+        runpy.run_path(path, run_name="__main__")
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
+        if code and not isinstance(e.code, int):
+            print(e.code, file=sys.stderr)
+    except BaseException:  # noqa: BLE001
+        traceback.print_exc()
+        code = 1
+    players = harness.SILENT
+    errors = players.close()
+    for e in errors:
+        print("[silent] FAIL: %s" % e)
+    print("[silent] way %d: joined %d session(s), %d comparison(s) at the end" % (way, players.joined, players.compared), flush=True)
+    return code or (1 if errors else 0)
+
+
+if __name__ == "__main__":
+    # the harness imports this file as "silent": the WAY of that copy counts
+    os.environ["OXC_SILENT_PLAYERS"] = sys.argv[1]
+    sys.exit(main())
