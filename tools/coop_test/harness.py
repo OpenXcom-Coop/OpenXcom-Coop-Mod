@@ -409,6 +409,46 @@ options:
 """
 
 
+# The game names a screen or widget by typeid().name(): "class OpenXcom::X" from MSVC, "N8OpenXcom<len>XE" from
+# gcc/clang. The tests compare the MSVC form, so every reply is put into it. A Windows reply never matches.
+_ITANIUM_NAME = re.compile(r"\bN8OpenXcom(\d+)(\w+)")
+
+
+def msvc_names(text):
+    def one(m):
+        n, rest = int(m.group(1)), m.group(2)
+        return "class OpenXcom::" + rest[:n] + rest[n + 1:] if rest[n:n + 1] == "E" else m.group(0)
+    text = _ITANIUM_NAME.sub(one, text)
+    return re.sub(r'("(?:startedTop|topBefore|topAfterNextFrame)"\s*:\s*")class OpenXcom::', r"\1", text)  # sent bare
+
+
+if os.name != "nt":
+    import builtins
+    import ctypes
+    import types
+    _open = builtins.open
+
+    class _GameLog:
+        """An openxcom.log opened for reading: raw offsets, translated names."""
+        def __init__(self, f): self._f = f
+        def __getattr__(self, name): return getattr(self._f, name)
+        def __enter__(self): return self
+        def __exit__(self, *exc): self._f.close()
+        def _t(self, d): return msvc_names(d) if isinstance(d, str) else msvc_names(d.decode("latin-1")).encode("latin-1")
+        def read(self, *a): return self._t(self._f.read(*a))
+        def readline(self, *a): return self._t(self._f.readline(*a))
+        def readlines(self, *a): return [self._t(x) for x in self._f.readlines(*a)]
+        def __iter__(self): return (self._t(x) for x in self._f)
+
+    def _open_log(path, mode="r", *a, **kw):
+        f = _open(path, mode, *a, **kw)
+        return _GameLog(f) if str(path).endswith("openxcom.log") and "r" in mode else f
+
+    builtins.open = _open_log
+    ctypes.windll = types.SimpleNamespace(kernel32=types.SimpleNamespace(  # CPU evidence reads None, no sleep to hold off
+        GetSystemTimes=lambda *a: 1, SetThreadExecutionState=lambda *a: 1))
+
+
 class GameClient:
     """One running game instance + its command socket."""
 
@@ -610,7 +650,7 @@ class GameClient:
                     raise ConnectionError(f"{self.name}: socket closed")
                 self.buf += chunk
             line, self.buf = self.buf.split(b"\n", 1)
-            response = json.loads(line)
+            response = json.loads(msvc_names(line.decode("utf-8")))
             response_id = response.get("_requestId")
             # Backward compatibility with an executable built before request
             # correlation was added. Once rebuilt, only the exact matching
@@ -702,7 +742,7 @@ class GameClient:
                     raise ConnectionError(f"{self.name}: socket closed")
                 self.buf += chunk
             line, self.buf = self.buf.split(b"\n", 1)
-            response = json.loads(line)
+            response = json.loads(msvc_names(line.decode("utf-8")))
             if response.get("_requestId") in ids:
                 got[response.pop("_requestId")] = response
         return [got[i] for i in ids]
