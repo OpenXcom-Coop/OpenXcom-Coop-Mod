@@ -68,8 +68,8 @@ class Sound:
     def check(self):
         for name, gc, loud, begin, end, states in self.parts:
             path = os.path.join(gc.user_dir, "audio.raw")
-            info = os.stat(path)
-            a, b = (int(info.st_size * (t - info.st_ctime) / (info.st_mtime - info.st_ctime)) // 4 * 4 for t in (begin, end))
+            info, start = os.stat(path), harness.file_created(path)
+            a, b = (int(info.st_size * (t - start) / (info.st_mtime - start)) // 4 * 4 for t in (begin, end))
             with open(path, "rb") as f:
                 f.seek(a)
                 samples = array.array("h", f.read(b - a))
