@@ -115,6 +115,8 @@ private:
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Top screen hooks (top_lists, set_text_edit). executeIntrospect13 tries them after the scripted battle values hook.
 	bool executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Text hooks (name_list, top_texts). executeIntrospect13 tries them after the top screen hooks.
+	bool executeTexts(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.

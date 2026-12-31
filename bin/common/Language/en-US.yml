@@ -313,6 +313,11 @@ en-US:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
+  # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
+  STR_COOP_NAMES_LAST: "{0} and {1}"
+  STR_COOP_NAMES_NEXT: "{0}, {1}"
+  # coop: a player whose name is not known yet ({0} = the number of the seat, the host is 1).
+  STR_COOP_PLAYER_NUMBER: "Player {0}"
   STR_COOP_SYNCED_OPTION_CHANGED: "{0} changed {1} to {2}"
   STR_COOP_SYNCED_OPTION: "[Synced] {0}"
   # coop: the presence line on a SHARED Sell / Transfer / Alien Containment screen.
