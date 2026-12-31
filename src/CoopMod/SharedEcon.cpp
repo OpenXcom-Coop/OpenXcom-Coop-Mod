@@ -36,6 +36,7 @@
 #include <cxxabi.h>
 #endif
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -180,6 +181,7 @@
 
 #include "connectionTCP.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
@@ -11575,8 +11577,8 @@ std::string crashTimeString(const char* format)
 // ----- keeping a public report free of personal data -----
 // Reports are attached to public GitHub issues. Every text member of a report (the values of its
 // report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
-// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>"; any drive, any case, either
-// separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or where HOME says; any drive, any
+// case, either separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
 // becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
 // 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
 
@@ -11616,8 +11618,27 @@ bool equalsNoCase(const std::string& s, size_t at, const char* word)
 	return true;
 }
 
-// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>") that
-// starts at `at`, or 0.
+// The length of this machine's own home folder path at `at` when it lies at another place than the usual ones, such as
+// "/root" or "/data/people/<name>" (HOME, which Windows does not set), or 0.
+size_t ownHomeAt(const std::string& s, size_t at)
+{
+	static const std::string home = []
+	{
+		const char* value = std::getenv("HOME");
+		std::string path = value ? value : "";
+		while (!path.empty() && isPathSep(path.back()))
+			path.pop_back();
+		return path;
+	}();
+	if (home.empty() || home[0] != '/' || !equalsNoCase(s, at, home.c_str()))
+		return 0;
+	const size_t end = at + home.size();
+	const unsigned char next = end < s.size() ? (unsigned char)s[end] : ' ';
+	return std::isalnum(next) || next >= 0x80 || next == '_' || next == '-' ? 0 : home.size();
+}
+
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or
+// this machine's own one) that starts at `at`, or 0.
 size_t homePathAt(const std::string& s, size_t at)
 {
 	size_t i = at;
@@ -11637,6 +11658,8 @@ size_t homePathAt(const std::string& s, size_t at)
 	}
 	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
 	{
+		if (const size_t own = ownHomeAt(s, at))
+			return own;
 		++i;
 		if (equalsNoCase(s, i, "var/home")) // where some Linux systems keep the home folders
 			i += 8;
@@ -11851,13 +11874,25 @@ std::string reportStateName(const State* state)
 	return name;
 }
 
-/// the running game's session: this machine's co-op role, the game mode, the top screen, and the
-/// battle's mission and turn (empty and 0 outside a battle)
+/// the running game's session: this machine's co-op role and seat (-1 = none), how many players belong to the game and
+/// which seats are connected, the game's random number (the same in the reports of all its machines, "" outside of a
+/// co-op game), the game mode, the top screen, and the battle's mission and turn (empty and 0 outside a battle).
+/// Reports are public, so no player is named.
 Json::Value liveReportSession(Game* game)
 {
 	Json::Value s(Json::objectValue);
 	const CoopRole role = connectionTCP::session.role;
 	s["role"] = role == CoopRole::Host ? "host" : (role == CoopRole::Client ? "client" : "none");
+	s["seat"] = CoopPlayers::mySeat();
+	s["players"] = CoopPlayers::count();
+	s["connected"] = Json::arrayValue;
+	for (int seat : CoopPlayers::connected())
+		s["connected"].append(seat);
+	const std::uint32_t number = CoopPlayers::sessionNumber();
+	char text[9] = "";
+	if (number != 0)
+		std::snprintf(text, sizeof(text), "%08x", (unsigned)number);
+	s["game"] = text;
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
 	const int gameMode = connectionTCP::getCoopGamemode();
 	if (gameMode == 2 || gameMode == 3)
@@ -11881,6 +11916,10 @@ Json::Value unknownReportSession()
 {
 	Json::Value s(Json::objectValue);
 	s["role"] = "unknown";
+	s["seat"] = -1;
+	s["players"] = -1;
+	s["connected"] = Json::arrayValue;
+	s["game"] = "unknown";
 	s["mode"] = "unknown";
 	s["screen"] = "unknown";
 	s["mission"] = "unknown";

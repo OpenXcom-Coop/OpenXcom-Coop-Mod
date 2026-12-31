@@ -20,8 +20,8 @@ from harness import GameClient, make_user_dir
 
 PORT = 48971
 # The Windows fixture exits 3; 0xC0000005 is the fault recorded in its crash log,
-# not the process exit code. POSIX signalLogger exits with EXIT_FAILURE.
-CRASH_RETURN_CODE = 3 if os.name == "nt" else 1
+# not the process exit code.
+CRASH_RETURN_CODE = 3
 
 
 def _dmps(d):
@@ -36,6 +36,9 @@ def _newest_crashlog(d):
 
 
 def main():
+    if os.name != "nt":
+        print("WINDOWS ONLY: no other build writes crash dumps, nothing was tested")
+        return 3
     gc = GameClient("host", PORT, make_user_dir("crashdump"))
     gc.spawn()
     crash_requested = False
@@ -85,4 +88,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
