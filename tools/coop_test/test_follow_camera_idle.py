@@ -38,7 +38,9 @@ import test_seat_pacing as SPC  # noqa: E402
 
 FOLLOW, IDLE = "coopFollowPeerActions", "coopFollowOnlyWhenIdle"
 FOLLOW_ROW, IDLE_ROW = "Follow Teammate Actions with Camera", "Only while idle"
-FOLLOW_HELP, IDLE_HELP = "Move the camera to what the other players' soldiers do", "Follow only while you have nothing to do"
+# how the help texts begin, by which the page finds a row (the first option's text has two wordings)
+FOLLOW_HELP = ("Move the camera to what the other players' soldiers do", "The camera follows the other players' soldiers")
+IDLE_HELP = "Follow only while you have nothing to do"
 IDLE_WORDS = ("END TURN", "not your turn", "no soldiers")   # the three cases its help text names
 KEYS = {"parallel": "46655", "traditional": "46656"}
 STAY, MOVE = "stays", "follows"
