@@ -19,6 +19,7 @@
  */
 
 #include "SharedEcon.h"
+#include "CoopNames.h"
 #include "SeparateEcon.h"
 #include "CoopSharedStart.h"
 #include "CoopSide.h"
@@ -1306,7 +1307,21 @@ void containmentApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // Transfer objects arrive later via the host's transfer_arrived broadcast, so host
 // and replica must build them in identical order (they run the same applier).
 
-bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int /*seat*/,
+// The seats, other than @a seat, whose soldiers are aboard this craft of this base.
+std::vector<int> othersAboard(const Base* base, const Craft* craft, int seat)
+{
+	std::set<int> seats;
+	for (auto* s : *const_cast<Base*>(base)->getSoldiers())
+		if (s->getCraft() == craft && s->getOwnerPlayerId() != seat && s->getOwnerPlayerId() >= 0
+			&& s->getOwnerPlayerId() < connectionTCP::seatCount())
+			seats.insert(s->getOwnerPlayerId());
+	return std::vector<int>(seats.begin(), seats.end());
+}
+
+// The refusal's reason: this word and the seats. failSentence makes the names of them.
+const char* const OTHERS_ABOARD = "others aboard";
+
+bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int seat,
                       int64_t& cost, std::string& failReason)
 {
 	if (!fromBase) { failReason = "source base not found"; return false; }
@@ -1387,6 +1402,17 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			Craft* c = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!c) { failReason = "craft not transferable"; return false; }
+			// The crew goes with the craft, and nobody moves another player's soldier. On a shared list the player
+			// who marked the craft counts, not the one who confirms.
+			const Json::Value marked = payload.get("markedBy", Json::Value(Json::objectValue));
+			const std::string row = "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType();
+			const std::vector<int> others = othersAboard(fromBase, c, marked.isObject() ? marked.get(row, seat).asInt() : seat);
+			if (!others.empty())
+			{
+				failReason = std::string(OTHERS_ABOARD) + ":";
+				for (int other : others) failReason += " " + std::to_string(other);
+				return false;
+			}
 			// A craft in the air only changes its home base and pays no distance price, as on the Transfer screen
 			// (TransferItemsState). It must have the fuel to reach that base.
 			if (c->getStatus() != "STR_OUT")
@@ -5558,13 +5584,21 @@ int selClamp(Game* game, const std::string& key, const std::string& row, int amo
 }
 
 // May @a seat mark @a row? A soldier's row belongs to the soldier's owner: nobody sells, sacks or transfers another
-// player's soldier. Every other row is everybody's.
+// player's soldier, and so no craft to another base with such a soldier aboard. Every other row is everybody's.
 bool selMayMark(Game* game, const std::string& key, const std::string& row, int seat)
 {
-	if (row.compare(0, 2, "s:") != 0) return true;
+	const bool craft = row.compare(0, 2, "c:") == 0;
+	if (row.compare(0, 2, "s:") != 0 && !craft) return true;
 	std::string screen, extra; char variant = 'n'; int idx = -1;
 	Base* base = selParseKey(key, screen, variant, idx, extra) ? resolveBase(game, idx) : nullptr;
+	if (craft && screen != "xfer") return true; // a sold craft leaves its crew at the base
 	if (!base) return false;
+	if (craft)
+	{
+		for (auto* c : *base->getCrafts())
+			if (row == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType()) return othersAboard(base, c, seat).empty();
+		return false;
+	}
 	for (auto* s : *base->getSoldiers())
 		if (row == "s:" + std::to_string(s->getId())) return s->getOwnerPlayerId() == seat;
 	return false;
@@ -5646,8 +5680,12 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		}
 		else if (it == g_sel.end())
 			Log(LOG_INFO) << "[SHARED] sel: " << op << " for " << key << ", which nobody has open - no change";
-		else if (op == "sel_set" && !selMayMark(game, key, row, seat))
+		else if (op == "sel_set" && !selMayMark(game, key, row, seat)
+			&& (row.compare(0, 2, "c:") != 0 || payload.get("amount", 0).asInt() > 0)) // a craft's mark may go at any time
+		{
 			Log(LOG_WARNING) << "[SHARED] sel: seat " << seat << " may not mark " << row << " on " << key << " (another player's soldier) - no change";
+			++it->second.rev; // the sender's screen reads the list again and drops the mark
+		}
 		else if (op == "sel_set")
 		{
 			const int a = selClamp(game, key, row, payload.get("amount", 0).asInt());
@@ -5687,6 +5725,8 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 	SelLocal& loc = g_selLocal[key];
 	const int me = connectionTCP::localSeat();
 	if (op == "sel_open" && seat == me) ++loc.openEchoes;
+	// an edit the host did not take is answered too: the screen shows the list's amount again
+	if (op == "sel_set" && seat == me) loc.ownSeen[row] = std::max(loc.ownSeen[row], payload.get("eseq", 0).asInt());
 	auto it = g_sel.find(key);
 	if (it != g_sel.end())
 		for (const auto& row : it->second.edits)
@@ -5762,6 +5802,7 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 		return false;
 	}
 	// The rows hold every player's soldiers, each marked by its owner: markedBy {soldier id: seat} says so, whoever confirms.
+	// A craft stands there under its row, "c:<id>:<type>".
 	Json::Value items(Json::arrayValue), soldiers(Json::arrayValue), crafts(Json::arrayValue), markedBy(Json::objectValue);
 	for (const auto& r : rows)
 	{
@@ -5771,7 +5812,10 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 		else if (r.first.compare(0, 2, "s:") == 0)
 			{ soldiers.append(std::atoi(r.first.c_str() + 2)); markedBy[r.first.substr(2)] = s.editors.at(r.first); }
 		else if (r.first.compare(0, 2, "c:") == 0 && p != std::string::npos)
-			{ e["id"] = std::atoi(r.first.substr(2, p - 2).c_str()); e["type"] = r.first.substr(p + 1); crafts.append(e); }
+		{
+			e["id"] = std::atoi(r.first.substr(2, p - 2).c_str()); e["type"] = r.first.substr(p + 1); crafts.append(e);
+			markedBy[r.first] = s.editors.at(r.first);
+		}
 	}
 	// The soldiers' alternate-equipment gear as item rows, TransferItemsState :784-:817's rule on this world.
 	Base* from = pc.cmd == "transfer" ? resolveBase(game, pc.baseId) : nullptr;
@@ -6336,6 +6380,14 @@ static std::string failSentence(Game* game, const std::string& reason)
 		{ "research not running", "STR_COOP_REFUSED_PROJECT_GONE" },
 		{ "production not running", "STR_COOP_REFUSED_PROJECT_GONE" },
 	};
+	const std::string aboard = std::string(OTHERS_ABOARD) + ":";
+	if (reason.compare(0, aboard.size(), aboard) == 0)
+	{
+		std::istringstream list(reason.substr(aboard.size()));
+		std::vector<int> seats;
+		for (int seat; list >> seat; ) seats.push_back(seat);
+		return game->getLanguage()->getString("STR_COOP_CRAFT_OTHERS_ABOARD").arg(CoopNames::ofSeats(game->getLanguage(), seats));
+	}
 	// "research not running: <name>" is looked up without the name
 	const auto known = sentences.find(reason.substr(0, reason.find(':')));
 	const std::string id = known == sentences.end() ? reason : known->second;
@@ -9401,6 +9453,15 @@ bool ownsSoldier(Game* game, const Soldier* soldier)
 	if (!coop || !(coop->isSharedCampaign() || coop->isSeparateCampaign()))
 		return true; // solo: not owner-gated
 	return soldier->getOwnerPlayerId() == connectionTCP::localSeat();
+}
+
+std::string craftTransferRefusal(Game* game, const Base* base, const Craft* craft)
+{
+	connectionTCP* coop = game ? game->getCoopMod() : nullptr;
+	if (!coop || !base || !craft || !(coop->isSharedCampaign() || coop->isSeparateCampaign())) return "";
+	const std::vector<int> others = othersAboard(base, craft, connectionTCP::localSeat());
+	if (others.empty()) return "";
+	return game->getLanguage()->getString("STR_COOP_CRAFT_OTHERS_ABOARD").arg(CoopNames::ofSeats(game->getLanguage(), others));
 }
 
 size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward)

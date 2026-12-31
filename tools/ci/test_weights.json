@@ -120,6 +120,7 @@
   "test_craft_alienbase_target": 16.8,
   "test_craft_pilots": 50.9,
   "test_craft_status_sync": 9.5,
+  "test_craft_transfer_others_aboard": 25.0,
   "test_crash_attribution": 6.2,
   "test_crash_produces_dump": 1.0,
   "test_crash_folder_letters": 12.0,

@@ -108,6 +108,8 @@ en-US:
   STR_COOP_MISSION_OWNER: "Owner: {0}"
   STR_COOP_SHARED: "Shared"
   STR_COOP_NOT_YOUR_SOLDIER: "Not one of your soldiers"
+  # coop: a craft cannot be transferred with another player's soldier aboard. {0} = the owners' names.
+  STR_COOP_CRAFT_OTHERS_ABOARD: "Soldiers of {0} are aboard this craft. It can only be transferred without them."
   STR_COOP_NOT_YOUR_CRAFT: "Only the owner of this base can change this craft."
   STR_COOP_ACTION_REFUSED: "Action refused"
   # coop: the answer to an order for a base when the free places are kept for players who have none.

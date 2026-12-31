@@ -721,6 +721,10 @@ std::vector<Soldier*> visibleSoldiers(Game* game, Base* base);
 /// True if this machine's player owns @a soldier (co-op campaign owner==localSeat;
 /// solo always true).
 bool ownsSoldier(Game* game, const Soldier* soldier);
+
+/// Why this machine's player may not transfer @a craft of @a base, as the text to show, or empty. A craft takes its crew
+/// along, and nobody moves another player's soldier: with one aboard the craft stays, and the text names the owners.
+std::string craftTransferRefusal(Game* game, const Base* base, const Craft* craft);
 /// The place in @a list of the soldier after (@a forward) or before @a place that this machine's player owns; the list
 /// wraps around. Every soldier counts outside SHARED and SEPARATE.
 size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward);
