@@ -58,10 +58,10 @@ BS, CSTATE, HOLD, MENU = "BattlescapeState", "CoopState", "CoopStageHold", "Main
 TITLE_FAILED = "The battle could not be repaired.\nSave and quit, or abandon it."
 # the 62's in-flight wording (CoopState::waitingTitle) and the bound for its title to settle
 TITLE_REPAIRING, W_TITLE = "Repairing the battle", 5.0
-# the host's report window after a failed repair, the start of its status (STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED),
+# the host's report window after a failed repair, the start of its status (STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED_HOST),
 # and the bound for it to open and to close
 REPORT, W_REPORT = "CoopReportState", 5.0
-NOT_REPAIRED_TEXT = "The two games disagreed about this battle and the automatic repair did not work"
+NOT_REPAIRED_TEXT = "ClientPlayer's copy of this battle is not the same as yours and the automatic repair did not work"
 # the 62 title of a build that does not handle a failed repair (EVIDENCE only)
 UNHANDLED_TITLE = {"refused_battle": "Waiting for players to load...", "copy_mismatch": "All players connected"}
 OFFER = "rejoin battle_offer sent (battleId="
