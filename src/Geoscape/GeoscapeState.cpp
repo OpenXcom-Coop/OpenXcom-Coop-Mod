@@ -150,6 +150,7 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopClockRule.h"
 #include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
@@ -1374,7 +1375,7 @@ void GeoscapeState::think()
 		if (request.cydonia)
 			SeparateEcon::startXcomCydonia(_game, request.craft);
 		else
-			sharedLandingReply(request.craft, request.yes, request.patrol);
+			sharedLandingReply(request.craft, -1, request.yes, request.patrol); // the X-COM player's own craft
 		return;
 	}
 
@@ -2233,6 +2234,27 @@ int GeoscapeState::coopFocusForPopup(State* state)
 }
 
 /**
+ * What the clock rule has to know about every other player (co-op).
+ */
+std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
+{
+	const connectionTCP* coop = _game->getCoopMod();
+	CoopClockRule::Player player;
+	player.speed = CoopClockRule::speedIndex(coop->peerTimeSpeedId);
+	player.screen = coop->peerFocusScreen.load();
+	player.away = coop->peerGeoAway;
+	// A client's window push reports its screen on the reliable queue, while its last heartbeat (marked away, hold set)
+	// rides the snapshot slot; the send thread can deliver them in either order. The hold is set in both orders, so it
+	// keeps the clock stopped while the client's window is open. Only a client's heartbeat carries it.
+	player.hold = coop->peerGeoHold.load();
+	// Separate: the client's own dogfight stops the clock until its window is minimised. In Shared, and for a client that
+	// plays the aliens, time keeps running through an open dogfight window.
+	player.dogfightStops = _game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame());
+	player.ageMs = SDL_GetTicks() - coop->lastPeerTimePacketMs.load();
+	return std::vector<CoopClockRule::Player>(1, player);
+}
+
+/**
  * Advances the game timer according to
  * the timer speed set, and calls the respective
  * triggers. The timer always advances in "5 secs"
@@ -2288,109 +2310,19 @@ void GeoscapeState::timeAdvance()
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
-
-		timeSpan = 1;
-
-		const std::string peerSpeed = _game->getCoopMod()->coopPeerClockSpeed();
-		if (peerSpeed == "_btn5Secs")
+		// The other player's speed button, as long as its messages come. With "only the host sets the speed" a client's
+		// button follows the host's.
+		const int hostSpeed = CoopClockRule::speedIndex(_game->getCoopMod()->coopPeerClockSpeed());
+		if (hostSpeed >= 0 && connectionTCP::_enable_host_only_time_speed && !_game->getCoopMod()->getHost())
 		{
-			if (_timeSpeed == _btn5Secs)
-				timeSpan = 1;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 1;
-				_timeSpeed = _btn5Secs;
-			}
-
-		}
-		else if (peerSpeed == "_btn1Min")
-		{
-			if (_timeSpeed == _btn1Min)
-				timeSpan = 12;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12;
-				_timeSpeed = _btn1Min;
-			}
-		}
-		else if (peerSpeed == "_btn5Mins")
-		{
-			if (_timeSpeed == _btn5Mins)
-				timeSpan = 12 * 5;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5;
-				_timeSpeed = _btn5Mins;
-			}
-		}
-		else if (peerSpeed == "_btn30Mins")
-		{
-			if (_timeSpeed == _btn30Mins)
-				timeSpan = 12 * 5 * 6;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6;
-				_timeSpeed = _btn30Mins;
-			}
-		}
-		else if (peerSpeed == "_btn1Hour")
-		{
-			if (_timeSpeed == _btn1Hour)
-				timeSpan = 12 * 5 * 6 * 2;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6 * 2;
-				_timeSpeed = _btn1Hour;
-			}
-		}
-		else if (peerSpeed == "_btn1Day")
-		{
-			if (_timeSpeed == _btn1Day)
-				timeSpan = 12 * 5 * 6 * 2 * 24;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6 * 2 * 24;
-				_timeSpeed = _btn1Day;
-			}
+			TextButton* const speedButtons[] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
+			_timeSpeed = speedButtons[hostSpeed];
 		}
 
-		// Freeze either local simulation while the peer is away from the geoscape
-		// (base, options, ufopaedia, intercept, popups, post-debrief screens, etc.).
-		// Both peers emit a "time" heartbeat from GeoscapeState::think; if that
-		// heartbeat goes stale, neither side may keep running private 5-second steps.
-		// Combined with the host's own implicit pause (its GeoscapeState stops
-		// thinking inside a sub-state), this double-gates time: it advances only when
-		// BOTH players are on the geoscape, and resumes only once both return.
-		// Separate: the host freezes on the client's focus screen, a stale client heartbeat, or the client's
-		// popup hold. In SHARED and PvP the host freezes on a stale client heartbeat, or on the client's popup
-		// hold. A SHARED client's open dogfight window reports focus 0 while it stays on the geoscape, and time
-		// keeps running through it.
-		// A PvP campaign takes the Separate rule only when the peer plays X-COM (the host plays the aliens). When the peer
-		// plays the aliens, the Shared rule applies: a screen it opens stops the clock once its heartbeat is stale, a popup
-		// at once.
-		const Uint32 grace = 1000; // ms; comfortably above the 100 ms heartbeat gap
-		const bool peerStale =
-			SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace;
-		if (_game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame()))
-		{
-			// The client's popup push reports focus 0 on the reliable queue, while its last heartbeat (marked away,
-			// hold set) rides the snapshot slot; the send thread can deliver them in either order. The hold flag
-			// is set in both orders, so it keeps the clock stopped while the client's popup is open.
-			if (_game->getCoopMod()->peerFocusScreen >= 0 || peerStale
-				|| (_game->getCoopMod()->getServerOwner() && _game->getCoopMod()->peerGeoHold.load()))
-				timeSpan = 0;
-		}
-		else if (_game->getCoopMod()->getServerOwner()
-			&& (peerStale || _game->getCoopMod()->peerGeoHold.load())) // the client's heartbeat says it has a popup
-		{
-			timeSpan = 0;
-		}
+		// The slowest chosen speed counts, and time runs only while every player is on the geoscape. The host's own
+		// screens stop it by themselves: its geoscape does not think under them. For the others the host goes by their
+		// messages.
+		timeSpan = CoopClockRule::step(getTimeSpeedIndex(), coopClockPlayers());
 
 		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
 		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.
@@ -6119,15 +6051,11 @@ void GeoscapeState::startDogfight()
  * @param ufo The engaged (replica) UFO.
  */
 /**
- * Landing broker (HOST only). A craft that ANOTHER seat commanded reached
- * a landable target. The host runs the only geoscape sim, so it is the only
- * machine that reaches this code - but it is the wrong machine to ask. Broadcast
- * the prompt to the commanding seat and park the craft until it answers.
- *
- * Deliberately does NOT freeze the host's geoscape while the other player reads
- * the dialog: in a shared world that would hand one seat a stop-the-world button.
- * The craft simply loiters at its destination; the pending map is the "already
- * asked" guard that stops reachedDestination() re-prompting every tick.
+ * Landing broker (HOST only). A craft reached a landable target. The host runs the only
+ * geoscape sim, so it is the only machine that reaches this code. In SHARED every player
+ * is asked, in SEPARATE the owner of the craft. The craft waits at its target until the
+ * answers decide; the pending map is the "already asked" guard that stops
+ * reachedDestination() re-prompting every tick.
  *
  * @return true if the prompt was brokered (the caller must not pop its own).
  */
@@ -6136,47 +6064,182 @@ bool GeoscapeState::brokerSharedLanding(Craft* craft, Texture* missionTexture, T
 	if (!(_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()) || !_game->getCoopMod()->getServerOwner())
 		return false;
 	auto pending = _sharedLandingPending.find(craft);
-	if (pending != _sharedLandingPending.end())
-	{
-		// Already asked; still waiting for the answer. Separate: the host holds no
-		// copy of another player's prompt, and that player's replica drops it while
-		// it is off the Geoscape or has not replicated the target yet. Ask again
-		// every few seconds until the owner answers, so the craft cannot strand.
-		const Uint32 resendMs = 5000;
-		if (_game->getCoopMod()->isSeparateCampaign() && !SeparateEcon::ownsCraft(_game, craft)
-			&& SDL_GetTicks() - pending->second.sentTicks >= resendMs)
-		{
-			pending->second.sentTicks = SDL_GetTicks();
-			SeparateEcon::hostLandingPrompt(_game, craft,
-				SharedEcon::lastCraftOrderSeat(craft), pending->second.shade);
-		}
-		return true;
-	}
+	if (pending != _sharedLandingPending.end() && pending->second.target == craft->getDestination())
+		return true; // already asked
 
-	_sharedLandingPending[craft] = SharedLandingPrompt{ missionTexture, globeTexture, shade, SDL_GetTicks() };
-	_game->getCoopMod()->clearLandingResolved(craft->getId()); // fresh prompt
-	if (_game->getCoopMod()->isSeparateCampaign())
-	{
-		// Separate Campaign decisions belong to the craft owner. The host still
-		// generates the battle, but only the owning player sees/answers the prompt.
-		if (SeparateEcon::ownsCraft(_game, craft))
-			popup(new ConfirmLandingState(craft, missionTexture, globeTexture, shade,
-				true /*sharedBroker*/));
-		else
-			SeparateEcon::hostLandingPrompt(_game, craft,
-				SharedEcon::lastCraftOrderSeat(craft), shade);
-		return true;
-	}
-	if (_game->getCoopMod()->isSharedCampaign())
-		SharedEcon::hostLandingPrompt(_game, craft, SharedEcon::lastCraftOrderSeat(craft), shade);
-	popup(new ConfirmLandingState(craft, missionTexture, globeTexture, shade, true /*sharedBroker*/));
+	SharedLandingPrompt& prompt = _sharedLandingPending[craft];
+	prompt = SharedLandingPrompt();
+	prompt.missionTexture = missionTexture;
+	prompt.globeTexture = globeTexture;
+	prompt.shade = shade;
+	prompt.target = craft->getDestination();
+	askAboutLanding(craft, prompt);
 	return true;
 }
 
 /**
- * Landing broker (HOST only). The commanding seat answered.
+ * HOST: asks the players who decide about this landing. In SHARED that is everybody. SEPARATE Campaign decisions belong
+ * to the craft owner: the host still generates the battle, but only the owning player sees and answers the prompt.
  */
-void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
+void GeoscapeState::askAboutLanding(Craft* craft, SharedLandingPrompt& prompt)
+{
+	std::vector<int> seats;
+	if (_game->getCoopMod()->isSharedCampaign())
+	{
+		seats = CoopPlayers::seats();
+	}
+	else if (SeparateEcon::ownsCraft(_game, craft))
+		seats.push_back(connectionTCP::localSeat());
+	else
+		seats.push_back(SeparateEcon::baseOwnerSeat(_game, craft->getBase()));
+	prompt.answers = CoopVoteRule::Ballot(seats);
+	prompt.number = ++_landingNumber;
+	prompt.patrol = false;
+	prompt.askAgain = false;
+
+	const bool hostAsked = prompt.answers.asks(connectionTCP::localSeat());
+	if (!hostAsked || seats.size() > 1)
+		sendLandingQuestion(craft, prompt);
+	if (ConfirmLandingState* open = landingWindow(craft))
+		open->setQuestion(prompt.number);
+	else if (hostAsked)
+	{
+		ConfirmLandingState* window = new ConfirmLandingState(craft, prompt.missionTexture, prompt.globeTexture, prompt.shade, true /*sharedBroker*/);
+		window->setQuestion(prompt.number);
+		popup(window);
+	}
+}
+
+void GeoscapeState::sendLandingQuestion(Craft* craft, SharedLandingPrompt& prompt)
+{
+	prompt.sentTicks = SDL_GetTicks();
+	const int seat = SharedEcon::lastCraftOrderSeat(craft);
+	std::vector<int> answered = prompt.answers.seats(CoopVoteRule::ANSWER_NO);
+	if (_game->getCoopMod()->isSharedCampaign())
+		SharedEcon::hostLandingPrompt(_game, craft, seat, prompt.shade, prompt.number, answered);
+	else
+		SeparateEcon::hostLandingPrompt(_game, craft, seat, prompt.shade, prompt.number, answered);
+}
+
+/**
+ * HOST: runs on every pass of the co-op loop, also while other screens cover the globe or the clock stands. A question
+ * ends when its craft is gone or sent elsewhere. After a battle everybody is asked again. A player whose machine lost
+ * the window (it loaded the world again, or it had not received the target yet) gets the question once more.
+ */
+void GeoscapeState::updateLandingQuestions()
+{
+	if (_sharedLandingPending.empty() || !_game->getSavedGame() || !_game->getCoopMod()->getServerOwner())
+		return;
+	if (_game->getSavedGame()->coopHasRealBattle())
+	{
+		for (auto& open : _sharedLandingPending)
+			open.second.askAgain = true;
+		return;
+	}
+	const State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	const bool onGlobe = top == this || dynamic_cast<const ConfirmLandingState*>(top);
+	for (auto it = _sharedLandingPending.begin(); it != _sharedLandingPending.end();)
+	{
+		Craft* craft = it->first;
+		SharedLandingPrompt& prompt = it->second;
+		bool alive = false;
+		for (const auto* base : *_game->getSavedGame()->getBases())
+			for (const auto* c : *base->getCrafts())
+				alive = alive || c == craft;
+		if (!alive || craft->getDestination() != prompt.target)
+		{
+			closeLandingWindows(craft);
+			if (alive && _game->getCoopMod()->isSharedCampaign())
+				SharedEcon::broadcastLandClose(_game, craft);
+			else if (alive)
+				SeparateEcon::broadcastLandClose(_game, craft);
+			it = _sharedLandingPending.erase(it);
+			continue;
+		}
+		++it;
+		if (prompt.askAgain)
+		{
+			if (onGlobe)
+				askAboutLanding(craft, prompt);
+			continue;
+		}
+		// The messages of a player's globe stop while a window or a screen covers it, so a player who is heard and has
+		// not answered has no question open.
+		const Uint32 resendMs = 5000;
+		std::vector<int> missing = prompt.answers.seats(CoopVoteRule::NO_ANSWER);
+		missing.erase(std::remove(missing.begin(), missing.end(), connectionTCP::localSeat()), missing.end());
+		if (missing.empty() || SDL_GetTicks() - prompt.sentTicks < resendMs)
+			continue;
+		for (const CoopClockRule::Player& player : coopClockPlayers())
+		{
+			if (!player.away && player.ageMs <= CoopClockRule::STOP_AGE_MS)
+			{
+				sendLandingQuestion(craft, prompt);
+				break;
+			}
+		}
+	}
+}
+
+ConfirmLandingState* GeoscapeState::landingWindow(const Craft* craft) const
+{
+	std::vector<State*> windows(_game->getStates().begin(), _game->getStates().end());
+	windows.insert(windows.end(), _popups.begin(), _popups.end());
+	for (State* state : windows)
+	{
+		ConfirmLandingState* window = dynamic_cast<ConfirmLandingState*>(state);
+		if (window && window->isBrokered() && window->getCraft() == craft)
+			return window;
+	}
+	return nullptr;
+}
+
+void GeoscapeState::closeLandingWindows(const Craft* craft)
+{
+	for (State* state : _game->getStates())
+	{
+		ConfirmLandingState* window = dynamic_cast<ConfirmLandingState*>(state);
+		if (window && window->isBrokered() && window->getCraft() == craft)
+			window->closeBrokered();
+	}
+	for (auto it = _popups.begin(); it != _popups.end();)
+	{
+		ConfirmLandingState* window = dynamic_cast<ConfirmLandingState*>(*it);
+		if (window && window->isBrokered() && window->getCraft() == craft)
+		{
+			delete *it; // queued, so never shown
+			it = _popups.erase(it);
+		}
+		else
+			++it;
+	}
+}
+
+Json::Value GeoscapeState::landingQuestions() const
+{
+	Json::Value out(Json::arrayValue);
+	for (const auto& open : _sharedLandingPending)
+	{
+		Json::Value question;
+		question["number"] = open.second.number;
+		question["patrol"] = open.second.patrol;
+		question["answers"] = Json::Value(Json::arrayValue);
+		for (const CoopVoteRule::Voter& voter : open.second.answers.voters)
+		{
+			Json::Value answer;
+			answer["seat"] = voter.seat;
+			answer["answer"] = voter.answer;
+			question["answers"].append(answer);
+		}
+		out.append(question);
+	}
+	return out;
+}
+
+/**
+ * Landing broker (HOST only). The player in @a seat answered.
+ */
+void GeoscapeState::sharedLandingReply(Craft* craft, int seat, bool yes, bool patrol,
 	bool hostDialogAnswered)
 {
 	auto it = _sharedLandingPending.find(craft);
@@ -6194,6 +6257,19 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 	{
 		Log(LOG_INFO) << "[coop] host: a landing waits, another battle is on";
 		SeparateEcon::refuseXcomBattle(_game, "");
+		return;
+	}
+	// The first YES lands. A NO only counts for the player who said it: the craft leaves when everybody has said NO.
+	CoopVoteRule::Ballot& answers = it->second.answers;
+	if (_game->getCoopMod()->isSeparateCampaign())
+		seat = answers.voters.front().seat; // only the craft's owner was asked
+	answers.cast(seat, yes);
+	if (!yes && patrol)
+		it->second.patrol = true;
+	if (answers.result(CoopVoteRule::Rule::FirstYes) == CoopVoteRule::Result::Open)
+	{
+		Log(LOG_INFO) << "[coop] host: a landing was answered with NO by player " << seat << ", "
+			<< answers.count(CoopVoteRule::NO_ANSWER) << " still to answer";
 		return;
 	}
 	SharedLandingPrompt prompt = it->second;
@@ -6215,13 +6291,9 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 		return;
 	}
 
-	// Playtest: the landing was answered by ONE seat. Close every OTHER seat's still-
-	// open broker prompt - mark it resolved locally (the host's own copy) and broadcast
-	// land_close so the clients close theirs (ConfirmLandingState::think consumes it).
-	// Separate: the host holds a copy only of its own crafts' prompts; marking
-	// another player's craft id would close a later host dialog that shares it.
-	if (!_game->getCoopMod()->isSeparateCampaign() || SeparateEcon::ownsCraft(_game, craft))
-		_game->getCoopMod()->markLandingResolved(craft->getId());
+	// The landing is decided. Close the prompts that are still open: the host's own copy
+	// here, the others' by land_close.
+	closeLandingWindows(craft);
 	if (_game->getCoopMod()->isSharedCampaign())
 		SharedEcon::broadcastLandClose(_game, craft);
 	else
@@ -6240,7 +6312,7 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 	if (!yes)
 	{
 		// mirror ConfirmLandingState::btnNoClick, applied host-side
-		if (patrol)
+		if (prompt.patrol)
 			craft->setDestination(0);
 		else
 			craft->returnToBase();

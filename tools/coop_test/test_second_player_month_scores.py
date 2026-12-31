@@ -144,6 +144,8 @@ class Run:
         ok = self.run_clock(speed, lambda: geo.game_minutes(self.host) >= start + 60 * n, 60)
         geo.slow_clock(self.host, self.client)
         assert ok, f"setup: the clock did not run {n} hours: {tops(*self.both())}"
+        for gc in self.both():  # a UFO can be seen in the last tick, and its window would cover the globe's buttons
+            geo.drain_popups(gc)
 
     # ---- the comparison ----
     def compare(self, step, wanted=None):
