@@ -84,6 +84,21 @@ def open_list(gc, screen, state, item=None, amount=0):
         gc.ok({"cmd": "screen_set_amount", "item": item, "amount": amount})
 
 
+def pick_site(host):
+    """The host picks a site for the first base and gets the name window."""
+    pick = {"cmd": "place_first_base", "confirm": False}
+    if not host.cmd(dict(pick, lon=session.HOST_LON, lat=session.HOST_LAT)).get("ok"):
+        host.ok(dict(pick, lon=session.LAND_LON, lat=session.LAND_LAT))
+
+
+def type_text(gc, text):
+    """Types into the open window's text field, once it shows (a hidden field drops the keys)."""
+    assert until(lambda: any(str(w.get("type", "")).endswith("::TextEdit") and w.get("hidden") is False
+                             for w in gc.ok({"cmd": "list_widgets"})["widgets"])), f"{gc.name}: no text field"
+    for ch in text:
+        gc.ok({"cmd": "inject_input", "kind": "key", "key": ord(ch), "unicode": ord(ch)})
+
+
 def set_funds(p, value):
     for gc in reversed(p.all):  # the host last, so that no client sees a difference for long
         gc.ok({"cmd": "set_funds", "value": value})
