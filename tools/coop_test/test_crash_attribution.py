@@ -394,6 +394,9 @@ def cleanup(passed):  # only on a fully passing run, exactly this test's own cra
           "rootRemoved": not os.path.exists(RUN["root"]), "root": RUN["root"]}), flush=True)
 
 def main():
+    if os.name != "nt":
+        print("WINDOWS ONLY: no other build writes crash dumps, nothing was tested")
+        return 3
     t0, results = time.time(), {}
     RUN["root"] = root = tempfile.mkdtemp(prefix="crash_attribution_")  # outside TEST_ROOT
     os.makedirs(DIR_A, exist_ok=True)  # before the first row: no listdir reader ever sees a new folder name
