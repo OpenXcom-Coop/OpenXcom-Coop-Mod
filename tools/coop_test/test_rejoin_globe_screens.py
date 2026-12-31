@@ -1,0 +1,243 @@
+"""test_rejoin_globe_screens.py: the second player drops while a screen or a question is open on the globe, and comes back.
+
+One rule for every row: the host's waiting window (CoopState 62) lies over whatever is open, nothing under it closes, the
+clock stands, and after the return and RESUME the host is where it was. One Separate campaign, one boot, the rows run one
+after the other, each with a new process for the returning player.
+
+  base_screen     the host is in a base's soldier list.
+  popup           a message of the game lies over the host's globe.
+  landing_host    the host's craft is at a site, the landing question is open. It can still be answered afterwards.
+  landing_client  the second player's craft is at a site and the question is open on the second player's screen. The
+                  craft waits there, and the player is asked again after the return.
+  dogfight        the host's interceptor fights a UFO. The fight stands still under the window and goes on afterwards.
+  final_mission   the question before the final mission is open on the host.
+  month_end       the monthly report is open on both screens. The host keeps its report.
+
+One EVIDENCE line and one PASS / FAIL line per cell. Every row runs after a failure. Exit 0 only when every cell passes,
+else 2.
+Run:  python tools/coop_test/test_rejoin_globe_screens.py [row ...]
+"""
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import drop_fixture as D  # noqa: E402
+import geo  # noqa: E402
+import separate_campaign_fixture as SC  # noqa: E402
+import session  # noqa: E402
+from harness import GameClient, make_user_dir  # noqa: E402
+
+KEY = "48646"
+GLOBE, WAIT = "GeoscapeState", "CoopState"
+STANDS_S = 2.0      # how long the clock and the fight are watched under the waiting window
+fails = []
+
+
+def cell(name, ok, seen):
+    print("EVIDENCE %s: %s" % (name, json.dumps(seen, sort_keys=True, default=str)[:1500]), flush=True)
+    print("%s %s" % ("PASS" if ok else "FAIL", name), flush=True)
+    if not ok:
+        fails.append(name)
+
+
+def wait(pred, timeout, interval=0.1):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(interval)
+    return bool(pred())
+
+
+def clock(gc):
+    c = gc.ok({"cmd": "geo_clock"})
+    return [c.get(k) for k in ("hour", "minute", "second")]
+
+
+class Globe:
+    """the running campaign and the process that plays the second player just now"""
+
+    def __init__(self, key):
+        self.key, self.n = key, 1
+        self.host = GameClient("host", 1, make_user_dir("rejoin_screens_host"))
+        self.client = GameClient("client", 2, make_user_dir("rejoin_screens_client"))
+        self.gone = []
+
+    def boot(self):
+        for gc in (self.host, self.client):
+            gc.spawn()
+        for gc in (self.host, self.client):
+            gc.connect()
+
+    def drop_and_return(self, row, watch=None):
+        """drop the second player with the host's stack as it is; the cells every row has; then the return and RESUME"""
+        before = D.stk(self.host)
+        self.client.kill()
+        self.gone.append(self.client)
+        up = wait(lambda: D.dlg(self.host).get("code") == 62, 30.0)
+        first = (clock(self.host), watch() if watch else None)
+        time.sleep(STANDS_S)
+        second = (clock(self.host), watch() if watch else None)
+        under = D.stk(self.host)
+        cell(row + "-waits", up and under == before + [WAIT] and "ClientPlayer" in (D.dlg(self.host).get("title") or ""),
+             {"before": before, "under": under, "dialog": D.dlg(self.host)})
+        cell(row + "-stands_still", first == second, {"first": first, "second": second})
+        self.n += 1
+        self.client = GameClient("client%d" % self.n, self.n + 1, make_user_dir("rejoin_screens_client%d" % self.n))
+        rec = D.rejoin(self.host, self.client, self.key, "ClientPlayer")
+        resume = D.real_click(self.host, "RESUME")
+        same = wait(lambda: D.stk(self.host) == before, 10.0)
+        cell(row + "-host_is_where_it_was", rec["ack"] is not None and resume.get("ok") is True and same,
+             {"before": before, "after": D.stk(self.host), "ack": rec["ack"], "resume": resume.get("ok"),
+              "client": D.stk(self.client)})
+
+    def end_row(self, row):
+        """both on the globe, one world, the clock of both runs"""
+        for gc in (self.host, self.client):
+            geo.drain_popups(gc)
+        ready = wait(lambda: D.stk(self.host) == [GLOBE] and D.stk(self.client) == [GLOBE], 20.0)
+        t0 = (clock(self.host), clock(self.client))
+        for gc in (self.host, self.client):
+            gc.cmd({"cmd": "geo_set_speed", "idx": 1})
+        runs = wait(lambda: clock(self.host) != t0[0] and clock(self.client) != t0[1], 15.0)
+        for gc in (self.host, self.client):
+            gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+        same = ""
+        try:
+            SC.assert_same_world(self.host, self.client, row)
+        except AssertionError as e:
+            same = str(e)[:400]
+        cell(row + "-goes_on", ready and runs and not same,
+             {"host": D.stk(self.host), "client": D.stk(self.client), "clock runs": runs, "world": same or "equal"})
+
+    def shut(self):
+        for gc in [self.host, self.client] + self.gone:
+            if gc.proc is not None and gc.proc.poll() is None:
+                gc.shutdown()
+
+
+def row_base_screen(g):
+    g.host.ok({"cmd": "open_soldiers", "base": "HostBase"})
+    wait(lambda: D.top(g.host) == "SoldiersState", 5.0)
+    g.drop_and_return("base_screen")
+    g.host.cmd({"cmd": "close_screens"})
+
+
+def row_popup(g):
+    g.host.ok({"cmd": "show_notice", "message": "A message of the game"})
+    g.drop_and_return("popup")
+    g.host.cmd({"cmd": "dismiss_notice"})
+
+
+def craft_of(g, base, craft):
+    b = next(b for b in SC.geo(g.host)["bases"] if b["name"] == base)
+    return next(c for c in b["crafts"] if c["id"] == craft["id"] and c["type"] == craft["type"])
+
+
+def row_landing_host(g):
+    craft = SC.fly_to_new_site(g.host, g.client, g.host)
+    g.drop_and_return("landing_host")
+    asked = D.top(g.host) == "ConfirmLandingState"
+    g.host.cmd({"cmd": "decline_landing"})
+    home = wait(lambda: D.stk(g.host) == [GLOBE], 10.0)
+    cell("landing_host-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
+
+
+def row_landing_client(g):
+    craft = SC.fly_to_new_site(g.host, g.client, g.client)
+    dest = craft_of(g, "ClientBase", craft)
+    g.drop_and_return("landing_client")
+    for gc in (g.host, g.client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    asked = wait(lambda: D.top(g.client) == "ConfirmLandingState", 20.0)
+    cell("landing_client-is_asked_again", asked, {"client": D.stk(g.client), "host": D.stk(g.host), "before": dest,
+                                                  "after": craft_of(g, "ClientBase", craft)})
+    g.client.cmd({"cmd": "decline_landing"})
+
+
+def row_final_mission(g):
+    b = next(b for b in SC.geo(g.host)["bases"] if b["name"] == "HostBase")
+    craft = next(c for c in b["crafts"] if c["type"] == "STR_SKYRANGER")
+    g.host.ok({"cmd": "open_cydonia", "craft_id": craft["id"], "craft_type": craft["type"]})
+    wait(lambda: D.top(g.host) == "ConfirmCydoniaState", 5.0)
+    g.drop_and_return("final_mission")
+    cell("final_mission-still_asked", D.top(g.host) == "ConfirmCydoniaState", D.stk(g.host))
+    g.host.cmd({"cmd": "pop_state"})
+
+
+def row_month_end(g):
+    g.host.ok({"cmd": "set_geo_day", "day": 31, "hour": 20})
+
+    def reports():
+        for gc in (g.host, g.client):
+            if D.top(gc) != "MonthlyReportState":
+                geo.drain_popups(gc, interest=geo.popup("MonthlyReportState"))
+                gc.cmd({"cmd": "geo_set_speed", "idx": 3})
+        return D.top(g.host) == D.top(g.client) == "MonthlyReportState"
+    both = wait(reports, 90.0, 0.3)
+    cell("month_end-both_read_it", both, {"host": D.stk(g.host), "client": D.stk(g.client)})
+    for gc in (g.host, g.client):
+        gc.cmd({"cmd": "geo_set_speed", "idx": 0})
+    month = g.host.ok({"cmd": "month_report"})
+    g.drop_and_return("month_end")
+    mine = g.client.ok({"cmd": "month_report"})
+    keys = ("monthsPassed", "score", "countryFunding")
+    cell("month_end-one_month", [month.get(k) for k in keys] == [mine.get(k) for k in keys],
+         {"host": [month.get(k) for k in keys], "client": [mine.get(k) for k in keys], "client stack": D.stk(g.client)})
+
+
+def row_dogfight(g):
+    b = next(b for b in SC.geo(g.host)["bases"] if b["name"] == "HostBase")
+    craft = next(c for c in b["crafts"] if c["type"] == "STR_INTERCEPTOR")
+    at = {"lon": b["lon"] + 0.03, "lat": b["lat"]}
+    ufo = g.host.ok({"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH",
+                     "region": "STR_NORTH_AMERICA", "race": "STR_SECTOID", "trajectory": "P0", "state": "flying",
+                     "speed": 1, **at})["ufo_id"]
+    # the craft arrives next to the UFO, so the game itself opens the fight
+    g.host.ok({"cmd": "craft_force", "base": "HostBase", "craft_id": craft["id"], "craft_type": craft["type"],
+               "status": "STR_OUT", "fuel": 999999, "lowFuel": False, "dest": "ufo:%d" % ufo, **at})
+
+    def fight():
+        return next(({k: d[k] for k in ("updates", "dist", "minimized", "mode", "visible")}
+                     for d in g.host.ok({"cmd": "dogfight_state"})["dogfights"] if d["ufoId"] == ufo and not d["ended"]), None)
+    started = wait(lambda: (fight() or {}).get("updates", 0) > 0, 30.0, 0.02)
+    cell("dogfight-runs", started, {"fight": fight(), "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
+    g.drop_and_return("dogfight", watch=fight)
+    after = fight()
+    runs = after is not None and wait(lambda: fight() is None or fight()["updates"] > after["updates"], 10.0)
+    cell("dogfight-steps_again", runs, {"after": after, "later": fight()})
+    g.host.cmd({"cmd": "dogfight_action", "action": "disengage", "ufo_id": ufo})
+    wait(lambda: fight() is None, 30.0)
+
+
+GLOBE_ROWS = {"base_screen": row_base_screen, "popup": row_popup, "landing_host": row_landing_host,
+              "landing_client": row_landing_client, "dogfight": row_dogfight, "final_mission": row_final_mission,
+              "month_end": row_month_end}
+
+
+def main():
+    want = sys.argv[1:] or list(GLOBE_ROWS)
+    crash0 = session._crash_log_snapshot()
+    g = Globe(KEY)
+    try:
+        g.boot()
+        session.new_campaign(g.host, g.client, port=g.key)
+        for row in [r for r in GLOBE_ROWS if r in want]:
+            try:
+                GLOBE_ROWS[row](g)
+                g.end_row(row)
+            except Exception as e:  # noqa: BLE001 - a row that breaks off is a failed row, the next one still runs
+                cell(row + "-reached_its_end", False, {"error": "%s: %s" % (type(e).__name__, str(e)[:500]),
+                                                       "host": D.stk(g.host), "client": D.stk(g.client)})
+    finally:
+        g.shut()
+    new = sorted(session._crash_log_snapshot() - crash0)
+    cell("no_crash_log", not new, new)
+    print("test_rejoin_globe_screens %s: %s" % ("FAIL" if fails else "PASS", " ".join(fails) or "every cell"), flush=True)
+    sys.exit(2 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
