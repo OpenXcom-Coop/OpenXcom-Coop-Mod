@@ -12,8 +12,9 @@ test_shared_battle.py owns that half; this test owns the routing.
   ROUTE    the client orders the shared craft to a site (craft_launch records the
            commanding seat) -> on arrival the HOST does NOT pop the dialog, it
            brokers; the CLIENT gets the ConfirmLandingState.
-  DECLINE  the client answers NO -> the HOST applies it (craft returns to base)
-           and the pending prompt clears. The client mutated nothing locally.
+  DECLINE  the client answers NO -> only its window closes. The host answers NO
+           too -> the HOST applies it (craft returns to base) and the pending
+           prompt clears. The client mutated nothing locally.
   RE-ASK   the host does not re-prompt on every tick while a decision is pending
            (the reachedDestination loop re-enters ~every 5 game seconds).
   HOST     a craft the HOST commanded still pops the dialog on the HOST (the
@@ -141,24 +142,31 @@ def main():
         print("PASS re-ask guard: exactly one brokered dialog while the decision is pending")
 
         # ================================================================
-        # 3) DECLINE: the client says NO -> the HOST applies the consequence.
-        #    The replica mutated nothing locally; the answer travelled home.
+        # 3) DECLINE: the client says NO, which only closes its own window. The
+        #    host says NO too -> the HOST applies the consequence. The replica
+        #    mutated nothing locally; the answer travelled home.
         # ================================================================
         client.ok({"cmd": "decline_landing"})
+        host.wait_for("the host has the client's NO",
+                      lambda: any(a["answer"] == 0 for a in host.ok({"cmd": "shared_landing_state"})["questions"][0]["answers"]) or None,
+                      timeout=30, interval=0.2)
+        assert _has(host, "ConfirmLandingState") and not _has(client, "ConfirmLandingState"), \
+            f"one NO must only close that player's window: host {_states(host)}, client {_states(client)}"
+        assert _craft(host, cid)["destKind"] == "site", "one NO sent the craft home"
+        host.ok({"cmd": "decline_landing"})
         host.wait_for("host cleared the pending landing",
                       lambda: (not _pending(host)) or None, timeout=60, interval=0.5)
         host.wait_for("host sent the craft home",
                       lambda: (_craft(host, cid)["destKind"] == "base") or None,
                       timeout=60, interval=0.5)
-        # both dialogs close: the answerer's popped itself, the loser's via land_close.
         for gc, tag in ((host, "host"), (client, "client")):
             gc.wait_for(f"{tag} landing dialog closed",
                         lambda gc=gc: (not _has(gc, "ConfirmLandingState")) or None,
                         timeout=30, interval=0.5)
         assert host.cmd({"cmd": "ping"}).get("pong"), "host unresponsive after the decline"
         assert client.cmd({"cmd": "ping"}).get("pong"), "client unresponsive after the decline"
-        print("PASS decline: the client's NO reached the host, which returned the "
-              "craft to base; both dialogs closed (land_close)")
+        print("PASS decline: the client's NO reached the host and the craft waited; "
+              "after the host's NO it returned to base")
 
         # ================================================================
         # 4) HOST-COMMANDED craft: ALSO alerts every seat now (no commander gating).
@@ -183,12 +191,14 @@ def main():
                         lambda: _has(client, "ConfirmLandingState") or None,
                         timeout=60, interval=0.5)
         host.ok({"cmd": "decline_landing"})  # the host answers its OWN dialog
+        assert _has(client, "ConfirmLandingState"), "the host's NO closed the client's window"
+        client.ok({"cmd": "decline_landing"})
         for gc, tag in ((host, "host"), (client, "client")):
             gc.wait_for(f"{tag} dialog closed after host decline",
                         lambda gc=gc: (not _has(gc, "ConfirmLandingState")) or None,
                         timeout=30, interval=0.5)
         print("PASS seat-0 craft: a HOST-commanded craft now alerts EVERY seat too; "
-              "the host's decline closed both dialogs")
+              "each player's decline closed their own dialog")
 
         # ================================================================
         # 5) CONFIRM: the client answers YES. The HOST - still the battle

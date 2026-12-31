@@ -45,9 +45,13 @@ private:
 	// buttons report the answer home (land_reply) and mutate nothing locally; the
 	// host still owns the world and generates the battle.
 	bool _sharedBroker;
+	int _question = 0;    // the number of the brokered question
+	bool _closed = false; // the brokered question was decided without this player
 	Text *_txtMessage, *_txtBegin;
 	TextButton *_btnYes, *_btnNo, *_btnStartCoop;
 	Surface *_sprite;
+	// Reports this player's answer to the brokered question and closes the window.
+	void answerBrokered(bool yes, bool patrol);
 	// Checks the starting condition
 	std::string checkStartingCondition();
 public:
@@ -60,8 +64,14 @@ public:
 	~ConfirmLandingState();
 	/// initialize the state, make a sanity check.
 	void init() override;
-	/// Playtest: a brokered copy self-closes once ANOTHER seat resolved the landing.
+	/// A brokered copy closes itself once the question is decided.
 	void think() override;
+	/// Is this a brokered copy: a question that several players may be asked?
+	bool isBrokered() const { return _sharedBroker; }
+	/// Sets the number of the brokered question that this window asks.
+	void setQuestion(int number) { _question = number; }
+	/// Closes this window as soon as it is on top.
+	void closeBrokered() { _closed = true; }
 	/// Handler for clicking the Yes button.
 	void btnYesClick(Action *action);
 	/// Handler for clicking the No button.
