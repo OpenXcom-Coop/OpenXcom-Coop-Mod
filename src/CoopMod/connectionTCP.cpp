@@ -36741,7 +36741,7 @@ Json::Value connectionTCP::buildCampaignStartPacket(const SavedGame* save)
 	Json::Value root;
 	root["state"] = "campaign_start";
 	root["difficulty"] = (int)save->getDifficulty();
-	root["gamemode"] = connectionTCP::_coopGamemode;
+	CoopSide::writeMessage(root, nullptr);
 	root["saveID"] = static_cast<Json::Int64>(connectionTCP::saveID);
 	// propagate the campaign economy model so the client adopts it.
 	root["campaignType"] = static_cast<int>(save->getCampaignType());
@@ -42544,8 +42544,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		// teams are locked once the campaign starts
 		if (connectionTCP::session.sessionLocked == false)
 		{
-			int gamemode = obj["gamemode"].asInt();
-			connectionTCP::_coopGamemode = gamemode;
+			CoopSide::readMessage(obj);
 		}
 
 	}
@@ -42559,7 +42558,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 
 		int difficulty = obj["difficulty"].asInt();
-		connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+		CoopSide::readMessage(obj);
 		connectionTCP::saveID = obj["saveID"].asInt64();
 		connectionTCP::session.campaignStarted();
 		connectionTCP::session.lobbyMode = 1;
@@ -44539,7 +44538,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// PvP campaign has its teams already. An older host does not send it.
 			if (obj.isMember("gamemode"))
 			{
-				connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+				CoopSide::readMessage(obj);
 			}
 			connectionTCP::forceCloseCoopStateMenu = true;
 			connectionTCP::forceClosePasswordCheckMenu = true;
@@ -44811,7 +44810,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				|| (connectionTCP::session.lobbyMode != 0 && connectionTCP::session.lobbyClosed == true);
 			root["lobby_mode"] = connectionTCP::session.lobbyMode;
 			// the joining player's lobby shows the teams of this game mode
-			root["gamemode"] = connectionTCP::_coopGamemode;
+			CoopSide::writeMessage(root, nullptr);
 			// tell the joining client the campaign economy model now,
 			// before its save exists, so the lobby type label can render.
 			root["campaignType"] = _game->getSavedGame()
@@ -44862,7 +44861,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		root["state"] = "COOP_READY_HOST";
 		root["playername"] = sendTcpPlayer; // Client player ID will be added later...
 		root["servername"] = sendTcpServerName; // Client player ID will be added later...
-		root["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(root, nullptr);
 
 		// funds
 		int64_t funds = 0;
@@ -44997,7 +44996,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		}
 
 		// set current gamemode
-		connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+		CoopSide::readMessage(obj);
 
 		// funds
 		int64_t funds = obj["funds"].asInt64();
@@ -45283,7 +45282,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		Json::Value markers;
 
 		markers["state"] = "coopBase2";
-		markers["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(markers, nullptr);
 
 		int index = 0;
 		for (auto base : *_game->getSavedGame()->getBases())
@@ -45328,8 +45327,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		if (getServerOwner() == false)
 		{
-			int gamemode = obj["gamemode"].asInt();
-			connectionTCP::_coopGamemode = gamemode;
+			CoopSide::readMessage(obj);
 		}
 
 		Json::Value m_markers;
