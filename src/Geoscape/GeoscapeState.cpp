@@ -6179,6 +6179,16 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 			SeparateEcon::refuseXcomBattle(_game, "");
 		return; // not ours / already answered (a duplicate reply is a no-op)
 	}
+
+	// coop: the other player's YES can be on its way while this host starts a battle, and only one battle runs at a
+	// time. The craft stays among the open questions, so it is asked about again after that battle. Checked before
+	// anything is closed.
+	if (yes && _game->getSavedGame()->coopHasRealBattle())
+	{
+		Log(LOG_INFO) << "[coop] host: a landing waits, another battle is on";
+		SeparateEcon::refuseXcomBattle(_game, "");
+		return;
+	}
 	SharedLandingPrompt prompt = it->second;
 	_sharedLandingPending.erase(it);
 
@@ -6258,7 +6268,7 @@ void GeoscapeState::sharedLandingReply(Craft* craft, bool yes, bool patrol,
 	// coop: the partner's answer can arrive while the host is off its geoscape (its own copy of this prompt still
 	// queued) with a practice battle open - a preview or a base equipment screen. setBattleGame below frees that battle under the
 	// screen showing it, which the debriefing returns to; close the host's screens down to the geoscape first. A battle on the
-	// host's world here is always a practice one: a real battle's entry unwinds every other seat's prompt.
+	// host's world here is always a practice one: a YES during a real battle was turned away above.
 	if (_game->getSavedGame()->getSavedBattle())
 		while (!_game->getStates().empty() && _game->getStates().back() != this)
 			_game->popState();

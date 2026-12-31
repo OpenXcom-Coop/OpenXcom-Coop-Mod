@@ -321,6 +321,7 @@ finally:
 | `test_separate_campaign_research_completion_contract.py` | completed research is recorded for the base owner and mirrored through the authoritative completion packet |
 | `test_separate_campaign_facility_damage.py` | host-authoritative facility damage produces the same final layout on both peers |
 | `test_separate_campaign_mission.py` | owner-only landing prompt and crash-free client YES battle start |
+| `test_two_landings_at_once.py` | a YES that reaches the host while a landing, a base defence or the final mission starts opens no second battle; the craft is asked about again after the battle (Separate and Shared) |
 | `test_separate_single_world.py` | full end-to-end Separate integration, including save/resume; retained as the slower aggregate regression |
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
