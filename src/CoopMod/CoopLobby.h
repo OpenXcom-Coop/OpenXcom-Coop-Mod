@@ -28,15 +28,16 @@ namespace OpenXcom
 class Game;
 
 /**
- * What the players in a lobby have in common: who has pressed READY. A campaign or a battle starts only when everybody
- * has, and a setting that changes afterwards takes READY back for all.
+ * What every machine shows about the players in a lobby: who has pressed READY, and what each player owns. A campaign or a
+ * battle starts only when everybody has pressed READY, and a setting that changes afterwards takes READY back for all.
  *
- * The host keeps the table and sends it on every change (`lobby_table`). A client sends its own button (`lobby_press`).
+ * The host keeps the table and sends it on every change (`lobby_table`). A client sends its own button (`lobby_press`),
+ * and before a custom battle, where every machine has a world of its own, what it owns there.
  * The table has a number that goes up whenever READY is taken back. A press carries the number of the table it was made
  * for, so a press that crosses a changed setting on its way does not count.
  *
  * A lobby is open for this from the moment the game is hosted until the start: also while the host is in the battle
- * settings. Over a running game (RESUME GAME) nobody needs READY.
+ * settings. Over a running game (RESUME GAME) nobody needs READY, and the table shows what the players own by now.
  */
 namespace CoopLobby
 {
@@ -52,6 +53,9 @@ int mySeat();
 std::vector<int> players();
 /// The name of the player in @a seat: from the save's player list, else from the connection.
 std::string name(Game *game, int seat);
+
+/// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it.
+std::string worthText(int seat);
 
 /// Has the player in @a seat pressed READY?
 bool ready(int seat);

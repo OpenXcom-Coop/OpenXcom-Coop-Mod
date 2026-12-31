@@ -1606,7 +1606,7 @@ void LobbyMenu::think()
 			// role-relative like the server-name title does - on a client machine the
 			// host's name is the peer, getCurrentClientName().
 			std::string hostRowName = campaignSeatDisplayName(0);
-			_connectedPlayers.push_back(playerInfo({hostId, hostRowName, "0", false, "XCOM", "Funds: 0 Bases: 0, Crafts: 0"}));
+			_connectedPlayers.push_back(playerInfo({hostId, hostRowName, "0", false, "XCOM", ""}));
 			itHost = std::prev(_connectedPlayers.end());
 
 		}
@@ -1614,26 +1614,6 @@ void LobbyMenu::think()
 		if (_game->getCoopMod()->getCoopGamemode() == 3 || _game->getCoopMod()->getCoopGamemode() == 4)
 		{
 			txtTeam = "Alien";
-		}
-	
-
-		int base_count = 0;
-		int craft_count = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getBases())
-		{
-			for (auto& base : *_game->getSavedGame()->getBases())
-			{
-				if (base->_isForeignBase == false)
-				{
-
-					for (auto& craft : *base->getCrafts())
-					{
-						craft_count++;
-					}
-
-					base_count++;
-				}
-			}
 		}
 
 		// status
@@ -1711,20 +1691,11 @@ void LobbyMenu::think()
 			_txtDetails->setText(tr("STR_DETAILS").arg(waiting));
 		}
 
-		// funds
-		int64_t funds = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getFunds())
-		{
-			funds = _game->getSavedGame()->getFunds();
-		}
-
-		std::string txtDetails = "Funds: " + std::to_string(funds) + " Bases: " + std::to_string(base_count) + " Crafts: " + std::to_string(craft_count);
-
 		// role-relative host name (see the host-row insert above): correct on both machines.
 		std::string hostRowName = campaignSeatDisplayName(0);
 		itHost->name = hostRowName + txtStatus;
 		itHost->team = txtTeam;
-		itHost->details = txtDetails;
+		itHost->details = CoopLobby::worthText(0);
 		
 		// other players. Machine-aware presence: the HOST shows a peer only
 		// once it passed every join gate (clientInLobby - a refused wrong-name
@@ -1752,7 +1723,7 @@ void LobbyMenu::think()
 
 			if (itClient == _connectedPlayers.end())
 			{
-				_connectedPlayers.push_back(playerInfo{playerId, clientName, "-999", false, "XCOM", "Funds: 0 Bases: 0, Crafts: 0"});
+				_connectedPlayers.push_back(playerInfo{playerId, clientName, "-999", false, "XCOM", ""});
 				itClient = std::prev(_connectedPlayers.end());
 			}
 
@@ -1778,12 +1749,10 @@ void LobbyMenu::think()
 				txtTeam = "XCOM";
 			}
 	
-			txtDetails = "Funds: " + std::to_string(_game->getCoopMod()->playersFunds) + " Bases: " + std::to_string(_game->getCoopMod()->playersBases) + " Crafts: " + std::to_string(_game->getCoopMod()->playersCrafts);
-
 			itClient->name = clientName + txtStatus2;
 			itClient->team = txtTeam;
 			itClient->latency = ping;
-			itClient->details = txtDetails;
+			itClient->details = CoopLobby::worthText(1);
 	
 		}
 		else

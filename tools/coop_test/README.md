@@ -68,6 +68,7 @@ campaign each run.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
+- `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
 - `test_lobby_ready.py` - a campaign, a resumed campaign and a custom battle start only after every player has pressed READY, and a changed setting takes READY back. In every other test the games press READY by themselves (`auto_ready`, switched on by `GameClient.connect`).
 - `test_player_name_missing.py` - nobody hosts or joins without a player name: HOST in the server list, the HOST window, DIRECT CONNECT and a saved server.
 - `test_skirmish_battle_turn_control.py` - a battle reached the skirmish way
