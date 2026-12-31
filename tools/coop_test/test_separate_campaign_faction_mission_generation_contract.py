@@ -20,7 +20,7 @@ def main():
     determine = determine[:determine.index("bool GeoscapeState::attemptAlienRaceEvolution")]
     # The rotation runs over the roster names that have
     # a player profile, in a fixed order.
-    assert "for (const std::string& name : save->getCoopPlayers())" in determine
+    assert "for (const std::string& name : save->economyPlayers())" in determine
     assert "nextMissionOwner(profileNames)" in determine
     assert "getFactionDifficulty(" in determine
     assert "isResearchedForPlayer(topic, missionOwner" in determine

@@ -249,7 +249,7 @@ void trimInitialCraftCrews(Game* game)
 		return;
 	}
 	const int playerCount = std::max(1,
-		static_cast<int>(save->getCoopPlayers().size()));
+		static_cast<int>(save->economyPlayers().size()));
 	for (Base* base : *save->getBases())
 	{
 		if (!base || base->getOwnerPlayerName().empty()) continue;
@@ -449,7 +449,7 @@ int playerMaintenance(Game* game, const std::string& playerName)
 		if (!base) continue;
 		// An ownerless (legacy) base is the host's: billed once.
 		const bool billed = base->getOwnerPlayerName().empty()
-			? !save->getCoopPlayers().empty() && playerName == save->getCoopPlayers().front()
+			? !save->economyPlayers().empty() && playerName == save->economyPlayers().front()
 			: base->isOwnedByPlayer(playerName);
 		if (!playerName.empty() && billed)
 		{
@@ -1962,7 +1962,7 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);
-	for (const std::string& playerName : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& playerName : game->getSavedGame()->economyPlayers())
 		playerFunds[playerName] = Json::Value::Int64(
 			game->getSavedGame()->getSeparatePlayerFunds(playerName));
 	msg["playerFunds"] = playerFunds;
@@ -2552,9 +2552,9 @@ bool resolveFactionFinalOutcome(Game* game, const std::string& ownerPlayerName,
 	if (!victory) return true;
 	campaign.completePlayerFaction(ownerPlayerName);
 	const bool allCompleted = campaign.allPlayerFactionsCompleted(
-		game->getSavedGame()->getCoopPlayers());
+		game->getSavedGame()->economyPlayers());
 	if (!allCompleted)
-		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->getCoopPlayers());
+		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->economyPlayers());
 	return allCompleted;
 }
 
@@ -2569,7 +2569,7 @@ bool factionFinalOutcomeEndsCampaign(Game* game, const std::string& ownerPlayerN
 	// allPlayerFactionsCompleted() with the owner's faction counted as done.
 	const std::string ownerFaction = campaign.getPlayerFaction(ownerPlayerName);
 	bool anyFaction = false;
-	for (const std::string& name : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& name : game->getSavedGame()->economyPlayers())
 	{
 		const std::string faction = campaign.getPlayerFaction(name);
 		if (faction.empty()) continue;
