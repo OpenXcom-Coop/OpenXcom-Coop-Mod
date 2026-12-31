@@ -1,4 +1,4 @@
-"""Separate uses one rotating faction-aware host mission generator."""
+"""Separate uses one faction-aware host mission generator that asks every player each month."""
 
 from pathlib import Path
 
@@ -12,16 +12,19 @@ def main():
     geo = (ROOT / "src/Geoscape/GeoscapeState.cpp").read_text(encoding="utf-8")
 
     assert "_missionOwnerCursor" in con_h
-    assert "nextMissionOwner" in con_h
+    assert "monthPlayers" in con_h
     assert 'writer.write("missionOwnerCursor"' in con
     assert 'const std::string prefix = "difficulty:"' in con
 
     determine = geo[geo.index("void GeoscapeState::determineAlienMissions"):]
     determine = determine[:determine.index("bool GeoscapeState::attemptAlienRaceEvolution")]
-    # The rotation runs over the roster names that have
+    # The players asked are the roster names that have
     # a player profile, in a fixed order.
     assert "for (const std::string& name : save->getCoopPlayers())" in determine
-    assert "nextMissionOwner(profileNames)" in determine
+    assert "monthPlayers(profileNames)" in determine
+    # The mission, event and arc scripts all look at every player.
+    assert determine.count("for (const std::string& player : scriptPlayers)") == 2
+    assert determine.count("for (const std::string& player : arcPlayers)") == 2
     assert "getFactionDifficulty(" in determine
     assert "isResearchedForPlayer(topic, missionOwner" in determine
     assert "bool factionRestricted = false" in determine
@@ -43,7 +46,7 @@ def main():
     process = geo[geo.index("bool GeoscapeState::processCommand("):]
     assert "mission->setOwnerPlayerName(ownerPlayerName)" in process
     assert process.count("!xbase->isOwnedByPlayer(ownerPlayerName)") >= 2
-    print("PASS Separate mission generation rotates one faction owner without multiplying the budget")
+    print("PASS Separate mission generation asks every player without multiplying the budget")
 
 
 if __name__ == "__main__":

@@ -1250,21 +1250,23 @@ void GeoscapeState::init()
 			const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
 			if (!players.empty())
 			{
-				const SeparateEcon::CampaignData::PlayerState* hostProfile = separate.getPlayer(players.front());
-				if (hostProfile)
-					for (size_t i = 1; i < players.size(); ++i)
-					{
-						SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(players[i]);
-						if (peerProfile && peerProfile->faction == hostProfile->faction)
-						{
-							separate.replaceCompletedResearch(players[i], hostProfile->completedResearch);
-							// Private research keeps the topics a discovery disables per
-							// player. The partner takes the host's disabled topics too, or
-							// its research menu would offer topics the shared starting
-							// research already closed.
-							peerProfile->disabledResearch = hostProfile->disabledResearch;
-						}
-					}
+				// The first player of a faction, the host for the host's own, got the faction's starting research.
+				std::map<std::string, std::string> firstOfFaction;
+				for (const std::string& player : players)
+				{
+					SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(player);
+					if (!peerProfile) continue;
+					const std::string first = firstOfFaction.emplace(peerProfile->faction, player).first->second;
+					if (first == player) continue;
+					const SeparateEcon::CampaignData::PlayerState* firstProfile = separate.getPlayer(first);
+					const std::set<std::string> research = firstProfile->completedResearch;
+					separate.replaceCompletedResearch(player, research);
+					// Private research keeps the topics a discovery disables per
+					// player. The partner takes the first player's disabled topics too, or
+					// its research menu would offer topics the shared starting
+					// research already closed.
+					peerProfile->disabledResearch = firstProfile->disabledResearch;
+				}
 			}
 		}
 
@@ -7020,9 +7022,11 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	// selection began, otherwise a reward granted to multiple profiles can make
 	// a faction finale look common and strip its owner.
 	const auto initialSeparatePlayers = save->getSeparateCampaign().getPlayers();
-	std::string missionOwner;
-	bool forcedFactionRecheck = false;
-	GameDifficulty missionDifficulty = save->getDifficulty();
+	const bool differentFactions = save->getSeparateCampaign().haveDifferentFactions();
+	// coop: the players whose conditions a script may read, in the order in which they are asked. A script counts when all its
+	// conditions hold for one of them, and the first one is its player. One empty name: the whole campaign, as in a solo game.
+	std::vector<std::string> scriptPlayers(1);
+	std::vector<std::string> waitingFactions; // coop: the players whose faction waits for its finale
 	if (_game->getCoopMod()->isSeparateEconomy())
 	{
 		// Owners are roster names: every consumer (event popups, mission access,
@@ -7035,18 +7039,25 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 				profileNames.push_back(name);
 		// Same rotation order as the profile map the cursor was saved against.
 		std::sort(profileNames.begin(), profileNames.end());
-		const auto& pendingRechecks = save->getSeparateCampaign().getPendingFactionRechecks();
-		const std::string pendingOwner = pendingRechecks.empty()
-			? std::string() : pendingRechecks.front();
 		// An event's mission scripts belong to the event's owner. They take no turn
-		// in the monthly owner rotation and never consume a pending faction recheck.
-		missionOwner = p_eventRules ? eventOwnerPlayerName
-			: save->getSeparateCampaign().nextMissionOwner(profileNames);
-		forcedFactionRecheck = !p_eventRules && !pendingOwner.empty() && pendingOwner == missionOwner;
-		missionDifficulty = static_cast<GameDifficulty>(
-			save->getSeparateCampaign().getFactionDifficulty(
-				missionOwner, static_cast<int>(missionDifficulty)));
+		// in the monthly order and never consume a pending faction recheck.
+		if (p_eventRules)
+			scriptPlayers.front() = eventOwnerPlayerName;
+		else
+		{
+			waitingFactions = save->getSeparateCampaign().getPendingFactionRechecks();
+			const std::vector<std::string> asked = save->getSeparateCampaign().monthPlayers(profileNames);
+			if (!asked.empty()) scriptPlayers = asked;
+		}
 	}
+	// coop: what the conditions below read. readFor() sets it to one player.
+	std::string missionOwner;
+	bool forcedFactionRecheck = false, playerFactionScripts = false;
+	GameDifficulty missionDifficulty = save->getDifficulty();
+	int currentScore = 0;
+	int64_t currentFunds = 0;
+	std::unordered_set<std::string> xcomBaseRegions;
+	std::unordered_set<std::string> xcomBaseCountries;
 	auto missionResearched = [&](const RuleResearch* topic)
 	{
 		// A missing rule is not researched.
@@ -7056,53 +7067,80 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			: save->isResearchedForPlayer(topic, missionOwner, false);
 	};
 	int month = _game->getSavedGame()->getMonthsPassed();
-	int currentScore = save->getCurrentScore(month); // _monthsPassed was already increased by 1
-	if (!missionOwner.empty() && save->getSeparateCampaign().haveDifferentFactions())
+	auto readFor = [&](const std::string& player)
 	{
-		save->getSeparateCampaign().ensureFactionScores(
-			save->getCoopPlayers(), save->getResearchScores().size());
-		const size_t scoreIndex = save->getResearchScores().empty()
-			? 0 : save->getResearchScores().size() - 1;
-		currentScore += save->getSeparateCampaign().getFactionScore(
-			missionOwner, scoreIndex);
-	}
-	int performanceBonus = mod->getPerformanceBonus(currentScore);
-	if (performanceBonus < 0)
-	{
-		performanceBonus = 0; // bonus only, no malus
-	}
-	int64_t currentFunds = save->getFunds();
-	const bool playerFactionScripts = !missionOwner.empty()
-		&& save->getSeparateCampaign().haveDifferentFactions();
-	if (playerFactionScripts)
-	{
-		if (const auto* funds = save->getSeparateCampaign().getPlayerFunds(missionOwner))
-			if (!funds->empty()) currentFunds = funds->back();
-	}
-	if (isNewMonth)
-	{
+		missionOwner = player;
+		playerFactionScripts = !missionOwner.empty() && differentFactions;
+		forcedFactionRecheck = std::any_of(waitingFactions.begin(), waitingFactions.end(), [&](const std::string& waiting)
+			{ return save->getSeparateCampaign().isSameFaction(waiting, player); });
+		missionDifficulty = save->getDifficulty();
+		if (_game->getCoopMod()->isSeparateEconomy())
+			missionDifficulty = static_cast<GameDifficulty>(
+				save->getSeparateCampaign().getFactionDifficulty(
+					missionOwner, static_cast<int>(missionDifficulty)));
+		currentScore = save->getCurrentScore(month); // _monthsPassed was already increased by 1
 		if (playerFactionScripts)
 		{
-			const int64_t normalNet = save->getCountryFunding()
-				- SeparateEcon::playerMaintenance(_game, missionOwner);
-			currentFunds += normalNet / static_cast<int64_t>(save->getCoopPlayers().size());
+			save->getSeparateCampaign().ensureFactionScores(
+				save->getCoopPlayers(), save->getResearchScores().size());
+			const size_t scoreIndex = save->getResearchScores().empty()
+				? 0 : save->getResearchScores().size() - 1;
+			currentScore += save->getSeparateCampaign().getFactionScore(
+				missionOwner, scoreIndex);
 		}
-		else
+		int performanceBonus = mod->getPerformanceBonus(currentScore);
+		if (performanceBonus < 0)
 		{
-			currentFunds += save->getCountryFunding() + performanceBonus
-				- save->getBaseMaintenance(); // peek into the next month
+			performanceBonus = 0; // bonus only, no malus
 		}
-	}
+		currentFunds = save->getFunds();
+		if (playerFactionScripts)
+		{
+			if (const auto* funds = save->getSeparateCampaign().getPlayerFunds(missionOwner))
+				if (!funds->empty()) currentFunds = funds->back();
+		}
+		if (isNewMonth)
+		{
+			if (playerFactionScripts)
+			{
+				const int64_t normalNet = save->getCountryFunding()
+					- SeparateEcon::playerMaintenance(_game, missionOwner);
+				currentFunds += normalNet / static_cast<int64_t>(save->getCoopPlayers().size());
+			}
+			else
+			{
+				currentFunds += save->getCountryFunding() + performanceBonus
+					- save->getBaseMaintenance(); // peek into the next month
+			}
+		}
+		xcomBaseRegions.clear();
+		xcomBaseCountries.clear();
+		for (auto* xcomBase : *save->getBases())
+		{
+			if (playerFactionScripts && !xcomBase->isOwnedByPlayer(missionOwner)) continue;
+			auto* region = save->locateRegion(*xcomBase);
+			if (region)
+			{
+				xcomBaseRegions.insert(region->getRules()->getType());
+			}
+			auto* country = save->locateCountry(*xcomBase);
+			if (country)
+			{
+				xcomBaseCountries.insert(country->getRules()->getType());
+			}
+		}
+		return true;
+	};
 	auto missionRuns = [&](const std::string& name)
 	{
 		// A run is written to one place only: its owner's profile, or here when it belongs to every player. The limits
-		// count both, whoever's month it is.
+		// count both.
 		return strategy.getMissionsRun(name) + (playerFactionScripts
 			? save->getSeparateCampaign().getMissionRuns(missionOwner, name) : 0);
 	};
 	auto missionMarkers = [&](const std::string& name)
 	{
-		// Every site and alien base that got this marker, but for those of another player's own missions.
+		// Every site and alien base that got this marker, but for those of another faction's own missions.
 		return save->getLastId(name) - (playerFactionScripts
 			? save->getSeparateCampaign().getOtherPlayersMissionMarkers(missionOwner, name) : 0);
 	};
@@ -7141,30 +7179,15 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	};
 	auto eventGenerated = [&](const std::string& name)
 	{
-		// the common events and the player's own
+		// the common events and those of the player's faction
 		return save->wasEventGenerated(name) || (playerFactionScripts
 			&& save->getSeparateCampaign().wasEventGenerated(missionOwner, name));
 	};
 	std::vector<RuleMissionScript*> availableMissions;
+	std::map<const RuleMissionScript*, std::string> missionScriptOf; // coop: the player who fulfils it
 	std::unordered_map<int, bool> conditions;
 
-	std::unordered_set<std::string> xcomBaseRegions;
-	std::unordered_set<std::string> xcomBaseCountries;
 	std::unordered_set<std::string> pactCountries;
-	for (auto* xcomBase : *save->getBases())
-	{
-		if (playerFactionScripts && !xcomBase->isOwnedByPlayer(missionOwner)) continue;
-		auto* region = save->locateRegion(*xcomBase);
-		if (region)
-		{
-			xcomBaseRegions.insert(region->getRules()->getType());
-		}
-		auto* country = save->locateCountry(*xcomBase);
-		if (country)
-		{
-			xcomBaseCountries.insert(country->getRules()->getType());
-		}
-	}
 	for (auto* country : *save->getCountries())
 	{
 		if (country->getPact())
@@ -7176,7 +7199,21 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	// sorry to interrupt, but before we start determining the actual monthly missions, let's determine and/or adjust our overall game plan
 	if (isNewMonth)
 	{
-		std::vector<RuleArcScript*> relevantArcScripts;
+		std::map<std::string, std::vector<RuleArcScript*> > arcScriptsOf; // coop: by player
+
+		// coop: a story topic adds no mission, so with private research every player who fulfils a script gets its topics.
+		// The first month of the campaign is one pass per faction: its first player's research is copied to the others.
+		const bool privateArcs = !scriptPlayers.front().empty() && save->usesSeparatePrivateResearch();
+		std::vector<std::string> arcPlayers = scriptPlayers;
+		if (privateArcs && month == 0)
+		{
+			arcPlayers.clear();
+			std::set<std::string> factions;
+			for (const std::string& name : save->getCoopPlayers())
+				if (std::find(scriptPlayers.begin(), scriptPlayers.end(), name) != scriptPlayers.end()
+					&& factions.insert(save->getSeparateCampaign().getPlayerFaction(name)).second)
+					arcPlayers.push_back(name);
+		}
 
 		// first we need to build a list of "valid" commands
 		for (auto& scriptName : *mod->getArcScriptList())
@@ -7184,7 +7221,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			RuleArcScript* arcScript = mod->getArcScript(scriptName);
 
 			// level one condition check: make sure we're within our time constraints
-			if (arcScript->getFirstMonth() <= month &&
+			for (const std::string& player : arcPlayers)
+			if (readFor(player) && arcScript->getFirstMonth() <= month &&
 				(arcScript->getLastMonth() >= month || arcScript->getLastMonth() == -1) &&
 				// and make sure we satisfy the difficulty restrictions
 				(month < 1 || arcScript->getMinScore() <= currentScore) &&
@@ -7292,118 +7330,130 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 					}
 				}
 				// level three condition check: does random chance favour this command's execution?
-				if (triggerHappy && RNG::percent(arcScript->getExecutionOdds()))
+				if (triggerHappy)
 				{
-					relevantArcScripts.push_back(arcScript);
+					if (RNG::percent(arcScript->getExecutionOdds()))
+						arcScriptsOf[player].push_back(arcScript);
+					if (!privateArcs)
+						break; // coop: one research list, one roll
 				}
 			}
 		}
 
 		const Json::Value h17cArcMark = save->getMonthsPassed() > 0 ? SharedEcon::eventMark(_game) : Json::Value(); // coop: month 0 rides the first world stream
-		// With private Separate research each monthly pass belongs to its mission
-		// owner, like an owned geoscape event. The host runs every player's pass
-		// but opens an arc's Ufopaedia article only during its own player's pass.
-		// Another player's pass opens none, even when its topics land in the
-		// host's profile: with the same faction, the month-zero pass files them
-		// there to seed both players' starting research. Shared research, PvP,
-		// SHARED and single-player campaigns open every arc article as before. The alien player of a PvP campaign on one
-		// world opens none: they go to the X-COM player.
-		const bool showArcArticles = (missionOwner.empty()
-			|| !save->usesSeparatePrivateResearch()
-			|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
-			&& SeparateEcon::showsHostNotices(_game);
-
-		// coop: whose research an arc's topics go to. Factions and private research have their own arcs per player, so the
-		// topics are the owner's of this pass. The month-zero pass seeds both players' research from the first base.
-		Base* arcBase = save->getBases()->empty() ? nullptr : save->getBases()->front();
-		if (playerFactionScripts || (!missionOwner.empty() && save->usesSeparatePrivateResearch() && save->getMonthsPassed() > 0))
-			for (Base* base : *save->getBases())
-				if (base && base->isOwnedByPlayer(missionOwner))
-				{
-					arcBase = base;
-					break;
-				}
-		std::vector<std::string> arcTopics; // coop: what this pass grants, in order
-
-		// start processing command array
-		for (auto* arcCommand : relevantArcScripts)
+		for (const std::string& player : arcPlayers)
 		{
-			// to remember stuff we can still enable
-			std::vector<std::string> disabledSeqArcs;
-			WeightedOptions disabledRngArcs;
+			readFor(player);
+			// With private Separate research each player's topics belong to that
+			// player, like an owned geoscape event. The host grants every player's
+			// topics but opens an arc's Ufopaedia article only for its own player's.
+			// Shared research, PvP,
+			// SHARED and single-player campaigns open every arc article as before. The alien player of a PvP campaign on one
+			// world opens none: they go to the X-COM player.
+			const bool showArcArticles = (missionOwner.empty()
+				|| !save->usesSeparatePrivateResearch()
+				|| missionOwner == connectionTCP::seatName(connectionTCP::localSeat()))
+				&& SeparateEcon::showsHostNotices(_game);
 
-			int arcsEnabled = 0;
-			// level four condition check: check maxArcs (duplicates count, arcs enabled by other commands or in any other way count too!)
+			// coop: whose research an arc's topics go to. Factions and private research have their own arcs per player, so the
+			// topics are that player's. The month-zero topics seed the research of the whole faction from the first base.
+			Base* arcBase = save->getBases()->empty() ? nullptr : save->getBases()->front();
+			if (playerFactionScripts || (privateArcs && month > 0))
 			{
-				for (auto* seqArc : arcCommand->getSequentialArcs())
-				{
-					if (missionResearched(seqArc))
-						++arcsEnabled;
-					else
-						disabledSeqArcs.push_back(seqArc->getName());
-				}
-				WeightedOptions tmp = arcCommand->getRandomArcs(); // copy for the iterator, because of getNames()
-				disabledRngArcs = tmp; // copy for us to modify
-				for (auto& rngArc : tmp.getNames())
-				{
-					auto* research = mod->getResearch(rngArc, true);
-					if (missionResearched(research))
+				Base* ownBase = nullptr;
+				for (Base* base : *save->getBases())
+					if (base && base->isOwnedByPlayer(missionOwner))
 					{
-						++arcsEnabled;
-						disabledRngArcs.set(research->getName(), 0); // delete
+						ownBase = base;
+						break;
+					}
+				if (ownBase)
+					arcBase = ownBase;
+				else if (privateArcs)
+					continue; // a player without a base has nowhere to file a topic: asked again next month
+			}
+			std::vector<std::string> arcTopics; // coop: what this pass grants, in order
+
+			// start processing command array
+			for (auto* arcCommand : arcScriptsOf[player])
+			{
+				// to remember stuff we can still enable
+				std::vector<std::string> disabledSeqArcs;
+				WeightedOptions disabledRngArcs;
+
+				int arcsEnabled = 0;
+				// level four condition check: check maxArcs (duplicates count, arcs enabled by other commands or in any other way count too!)
+				{
+					for (auto* seqArc : arcCommand->getSequentialArcs())
+					{
+						if (missionResearched(seqArc))
+							++arcsEnabled;
+						else
+							disabledSeqArcs.push_back(seqArc->getName());
+					}
+					WeightedOptions tmp = arcCommand->getRandomArcs(); // copy for the iterator, because of getNames()
+					disabledRngArcs = tmp; // copy for us to modify
+					for (auto& rngArc : tmp.getNames())
+					{
+						auto* research = mod->getResearch(rngArc, true);
+						if (missionResearched(research))
+						{
+							++arcsEnabled;
+							disabledRngArcs.set(research->getName(), 0); // delete
+						}
+					}
+				}
+				Base* hq = arcBase;
+				bool canAddOneMore = arcCommand->getMaxArcs() == -1 || arcCommand->getMaxArcs() > arcsEnabled;
+				if (canAddOneMore && !disabledSeqArcs.empty())
+				{
+					auto* ruleResearchSeq = mod->getResearch(disabledSeqArcs.front(), true); // take first
+					save->addFinishedResearch(ruleResearchSeq, mod, hq, true);
+					SharedEcon::noteGrantArticle(_game, ruleResearchSeq); // coop: the article vanilla opens below
+					if (ruleResearchSeq) arcTopics.push_back(ruleResearchSeq->getName());
+					++arcsEnabled;
+					if (ruleResearchSeq)
+					{
+						if (ruleResearchSeq->getLookup())
+						{
+							save->addFinishedResearch(ruleResearchSeq->getLookup(), mod, hq, true);
+							if (showArcArticles)
+								Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup()->getName());
+						}
+						else
+						{
+							if (showArcArticles)
+								Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
+						}
+					}
+				}
+				canAddOneMore = arcCommand->getMaxArcs() == -1 || arcCommand->getMaxArcs() > arcsEnabled;
+				if (canAddOneMore && !disabledRngArcs.empty())
+				{
+					auto* ruleResearchRng = mod->getResearch(disabledRngArcs.choose(), true); // take random
+					save->addFinishedResearch(ruleResearchRng, mod, hq, true);
+					SharedEcon::noteGrantArticle(_game, ruleResearchRng); // coop: the article vanilla opens below
+					if (ruleResearchRng) arcTopics.push_back(ruleResearchRng->getName());
+					++arcsEnabled; // for good measure :)
+					if (ruleResearchRng)
+					{
+						if (ruleResearchRng->getLookup())
+						{
+							save->addFinishedResearch(ruleResearchRng->getLookup(), mod, hq, true);
+							if (showArcArticles)
+								Ufopaedia::openArticle(_game, ruleResearchRng->getLookup()->getName());
+						}
+						else
+						{
+							if (showArcArticles)
+								Ufopaedia::openArticle(_game, ruleResearchRng->getName());
+						}
 					}
 				}
 			}
-			Base* hq = arcBase;
-			bool canAddOneMore = arcCommand->getMaxArcs() == -1 || arcCommand->getMaxArcs() > arcsEnabled;
-			if (canAddOneMore && !disabledSeqArcs.empty())
-			{
-				auto* ruleResearchSeq = mod->getResearch(disabledSeqArcs.front(), true); // take first
-				save->addFinishedResearch(ruleResearchSeq, mod, hq, true);
-				SharedEcon::noteGrantArticle(_game, ruleResearchSeq); // coop: the article vanilla opens below
-				if (ruleResearchSeq) arcTopics.push_back(ruleResearchSeq->getName());
-				++arcsEnabled;
-				if (ruleResearchSeq)
-				{
-					if (ruleResearchSeq->getLookup())
-					{
-						save->addFinishedResearch(ruleResearchSeq->getLookup(), mod, hq, true);
-						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getLookup()->getName());
-					}
-					else
-					{
-						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchSeq->getName());
-					}
-				}
-			}
-			canAddOneMore = arcCommand->getMaxArcs() == -1 || arcCommand->getMaxArcs() > arcsEnabled;
-			if (canAddOneMore && !disabledRngArcs.empty())
-			{
-				auto* ruleResearchRng = mod->getResearch(disabledRngArcs.choose(), true); // take random
-				save->addFinishedResearch(ruleResearchRng, mod, hq, true);
-				SharedEcon::noteGrantArticle(_game, ruleResearchRng); // coop: the article vanilla opens below
-				if (ruleResearchRng) arcTopics.push_back(ruleResearchRng->getName());
-				++arcsEnabled; // for good measure :)
-				if (ruleResearchRng)
-				{
-					if (ruleResearchRng->getLookup())
-					{
-						save->addFinishedResearch(ruleResearchRng->getLookup(), mod, hq, true);
-						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getLookup()->getName());
-					}
-					else
-					{
-						if (showArcArticles)
-							Ufopaedia::openArticle(_game, ruleResearchRng->getName());
-					}
-				}
-			}
+			if (h17cArcMark.isNull() && save->getMonthsPassed() > 0) SharedEcon::hostArcResearch(_game, arcBase, missionOwner, arcTopics);
 		}
 		SharedEcon::hostResearchGrant(_game, h17cArcMark, "arc", false); // coop: no score - the monthly roll carries the ended month
-		if (h17cArcMark.isNull() && save->getMonthsPassed() > 0) SharedEcon::hostArcResearch(_game, arcBase, missionOwner, arcTopics);
 	}
 
 	// well, here it is, ladies and gents, the nuts and bolts behind the geoscape mission scheduling.
@@ -7414,7 +7464,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	{
 		RuleMissionScript *command = isNewMonth ? mod->getMissionScript(missionScriptName) : mod->getAdhocScript(missionScriptName);
 		bool completedFactionAlreadyRan = false;
-		if (playerFactionScripts && command->getMaxRuns() > 0
+		if (!scriptPlayers.front().empty() && differentFactions && command->getMaxRuns() > 0
 			&& !command->getVarName().empty())
 		{
 			for (const auto& player : initialSeparatePlayers)
@@ -7447,7 +7497,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		}
 
 			// level one condition check: make sure we're within our time constraints
-		if (command->getFirstMonth() <= month &&
+		for (const std::string& player : scriptPlayers)
+		if (readFor(player) && command->getFirstMonth() <= month &&
 			(command->getLastMonth() >= month || command->getLastMonth() == -1) &&
 			// make sure we haven't hit our run limit, if we have one
 			(command->getMaxRuns() == -1 ||	command->getMaxRuns() > missionRuns(command->getVarName())) &&
@@ -7560,6 +7611,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			if (triggerHappy)
 			{
 				availableMissions.push_back(command);
+				missionScriptOf[command] = player;
+				break; // coop: one script runs once, also when several players fulfil it
 			}
 		}
 	}
@@ -7567,6 +7620,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	// start processing command array.
 	for (auto* command : availableMissions)
 	{
+		readFor(missionScriptOf[command]);
 		bool process = true;
 		bool success = false;
 		// level three condition check: make sure our conditionals are met, if any. this list is dynamic, and must be checked here.
@@ -7690,7 +7744,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	// after the mission scripts, it's time for the event scripts
 	if (isNewMonth)
 	{
-		std::vector<RuleEventScript *> relevantEventScripts;
+		std::vector<std::pair<RuleEventScript*, std::string> > relevantEventScripts; // coop: with the player who fulfils it
 
 		// first we need to build a list of "valid" commands
 		for (auto& scriptName : *mod->getEventScriptList())
@@ -7698,7 +7752,8 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 			RuleEventScript *eventScript = mod->getEventScript(scriptName);
 
 			// level one condition check: make sure we're within our time constraints
-			if (eventScript->getFirstMonth() <= month &&
+			for (const std::string& player : scriptPlayers)
+			if (readFor(player) && eventScript->getFirstMonth() <= month &&
 				(eventScript->getLastMonth() >= month || eventScript->getLastMonth() == -1) &&
 				// and make sure we satisfy the difficulty restrictions
 				(month < 1 || eventScript->getMinScore() <= currentScore) &&
@@ -7806,16 +7861,20 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 					}
 				}
 				// level three condition check: does random chance favour this command's execution?
-				if (triggerHappy && RNG::percent(eventScript->getExecutionOdds()))
+				if (triggerHappy)
 				{
-					relevantEventScripts.push_back(eventScript);
+					if (RNG::percent(eventScript->getExecutionOdds()))
+						relevantEventScripts.emplace_back(eventScript, player);
+					break; // coop: one script runs once, also when several players fulfil it
 				}
 			}
 		}
 
 		// now, let's process the relevant event scripts
-		for (auto& eventCommand : relevantEventScripts)
+		for (auto& relevantEvent : relevantEventScripts)
 		{
+			RuleEventScript* eventCommand = relevantEvent.first;
+			readFor(relevantEvent.second);
 			std::vector<const RuleEvent*> toBeGenerated;
 			// coop SEPARATE: which of them are certain (odds 100, one possible event), so
 			// both players' copies can share one timer (connectionTCP::coopCertainEventSpawned)

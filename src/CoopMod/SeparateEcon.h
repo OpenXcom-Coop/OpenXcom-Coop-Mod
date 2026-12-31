@@ -181,7 +181,12 @@ public:
 	const std::vector<std::string>& getPendingFactionRechecks() const { return _pendingFactionRechecks; }
 	const std::string& getPendingFactionFinaleOwner() const { return _pendingFactionFinaleOwner; }
 	void setPendingFactionFinaleOwner(const std::string& owner) { _pendingFactionFinaleOwner = owner; }
-	std::string nextMissionOwner(const std::vector<std::string>& playerNames);
+	/// Whose conditions the monthly scripts read, in the order in which the players are asked: first who waits for the
+	/// finale of an unfinished faction, then the others, starting one player later each month. Players of a finished
+	/// faction are left out. Each call is one month.
+	std::vector<std::string> monthPlayers(const std::vector<std::string>& playerNames);
+	/// True for one player, and for two players of one faction.
+	bool isSameFaction(const std::string& playerName, const std::string& otherName) const;
 	int getFactionDifficulty(const std::string& playerName, int fallback) const;
 };
 

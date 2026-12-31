@@ -5612,7 +5612,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			model.setFaction(name, req["factions"][i].asString());
 		}
 		for (size_t i = 0; i < names.size() + 1; ++i)
-			resp["ownerSequence"].append(model.nextMissionOwner(names));
+		{
+			const std::vector<std::string> asked = model.monthPlayers(names);
+			resp["ownerSequence"].append(asked.empty() ? std::string() : asked.front());
+		}
 		for (Json::ArrayIndex i = 0; i < req["winners"].size(); ++i)
 		{
 			const int winner = req["winners"][i].asInt();
@@ -5624,7 +5627,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		// Read the scheduler again after applying the victories to prove that only
 		// unfinished factions continue receiving mission-generation turns.
 		for (size_t i = 0; i < names.size() + 1; ++i)
-			resp["remainingOwnerSequence"].append(model.nextMissionOwner(names));
+		{
+			const std::vector<std::string> asked = model.monthPlayers(names);
+			resp["remainingOwnerSequence"].append(asked.empty() ? std::string() : asked.front());
+		}
 		resp["allCompleted"] = model.allPlayerFactionsCompleted(names);
 		for (const std::string& faction : model.getCompletedFactions())
 			resp["completedFactions"].append(faction);
@@ -14008,10 +14014,55 @@ bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req,
  *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
  *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
  *              now). Returns steps, one number per row.
+ *  month_players_model  read-only, needs no game: players P1, P2, ... of the "factions" given. "finished": the players
+ *              whose faction has won ("waiting": the others then wait for their finale). Returns asked, for each of
+ *              "months" the players whose conditions the scripts read, in order. With "actor", the player who ran a
+ *              mission, got an event and a marker: history, what each player's scripts then count (runs, event,
+ *              othersMarkers) and whether the actor's mission is that player's too (mission).
  * Returns true if @a cmd was ours.
  */
 bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
+	if (cmd == "month_players_model")
+	{
+		SeparateEcon::CampaignData model;
+		std::vector<std::string> names;
+		for (const Json::Value& faction : req["factions"])
+		{
+			names.push_back("P" + std::to_string(names.size() + 1));
+			model.ensurePlayers(names);
+			model.setFaction(names.back(), faction.asString());
+		}
+		for (const Json::Value& seat : req["finished"])
+			model.completePlayerFaction(names.at(seat.asUInt()));
+		if (req.get("waiting", false).asBool())
+			model.queueUnfinishedFactionRechecks(names);
+		resp["asked"] = Json::Value(Json::arrayValue);
+		for (int month = 0; month < req.get("months", 1).asInt(); ++month)
+		{
+			Json::Value asked(Json::arrayValue);
+			for (const std::string& name : model.monthPlayers(names))
+				asked.append(name);
+			resp["asked"].append(asked);
+		}
+		if (req.isMember("actor"))
+		{
+			const std::string actor = names.at(req["actor"].asUInt());
+			model.addMissionRun(actor, "RUN");
+			model.addGeneratedEvent(actor, "EVENT");
+			model.addMissionMarker(actor, "MARKER");
+			for (const std::string& name : names)
+			{
+				Json::Value& seen = resp["history"][name];
+				seen["runs"] = model.getMissionRuns(name, "RUN");
+				seen["event"] = model.wasEventGenerated(name, "EVENT");
+				seen["othersMarkers"] = model.getOtherPlayersMissionMarkers(name, "MARKER");
+				seen["mission"] = model.isSameFaction(name, actor);
+			}
+		}
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd != "clock_rule_players")
 		return false;
 	Json::Value steps(Json::arrayValue);
