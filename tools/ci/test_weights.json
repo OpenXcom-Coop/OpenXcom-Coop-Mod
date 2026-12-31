@@ -412,6 +412,7 @@
   "test_separate_campaign_tcp_vanilla": 12.1,
   "test_separate_campaign_ufopedia_status": 11.8,
   "test_separate_campaign_ui": 38.8,
+  "test_separate_new_base_after_loss": 50.0,
   "test_separate_owner_notices": 30.0,
   "test_separate_owner_screens": 30.0,
   "test_separate_partner_craft": 55.0,
