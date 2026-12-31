@@ -216,6 +216,10 @@
 #include "HostMenu.h"
 #include "Profile.h"
 #include "connectionTCP.h"
+#include "CoopLines.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
+#include "CoopStreams.h"
 #include "ServerList.h"
 #include "DirectConnect.h"
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
@@ -307,12 +311,6 @@
 
 namespace OpenXcom
 {
-
-// coop: connectionTCP.cpp's inbound blob buffer
-// (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
-extern std::string mapData;
-// the host's stream to the client is in flight, read only by hold_stream_end below.
-extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -1933,7 +1931,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			resp["error"] = "not a SHARED campaign";
 		else if (connectionTCP::getServerOwner())
 		{
-			coop->sharedResyncStream();
+			for (int seat : CoopPlayers::clients())
+				coop->sharedResyncStream(seat);
 			resp["role"] = "host";
 			resp["ok"] = true;
 		}
@@ -9223,7 +9222,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// bt_deny this machine received this battle, or null if none yet.
 		resp["lastDeny"] = CoopArbiter::lastDeny();
 		resp["desyncSeen"] = a.desyncFrozen.load() || coopDesyncSeenLatched(); // coop: a repaired desync stays seen
-		resp["txDrains"] = CoopEmit::txDrainEvents();
 		// How
 		// many times coopBlockLocalExecution() has refused a LOCAL execution in
 		// BattlescapeGame::primaryAction on this machine. Test introspection
@@ -16614,7 +16612,7 @@ std::string TestServer::execute(const std::string& line)
 			// the last measured coop ping. txDropCount > 0 means the geoscape
 			// heartbeat flood overran the send thread on this instance.
 			resp["ok"] = true;
-			resp["txDropCount"] = Json::UInt64(g_txDropCount.load());
+			resp["txDropCount"] = Json::UInt64(CoopLines::dropped());
 			std::string p = coop ? coop->getPing() : std::string();
 			resp["ping"] = p.empty() ? std::string("0") : p;
 			resp["coopStatic"] = connectionTCP::getCoopStatic();
@@ -17827,7 +17825,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
 				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
 			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
-			if (end) resp["busy"] = sendFileClient.load();
+			if (end) resp["busy"] = CoopStreams::anyBusy();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -17867,8 +17865,7 @@ std::string TestServer::execute(const std::string& line)
 				authority["peerLeftByChoice"] = a.peerLeftByChoice.load();
 				resp["authority"] = authority;
 				resp["queueDepth"] = CoopPump::queueDepth();
-				resp["txDrains"] = CoopEmit::txDrainEvents();
-				// The deferred mid-battle
+						// The deferred mid-battle
 				// coop save latch (armed by SaveGameState::think() when a
 				// save was requested while the battle was not quiescent) so
 				// a test can prove a save was requested busy and written
@@ -19653,7 +19650,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["separateWorld"] = _game->getSavedGame() != nullptr
 				&& _game->getSavedGame()->isSeparateCoopCampaign();
 			resp["factionFinale"] = coop->factionFinaleStateForTest();
-			resp["rxBufferBytes"] = (Json::UInt64)mapData.size(); // coop: TEST INTROSPECTION, a pure read
+			resp["rxBufferBytes"] = (Json::UInt64)CoopStreams::receivedBytes(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
 			resp["readyCoopBattle"] = coop->ready_coop_battle;

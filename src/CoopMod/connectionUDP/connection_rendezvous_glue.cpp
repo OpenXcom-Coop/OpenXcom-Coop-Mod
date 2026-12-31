@@ -8,7 +8,7 @@
  *  - startViaRendezvous(...) for manual/private room testing
  *
  * When rendezvous returns PEER_READY, this file starts the same connectionUDP
- * that writes incoming packets into g_rxQ. connectionTCP::updateCoopTask()
+ * that writes incoming packets into the queue of the game thread (CoopLines). connectionTCP::updateCoopTask()
  * then parses those packets and calls connectionTCP::onTCPMessage(...), so UDP
  * and TCP use one packet execution path.
  */

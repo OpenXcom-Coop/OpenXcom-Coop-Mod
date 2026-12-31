@@ -898,7 +898,7 @@ void awaitPostBattleWorld();
 /// HOST: send the restream mark right after a resync restream (connectionTCP::sharedResyncStream) or a Separate
 /// campaign's post-battle world push took its snapshot. It rides the same message order as the
 /// host's results, so the replica can tell which results the snapshot holds.
-void sendRestreamMark(Game* game);
+void sendRestreamMark(Game* game, int seat = -1);
 
 /// REPLICA: called first for every received message (connectionTCP::onTCPMessage).
 /// Between a restream mark and the adoption of that world, a host world result

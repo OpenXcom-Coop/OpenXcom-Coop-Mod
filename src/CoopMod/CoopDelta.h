@@ -389,6 +389,8 @@ bool coopTestHoldWorldStreamArmed();
 void coopTestHoldStreamEndArm(bool on);
 bool coopTestHoldStreamEndArmed();
 bool coopTestHoldStreamEndHolding();
+bool coopTestWorldStreamIsHeld(); // the streaming thread asks, for each copy it could end
+bool coopTestStreamEndIsHeld();
 void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
 void coopTestHoldWorldLoadArm(bool on);
