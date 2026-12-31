@@ -1002,7 +1002,7 @@ void coopOnWalkSight(BattleUnit* unit);
 void coopNoteWalkSound(const BattleUnit* walker, bool startVoice, bool silenced);
 Json::Value coopWalkSoundProbe();
 
-/// The "Enable Other Player Footstep Sounds" option: a walk sound THIS machine is about to play for @a walker - a step
+/// The "Enable Other Players' Footstep Sounds" option: a walk sound THIS machine is about to play for @a walker - a step
 /// sound (@a startVoice
 /// false; UnitWalkBState::playMovementSound() past vanilla's gate, the client's walk ghost) or the "start moving" voice
 /// (true; the host for a partner's admitted walk, the client's ghost at a walk's first step). TRUE (silenced) when

@@ -15,7 +15,7 @@ Each row prints "EVIDENCE <id>:" then "PASS <id>" or "FAIL <id>: ..."; a guard o
 line. ONE foreground run, no skip, every row runs after a failure; exit 0 only when all pass, else 2.
 Run: python tools/coop_test/test_cleanup_chain_reaper.py
 """
-import ctypes, json, os, shutil, subprocess, sys, tempfile, time  # noqa: E401
+import ctypes, json, os, shutil, signal, subprocess, sys, tempfile, time  # noqa: E401
 from ctypes import wintypes
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -23,13 +23,51 @@ import harness  # noqa: E402
 import test_cydonia_coop_start as cy  # noqa: E402
 import shoot_pr87_ui as pr  # noqa: E402
 KRC = harness.KILLED_RETURN_CODE
-K32 = ctypes.WinDLL("kernel32", use_last_error=True)
-K32.OpenProcess.argtypes, K32.OpenProcess.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD), wintypes.HANDLE
-K32.WaitForSingleObject.argtypes, K32.WaitForSingleObject.restype = (wintypes.HANDLE, wintypes.DWORD), wintypes.DWORD
-K32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
-K32.GetExitCodeProcess.restype = wintypes.BOOL
-K32.TerminateProcess.argtypes, K32.TerminateProcess.restype = (wintypes.HANDLE, wintypes.UINT), wintypes.BOOL
-K32.CloseHandle.argtypes, K32.CloseHandle.restype = (wintypes.HANDLE,), wintypes.BOOL
+if os.name != "nt":
+    class PosixK32:
+        """The kernel32 calls of this test for a system without process handles: a handle is the process id, held
+        together with the start time of that process, so a process that took the id over later is not the same one. The
+        exit code of a grandchild is known to its parent alone: it is the one that the child's harness printed when it
+        ended the game (one "[harness-port-file]" line with shutdown_complete for each game)."""
+        def __init__(self): self.born, self.said = {}, None
+        def stat(self, pid):  # (state, start time), or None when there is no such process
+            try:
+                with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as f:
+                    x = f.read().rsplit(")", 1)[1].split()
+                return x[0], x[19]
+            except OSError: return None
+        def OpenProcess(self, _access, _inherit, pid):
+            now = self.stat(pid)
+            if now: self.born[pid] = now[1]
+            return pid if now else None
+        def WaitForSingleObject(self, pid, ms):
+            end = time.monotonic() + ms / 1000.0
+            while True:
+                now = self.stat(pid)
+                if now is None or now[0] == "Z" or now[1] != self.born.get(pid): return 0
+                if time.monotonic() >= end: return 0x102
+                time.sleep(0.01)
+        def GetExitCodeProcess(self, pid, ref):
+            ref._obj.value = 259 if self.WaitForSingleObject(pid, 0) else 0xFFFFFFFF
+            tag = "[harness-port-file] "
+            with open(self.said, encoding="utf-8", errors="replace") as f:
+                for e in (json.loads(x[len(tag):]) for x in f if x.startswith(tag) and x.endswith("}\n")):
+                    if e.get("operation") == "shutdown_complete" and e.get("game_pid") == pid:
+                        ref._obj.value = e["game_returncode"] & 0xFFFFFFFF
+            return True
+        def TerminateProcess(self, pid, _code):
+            if self.WaitForSingleObject(pid, 0): os.kill(pid, signal.SIGKILL)
+            return True
+        def CloseHandle(self, pid): return True
+    K32 = PosixK32()
+else:
+    K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    K32.OpenProcess.argtypes, K32.OpenProcess.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD), wintypes.HANDLE
+    K32.WaitForSingleObject.argtypes, K32.WaitForSingleObject.restype = (wintypes.HANDLE, wintypes.DWORD), wintypes.DWORD
+    K32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    K32.GetExitCodeProcess.restype = wintypes.BOOL
+    K32.TerminateProcess.argtypes, K32.TerminateProcess.restype = (wintypes.HANDLE, wintypes.UINT), wintypes.BOOL
+    K32.CloseHandle.argtypes, K32.CloseHandle.restype = (wintypes.HANDLE,), wintypes.BOOL
 ACCESS = 0x00100000 | 0x1000 | 0x0001  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
 BY = {"gc": None, "err": None, "bootS": None, "alive": []}  # the bystander and its liveness after each row
 class GuardMiss(Exception): pass  # a guard cell failed: setup failure
@@ -90,6 +128,7 @@ def exit_row(r):
     files = ("chain_child.py", "pids.json", "ready", "child.out", "tl.csv")
     child, pids, ready, out, tl = (os.path.join(tmp, n) for n in files)
     r.child_out = out
+    if os.name != "nt": K32.said = out
     with open(child, "w", encoding="ascii", newline="\n") as f: f.write(CHILD % HERE)
     # OXC_TIMELOG_SPAWNS: the child's tl.csv carries the spawn / spawn_end rows
     env = dict(os.environ, OXC_TIMELOG=tl, OXC_AGENT="cleanup-chain-child", OXC_TIMELOG_SPAWNS="1")
@@ -125,7 +164,7 @@ def exit_row(r):
                    len(gp) == 2 and all(ev["aliveAtOpen"]), ev),
                   ("child_exit_code: the child exited 1 and child.out holds %r" % host_line,
                    rc == 1 and host_line in text, {"childRc": rc, "childOutTail": ev["childOutTail"]}),
-                  ("host_killed_rc: the host's game exited with code %s" % KRC, after[0] == [True, KRC], after)])
+                  ("host_killed_rc: the host's game exited with code %s" % KRC, after[0] == [True, KRC & 0xFFFFFFFF], after)])
         r.cell("client_exited_0: right after the child exited, the client's game has exited with code 0",
                after[1] == [True, 0], after,
                "an uncaught chain raise ended the process and left exit-client running")
