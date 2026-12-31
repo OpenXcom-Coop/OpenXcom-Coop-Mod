@@ -310,12 +310,12 @@ void LoadGameState::think()
 			// a SHARED client just adopted the host's world as its replica.
 			// The streamed save carries the HOST's coop_save_owner_player_id (0);
 			// re-assert this machine's own seat so localSeat() reflects the client,
-			// not the host. (2-player transport: client seat = 1.)
+			// not the host.
 			if (!_coopKey.empty()
 				&& (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 				&& _game->getCoopMod()->getServerOwner() == false)
 			{
-				connectionTCP::coop_save_owner_player_id = 1;
+				connectionTCP::coop_save_owner_player_id = connectionTCP::clientSeat();
 				// Base::load ran before the streamed save's complete roster and this
 				// client's seat were installed. Rebuild the view flags now so only
 				// bases owned by another player's name are purple/foreign.

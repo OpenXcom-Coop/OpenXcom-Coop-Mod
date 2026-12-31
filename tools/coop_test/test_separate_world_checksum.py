@@ -29,6 +29,8 @@ each detected and repaired like the research row:
   soldier stats  one soldier's current stat differs on the replica only
                  (host training raises stats that no result carries). The replica
                  detects it and one request and one restream repair it.
+  soldier owner  one soldier belongs to another player on the replica only: one
+                 request and one restream repair it.
   fast clock     at the fastest clock (a game day per tick) a drift is repaired by
                  exactly one resync request and one restream: the replica waits
                  for the stream it asked for although many game hours pass during
@@ -320,6 +322,30 @@ def row_soldier_stats(host, client, host_dir):
           f"{target['firing']}+7 on the replica) is repaired by one restream")
 
 
+def row_soldier_owner(host, client, host_dir):
+    """A soldier of the client that the replica alone gives to the host."""
+    def soldier(gc, sid):
+        return next(s for s in sep.soldiers_at(gc, "ClientBase") if s["id"] == sid)
+    target = sep.soldiers_at(host, "ClientBase")[0]
+    owner = target["owner"]
+    assert owner == 1 and soldier(client, target["id"])["owner"] == owner, ("soldier owner precondition", target)
+    for gc in (host, client):
+        gc.ok({"cmd": "shared_reset_resync_stats"})
+    hlog = EngineLog(host_dir)
+    client.ok({"cmd": "set_soldier_owner", "base": "ClientBase", "soldier_id": target["id"], "owner": 0})
+    assert soldier(client, target["id"])["owner"] == 0, "soldier owner: the drift was not made"
+    h, c = checksum(host), checksum(client)
+    assert h != c, ("soldier owner: the checksums are equal although the owners differ", h, c)
+    repair(host, client, "soldier owner", lambda: soldier(client, target["id"])["owner"] != owner)
+    # A second restream needs a surviving mismatch; wait well past the debounce.
+    time.sleep(2 * DEBOUNCE_S)
+    rs, streams = resync(client), hlog.count(STREAM_LINE)
+    assert rs["requests"] == 1 and streams == 1, (
+        f"soldier owner: {rs['requests']} request(s) and {streams} restream(s) "
+        f"(want 1 and 1)")
+    print("PASS soldier owner: a wrong owner on the replica is repaired by one restream")
+
+
 def main():
     # Coop_EventSync_Test supplies the event the events row schedules; with the clock paused
     # none of its scripted events fires.
@@ -339,6 +365,7 @@ def main():
                           ("stores", row_stores), ("projects", row_projects), ("counters", row_counters),
                           ("events", row_events),
                           ("soldier stats", lambda h, c: row_soldier_stats(h, c, js.host_dir)),
+                          ("soldier owner", lambda h, c: row_soldier_owner(h, c, js.host_dir)),
                           ("fast clock", lambda h, c: row_fast(h, c, js.host_dir))):
             try:
                 row(host, client)
