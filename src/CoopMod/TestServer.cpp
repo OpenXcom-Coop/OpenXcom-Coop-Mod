@@ -875,23 +875,6 @@ static void testServerPushKey(int sym, int unicode = -1)
 	SDL_PushEvent(&ev);
 }
 
-/// A state's class name without its namespace, whichever compiler wrote the type name: "class OpenXcom::SellState"
-/// (MSVC) and "N8OpenXcom9SellStateE" (gcc, clang) both give "SellState"; "none" without a state.
-static std::string bareClassName(const State* s)
-{
-	const std::string n = s ? typeid(*s).name() : "none";
-	const size_t p = n.rfind("::");
-	if (p != std::string::npos)
-		return n.substr(p + 2);
-	const std::string prefix = "N8OpenXcom";
-	if (n.compare(0, prefix.size(), prefix) != 0)
-		return n;
-	size_t at = prefix.size(), length = 0;
-	for (; at < n.size() && n[at] >= '0' && n[at] <= '9'; ++at)
-		length = length * 10 + (size_t)(n[at] - '0');
-	return n.substr(at, length);
-}
-
 /// The co-op seats whose colour is drawn in a part of a surface of @a screen, by where each colour starts, left to right.
 static Json::Value seatsDrawnIn(const State* screen, Surface* surface, int left, int top, int width, int height)
 {
@@ -919,11 +902,7 @@ static std::string armKeyStateName(const State* s)
 {
 	if (!s)
 		return "none";
-	std::string n = typeid(*s).name();
-	const std::string prefix = "class OpenXcom::";
-	if (n.compare(0, prefix.size(), prefix) == 0)
-		n = n.substr(prefix.size());
-	return n;
+	return SharedEcon::reportScreenName(s);
 }
 
 static void armKeyTick(Game* game)
@@ -11832,7 +11811,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		PurchaseState* buySR = dynamic_cast<PurchaseState*>(topSR);
 		const size_t colsSR = macSR ? 5 : 4, amountColSR = (macSR || buySR) ? 3 : 2;
 		std::vector<TextButton*> tbsSR;
-		auto classSR = [](State* s) { return bareClassName(s); };
+		auto classSR = [](State* s) { return s ? SharedEcon::reportScreenName(s) : std::string("none"); };
 		auto stripSR = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -12561,7 +12540,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// fills its rows in init() (:110-124), the other three in their ctors: read rows only while `isTop`.
 		// Reply {ok, state ("" = none), isTop, rows [[cells]], stack [class names, bottom to top]}.
 		const auto& statesFU = _game->getStates();
-		auto classFU = [](State* s) { return bareClassName(s); };
+		auto classFU = [](State* s) { return s ? SharedEcon::reportScreenName(s) : std::string("none"); };
 		auto stripFU = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -15027,7 +15006,7 @@ bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& 
 	if (cmd != "screen_base" && cmd != "top_list")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
-	resp["state"] = bareClassName(top);
+	resp["state"] = top ? SharedEcon::reportScreenName(top) : std::string("none");
 	resp["ok"] = true;
 	if (cmd == "screen_base")
 	{
@@ -19095,7 +19074,7 @@ std::string TestServer::execute(const std::string& line)
 				top = nullptr;
 				for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend() && !top; ++it)
 				{
-					if (bareClassName(*it) == wantState)
+					if (SharedEcon::reportScreenName(*it) == wantState)
 						top = *it;
 				}
 			}
@@ -19716,13 +19695,15 @@ std::string TestServer::execute(const std::string& line)
 			coop->setCoopCampaign(campaign);
 			coop->hostDirectLanUDP(port, player, password);
 			coop->setServerOwner(true);
-			if (campaign)
+			// "lobby": also for a custom battle. The server list under its host window opens the lobby itself.
+			if (campaign || req.get("lobby", false).asBool())
 			{
 				if (topState<HostMenu>(_game))
 				{
 					_game->popState();
 				}
-				_game->pushState(new LobbyMenu());
+				if (campaign)
+					_game->pushState(new LobbyMenu());
 			}
 			resp["campaign"] = campaign;
 			resp["port"] = port;
