@@ -19596,13 +19596,15 @@ std::string TestServer::execute(const std::string& line)
 			coop->setCoopCampaign(campaign);
 			coop->hostDirectLanUDP(port, player, password);
 			coop->setServerOwner(true);
-			if (campaign)
+			// "lobby": also for a custom battle. The server list under its host window opens the lobby itself.
+			if (campaign || req.get("lobby", false).asBool())
 			{
 				if (topState<HostMenu>(_game))
 				{
 					_game->popState();
 				}
-				_game->pushState(new LobbyMenu());
+				if (campaign)
+					_game->pushState(new LobbyMenu());
 			}
 			resp["campaign"] = campaign;
 			resp["port"] = port;
