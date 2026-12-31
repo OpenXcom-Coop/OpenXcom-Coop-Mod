@@ -2111,9 +2111,15 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	const std::vector<std::pair<int, std::string>> squads = coopCustomBattleSquadSoldiers();
 	if (squads.empty())
 		return;
-	int merged = 0, full = 0;
+	int merged = 0, full = 0, aliens = 0;
 	for (const auto& entry : squads)
 	{
+		// A squad chosen before its player changed to the aliens stays at home.
+		if (CoopSide::sideOf(game->getSavedGame(), entry.first) != CoopSide::Side::Xcom)
+		{
+			++aliens;
+			continue;
+		}
 		Soldier* soldier = coopDeserializeGuestSoldier(game, entry.second);
 		if (!soldier)
 			continue;
@@ -2143,7 +2149,8 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		++merged;
 	}
 	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "
-		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string());
+		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string())
+		<< (aliens ? ", " + std::to_string(aliens) + " left out (their player is on the aliens)" : std::string());
 }
 
 // See the doc comment in CoopBattleSetup.h.

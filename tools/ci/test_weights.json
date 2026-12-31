@@ -11,6 +11,7 @@
   "test_alien_equip_gm3": 22.1,
   "test_alien_equip_off": 21.0,
   "test_alien_equip_start_casualty": 20.0,
+  "test_alien_player_no_equip_craft": 12.0,
   "test_aliens_crashed_chat": 48.3,
   "test_ambient_sound_ends": 37.5,
   "test_atom_kneel": 23.2,

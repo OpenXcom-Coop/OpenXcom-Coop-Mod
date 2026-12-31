@@ -1130,6 +1130,12 @@ bool LobbyMenu::canOpenEquipCraft() const
 		return false;
 	}
 
+	// The craft is X-COM's: a player on the aliens has nobody to put on it.
+	if (CoopSide::mySide(nullptr) != CoopSide::Side::Xcom)
+	{
+		return false;
+	}
+
 	SavedGame *save = _game->getSavedGame();
 	if (!save || save->getBases()->empty()
 		|| !save->getBases()->front()
