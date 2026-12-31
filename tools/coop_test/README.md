@@ -8,8 +8,20 @@ and client stay in sync. No human input, no external mod, no pre-existing save.
 ## Requirements
 
 - A built `bin/x64/Release/OpenXcom.exe` (see the top-level build docs).
-- Python 3.8+ on Windows (the driver uses `subprocess` window placement and
-  spawns the Windows exe; the in-game server itself is portable).
+- Python 3.8+ on Windows or Linux.
+
+On Linux, build with CMake and stage the game where the tests look for it. The
+UFO data is only linked. Run the script again after every build:
+
+```
+sh tools/ci/stage_data.sh <folder with the UFO data>
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+python3 tools/coop_test/boot_check.py
+```
+
+`windows_only_tests.json` lists the tests of things that only the Windows build
+has, with the reason. Everything else runs on both systems. A hung game leaves
+the stacks of its threads as text when `gdb` is installed.
 
 ## Quick start
 

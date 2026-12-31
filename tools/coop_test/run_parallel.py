@@ -47,6 +47,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -62,6 +63,7 @@ TEST_ROOT = os.path.join(TEMP_ROOT, "oxc-coop-test")
 WEIGHTS_FILE = os.path.join(REPO, "tools", "ci", "test_weights.json")
 BUDGET_FILE = os.path.join(TESTDIR, "slow_test_exceptions.json")
 LOCAL_ONLY_FILE = os.path.join(TESTDIR, "local_only_tests.json")
+WINDOWS_ONLY_FILE = os.path.join(TESTDIR, "windows_only_tests.json")
 
 # Per-test time budgets (seconds), the same ones tools/ci/run_coop_suite.ps1 enforces
 # in CI (both read slow_test_exceptions.json). A test that FINISHES over its budget
@@ -122,15 +124,26 @@ def local_only():
         return set()
 
 
+def windows_only():
+    """{test: reason} of the tests that this system cannot run (windows_only_tests.json); empty on Windows."""
+    if os.name == "nt":
+        return {}
+    with open(WINDOWS_ONLY_FILE, encoding="utf-8") as f:
+        return json.load(f)["tests"]
+
+
 def discover():
     """boot_check + every test_*.py, by basename, sorted, minus the local-only
-    list. Same discovery as tools/ci/run_coop_suite.ps1 so the two runners can
-    never disagree."""
+    list and, outside Windows, the Windows-only list. On Windows the same discovery
+    as tools/ci/run_coop_suite.ps1 so the two runners can never disagree."""
     names = []
     boot = os.path.join(TESTDIR, "boot_check.py")
     if os.path.exists(boot):
         names.append("boot_check")
     skip = local_only()
+    for name, reason in sorted(windows_only().items()):
+        print("left out, Windows only: %s (%s)" % (name, reason))
+        skip.add(name)
     for fn in sorted(os.listdir(TESTDIR)):
         if fn.startswith("test_") and fn.endswith(".py") and fn[:-3] not in skip:
             names.append(fn[:-3])
@@ -201,7 +214,7 @@ def _kill_tree(proc):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            proc.terminate()
+            os.killpg(proc.pid, signal.SIGKILL)   # _run_once made the test the leader of its own process group
     except Exception:
         pass
     try:
@@ -256,18 +269,22 @@ def quarantine_marker(name):
     return next((ln.strip() for ln in lines if "SKIP-PENDING(" in ln), "SKIP-PENDING")
 
 
+# outside Windows a test and the games it starts are one process group, so that a killed test leaves no game behind
+OWN_GROUP = {} if os.name == "nt" else {"start_new_session": True}
+
+
 def _run_once(name, slot, base_env, hard_timeout, log_path=None):
     path = os.path.join(TESTDIR, name + ".py")
     env = dict(base_env)
     env["OXC_HARNESS_SLOT"] = str(slot)
     t0 = time.time()
     if log_path is None:
-        proc = subprocess.Popen([sys.executable, path], env=env)
+        proc = subprocess.Popen([sys.executable, path], env=env, **OWN_GROUP)
     else:  # --log-dir: its own file, unbuffered so a hard-killed test keeps its tail
         env["PYTHONUNBUFFERED"] = "1"
         with open(log_path, "w", encoding="utf-8") as logf:
             proc = subprocess.Popen([sys.executable, path], env=env,
-                                    stdout=logf, stderr=subprocess.STDOUT)
+                                    stdout=logf, stderr=subprocess.STDOUT, **OWN_GROUP)
     try:
         rc = proc.wait(timeout=hard_timeout)
         timed_out = False
