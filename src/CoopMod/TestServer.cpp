@@ -12607,6 +12607,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
+				msMP->time = *sgMP->getTime(); // the diary shows its month
 				msMP->type = "coop_test_pad";
 				sgMP->getMissionStatistics()->push_back(msMP);
 				if (sMP) sMP->getDiary()->getMissionIdList().push_back(msMP->id);
