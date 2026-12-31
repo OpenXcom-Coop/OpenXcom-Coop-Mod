@@ -369,6 +369,8 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	reader.tryRead("coop_gamemode", connectionTCP::_coopGamemode);
 	_worldGamemode = 0;
 	reader.tryRead("coop_gamemode", _worldGamemode);
+	_worldSides = CoopSide::readSave(reader);
+	CoopSide::setSession(connectionTCP::_coopGamemode, _worldSides);
 	{
 		int storedOwnerId = connectionTCP::coop_save_owner_player_id;
 		reader.tryRead("coop_save_owner_player_id", storedOwnerId);
@@ -963,6 +965,8 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	reader.tryRead("coop_gamemode", _coopLoadedGamemode);
 	coopLoadCampaignHotseat(reader, _hotseatSaved);
 	_worldGamemode = _coopLoadedGamemode;
+	_worldSides = CoopSide::readSave(reader);
+	CoopSide::setSession(connectionTCP::_coopGamemode, _worldSides);
 	{
 		int storedOwnerId = connectionTCP::coop_save_owner_player_id;
 		reader.tryRead("coop_save_owner_player_id", storedOwnerId);
@@ -1511,6 +1515,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	if (_coop)
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
+	CoopSide::writeSave(writer, this);
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
 	writer.write("no_bases", false); // false in every one-world save
 
@@ -1816,6 +1821,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	if (_coop)
 		writer.write("saveID", connectionTCP::saveID);
 	writer.write("coop_gamemode", CoopSide::gamemode(this));
+	CoopSide::writeSave(writer, this);
 	coopSaveCampaignHotseat(writer, !_countries.empty());
 	writer.write("coop_save_owner_player_id", connectionTCP::coop_save_owner_player_id);
 	writer.write("no_bases", false); // false in every one-world save

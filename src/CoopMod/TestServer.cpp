@@ -14575,6 +14575,19 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		return true;
 	if (executePvpWorld16(cmd, req, resp))
 		return true;
+	if (cmd == "coop_sides_message")
+	{
+		// The session takes the game mode and the sides from a message, as from the other machine's, and writes its own.
+		CoopSide::readMessage(req["message"]);
+		Json::Value sent(Json::objectValue);
+		CoopSide::writeMessage(sent, nullptr);
+		resp["ok"] = true;
+		resp["message"] = sent;
+		const CoopSide::SeatSides list = CoopSide::sides(nullptr);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+			resp["sessionSides"].append(CoopSide::sideName(list.of(seat)));
+		return true;
+	}
 	if (cmd == "coop_sides")
 	{
 		connectionTCP* coop = _game->getCoopMod();
@@ -14592,6 +14605,18 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		resp["separateCampaign"] = coop->isSeparateCampaign();
 		resp["separateEconomy"] = coop->isSeparateEconomy();
 		resp["separateSingleWorld"] = save != nullptr && save->isSeparateSingleWorld();
+		resp["mySide"] = CoopSide::sideName(CoopSide::mySide(save));
+		resp["waitingForFirstXcomBase"] = CoopSide::waitingForFirstXcomBase(save);
+		resp["xcomReplicaOnOneWorld"] = CoopSide::xcomReplicaOnOneWorld(save);
+		// The side of all four seats: of the world in hand, and of the session.
+		const CoopSide::SeatSides worldList = CoopSide::sides(save), sessionList = CoopSide::sides(nullptr);
+		resp["sides"] = Json::Value(Json::arrayValue);
+		resp["sessionSides"] = Json::Value(Json::arrayValue);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+		{
+			resp["sides"].append(CoopSide::sideName(worldList.of(seat)));
+			resp["sessionSides"].append(CoopSide::sideName(sessionList.of(seat)));
+		}
 		Json::Value seats(Json::arrayValue);
 		if (save)
 		{

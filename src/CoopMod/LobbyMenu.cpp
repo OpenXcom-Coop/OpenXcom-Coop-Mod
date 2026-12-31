@@ -875,7 +875,7 @@ void LobbyMenu::startCampaign()
 	players.push_back(_game->getCoopMod()->getCurrentClientName());
 	_game->getSavedGame()->setCoopPlayers(players);
 	_game->getSavedGame()->setCoopSave(true);
-	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode);
+	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode, CoopSide::sessionList());
 	// coop: when the host plays the aliens on one world it owns no base. The new game's unplaced starting base leaves
 	// the world before the first save; the X-COM player's first base arrives from the client and month zero waits for it.
 	if (_game->getSavedGame()->pvpOneWorldAlienHere())
@@ -1491,12 +1491,12 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 		}
 		else
 		{
-			connectionTCP::_coopGamemode = current_gamemode;
+			CoopSide::setSession(current_gamemode);
 		}
 
 		Json::Value root;
 		root["state"] = "change_team";
-		root["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(root, nullptr);
 
 		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
 

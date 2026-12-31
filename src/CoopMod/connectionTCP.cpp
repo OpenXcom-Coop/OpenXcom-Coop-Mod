@@ -42610,7 +42610,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			SavedGame* save = _game->getMod()->newSave((GameDifficulty)difficulty);
 			save->setDifficulty((GameDifficulty)difficulty);
 			save->setCoopSave(true);
-			save->setWorldGamemode(connectionTCP::_coopGamemode);
+			save->setWorldGamemode(connectionTCP::_coopGamemode, CoopSide::sessionList());
 			save->setCoopPlayers(players);
 			// adopt the host's campaign economy model (default Separate).
 			save->setCampaignType(campaignType);

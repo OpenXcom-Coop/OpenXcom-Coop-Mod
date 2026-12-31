@@ -519,6 +519,7 @@
   "test_shared_world_equal": 13.1,
   "test_side_driver_race": 0.3,
   "test_skirmish_flow": 13.3,
+  "test_side_per_seat": 2.0,
   "test_skirmish_rejoin_battle": 56.8,
   "test_skirmish_saved_battle_convert": 16.7,
   "test_skirmish_saved_battle_join": 27.1,
