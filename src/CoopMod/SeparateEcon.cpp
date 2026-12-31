@@ -900,6 +900,25 @@ int baseOwnerSeat(Game* game, const Base* base)
 	return seat == players.end() ? -1 : (int)(seat - players.begin());
 }
 
+std::vector<std::string> playersWithoutBase(const SavedGame* save)
+{
+	std::vector<std::string> names;
+	if (!save) return names;
+	for (const std::string& name : save->getCoopPlayers())
+	{
+		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
+		bool owns = false;
+		for (const Base* base : *save->getBases())
+			if (base && base->isOwnedByPlayer(name))
+			{
+				owns = true;
+				break;
+			}
+		if (!owns) names.push_back(name);
+	}
+	return names;
+}
+
 bool ownsBase(Game* game, const Base* base)
 {
 	if (!game || !base || !game->getCoopMod()

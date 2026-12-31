@@ -20,6 +20,7 @@ class AlienDeployment;
 class Target;
 struct GeoscapeEventDisplay;
 class BaseDefenseState;
+class SavedGame;
 struct BaseDefenseView;
 
 /** Host-authoritative protocol for the schema-3 SEPARATE campaign.
@@ -248,6 +249,9 @@ std::string baseWalletOwner(Game* game, const Base* base);
 /// Separate: the seat of the player who owns @a base, who also owns the soldiers
 /// a production makes there, as a hire belongs to its purchaser. -1 elsewhere.
 int baseOwnerSeat(Game* game, const Base* base);
+/// The players of a Separate campaign who own no base, in the order of their seats: at the start the host waits for
+/// them. A player who plays the aliens has none and is not listed.
+std::vector<std::string> playersWithoutBase(const SavedGame* save);
 /// True when a base belongs to the player using this local game instance; true for every base outside Separate.
 bool ownsBase(Game* game, const Base* base);
 /// The base a notice opens on this machine. Both players can get a notice that names the base where it began (Shared

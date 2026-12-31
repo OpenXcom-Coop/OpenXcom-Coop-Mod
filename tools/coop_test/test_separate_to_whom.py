@@ -4,7 +4,7 @@
   gift           the second player presses the button of player 3. In every world the soldier is player 3's, player 3 gets
                  the one notice, with the name of the player who gave.
   transfer list  the list of bases that a transfer can go to names the owner of each base of another player. Own bases have
-                 no name of a player.
+                 no name of a player. With two players there is no such column.
   arrival        a soldier that player 3 sends to the host's base is under way in every world and stays player 3's.
 
 Exit 0 = every check passed. Any other rc is a failure.
@@ -73,7 +73,7 @@ def transfer_list(p, me):
     check("transfer list: every base but the open one is listed", set(rows) == set(want), rows)
     named = {b: next((n for n in p.names if n in text or n in b), None) for b, text in rows.items()}
     check("transfer list: the bases of other players have their owner's name", named == {
-        b: None if owner == p.names[me] else owner for b, owner in want.items()}, rows)
+        b: None if owner == p.names[me] or p.players == 2 else owner for b, owner in want.items()}, rows)
     gc.ok({"cmd": "close_screens"})
     p.wait_globe()
 

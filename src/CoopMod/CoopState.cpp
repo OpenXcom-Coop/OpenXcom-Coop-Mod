@@ -38,6 +38,7 @@
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
 #include "CoopState.h"
+#include "CoopNames.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "DirectConnect.h"
@@ -1156,6 +1157,14 @@ std::string CoopState::waitingTitle() const
 {
 	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
 	{
+		// Three or four players: the names of those whose base is still missing.
+		SavedGame* save = _game->getSavedGame();
+		if (save && _game->getCoopMod()->isSeparateCampaign() && save->getCoopPlayers().size() > 2)
+		{
+			const std::vector<std::string> names = SeparateEcon::playersWithoutBase(save);
+			if (!names.empty())
+				return tr("STR_COOP_WAITING_FOR_BASE").arg(CoopNames::list(_game->getLanguage(), names));
+		}
 		// same wording as the client's hold dialog (COOP_DLG_CLIENT_HOLD) -
 		// one message, one look, two actors
 		return "Waiting for all players\nto place their bases...";
@@ -1218,8 +1227,8 @@ bool CoopState::alienHostBaseWait() const
 
 /**
  * Is the thing this host-wait dialog waits for satisfied right now? Campaign
- * base placement waits until the authoritative host world contains a base owned
- * by the joining player's name; the player wait is answered by resume_ack.
+ * base placement waits until the authoritative host world contains a base of
+ * every player; the player wait is answered by resume_ack.
  */
 bool CoopState::waitSatisfied() const
 {
@@ -1228,6 +1237,9 @@ bool CoopState::waitSatisfied() const
 		// PvP gm2 is the alien side and never places a base.
 		if (connectionTCP::getCoopGamemode() == 2)
 			return true;
+		// the player list is complete since the start of the campaign, so nobody's base is forgotten
+		if (_game->getCoopMod()->isSeparateCampaign() && _game->getSavedGame()->getCoopPlayers().size() > 2)
+			return SeparateEcon::playersWithoutBase(_game->getSavedGame()).empty();
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			const std::string owner = _game->getCoopMod()->getCurrentClientName();
