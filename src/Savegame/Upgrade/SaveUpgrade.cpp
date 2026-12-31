@@ -516,7 +516,7 @@ bool postflightVerify(const std::string& stream, std::string& why)
 		// A PvP campaign kept as one world: the X-COM player's world only, every
 		// base owned by that player by name.
 		const bool pvpOneWorldSave = campaignType == 0 && (gamemode == 2 || gamemode == 3)
-			&& modeSchema == SAVE_SCHEMA_CURRENT;
+			&& modeSchema == SAVE_SCHEMA_PVP;
 		if (pvpOneWorldSave)
 		{
 			if (!seq.invalid() && seq.num_children() != 0)
@@ -746,7 +746,7 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 	// target is the co-op mode's schema (schemaForMode).
 	d.target = schemaForMode(true, header["coopCampaignType"].readVal<int>(0), d.gamemode);
 	// A PvP campaign (game mode 2 or 3 in a Separate-type save) that this build
-	// plays as one world ends at SAVE_SCHEMA_CURRENT. A file that still holds the
+	// plays as one world ends at SAVE_SCHEMA_PVP. A file that still holds the
 	// other player's world, or the record of a battle the alien host played in
 	// the X-COM player's world, keeps one world per player whatever its stamp.
 	// A PvP campaign save: a co-op campaign (header "coop"; a Custom Battle
@@ -754,7 +754,7 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 	const bool pvpSave = header["coop"].readVal(false)
 		&& header["coopCampaignType"].readVal<int>(0) == 0
 		&& (d.gamemode == 2 || d.gamemode == 3);
-	const bool pvpToOneWorld = pvpSave && d.target == SAVE_SCHEMA_CURRENT;
+	const bool pvpToOneWorld = pvpSave && d.target == SAVE_SCHEMA_PVP;
 	bool pvpTwoWorldContent = static_cast<bool>(header["coopPvpBorrowed"]);
 	{
 		YAML::YamlNodeReader worlds = body["coopClientSaves"];
@@ -792,6 +792,13 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 			d.kind = DetectedSchema::UnknownFuture;
 			return d;
 		}
+		// More than two players: only ever written by a build that keeps every
+		// campaign as one world, so there is nothing to upgrade.
+		if (s == SAVE_SCHEMA_MANY_PLAYERS)
+		{
+			d.kind = DetectedSchema::Current;
+			return d;
+		}
 		// A one-world PvP save on a build that still plays its game mode as
 		// one world per player.
 		if (pvpSave && s > d.target)
@@ -801,7 +808,7 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 		}
 		if (pvpToOneWorld)
 		{
-			if (s == SAVE_SCHEMA_CURRENT && !pvpTwoWorldContent)
+			if (s == SAVE_SCHEMA_PVP && !pvpTwoWorldContent)
 			{
 				d.kind = DetectedSchema::Current;
 				return d;
@@ -813,7 +820,7 @@ DetectedSchema SchemaDetector::detectFromReaders(const YAML::YamlNodeReader& hea
 			d.schema = s >= SAVE_SCHEMA_SEPARATE ? SAVE_SCHEMA_SEPARATE : 2;
 			return d;
 		}
-		if (s == SAVE_SCHEMA_CURRENT || s == SAVE_SCHEMA_SEPARATE)
+		if (s == SAVE_SCHEMA_PVP || s == SAVE_SCHEMA_SEPARATE)
 		{
 			d.kind = DetectedSchema::Current;
 			return d;

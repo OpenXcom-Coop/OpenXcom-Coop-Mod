@@ -384,6 +384,7 @@
   "test_room_service_trouble": 96.0,
   "test_rx_throw_drop": 48.2,
   "test_save_during_naming": 73.3,
+  "test_save_many_players": 1.5,
   "test_save_mid_shot": 50.4,
   "test_save_rename": 43.6,
   "test_save_upgrade": 2.4,
