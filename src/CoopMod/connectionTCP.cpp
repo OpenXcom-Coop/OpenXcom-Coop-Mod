@@ -44560,6 +44560,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		initProfile(clientInBattle, inBattle);
 
+		if (!_game->getSavedGame())
+			return; // a game without a world of its own has no bases to tell the host about
+
 		// if neither the client nor the host is in battle, then create base icons
 
 		// Legacy two-world base-marker exchange. Schema-3 SEPARATE and SHARED
