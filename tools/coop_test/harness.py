@@ -129,6 +129,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 EXE = os.environ.get("OXC_TEST_EXE") or os.path.join(REPO, "bin", "x64", "Release", "OpenXcom.exe")
 TEMP_ROOT = os.environ.get("TEMP") or os.environ.get("TMPDIR") or tempfile.gettempdir()
 TEST_ROOT = os.path.join(TEMP_ROOT, "oxc-coop-test")
+# how a path in TEMP_ROOT starts in a report, which hides the home folder. On Linux TEMP_ROOT is not in the home folder.
+REPORT_TEMP_ROOT = "<home>" if os.path.normcase(TEMP_ROOT).startswith(
+    os.path.normcase(os.path.join(os.path.expanduser("~"), ""))) else TEMP_ROOT
 
 # --- Ephemeral-port model (both socket kinds are OS-assigned) ----------------
 # There are NO fixed ports any more. Two socket kinds, both ephemeral:
@@ -477,6 +480,14 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
+# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs
+# and reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
+SILENT, CLIENT_SEAT = None, 1
+if os.environ.get("OXC_SILENT_PLAYERS"):
+    import silent
+    SILENT, CLIENT_SEAT = silent.SilentPlayers(), 3 if silent.WAY == 2 else 1
+
+
 def machines(host, client):
     """[host, client] as a flat list. `client` may be a list of clients: the helpers that take a pair also drive a game
     with three or four players that way."""
@@ -703,6 +714,15 @@ class GameClient:
                 return response
 
     def cmd(self, obj):
+        """One command to this game's test server and its answer."""
+        if SILENT is None:
+            return self._cmd(obj)
+        SILENT.before(self, obj)
+        answer = self._cmd(silent.renamed_command(obj) if CLIENT_SEAT != 1 else obj)
+        SILENT.after(self, obj)
+        return silent.renamed(answer) if CLIENT_SEAT != 1 else answer
+
+    def _cmd(self, obj):
         # Ephemeral coop ports (see the module header). A coop HOST command is
         # rewritten to ask for an OS-assigned port ("0"); the actual port from
         # the response is stashed under the ORIGINAL literal so the paired JOIN
@@ -742,6 +762,8 @@ class GameClient:
                 _wait_host_listening(host[0], key, obj["port"], self)
             if self not in _COOP_JOINERS.setdefault(key, []):
                 _COOP_JOINERS[key].append(self)
+            if SILENT is not None:
+                SILENT.before_join(self, obj)
             return self._send(obj)
         return self._send(obj)
 
@@ -806,6 +828,8 @@ class GameClient:
         """Deliberately drop this test peer, validating and reaping the killed process."""
         if not self.proc or self.proc.poll() is not None:
             raise RuntimeError(f"{self.name}: cannot kill a game that is not running")
+        if SILENT is not None:
+            SILENT.before_end(self)
         _port_file_event("intentional_kill", user_dir=self.user_dir, game_pid=self.proc.pid)
         self.proc.kill()
         self.proc.wait(timeout=15)
@@ -815,6 +839,8 @@ class GameClient:
         """Quit and reap the game; abnormal exits require an explicit expectation."""
         if self.proc is not None and self.proc is self._shutdown_proc:
             return
+        if SILENT is not None:
+            SILENT.before_end(self)
         shutdown = _port_file_event("shutdown_requested", user_dir=self.user_dir,
                                     game_pid=self.proc.pid if self.proc else None,
                                     expected_returncodes=expected_returncodes)

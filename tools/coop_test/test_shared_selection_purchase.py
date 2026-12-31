@@ -1,7 +1,7 @@
 """test_shared_selection_purchase.py: in a SHARED campaign the Purchase/Hire screen joins the shared
 selection the Sell, Transfer and Alien Containment screens use: two players on the Purchase screen of the same base
-edit ONE list of pending amounts, the label naming the other player sits above OK/Cancel and the rows the other
-player changed last are drawn in the screen's highlight colour, whoever confirms buys the list as the host holds it
+edit ONE list of pending amounts, the label naming the other player sits above OK/Cancel and a changed row is drawn
+in the same colour whoever changed it, whoever confirms buys the list as the host holds it
 (a confirm racing an edit is let through), a second confirm of the same list counts as done, a refused purchase
 keeps the screen and the list, another player's purchase no longer wipes an order being built, and the Purchase
 screen opened from "not enough equipment to re-equip" shares its own list whose purchase lowers the missing counts
@@ -36,15 +36,15 @@ Fixtures (a pre-cell failure is a setup failure: one CAPTURE line, every row of 
   top, dismiss_popup ONLY on an ErrorMessageState top.
 
 Rows (cells checked in order; a failed cell ends its row and the rest are reported "not reached"):
-  Boot buy_screen (port 47321): amounts_shared, edit_highlight, label_and_list_height, rebuild_keeps_amounts,
+  Boot buy_screen (port 47321): amounts_shared, edit_colour, label_and_list_height, rebuild_keeps_amounts,
   confirm_buys_host_list, duplicate_confirm, refused_purchase_kept, hire_owner.
   amounts_shared (1) client X = 3 -> the host's X amount 3 within SEL_S.
       (2) host Y = 2 -> the client's Y amount 2 within SEL_S.
       (3) sel_state buy|n|0| on both: rows {i:STR_RIFLE: 3, i:STR_PISTOL: 2}, equal rev, viewers [0, 1]; both
           screens' "Cost of Purchases" texts equal.
-  edit_highlight (1) client X = 2: on the host X's color == highlightColor within SEL_S; on the client X's color
+  edit_colour (1) client X = 2: on the host X's color == secondaryColor within SEL_S; on the client X's color
           == secondaryColor.
-      (2) host Y = 1: on the client Y's color == highlightColor within SEL_S.
+      (2) host Y = 1: on the client Y's color == secondaryColor within SEL_S.
       (3) host OK: its PurchaseState gone within PAGE_S; the client's top stays PurchaseState, rebuilt
           (screen_state.funds changed), no row in highlightColor, every amount 0, the label hidden within SCREEN_S.
   label_and_list_height (the Sell screen's label layout; list_widgets on the top state)
@@ -86,8 +86,8 @@ Rows (cells checked in order; a failed cell ends its row and the rest are report
       (4) client Cancel: its top CannotReequipState with the same rows.
 Guard on every row: no new crash log; the client zero-disk at each boot's end.
 
-Without the shared list: amounts_shared and hire_owner fail on cell 1 (the host's amount stays 0), edit_highlight
-on cell 1 (the host's X is not drawn in highlightColor), label_and_list_height on cell 1 (no label),
+Without the shared list: amounts_shared and hire_owner fail on cell 1 (the host's amount stays 0), edit_colour
+on cell 1 (the host's X is not drawn in the changed-row colour), label_and_list_height on cell 1 (no label),
 rebuild_keeps_amounts on cell 2 (the client's rebuilt amounts are 0), confirm_buys_host_list on cell 2 (X before +
 1: the client's own list was bought), duplicate_confirm on cell 2 (X before + 4: two purchases),
 refused_purchase_kept on cell 1 (the client's screen closed before the refusal: no PurchaseState under the box),
@@ -500,22 +500,23 @@ def amounts_shared_cells(host, client, ctx):
     ]
 
 
-def edit_highlight_cells(host, client, ctx):
+def edit_colour_cells(host, client, ctx):
     def c1():
         buy_start(host, client, ctx)
         f = set_ok(client, 2, ctx, "c1set", item=X)
         if f:
             return f
 
-        def host_hl():
+        def host_row():
             r = rows(host)
-            hc = r.get("highlightColor")
-            return hc is not None and prow_color(r, X)[1] == hc, {"row": prow_color(r, X), "highlightColor": hc}
-        ok, got, secs = poll(host_hl, SEL_S)
+            sc = r.get("secondaryColor")
+            return sc is not None and prow_color(r, X)[1] == sc and not pres.highlighted(r), {
+                "row": prow_color(r, X), "secondaryColor": sc}
+        ok, got, secs = poll(host_row, SEL_S)
         ctx["c1host"] = {"ok": ok, "seen": got, "secs": secs}
         if not ok:
             return [f"the host's {X} (amount, color) {got.get('row')} {SEL_S}s after the client's edit (want color == "
-                    f"highlightColor {got.get('highlightColor')}: a row another player set is highlighted)"]
+                    f"secondaryColor {got.get('secondaryColor')}: a changed row looks the same whoever changed it)"]
         rc = rows(client)
         ctx["c1client"] = {"row": prow_color(rc, X), "secondaryColor": rc.get("secondaryColor")}
         return [] if prow_color(rc, X)[1] == rc.get("secondaryColor") else [
@@ -526,14 +527,15 @@ def edit_highlight_cells(host, client, ctx):
         if f:
             return f
 
-        def client_hl():
+        def client_row():
             r = rows(client)
-            hc = r.get("highlightColor")
-            return hc is not None and prow_color(r, Y)[1] == hc, {"row": prow_color(r, Y), "highlightColor": hc}
-        ok, got, secs = poll(client_hl, SEL_S)
+            sc = r.get("secondaryColor")
+            return sc is not None and prow_color(r, Y)[1] == sc and not pres.highlighted(r), {
+                "row": prow_color(r, Y), "secondaryColor": sc}
+        ok, got, secs = poll(client_row, SEL_S)
         ctx["c2client"] = {"ok": ok, "seen": got, "secs": secs}
         return [] if ok else [f"the client's {Y} (amount, color) {got.get('row')} {SEL_S}s after the host's edit (want "
-                              f"color == highlightColor {got.get('highlightColor')})"]
+                              f"color == secondaryColor {got.get('secondaryColor')})"]
 
     def c3():
         ctx["c3click"] = selection.click(host, OK)
@@ -550,8 +552,8 @@ def edit_highlight_cells(host, client, ctx):
         return [] if ok else [f"the client's rebuilt screen {got} {SEL_S}s on (want no row in highlightColor and the "
                               f"label hidden: the list cleared and the host left)"]
     return [
-        ("1 the client's edit is highlighted on the host's screen, not on its own", c1),
-        ("2 the host's edit is highlighted on the client's screen", c2),
+        ("1 the client's edit is drawn in the changed-row colour on both screens", c1),
+        ("2 the host's edit is drawn in the changed-row colour on the client's screen", c2),
         ("3 the host's OK: the client's rebuilt screen has no highlight, zero amounts, no label", c3),
     ]
 
@@ -921,7 +923,7 @@ def run_boot(boot, tag, port, pre_fn, rows_spec, results, walls):
 
 
 BOOTS = (("buy_screen", "shared_selection_purchase", buy_pre,
-          (("amounts_shared", amounts_shared_cells), ("edit_highlight", edit_highlight_cells),
+          (("amounts_shared", amounts_shared_cells), ("edit_colour", edit_colour_cells),
            ("label_and_list_height", label_and_list_height_cells),
            ("rebuild_keeps_amounts", rebuild_keeps_amounts_cells),
            ("confirm_buys_host_list", confirm_buys_host_list_cells),
