@@ -363,7 +363,7 @@
   "test_rejoin_end_turn": 41.4,
   "test_rejoin_end_turn_clear": 46.2,
   "test_rejoin_flow": 7.1,
-  "test_rejoin_globe_screens": 90.0,
+  "test_rejoin_globe_screens": 105.0,
   "test_rejoin_lost_restream": 31.9,
   "test_rejoin_reveal_rearm": 27.5,
   "test_rejoin_send_failure": 66.3,
