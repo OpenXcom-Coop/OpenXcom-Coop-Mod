@@ -13,6 +13,8 @@ hold, and the replica adopts it whole.
            (68). LoadGameState holds EVERY client that adopts a streamed world
            until a campaign_begun arrives, and mid-session nobody clicks BEGIN -
            this is the deadlock seen after battles. Asserted explicitly.
+  NAMED    the host's report window of this repair names the player whose world
+           differed, the replica's window names nobody.
   LIVE     after the repair the session still works: a client buy still round-
            trips through the protocol into both worlds.
   FORCE    the TestServer force_resync hook (the debug trigger) re-streams
@@ -152,6 +154,13 @@ def main():
         assert not rs["gaveUp"], f"replica gave up on a repairable desync: {rs}"
         print(f"PASS release: client not held (dialog="
               f"{_coop(client)['coopDialog']}), resync guard cleared")
+        # The host's report window says whose world differed. The replica's own window speaks of its own copy.
+        shown = [gc.wait_for("the report of this repair", lambda gc=gc: gc.ok({"cmd": "report_state"}).get("last"),
+                             timeout=30, interval=0.25) for gc in (host, client)]
+        told = [(last["kind"], last["repaired"], last["player"]) for last in shown]
+        assert told == [("world", True, "ClientPlayer"), ("world", True, "")], (
+            f"report windows of host and replica: kind, repaired and the player named are {told}")
+        print("PASS named: the host's report window names ClientPlayer, the replica's names nobody")
 
         # ================================================================
         # 3) LIVE. The repaired replica is a working replica, not just a

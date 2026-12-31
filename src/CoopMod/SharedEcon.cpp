@@ -184,6 +184,7 @@
 #include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
+#include "CoopNames.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 #include "CoopBattleSale.h"
@@ -2469,7 +2470,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
-				game->pushState(new GiftNoticeState(CoopPlayers::name(previousOwner)
+				game->pushState(new GiftNoticeState(CoopNames::ofSeats(game->getLanguage(), { previousOwner })
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
 			}
 			break;
@@ -6770,7 +6771,7 @@ void update(Game* game)
 			Json::Value mine(Json::objectValue);
 			attachWorldChecksum(game, mine);
 			sums["host"] = mine;
-			reportWorldDesync(game, sums, "host", reportId, 1);
+			reportWorldDesync(game, sums, "host", reportId, 1, seat);
 		}
 		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
@@ -12867,7 +12868,8 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 
 } // namespace
 
-bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now)
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
+	int seat)
 {
 	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
 	if (path.empty())
@@ -12884,6 +12886,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	if (seat > 0)
+		r.player = CoopNames::ofSeats(game->getLanguage(), { seat });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
