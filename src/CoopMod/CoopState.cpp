@@ -59,6 +59,7 @@
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
 #include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
@@ -1218,8 +1219,17 @@ std::vector<std::string> CoopState::waitedPlayers() const
 {
 	if (!harnessWaitedPlayers.empty())
 		return harnessWaitedPlayers;
-	const std::string peer = _game->getCoopMod()->getCurrentClientName();
-	return peer.empty() ? std::vector<std::string>() : std::vector<std::string>{ peer };
+	std::vector<std::string> open, others;
+	for (int seat : CoopPlayers::others())
+	{
+		const CoopPlayer player = CoopPlayers::player(seat);
+		if (player.name.empty())
+			continue;
+		others.push_back(player.name);
+		if (!player.connected() || player.state == CoopPlayerState::Loading)
+			open.push_back(player.name);
+	}
+	return open.empty() ? others : open; // everybody is in the game: the wait is for an answer
 }
 
 /**

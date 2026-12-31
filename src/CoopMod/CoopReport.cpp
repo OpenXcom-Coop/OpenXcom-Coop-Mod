@@ -885,6 +885,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 			l["reportId"] = g_lastRaised.reportId;
 			l["zipPath"] = g_lastRaised.zipPath;
 			l["repaired"] = g_lastRaised.repaired;
+			l["player"] = g_lastRaised.player;
 			l["githubUrl"] = g_lastRaised.githubUrl;
 			l["mode"] = g_lastRaisedMode;
 			resp["last"] = l;

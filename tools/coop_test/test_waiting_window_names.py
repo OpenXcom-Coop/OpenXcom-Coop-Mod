@@ -5,6 +5,8 @@ and with names of 22 letters. Windows: the host's wait for the players' bases (6
 battle or lost their connection (62), the wait for a battle to start (3), and the vote window.
   names   the window shows the whole list: "Anna", "Anna and Ben", "Anna, Ben and Carl", "Anna, Ben, Carl and Dora". The
           vote window shows one line per player.
+  table   the window looks into the table of players itself, on the machine of the player with seat 3: it names those who
+          are gone or load, and all others when everybody plays, never the player who reads it.
   verb    one player "has left the battle", several "have left the battle".
   fits    no text of the window is wider or higher than its own field, every field lies inside the window, no text lies
           over a button, and the window lies on the screen.
@@ -33,6 +35,12 @@ WAITS = {   # window -> what names_window needs besides the names
     "load": {"code": 62, "loading": True},
     "battle": {"code": 3},
 }
+TABLES = [   # the states of Anna, Ben, Carl and Dora, who reads the window; whom it names
+    (("playing", "gone", "playing", "playing"), ["Ben"]),
+    (("playing", "gone", "loading", "playing"), ["Ben", "Carl"]),
+    (("loading", "gone", "gone", "loading"), ["Anna", "Ben", "Carl"]),
+    (("playing", "playing", "playing", "loading"), ["Anna", "Ben", "Carl"]),
+]
 VOTE = {"title": "ABORT MISSION", "question": "Abort this mission for all players?"}
 
 
@@ -64,7 +72,7 @@ def misfits(game):
 def main():
     shots = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
     game = GameClient("host", None, make_user_dir("waiting_window_names"))
-    wrong, count = {"names": {}, "verb": {}, "fits": {}}, {"names": 0, "verb": 0, "fits": 0}
+    wrong, count = {"names": {}, "table": {}, "verb": {}, "fits": {}}, {"names": 0, "table": 0, "verb": 0, "fits": 0}
 
     def check(cell, where, bad):
         count[cell] += 1
@@ -98,6 +106,16 @@ def main():
                         game.ok({"cmd": "screenshot", "path": os.path.join(shots, f"{window}_{n}_{kind}.png")})
                     game.ok({"cmd": "names_window", "close": True})
                     sc.wait_top(game, "MainMenuState")
+        for states, names in TABLES:
+            rows = [{"seat": i, "name": SHORT[i], "state": state} for i, state in enumerate(states)]
+            for window, more in WAITS.items():
+                game.ok({"cmd": "names_window", "seat": 3, "session": 1, "players": rows, **more})
+                sc.wait_top(game, "CoopState")
+                one_line = re.sub(r"\s+", " ", " ".join(t["text"] for t in game.ok({"cmd": "top_texts"})["texts"] if t["visible"]))
+                said = [x for x in SHORT if x in one_line]
+                check("table", f"{window}, {'/'.join(states)}", "" if said == names and as_list(names) in one_line else one_line)
+                game.ok({"cmd": "names_window", "close": True})
+                sc.wait_top(game, "MainMenuState")
     finally:
         game.kill()
     for cell, bad in wrong.items():
