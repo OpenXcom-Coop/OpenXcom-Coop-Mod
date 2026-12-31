@@ -29,7 +29,11 @@ Assignment: timing-sensitive families (PINNED, below) are locked to slot 0 - the
 serial lane - so contention from the other lanes never perturbs a clock- or
 dogfight-timing assertion. Everything else is greedy-LPT bin-packed across all K
 lanes by measured weight (tools/ci/test_weights.json, same table the CI shard
-planner uses). Each lane runs its queue serially as subprocesses. Exit taxonomy:
+planner uses). Each lane runs its queue serially as subprocesses. A test with a
+line GAMES = 3 or GAMES = 4 starts that many games: these run in a second round, when
+all others have ended, on half as many lanes, so the machine never holds more games
+than in the first round. Without names they are left out while tools/ci/many_games.json
+says so. Exit taxonomy:
 0 = PASS, any other exit code = FAIL. There is no SKIP
 status: a fixture that cannot be built is a failure (every test must exercise
 its scenario every time; a test that cannot is rewritten, never re-run).
@@ -47,6 +51,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -62,6 +67,8 @@ TEST_ROOT = os.path.join(TEMP_ROOT, "oxc-coop-test")
 WEIGHTS_FILE = os.path.join(REPO, "tools", "ci", "test_weights.json")
 BUDGET_FILE = os.path.join(TESTDIR, "slow_test_exceptions.json")
 LOCAL_ONLY_FILE = os.path.join(TESTDIR, "local_only_tests.json")
+MANY_GAMES_FILE = os.path.join(REPO, "tools", "ci", "many_games.json")
+WINDOWS_ONLY_FILE = os.path.join(TESTDIR, "windows_only_tests.json")
 
 # Per-test time budgets (seconds), the same ones tools/ci/run_coop_suite.ps1 enforces
 # in CI (both read slow_test_exceptions.json). A test that FINISHES over its budget
@@ -122,18 +129,44 @@ def local_only():
         return set()
 
 
+def windows_only():
+    """{test: reason} of the tests that this system cannot run (windows_only_tests.json); empty on Windows."""
+    if os.name == "nt":
+        return {}
+    with open(WINDOWS_ONLY_FILE, encoding="utf-8") as f:
+        return json.load(f)["tests"]
+
+
+def games_of(name):
+    """How many games a test starts: the number in its line GAMES = 3 or GAMES = 4 (at the start of a line), else 2.
+    The same rule as Get-TestGames in tools/ci/coop_tests.ps1."""
+    with open(os.path.join(TESTDIR, name + ".py"), encoding="utf-8", errors="replace") as f:
+        m = re.search(r"^GAMES\s*=\s*(\d+)", f.read(), re.M)
+    return int(m.group(1)) if m else 2
+
+
 def discover():
     """boot_check + every test_*.py, by basename, sorted, minus the local-only
-    list. Same discovery as tools/ci/run_coop_suite.ps1 so the two runners can
-    never disagree."""
+    list and, outside Windows, the Windows-only list. On Windows the same discovery
+    as tools/ci/run_coop_suite.ps1 so the two runners can never disagree."""
     names = []
     boot = os.path.join(TESTDIR, "boot_check.py")
     if os.path.exists(boot):
         names.append("boot_check")
     skip = local_only()
+    for name, reason in sorted(windows_only().items()):
+        print("left out, Windows only: %s (%s)" % (name, reason))
+        skip.add(name)
     for fn in sorted(os.listdir(TESTDIR)):
         if fn.startswith("test_") and fn.endswith(".py") and fn[:-3] not in skip:
             names.append(fn[:-3])
+    with open(MANY_GAMES_FILE, encoding="utf-8") as f:
+        many = json.load(f)["enabled"]
+    if not many:
+        waiting = [n for n in names if games_of(n) > 2]
+        if waiting:
+            print("left out, needs more than two players: %s" % ", ".join(waiting))
+        names = [n for n in names if n not in waiting]
     return names
 
 
@@ -201,7 +234,7 @@ def _kill_tree(proc):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            proc.terminate()
+            os.killpg(proc.pid, signal.SIGKILL)   # _run_once made the test the leader of its own process group
     except Exception:
         pass
     try:
@@ -256,18 +289,22 @@ def quarantine_marker(name):
     return next((ln.strip() for ln in lines if "SKIP-PENDING(" in ln), "SKIP-PENDING")
 
 
+# outside Windows a test and the games it starts are one process group, so that a killed test leaves no game behind
+OWN_GROUP = {} if os.name == "nt" else {"start_new_session": True}
+
+
 def _run_once(name, slot, base_env, hard_timeout, log_path=None):
     path = os.path.join(TESTDIR, name + ".py")
     env = dict(base_env)
     env["OXC_HARNESS_SLOT"] = str(slot)
     t0 = time.time()
     if log_path is None:
-        proc = subprocess.Popen([sys.executable, path], env=env)
+        proc = subprocess.Popen([sys.executable, path], env=env, **OWN_GROUP)
     else:  # --log-dir: its own file, unbuffered so a hard-killed test keeps its tail
         env["PYTHONUNBUFFERED"] = "1"
         with open(log_path, "w", encoding="utf-8") as logf:
             proc = subprocess.Popen([sys.executable, path], env=env,
-                                    stdout=logf, stderr=subprocess.STDOUT)
+                                    stdout=logf, stderr=subprocess.STDOUT, **OWN_GROUP)
     try:
         rc = proc.wait(timeout=hard_timeout)
         timed_out = False
@@ -383,7 +420,10 @@ def main():
     weights = load_weights()
     budget_cfg = load_budget()
     default_budget, hard_mult, exceptions = budget_cfg
-    queues, load, median = assign(tests, args.slots, weights)
+    many = [t for t in tests if games_of(t) > 2]
+    queues, load, median = assign([t for t in tests if t not in many], args.slots, weights)
+    many_slots = max(1, args.slots // 2)
+    many_queues, many_load, _ = assign(many, many_slots, weights)
 
     print("plan: %d test(s) -> %d lane(s), weights from %s (median %.0fs)"
           % (len(tests), args.slots,
@@ -396,11 +436,16 @@ def main():
         print("  slot %d: %2d test(s), ~%6.0fs%s"
               % (base + k, len(queues[k]), load[k],
                  "  (%d pinned)" % pinned_here if pinned_here else ""))
+    if many:
+        for k in range(many_slots):
+            print("  slot %d: %2d test(s), ~%6.0fs  afterwards, with 3 or 4 games each"
+                  % (base + k, len(many_queues[k]), many_load[k]))
     if args.list_only:
         for k in range(args.slots):
             print("--- slot %d ---" % (base + k))
-            for t in queues[k]:
-                print("  %s%s" % (t, "  [PIN]" if t in PINNED else ""))
+            for t in queues[k] + (many_queues[k] if k < many_slots else []):
+                print("  %s%s%s" % (t, "  [PIN]" if t in PINNED else "",
+                                    "  [%d GAMES]" % games_of(t) if t in many else ""))
         return 0
 
     base_env = os.environ.copy()
@@ -414,14 +459,15 @@ def main():
     results = []
     lock = threading.Lock()
     run_start = time.time()
-    threads = [threading.Thread(target=_run_lane,
-                                args=(base + k, queues[k], base_env, results, lock,
-                                      run_start, args.quiet, budget_cfg, log_dir, fail_dir))
-               for k in range(args.slots) if queues[k]]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    for lanes in (queues, many_queues):
+        threads = [threading.Thread(target=_run_lane,
+                                    args=(base + k, queue, base_env, results, lock,
+                                          run_start, args.quiet, budget_cfg, log_dir, fail_dir))
+                   for k, queue in enumerate(lanes) if queue]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
     wall = round(time.time() - run_start, 1)
 
     results.sort(key=lambda r: r["seconds"], reverse=True)
@@ -457,7 +503,7 @@ def main():
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump({"slots": args.slots, "slot_base": base,
-                       "slots_used": [base + k for k in range(args.slots) if queues[k]],
+                       "slots_used": sorted({r["slot"] for r in results}),
                        "wall": wall, "serial": serial,
                        "speedup": round(serial / wall, 3) if wall else 0,
                        "lane_busy": lane_busy, "results": results}, f, indent=2)

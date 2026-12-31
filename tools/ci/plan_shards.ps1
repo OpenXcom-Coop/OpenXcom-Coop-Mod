@@ -10,22 +10,27 @@
 # The plan is computed ONCE per run, here, and handed to every shard, so all shards
 # agree on the split even if a concurrent run refreshes the cache mid-flight.
 #
-# Usage: ./tools/ci/plan_shards.ps1 [-Of 4] [-Timings <json>] [-Out shard-plan.json]
+# A test with three or four games (coop_tests.ps1) is planned like any other: a shard runs one
+# test at a time, so it has the machine for itself. A caller that runs several shards on one
+# machine gives -ManyOf <n>: these tests then go to n shards of their own, Of + 1 to Of + n, which
+# the caller starts when the others have ended. The plan's `games` names every test with more
+# than two games.
+#
+# Usage: ./tools/ci/plan_shards.ps1 [-Of 5] [-ManyOf 0] [-Timings <json>] [-Out shard-plan.json]
 param(
-  [int]$Of = 4,
+  [int]$Of = 5,
+  [int]$ManyOf = 0,
   [string]$Timings,
   [string]$Out = "shard-plan.json"
 )
 $ErrorActionPreference = "Stop"
 
 # Same discovery the suite uses, so the plan can never disagree with the runner.
+. (Join-Path $PSScriptRoot "coop_tests.ps1")
 $testDir = Join-Path (Get-Location) "tools/coop_test"
-$tests = Get-ChildItem (Join-Path $testDir "boot_check.py"), (Join-Path $testDir "test_*.py") |
-         Select-Object -ExpandProperty BaseName | Sort-Object
-# Local-only tests (mod installs, private saves, CLI arguments) are never discovered.
-# One list for every runner: tools/coop_test/local_only_tests.json.
-$localOnly = @((Get-Content (Join-Path $testDir "local_only_tests.json") -Raw | ConvertFrom-Json).tests.PSObject.Properties.Name)
-$tests = @($tests | Where-Object { $localOnly -notcontains $_ })
+$found = Get-CoopTests $testDir
+$tests = $found.Tests
+$games = $found.Games
 
 $weights = @{}
 $inputs = @()
@@ -44,10 +49,11 @@ $unknown = @($tests | Where-Object { -not $weights.ContainsKey($_) })
 
 # Greedy LPT: heaviest test first into the lightest shard. Within ~1% of optimal
 # here because the longest single test is a small fraction of a shard.
-$bins = @(1..$Of | ForEach-Object { [pscustomobject]@{ Shard = $_; Seconds = 0.0; Tests = @() } })
+$bins = @(1..($Of + $ManyOf) | ForEach-Object { [pscustomobject]@{ Shard = $_; Seconds = 0.0; Tests = @() } })
 foreach ($t in ($tests | Sort-Object @{ Expression = { if ($weights.ContainsKey($_)) { $weights[$_] } else { $median } } } -Descending)) {
   $w = if ($weights.ContainsKey($t)) { $weights[$t] } else { $median }
-  $b = $bins | Sort-Object Seconds | Select-Object -First 1
+  $many = $ManyOf -gt 0 -and $games[$t] -gt 2
+  $b = $bins | Where-Object { $ManyOf -eq 0 -or ($_.Shard -gt $Of) -eq $many } | Sort-Object Seconds | Select-Object -First 1
   $b.Seconds += $w
   $b.Tests += $t
 }
@@ -57,15 +63,22 @@ $plan = [ordered]@{
   source  = $source
   median  = $median
   unknown = $unknown
+  games   = [ordered]@{}
   shards  = [ordered]@{}
 }
+foreach ($t in ($tests | Where-Object { $games[$_] -gt 2 })) { $plan.games[$t] = $games[$t] }
 foreach ($b in $bins) { $plan.shards["$($b.Shard)"] = $b.Tests }
 $plan | ConvertTo-Json -Depth 5 | Set-Content $Out -Encoding utf8
 
-$span = ($bins | Measure-Object Seconds -Maximum).Maximum - ($bins | Measure-Object Seconds -Minimum).Minimum
+$first = @($bins | Where-Object { $_.Shard -le $Of })
+$span = ($first | Measure-Object Seconds -Maximum).Maximum - ($first | Measure-Object Seconds -Minimum).Minimum
 Write-Host ("plan: {0} tests -> {1} shards, weights from {2}" -f $tests.Count, $Of, $source)
 if ($unknown.Count) { Write-Host ("  {0} test(s) with no recorded time, assumed {1}s: {2}" -f $unknown.Count, $median, ($unknown -join ', ')) }
-foreach ($b in $bins) { Write-Host ("  shard {0}: {1,2} tests, ~{2,6:N0}s" -f $b.Shard, $b.Tests.Count, $b.Seconds) }
+if ($found.Waiting.Count) { Write-Host "  not planned, needs more than two players: $($found.Waiting -join ', ')" }
+foreach ($b in $bins) {
+  $m = @($b.Tests | Where-Object { $games[$_] -gt 2 }).Count
+  Write-Host ("  shard {0}: {1,2} tests, ~{2,6:N0}s{3}" -f $b.Shard, $b.Tests.Count, $b.Seconds, $(if ($m) { ", $m with 3 or 4 games" } else { "" }))
+}
 Write-Host ("  slowest-vs-fastest spread: {0:N0}s" -f $span)
 
 if ($env:GITHUB_STEP_SUMMARY) {
@@ -73,6 +86,7 @@ if ($env:GITHUB_STEP_SUMMARY) {
           "| Shard | Tests | Estimated |", "| --- | ---: | ---: |")
   foreach ($b in $bins) { $md += "| $($b.Shard) | $($b.Tests.Count) | $([math]::Round($b.Seconds))s |" }
   if ($unknown.Count) { $md += ""; $md += "New/unweighted tests assumed ${median}s: $($unknown -join ', ')" }
+  if ($found.Waiting.Count) { $md += ""; $md += "Not planned, needs more than two players: $($found.Waiting -join ', ')" }
   $md -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY
 }
 exit 0

@@ -105,6 +105,9 @@ private:
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape ally-marker hook (peer_marks). executeIntrospect13 tries it after the own-cursor colour hooks.
 	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Commands about the players of a session (clock_rule), in TestServerSeats.cpp. executeIntrospect13 tries it after
+	/// the ally-marker hook.
+	bool executeSeats(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape cursor hook (geo_cursors). executeIntrospect13 tries it after the ally-marker hook.
 	bool executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Partner geoscape cursor drawing hook (geo_cursor_marks). executeIntrospect13 tries it after the cursor hook.
@@ -115,6 +118,8 @@ private:
 	bool executeBattleScriptValues(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Top screen hooks (top_lists, set_text_edit). executeIntrospect13 tries them after the scripted battle values hook.
 	bool executeTopScreen(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Text hooks (name_list, top_texts). executeIntrospect13 tries them after the top screen hooks.
+	bool executeTexts(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Battle event queue hook (hold_battle_events). executeIntrospect13 tries it after the scripted battle values hook.
 	bool executeBattleEvents(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Open base window hooks (window_open, window_craft). execute tries it after the base-screen hooks.
