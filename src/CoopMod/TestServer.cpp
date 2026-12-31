@@ -9074,6 +9074,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeSeats(cmd, req, resp))
+		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))

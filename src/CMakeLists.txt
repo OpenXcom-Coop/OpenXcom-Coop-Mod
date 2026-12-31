@@ -184,6 +184,7 @@ set(coopmod_src
   CoopMod/GiftSoldierMenu.cpp
   CoopMod/VoteMenu.cpp
   CoopMod/TestServer.cpp
+  CoopMod/TestServerSeats.cpp
   CoopMod/clipboard/Clipboard.cpp
 )
 
