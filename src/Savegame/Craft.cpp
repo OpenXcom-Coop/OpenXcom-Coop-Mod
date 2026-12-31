@@ -47,6 +47,7 @@
 #include "../Engine/Logger.h"
 
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/CraftSeats.h"
 
 namespace OpenXcom
 {
@@ -1584,21 +1585,12 @@ int Craft::getSpaceAvailable() const
 	{
 		return getMaxUnitsClamped() - getSpaceUsed();
 	}
-	// SEPARATE uses equal per-player quotas on that one physical craft. With the
-	// currently supported two-player campaign a 14-place Skyranger gives each
-	// player seven places; the peer's crew does not consume the local quota.
+	// SEPARATE deals the places of that one physical craft to the players in turn, the craft's
+	// owner first: two players have seven places each in a 14-place Skyranger.
 	// PvP: the X-COM player has the whole craft, so this does not apply.
 	if (connectionTCP::isSeparateEconomyStatic())
 	{
-		const int capacity = getMaxUnitsClamped();
-		// Round an odd per-player quota up, otherwise a one-seat mod craft gets
-		// a quota of zero and its initially assigned pilot can never be put back.
-		// The physical-space check still prevents both players from exceeding the
-		// craft's real capacity (for capacity 1, the first assignment occupies it).
-		const int ownerAvailable = (capacity + 1) / 2
-			- getSpaceUsedByOwner(connectionTCP::localSeat());
-		const int physicalAvailable = capacity - getSpaceUsed();
-		return std::max(0, std::min(ownerAvailable, physicalAvailable));
+		return getSpaceAvailableTo(connectionTCP::localSeat());
 	}
 
 	// coop
@@ -1617,13 +1609,28 @@ int Craft::getSpaceAvailable() const
 	}
 	
 	// check if not pvp. A campaign that is still "Separate" here is a PvP one (see above), whatever the session's mode says.
-	if (!connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true && getMaxUnitsClamped() > 2)
+	// A custom battle: the places are dealt to the players in turn, the host first. This machine's craft holds only its own player's crew.
+	if (!connectionTCP::isSeparateCampaignStatic() && connectionTCP::getCoopGamemode() != 2 && connectionTCP::getCoopGamemode() != 3 && connectionTCP::getCoopStatic() == true)
 	{
-		return (getMaxUnitsClamped() / 2) - getSpaceUsed();
+		return CraftSeats::share(getMaxUnitsClamped(), CraftSeats::sharers(), 0, connectionTCP::localSeat()) - getSpaceUsed();
 	}
 
 
 	return getMaxUnitsClamped() - getSpaceUsed();
+}
+
+/**
+ * Returns how many places of a craft that the players share are left for one player: what that player's soldiers and
+ * vehicles leave of the player's share, and never more than what is free in the craft. The others' crews do not
+ * count against the share.
+ * @param seat The player's seat.
+ * @return Space available, 0 for a player whose crew is larger than the share.
+ */
+int Craft::getSpaceAvailableTo(int seat) const
+{
+	const int capacity = getMaxUnitsClamped();
+	const int share = CraftSeats::share(capacity, CraftSeats::sharers(), CraftSeats::ownerSeat(_base), seat);
+	return std::max(0, std::min(share - getSpaceUsedByOwner(seat), capacity - getSpaceUsed()));
 }
 
 /**
@@ -2547,11 +2554,7 @@ int Craft::validateAddingVehicles(int totalSize, int ownerSeat) const
 	int available = getSpaceAvailable();
 	if (connectionTCP::isSeparateEconomyStatic() && ownerSeat >= 0)
 	{
-		const int capacity = getMaxUnitsClamped();
-		const int ownerAvailable = (capacity + 1) / 2
-			- getSpaceUsedByOwner(ownerSeat);
-		const int physicalAvailable = capacity - getSpaceUsed();
-		available = std::max(0, std::min(ownerAvailable, physicalAvailable));
+		available = getSpaceAvailableTo(ownerSeat);
 	}
 	int maximumAllowed = available / totalSize;
 

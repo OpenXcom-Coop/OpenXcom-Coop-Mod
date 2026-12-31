@@ -9150,7 +9150,7 @@ void hostProductionFx(Game* game, Base* base, const std::string& manufacture, co
 	{
 		Transfer* t = (*base->getTransfers())[i];
 		if (Soldier* s = t->getSoldier())
-			if (s->getOwnerPlayerId() == 999) s->setOwnerPlayerId(ownerSeat >= 0 ? ownerSeat : s->getId() % 2);
+			if (s->getOwnerPlayerId() == 999) s->setOwnerPlayerId(ownerSeat >= 0 ? ownerSeat : game->getSavedGame()->getSeatOfUnhiredSoldier(s->getId()));
 		transfers.append(geoYaml([&](YAML::YamlNodeWriter w) { t->save(w, base, mod); }));
 	}
 	std::set<std::string> now;
