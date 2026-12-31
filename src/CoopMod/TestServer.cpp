@@ -15234,7 +15234,7 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 	}
 	if (cmd == "lobby_row_click")
 	{
-		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (nothing).
 		TextList* rows = nullptr;
 		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
 			for (auto* s : lobby->getSurfaces())

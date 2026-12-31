@@ -1391,7 +1391,7 @@ void LobbyMenu::lstSavesMouseOut(Action*)
 }
 
 /**
- * Deletes the selected save.
+ * A click on a player's row.
  * @param action Pointer to an action.
  */
 void LobbyMenu::lstSavesPress(Action* action)
@@ -1401,23 +1401,6 @@ void LobbyMenu::lstSavesPress(Action* action)
 	if (_game->getCoopMod()->getServerOwner() == true && action->getDetails()->button.button == SDL_BUTTON_LEFT && connectionTCP::session.sessionLocked == false)
 	{
 		setPlayerTeam(_lstPlayers->getSelectedRow() - _firstValidRow, "");
-	}
-	else if (_game->getCoopMod()->getServerOwner() == true && action->getDetails()->button.button == SDL_BUTTON_RIGHT)
-	{
-
-		int sel = _lstPlayers->getSelectedRow() - _firstValidRow;
-		if (sel >= 0 && sel < (int)_connectedPlayers.size())
-		{
-
-			if (_connectedPlayers[sel].id != 1)
-			{
-
-				_game->pushState(new CoopState(12345));
-
-			}
-
-		}
-
 	}
 }
 

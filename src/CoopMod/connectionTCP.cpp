@@ -42446,16 +42446,6 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		return;
 	}
 
-	// only the host removes a player
-	if (stateString == "kick_player" && !getServerOwner())
-	{
-
-		disconnectTCP();
-
-		_game->pushState(new CoopState(123456));
-
-	}
-
 	// refused by the campaign roster gate
 	if (stateString == "lobby_join_refused")
 	{

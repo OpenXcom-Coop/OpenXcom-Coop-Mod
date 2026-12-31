@@ -107,7 +107,6 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
-	unsigned _kickedClient = 0; // the player that "Kick this player?" is about (CoopSession::clientsAttached)
 	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.

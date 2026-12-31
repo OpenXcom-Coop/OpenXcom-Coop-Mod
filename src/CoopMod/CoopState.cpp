@@ -277,17 +277,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 		connectionTCP::loadProgressBusy = false;
 	}
 
-	// Player was kicked
-	if (state == 123456)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("You have been kicked.");
-
-		_btnBack->setText(tr("OK"));
-		_btnBack->setVisible(true);
-	}
-
 	// THE single SHARED command-rejection dialog. Every command failure
 	// path reaches this through SharedEcon::showFail, on the replica (from
 	// shared_fail) and on the host (its own command failing validation). The text is
@@ -959,32 +948,6 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_game->getCoopMod()->disconnectTCP();
 
 		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
-	}
-
-	// kick player
-	if (state == 12345)
-	{
-
-		std::string message =
-			"Kick this player?";
-		_kickedClient = connectionTCP::session.clientsAttached;
-
-		_txtTitle->setSmall();
-		_txtTitle->setText(message);
-		_btnBack->setVisible(true);
-
-		_btnBack->setText(tr("STR_NO"));
-
-		_btnBack->setX(136);
-		_btnBack->setY(150);
-		_btnBack->setWidth(80);
-		_btnBack->setHeight(20);
-
-		_txtTitle->setHeight(40);
-		_txtTitle->setY(80);
-
-		_btnYes->setVisible(true);
-
 	}
 
 	// Remove manually added server
@@ -1794,22 +1757,6 @@ void CoopState::btnYesClick(Action *)
 	{
 
 		connectionTCP::canRemoveManuallyAddedServer = true;
-
-		_game->popState();
-
-	}
-
-	if (global_state == 12345)
-	{
-
-		// The player may have left while the question was open, and another one may have come.
-		if (connectionTCP::session.clientInLobby && connectionTCP::session.clientsAttached == _kickedClient)
-		{
-			Json::Value root;
-			root["state"] = "kick_player";
-
-			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-		}
 
 		_game->popState();
 
