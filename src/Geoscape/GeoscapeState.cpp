@@ -1214,8 +1214,9 @@ void GeoscapeState::init()
 			// own vanilla opening balance: (full starting funds - that player's
 			// month-zero non-personnel base charge) / player count. Every later base
 			// owned by that player shares the same player wallet.
-			const int64_t playerCount = static_cast<int64_t>(save->getCoopPlayers().size());
-			for (const std::string& playerName : save->getCoopPlayers())
+			const std::vector<std::string> players = save->economyPlayers();
+			const int64_t playerCount = static_cast<int64_t>(players.size());
+			for (const std::string& playerName : players)
 			{
 				Base* playerBase = nullptr;
 				for (Base* base : *save->getBases())
@@ -1240,28 +1241,32 @@ void GeoscapeState::init()
 
 		// Private Separate research must still start identically for players who
 		// selected the same faction. Month-zero arc scripts have only now settled
-		// the host's real starting profile. Copy that baseline once, before the
-		// authoritative world is streamed; subsequent research remains private.
+		// the real starting profile of the first base's owner: the host, or the first
+		// X-COM player to build when the host plays the aliens. Copy that baseline
+		// once, before the authoritative world is streamed; subsequent research
+		// remains private.
 		if (_game->getCoopMod()->isSeparateEconomy()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
 			SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
-			const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
+			const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 			if (!players.empty())
 			{
-				const SeparateEcon::CampaignData::PlayerState* hostProfile = separate.getPlayer(players.front());
-				if (hostProfile)
-					for (size_t i = 1; i < players.size(); ++i)
+				const std::string first = separate.getPlayer(initialBase->getOwnerPlayerName())
+					? initialBase->getOwnerPlayerName() : players.front();
+				const SeparateEcon::CampaignData::PlayerState* firstProfile = separate.getPlayer(first);
+				if (firstProfile)
+					for (const std::string& player : players)
 					{
-						SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(players[i]);
-						if (peerProfile && peerProfile->faction == hostProfile->faction)
+						SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(player);
+						if (peerProfile && player != first && peerProfile->faction == firstProfile->faction)
 						{
-							separate.replaceCompletedResearch(players[i], hostProfile->completedResearch);
+							separate.replaceCompletedResearch(player, firstProfile->completedResearch);
 							// Private research keeps the topics a discovery disables per
-							// player. The partner takes the host's disabled topics too, or
+							// player. The partner takes that player's disabled topics too, or
 							// its research menu would offer topics the shared starting
 							// research already closed.
-							peerProfile->disabledResearch = hostProfile->disabledResearch;
+							peerProfile->disabledResearch = firstProfile->disabledResearch;
 						}
 					}
 			}
@@ -4884,7 +4889,7 @@ void GeoscapeState::time1Day()
 				SharedEcon::textLiteral(Unicode::formatFunding(income)), SharedEcon::textLiteral(Unicode::formatFunding(maintenance)),
 				SharedEcon::textLiteral(Unicode::formatFunding(projection))});
 		};
-		const std::vector<std::string>& players = _game->getSavedGame()->getCoopPlayers();
+		const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 		if (_game->getCoopMod()->isSeparateEconomy() && !players.empty())
 		{
 			// Separate: each player's own wallet and maintenance, shown only to
@@ -6958,7 +6963,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		// roster at load (CampaignData::reconcilePlayerNames), so a pending
 		// faction owner keeps its profile under the roster name.
 		std::vector<std::string> profileNames;
-		for (const std::string& name : save->getCoopPlayers())
+		for (const std::string& name : save->economyPlayers())
 			if (!name.empty() && initialSeparatePlayers.count(name) != 0)
 				profileNames.push_back(name);
 		// Same rotation order as the profile map the cursor was saved against.
@@ -6988,7 +6993,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 	if (!missionOwner.empty() && save->getSeparateCampaign().haveDifferentFactions())
 	{
 		save->getSeparateCampaign().ensureFactionScores(
-			save->getCoopPlayers(), save->getResearchScores().size());
+			save->economyPlayers(), save->getResearchScores().size());
 		const size_t scoreIndex = save->getResearchScores().empty()
 			? 0 : save->getResearchScores().size() - 1;
 		currentScore += save->getSeparateCampaign().getFactionScore(
@@ -7013,7 +7018,7 @@ void GeoscapeState::determineAlienMissions(bool isNewMonth, const RuleEvent* p_e
 		{
 			const int64_t normalNet = save->getCountryFunding()
 				- SeparateEcon::playerMaintenance(_game, missionOwner);
-			currentFunds += normalNet / static_cast<int64_t>(save->getCoopPlayers().size());
+			currentFunds += normalNet / static_cast<int64_t>(save->economyPlayers().size());
 		}
 		else
 		{
