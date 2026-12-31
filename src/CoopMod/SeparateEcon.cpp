@@ -2,6 +2,7 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopNet.h"
 #include "CoopSide.h"
 #include "CraftSeats.h"
 #include "CoopState.h"
@@ -445,7 +446,7 @@ int playerMaintenance(Game* game, const std::string& playerName)
 		if (!base) continue;
 		// An ownerless (legacy) base is the host's: billed once.
 		const bool billed = base->getOwnerPlayerName().empty()
-			? !save->getCoopPlayers().empty() && playerName == save->economyPlayers().front()
+			? !save->economyPlayers().empty() && playerName == save->economyPlayers().front()
 			: base->isOwnedByPlayer(playerName);
 		if (!playerName.empty() && billed)
 		{
@@ -482,7 +483,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		{
 			const std::string rule = obj.get("rule", "").asString();
 			const int status = obj.get("status", 0).asInt();
-			const std::string player = game->getCoopMod()->getCurrentClientName();
+			const std::string player = connectionTCP::seatName(CoopNet::sender());
 			if (!player.empty() && !rule.empty() && status >= 0 && status <= 2)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);
@@ -897,6 +898,25 @@ int baseOwnerSeat(Game* game, const Base* base)
 	const std::vector<std::string>& players = game->getSavedGame()->getCoopPlayers();
 	const auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
 	return seat == players.end() ? -1 : (int)(seat - players.begin());
+}
+
+std::vector<std::string> playersWithoutBase(const SavedGame* save)
+{
+	std::vector<std::string> names;
+	if (!save) return names;
+	for (const std::string& name : save->getCoopPlayers())
+	{
+		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
+		bool owns = false;
+		for (const Base* base : *save->getBases())
+			if (base && base->isOwnedByPlayer(name))
+			{
+				owns = true;
+				break;
+			}
+		if (!owns) names.push_back(name);
+	}
+	return names;
 }
 
 bool ownsBase(Game* game, const Base* base)

@@ -325,6 +325,10 @@ en-GB:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
+  # coop: the start of a Separate campaign with three or four players. {0} = the names of those who have no base yet.
+  STR_COOP_WAITING_FOR_BASE: "Waiting for {0} to place a base..."
+  # coop: over the owners' names in the list of bases that a transfer can go to.
+  STR_COOP_PLAYER: "Player"
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
   STR_COOP_NAMES_LAST: "{0} and {1}"
   STR_COOP_NAMES_NEXT: "{0}, {1}"

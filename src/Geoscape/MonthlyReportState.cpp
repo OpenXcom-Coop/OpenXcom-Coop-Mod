@@ -777,7 +777,7 @@ void MonthlyReportState::calculateChanges()
 void MonthlyReportState::settleSeparateMonth()
 {
 	SavedGame* save = _game->getSavedGame();
-	const std::vector<std::string> players = save->economyPlayers();
+	const std::vector<std::string>& players = save->economyPlayers();
 	const int performanceBonus = _game->getMod()->getPerformanceBonus(_ratingTotal);
 	if (performanceBonus > 0 && !players.empty())
 	{

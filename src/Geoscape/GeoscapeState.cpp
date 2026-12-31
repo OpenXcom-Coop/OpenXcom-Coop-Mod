@@ -1214,9 +1214,8 @@ void GeoscapeState::init()
 			// own vanilla opening balance: (full starting funds - that player's
 			// month-zero non-personnel base charge) / player count. Every later base
 			// owned by that player shares the same player wallet.
-			const std::vector<std::string> players = save->economyPlayers();
-			const int64_t playerCount = static_cast<int64_t>(players.size());
-			for (const std::string& playerName : players)
+			const int64_t playerCount = static_cast<int64_t>(save->economyPlayers().size());
+			for (const std::string& playerName : save->economyPlayers())
 			{
 				Base* playerBase = nullptr;
 				for (Base* base : *save->getBases())
@@ -1249,7 +1248,7 @@ void GeoscapeState::init()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
 			SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
-			const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
+			const std::vector<std::string>& players = _game->getSavedGame()->economyPlayers();
 			if (!players.empty())
 			{
 				const std::string first = separate.getPlayer(initialBase->getOwnerPlayerName())
@@ -4889,7 +4888,7 @@ void GeoscapeState::time1Day()
 				SharedEcon::textLiteral(Unicode::formatFunding(income)), SharedEcon::textLiteral(Unicode::formatFunding(maintenance)),
 				SharedEcon::textLiteral(Unicode::formatFunding(projection))});
 		};
-		const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
+		const std::vector<std::string>& players = _game->getSavedGame()->economyPlayers();
 		if (_game->getCoopMod()->isSeparateEconomy() && !players.empty())
 		{
 			// Separate: each player's own wallet and maintenance, shown only to
@@ -5100,7 +5099,7 @@ void GeoscapeState::time1MonthCoop()
 		// authoritative host result after the client's local roll.
 		SavedGame* sg = _game->getSavedGame();
 		const Json::Value& wallets = _game->getCoopMod()->separateMonthlyPlayerFunds;
-		for (const std::string& playerName : sg->getCoopPlayers())
+		for (const std::string& playerName : sg->economyPlayers())
 		{
 			if (!wallets.isMember(playerName) || !wallets[playerName].isArray()) continue;
 			SeparateEcon::CampaignData::PlayerState* player = sg->getSeparateCampaign().getPlayer(playerName);

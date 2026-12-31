@@ -347,9 +347,10 @@ private:
 	static int getSeatOfUnhiredSoldier(int soldierId, int players);
 	/// Locked co-op player list (host first), set at campaign start.
 	const std::vector<std::string> &getCoopPlayers() const { return _coopPlayers; }
-	/// The players of the list who share the campaign's money, income and research among them, in its order. In a PvP
-	/// campaign with several X-COM players those are the X-COM players: an alien player has no wallet, no profile and
-	/// no share. In every other campaign it is the whole list.
+	/// coop: the players who have money, crews and research of their own in a Separate campaign, in the order of their
+	/// seats. Every loop over those players and every equal share between them uses this list. A seat is a place in
+	/// getCoopPlayers(), not in this list. In a PvP campaign with several X-COM players those are the X-COM players: an
+	/// alien player has no wallet, no profile and no share. In every other campaign it is the whole list.
 	std::vector<std::string> economyPlayers() const;
 	/// True when at least two players of the list play X-COM.
 	bool hasSeveralXcomPlayers() const;
@@ -360,10 +361,9 @@ private:
 		// SHARED and a PvP campaign with one X-COM player keep a single wallet.
 		if (!isSeparateCoopCampaign())
 			return;
-		const std::vector<std::string> owners = economyPlayers();
-		_separateCampaign.reconcilePlayerNames(owners);
-		_separateCampaign.ensurePlayers(owners);
-		_separateCampaign.ensurePlayerFunds(owners, _funds);
+		_separateCampaign.reconcilePlayerNames(economyPlayers());
+		_separateCampaign.ensurePlayers(economyPlayers());
+		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
 	}
 	void addCoopPlayer(const std::string &name)
 	{
