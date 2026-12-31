@@ -61,6 +61,8 @@ private:
 	void sharedRefresh();
 	/// Recalculate menu permissions whenever the displayed base changes.
 	void updateBaseAccessButtons();
+	/// Is this the partner's base, shown to a Separate player who has no own base left?
+	bool isPartnerBaseWithoutOwnBase() const;
 	/// Show the wallet belonging to the displayed base owner in Separate.
 	void updateFundsLabel();
 public:
