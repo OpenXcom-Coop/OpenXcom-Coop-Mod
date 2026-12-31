@@ -24,6 +24,7 @@
 #include "connectionTCP.h"
 #include "../Engine/Logger.h"
 #include "../Savegame/SavedGame.h"
+#include <SDL.h>
 #include <array>
 #include <mutex>
 #include <random>
@@ -45,6 +46,10 @@ struct Table
 
 std::mutex g_tableMutex; // the network threads read the table too
 Table g_table;
+std::array<CoopClock, COOP_MAX_SEATS> g_clocks; // game thread
+
+/// Three missed messages. A player whose game hangs must not let the clock run on.
+const unsigned CLOCK_LATE_MS = 300;
 
 const char* const STATE_NAMES[] = { "free", "joining", "lobby", "loading", "playing", "gone" };
 
@@ -338,6 +343,17 @@ bool allPlaying()
 	return open.empty();
 }
 
+CoopClock clock(int seat)
+{
+	return validSeat(seat) ? g_clocks[seat] : CoopClock();
+}
+
+std::string clockSpeed(int seat)
+{
+	const CoopClock heard = clock(seat);
+	return heard.away || SDL_GetTicks() - heard.heardAt > CLOCK_LATE_MS ? std::string() : heard.speed;
+}
+
 std::uint32_t sessionNumber()
 {
 	std::lock_guard<std::mutex> lock(g_tableMutex);
@@ -353,6 +369,68 @@ void listen(std::function<void(const CoopPlayerEvent&)> what)
 
 namespace CoopPlayersKeeper
 {
+
+void heardTime(int seat, const Json::Value& message)
+{
+	if (!validSeat(seat))
+		return;
+	CoopClock& clock = g_clocks[seat];
+	clock.speed = message.get("time_speed", "").asString();
+	clock.hold = message.get("hold", false).asBool();
+	// the last message before another screen covers the globe says so, and nothing about where the player is
+	clock.away = message.get("away", false).asBool();
+	if (!clock.away)
+	{
+		clock.screen = message.get("geo_focus", -1).asInt();
+		clock.heardAt = SDL_GetTicks();
+	}
+}
+
+void heardScreen(int seat, int screen)
+{
+	if (validSeat(seat))
+		g_clocks[seat].screen = screen;
+}
+
+void writeClocks(Json::Value& message)
+{
+	const std::vector<int> clients = CoopPlayers::clients();
+	if (clients.size() < 2)
+		return;
+	Json::Value list(Json::arrayValue);
+	for (int seat : clients)
+	{
+		const CoopClock& clock = g_clocks[seat];
+		Json::Value out;
+		out["seat"] = seat;
+		out["speed"] = clock.speed;
+		out["away"] = clock.away;
+		out["hold"] = clock.hold;
+		out["screen"] = clock.screen;
+		out["ageMs"] = SDL_GetTicks() - clock.heardAt;
+		list.append(out);
+	}
+	message["clocks"] = list;
+}
+
+void adoptClocks(const Json::Value& message)
+{
+	const Json::Value& list = message["clocks"];
+	if (!list.isArray())
+		return;
+	for (const Json::Value& in : list)
+	{
+		const int seat = in.get("seat", -1).asInt();
+		if (!validSeat(seat) || seat == 0 || seat == CoopPlayers::mySeat())
+			continue;
+		CoopClock& clock = g_clocks[seat];
+		clock.speed = in.get("speed", "").asString();
+		clock.away = in.get("away", false).asBool();
+		clock.hold = in.get("hold", false).asBool();
+		clock.screen = in.get("screen", -1).asInt();
+		clock.heardAt = SDL_GetTicks() - in.get("ageMs", 0u).asUInt();
+	}
+}
 
 void startHost(const std::string& hostName, const std::vector<std::string>& savedNames)
 {
@@ -387,6 +465,7 @@ int admit(const std::string& name)
 	next.rows[seat].pingMs = -1;
 	next.rows[seat].leftByChoice = false;
 	next.rows[seat].repairing = false;
+	g_clocks[seat] = CoopClock();
 	commit(next);
 	return seat;
 }
@@ -461,6 +540,7 @@ void end()
 			return;
 		g_table = Table();
 	}
+	g_clocks = std::array<CoopClock, COOP_MAX_SEATS>();
 	Log(LOG_INFO) << "[coop-players] the session has ended on this machine";
 	tell(CoopPlayerEvent::SessionEnded, -1);
 }

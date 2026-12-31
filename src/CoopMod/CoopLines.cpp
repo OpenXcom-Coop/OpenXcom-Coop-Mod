@@ -354,6 +354,14 @@ void sendNewest(int number, const std::string& message)
 			entry.second.newest[number] = message;
 }
 
+void sendNewestTo(int seat, int number, const std::string& message)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	for (auto& entry : g_lines)
+		if (entry.second.stage == Stage::Joined && entry.second.seat == seat)
+			entry.second.newest[number] = message;
+}
+
 int ping(int seat)
 {
 	std::lock_guard<std::mutex> lock(g_mutex);

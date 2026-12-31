@@ -57,6 +57,16 @@ struct CoopPlayer
 	bool playing() const { return state == CoopPlayerState::Playing; }
 };
 
+/// What a player last said about the globe's clock.
+struct CoopClock
+{
+	std::string speed;     // the pressed speed button, "" = none
+	bool away = false;     // another screen covers that player's globe
+	bool hold = false;     // that player has a popup open and asks for the clock to stand still
+	int screen = -1;       // the screen the player is in: a button of the globe's toolbar (0 to 5), -1 = on the globe
+	unsigned heardAt = 0;  // SDL_GetTicks() of the last word from the globe, 0 = none yet
+};
+
 /// Something happened to one player. Sent on the game thread of every machine, after the table has changed.
 struct CoopPlayerEvent
 {
@@ -109,6 +119,10 @@ std::vector<int> onSide(int side);
 bool isConnected(int seat);
 /// True when nobody is missing and nobody loads: the game may go on.
 bool allPlaying();
+/// The clock of the player at @a seat. A client knows the other clients' from the host. Not for this machine's own seat.
+CoopClock clock(int seat);
+/// The speed that counts for @a seat: "" while the player is away or has not been heard from for three messages, so the clock stands.
+std::string clockSpeed(int seat);
 /// The random number of this game session, the same on all of its machines. 0 = no session. Any thread.
 std::uint32_t sessionNumber();
 
@@ -166,6 +180,15 @@ void endRepair(int seat, bool ok);
 void left(int seat, bool byChoice);
 /// The session ends on this machine.
 void end();
+
+/// A player's own "time" message.
+void heardTime(int seat, const Json::Value& message);
+/// A player opened a screen of the globe's toolbar.
+void heardScreen(int seat, int screen);
+/// The host writes every client's clock into its own "time" message, when there is more than one client to tell.
+void writeClocks(Json::Value& message);
+/// A client takes the other clients' clocks from the host's "time" message.
+void adoptClocks(const Json::Value& message);
 
 /// A client takes its seat and the table from the host's answer. False when the answer has no seat in it.
 bool startClient(const Json::Value& answer);

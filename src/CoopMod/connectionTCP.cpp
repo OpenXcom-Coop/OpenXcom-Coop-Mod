@@ -6560,6 +6560,13 @@ uint32_t lastSeqEmitted()
 	return g_battleNextSeqMint - 1;
 }
 
+void sendBattleTo(int seat, const Json::Value& msg)
+{
+	Json::StreamWriterBuilder wb;
+	wb["indentation"] = "";
+	CoopLines::send(seat, Json::writeString(wb, msg));
+}
+
 void sendBattle(Json::Value& msg)
 {
 	// Stamps nothing: the caller already set iseq/reason/etc. via
@@ -12143,8 +12150,7 @@ static void clearDeny(int seat)
 
 static void deny(std::uint32_t iseq, const char* reason, int seat)
 {
-	Json::Value msg = CoopWire::makeDeny(iseq, reason);
-	CoopEmit::sendBattle(msg);
+	CoopEmit::sendBattleTo(seat, CoopWire::makeDeny(iseq, reason));
 	recordDeny(seat);
 }
 
@@ -15199,7 +15205,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
@@ -15258,7 +15264,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
@@ -15301,7 +15307,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
@@ -15362,7 +15368,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15426,7 +15432,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15487,7 +15493,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15544,7 +15550,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15611,7 +15617,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15671,7 +15677,7 @@ void onIntent(const Json::Value& intent)
 		// link and the TU.
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15713,7 +15719,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -15768,7 +15774,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		g_coopSkillGrant = CoopSkillGrant(); // the next skill order clears the grant
@@ -15860,7 +15866,7 @@ void onIntent(const Json::Value& intent)
 
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
-		CoopEmit::sendBattle(ack);
+		CoopEmit::sendBattleTo(seat, ack);
 		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
@@ -42201,7 +42207,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					sendPendingFactionFinale();
 					Json::Value begun;
 					begun["state"] = "campaign_begun";
-					sendTCPPacketData(begun.toStyledString());
+					CoopNet::answer(begun);
 
 					Log(LOG_INFO) << "[coop] restream adopted; released the client hold";
 				}
@@ -42708,7 +42714,10 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		std::string msg_player = obj["msg_player"].asString();
 		std::string msg_text = obj["msg_text"].asString();
 
-		if (_chatMenu)
+		// a line for the writer's own side: the host only passes it on when it is on the other one
+		const bool forOthers = getServerOwner() && CoopMessages::onlyForSide(obj)
+			&& CoopPlayers::player(CoopNet::sender()).side != CoopPlayers::player(0).side;
+		if (_chatMenu && !forOthers)
 		{
 			_chatMenu->addMessage(msg_time, msg_player, msg_text);
 		}
@@ -42749,7 +42758,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// coop: the host plays the aliens and the X-COM player's first base has not reached this world: a rejoining
 			// X-COM player places its base again, as in a new campaign. A world that waits for its first base cannot be streamed.
 			Json::Value start = buildCampaignStartPacket(_game->getSavedGame());
-			sendTCPPacketData(start.toStyledString());
+			CoopNet::answer(start);
 		}
 		else if (_game->getSavedGame() && !sendFileClient && (isSharedCampaign() || isSeparateCampaign()))
 		{
@@ -42768,7 +42777,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				// serialization refused (unplaced base etc.): let the client retry
 				Json::Value busy;
 				busy["state"] = "load_progress_busy";
-				sendTCPPacketData(busy.toStyledString());
+				CoopNet::answer(busy);
 			}
 			else
 			{
@@ -42779,8 +42788,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					_game->getSavedGame()->coopHasRealBattle(); // coop: a practice battle is no battle to resume
 				if (connectionTCP::session.resumeBattlePending)
 				{
-					connectionTCP::session.resumeBattleEligible.insert(
-						_game->getCoopMod()->getCurrentClientName());
+					connectionTCP::session.resumeBattleEligible.insert(CoopPlayers::name(CoopNet::sender()));
 				}
 			}
 		}
@@ -42802,7 +42810,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				// this save's difficulty + base building
 				Json::Value root = buildCampaignStartPacket(_game->getSavedGame());
 
-				sendTCPPacketData(root.toStyledString());
+				CoopNet::answer(root);
 
 			}
 
@@ -42815,7 +42823,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// tell it to retry.
 			Json::Value busy;
 			busy["state"] = "load_progress_busy";
-			sendTCPPacketData(busy.toStyledString());
+			CoopNet::answer(busy);
 
 		}
 
@@ -43180,6 +43188,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			lastPeerTimePacketMs = SDL_GetTicks();
 		}
 		peerGeoHold = obj.get("hold", false).asBool(); // coop: only a client's heartbeat carries it
+		CoopPlayersKeeper::heardTime(CoopNet::sender(), obj);
+		if (!getServerOwner())
+			CoopPlayersKeeper::adoptClocks(obj);
 
 	}
 
@@ -43188,7 +43199,11 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// coop: the peer navigated to a geoscape sub-screen (0..5 toolbar index). The
 		// ally marker on our geoscape moves to that toolbar button; -1 (back on the
 		// geoscape) is restored by the next "time" packet.
-		peerFocusScreen = obj["screen"].asInt();
+		// The host passes a client's message on: then it names that client's seat and says nothing about the host.
+		const int seat = obj.get("seat", CoopNet::sender()).asInt();
+		CoopPlayersKeeper::heardScreen(seat, obj["screen"].asInt());
+		if (seat == CoopNet::sender())
+			peerFocusScreen = obj["screen"].asInt();
 	}
 
 	if (stateString == "research")
@@ -43826,7 +43841,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		Json::Value root;
 		root["state"] = "COOP_READY_CLIENT_REQUEST"; 
 
-		sendTCPPacketData(root.toStyledString());
+		CoopNet::answer(root);
 
 		// coop: the X-COM player's arc articles that waited for it to hold this world
 		SharedEcon::sendHeldXcomArticles(_game);
@@ -43862,7 +43877,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					g_coopStreamTotal = obj["total"].asUInt64();
 				SharedEcon::noteWorldStreamProgress();
 
-				std::string jsonData2 = "{\"state\" : \"WAIT_MAP_SENDER\"}";
+				Json::Value received;
+				received["state"] = "WAIT_MAP_SENDER";
 				// TEST-ONLY hold_blob_ack - the ack is withheld only while armed AND the hook's scope applies (coopTestHoldBlobAckApplies: a
 				// battle-handshake blob is awaited, or the armed scope matches); unarmed it is sent at once.
 				if (coopTestHoldBlobAckArmed() && coopTestHoldBlobAckApplies(_game))
@@ -43872,7 +43888,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				}
 				else
 				{
-					sendTCPPacketData(jsonData2);
+					CoopNet::answer(received);
 				}
 
 				// If a battle-handshake blob transfer is in
@@ -44395,7 +44411,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		root["battle"] = inBattle;
 
-		sendTCPPacketData(root.toStyledString());
+		CoopNet::answer(root);
 
 	}
 
@@ -44754,7 +44770,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			}
 		}
 
-		sendTCPPacketData(markers.toStyledString());
+		CoopNet::answer(markers);
 	}
 
 	// COOP BASE CLIENT
@@ -44881,7 +44897,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		root["state"] = "SEND_FILE_HOST_SAVE_PROGRESS";
 
 		if (!coopTestHoldSaveReplyStash()) // coop (TEST-ONLY hold_save_reply; inert unless armed)
-			sendTCPPacketData(root.toStyledString());
+			CoopNet::answer(root);
 	}
 
 	if (stateString == "SEND_FILE_HOST_SAVE_PROGRESS" && !coopHoldProgressReplyWhileStreaming()) // coop: held while another world stream runs here
@@ -46316,7 +46332,14 @@ void connectionTCP::sendCoopGeoHeartbeat(const Json::Value& heartbeat)
 {
 	_geoHeartbeat = heartbeat;
 	_geoHeartbeatLive = true;
-	sendCoopSnapshot(SNAP_GEO_TIME, compactJson(heartbeat));
+	if (!getServerOwner())
+	{
+		sendCoopSnapshot(SNAP_GEO_TIME, compactJson(heartbeat));
+		return;
+	}
+	Json::Value withClocks = heartbeat;
+	CoopPlayersKeeper::writeClocks(withClocks);
+	sendCoopSnapshot(SNAP_GEO_TIME, compactJson(withClocks));
 }
 
 void connectionTCP::coopGeoHeartbeatPump()

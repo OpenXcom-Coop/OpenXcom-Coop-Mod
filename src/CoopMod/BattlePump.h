@@ -130,6 +130,8 @@ std::uint32_t lastSeqEmitted();
 /// (bt_ack/bt_deny/bt_intent/the handshake set). The caller has already set
 /// every field (iseq/seat/reason/etc.) via CoopWire's makers.
 void sendBattle(Json::Value& msg);
+/// On the host: the same to one player only, such as the answer to an order. Nothing happens when that player is not connected.
+void sendBattleTo(int seat, const Json::Value& msg);
 
 /// Stamps ev["seq"] = nextSeq() (overwriting whatever placeholder the
 /// caller passed, e.g. from CoopWire::makeEv(0, ...)) and ships it. Works

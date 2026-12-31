@@ -99,6 +99,8 @@ bool send(int seat, std::string&& message);
 bool sendToAll(std::string&& message);
 /// A state of which only the newest matters: it replaces the one with the same number that still waits, and goes out after all messages.
 void sendNewest(int number, const std::string& message);
+/// The same to one player.
+void sendNewestTo(int seat, int number, const std::string& message);
 /// Milliseconds to that player and back, -1 when not known.
 int ping(int seat);
 /// The slowest of all connections, -1 when not known.

@@ -88,6 +88,11 @@ void sendToHost(const Json::Value& message)
 	CoopLines::send(0, message.toStyledString());
 }
 
+bool answer(const Json::Value& message)
+{
+	return g_sender >= 0 && CoopLines::send(g_sender, message.toStyledString());
+}
+
 int sender()
 {
 	return g_sender;

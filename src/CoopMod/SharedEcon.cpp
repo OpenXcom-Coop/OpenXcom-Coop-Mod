@@ -5795,7 +5795,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 		fail["seq"] = pc.seq;
 		fail["for"] = pc.seat;
 		fail["reason"] = reason;
-		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(fail.toStyledString());
+		CoopNet::sendTo(pc.seat, fail);
 	}
 	else
 	{
@@ -5997,7 +5997,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
 		ok["seq"] = pc.seq;
 		ok["for"] = pc.seat;
-		game->getCoopMod()->sendTCPPacketData(ok.toStyledString());
+		CoopNet::sendTo(pc.seat, ok);
 		++g_okN;
 	}
 
