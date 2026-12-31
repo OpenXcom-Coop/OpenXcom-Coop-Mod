@@ -46,7 +46,7 @@ class RuleResearch;
 class State;
 class GeoscapeState;
 class SellState; // the SelectionBinder's screen
-class TransferItemsState; class ManageAlienContainmentState; class Text;
+class TransferItemsState; class ManageAlienContainmentState; class Text; class CoopPlayerText; class TextList; class Surface;
 class PurchaseState; // the binder on the Purchase/Hire screen
 class BattleItem;
 class EquipmentLayoutItem;
@@ -232,6 +232,8 @@ public:
 	/// Opened through init() on a SHARED screen (false for the harness test commands: an immediate pop).
 	bool opened() const { return _opened; }
 private:
+	void layout(State* screen, TextList* list, Surface* buttons, const char* cat, bool shrink, const std::function<std::string(size_t)>& rowKey);
+	void present(State* screen, TextList* list, uint64_t rowsSig);
 	static std::string keyOf(Game* game, SellState* screen);
 	static Json::Value rowsOf(SellState* screen);
 	static std::string keyOf(Game* game, TransferItemsState* screen);
@@ -248,8 +250,10 @@ private:
 	bool _opened = false, _inert = false, _acked = false, _seen = false, _carried = false, _applying = false;
 	std::map<std::string, int> _lastSent; // row -> this instance's latest own eseq
 	TransferItemsState* _xfer = nullptr; ManageAlienContainmentState* _cont = nullptr; Text* _label = nullptr;
-	std::string _labelShown; uint64_t _contSig = 0; // the names the label shows; containment's amounts as last seen
-	uint64_t _hlSig = 0; std::map<std::string, int> _hlOn; // what the highlight was drawn for; the rows lit
+	std::string _labelShown; uint64_t _contSig = 0; // the players the label names; containment's amounts as last seen
+	uint64_t _signSig = 0;                          // what the signs were last drawn for
+	CoopPlayerText* _names[4] = {};                 // by seat: the player's name on the label (the screen's)
+	CoopPlayerText* _signs[4] = {};                 // by seat: the plus sign on a row that player changed (the binder's)
 	PurchaseState* _buy = nullptr;
 };
 
@@ -305,7 +309,7 @@ bool contScreenShouldClose(Game* game, Base* base, int prisonType, bool battlesc
 bool buyScreenShouldClose(Game* game, Base* base, bool reequip); // answered
 /// A session reset drops the queued commands / applies / failures, answers and apply hold.
 void resetSessionQueues();
-Json::Value selectionSnapshot(); // the shared selection store {key: {rows, editors, eseqs, rev, viewers}} for TestServer sel_state
+Json::Value selectionSnapshot(); // the shared selection store {key: {rows, editors, edits, rev, viewers}} for TestServer sel_state
 void onPeerLeft(int seat); // host - the seat (< 0: every other seat) leaves every shared list
 /// Low-level validated command engine shared by the two one-world protocols.
 /// Public UI code must call SharedEcon or SeparateEcon, never this directly.

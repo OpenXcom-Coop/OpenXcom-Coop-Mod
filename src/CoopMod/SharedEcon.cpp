@@ -22,6 +22,7 @@
 #include "SeparateEcon.h"
 #include "CoopSharedStart.h"
 #include "CoopSide.h"
+#include "CoopPlayerText.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
 #include "../Menu/CutsceneState.h"
@@ -397,18 +398,21 @@ std::map<std::string, int> g_resultByKey; // screen key -> 1 ok / -1 failed, unt
 // ---- the shared selection store, by screen key ----------------------
 // The host's entry is the truth; a replica's is a mirror written only by the sel_* broadcasts and the confirm appliers
 // (selConsume). Main thread only. Row keys: i:<itemType>, s:<soldierId>, c:<craftId>:<craftType>, sci, eng.
+// A row has one amount for everybody, and one record per seat of who changed it: edits[row][seat] = that seat's latest
+// edit number. The records start again when a row leaves 0. editors is the last seat that touched the row (it owns the
+// hires); a list's pre-filled rows have an editor and no record.
 struct SharedSel
 {
-	std::map<std::string, int> rows, editors, eseqs;
+	std::map<std::string, int> rows, editors;
+	std::map<std::string, std::map<int, int>> edits;
 	uint32_t rev = 0;
 	std::set<int> viewers;
-	bool consumed = false;
-	uint32_t consumedRev = 0;
-	uint64_t consumedHash = 0;
+	std::deque<std::pair<uint32_t, uint64_t>> consumed; // host: the latest applied confirms, each {the list's rev, the rows' hash}
 };
+const size_t SEL_CONSUMED_KEPT = 8;
 std::map<std::string, SharedSel> g_sel;
 // This machine's bookkeeping beside the store (never on the wire), per key: per row the highest eseq of its own edits
-// seen in the list (a consume clears the list's eseqs, not this) and how many of its sel_open were answered.
+// seen in the list (a consume clears the list's edits, not this) and how many of its sel_open were answered.
 struct SelLocal { std::map<std::string, int> ownSeen; int openEchoes = 0; };
 std::map<std::string, SelLocal> g_selLocal;
 std::map<std::string, std::pair<bool, int>> g_selCarry; // carried-over key -> the old binder's {acked, open echo wanted}
@@ -5574,13 +5578,16 @@ Json::Value selStateJson(const std::string& key)
 	auto it = g_sel.find(key);
 	st["erased"] = it == g_sel.end();
 	if (it == g_sel.end()) return st;
-	const char* names[] = { "rows", "editors", "eseqs" };
-	const std::map<std::string, int>* maps[] = { &it->second.rows, &it->second.editors, &it->second.eseqs };
-	for (int i = 0; i < 3; ++i)
+	const char* names[] = { "rows", "editors" };
+	const std::map<std::string, int>* maps[] = { &it->second.rows, &it->second.editors };
+	for (int i = 0; i < 2; ++i)
 	{
 		st[names[i]] = Json::Value(Json::objectValue);
 		for (const auto& kv : *maps[i]) st[names[i]][kv.first] = kv.second;
 	}
+	st["edits"] = Json::Value(Json::objectValue);
+	for (const auto& row : it->second.edits)
+		for (const auto& e : row.second) st["edits"][row.first][std::to_string(e.first)] = e.second;
 	st["rev"] = Json::UInt(it->second.rev);
 	st["viewers"] = Json::Value(Json::arrayValue);
 	for (int seat : it->second.viewers) st["viewers"].append(seat); // std::set: sorted
@@ -5606,7 +5613,7 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 			s.viewers.erase(seat);
 			if (s.viewers.empty()) // a lone opener starts the list: at zero, or with its seed
 			{
-				s.rows.clear(); s.editors.clear(); s.eseqs.clear();
+				s.rows.clear(); s.editors.clear(); s.edits.clear();
 				for (const auto& r : selMapOf(payload.get("seed", Json::Value()), true))
 					if (const int a = selClamp(game, key, r.first, r.second)) { s.rows[r.first] = a; s.editors[r.first] = seat; }
 				++s.rev;
@@ -5618,9 +5625,10 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		else if (op == "sel_set")
 		{
 			const int a = selClamp(game, key, row, payload.get("amount", 0).asInt());
+			if (!it->second.rows.count(row)) it->second.edits.erase(row); // the row stood at 0: its records start again
 			if (a > 0) it->second.rows[row] = a; else it->second.rows.erase(row);
-			it->second.editors[row] = seat; // kept at amount 0 until the list clears: the sender always sees its echo
-			it->second.eseqs[row] = payload.get("eseq", 0).asInt();
+			it->second.editors[row] = seat; // both kept at amount 0: the sender always sees its echo
+			it->second.edits[row][seat] = payload.get("eseq", 0).asInt();
 			++it->second.rev;
 		}
 		else if (op == "sel_close")
@@ -5643,7 +5651,10 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		{
 			SharedSel& s = g_sel[key];
 			s.rows = selMapOf(st["rows"], true); s.editors = selMapOf(st["editors"], false);
-			s.eseqs = selMapOf(st["eseqs"], false); s.rev = st.get("rev", 0).asUInt(); s.viewers.clear();
+			s.rev = st.get("rev", 0).asUInt(); s.edits.clear(); s.viewers.clear();
+			const Json::Value edits = st.get("edits", Json::Value(Json::objectValue));
+			for (const auto& r : edits.isObject() ? edits.getMemberNames() : Json::Value::Members())
+				for (const auto& e : selMapOf(edits[r], false)) s.edits[r][std::atoi(e.first.c_str())] = e.second;
 			for (const auto& v : st["viewers"]) s.viewers.insert(v.asInt());
 		}
 	}
@@ -5652,9 +5663,9 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 	if (op == "sel_open" && seat == me) ++loc.openEchoes;
 	auto it = g_sel.find(key);
 	if (it != g_sel.end())
-		for (const auto& e : it->second.editors)
-			if (e.second == me && it->second.eseqs.count(e.first))
-				loc.ownSeen[e.first] = std::max(loc.ownSeen[e.first], it->second.eseqs.at(e.first));
+		for (const auto& row : it->second.edits)
+			for (const auto& e : row.second)
+				if (e.first == me) loc.ownSeen[row.first] = std::max(loc.ownSeen[row.first], e.second);
 }
 
 // A stamped confirm applied on a list - host: remember what was consumed, clear the list, rev++ and
@@ -5665,8 +5676,13 @@ void selConsume(Json::Value& payload)
 	auto it = g_sel.find(key);
 	if (it == g_sel.end() || (isHost() ? g_selConfirmKey != key : !payload.isMember("selRevAfter"))) return;
 	SharedSel& s = it->second;
-	if (isHost()) { s.consumed = true; s.consumedRev = s.rev; s.consumedHash = g_selConfirmHash; g_selConfirmKey.clear(); }
-	s.rows.clear(); s.editors.clear(); s.eseqs.clear();
+	if (isHost())
+	{
+		s.consumed.push_back({ s.rev, g_selConfirmHash });
+		if (s.consumed.size() > SEL_CONSUMED_KEPT) s.consumed.pop_front();
+		g_selConfirmKey.clear();
+	}
+	s.rows.clear(); s.editors.clear(); s.edits.clear();
 	if (isHost()) payload["selRevAfter"] = Json::UInt(++s.rev);
 	else s.rev = payload["selRevAfter"].asUInt();
 	Log(LOG_INFO) << "[SHARED] sel: " << key << " consumed (rev " << s.rev << ")";
@@ -5686,8 +5702,10 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 	auto it = !screen.empty() && key.compare(0, screen.size(), screen) == 0 ? g_sel.find(key) : g_sel.end();
 	if (it == g_sel.end()) return false;
 	const SharedSel& s = it->second;
-	if (s.consumed && cmdPayload.get("selRev", 0).asUInt() <= s.consumedRev
-		&& selHash(selMapOf(cmdPayload.get("selRows", Json::Value()), true)) == s.consumedHash) return true;
+	const uint32_t seenRev = cmdPayload.get("selRev", 0).asUInt();
+	const uint64_t seenHash = selHash(selMapOf(cmdPayload.get("selRows", Json::Value()), true));
+	for (const auto& c : s.consumed)
+		if (seenRev <= c.first && seenHash == c.second) return true;
 	const bool page3 = key.find("|d|") != std::string::npos;
 	const Json::Value caps = cmdPayload.get("selCaps", Json::Value());
 	std::map<std::string, int> rows;
@@ -6871,16 +6889,29 @@ Json::Value selectionSnapshot()
 }
 
 // the host's seat-leave chokepoint (CoopSession::onClientDrop). The seat (< 0: every
-// other seat, the transport is 1:1) leaves every list; an unviewed list is erased; nothing is broadcast (the peer is gone).
+// other seat) leaves every list; an unviewed list is erased. The amounts and who changed them stay. Other players on a
+// list hear of it with the next pump (a sel_sync), so their screens stop naming the seat.
 void onPeerLeft(int seat)
 {
 	const int me = connectionTCP::localSeat();
 	int dropped = 0;
 	for (auto it = g_sel.begin(); it != g_sel.end();)
 	{
+		int left = 0;
 		for (auto v = it->second.viewers.begin(); v != it->second.viewers.end();)
-			if (seat < 0 ? *v != me : *v == seat) { v = it->second.viewers.erase(v); ++dropped; } else ++v;
-		if (it->second.viewers.empty()) it = g_sel.erase(it); else ++it;
+			if (seat < 0 ? *v != me : *v == seat) { v = it->second.viewers.erase(v); ++left; } else ++v;
+		dropped += left;
+		if (it->second.viewers.empty()) { it = g_sel.erase(it); continue; }
+		if (left > 0 && it->second.viewers.size() > it->second.viewers.count(me))
+		{
+			PendingCmd sync;
+			std::string screen, extra; char variant = 'n';
+			selParseKey(it->first, screen, variant, sync.baseId, extra);
+			sync.cmd = "sel_sync"; sync.seq = ++g_seqCounter; sync.seat = me; sync.payload["key"] = it->first;
+			std::lock_guard<std::mutex> lk(g_mx);
+			g_cmdQ.push_back(sync);
+		}
+		++it;
 	}
 	Log(LOG_INFO) << "[SHARED] sel: seat " << seat << " left - " << dropped << " viewer(s) dropped, " << g_sel.size() << " list(s) left";
 }
@@ -6915,7 +6946,7 @@ std::string buyRowKey(const TransferRow& row)
 	return "";
 }
 
-// ---- Transfer and containment rows, label, highlight ----
+// ---- Transfer and containment rows, label, signs ----
 // A row adopts min(list amount, its maximum) unless its own last edit is not answered yet. True = changed.
 bool selAdopt(int& amount, const std::string& rk, int max, const SharedSel& m, const SelLocal& loc,
 	const std::map<std::string, int>& sent)
@@ -6925,13 +6956,6 @@ bool selAdopt(int& amount, const std::string& rk, int max, const SharedSel& m, c
 	if ((s != sent.end() && (o == loc.ownSeen.end() || o->second < s->second)) || amount == target) return false;
 	amount = target;
 	return true;
-}
-
-std::vector<std::string> selVisible(const std::vector<TransferRow>& items, const std::vector<int>& rows)
-{
-	std::vector<std::string> keys;
-	for (int i : rows) keys.push_back(selRowKey(items[i]));
-	return keys;
 }
 
 uint64_t selSig(const std::vector<int>& v)
@@ -6956,34 +6980,103 @@ Text* selLayout(Game* game, State* screen, TextList* list, Surface* buttons, con
 	return label;
 }
 
-// The label names the other seats on the list; a visible row above 0 last edited by another seat is drawn in the
-// screen's button2 colour, one that loses it goes back to the screen's updater; only on a rev / rows change.
-void selPresent(Game* game, State* screen, const SharedSel& m, Text* label, std::string& shown, TextList* list,
-	const char* cat, uint64_t rowsSig, uint64_t& drawnSig, std::map<std::string, int>& lit,
-	const std::function<std::vector<std::string>()>& visibleKeys, const std::function<void(size_t)>& redraw)
+// Cuts the longest name by one character at a time until the line fits the label.
+void selFitNames(Text* label, const std::function<std::string()>& line, std::vector<std::string>& names)
 {
-	const int me = connectionTCP::localSeat();
-	std::string names;
-	for (int seat : m.viewers)
-		if (seat != me && !connectionTCP::seatName(seat).empty()) names += (names.empty() ? "" : ", ") + connectionTCP::seatName(seat);
-	if (label && names != shown)
-		{ shown = names; label->setText(screen->tr("STR_COOP_ALSO_ON_SCREEN").arg(names)); label->setVisible(!names.empty()); }
-	const uint64_t sig = (rowsSig ^ m.rev) * 1099511628211ULL + 1;
-	if (sig == drawnSig) return;
-	drawnSig = sig;
-	const RuleInterface* ri = game->getMod()->getInterface(cat, false);
-	const Element* b2 = ri ? ri->getElementOptional("button2") : nullptr;
-	const std::vector<std::string> keys = visibleKeys();
-	std::map<std::string, int> now;
-	for (size_t v = 0; v < keys.size(); ++v)
+	for (label->setText(line()); label->getTextWidth() > label->getWidth(); label->setText(line()))
 	{
-		auto r = m.rows.find(keys[v]), e = m.editors.find(keys[v]);
-		if (b2 && r != m.rows.end() && r->second > 0 && e != m.editors.end() && e->second != me)
-			{ list->setRowColor(v, b2->color); now[keys[v]] = 1; }
-		else if (lit.count(keys[v])) redraw(v);
+		auto longest = std::max_element(names.begin(), names.end(),
+			[](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+		UString name = Unicode::convUtf8ToUtf32(*longest);
+		while (!name.empty() && name.back() == '.') name.pop_back();
+		if (name.size() < 2) break;
+		name.pop_back();
+		*longest = Unicode::convUtf32ToUtf8(name) + "..";
 	}
-	lit = now;
 }
+}
+
+// The label, one text per seat for its name on that label, one plus sign per seat for the rows. The texts are the
+// screen's, the signs are drawn by the list only and belong to the binder.
+void SelectionBinder::layout(State* screen, TextList* list, Surface* buttons, const char* cat, bool shrink,
+	const std::function<std::string(size_t)>& rowKey)
+{
+	_label = selLayout(_game, screen, list, buttons, cat, shrink);
+	Mod* mod = _game->getMod();
+	const Font* f = mod->getFont("FONT_SMALL");
+	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
+	{
+		Uint8 shades[CoopPlayerColours::SHADES];
+		if (!screen->getPlayerShades(seat, shades)) continue;
+		_names[seat] = new CoopPlayerText(_label->getWidth(), _label->getHeight(), _label->getX(), _label->getY());
+		screen->add(_names[seat], "text", cat);
+		_names[seat]->setPlayerShades(shades);
+		_names[seat]->setVisible(false);
+		_signs[seat] = new CoopPlayerText(f->getCharSize('+').w, f->getHeight());
+		_signs[seat]->setPalette(screen->getPalette());
+		_signs[seat]->initText(mod->getFont("FONT_BIG"), mod->getFont("FONT_SMALL"), _game->getLanguage());
+		_signs[seat]->setText("+");
+		_signs[seat]->setPlayerShades(shades);
+	}
+	list->setRowMarks([this, rowKey](size_t row)
+	{
+		std::vector<Surface*> signs;
+		auto it = Options::coopShowListEditors ? g_sel.find(_key) : g_sel.end();
+		const std::string rk = it == g_sel.end() ? std::string() : rowKey(row);
+		if (it == g_sel.end() || !it->second.rows.count(rk) || !it->second.edits.count(rk)) return signs; // nothing chosen on this row
+		for (const auto& e : it->second.edits.at(rk))
+			if (e.first >= 0 && e.first < CoopPlayerColours::SEATS && _signs[e.first]) signs.push_back(_signs[e.first]);
+		return signs;
+	});
+}
+
+// The label names the other players on the list, each in that player's colour. The list is drawn again when the
+// signs behind its rows can have changed: a new rev, other rows in view, the setting.
+void SelectionBinder::present(State* screen, TextList* list, uint64_t rowsSig)
+{
+	auto it = g_sel.find(_key);
+	if (it == g_sel.end()) return;
+	std::vector<int> seats;
+	std::vector<std::string> names;
+	std::string shown;
+	for (int seat : it->second.viewers)
+	{
+		const std::string name = seat == connectionTCP::localSeat() ? std::string() : connectionTCP::seatName(seat);
+		if (name.empty()) continue;
+		seats.push_back(seat); names.push_back(name);
+		shown += std::to_string(seat) + ":" + name + "\n";
+	}
+	if (shown != _labelShown)
+	{
+		_labelShown = shown;
+		auto joined = [&](size_t count)
+		{
+			std::string s;
+			for (size_t i = 0; i < count; ++i) s += (i ? ", " : "") + names[i];
+			return s;
+		};
+		auto line = [&]() { return std::string(screen->tr("STR_COOP_ALSO_ON_SCREEN").arg(joined(names.size()))); };
+		selFitNames(_label, line, names);
+		const std::string text = line();
+		const std::string head = text.substr(0, text.find(joined(names.size())));
+		const int dir = _game->getLanguage()->getTextDirection() == DIRECTION_RTL ? -1 : 1;
+		for (auto* name : _names) if (name) name->setVisible(false);
+		for (size_t i = 0; i < seats.size(); ++i)
+		{
+			CoopPlayerText* name = seats[i] >= 0 && seats[i] < CoopPlayerColours::SEATS ? _names[seats[i]] : nullptr;
+			if (!name) continue;
+			_label->setText(head + joined(i) + (i ? ", " : "")); // measures what stands before the name
+			name->setX(_label->getX() + dir * _label->getTextWidth());
+			name->setText(names[i]);
+			name->setVisible(true);
+		}
+		_label->setText(text);
+		_label->setVisible(!names.empty());
+	}
+	const uint64_t sig = ((rowsSig ^ it->second.rev) * 1099511628211ULL + (Options::coopShowListEditors ? 1 : 0)) | (1ULL << 63);
+	if (sig == _signSig) return;
+	_signSig = sig;
+	list->invalidate();
 }
 
 std::string SelectionBinder::keyOf(Game* game, SellState* screen)
@@ -7011,6 +7104,7 @@ void SelectionBinder::sendOpen(const Json::Value& seed)
 
 SelectionBinder::~SelectionBinder()
 {
+	for (auto* sign : _signs) delete sign;
 	if (!_opened || _carried || !connectionTCP::getCoopStatic() || !sharedGame(_game)) return;
 	Json::Value p; p["key"] = _key;
 	try { submitLocalCmd(_game, "sel_close", _baseIdx, p); } catch (...) {}
@@ -7022,7 +7116,8 @@ void SelectionBinder::open(Game* game, SellState* screen, bool bound)
 	_game = game;
 	if (!bound || !sharedGame(game)) { _inert = true; return; }
 	_sell = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "sellMenu", true);
+	layout(screen, screen->_lstItems, screen->_btnCancel, "sellMenu", true,
+		[screen](size_t v) { return v < screen->_rows.size() ? selRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen);
 	_baseIdx = baseIndex(game, screen->_base);
 	auto c = g_selCarry.find(_key);
@@ -7043,14 +7138,8 @@ void SelectionBinder::think(SellState* screen)
 	if (it == g_sel.end() || !it->second.viewers.count(connectionTCP::localSeat())) { sendOpen(rowsOf(screen)); return; } // dropped
 	_acked = true;
 	const SharedSel& m = it->second;
-	auto present = [&]() // the presence label and the highlight, after the rows
-	{
-		selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "sellMenu", selSig(screen->_rows), _hlSig, _hlOn,
-			[&]() { return selVisible(screen->_items, screen->_rows); },
-			[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-				_applying = false; screen->_sel = s0; });
-	};
-	if (_seen && m.rev == _seenRev) { present(); return; }
+	present(screen, screen->_lstItems, selSig(screen->_rows));
+	if (_seen && m.rev == _seenRev) return;
 	_seen = true; _seenRev = m.rev;
 	// Each row adopts min(list amount, its maximum), unless its own last edit is not answered yet; then the
 	// totals come from every row plus the list's rows this screen does not show (another seat's soldiers).
@@ -7088,7 +7177,7 @@ void SelectionBinder::think(SellState* screen)
 			if (r.first == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType())
 				total += (int64_t)c->getRules()->getSellCost() * r.second;
 	}
-	if (changed.empty() && total == screen->_total && std::fabs(space - screen->_spaceChange) < 1e-9) { present(); return; }
+	if (changed.empty() && total == screen->_total && std::fabs(space - screen->_spaceChange) < 1e-9) return;
 	screen->_total = total; screen->_spaceChange = space;
 	// Redraw through the screen's own updater: each changed visible row, else one row for the totals.
 	const size_t sel0 = screen->_sel;
@@ -7106,7 +7195,6 @@ void SelectionBinder::think(SellState* screen)
 			screen->_btnOk->setVisible(!screen->_base->storesOverfull(screen->_spaceChange));
 	}
 	_applying = false; screen->_sel = sel0;
-	present();
 }
 
 void SelectionBinder::localEdit(SellState* screen)
@@ -7174,7 +7262,8 @@ void SelectionBinder::open(Game* game, TransferItemsState* screen, bool bound)
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; }
 	_game = game; _xfer = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "transferMenu", true);
+	layout(screen, screen->_lstItems, screen->_btnCancel, "transferMenu", true,
+		[screen](size_t v) { return v < screen->_rows.size() ? selRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_baseFrom);
 	auto c = g_selCarry.find(_key);
 	if (c == g_selCarry.end()) { sendOpen(rowsOf(screen)); return; }
@@ -7187,7 +7276,8 @@ void SelectionBinder::open(Game* game, ManageAlienContainmentState* screen, bool
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; }
 	_game = game; _cont = screen; _opened = true; // rebuilds in place: never carried over
-	_label = selLayout(game, screen, screen->_lstAliens, screen->_btnCancel, "manageContainment", false);
+	layout(screen, screen->_lstAliens, screen->_btnCancel, "manageContainment", false,
+		[screen](size_t v) { return v < screen->_aliens.size() ? "i:" + screen->_aliens[v] : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_base);
 	sendOpen(rowsOf(screen));
 }
@@ -7236,10 +7326,7 @@ void SelectionBinder::think(TransferItemsState* screen)
 				{ screen->_sel = v; screen->updateItemStrings(); }
 		_applying = false; screen->_sel = sel0;
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "transferMenu", selSig(screen->_rows), _hlSig, _hlOn,
-		[&]() { return selVisible(screen->_items, screen->_rows); },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstItems, selSig(screen->_rows));
 }
 
 void SelectionBinder::think(ManageAlienContainmentState* screen)
@@ -7254,7 +7341,7 @@ void SelectionBinder::think(ManageAlienContainmentState* screen)
 	_acked = true;
 	const SharedSel& m = it->second;
 	// init() and a refresh rebuild the list in place (resetListAndTotals zeroes and repaints every row): re-apply, re-draw.
-	if (selSig(screen->_qtys) != _contSig) { _seen = false; _hlSig = 0; }
+	if (selSig(screen->_qtys) != _contSig) { _seen = false; _signSig = 0; }
 	if (!_seen || m.rev != _seenRev)
 	{
 		_seen = true; _seenRev = m.rev;
@@ -7271,11 +7358,7 @@ void SelectionBinder::think(ManageAlienContainmentState* screen)
 		_applying = false; screen->_sel = sel0;
 		_contSig = selSig(screen->_qtys);
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstAliens, "manageContainment",
-		selSig(std::vector<int>(1, (int)screen->_qtys.size())), _hlSig, _hlOn,
-		[&]() { std::vector<std::string> k; for (const auto& a : screen->_aliens) k.push_back("i:" + a); return k; },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstAliens, selSig(std::vector<int>(1, (int)screen->_qtys.size())));
 }
 
 void SelectionBinder::localEdit(TransferItemsState* screen)
@@ -7318,7 +7401,8 @@ void SelectionBinder::open(Game* game, PurchaseState* screen, bool bound)
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; } // the buy test command never runs init()
 	_game = game; _buy = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "buyMenu", true); // the Sell / Transfer list layout, by analogy
+	layout(screen, screen->_lstItems, screen->_btnCancel, "buyMenu", true, // the Sell / Transfer list layout, by analogy
+		[screen](size_t v) { return v < screen->_rows.size() ? buyRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_base);
 	auto c = g_selCarry.find(_key);
 	if (c == g_selCarry.end()) { sendOpen(rowsOf(screen)); return; } // seed = the reequip pre-fill only
@@ -7394,10 +7478,7 @@ void SelectionBinder::think(PurchaseState* screen)
 		}
 		_applying = false; screen->_sel = sel0;
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "buyMenu", selSig(screen->_rows), _hlSig, _hlOn,
-		[&]() { std::vector<std::string> k; for (int i : screen->_rows) k.push_back(buyRowKey(screen->_items[i])); return k; },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstItems, selSig(screen->_rows));
 }
 
 void SelectionBinder::localEdit(PurchaseState* screen)

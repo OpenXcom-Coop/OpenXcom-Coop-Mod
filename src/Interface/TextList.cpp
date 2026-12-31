@@ -22,6 +22,7 @@
 #include <algorithm>
 #include "../Engine/Action.h"
 #include "../Engine/Font.h"
+#include "../Engine/Language.h"
 #include "../Engine/Palette.h"
 #include "../Engine/Options.h"
 #include "ArrowButton.h"
@@ -1017,6 +1018,57 @@ void TextList::setScrolling(bool scrolling, int scrollPos)
 }
 
 /**
+ * Sets what gives the marks of a row. It is asked for each row in view whenever the list is drawn, so sorting,
+ * filtering and scrolling need no upkeep; call invalidate() when the marks themselves change.
+ * @param marks Gets the surfaces to draw for a row, left to right. The list does not own them.
+ */
+void TextList::setRowMarks(const std::function<std::vector<Surface*>(size_t)> &marks)
+{
+	_rowMarks = marks;
+	_redraw = true;
+}
+
+/**
+ * Draws a row's marks side by side after the last line of its first cell's text. When the text leaves no room for
+ * them they take the end of the cell, and the text ends before them.
+ * @param row Row number.
+ * @param y Y position of the row's first line.
+ */
+void TextList::drawMarks(size_t row, int y)
+{
+	const std::vector<Surface*> marks = _rowMarks(row);
+	if (marks.empty())
+	{
+		return;
+	}
+	const int GAP = 2;
+	const Text *cell = _texts[row].front();
+	const int line = cell->getNumLines() - 1;
+	int width = 0;
+	for (const auto* mark : marks)
+	{
+		width += mark->getWidth();
+	}
+	const int offset = std::min(cell->getTextWidth(line) + GAP, cell->getWidth() - width);
+	const bool rightToLeft = _lang->getTextDirection() == DIRECTION_RTL;
+	int x = cell->getX() + (rightToLeft ? cell->getWidth() - offset - width : offset);
+	y += line * (_font->getHeight() + _font->getSpacing());
+	SDL_Rect area;
+	area.x = (Sint16)x;
+	area.y = (Sint16)y;
+	area.w = (Uint16)width;
+	area.h = (Uint16)_font->getHeight();
+	SDL_FillRect(getSurface(), &area, 0);
+	for (auto* mark : marks)
+	{
+		mark->setX(x);
+		mark->setY(y);
+		mark->blit(getSurface());
+		x += mark->getWidth();
+	}
+}
+
+/**
  * Draws the text list and all the text contained within.
  */
 void TextList::draw()
@@ -1037,6 +1089,10 @@ void TextList::draw()
 			{
 				text->setY(y);
 				text->blit(this->getSurface());
+			}
+			if (_rowMarks && !_texts[i].empty())
+			{
+				drawMarks(i, y);
 			}
 			if (!_texts[i].empty())
 			{

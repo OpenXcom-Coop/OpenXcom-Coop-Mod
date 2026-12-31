@@ -707,6 +707,8 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 				desc = "Give the selected soldier to another player in a cooperative campaign or battle.";
 			else if (setting->id() == "coopShowPartnerCursors")
 				desc = "Show where the other players point on the geoscape and on the inventory screens.";
+			else if (setting->id() == "coopShowListEditors")
+				desc = "On lists that several players edit, show a plus sign in the color of each player who changed a row.";
 			else if (setting->id() == "keyPartnerCursors")
 				desc = "Show or hide where the other players point.";
 		}
