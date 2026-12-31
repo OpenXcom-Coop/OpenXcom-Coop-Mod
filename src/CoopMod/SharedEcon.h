@@ -289,7 +289,7 @@ int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
 /// Why this player gets no further base now, as a text's key, or empty when there is a place. A campaign holds eight
 /// bases, for whoever builds first. In Separate one place stays free for each other player who has no base; a player
 /// without a base may always take one that is free.
-std::string newBaseRefusal(const SavedGame* save, const std::string& player);
+std::string newBaseRefusal(SavedGame* save, const std::string& player);
 
 // ---- confirms wait for the host's answer ----
 // Screen keys "<screen>|<variant>|<baseIdx>|<extra>": screen sell / xfer / cont; variant n normal, f forced (the

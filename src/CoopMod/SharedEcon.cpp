@@ -6794,16 +6794,14 @@ bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
 	return true;
 }
 
-std::string newBaseRefusal(const SavedGame* save, const std::string& player)
+std::string newBaseRefusal(SavedGame* save, const std::string& player)
 {
-	const size_t limit = 8; // MiniBaseView::MAX_BASES, the places on the base strip
-	const std::vector<Base*>* bases = save ? const_cast<SavedGame*>(save)->getBases() : nullptr;
-	if (!bases) return "";
-	if (bases->size() >= limit) return "STR_MAXIMUM_NUMBER_OF_BASES_REACHED";
+	if (!save) return "";
+	if (save->getBases()->size() >= 8) return "STR_MAXIMUM_NUMBER_OF_BASES_REACHED"; // MiniBaseView::MAX_BASES
 	if (!save->isSeparateCoopCampaign()) return "";
-	auto hasBase = [bases](const std::string& name)
+	auto hasBase = [save](const std::string& name)
 	{
-		for (const Base* base : *bases)
+		for (const Base* base : *save->getBases())
 			if (base->isOwnedByPlayer(name)) return true;
 		return false;
 	};
@@ -6814,7 +6812,7 @@ std::string newBaseRefusal(const SavedGame* save, const std::string& player)
 		const std::string name = connectionTCP::seatName(seat);
 		if (!name.empty() && !hasBase(name)) ++kept;
 	}
-	return bases->size() + kept < limit ? "" : "STR_COOP_BASE_PLACE_KEPT";
+	return save->getBases()->size() + kept < 8 ? "" : "STR_COOP_BASE_PLACE_KEPT";
 }
 
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
