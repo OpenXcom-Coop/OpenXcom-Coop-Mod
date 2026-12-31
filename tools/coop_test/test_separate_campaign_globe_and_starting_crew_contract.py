@@ -29,8 +29,7 @@ def main() -> None:
     trim = separate.split("void trimInitialCraftCrews", 1)[1]
     trim = trim.split("int normalizeSoldierIds", 1)[0]
     assert "getMonthsPassed() != -1" in trim
-    assert "capacity / playerCount" in trim
-    assert "capacity % playerCount" in trim
+    assert "CraftSeats::share(craft->getMaxUnitsClamped()," in trim
     assert "soldier->setCraft(nullptr)" in trim
     assert "SeparateEcon::trimInitialCraftCrews(_game)" in tcp
 

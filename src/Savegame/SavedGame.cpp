@@ -619,7 +619,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	for (size_t i = 0; i < _bases.size(); ++i)
 		_bases[i]->finishLoading(reader["bases"][i], this);
 
-	// Split any soldier still left unowned (999) between the two seats,
+	// Split any soldier still left unowned (999) between the players,
 	// so a SHARED save - including one created before the ownership split existed - is
 	// not left with the whole roster co-owned in battle. No-op outside SHARED.
 	migrateSharedSoldierOwnership();
@@ -846,10 +846,36 @@ void SavedGame::migrateSharedSoldierOwnership()
 		{
 			if (soldier->getOwnerPlayerId() == 999)
 			{
-				soldier->setOwnerPlayerId(soldier->getId() % 2);
+				soldier->setOwnerPlayerId(getSeatOfUnhiredSoldier(soldier->getId()));
 			}
 		}
 	}
+}
+
+void SavedGame::dealSharedStartingSoldiers()
+{
+	if (_campaignType != CoopCampaignType::Shared)
+	{
+		return;
+	}
+	for (auto* base : _bases)
+		for (auto* soldier : *base->getSoldiers())
+			soldier->setOwnerPlayerId(getSeatOfUnhiredSoldier(soldier->getId()));
+}
+
+int SavedGame::getSeatOfUnhiredSoldier(int soldierId) const
+{
+	// a save from before the player list was kept, and a new game before its lobby, have no names: two players
+	return getSeatOfUnhiredSoldier(soldierId, std::max(2, static_cast<int>(_coopPlayers.size())));
+}
+
+int SavedGame::getSeatOfUnhiredSoldier(int soldierId, int players)
+{
+	if (players <= 1)
+		return 0;
+	if (players == 2)
+		return soldierId % 2;
+	return std::max(0, soldierId - 1) % players;
 }
 
 /**
@@ -1213,7 +1239,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	for (size_t i = 0; i < _bases.size(); ++i)
 		_bases[i]->finishLoading(reader["bases"][i], this);
 
-	// Split any soldier still left unowned (999) between the two seats,
+	// Split any soldier still left unowned (999) between the players,
 	// so a SHARED save - including one created before the ownership split existed - is
 	// not left with the whole roster co-owned in battle. No-op outside SHARED.
 	migrateSharedSoldierOwnership();

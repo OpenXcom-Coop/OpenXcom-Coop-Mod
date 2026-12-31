@@ -15009,7 +15009,8 @@ bool TestServer::executeAlienScreens17(const std::string& cmd, const Json::Value
  */
 bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
-	(void)req;
+	if (executeCrews(cmd, req, resp))
+		return true;
 	if (cmd != "screen_base" && cmd != "top_list")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
