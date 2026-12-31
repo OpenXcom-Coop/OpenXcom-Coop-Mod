@@ -323,6 +323,10 @@ en-GB:
   STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
   # coop: the same player, when X-COM has aborted the mission.
   STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
+  # coop: X-COM's players of a PvP battle, when the alien side has given up.
+  STR_COOP_ALIENS_HAVE_SURRENDERED: "The aliens have surrendered."
+  # coop: the alien player's ABORT in a PvP battle, in place of "Abort Mission?".
+  STR_COOP_ALIENS_SURRENDER_QUESTION: "Surrender? X-COM wins the battle and captures your living aliens."
   # coop: a NEW co-op campaign lobby refuses the pick that would put both players on the Alien team.
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.

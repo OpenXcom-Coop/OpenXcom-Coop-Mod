@@ -174,7 +174,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
 	}
-	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
+	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED || state == COOP_DLG_ALIENS_SURRENDERED)
 	{
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
@@ -391,12 +391,12 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_XCOM_RETREATED)
+	if (state == COOP_DLG_XCOM_RETREATED || state == COOP_DLG_ALIENS_SURRENDERED)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setAlign(ALIGN_CENTER);
-		_txtTitle->setText(tr("STR_COOP_XCOM_HAS_LEFT"));
+		_txtTitle->setText(tr(state == COOP_DLG_XCOM_RETREATED ? "STR_COOP_XCOM_HAS_LEFT" : "STR_COOP_ALIENS_HAVE_SURRENDERED"));
 
 		_btnBack->setText(tr("STR_OK"));
 		_btnBack->setX(110);

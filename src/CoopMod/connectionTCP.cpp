@@ -3480,6 +3480,7 @@ static Json::Value battleEndZeros()
 	r["inExitArea"] = 0;
 	r["gameOver"] = false;        // a game-ending cutscene follows, no debrief result comes (both machines)
 	r["retreat"] = false;         // X-COM left a PvP battle without a vote (both machines)
+	r["surrender"] = false;       // the alien side of a PvP battle gave up (both machines)
 	r["perSeatVerdict"] = Json::Value(Json::arrayValue);
 	Json::Value tally(Json::objectValue);
 	tally["liveAliens"] = 0;
@@ -8915,6 +8916,7 @@ static std::atomic<int> g_abortVoteState{AV_IDLE};
 static int g_abortVoteStarter = -1;       // HOST: the asker's seat
 static bool g_abortVoteClientPop = false; // CLIENT: a passed abort vote's screen the pump has not closed yet
 static bool g_xcomRetreats = false;       // HOST: the battle ends because X-COM retreats from a PvP battle
+static bool g_aliensSurrender = false;    // HOST: the battle ends because the alien side of a PvP battle gives up
 
 void resetBattleAuthority()
 {
@@ -20761,6 +20763,28 @@ bool coopSuppressReinforcements(const SavedBattleGame*)
 	return !coopBattleAuthority().hostSim;
 }
 
+// HOST: the alien side of a PvP battle gives up. The debriefing captures an alien that surrenders, so every living alien
+// that can be captured is marked, and an X-COM unit under alien control is X-COM's again. Runs after the end was sent:
+// the hash in it describes the battle that the other machines still hold.
+static void coopMarkSurrendered(SavedBattleGame* save)
+{
+	int marked = 0;
+	for (auto* bu : *save->getUnits())
+	{
+		if (bu->isOut())
+			continue;
+		if (bu->getOriginalFaction() == FACTION_PLAYER && bu->getFaction() == FACTION_HOSTILE)
+			bu->convertToFaction(FACTION_PLAYER);
+		else if (bu->getOriginalFaction() == FACTION_HOSTILE && bu->getFaction() == FACTION_HOSTILE && bu->getCapturable()
+			&& bu->getUnitRules() && (bu->getUnitRules()->getLiveAlienGeoscape() || bu->getUnitRules()->isRecoverableAsCivilian()))
+		{
+			bu->setSurrendering(true);
+			++marked;
+		}
+	}
+	Log(LOG_INFO) << "[coop-battle-end] host: the aliens surrendered, " << marked << " captured alive";
+}
+
 // coopHostBattleEnd's tail, extracted below it (shared with the aliens-crashed end). The caller supplies `h`, so a
 // battle_end held across the Handshake latch carries the hash taken at the latch.
 static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reason, bool aborted, int inExitArea,
@@ -20832,6 +20856,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 		CoopDelta::stageRecordSet("hBuckets", hBuckets);
 		coopBattleAuthority().phase = CoopBattlePhase::Ended;
 		g_coopStageHandOffPending = true;
+		if (g_aliensSurrender)
+			coopMarkSurrendered(save);
 		Log(LOG_INFO) << "[coop-battle-end] host: stage_end seq=" << seq << " fromBattleId=" << fromBattleId
 			<< " inExitArea=" << inExitArea << " - phase Ended, the next stage is offered after nextStage()";
 		return;
@@ -20856,6 +20882,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 		reason = "turnLimit";
 	else if (abort)
 		reason = "abort";
+	else if (g_aliensSurrender && inExitArea > 0)
+		reason = "surrender";
 	else if (save->getObjectiveType() == MUST_DESTROY && save->allObjectivesDestroyed())
 		reason = "objectives";
 	else if (inExitArea == 0)
@@ -20881,6 +20909,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 			video->getWinGame());
 	coopHostSendBattleEnd(coopBuildActionEndHash(save), reason, aborted, inExitArea, xcomVerdict, hostileVerdict, t,
 		gameOver);
+	if (g_aliensSurrender)
+		coopMarkSurrendered(save);
 }
 
 // ===== An all-aliens-dead start ends the
@@ -20926,6 +20956,8 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 		p["gameOver"] = true; // presence-gated - every other battle_end payload is byte-identical
 	if (g_xcomRetreats)
 		p["retreat"] = true; // presence-gated, as gameOver
+	if (g_aliensSurrender)
+		p["surrender"] = true; // presence-gated, as gameOver
 	ev["h"] = h;
 
 	Json::Value hBuckets(Json::arrayValue);
@@ -20942,6 +20974,7 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 	CoopDelta::battleEndRecordSet("hBuckets", hBuckets);
 	CoopDelta::battleEndRecordSet("gameOver", gameOver);
 	CoopDelta::battleEndRecordSet("retreat", g_xcomRetreats);
+	CoopDelta::battleEndRecordSet("surrender", g_aliensSurrender);
 
 	CoopEmit::sendEv(ev);
 	coopBattleAuthority().phase = CoopBattlePhase::Ended;
@@ -21216,7 +21249,7 @@ bool connectionTCP::coopDebriefClientFinish(DebriefingState* db)
 		_game->getSavedGame()->setBattleGame(0);
 	_game->getMod()->playMusic(db->_positiveScore ? Mod::DEBRIEF_MUSIC_GOOD : Mod::DEBRIEF_MUSIC_BAD);
 	Log(LOG_INFO) << "[coop-debrief] client: display-only debriefing shown - total=" << total << ", battle dropped";
-	coopTellXcomRetreated();
+	coopTellBattleGivenUp();
 	return true;
 }
 
@@ -21515,12 +21548,13 @@ void connectionTCP::coopSeparateBattleEndRoster(DebriefingState* db)
 // emitted 1), when any partner seat is mapped (the PvP alien side too).
 // Non-seq, never hashed, never an ev (no seq stamp, evsAfter untouched).
 // The host's battle-scoped reset is NOT here.
-void connectionTCP::coopTellXcomRetreated()
+void connectionTCP::coopTellBattleGivenUp()
 {
-	if (!getCoopStatic() || !CoopSide::thisMachinePlaysAliens(_game->getSavedGame())
-		|| !CoopDelta::battleEndRecord().get("retreat", false).asBool())
+	if (!getCoopStatic())
 		return;
-	_game->pushState(new CoopState(COOP_DLG_XCOM_RETREATED));
+	const bool aliens = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (CoopDelta::battleEndRecord().get(aliens ? "retreat" : "surrender", false).asBool())
+		_game->pushState(new CoopState(aliens ? COOP_DLG_XCOM_RETREATED : COOP_DLG_ALIENS_SURRENDERED));
 }
 
 void connectionTCP::coopDebriefHostSend(DebriefingState* db)
@@ -23047,19 +23081,20 @@ bool coopAbortVoteHolds(const char* held)
 	return true;
 }
 
-// X-COM may leave a PvP battle at any time: true when the abort @a seat asks for needs no vote, because that seat
-// plays X-COM and every other player in the battle plays the aliens. Partners on one side still vote.
-static bool coopRetreatNeedsNoVote(int seat)
+// Either side of a PvP battle may give it up on its own turn: true when the abort @a seat asks for needs no vote,
+// because every other player in the battle is an opponent. Partners on one side still vote.
+static bool coopGivingUpNeedsNoVote(int seat)
 {
 	const BattleAuthority& a = coopBattleAuthority();
-	if (a.factionOf(seat) != (int)FACTION_PLAYER)
+	const int side = a.factionOf(seat);
+	if (side == (int)FACTION_NONE)
 		return false;
 	bool opponent = false;
 	for (int other = 0; other < 4; ++other)
 	{
 		if (other == seat || !a.seatMapped(other))
 			continue;
-		if (a.factionOf(other) != (int)FACTION_HOSTILE)
+		if (a.factionOf(other) == side)
 			return false;
 		opponent = true;
 	}
@@ -23732,7 +23767,8 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		CoopDelta::battleEndRecordSet("perSeatVerdict", p.get("perSeatVerdict", Json::Value(Json::arrayValue)));
 		CoopDelta::battleEndRecordSet("tally", p.get("tally", Json::Value(Json::objectValue)));
 		CoopDelta::battleEndRecordSet("gameOver", p.get("gameOver", false).asBool()); // the consumer's branch
-		CoopDelta::battleEndRecordSet("retreat", p.get("retreat", false).asBool()); // coopTellXcomRetreated
+		CoopDelta::battleEndRecordSet("retreat", p.get("retreat", false).asBool()); // coopTellBattleGivenUp
+		CoopDelta::battleEndRecordSet("surrender", p.get("surrender", false).asBool()); // coopTellBattleGivenUp
 		CoopDelta::battleEndRecordSet("latchedMs", SDL_GetTicks());
 		CoopDelta::battleEndRecordSet("skirmish", skirmish);
 		CoopDelta::battleEndRecordSet("campaign", campaignShared);
@@ -32425,6 +32461,8 @@ static int coopWireStringToFaction(const std::string& s)
 		return (int)FACTION_HOSTILE;
 	if (s == "neutral")
 		return (int)FACTION_NEUTRAL;
+	if (s == "none")
+		return (int)FACTION_NONE;
 	return (int)FACTION_PLAYER;
 }
 
@@ -32435,6 +32473,8 @@ static std::string coopFactionToWireString(int faction)
 		return "hostile";
 	if (faction == (int)FACTION_NEUTRAL)
 		return "neutral";
+	if (faction == (int)FACTION_NONE)
+		return "none";
 	return "player";
 }
 
@@ -32461,8 +32501,6 @@ static Json::Value coopBuildRealSeatMap(const std::vector<int>& seats)
 	{
 		m[std::to_string(seat)] = coopFactionToWireString(coopBattleAuthority().factionOf(seat));
 	}
-	if (s == "none")
-		return (int)FACTION_NONE;
 	return m;
 }
 
@@ -32473,8 +32511,6 @@ struct PendingHost
 	std::uint32_t battleId = 0;
 	std::string saveBlobHex; // this machine's own saveBlob bucket (offerBattle() computes it once)
 
-	if (faction == (int)FACTION_NONE)
-		return "none";
 	// PREPARE/EMIT split. prepareBattleOffer() stashes the
 	// gamemode/seats it resolved here so emitPreparedOffer() - called later,
 	// from BriefingState::btnOkClick after startFirstTurn() - can read them
@@ -41073,7 +41109,7 @@ bool connectionTCP::requestVote(
 	}
 	else
 	{
-		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopRetreatNeedsNoVote(starter)); // no vote answers a retreat
+		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopGivingUpNeedsNoVote(starter)); // no vote answers a side that gives up
 
 		Json::Value root;
 		root["state"] = "vote_request";
@@ -41463,8 +41499,9 @@ void connectionTCP::abortVotePump(bool quiescent)
 		// A request waits for the fatal-wounds vote (its "end" drops it at 1.).
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
-		g_xcomRetreats = coopRetreatNeedsNoVote(g_abortVoteStarter);
-		if (!g_xcomRetreats)
+		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
+		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
+		if (!alone)
 		{
 			Json::Value note(Json::objectValue);
 			note["openedMs"] = Json::UInt(SDL_GetTicks());
@@ -41476,18 +41513,35 @@ void connectionTCP::abortVotePump(bool quiescent)
 			return;
 		}
 	}
-	// 5. PASSED, or X-COM's retreat: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle), at quiescence.
+	// 5. PASSED, or no vote needed. X-COM's side: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle),
+	// at quiescence. The alien side: X-COM has won, as if every alien were down.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
+	g_aliensSurrender = a.factionOf(g_abortVoteStarter) == (int)FACTION_HOSTILE;
 	Json::Value note(Json::objectValue);
 	note["appliedMs"] = Json::UInt(SDL_GetTicks());
 	note["quiescentAtApply"] = quiescent;
 	note["appliedInExit"] = t.inExit;
 	abortVoteNote(AV_IDLE, "applies", note, "Applied");
-	Log(LOG_INFO) << "[coop-abort] host: " << (g_xcomRetreats ? "X-COM's retreat" : "the passed abort vote")
-		<< " ends the battle (inExit " << t.inExit << ")";
-	save->setAborted(true);
-	bs->finishBattle(true, t.inExit);
+	Log(LOG_INFO) << "[coop-abort] host: " << (g_aliensSurrender ? "the aliens' surrender"
+		: g_xcomRetreats ? "X-COM's retreat" : "the passed abort vote") << " ends the battle (inExit " << t.inExit << ")";
+	if (g_aliensSurrender)
+	{
+		// X-COM's units on their feet, one under alien control too: it is free again with the surrender.
+		int standing = 0;
+		for (auto* bu : *save->getUnits())
+		{
+			if (!bu->isOut() && bu->getOriginalFaction() == FACTION_PLAYER && !bu->isSummonedPlayerUnit())
+				++standing;
+		}
+		bs->finishBattle(false, standing);
+	}
+	else
+	{
+		save->setAborted(true);
+		bs->finishBattle(true, t.inExit);
+	}
 	g_xcomRetreats = false;
+	g_aliensSurrender = false;
 }
 
 namespace
