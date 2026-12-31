@@ -1352,6 +1352,12 @@
     <ClCompile Include="CoopMod\CoopNet.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopLines.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopSocket.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopMessages.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -3073,6 +3079,12 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopNet.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopLines.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopSocket.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopAlienView.h">

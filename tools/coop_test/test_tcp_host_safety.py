@@ -326,7 +326,7 @@ def row_seat(host, client, record):
     ensure(client)
     jc.to_menu(client)
     skirmish_client_at_browser(client)
-    # a silent one holds the seat while a player joins
+    # a silent one is there while a player joins
     silent, t0 = Stranger(key), time.time()
     time.sleep(0.3)
     client.ok({"cmd": "coop_push_connecting"})
@@ -337,7 +337,7 @@ def row_seat(host, client, record):
         fails.append("behind a silent connection the player gets %s, not the password prompt" % [outcome, last])
         silent.close()
         return fails
-    silent.answers(1, until_closed=True)
+    silent.answers(max(1.0, t0 + SILENT_LIMIT_S - time.time()), until_closed=True)
     if not silent.closed:
         fails.append("the silent connection is still open")
     # the player types for a while, and another one wants to join: nobody is kept out, and the typing goes on

@@ -18,7 +18,7 @@ bool isConnectionUDPActive();
 bool isUdpPeerStarting();
 
 // Optional compatibility function. Normal gameplay code can keep using
-// sendTCPPacketStaticData(...), because connectionUDP reads the same g_txQ queue.
+// sendTCPPacketStaticData(...), which sends over UDP as well.
 void sendUDPPacketStaticData(std::string data);
 
 // With a link the players are connected already, and the addresses and ports are not used.
@@ -53,7 +53,6 @@ bool startDirectLanJoin(const std::string& remoteHost,
 
 void lockUdpSessionWhenBothReady();
 void stopUdpPeer();
-void clearAllReceivedUDPPackets();
 
 // Backwards-compatible names from earlier drafts.
 bool startCoopUdpPeer(const std::string& remoteHost,

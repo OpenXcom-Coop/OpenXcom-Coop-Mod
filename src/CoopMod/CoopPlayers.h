@@ -155,13 +155,12 @@ namespace CoopPlayersKeeper
 void startHost(const std::string& hostName, const std::vector<std::string>& savedNames);
 /// The host lets @a name in: its own place in the game, else the lowest free one. -1 = there is none.
 int admit(const std::string& name);
-/// Whether admit() would find a place for @a name.
-bool hasPlaceFor(const std::string& name);
+/// The seat that admit() would give to @a name, -1 = there is none.
+int placeFor(const std::string& name);
 /// The game has started (or a battle without a campaign): from now on a player who leaves keeps the place.
 void setStarted(bool started);
 /// The connected players of @a seats go to @a state. A state that is already there changes nothing.
 void setState(const std::vector<int>& seats, CoopPlayerState state);
-void setPing(int seat, int pingMs); // any thread, no event and no message
 /// The host sends @a seat a fresh copy. The player loads until endRepair(); @a ok = the copy is right now.
 void beginRepair(int seat);
 void endRepair(int seat, bool ok);

@@ -214,6 +214,8 @@
 #include "HostMenu.h"
 #include "Profile.h"
 #include "connectionTCP.h"
+#include "CoopLines.h"
+#include "CoopNet.h"
 #include "ServerList.h"
 #include "DirectConnect.h"
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
@@ -9192,7 +9194,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// bt_deny this machine received this battle, or null if none yet.
 		resp["lastDeny"] = CoopArbiter::lastDeny();
 		resp["desyncSeen"] = a.desyncFrozen.load() || coopDesyncSeenLatched(); // coop: a repaired desync stays seen
-		resp["txDrains"] = CoopEmit::txDrainEvents();
 		// How
 		// many times coopBlockLocalExecution() has refused a LOCAL execution in
 		// BattlescapeGame::primaryAction on this machine. Test introspection
@@ -15190,8 +15191,11 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 			resp["error"] = "send_peer_message needs message.state";
 			return true;
 		}
-		_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
 		resp["ok"] = true;
+		if (req.isMember("seat")) // on the host, to that player only
+			resp["ok"] = CoopNet::sendTo(req["seat"].asInt(), message);
+		else
+			_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
 		return true;
 	}
 	if (cmd == "base_set_raw")
@@ -16438,7 +16442,7 @@ std::string TestServer::execute(const std::string& line)
 			// the last measured coop ping. txDropCount > 0 means the geoscape
 			// heartbeat flood overran the send thread on this instance.
 			resp["ok"] = true;
-			resp["txDropCount"] = Json::UInt64(g_txDropCount.load());
+			resp["txDropCount"] = Json::UInt64(CoopLines::dropped());
 			std::string p = coop ? coop->getPing() : std::string();
 			resp["ping"] = p.empty() ? std::string("0") : p;
 			resp["coopStatic"] = connectionTCP::getCoopStatic();
@@ -17679,8 +17683,7 @@ std::string TestServer::execute(const std::string& line)
 				authority["peerLeftByChoice"] = a.peerLeftByChoice.load();
 				resp["authority"] = authority;
 				resp["queueDepth"] = CoopPump::queueDepth();
-				resp["txDrains"] = CoopEmit::txDrainEvents();
-				// The deferred mid-battle
+						// The deferred mid-battle
 				// coop save latch (armed by SaveGameState::think() when a
 				// save was requested while the battle was not quiescent) so
 				// a test can prove a save was requested busy and written

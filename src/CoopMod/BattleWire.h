@@ -35,7 +35,7 @@ namespace OpenXcom
   * discriminator strings are the wire format: both machines must agree on
   * them, so do not add/rename/drop fields here casually.
  *
- * Transport: existing framed reliable lane (appendFramed / g_txQ), same as
+ * Transport: existing framed reliable lane (CoopLines), same as
  * every other coop wire message - see connectionTCP.cpp. Battle kinds are
  * routed out of the legacy dispatch by isBattleKind() before the legacy
   * allowlist/hold-deque logic and the legacyBattleMessageDropped catch-all

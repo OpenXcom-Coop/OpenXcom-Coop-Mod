@@ -156,6 +156,8 @@ set(coopmod_src
   CoopMod/CoopSide.cpp
   CoopMod/CoopPlayers.cpp
   CoopMod/CoopNet.cpp
+  CoopMod/CoopLines.cpp
+  CoopMod/CoopSocket.cpp
   CoopMod/CoopMessages.cpp
   CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp

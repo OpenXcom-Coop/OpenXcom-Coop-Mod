@@ -18,6 +18,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopPlayers.h"
+#include "CoopLines.h"
 #include "CoopNet.h"
 #include "CoopSide.h"
 #include "connectionTCP.h"
@@ -111,8 +112,8 @@ Json::Value rowsToJson(const Table& table)
 		out["seat"] = seat;
 		out["name"] = row.name;
 		out["state"] = stateName(row.state);
-		if (row.pingMs >= 0)
-			out["ping"] = row.pingMs;
+		if (CoopLines::ping(seat) >= 0)
+			out["ping"] = CoopLines::ping(seat);
 		if (row.leftByChoice)
 			out["byChoice"] = true;
 		if (row.repairing)
@@ -174,7 +175,7 @@ void commit(const Table& next)
 		message["players"] = rowsToJson(next);
 		// a player who joins right now gets the table with the answer
 		for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
-			if (before.rows[seat].connected() && next.rows[seat].connected())
+			if (before.rows[seat].connected() && before.rows[seat].state != CoopPlayerState::Joining && next.rows[seat].connected())
 				CoopNet::sendTo(seat, message);
 	}
 	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
@@ -195,7 +196,7 @@ void commit(const Table& next)
 }
 
 /// The place that @a name gets in @a table, -1 = none.
-int placeFor(const Table& table, const std::string& name)
+int findPlace(const Table& table, const std::string& name)
 {
 	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
 		if (table.rows[seat].state != CoopPlayerState::Free && table.rows[seat].name == name)
@@ -237,6 +238,9 @@ CoopPlayer player(int seat)
 		row = g_table.rows[seat];
 	}
 	row.seat = seat;
+	const int ping = CoopLines::ping(seat); // a client has a connection to the host only, and the other times from there
+	if (ping >= 0)
+		row.pingMs = ping;
 	if (row.state != CoopPlayerState::Free)
 	{
 		const SavedGame* save = connectionTCP::getStaticSave();
@@ -387,7 +391,7 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 int admit(const std::string& name)
 {
 	Table next = tableCopy();
-	const int seat = placeFor(next, name);
+	const int seat = findPlace(next, name);
 	if (seat < 0)
 		return -1;
 	next.rows[seat].name = name;
@@ -399,9 +403,9 @@ int admit(const std::string& name)
 	return seat;
 }
 
-bool hasPlaceFor(const std::string& name)
+int placeFor(const std::string& name)
 {
-	return placeFor(tableCopy(), name) >= 0;
+	return findPlace(tableCopy(), name);
 }
 
 void setStarted(bool started)
@@ -420,14 +424,6 @@ void setState(const std::vector<int>& seats, CoopPlayerState state)
 		if (validSeat(seat) && next.rows[seat].connected())
 			next.rows[seat].state = state;
 	commit(next);
-}
-
-void setPing(int seat, int pingMs)
-{
-	if (!validSeat(seat))
-		return;
-	std::lock_guard<std::mutex> lock(g_tableMutex);
-	g_table.rows[seat].pingMs = pingMs;
 }
 
 void beginRepair(int seat)

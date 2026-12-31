@@ -366,6 +366,8 @@
     <ClCompile Include="CoopMod\CoopSide.cpp" />
     <ClCompile Include="CoopMod\CoopPlayers.cpp" />
     <ClCompile Include="CoopMod\CoopNet.cpp" />
+    <ClCompile Include="CoopMod\CoopLines.cpp" />
+    <ClCompile Include="CoopMod\CoopSocket.cpp" />
     <ClCompile Include="CoopMod\CoopMessages.cpp" />
     <ClCompile Include="CoopMod\CoopAlienView.cpp" />
     <ClCompile Include="CoopMod\SeparateResearchModeWarningState.cpp" />
@@ -967,6 +969,8 @@
     <ClInclude Include="CoopMod\CoopSide.h" />
     <ClInclude Include="CoopMod\CoopPlayers.h" />
     <ClInclude Include="CoopMod\CoopNet.h" />
+    <ClInclude Include="CoopMod\CoopLines.h" />
+    <ClInclude Include="CoopMod\CoopSocket.h" />
     <ClInclude Include="CoopMod\CoopAlienView.h" />
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h" />
     <ClInclude Include="CoopMod\CoopReport.h" />

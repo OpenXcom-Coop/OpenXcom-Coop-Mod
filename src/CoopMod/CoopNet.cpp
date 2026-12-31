@@ -19,7 +19,7 @@
  */
 #include "CoopNet.h"
 #include "CoopPlayers.h"
-#include "connectionTCP.h"
+#include "CoopLines.h"
 #include "../Engine/Logger.h"
 
 namespace OpenXcom
@@ -53,7 +53,7 @@ bool sendTo(int seat, const Json::Value& message)
 {
 	if (!onHost("sendTo", message) || !isClient(seat))
 		return false;
-	return enqueueTx(message.toStyledString());
+	return CoopLines::send(seat, message.toStyledString());
 }
 
 void sendToSide(int side, const Json::Value& message)
@@ -85,7 +85,7 @@ void sendToHost(const Json::Value& message)
 		Log(LOG_ERROR) << "[coop-net] sendToHost is for clients only, not sent: " << message.get("state", "").asString();
 		return;
 	}
-	enqueueTx(message.toStyledString());
+	CoopLines::send(0, message.toStyledString());
 }
 
 int sender()

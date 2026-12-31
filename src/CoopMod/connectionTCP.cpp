@@ -20,6 +20,8 @@
 
 #include "connectionTCP.h"
 #include "CoopConnectFailure.h"
+#include "CoopLines.h"
+#include "CoopSocket.h"
 #include "CoopJson.h"
 #include "CoopThread.h"
 
@@ -234,10 +236,6 @@ static bool coopBattleLive(Game* game)
 // leaves it false.
 static std::atomic<bool> g_coopHostDroppedPeerOnSend{false};
 
-// coop: set by updateCoopTask()'s rx catch on a TCP host when a handler throws (instead of the main-thread -3
-// named above); the host TCP thread then drops the partner as a bad frame does.
-static std::atomic<bool> g_coopHostDropPeerOnRxThrow{false};
-
 // COOP VARIABLES
 // is the session created?
 bool coopSession = false;
@@ -331,7 +329,6 @@ std::string tcpPlayerName = "Player";
 
 int onConnect = -1; // -1 = connect lost, 0 = client cant connect, -2 = disconnect, 1 = connected, -3 = server error, 2 = waiting for player
 
-bool clearPackets = false;
 
 // trigger the event once
 bool onceTime = false;
@@ -994,8 +991,6 @@ std::unordered_map<std::string, std::string> OpenXcom::connectionTCP::coopFilesH
 std::unordered_map<std::string, std::string> OpenXcom::connectionTCP::coopFilesClient{};
 std::mutex OpenXcom::connectionTCP::coopFilesMutex;
 
-std::string current_ping = "";
-
 // coop: true only while the CoopPump self-test below drains its deliberately
 // out-of-order queue, so CoopPump::drainApplyQueue() logs that expected gap at INFO; every real gap keeps ERROR.
 static bool g_coopPumpSelfTestGap = false;
@@ -1202,34 +1197,26 @@ connectionTCP::~connectionTCP()
 
 }
 
-SPSCQueue<1024> g_txQ{};
-RxQueue g_rxQ;
-
 // Main-thread hold queue used by updateCoopTask(). Keep it outside the
 // function so disconnect/reconnect cleanup can reset it fully between sessions.
 static std::mutex g_rxHoldMutex;
-static std::deque<std::string> g_rxHold;
+static std::deque<CoopReceived> g_rxHold;
 
 static const std::string LEAVE_ANSWER = "{\"type\":\"LEAVE_READ\"}";
 static constexpr Uint32 LEAVE_ANSWER_MS = 100;  // so long the leaving player waits for it at most
 static std::atomic<bool> g_leaveAnswered{false};
 
-static bool isLeave(const std::string& message)
+static bool queueReceived(unsigned line, std::string&& message, const Json::Value& parsed)
 {
-	Json::Value obj;
-	return message.find("\"battle_leave\"") != std::string::npos && coopReadObject(message, obj) && obj["state"] == "battle_leave";
-}
-
-bool queueReceived(std::string&& message)
-{
-	const bool leave = isLeave(message);
-	const bool queued = g_rxQ.push(std::move(message));
+	// the other player ends the connection once it knows that its last message is here
+	const bool leave = parsed["state"] == "battle_leave";
+	const bool queued = CoopLines::receive(line, std::move(message), parsed);
 	if (leave && queued)
-		sendTCPPacketStaticData(LEAVE_ANSWER);
+		CoopLines::reply(line, std::string(LEAVE_ANSWER));
 	return queued;
 }
 
-bool isLeaveAnswer(const std::string& message)
+static bool isLeaveAnswer(const std::string& message)
 {
 	if (message != LEAVE_ANSWER)
 		return false;
@@ -1239,21 +1226,15 @@ bool isLeaveAnswer(const std::string& message)
 
 void readWaitingLeave()
 {
-	bool leave = false;
-	std::string message;
-	while (g_rxQ.pop(message))
-		leave = isLeave(message) || leave;
+	bool leave = CoopLines::leaveWaits();
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
-		for (const std::string& held : g_rxHold)
-			leave = isLeave(held) || leave;
+		for (const CoopReceived& held : g_rxHold)
+			leave = held.leave || leave;
 	}
 	if (leave)
 		coopBattleAuthority().peerLeftByChoice = true;
 }
-
-// TX-queue drop counter (test harness diagnostic; see connectionTCP.h).
-std::atomic<uint64_t> g_txDropCount{0};
 
 // ===== battle seq-ordered apply queue + seq mint (BattlePump.h) =====
 // Storage lives here, next to the other coop
@@ -1264,14 +1245,6 @@ static std::deque<Json::Value> g_battleApplyQueue;
 static std::atomic<uint32_t> g_battleLastSeqApplied{0}; // 0 = none applied yet
 static uint32_t g_battleNextSeqMint = 1; // host mint counter (starts at 1 per battle)
 
-// Backpressure counter - how many battle-lane sends have hit the
-// g_txQ-overflow blocking-wait bypass (coopEmitBlockingPush() below) at least
-// once, this battle. Read as event_state's "txDrains" field. Atomic:
-// coopEmitBlockingPush() runs on whatever
-// thread calls CoopEmit::sendBattle()/sendEv() - main/pump thread for every
-// real call site today, but TestServer's introspection reads it from the same
-// thread anyway; kept atomic defensively, same reasoning as g_battleFrozen.
-std::atomic<uint32_t> g_battleTxDrainEvents{0};
 
 // Seq-gap freeze flag (BattlePump.h). Extern linkage so other code
 // (the desync report, BattleAuthority) can read
@@ -3006,7 +2979,6 @@ void reset(bool resetChainState)
 	g_battleLastSeqApplied.store(0u);
 	g_battleFrozen.store(false);
 	g_battleNextSeqMint = 1; // CoopEmit's host mint counter (reset by a new battle)
-	g_battleTxDrainEvents.store(0);
 	// Pause on leave: on the mid-Active-battle peer-leave path (the ONLY caller
 	// that ever passes false - see this function's declaration in
 	// BattlePump.h), resetCoopArbiterState() is SPARED so an in-flight host
@@ -6588,53 +6560,6 @@ uint32_t lastSeqEmitted()
 	return g_battleNextSeqMint - 1;
 }
 
-uint32_t txDrainEvents()
-{
-	return g_battleTxDrainEvents.load();
-}
-
-// On g_txQ overflow for a battle message, BLOCK (bounded wait +
-// watchdog log) instead of dropping - bypasses enqueueTx()'s drop-newest
-// behavior (defined further below). Only ever pushes the raw (unframed)
-// payload into the SAME g_txQ the socket threads already drain via their
-// own g_txQ.pop + sendAll loops, so framing/sending stays exactly where it
-// already lives (never call sendAll from the pump/emit thread).
-static void coopEmitBlockingPush(std::string payload)
-{
-	using namespace std::chrono;
-	const auto start = steady_clock::now();
-	bool warned = false;
-	bool drained = false;
-
-	while (!g_txQ.push(std::move(payload)))
-	{
-		if (!drained)
-		{
-			drained = true;
-			g_battleTxDrainEvents.fetch_add(1); // event_state's "txDrains"
-		}
-		if (onConnect < 0)
-		{
-			// Genuine transport death (connect lost / disconnect / server
-			// error) - nothing will ever drain g_txQ again. Drop and log
-			// instead of blocking the pump thread forever.
-			Log(LOG_ERROR) << "[coop-emit] battle message dropped: transport is down"
-				" (onConnect=" << onConnect << ")";
-			return;
-		}
-
-		const auto elapsedMs = duration_cast<milliseconds>(steady_clock::now() - start).count();
-		if (!warned && elapsedMs >= 250)
-		{
-			Log(LOG_WARNING) << "[coop-emit] TX queue full, battle emitter blocking"
-				" (blocking push) - waited " << elapsedMs << "ms so far";
-			warned = true;
-		}
-
-		std::this_thread::sleep_for(std::chrono::milliseconds(2));
-	}
-}
-
 void sendBattle(Json::Value& msg)
 {
 	// Stamps nothing: the caller already set iseq/reason/etc. via
@@ -6642,7 +6567,7 @@ void sendBattle(Json::Value& msg)
 	Json::StreamWriterBuilder wb;
 	wb["indentation"] = "";
 	std::string s = Json::writeString(wb, msg);
-	coopEmitBlockingPush(std::move(s));
+	enqueueTx(std::move(s));
 }
 
 // sendEv() nesting depth. Only the OUTERMOST call
@@ -6724,7 +6649,7 @@ void sendEv(Json::Value ev)
 	Json::StreamWriterBuilder wb;
 	wb["indentation"] = "";
 	std::string s = Json::writeString(wb, ev);
-	coopEmitBlockingPush(std::move(s));
+	enqueueTx(std::move(s));
 
 	// After the envelope so the seq order reads
 	// "acting side's ev, then the other side's own reveal ev".
@@ -6749,7 +6674,7 @@ void sendDisplayEv(Json::Value ev)
 	Json::StreamWriterBuilder wb;
 	wb["indentation"] = "";
 	std::string s = Json::writeString(wb, ev);
-	coopEmitBlockingPush(std::move(s));
+	enqueueTx(std::move(s));
 }
 
 } // namespace CoopEmit
@@ -9401,10 +9326,10 @@ static void coopTestConnectionEndHoldLeave()
 	for (bool waits = false; !waits && SDL_GetTicks() - start < g_coopEndHoldTimeoutMs; SDL_Delay(1))
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
-		std::string message;
-		while (g_rxQ.pop(message))
-			g_rxHold.emplace_back(std::move(message));
-		waits = std::any_of(g_rxHold.begin(), g_rxHold.end(), isLeave);
+		CoopReceived received;
+		while (CoopLines::nextReceived(received))
+			g_rxHold.emplace_back(std::move(received));
+		waits = std::any_of(g_rxHold.begin(), g_rxHold.end(), [](const CoopReceived& held) { return held.leave; });
 	}
 	coopTestConnectionEndHold("leave");
 }
@@ -31790,79 +31715,18 @@ bool noteReportDropOnce()
 
 } // namespace CoopSpeed
 
-// ===== Geoscape sync conflation slot =====
-// One overwrite slot per snapshot channel (see CoopSnapSlot). The main thread
-// (GeoscapeState::think) overwrites; the send drain reads the freshest value and
-// clears the dirty flag. Written/read under g_snapMx so a mid-read frame can't be
-// torn by a concurrent overwrite.
+// ===== Snapshots =====
 static std::mutex g_snapMx;
-static std::array<std::string, SNAP_COUNT> g_snap;
-static std::array<bool, SNAP_COUNT> g_snapDirty{}; // value-init -> all false
-// What sendCoopSnapshotOnChange() last handed to each slot, and when ("" = nothing in this session).
+// What sendCoopSnapshotOnChange() last sent, and when ("" = nothing in this session).
 static std::array<std::string, SNAP_COUNT> g_snapLast;
 static std::array<Uint32, SNAP_COUNT> g_snapLastAt{};
 
-void enqueueSnapshot(CoopSnapSlot slot, std::string&& s)
-{
-	if (slot < 0 || slot >= SNAP_COUNT)
-		return;
-	std::lock_guard<std::mutex> lk(g_snapMx);
-	g_snap[slot] = std::move(s); // discards only the stale prior snapshot (LWW-safe)
-	g_snapDirty[slot] = true;
-}
-
-bool anySnapshotDirty()
+// Every snapshot is sent again, changed or not: a player who came in has none yet.
+static void forgetSentSnapshots()
 {
 	std::lock_guard<std::mutex> lk(g_snapMx);
-	for (int i = 0; i < SNAP_COUNT; ++i)
-		if (g_snapDirty[i])
-			return true;
-	return false;
-}
-
-bool popSnapshot(std::string& out)
-{
-	std::lock_guard<std::mutex> lk(g_snapMx);
-	for (int i = 0; i < SNAP_COUNT; ++i)
-	{
-		if (g_snapDirty[i])
-		{
-			out = g_snap[i]; // raw payload; UDP sends whole messages (no framing)
-			g_snapDirty[i] = false;
-			return true;
-		}
-	}
-	return false;
-}
-
-static inline void appendFramed(std::string& out, const std::string& payload); // defined below
-
-// Append every dirty snapshot into `out` (framed) and clear its flag. Called by
-// the send drains right after the g_txQ batch, so snapshots ride the same
-// sendAll as the reliable batch (freshest value only, at link rate).
-static void drainSnapshotsInto(std::string& out)
-{
-	std::lock_guard<std::mutex> lk(g_snapMx);
-	for (int i = 0; i < SNAP_COUNT; ++i)
-	{
-		if (g_snapDirty[i])
-		{
-			appendFramed(out, g_snap[i]);
-			g_snapDirty[i] = false;
-		}
-	}
-}
-
-// Reset conflation slots on session teardown (mirrors the g_rxHold clear).
-static void clearSnapshotSlots()
-{
-	std::lock_guard<std::mutex> lk(g_snapMx);
-	for (int i = 0; i < SNAP_COUNT; ++i)
-	{
-		g_snap[i].clear();
-		g_snapDirty[i] = false;
-		g_snapLast[i].clear();
-	}
+	for (std::string& last : g_snapLast)
+		last.clear();
 }
 
 // ===== Time helper =====
@@ -31882,25 +31746,9 @@ static inline std::string compactJson(const Json::Value& v)
 	return Json::writeString(wb, v);
 }
 
-// Optional sugar: serialize JSON and enqueue via sendTCPPacketStaticData (no direct socket send).
-static inline void sendJSONNoLock(const Json::Value& v)
-{
-	sendTCPPacketStaticData(compactJson(v));
-}
-
 bool enqueueTx(std::string&& s)
 {
-	if (s.empty())
-		return false;
-
-	if (!g_txQ.push(std::move(s)))
-	{
-		DebugLog("TX queue full, dropping packet\n");
-		++g_txDropCount;
-		return false;
-	}
-
-	return true;
+	return CoopLines::sendToAll(std::move(s));
 }
 
 void clearNetworkTransportQueues()
@@ -31908,23 +31756,14 @@ void clearNetworkTransportQueues()
 	// Reset all shared packet queues so a new session starts like a fresh game launch.
 	// This clears stale packets left by the previous TCP/UDP session, including
 	// packets held by updateCoopTask() while the game was not ready to consume them.
-	clearPackets = false;
-
-	std::string drop;
-	while (g_txQ.pop(drop))
-	{
-	}
-
-	while (g_rxQ.pop(drop))
-	{
-	}
+	CoopLines::clearQueues();
 
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 		g_rxHold.clear();
 	}
 
-	clearSnapshotSlots();
+	forgetSentSnapshots();
 }
 
 void clearNetworkSessionQueues(bool resetAuthority)
@@ -36675,56 +36514,9 @@ void verify(const Json::Value& evOrEnd)
 
 } // namespace CoopHashCheck
 
-// HOST: emit PING once per second (independent from client)
-static uint64_t h_nextPingAt = 0;
-static uint64_t h_rttAvgMs = 0;
-static constexpr double kHostRttEWMA = 0.2;
-
-static inline void hostMaybeSendPing()
-{
-	uint64_t t = now_ms();
-	if (t >= h_nextPingAt)
-	{
-		h_nextPingAt = t + 1000;
-		Json::Value ping;
-		ping["type"] = "PING";
-		ping["ts"] = Json::UInt64(t);
-		sendJSONNoLock(ping);
-	}
-}
-
-// HOST: when receiving PONG, compute RTT and log it
-static inline bool maybeHandlePongOnHost(const Json::Value& obj)
-{
-	if (obj.isMember("type") && obj["type"].asString() == "PONG")
-	{
-		uint64_t sent = obj["ts"].asUInt64();
-		uint64_t rtt = now_ms() - sent;
-
-		OpenXcom::current_ping = std::to_string((unsigned long long)rtt);
-
-		return true; // handled
-	}
-	return false;
-}
-
 void sendTCPPacketStaticData(std::string data)
 {
 	enqueueTx(std::move(data));
-}
-
-// CLIENT: if incoming JSON is PING, reply with PONG (mirror host behavior)
-static inline bool maybeHandlePingOnClient(const Json::Value& obj)
-{
-	if (obj.isMember("type") && obj["type"].asString() == "PING")
-	{
-		Json::Value pong;
-		pong["type"] = "PONG";
-		pong["ts"] = obj["ts"];
-		sendJSONNoLock(pong);
-		return true; // handled internally
-	}
-	return false;
 }
 
 // Log helper
@@ -38184,13 +37976,6 @@ void connectionTCP::removeSoldierFromLocalBases(Soldier* soldier)
 
 }
 
-void connectionTCP::clearAllReceivedTCPPackets()
-{
-
-	clearPackets = true;
-
-}
-
 namespace
 {
 // Clears a worker thread's running flag when its thread function returns. The
@@ -38935,10 +38720,10 @@ void connectionTCP::updateCoopTask()
 	// The hold queue is global so disconnect/reconnect cleanup can clear it completely.
 	{
 		std::lock_guard<std::mutex> lock(g_rxHoldMutex);
-		std::string msg;
-		while (!OpenXcom::isUdpPeerStarting() && g_rxQ.pop(msg))
+		CoopReceived received;
+		while (!OpenXcom::isUdpPeerStarting() && CoopLines::nextReceived(received))
 		{
-			g_rxHold.emplace_back(std::move(msg));
+			g_rxHold.emplace_back(std::move(received));
 		}
 	}
 
@@ -38958,14 +38743,15 @@ void connectionTCP::updateCoopTask()
 
 		for (size_t i = 0; i < passCount; ++i)
 		{
-			std::string jsonStr;
+			CoopReceived received;
 			{
 				std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 				if (g_rxHold.empty())
 					break;
-				jsonStr = std::move(g_rxHold.front());
+				received = std::move(g_rxHold.front());
 				g_rxHold.pop_front();
 			}
+			std::string& jsonStr = received.text;
 
 			try
 			{
@@ -38986,7 +38772,6 @@ void connectionTCP::updateCoopTask()
 				}
 
 				const std::string stateString = obj.get("state", "defaultState").asString();
-				const int fromId = obj.get("from", -1).asInt();
 
 				// debug mode
 				if (Options::logPacketMessages == true && Options::logInfoToFile == true)
@@ -39020,7 +38805,7 @@ void connectionTCP::updateCoopTask()
 				if (consumeNow)
 				{
 					coopTestThrowNextRxCheck(_game, stateString, obj, jsonStr); // coop: TEST-ONLY throw_next_rx (inert unless armed)
-					onTCPMessage(stateString, obj);
+					onTCPMessage(stateString, obj, received.seat, received.line);
 					++consumedThisPass;
 				}
 				else
@@ -39028,7 +38813,7 @@ void connectionTCP::updateCoopTask()
 					// Rotate to the back so we can try the next message.
 					{
 						std::lock_guard<std::mutex> lock(g_rxHoldMutex);
-						g_rxHold.emplace_back(std::move(jsonStr));
+						g_rxHold.emplace_back(std::move(received));
 					}
 				}
 			}
@@ -39052,7 +38837,7 @@ void connectionTCP::updateCoopTask()
 				if (getServerOwner() == true && OpenXcom::isConnectionUDPActive())
 					onConnect = -2;
 				else if (getServerOwner() == true)
-					g_coopHostDropPeerOnRxThrow.store(true);
+					CoopLines::drop(received.line);
 				else
 					onConnect = -3;
 				break;
@@ -39941,22 +39726,6 @@ static constexpr uint32_t kMaxGreetingLen = 64u * 1024u; // a connection that ha
 
 // ===== TCP helpers =====
 
-// Send all bytes reliably (loop until all data is written).
-// Uses SDLNet_TCP_Send under the hood.
-static inline bool sendAll(TCPsocket s, const char* data, int len)
-{
-	int sent = 0;
-	while (sent < len)
-	{
-		int n = SDLNet_TCP_Send(s, data + sent, len - sent);
-		if (n <= 0)
-			return false;
-		sent += n;
-	}
-	return true;
-}
-
-// Build BE32 length-prefixed frame into a single contiguous buffer.
 static inline void appendFramed(std::string& out, const std::string& payload)
 {
 	uint32_t len = (uint32_t)payload.size();
@@ -39967,53 +39736,28 @@ static inline void appendFramed(std::string& out, const std::string& payload)
 	std::memcpy(out.data() + old + 4, payload.data(), payload.size());
 }
 
-// ===== RTT measurement via PING/PONG =====
+// ===== What the two network threads say to each other =====
 
-// Client: emit PING once per second
-static uint64_t g_nextPingAt = 0;
-static uint64_t g_rttAvgMs = 0;
-static constexpr double kRttEWMA = 0.2;
-
-static inline void clientMaybeSendPing()
+static std::string pingText(const char* type, uint64_t ts)
 {
-	uint64_t t = now_ms();
-	if (t >= g_nextPingAt)
-	{
-		g_nextPingAt = t + 1000;
-		Json::Value ping;
-		ping["type"] = "PING";
-		ping["ts"] = Json::UInt64(t);
-		sendJSONNoLock(ping); // goes through TX queue
-	}
+	Json::Value message;
+	message["type"] = type;
+	message["ts"] = Json::UInt64(ts);
+	return compactJson(message);
 }
 
-// Host: if incoming JSON is PING, enqueue PONG via the same TX queue; do not forward to game.
-static inline bool maybeHandlePingOnHost(const Json::Value& obj)
+// The messages between the network threads. Every machine asks for an answer once per second, so a connection over which nothing comes has ended.
+// False for a message that is for the game.
+static bool handleLineMessage(unsigned line, const std::string& text, const Json::Value& obj)
 {
-	if (obj.isMember("type") && obj["type"].asString() == "PING")
-	{
-		Json::Value pong;
-		pong["type"] = "PONG";
-		pong["ts"] = obj["ts"];
-		sendJSONNoLock(pong); // host -> single client via TX queue
-		return true;          // handled internally
-	}
-	return false;
-}
-
-// Client: if incoming JSON is PONG, compute RTT and log, do not forward to game.
-static inline bool maybeHandlePongOnClient(const Json::Value& obj)
-{
-	if (obj.isMember("type") && obj["type"].asString() == "PONG")
-	{
-		uint64_t sent = obj["ts"].asUInt64();
-		uint64_t rtt = now_ms() - sent;
-
-		current_ping = std::to_string((unsigned long long)rtt);
-
-		return true; // handled internally
-	}
-	return false;
+	const Json::Value& type = obj["type"];
+	if (type == "PING")
+		CoopLines::reply(line, pingText("PONG", obj["ts"].asUInt64()));
+	else if (type == "PONG")
+		CoopLines::setPing(line, (unsigned)(now_ms() - obj["ts"].asUInt64()));
+	else
+		return isLeaveAnswer(text);
+	return true;
 }
 
 // Reads one message on a network thread. False for text that no game sends: the connection it came over is dropped. Every message is an
@@ -40030,177 +39774,19 @@ static bool readMessage(const std::string& text, Json::Value& obj)
 			return true;
 		why = "a field has the wrong type";
 	}
-	Log(LOG_WARNING) << "[coop-net] a message that no game sends, the connection is dropped: " << why;
+	Log(LOG_WARNING) << "[coop-net] a message that no game sends: " << why;
 	return false;
 }
 
-namespace
+bool takeLineMessage(unsigned line, std::string&& text)
 {
-
-/**
- * The second player's seat at a TCP host. Anybody can connect, so a new connection gets the seat only when the game thread has accepted its
- * greeting (INIT_SERVER: a free name, a player of this campaign, the password). Until then the host's network thread gives the game nothing
- * but that greeting and sends nothing but the refusal, and the end of the connection is no player who left. A greeting carries the number of
- * its connection: one that waited while its connection ended is not answered to the next one.
- */
-class HostSeat
-{
-private:
-	enum Stage { FREE, SILENT, GREETED, REFUSED, JOINED };
-	static constexpr uint64_t PATIENCE_MS = 5000;
-	std::mutex _mutex;
-	Stage _stage = FREE;
-	unsigned _connection = 0;
-	uint64_t _since = 0; // the start of SILENT or REFUSED
-	std::string _refusal;
-
-	bool waits(const Json::Value& greeting) const
-	{
-		return _stage == GREETED && greeting["connection"].asUInt() == _connection;
-	}
-
-public:
-	// ---- network thread
-	void open()
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		_stage = SILENT;
-		++_connection;
-		_since = now_ms();
-		_refusal.clear();
-	}
-	/// Returns true if the connection that ended was the second player's. The game is told by status, but not a host that has
-	/// left the session meanwhile.
-	bool close(int status)
-	{
-		coopTestConnectionEndHoldThread(); // TEST-ONLY, inert unless armed
-		std::lock_guard<std::mutex> lock(_mutex);
-		const bool joined = _stage == JOINED;
-		_stage = FREE;
-		if (joined && onConnect != -1)
-		{
-			if (status == -3)
-				g_coopHostDroppedPeerOnSend.store(true); // coop
-			onConnect = status;
-		}
-		return joined;
-	}
-	bool joined()
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		return _stage == JOINED;
-	}
-	/// Takes the first greeting of the connection and marks it. False for every other message.
-	bool greeted(Json::Value& msg)
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		if (_stage != SILENT || msg["state"] != "INIT_SERVER")
-			return false;
-		_stage = GREETED;
-		msg["connection"] = _connection;
-		return true;
-	}
-	std::string takeRefusal()
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		std::string refusal;
-		refusal.swap(_refusal);
-		return refusal;
-	}
-	/// Has the connection had its time? One that was refused, such as a player who types the password, stays until somebody else waits.
-	bool overdue(bool nextWaits)
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		return (_stage == SILENT || (_stage == REFUSED && nextWaits)) && now_ms() - _since > PATIENCE_MS;
-	}
-
-	// ---- game thread
-	/// This player has ended the session.
-	void leave()
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		onConnect = -1;
-	}
-	/// Is the connection that sent this greeting still there, without an answer?
-	bool waitsForAnswer(const Json::Value& greeting)
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		return waits(greeting);
-	}
-	void refuse(const Json::Value& greeting, std::string refusal)
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		if (!waits(greeting))
-			return;
-		_stage = REFUSED;
-		_since = now_ms();
-		_refusal = std::move(refusal);
-	}
-	/// Gives the seat to the connection that sent this greeting. False if it has ended meanwhile.
-	bool admit(const Json::Value& greeting)
-	{
-		std::lock_guard<std::mutex> lock(_mutex);
-		if (!waits(greeting))
-			return false;
-		_stage = JOINED;
-		return true;
-	}
-};
-
-HostSeat g_hostSeat;
-
-// Before a new player gets the seat: what still waits to be sent was meant for nobody or for the player before. The events of a paused battle
-// stay. They are numbered from the leave on, and the player who comes back needs each of them.
-void dropWaitingMessages()
-{
-	std::vector<std::string> events;
-	std::string message;
-	while (g_txQ.pop(message))
-	{
-		Json::Value obj;
-		if (coopReadObject(message, obj) && CoopWire::isBattleKind(obj["state"].asString()))
-			events.push_back(std::move(message));
-	}
-	for (std::string& event : events)
-		g_txQ.push(std::move(event));
-	clearSnapshotSlots();
-}
-
-}
-
-// Clears all received packets (client/host):
-// - recvBuffer: partially received framed bytes
-// - g_rxQ: already-parsed JSON messages waiting for the game thread
-// - socket: any bytes already waiting in the TCP socket are read and dropped (non-blocking)
-static inline void clearAllReceivedPackets(TCPsocket sock,
-											SDLNet_SocketSet socketSet,
-											std::vector<char>& recvBuffer)
-{
-	// Drop partially received framed bytes
-	recvBuffer.clear();
-
-	// Drop already parsed messages waiting for the game thread
-	std::string drop;
-	while (g_rxQ.pop(drop))
-	{
-		// intentionally empty
-	}
-
-	// Drop bytes already waiting in the TCP socket (non-blocking)
-	if (sock && socketSet)
-	{
-		for (;;)
-		{
-			int ready = SDLNet_CheckSockets(socketSet, 0);
-			if (ready <= 0 || !SDLNet_SocketReady(sock))
-				break;
-
-			char buf[16 * 1024];
-			int bytes = SDLNet_TCP_Recv(sock, buf, sizeof(buf));
-			if (bytes <= 0)
-				break; // disconnected or error (caller handles disconnect)
-		}
-	}
+	Json::Value obj;
+	const bool readable = readMessage(text, obj);
+	if (!readable)
+		obj = Json::Value(Json::objectValue);
+	if (!readable || !handleLineMessage(line, text, obj))
+		queueReceived(line, std::move(text), obj);
+	return readable;
 }
 
 namespace
@@ -40209,38 +39795,25 @@ namespace
 /// A connection to a host, or why there is none.
 struct TcpConnection
 {
-	TCPsocket sock = nullptr; // open: SDL_net stays started for it
-	int status = 0;           // failed: what onConnect becomes
+	CoopSocket sock;
 	std::string failure, log;
 };
 
 TcpConnection openTcpConnection(const std::string& address, int port)
 {
 	TcpConnection result;
-	if (SDLNet_Init() == -1)
-	{
-		result.failure = std::string("The network could not be started: ") + SDLNet_GetError() + ".";
-		result.status = -3;
-		return result;
-	}
-	IPaddress ip;
-	if (SDLNet_ResolveHost(&ip, address.c_str(), port) == -1)
+	uint32_t ip = 0;
+	if (!coopResolveHost(address, ip))
 	{
 		result.failure = "The address \"" + address + "\" could not be found. Check the IP address.";
-		SDLNet_Quit();
 		return result;
 	}
 	coopTestHoldJoinConnectWait();
-	result.sock = SDLNet_TCP_Open(&ip);
-	if (!result.sock)
+	if (const int osError = result.sock.connectTo(ip, (uint16_t)port, 20000))
 	{
-		const std::string sdlError = SDLNet_GetError();
-		SDLNet_Quit();
-		// SDL_net resets the OS error of its failed connect, so a short connect of our own says why
 		const std::string where = address + ":" + std::to_string(port);
-		const int osError = coopConnectProbeError(ip.host, port, 3000);
 		result.failure = coopConnectFailureText(where, osError);
-		result.log = "to=" + where + " sdl='" + sdlError + "' probe=" + std::to_string(osError);
+		result.log = "to=" + where + " error=" + std::to_string(osError);
 	}
 	return result;
 }
@@ -40258,22 +39831,19 @@ TcpConnection connectToHost(const std::string& address, int port, const std::fun
 	const auto call = std::make_shared<Call>();
 	coopStartDetached([call, address, port]()
 	{
-		const TcpConnection result = openTcpConnection(address, port);
+		TcpConnection result = openTcpConnection(address, port);
 		std::lock_guard<std::mutex> lock(call->mutex);
-		call->result = result;
+		if (call->left)
+			return;
+		call->result = std::move(result);
 		call->done = true;
-		if (call->left && result.sock)
-		{
-			SDLNet_TCP_Close(result.sock);
-			SDLNet_Quit();
-		}
 	});
 	for (;;)
 	{
 		{
 			std::lock_guard<std::mutex> lock(call->mutex);
 			if (call->done)
-				return call->result;
+				return std::move(call->result);
 			if (over())
 			{
 				call->left = true;
@@ -40282,6 +39852,134 @@ TcpConnection connectToHost(const std::string& address, int port, const std::fun
 		}
 		SDL_Delay(1);
 	}
+}
+
+void coopTestConnectionEndHoldRead(CoopSocket& sock)
+{
+	const Uint32 ms = g_coopEndHoldReadMs;
+	if (!ms || !sock.wait(0))
+		return;
+	g_coopEndHoldDone = true;
+	SDL_Delay(ms);
+	std::string out;
+	appendFramed(out, pingText("PONG", now_ms()));
+	sock.send(out.data(), out.size());
+}
+
+/// Carries one TCP connection on its own thread, until it ends by itself (returns why) or until @a over returns true (returns 0).
+int runTcpLine(unsigned line, bool host, CoopSocket& sock, const std::function<bool()>& over)
+{
+	constexpr size_t BATCH = 64 * 1024;
+	std::vector<char> buf(BATCH), in;
+	std::string out, message;
+	size_t sent = 0; // of out
+	uint64_t heardAt = now_ms(), movedAt = heardAt, nextPingAt = 0;
+	while (!over())
+	{
+		if (CoopLines::mustEnd(line))
+			return CoopLines::END_DROPPED;
+		bool idle = true;
+
+		// ---- Send as much as the other side takes
+		if (sent == out.size())
+		{
+			out.clear();
+			sent = 0;
+			movedAt = now_ms();
+			while (out.size() < BATCH && CoopLines::next(line, message))
+				appendFramed(out, message);
+		}
+		if (sent < out.size())
+		{
+			const int n = host && coopTestForceSendFailureTake() ? -1 : sock.send(out.data() + sent, out.size() - sent);
+			if (n < 0)
+			{
+				DebugLog("Connection ended: send\n");
+				return host ? CoopLines::END_DROPPED : CoopLines::END_LOST;
+			}
+			if (n > 0)
+			{
+				sent += n;
+				movedAt = now_ms();
+				idle = false;
+			}
+			else if (now_ms() - movedAt > CoopLines::SILENCE_MS)
+			{
+				Log(LOG_WARNING) << "[coop-net] the other side of connection " << line << " reads nothing, the connection counts as lost";
+				return CoopLines::END_LOST;
+			}
+		}
+
+		// ---- Read what is there
+		if (host)
+			coopTestConnectionEndHoldRead(sock); // TEST-ONLY, inert unless armed
+		const int bytes = sock.receive(buf.data(), buf.size());
+		if (bytes < 0)
+		{
+			DebugLog("Connection ended: receive\n");
+			return CoopLines::END_LOST;
+		}
+		if (bytes > 0)
+		{
+			idle = false;
+			heardAt = now_ms();
+			in.insert(in.end(), buf.data(), buf.data() + bytes);
+			size_t read = 0;
+			while (in.size() - read >= 4)
+			{
+				uint32_t length = 0;
+				std::memcpy(&length, in.data() + read, 4);
+				length = SDL_SwapBE32(length);
+				if (length == 0 || length > (CoopLines::isTrusted(line) ? kMaxMsgLen : kMaxGreetingLen))
+				{
+					DebugLog("Connection ended: a message with an impossible size\n");
+					return CoopLines::END_DROPPED;
+				}
+				if (in.size() - read - 4 < length)
+					break;
+				message.assign(in.data() + read + 4, length);
+				read += 4 + (size_t)length;
+				if (!takeLineMessage(line, std::move(message)))
+					return CoopLines::END_DROPPED;
+			}
+			in.erase(in.begin(), in.begin() + read);
+		}
+		else if (now_ms() - heardAt > CoopLines::SILENCE_MS)
+		{
+			Log(LOG_WARNING) << "[coop-net] nothing came over connection " << line << " for " << CoopLines::SILENCE_MS / 1000
+				<< " seconds, it counts as lost";
+			return CoopLines::END_LOST;
+		}
+
+		if (now_ms() >= nextPingAt && CoopLines::isTrusted(line))
+		{
+			nextPingAt = now_ms() + 1000;
+			CoopLines::reply(line, pingText("PING", now_ms()));
+		}
+		if (idle)
+			sock.wait(1);
+	}
+	return 0;
+}
+
+/// Guards onConnect at the end of a player's connection against the end of the session, which comes from the game thread.
+std::mutex g_hostEndMutex;
+
+/// A connection to this host has ended by itself. The game is told only when it was a player's, and not a host that has left the session meanwhile.
+void hostLineEnded(unsigned line, int why)
+{
+	coopTestConnectionEndHoldThread(); // TEST-ONLY, inert unless armed
+	std::lock_guard<std::mutex> lock(g_hostEndMutex);
+	if (CoopLines::close(line) < 0)
+	{
+		DebugLog("Host: a connection ended that had not joined\n");
+		return;
+	}
+	if (onConnect == -1)
+		return;
+	if (why == CoopLines::END_DROPPED)
+		g_coopHostDroppedPeerOnSend.store(true); // coop
+	onConnect = why;
 }
 
 }
@@ -40309,9 +40007,8 @@ void connectionTCP::startTCPClient(unsigned attempt, const std::string& hostPass
 		pause(100); // tiny stagger; avoid long sleeps
 #endif
 
-	const TcpConnection connection = connectToHost(ipAddress, tcp_port, over);
-	TCPsocket sock = connection.sock;
-	if (!sock)
+	TcpConnection connection = connectToHost(ipAddress, tcp_port, over);
+	if (!connection.sock.isOpen())
 	{
 		DebugLog("Can't connect to server\n");
 		if (over())
@@ -40321,183 +40018,35 @@ void connectionTCP::startTCPClient(unsigned attempt, const std::string& hostPass
 		CoopJoin::whileCurrent(attempt, [&]()
 		{
 			coopNoteConnectFailure(connection.failure);
-			onConnect = connection.status;
+			onConnect = 0;
 		});
 		return;
 	}
 
-	SDLNet_SocketSet socketSet = SDLNet_AllocSocketSet(1);
-	SDLNet_TCP_AddSocket(socketSet, sock);
+	const unsigned line = CoopLines::open(true);
+	Json::Value hello;
+	hello["state"] = "INIT_SERVER";
+	hello["playername"] = sendTcpPlayer;
+	hello["servername"] = sendTcpServerName;
+	hello["tcp_password"] = hostPassword;
+	CoopLines::reply(line, compactJson(hello));
 
-	std::vector<char> recvBuffer;
-	recvBuffer.reserve(4096);
-
-	// The connection ended by itself: -2 = the host is gone, -3 = a bad message.
-	const auto connectionLost = [&](int status)
+	CoopJoin::whileCurrent(attempt, []() { onConnect = 1; });
+	const int why = runTcpLine(line, false, connection.sock, [&]() { return over() || onConnect == -1; });
+	CoopLines::close(line);
+	if (why != 0) // the connection ended by itself: -2 = the host is gone, -3 = a bad message
 	{
-		clearAllReceivedPackets(sock, socketSet, recvBuffer);
 		CoopJoin::whileCurrent(attempt, [&]()
 		{
-			onConnect = status;
+			CoopLines::clearQueues();
+			onConnect = why;
 			onceTime = false;
 		});
-	};
-
-	bool initSent = false; // one-time handshake
-	CoopJoin::whileCurrent(attempt, []() { onConnect = 1; });
-
-	while (!over() && onConnect != -1)
-	{
-
-		if (clearPackets == true)
-		{
-			clearPackets = false;
-			clearAllReceivedPackets(sock, socketSet, recvBuffer);
-		}
-
-		// ---- Batch-send: drain up to 64 queued payloads into one write ----
-		{
-			std::string out;
-			out.reserve(8192);
-			std::string msg;
-			int batched = 0;
-			while (batched < 64 && g_txQ.pop(msg))
-			{
-				appendFramed(out, msg);
-				++batched;
-			}
-			// Conflated geoscape snapshots ride the same framed write as the
-			// reliable batch (freshest value only, at link rate -> no backlog).
-			drainSnapshotsInto(out);
-			if (!out.empty())
-			{
-				if (!sendAll(sock, out.data(), (int)out.size()))
-				{
-					DebugLog("DISCONNECT CLIENT: SEND\n");
-					connectionLost(-2);
-					break;
-				}
-			}
-		}
-
-		// ---- Receive: read all available data (no artificial delays) ----
-		int ready = SDLNet_CheckSockets(socketSet, 0); // 0 ms timeout
-		if (ready > 0 && SDLNet_SocketReady(sock))
-		{
-			for (;;)
-			{
-				char buf[16 * 1024];
-				int bytes = SDLNet_TCP_Recv(sock, buf, sizeof(buf));
-				if (bytes <= 0)
-				{
-					DebugLog("DISCONNECT CLIENT: RECV\n");
-					connectionLost(-2);
-					goto client_cleanup;
-				}
-				recvBuffer.insert(recvBuffer.end(), buf, buf + bytes);
-				if (bytes < (int)sizeof(buf))
-					break; // nothing more immediately
-			}
-
-			// ---- Parse frames ----
-			while (recvBuffer.size() >= 4)
-			{
-
-				uint32_t msgLenNet = 0;
-				std::memcpy(&msgLenNet, recvBuffer.data(), 4);
-				uint32_t msgLen = SDL_SwapBE32(msgLenNet);
-
-				if (msgLen == 0 || msgLen > kMaxMsgLen)
-				{
-					DebugLog("Client: invalid message size, disconnecting\n");
-					connectionLost(-3);
-					goto client_cleanup;
-				}
-
-				const size_t need = 4ull + static_cast<size_t>(msgLen);
-				if (recvBuffer.size() < need)
-					break;
-
-				std::string message(
-					reinterpret_cast<const char*>(recvBuffer.data() + 4),
-					static_cast<size_t>(msgLen));
-
-				recvBuffer.erase(recvBuffer.begin(), recvBuffer.begin() + need);
-
-				if (!message.empty())
-				{
-
-					// Handle PING/PONG internally, push others to RX queue for the game thread
-					Json::Value obj;
-					if (!readMessage(message, obj))
-					{
-						connectionLost(-3);
-						goto client_cleanup;
-					}
-
-					if (maybeHandlePingOnClient(obj))
-						continue;
-
-					if (maybeHandlePongOnClient(obj) || isLeaveAnswer(message))
-						continue;
-
-					g_rxQ.push(std::move(message));
-
-				}
-			}
-		}
-
-		// ---- One-time handshake ----
-		if (!initSent)
-		{
-			initSent = true;
-			Json::Value hello;
-			hello["state"] = "INIT_SERVER";
-			hello["playername"] = sendTcpPlayer;
-			hello["servername"] = sendTcpServerName;
-			hello["tcp_password"] = hostPassword;
-
-			sendJSONNoLock(hello);
-		}
-
-		// ---- Client RTT ping ----
-		clientMaybeSendPing();
-
-		// ---- Gentle yield only if nothing happened ----
-		if (ready == 0 && g_txQ.empty() && !anySnapshotDirty())
-		{
-#ifdef _WIN32
-			SDL_Delay(0);
-#endif
-		}
 	}
-
-client_cleanup:
-	SDLNet_FreeSocketSet(socketSet);
-	SDLNet_TCP_Close(sock);
-	SDLNet_Quit();
-	return;
 }
 
-static void coopTestConnectionEndHoldRead(TCPsocket sock)
-{
-	const Uint32 ms = g_coopEndHoldReadMs;
-	if (!ms)
-		return;
-	g_coopEndHoldDone = true;
-	SDL_Delay(ms);
-	Json::Value pong;
-	pong["type"] = "PONG";
-	pong["ts"] = Json::UInt64(now_ms());
-	std::string out;
-	appendFramed(out, compactJson(pong));
-	sendAll(sock, out.data(), (int)out.size());
-}
-
-// ===== Host thread (single client) =====
-// Simplified for exactly two players: host + one client.
-// If another client tries to connect, close it silently (no "server_full" message),
-// because we only use sendTCPPacketStaticData for outbound traffic.
+// ===== Host thread =====
+// Takes the connections. Each gets a thread of its own, so none waits for another.
 void connectionTCP::startTCPHost()
 {
 	DebugLog("startTCPHost\n");
@@ -40506,250 +40055,65 @@ void connectionTCP::startTCPHost()
 
 	// a failure here is -6 (this machine could not start hosting), not -3: no partner exists yet, and the
 	// main thread's -6 arm returns to the host window with the world kept and the reason shown
-	if (SDLNet_Init() == -1)
-	{
-		coopNoteConnectFailure(std::string("The network could not be started: ") + SDLNet_GetError() + ".");
-		onConnect = -6;
-		DebugLog("SDLNet init failed\n");
-		return;
-	}
-
-	IPaddress ip;
-	if (SDLNet_ResolveHost(&ip, nullptr, tcp_port) == -1)
-	{
-		DebugLog("Can't resolve host\n");
-		coopNoteConnectFailure("Port " + std::to_string(tcp_port) + " (TCP) cannot be used: " + SDLNet_GetError() + ".");
-		SDLNet_Quit();
-		onConnect = -6;
-		return;
-	}
-
-	TCPsocket listening = SDLNet_TCP_Open(&ip);
-	if (!listening)
+	CoopSocket listening;
+	if (const int osError = listening.listenOn((uint16_t)tcp_port))
 	{
 		DebugLog("Can't open TCP socket\n");
-		const std::string sdlError = SDLNet_GetError();
-		SDLNet_Quit();
-		Log(LOG_WARNING) << "[coop-net] TCP host could not listen: port=" << tcp_port << " sdl='" << sdlError << "'";
+		Log(LOG_WARNING) << "[coop-net] TCP host could not listen: port=" << tcp_port << " error=" << osError;
 		std::string reason = coopListenFailureText(tcp_port, false);
 		if (reason.empty())
-			reason = "Port " + std::to_string(tcp_port) + " (TCP) cannot be opened: " + sdlError + ".";
+			reason = "Port " + std::to_string(tcp_port) + " (TCP) cannot be opened: " + coopSocketErrorText(osError) + ".";
 		coopNoteConnectFailure(reason);
 		onConnect = -6;
 		return;
 	}
 
-	SDLNet_SocketSet socketSet = SDLNet_AllocSocketSet(2);
-	SDLNet_TCP_AddSocket(socketSet, listening);
-
-	TCPsocket clientSock = nullptr;
-	TCPsocket waitingSock = nullptr; // a new connection that arrived while clientSock is still attached
-	std::vector<char> recvBuffer;
-	recvBuffer.reserve(4096);
-
-	// Ends the connection. The game is told only when it was the second player's: -2 = the player left, -3 = the host dropped the player.
-	const auto endConnection = [&](int status)
+	struct Connection
 	{
-		SDLNet_TCP_DelSocket(socketSet, clientSock);
-		SDLNet_TCP_Close(clientSock);
-		clientSock = nullptr;
-		recvBuffer.clear();
-		if (!g_hostSeat.close(status))
-			DebugLog("Host: a connection ended that had not joined\n");
+		std::thread thread;
+		std::atomic<bool> ended{false};
 	};
+	std::list<Connection> connections;
+	const std::function<bool()> over = [this]() { return _hostStop || onConnect == -1; };
 
 	onConnect = 1;
 	// thread-side role mirror (pre-struct behavior kept; the main-thread
 	// hosting path also sets this via setServerOwner)
 	session.role = CoopRole::Host;
 
-	for (;;)
+	while (!over())
 	{
-
-		if (clearPackets == true)
+		CoopSocket fresh;
+		if (listening.accept(fresh) && CoopLines::hasRoom())
 		{
-			clearPackets = false;
-			clearAllReceivedPackets(clientSock, socketSet, recvBuffer);
-		}
-
-		if (onConnect == -1)
-		{
-			clearAllReceivedPackets(clientSock, socketSet, recvBuffer);
-			break;
-		}
-	
-
-		if (_hostStop)
-		{
-			clearAllReceivedPackets(clientSock, socketSet, recvBuffer);
-			break;
-		}
-
-		// coop: a message from the partner could not be handled:
-		// drop the partner exactly as a bad frame does below (the flag, -3, its socket closed, the listener kept for a rejoin).
-		if (g_coopHostDropPeerOnRxThrow.exchange(false) && clientSock)
-		{
-			DebugLog("Host: a message from the client could not be handled, drop client\n");
-			endConnection(-3);
-		}
-
-		// ---- Accept new client if we don't have one ----
-		// Not while the last player's drop (-2, -3) still waits for the main thread, whose teardown
-		// (disconnectTCP) clears the message queues. The new connection waits in the listen queue
-		// until the teardown sets onConnect to 1.
-		if (onConnect != -2 && onConnect != -3)
-		{
-			// With a client attached the new connection waits for the receive step below. It can be
-			// that client's own password retry, and its first connection's close is not read yet.
-			// Only with a connection waiting: without one the call leaves the text "accept() failed", which SDL shares with
-			// every thread that it did not start, and a BMP picture that loads on the main thread meanwhile fails for it.
-			if (!waitingSock && SDLNet_SocketReady(listening))
-				waitingSock = SDLNet_TCP_Accept(listening);
-			if (waitingSock && !clientSock)
+			DebugLog("Host: client connected\n");
+			const unsigned line = CoopLines::open(false);
+			const auto sock = std::make_shared<CoopSocket>(std::move(fresh));
+			connections.emplace_back();
+			Connection& connection = connections.back();
+			connection.thread = std::thread([&connection, line, sock, over]()
 			{
-				clientSock = waitingSock;
-				waitingSock = nullptr;
-				SDLNet_TCP_AddSocket(socketSet, clientSock);
-				g_hostSeat.open();
-				DebugLog("Host: client connected\n");
-			}
+				const int why = runTcpLine(line, true, *sock, over);
+				sock->close();
+				hostLineEnded(line, why);
+				connection.ended = true;
+			});
 		}
-
-		// ---- Batch-send outbound messages to the single client ----
-		if (clientSock)
+		for (auto it = connections.begin(); it != connections.end();)
 		{
-			std::string out;
-			out.reserve(8192);
-			std::string msg;
-			if (g_hostSeat.joined())
+			if (it->ended)
 			{
-				int batched = 0;
-				while (batched < 64 && g_txQ.pop(msg))
-				{
-					appendFramed(out, msg);
-					++batched;
-				}
-				// Conflated geoscape snapshots ride the same framed write as the
-				// reliable batch (freshest value only, at link rate -> no backlog).
-				drainSnapshotsInto(out);
+				it->thread.join();
+				it = connections.erase(it);
 			}
 			else
-			{
-				msg = g_hostSeat.takeRefusal();
-				if (!msg.empty())
-					appendFramed(out, msg);
-			}
-			if (!out.empty())
-			{
-				if (coopTestForceSendFailureTake() || !sendAll(clientSock, out.data(), (int)out.size())) // coop: TEST-ONLY hook
-				{
-					DebugLog("Host: send failed, drop client\n");
-					endConnection(-3);
-				}
-			}
+				++it;
 		}
-
-		// ---- Receive from client (drain all available bytes) ----
-		int ready = SDLNet_CheckSockets(socketSet, 0); // 0 ms timeout
-		if (ready > 0 && clientSock && SDLNet_SocketReady(clientSock))
-		{
-			coopTestConnectionEndHoldRead(clientSock); // TEST-ONLY, inert unless armed
-			for (;;)
-			{
-				char buf[16 * 1024];
-				int bytes = SDLNet_TCP_Recv(clientSock, buf, sizeof(buf));
-				if (bytes <= 0)
-				{
-					DebugLog("Host: client disconnected\n");
-					endConnection(-2);
-					break;
-				}
-				recvBuffer.insert(recvBuffer.end(), buf, buf + bytes);
-				if (bytes < (int)sizeof(buf))
-					break;
-			}
-
-			// Parse frames
-			while (clientSock && recvBuffer.size() >= 4)
-			{
-				uint32_t msgLenNet = 0;
-				std::memcpy(&msgLenNet, recvBuffer.data(), 4);
-				uint32_t msgLen = SDL_SwapBE32(msgLenNet);
-
-				if (msgLen == 0 || msgLen > (g_hostSeat.joined() ? kMaxMsgLen : kMaxGreetingLen))
-				{
-					DebugLog("Host: invalid message size, drop client\n");
-					endConnection(-3);
-					break;
-				}
-
-				const size_t need = 4ull + static_cast<size_t>(msgLen);
-				if (recvBuffer.size() < need)
-					break;
-
-				std::string message(
-					reinterpret_cast<const char*>(recvBuffer.data() + 4),
-					static_cast<size_t>(msgLen));
-
-				recvBuffer.erase(recvBuffer.begin(), recvBuffer.begin() + need);
-
-				if (!message.empty())
-				{
-					Json::Value obj;
-					if (!readMessage(message, obj))
-					{
-						endConnection(-3);
-						break;
-					}
-
-					if (!g_hostSeat.joined())
-					{
-						if (!g_hostSeat.greeted(obj))
-							continue;
-						message = compactJson(obj);
-					}
-					else if (maybeHandlePingOnHost(obj) || maybeHandlePongOnHost(obj))
-						continue;
-
-					queueReceived(std::move(message));
-				}
-			}
-		}
-		else if (waitingSock && clientSock && g_hostSeat.joined())
-		{
-			// The attached client sent nothing, so it did not close either: this is another player.
-			// Only 1 client supported -> close extra connection silently
-			SDLNet_TCP_Close(waitingSock);
-			waitingSock = nullptr;
-		}
-
-		if (clientSock && g_hostSeat.joined())
-			hostMaybeSendPing();
-		else if (clientSock && g_hostSeat.overdue(waitingSock != nullptr))
-			endConnection(-2);
-
-		// ---- Gentle yield if nothing to do ----
-		if (ready == 0 && OpenXcom::g_txQ.empty() && !OpenXcom::anySnapshotDirty())
-		{
-#ifdef _WIN32
-			SDL_Delay(0);
-#endif
-		}
+		listening.wait(20);
 	}
 
-	// ---- Cleanup ----
-	g_hostSeat.close(-1);
-	if (clientSock)
-	{
-		SDLNet_TCP_DelSocket(socketSet, clientSock);
-		SDLNet_TCP_Close(clientSock);
-	}
-	if (waitingSock)
-		SDLNet_TCP_Close(waitingSock);
-	SDLNet_TCP_DelSocket(socketSet, listening);
-	SDLNet_TCP_Close(listening);
-	SDLNet_FreeSocketSet(socketSet);
-	SDLNet_Quit();
+	for (Connection& connection : connections)
+		connection.thread.join();
 
 	// thread-side role clear on host-thread exit (pre-struct behavior kept)
 	session.role = CoopRole::None;
@@ -41910,8 +41274,12 @@ static void readMirrorRadar(Base* base, const Json::Value& marker)
 
 void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 {
+	onTCPMessage(std::move(stateString), std::move(obj), getServerOwner() ? g_clientSeat : 0, 0);
+}
+
+void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj, int seat, unsigned line)
+{
 	const bool host = getServerOwner();
-	const int seat = host ? g_clientSeat : 0;
 	CoopNet::SenderScope scope(seat);
 	if (!CoopMessages::allowed(stateString, host))
 		return;
@@ -41936,12 +41304,12 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				obj["msg_player"] = CoopPlayers::name(seat); // and the host knows who wrote it
 		}
 	}
-	handleMessage(stateString, obj);
+	handleMessage(stateString, obj, line);
 	if (host && seat > 0)
 		CoopMessages::passOn(stateString, seat, obj);
 }
 
-void connectionTCP::handleMessage(const std::string& stateString, Json::Value obj)
+void connectionTCP::handleMessage(const std::string& stateString, Json::Value obj, unsigned line)
 {
 
 	if (stateString == "players")
@@ -44720,16 +44088,13 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 	{
 
 		// Nothing in this game changes before the greeting has passed every gate below. A TCP connection has nobody's word yet
-		// (HostSeat). A UDP one proved the password when it was made.
+		// (CoopLines). A UDP one proved the password when it was made.
 		const bool overTcp = !OpenXcom::isConnectionUDPActive();
-		if (overTcp && !g_hostSeat.waitsForAnswer(obj))
+		if (!CoopLines::waitsForAnswer(line))
 			return;
 		const auto refuseJoin = [&](const Json::Value& refusal)
 		{
-			if (overTcp)
-				g_hostSeat.refuse(obj, refusal.toStyledString());
-			else
-				sendTCPPacketData(refusal.toStyledString());
+			CoopLines::refuse(line, refusal.toStyledString());
 		};
 
 		std::string playername = obj.get("playername", "defaultState").asString();
@@ -44828,7 +44193,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		}
 
-		if (!CoopPlayersKeeper::hasPlaceFor(playername))
+		const int seat = CoopPlayersKeeper::placeFor(playername);
+		if (seat < 0)
 		{
 			Json::Value refuse;
 			refuse["state"] = "lobby_join_refused";
@@ -44837,12 +44203,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			return;
 		}
 
-		if (overTcp)
-		{
-			dropWaitingMessages();
-			if (!g_hostSeat.admit(obj))
-				return;
-		}
+		if (!CoopLines::admit(line, seat))
+			return;
+		forgetSentSnapshots();
 
 		// past every gate: a real client is now attached to the session
 		g_clientSeat = CoopPlayersKeeper::admit(playername);
@@ -45558,7 +44921,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 std::string connectionTCP::getPing()
 {
-	return current_ping;
+	const int ms = CoopLines::slowestPing();
+	return ms < 0 ? "" : std::to_string(ms);
 }
 
 bool connectionTCP::isCoopSession()
@@ -46939,23 +46303,14 @@ Craft* connectionTCP::getSelectedCraft()
 
 void connectionTCP::sendTCPPacketData(std::string data)
 {
-	if (data.empty())
-		return;
-	if (!g_txQ.push(std::move(data)))
-	{
-		DebugLog("TX queue full, dropping packet\n");
-		++g_txDropCount;
-	}
+	enqueueTx(std::move(data));
 }
 
 void connectionTCP::sendCoopSnapshot(int slot, std::string data)
 {
-	if (data.empty())
-		return;
-	// Full-state last-write-wins snapshot -> conflation slot, not the FIFO. The
-	// send drain emits the freshest value at link rate; stale copies are elided,
-	// so the geoscape flood can never overflow g_txQ.
-	enqueueSnapshot(static_cast<CoopSnapSlot>(slot), std::move(data));
+	// Only the newest one matters, so a slow connection never has a queue of them.
+	if (!data.empty())
+		CoopLines::sendNewest(slot, data);
 }
 
 void connectionTCP::sendCoopSnapshotOnChange(int slot, const Json::Value& snapshot, Uint32 keepaliveMs)
@@ -47239,7 +46594,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// disconnect this function discovers on its own) tells the host
 		// BEFORE the transport goes down, so the pause dialog can name the
 		// reason. Sent here, before clearNetworkSessionQueues() a few lines
-		// below would otherwise erase this very message from g_txQ out from
+		// below would otherwise erase this very message from the queue out from
 		// under the socket thread's own drain of it (this buys no
 		// latency - liveness detection alone already raises the pause
 		// dialog in ~0.1s for a graceful quit or a kill() alike; its only
@@ -47254,15 +46609,15 @@ void connectionTCP::disconnectTCP(bool isMain)
 	    OpenXcom::disconnectRendezvousUdp(isMain);
 
 		// A client's battle_leave can already
-		// be sitting in g_rxQ the instant this HOST-side reactive teardown
+		// be waiting for the game thread the instant this HOST-side reactive teardown
 		// runs - onConnect==-2 detection (above, in updateCoopTask()) and
 		// the client's own send race on the SAME tick, and THIS branch runs
-		// BEFORE updateCoopTask()'s normal "drain g_rxQ into g_rxHold, then
-		// dispatch" pump step - so clearNetworkSessionQueues()'s own g_rxQ
+		// BEFORE updateCoopTask()'s normal "drain the received messages into g_rxHold, then
+		// dispatch" pump step - so clearNetworkSessionQueues()'s own
 		// drain-and-discard a few lines below would silently destroy the
 		// message before onTCPMessage() (connectionTCP.cpp's battle_leave
 		// case) ever saw it, leaving peerLeftByChoice permanently false for
-		// a battle_leave that DID arrive in time. Peek g_rxQ here, BEFORE it
+		// a battle_leave that DID arrive in time. Look for it here, BEFORE it
 		// is wiped, and apply any battle_leave found exactly like
 		// onTCPMessage's own handler does. Scoped to spareAuthorityOnPeerAbsent:
 		// peerLeftByChoice is only ever read by the partner-drop pause it is about to
@@ -47278,7 +46633,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// leave path this spares resetBattleAuthority()/CoopIdMaps::reset()/
 		// CoopHandshake::resetPendingState() so the battle, battleId, seat map,
 		// turnMode and baton survive; the queue clear itself (CoopPump::reset,
-		// g_txQ/g_rxQ) still runs unconditionally either way - a rejoin
+		// CoopLines::clearQueues) still runs unconditionally either way - a rejoin
 		// re-streams, so stale queues must still drop.
 		OpenXcom::clearNetworkSessionQueues(!spareAuthorityOnPeerAbsent);
 		if (spareAuthorityOnPeerAbsent)
@@ -47447,7 +46802,10 @@ void connectionTCP::disconnectTCP(bool isMain)
 		else
 		{
 
-			g_hostSeat.leave();
+			{
+				std::lock_guard<std::mutex> lock(g_hostEndMutex);
+				onConnect = -1;
+			}
 
 			// The client's world came from the host and is re-streamed on the
 			// next join; drop the session's blobs.

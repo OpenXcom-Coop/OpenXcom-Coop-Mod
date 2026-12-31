@@ -32,8 +32,8 @@ namespace OpenXcom
   * coop: the battle seq-ordered apply queue (client side) + the seq-mint/emit
   * helpers (host side). This header is PLUMBING only - the appliers run from
   * CoopPump::drainApplyQueue() in connectionTCP.cpp. Storage for all of this lives in
- * connectionTCP.cpp, next to the other coop queue globals (g_txQ/g_rxQ/
- * g_rxHold) - this header only declares the API + the freeze flag.
+ * connectionTCP.cpp, next to the other coop queue globals (g_rxHold)
+ * - this header only declares the API + the freeze flag.
  */
 
 /**
@@ -108,12 +108,9 @@ std::uint32_t resetsOffMain();
 
 /**
  * Host-side seq mint + battle-lane emit helpers. Every message shipped
- * through CoopEmit is, by construction, a battle-lane kind - so
- * every one of them gets the blocking TX-drain bypass (connectionTCP.cpp): on
- * g_txQ overflow the emitter blocks (bounded wait + watchdog log) instead
- * of dropping, unlike the default enqueueTx() drop-newest behavior. Socket
- * writes still happen only on the socket threads (their existing g_txQ.pop
- * + sendAll loops) - CoopEmit never calls sendAll itself.
+ * through CoopEmit is, by construction, a battle-lane kind.
+ * It goes to the queues of the connections (CoopLines), which drop nothing for
+ * a player who stays, and the emitter never waits.
  */
 namespace CoopEmit
 {
@@ -139,12 +136,6 @@ void sendBattle(Json::Value& msg);
 /// mechanically for both bt_ev and bt_action_end (both carry a top-level
 /// "seq" field); action_end is sent through it too.
 void sendEv(Json::Value ev);
-
-/// How many battle-lane sends have hit the g_txQ-overflow
-/// blocking-wait bypass at least once, this battle (event_state's
-/// "txDrains" field). 0 in the overwhelmingly common case (a battle-lane
-/// message only blocks when the socket thread falls behind).
-std::uint32_t txDrainEvents();
 
 } // namespace CoopEmit
 
