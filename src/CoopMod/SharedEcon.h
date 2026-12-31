@@ -513,7 +513,8 @@ int lastCraftOrderSeat(const Craft* craft);
 /// Assign/remove @a soldier to/from @a craft in the shared world (SHARED
 /// only - caller gates). @a onOff = desired final state (true = aboard). Submits
 /// craft_assign; mutates nothing locally (replica applies from shared_apply).
-void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff);
+/// @a seat: as in submitCommandEngine.
+void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff, int seat = -1);
 
 /// Set the ABSOLUTE quantity of @a itemType loaded on @a craft in
 /// the shared world (SHARED only - caller gates). Submits craft_equip; mutates

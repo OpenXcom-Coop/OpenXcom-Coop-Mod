@@ -933,7 +933,7 @@ void CraftSoldiersState::btnDeassignCraftSoldiersClick(Action *action)
 /**
  * coop (one-world campaigns): sends craft_assign(off) for every soldier seated on
  * @a craft (or on any craft at the base not out on a mission, when null) that this
- * player may move: in Separate their own soldiers, in SHARED every soldier.
+ * player may move, their own ones.
  * The list refreshes when the host's applies land.
  * @return true if the campaign routed it (nothing is changed locally).
  */
@@ -949,9 +949,11 @@ bool CraftSoldiersState::submitOneWorldDeassign(Craft *craft)
 		Craft* seated = soldier->getCraft();
 		if (!seated || seated->getStatus() == "STR_OUT" || (craft && seated != craft))
 			continue;
+		if (!SharedEcon::ownsSoldier(_game, soldier))
+			continue;
 		if (coop->isSharedCampaign())
 			SharedEcon::submitCraftAssign(_game, seated, soldier, false);
-		else if (SharedEcon::ownsSoldier(_game, soldier))
+		else
 			SeparateEcon::submitCraftAssign(_game, seated, soldier, false);
 	}
 	return true;
@@ -961,7 +963,8 @@ bool CraftSoldiersState::submitOneWorldDeassign(Craft *craft)
  * Harness: toggle a soldier's craft assignment by stable id, driving
  * the same shared-world path a left-click would (SHARED -> craft_assign command;
  * SEPARATE/solo -> local mutate). Lets the coop test exercise mixed-owner squad
- * assembly without synthesising mouse rows.
+ * assembly without synthesising mouse rows. The SHARED host gives the order for the
+ * soldier's owner, whose order it has to be.
  */
 void CraftSoldiersState::harnessToggle(int soldierId)
 {
@@ -973,7 +976,7 @@ void CraftSoldiersState::harnessToggle(int soldierId)
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			if (!(s->getCraft() && s->getCraft()->getStatus() == "STR_OUT"))
-				if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitCraftAssign(_game, c, s, s->getCraft() != c);
+				if (_game->getCoopMod()->isSharedCampaign()) SharedEcon::submitCraftAssign(_game, c, s, s->getCraft() != c, s->getOwnerPlayerId());
 				else SeparateEcon::submitCraftAssign(_game, c, s, s->getCraft() != c);
 		}
 		else if (s->getCraft() == c)

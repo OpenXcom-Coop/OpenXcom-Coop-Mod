@@ -17464,9 +17464,9 @@ std::string TestServer::execute(const std::string& line)
 					if (found) break;
 				}
 			}
-			// In SHARED either machine may seat any
-			// soldier at the base (mixed-owner squads are built from one machine,
-			// and the SHARED host does not owner-gate craft_assign). Separate
+			// In SHARED the host's machine seats any soldier at the base, each one as
+			// its owner's order (mixed-owner squads are built from one machine); the
+			// host refuses the client's order for another player's soldier. Separate
 			// Campaign gates on the local seat, as its host validator does.
 			const bool caOwnerGated = coop && coop->isSeparateCampaign();
 			Soldier* sol = nullptr;
@@ -20959,8 +20959,8 @@ std::string TestServer::execute(const std::string& line)
 		{
 			// Drive a sack through the REAL SackSoldierState OK path.
 			// <soldierId> = the soldier's stable getId() (resolved to a roster index
-			// here). In SHARED this emits a sack shared_cmd (any player may sack any
-			// soldier); solo/SEPARATE runs the vanilla local path.
+			// here). In a one-world campaign this emits a sack command, which the host
+			// refuses for another player's soldier; solo runs the vanilla local path.
 			int soldierId = req.get("soldierId", -1).asInt();
 			std::string baseName = req.get("base", "").asString();
 			Base* target = nullptr;

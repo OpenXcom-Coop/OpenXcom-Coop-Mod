@@ -515,6 +515,7 @@
   "test_shared_site_types": 4.9,
   "test_shared_soldier_arrival_crash": 8.8,
   "test_shared_soldier_gift_dup": 13.5,
+  "test_shared_soldier_orders": 15.0,
   "test_shared_soldier_ownership": 4.5,
   "test_shared_soldier_ownership_battle": 21.8,
   "test_shared_soldier_rename": 5.5,
