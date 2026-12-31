@@ -66,8 +66,15 @@ def everybody_hires(p):
     return until(lambda: all(len(gc.ok({"cmd": "incoming_transfers"})["soldierOwners"]) == had + len(seats(p)) for gc in p.all))
 
 
+def at_menu(gc):
+    """Closes a co-op window. True when only the main menu is left."""
+    if stack(gc)[-1:] == ["CoopState"]:
+        gc.cmd({"cmd": "coop_dialog_back"})
+    return stack(gc) == ["MainMenuState"]
+
+
 def main():
-    with party.Party("spmonth", players=GAMES) as p:
+    with party.Party("spmonth", players=GAMES, transport="tcp") as p:  # over UDP a host takes nobody in after a refusal
         p.start_campaign("shared")
         p.slow_clock()
         r, last = Rows(), seats(p)[-1]
@@ -75,15 +82,16 @@ def main():
         # orders
         for gc in reversed(p.all):
             gc.ok({"cmd": "discover_research", "topic": PRODUCT})
-        topic = p.seat(1).ok({"cmd": "start_research", "cost": 100000, "scientists": 2})["topic"]
+        topic = p.host.ok({"cmd": "available_research"})["topics"][0]
+        p.seat(1).ok({"cmd": "research_start", "topic": topic, "scientists": 2})
         p.seat(seats(p)[-2] or 1).ok({"cmd": "manufacture_start", "item": PRODUCT, "engineers": 1, "qty": 40})
         p.seat(last).ok({"cmd": "buy", "item": BOUGHT, "count": 2})
         hired = everybody_hires(p)
 
         def all_there(gc):
             b = base(gc)
-            return (topic in [x["name"] for x in b["research"]] and PRODUCT in [x["item"] for x in b["productions"]]
-                    and on_the_way(gc, BOUGHT) == 2)
+            return ([x["name"] for x in b["research"]], [x["item"] for x in b["productions"]], on_the_way(gc, BOUGHT)) \
+                == ([topic], [PRODUCT], 2)
         if not r.check("orders", hired and until(lambda: all(all_there(gc) for gc in p.all)),
                        {"hired": hired, "there": [all_there(gc) for gc in p.all]}):
             return r.result()
@@ -135,9 +143,7 @@ def main():
         ok = not lobby["startEligible"] and not any(STRANGER in str(row) for row in lobby["players"]) \
             and not session.has_state(p.seat(last), "LobbyMenu")
         r.check("names", ok, {"lobby of the host": lobby, "screen of the stranger": [stack(p.seat(last)), texts]})
-        if session.has_state(p.seat(last), "MainMenuState"):
-            while stack(p.seat(last))[-1] != "MainMenuState":
-                p.seat(last).ok({"cmd": "dismiss_popup"})
+        assert until(lambda: at_menu(p.seat(last))), stack(p.seat(last))
 
         # resume
         p.join(last)
@@ -145,7 +151,6 @@ def main():
         p.host.wait_for("RESUME is possible", lambda: p.host.ok({"cmd": "lobby_state"})["startEligible"] or None)
         p.host.ok({"cmd": "lobby_action"})
         p._come_in(p.clients)
-        p.wait_globe()
         ok = until(lambda: all((owners(gc), month(gc)) == before for gc in p.all))
         own = {n: p.seat(n).ok({"cmd": "get_coop"})["localSeat"] for n in seats(p)}
         r.check("resume", ok and own == {n: n for n in own}, {"before": before, "seats": own, "after": [
