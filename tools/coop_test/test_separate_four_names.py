@@ -4,8 +4,8 @@ Two games run. The host's campaign lists two more players (campaign_roster), who
 into the host's world by hand (add_base).
 
   waits     the host's window names every player without a base and has no BEGIN, until the last of the four has a base.
-            With two players it says "Waiting for all players to place their bases..." as before. The client, whose base
-            is there, reads the same names. After the last base it reads that the host has to press BEGIN.
+            With two players it names the other one. The client, whose base is there, reads the same names. After the last
+            base it reads that the host has to press BEGIN.
   money     after BEGIN every one of the four has a fourth of the starting money, less the costs of the own base.
   transfer  the list of bases that a transfer can go to has the name of the player for each base of another player. The
             own base has none, and with two players the list has the two columns of the original game.
@@ -27,7 +27,6 @@ PLAYERS = ["HostPlayer", "ClientPlayer", "Cara", "Dave"]
 HOST_AT, CLIENT_AT = (4.45, -0.70), (1.70, -0.60)
 ADDED = {"Cara": ("CaraBase", 4.90, -0.55, 31003), "Dave": ("DaveBase", 2.40, -0.55, 31004)}
 OWN_SECOND = ("HostSecond", 1.75, -0.50, 31005)
-ALL_WAIT = "Waiting for all players\nto place their bases..."
 FAILS = []
 
 
@@ -68,7 +67,8 @@ def waits(host, client):
     host.ok({"cmd": "place_first_base", "lon": HOST_AT[0], "lat": HOST_AT[1], "name": "HostBase"})
     host.wait_for("the waiting window", lambda: window(host).get("code") == 60 or None, timeout=60)
     two = window(host)
-    check("waits: two players read the same text as before", two["title"] == ALL_WAIT, two)
+    check("waits: with two players it names the other one", two["title"] == "Waiting for ClientPlayer\nto place a base..." and
+          not two["backVisible"], two)
 
     host.ok({"cmd": "campaign_roster", "names": PLAYERS})
 

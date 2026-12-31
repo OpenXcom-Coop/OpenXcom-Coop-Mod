@@ -58,6 +58,10 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair did not fix. |
 | STR_COOP_REPORT_STATUS_WORLD_REPAIRED | WIRED | - | The report window's first line after a campaign (world checksum) desync the automatic resync fixed. |
 | STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED | WIRED | - | The report window's first line after a campaign desync that persisted through the automatic resync. |
+| STR_COOP_REPORT_STATUS_BATTLE_REPAIRED_HOST | WIRED | - | The same on the host's computer: a repaired battle ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED_HOST | WIRED | - | The same on the host's computer: a battle that could not be repaired ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_WORLD_REPAIRED_HOST | WIRED | - | The same on the host's computer: a repaired campaign ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED_HOST | WIRED | - | The same on the host's computer: a campaign that could not be repaired ({0} = the player whose copy was wrong). |
 | STR_COOP_REPORT_STATUS_CRASH | WIRED | - | The report window's first line for a crash. |
 | STR_COOP_REPORT_SEND_QUESTION | WIRED | - | The report window's send line while the report waits for the player (Ask every time). |
 | STR_COOP_REPORT_SENDING | WIRED | - | The report window's send line while the upload runs. |
@@ -174,12 +178,22 @@ allowed as long as its row says so.
 | STR_COOP_CHAT_SYSTEM | WIRED | - | The player column of a LOCAL system chat line (`ChatMenu::addSystemMessage`, composed by `coopSyncedChat()` in connectionTCP.cpp on every machine, never sent on the wire), distinct from typed chat. Today its one user is the synced-option change line. |
 | STR_COOP_SYNCED_OPTION_CHANGED | WIRED | - | The synced game option change line, posted on every machine when the host applies a change: {0} = the requester's player name, {1} = the option's own Advanced-screen description (`tr(description)`), {2} = `STR_YES` / `STR_NO` or the number. Host at apply, client at `synced_option_set`; never at a join or a battle_offer re-assert. |
 | STR_COOP_SYNCED_OPTION | WIRED | - | The `[Synced] ` prefix on each synced option's row name in the Advanced options screen while a co-op session is active: {0} = the option's own description (`tr(description)`). Applied by `CoopSyncedOptions::rowName()` in connectionTCP.cpp (OptionsAdvancedState::addSettings); never sent on the wire. |
-| STR_COOP_WAITING_FOR_BASE | WIRED | - | The waiting windows of the host and of a client at the start of a Separate campaign with three or four players (`CoopState::waitingTitle`, `CoopState::basesHoldTitle`); {0} = the names of those without a base. Two players keep the text without names. |
-| STR_COOP_WAITING_FOR_BEGIN | WIRED | - | The client's waiting window there, when every player has a base (`CoopState::basesHoldTitle`); {0} = the host. |
 | STR_COOP_PLAYER | WIRED | - | `TransferBaseState`: the heading over the owners' names, only in a Separate campaign with three or four players. |
 | STR_COOP_NAMES_LAST | WIRED | - | `CoopNames::list()` (CoopNames.cpp), the text for a list of players: puts the last name behind the others, "Anna and Ben", "Anna, Ben and Carl". |
 | STR_COOP_NAMES_NEXT | WIRED | - | `CoopNames::list()`: puts each name between the first and the last behind the ones before it. |
 | STR_COOP_PLAYER_NUMBER | WIRED | - | `CoopNames::ofSeats()`: stands for a player whose name this machine does not know yet; {0} = the seat, counted from 1. |
+| STR_COOP_WAITING_FOR | WIRED | - | CoopState's waiting windows: the wait for a battle to start ({0} = the list of players). |
+| STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the wait for first bases, for the host and, with three or four players, for a player who has placed one ({0} = those without a base). |
+| STR_COOP_WAITING_FOR_BASES_ANY | WIRED | - | The same wait without a known name, and with two players the wait of a player who has placed a base. |
+| STR_COOP_WAITING_FOR_BEGIN | WIRED | - | The wait of a player who has placed a base, with three or four players when every player has one ({0} = the host). |
+| STR_COOP_WAITING_FOR_LOAD | WIRED | - | CoopState's waiting windows: the host's wait for players who load the campaign ({0} = the list of players). |
+| STR_COOP_WAITING_FOR_LOAD_ANY | WIRED | - | The same wait without a known name. |
+| STR_COOP_WAITING_FOR_RECONNECT | WIRED | - | CoopState's waiting windows: the wait for lost players ({0} = the list of players). |
+| STR_COOP_WAITING_FOR_RECONNECT_ANY | WIRED | - | The same wait without a known name. |
+| STR_COOP_WAITING_FOR_LEFT | WIRED | - | CoopState's waiting windows: players who left a battle by choice, one or several ({0} = the list of players). |
+| STR_COOP_WAITING_FOR_LEFT_ANY | WIRED | - | The same wait without a known name. |
+| STR_COOP_REPAIRING_WITH | WIRED | - | CoopState's waiting windows: the host's window while a battle copy is repaired ({0} = the list of players). |
+| STR_COOP_REPAIRING | WIRED | - | The same window without a known name. |
 | STR_COOP_ALSO_ON_SCREEN | WIRED | - | The presence label on a SHARED Sell / Transfer / Alien Containment screen while another player has the same screen (same selection key) open: {0} = the other players' roster names. Drawn by SharedEcon::SelectionBinder; never sent on the wire. |
 | STR_COOP_EACH_PLAYER_GETS | WIRED | - | In a Separate campaign, in place of the funds on the Sell screen of the page after a battle in which several players had a unit: {0} = each player's share of the value of the sales, in whole dollars. Drawn by SellState::showSaleTotal(); never sent on the wire. |
 | STR_COOP_SPLIT_WITH | WIRED | - | The line over the buttons of the same screen: {0} = the names of the other players who get a share, each in its player's colour, on the screen or not. Drawn by SharedEcon::SelectionBinder in the place of STR_COOP_ALSO_ON_SCREEN; never sent on the wire. |
