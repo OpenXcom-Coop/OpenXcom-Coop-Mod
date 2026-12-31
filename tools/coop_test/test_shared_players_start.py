@@ -10,7 +10,9 @@ One start in which player 4 has a slow line, so that its copy arrives last. The 
   begin      the host presses BEGIN: everybody is on the globe with one and the same world.
 Then a second start:
   come_back  player 3's game ends while the host names the base. The window of the others names player 3 and nobody else.
-             Player 3 joins again and has the name window with the host's text. The others kept their strip.
+             Meanwhile the placement stands still, the host cannot type on. Player 3 joins again and has the name window
+             with the host's text, the window of the others closes by itself. The others kept their strip, and the pin is
+             where it was.
 
 EVIDENCE line per row, then PASS / FAIL.
 Exit 0 iff every row passes, else 1.
@@ -22,7 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import session  # noqa: E402
-from shared_players import Rows, box_text, boxes, pick_site, seats, stack, type_text, until  # noqa: E402
+from shared_players import Rows, back_again, box_text, boxes, pick_site, seats, stack, type_text, until  # noqa: E402
 
 GAMES = 4
 
@@ -44,15 +46,10 @@ def field(gc):
     return site(gc)["popup"].get("field")
 
 
-def comes_in(p, seat):
-    """Closes the windows of a join and presses the host's RESUME. True when nothing of it is left to do."""
-    joining = [gc for gc in (p.host, p.seat(seat)) if session.has_state(gc, "Profile")]
-    for gc in joining:
-        gc.cmd({"cmd": "profile_ok"})
-    window = p.host.ok({"cmd": "coop_dialog_info"})
-    if window.get("present") and window.get("backVisible"):
-        p.host.cmd({"cmd": "coop_dialog_back"})
-    return not joining and not window.get("present")
+def pin(gc):
+    """Where the circles of the new base are on the globe of a player who watches."""
+    hover = site(gc)["hover"]
+    return [hover["on"], round(hover["lon"], 4), round(hover["lat"], 4)]
 
 
 def come_back(r):
@@ -67,17 +64,23 @@ def come_back(r):
         everybody = until(lambda: all(site(gc)["watch"]["open"] for gc in p.clients), FAST_S)
         pick_site(p.host)
         type_text(p.host, TYPED)
+        until(lambda: TYPED in (field(p.host) or "") and all(field(gc) == field(p.host) for gc in p.all))
+        name, pins = field(p.host), [pin(gc) for gc in p.clients]
         p.drop(gone)
         named = until(lambda: all(p.names[gone] in (box_text(p.seat(n)) or "") for n in stay), FAST_S)
         texts = {n: box_text(p.seat(n)) for n in stay}
+        for key in "XYZ":  # the placement stands still: the host's keys go to nobody
+            p.host.ok({"cmd": "inject_input", "kind": "key", "key": ord(key), "unicode": ord(key)})
         p.rejoin(gone, wait=False)
-        back = until(lambda: comes_in(p, gone) and TYPED in (field(p.host) or "") and field(p.seat(gone)) == field(p.host),
-                     SLOW_S)
+        back = until(lambda: back_again(p, gone) and all(field(gc) == name for gc in p.all), SLOW_S)
         kept = all(site(p.seat(n))["watch"]["open"] for n in stay if n)
-        r.check("come_back", everybody and named and back and kept
+        after = [pin(gc) for gc in p.clients]
+        r.check("come_back", everybody and named and back and kept and after == pins and pins == len(pins) * [pins[0]]
+                and pins[0][0] and pins[0][1:] != [0, 0]
                 and not any(p.names[o] in (t or "") for t in texts.values() for o in stay),
                 {"windows": texts, "back with the host's text": back, "the others kept their strip": kept,
-                 "fields": [field(gc) for gc in p.all], "stacks": [stack(gc) for gc in p.all]})
+                 "name before": name, "fields": [field(gc) for gc in p.all], "pins before": pins, "pins": after,
+                 "stacks": [stack(gc) for gc in p.all]})
 
 
 def start(r):

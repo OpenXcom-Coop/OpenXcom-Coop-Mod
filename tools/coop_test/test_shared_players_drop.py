@@ -7,6 +7,8 @@ Every player has two soldiers in the battle. Player 2's game is killed on turn 1
             soldiers belong to whom they belonged before.
   goes_on   everybody presses END TURN: turn 2 begins on every machine.
   campaign  everybody votes to leave: all three are on the globe with one and the same world.
+  gift      player 3 gives a soldier to player 2, whose game ends at once. When player 2 is back, the soldier belongs to
+            one and the same player on every machine, the giver or the receiver, and no other soldier has changed.
 
 EVIDENCE line per row, then PASS / FAIL. The steps build on each other, so the first red row ends the test.
 Exit 0 iff every row passes, else 1.
@@ -18,8 +20,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import session  # noqa: E402
-from shared_players import (Rows, box_text, boxes, end_turn, fighters, fly_to_site, load, seats, skyranger,  # noqa: E402
-                            soldiers_of, stack, until)
+from shared_players import (Rows, back_again, box_text, end_turn, fighters, fly_to_site, load, seats,  # noqa: E402
+                            skyranger, soldiers, soldiers_of, stack, until)
 
 GAMES = 3
 
@@ -67,8 +69,8 @@ def main():
             return r.result()
 
         # back
-        p.rejoin(GONE)
-        ok = until(lambda: all(stack(gc)[-1] == "BattlescapeState" and not boxes(gc) for gc in p.all), BACK_S)
+        p.rejoin(GONE, wait=False)
+        ok = until(lambda: back_again(p, GONE) and all(stack(gc)[-1] == "BattlescapeState" for gc in p.all), BACK_S)
         p.assert_battles_equal("everybody is back")
         kept = all(loads(p.seat(n)) == before[n] for n in stay)
         if not r.check("back", ok and kept and all(fighters(gc) == want for gc in p.all),
@@ -87,7 +89,23 @@ def main():
         p.leave_battle()
         p.wait_globe()
         p.assert_worlds_equal("back on the globe")
-        r.check("campaign", all(stack(gc)[-1] == "GeoscapeState" for gc in p.all), {"stacks": [stack(gc) for gc in p.all]})
+        if not r.check("campaign", all(stack(gc)[-1] == "GeoscapeState" for gc in p.all), {"stacks": [stack(gc) for gc in p.all]}):
+            return r.result()
+
+        # gift
+        giver = stay[-1]
+        had = soldiers(p.host)
+        sid = soldiers_of(p.host, giver)[-1]
+        p.seat(giver).ok({"cmd": "gift", "name": had[sid][1], "owner": GONE})
+        p.drop(GONE)
+        named = until(lambda: all(p.names[GONE] in (box_text(p.seat(n)) or "") for n in stay), NOTICED_S)
+        p.rejoin(GONE, wait=False)
+        ok = until(lambda: back_again(p, GONE) and all(stack(gc) == ["GeoscapeState"] for gc in p.all), BACK_S)
+        now = [soldiers(gc) for gc in p.all]
+        r.check("gift", named and ok and all(x == now[0] for x in now) and now[0][sid][0] in (giver, GONE)
+                and {i: x for i, x in now[0].items() if i != sid} == {i: x for i, x in had.items() if i != sid},
+                {"soldier": sid, "from and to": [giver, GONE], "owners": [x.get(sid, [None])[0] for x in now],
+                 "stacks": [stack(gc) for gc in p.all]})
         p.finish()
     return r.result()
 
