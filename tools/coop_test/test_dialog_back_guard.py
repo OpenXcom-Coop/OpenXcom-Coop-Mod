@@ -29,7 +29,7 @@ GONE_S = 5.0                   # "gone": within 5 s top MainMenuState / GoToMain
 GEO = ["GeoscapeState"]
 MENU = (["MainMenuState"], ["GoToMainMenuState"])
 DIAG = "[coop-test] coop_dialog_back:"
-SAVE_REFUSAL = "Only the host can save the campaign. The host's save holds the progress of both players."
+SAVE_REFUSAL = "Only the host can save the campaign. The host's save holds the progress of all players."
 class GuardMiss(Exception): pass  # a guard cell failed: setup failure
 
 def short(x, n=300):
