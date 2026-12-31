@@ -2,6 +2,7 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopNet.h"
 #include "CoopSide.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -483,7 +484,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		{
 			const std::string rule = obj.get("rule", "").asString();
 			const int status = obj.get("status", 0).asInt();
-			const std::string player = game->getCoopMod()->getCurrentClientName();
+			const std::string player = connectionTCP::seatName(CoopNet::sender());
 			if (!player.empty() && !rule.empty() && status >= 0 && status <= 2)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);

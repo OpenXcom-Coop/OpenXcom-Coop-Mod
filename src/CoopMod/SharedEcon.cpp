@@ -2437,7 +2437,9 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
-				game->pushState(new GiftNoticeState(game->getCoopMod()->getCurrentClientName()
+				// a soldier who had no owner comes from the partner
+				const std::string giver = connectionTCP::seatName(previousOwner);
+				game->pushState(new GiftNoticeState((giver.empty() ? game->getCoopMod()->getCurrentClientName() : giver)
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
 			}
 			break;
