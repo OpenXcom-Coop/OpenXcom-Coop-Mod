@@ -43,6 +43,7 @@ class OptionsMultiplayerState : public OptionsBaseState
 	std::vector<OptionInfo> _settingsGeo[OPTION_OWNER_MAX];
 	std::vector<OptionInfo> _settingsBase[OPTION_OWNER_MAX];
 	std::vector<OptionInfo> _settingsBattle[OPTION_OWNER_MAX];
+	std::vector<OptionInfo> _allSettingsBattle; // _settingsBattle leaves out a sub-option whose option is off
 	std::vector<OptionInfo> _settingsGeneral[OPTION_OWNER_MAX];
 
 	int _offsetGeneralMin = -1;

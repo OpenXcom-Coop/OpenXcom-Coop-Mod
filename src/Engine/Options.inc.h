@@ -111,6 +111,9 @@ OPT int coopAutoReport;
 // only on this machine, never on the wire, not in the synced table (CoopMod/CoopSyncedOptions.h); its row is on the
 // Multiplayer options screen (OPTION_OTHER, Battlescape group).
 OPT bool coopFollowPeerActions;
+// A sub-option of the one above: the camera follows only while this player has nothing to do in the battle
+// (CoopEndTurn::localSeatIdle()). DEFAULT false. Per player too; its row shows only while the option above is on.
+OPT bool coopFollowPeerActionsIdle;
 
 // The four CLIENT-SIDE auto-cancel toggles for a busy-held
 // pending battle intent. Per-machine, read LIVE at each evaluation, zero

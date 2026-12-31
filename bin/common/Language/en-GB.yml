@@ -179,6 +179,7 @@ en-GB:
   STR_COOP_REPORT_OPTION_DESC: "When a desync or a crash is found. Ask: a window each time. Always: send a report to the developers. Never: keep it on this computer."
   STR_COOP_OPTION_FOOTSTEPS_DESC: "Play the footsteps of the other players' soldiers in the Battlescape."
   STR_COOP_OPTION_CAMERA_DESC: "The camera follows the other players' soldiers while they act. Off: it stays where you put it."
+  STR_COOP_OPTION_CAMERA_IDLE_DESC: "The camera follows the others only while you have nothing to do: you pressed END TURN, it is not your turn, or you have no soldiers left."
   STR_COOP_OPTION_CANCEL_SPOTTED_DESC: "An order of yours that still waits for another soldier to finish is cancelled when an enemy is spotted."
   STR_COOP_OPTION_CANCEL_HIT_DESC: "An order of yours that still waits for another soldier to finish is cancelled when one of your soldiers is hit."
   STR_COOP_OPTION_CANCEL_CONTACT_DESC: "An order of yours that still waits for another soldier to finish is cancelled when more enemies come into view."

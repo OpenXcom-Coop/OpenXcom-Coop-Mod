@@ -79,6 +79,7 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_OPTION_DESC | WIRED | - | The Multiplayer options help line of the report setting (OptionsMultiplayer.cpp). |
 | STR_COOP_OPTION_FOOTSTEPS_DESC | WIRED | - | The Multiplayer options help line of `EnableOtherPlayerFootsteps` (OptionsMultiplayer.cpp). |
 | STR_COOP_OPTION_CAMERA_DESC | WIRED | - | The Multiplayer options help line of `coopFollowPeerActions` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CAMERA_IDLE_DESC | WIRED | - | The Multiplayer options help line of `coopFollowPeerActionsIdle` (OptionsMultiplayer.cpp). |
 | STR_COOP_OPTION_CANCEL_SPOTTED_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnEnemySpotted` (OptionsMultiplayer.cpp). |
 | STR_COOP_OPTION_CANCEL_HIT_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnOwnUnitHit` (OptionsMultiplayer.cpp). |
 | STR_COOP_OPTION_CANCEL_CONTACT_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnVisibilityGain` (OptionsMultiplayer.cpp). |

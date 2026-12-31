@@ -17998,7 +17998,8 @@ static const char* coopActorRelation(const BattleUnit* u); // defined before the
 // see CoopDelta.h.
 bool coopCameraFollowsPartner(const BattleUnit* u)
 {
-	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner";
+	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner"
+		&& (!Options::coopFollowPeerActionsIdle || CoopEndTurn::localSeatIdle());
 }
 bool coopHostPartnerCamera(const BattleUnit* actor, const char* what)
 {
@@ -21943,6 +21944,19 @@ static bool coopEndTurnSeatHasLiveUnit(SavedBattleGame* save, int seat)
 			return true;
 	}
 	return false;
+}
+
+// see CoopEndTurn.h.
+bool localSeatIdle()
+{
+	SavedBattleGame* save = isCoopBattle() ? connectionTCP::getStaticBattle() : nullptr;
+	if (!save)
+		return false;
+	const BattleAuthority& a = coopBattleAuthority();
+	const int me = a.localSeat.load();
+	const int holder = a.turnMode.load() == CoopTurnMode::Traditional ? a.activeSeat.load() : -1;
+	return localSeatReadied() || a.factionOf(me) != (int)save->getSide() || (holder >= 0 && holder != me)
+		|| !coopEndTurnSeatHasLiveUnit(save, me);
 }
 
 static bool coopEndTurnSeatLive(SavedBattleGame* save, int seat)

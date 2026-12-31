@@ -153,6 +153,7 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 		}
 
 	}
+	_allSettingsBattle = _settingsBattle[OPTION_OTHER];
 }
 
 /**
@@ -234,6 +235,12 @@ void OptionsMultiplayerState::updateList()
 	_offsetBattleMax = -1;
 
 	_lstOptions->clearList();
+
+	// a sub-option has a row only while the option above it is on
+	_settingsBattle[idx].clear();
+	for (const auto& optionInfo : _allSettingsBattle)
+		if (Options::coopFollowPeerActions || optionInfo.id() != "coopFollowPeerActionsIdle")
+			_settingsBattle[idx].push_back(optionInfo);
 
 	int row = -1;
 
@@ -354,6 +361,8 @@ void OptionsMultiplayerState::addSettings(const std::vector<OptionInfo>& setting
 		if (optionInfo.type() == OPTION_BOOL)
 		{
 			value = *optionInfo.asBool() ? tr("STR_YES") : tr("STR_NO");
+			if (optionInfo.asBool() == &Options::coopFollowPeerActionsIdle)
+				name = "   " + name; // a sub-option of the row above
 		}
 		else if (optionInfo.type() == OPTION_INT && optionInfo.asInt() == &Options::coopAutoReport)
 		{
@@ -516,6 +525,13 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 		settingText = *b ? tr("STR_YES") : tr("STR_NO");
 		if (b == &Options::EnableResearchSync)
 			applySharedResearch(_game, *b);
+		if (b == &Options::coopFollowPeerActions)
+		{
+			// its sub-option's row comes or goes, below the clicked row
+			const size_t scroll = _lstOptions->getScroll();
+			updateList();
+			_lstOptions->scrollTo(scroll);
+		}
 		if (b == &Options::lazyLoadResources && !*b)
 		{
 			Options::reload = true; // reload when turning lazy loading off
@@ -681,6 +697,7 @@ static const std::map<std::string, std::string> optionHelpKeys = {
 	{ "coopAutoReport", "STR_COOP_REPORT_OPTION_DESC" },
 	{ "EnableOtherPlayerFootsteps", "STR_COOP_OPTION_FOOTSTEPS_DESC" },
 	{ "coopFollowPeerActions", "STR_COOP_OPTION_CAMERA_DESC" },
+	{ "coopFollowPeerActionsIdle", "STR_COOP_OPTION_CAMERA_IDLE_DESC" },
 	{ "coopCancelOnEnemySpotted", "STR_COOP_OPTION_CANCEL_SPOTTED_DESC" },
 	{ "coopCancelOnOwnUnitHit", "STR_COOP_OPTION_CANCEL_HIT_DESC" },
 	{ "coopCancelOnVisibilityGain", "STR_COOP_OPTION_CANCEL_CONTACT_DESC" },
