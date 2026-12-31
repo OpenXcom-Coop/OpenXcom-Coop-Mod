@@ -1,14 +1,18 @@
 """Local rendezvous-server stand-in: protocol v2 of connectionUDP/rendezvous_client.cpp (oracle:
-rendezvous_server.cpp) on 127.0.0.1 ephemeral TCP + UDP; crypto = the game's libsodium.dll via ctypes; fresh keys per run;
+rendezvous_server.cpp) on 127.0.0.1 ephemeral TCP + UDP; crypto = the game's libsodium via ctypes; fresh keys per run;
 every frame and event in events() (+ log_path JSON lines). `python rendezvous_stub.py --selftest [--dll-dir DIR]` -> exit 0."""
 # flake8: noqa: E401,E701,E702,E731
-import base64, ctypes, hashlib, hmac, json, os, socket, struct, sys, threading, time
+import base64, ctypes, ctypes.util, hashlib, hmac, json, os, socket, struct, sys, threading, time
 
 VERSION, MAX_FRAME = 2, 64 * 1024
 canon = lambda obj: json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)  # = jsoncpp compact writer
 b64e = lambda raw: base64.b64encode(raw).decode("ascii")
 b64d = lambda text: base64.b64decode(str(text).encode("ascii"), validate=True)
 frame_of = lambda obj: (lambda raw: struct.pack(">I", len(raw)) + raw)(canon(obj).encode())  # 4-byte BE length + JSON
+
+def reuse_port(s):
+    """Outside Windows a port with a connection that ended moments ago is refused without this. On Windows it means more."""
+    if os.name != "nt": s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
 def close_quiet(s):
     try: s.close()
@@ -17,7 +21,9 @@ def close_quiet(s):
 class Sodium:
     """The few libsodium calls the protocol needs, bound with ctypes."""
     def __init__(self, dll_dir):
-        self.lib = lib = ctypes.CDLL(os.path.join(dll_dir, "libsodium.dll"))
+        # on Windows the game brings the library along, elsewhere it uses the one of the system
+        self.lib = lib = ctypes.CDLL(os.path.join(dll_dir, "libsodium.dll") if os.name == "nt"
+                                     else ctypes.util.find_library("sodium") or "libsodium.so")
         if lib.sodium_init() < 0: raise RuntimeError("sodium_init failed")
         c, u = ctypes.c_char_p, ctypes.c_ulonglong
         lib.crypto_box_keypair.argtypes = lib.crypto_sign_keypair.argtypes = [c, c]
@@ -124,6 +130,7 @@ class RendezvousStub:
         self.log("down")
     def up(self):
         self._down, self._tcp = False, socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        reuse_port(self._tcp)
         self._tcp.bind((self.host, self.tcp_port)); self._tcp.listen(16)
         self._spawn(self._accept_loop); self.log("up")
     def write_config(self, path):
@@ -133,6 +140,7 @@ class RendezvousStub:
         self.log("config", path=path); return path
     def start(self):
         self._tcp, self._udp = socket.socket(socket.AF_INET, socket.SOCK_STREAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        reuse_port(self._tcp)
         self._tcp.bind((self.host, 0)); self._tcp.listen(16); self._udp.bind((self.host, 0))
         self.tcp_port, self.udp_port = self._tcp.getsockname()[1], self._udp.getsockname()[1]
         self._spawn(self._accept_loop); self._spawn(self._udp_loop)

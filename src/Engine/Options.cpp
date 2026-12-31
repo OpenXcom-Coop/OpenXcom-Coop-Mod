@@ -586,7 +586,7 @@ void createAdvancedOptionsOTHER()
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableResearchSync", &EnableResearchSync, false, "Shared Research (Separate)", "STR_BASESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "UnbalancedCraftSoldiersLimit", &UnbalancedCraftSoldiersLimit, false, "Unbalanced Craft Soldiers Limit", "STR_BASESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableReactionFirePvp", &EnableReactionFirePvp, true, "Enable Reaction Fire in PvP", "STR_BATTLESCAPE"));
-	_info.push_back(OptionInfo(OPTION_OTHER, "EnableOtherPlayerFootsteps", &EnableOtherPlayerFootsteps, true,"Enable Other Player Footstep Sounds", "STR_BATTLESCAPE"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "EnableOtherPlayerFootsteps", &EnableOtherPlayerFootsteps, true,"Enable Other Players' Footstep Sounds", "STR_BATTLESCAPE"));
 	// The option, row text and position of older versions; default OFF here.
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowPeerActions", &coopFollowPeerActions, false, "Follow Teammate Actions with Camera", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, false, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
@@ -605,7 +605,7 @@ void createAdvancedOptionsOTHER()
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopCancelOnEnemySpotted", &coopCancelOnEnemySpotted, true, "Co-op: Cancel Held Order When an Enemy is Spotted", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopCancelOnOwnUnitHit", &coopCancelOnOwnUnitHit, true, "Co-op: Cancel Held Order When One of My Soldiers is Hit", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopCancelOnVisibilityGain", &coopCancelOnVisibilityGain, true, "Co-op: Cancel Held Order on New Contact", "STR_BATTLESCAPE"));
-	_info.push_back(OptionInfo(OPTION_OTHER, "coopCancelOnAnyPartnerAction", &coopCancelOnAnyPartnerAction, false, "Co-op: Cancel Held Order on Any Partner Action", "STR_BATTLESCAPE"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopCancelOnAnyPartnerAction", &coopCancelOnAnyPartnerAction, false, "Co-op: Cancel Held Order on Any Action of Another Soldier", "STR_BATTLESCAPE"));
 
 	// The client-side intent round-trip timeout, in SECONDS. The DEFAULT is
 	// at 10 s; the option exists so real-network play can tune it (and so the
@@ -625,7 +625,7 @@ void createAdvancedOptionsOTHER()
 	// replay of a partner's turn/kneel/walk. Default ON. Literal English
 	// description (the coopCancelOnAnyPartnerAction precedent, :596 above),
 	// never a STR_ key (lint_coop_strings' orphan count stays put).
-	_info.push_back(OptionInfo(OPTION_OTHER, "coopGhostStepper", &coopGhostStepper, true, "Co-op: Animate Partner Actions (Ghost Stepper)", "STR_BATTLESCAPE"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopGhostStepper", &coopGhostStepper, true, "Co-op: Animate Other Players' Actions", "STR_BATTLESCAPE"));
 
 }
 

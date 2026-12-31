@@ -265,11 +265,15 @@ class NoQuitSock:
         return self.s.close()
     def __getattr__(self, n):
         return getattr(self.s, n)
+DUMP_EXT, DUMP_SIG = (".dmp", "MDMP") if os.name == "nt" else (".txt", "TEXT")
 def dump_threads(path):
     """MINIDUMP_HEADER (Signature 'MDMP', Version, NumberOfStreams, StreamDirectoryRva); MINIDUMP_DIRECTORY
-    entries (StreamType, DataSize, Rva); ThreadListStream = 3 starts with ULONG32 NumberOfThreads."""
+    entries (StreamType, DataSize, Rva); ThreadListStream = 3 starts with ULONG32 NumberOfThreads.
+    Outside Windows the dump is a text with one "Thread <n>" paragraph per thread: sig TEXT."""
     with open(path, "rb") as f:
         b = f.read()
+    if os.name != "nt":
+        return {"sig": "TEXT", "threads": b.count(b"\nThread "), "stacks": b.count(b"\n#0 "), "bytes": len(b)}
     sig, _ver, nstreams, dir_rva = struct.unpack_from("<4sIII", b, 0)
     if sig != b"MDMP":
         return {"sig": repr(sig)}
@@ -399,11 +403,11 @@ def row_hung_shutdown_dump(r):
                and gc.proc.returncode == harness.KILLED_RETURN_CODE and ns.dropped == 1 and wall >= 15, r.ev),
               ("clean_shutdown_no_dump: a normal shutdown: rc 0, no shutdown_dump event, no hang-hostd2-* file",
                clean["text"] is None and clean["rc"] == 0 and not clean["dumpEvents"] and not clean["files"], clean)])
-    r.cell("hang_dump_written: a minidump (MDMP, >= 2 threads) in the diagnostics dir, carried by the shutdown_failed "
+    r.cell("hang_dump_written: a dump (Windows: MDMP, else text; >= 2 threads) in the diagnostics dir, carried by the shutdown_failed "
            "report",
            len(dumps) == 1 and not dump.get("dumpError") and os.path.dirname(path) == diag_dir()
-           and os.path.basename(path).startswith("hang-hostd-%d-" % pid) and path.endswith(".dmp")
-           and isinstance(parse, dict) and parse.get("sig") == "MDMP" and (parse.get("threads") or 0) >= 2
+           and os.path.basename(path).startswith("hang-hostd-%d-" % pid) and path.endswith(DUMP_EXT)
+           and isinstance(parse, dict) and parse.get("sig") == DUMP_SIG and (parse.get("threads") or 0) >= 2
            and len(in_report) == 1, {"dumpEvents": len(dumps), "dump": r.ev["dumpEvent"], "inReport": in_report},
            "the forced kill of a game that never heard quit left no dump of its threads")
 ROWS = (("join_waits_for_listener", row_join_waits_for_listener),

@@ -1,5 +1,5 @@
 """test_footsteps.py: rows client_walk_muted, host_walk_muted (one boot, classic co-op: the client commands soldiers 8
-and 9, the host the other five) with the HOST's "Enable Other Player Footstep Sounds" off and its "Enable Reaction Fire
+and 9, the host the other five) with the HOST's "Enable Other Players' Footstep Sounds" off and its "Enable Reaction Fire
 in PvP" off (its options.cfg `EnableOtherPlayerFootsteps: false`, `EnableReactionFirePvp: false`; the client keeps the
 defaults): the partner's walk makes no step sound and no "start moving" voice on this machine, each machine hears its
 own walks, and the PvP option never touches co-op reaction fire. The host's value applies on both machines; the

@@ -46,14 +46,10 @@ if ($LASTEXITCODE -ne 0) {
 # Discover the checkout's actual harness so the suite never goes stale.
 # Join-Path keeps this script usable on Windows, Linux, and macOS.
 $testDir = Join-Path (Get-Location) "tools/coop_test"
-$bootCheck = Join-Path $testDir "boot_check.py"
-$testPattern = Join-Path $testDir "test_*.py"
-$tests = Get-ChildItem $bootCheck, $testPattern |
-         Select-Object -ExpandProperty BaseName | Sort-Object
-# Local-only tests (mod installs, private saves, CLI arguments) are never discovered;
-# same list as plan_shards.ps1 so the plan and the runner agree.
-$localOnly = @((Get-Content (Join-Path $testDir "local_only_tests.json") -Raw | ConvertFrom-Json).tests.PSObject.Properties.Name)
-$tests = @($tests | Where-Object { $localOnly -notcontains $_ })
+. (Join-Path $PSScriptRoot "coop_tests.ps1")   # the same discovery as plan_shards.ps1
+$found = Get-CoopTests $testDir
+$tests = $found.Tests
+if ($found.Waiting.Count) { Write-Host "not run, needs more than two players: $($found.Waiting -join ', ')" }
 
 if ($PlanFile) {
   if (-not $Shard) { throw "-PlanFile requires -Shard" }
@@ -65,7 +61,7 @@ if ($PlanFile) {
   $planned = @($plan.shards.PSObject.Properties.Value | ForEach-Object { $_ })
   $missing = @($tests | Where-Object { $planned -notcontains $_ })
   if ($missing.Count) { throw "stale shard plan; test(s) assigned to no shard: $($missing -join ', ')" }
-  $tests = @($tests | Where-Object { $mine -contains $_ })
+  $tests = @($mine | Sort-Object)   # a caller may plan a test by name that the discovery leaves out
   Write-Host "shard $Shard/$($plan.of): $($tests.Count) test(s)"
 }
 
