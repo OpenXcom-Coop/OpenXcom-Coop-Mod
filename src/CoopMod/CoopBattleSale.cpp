@@ -18,6 +18,7 @@
  */
 #include "CoopBattleSale.h"
 #include <set>
+#include "CoopSide.h"
 #include "connectionTCP.h"
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
@@ -39,9 +40,16 @@ std::vector<Player> g_players;
 int g_baseKey = 0; // the base's coop id
 const int SEATS = 4;
 
-void add(std::set<int> &seats, int seat)
+// The campaigns in which the sale after a battle is shared: every player has an own wallet there.
+bool sharesSales(const SavedGame *save)
 {
-	if (seat >= 0 && seat < SEATS)
+	return save && save->isSeparateCoopCampaign();
+}
+
+// A player of the aliens has no part in X-COM's sale, whatever unit that player commanded.
+void add(std::set<int> &seats, const SavedGame *save, int seat)
+{
+	if (seat >= 0 && seat < SEATS && !CoopSide::seatPlaysAliens(CoopSide::gamemode(save), seat))
 		seats.insert(seat);
 }
 }
@@ -56,7 +64,7 @@ void noteUnits(SavedGame *save)
 {
 	clear();
 	SavedBattleGame *battle = save ? save->getSavedBattle() : nullptr;
-	if (!battle || !save->isSeparateCoopCampaign())
+	if (!battle || !sharesSales(save))
 		return;
 	// A unit counts for the player it belongs to and for the player who commanded it at the end. The dead count too.
 	std::set<int> seats;
@@ -64,9 +72,9 @@ void noteUnits(SavedGame *save)
 	{
 		if (!unit || unit->getOriginalFaction() != FACTION_PLAYER)
 			continue;
-		add(seats, (int)unit->getCoopSeat());
+		add(seats, save, (int)unit->getCoopSeat());
 		if (const Soldier *soldier = unit->getGeoscapeSoldier())
-			add(seats, soldier->getOwnerPlayerId() == 999 ? 0 : soldier->getOwnerPlayerId());
+			add(seats, save, soldier->getOwnerPlayerId() == 999 ? 0 : soldier->getOwnerPlayerId());
 	}
 	for (int seat : seats)
 	{
@@ -78,7 +86,7 @@ void noteUnits(SavedGame *save)
 
 void noteBase(const SavedGame *save, const Base *base)
 {
-	if (!save || !base || !save->isSeparateCoopCampaign())
+	if (!base || !sharesSales(save))
 	{
 		clear();
 		return;
@@ -136,7 +144,7 @@ bool shares(const std::string &name)
 
 bool isShared(Game *game)
 {
-	return g_players.size() > 1 && game && game->getSavedGame() && game->getSavedGame()->isSeparateCoopCampaign()
+	return g_players.size() > 1 && game && sharesSales(game->getSavedGame())
 		&& shares(connectionTCP::seatName(connectionTCP::localSeat()));
 }
 
