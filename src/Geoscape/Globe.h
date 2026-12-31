@@ -196,6 +196,8 @@ public:
 	void drawMarkers();
 	/// The marker this globe draws for a target (-1 = none); on the alien player's machine its view decides.
 	int markerFor(Target *target) const;
+	/// The seat whose colour the marker of a target has: the other player who owns it (-1 = the marker's own colours).
+	int markerSeat(const Target *target) const;
 	/// Separate campaign presentation: whether this seat may see a craft's route.
 	bool isCraftFlightVisible(const Craft *craft) const;
 	/// Separate campaign presentation: hides waypoints used only by foreign crafts.

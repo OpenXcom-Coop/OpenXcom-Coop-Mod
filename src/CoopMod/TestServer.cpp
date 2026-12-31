@@ -9074,6 +9074,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeCampaignRoster(cmd, req, resp))
+		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
@@ -13966,6 +13968,39 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
 	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
 	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Campaign player list hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  campaign_roster {names}  this machine's campaign lists these players from now on, the host first, as a campaign with
+ *                           that many players does. In a Separate campaign a new player gets a profile and a wallet. The
+ *                           added players have no game of their own: nobody answers for them. Send it to every machine.
+ *                           Without names a pure read.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeCampaignRoster(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "campaign_roster")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	if (!save || !save->isCoopSave())
+	{
+		resp["error"] = "campaign_roster: no co-op campaign";
+		return true;
+	}
+	if (req.isMember("names"))
+	{
+		std::vector<std::string> names;
+		for (const Json::Value& name : req["names"])
+			names.push_back(name.asString());
+		save->setCoopPlayers(names);
+	}
+	resp["names"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : save->getCoopPlayers())
+		resp["names"].append(name);
+	resp["localSeat"] = connectionTCP::localSeat();
 	resp["ok"] = true;
 	return true;
 }
