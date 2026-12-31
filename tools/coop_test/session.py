@@ -889,7 +889,7 @@ def abort_vote_yes(host, voter, timeout=20):
 
 
 COOP_DLG_XCOM_RETREATED = 562   # CoopState.h: the alien player's message that X-COM has left the battle
-COOP_DLG_ALIENS_SURRENDERED = 568   # CoopState.h: X-COM's message that the aliens have surrendered
+COOP_DLG_ALIENS_SURRENDERED = 570   # CoopState.h: X-COM's message that the aliens have surrendered
 
 
 def _pvp_given_up(host, told, side, aborted, code, what, timeout):
