@@ -18,8 +18,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import session  # noqa: E402
-from shared_players import (Rows, box_text, boxes, fighters, fly_to_site, load, seats, skyranger, soldiers_of,  # noqa: E402
-                            stack, until)
+from shared_players import (Rows, box_text, boxes, end_turn, fighters, fly_to_site, load, seats, skyranger,  # noqa: E402
+                            soldiers_of, stack, until)
 
 GAMES = 3
 
@@ -37,10 +37,6 @@ def loads(gc):
     """How often this machine has loaded a world or a battle so far, from its log."""
     with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as log:
         return sum("[coop-ui] push" in line and "LoadGameState" in line for line in log)
-
-
-def turn(gc):
-    return gc.ok({"cmd": "battle_state"}).get("turn")
 
 
 def main():
@@ -81,13 +77,10 @@ def main():
             return r.result()
 
         # goes_on
-        for gc in reversed(p.all):
-            gc.ok({"cmd": "battle_action", "action": "end_turn"})
-        ok = until(lambda: all(turn(gc) == 2 for gc in p.all), BACK_S)
-        r.check("goes_on", ok, {"turns": [turn(gc) for gc in p.all]})
-        p.wait_battle_idle(timeout=BACK_S)
-        for gc in p.all:
-            session.dismiss_battle_start_overlays(gc)
+        ok = end_turn(p)
+        if not r.check("goes_on", ok, {"stacks": [stack(gc) for gc in p.all], "turns": [
+                gc.ok({"cmd": "battle_state"})["turn"] for gc in p.all]}):
+            return r.result()
         p.assert_battles_equal("turn 2")
 
         # campaign

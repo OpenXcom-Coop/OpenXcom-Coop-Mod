@@ -183,6 +183,22 @@ def fighters(gc):
             if u["soldierId"] != -1 and u["faction"] == 0}
 
 
+def end_turn(p, timeout=90):
+    """Everybody presses END TURN. True once every machine is on the players' side of the next turn, the map on top."""
+    turn = p.host.ok({"cmd": "battle_state"})["turn"]
+    for gc in reversed(p.all):
+        gc.ok({"cmd": "battle_action", "action": "end_turn_button"})
+
+    def there():
+        for gc in p.all:
+            if stack(gc)[-1:] == ["NextTurnState"]:
+                gc.cmd({"cmd": "close_nextturn"})
+        now = [gc.ok({"cmd": "battle_state"}) for gc in p.all]
+        return all((b["side"], b["turn"]) == (0, turn + 1) for b in now) and all(
+            stack(gc)[-1:] == ["BattlescapeState"] for gc in p.all)
+    return until(there, timeout, 0.1)
+
+
 class Rows:
     """Prints an EVIDENCE line and a PASS or FAIL line per row. `result()` is the exit code."""
 
