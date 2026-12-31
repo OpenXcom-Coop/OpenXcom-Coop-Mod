@@ -26612,9 +26612,7 @@ std::string effectTopState()
 	Game* game = bs ? bs->getGame() : nullptr;
 	if (!game || game->getStates().empty() || !game->getStates().back())
 		return "none";
-	const std::string name = typeid(*game->getStates().back()).name();
-	const std::size_t cut = name.rfind(':');
-	return cut == std::string::npos ? name : name.substr(cut + 1);
+	return SharedEcon::reportScreenName(game->getStates().back());
 }
 
 /// Probe only (`fall.seen`): on a
