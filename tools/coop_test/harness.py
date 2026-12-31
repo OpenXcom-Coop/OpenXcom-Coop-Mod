@@ -477,6 +477,19 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
+def machines(host, client):
+    """[host, client] as a flat list. `client` may be a list of clients: the helpers that take a pair also drive a game
+    with three or four players that way."""
+    return [host] + (list(client) if isinstance(client, (list, tuple)) else [client])
+
+
+def file_created(path):
+    """When a file was created, in seconds since 1970. st_ctime says that on Windows only."""
+    if os.name == "nt":
+        return os.stat(path).st_ctime
+    return float(subprocess.check_output(["stat", "-c", "%.9W", path]))
+
+
 class GameClient:
     """One running game instance + its command socket."""
 

@@ -21,8 +21,13 @@ their public rooms still go through the rendezvous server.
    It sends one offer: its network addresses.
 4. The host gets the offer and its own ticket with its next poll and sends
    one answer. The joiner gets it with its next poll, and both connect.
-5. When they are connected directly, the host says so (`connected`), for the
-   daily totals. If they cannot, both open the relay with their tickets.
+5. If they cannot connect directly, both open the relay with their tickets.
+6. The host says that the player is there (`arrived`) and how many players it
+   has now. The room stays open for the next one, up to four players.
+
+Several players can be on their way at the same time. The host may also refuse
+one (`refuse`), for example because the name is already in use. That happens
+before it sends an answer, so a refused player never learns the host's address.
 
 So neither player's address leaves the service before the checks pass, and
 then only the other player in that join gets it.
@@ -34,10 +39,12 @@ with a JSON body and a JSON answer. Status 200 means it worked.
 
 | Path | Sent | Answer |
 |---|---|---|
-| `/v1/rooms/list` | optional filters `version`, `modHash` | `rooms`: each `roomId`, `name`, `hostName`, `region`, `campaign`, `players`, `maxPlayers`, `passwordRequired`, `salt`, `version`, `modHash` |
-| `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `version`, `modHash`, `salt`, `passwordProof`, `hostKey`, `attempt` | `roomId`, `hostToken`, `pollMs` |
-| `/v1/rooms/poll` | `hostToken`, `wait` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
+| `/v1/rooms/list` | optional filters `version`, `modHash` | `rooms`: each `roomId`, `name`, `hostName`, `region`, `campaign`, `players`, `maxPlayers`, `passwordRequired`, `salt`, `version`, `modHash`, and `running` when the game already runs |
+| `/v1/rooms/create` | `name`, `hostName`, `region`, `campaign`, `listed`, `maxPlayers` (2-4), `players`, `running`, `version`, `modHash`, `salt`, `passwordProof`, `hostKey`, `attempt` | `roomId`, `hostToken`, `pollMs` |
+| `/v1/rooms/poll` | `hostToken`, `wait`, `players`, `running` | `joins`: each `joinId`, `player`, `offer`, `joinerKey`, `relay`; `pollMs` |
 | `/v1/rooms/answer` | `hostToken`, `joinId`, `answer` | `{}` |
+| `/v1/rooms/arrived` | `hostToken`, `joinId`, `players`, `direct` | `{}` |
+| `/v1/rooms/refuse` | `hostToken`, `joinId`, `reason` | `{}` |
 | `/v1/rooms/connected` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/drop` | `hostToken`, `joinId` | `{}` |
 | `/v1/rooms/close` | `hostToken` | `{}` |
@@ -61,6 +68,18 @@ with a JSON body and a JSON answer. Status 200 means it worked.
   or join again.
 - `modHash` is the game's whole mod list. `wrong_password` comes with the
   room's `salt` when no password was sent.
+- `players` (1 to 4) is how many players the host has, itself included. A
+  room's free places are `maxPlayers` minus these and minus the joins that are
+  on their way. The service keeps the last number it got. A host sends it when
+  it opens the room, with `rooms/arrived`, and with a poll after a player left.
+- A host that never sends `players` is one that closes its room when a player
+  arrives. For it only the joins count, and it says `rooms/connected` for a
+  direct connection. Older games do that, and nothing changes for them.
+- `rooms/arrived` ends the join. `direct` is `true` when the relay is not used,
+  for the daily totals. It may be repeated when its answer got lost.
+- `rooms/refuse` works until the host has sent its answer. `reason` is a word of
+  small letters and `_` that the service passes on. The joiner's poll is then
+  answered with status 409, `refused` and this `reason`.
 - `rooms/drop` is for a joiner that got an answer and never arrived. Its
   place is free again.
 - `pollMs` is the time to wait before the next poll. The game follows it, so
@@ -179,9 +198,10 @@ If Cloudflare turns out to count each message on the free plan, set
 The service keeps one row per UTC day, for good:
 
 - rooms opened (campaign, single battle) and the most open at once
-- joins accepted, and joins refused by reason
-- games connected directly, as the host's game reports them
-- games that used the relay, the hours played on it and its messages. A pair
+- joins accepted, and joins refused by reason. A game with four players has
+  three joins
+- players connected directly, as the host's game reports them
+- players that used the relay, the hours played on it and its messages. A pair
   counts once both players are there for 5 seconds (`RELAY_BEGAN_MS`), so a
   relay that was opened only in case it is needed is not a game
 - the game versions that opened rooms
@@ -215,6 +235,7 @@ The answer is `{"error": "<code>"}`.
 | 409 | `room_full` | No free place. |
 | 404 | `room_not_found`, `join_not_found` | It is gone, or the token is wrong. |
 | 409 | `already_offered` | This join already has an offer. |
+| 409 | `refused` | The host does not let this player in. `reason` says why. |
 | 503 | `too_many_rooms` | The service holds `MAX_ROOMS` rooms. |
 | 403 | `bad_ticket` | The relay ticket is wrong or too old. |
 | 503 | `relay_full` | The relay has used up its share of the day. |
@@ -226,7 +247,8 @@ The answer is `{"error": "<code>"}`.
 
 ## What is stored
 
-One Durable Object holds all rooms. Its storage keeps the rooms, the daily
+One Durable Object holds all rooms. Its storage keeps the rooms with their
+number of players, the daily
 totals, the key that signs the relay's tickets, the private key for sealed
 calls and nothing about joins, so players' addresses are never stored.
 Cloudflare's stored logs are off for the same reason. Each pair on the relay
@@ -238,8 +260,15 @@ Needs Node.js. From this folder:
 
 ```powershell
 npx wrangler@4 login
-npx wrangler@4 deploy
+npx wrangler@4 deploy --env=""
 ```
+
+`--env=""` means the service at the top of `wrangler.toml`. The file describes
+the same service a second time as `four`, with its own name, rooms, relay and
+key. `npx wrangler@4 deploy --env four` puts a new version online there and
+leaves the one that players use alone. The two share the day's free requests
+without knowing of each other, so the second one has lower limits. Its webhook
+is set with `secret put ... --env four`.
 
 Nothing else has to be set up. All settings are in `wrangler.toml`.
 `RELAY_ENABLED = "false"` switches the relay off for new pairs.
@@ -248,5 +277,6 @@ Nothing else has to be set up. All settings are in `wrangler.toml`.
 
 `py -3 check_local.py` runs the service under `wrangler dev` and checks every
 call, the refusals, the time limits, a restart, the relay, the daily limits
-and totals, and the Discord messages against a mock webhook.
+and totals, and the Discord messages against a mock webhook. `--env four`
+checks it with the settings of the second service.
 It takes less than a minute and sends nothing outside this computer.

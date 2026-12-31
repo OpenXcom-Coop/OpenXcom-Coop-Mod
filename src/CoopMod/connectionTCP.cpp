@@ -20,6 +20,7 @@
 
 #include "connectionTCP.h"
 #include "CoopConnectFailure.h"
+#include "CoopMapFiles.h"
 #include "CoopJson.h"
 #include "CoopThread.h"
 
@@ -26643,9 +26644,7 @@ std::string effectTopState()
 	Game* game = bs ? bs->getGame() : nullptr;
 	if (!game || game->getStates().empty() || !game->getStates().back())
 		return "none";
-	const std::string name = typeid(*game->getStates().back()).name();
-	const std::size_t cut = name.rfind(':');
-	return cut == std::string::npos ? name : name.substr(cut + 1);
+	return SharedEcon::reportScreenName(game->getStates().back());
 }
 
 /// Probe only (`fall.seen`): on a
@@ -33461,6 +33460,7 @@ void emitPreparedOffer(Game* game)
 	missionLabel["deployment"] = g_missionLabels.deployment;
 	missionLabel["missionType"] = battle->getMissionType(); // echo only
 	offer["missionLabel"] = missionLabel;
+	offer["mapSets"] = coopBattleMapSets(battle);
 
 	// additive `equip {pile, ready}` - the pre-battle equip
 	// phase is open (both players equip before turn 1); the host's own phase opens with it.
@@ -33613,6 +33613,7 @@ void offerRejoinBattle(Game* game)
 	missionLabel["deployment"] = g_missionLabels.deployment;
 	missionLabel["missionType"] = battle->getMissionType(); // echo only
 	offer["missionLabel"] = missionLabel;
+	offer["mapSets"] = coopBattleMapSets(battle);
 
 	// a rejoin during the pre-battle equip phase carries `equip` - the kept craft pile and every seat's kept ready
 	// flag - so the rejoiner returns to its equip screen (coopEquipPump's entry, once the RESUME hold releases) with
@@ -33812,6 +33813,7 @@ void offerResumedBattle(Game* game)
 	missionLabel["deployment"] = g_missionLabels.deployment;
 	missionLabel["missionType"] = battle->getMissionType(); // echo only
 	offer["missionLabel"] = missionLabel;
+	offer["mapSets"] = coopBattleMapSets(battle);
 
 	CoopEmit::sendBattle(offer);
 
@@ -33850,12 +33852,14 @@ void onOffer(Game* game, const Json::Value& offer)
 
 	const std::uint32_t battleId = offer.get("battleId", 0u).asUInt();
 
-	auto refuse = [&](const char* reason)
+	auto refuse = [&](const char* reason, const std::string& file = "")
 	{
 		Json::Value r(Json::objectValue);
 		r["state"] = "battle_refuse";
 		r["battleId"] = battleId;
 		r["reason"] = reason;
+		if (!file.empty())
+			r["file"] = file;
 		CoopEmit::sendBattle(r);
 		Log(LOG_WARNING) << "[coop-handshake] battle_offer (battleId=" << battleId
 			<< ") refused: " << reason;
@@ -33912,6 +33916,17 @@ void onOffer(Game* game, const Json::Value& offer)
 		g_coopNamingOfferStash = offer;
 		Log(LOG_INFO) << "[coop-handshake] battle_offer (battleId=" << battleId
 			<< ") held: this machine is naming its new base";
+		return;
+	}
+
+	// coop: a copy of a mod with the same name and version can still miss a map file. Asked before anything is loaded, so a
+	// refusal leaves this machine as it is. A repair sends a battle that this machine has loaded before.
+	const std::string missing = offer.get("resync", false).asBool() ? "" : coopMissingMapFile(offer["mapSets"]);
+	if (!missing.empty())
+	{
+		refuse("map_file", missing);
+		coopShowOwnMapFileMissing(game, missing, offer.get("resumed", false).asBool() || offer.isMember("stageOf")
+			|| offer["missionLabel"].get("missionType", "").asString() == "STR_BASE_DEFENSE");
 		return;
 	}
 
@@ -34576,6 +34591,7 @@ void onRefuse(Game* game, const Json::Value& refuse)
 		Log(LOG_WARNING) << "[coop-handshake] rejoin refused (" << reason
 			<< ") - the host's paused battle is untouched; peerAbsent stays set";
 		coopResumedOfferFailedNote("refused"); // coop
+		coopSetWaitsForMapFile(game, game->getCoopMod()->getCurrentClientName(), refuse.get("file", "").asString()); // coop
 		coopBattleAuthority().phase = CoopBattlePhase::Active;
 		g_pendingHost = PendingHost();
 		return;
@@ -34585,7 +34601,28 @@ void onRefuse(Game* game, const Json::Value& refuse)
 	// pushed BriefingState unconditionally (see CoopHandshake.h's top doc
 	// comment), so the host may be sitting anywhere from BriefingState to
 	// mid-BattlescapeState by the time a refusal arrives.
-	coopUnwindFailedStart(game, "refused");
+	const std::string file = refuse.get("file", "").asString();
+	if (file.empty())
+	{
+		coopUnwindFailedStart(game, "refused");
+		return;
+	}
+	// coop: that player's game misses a map file. A battle that can be called off is, and the host reads why. A base defense and
+	// a mission's next part cannot: they wait for the player, as for one who was lost during the start.
+	const std::string player = game->getCoopMod()->getCurrentClientName();
+	const bool waits = g_coopStageArm != 0 || (coopFailedStartInScope(game)
+		&& game->getSavedGame()->getSavedBattle()->getMissionType() == "STR_BASE_DEFENSE");
+	coopUnwindFailedStart(game, waits ? "partner lost" : "refused");
+	if (!waits)
+	{
+		coopNotePartnerMapFileMissing(game, player, file);
+		return;
+	}
+	coopResumedOfferFailedNote("refused");
+	coopSetWaitsForMapFile(game, player, file);
+	connectionTCP::session.resumeAck = false;
+	connectionTCP::session.freeze();
+	game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 }
 
 void onReady(Game* game, const Json::Value& ready)
@@ -38731,6 +38768,7 @@ void connectionTCP::updateCoopTask()
 
 	// coop
 	// server error!
+	coopMapFileMissingPump(_game); // coop: the host's window about a battle start that was called off
 	coopRearmParkedStage(_game); // coop: a waiting part 2 is offered again after the rejoin + RESUME
 
 	if (onConnect == -3)
