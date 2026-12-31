@@ -18490,7 +18490,7 @@ void coopCueSpawn(BattleUnit* unit, const char* cause, const BattleUnit* from)
 {
 	if (!coopCueAuthoring() || !unit)
 		return;
-	coopStampSpawnedUnitSeat(unit); // before the cue, so the seat rides its unitsAdded record
+	coopStampSpawnedUnitSeat(unit, from); // before the cue, so the seat rides its unitsAdded record
 	Json::Value p(Json::objectValue);
 	p["unit"] = unit->getId();
 	p["cause"] = cause ? cause : "";
