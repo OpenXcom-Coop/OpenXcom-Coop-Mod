@@ -385,8 +385,8 @@ def row_fabricated(row, first_dump, end_dump, reason):
 def main():
     t0 = time.time()
     if os.name != "nt":
-        print("PASS: only the Windows build writes crash dumps")
-        return 0
+        print("WINDOWS ONLY: no other build writes crash dumps, nothing was tested")
+        return 3
     rows = [("SURVIVED", row_survived), ("SINGLE", row_single), ("MEMORY", row_memory), ("DIVIDE", row_divide),
             ("TWICE", row_twice)]
     rows += [(k, lambda k=k: row_ends(k)) for k in ENDS]

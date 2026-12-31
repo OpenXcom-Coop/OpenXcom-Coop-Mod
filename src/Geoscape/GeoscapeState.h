@@ -80,6 +80,8 @@ private:
 	// coop: set by popup(), cleared by the first timeAdvance() that runs with no popup in the way; a co-op
 	// client's "time" heartbeat asks the host to hold the shared clock while it is set (see think()).
 	bool _coopPopupHold = false;
+	// coop test-harness: where harnessClockSteps() wants the number of steps, instead of the steps themselves
+	int *_harnessClockSteps = nullptr;
 	// coop: set at the first lose cutscene; a co-op frame walks several 5-second steps, and each reaches the loss check
 	bool _coopLossCutscenePushed = false;
 	// coop: what coopSnapshotsDue() saw when it last said yes, and when.
@@ -368,6 +370,8 @@ public:
 	void setTimeSpeedIndex(int idx);
 	/// the index of the currently selected time-speed button in the same order, or -1. For the test harness.
 	int getTimeSpeedIndex() const;
+	/// How many 5-second steps the clock would run now with the selected speed. Nothing runs. For the test harness.
+	int harnessClockSteps();
 	/// Gets a co-op ally marker: 0-5 on the speed buttons, 6-11 on the toolbar buttons, in the same orders. For the test harness.
 	Text *getPeerMarker(int index) const;
 	/// Updates the co-op ally markers on the speed/toolbar buttons.

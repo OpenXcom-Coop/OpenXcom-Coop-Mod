@@ -61,8 +61,8 @@ class ItemContainer;
  *
  *   shared_cmd   client -> host   "please apply this mutation" (client mutates
  *                                 nothing locally)
- *   shared_ok    host   -> client "accepted" (correlated by seq)
- *   shared_fail  host   -> client "rejected: reason"
+ *   shared_ok    host   -> client "accepted" (correlated by seq; `for` = the seat that gave the order)
+ *   shared_fail  host   -> client "rejected: reason" (seq and `for` as above)
  *   shared_apply host   -> ALL    "validated + applied; here is the mutation and
  *                                 the new authoritative funds" (replicas apply
  *                                 from this ONLY)
@@ -1029,8 +1029,10 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 /// campaign-desync-<timestamp>.zip (desync-info.json with the battle report's header plus `desync.kind` "campaign",
 /// @a role, @a reportId and @a checksums; the log tail; this machine's campaign save as campaign-<role>.sav) and hands
 /// it to CoopReport: pending until the host's world is adopted (@a now < 0), raised at once as not repaired (0), or
-/// settled as repaired and raised once the geoscape is on top (> 0). False when no zip was written.
-bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now);
+/// settled as repaired and raised once the geoscape is on top (> 0). On the host @a seat is the player whose world
+/// differed, the window names this player. False when no zip was written.
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
+	int seat = -1);
 
 /// coop: a screen's class name without its namespace ("GeoscapeState"), as reports name screens; empty for null.
 std::string reportScreenName(const State* state);

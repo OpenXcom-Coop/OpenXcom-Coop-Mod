@@ -9075,6 +9075,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeSeats(cmd, req, resp))
+		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
@@ -17402,14 +17404,26 @@ std::string TestServer::execute(const std::string& line)
 			// Call on BOTH machines to build a deterministic mixed-owner squad
 			// (the shared world stays byte-identical), standing in for a real hire
 			// until a SHARED battle exercises ownership end to end.
+			// transit:true takes a soldier on the way to a base instead.
 			int sid = req.get("soldier_id", -1).asInt();
 			int owner = req.get("owner", 999).asInt();
 			const std::string ownerBase = req.get("base", "").asString();
+			const bool ownerTransit = req.get("transit", false).asBool();
 			bool found = false;
 			if (_game->getSavedGame())
 				for (auto* b : *_game->getSavedGame()->getBases())
 				{
 					if (!ownerBase.empty() && b->getName() != ownerBase) continue;
+					if (ownerTransit)
+					{
+						for (auto* t : *b->getTransfers())
+							if (t->getSoldier() && t->getSoldier()->getId() == sid)
+							{
+								t->getSoldier()->setOwnerPlayerId(owner);
+								found = true;
+							}
+						continue;
+					}
 					for (auto* s : *b->getSoldiers())
 						if (s->getId() == sid)
 						{
