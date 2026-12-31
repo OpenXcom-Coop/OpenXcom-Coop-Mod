@@ -443,8 +443,8 @@ GeoscapeState::GeoscapeState() : _pause(false), _zoomInEffectDone(false), _zoomO
 	//  - the toolbar button (Intercept/Bases/Graphs/Ufopaedia/Options/Funding)
 	//    they have navigated into. Two allies on the same button -> "++", etc.
 	// Colour/contrast are (re)applied every think() in updatePeerSpeedIndicators():
-	// the ally's player colour. A busy ally's mark on the speed button is a '?' instead
-	// of the '+'. Added last so they draw on top of the buttons.
+	// the ally's player colour for an active ally, yellow for a busy one. Added last
+	// so they draw on top of the buttons.
 	TextButton* speedButtons[6] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
 	TextButton* screenButtons[6] = { _btnIntercept, _btnBases, _btnGraphs, _btnUfopaedia, _btnOptions, _btnFunding };
 	for (int i = 0; i < 6; ++i)
@@ -1966,7 +1966,7 @@ void GeoscapeState::think()
 			// coop: move the ally marker to the toolbar button matching this popup
 			// (UFO/mission/alien base -> Intercept, base/research events -> Bases,
 			// monthly report -> Funding). Unmapped popups send nothing and let the
-			// marker stay a '?' (busy).
+			// marker stay yellow (busy).
 			int focus = coopFocusForPopup(_popups.front());
 			if (focus >= 0)
 				sendCoopFocus(focus);
@@ -2100,8 +2100,7 @@ void GeoscapeState::timeDisplay()
  * Updates the co-op ally-location markers: a right-justified '+' for every other
  * player, on their selected speed button while they are on the geoscape, or on
  * the toolbar button (Intercept/Bases/Graphs/Ufopaedia/Options/Funding) they are
- * looking at. A '?' on the speed button is a player who is on something else.
- * Only shown during a co-op session with time sync active.
+ * looking at. Only shown during a co-op session with time sync active.
  */
 void GeoscapeState::updatePeerSpeedIndicators()
 {
@@ -2133,10 +2132,10 @@ void GeoscapeState::updatePeerSpeedIndicators()
 			if (idx >= 0)
 			{
 				speedCounts[idx] += 1;
-				// Mark the ally "busy" ('?') when they are away from the geoscape (no
+				// Mark the ally "busy" (yellow) when they are away from the geoscape (no
 				// recent heartbeat) with no known sub-screen: time is frozen and we don't
 				// know where they went. Same grace as the host's freeze gate, so the
-				// marker turns to '?' exactly when time stops.
+				// marker turns yellow exactly when time stops.
 				const Uint32 grace = 1000;
 				if (SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace)
 					speedBusy[idx] = true;
@@ -2144,13 +2143,13 @@ void GeoscapeState::updatePeerSpeedIndicators()
 		}
 	}
 
-	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // ally without a player colour ("red"/pink)
-	// An ally's marks are drawn in the ally's player colour on this screen's palette, busy or not: yellow, or any
-	// other colour for "busy", could be another player's.
+	const Uint8 markerRed = Palette::blockOffset(15) + 5;     // active ally without a player colour ("red"/pink)
+	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
+	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
 	Uint8 allyShades[CoopPlayerColours::SHADES];
 	const std::vector<int> allySeats = CoopPlayers::others();
 	const bool allyColour = !allySeats.empty() && getPlayerShades(allySeats.front(), allyShades);
-	auto colour = [&](CoopPlayerText* m)
+	auto active = [&](CoopPlayerText* m)
 	{
 		if (allyColour)
 		{
@@ -2166,11 +2165,23 @@ void GeoscapeState::updatePeerSpeedIndicators()
 
 	for (int i = 0; i < 6; ++i)
 	{
-		_peerSpeedMarker[i]->setText(std::string(speedCounts[i], speedBusy[i] ? '?' : '+'));
-		colour(_peerSpeedMarker[i]);
+		_peerSpeedMarker[i]->setText(std::string(speedCounts[i], '+'));
+		if (speedBusy[i])
+		{
+			// Busy (yellow) markers use low contrast so the anti-aliased edge pixels stay
+			// close to the base colour instead of jumping to the cyan palette entries that
+			// high contrast's wider shade spread lands on.
+			_peerSpeedMarker[i]->clearPlayerShades();
+			_peerSpeedMarker[i]->setColor(markerYellow);
+			_peerSpeedMarker[i]->setHighContrast(false);
+		}
+		else
+		{
+			active(_peerSpeedMarker[i]);
+		}
 
 		_peerScreenMarker[i]->setText(std::string(screenCounts[i], '+'));
-		colour(_peerScreenMarker[i]);
+		active(_peerScreenMarker[i]);
 	}
 }
 
@@ -2192,7 +2203,7 @@ void GeoscapeState::sendCoopFocus(int screen)
  * 0 = Intercept (UFO / mission / alien base), 1 = Bases (base defense plus base
  * and research/production events), 5 = Funding (monthly report). Returns -1 for
  * popups with no meaningful mapping (errors, cutscenes, craft dialogs, random
- * events), so the ally marker stays a '?' (busy) instead.
+ * events), so the ally marker stays yellow (busy) instead.
  */
 int GeoscapeState::coopFocusForPopup(State* state)
 {
@@ -2219,7 +2230,7 @@ int GeoscapeState::coopFocusForPopup(State* state)
 	if (dynamic_cast<MonthlyReportState*>(state))
 		return 5; // FUNDING
 
-	return -1; // no meaningful mapping -> leave the marker a '?' (busy)
+	return -1; // no meaningful mapping -> leave the marker yellow (busy)
 }
 
 /**

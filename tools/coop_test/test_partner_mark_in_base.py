@@ -1,7 +1,7 @@
 """A player's "+" mark on the partner's geoscape sits on BASES while that player is in a base, however it got there.
 
 The geoscape shows where the other player is: a "+" in that player's colour on a speed button (on the globe) or on
-INTERCEPT, BASES, GRAPHS, UFOPAEDIA, OPTIONS or FUNDING (on that screen), and a "?" on the speed button for a player
+INTERCEPT, BASES, GRAPHS, UFOPAEDIA, OPTIONS or FUNDING (on that screen), and a yellow "+" on the speed button for a player
 who is away on something else, for example a window that belongs to none of the six.
 
 One Shared campaign over the UDP connection, the one that games in a room use. It sends queued messages and the geoscape

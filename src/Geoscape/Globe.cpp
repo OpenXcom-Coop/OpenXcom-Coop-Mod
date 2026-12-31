@@ -17,7 +17,6 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "Globe.h"
-#include <algorithm>
 #include "../fmath.h"
 #include "../Engine/Action.h"
 #include "../Engine/SurfaceSet.h"
@@ -55,7 +54,6 @@
 #include "../Interface/Cursor.h"
 #include "../Engine/Screen.h"
 #include "../CoopMod/connectionTCP.h"
-#include "../CoopMod/CoopPlayerColours.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopAlienView.h"
 
@@ -1922,31 +1920,7 @@ void Globe::drawTarget(Target *target, Surface *surface)
 		ShaderMove<const Uint8> surf{ marker, x - marker->getWidth() / 2, y - marker->getHeight() / 2 };
 		ShaderMove<Uint8> dest{ surface };
 
-		Uint8 shades[CoopPlayerColours::SHADES];
-		if (CoopPlayerColours::seatShades(markerSeat(target), "PAL_GEOSCAPE", shades))
-		{
-			// The marker's first colour, its outline, blinks between two shades of the owner's colour. Any other
-			// colour in it, such as the middle of the base marker, is the owner's darkest shade.
-			const Uint8 line = shades[_blink > 0 ? 0 : 2];
-			const Uint8 middle = shades[CoopPlayerColours::SHADES - 1];
-			Uint8 outline = 0;
-			for (int p = 0; !outline && p < marker->getWidth() * marker->getHeight(); ++p)
-			{
-				outline = marker->getPixel(p % marker->getWidth(), p / marker->getWidth());
-			}
-			ShaderDrawFunc(
-				[&](Uint8& destStuff, Uint8 srcStuff)
-				{
-					if (srcStuff)
-					{
-						destStuff = srcStuff == outline ? line : middle;
-					}
-				},
-				dest,
-				surf
-			);
-		}
-		else if (i == CITY_MARKER || _blink > 0)
+		if (i == CITY_MARKER || _blink > 0)
 		{
 			ShaderDrawFunc(
 				[](Uint8& destStuff, Uint8 srcStuff)
@@ -2102,35 +2076,6 @@ int Globe::markerFor(Target *target) const
 	if (save && CoopAlienView::active(save))
 		return CoopAlienView::marker(save, target);
 	return target->getMarker();
-}
-
-/**
- * Gets the player whose colour the marker of a base or craft is drawn in. In a Separate campaign that is the owner, when
- * it is another player; a craft belongs to the owner of its base. This player's own bases and craft, and everything in
- * a campaign where the players share them, keep the marker's own colours.
- * @param target Pointer to globe target.
- * @return The owner's seat, -1 for the marker's own colours.
- */
-int Globe::markerSeat(const Target *target) const
-{
-	const SavedGame *save = _game->getSavedGame();
-	if (!save || !_game->getCoopMod()->isSeparateEconomy())
-	{
-		return -1;
-	}
-	const Base *base = dynamic_cast<const Base*>(target);
-	if (const Craft *craft = dynamic_cast<const Craft*>(target))
-	{
-		base = craft->getBase();
-	}
-	if (!base || base->getOwnerPlayerName().empty())
-	{
-		return -1;
-	}
-	const std::vector<std::string> &players = save->getCoopPlayers();
-	const auto owner = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
-	const int seat = owner == players.end() ? -1 : static_cast<int>(owner - players.begin());
-	return seat == connectionTCP::localSeat() ? -1 : seat;
 }
 
 /**

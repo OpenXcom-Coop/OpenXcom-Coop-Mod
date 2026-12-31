@@ -38,9 +38,6 @@ Rows:
                   client's mark on the host's speed button is in the host's colour (7, 8).
   marks_graphs    the client clicks GRAPHS: the host's mark on its Graphs button is in the client's colour; the client
                   closes the Graphs and selects the host's speed again.
-  mark_busy       each player in turn has a window open that belongs to none of the toolbar buttons (show_notice): the
-                  other machine's mark on that player's speed button turns from "+" to "?" and stays in that player's
-                  colour. With the window closed it reads "+" again.
   3 base          both open HostBase's soldier list (PAL_BASESCAPE).
   4 inventory     both open the soldier inventory from it (PAL_BATTLESCAPE). pointer: the client's mouse moves on its
                   inventory (test_base_partner_pointer.move) and the host draws the client's pointer in 208-211 with
@@ -79,7 +76,7 @@ POINTER_AT = {"client": (150, 120), "host": (60, 150)}
 SPEED_IDS = ["_btn5Secs", "_btn1Min", "_btn5Mins", "_btn30Mins", "_btn1Hour", "_btn1Day"]
 CLIENT_SPEED = 2  # 5 Mins; must not be the host's own speed button (else the next one)
 GRAPHS_MARK = 6 + 2  # peer_marks order: six speed buttons, then Intercept, Bases, Graphs, Ufopaedia, Options, Funding
-BUSY_MS = 1000   # a partner whose last time packet is older than this is busy (its speed mark turns to "?")
+BUSY_MS = 1000   # a partner whose last time packet is older than this is busy (its speed mark turns yellow)
 SHOW_OPT = "coopShowPartnerCursors"  # this machine's "Show Other Players' Cursors" option, default on
 STALE_MS = 3000  # a partner pointer not heard for this long is hidden whatever the option says
 
@@ -208,10 +205,10 @@ def mark_of(p, i):
     return marks[i] if i < len(marks) else {}
 
 
-def watch_mark(gc, i, allowed, speed=None, timeout=MARK_S, text="+"):
-    """peer_marks on gc until marker i reads `text` in a non-empty subset of `allowed` (for a speed button `speed`, also
-    while the partner reports that speed and is busy for "?", not busy for "+"), at most `timeout`. (last probe, seconds,
-    every distinct [text, positions, busy] the marker showed)"""
+def watch_mark(gc, i, allowed, speed=None, timeout=MARK_S):
+    """peer_marks on gc until marker i reads "+" in a non-empty subset of `allowed` (for a speed button `speed`, also
+    while the partner reports that speed and is not busy), at most `timeout`. (last probe, seconds, every distinct
+    [text, positions, busy] the marker showed)"""
     t0, seen = time.time(), []
     while True:
         p = peer_marks(gc)
@@ -220,9 +217,9 @@ def watch_mark(gc, i, allowed, speed=None, timeout=MARK_S, text="+"):
         look = [m.get("text"), m.get("positions"), busy]
         if look not in seen:
             seen.append(look)
-        ok = m.get("text") == text and within(m.get("positions"), allowed)
+        ok = m.get("text") == "+" and within(m.get("positions"), allowed)
         if speed is not None:
-            ok = ok and p.get("peerSpeed") == SPEED_IDS[speed] and busy == (text == "?")
+            ok = ok and p.get("peerSpeed") == SPEED_IDS[speed] and not busy
         if ok or time.time() - t0 >= timeout:
             return p, round(time.time() - t0, 2), seen
         time.sleep(0.05)
@@ -288,32 +285,6 @@ def row_marks_graphs(host, client, hidx):
         r = client.cmd({"cmd": "geo_set_speed", "idx": hidx})
         cell(f"marks_graphs client precondition: selects the host's {SPEED_IDS[hidx]} again", r.get("ok") is True,
              "geo_set_speed ok", r)
-
-
-def row_mark_busy(player, obs, idx):
-    """player, on speed button idx, opens a window that belongs to none of the toolbar buttons: obs's mark for it."""
-    row = f"mark_busy {player.name}"
-    allowed = NAME_POSITIONS[SEAT[player.name]]["PAL_GEOSCAPE"]
-    r = player.cmd({"cmd": "show_notice", "message": "busy"})
-    if not cell(f"{row} precondition: a notice opens", wait_top(player, "GiftNoticeState"), "GiftNoticeState on top",
-                f"reply {r}, stack {stack(player)}"):
-        return
-    p, secs, seen = watch_mark(obs, idx, allowed, speed=idx, text="?")
-    m = mark_of(p, idx)
-    print(f"EVIDENCE {row} {obs.name} after {secs}s, every [text, positions, busy] seen: {seen}", flush=True)
-    if cell(f"{row} {obs.name} precondition: {player.name} is on no known screen and its time packets stopped",
-            p.get("peerScreen") == -1 and (p.get("peerAgeMs") or 0) > BUSY_MS, f"peerScreen -1, peerAgeMs > {BUSY_MS}",
-            f"peerScreen {p.get('peerScreen')}, peerAgeMs {p.get('peerAgeMs')}"):
-        cell(f"{row} {obs.name} mark on {SPEED_IDS[idx]} text", m.get("text") == "?", "?", m.get("text"))
-        cell(f"{row} {obs.name} mark on {SPEED_IDS[idx]} colours", within(m.get("positions"), allowed),
-             f"a non-empty subset of {allowed}", m.get("positions"))
-    r = player.cmd({"cmd": "close_screens"})
-    if cell(f"{row} precondition: back on the geoscape", wait_top(player, "GeoscapeState"), "GeoscapeState",
-            f"reply {r}, stack {stack(player)}"):
-        p, secs, seen = watch_mark(obs, idx, allowed, speed=idx)
-        m = mark_of(p, idx)
-        cell(f"{row} {obs.name} mark after the window", m.get("text") == "+" and within(m.get("positions"), allowed),
-             f"+ in a non-empty subset of {allowed}", f"{m.get('text')} {m.get('positions')}")
 
 
 def row_pointer(mover, obs):
@@ -476,9 +447,6 @@ def main():
         row_geoscape(host, client)
         hidx = row_marks(host, client)
         row_marks_graphs(host, client, hidx)
-        if hidx in range(6):
-            row_mark_busy(client, host, hidx)
-            row_mark_busy(host, client, hidx)
         row_base_and_inventory(host, client)
         row_graphs_pedia(host, client)
         row_partner_left(host, client)
