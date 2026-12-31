@@ -127,10 +127,40 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 
 	_colorSel = _lstOptions->getScrollbarColor();
 	_colorNormal = _lstOptions->getColor();
+}
 
+/**
+ *
+ */
+OptionsMultiplayerState::~OptionsMultiplayerState()
+{
+}
+
+/**
+ * A sub-option is on the page only while the option above it is on.
+ */
+static bool isShown(const OptionInfo& option)
+{
+	return option.id() != "coopFollowOnlyWhenIdle" || Options::coopFollowPeerActions;
+}
+
+/**
+ * Sorts the options of the page into its groups.
+ */
+void OptionsMultiplayerState::collectSettings()
+{
+	std::vector<OptionInfo>* const groups[] = { _settingsControls, _settingsGeo, _settingsBase, _settingsBattle, _settingsGeneral };
+	for (auto* group : groups)
+	{
+		for (int owner = 0; owner < OPTION_OWNER_MAX; ++owner)
+			group[owner].clear();
+	}
 	for (const auto& optionInfo : Options::getOptionInfo())
 	{
-	
+		if (!isShown(optionInfo))
+		{
+			continue;
+		}
 		if (optionInfo.category() == "STR_GENERAL")
 		{
 			_settingsControls[optionInfo.owner()].push_back(optionInfo);
@@ -153,13 +183,6 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 		}
 
 	}
-}
-
-/**
- *
- */
-OptionsMultiplayerState::~OptionsMultiplayerState()
-{
 }
 
 /**
@@ -233,6 +256,7 @@ void OptionsMultiplayerState::updateList()
 	_offsetBattleMin = -1;
 	_offsetBattleMax = -1;
 
+	collectSettings();
 	_lstOptions->clearList();
 
 	int row = -1;
@@ -350,6 +374,10 @@ void OptionsMultiplayerState::addSettings(const std::vector<OptionInfo>& setting
 	for (const auto& optionInfo : settings)
 	{
 		std::string name = tr(optionInfo.description());
+		if (optionInfo.id() == "coopFollowOnlyWhenIdle")
+		{
+			name.insert(0, "  "); // it belongs to the option above it
+		}
 		std::string value;
 		if (optionInfo.type() == OPTION_BOOL)
 		{
@@ -519,6 +547,14 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 		if (b == &Options::lazyLoadResources && !*b)
 		{
 			Options::reload = true; // reload when turning lazy loading off
+		}
+		if (b == &Options::coopFollowPeerActions)
+		{
+			// its sub-option comes or goes: the list is filled again at the same place
+			const size_t scroll = _lstOptions->getScroll();
+			updateList();
+			_lstOptions->scrollTo(scroll);
+			return;
 		}
 	}
 	else if (setting->type() == OPTION_INT) // integer variables will need special handling
