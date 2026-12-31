@@ -96,6 +96,16 @@ test reads from a save, a log or a report has the real number, that is
 `harness.CLIENT_SEAT`. A file that cannot run this way says why in a line
 `SILENT_SKIP = "reason"`. The runner prints these files and their reasons.
 
+## Everybody plays
+
+`everybody_plays.py --players 4 --mode shared` lets every player press things at
+random at the same time: on the globe, in the bases and in battle. After each
+round all games are compared, and nobody may have asked for a repair. Modes:
+`shared`, `separate` and `battle` (a custom battle). `--rounds`, `--presses`
+(per player and round) and `--minutes` say how long it runs. It prints its seed,
+and `--seed` presses the same things again. Start it by hand, no runner takes
+it. All presses are in `presses.txt` next to the host's log.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
