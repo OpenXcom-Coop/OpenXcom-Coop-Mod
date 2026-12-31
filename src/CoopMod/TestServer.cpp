@@ -2161,8 +2161,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		}
 		else if (auto* ss = dynamic_cast<SoldiersState*>(top))
 		{
-			// Playtest: what the soldier-list SCREEN actually displays. In either
-			// one-world campaign type each player sees only their owned soldiers.
+			// What the soldier-list SCREEN actually displays: the soldiers of all
+			// players in either one-world campaign type.
 			resp["top"] = "soldiers";
 			Json::Value arr(Json::arrayValue);
 			for (int id : ss->harnessDisplayedSoldierIds()) arr.append(id);
@@ -15571,14 +15571,14 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 		// Drive the TOP roster screen's real sort / reorder handlers: the
 		// martial or psi training list, crew armor or craft crew. action
 		// "sort" (sort = combobox index), "move_up" / "move_down" (row = shown
-		// row, moved to the top / bottom like a right-click: the one-place move
-		// warps the mouse through its Action) or "view" (only report). Replies
+		// row, moved to the top / bottom like a right-click; max false: one place
+		// like a left-click) or "view" (only report). Replies
 		// with the screen and the soldier ids it shows, in its order.
 		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		const std::string action = req.get("action", "view").asString();
 		const size_t sortIdx = (size_t)req.get("sort", 2).asInt();
 		const unsigned int row = (unsigned int)req.get("row", 1).asInt();
-		const bool max = true;
+		const bool max = req.get("max", true).asBool();
 		std::vector<int> shown;
 		bool known = true;
 		auto drive = [&](auto* st, const char* name)

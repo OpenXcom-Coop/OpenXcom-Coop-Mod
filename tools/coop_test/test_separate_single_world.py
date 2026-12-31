@@ -109,6 +109,8 @@ def assert_same_world(host, client, label, timeout=45):
 
 
 def assert_own_soldiers_visible(gc, own_base):
+    # the lists show the soldiers of all players: this test reads the own ones from them
+    gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
     rosters = gc.ok({"cmd": "get_soldiers"})["bases"]
     raw = next(b for b in rosters if b["name"] == own_base)["soldiers"]
     local_seat = 0 if gc.name == "host" else 1

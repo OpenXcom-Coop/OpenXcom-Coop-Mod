@@ -627,6 +627,9 @@ void createAdvancedOptionsOTHER()
 	// never a STR_ key (lint_coop_strings' orphan count stays put).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopGhostStepper", &coopGhostStepper, true, "Co-op: Animate Other Players' Actions", "STR_BATTLESCAPE"));
 
+	// The button MY SOLDIERS ONLY of the soldier lists keeps its state here. Its control is that button.
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopOwnSoldiersOnly", &coopOwnSoldiersOnly, false));
+
 }
 
 void createControlsOTHER()

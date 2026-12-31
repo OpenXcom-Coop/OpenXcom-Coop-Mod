@@ -156,6 +156,8 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
   CoopMod/CraftSeats.cpp
+  CoopMod/CrewControls.cpp
+  CoopMod/CrewOrder.cpp
   CoopMod/CoopPlayers.cpp
   CoopMod/CoopNet.cpp
   CoopMod/CoopMessages.cpp

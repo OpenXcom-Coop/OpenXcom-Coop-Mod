@@ -50,6 +50,7 @@
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/SharedEcon.h" // coop
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CrewOrder.h" // coop
 #include "../Savegame/Vehicle.h"
 
 namespace OpenXcom
@@ -62,7 +63,7 @@ namespace OpenXcom
  * @param craft ID of the selected craft.
  */
 CraftSoldiersState::CraftSoldiersState(Base *base, size_t craft)
-		:  _base(base), _craft(craft), _otherCraftColor(0), _origSoldierOrder(*_base->getSoldiers()), _dynGetter(NULL)
+		:  _base(base), _craft(craft), _otherCraftColor(0), _origSoldierOrder(CrewOrder::leaving(_base)), _dynGetter(NULL)
 {
 	_coopCraft = _base->getCrafts()->at(_craft)->getUniqueId();
 
@@ -108,6 +109,9 @@ CraftSoldiersState::CraftSoldiersState(Base *base, size_t craft)
 	add(_txtAvailable, "text", "craftSoldiers");
 	add(_txtUsed, "text", "craftSoldiers");
 	add(_lstSoldiers, "list", "craftSoldiers");
+	// coop: the list shows the soldiers of all players
+	_crewControls.create(this, _lstSoldiers, "craftSoldiers", (ActionHandler)&CraftSoldiersState::btnAlternateClick,
+		(ActionHandler)&CraftSoldiersState::btnSequenceClick, (ActionHandler)&CraftSoldiersState::btnOwnOnlyClick);
 	add(_cbxSortBy, "button", "craftSoldiers");
 
 	touchComponentsAdd("button2", "craftSoldiers", _window);
@@ -329,28 +333,22 @@ void CraftSoldiersState::cbxSortByChange(Action *)
 	else if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
 		// One-world campaigns never reorder the host-owned roster locally: the
-		// player's own soldiers go back to their order from when this screen
+		// soldiers of the list go back to their order from when this screen
 		// opened through the host (soldier_order), and the list refreshes when
-		// it lands. A visitor never reorders another player's roster.
-		if (!(_game->getCoopMod()->isSeparateCampaign() && _base->_isForeignBase))
+		// it lands.
+		const std::vector<Soldier*> unsorted = CrewOrder::listed(_game, _base);
+		std::vector<Soldier*> order = unsorted;
+		for (const auto* origSoldier : _origSoldierOrder)
 		{
-			std::vector<Soldier*> ownOrder = SharedEcon::visibleSoldiers(_game, _base);
-			const std::vector<Soldier*> unsorted = ownOrder;
-			for (const auto* origSoldier : _origSoldierOrder)
+			auto soldierIt = std::find(order.begin(), order.end(), origSoldier);
+			if (soldierIt != order.end())
 			{
-				auto soldierIt = std::find(ownOrder.begin(), ownOrder.end(), origSoldier);
-				if (soldierIt != ownOrder.end())
-				{
-					Soldier *s = *soldierIt;
-					ownOrder.erase(soldierIt);
-					ownOrder.push_back(s);
-				}
-			}
-			if (ownOrder != unsorted)
-			{
-				SharedEcon::submitSoldierOrder(_game, _base, ownOrder);
+				Soldier *s = *soldierIt;
+				order.erase(soldierIt);
+				order.push_back(s);
 			}
 		}
+		SharedEcon::submitSoldierOrder(_game, _base, order, unsorted);
 	}
 	else
 	{
@@ -385,6 +383,40 @@ void CraftSoldiersState::cbxSortByChange(Action *)
 void CraftSoldiersState::btnOkClick(Action *)
 {
 	_game->popState();
+}
+
+/**
+ * coop: ALTERNATE. This craft's crew leaves it in turn, a soldier of each player.
+ */
+void CraftSoldiersState::btnAlternateClick(Action *)
+{
+	arrangeCrew(true);
+}
+
+/**
+ * coop: SEQUENCE. This craft's crew leaves it one player after the other.
+ */
+void CraftSoldiersState::btnSequenceClick(Action *)
+{
+	arrangeCrew(false);
+}
+
+/**
+ * coop: arranges the soldiers of this craft and those without one through the host. Other crafts keep their order.
+ */
+void CraftSoldiersState::arrangeCrew(bool alternate)
+{
+	SharedEcon::submitSoldierOrder(_game, _base,
+		CrewOrder::arranged(_viewSoldiers, _base->getCrafts()->at(_craft), alternate), _viewSoldiers);
+}
+
+/**
+ * coop: MY SOLDIERS ONLY. The list hides or shows the soldiers of the other players.
+ */
+void CraftSoldiersState::btnOwnOnlyClick(Action *)
+{
+	_crewControls.ownOnlyClick();
+	initList(0);
 }
 
 /**
@@ -436,9 +468,11 @@ void CraftSoldiersState::initList(size_t scrl)
 	Craft *c = _base->getCrafts()->at(_craft);
 	BaseSumDailyRecovery recovery = _base->getSumRecoveryPerDay();
 
-	// Both one-world campaign types show only the local player's soldiers. This is
-	// a non-destructive local view; row indexing below goes through _viewSoldiers.
-	_viewSoldiers = SharedEcon::visibleSoldiers(_game, _base);
+	// Both one-world campaign types show the soldiers of all players in the order in
+	// which they leave the craft. This is a non-destructive local view; row indexing
+	// below goes through _viewSoldiers.
+	_viewSoldiers = CrewOrder::listed(_game, _base);
+	_crewControls.update(_game, _base, true);
 	// coop
 	for (auto* soldier : _viewSoldiers)
 	{
@@ -448,7 +482,8 @@ void CraftSoldiersState::initList(size_t scrl)
 			// call corresponding getter
 			int dynStat = (*_dynGetter)(_game, soldier);
 			std::ostringstream ss;
-			ss << dynStat;
+			if (SharedEcon::ownsSoldier(_game, soldier)) // coop: no numbers of another player's soldier
+				ss << dynStat;
 			_lstSoldiers->addRow(4, soldier->getName(true, 19).c_str(), tr(soldier->getRankString()).c_str(), soldier->getCraftString(_game->getLanguage(), recovery).c_str(), ss.str().c_str());
 		}
 		else
@@ -470,6 +505,8 @@ void CraftSoldiersState::initList(size_t scrl)
 			color = _lstSoldiers->getColor();
 		}
 		_lstSoldiers->setRowColor(row, color);
+		if (!SharedEcon::ownsSoldier(_game, soldier)) // coop
+			_crewControls.drawOther(_game, row, soldier, soldier->getCraft() == c);
 		row++;
 	}
 	if (scrl)
@@ -604,14 +641,13 @@ void CraftSoldiersState::lstItemsLeftArrowClick(Action *action)
 void CraftSoldiersState::moveSoldierUp(Action *action, unsigned int row, bool max)
 {
 	// One-world campaigns (SHARED and Separate) never reorder the host-owned
-	// roster locally, and the row is an index into the owner-filtered list, not
-	// into _base->getSoldiers(). The player's new order of their own soldiers
-	// goes to the host (soldier_order); the list refreshes when it lands. A
-	// visitor never reorders another player's roster.
+	// roster locally, and the row is an index into the shown list, not into
+	// _base->getSoldiers(). Every player may move every soldier of the list, at
+	// every base. The new order goes to the host (soldier_order); the list
+	// refreshes when it lands.
 	if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
-		if (_base->_isForeignBase
-			|| !SharedEcon::submitSoldierMove(_game, _base, _viewSoldiers, row, true, max))
+		if (!SharedEcon::submitSoldierMove(_game, _base, _viewSoldiers, row, true, max))
 			return;
 		if (!max && action)
 		{
@@ -680,14 +716,13 @@ void CraftSoldiersState::lstItemsRightArrowClick(Action *action)
 void CraftSoldiersState::moveSoldierDown(Action *action, unsigned int row, bool max)
 {
 	// One-world campaigns (SHARED and Separate) never reorder the host-owned
-	// roster locally, and the row is an index into the owner-filtered list, not
-	// into _base->getSoldiers(). The player's new order of their own soldiers
-	// goes to the host (soldier_order); the list refreshes when it lands. A
-	// visitor never reorders another player's roster.
+	// roster locally, and the row is an index into the shown list, not into
+	// _base->getSoldiers(). Every player may move every soldier of the list, at
+	// every base. The new order goes to the host (soldier_order); the list
+	// refreshes when it lands.
 	if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
-		if (_base->_isForeignBase
-			|| !SharedEcon::submitSoldierMove(_game, _base, _viewSoldiers, row, false, max))
+		if (!SharedEcon::submitSoldierMove(_game, _base, _viewSoldiers, row, false, max))
 			return;
 		if (!max && action)
 		{
@@ -736,6 +771,11 @@ void CraftSoldiersState::lstSoldiersClick(Action *action)
 		return;
 	}
 	int row = _lstSoldiers->getSelectedRow();
+	// coop: another player's soldier can be moved in the order, nothing else
+	if ((size_t)row < _viewSoldiers.size() && !SharedEcon::ownsSoldier(_game, _viewSoldiers[row]))
+	{
+		return;
+	}
 	if (_game->isLeftClick(action, true))
 	{
 		Craft *c = _base->getCrafts()->at(_craft);

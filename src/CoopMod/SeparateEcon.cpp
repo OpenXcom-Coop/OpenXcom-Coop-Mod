@@ -1004,12 +1004,14 @@ bool allowsForeignBaseCommand(const std::string& cmd, bool remote)
 	// the soldier's owner; armor comes from that base's stores;
 	// training uses that base's gym and psi lab), and equip their own
 	// soldiers there from that base's stores (soldier_layout).
+	// Everybody may change the order in which the soldiers of a base leave their
+	// craft (soldier_order): it takes nothing from its owner.
 	// Craft weapon rearm stays with the base owner.
 	if (cmd == "buy" || cmd == "craft_equip" || cmd == "craft_assign"
 		|| cmd == "sack" || cmd == "soldier_rename" || cmd == "soldier_armor"
 		|| cmd == "soldier_training" || cmd == "soldier_layout"
 		|| cmd == "soldier_rank" || cmd == "soldier_nationality" || cmd == "soldier_voice"
-		|| cmd == "soldier_gift" || cmd == "soldier_look")
+		|| cmd == "soldier_gift" || cmd == "soldier_look" || cmd == "soldier_order")
 		return true;
 	// A saved equipment template belongs to its player, not to a base: the
 	// command names no base, and no base's owner may refuse it.

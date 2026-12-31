@@ -176,6 +176,7 @@
 #include "../Savegame/Vehicle.h"
 #include "../Battlescape/CannotReequipState.h"
 
+#include "CrewOrder.h"
 #include "connectionTCP.h"
 #include "CoopNet.h"
 #include "CoopState.h"
@@ -4166,12 +4167,12 @@ void baseMoveApply(Game* game, Json::Value& /*payload*/, Base* base, int /*seat*
 	std::swap(bases[from], bases[to]);
 }
 
-// soldier_order payload: { order:[soldierId...] }. baseId = the base. The roster
-// screens show a player only their own soldiers, so move up / down reorders that
-// player's soldiers among the roster places they already hold; every other
-// soldier keeps its place. Ids no longer at the base are skipped and own
-// soldiers the order leaves out keep their relative order after the listed ones,
-// so a sack or arrival in flight cannot fail the move.
+// soldier_order payload: { order:[soldierId...] }. baseId = the base. The named
+// soldiers take the places they hold together in the order in which the base's
+// soldiers leave their craft; every other soldier keeps its place. Every player may
+// order the soldiers of all players, at every base: that takes nothing from anybody.
+// Ids no longer at the base are skipped, so a sack or arrival in flight cannot fail
+// the move.
 bool soldierOrderValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
                           int64_t& cost, std::string& failReason)
 {
@@ -4181,31 +4182,12 @@ bool soldierOrderValidate(Game* /*game*/, const Json::Value& payload, Base* base
 	return true;
 }
 
-void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int seat)
+void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (!base || !payload["order"].isArray()) return;
-	auto& roster = *base->getSoldiers();
-	std::vector<size_t> places;
-	std::vector<Soldier*> own;
-	for (size_t i = 0; i < roster.size(); ++i)
-		if (roster[i]->getOwnerPlayerId() == seat)
-		{
-			places.push_back(i);
-			own.push_back(roster[i]);
-		}
-	std::vector<Soldier*> ordered;
-	for (const auto& id : payload["order"])
-		for (Soldier*& s : own)
-			if (s && s->getId() == id.asInt())
-			{
-				ordered.push_back(s);
-				s = nullptr;
-				break;
-			}
-	for (Soldier* s : own)
-		if (s) ordered.push_back(s);
-	for (size_t i = 0; i < places.size(); ++i)
-		roster[places[i]] = ordered[i];
+	std::vector<int> ids;
+	for (const auto& id : payload["order"]) ids.push_back(id.asInt());
+	CrewOrder::change(base, ids);
 }
 
 // df_open applier (REPLICA only). The host publishes the FULL dogfight
@@ -9324,15 +9306,18 @@ bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visi
 	order.erase(order.begin() + row);
 	const size_t to = max ? (up ? 0 : order.size()) : (up ? row - 1 : row + 1);
 	order.insert(order.begin() + to, moved);
-	submitSoldierOrder(game, base, order);
+	submitSoldierOrder(game, base, order, visible);
 	return true;
 }
 
-void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order)
+void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order, const std::vector<Soldier*>& shown)
 {
-	if (!game || !base) return;
+	if (!game || !base || order == shown || order.size() != shown.size()) return;
+	size_t from = 0, to = order.size();
+	while (order[from] == shown[from]) ++from;
+	while (order[to - 1] == shown[to - 1]) --to;
 	Json::Value ids(Json::arrayValue);
-	for (const Soldier* s : order) ids.append(s->getId());
+	for (size_t i = from; i < to; ++i) ids.append(order[i]->getId());
 	Json::Value p;
 	p["order"] = ids;
 	submitLocalCmd(game, "soldier_order", baseIndex(game, base), p);
