@@ -151,6 +151,7 @@
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopClockRule.h"
+#include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -2147,7 +2148,8 @@ void GeoscapeState::updatePeerSpeedIndicators()
 	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
 	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
 	Uint8 allyShades[CoopPlayerColours::SHADES];
-	const bool allyColour = getPlayerShades(connectionTCP::partnerSeat(), allyShades);
+	const std::vector<int> allySeats = CoopPlayers::others();
+	const bool allyColour = !allySeats.empty() && getPlayerShades(allySeats.front(), allyShades);
 	auto active = [&](CoopPlayerText* m)
 	{
 		if (allyColour)
@@ -2338,6 +2340,12 @@ void GeoscapeState::timeAdvance()
 	// remaining host-derived world frozen until it is discarded or reconnected.
 	if (_game->getCoopMod()->isCampaignReplica())
 		timeSpan = 0;
+
+	if (_harnessClockSteps) // coop: harnessClockSteps() asks, and no step runs
+	{
+		*_harnessClockSteps = timeSpan;
+		return;
+	}
 
 	const bool coopPausedIn = _pause; // coop
 	for (int i = 0; i < timeSpan && !_pause; ++i)
@@ -6079,8 +6087,7 @@ void GeoscapeState::askAboutLanding(Craft* craft, SharedLandingPrompt& prompt)
 	std::vector<int> seats;
 	if (_game->getCoopMod()->isSharedCampaign())
 	{
-		for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
-			seats.push_back(seat);
+		seats = CoopPlayers::seats();
 	}
 	else if (SeparateEcon::ownsCraft(_game, craft))
 		seats.push_back(connectionTCP::localSeat());
@@ -8428,6 +8435,18 @@ int GeoscapeState::getTimeSpeedIndex() const
 		if (_timeSpeed == btns[i])
 			return i;
 	return -1;
+}
+
+/**
+ * How many 5-second steps timeAdvance() would run now with the selected speed. No step runs. For the test harness.
+ */
+int GeoscapeState::harnessClockSteps()
+{
+	int steps = -1;
+	_harnessClockSteps = &steps;
+	timeAdvance();
+	_harnessClockSteps = nullptr;
+	return steps;
 }
 
 /**

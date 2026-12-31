@@ -120,6 +120,7 @@
 #include "CoopPlayerColours.h" // (test-only): cursor_colours
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
+#include "CoopNames.h" // (test-only): name_list
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -9079,6 +9080,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
+	if (executeSeats(cmd, req, resp))
+		return true;
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
@@ -9086,6 +9089,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
 	if (executeTopScreen(cmd, req, resp))
+		return true;
+	if (executeTexts(cmd, req, resp))
 		return true;
 	if (executeBattleScriptValues(cmd, req, resp))
 		return true;
@@ -14000,7 +14005,7 @@ bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req,
 
 /**
  * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
- *  clock_rule  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
+ *  clock_rule_players  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
  *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
  *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
  *              now). Returns steps, one number per row.
@@ -14008,7 +14013,7 @@ bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req,
  */
 bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
-	if (cmd != "clock_rule")
+	if (cmd != "clock_rule_players")
 		return false;
 	Json::Value steps(Json::arrayValue);
 	for (const Json::Value& row : req["rows"])
@@ -14221,6 +14226,58 @@ bool TestServer::executeTopScreen(const std::string& cmd, const Json::Value& req
 	{
 		edit->setText(req.get("text", "").asString());
 	}
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Text hooks. Same C1061 reason as the dispatchers above.
+ *  name_list  {names: [..]} or {seats: [..]}: the text that windows and messages show for a list of players.
+ *  top_texts  read-only: {state, texts: [{text, visible, x, y, w, h, textW, textH, lines}]} of every Text of the top
+ *             screen, in the order they were added to it. w and h are the field, textW and textH the space the text needs.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd == "name_list")
+	{
+		std::vector<std::string> names;
+		std::vector<int> seats;
+		for (const auto& name : req["names"])
+			names.push_back(name.asString());
+		for (const auto& seat : req["seats"])
+			seats.push_back(seat.asInt());
+		resp["text"] = req.isMember("seats") ? CoopNames::ofSeats(_game->getLanguage(), seats)
+			: CoopNames::list(_game->getLanguage(), names);
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd != "top_texts")
+		return false;
+	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+	Json::Value texts(Json::arrayValue);
+	if (top)
+	{
+		for (Surface* surface : top->getSurfaces())
+		{
+			Text* text = dynamic_cast<Text*>(surface);
+			if (!text)
+				continue;
+			Json::Value one(Json::objectValue);
+			one["text"] = text->getText();
+			one["visible"] = text->getVisible();
+			one["x"] = text->getX();
+			one["y"] = text->getY();
+			one["w"] = text->getWidth();
+			one["h"] = text->getHeight();
+			one["textW"] = text->getTextWidth();
+			one["textH"] = text->getTextHeight();
+			one["lines"] = text->getNumLines();
+			texts.append(one);
+		}
+	}
+	resp["state"] = top ? typeid(*top).name() : "none";
+	resp["texts"] = texts;
 	resp["ok"] = true;
 	return true;
 }
@@ -17388,14 +17445,26 @@ std::string TestServer::execute(const std::string& line)
 			// Call on BOTH machines to build a deterministic mixed-owner squad
 			// (the shared world stays byte-identical), standing in for a real hire
 			// until a SHARED battle exercises ownership end to end.
+			// transit:true takes a soldier on the way to a base instead.
 			int sid = req.get("soldier_id", -1).asInt();
 			int owner = req.get("owner", 999).asInt();
 			const std::string ownerBase = req.get("base", "").asString();
+			const bool ownerTransit = req.get("transit", false).asBool();
 			bool found = false;
 			if (_game->getSavedGame())
 				for (auto* b : *_game->getSavedGame()->getBases())
 				{
 					if (!ownerBase.empty() && b->getName() != ownerBase) continue;
+					if (ownerTransit)
+					{
+						for (auto* t : *b->getTransfers())
+							if (t->getSoldier() && t->getSoldier()->getId() == sid)
+							{
+								t->getSoldier()->setOwnerPlayerId(owner);
+								found = true;
+							}
+						continue;
+					}
 					for (auto* s : *b->getSoldiers())
 						if (s->getId() == sid)
 						{

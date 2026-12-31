@@ -96,7 +96,7 @@ def main():
     try:
         gc.spawn()
         gc.connect()
-        steps = gc.ok({"cmd": "clock_rule", "rows": [{"host": host, "players": players} for _, host, players, _ in ROWS]})["steps"]
+        steps = gc.ok({"cmd": "clock_rule_players", "rows": [{"host": host, "players": players} for _, host, players, _ in ROWS]})["steps"]
         assert len(steps) == len(ROWS), steps
         for (what, host, players, want), got in zip(ROWS, steps):
             print("%s %s: %d steps (want %d)" % ("PASS" if got == want else "FAIL", what, got, want), flush=True)
