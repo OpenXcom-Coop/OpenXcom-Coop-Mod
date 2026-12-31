@@ -1440,6 +1440,11 @@ void TransferItemsState::increaseByValue(int change)
 		break;
 	case TRANSFER_CRAFT:
 		craft = (Craft*)getRow().rule;
+		errorMessage = SharedEcon::craftTransferRefusal(_game, _baseFrom, craft); // coop: another player's soldier aboard
+		if (!errorMessage.empty())
+		{
+			break;
+		}
 		if (_cQty + 1 > _baseTo->getAvailableHangars() - _baseTo->getUsedHangars())
 		{
 			errorMessage = tr("STR_NO_FREE_HANGARS_FOR_TRANSFER");

@@ -875,6 +875,29 @@ static void testServerPushKey(int sym, int unicode = -1)
 	SDL_PushEvent(&ev);
 }
 
+/// The co-op seats whose colour is drawn in a part of a surface of @a screen, by where each colour starts, left to right.
+static Json::Value seatsDrawnIn(const State* screen, Surface* surface, int left, int top, int width, int height)
+{
+	std::map<int, int> starts; // x -> seat
+	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
+	{
+		Uint8 shades[CoopPlayerColours::SHADES];
+		if (!screen->getPlayerShades(seat, shades))
+			continue;
+		int first = -1;
+		for (int x = std::max(0, left); x < left + width && x < surface->getWidth() && first < 0; ++x)
+			for (int y = std::max(0, top); y < top + height && y < surface->getHeight() && first < 0; ++y)
+				if (std::find(shades, shades + CoopPlayerColours::SHADES, surface->getPixel(x, y)) != shades + CoopPlayerColours::SHADES)
+					first = x;
+		if (first >= 0)
+			starts[first] = seat;
+	}
+	Json::Value seats(Json::arrayValue);
+	for (const auto& start : starts)
+		seats.append(start.second);
+	return seats;
+}
+
 static std::string armKeyStateName(const State* s)
 {
 	if (!s)
@@ -11783,6 +11806,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// change functions increaseByValue(d) / decreaseByValue(-d) after harnessSelectRow(row).
 		// Also a top PurchaseState (name, cost, stock, amount = column 3; OK = its first
 		// TextButton; "buyMenu"); its rows exist from the constructor, so `screen` does not prove its init() ran.
+		// screen_rows {marks: true} adds to each row in view `marks` and to each text item `seats`: the seats whose colour
+		// is drawn in the row's name cell / in the text, left to right, read from the drawn pixels.
+		// screen_rows {show: <item type>} scrolls the list until that item's row is the top one (or the list ends).
 		State* topSR = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		SellState* sellSR = dynamic_cast<SellState*>(topSR);
 		TransferItemsState* xferSR = dynamic_cast<TransferItemsState*>(topSR);
@@ -11828,6 +11854,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					Json::Value ti(Json::objectValue);
 					ti["text"] = stripSR(tx->getText());
 					ti["visible"] = tx->getVisible();
+					if (req.get("marks", false).asBool()) ti["seats"] = seatsDrawnIn(topSR, tx, 0, 0, tx->getWidth(), tx->getHeight());
 					textItemsSR.append(ti);
 				}
 			}
@@ -11858,6 +11885,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			const auto it = trToTypeSR.find(cells[0u].asString());
 			row["item"] = it == trToTypeSR.end() ? std::string() : it->second;
 			row["color"] = (int)listSR->harnessCellColor(r, 0); // the row's drawn colour
+			if (req.isMember("show") && row["item"].asString() == req["show"].asString())
+				listSR->scrollTo(r);
+			if (req.get("marks", false).asBool() && r >= listSR->getScroll() && r < listSR->getScroll() + listSR->getVisibleRows())
+				row["marks"] = seatsDrawnIn(topSR, listSR, 0, listSR->getRowY(r) - listSR->getY(),
+					listSR->getColumnX(1) - listSR->getX(), listSR->getTextHeight(r));
 			rowsSR.append(row);
 		}
 		if (cmd == "screen_set_amount")
@@ -12937,7 +12969,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// TEST INTROSPECTION ONLY -
 		// read-only. THIS machine's shared selection store (the host's truth / a replica's mirror):
-		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, eseqs, rev, viewers}}}.
+		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, edits, rev, viewers}}}.
 		resp["localSeat"] = connectionTCP::localSeat();
 		resp["keys"] = SharedEcon::selectionSnapshot();
 		resp["ok"] = true;

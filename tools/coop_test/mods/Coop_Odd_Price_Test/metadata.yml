@@ -1,0 +1,6 @@
+name: "Coop Odd Price Test"
+version: 1.0
+description: "Test mod: a Sectoid corpse sells for an odd sum."
+author: OpenXcom Coop
+id: Coop_Odd_Price_Test
+master: xcom1

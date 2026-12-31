@@ -86,7 +86,7 @@ private:
 	std::map<const RuleItem*, int> _rounds, _roundsPainKiller, _roundsStimulant, _roundsHeal, _recoveredItems;
 	Uint8 _ammoColor;
 	std::map<int, RecoveryItem*> _recoveryStats;
-	bool _positiveScore, _destroyBase, _promotions, _showSellButton, _initDone;
+	bool _positiveScore, _destroyBase, _promotions, _showSellButton, _showTransferButton, _initDone;
 	std::map<int, int>  _containmentStateInfo;
 	int _limitsEnforced;
 	MissionStatistics *_missionStatistics;
@@ -139,6 +139,8 @@ public:
 	void decreaseRecoveredItemCount(const RuleItem *rule, int amount);
 	// Hides the SELL and TRANSFER buttons.
 	void hideSellTransferButtons();
+	// Hides the SELL and / or the TRANSFER button for a player who may not use it.
+	void limitSellTransferButtons(bool sell, bool transfer);
 };
 
 }

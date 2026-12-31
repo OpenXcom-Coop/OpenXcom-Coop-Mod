@@ -17,6 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <functional>
 #include <vector>
 #include <map>
 #include "../Engine/InteractiveSurface.h"
@@ -60,11 +61,14 @@ private:
 	int _arrowsLeftEdge, _arrowsRightEdge;
 	int _noScrollLeftEdge, _noScrollRightEdge;
 	ComboBox *_comboBox;
+	std::function<std::vector<Surface*>(size_t)> _rowMarks; // coop
 
 	/// Updates the arrow buttons.
 	void updateArrows();
 	/// Updates the visible rows.
 	void updateVisible();
+	/// Draws a row's marks after the text of its first cell.
+	void drawMarks(size_t row, int y);
 public:
 	/// Creates a text list with the specified size and position.
 	TextList(int width, int height, int x = 0, int y = 0);
@@ -135,6 +139,8 @@ public:
 	void setAlign(TextHAlign align, int col = -1);
 	/// Sets whether to separate columns with dots.
 	void setDot(bool dot);
+	/// Sets what gives the marks (small surfaces) to draw after the first cell's text of each row in view.
+	void setRowMarks(const std::function<std::vector<Surface*>(size_t)> &marks);
 	/// Sets whether the list is selectable.
 	void setSelectable(bool selectable);
 	/// Sets the text size to big.
