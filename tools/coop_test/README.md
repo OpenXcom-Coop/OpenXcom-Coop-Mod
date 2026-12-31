@@ -327,6 +327,7 @@ finally:
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
 | `test_separate_globe_owner_colours.py` | in a Separate campaign the other players' bases and craft on the globe have their owner's colour, for a list of four players; the own ones, and all in a Shared campaign, keep the game's markers |
+| `test_separate_month_money_table.py` | the month end of a Separate campaign with two, three and four players: every wallet, the bonus, the report's Player Costs and the world's income and expenditure against the formulas |
 | `test_separate_owner_screens.py` | the production, research and prisoner overviews, the soldier window, the first containment check after a load and INTERCEPT in the UFO tracker lead each player to its own bases and missions only |
 | `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 | `test_partner_mark_in_base.py` | a player's "+" on the partner's geoscape sits on BASES while that player is in a base, also when a notification, the Intercept window or an event opened the base screen (SHARED, UDP) |
