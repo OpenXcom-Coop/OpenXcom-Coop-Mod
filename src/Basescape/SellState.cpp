@@ -60,6 +60,7 @@
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopBattleSale.h"
 
 namespace OpenXcom
 {
@@ -343,7 +344,7 @@ void SellState::delayedInit()
 		}
 	}
 
-	_txtSales->setText(tr("STR_VALUE_OF_SALES").arg(Unicode::formatFunding(_total)));
+	showSaleTotal();
 
 	_cbxCategory->setOptions(_cats, true);
 	_cbxCategory->onChange((ActionHandler)&SellState::cbxCategoryChange);
@@ -393,12 +394,22 @@ void SellState::init()
 	// rebuild when a peer's shared_apply moves this base. The post-battle
 	// (debriefing) variant is excluded: it belongs to DebriefingState's lifecycle
 	// and the post-battle world restream heals it wholesale.
-	// coop: in SHARED page 3 refreshes too - the rebuild re-reads the debriefing's counts.
-	if (!_debriefingState || _game->getCoopMod()->isSharedCampaign())
+	// coop: a list that several players edit refreshes on page 3 too - the rebuild re-reads the debriefing's counts.
+	if (!_debriefingState || _game->getCoopMod()->isSharedCampaign() || CoopBattleSale::isShared(_game))
 	{
 		_sharedRefresh.bind(_game, this, _base);
 		_sharedSel.open(_game, this, _sharedRefresh.bound()); // coop
 	}
+}
+
+/**
+ * Shows what the selected goods bring.
+ */
+void SellState::showSaleTotal()
+{
+	_txtSales->setText(tr("STR_VALUE_OF_SALES").arg(Unicode::formatFunding(_total)));
+	if (_debriefingState && CoopBattleSale::isShared(_game)) // coop: this sale pays every player who had a unit in the battle
+		_txtFunds->setText(tr("STR_COOP_EACH_PLAYER_GETS").arg(Unicode::formatFunding(CoopBattleSale::parts(_total).back())));
 }
 
 /**
@@ -1353,7 +1364,7 @@ void SellState::updateItemStrings()
 	_lstItems->setCellText(_sel, 2, ss.str());
 	ss2 << getRow().qtySrc - getRow().amount;
 	_lstItems->setCellText(_sel, 1, ss2.str());
-	_txtSales->setText(tr("STR_VALUE_OF_SALES").arg(Unicode::formatFunding(_total)));
+	showSaleTotal();
 
 	if (getRow().amount > 0)
 	{

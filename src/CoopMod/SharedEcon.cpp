@@ -182,6 +182,7 @@
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
+#include "CoopBattleSale.h"
 
 namespace OpenXcom
 {
@@ -5822,7 +5823,7 @@ void selSyncTouched(Game* game, const PendingCmd& pc)
 	{
 		PendingCmd sync;
 		sync.cmd = "sel_sync"; sync.seq = ++g_seqCounter; sync.seat = connectionTCP::localSeat();
-		sync.baseId = c.second; sync.payload["key"] = c.first;
+		sync.baseId = c.second; sync.payload["key"] = c.first; sync.separateProtocol = connectionTCP::isSeparateEconomyStatic();
 		processHostCmd(game, sync);
 	}
 }
@@ -5934,7 +5935,9 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		const std::string playerName = connectionTCP::seatName(pc.seat);
 		const bool foreign = !base->isOwnedByPlayer(playerName);
 		const bool foreignAllowed = SeparateEcon::allowsForeignBaseCommand(
-			pc.cmd, pc.remote, cmdPayload, base, pc.seat);
+			pc.cmd, pc.remote, cmdPayload, base, pc.seat)
+			|| CoopBattleSale::allows(pc.cmd, cmdPayload, base, playerName) // the recovered items' list
+			|| (!pc.remote && pc.cmd == "sel_sync");                        // that list, as the host holds it
 		if (foreign && !foreignAllowed)
 		{
 			// Normal Separate UI permissions prevent most of these actions; the
@@ -6006,7 +6009,11 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	// Replicas hold the host's base order up to this command, so the broadcast
 	// names the base by the host's index from before the apply (and its key).
 	const int baseKey = base ? base->_coop_base_id : 0;
-	save->setFunds(save->getFunds() - cost);
+	// Separate: a sale on the page after a battle pays every player who had a unit in that battle.
+	const bool battleSale = pc.separateProtocol && pc.cmd == "sell" && cmdPayload.get("debrief", false).asBool()
+		&& CoopBattleSale::isAt(base);
+	if (battleSale) CoopBattleSale::pay(save, -cost);
+	else save->setFunds(save->getFunds() - cost);
 	Json::Value payload = cmdPayload;
 	hit->second.apply(game, payload, base, pc.seat);
 	++g_applyN;
@@ -6022,6 +6029,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	apply["payload"] = payload;
 	apply["funds"] = Json::Value::Int64(save->getFunds());
 	if (pc.separateProtocol) apply["fundsPlayer"] = fundsPlayer;
+	if (battleSale) apply["wallets"] = CoopBattleSale::wallets(save);
 	// Carry the host's authoritative current-month income/expenditure tails
 	// (read AFTER apply, so they include any gross flow the applier booked, e.g. a
 	// prod_done that both sells and restarts a unit). The replica adopts these
@@ -6106,6 +6114,8 @@ void processApply(Game* game, const Json::Value& ap)
 			save->setFunds(ap["funds"].asInt64());
 		}
 	}
+
+	if (separateApply) CoopBattleSale::adoptWallets(save, ap["wallets"]); // a sale that several players share
 
 	std::string cmd = ap.get("cmd", "").asString();
 	Base* base = resolveBaseRef(game, ap.get("baseId", -1).asInt(), ap.get("baseKey", 0).asInt());
@@ -6782,6 +6792,13 @@ bool sharedGame(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign();
 }
+
+// Do several players edit the list of this screen key? Every list of a SHARED campaign, and in Separate the recovered
+// items after a battle in which several players had a unit.
+bool sharedList(Game* game, const std::string& key)
+{
+	return sharedGame(game) || (key.compare(0, 7, "sell|d|") == 0 && CoopBattleSale::isShared(game));
+}
 }
 
 std::string sellKey(Game* game, Base* base, bool debrief, bool battlescapeOrigin)
@@ -6841,7 +6858,7 @@ void forgetResult(const std::string& key)
 
 bool keepAfterSubmit(Game* game, const std::string& key, int seq, bool bound)
 {
-	if (!bound || !sharedGame(game)) return false; // a harness test command never ran init(): an immediate pop
+	if (!bound || !sharedList(game, key)) return false; // a harness test command never ran init(): an immediate pop
 	if (key.find("|f|") != std::string::npos) return true; // a forced screen stays until solved
 	if (seq <= 0) return false;
 	awaitResult(key, seq); // the screen waits for the host's answer
@@ -6850,7 +6867,7 @@ bool keepAfterSubmit(Game* game, const std::string& key, int seq, bool bound)
 
 bool sellScreenShouldClose(Game* game, Base* base, bool debrief, bool battlescapeOrigin)
 {
-	if (!sharedGame(game) || baseIndex(game, base) < 0) return false;
+	if (!sharedList(game, sellKey(game, base, debrief, battlescapeOrigin)) || baseIndex(game, base) < 0) return false;
 	if (!debrief && battlescapeOrigin) return storageSolved(base);
 	return takeResult(sellKey(game, base, debrief, battlescapeOrigin)) == 1;
 }
@@ -6897,6 +6914,7 @@ void resetSessionQueues()
 	g_applyHold = false;
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
+	CoopBattleSale::clear();
 	g_xcomArticles.clear(); // no article waits into the next session
 	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
 	g_goneAlienBases.clear(); // nor an alien base
@@ -6935,6 +6953,7 @@ void onPeerLeft(int seat)
 			std::string screen, extra; char variant = 'n';
 			selParseKey(it->first, screen, variant, sync.baseId, extra);
 			sync.cmd = "sel_sync"; sync.seq = ++g_seqCounter; sync.seat = me; sync.payload["key"] = it->first;
+			sync.separateProtocol = connectionTCP::isSeparateEconomyStatic();
 			std::lock_guard<std::mutex> lk(g_mx);
 			g_cmdQ.push_back(sync);
 		}
@@ -7066,13 +7085,15 @@ void SelectionBinder::present(State* screen, TextList* list, uint64_t rowsSig)
 	std::vector<int> seats;
 	std::vector<std::string> names;
 	std::string shown;
-	for (int seat : it->second.viewers)
+	auto addName = [&](int seat, const std::string& name)
 	{
-		const std::string name = seat == connectionTCP::localSeat() ? std::string() : connectionTCP::seatName(seat);
-		if (name.empty()) continue;
+		if (seat == connectionTCP::localSeat() || name.empty()) return;
 		seats.push_back(seat); names.push_back(name);
 		shown += std::to_string(seat) + ":" + name + "\n";
-	}
+	};
+	const bool split = !sharedGame(_game); // a Separate list: the players who get a share, on the screen or not
+	if (split) for (const auto& player : CoopBattleSale::players()) addName(player.seat, player.name);
+	else for (int seat : it->second.viewers) addName(seat, connectionTCP::seatName(seat));
 	if (shown != _labelShown)
 	{
 		_labelShown = shown;
@@ -7082,7 +7103,7 @@ void SelectionBinder::present(State* screen, TextList* list, uint64_t rowsSig)
 			for (size_t i = 0; i < count; ++i) s += (i ? ", " : "") + names[i];
 			return s;
 		};
-		auto line = [&]() { return std::string(screen->tr("STR_COOP_ALSO_ON_SCREEN").arg(joined(names.size()))); };
+		auto line = [&]() { return std::string(screen->tr(split ? "STR_COOP_SPLIT_WITH" : "STR_COOP_ALSO_ON_SCREEN").arg(joined(names.size()))); };
 		selFitNames(_label, line, names);
 		const std::string text = line();
 		const std::string head = text.substr(0, text.find(joined(names.size())));
@@ -7132,7 +7153,7 @@ void SelectionBinder::sendOpen(const Json::Value& seed)
 SelectionBinder::~SelectionBinder()
 {
 	for (auto* sign : _signs) delete sign;
-	if (!_opened || _carried || !connectionTCP::getCoopStatic() || !sharedGame(_game)) return;
+	if (!_opened || _carried || !connectionTCP::getCoopStatic() || !sharedList(_game, _key)) return;
 	Json::Value p; p["key"] = _key;
 	try { submitLocalCmd(_game, "sel_close", _baseIdx, p); } catch (...) {}
 }
@@ -7141,7 +7162,7 @@ void SelectionBinder::open(Game* game, SellState* screen, bool bound)
 {
 	if (_opened || _inert) return;
 	_game = game;
-	if (!bound || !sharedGame(game)) { _inert = true; return; }
+	if (!bound || !sharedList(game, keyOf(game, screen))) { _inert = true; return; }
 	_sell = screen; _opened = true;
 	layout(screen, screen->_lstItems, screen->_btnCancel, "sellMenu", true,
 		[screen](size_t v) { return v < screen->_rows.size() ? selRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
@@ -7217,7 +7238,7 @@ void SelectionBinder::think(SellState* screen)
 		{ screen->_sel = sel0 < screen->_rows.size() ? sel0 : 0; screen->updateItemStrings(); }
 	else if (!drawn)
 	{
-		screen->_txtSales->setText(screen->tr("STR_VALUE_OF_SALES").arg(Unicode::formatFunding(screen->_total)));
+		screen->showSaleTotal();
 		if (screen->_debriefingState == 0 && Options::storageLimitsEnforced)
 			screen->_btnOk->setVisible(!screen->_base->storesOverfull(screen->_spaceChange));
 	}
