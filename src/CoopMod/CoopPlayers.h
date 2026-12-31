@@ -109,8 +109,6 @@ std::vector<int> onSide(int side);
 bool isConnected(int seat);
 /// True when nobody is missing and nobody loads: the game may go on.
 bool allPlaying();
-/// "Anna, Bob": the names of @a seats for a waiting text.
-std::string names(const std::vector<int>& seats);
 /// The random number of this game session, the same on all of its machines. 0 = no session. Any thread.
 std::uint32_t sessionNumber();
 

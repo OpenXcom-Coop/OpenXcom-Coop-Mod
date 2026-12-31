@@ -338,18 +338,6 @@ bool allPlaying()
 	return open.empty();
 }
 
-std::string names(const std::vector<int>& seats)
-{
-	std::string text;
-	for (int seat : seats)
-	{
-		const std::string one = name(seat);
-		if (!one.empty())
-			text += (text.empty() ? "" : ", ") + one;
-	}
-	return text;
-}
-
 std::uint32_t sessionNumber()
 {
 	std::lock_guard<std::mutex> lock(g_tableMutex);

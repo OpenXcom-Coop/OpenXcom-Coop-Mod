@@ -21830,23 +21830,10 @@ bool localSeatReadied()
 
 // ----- the LIVE-seat predicate -----
 
-// The CONNECTED half. Classic co-op has two seats: the host (seat 0) is this
-// machine and is always connected to itself; every other seat is the ONE
-// peer, whose presence this codebase already tracks as
-// `connectionTCP::session.clientInLobby` ("a client has passed every join
-// gate ... onConnect==1 only means listening, so this is the real presence
-// signal", connectionTCP.h:221-223) - cleared to false by
-// CoopSession::onClientDrop(), called from disconnectTCP() the moment the
-// peer tears down, which DOES run for a live in-battle disconnect_to_menu
-// while the battle itself stays up on the host. No per-seat map exists for a
-// THIRD seat in this build (gm3/gm4 multi-seat groups are not handled here) -
-// a future multi-seat mode gets its own map here rather than this function
-// guessing at one.
+// The CONNECTED half: the host's own seat always is, and each client's while its connection stands. A client knows of nobody here.
 static bool coopEndTurnSeatConnected(int seat)
 {
-	if (seat == 0)
-		return true;
-	return connectionTCP::session.clientInLobby;
+	return seat == 0 || (connectionTCP::getServerOwner() && CoopPlayers::isConnected(seat));
 }
 
 // The unit half: at least one BattleUnit u
@@ -31493,14 +31480,10 @@ Triple localTriple()
 	return Triple{ Options::battleXcomSpeed, Options::battleAlienSpeed, Options::battleFireSpeed };
 }
 
-// non-static byte-equivalent hoist of coopEndTurnSeatConnected
-// (connectionTCP.cpp:6308) - that helper is `static` (TU-local linkage) so
-// this namespace needs its own copy of the same CONNECTED predicate.
+// The same rule as coopEndTurnSeatConnected().
 bool coopSeatConnected(int seat)
 {
-	if (seat == 0)
-		return true;
-	return connectionTCP::session.clientInLobby;
+	return seat == 0 || (connectionTCP::getServerOwner() && CoopPlayers::isConnected(seat));
 }
 
 Triple floor()
@@ -44193,12 +44176,12 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		}
 
-		const int seat = CoopPlayersKeeper::placeFor(playername);
+		const int seat = g_clientSeat < 0 ? CoopPlayersKeeper::placeFor(playername) : -1; // one client for now
 		if (seat < 0)
 		{
 			Json::Value refuse;
 			refuse["state"] = "lobby_join_refused";
-			refuse["reason"] = CoopPlayers::count() < COOP_MAX_SEATS ? "The battle has already started." : "The game is full.";
+			refuse["reason"] = g_clientSeat < 0 && CoopPlayers::count() < COOP_MAX_SEATS ? "The battle has already started." : "The game is full.";
 			refuseJoin(refuse);
 			return;
 		}
