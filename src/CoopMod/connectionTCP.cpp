@@ -43745,7 +43745,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			peerFocusScreen = obj.get("geo_focus", -1).asInt();
 			// Peer heartbeat (both sides): note when we last heard from the peer on the
 			// geoscape. The host's timeAdvance() freezes the shared clock when this goes
-			// stale, and both sides dim the ally marker to yellow when it does.
+			// stale, and both sides turn the ally marker into a '?' when it does.
 			lastPeerTimePacketMs = SDL_GetTicks();
 		}
 		peerGeoHold = obj.get("hold", false).asBool(); // coop: only a client's heartbeat carries it

@@ -1139,7 +1139,7 @@ class connectionTCP
 	// updated on both sides. The peer sends one after every clock step and at least
 	// every 100 ms while it is on the geoscape; if it goes stale the peer is away
 	// (base/options/popup/etc.). The host uses this to freeze the shared clock, and
-	// both sides use it to dim the ally marker to yellow. Written on the packet-handler
+	// both sides use it to turn the ally marker into a '?'. Written on the packet-handler
 	// thread, read on the main thread, hence atomic.
 	std::atomic<Uint32> lastPeerTimePacketMs{0};
 	// coop: the client's last "time" heartbeat asked to hold the shared clock (a popup queued or shown, or closed
