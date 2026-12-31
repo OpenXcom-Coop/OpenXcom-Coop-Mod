@@ -8,6 +8,7 @@ One game, New Battle > CO-OP. The room service is room_service_stub.py on 127.0.
 
 ONE run; exit 0 only all PASS, else 2."""
 
+import base64
 import json
 import os
 import sys
@@ -17,6 +18,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_server_list_screens import ListeningStub, Rows
 
+HOST_KEY = base64.b64encode(b"\x09" + bytes(31)).decode()  # any that the game takes
 REFUSALS = {"name_in_use": "That player name is already in use.",
             "not_in_campaign": "You are not a player in this campaign.",
             "started": "The battle has already started."}
@@ -28,7 +30,7 @@ class Host:
     def __init__(self, rows, name, players, places=4):
         self.stub, version = rows.stub, rows.gc.wait_for("a list call", lambda: rows.stub.list_version, timeout=30)
         room = self.call("rooms/create", name=name, hostName="Other", region="EUROPE", campaign=False, listed=True,
-                         maxPlayers=places, players=players, version=version, hostKey="A" * 43,
+                         maxPlayers=places, players=players, version=version, hostKey=HOST_KEY,
                          modHash=rows.gc.ok({"cmd": "server_list_rows"})["ownMods"])
         self.id, self.token = room["roomId"], room["hostToken"]
 
@@ -68,9 +70,9 @@ def click(rows, name, host, message):
     host()
     rows.click_row(list(shown(rows)).index(name))
     try:
-        rows.gc.wait_for("the message", lambda: rows.dialog() or None, timeout=15)
+        rows.gc.wait_for("the message", lambda: rows.dialog().strip(".") not in ("", "Connecting") or None, timeout=15)
     except TimeoutError:
-        return ["no message, %s on top" % rows.top()]
+        return ["no message, %s on top, %r" % (rows.top(), rows.dialog())]
     text = rows.dialog()
     rows.gc.ok({"cmd": "disconnect_to_menu"})
     return [] if text.endswith("  " + message) else ["the player reads %r" % text]
@@ -91,10 +93,10 @@ def refused(rows, reason):
     rows.press("REFRESH")
     room = Host(rows, reason, 2)
     waiting = threading.Thread(target=room.refuse_next, args=(reason,), daemon=True)
+    asked = len(rows.stub.events("rooms/answer"))
     try:
         found = click(rows, reason, waiting.start, REFUSALS[reason])
-        answers = [call for call in rows.stub.events("rooms/answer")]
-        return found + (["the host's addresses were passed on"] if answers else [])
+        return found + (["the host's addresses were passed on"] if len(rows.stub.events("rooms/answer")) != asked else [])
     finally:
         room.close()
 
