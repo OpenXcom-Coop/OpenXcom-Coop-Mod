@@ -178,6 +178,7 @@
 
 #include "connectionTCP.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
@@ -224,7 +225,7 @@ std::mutex g_mx;                     // guards the four queues below
 std::deque<PendingCmd>  g_cmdQ;      // host:      to validate+apply+broadcast
 std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
-int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
+std::map<int, std::string> g_repairQ; // host:     who asked for a fresh world (seat -> that player's desync id, "" = none)
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
 State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
@@ -264,8 +265,7 @@ std::atomic<uint64_t> g_resyncReqN{0}; // resyncs asked for (replica) / served (
 bool g_resyncPending = false;          // replica: a world restream is in flight
 bool g_resyncGaveUp = false;           // replica: throttled out, popup already shown
 std::string g_worldReportId;           // replica: the open campaign desync's id (its report is written and pending)
-std::string g_resyncServeId;           // host: the newest resync request's desync id (under g_mx)
-std::string g_lastServedReportId;      // host: the desync id the host last wrote its own report for
+std::map<int, std::string> g_servedReportIds; // host: seat -> the desync id the host last wrote its own report for
 int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last resync
 // Replica: wall-clock ms of the last sign that a world stream is coming - the
 // resync request, a restream mark or a stream chunk. The in-flight guard and the
@@ -2437,7 +2437,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
-				game->pushState(new GiftNoticeState(game->getCoopMod()->getCurrentClientName()
+				game->pushState(new GiftNoticeState(CoopPlayers::name(previousOwner)
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
 			}
 			break;
@@ -5795,7 +5795,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 		fail["seq"] = pc.seq;
 		fail["for"] = pc.seat;
 		fail["reason"] = reason;
-		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(fail.toStyledString());
+		CoopNet::sendTo(pc.seat, fail);
 	}
 	else
 	{
@@ -5956,8 +5956,8 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	}
 
 	// Passed: debit the authoritative funds, apply the mutation, then broadcast
-	// shared_apply (carrying the post-mutation funds) to every peer and shared_ok
-	// to the initiator. The applier gets a MUTABLE payload copy so it can resolve
+	// shared_apply (carrying the post-mutation funds) to every client and shared_ok
+	// to the player who sent the order. The applier gets a MUTABLE payload copy so it can resolve
 	// host-only RNG into it (e.g. buy serializes generated soldiers); the resolved
 	// payload is what we broadcast, so replicas reconstruct instead of re-rolling.
 	// Replicas hold the host's base order up to this command, so the broadcast
@@ -5991,13 +5991,13 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		apply["expTail"] = Json::Value::Int64(save->getExpenditures().back());
 	broadcast(game, apply);
 
-	if (pc.remote && game->getCoopMod())
+	if (pc.remote)
 	{
 		Json::Value ok;
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
 		ok["seq"] = pc.seq;
 		ok["for"] = pc.seat;
-		game->getCoopMod()->sendTCPPacketData(ok.toStyledString());
+		CoopNet::sendTo(pc.seat, ok);
 		++g_okN;
 	}
 
@@ -6436,9 +6436,7 @@ void init()
 void broadcast(Game* game, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod()) return;
-	// Transport is strictly 1:1 today; "broadcast" is a single
-	// peer send. When N-player TCP lands, only this body iterates the client set.
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	CoopNet::sendAll(msg);
 }
 
 // df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
@@ -6458,7 +6456,7 @@ void requestDogfightSet(Game* game)
 	if (!game || !game->getCoopMod()) return;
 	Json::Value req;
 	req["state"] = "df_request";
-	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
+	CoopNet::sendToHost(req);
 }
 
 void resendDogfightSet(Game* game)
@@ -6542,10 +6540,10 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (isHost())
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			++g_resyncServeQ;
+			std::string& asked = g_repairQ[CoopNet::sender()]; // a second request of the same player joins the first
 			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
 			if (!id.empty())
-				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
+				asked = id; // coop: that player's desync id, for the host's own report
 		}
 		return true;
 	}
@@ -6629,30 +6627,31 @@ void update(Game* game)
 		SeparateEcon::onCommandFailed(fail.second); // coop: a refused landing answer closes the X-COM player's "Waiting for" box
 	}
 
-	// 4) Host: serve queued resync requests. Re-stream the authoritative
-	// world down the bootstrap lane; the streamer is single-slot, so if it is
-	// busy we drop the request - the replica's next mismatching checksum re-asks.
+	// 4) Host: serve the players who asked for a fresh world, each down the bootstrap lane. The streamer has one
+	// slot. With one client a request that finds it busy is dropped, the next mismatching checksum asks again. With
+	// several clients it may be busy with somebody else's world, so the requests wait here.
 	for (;;)
 	{
-		bool have = false;
+		int seat = -1;
 		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
-			reportId = g_resyncServeId;
+			if (g_repairQ.empty() || (connectionTCP::coopWorldStreamBusy() && CoopPlayers::clients().size() > 1)) break;
+			seat = g_repairQ.begin()->first;
+			reportId = g_repairQ.begin()->second;
+			g_repairQ.erase(g_repairQ.begin());
 		}
-		if (!have) break;
 		connectionTCP* coop = game->getCoopMod();
-		if (!coop || !coop->getServerOwner()
+		if (!coop || !coop->getServerOwner() || !CoopPlayers::isConnected(seat)
 			|| (!coop->isSharedCampaign() && !coop->isSeparateCampaign())) continue;
 		++g_resyncReqN;
-		Log(LOG_WARNING) << "[SHARED] resync requested by the replica; re-streaming"
+		Log(LOG_WARNING) << "[SHARED] resync requested by seat " << seat << "; re-streaming"
 			<< " the authoritative world";
 		// coop: the host's own report of this desync, once per desync id (a re-ask carries the same id). The host's
 		// game is the one the replica adopts, so its report says the game is fine.
-		if (!reportId.empty() && reportId != g_lastServedReportId)
+		if (!reportId.empty() && reportId != g_servedReportIds[seat])
 		{
-			g_lastServedReportId = reportId;
+			g_servedReportIds[seat] = reportId;
 			Json::Value sums(Json::objectValue);
 			Json::Value mine(Json::objectValue);
 			attachWorldChecksum(game, mine);
@@ -6736,7 +6735,7 @@ int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 		msg["baseId"] = baseId;
 		msg["baseKey"] = baseKey;
 		msg["payload"] = keyedPayload;
-		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+		CoopNet::sendToHost(msg);
 	}
 	return seq;
 }
@@ -6857,6 +6856,7 @@ void resetSessionQueues()
 		g_cmdQ.clear();
 		g_applyQ.clear();
 		g_failQ.clear();
+		g_repairQ.clear();
 	}
 	{
 		std::lock_guard<std::mutex> lk(g_resMx);
@@ -9908,7 +9908,7 @@ bool requestResync(Game* game, const std::string& why, bool force)
 		? "separate_resync_request" : "shared_resync_request";
 	if (!g_worldReportId.empty())
 		req["reportId"] = g_worldReportId; // coop: the host's report of this desync carries the same id
-	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
+	CoopNet::sendToHost(req);
 	return true;
 }
 
