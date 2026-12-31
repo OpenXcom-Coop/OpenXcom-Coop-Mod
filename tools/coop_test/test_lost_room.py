@@ -19,8 +19,8 @@ the host waits in the lobby of a PUBLIC (UDP) game with nobody else in it.
   leaves_reopening   the room service lost the room, and the host presses DISCONNECT in the moment in which the next one
                      is opened: it answers no search on the local network afterwards
 
-Only one game on the machine can hold the LAN discovery port 39002, so every row that hosts waits until it is free. Do not
-start another test that hosts a UDP room beside this one.
+Only one game on the machine can hold the LAN discovery port 39002, so every row that hosts waits until it is free. The
+answer of another test's game there does not count, only that of a room of this test.
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -79,17 +79,29 @@ def cpu_share(gc):
 
 
 def lan_answer():
-    """The id of the room that a search on the local network finds on this machine, or None."""
+    """The id of the room that a search on the local network finds on this machine, or None. It can be another test's."""
     ask = json.dumps({"type": "OPENXCOM_LAN_DISCOVER", "version": 2}).encode()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
         asker.settimeout(0.5)
         for _ in range(3):
             try:
                 asker.sendto(ask, ("127.0.0.1", LAN_PORT))
-                return json.loads(asker.recv(9000)).get("room_id")
-            except OSError:
+                answer = json.loads(asker.recv(9000))
+            except (OSError, ValueError, RecursionError):
                 continue
+            if isinstance(answer, dict) and answer.get("type") == "OPENXCOM_LAN_ROOM":
+                return answer.get("room_id")
     return None
+
+
+def own_lan_answer(stub):
+    """The same, None for a room that is not one of this stub's."""
+    if isinstance(stub, RoomServiceStub):
+        own = [(e["answer"] or {}).get("roomId") for e in stub.events("rooms/create")]
+    else:
+        own = [r["room_id"] for r in stub.rooms()]
+    answer = lan_answer()
+    return answer if answer in own else None
 
 
 def wait_lan_port():
@@ -168,7 +180,7 @@ def leaves(host, stub):
         if now != want or dialog != -1:
             fails.append("after DISCONNECT the host is on %s, co-op dialog %s" % (now, dialog))
         time.sleep(0.05)
-    record.update(newRoom=stub.wait_room(player, after=room, timeout=0), lanAnswer=lan_answer())
+    record.update(newRoom=stub.wait_room(player, after=room, timeout=0), lanAnswer=own_lan_answer(stub))
     if record["newRoom"] or record["lanAnswer"]:
         fails.append("the host that left opened the room again: %s" % record)
     return fails, record
@@ -187,7 +199,7 @@ def told(host, stub):
         dialog = host.cmd({"cmd": "coop_dialog_info"})
         title = dialog.get("title") if dialog.get("present") else None
         time.sleep(0.05)
-    record.update(title=title, afterS=round(time.time() - t0, 1), stack=jc.stack(host), lanAnswer=lan_answer())
+    record.update(title=title, afterS=round(time.time() - t0, 1), stack=jc.stack(host), lanAnswer=own_lan_answer(stub))
     fails = []
     if record["coreWithout"] - record["coreWithServer"] > BUSY:
         fails.append("the host's game keeps %.2f of a core busy, %.2f before" % (record["coreWithout"], record["coreWithServer"]))
@@ -216,7 +228,7 @@ def leaves_reopening(host, stub):
                   timeout=10)
     answer, end = None, time.time() + ANSWER_S
     while time.time() < end and not answer:
-        answer = lan_answer()
+        answer = own_lan_answer(stub)
         time.sleep(0.05)
     record = {"room": room, "lanAnswer": answer, "stack": jc.stack(host)}
     return ["the host that left still answers searches on the local network, with room %s" % answer] if answer else [], record
