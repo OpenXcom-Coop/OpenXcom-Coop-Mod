@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, urlsplit
 from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
-from harness import GameClient, make_user_dir  # noqa: E402
+from harness import REPORT_TEMP_ROOT, GameClient, make_user_dir  # noqa: E402
 import repro_atom_walk as raw  # noqa: E402
 import test_delta_core as dc  # noqa: E402
 import test_hash_coverage as hcv  # noqa: E402
@@ -440,7 +440,7 @@ def row_repair_reports(x, results, walls):
                "non-empty" % KIND_END,
                bool(hz) and bool(cz) and hinfo.get("role") == "host" and hinfo.get("bucket") == cinfo.get("bucket") == "saveBlob"
                and hinfo.get("seq") == cinfo.get("seq") and hinfo.get("kind") == cinfo.get("kind") == KIND_END
-               and (hinfo.get("peerBundlePath") or "").startswith("<home>") and bool(czl.get("path"))
+               and (hinfo.get("peerBundlePath") or "").startswith(REPORT_TEMP_ROOT) and bool(czl.get("path"))
                and os.path.basename(hinfo.get("peerBundlePath") or "") == os.path.basename(czl.get("path"))
                and "openxcom.log" in hmem
                and (hmem.get("saveBlob-host.yaml") or 0) > 0,
