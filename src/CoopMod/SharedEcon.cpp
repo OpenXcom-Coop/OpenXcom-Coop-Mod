@@ -177,6 +177,7 @@
 #include "../Battlescape/CannotReequipState.h"
 
 #include "connectionTCP.h"
+#include "CoopNet.h"
 #include "CoopState.h"
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
@@ -5792,6 +5793,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 		Json::Value fail;
 		fail["state"] = pc.separateProtocol ? "separate_fail" : "shared_fail";
 		fail["seq"] = pc.seq;
+		fail["for"] = pc.seat;
 		fail["reason"] = reason;
 		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(fail.toStyledString());
 	}
@@ -5994,6 +5996,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		Json::Value ok;
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
 		ok["seq"] = pc.seq;
+		ok["for"] = pc.seat;
 		game->getCoopMod()->sendTCPPacketData(ok.toStyledString());
 		++g_okN;
 	}
@@ -6467,6 +6470,13 @@ void resendDogfightSet(Game* game)
 void beginRestreamHold();
 void releaseHeldResults(Game* game);
 
+// Every machine numbers its own orders, so an answer's number alone does not say whose order it answers: the host names
+// that player's seat. An older host names none, then the answer is for this machine.
+static bool answersThisMachine(const Json::Value& answer)
+{
+	return !answer.isMember("for") || answer["for"].asInt() == connectionTCP::localSeat();
+}
+
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 {
 	if (state == "shared_restream_mark" || state == "separate_restream_mark")
@@ -6484,8 +6494,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			PendingCmd pc;
 			pc.cmd = obj.get("cmd", "").asString();
 			pc.seq = obj.get("seq", 0).asInt();
-			// The order comes from the other player's connection, so it is that player's, whatever seat it names.
-			pc.seat = connectionTCP::partnerSeat();
+			// The order comes from that player's connection, so it is that player's, whatever seat it names.
+			pc.seat = CoopNet::sender();
 			pc.baseId = obj.get("baseId", -1).asInt();
 			pc.baseKey = obj.get("baseKey", 0).asInt();
 			pc.payload = obj["payload"];
@@ -6509,12 +6519,14 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "shared_ok" || state == "separate_ok")
 	{
+		if (!answersThisMachine(obj)) return true;
 		++g_okN; // informational: the mutation self-applies from shared_apply
 		recordResult(obj.get("seq", 0).asInt(), 1); // an awaiting screen closes on it
 		return true;
 	}
 	if (state == "shared_fail" || state == "separate_fail")
 	{
+		if (!answersThisMachine(obj)) return true;
 		std::string reason = obj.get("reason", "").asString();
 		++g_failN;
 		setLastFail(reason);
@@ -6647,6 +6659,10 @@ void update(Game* game)
 			sums["host"] = mine;
 			reportWorldDesync(game, sums, "host", reportId, 1);
 		}
+		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
+		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
+		if (coop->isSharedCampaign() && game->getSavedGame())
+			game->getSavedGame()->migrateSharedSoldierOwnership();
 		coop->sharedResyncStream();
 	}
 }
@@ -9738,6 +9754,29 @@ int64_t chkSoldierStats(SavedGame* save)
 	return cached;
 }
 
+// Whose soldier every soldier is, by soldier id: the soldiers at the bases and those on their way to one in the same sum,
+// so an arrival does not change it. In a Separate campaign a loaded world and every applied result give a soldier without an
+// owner to the player of its base (connectionTCP::refreshSeparateBaseOwnership), on a replica earlier than on the host, so
+// it counts as that player's on both.
+int64_t chkSoldierOwners(Game* game, SavedGame* save)
+{
+	uint64_t sum = 0;
+	for (Base* base : *save->getBases())
+	{
+		const int baseSeat = SeparateEcon::baseOwnerSeat(game, base); // -1 outside a Separate campaign
+		auto add = [&sum, baseSeat](const Soldier* soldier)
+		{
+			if (!soldier) return;
+			int owner = soldier->getOwnerPlayerId();
+			if (owner == 999 && baseSeat >= 0 && soldier->getCoop() == 0) owner = baseSeat;
+			sum += chkMix(chkMix((uint64_t)(int64_t)soldier->getId()) ^ (uint64_t)(int64_t)owner);
+		};
+		for (const Soldier* soldier : *base->getSoldiers()) add(soldier);
+		for (Transfer* transfer : *base->getTransfers()) add(transfer->getSoldier());
+	}
+	return chkValue(sum);
+}
+
 // Separate's one world keeps each player's wallet and private research in that
 // player's profile. getFunds() reads the LOCAL player's wallet, which differs by
 // machine, so the Separate checksum stamps every profile instead: one wallet and
@@ -9840,6 +9879,7 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 	msg["chkCounters"] = Json::Value::Int64(chkCounters(save, game->getMod()));
 	msg["chkEvents"] = Json::Value::Int64(chkEvents(save));
 	msg["chkSoldierStats"] = Json::Value::Int64(chkSoldierStats(save));
+	msg["chkSoldierOwners"] = Json::Value::Int64(chkSoldierOwners(game, save));
 	const int64_t scores = chkScores(save);
 	msg["chkScores"] = Json::Value::Int64(scores);
 	if (g_scoresNumber >= 0 && scores == g_scoresSent) msg["scoresNumber"] = g_scoresNumber; // what this month_scores told
@@ -9963,6 +10003,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	const int64_t myStores = chkStores(save), myProjects = chkProjects(save);
 	const int64_t myCounters = chkCounters(save, game->getMod()), myEvents = chkEvents(save);
 	const int64_t mySoldierStats = chkSoldierStats(save), myFacilities = chkFacilities(save);
+	const int64_t mySoldierOwners = chkSoldierOwners(game, save);
 	auto contentAgrees = [&msg](const char* key, int64_t mine)
 	{
 		return !msg.isMember(key) || msg[key].asInt64() == mine;
@@ -9978,6 +10019,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		&& contentAgrees("chkCounters", myCounters)
 		&& contentAgrees("chkEvents", myEvents)
 		&& contentAgrees("chkSoldierStats", mySoldierStats)
+		&& contentAgrees("chkSoldierOwners", mySoldierOwners)
 		&& facilitiesAgree && scoresAgree;
 	if (hostFunds == myFunds && hostBases == myBases && hostResearch == myResearch
 		&& playersAgree && contentAgree
@@ -10032,10 +10074,11 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			<< ", transfers host=" << hostTransfers << " replica=" << myTransfers
 			<< ", production host=" << hostProductions << " replica=" << myProductions
 			<< ", sites host=" << hostSites << " replica=" << mySites
-			<< ", content (stores/projects/counters/events/soldier stats/facilities/scores) agree="
+			<< ", content (stores/projects/counters/events/soldier stats/facilities/scores/soldier owners) agree="
 			<< contentAgrees("chkStores", myStores) << contentAgrees("chkProjects", myProjects)
 			<< contentAgrees("chkCounters", myCounters) << contentAgrees("chkEvents", myEvents)
-			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree << scoresAgree;
+			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree << scoresAgree
+			<< contentAgrees("chkSoldierOwners", mySoldierOwners);
 		if (separate)
 			Log(LOG_WARNING) << "[SHARED] Separate player terms: wallets host="
 				<< namedTermsText(hostPlayerFunds) << " replica=" << namedTermsText(myPlayerFunds)

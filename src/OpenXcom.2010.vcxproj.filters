@@ -1337,6 +1337,9 @@
     <ClCompile Include="CoopMod\TestServer.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\TestServerSeats.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\SharedEcon.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -1344,6 +1347,15 @@
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopSide.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopPlayers.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopNet.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopMessages.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopAlienView.cpp">
@@ -3058,6 +3070,12 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopSide.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopPlayers.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopNet.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopAlienView.h">

@@ -30,6 +30,7 @@
 #include "../CoopMod/OptionsMultiplayer.h"
 #include "CoopReport.h" // coop: the report setting row
 #include <algorithm>
+#include <map>
 #include <sstream>
 
 namespace OpenXcom
@@ -711,6 +712,23 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 	_lstOptions->setCellText(sel, 1, settingText);
 }
 
+/// The help texts of the options whose names are no language keys, by option.
+static const std::map<std::string, std::string> optionHelpKeys = {
+	{ "coopAutoReport", "STR_COOP_REPORT_OPTION_DESC" },
+	{ "EnableOtherPlayerFootsteps", "STR_COOP_OPTION_FOOTSTEPS_DESC" },
+	{ "coopFollowPeerActions", "STR_COOP_OPTION_CAMERA_DESC" },
+	{ "coopCancelOnEnemySpotted", "STR_COOP_OPTION_CANCEL_SPOTTED_DESC" },
+	{ "coopCancelOnOwnUnitHit", "STR_COOP_OPTION_CANCEL_HIT_DESC" },
+	{ "coopCancelOnVisibilityGain", "STR_COOP_OPTION_CANCEL_CONTACT_DESC" },
+	{ "coopCancelOnAnyPartnerAction", "STR_COOP_OPTION_CANCEL_ACTION_DESC" },
+	{ "coopIntentTimeoutSeconds", "STR_COOP_OPTION_TIMEOUT_DESC" },
+	{ "coopGhostStepper", "STR_COOP_OPTION_ANIMATE_DESC" },
+	{ "debugMode", "STR_COOP_OPTION_DEBUG_DESC" },
+	{ "logInfoToFile", "STR_COOP_OPTION_LOG_INFO_DESC" },
+	{ "logPacketMessages", "STR_COOP_OPTION_LOG_PACKETS_DESC" },
+	{ "EnableHotseatDebugMode", "STR_COOP_OPTION_LOG_HOTSEAT_DESC" },
+};
+
 void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 {
 	size_t sel = _lstOptions->getSelectedRow();
@@ -731,14 +749,8 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 				desc = "Allow players to use unequal shares of a craft's soldier capacity without exceeding its total capacity.";
 			else if (setting->id() == "EnableReactionFirePvp")
 				desc = "Allow reaction fire between opposing players in PvP and PvP campaign battles. Cooperative campaigns are unaffected.";
-			else if (setting->id() == "EnableOtherPlayerFootsteps")
-				desc = "Play movement sounds made by the other player's soldiers in Battlescape.";
-			else if (setting->id() == "coopFollowPeerActions")
-				desc = "Move the camera to what the other players' soldiers do.";
 			else if (setting->id() == "EnableXcomEquipmentAliensPVP")
 				desc = "Allow the alien-side player to use XCOM equipment in PvP battles. Campaign equipment is unaffected.";
-			else if (setting->id() == "coopAutoReport")
-				desc = tr("STR_COOP_REPORT_OPTION_DESC");
 			else if (setting->id() == "keyChat")
 				desc = "Open the multiplayer chat window.";
 			else if (setting->id() == "giveUnit")
@@ -747,6 +759,11 @@ void OptionsMultiplayerState::lstOptionsMouseOver(Action*)
 				desc = "Show where the other players point on the geoscape and on the inventory screens.";
 			else if (setting->id() == "keyPartnerCursors")
 				desc = "Show or hide where the other players point.";
+			else
+			{
+				const auto help = optionHelpKeys.find(setting->id());
+				desc = help != optionHelpKeys.end() ? std::string(tr(help->second)) : std::string();
+			}
 		}
 	}
 	_txtTooltip->setText(desc);
