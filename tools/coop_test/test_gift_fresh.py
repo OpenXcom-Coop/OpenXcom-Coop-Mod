@@ -26,6 +26,8 @@ def main():
         host.connect(); client.connect()
 
         session.new_campaign(host, client)
+        # the list shows the soldiers of all players: this test reads the own ones from it
+        host.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
         print("fresh coop session established")
 
         # --- pick host's first soldier, gift, verify ---

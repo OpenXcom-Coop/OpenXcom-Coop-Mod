@@ -2186,8 +2186,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		}
 		else if (auto* ss = dynamic_cast<SoldiersState*>(top))
 		{
-			// Playtest: what the soldier-list SCREEN actually displays. In either
-			// one-world campaign type each player sees only their owned soldiers.
+			// What the soldier-list SCREEN actually displays: the soldiers of all
+			// players in either one-world campaign type.
 			resp["top"] = "soldiers";
 			Json::Value arr(Json::arrayValue);
 			for (int id : ss->harnessDisplayedSoldierIds()) arr.append(id);
@@ -12621,6 +12621,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
 				msMP->type = "coop_test_pad";
+				msMP->time = *sgMP->getTime(); // a real date: the diary shows its month by name
 				sgMP->getMissionStatistics()->push_back(msMP);
 				if (sMP) sMP->getDiary()->getMissionIdList().push_back(msMP->id);
 				idsMP.append(msMP->id);
@@ -15700,14 +15701,14 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 		// Drive the TOP roster screen's real sort / reorder handlers: the
 		// martial or psi training list, crew armor or craft crew. action
 		// "sort" (sort = combobox index), "move_up" / "move_down" (row = shown
-		// row, moved to the top / bottom like a right-click: the one-place move
-		// warps the mouse through its Action) or "view" (only report). Replies
+		// row, moved to the top / bottom like a right-click; max false: one place
+		// like a left-click) or "view" (only report). Replies
 		// with the screen and the soldier ids it shows, in its order.
 		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		const std::string action = req.get("action", "view").asString();
 		const size_t sortIdx = (size_t)req.get("sort", 2).asInt();
 		const unsigned int row = (unsigned int)req.get("row", 1).asInt();
-		const bool max = true;
+		const bool max = req.get("max", true).asBool();
 		std::vector<int> shown;
 		bool known = true;
 		auto drive = [&](auto* st, const char* name)
@@ -17580,9 +17581,9 @@ std::string TestServer::execute(const std::string& line)
 					if (found) break;
 				}
 			}
-			// In SHARED either machine may seat any
-			// soldier at the base (mixed-owner squads are built from one machine,
-			// and the SHARED host does not owner-gate craft_assign). Separate
+			// In SHARED the host's machine seats any soldier at the base, each one as
+			// its owner's order (mixed-owner squads are built from one machine); the
+			// host refuses the client's order for another player's soldier. Separate
 			// Campaign gates on the local seat, as its host validator does.
 			const bool caOwnerGated = coop && coop->isSeparateCampaign();
 			Soldier* sol = nullptr;
@@ -21074,8 +21075,8 @@ std::string TestServer::execute(const std::string& line)
 		{
 			// Drive a sack through the REAL SackSoldierState OK path.
 			// <soldierId> = the soldier's stable getId() (resolved to a roster index
-			// here). In SHARED this emits a sack shared_cmd (any player may sack any
-			// soldier); solo/SEPARATE runs the vanilla local path.
+			// here). In a one-world campaign this emits a sack command, which the host
+			// refuses for another player's soldier; solo runs the vanilla local path.
 			int soldierId = req.get("soldierId", -1).asInt();
 			std::string baseName = req.get("base", "").asString();
 			Base* target = nullptr;

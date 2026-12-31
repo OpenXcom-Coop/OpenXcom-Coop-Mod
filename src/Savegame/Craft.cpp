@@ -298,6 +298,7 @@ void Craft::load(const YAML::YamlNodeReader& node, const ScriptGlobal *shared, c
 	reader.tryRead("lonAuto", _lonAuto);
 	reader.tryRead("latAuto", _latAuto);
 	reader.tryRead("pilots", _pilots);
+	reader.tryRead("coopCrewOrderByHand", _crewOrderByHand); // coop: false in a save without it
 	reader.tryRead("customSoldierDeployment", _customSoldierDeployment);
 	reader.tryRead("customVehicleDeployment", _customVehicleDeployment);
 	reader.tryRead("skinIndex", _skinIndex);
@@ -431,6 +432,8 @@ void Craft::save(YAML::YamlNodeWriter writer, const ScriptGlobal *shared) const
 	writer.write("latAuto", serializeDouble(_latAuto));
 	if (_pilots.size())
 		writer.write("pilots", _pilots);
+	if (_crewOrderByHand) // coop
+		writer.write("coopCrewOrderByHand", _crewOrderByHand);
 	if (!_customSoldierDeployment.empty())
 		writer.write("customSoldierDeployment", _customSoldierDeployment);
 	if (!_customVehicleDeployment.empty())
