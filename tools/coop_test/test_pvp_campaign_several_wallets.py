@@ -11,8 +11,11 @@ Layouts, one campaign each (user dirs pvp_wallets_<layout>_host / _client):
   one_xcom  the host plays X-COM, the client and the third player the aliens (game mode 2, lobby key 53467). Row start only
 
 Rows and cells of two_xcom, in this order:
-  start     wallets       both machines: the two X-COM players have a wallet, the alien player has none
-            opening       the client's wallet is (country funding - (upkeep of its base - pay of the staff)) / 2
+  start     wait_named    the client has placed its first base: the alien host's window names the third player, whose
+                          base is missing, and has no BEGIN
+            wait_begin    BEGIN comes with the last X-COM player's base. Nobody waits for the alien player's
+            wallets       both machines: the two X-COM players have a wallet, the alien player has none
+            opening       each wallet is (country funding - (upkeep of the player's base - pay of the staff)) / 2
             shown         the alien player is shown $1,000, the client its own wallet
   research  own_list      a finished project is on its owner's list only, on both machines
             windows       the client's machine shows the research window, the alien machine none
@@ -55,6 +58,7 @@ THIRD, CLIENT = PLAYERS[2], PLAYERS[1]
 BASE, THIRD_BASE = "XcomBase", "Base3"
 FACILITIES = ["STR_ACCESS_LIFT", "STR_LABORATORY", "STR_WORKSHOP"]
 SHOWN = PP.SHOWN
+WAIT_WINDOW = 60             # the window of a host who waits for the first bases
 SEED, EVENT_PUSH_MIN = 241, 60 * 24 * 90
 SCORE = 2000                 # research points before the month end: a good rating, so a bonus is paid
 SHORT = 150000               # how much of the client's own share the warning row leaves its month short of
@@ -120,8 +124,11 @@ class Layout:
         steps = PF.start_pvp_campaign_steps(self.host, self.client, self.key, alien_player=self.alien_player)
         while True:
             try:
-                if next(steps) == "started":     # the campaign has its player list, no base and no month yet
+                step = next(steps)
+                if step == "started":     # the campaign has its player list, no base and no month yet
                     self.host.ok({"cmd": "campaign_roster", "names": PLAYERS})
+                elif step == "named" and self.name == "two_xcom":
+                    self.first_bases()
             except StopIteration as done:
                 assert done.value == self.mode, f"game mode {done.value}, want {self.mode}"
                 break
@@ -132,6 +139,21 @@ class Layout:
         for ev in self.host.ok({"cmd": "geo_events"}).get("events", []):
             if not ev.get("over"):
                 self.host.ok({"cmd": "set_event_countdown", "name": ev["name"], "minutes": EVENT_PUSH_MIN})
+
+    def first_bases(self):
+        """The client has placed its base, the third player's is put into the host's world here."""
+        def window():
+            w = self.host.ok({"cmd": "coop_dialog_info"})
+            return [w.get("code"), " ".join((w.get("title") or "").split()), w.get("backVisible")]
+        PP.wait(lambda: any(b["ownerPlayerName"] == CLIENT for b in self.host.ok({"cmd": "geo_state"}).get("bases", [])), 60)
+        want = [WAIT_WINDOW, f"Waiting for {THIRD} to place a base...", False]
+        PP.wait(lambda: window() == want, 5)
+        self.equal("start", "wait_named", window(), want, "window, text, BEGIN")
+        self.host.ok({"cmd": "add_base", "name": THIRD_BASE, "lon": PP.SITES[2][0], "lat": PP.SITES[2][1],
+                      "coopbaseid": 424243, "ownerPlayerName": THIRD,
+                      "facilities": [{"type": t, "x": i, "y": 0} for i, t in enumerate(FACILITIES)]})
+        PP.wait(lambda: window()[2], 20)
+        self.equal("start", "wait_begin", [window()[0], window()[2]], [WAIT_WINDOW, True], "window, BEGIN")
 
     def base(self, name, gc=None):
         return PP.base_report(gc or self.host, name)
@@ -151,13 +173,11 @@ class Layout:
             return
         self.equal("start", "wallets", {m: sorted(w) for m, w in got.items()},
                    {m: sorted([CLIENT, THIRD]) for m in got}, "players with a wallet")
-        self.equal("start", "opening", {m: w.get(CLIENT) for m, w in got.items()},
-                   {m: half(opening) for m in got}, "the client's opening balance")
+        third = self.base(THIRD_BASE)
+        want = {CLIENT: half(opening), THIRD: half(funding - (third["monthlyMaintenance"] - third["personnelMaintenance"]))}
+        self.equal("start", "opening", got, {m: want for m in got}, "opening balances")
         self.equal("start", "shown", self.by_machine(PP.shown_funds), {"host": SHOWN, "client": half(opening)},
                    "the balance each player sees")
-        for gc in self.both():
-            gc.ok({"cmd": "add_base", "name": THIRD_BASE, "lon": PP.SITES[2][0], "lat": PP.SITES[2][1], "coopbaseid": 424243,
-                   "ownerPlayerName": THIRD, "facilities": [{"type": t, "x": i, "y": 0} for i, t in enumerate(FACILITIES)]})
 
     def row_research(self):
         topic = self.client.ok({"cmd": "available_research", "base": BASE})["topics"][0]
@@ -251,8 +271,8 @@ class Layout:
                   f"own wallets, wallets in the loaded save: {got}, want {[True, want]}")
 
 
-ROWS = {"two_xcom": (("start", ("wallets", "opening", "shown")), ("research", ("own_list", "windows")),
-                     ("warning", ("client", "alien")),
+ROWS = {"two_xcom": (("start", ("wait_named", "wait_begin", "wallets", "opening", "shown")),
+                     ("research", ("own_list", "windows")), ("warning", ("client", "alien")),
                      ("month", ("bonus_paid", "wallets", "series", "client", "alien")), ("save", ("file",))),
         "one_xcom": (("start", ("wallets", "opening")),)}
 
