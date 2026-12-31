@@ -134,6 +134,8 @@ def craft_over_store_limit(w):
     fill = int((room["availableStores"] - room["usedStores"]) // 6)
     give(w, BULKY, fill, FAR)
     transport = next(c for c in w.base(client, home)["crafts"] if c["type"] == TRANSPORT)["id"]
+    # The whole crew is the sender's: a craft with another player's soldiers aboard stays for that reason alone.
+    orders.own_crew(w, [s["id"] for s in w.soldiers(client, home) if s["craftId"] == transport], 1)
     give(w, "STR_ROCKET_LAUNCHER", 12, home)  # 0.8 each
     w.order(client, "craft_equip", home, {"craftId": transport, "craftType": TRANSPORT, "item": "STR_ROCKET_LAUNCHER",
                                           "count": 12})

@@ -60,6 +60,34 @@ const PaletteColours TABLE[] =
 	{ "PAL_BATTLEPEDIA", { { 48, false },  { 208, false }, { 32, false },  { 144, false } } },
 };
 
+/// Every seat's outlined text on the base screens' palette: in the green, blue and red runs three positions from shade
+/// to shade (as Text::setHighContrast); the yellow run is too short for that, so its dark shades come from other runs.
+const Uint8 OUTLINED[SEATS][SHADES] =
+{
+	{ 51, 54, 57, 60, 63 },
+	{ 131, 134, 137, 140, 143 },
+	{ 35, 38, 41, 44, 47 },
+	{ 252, 254, 216, 167, 95 },
+};
+
+/// Gets the position (0 excluded) of the color of a palette that is nearest to a color; @a same when that one is equal.
+Uint8 nearest(const SDL_Color *colors, const SDL_Color &target, Uint8 same)
+{
+	int best = same, bestDistance = INT_MAX;
+	for (int i = 0; i < 256 && bestDistance > 0; ++i)
+	{
+		const int position = i == 0 ? same : i;
+		const int dr = colors[position].r - target.r, dg = colors[position].g - target.g, db = colors[position].b - target.b;
+		const int distance = dr * dr + dg * dg + db * db;
+		if (distance < bestDistance)
+		{
+			best = position;
+			bestDistance = distance;
+		}
+	}
+	return (Uint8)best;
+}
+
 /// What the cursor was last given: the screen's own colour and each seat's shades on the screen's palette.
 Uint8 g_color = 0;
 Uint8 g_shades[SEATS][SHADES];
@@ -156,6 +184,23 @@ void playerShades(const Mod *mod, const std::string &palette, const SDL_Color *c
 			}
 			shades[seat][k] = (Uint8)best;
 		}
+	}
+}
+
+/**
+ * Gets the shades that draw a text in a seat's colour with a dark outline.
+ * @param mod The mod, for the base screens' palette.
+ * @param colors The screen's palette.
+ * @param seat The seat, 0 to SEATS - 1.
+ * @param shades The shades of the stroke, then of the outline.
+ */
+void outlinedShades(const Mod *mod, const SDL_Color *colors, int seat, Uint8 shades[SHADES])
+{
+	const Palette *standard = mod->getPalette("PAL_BASESCAPE", false);
+	for (int k = 0; k < SHADES; ++k)
+	{
+		const Uint8 position = OUTLINED[seat][k];
+		shades[k] = standard ? nearest(colors, *standard->getColors(position), position) : position;
 	}
 }
 

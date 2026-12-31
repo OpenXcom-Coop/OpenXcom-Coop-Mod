@@ -168,6 +168,11 @@ OPT bool coopShowPartnerCursors;
 OPT bool coopOwnSoldiersOnly;
 OPT SDLKey keyPartnerCursors;
 
+// coop: "Show Who Changed a List". On a list that several players edit together (Sell/Sack, Purchase/Hire, Transfer,
+// Alien Containment) a plus sign in the colour of each player who changed a row stands after the item's name. Off hides
+// the signs on this machine only. DEFAULT true. Per player, never synced.
+OPT bool coopShowListEditors;
+
 OPT bool oxceAlternateCraftEquipmentManagement;
 OPT bool oxceBaseInfoScaleEnabled;
 OPT int oxceResearchScrollSpeed;

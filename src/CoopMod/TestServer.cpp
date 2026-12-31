@@ -875,6 +875,29 @@ static void testServerPushKey(int sym, int unicode = -1)
 	SDL_PushEvent(&ev);
 }
 
+/// The co-op seats whose colour is drawn in a part of a surface of @a screen, by where each colour starts, left to right.
+static Json::Value seatsDrawnIn(const State* screen, Surface* surface, int left, int top, int width, int height)
+{
+	std::map<int, int> starts; // x -> seat
+	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
+	{
+		Uint8 shades[CoopPlayerColours::SHADES];
+		if (!screen->getPlayerShades(seat, shades))
+			continue;
+		int first = -1;
+		for (int x = std::max(0, left); x < left + width && x < surface->getWidth() && first < 0; ++x)
+			for (int y = std::max(0, top); y < top + height && y < surface->getHeight() && first < 0; ++y)
+				if (std::find(shades, shades + CoopPlayerColours::SHADES, surface->getPixel(x, y)) != shades + CoopPlayerColours::SHADES)
+					first = x;
+		if (first >= 0)
+			starts[first] = seat;
+	}
+	Json::Value seats(Json::arrayValue);
+	for (const auto& start : starts)
+		seats.append(start.second);
+	return seats;
+}
+
 static std::string armKeyStateName(const State* s)
 {
 	if (!s)
@@ -2058,6 +2081,7 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		else
 		{
 			resp["pending"] = gs->hasSharedLandingPending();
+			resp["questions"] = gs->landingQuestions();
 			resp["ok"] = true;
 		}
 	}
@@ -9069,6 +9093,10 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeCursorColours(cmd, req, resp))
 		return true;
+	if (executeClockRule(cmd, req, resp))
+		return true;
+	if (executeVoteRule(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeSeats(cmd, req, resp))
@@ -11778,6 +11806,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// change functions increaseByValue(d) / decreaseByValue(-d) after harnessSelectRow(row).
 		// Also a top PurchaseState (name, cost, stock, amount = column 3; OK = its first
 		// TextButton; "buyMenu"); its rows exist from the constructor, so `screen` does not prove its init() ran.
+		// screen_rows {marks: true} adds to each row in view `marks` and to each text item `seats`: the seats whose colour
+		// is drawn in the row's name cell / in the text, left to right, read from the drawn pixels.
+		// screen_rows {show: <item type>} scrolls the list until that item's row is the top one (or the list ends).
 		State* topSR = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		SellState* sellSR = dynamic_cast<SellState*>(topSR);
 		TransferItemsState* xferSR = dynamic_cast<TransferItemsState*>(topSR);
@@ -11823,6 +11854,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 					Json::Value ti(Json::objectValue);
 					ti["text"] = stripSR(tx->getText());
 					ti["visible"] = tx->getVisible();
+					if (req.get("marks", false).asBool()) ti["seats"] = seatsDrawnIn(topSR, tx, 0, 0, tx->getWidth(), tx->getHeight());
 					textItemsSR.append(ti);
 				}
 			}
@@ -11853,6 +11885,11 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			const auto it = trToTypeSR.find(cells[0u].asString());
 			row["item"] = it == trToTypeSR.end() ? std::string() : it->second;
 			row["color"] = (int)listSR->harnessCellColor(r, 0); // the row's drawn colour
+			if (req.isMember("show") && row["item"].asString() == req["show"].asString())
+				listSR->scrollTo(r);
+			if (req.get("marks", false).asBool() && r >= listSR->getScroll() && r < listSR->getScroll() + listSR->getVisibleRows())
+				row["marks"] = seatsDrawnIn(topSR, listSR, 0, listSR->getRowY(r) - listSR->getY(),
+					listSR->getColumnX(1) - listSR->getX(), listSR->getTextHeight(r));
 			rowsSR.append(row);
 		}
 		if (cmd == "screen_set_amount")
@@ -12933,7 +12970,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	{
 		// TEST INTROSPECTION ONLY -
 		// read-only. THIS machine's shared selection store (the host's truth / a replica's mirror):
-		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, eseqs, rev, viewers}}}.
+		// {ok, localSeat, keys: {"<screen>|<variant>|<baseIdx>|<extra>": {rows, editors, edits, rev, viewers}}}.
 		resp["localSeat"] = connectionTCP::localSeat();
 		resp["keys"] = SharedEcon::selectionSnapshot();
 		resp["ok"] = true;
@@ -13960,6 +13997,63 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
 	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
 	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
+}
+
+/// coop: what the answers of several players add up to (vote_rule), without a vote.
+/// rows: [{rule: "firstYes" | "allYes" | "majority", answers: [-1 none, 0 NO, 1 YES, one per player]}]
+bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "vote_rule")
+		return false;
+	Json::Value results(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		const std::string name = row.get("rule", "").asString();
+		const CoopVoteRule::Rule rule = name == "firstYes" ? CoopVoteRule::Rule::FirstYes
+			: name == "allYes" ? CoopVoteRule::Rule::AllYes : CoopVoteRule::Rule::Majority;
+		CoopVoteRule::Ballot ballot;
+		for (const Json::Value& answer : row["answers"])
+			ballot.voters.push_back(CoopVoteRule::Voter{ static_cast<int>(ballot.voters.size()), answer.asInt() });
+		const CoopVoteRule::Result result = ballot.result(rule);
+		results.append(result == CoopVoteRule::Result::Yes ? "yes" : result == CoopVoteRule::Result::No ? "no" : "open");
+	}
+	resp["results"] = results;
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  clock_rule_players  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
+ *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
+ *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
+ *              now). Returns steps, one number per row.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "clock_rule_players")
+		return false;
+	Json::Value steps(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		std::vector<CoopClockRule::Player> players;
+		for (const Json::Value& p : row["players"])
+		{
+			CoopClockRule::Player player;
+			player.speed = p.get("speed", -1).asInt();
+			player.screen = p.get("screen", -1).asInt();
+			player.away = p.get("away", false).asBool();
+			player.hold = p.get("hold", false).asBool();
+			player.dogfightStops = p.get("dogfightStops", false).asBool();
+			player.ageMs = p.get("ageMs", 0).asUInt();
+			players.push_back(player);
+		}
+		steps.append(CoopClockRule::step(row.get("host", 0).asInt(), players));
+	}
+	resp["steps"] = steps;
 	resp["ok"] = true;
 	return true;
 }

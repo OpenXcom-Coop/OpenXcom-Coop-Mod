@@ -612,7 +612,9 @@ void BasescapeState::updateBaseAccessButtons()
 	}
 
 	const bool withoutOwnBase = isPartnerBaseWithoutOwnBase();
-	bool canBuildNew = _game->getSavedGame()->getBases()->size() < MiniBaseView::MAX_BASES;
+	// coop: eight bases, one place kept for each other player who has none
+	bool canBuildNew = _game->getSavedGame()->getBases()->size() < MiniBaseView::MAX_BASES
+		&& SharedEcon::newBaseRefusal(_game->getSavedGame(), connectionTCP::seatName(connectionTCP::localSeat())).empty();
 	// coop: the research a mod asks for is about more bases, not about replacing the last one, and this player has no lab.
 	if (!withoutOwnBase && _game->getMod()->getNewBaseUnlockResearch()
 		&& !_game->getSavedGame()->isResearched(_game->getMod()->getNewBaseUnlockResearch(), true))
