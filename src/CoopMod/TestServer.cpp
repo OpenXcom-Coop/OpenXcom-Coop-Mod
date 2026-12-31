@@ -281,6 +281,7 @@
 #include "CoopFog.h"
 #include "CoopDoor.h"
 #include "CoopGhost.h" // event_state's ghostEnqueued/ghostCompleted/ghostQueueDepth
+#include "CoopNet.h"
 #include "CoopEndTurn.h" // battle_end_turn_ready test command + event_state's coopEndTurn* fields
 #include "CoopSpeed.h" // event_state's speed + three set_option arms
 #include "CoopDelta.h" // event_state's delta probes + the delta_drop_next test command
@@ -15233,8 +15234,15 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 			resp["error"] = "send_peer_message needs message.state";
 			return true;
 		}
-		_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
-		resp["ok"] = true;
+		// {seat: 1..3} on the host: to this player alone
+		const int seat = faultSeat(cmd, req, resp);
+		if (seat > 0)
+			resp["ok"] = CoopNet::sendTo(seat, message);
+		else if (seat == 0)
+		{
+			CoopNet::sendToHost(message);
+			resp["ok"] = true;
+		}
 		return true;
 	}
 	if (cmd == "base_set_raw")
