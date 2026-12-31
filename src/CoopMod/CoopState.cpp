@@ -2156,6 +2156,12 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 }
 
 // See the doc comment in CoopBattleSetup.h.
+int coopSeatOfOwner(int ownerPlayerId)
+{
+	return (ownerPlayerId >= COOP_SEAT_0 && ownerPlayerId <= COOP_SEAT_3) ? ownerPlayerId : COOP_SEAT_0;
+}
+
+// See the doc comment in CoopBattleSetup.h.
 void coopStampCraftSeats(Craft* craft)
 {
 	if (!craft)
@@ -2170,8 +2176,7 @@ void coopStampCraftSeats(Craft* craft)
 		if (!soldier || soldier->getCraft() != craft)
 			continue;
 
-		const int owner = soldier->getOwnerPlayerId();
-		soldier->setCoop(owner == 999 ? 0 : owner);
+		soldier->setCoop(coopSeatOfOwner(soldier->getOwnerPlayerId()));
 	}
 
 	// A Separate campaign's vehicles keep their owners' seats.
