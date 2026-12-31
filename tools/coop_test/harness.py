@@ -167,6 +167,9 @@ HARNESS_SLOT = int(os.environ.get("OXC_HARNESS_SLOT", "0"))
 # one lane is never counted by another lane's test. The game reads OXC_CRASHLOG_DIR; a game started any other way
 # (a player, manual_session.py) keeps <exe dir>/crashlogs. One test runs per slot at a time (the slot lock below).
 CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(EXE)), "crashlogs", "s%d" % HARNESS_SLOT)
+# this lane's own port for finding rooms on the local network. Only one game on a computer can hold it, and it answers for
+# every game that asks 127.0.0.1, so a room test in one lane would find the room of another lane. A player's game uses 39002.
+LAN_PORT = 39002 + 2 * HARNESS_SLOT
 
 # Coop bring-up commands whose response carries the host's actual (ephemeral)
 # bound port, and the join commands that must reuse it. cmd() bridges the two,
@@ -582,6 +585,7 @@ class GameClient:
         os.makedirs(CRASH_DIR, exist_ok=True)
         self._spawned_at = time.time()
         env["OXC_CRASHLOG_DIR"] = CRASH_DIR
+        env["OXC_LAN_PORT"] = str(LAN_PORT)
         exe_dir = os.path.dirname(EXE) or "."
         if os.name == "nt":
             # Preserve the existing Windows launch path.

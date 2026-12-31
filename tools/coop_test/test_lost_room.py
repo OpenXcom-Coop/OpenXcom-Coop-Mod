@@ -19,8 +19,8 @@ the host waits in the lobby of a PUBLIC (UDP) game with nobody else in it.
   leaves_reopening   the room service lost the room, and the host presses DISCONNECT in the moment in which the next one
                      is opened: it answers no search on the local network afterwards
 
-Only one game on the machine can hold the LAN discovery port 39002, so every row that hosts waits until it is free. Do not
-start another test that hosts a UDP room beside this one.
+Only one game can hold the LAN discovery port (harness.LAN_PORT, each lane has its own), so every row that hosts waits until it
+is free.
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -31,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir, process_cpu_seconds
+from harness import EXE, LAN_PORT, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir, process_cpu_seconds
 from rendezvous_stub import RendezvousStub
 from room_service_stub import RoomServiceStub
 from test_udp_host_direct_join import direct_join
@@ -41,7 +41,6 @@ import session
 TAG = "lost_room"
 KEYS = iter(range(49701, 49730))   # one lobby key per hosted lobby (in-process only)
 HOSTS = iter(range(1, 100))        # one host player name per lobby, so the stub tells the rooms apart
-LAN_PORT = 39002
 REOPEN_S = 10.0                    # the server is there again at once
 SILENT_S = 30.0                    # the host speaks to its server every 15 s
 PORT_WAIT_S = 60.0                 # for the end of another test's game that holds the port

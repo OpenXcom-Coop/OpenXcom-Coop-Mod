@@ -1,7 +1,7 @@
 """test_room_service_lan.py: rooms of the room service on the local network, found and joined without its room list.
 
 The service is room_service_stub.py on 127.0.0.1. A game on the same network finds a host's room by itself, over the LAN
-discovery port (39002), and shows it in the server browser. Direct Connect asks the typed address there for the room.
+discovery port, and shows it in the server browser. Direct Connect asks the typed address there for the room.
 
   private_room   HOST > PRIVATE (UDP) with a password: the service does not list it, the joiner's own search finds it.
                  Direct Connect to 127.0.0.1 over UDP brings the password prompt. A click on the found room brings it
@@ -10,7 +10,7 @@ discovery port (39002), and shows it in the server browser. Direct Connect asks 
   bad_messages   messages on the discovery port that no game sends (not an object, a field of the wrong type, 300 open
                  brackets) end neither the host's game nor the one that searches
 
-Only one game on the machine can hold port 39002: never run this test beside another test that hosts a UDP room.
+Only one game can hold that port, so each lane of the harness has its own (harness.LAN_PORT).
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -22,7 +22,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
+from harness import LAN_PORT, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from room_service_stub import RoomServiceStub
 from test_join_checks_udp import rows
@@ -34,7 +34,6 @@ TAG = "rooms_lan"
 KEYS = iter(range(49671, 49680))   # one lobby key per hosted lobby (in-process only)
 PASSWORD = "lan-pw-5513"
 JOIN_WAIT_S = 45.0
-LAN_PORT = 39002
 
 
 def direct_connect(client, port):
