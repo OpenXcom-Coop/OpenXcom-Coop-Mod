@@ -105,12 +105,12 @@ private:
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape ally-marker hook (peer_marks). executeIntrospect13 tries it after the own-cursor colour hooks.
 	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
-	/// Campaign player list hook (campaign_roster). executeIntrospect13 tries it after the ally-marker hook.
-	bool executeCampaignRoster(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape cursor hook (geo_cursors). executeIntrospect13 tries it after the ally-marker hook.
 	bool executeGeoCursors(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Partner geoscape cursor drawing hook (geo_cursor_marks). executeIntrospect13 tries it after the cursor hook.
 	bool executeGeoCursorMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	/// Campaign player list hook (campaign_roster). executeIntrospect13 tries it after the partner cursor drawing hook.
+	bool executeCampaignRoster(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// First base placement hook (site_watch). executeIntrospect13 tries it after the cursor drawing hook.
 	bool executeSiteWatch(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Scripted battle values hook (battle_script_values). executeIntrospect13 tries it after the first base placement hook.
