@@ -43862,6 +43862,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			connectionTCP::forceClosePasswordCheckMenu = true;
 			_game->pushState(new LobbyMenu());
 			_game->pushState(new Profile);
+			Json::Value joined;
+			joined["state"] = "lobby_joined";
+			CoopNet::sendToHost(joined);
 		}
 		else if (rejoin)
 		{
@@ -43973,6 +43976,14 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// host's name passes the roster check below and would collapse both
 		// players into one identity; a DROPPED client's name stays available
 		// on purpose - that is how a rejoin identifies itself.)
+		if (playername.find_first_not_of(" \t") == std::string::npos)
+		{
+			Json::Value refuse;
+			refuse["state"] = "lobby_join_refused";
+			refuse["reason"] = "Your player name is missing.";
+			refuseJoin(refuse);
+			return;
+		}
 		const bool nameInUse = playername == _game->getCoopMod()->getHostName()
 			|| CoopPlayers::isConnected(CoopPlayers::seatOf(playername));
 		if (nameInUse)
@@ -44156,8 +44167,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		root["playername"] = sendTcpPlayer;
 		root["servername"] = sendTcpServerName;
 
-		CoopPlayersKeeper::setState({ seat }, root.get("rejoin", false).asBool()
-			? CoopPlayerState::Loading : CoopPlayerState::Lobby);
+		// a new player is in the lobby once its game has said yes to this answer (COOP_READY_CLIENT, lobby_joined)
+		if (root.get("rejoin", false).asBool())
+			CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Loading);
 		CoopPlayersKeeper::writeAnswer(root, seat);
 		CoopNet::sendTo(seat, root);
 
@@ -44172,6 +44184,12 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// it; campaign lobbies used to suppress the popup entirely.
 		_game->pushState(new Profile(playername));
 
+	}
+
+	if ((stateString == "COOP_READY_CLIENT" || stateString == "lobby_joined") && onTcpHost == true
+		&& CoopPlayers::player(CoopNet::sender()).state == CoopPlayerState::Joining)
+	{
+		CoopPlayersKeeper::setState({ CoopNet::sender() }, CoopPlayerState::Lobby);
 	}
 
 	if (stateString == "COOP_READY_CLIENT" && onTcpHost == true)

@@ -99,6 +99,7 @@ const Kind KINDS[] = {
 	{ "kick_player",                          From::Host,     Pass::No },
 	{ "load_progress_busy",                   From::Host,     Pass::No },
 	{ "lobby_join_refused",                   From::Host,     Pass::No },
+	{ "lobby_joined",                         From::Client,   Pass::No },
 	{ "map_result_data",                      From::Anybody,  Pass::No },
 	{ "MAP_RESULT_LOAD_PROGRESS",             From::Host,     Pass::No },
 	{ "MAP_RESULT_SAVE_PROGRESS",             From::Client,   Pass::No },
