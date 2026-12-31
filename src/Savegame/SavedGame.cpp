@@ -2137,6 +2137,15 @@ bool SavedGame::pvpOneWorldAlienPeer() const
 }
 
 /**
+ * coop: true when the player in a seat (0 = the host) plays the aliens of a PvP campaign on the host's one world.
+ * @param seat The seat of the player who sent an order, for example.
+ */
+bool SavedGame::pvpOneWorldAlienSeat(int seat) const
+{
+	return isSeparateSingleWorld() && CoopSide::seatPlaysAliens(this, seat);
+}
+
+/**
  * Returns the player's current funds.
  * @return Current funds.
  */

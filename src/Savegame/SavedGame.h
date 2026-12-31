@@ -394,6 +394,8 @@ private:
 	bool pvpOneWorldAlienHere() const;
 	/// coop: the other player is the alien player of a PvP campaign on the host's one world.
 	bool pvpOneWorldAlienPeer() const;
+	/// coop: True when the player in @a seat plays the aliens of a PvP campaign on one world.
+	bool pvpOneWorldAlienSeat(int seat) const;
 	/// Select the Separate player wallet used during an authoritative command.
 	void setSeparateFundsContext(const std::string& playerName) { _separateFundsContext = playerName; }
 	void clearSeparateFundsContext() { _separateFundsContext.clear(); }
