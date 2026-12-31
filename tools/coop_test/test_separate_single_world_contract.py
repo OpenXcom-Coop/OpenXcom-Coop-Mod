@@ -160,7 +160,7 @@ def main():
         "void connectionTCP::setCoopCampaign", 1)[0]
     assert "base->_isForeignBase = !base->isOwnedByPlayer(localName)" in server_role
     load_game = source("src/Menu/LoadGameState.cpp")
-    adoption = load_game.split("connectionTCP::coop_save_owner_player_id = 1", 1)[1].split(
+    adoption = load_game.split("connectionTCP::coop_save_owner_player_id = connectionTCP::clientSeat()", 1)[1].split(
         "SharedEcon::notifyWorldAdopted", 1)[0]
     assert "refreshSeparateBaseOwnership();" in adoption
     # Both single-world campaigns end a desync repair here (world checksum).
