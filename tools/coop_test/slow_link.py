@@ -5,6 +5,7 @@ with `bytes_per_s`, passes no more than that many bytes a second each way.
     link.attach(client)                # the client's next join_udp goes through the relay
     link.delay_ms = 0                  # may change at any time; the packets stay in order
     link.bytes_per_s = 16000           # may change at any time; 0 = no limit
+    link.cut = True                    # nothing passes any more; False = the line works again, what came meanwhile is lost
     link.close()
 
 Only a UDP join (new_campaign / bring_up with transport="udp") is relayed.
@@ -19,6 +20,7 @@ class SlowLink:
     def __init__(self, delay_ms=0, bytes_per_s=0):
         self.delay_ms = delay_ms
         self.bytes_per_s = bytes_per_s
+        self.cut = False
         self.packets = 0            # relayed in both directions: 0 after a join means the relay was not used
         self._open = True
         self._sockets = []
@@ -77,6 +79,8 @@ class SlowLink:
                     continue
                 except OSError:
                     return
+                if self.cut:
+                    continue
                 self.packets += 1
                 deliver(data, addr)
         threading.Thread(target=run, daemon=True).start()
