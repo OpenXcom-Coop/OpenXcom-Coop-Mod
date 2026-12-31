@@ -14291,6 +14291,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["id"] = s.id;
 				r["name"] = s.name;
 				r["player"] = s.player;
+				r["players"] = std::to_string(s.currentPlayers) + "/" + std::to_string(s.maxPlayers);
 				r["isUDP"] = s.isUDP;
 				r["added"] = s.added;
 				r["passwordRequired"] = s.passwordRequired;
@@ -14302,6 +14303,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ownMods"] = getReportedModList(_game->getMod()->getCoopModList()); // a room with other mods is not joined
 			resp["ok"] = true;
 		}
 	}
