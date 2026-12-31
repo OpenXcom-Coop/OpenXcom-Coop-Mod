@@ -154,6 +154,7 @@ set(coopmod_src
   CoopMod/SharedEcon.cpp
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
+  CoopMod/CraftSeats.cpp
   CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
   CoopMod/CoopReport.cpp
@@ -184,6 +185,7 @@ set(coopmod_src
   CoopMod/GiftSoldierMenu.cpp
   CoopMod/VoteMenu.cpp
   CoopMod/TestServer.cpp
+  CoopMod/TestServerCrew.cpp
   CoopMod/clipboard/Clipboard.cpp
 )
 
