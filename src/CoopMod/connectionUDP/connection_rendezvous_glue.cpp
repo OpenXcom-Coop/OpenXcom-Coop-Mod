@@ -340,6 +340,10 @@ static bool isServerUnreachable(const std::string& err)
 // port this machine asked for (0 = any), used to explain a local socket that would not open.
 static std::string rendezvousFailureText(const std::string& err, int localUdpPort)
 {
+    if (err == "room full") // the old server's words
+        return RoomService::GAME_FULL;
+    if (!err.empty() && err.back() == '.') // the game's own words for the player
+        return err;
     if (err == NO_LOCAL_PORT)
     {
         const std::string why = coopListenFailureText(localUdpPort, true);
