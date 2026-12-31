@@ -140,6 +140,7 @@ set(coopmod_src
   CoopMod/ChatMenu.cpp
   CoopMod/connectionTCP.cpp
   CoopMod/CoopConnectFailure.cpp
+  CoopMod/CoopMapFiles.cpp
   CoopMod/CoopState.cpp
   CoopMod/CrashHandler.cpp
   CoopMod/DirectConnect.cpp
@@ -155,6 +156,7 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
   CoopMod/CoopClockRule.cpp
+  CoopMod/CraftSeats.cpp
   CoopMod/CoopPlayers.cpp
   CoopMod/CoopNet.cpp
   CoopMod/CoopMessages.cpp
@@ -189,6 +191,7 @@ set(coopmod_src
   CoopMod/GiftSoldierMenu.cpp
   CoopMod/VoteMenu.cpp
   CoopMod/TestServer.cpp
+  CoopMod/TestServerCrew.cpp
   CoopMod/TestServerSeats.cpp
   CoopMod/clipboard/Clipboard.cpp
 )

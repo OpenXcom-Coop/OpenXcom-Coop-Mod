@@ -348,6 +348,7 @@
     <ClCompile Include="CoopMod\clipboard\ClipboardWin32.cpp" />
     <ClCompile Include="CoopMod\clipboard\ClipboardX11.cpp" />
     <ClCompile Include="CoopMod\CoopConnectFailure.cpp" />
+    <ClCompile Include="CoopMod\CoopMapFiles.cpp" />
     <ClCompile Include="CoopMod\CoopState.cpp" />
     <ClCompile Include="CoopMod\CrashHandler.cpp" />
     <ClCompile Include="CoopMod\DirectConnect.cpp" />
@@ -365,6 +366,7 @@
     <ClCompile Include="CoopMod\SeparateEcon.cpp" />
     <ClCompile Include="CoopMod\CoopSide.cpp" />
     <ClCompile Include="CoopMod\CoopClockRule.cpp" />
+    <ClCompile Include="CoopMod\CraftSeats.cpp" />
     <ClCompile Include="CoopMod\CoopPlayers.cpp" />
     <ClCompile Include="CoopMod\CoopNet.cpp" />
     <ClCompile Include="CoopMod\CoopMessages.cpp" />
@@ -385,6 +387,7 @@
     <ClCompile Include="CoopMod\FeedbackIconButton.cpp" />
     <ClCompile Include="CoopMod\FeedbackState.cpp" />
     <ClCompile Include="CoopMod\TestServer.cpp" />
+    <ClCompile Include="CoopMod\TestServerCrew.cpp" />
     <ClCompile Include="CoopMod\TestServerSeats.cpp" />
     <ClCompile Include="CoopMod\VoteMenu.cpp" />
     <ClCompile Include="CoopMod\connectionTCP.cpp" />
@@ -952,6 +955,7 @@
     <ClInclude Include="CoopMod\ChatMenu.h" />
     <ClInclude Include="CoopMod\clipboard\Clipboard.h" />
     <ClInclude Include="CoopMod\CoopConnectFailure.h" />
+    <ClInclude Include="CoopMod\CoopMapFiles.h" />
     <ClInclude Include="CoopMod\CoopState.h" />
     <ClInclude Include="CoopMod\CrashHandler.h" />
     <ClInclude Include="CoopMod\DirectConnect.h" />
@@ -970,6 +974,7 @@
     <ClInclude Include="CoopMod\CoopSide.h" />
     <ClInclude Include="CoopMod\CoopClockRule.h" />
     <ClInclude Include="CoopMod\CoopVoteRule.h" />
+    <ClInclude Include="CoopMod\CraftSeats.h" />
     <ClInclude Include="CoopMod\CoopPlayers.h" />
     <ClInclude Include="CoopMod\CoopNet.h" />
     <ClInclude Include="CoopMod\CoopAlienView.h" />

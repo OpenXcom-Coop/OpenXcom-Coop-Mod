@@ -2752,7 +2752,7 @@ void DebriefingState::recoverCivilian(BattleUnit *from, Base *base, Craft* craft
 			// the binding a loaded world gives (connectionTCP::refreshSeparateBaseOwnership).
 			if (_game->getCoopMod()->isSharedCampaign())
 			{
-				s->setOwnerPlayerId(s->getId() % 2);
+				s->setOwnerPlayerId(_game->getSavedGame()->getSeatOfUnhiredSoldier(s->getId()));
 			}
 			else if (_game->getCoopMod()->isSeparateCampaign() && !base->getOwnerPlayerName().empty())
 			{

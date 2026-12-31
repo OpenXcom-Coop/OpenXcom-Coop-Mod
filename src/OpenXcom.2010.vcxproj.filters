@@ -1322,6 +1322,9 @@
     <ClCompile Include="CoopMod\CoopConnectFailure.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopMapFiles.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopState.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -1337,6 +1340,9 @@
     <ClCompile Include="CoopMod\TestServer.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\TestServerCrew.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\TestServerSeats.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -1347,6 +1353,9 @@
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopSide.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CraftSeats.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopPlayers.cpp">
@@ -3075,6 +3084,9 @@
     <ClInclude Include="CoopMod\CoopSide.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CraftSeats.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CoopPlayers.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
@@ -3142,6 +3154,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\DirectConnect.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopMapFiles.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\FilterMenu.h">

@@ -225,6 +225,8 @@ class Service:
         npx = shutil.which("npx.cmd" if os.name == "nt" else "npx") or "npx"
         cmd = [npx, "--offline", WRANGLER, "dev", "--ip", "127.0.0.1", "--port", str(self.port), "--inspector-port",
                str(free_port()), "--show-interactive-dev-session=false", "--persist-to", os.path.join(self.dir, self.label)]
+        if "--env" in sys.argv[1:]:
+            cmd += ["--env", sys.argv[sys.argv.index("--env") + 1]]
         for key, value in self.vars.items():
             cmd += ["--var", "%s:%s" % (key, value)]
         env = dict(os.environ, WRANGLER_SEND_METRICS="false", WRANGLER_HIDE_BANNER="true")
@@ -461,6 +463,89 @@ def row_places(s):
     s.refused(409, "room_full", "joins/create", **s.join_fields(big))
 
 
+def arrive(s, room, players, direct=False, **fields):
+    """A player joins and gets the host's answer, and the host says that it is there. Returns the join."""
+    join = s.ok("joins/create", **s.join_fields(room, **fields))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    s.ok("rooms/answer", hostToken=room["hostToken"], joinId=join["joinId"], answer=ANSWER)
+    s.ok("rooms/arrived", hostToken=room["hostToken"], joinId=join["joinId"], players=players, direct=direct)
+    return join
+
+
+def row_count(s):
+    """a host that counts its players keeps their places for as long as it says so, and nobody is counted twice"""
+    room = s.host(maxPlayers=4, players=1)
+
+    def shown():
+        entry = s.listed().get(room["roomId"])
+        return entry and (entry["players"], entry["maxPlayers"])
+
+    def poll(seconds, **fields):
+        end = time.time() + seconds
+        while True:
+            s.ok("rooms/poll", hostToken=room["hostToken"], **fields)
+            if time.time() >= end:
+                return
+            time.sleep(0.2)
+    expect_eq(shown(), (1, 4), "the empty room")
+    first = arrive(s, room, 2, direct=True)
+    expect_eq(shown(), (2, 4), "after the first player")
+    on_the_way = s.ok("joins/create", **s.join_fields(room))
+    expect_eq(shown(), (3, 4), "with a second one on the way")
+    s.ok("joins/close", joinToken=on_the_way["joinToken"])
+    arrive(s, room, 3)
+    s.ok("rooms/arrived", hostToken=room["hostToken"], joinId=first["joinId"], players=3)  # again, its answer got lost
+    s.refused(404, "room_not_found", "rooms/arrived", hostToken=room["roomId"] + ".wrong", joinId=first["joinId"], players=1)
+    poll(JOIN_LIFE_S + 0.5)  # without a number: it stays
+    expect_eq(shown(), (3, 4), "after the joins are over")
+    arrive(s, room, 4)
+    expect_eq(shown(), None, "the full room")
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room))
+    poll(0, players=3)
+    expect_eq(shown(), (3, 4), "after one player left")
+    s.ok("joins/create", **s.join_fields(room))
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room))
+
+
+def row_running(s):
+    """a room says whether its game already runs, and says nothing when the host did not"""
+    plain, running = s.host(), s.host(campaign=True, running=True, players=2, maxPlayers=3)
+    rooms = s.listed()
+    expect_eq((rooms[plain["roomId"]].get("running"), rooms[running["roomId"]].get("running")), (None, True), "the marks")
+    expect_eq((rooms[running["roomId"]]["players"], rooms[running["roomId"]]["maxPlayers"]), (2, 3), "its players")
+    for told, want in (({"running": True}, True), ({}, True), ({"running": False}, None)):
+        s.ok("rooms/poll", hostToken=plain["hostToken"], **told)
+        expect_eq(s.listed()[plain["roomId"]].get("running"), want, "the mark after %r" % told)
+
+
+def row_refuse(s):
+    """a player whom the host refuses learns the reason and no address, and its place is free"""
+    room, other = s.host(), s.host()
+    join = s.ok("joins/create", **s.join_fields(room, player="Bob"))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    of_join = dict(hostToken=room["hostToken"], joinId=join["joinId"])
+    s.refused(404, "join_not_found", "rooms/refuse", hostToken=other["hostToken"], joinId=join["joinId"], reason="name_in_use")
+    for bad in ("", "Name in use", "x" * 33, 5, None):
+        body = s.refused(400, "bad_field", "rooms/refuse", **dict(of_join, reason=bad))
+        expect_eq(body.get("field"), "reason", "field")
+    told = []
+    waiting = threading.Thread(target=lambda: told.append(s.call("joins/poll", joinToken=join["joinToken"], wait=True)))
+    waiting.start()
+    time.sleep(0.2)
+    begun = time.time()
+    s.ok("rooms/refuse", reason="name_in_use", **of_join)
+    waiting.join()
+    expect(time.time() - begun < 0.5, "the poll that waited was answered after %.1f s" % (time.time() - begun))
+    want = (409, {"error": "refused", "reason": "name_in_use"})
+    expect_eq(told, [want], "the poll that waited")
+    for wait in (False, True):  # a lost reply can be asked for again
+        expect_eq(s.call("joins/poll", joinToken=join["joinToken"], wait=wait), want, "the next poll")
+    expect_eq(s.ok("rooms/poll", hostToken=room["hostToken"])["joins"], [], "joins after the refusal")
+    s.refused(404, "join_not_found", "rooms/answer", answer=ANSWER, **of_join)
+    expect_eq(s.listed().get(room["roomId"], {}).get("players"), 1, "players after the refusal")
+    s.ok("joins/create", **s.join_fields(room))
+
+
 def row_close(s):
     """only the host's token closes a room, and its joiner is told"""
     room = s.host()
@@ -489,6 +574,7 @@ def row_bad_input(s):
     good = dict(version=VERSION, modHash=MODS, hostKey=HOST_KEY)
     for field, value in (("version", None), ("version", "v" * 65), ("version", 2), ("modHash", ""), ("modHash", "m" * 8193), ("attempt", "no spaces"), ("hostKey", "short"),
                          ("maxPlayers", 1), ("maxPlayers", 5), ("maxPlayers", "2"), ("name", 7), ("listed", "yes"),
+                         ("players", 0), ("players", 5), ("players", 1.5), ("players", "2"), ("running", 1),
                          ("salt", "sp ace"), ("salt", None)):
         fields = dict(good, passwordProof=PROOF, salt=SALT)
         fields[field] = value
@@ -501,6 +587,9 @@ def row_bad_input(s):
     expect_eq((entry["name"], entry["hostName"]), ("\U0001F47D" * 48, "Host"), "cut name and empty host name")
     join = s.ok("joins/create", **s.join_fields(room, modHash=mods))
     s.refused(400, "bad_field", "joins/offer", joinToken=join["joinToken"], offer="x" * 8193, joinerKey=JOINER_KEY)
+    for name, fields in (("rooms/poll", dict(players=0)), ("rooms/poll", dict(players="2")), ("rooms/arrived", dict(joinId=join["joinId"])),
+                         ("rooms/arrived", dict(joinId=join["joinId"], players=5))):
+        expect_eq(s.refused(400, "bad_field", name, hostToken=room["hostToken"], **fields)["field"], "players", "field of %s" % name)
 
 
 def row_seal(s):
@@ -663,6 +752,8 @@ def row_relay_leave(s):
     joiner.close()
     expect_eq(host.get(), GONE, "after the joiner left")
     host.send(b"to nobody")
+    host.send("ping")  # answered in order, so the message before it is gone by then
+    expect_eq(host.get(), "pong", "answer to ping")
     joiner = Player(s, tickets[1])
     expect_eq((host.get(), joiner.get()), (HERE, HERE), "after the joiner came back")
     joiner.sock.close()  # without a goodbye
@@ -857,6 +948,20 @@ def row_totals(s):
     expect_eq(days[days_ago(1)][0]["joins"], 3, "joins kept for the finished day")
 
 
+def row_totals_of_four(s):
+    """players whom the host counted are in the day's totals like the others"""
+    room = s.host(campaign=True, maxPlayers=4, players=1)
+    arrive(s, room, 2, direct=True)
+    arrive(s, room, 3)
+    join = s.ok("joins/create", **s.join_fields(room))
+    s.ok("joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=JOINER_KEY)
+    s.ok("rooms/refuse", hostToken=room["hostToken"], joinId=join["joinId"], reason="not_in_save")
+    s.stop()
+    (_, (totals, _)), = s.rows_of_days().items()
+    expect_eq({key: totals[key] for key in ("campaignRooms", "joins", "direct", "relayed", "refused")},
+              {"campaignRooms": 1, "joins": 3, "direct": 1, "relayed": 0, "refused": {"by_host": 1}}, "stored totals")
+
+
 def row_warning(s):
     """Discord is told once a day when many of the day's requests are used"""
     for _ in range(10):
@@ -905,6 +1010,19 @@ def row_restart_keeps(s):
     s.ok("joins/create", **s.join_fields(room, passwordProof=PROOF))
 
 
+def row_restart_counts(s):
+    """a restart forgets no player whom a host counted"""
+    room = s.host(maxPlayers=4, players=1, running=True)
+    arrive(s, room, 2)
+    arrive(s, room, 3)
+    s.stop()
+    s.start()
+    entry = s.listed().get(room["roomId"], {})
+    expect_eq((entry.get("players"), entry.get("running")), (3, True), "players and mark after the restart")
+    arrive(s, room, 4)
+    s.refused(409, "room_full", "joins/create", **s.join_fields(room))
+
+
 def row_restart_drops(s):
     """a restart does not bring back a room whose host went away before it"""
     room = s.host()
@@ -934,11 +1052,14 @@ def row_room_cap(s):
 # label -> its settings, its rows. The groups run at the same time.
 LONG = {"ROOM_ALIVE_MS": 60000, "JOIN_LIFE_MS": 60000}
 GROUPS = {
-    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_repeats, row_places, row_close, row_bad_input, row_rate]),
-    "sealed": (LONG, [row_seal, use_seal, row_list, row_join, row_refusals, row_bad_input, row_held, row_rate]),
+    "calls": (LONG, [row_list, row_join, row_refusals, row_tries, row_repeats, row_places, row_running, row_refuse,
+                     row_close, row_bad_input, row_rate]),
+    "sealed": (LONG, [row_seal, use_seal, row_list, row_join, row_refusals, row_running, row_refuse, row_bad_input, row_held,
+                      row_rate]),
     "held": (LONG, [row_held, row_drop]),
     "times": ({}, [row_expiry]),
-    "keep": (LONG, [row_restart_keeps]),
+    "count": (dict(ROOM_ALIVE_MS=60000), [row_count]),
+    "keep": (LONG, [row_restart_keeps, row_restart_counts]),
     "drop": ({"SAVE_SEEN_MS": 100}, [row_restart_drops]),
     "limits": (dict(LONG, SLOW_POLL_ABOVE_REQUESTS=5, MAX_ROOMS=3), [row_slow_poll, row_room_cap]),
     "relay": (LONG, [row_relay_passes, row_relay_tickets, row_relay_leave, row_relay_alone, row_relay_not_stored]),
@@ -952,10 +1073,11 @@ GROUPS = {
                    RELAY_ALONE_MS=60000), [row_relay_sleep]),
     "off": (dict(LONG, RELAY_ENABLED="false"), [row_relay_off]),
     "totals": (dict(LONG, RELAY_ALONE_MS=60000, RELAY_BEGAN_MS=1000), [row_totals]),
+    "four": (LONG, [row_totals_of_four]),
     "warning": (dict(LONG, DAILY_REQUESTS=20, WARN_ABOVE_REQUESTS=10), [row_warning]),
 }
 STUB_GROUPS = {label: (GROUPS[label][0], [row for row in GROUPS[label][1] if row is not row_rate])
-               for label in ("calls", "sealed", "held", "times", "limits")}
+               for label in ("calls", "sealed", "held", "times", "count", "limits")}
 STUB_GROUPS["relay"] = (LONG, [row_relay_passes, row_relay_leave, row_relay_alone])
 STUB_GROUPS["abuse"] = (GROUPS["abuse"][0], [row_relay_abuse])
 
