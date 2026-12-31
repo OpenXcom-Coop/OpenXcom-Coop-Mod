@@ -219,6 +219,9 @@ allowed as long as its row says so.
 | STR_COOP_DISCONNECT_QUESTION | WIRED | - | The question (`CoopState` 565, YES / NO) that Escape opens over the second player's hold (`CoopState` 68) while it waits for the host to resume the game. |
 | STR_COOP_JOIN_LEAVES_BATTLE | WIRED | - | The question (`CoopState` 567, YES / NO) before a player whose own custom battle is loaded joins another player's game, from the server list or the Direct Connect window. |
 | STR_COOP_REPAIR_FAILED_HOLD | WIRED | - | The second player's hold (`CoopState` 68) after a repair of the battle that failed; its button is STR_COOP_DISCONNECT. |
+| STR_COOP_MAP_FILE_MISSING | WIRED | - | The window (`CoopState` 568) of a player whose game cannot load the battle because a map file of a mod is missing there or is another version; {0} is the file. Its button is OK, or STR_COOP_DISCONNECT when the battle waits for this player. |
+| STR_COOP_MAP_FILE_MISSING_PARTNER | WIRED | - | The same on the host: the window (`CoopState` 568) after a start that was called off, and the words of the waiting window (`CoopState` 62) when the battle waits; {0} is the player, {1} the file. |
+| STR_COOP_BATTLE_CALLED_OFF | WIRED | - | The second paragraph of the host's window (`CoopState` 568) after a battle start that was called off. |
 | STR_COOP_HOST_BUILDING_BASE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host builds the first base after naming it (the custom initial base option: access lift and start facilities); {0} is the host's name. |
 
 ## Rules for new keys

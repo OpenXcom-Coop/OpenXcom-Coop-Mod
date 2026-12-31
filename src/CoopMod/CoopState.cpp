@@ -60,6 +60,7 @@
 #include "BattleAuthority.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
+#include "CoopMapFiles.h"
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -112,12 +113,21 @@ const int kWaitH = kWaitPad + kWaitTitleH + kWaitGap + kWaitBtnH + kWaitPad;
 const int kLeaveH = kWaitH + kWaitGap + kWaitBtnH;
 }
 
+/// Room for the reason below the one-line title of a 160 pixel high window.
+static void makeRoomForReason(Text* title)
+{
+	title->setSmall();
+	title->setVerticalAlign(ALIGN_MIDDLE);
+	title->setY(title->getY() - 38);
+	title->setHeight(72);
+}
+
 /**
  * Initializes all the elements in the Pause window.
  * @param game Pointer to the core game.
  * @param origin Game section that originated this state.
  */
-CoopState::CoopState(int state, int value) : _value(value)
+CoopState::CoopState(int state, int value, const std::string& text) : _value(value)
 {
 	_screen = false;
 
@@ -157,7 +167,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == 440 || state == 16)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_MAP_FILE_MISSING || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -415,6 +425,17 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_txtTitle->setText("Coop battles are unavailable in this build.");
 
 		_btnBack->setText(tr("OK"));
+		_btnBack->setVisible(true);
+	}
+
+	// A map file of the battle is missing on this player's machine, or on the other player's.
+	if (state == COOP_DLG_MAP_FILE_MISSING)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+		_txtTitle->setText(text);
+		_btnBack->setText(tr(value == 1 ? "STR_COOP_DISCONNECT" : "OK"));
 		_btnBack->setVisible(true);
 	}
 
@@ -848,10 +869,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 		const std::string why = coopConnectionEnd();
 		if (!why.empty())
-		{
-			_txtTitle->setSmall();
-			_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
-		}
+			makeRoomForReason(_txtTitle);
 		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
 		_btnBack->setVisible(true);
 
@@ -873,12 +891,16 @@ CoopState::CoopState(int state, int value) : _value(value)
 			&& _game->getSavedGame()->getSavedBattle() != nullptr;
 		_ownBattleStays = hadLiveBattle && connectionTCP::session.joinsOverOwnBattle;
 		connectionTCP::_coopGamemode = 0;
-		const std::string why = coopConnectionEnd();
-		if (!why.empty())
+		std::string why = coopConnectionEnd();
+		// the host's custom battle ended because this machine misses a map file: that window lies under this one now
+		for (State* st : _game->getStates())
 		{
-			_txtTitle->setSmall();
-			_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
+			CoopState* cs = dynamic_cast<CoopState*>(st);
+			if (cs && cs->getStateCode() == COOP_DLG_MAP_FILE_MISSING)
+				why = cs->getTitleText();
 		}
+		if (!why.empty())
+			makeRoomForReason(_txtTitle);
 		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
@@ -1167,6 +1189,11 @@ std::string CoopState::waitingTitle() const
 		if (repair == 1)
 			return name.empty() ? "Repairing the battle..." : "Repairing the battle with " + name + "...";
 		return "The battle could not be repaired.\nSave and quit, or abandon it.";
+	}
+	// the returned player's game cannot load the battle: its refusal is what the window waits on
+	if (coopResumedOfferFailed() && !coopWaitsForMapFile().empty())
+	{
+		return coopWaitsForMapFile();
 	}
 	if (connectionTCP::session.clientInLobby)
 	{
@@ -1593,7 +1620,8 @@ void CoopState::previous(Action *)
 	// campaign_begun is coming for - so tear the connection down and leave. The
 	// client teardown inside disconnectTCP() usually makes the main-menu transition
 	// itself; the explicit setState covers the gates where it does not.
-	if (global_state == COOP_DLG_CLIENT_RESUME_HOLD)
+	// The same for a battle that this machine cannot load while the host's side of it goes on waiting.
+	if (global_state == COOP_DLG_CLIENT_RESUME_HOLD || (global_state == COOP_DLG_MAP_FILE_MISSING && _value == 1))
 	{
 		_game->getCoopMod()->tellHostOfLeave();
 		_game->getCoopMod()->disconnectTCP();
