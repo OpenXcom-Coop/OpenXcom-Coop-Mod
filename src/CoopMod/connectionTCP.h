@@ -763,7 +763,7 @@ class connectionTCP
 	// Serialize the host's authoritative world fresh and hand it to the
 	// streamer (single-client resume-blob lane) so the connected client adopts
 	// it as its replica. Host only; used at SHARED campaign start and resume.
-	void streamSharedWorldToClient();
+	void streamSharedWorldToClient(int seat = -1); // -1: to every other player
 	// HOST - true once (then cleared) when this battle's SHARED
 	// post-battle world went out at the debriefing (GeoscapeState's restream is skipped); the world streamer is busy
 	// (SharedEcon's command fence). CLIENT - adopt the streamed world held under @a key in place (false = nothing).
@@ -798,7 +798,7 @@ class connectionTCP
 	// hold was never released. The handler now decides from the host's own state
 	// (no wait dialog on the stack => the release is owed), which covers every
 	// stream site instead of the two that remembered to arm a flag.
-	void sharedResyncStream();
+	void sharedResyncStream(int seat);
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
 	static int clientSeat();                // the seat the host gave this client, 1 while it has none
@@ -885,7 +885,6 @@ class connectionTCP
 	int _playerTurn = 0; // 0 = no one, 1 = team, 2 = your, 3 = waiting, 4 = spectator mode
 	void setPlayerTurn(int turn);
 	int getPlayerTurn() const { return _playerTurn; }
-	void sendFile();
 	// is the player actually connected?
 	int isConnected();
 	void setConnected(int state);

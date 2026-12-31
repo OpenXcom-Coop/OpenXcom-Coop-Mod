@@ -224,7 +224,7 @@ std::mutex g_mx;                     // guards the four queues below
 std::deque<PendingCmd>  g_cmdQ;      // host:      to validate+apply+broadcast
 std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
-int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
+std::deque<int> g_resyncServeQ;     // host:      pending shared_resync_requests, the seats that asked
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
 State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
@@ -6542,7 +6542,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (isHost())
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			++g_resyncServeQ;
+			g_resyncServeQ.push_back(CoopNet::sender());
 			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
 			if (!id.empty())
 				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
@@ -6630,18 +6630,18 @@ void update(Game* game)
 	}
 
 	// 4) Host: serve queued resync requests. Re-stream the authoritative
-	// world down the bootstrap lane; the streamer is single-slot, so if it is
-	// busy we drop the request - the replica's next mismatching checksum re-asks.
+	// world down the bootstrap lane; while another copy is on its way to that
+	// player we drop the request - the replica's next mismatching checksum re-asks.
 	for (;;)
 	{
-		bool have = false;
+		int asks = -1;
 		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
+			if (!g_resyncServeQ.empty()) { asks = g_resyncServeQ.front(); g_resyncServeQ.pop_front(); }
 			reportId = g_resyncServeId;
 		}
-		if (!have) break;
+		if (asks < 0) break;
 		connectionTCP* coop = game->getCoopMod();
 		if (!coop || !coop->getServerOwner()
 			|| (!coop->isSharedCampaign() && !coop->isSeparateCampaign())) continue;
@@ -6663,7 +6663,7 @@ void update(Game* game)
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
 		if (coop->isSharedCampaign() && game->getSavedGame())
 			game->getSavedGame()->migrateSharedSoldierOwnership();
-		coop->sharedResyncStream();
+		coop->sharedResyncStream(asks);
 	}
 }
 
@@ -6857,6 +6857,7 @@ void resetSessionQueues()
 		g_cmdQ.clear();
 		g_applyQ.clear();
 		g_failQ.clear();
+		g_resyncServeQ.clear();
 	}
 	{
 		std::lock_guard<std::mutex> lk(g_resMx);
@@ -10582,14 +10583,17 @@ void awaitPostBattleWorld()
 	g_streamProgressMs = steadyMs();
 }
 
-void sendRestreamMark(Game* game)
+void sendRestreamMark(Game* game, int seat)
 {
 	if (!game || !game->getCoopMod()) return;
 	Json::Value mark;
 	// Separate keeps its own wire namespace (SeparateEcon.h).
 	mark["state"] = game->getCoopMod()->isSeparateCampaign()
 		? "separate_restream_mark" : "shared_restream_mark";
-	game->getCoopMod()->sendTCPPacketData(mark.toStyledString());
+	if (seat > 0)
+		CoopNet::sendTo(seat, mark);
+	else
+		CoopNet::sendAll(mark);
 }
 
 void beginRestreamHold()

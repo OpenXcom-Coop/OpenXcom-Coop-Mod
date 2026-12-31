@@ -23,6 +23,7 @@
 #include "CoopLines.h"
 #include "CoopMapFiles.h"
 #include "CoopSocket.h"
+#include "CoopStreams.h"
 #include "CoopJson.h"
 #include "CoopThread.h"
 
@@ -240,24 +241,7 @@ static std::atomic<bool> g_coopHostDroppedPeerOnSend{false};
 // COOP VARIABLES
 // is the session created?
 bool coopSession = false;
-// The four send flags are read by the main thread, which starts a stream only while they are clear, and cleared by the
-// streamer thread at the end of one. That thread clears the name and the content of the finished stream BEFORE its
-// flag: once the flag is clear they belong to the next stream.
-// allow sending a file to the client
-std::atomic<bool> sendFileClient{false};
-// allow sending a file to the host
-std::atomic<bool> sendFileHost{false};
-// allow sending a file to the host
-std::atomic<bool> sendProgressSaveFileToHost{false};
-std::string sendProgressLoadFileToClient = "";
-// Snapshot of the resume blob, copied on the main thread when a
-// request_load_progress arrives so the streamer thread never touches the
-// shared blob maps for it.
-std::string sendProgressLoadBlob = "";
-// is the file to be sent a saved file?
-std::atomic<bool> sendFileSave{false};
-// map data
-std::string mapData = "";
+static std::string coopStreamText(const std::string& key); // a copy that this machine keeps under a name, for the streaming thread
 // The host's Multiplayer settings for this session, one key per setting: part of the join message and, as
 // `hostOptions`, of every battle_offer.
 static Json::Value coopHostOptionsJson(Game* game)
@@ -288,8 +272,6 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 	take("unbalanced_craft_soldiers_limit", connectionTCP::_unbalanced_craft_soldiers_limit, &Options::UnbalancedCraftSoldiersLimit);
 }
 
-// coop: the whole size of the stream mapData is receiving (each map_result_data chunk's `total`), 0 = unknown. Main thread.
-static std::uint64_t g_coopStreamTotal = 0;
 // coop: HOST - the Custom Battle squad each client seat chose for the host's craft (custom_battle_squad): every soldier's
 // Soldier::save() YAML, the latest list per seat. Cleared with the session. Main thread.
 static std::map<int, std::vector<std::string>> g_customBattleSquads;
@@ -336,9 +318,6 @@ bool onceTime = false;
 
 // base markers
 std::string j_markers;
-
-// has the map data arrived?
-bool isWaitMap = true;
 
 // trading
 Json::Value waitedTrades;
@@ -865,9 +844,7 @@ void CoopSession::resetSession()
 	customBattleSquadChosen = false;
 	g_customBattleSquads.clear();
 	g_customBattleSquadSent.clear();
-	// coop: a world that was still arriving ends with the session. The next world would be appended to its pieces.
-	mapData.clear();
-	g_coopStreamTotal = 0;
+	CoopStreams::stopAll(); // a world that was still arriving ends with the session
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
 	skirmishRejoinPending = false;
@@ -919,9 +896,6 @@ void CoopSession::onClientDrop()
 	resumeBattlePending = false;
 	resumeBattleEligible.clear();
 	campaignBegun = false;
-	// coop: the inbound blob buffer can
-	// hold the dropped partner's half-sent upload; the rejoined partner's next upload would be appended to it and never parse.
-	mapData.clear();
 	// role/lobbyMode/sessionLocked/lobbyClosed survive: the campaign context
 	// outlives a peer drop - the freeze dialog or waiting lobby takes
 	// over. The legacy new-battle lobby (mode 0) instead restarts its ready
@@ -7804,11 +7778,10 @@ void coopTestForceServerError()
 
 // ----- TEST-ONLY world-stream holds.
 // hold_world_stream (HOST): while armed, the world streamer thread waits before its final MAP_RESULT_LOAD_PROGRESS
-// send (ONE guarded call in loopData; 10 ms sleeps, a 60 s safety cap that logs and proceeds), so sendFileClient
-// stays set. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed).
+// send (a 60 s safety cap that logs and proceeds), so the copy still counts as running. hold_world_adopt (CLIENT): read by the pump's SHARED world adoption step only (it skips while armed).
 // hold_world_load (CLIENT): the same for a streamed world that LoadGameState loads (a restream, a join).
-// hold_stream_end (HOST): while armed, the streamer thread waits between the two steps that end a stream to the client
-// (10 ms sleeps, a 60 s safety cap). Inert unless armed: unarmed, the wait returns at once and logs nothing. Never
+// hold_stream_end (HOST): while armed, a copy still counts as running after its last message (a 60 s safety cap).
+// Inert unless armed. Never
 // read by game logic; never reset by a battle reset (the TestServer commands arm and release them).
 static std::atomic<bool> g_coopTestHoldWorldStream{false};
 static std::atomic<bool> g_coopTestHoldWorldAdopt{false};
@@ -7826,33 +7799,38 @@ void coopTestHoldStreamEndArm(bool on) { g_coopTestHoldStreamEnd.store(on); }
 bool coopTestHoldStreamEndArmed() { return g_coopTestHoldStreamEnd.load(); }
 bool coopTestHoldStreamEndHolding() { return g_coopTestStreamEndHolding.load(); }
 
-// The streamer thread's other guarded wait: in the middle of the end of a stream to the client.
-static void coopTestHoldStreamEndWait()
+// The streaming thread asks: whether the end of a copy waits, after the message that ends it.
+bool coopTestStreamEndIsHeld()
 {
-	if (!g_coopTestHoldStreamEnd.load())
-		return;
-	g_coopTestStreamEndHolding.store(true);
-	for (int waitedMs = 0; g_coopTestHoldStreamEnd.load() && waitedMs < 60000; waitedMs += 10)
-		SDL_Delay(10);
-	g_coopTestStreamEndHolding.store(false);
+	static Uint32 since = 0;
+	const bool held = g_coopTestHoldStreamEnd.load();
+	if (held && !g_coopTestStreamEndHolding.load())
+		since = SDL_GetTicks();
+	g_coopTestStreamEndHolding.store(held && SDL_GetTicks() - since < 60000);
+	return g_coopTestStreamEndHolding.load();
 }
 
-// The streamer thread's guarded wait, called only right before a MAP_RESULT_LOAD_PROGRESS send. Gives up early when
-// the connection is torn down (disconnect forces sendFileClient false, the waitForMapAck abort signal).
-static void coopTestHoldWorldStreamWait()
+// The streaming thread asks: whether a world waits before its final MAP_RESULT_LOAD_PROGRESS.
+bool coopTestWorldStreamIsHeld()
 {
-	if (!g_coopTestHoldWorldStream.load())
-		return;
-	Log(LOG_INFO) << "[coop-test] hold_world_stream: holding before MAP_RESULT_LOAD_PROGRESS";
-	int waitedMs = 0;
-	while (g_coopTestHoldWorldStream.load() && sendFileClient && waitedMs < 60000)
+	static bool holding = false;
+	static Uint32 since = 0;
+	const bool armed = g_coopTestHoldWorldStream.load();
+	if (armed && !holding)
 	{
-		SDL_Delay(10);
-		waitedMs += 10;
+		holding = true;
+		since = SDL_GetTicks();
+		Log(LOG_INFO) << "[coop-test] hold_world_stream: holding before MAP_RESULT_LOAD_PROGRESS";
 	}
-	if (waitedMs >= 60000)
+	const Uint32 waitedMs = SDL_GetTicks() - since;
+	if (armed && waitedMs < 60000)
+		return true;
+	if (holding && waitedMs >= 60000)
 		Log(LOG_WARNING) << "[coop-test] hold_world_stream: 60 s safety cap reached - proceeding";
-	Log(LOG_INFO) << "[coop-test] hold_world_stream: released after " << waitedMs << " ms";
+	if (holding)
+		Log(LOG_INFO) << "[coop-test] hold_world_stream: released after " << waitedMs << " ms";
+	holding = false;
+	return false;
 }
 
 // hold_udp_start: see CoopDelta.h.
@@ -32126,9 +32104,7 @@ bool connectionTCP::coopCampaignReturnPending()
 
 int connectionTCP::coopStreamPercent()
 {
-	if (g_coopStreamTotal == 0)
-		return -1;
-	return (int)std::min<std::uint64_t>(100, (std::uint64_t)mapData.size() * 100 / g_coopStreamTotal);
+	return CoopStreams::percent();
 }
 
 int connectionTCP::coopCampaignReturnPercent()
@@ -32234,7 +32210,6 @@ static bool coopNewBaseFlowOpen(Game* game)
 	return false;
 }
 
-static bool coopStreamIdle(); // coop: defined above updateCoopTask; onAccept reads it
 
 // ===== Battle-start handshake (CoopHandshake.h) =====
 // Storage/helpers live here,
@@ -32363,9 +32338,8 @@ struct PendingHost
 	// skipped. Always false when `resumed` is false.
 	bool fromDisk = false;
 
-	// coop: onAccept() found a world stream to the partner
-	// still set up or running (a base answer asked for just before the YES) and left the blob to updateCoopTask.
-	bool blobDeferred = false;
+	// The players who accepted the battle and do not get it yet, because another copy is still on its way to them.
+	std::set<int> streamsTo;
 };
 static PendingHost g_pendingHost;
 
@@ -33808,7 +33782,7 @@ void onOffer(Game* game, const Json::Value& offer)
 	// Fresh accumulation buffer for THIS transfer - defensive against any
 	// stale leftover (resetPendingState() also clears this at the teardown
 	// chokepoint, but a belt-and-braces clear here costs nothing).
-	mapData.clear();
+	CoopStreams::received(0).clear();
 
 	// THIS machine's own
 	// research list, captured HERE - before it adopts the host's world
@@ -33869,7 +33843,7 @@ void onOffer(Game* game, const Json::Value& offer)
 bool clientBlobProgress(std::uint64_t* have, std::uint64_t* want)
 {
 	if (have)
-		*have = (std::uint64_t)mapData.size();
+		*have = (std::uint64_t)CoopStreams::received(0).size();
 	if (want)
 		*want = g_pendingClient.blobBytes;
 	return g_pendingClient.awaitingBlob;
@@ -33945,21 +33919,18 @@ void onBlobChunkAppended(Game* game)
 	if (!game || !g_pendingClient.awaitingBlob)
 		return;
 
-	// The legacy
-	// map_result_data/getline carrier drops the source blob's trailing
-	// newline on reconstruction - std::getline() splits on '\n' and discards
-	// it, and the sender's rejoin loop (loopData()'s sendFileClient branch)
-	// re-inserts '\n' only BETWEEN lines, never after the last one. Every
+	// A copy travels without its last newline (CoopStreams). Every
 	// blob here is a YAML::YamlRootNodeWriter::emit() document, which always
 	// ends in '\n' - so the client always arrives exactly ONE byte short of
 	// blobBytes. Tolerate exactly that (never more - a bigger shortfall is
 	// still "still receiving") and restore the byte before hashing: blobSha
 	// was computed HOST-side over the true, un-truncated bytes.
-	if (mapData.size() < g_pendingClient.blobBytes)
+	std::string& arrived = CoopStreams::received(0);
+	if (arrived.size() < g_pendingClient.blobBytes)
 	{
-		if (mapData.size() + 1 != g_pendingClient.blobBytes)
+		if (arrived.size() + 1 != g_pendingClient.blobBytes)
 			return; // still receiving
-		mapData += '\n';
+		arrived += '\n';
 	}
 
 	g_pendingClient.awaitingBlob = false; // one-shot: never re-enter on a later, unrelated chunk
@@ -33969,10 +33940,10 @@ void onBlobChunkAppended(Game* game)
 	const Json::Value missionLabel = g_pendingClient.missionLabel;
 
 	// Take ownership of the accumulated blob BEFORE any sha/parse work, so a
-	// stray extra chunk arriving late cannot corrupt a second read of mapData.
+	// stray extra chunk arriving late cannot corrupt a second read of it.
 	std::string blob;
-	blob.swap(mapData);
-	g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
+	blob.swap(arrived);
+	CoopStreams::receivedAll(0); // coop: the stream is over (its loading percent with it)
 
 	const std::string actualSha = coopSha256Hex(blob);
 
@@ -34316,6 +34287,24 @@ void onBlobChunkAppended(Game* game)
 		<< ", saveBlob=" << saveBlobHex << ") - BattlescapeState pushed, battle_ready sent";
 }
 
+// HOST: the battle goes to each player who accepted it, as soon as no other copy is on its way there. Called on every frame.
+void coopStartWaitingBattles()
+{
+	if (!g_pendingHost.active || coopBattleAuthority().phase != CoopBattlePhase::Handshake)
+		return;
+	for (auto it = g_pendingHost.streamsTo.begin(); it != g_pendingHost.streamsTo.end();)
+	{
+		if (CoopStreams::busy(*it))
+		{
+			++it;
+			continue;
+		}
+		CoopStreams::start(*it, CoopStreams::Kind::Battle, []() { return coopStreamText("battlehost"); });
+		Log(LOG_INFO) << "[coop-handshake] the battle streams to seat " << *it << " (battleId=" << g_pendingHost.battleId << ")";
+		it = g_pendingHost.streamsTo.erase(it);
+	}
+}
+
 void onAccept(Game* game, const Json::Value& accept)
 {
 	if (!game || !connectionTCP::getServerOwner())
@@ -34350,44 +34339,18 @@ void onAccept(Game* game, const Json::Value& accept)
 		researchStored = true;
 	}
 
-	// Trigger the KEPT sendMissionFile carrier: loopData() (already running on
-	// its own thread) watches sendFileClient and streams whatever
-	// is in coopFilesHost["battlehost"] (offerBattle() just populated it) as
-	// map_result_data chunks, gated on WAIT_MAP_SENDER acks.
-	// coop: loopData
-	// streams one world at a time; it picks a stream's key when the stream starts and its end marker when it ends, then clears every send
-	// flag. A base answer still streaming to the partner here (asked for just before this machine's YES) would end as MAP_RESULT_CLIENT and
-	// clear this blob's trigger with it (both machines then wait, no timeout), and isWaitMap set here would send its next chunk without the
-	// partner's ack. The blob waits for an idle streamer.
-	if (!coopStreamIdle())
-	{
-		g_pendingHost.blobDeferred = true;
+	// A world may still be on its way to that player: the battle follows it.
+	const int streamSeat = CoopNet::sender() > 0 ? CoopNet::sender() : researchSeat;
+	g_pendingHost.streamsTo.insert(streamSeat);
+	if (CoopStreams::busy(streamSeat))
 		Log(LOG_INFO) << "[coop-handshake] battle blob deferred: a world stream to the partner is still running";
-	}
-	else
-	{
-		isWaitMap = true;
-		sendFileClient = true;
-	}
+	coopStartWaitingBattles();
 
 	Log(LOG_INFO) << "[coop-handshake] battle_accept received (battleId=" << battleId
 		<< ") - streaming the battle blob"
 		<< ", researchSeat=" << researchSeat
 		<< ", researchTopics=" << (researchStored ? coopSeatResearchCount(researchSeat) : -1)
 		<< ", researchUnknown=" << (researchStored ? coopSeatResearchUnknown(researchSeat) : 0);
-}
-
-// coop: updateCoopTask's call (main thread, only while
-// coopStreamIdle()): the blob onAccept() deferred streams now, after the earlier stream queued its end marker. Only while that offer
-// is still pending in phase Handshake (every teardown resets g_pendingHost).
-void coopStartDeferredBlob()
-{
-	if (!g_pendingHost.active || !g_pendingHost.blobDeferred || coopBattleAuthority().phase != CoopBattlePhase::Handshake)
-		return;
-	g_pendingHost.blobDeferred = false;
-	isWaitMap = true;
-	sendFileClient = true;
-	Log(LOG_INFO) << "[coop-handshake] deferred battle blob streaming (battleId=" << g_pendingHost.battleId << ")";
 }
 
 void onRefuse(Game* game, const Json::Value& refuse)
@@ -36649,14 +36612,6 @@ static void coopLeaveOwnCustomBattle(Game* game)
 	game->pushState(new ServerList);
 }
 
-namespace {
-// Thrown by the streamer's ack-wait loops when the connection is
-// torn down mid-transfer, so the streamer abandons the stream instead of
-// parking forever on isWaitMap while still holding sendFileClient.
-struct StreamAbort {};
-}
-
-// in the loop, load the map file data between host and client
 // ----- coop (TEST-ONLY force_stream_key_miss, either machine): while
 // armed, loopData's host-bound stream finds no blob under its key (the state a refused memory save leaves), so the stream fails
 // and retries until the test hook is turned off. Inert unless armed; never called by game logic.
@@ -36667,214 +36622,32 @@ void coopTestStreamKeyMissSet(bool on)
 	g_coopTestStreamKeyMiss.store(on);
 }
 
+void coopLogStreamTrouble(const std::string& message)
+{
+	logError(message);
+	CRASH_LOG(message);
+}
+
+/// The text of a copy that this machine keeps under a name.
+static std::string coopStreamText(const std::string& key)
+{
+	std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
+	const auto& coopFiles = connectionTCP::getServerOwner() ? connectionTCP::coopFilesHost : connectionTCP::coopFilesClient;
+	const auto it = coopFiles.find(key);
+	if (it == coopFiles.end() || g_coopTestStreamKeyMiss.load()) // coop (TEST-ONLY hook)
+		throw std::runtime_error("Failed to read from hash map with key: " + key);
+	return it->second;
+}
+
+/// CLIENT: this player's first base for the host's world.
+static void coopSendFirstBase()
+{
+	CoopStreams::start(0, CoopStreams::Kind::FirstBase, []() { return coopStreamText("separate_initial_base_transfer"); });
+}
+
 void connectionTCP::loopData()
 {
-	// Wait for the client's map-chunk ack (isWaitMap), but bail out if the
-	// connection is being torn down so a mid-transfer drop cannot park this
-	// thread. The teardown signal is disconnectTCP forcing BOTH send flags false
-	// (a live transfer always holds exactly one of them true); the destructor
-	// sets _stop. coopSession is NOT a reliable "streaming" signal here - the
-	// redesigned resume/rejoin flows stream a world without the old ready
-	// handshake that sets it, so keying on it aborts legitimate streams.
-	// the harness (OXC_TEST_PORT set) polls the ack every 1 ms instead of every 20 ms; players keep 20 ms.
-	static const Uint32 ackPollMs = std::getenv("OXC_TEST_PORT") ? 1 : 20;
-	auto waitForMapAck = [&]() {
-		for (;;)
-		{
-			// The teardown is checked first: it sets isWaitMap too, and nobody is there to answer the next piece.
-			if (_stop || (!sendFileClient && !sendFileHost))
-				throw StreamAbort{};
-			if (isWaitMap)
-				break;
-			SDL_Delay(ackPollMs);
-		}
-	};
-
-	// Sends a world in pieces, the next one when the partner has confirmed the last. Each piece costs a round trip, and a
-	// campaign has megabytes: with 3 KB pieces a large one took minutes over a distant connection. The receivers expect
-	// the text without its last newline, and every piece carries the whole size, for the loading dialog's percent.
-	auto sendWorld = [&](const std::string& world) {
-		static const size_t pieceBytes = 48 * 1024;
-		const size_t size = world.size() - (!world.empty() && world.back() == '\n' ? 1 : 0);
-		size_t sent = 0;
-		isWaitMap = true; // no piece is on its way yet. A transfer that was given up can leave its last one unanswered
-		do
-		{
-			waitForMapAck();
-			isWaitMap = false;
-			size_t count = std::min(pieceBytes, size - sent);
-			// A piece never ends inside a letter of two to four bytes: the JSON writer reads the text letter by letter and
-			// would damage it. At most three steps back, so text with broken letters still moves on.
-			for (int back = 0; back < 3 && sent + count < size && ((unsigned char)world[sent + count] & 0xC0) == 0x80; ++back)
-				--count;
-			Json::Value obj;
-			obj["state"] = "map_result_data";
-			obj["total"] = (Json::UInt64)world.size();
-			obj["data"] = world.substr(sent, count);
-			sendTCPPacketStaticData(obj.toStyledString());
-			sent += count;
-		} while (sent < size);
-		waitForMapAck();
-	};
-
-	// coop: the last failure text of the stream in flight (the stream loop logs each failure once); cleared when idle.
-	std::string lastLoopError;
-
-	while (!_stop)
-	{
-		if (!sendFileClient && !sendFileHost)
-			lastLoopError.clear();
-
-		try
-		{
-			if (sendFileClient)
-			{
-				std::string filepath = "";
-
-				if (sendProgressLoadFileToClient != "")
-				{
-					filepath = sendProgressLoadFileToClient;
-				}
-				else
-				{
-					filepath = "battlehost";
-				}
-
-				std::string world;
-
-				if (sendProgressLoadFileToClient == "")
-				{
-					// Read from memory
-					std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-
-					const auto& coopFiles = getServerOwner()
-												? connectionTCP::coopFilesHost
-												: connectionTCP::coopFilesClient;
-
-					auto it = coopFiles.find(filepath);
-					if (it == coopFiles.end())
-					{
-						throw std::runtime_error("Failed to read from hash map with key: " + filepath);
-					}
-
-					world = it->second;
-				}
-				else
-				{
-					// Resume blob, snapshotted on the main thread when the
-					// request_load_progress arrived (nothing streams from disk)
-					world = sendProgressLoadBlob;
-				}
-
-				sendWorld(world);
-
-				std::string jsonData = "{\"state\" : \"MAP_RESULT_CLIENT\"}";
-
-				if (sendProgressLoadFileToClient != "")
-				{
-					jsonData = "{\"state\" : \"MAP_RESULT_LOAD_PROGRESS\"}";
-					coopTestHoldWorldStreamWait(); // TEST-ONLY hold_world_stream, inert unless armed
-				}
-
-				sendTCPPacketStaticData(jsonData);
-				sendProgressLoadFileToClient = "";
-				sendProgressLoadBlob = "";
-				coopTestHoldStreamEndWait(); // TEST-ONLY hold_stream_end, inert unless armed
-				sendFileSave = false;
-				sendFileClient = false; // last: a new request may start the next stream from here on
-			}
-			else if (sendFileHost)
-			{
-				std::string filepath;
-
-				if (sendProgressSaveFileToHost)
-				{
-					filepath = "separate_initial_base_transfer";
-				}
-				else if (sendFileSave)
-				{
-					filepath = "battlehost";
-				}
-				else
-				{
-					filepath = "battlehost";
-				}
-
-				std::string coopKey = filepath; // tai filename, jos mapin avain on filename
-
-				std::string blobCopy;
-				{
-					std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
-
-					const auto& coopFiles = getServerOwner()
-												? connectionTCP::coopFilesHost
-												: connectionTCP::coopFilesClient;
-
-					auto it = coopFiles.find(coopKey);
-					if (it == coopFiles.end() || g_coopTestStreamKeyMiss.load()) // coop (TEST-ONLY hook)
-					{
-						throw std::runtime_error("Failed to read from hash map with key: " + coopKey);
-					}
-
-					blobCopy = it->second;
-				}
-
-				sendWorld(blobCopy);
-
-				std::string jsonData = "{\"state\" : \"MAP_RESULT_HOST\"}";
-
-				if (sendProgressSaveFileToHost)
-				{
-					jsonData = "{\"state\" : \"MAP_RESULT_SAVE_PROGRESS\"}";
-				}
-
-				sendTCPPacketStaticData(jsonData);
-				sendFileHost = false;
-				sendFileSave = false;
-				sendProgressSaveFileToHost = false;
-			}
-		}
-		catch (const StreamAbort&)
-		{
-			// Connection torn down mid-transfer. Abandon the stream
-			// and release every send flag so the streamer returns to idle instead
-			// of parking with sendFileClient still set.
-			Log(LOG_INFO) << "[coop] streamer: connection torn down mid-transfer, abandoning stream";
-			sendFileClient = false;
-			sendFileHost = false;
-			sendFileSave = false;
-			sendProgressLoadFileToClient = "";
-			sendProgressLoadBlob = "";
-			sendProgressSaveFileToHost = false;
-		}
-		catch (const std::exception& e)
-		{
-			// Build one message for both logError and crash.log
-			std::string msg = "Error in loopData: " + std::string(e.what());
-
-			// coop: a stream whose flags stay set retries every 10 ms. Log its failure once, not once per
-			// retry (once per retry wrote 5,060 crash files in 60 s). The retry is kept: a blob that appears later still streams.
-			if (msg != lastLoopError)
-			{
-				lastLoopError = msg;
-				logError(msg);
-				CRASH_LOG(msg);
-			}
-		}
-		catch (...)
-		{
-			std::string msg = "Unknown error in loopData!";
-
-			if (msg != lastLoopError) // coop
-			{
-				lastLoopError = msg;
-				logError(msg);
-				CRASH_LOG(msg);
-			}
-		}
-
-		SDL_Delay(10); // Prevent 100% CPU usage when idle
-	}
+	CoopStreams::run(_stop);
 }
 
 void connectionTCP::setGiftSelectedBattleUnit(BattleUnit* unit)
@@ -37582,20 +37355,6 @@ static bool coopDropBaseRequestInHandOff(int role)
 	return true;
 }
 
-// coop: a base answer
-// that ends while this machine is being handed a battle (phase Handshake: from its onOffer() to the adoption) was asked for before the
-// offer arrived. Its chunks after the offer sit in mapData, the battle blob's buffer, and all arrive before the blob's first chunk (the
-// host starts the blob only after this stream). Dropped: mapData is cleared, nothing is stored as "baseclient", no view opens; the
-// partner's "Synchronizing bases..." (CoopState 50) is popped by the adoption (coopUnwindToSafeState), as for a base request the host drops during a hand-off.
-static bool coopDropBaseResultInHandOff()
-{
-	if (coopBattleAuthority().phase.load() != CoopBattlePhase::Handshake)
-		return false;
-	mapData.clear();
-	Log(LOG_INFO) << "[coop-visit] base answer dropped: a battle hand-off is in flight";
-	return true;
-}
-
 bool connectionTCP::isInitialSeparateContributionWorld()
 {
 	if (!separateLocalStartWorld || getServerOwner() || !getCoopStatic() || !isSeparateCampaign()
@@ -38237,21 +37996,11 @@ bool coopTestEquipHoldsDeferred()
 	return g_coopTestHoldsDefer.load();
 }
 
-// coop: true
-// when no world stream is set up or running on this machine. A handler or a release sets these flags on the main thread (a
-// base answer at once; a save-progress stream only when the host's reply arrives, one round trip after a push
-// asked for it); loopData clears them only after it has queued the stream's end marker. loopData picks a stream's
-// key when the stream starts and its end marker when it ends, so a release while this is false can change both.
-static bool coopStreamIdle()
-{
-	return !sendFileHost && !sendFileClient && !sendFileSave && !sendProgressSaveFileToHost;
-}
-
 static bool g_coopProgressReplyHeld = false; // a SEND_FILE_HOST_SAVE_PROGRESS go-ahead held while another world stream ran (partner)
 
 static bool coopHoldProgressReplyWhileStreaming()
 {
-	if (coopStreamIdle())
+	if (!CoopStreams::anyBusy())
 		return false;
 	g_coopProgressReplyHeld = true;
 	Log(LOG_INFO) << "[coop-save] save-progress go-ahead held: a world stream is in flight";
@@ -38344,20 +38093,17 @@ void connectionTCP::updateCoopTask()
 
 	}
 
-	// coop: a battle blob onAccept() deferred starts on the
-	// first frame the streamer is idle, before a release below can set up another world stream.
-	if (coopStreamIdle())
-		CoopHandshake::coopStartDeferredBlob();
+	// coop: before a release below can set up another world stream
+	CoopHandshake::coopStartWaitingBattles();
 
 	// coop: the host's save-progress go-ahead
 	// held while another world stream ran starts this machine's progress stream once the streamer is idle (after a base answer released above).
-	if (g_coopProgressReplyHeld && !getServerOwner() && coopStreamIdle())
+	if (g_coopProgressReplyHeld && !getServerOwner() && !CoopStreams::anyBusy())
 	{
 		g_coopProgressReplyHeld = false;
 		Log(LOG_INFO) << "[coop-save] held save-progress go-ahead released";
 		_game->getCoopMod()->load_state = "Saving";
-		sendFileHost = true;
-		sendProgressSaveFileToHost = true;
+		coopSendFirstBase();
 	}
 
 	// coop: the held battle offer is accepted once this machine has named its new base and placed its
@@ -39188,7 +38934,7 @@ void connectionTCP::updateCoopTask()
 	// to the SHARED client on the first pass with the streamer idle; busy passes are counted, never dropped.
 	if (g_coopPostBattlePushPending && getServerOwner())
 	{
-		if (sendFileClient)
+		if (CoopStreams::anyBusy())
 		{
 			CoopDelta::battleEndRecordSet("worldPushDeferredPasses",
 				CoopDelta::battleEndRecord()["worldPushDeferredPasses"].asInt() + 1);
@@ -39197,7 +38943,7 @@ void connectionTCP::updateCoopTask()
 		{
 			g_coopPostBattlePushPending = false;
 			streamSharedWorldToClient();
-			const bool pushed = sendFileClient;
+			const bool pushed = CoopStreams::anyBusy();
 			// A Separate client has no apply hold (MAP_RESULT_LOAD_PROGRESS): the mark makes it keep every result sent after
 			// this snapshot until it has adopted this world. A result it applied to its old world would be lost.
 			if (pushed && isSeparateCampaign())
@@ -39721,15 +39467,9 @@ bool whileCurrent(unsigned attempt, const std::function<void()>& what)
 void resetCoopState(bool isHost)
 {
 	coopSession = false;
-	isWaitMap = true;
 	onceTime = false;
-	sendFileClient = false;
-	sendProgressSaveFileToHost = false;
-	sendFileHost = false;
-	sendFileSave = false;
+	CoopStreams::stopAll();
 	g_coopProgressReplyHeld = false; // coop: a new connection starts with no held save-progress go-ahead
-
-	mapData.clear();
 
 	onTcpHost = isHost;
 	connectionTCP::session.role = isHost ? CoopRole::Host : CoopRole::Client;
@@ -42770,6 +42510,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 	if (stateString == "request_load_progress")
 	{
+		const int asks = CoopNet::sender();
+		const bool busy = CoopStreams::busy(asks);
 
 		// issue #93: SKIRMISH (NEW BATTLE > COOP) rejoin. There is no campaign
 		// world to resume and no stored per-client blob - in a skirmish the world
@@ -42778,7 +42520,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// same way the mission originally started, in one phase. Must come first:
 		// the no-blob arm below would otherwise answer a skirmish with
 		// campaign_start and hand the rejoiner a brand new campaign.
-		if (_game->getSavedGame() && !sendFileClient
+		if (_game->getSavedGame() && !busy
 			&& _game->getCoopMod()->getCoopCampaign() == false && coopBattleLive(_game))
 		{
 			// coop: a waiting part 2 is no battle to stream - the partner is back, so RESUME shows; RESUME
@@ -42791,14 +42533,14 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			else
 				streamSkirmishBattleToClient();
 		}
-		else if (_game->getSavedGame() && !sendFileClient && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
+		else if (_game->getSavedGame() && !busy && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
 		{
 			// coop: the host plays the aliens and the X-COM player's first base has not reached this world: a rejoining
 			// X-COM player places its base again, as in a new campaign. A world that waits for its first base cannot be streamed.
 			Json::Value start = buildCampaignStartPacket(_game->getSavedGame());
 			CoopNet::answer(start);
 		}
-		else if (_game->getSavedGame() && !sendFileClient && (isSharedCampaign() || isSeparateCampaign()))
+		else if (_game->getSavedGame() && !busy && (isSharedCampaign() || isSeparateCampaign()))
 		{
 
 			// SHARED resume/bootstrap. There is exactly one authoritative
@@ -42808,14 +42550,14 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// SEPARATE resume uses.
 			// coop: a host still placing the first base of a new Shared campaign streams the world as at START CAMPAIGN,
 			// and the second player watches the placement from the step the host is on now.
-			if (!CoopSharedStart::streamWorldWhilePlacing(_game))
-				streamSharedWorldToClient();
-			if (!sendFileClient)
+			if (!CoopSharedStart::streamWorldWhilePlacing(_game, asks))
+				streamSharedWorldToClient(asks);
+			if (!CoopStreams::busy(asks))
 			{
 				// serialization refused (unplaced base etc.): let the client retry
-				Json::Value busy;
-				busy["state"] = "load_progress_busy";
-				CoopNet::answer(busy);
+				Json::Value retry;
+				retry["state"] = "load_progress_busy";
+				CoopNet::answer(retry);
 			}
 			else
 			{
@@ -42830,12 +42572,12 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				}
 			}
 		}
-		else if (_game->getSavedGame() && !sendFileClient && !_game->getCoopMod()->getCoopCampaign())
+		else if (_game->getSavedGame() && !busy && !_game->getCoopMod()->getCoopCampaign())
 		{
 			// a custom battle that has not started has no world to give, and nothing of it starts a campaign
 			Log(LOG_WARNING) << "[coop] the second player asked for the world of a custom battle that has not started";
 		}
-		else if (_game->getSavedGame() && !sendFileClient)
+		else if (_game->getSavedGame() && !busy)
 		{
 
 			// neither a campaign world nor a live skirmish battle: the arms
@@ -42853,15 +42595,15 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			}
 
 		}
-		else if (_game->getSavedGame() && sendFileClient)
+		else if (_game->getSavedGame())
 		{
 
 			// The streamer is busy with another transfer. Never drop
 			// the request silently (the client's load-wait dialog has no timeout);
 			// tell it to retry.
-			Json::Value busy;
-			busy["state"] = "load_progress_busy";
-			CoopNet::answer(busy);
+			Json::Value retry;
+			retry["state"] = "load_progress_busy";
+			CoopNet::answer(retry);
 
 		}
 
@@ -43778,12 +43520,12 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 	// new map packet ready to be loaded
 	if (stateString == "WAIT_MAP_SENDER")
 	{
-		isWaitMap = true;
+		CoopStreams::answered(CoopNet::sender());
 	}
 
 	if (stateString == "MAP_RESULT_LOAD_PROGRESS")
 	{
-		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
+		CoopStreams::receivedAll(CoopNet::sender()); // coop: the stream is over (its loading percent with it)
 
 		writeHostMapLoadProgressFile();
 
@@ -43888,7 +43630,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 	if (stateString == "MAP_RESULT_SAVE_PROGRESS")
 	{
-		g_coopStreamTotal = 0; // coop: the stream is over (its loading percent with it)
+		CoopStreams::receivedAll(CoopNet::sender()); // coop: the stream is over (its loading percent with it)
 
 		// WRITE THE FILE RECEIVED FROM THE CLIENT TO THE HOST
 		if (_game->getSavedGame())
@@ -43908,11 +43650,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 			if (obj.isMember("data") && obj["data"].isString())
 			{
-				std::string map_data = obj["data"].asString();
-				mapData += map_data;
-				// coop: the stream's whole size (every chunk carries it) - the loading dialogs' percent
-				if (obj.isMember("total"))
-					g_coopStreamTotal = obj["total"].asUInt64();
+				CoopStreams::receive(CoopNet::sender(), obj);
 				SharedEcon::noteWorldStreamProgress();
 
 				Json::Value received;
@@ -44954,8 +44692,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		_game->getCoopMod()->load_state = "Saving";
 
-		sendFileHost = true;
-		sendProgressSaveFileToHost = true;
+		coopSendFirstBase();
 	}
 }
 
@@ -45263,19 +45000,18 @@ bool connectionTCP::coopClientKeepsOwnClock()
 	return false;
 }
 
-// hand the host's authoritative world to the single-client streamer.
-// Serializes FRESH (not a stale stored blob) into a scratch key, then routes it
-// through the same resume-blob lane the client already knows how to adopt
-// (streamer sendProgressLoadBlob path -> MAP_RESULT_LOAD_PROGRESS ->
-// LoadGameState). Reuses the existing file-transfer chunking;
-// no second chunk protocol. Host only; caller must ensure the streamer is idle.
-void connectionTCP::streamSharedWorldToClient()
+// Hands the host's authoritative world to a player, or to every other player (-1).
+// Serializes FRESH (not a stale stored blob), then routes it
+// through the lane the client already knows how to adopt (MAP_RESULT_LOAD_PROGRESS ->
+// LoadGameState). Host only. No other copy may be on its way to that player.
+void connectionTCP::streamSharedWorldToClient(int seat)
 {
 	if (!getServerOwner() || !_game->getSavedGame())
 	{
 		return;
 	}
 
+	const std::vector<int> receivers = seat > 0 ? std::vector<int>{ seat } : CoopPlayers::connected();
 	const std::string key = "authoritative_campaign_world";
 	connectionTCP::saveError = false;
 	_game->getSavedGame()->saveCoopToMemory(key, _game->getMod(), key);
@@ -45297,13 +45033,15 @@ void connectionTCP::streamSharedWorldToClient()
 		return;
 	}
 
-	// snapshot for the streamer thread (same fields request_load_progress sets)
-	sendProgressLoadBlob = blob;
-	sendProgressLoadFileToClient = key;
-	sendFileClient = true;
-
-	Log(LOG_INFO) << "[coop-shared] streaming authoritative world to client ("
-	              << blob.size() << " bytes)";
+	const auto world = std::make_shared<const std::string>(std::move(blob));
+	for (int receiver : receivers)
+	{
+		if (receiver == 0)
+			continue;
+		CoopStreams::start(receiver, CoopStreams::Kind::World, [world]() { return *world; });
+		Log(LOG_INFO) << "[coop-shared] streaming authoritative world to client ("
+		              << world->size() << " bytes), seat " << receiver;
+	}
 }
 
 // desync repair. A replica reported a world-checksum mismatch; hand it a
@@ -45312,24 +45050,24 @@ void connectionTCP::streamSharedWorldToClient()
 // campaign_begun arrives, and mid-session there is no operator BEGIN click to send
 // one - the resume_ack handler covers that for us now (issue #91), for this
 // restream and every other, so there is nothing to arm here.
-void connectionTCP::sharedResyncStream()
+void connectionTCP::sharedResyncStream(int seat)
 {
 	if (!getServerOwner() || (!isSharedCampaign() && !isSeparateCampaign())
 		|| !_game->getSavedGame())
 	{
 		return;
 	}
-	if (sendFileClient)
+	if (CoopStreams::busy(seat))
 	{
-		// The streamer is single-slot and already busy (bootstrap/resume/post-battle
+		// Another copy is on its way to that player (bootstrap/resume/post-battle
 		// transfer in flight). Drop this request rather than corrupt that transfer -
 		// the replica's next mismatching checksum re-asks once its guard expires.
 		Log(LOG_WARNING) << "[coop-shared] resync request dropped: streamer busy";
 		return;
 	}
 
-	streamSharedWorldToClient();
-	if (!sendFileClient)
+	streamSharedWorldToClient(seat);
+	if (!CoopStreams::busy(seat))
 	{
 		Log(LOG_ERROR) << "[coop-shared] resync restream failed to serialize the world";
 		return;
@@ -45337,7 +45075,7 @@ void connectionTCP::sharedResyncStream()
 	// The snapshot is taken and nothing has run since: mark this spot in the
 	// message order, so the replica holds the results sent after it until it has
 	// adopted this world (SharedEcon::holdResultDuringRestream).
-	SharedEcon::sendRestreamMark(_game);
+	SharedEcon::sendRestreamMark(_game, seat);
 }
 
 // this machine's seat. Host is always 0; a client's seat comes from the
@@ -46470,11 +46208,6 @@ void connectionTCP::setPlayerTurn(int turn)
 	_playerTurn = turn;
 }
 
-void connectionTCP::sendFile()
-{
-	sendFileClient = true;
-}
-
 int connectionTCP::isConnected()
 {
 	return onConnect;
@@ -46938,12 +46671,9 @@ void connectionTCP::disconnectTCP(bool isMain)
 
 		_clientPanicHandle = false;
 
-		sendFileClient = false;
-		sendFileHost = false;
-		sendFileSave = false;
+		CoopStreams::stopAll();
 		onceTime = false;
 
-		isWaitMap = true;
 		_hasHitUnit = -1;
 
 		_game->getCoopMod()->pve2_init = false;
@@ -46999,18 +46729,19 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 {
 	std::string filename = "separate_initial_base_transfer";
 
-	if (mapData.empty())
+	std::string& arrived = CoopStreams::received(CoopNet::sender());
+	if (arrived.empty())
 		return false;
 
 	// Validate the incoming blob BEFORE it touches the store. The
 	// previous order installed first, so a blob that
 	// failed validation had already displaced the last-good one. Here we parse
-	// a throwaway COPY under a scratch key, leaving mapData and the real entry
+	// a throwaway COPY under a scratch key, leaving it and the real entry
 	// untouched; only a blob that passes every check is installed.
 	static const std::string scratchKey = "__validate_save_progress__";
 	{
 		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		connectionTCP::coopFilesHost[scratchKey] = mapData; // copy, not move
+		connectionTCP::coopFilesHost[scratchKey] = arrived; // copy, not move
 	}
 
 	SavedGame* coopFile = new SavedGame();
@@ -47068,7 +46799,7 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		&& (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 		&& connectionTCP::session.lobbyMode == 1)
 	{
-		const std::string owner = _game->getCoopMod()->getCurrentClientName();
+		const std::string owner = CoopPlayers::name(CoopNet::sender());
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
 		const int hostDifficulty = static_cast<int>(_game->getSavedGame()->getDifficulty());
 		const int clientDifficulty = static_cast<int>(coopFile->getDifficulty());
@@ -47148,7 +46879,7 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 			coopFilesHost.erase(scratchKey);
 			coopFilesHost.erase(filename);
 		}
-		mapData.clear();
+		arrived.clear();
 		Log(LOG_INFO) << "[coop-separate] merged bootstrap base(s) for '" << owner
 			<< "' into the authoritative host world; no client blob retained";
 		return true;
@@ -47175,23 +46906,23 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		// Failure path: leave the store EXACTLY as it was (the last-good blob
 		// stays served + embeddable) and surface the error popup.
 		Log(LOG_WARNING) << "[coop] rejected client progress blob from '"
-						  << _game->getCoopMod()->getCurrentClientName() << "': " << failReason
+						  << CoopPlayers::name(CoopNet::sender()) << "': " << failReason
 						  << "; keeping last-good blob";
 		_game->pushState(new CoopState(994));
 
 		// the map data must be reset for the next use (fix)
-		mapData = "";
+		arrived.clear();
 		return false;
 	}
 
 	// Success: install the validated blob. The served copy lives in memory only.
 	{
 		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		connectionTCP::coopFilesHost[filename] = std::move(mapData);
+		connectionTCP::coopFilesHost[filename] = std::move(arrived);
 	}
 
 	// the map data must be reset for the next use (fix)
-	mapData = "";
+	arrived.clear();
 
 	return true;
 }
@@ -47200,17 +46931,17 @@ void connectionTCP::writeHostMapLoadProgressFile()
 {
 	std::string filename = "authoritative_campaign_world";
 
-	if (mapData.empty())
+	std::string& arrived = CoopStreams::received(0);
+	if (arrived.empty())
 		return;
 
 	{
 		std::lock_guard<std::mutex> lock(coopFilesMutex);
-		connectionTCP::coopFilesClient[filename] = std::move(mapData);
+		connectionTCP::coopFilesClient[filename] = std::move(arrived);
 	}
 
 	// the map data must be reset for the next use (fix)
-	mapData = "";
-
+	arrived.clear();
 }
 
 // HOST - consumes the "post-battle world went out" latch (restream skip).
@@ -47221,10 +46952,10 @@ bool connectionTCP::coopTakePostBattleWorldSent()
 	return sent;
 }
 
-// the single-slot world streamer is busy (SharedEcon's host fence).
+// a copy is on its way to another player (SharedEcon's host fence).
 bool connectionTCP::coopWorldStreamBusy()
 {
-	return sendFileClient;
+	return CoopStreams::anyBusy();
 }
 
 // LoadGameState :250-279's world half for the

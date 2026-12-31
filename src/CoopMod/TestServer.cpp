@@ -217,6 +217,8 @@
 #include "connectionTCP.h"
 #include "CoopLines.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
+#include "CoopStreams.h"
 #include "ServerList.h"
 #include "DirectConnect.h"
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
@@ -307,12 +309,6 @@
 
 namespace OpenXcom
 {
-
-// coop: connectionTCP.cpp's inbound blob buffer
-// (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
-extern std::string mapData;
-// the host's stream to the client is in flight, read only by hold_stream_end below.
-extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -1910,7 +1906,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			resp["error"] = "not a SHARED campaign";
 		else if (connectionTCP::getServerOwner())
 		{
-			coop->sharedResyncStream();
+			for (int seat : CoopPlayers::clients())
+				coop->sharedResyncStream(seat);
 			resp["role"] = "host";
 			resp["ok"] = true;
 		}
@@ -17698,7 +17695,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
 				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
 			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
-			if (end) resp["busy"] = sendFileClient.load();
+			if (end) resp["busy"] = CoopStreams::anyBusy();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -19523,7 +19520,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["separateWorld"] = _game->getSavedGame() != nullptr
 				&& _game->getSavedGame()->isSeparateCoopCampaign();
 			resp["factionFinale"] = coop->factionFinaleStateForTest();
-			resp["rxBufferBytes"] = (Json::UInt64)mapData.size(); // coop: TEST INTROSPECTION, a pure read
+			resp["rxBufferBytes"] = (Json::UInt64)CoopStreams::receivedBytes(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
 			resp["readyCoopBattle"] = coop->ready_coop_battle;
