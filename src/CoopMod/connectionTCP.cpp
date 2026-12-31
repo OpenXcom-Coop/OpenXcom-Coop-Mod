@@ -17964,10 +17964,25 @@ void coopRunDeferredBattleRestart(Game* game)
 // CoopDelta.h, whose doc comment carries the contract. The origin test is the covered driver's above: the context
 // stack's FRONT (base) entry, a lone nested `reaction` / `prox` entry counting by the base origin it carries.
 static const char* coopActorRelation(const BattleUnit* u); // defined before the replay regions below
+// This machine's player has nothing to do now: none of the units on their feet may take an order. That is so after
+// END TURN is pressed, in another player's or another side's turn, and without soldiers (coopMayCommand()).
+static bool coopLocalPlayerIdle()
+{
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	if (!save)
+		return true;
+	for (const BattleUnit* u : *save->getUnits())
+	{
+		if (u && !u->isOut() && coopMayCommand(u, save))
+			return false;
+	}
+	return true;
+}
 // see CoopDelta.h.
 bool coopCameraFollowsPartner(const BattleUnit* u)
 {
-	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner";
+	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner"
+		&& (!Options::coopFollowOnlyWhenIdle || coopLocalPlayerIdle());
 }
 bool coopHostPartnerCamera(const BattleUnit* actor, const char* what)
 {

@@ -86,6 +86,8 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_NOTICE_CRASH | WIRED | - | The corner notice for a crash under Never send, and its first line when the upload failed. |
 | STR_COOP_REPORT_NOTICE_FAILED | WIRED | - | The corner notice's second line when an upload failed. |
 | STR_COOP_REPORT_NOTICE_CLICK | WIRED | - | The corner notice's last line (a click opens the report window). |
+| STR_COOP_FOLLOW_ONLY_WHEN_IDLE | WIRED | - | The row under "Follow Teammate Actions with Camera" on the Multiplayer options page (`Options.cpp`), shown while that option is on. |
+| STR_COOP_FOLLOW_ONLY_WHEN_IDLE_DESC | WIRED | - | The help line of that row (`OptionsMultiplayerState::lstOptionsMouseOver` adds `_DESC` to the row's key). |
 | STR_COOP_FEEDBACK_FAILED | WIRED | - | The send dialog's text after a bug report's or feature request's send failed; {0} is one of the REASON keys (CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_REASON_OFFLINE | WIRED | - | The FAILED line's reason when no answer came (CoopFeedback::statusText). |
 | STR_COOP_FEEDBACK_REASON_REFUSED | WIRED | - | The FAILED line's reason when the relay answered an error; {0} is the HTTP status (CoopFeedback::statusText). |
