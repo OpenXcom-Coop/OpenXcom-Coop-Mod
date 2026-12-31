@@ -117,10 +117,6 @@ def main():
     client = GameClient("client", 2, make_user_dir("alien_no_equip_craft_client"))
     ev, failed = {}, []
     try:
-        for gc in (host, client):
-            gc.spawn()
-        for gc in (host, client):
-            gc.connect()
         cells = run(host, client, crash0, ev)
         print(f"EVIDENCE: {json.dumps(ev, sort_keys=True, default=str)}", flush=True)
         for c in CELLS:
