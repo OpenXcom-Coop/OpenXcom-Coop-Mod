@@ -592,6 +592,8 @@ void createAdvancedOptionsOTHER()
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, false, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
 	// coop: the partners' cursors on the globe screens and the inventory screens, shown on this machine (Options.inc.h).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopShowPartnerCursors", &coopShowPartnerCursors, true, "Show Other Players' Cursors", "STR_AI"));
+	// coop: the coloured plus signs on a list that several players edit, shown on this machine (Options.inc.h).
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopShowListEditors", &coopShowListEditors, true, "Show Who Changed a List", "STR_AI"));
 	// coop: automatic desync and crash reports; the row shows Ask / Always / Never (OptionsMultiplayer.cpp).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopAutoReport", &coopAutoReport, 0, "Send Desync and Crash Reports", "STR_AI"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "debugMode", &debugMode, true, "Enable Debug Mode (requires restart)", "STR_AI"));
