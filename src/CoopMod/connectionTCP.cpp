@@ -142,6 +142,7 @@
 #include "ModCheckMenu.h"
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
+#include "CoopNames.h"
 #include "CoopReport.h"
 #include "FeedbackState.h" // the report form stays on top when a dialog under it closes
 #include "BattleWire.h"
@@ -22892,6 +22893,9 @@ static void coopSetPendingBattleReport(const std::string& path, const std::strin
 	r.kind = CoopReport::Kind::BattleDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	const SavedBattleGame* battle = connectionTCP::getStaticBattle();
+	if (connectionTCP::getServerOwner() && battle && battle->getBattleState())
+		r.player = CoopNames::ofSeats(battle->getBattleState()->getGame()->getLanguage(), { connectionTCP::partnerSeat() });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ coopDesyncUrlEncode("[coop desync] " + headline) + "&body=" + coopDesyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
@@ -30545,6 +30549,12 @@ void showRefusalKey(const char* key, BannerClass cls = BannerClass::Terminal)
 	setBanner(bs, bs->getGame()->getLanguage()->getString(key), cls);
 }
 
+/// The host's line while a player has not joined the battle yet, with that player's name.
+std::string waitingForJoinText(const Language* lang)
+{
+	return lang->getString("STR_COOP_WAITING_FOR_JOIN").arg(CoopNames::ofSeats(lang, { connectionTCP::partnerSeat() }));
+}
+
 } // namespace
 
 void showControlRefused(Control c)
@@ -30724,7 +30734,8 @@ bool freezeBattleInputUntilActive()
 	// NOT Sticky - Sticky refuses every later banner write for the rest of the
 	// battle (setBanner's own arbitration rule), which would silence the entry
 	// notices/denies/wait driver once the freeze lifts.
-	showRefusalKey("STR_COOP_WAITING_FOR_JOIN", BannerClass::Notice);
+	if (BattlescapeState* bs = activeBattlescapeState())
+		setBanner(bs, waitingForJoinText(bs->getGame()->getLanguage()), BannerClass::Notice);
 	g_coopHostInputFrozenRefusals.fetch_add(1);   // test/introspection
 	return true;
 }
@@ -31271,7 +31282,7 @@ void clearEntryNotices(const SavedBattleGame* save)
 	Language* lang = bs->getGame()->getLanguage();
 	const std::string text = bs->getCoopWaitText();
 	bool clear = text == std::string(lang->getString("STR_COOP_EQUIP_FROZEN"))
-		|| text == std::string(lang->getString("STR_COOP_WAITING_FOR_JOIN"));
+		|| text == waitingForJoinText(lang);
 	if (!clear && text == std::string(lang->getString("STR_COOP_SPECTATOR_MODE")))
 	{
 		const BattleUnit* sel = save->getSelectedUnit();

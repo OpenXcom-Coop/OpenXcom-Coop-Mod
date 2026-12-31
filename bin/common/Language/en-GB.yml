@@ -152,10 +152,14 @@ en-GB:
   # coop: automatic desync and crash reports - the report window, its setting and the corner notice (CoopReport.cpp)
   STR_COOP_REPORT_TITLE_DESYNC: "DESYNC DETECTED"
   STR_COOP_REPORT_TITLE_CRASH: "CRASH DETECTED"
-  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about this battle, so the host sent its copy again and repaired it."
-  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED: "The two games disagreed about this battle and the automatic repair did not work, so the battle is halted."
-  STR_COOP_REPORT_STATUS_WORLD_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about the campaign, so the host sent its copy again and repaired it."
-  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED: "The two games disagreed about the campaign and the automatic repair did not work. Ask the host to save and reload the campaign."
+  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED: "Your game is fine and you can keep playing. Your copy of this battle was not the same as the host's, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED: "Your copy of this battle is not the same as the host's and the automatic repair did not work, so the battle is halted."
+  STR_COOP_REPORT_STATUS_WORLD_REPAIRED: "Your game is fine and you can keep playing. Your copy of the campaign was not the same as the host's, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED: "Your copy of the campaign is not the same as the host's and the automatic repair did not work. Ask the host to save and reload the campaign."
+  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED_HOST: "Your game is fine and you can keep playing. {0}'s copy of this battle was not the same as yours, so your copy was sent again and repaired it."
+  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED_HOST: "{0}'s copy of this battle is not the same as yours and the automatic repair did not work, so the battle is halted."
+  STR_COOP_REPORT_STATUS_WORLD_REPAIRED_HOST: "Your game is fine and you can keep playing. {0}'s copy of the campaign was not the same as yours, so your copy was sent again and repaired it."
+  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED_HOST: "{0}'s copy of the campaign is not the same as yours and the automatic repair did not work. Save the campaign and load it again."
   STR_COOP_REPORT_STATUS_CRASH: "OpenXcom crashed the last time it ran."
   STR_COOP_REPORT_SEND_QUESTION: "Send a report to the developers?"
   STR_COOP_REPORT_SENDING: "Sending the report to the developers..."
@@ -295,7 +299,7 @@ en-GB:
   # that opens because the coop blob snapshot is taken AFTER
   # SavedBattleGame::startFirstTurn()) - an entry notice explaining an
   # absence (the client has not joined yet), not a refused press.
-  STR_COOP_WAITING_FOR_JOIN: "Waiting for the other player to join the battle"
+  STR_COOP_WAITING_FOR_JOIN: "Waiting for {0} to join the battle"
   # coop: shown on the pre-battle equip screen while you are ready and {0} still equips.
   STR_COOP_WAITING_FOR_EQUIP: "Waiting for {0} to finish equipping"
   # coop: the pre-battle equip screen's line over a partner's soldier, as older versions show it ({0} = that player).

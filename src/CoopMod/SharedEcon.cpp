@@ -179,6 +179,7 @@
 #include "connectionTCP.h"
 #include "CoopState.h"
 #include "CoopReport.h"
+#include "CoopNames.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 
@@ -12579,6 +12580,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	if (connectionTCP::getServerOwner())
+		r.player = CoopNames::ofSeats(game->getLanguage(), { connectionTCP::partnerSeat() });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE

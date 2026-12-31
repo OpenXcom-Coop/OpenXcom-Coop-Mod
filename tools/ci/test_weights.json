@@ -138,6 +138,7 @@
   "test_desync_resync": 38.4,
   "test_desync_resync_campaign": 76.8,
   "test_desync_resync_fail": 62.0,
+  "test_desync_window_player": 5.0,
   "test_dialog_back_guard": 25.2,
   "test_door_deterministic": 44.3,
   "test_drop_dialog_first_frame": 40.0,

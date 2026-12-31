@@ -58,6 +58,10 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED | WIRED | - | The report window's first line after a battle desync the automatic repair did not fix. |
 | STR_COOP_REPORT_STATUS_WORLD_REPAIRED | WIRED | - | The report window's first line after a campaign (world checksum) desync the automatic resync fixed. |
 | STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED | WIRED | - | The report window's first line after a campaign desync that persisted through the automatic resync. |
+| STR_COOP_REPORT_STATUS_BATTLE_REPAIRED_HOST | WIRED | - | The same on the host's computer: a repaired battle ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED_HOST | WIRED | - | The same on the host's computer: a battle that could not be repaired ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_WORLD_REPAIRED_HOST | WIRED | - | The same on the host's computer: a repaired campaign ({0} = the player whose copy was wrong). |
+| STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED_HOST | WIRED | - | The same on the host's computer: a campaign that could not be repaired ({0} = the player whose copy was wrong). |
 | STR_COOP_REPORT_STATUS_CRASH | WIRED | - | The report window's first line for a crash. |
 | STR_COOP_REPORT_SEND_QUESTION | WIRED | - | The report window's send line while the report waits for the player (Ask every time). |
 | STR_COOP_REPORT_SENDING | WIRED | - | The report window's send line while the upload runs. |
