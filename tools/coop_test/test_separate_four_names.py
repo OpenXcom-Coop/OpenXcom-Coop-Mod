@@ -4,7 +4,8 @@ Two games run. The host's campaign lists two more players (campaign_roster), who
 into the host's world by hand (add_base).
 
   waits     the host's window names every player without a base and has no BEGIN, until the last of the four has a base.
-            With two players it says "Waiting for all players to place their bases..." as before.
+            With two players it says "Waiting for all players to place their bases..." as before. The client, whose base
+            is there, reads the same names. After the last base it reads that the host has to press BEGIN.
   money     after BEGIN every one of the four has a fourth of the starting money, less the costs of the own base.
   transfer  the list of bases that a transfer can go to has the name of the player for each base of another player. The
             own base has none, and with two players the list has the two columns of the original game.
@@ -71,27 +72,30 @@ def waits(host, client):
 
     host.ok({"cmd": "campaign_roster", "names": PLAYERS})
 
-    def says(names, what):
+    def says(names, what, gc=host, code=60):
         def right():
-            w = window(host)
-            return w if w.get("code") == 60 and names in flat(w.get("title")) and not w["backVisible"] else None
+            w = window(gc)
+            return w if w.get("code") == code and names in flat(w.get("title")) and not w["backVisible"] else None
         try:
-            w = host.wait_for(what, right, timeout=5, interval=0.2)
+            w = gc.wait_for(what, right, timeout=5, interval=0.2)
         except TimeoutError:
             w = None
-        check("waits: " + what, w is not None, window(host))
+        check("waits: " + what, w is not None, window(gc))
     says("Waiting for ClientPlayer, Cara and Dave to place", "it names the three players without a base")
     client.wait_for("the client's first base", lambda: session.has_state(client, "BuildNewBaseState"), timeout=60)
     client.ok({"cmd": "place_first_base", "lon": CLIENT_AT[0], "lat": CLIENT_AT[1], "name": "ClientBase"})
     host.wait_for("the client's base in the host's world", lambda: any(
         b["ownerPlayerName"] == "ClientPlayer" for b in host.cmd({"cmd": "geo_state"}).get("bases", [])) or None, timeout=120)
     says("Waiting for Cara and Dave to place", "it names the two without a base, and there is no BEGIN")
+    says("Waiting for Cara and Dave to place", "the client reads the same two names", client, 65)
     add_base([host], *ADDED["Cara"], "Cara")
     says("Waiting for Dave to place", "it names the last one, and there is no BEGIN")
+    says("Waiting for Dave to place", "the client reads the same name", client, 65)
     add_base([host], *ADDED["Dave"], "Dave")
     host.wait_for("BEGIN", lambda: window(host).get("backVisible") or None, timeout=20)
     done = window(host)
     check("waits: BEGIN comes with the last base", done["title"] == "All bases placed." and done["backText"] == "BEGIN", done)
+    says("Waiting for HostPlayer to press BEGIN", "then the client waits for the host's BEGIN", client, 65)
     session.press_back_when_shown(host, "BEGIN", codes=(60,))
     for gc in (host, client):
         gc.wait_for("the globe", lambda gc=gc: "GeoscapeState" in geo.top_state(gc) or None, timeout=90)

@@ -145,6 +145,8 @@ class CoopState : public State
 	/// What this host-wait dialog is waiting on, worded from the peer's CURRENT
 	/// presence rather than from whatever the push site assumed.
 	std::string waitingTitle() const;
+	/// The text of a client whose first base is placed and who waits for the others and for the host.
+	std::string basesHoldTitle() const;
 	/// The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses
 	/// the words of the player wait.
 	bool alienHostBaseWait() const;

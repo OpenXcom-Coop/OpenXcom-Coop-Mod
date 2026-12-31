@@ -39,6 +39,7 @@
 #include "../Engine/Language.h"
 #include "CoopState.h"
 #include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "DirectConnect.h"
@@ -521,7 +522,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 		}
 		else
 		{
-			_txtTitle->setText("Waiting for all players\nto place their bases...");
+			_txtTitle->setText(basesHoldTitle());
+			_txtTitle->setHeight(std::max(_txtTitle->getHeight(), _txtTitle->getTextHeight()));
 		}
 
 		_btnBack->setVisible(false);
@@ -1205,6 +1207,18 @@ std::string CoopState::waitingTitle() const
 						: "Waiting for " + peer + " to reconnect...");
 }
 
+std::string CoopState::basesHoldTitle() const
+{
+	std::vector<std::string> names;
+	if (SeparateEcon::hostFirstBases(names))
+	{
+		if (names.empty())
+			return tr("STR_COOP_WAITING_FOR_BEGIN").arg(CoopPlayers::name(0));
+		return tr("STR_COOP_WAITING_FOR_BASE").arg(CoopNames::list(_game->getLanguage(), names));
+	}
+	return "Waiting for all players\nto place their bases...";
+}
+
 /**
  * The same dialog's wording once the wait is over.
  */
@@ -1499,6 +1513,11 @@ void CoopState::think()
 			{
 				connectionTCP::session.consumeCampaignBegun();
 				_game->popState();
+			}
+			else if (global_state == COOP_DLG_CLIENT_HOLD && _txtTitle->getText() != basesHoldTitle())
+			{
+				_txtTitle->setText(basesHoldTitle()); // one more player has a base
+				_txtTitle->setHeight(std::max(_txtTitle->getHeight(), _txtTitle->getTextHeight()));
 			}
 			// issue #91: nothing else can release this dialog - it has no button and
 			// no timeout - so a release that never comes freezes the client for good

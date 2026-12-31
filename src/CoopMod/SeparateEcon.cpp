@@ -3,6 +3,7 @@
 #include "connectionTCP.h"
 #include "SharedEcon.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -475,6 +476,15 @@ int localPlayerMaintenance(Game* game)
 	return total;
 }
 
+namespace
+{
+
+/// What this client read last about the first bases, and in which session.
+std::vector<std::string> g_firstBasesMissing;
+std::uint32_t g_firstBasesSession = 0;
+
+}
+
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 {
 	if (state == "separate_ufopedia_status")
@@ -489,6 +499,14 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);
 		}
+		return true;
+	}
+	if (state == "first_bases")
+	{
+		g_firstBasesMissing.clear();
+		for (const Json::Value& name : obj["missing"])
+			g_firstBasesMissing.push_back(name.asString());
+		g_firstBasesSession = CoopPlayers::sessionNumber();
 		return true;
 	}
 	if (state == "separate_geoscape_event")
@@ -918,6 +936,43 @@ std::vector<std::string> playersWithoutBase(const SavedGame* save)
 		if (!owns) names.push_back(name);
 	}
 	return names;
+}
+
+namespace
+{
+
+/// What the host sent last about the first bases, and to whom.
+std::string g_firstBasesSent;
+}
+
+void sendFirstBases(Game* game)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || save->getMonthsPassed() != -1 || save->getCoopPlayers().size() <= 2
+		|| !game->getCoopMod()->getServerOwner() || !game->getCoopMod()->isSeparateCampaign())
+	{
+		g_firstBasesSent.clear();
+		return;
+	}
+	Json::Value msg;
+	msg["state"] = "first_bases";
+	msg["missing"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : playersWithoutBase(save))
+		msg["missing"].append(name);
+	// said again to a player who comes back
+	std::string said = msg.toStyledString();
+	for (int seat : CoopPlayers::connected())
+		said += std::to_string(seat);
+	if (said == g_firstBasesSent) return;
+	g_firstBasesSent = said;
+	CoopNet::sendAll(msg);
+}
+
+bool hostFirstBases(std::vector<std::string>& names)
+{
+	if (g_firstBasesSession == 0 || g_firstBasesSession != CoopPlayers::sessionNumber()) return false;
+	names = g_firstBasesMissing;
+	return true;
 }
 
 bool ownsBase(Game* game, const Base* base)

@@ -57,6 +57,9 @@ def waits(p):
     if p.players > 2:       # with two players it can only be the other one
         named = [name for name in p.names if name in (w.get("title") or "")]
         check("waits: the window names who is missing", named == [p.names[last]], f"{w.get('title')!r}")
+        titles = {n: window(p.seat(n)).get("title") or "" for n in range(1, last)}
+        check("waits: the windows of the others name the same player", all(
+            [name for name in p.names if name in t] == [p.names[last]] for t in titles.values()), titles)
     p._place(last)
     p.host.wait_for("BEGIN", lambda: window(p.host).get("backVisible") or None, timeout=UPLOAD_S, interval=0.2)
     check("waits: BEGIN comes with the last base", window(p.host).get("backText") == "BEGIN", window(p.host))
