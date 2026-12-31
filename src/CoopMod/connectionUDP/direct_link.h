@@ -43,7 +43,13 @@ public:
 		uint16_t stunPort = 0;
 		std::string bindAddress; ///< empty = all of this machine's addresses
 		uint16_t localPort = 0;  ///< 0 = any
+		/// The other links with the same localPort use one socket with this one. Needs a localPort. For a host, whose
+		/// players then all arrive on the port that it may have forwarded.
+		bool sharesPort = false;
 	};
+
+	/// Whether a link that shares its port has this one, so that another one can have it too.
+	static bool isShared(uint16_t port);
 
 	/// Null when there is no agent to be had, which only a lack of memory causes.
 	static std::shared_ptr<DirectLink> create(const Config& config);
@@ -71,6 +77,7 @@ private:
 	DirectLink() {}
 
 	juice_agent* _agent = nullptr;
+	uint16_t _sharedPort = 0;
 	std::atomic<bool> _gathered{false};
 	std::mutex _mutex;
 	std::deque<std::string> _received;

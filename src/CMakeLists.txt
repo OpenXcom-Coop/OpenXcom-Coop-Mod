@@ -140,6 +140,7 @@ set(coopmod_src
   CoopMod/ChatMenu.cpp
   CoopMod/connectionTCP.cpp
   CoopMod/CoopConnectFailure.cpp
+  CoopMod/CoopMapFiles.cpp
   CoopMod/CoopState.cpp
   CoopMod/CrashHandler.cpp
   CoopMod/DirectConnect.cpp
