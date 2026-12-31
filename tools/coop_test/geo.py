@@ -23,6 +23,8 @@ any callable(GameClient) -> truthy|None.
 
 import time
 
+from harness import machines
+
 _GEO = "GeoscapeState"
 
 # wait out a self-closing coop dialog (host-save wait / VoteMenu refusal)
@@ -111,8 +113,9 @@ def on_geoscape(gc):
 
 
 def both_ready(host, client):
-    """True if BOTH instances are on a live coop geoscape with no popup on top."""
-    for gc in (host, client):
+    """True if BOTH instances are on a live coop geoscape with no popup on top. Here and below `client` may be a list of
+    clients (harness.machines)."""
+    for gc in machines(host, client):
         co = gc.cmd({"cmd": "get_coop"})
         if not (co.get("coopStatic") and co.get("lobbyClosed") and co.get("hasSave")):
             return False
@@ -244,7 +247,7 @@ def wait_both_ready(host, client, timeout=90, interval=0.5):
         if both_ready(host, client):
             return round(time.time() - t0, 1)
         time.sleep(interval)
-    blocking = {gc.name: top_state(gc) for gc in (host, client)}
+    blocking = {gc.name: top_state(gc) for gc in machines(host, client)}
     raise TimeoutError(f"players not ready on geoscape after {timeout}s: {blocking}")
 
 
@@ -253,7 +256,7 @@ def wait_both_ready(host, client, timeout=90, interval=0.5):
 def _apply_speed(host, client, speed_idx):
     # Coop only advances fast when BOTH players pick the SAME speed, so (re)apply
     # it to both every step (a dismissed dialog can reset the selection).
-    for gc in (host, client):
+    for gc in machines(host, client):
         if on_geoscape(gc):
             gc.cmd({"cmd": "geo_set_speed", "idx": speed_idx})
 
@@ -278,7 +281,7 @@ def slow_clock(host, client, settle=0.3):
     The speed is set under an open window too: a window that is passed over closes onto a clock that still runs, at
     speed 5 about six game days a second."""
     for pause in (settle, 0):
-        for gc in (host, client):
+        for gc in machines(host, client):
             gc.cmd({"cmd": "geo_set_speed", "idx": 0})
         time.sleep(pause)
 
@@ -292,7 +295,7 @@ def _step_dialogs(host, client, interest, do_dismiss, dismissed):
     (a top popup stops both the geoscape clock and the
     popup queue on that machine - Game::run thinks the top state only)."""
     hit = None
-    for gc in (host, client):
+    for gc in machines(host, client):
         if interest is not None:
             h = interest(gc)
             if h:
@@ -444,12 +447,12 @@ def settle(host, client, keep=None, speed_idx=0, cursors=None, limit=25):
              "record": {machine:{"open":[...], "transient":[...], "n":int}}}.
     """
     if cursors is None:
-        cursors = {gc.name: _log_cursor(gc) for gc in (host, client)}
-    dismissed = {host.name: [], client.name: []}
+        cursors = {gc.name: _log_cursor(gc) for gc in machines(host, client)}
+    dismissed = {gc.name: [] for gc in machines(host, client)}
     stalled = {}
     hit = None
     geo_top = {}
-    for gc in (host, client):
+    for gc in machines(host, client):
         d, h, on_geo = _walk(gc, keep=keep, limit=limit, stalled=stalled)
         dismissed[gc.name] += d
         geo_top[gc.name] = on_geo
@@ -457,13 +460,13 @@ def settle(host, client, keep=None, speed_idx=0, cursors=None, limit=25):
             hit = (gc.name, h)
 
     if speed_idx is not None:
-        for gc in (host, client):
+        for gc in machines(host, client):
             if geo_top[gc.name]:
                 gc.cmd({"cmd": "geo_set_speed", "idx": speed_idx})
 
     speed = {}
     if speed_idx is not None:
-        for gc in (host, client):
+        for gc in machines(host, client):
             if geo_top[gc.name]:
                 observed = gc.cmd({"cmd": "geo_state"}).get("timeSpeedIndex")
                 speed[gc.name] = (speed_idx, observed)
@@ -473,7 +476,7 @@ def settle(host, client, keep=None, speed_idx=0, cursors=None, limit=25):
                         % (gc.name, speed_idx, observed))
 
     record = {}
-    for gc in (host, client):
+    for gc in machines(host, client):
         events, _ = _read_coop_ui(gc, cursors[gc.name])
         open_stack, transient = _reconstruct(events)
         open_unwanted = [t for t in open_stack
@@ -512,10 +515,10 @@ def skip_realtime(host, client, seconds, speed_idx=5, interest=None,
     Returns {'elapsed', 'dismissed': {name: [...]}, 'hit': (name, marker)|None,
     'settled', 'speed': {name:(requested,observed)}, 'record': {...}, 'stalled': {...}}.
     """
-    dismissed = {host.name: [], client.name: []}
+    dismissed = {gc.name: [] for gc in machines(host, client)}
     hit = None
-    wd = TimeWatchdog([host, client], stuck_timeout) if stuck_timeout else None
-    cursors = {gc.name: _log_cursor(gc) for gc in (host, client)}
+    wd = TimeWatchdog(machines(host, client), stuck_timeout) if stuck_timeout else None
+    cursors = {gc.name: _log_cursor(gc) for gc in machines(host, client)}
     t0 = time.time()
     t_end = t0 + seconds
     while time.time() < t_end:
@@ -550,10 +553,10 @@ def skip_ingame_time(host, client, minutes, speed_idx=5, interest=None,
     Returns {'game_minutes', 'target', 'dismissed', 'hit', 'timed_out',
     'settled', 'speed': {name:(requested,observed)}, 'record': {...}, 'stalled': {...}}.
     """
-    dismissed = {host.name: [], client.name: []}
+    dismissed = {gc.name: [] for gc in machines(host, client)}
     hit = None
-    wd = TimeWatchdog([host, client], stuck_timeout) if stuck_timeout else None
-    cursors = {gc.name: _log_cursor(gc) for gc in (host, client)}
+    wd = TimeWatchdog(machines(host, client), stuck_timeout) if stuck_timeout else None
+    cursors = {gc.name: _log_cursor(gc) for gc in machines(host, client)}
     start = _abs_minutes(host.cmd({"cmd": "geo_state"})["time"])
     now = start
     target = start + minutes

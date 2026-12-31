@@ -327,7 +327,7 @@ void GeoscapeEventState::eventLogic()
 					if (spawnedSoldierOwner >= 0)
 						s->setOwnerPlayerId(spawnedSoldierOwner);
 					else if (sharedOwner)
-						s->setOwnerPlayerId(s->getId() % 2);
+						s->setOwnerPlayerId(save->getSeatOfUnhiredSoldier(s->getId()));
 					t->setSoldier(s);
 					hq->getTransfers()->push_back(t);
 				}
@@ -379,7 +379,7 @@ void GeoscapeEventState::eventLogic()
 				if (spawnedSoldierOwner >= 0)
 					s->setOwnerPlayerId(spawnedSoldierOwner);
 				else if (sharedOwner)
-					s->setOwnerPlayerId(s->getId() % 2);
+					s->setOwnerPlayerId(save->getSeatOfUnhiredSoldier(s->getId()));
 				t->setSoldier(s);
 				hq->getTransfers()->push_back(t);
 			}

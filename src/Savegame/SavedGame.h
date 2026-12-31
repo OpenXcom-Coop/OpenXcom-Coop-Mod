@@ -332,9 +332,18 @@ private:
 	/// In a SHARED campaign every soldier needs an explicit owner (seat).
 	/// Any soldier still left UNOWNED (ownerPlayerId 999) - the starting roster of a
 	/// fresh game, or a save created before the split existed - is assigned a seat by
-	/// a deterministic, machine-consistent rule (id parity). No-op outside SHARED and
+	/// a deterministic, machine-consistent rule (getSeatOfUnhiredSoldier). No-op outside SHARED and
 	/// for already-owned soldiers, so it is safe to call at creation and on every load.
 	void migrateSharedSoldierOwnership();
+	/// Deals the starting soldiers of a new SHARED campaign among the players of the locked list. The new game was
+	/// made before anybody knew how many players there are, and dealt them to two.
+	void dealSharedStartingSoldiers();
+	/// The seat of a soldier that no player hired (a starting soldier, one from an event, a rescued civilian) in a
+	/// SHARED campaign: its number decides among all players of this game.
+	int getSeatOfUnhiredSoldier(int soldierId) const;
+	/// The same for @a players players. Three and more are dealt to in turn, the host first: 8 soldiers are 3, 3 and 2.
+	/// Two keep the split that their campaigns have always had: even numbers are the host's, odd ones the other's.
+	static int getSeatOfUnhiredSoldier(int soldierId, int players);
 	/// Locked co-op player list (host first), set at campaign start.
 	const std::vector<std::string> &getCoopPlayers() const { return _coopPlayers; }
 	/// coop: the players who have money, crews and research of their own in a Separate campaign, in the order of their

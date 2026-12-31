@@ -90,14 +90,13 @@ def main():
     assert "SharedEcon::ownsSoldier(_game, soldier)" in craft_info
     separate_capacity = craft.split("if (connectionTCP::isSeparateEconomyStatic())", 1)[1]
     separate_capacity = separate_capacity.split("// coop", 1)[0]
-    assert "(capacity + 1) / 2" in separate_capacity
-    assert "std::min(ownerAvailable, physicalAvailable)" in separate_capacity
-    assert "getSpaceUsedByOwner(connectionTCP::localSeat())" in separate_capacity
+    assert "getSpaceAvailableTo(connectionTCP::localSeat())" in separate_capacity
+    player_capacity = craft.split("int Craft::getSpaceAvailableTo(int seat) const", 1)[1].split("\n}", 1)[0]
+    assert "CraftSeats::share(" in player_capacity
+    assert "std::min(share - getSpaceUsedByOwner(seat), capacity - getSpaceUsed())" in player_capacity
     separate_validation = separate.split("bool validateCraftAssign", 1)[1].split(
         "void submitCraftEquip", 1)[0]
-    assert "(capacity + 1) / 2" in separate_validation
-    assert "std::min(ownerAvailable, physicalAvailable)" in separate_validation
-    assert "getSpaceUsedByOwner(seat)" in separate_validation
+    assert "getSpaceAvailableTo(seat)" in separate_validation
     assert "soldier->getOwnerPlayerId() != seat" in separate_validation
     separate_assign = separate.split("void submitCraftAssign", 1)[1].split(
         "void submitSoldierArmor", 1)[0]
