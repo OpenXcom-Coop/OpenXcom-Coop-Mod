@@ -52,7 +52,7 @@ def comes_in(p, seat):
 
 
 def main():
-    with party.Party("spstart", players=GAMES, relay=range(1, GAMES)) as p:
+    with party.Party("spstart", players=GAMES, transport="tcp", relay=range(1, GAMES)) as p:
         p.lobby("shared")
         p.ready()
         r, slow = Rows(), seats(p)[-1]

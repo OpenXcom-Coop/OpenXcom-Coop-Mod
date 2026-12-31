@@ -6,8 +6,10 @@ Seats: 0 is the host, 1 to 3 are the clients. Every check asks every machine tha
 import json
 import time
 
+import geo
 import session
 
+SKYRANGER = "STR_SKYRANGER"
 W = 15          # an order and its answer take well under a second on a small world
 STAY_S = 2.0    # a window or screen that must not open or close gets this long to do it
 
@@ -114,6 +116,71 @@ def type_text(gc, text):
 def set_funds(p, value):
     for gc in reversed(p.all):  # the host last, so that no client sees a difference for long
         gc.ok({"cmd": "set_funds", "value": value})
+
+
+def hire(p, each):
+    """Every player hires so many soldiers. Returns when they are at the base on every machine."""
+    want = len(soldiers(p.host)) + each * len(seats(p))
+    for n in seats(p):
+        p.seat(n).ok({"cmd": "buy", "kind": "soldier", "item": "STR_SOLDIER", "count": each})
+    assert until(lambda: all(len(in_transit(gc)) == each * len(seats(p)) for gc in p.all)), [in_transit(gc) for gc in p.all]
+    p.skip_minutes(4 * 24 * 60)
+    assert until(lambda: all(len(soldiers(gc)) == want for gc in p.all)), [len(soldiers(gc)) for gc in p.all]
+
+
+def skyranger(gc):
+    return next(c["id"] for c in gc.ok({"cmd": "geo_state"})["bases"][0]["crafts"] if c["type"] == SKYRANGER)
+
+
+def aboard(gc, craft):
+    """The soldiers on that Skyranger."""
+    return sorted(s["id"] for b in gc.ok({"cmd": "get_soldiers"})["bases"] for s in b["soldiers"]
+                  if s["craftId"] == craft)
+
+
+def load(p, craft, crew):
+    """Every player takes the own soldiers off the Skyranger, then puts the own ones of `crew` ({seat: ids}) on it."""
+    for on in (False, True):
+        for n in seats(p):
+            for i in (crew.get(n, []) if on else soldiers_of(p.seat(n), n)):
+                p.seat(n).ok({"cmd": "craft_assign", "craft_id": craft, "craft_type": SKYRANGER, "soldier_id": i, "on": on})
+        want = sorted(i for ids in crew.values() for i in ids) if on else []
+        assert until(lambda: all(aboard(gc, craft) == want for gc in p.all)), [aboard(gc, craft) for gc in p.all]
+
+
+def fly_to_site(p, craft):
+    """A terror site next to the first base, the Skyranger right above it. Returns when every player is asked."""
+    base = p.host.ok({"cmd": "geo_state"})["bases"][0]
+    site = p.host.ok({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
+                      "lon": base["lon"] + 0.35, "lat": base["lat"] + 0.10, "race": "STR_SECTOID", "hours": 240})["site_id"]
+    p.wait_all("the site is on the globe", lambda gc: any(m["id"] == site for m in gc.ok({"cmd": "geo_state"})["missionSites"]))
+    p.host.ok({"cmd": "craft_force", "craft_id": craft, "status": "STR_OUT", "lon": base["lon"] + 0.34,
+               "lat": base["lat"] + 0.10, "dest": f"site:{site}", "fuel": 999999, "lowFuel": False})
+
+    def everybody_is_asked():
+        for gc in p.all:
+            geo.drain_popups(gc, interest=geo.popup("ConfirmLandingState"))
+        if all(asked(gc) for gc in p.all):
+            return True
+        for gc in p.all:
+            if not asked(gc):
+                gc.cmd({"cmd": "geo_set_speed", "idx": 2})
+        return None
+    p.host.wait_for("every player is asked whether the craft lands", everybody_is_asked, timeout=120, interval=0.3)
+
+
+def asked(gc):
+    return "ConfirmLandingState" in stack(gc)
+
+
+def in_battle(gc):
+    return bool(gc.cmd({"cmd": "battle_state"}).get("inBattle"))
+
+
+def fighters(gc):
+    """{soldier id: the seat that commands it} of the player's soldiers in the battle on this machine."""
+    return {u["soldierId"]: u["coop"] for u in gc.ok({"cmd": "battle_state"})["units"]
+            if u["soldierId"] != -1 and u["faction"] == 0}
 
 
 class Rows:
