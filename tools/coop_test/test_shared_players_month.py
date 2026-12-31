@@ -48,10 +48,19 @@ def owners(gc):
     return {i: owner for i, (owner, _name) in soldiers(gc).items()}
 
 
-def end_month(p):
-    """The clock runs from the 28th until every machine is in the next month. True when all have the same numbers."""
-    passed = month(p.host)[0]
+def near_month_end(p):
+    """The clock jumps to the 28th. Only with nothing on its way: the host counts a transfer down hour by hour, a client
+    by the clock, so a jump would leave them with different hours."""
+    end = time.time() + MONTH_S
+    while base(p.host)["transfers"] and time.time() < end:
+        p.skip_minutes(12 * 60)
+    assert not base(p.host)["transfers"], base(p.host)["transfers"]
     p.host.ok({"cmd": "set_geo_day", "day": 28, "hour": 12})
+
+
+def end_month(p):
+    """The clock runs until every machine is in the next month. True when all have the same numbers."""
+    passed = month(p.host)[0]
     end = time.time() + MONTH_S
     while month(p.host)[0] == passed and time.time() < end:
         p.skip_minutes(2 * 24 * 60)
@@ -114,6 +123,7 @@ def main():
         p.assert_worlds_equal("after the battle")
 
         # month
+        near_month_end(p)
         ok = end_month(p)
         if not r.check("month", ok, {"month, money, monthly numbers": [month(gc) for gc in p.all]}):
             return r.result()
@@ -158,6 +168,7 @@ def main():
         p.assert_worlds_equal("after the resume")
 
         # next
+        near_month_end(p)
         hired = everybody_hires(p)
         r.check("next", hired and end_month(p), {"hired": hired, "months": [month(gc) for gc in p.all]})
         p.finish()
