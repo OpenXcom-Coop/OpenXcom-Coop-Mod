@@ -63,6 +63,7 @@
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/CoopHandshake.h"
 #include "../CoopMod/CoopLobby.h"
+#include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopBattleSetup.h" // coop: the clients' chosen Custom Battle squads
 
 namespace OpenXcom
@@ -483,7 +484,7 @@ void NewBattleState::think()
 		_btnReady->setVisible(shown);
 		_btnHotseat->setVisible(!shown);
 	}
-	const bool ready = CoopLobby::ready(CoopLobby::mySeat());
+	const bool ready = CoopLobby::ready(CoopPlayers::mySeat());
 	if (_btnReady->getPressed() != ready)
 		_btnReady->setPressed(ready);
 }

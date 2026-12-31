@@ -38,6 +38,7 @@
 
 #include "HostMenu.h"
 #include "CoopLobby.h"
+#include "CoopPlayers.h"
 #include "BattleAuthority.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
@@ -653,12 +654,12 @@ std::string LobbyMenu::readyText(int seat) const
 void LobbyMenu::updateReady()
 {
 	_btnReady->setVisible(!_resumeToGame && CoopLobby::beforeStart(_game));
-	const bool mine = CoopLobby::ready(CoopLobby::mySeat());
+	const bool mine = CoopLobby::ready(CoopPlayers::mySeat());
 	if (_btnReady->getPressed() != mine)
 		_btnReady->setPressed(mine);
 
 	std::string shown(CoopLobby::settingsChanged() ? "*" : "");
-	for (int seat = 0; seat < CoopLobby::MAX_SEATS; ++seat)
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
 		shown += CoopLobby::ready(seat) ? "1" : "0";
 	if (shown != _readyShown)
 	{
@@ -714,6 +715,19 @@ std::string LobbyMenu::rowStatusById(int id) const
 	return "";
 }
 
+std::vector<std::vector<std::string>> LobbyMenu::shownRows() const
+{
+	std::vector<std::vector<std::string>> rows;
+	for (size_t row = 0; row < _lstPlayers->getTexts(); ++row)
+	{
+		std::vector<std::string> cells;
+		for (int column = 0; column < (_resumeToGame ? 3 : 4); ++column)
+			cells.push_back(_lstPlayers->getCellText(row, column));
+		rows.push_back(cells);
+	}
+	return rows;
+}
+
 /// Test automation: the name in a specific roster ROW by player id (unsorted),
 /// since the displayed roster is sorted so row order is not id order. id 1 = the
 /// host row, id 2 = the client row.
@@ -731,7 +745,7 @@ std::string LobbyMenu::rowNameById(int id) const
 
 std::string LobbyMenu::campaignSeatName(int seat) const
 {
-	return CoopLobby::name(_game, seat);
+	return CoopPlayers::name(seat);
 }
 
 std::string LobbyMenu::campaignSeatDisplayName(int seat) const
@@ -1344,7 +1358,7 @@ std::string LobbyMenu::waitingText() const
 	{
 		if (CoopLobby::settingsChanged())
 			return tr("STR_COOP_LOBBY_SETTINGS_CHANGED");
-		if (CoopLobby::ready(CoopLobby::mySeat()))
+		if (CoopLobby::ready(CoopPlayers::mySeat()))
 			return tr("STR_COOP_LOBBY_WAITING_FOR_READY").arg(CoopLobby::notReadyNames(_game));
 		const bool choosesBattle = host && connectionTCP::session.lobbyMode == 0 && !connectionTCP::session.customBattleResumePending;
 		return tr(choosesBattle ? "STR_COOP_LOBBY_CHOOSE_THEN_READY" : "STR_COOP_LOBBY_PRESS_READY");

@@ -42,17 +42,8 @@ class Game;
 namespace CoopLobby
 {
 
-/// Places in a lobby, by seat. The host is seat 0.
-const int MAX_SEATS = 4;
-
 /// Is this session still before its start, so that READY counts?
 bool beforeStart(Game *game);
-/// This machine's seat.
-int mySeat();
-/// The players in the lobby, by seat. On the host only those who have fully joined.
-std::vector<int> players();
-/// The name of the player in @a seat: from the save's player list, else from the connection.
-std::string name(Game *game, int seat);
 
 /// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it.
 std::string worthText(int seat);
@@ -61,7 +52,7 @@ std::string worthText(int seat);
 bool ready(int seat);
 /// The players who are in the lobby and have not pressed READY.
 std::vector<int> notReady();
-/// Their names, separated by commas.
+/// Their names, as one text.
 std::string notReadyNames(Game *game);
 /// This machine's player has no name (empty, or only blanks), and can neither host nor join.
 bool nameMissing(Game *game);

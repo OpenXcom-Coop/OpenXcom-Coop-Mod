@@ -267,6 +267,7 @@
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
 #include "CoopLobby.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "CoopAlienView.h"
 #include "../Basescape/TechTreeViewerState.h" // alien_screens: what the tech tree marks as available
@@ -4163,8 +4164,16 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
-			resp["rowStatus"][CoopLobby::name(_game, 0)] = lobby->rowStatusById(1);
-			resp["rowStatus"][CoopLobby::name(_game, 1)] = lobby->rowStatusById(2);
+			resp["rowStatus"][CoopPlayers::name(0)] = lobby->rowStatusById(1);
+			resp["rowStatus"][CoopPlayers::name(1)] = lobby->rowStatusById(2);
+			resp["rows"] = Json::arrayValue; // what the list shows: name, READY (not over a running game), team, ping
+			for (const auto& cells : lobby->shownRows())
+			{
+				Json::Value shown(Json::arrayValue);
+				for (const auto& cell : cells)
+					shown.append(cell);
+				resp["rows"].append(shown);
+			}
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
 			resp["clientRowName"] = lobby->rowNameById(2);
 			int idx = 0;
@@ -16383,6 +16392,36 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 	{
 		// {on}: this machine presses READY by itself in every lobby, also when a window lies over it
 		CoopLobby::testAutoReady(req.get("on", true).asBool());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "press_ready")
+	{
+		// {on}: this player's READY button in the lobby
+		CoopLobby::press(_game, req.get("on", true).asBool());
+		resp["ready"] = CoopLobby::ready(CoopPlayers::mySeat());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "chat_say" || cmd == "chat_lines")
+	{
+		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
+		if (!chat)
+		{
+			resp["error"] = "no chat on this machine";
+			return true;
+		}
+		if (cmd == "chat_say")
+			chat->say(req["text"].asString());
+		resp["lines"] = Json::arrayValue;
+		for (const ChatMessage& line : chat->getMessages())
+		{
+			Json::Value shown;
+			shown["player"] = line.player;
+			shown["text"] = line.text;
+			resp["lines"].append(shown);
+		}
 		resp["ok"] = true;
 		return true;
 	}

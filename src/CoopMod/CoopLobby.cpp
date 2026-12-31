@@ -18,6 +18,9 @@
  */
 #include "CoopLobby.h"
 #include "connectionTCP.h"
+#include "CoopNames.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "LobbyMenu.h"
 #include "../Engine/Game.h"
@@ -46,8 +49,8 @@ struct Worth
 
 const unsigned RUNNING_GAME_INTERVAL_MS = 1000; // how often the table is looked at once the game runs
 
-bool g_ready[MAX_SEATS] = {};
-Worth g_worth[MAX_SEATS];
+CoopSeatSet g_ready;
+Worth g_worth[COOP_MAX_SEATS];
 /// CLIENT: the own world's worth that the host was told last.
 std::string g_worthSent;
 /// HOST: SDL_GetTicks() of the last look at the table of a running game.
@@ -59,8 +62,6 @@ bool g_settingsChanged = false;
 std::string g_settings;
 /// HOST: the last table that went out, empty = the next tick sends one.
 std::string g_sent;
-/// HOST: how many clients had come when the table was last looked at (CoopSession::clientsAttached).
-unsigned g_clientsSeen = 0;
 /// TEST-ONLY
 bool g_autoReady = false;
 
@@ -87,23 +88,17 @@ std::string settingsNow(Game *game)
 	return now;
 }
 
-void takeReadyBack()
-{
-	for (bool &mark : g_ready)
-		mark = false;
-}
-
 /// HOST: a changed setting takes READY back for everybody.
 void lookForChangedSettings(Game *game)
 {
 	const std::string now = settingsNow(game);
 	if (now == g_settings)
 		return;
-	const bool somebodyWasReady = !g_settings.empty() && notReady().size() < players().size();
+	const bool somebodyWasReady = !g_settings.empty() && !g_ready.empty();
 	g_settings = now;
 	if (!somebodyWasReady)
 		return;
-	takeReadyBack();
+	g_ready.clear();
 	++g_round;
 	g_settingsChanged = true;
 	Log(LOG_INFO) << "[coop-lobby] a setting changed: everybody has to press READY again (round " << g_round << ")";
@@ -147,7 +142,7 @@ Worth campaignWorth(Game *game, int seat)
 		return ownWorld(game); // one team, one treasury
 
 	const int mode = connectionTCP::_coopGamemode;
-	const std::string player = name(game, seat);
+	const std::string player = CoopPlayers::name(seat);
 	Worth worth = count(save, &player);
 	// before START the first base has no owner yet: it is the X-COM player's who hosts
 	if (seat == 0 && !CoopSide::seatPlaysAliens(mode, seat))
@@ -173,11 +168,11 @@ void lookAtWorth(Game *game)
 	if (!save)
 		return;
 	const bool campaign = save->isCoopSave();
-	for (int seat : players())
+	for (int seat : CoopPlayers::connected())
 	{
 		if (campaign)
 			g_worth[seat] = campaignWorth(game, seat);
-		else if (seat == mySeat())
+		else if (seat == 0)
 			g_worth[seat] = ownWorld(game);
 	}
 }
@@ -209,7 +204,7 @@ void sendPress(Game *game)
 {
 	Json::Value root;
 	root["state"] = "lobby_press";
-	root["ready"] = g_ready[mySeat()];
+	root["ready"] = ready(CoopPlayers::mySeat());
 	root["round"] = g_round;
 	if (connectionTCP::session.lobbyMode == 0)
 	{
@@ -218,7 +213,7 @@ void sendPress(Game *game)
 			root["owns"] = worthJson(own);
 	}
 	g_worthSent = root["owns"].toStyledString();
-	game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+	CoopNet::sendToHost(root);
 }
 
 Json::Value table()
@@ -227,9 +222,9 @@ Json::Value table()
 	root["state"] = "lobby_table";
 	root["round"] = g_round;
 	root["changed"] = g_settingsChanged;
-	for (int seat = 0; seat < MAX_SEATS; ++seat)
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
 	{
-		root["ready"][seat] = g_ready[seat];
+		root["ready"][seat] = g_ready.has(seat);
 		root["owns"][seat] = g_worth[seat].known ? worthJson(g_worth[seat]) : Json::Value();
 	}
 	return root;
@@ -239,6 +234,19 @@ Json::Value table()
 bool joinDone(Game *game)
 {
 	return connectionTCP::session.lobbyMode != 0 || game->getCoopMod()->isCoopSession();
+}
+
+/// A player came or left: no mark is left at that place from the one before, and the table goes out again.
+void onPlayer(const CoopPlayerEvent &event)
+{
+	if (event.kind != CoopPlayerEvent::Joined && event.kind != CoopPlayerEvent::Left)
+		return;
+	g_ready.remove(event.seat);
+	if (event.seat > 0 && event.seat < COOP_MAX_SEATS)
+		g_worth[event.seat] = Worth();
+	if (event.kind == CoopPlayerEvent::Joined && CoopPlayers::connected().size() == 2)
+		g_settingsChanged = false; // the first guest of this lobby has lost nothing
+	g_sent.clear();
 }
 
 /// Is a window open in which this player can press READY?
@@ -263,36 +271,9 @@ bool beforeStart(Game *game)
 	return !game->getSavedGame() || !game->getSavedGame()->getSavedBattle();
 }
 
-int mySeat()
-{
-	return connectionTCP::getServerOwner() ? 0 : 1;
-}
-
-std::vector<int> players()
-{
-	std::vector<int> seats(1, 0);
-	if (!connectionTCP::getServerOwner() || connectionTCP::session.clientInLobby)
-		seats.push_back(1);
-	return seats;
-}
-
-std::string name(Game *game, int seat)
-{
-	if (game->getSavedGame() && game->getSavedGame()->isCoopSave())
-	{
-		const std::vector<std::string> &roster = game->getSavedGame()->getCoopPlayers();
-		if (seat >= 0 && static_cast<size_t>(seat) < roster.size() && !roster[seat].empty())
-			return roster[seat];
-	}
-
-	// Before a new campaign locks its player list these two are machine-relative on purpose:
-	// getHostName() is this machine's player and getCurrentClientName() the other one.
-	return seat == mySeat() ? game->getCoopMod()->getHostName() : game->getCoopMod()->getCurrentClientName();
-}
-
 std::string worthText(int seat)
 {
-	if (seat < 0 || seat >= MAX_SEATS || !g_worth[seat].known)
+	if (seat < 0 || seat >= COOP_MAX_SEATS || !g_worth[seat].known)
 		return "";
 	const Worth &worth = g_worth[seat];
 	return "Funds: " + std::to_string(worth.funds) + " Bases: " + std::to_string(worth.bases)
@@ -301,16 +282,12 @@ std::string worthText(int seat)
 
 bool ready(int seat)
 {
-	return seat >= 0 && seat < MAX_SEATS && g_ready[seat];
+	return g_ready.has(seat);
 }
 
 std::vector<int> notReady()
 {
-	std::vector<int> seats;
-	for (int seat : players())
-		if (!ready(seat))
-			seats.push_back(seat);
-	return seats;
+	return g_ready.without(CoopPlayers::connected());
 }
 
 bool nameMissing(Game *game)
@@ -320,10 +297,10 @@ bool nameMissing(Game *game)
 
 std::string notReadyNames(Game *game)
 {
-	std::string names;
+	std::vector<std::string> names;
 	for (int seat : notReady())
-		names += (names.empty() ? "" : ", ") + name(game, seat);
-	return names;
+		names.push_back(CoopPlayers::name(seat));
+	return CoopNames::list(game->getLanguage(), names);
 }
 
 bool everybodyReady(Game *game)
@@ -335,14 +312,18 @@ bool everybodyReady(Game *game)
 
 bool settingsChanged()
 {
-	return g_settingsChanged && !ready(mySeat());
+	return g_settingsChanged && !ready(CoopPlayers::mySeat());
 }
 
 void press(Game *game, bool on)
 {
-	if (!beforeStart(game) || ready(mySeat()) == on)
+	const int seat = CoopPlayers::mySeat();
+	if (seat < 0 || !beforeStart(game) || ready(seat) == on)
 		return;
-	g_ready[mySeat()] = on; // shown at once, the host's next table confirms it
+	if (on) // shown at once, the host's next table confirms it
+		g_ready.add(seat);
+	else
+		g_ready.remove(seat);
 	Log(LOG_INFO) << "[coop-lobby] " << (on ? "READY" : "not READY") << " (round " << g_round << ")";
 	if (!connectionTCP::getServerOwner())
 		sendPress(game);
@@ -350,12 +331,17 @@ void press(Game *game, bool on)
 
 void tick(Game *game)
 {
-	const CoopSession &session = connectionTCP::session;
+	static bool listening = false;
+	if (!listening)
+	{
+		listening = true;
+		CoopPlayers::listen(onPlayer);
+	}
 	const bool before = beforeStart(game);
 	if (!before)
 	{
 		// started, or over: the next lobby begins without marks
-		takeReadyBack();
+		g_ready.clear();
 		g_settingsChanged = false;
 		g_settings.clear();
 		if (!connectionTCP::getCoopStatic())
@@ -364,11 +350,11 @@ void tick(Game *game)
 			return;
 		}
 	}
-	if (g_autoReady && !ready(mySeat()) && buttonThere(game) && joinDone(game))
+	if (g_autoReady && !ready(CoopPlayers::mySeat()) && buttonThere(game) && joinDone(game))
 		press(game, true);
 	if (!connectionTCP::getServerOwner())
 	{
-		if (before && session.lobbyMode == 0 && joinDone(game)
+		if (before && connectionTCP::session.lobbyMode == 0 && joinDone(game)
 			&& game->getSavedGame() && worthJson(ownWorld(game)).toStyledString() != g_worthSent)
 		{
 			sendPress(game);
@@ -376,17 +362,6 @@ void tick(Game *game)
 		return;
 	}
 
-	if (g_clientsSeen != session.clientsAttached)
-	{
-		// another player: no mark is left from the one before, and the table goes out again
-		g_clientsSeen = session.clientsAttached;
-		g_ready[1] = false;
-		g_worth[1] = Worth();
-		g_settingsChanged = false;
-		g_sent.clear();
-	}
-	if (!session.clientInLobby)
-		g_ready[1] = false;
 	if (before)
 		lookForChangedSettings(game);
 	else if (SDL_GetTicks() - g_lastLook < RUNNING_GAME_INTERVAL_MS)
@@ -396,13 +371,13 @@ void tick(Game *game)
 	if (notReady().empty())
 		g_settingsChanged = false; // the reason for the last loss of READY is over
 
-	if (!session.clientInLobby || !joinDone(game))
+	if (CoopPlayers::connected().size() < 2 || !joinDone(game))
 		return;
-	const std::string now = table().toStyledString();
-	if (now != g_sent)
+	const Json::Value now = table();
+	if (now.toStyledString() != g_sent)
 	{
-		g_sent = now;
-		game->getCoopMod()->sendTCPPacketData(now);
+		g_sent = now.toStyledString();
+		CoopNet::sendAll(now);
 	}
 }
 
@@ -410,31 +385,36 @@ bool onMessage(Game *game, const std::string &kind, const Json::Value &message)
 {
 	if (kind == "lobby_press")
 	{
-		const int seat = connectionTCP::partnerSeat();
-		if (!connectionTCP::getServerOwner() || !beforeStart(game) || !connectionTCP::session.clientInLobby)
+		const int seat = CoopNet::sender();
+		if (!beforeStart(game) || !CoopPlayers::isConnected(seat))
 			return true;
 		lookForChangedSettings(game);
 		if (message.isMember("owns"))
 			g_worth[seat] = readWorth(message["owns"]);
 		if (message.get("round", -1).asInt() == g_round)
-			g_ready[seat] = message.get("ready", false).asBool();
+		{
+			if (message.get("ready", false).asBool())
+				g_ready.add(seat);
+			else
+				g_ready.remove(seat);
+		}
 		else
-			Log(LOG_INFO) << "[coop-lobby] READY of " << name(game, seat) << " was for settings that have changed since";
+			Log(LOG_INFO) << "[coop-lobby] READY of seat " << seat << " was for settings that have changed since";
 		g_sent.clear(); // answered in any case: the player's own window showed the press at once
 		return true;
 	}
 	if (kind == "lobby_table")
 	{
-		if (connectionTCP::getServerOwner())
-			return true;
-		for (int seat = 0; seat < MAX_SEATS; ++seat)
+		for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
 			g_worth[seat] = readWorth(message["owns"].get(seat, Json::Value()));
 		if (!beforeStart(game))
 			return true;
 		g_round = message.get("round", 0).asInt();
 		g_settingsChanged = message.get("changed", false).asBool();
-		for (int seat = 0; seat < MAX_SEATS; ++seat)
-			g_ready[seat] = message["ready"].get(seat, false).asBool();
+		g_ready.clear();
+		for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+			if (message["ready"].get(seat, false).asBool())
+				g_ready.add(seat);
 		return true;
 	}
 	return false;
@@ -442,12 +422,11 @@ bool onMessage(Game *game, const std::string &kind, const Json::Value &message)
 
 void reset()
 {
-	takeReadyBack();
+	g_ready.clear();
 	g_round = 0;
 	g_settingsChanged = false;
 	g_settings.clear();
 	g_sent.clear();
-	g_clientsSeen = 0;
 	g_worthSent.clear();
 	for (Worth &worth : g_worth)
 		worth = Worth();
@@ -461,7 +440,7 @@ void testAutoReady(bool on)
 bool testAutoReadyPending(Game *game)
 {
 	return g_autoReady && beforeStart(game) && joinDone(game)
-		&& connectionTCP::session.clientInLobby && !everybodyReady(game);
+		&& CoopPlayers::connected().size() > 1 && !everybodyReady(game);
 }
 
 }
