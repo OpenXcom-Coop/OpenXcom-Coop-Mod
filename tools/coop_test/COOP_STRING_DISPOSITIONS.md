@@ -186,6 +186,8 @@ allowed as long as its row says so.
 | STR_COOP_EQUIP_OWNER | WIRED | - | The pre-battle equip screen's owner line over a partner's soldier (`coopEquipApplyViewLook()`), the same "Owner: <name>" line the released game shows in `InventoryState`. |
 | STR_COOP_MISSION_BELONGS_TO_PLAYER | WIRED | - | Separate campaign: the refusal shown when a player sends a craft to the partner's mission (`MissionDetectedState`, `MultipleTargetsState`, `UfoDetectedState`). |
 | STR_COOP_MISSION_OWNER | WIRED | - | Separate campaign: the "Owner: <name>" line on the UFO, mission and alien base detection windows (`UfoDetectedState`, `MissionDetectedState`, `AlienBaseState`). |
+| STR_COOP_FINAL_MISSION | WIRED | - | The title of the vote window that asks every player before the final mission (`connectionTCP::openVoteMenu`). |
+| STR_COOP_VOTE_EVERYBODY | WIRED | - | The rule line of the vote window for ABORT and the final mission (`VoteMenu`). |
 | STR_COOP_SHARED | WIRED | - | Separate campaign: the owner name shown by STR_COOP_MISSION_OWNER for a target both players share. |
 | STR_COOP_NOT_YOUR_SOLDIER | WIRED | - | Separate campaign command refusal (`SharedEcon` soldier commands): the soldier belongs to the partner. Distinct from the battle deny STR_COOP_DENY_NOT_YOUR_UNIT, which answers a battle order. |
 | STR_COOP_NOT_YOUR_CRAFT | WIRED | - | Separate campaign: the notice a visitor gets for a click that would change the partner's craft (`SeparateEcon::refuseForeignCraftChange`; craft screen, pilots, item arrows, craft templates). |

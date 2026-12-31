@@ -114,6 +114,15 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 			}
 			return;
 		}
+		// The final mission needs the YES of every player on this side: the others are asked first.
+		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
+			&& _game->getCoopMod()->finalMissionNeedsVote(connectionTCP::localSeat()))
+		{
+			const std::string craft = SeparateEcon::craftMessage("final_mission", _game, _craft).toStyledString();
+			_game->popState();
+			_game->getCoopMod()->askFinalMission(connectionTCP::localSeat(), craft);
+			return;
+		}
 		// Cydonia rides the SAME battle-start handshake as the skirmish and
 		// mission-confirm entry points (NewBattleState::btnOkClick,
 		// ConfirmLandingState::btnYesClick) - vanilla generates the battle exactly
@@ -126,23 +135,34 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 		// admission arbiter expect. The handshake covers both campaign types
 		// under gamemode 0/1, so no changeHost hand-off or CoopState(88) wait
 		// dialog runs here.
-		for (auto* soldier : *_craft->getBase()->getSoldiers())
-		{
-			if (soldier->getCraft() != _craft)
-				continue;
-			int owner = soldier->getOwnerPlayerId();
-			soldier->setCoop((owner == 0 || owner == 999) ? 0 : 1);
-			soldier->setCoopBase(-1);
-		}
-		for (auto* vehicle : *_craft->getVehicles())
-		{
-			vehicle->setCoop(0);
-			vehicle->setCoopBase(-1);
-		}
+		stampSeats();
 	}
 
 	_game->popState();
 	_game->popState();
+	startCoopMission();
+}
+
+void ConfirmCydoniaState::stampSeats()
+{
+	for (auto* soldier : *_craft->getBase()->getSoldiers())
+	{
+		if (soldier->getCraft() != _craft)
+			continue;
+		int owner = soldier->getOwnerPlayerId();
+		soldier->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+		soldier->setCoopBase(-1);
+	}
+	for (auto* vehicle : *_craft->getVehicles())
+	{
+		vehicle->setCoop(0);
+		vehicle->setCoopBase(-1);
+	}
+}
+
+void ConfirmCydoniaState::startAgreedMission()
+{
+	stampSeats();
 	startCoopMission();
 }
 

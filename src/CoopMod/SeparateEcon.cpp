@@ -2,6 +2,7 @@
 
 #include "connectionTCP.h"
 #include "SharedEcon.h"
+#include "CoopNet.h"
 #include "CoopSide.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -45,6 +46,9 @@
 
 namespace OpenXcom
 {
+// coop: closes the geoscape windows that hold an object (connectionTCP.cpp)
+bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed);
+
 namespace SeparateEcon
 {
 namespace
@@ -763,7 +767,12 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner())
 		{
 			Craft* craft = resolveCraft(game, obj);
-			if (game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
+			const int seat = CoopNet::sender();
+			if (craft && seat >= 0 && !game->getSavedGame()->getSavedBattle() && game->getCoopMod()->finalMissionNeedsVote(seat))
+			{
+				game->getCoopMod()->askFinalMission(seat, craftMessage("final_mission", game, craft).toStyledString());
+			}
+			else if (game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
 			{
 				// coop: the host plays the aliens: the X-COM player's final mission starts while the alien player's
 				// globe is on top (its own screens stop the world)
@@ -1715,6 +1724,30 @@ void requestCydonia(Game* game, Craft* craft)
 	Json::Value msg = craftMessage("separate_cydonia_request", game, craft);
 	if (game->getCoopMod()->getServerOwner()) onMessage(game, "separate_cydonia_request", msg);
 	else game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+}
+
+void startFinalMission(Game* game, const std::string& craftText)
+{
+	Json::Value ref;
+	Json::Reader reader;
+	Craft* craft = reader.parse(craftText, ref) ? resolveCraft(game, ref) : nullptr;
+	if (!craft || game->getSavedGame()->getSavedBattle())
+	{
+		Log(LOG_INFO) << "[coop] the final mission does not start: " << (craft ? "a battle runs" : "its craft is gone");
+		return;
+	}
+	if (game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		if (GeoscapeState* gs = geo(game))
+			gs->queueXcomBattleRequest(craft, true, true, false);
+		return;
+	}
+	// The windows on this craft close: the player who asked still has the destination window open.
+	coopCloseMirrorHolders(game, { craft });
+	ConfirmCydoniaState* confirm = new ConfirmCydoniaState(craft);
+	game->pushState(confirm);
+	game->popState();
+	confirm->startAgreedMission();
 }
 
 void refuseXcomBattle(Game* game, const std::string& message)

@@ -1711,17 +1711,22 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		resp["passed"] = vote.passed;
 		resp["id"] = Json::UInt64(vote.id);
 		resp["action"] = vote.action;
-		resp["totalPlayers"] = vote.totalPlayers;
-		resp["requiredYes"] = vote.requiredYesVotes;
+		resp["totalPlayers"] = vote.totalPlayers();
+		resp["requiredYes"] = vote.requiredYesVotes();
 		resp["starterSeat"] = vote.starterSeat;
 		resp["localSeat"] = connectionTCP::localSeat();
 		resp["remainingMs"] = Json::UInt(vote.remainingMilliseconds());
 		resp["noDeadline"] = vote.noDeadline;
 		resp["defaultTimeoutMs"] = Json::UInt(VoteSession::DEFAULT_TIMEOUT_MS);
 		resp["votes"] = Json::arrayValue;
-		for (int value : vote.votes)
+		for (int value : vote.votesBySeat())
 		{
 			resp["votes"].append(value);
+		}
+		resp["voters"] = Json::arrayValue;
+		for (int seat : vote.voters())
+		{
+			resp["voters"].append(seat);
 		}
 		resp["playerNames"] = Json::arrayValue;
 		for (const std::string& name : vote.playerNames)
@@ -1738,6 +1743,7 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			{
 				resp["menuPlayerNames"].append(name);
 			}
+			resp["menuRule"] = menu->getRuleText();
 			resp["menuRows"] = menu->getPlayerRowsText();
 			resp["menuStatus"] = menu->getStatusText();
 			resp["menuFinished"] = menu->isFinished();
@@ -1832,8 +1838,13 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			}
 		}
 
+		std::vector<int> seats;
+		for (int seat = 0; seat < players; ++seat)
+			seats.push_back(seat);
+		names.resize((std::size_t)players);
+
 		VoteSession probe;
-		probe.start(1, req.get("action", "probe").asString(), "PROBE", "Probe?", players, names, starter);
+		probe.start(1, req.get("action", "probe").asString(), "PROBE", "Probe?", seats, names, starter);
 		resp["defaultTimeoutMs"] = Json::UInt(VoteSession::DEFAULT_TIMEOUT_MS);
 		resp["remainingMs"] = Json::UInt(probe.remainingMilliseconds());
 		resp["timedOutAtDeadline"] = probe.timedOut(probe.deadlineTicks);
@@ -1852,11 +1863,11 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		const VoteDecision decision = probe.decision();
 		resp["decision"] = decision == VoteDecision::Passed ? "passed"
 			: (decision == VoteDecision::Failed ? "failed" : "pending");
-		resp["requiredYes"] = probe.requiredYesVotes;
+		resp["requiredYes"] = probe.requiredYesVotes();
 		resp["yesVotes"] = probe.yesVotes();
 		resp["noVotes"] = probe.noVotes();
 		resp["votes"] = Json::arrayValue;
-		for (int value : probe.votes)
+		for (int value : probe.votesBySeat())
 		{
 			resp["votes"].append(value);
 		}

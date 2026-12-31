@@ -316,6 +316,9 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);
 void requestCydonia(Game* game, Craft* craft);
+/// Host: everybody has said YES to the final mission of @a craft, a craftMessage() as text. Nothing happens when that craft
+/// is gone or a battle runs.
+void startFinalMission(Game* game, const std::string& craft);
 /// The host plays the aliens on one world and the X-COM player's battle request (a landing or the final mission)
 /// started no battle: tells that player's machine; @a message is the reason it shows (empty: none).
 void refuseXcomBattle(Game* game, const std::string& message);

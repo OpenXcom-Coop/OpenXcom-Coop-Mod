@@ -49,6 +49,7 @@
 #include "LobbyMenu.h"
 
 #include "CoopState.h"
+#include "CoopVoteRule.h"
 #include "Profile.h"
 #include "ChatMenu.h"
 
@@ -374,16 +375,16 @@ enum class VoteDecision
 /**
  * Host-authoritative state for one multiplayer vote.
  *
- * Votes are indexed by the co-op seat id. A strict majority is required:
+ * The ballot holds the seats that are asked and one answer for each of them. A strict majority is required:
  * 2/3 players, 3/4 players, 3/5 players, and so on.
- * the abort action (isAbortAction) is the exception - unanimous, no deadline, no countdown.
+ * ABORT and the final mission are the exception (needsEverybody): all have to say YES, no deadline, no countdown.
  */
 class VoteSession
 {
 public:
-	static constexpr int NOT_VOTED = -1;
-	static constexpr int VOTED_NO = 0;
-	static constexpr int VOTED_YES = 1;
+	static constexpr int NOT_VOTED = CoopVoteRule::NO_ANSWER;
+	static constexpr int VOTED_NO = CoopVoteRule::ANSWER_NO;
+	static constexpr int VOTED_YES = CoopVoteRule::ANSWER_YES;
 
 	bool active = false;
 	bool finished = false;
@@ -392,11 +393,10 @@ public:
 	std::string action;
 	std::string title;
 	std::string question;
-	int totalPlayers = 0;
-	int requiredYesVotes = 0;
-	int starterSeat = -1;
-	std::vector<int> votes;
-	// Host-snapshotted names in seat order. The menu renders this copy instead
+	CoopVoteRule::Ballot ballot;
+	CoopVoteRule::Rule rule = CoopVoteRule::Rule::Majority;
+	int starterSeat = -1; // may be a player who is not asked
+	// Host-snapshotted names, one per seat. The menu renders this copy instead
 	// of asking each machine to reconstruct the roster independently.
 	std::vector<std::string> playerNames;
 	// The host owns the real deadline. Clients receive the remaining duration
@@ -404,8 +404,11 @@ public:
 	static constexpr std::uint32_t DEFAULT_TIMEOUT_MS = 30000;
 	static constexpr std::uint32_t NO_DEADLINE_MS = 0xFFFFFFFFu; // VoteMenu's "no countdown" value
 	static bool isAbortAction(const std::string &a) { return a == "abandon_mission"; }
+	static bool isFinalMission(const std::string &a) { return a == "final_mission"; }
+	/// Every player who is asked has to say YES, and the question waits for all of them.
+	static bool needsEverybody(const std::string &a) { return isAbortAction(a) || isFinalMission(a); }
 	std::uint32_t deadlineTicks = 0;
-	bool noDeadline = false; // an abort vote has no deadline and no countdown (set by start())
+	bool noDeadline = false; // set by start(): a vote that needs everybody has no deadline and no countdown
 
 	void clear()
 	{
@@ -416,10 +419,9 @@ public:
 		action.clear();
 		title.clear();
 		question.clear();
-		totalPlayers = 0;
-		requiredYesVotes = 0;
+		ballot = CoopVoteRule::Ballot();
+		rule = CoopVoteRule::Rule::Majority;
 		starterSeat = -1;
-		votes.clear();
 		playerNames.clear();
 		deadlineTicks = 0;
 		noDeadline = false;
@@ -430,7 +432,7 @@ public:
 		const std::string &voteAction,
 		const std::string &voteTitle,
 		const std::string &voteQuestion,
-		int playerCount,
+		const std::vector<int> &voterSeats,
 		const std::vector<std::string> &seatNames,
 		int starter,
 		std::uint32_t timeoutMs = DEFAULT_TIMEOUT_MS)
@@ -442,59 +444,60 @@ public:
 		action = voteAction;
 		title = voteTitle;
 		question = voteQuestion;
-		totalPlayers = std::max(1, playerCount);
-		requiredYesVotes = (totalPlayers / 2) + 1;
-		noDeadline = isAbortAction(voteAction); // the abort vote is unanimous, with no deadline
-		if (noDeadline)
-			requiredYesVotes = totalPlayers;
+		ballot = CoopVoteRule::Ballot(voterSeats);
+		noDeadline = needsEverybody(voteAction);
+		rule = noDeadline ? CoopVoteRule::Rule::AllYes : CoopVoteRule::Rule::Majority;
 		starterSeat = starter;
-		votes.assign(static_cast<std::size_t>(totalPlayers), NOT_VOTED);
-		playerNames.assign(static_cast<std::size_t>(totalPlayers), std::string());
-		const std::size_t nameCount = std::min(playerNames.size(), seatNames.size());
-		for (std::size_t i = 0; i < nameCount; ++i)
-		{
-			playerNames[i] = seatNames[i];
-		}
+		playerNames = seatNames;
 		deadlineTicks = noDeadline ? 0 : SDL_GetTicks() + std::max<std::uint32_t>(1, timeoutMs);
 
 		// Starting a vote is itself a YES vote. This lets any player request
-		// the action without having to confirm it twice.
+		// the action without having to confirm it twice. A starter who is not asked has no vote.
 		castVote(starterSeat, true);
 	}
 
+	/// False when @a seat is not asked or has voted already.
 	bool castVote(int seat, bool yes)
 	{
-		if (!active || finished || seat < 0 || seat >= totalPlayers)
+		return active && !finished && ballot.cast(seat, yes);
+	}
+
+	int totalPlayers() const { return static_cast<int>(ballot.voters.size()); }
+	int requiredYesVotes() const { return ballot.needed(rule); }
+	int yesVotes() const { return ballot.count(VOTED_YES); }
+	int noVotes() const { return ballot.count(VOTED_NO); }
+
+	/// The seats that are asked.
+	std::vector<int> voters() const
+	{
+		std::vector<int> seats;
+		for (const CoopVoteRule::Voter &voter : ballot.voters)
+			seats.push_back(voter.seat);
+		return seats;
+	}
+
+	/// One entry per seat, up to the last one that is asked. NOT_VOTED also for a seat that is not asked.
+	std::vector<int> votesBySeat() const
+	{
+		std::vector<int> votes;
+		for (const CoopVoteRule::Voter &voter : ballot.voters)
 		{
-			return false;
+			if (static_cast<int>(votes.size()) <= voter.seat)
+				votes.resize(static_cast<std::size_t>(voter.seat) + 1, NOT_VOTED);
+			votes[static_cast<std::size_t>(voter.seat)] = voter.answer;
 		}
-		if (votes[static_cast<std::size_t>(seat)] != NOT_VOTED)
+		return votes;
+	}
+
+	/// A client takes the answers the host sent.
+	void setVotesBySeat(const std::vector<int> &votes)
+	{
+		for (CoopVoteRule::Voter &voter : ballot.voters)
 		{
-			return false;
+			const bool sent = voter.seat < static_cast<int>(votes.size());
+			const int vote = sent ? votes[static_cast<std::size_t>(voter.seat)] : NOT_VOTED;
+			voter.answer = vote == VOTED_YES || vote == VOTED_NO ? vote : NOT_VOTED;
 		}
-
-		votes[static_cast<std::size_t>(seat)] = yes ? VOTED_YES : VOTED_NO;
-		return true;
-	}
-
-	int yesVotes() const
-	{
-		return static_cast<int>(std::count(votes.begin(), votes.end(), VOTED_YES));
-	}
-
-	int noVotes() const
-	{
-		return static_cast<int>(std::count(votes.begin(), votes.end(), VOTED_NO));
-	}
-
-	int votesCast() const
-	{
-		return yesVotes() + noVotes();
-	}
-
-	int remainingVotes() const
-	{
-		return std::max(0, totalPlayers - votesCast());
 	}
 
 	std::uint32_t remainingMilliseconds(std::uint32_t nowTicks = SDL_GetTicks()) const
@@ -519,7 +522,7 @@ public:
 	{
 		if (noDeadline)
 		{
-			return; // the abort vote keeps no deadline
+			return;
 		}
 		deadlineTicks = SDL_GetTicks() + std::max<std::uint32_t>(1, remainingMs);
 	}
@@ -532,19 +535,9 @@ public:
 				(finished ? VoteDecision::Failed : VoteDecision::Pending);
 		}
 
-		if (yesVotes() >= requiredYesVotes)
-		{
-			return VoteDecision::Passed;
-		}
-
-		// Fail early when even every remaining player voting YES could no
-		// longer reach the required strict majority.
-		if (yesVotes() + remainingVotes() < requiredYesVotes)
-		{
-			return VoteDecision::Failed;
-		}
-
-		return VoteDecision::Pending;
+		const CoopVoteRule::Result result = ballot.result(rule);
+		return result == CoopVoteRule::Result::Yes ? VoteDecision::Passed
+			: result == CoopVoteRule::Result::No ? VoteDecision::Failed : VoteDecision::Pending;
 	}
 
 	void finish(bool votePassed)
@@ -620,8 +613,12 @@ class connectionTCP
 	VoteMenu* findVoteMenu(std::uint64_t voteId) const;
 	void openVoteMenu();
 	void updateVoteMenu();
+	std::string _finalMissionCraft; // HOST: the craft of the open question about the final mission
+	std::uint64_t _voteToClose = 0; // a vote that is over and whose window this machine closes by itself
+	void sendToVoters(const Json::Value& message);
+	void closeOldVoteMenu(); // updateCoopTask() too: a window under another one waits
 	bool beginVoteAsHost(const std::string& action, const std::string& title,
-		const std::string& question, int starterSeat, bool abortOpen = false);
+		const std::string& question, int starterSeat, const std::vector<int>& voters = std::vector<int>());
 	std::uint32_t voteStarterCooldownRemainingMs(int seat,
 		std::uint32_t nowTicks = SDL_GetTicks()) const;
 	void beginVoteStarterCooldown(int seat);
@@ -631,7 +628,7 @@ class connectionTCP
 	void broadcastVoteStart();
 	void broadcastVoteUpdate();
 	void evaluateVote();
-	void finishVote(bool passed);
+	void finishVote(bool passed, bool closeMenu = false); // closeMenu: the windows close by themselves
 	void executeVoteAction(const std::string& action);
 	void abortVotePump(bool quiescent); // updateCoopTask() only
 	void tryStartFactionFinaleVote();
@@ -643,7 +640,7 @@ class connectionTCP
 	/// Clear the per-session readiness so both players re-announce it.
 	void resetFactionFinaleReadiness();
 	void readVoteSnapshot(const Json::Value& obj);
-	std::vector<std::string> buildVotePlayerNames(int totalPlayers) const;
+	std::vector<std::string> buildVotePlayerNames(const std::vector<int>& voters) const;
 
   public:
 	// coop
@@ -738,6 +735,10 @@ class connectionTCP
 	void prepareLocalEndingFactionDisplayName();
 	// Casts the local seat's vote. Duplicate votes are rejected.
 	bool castVote(std::uint64_t voteId, bool yes);
+	/// HOST: the player at @a seat wants to start the final mission. True when somebody else has to agree first.
+	bool finalMissionNeedsVote(int seat) const;
+	/// HOST: that player has said YES to the final mission of @a craft (SeparateEcon::craftMessage), the others are asked.
+	void askFinalMission(int seat, const std::string& craft);
 	bool hasVoteInProgress() const { return _activeVote.active || _voteRequestPending; }
 	// Host-only Custom Battle transition. Once locked, the selected craft cannot
 	// be changed and clients may open their local EQUIP CRAFT screen.
