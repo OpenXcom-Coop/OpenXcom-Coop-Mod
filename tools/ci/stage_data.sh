@@ -13,7 +13,7 @@ d=bin/x64/Release
 [ -d "$ufo/GEODATA" ] || { echo "no UFO data in $ufo" >&2; exit 1; }
 [ -f "$exe" ] || { echo "no built game at $exe" >&2; exit 1; }
 mkdir -p "$d/UFO/multiplayer"
-cp -r bin/standard bin/common "$d/"
+cp -rp bin/standard bin/common "$d/"   # with their dates, run_local_suite.ps1 compares them
 for f in "$ufo"/*; do
   case "${f##*/}" in multiplayer) ;; *) ln -sfn "$f" "$d/UFO/${f##*/}" ;; esac
 done

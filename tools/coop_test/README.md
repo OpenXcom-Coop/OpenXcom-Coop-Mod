@@ -66,6 +66,14 @@ resolves data (`UFO`/`TFTD`/`standard`/`common`) from the exe's own directory.
 No local config is read and no save is needed: the tests bootstrap a brand-new
 campaign each run.
 
+## Tests with three or four games
+
+A file that starts more than two games says so in a line `GAMES = 3` or
+`GAMES = 4` at the start of a line. The runners read it: CI gives such a test a
+whole machine, `run_parallel.py` and `tools/ci/run_local_suite.ps1` run these
+tests last, on half as many lanes. While `tools/ci/many_games.json` says
+`"enabled": false` they are left out, except when they are named.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
