@@ -40,6 +40,8 @@
 #include "CoopState.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
+#include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
@@ -1197,11 +1199,13 @@ std::string CoopState::waitingTitle() const
 	{
 		return coopWaitsForMapFile();
 	}
-	if (connectionTCP::session.clientInLobby)
+	const std::vector<int> missing = CoopPlayers::missing();
+	if (connectionTCP::session.clientInLobby && missing.empty())
 	{
 		return "Waiting for players to load...";
 	}
-	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	const std::string peer = missing.empty() ? _game->getCoopMod()->getCurrentClientName()
+		: CoopNames::ofSeats(_game->getLanguage(), missing);
 	const HostRoomTrouble noRoom = hostRoomTrouble();
 	if (!noRoom.textId.empty())
 	{
@@ -1214,7 +1218,7 @@ std::string CoopState::waitingTitle() const
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
 	// (test_lobby_dialogs.py, test_resume_game_in_battle.py) only check for
 	// that substring, never an exact match.
-	if (coopBattleAuthority().peerLeftByChoice)
+	if (coopBattleAuthority().peerLeftByChoice && missing.size() < 2)
 	{
 		return peer.empty()
 			? "The other player has left the battle.\nWaiting for them to reconnect..."

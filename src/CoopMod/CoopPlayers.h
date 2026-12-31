@@ -77,11 +77,13 @@ struct CoopPlayerEvent
 		Loaded,        // has its world or battle
 		RepairStarted, // the host sends this player a fresh copy
 		RepairEnded,   // ok says whether the copy is right now
+		Moved,         // has another seat than before: `from`. Only in a lobby, when a player with a lower seat has left
 		SessionEnded   // the host left, or this machine left (seat = -1)
 	};
 	Kind kind = SessionEnded;
 	int seat = -1;
 	bool ok = true;
+	int from = -1;
 };
 
 /**
@@ -176,11 +178,14 @@ void setState(const std::vector<int>& seats, CoopPlayerState state);
 /// The host sends @a seat a fresh copy. The player loads until endRepair(); @a ok = the copy is right now.
 void beginRepair(int seat);
 void endRepair(int seat, bool ok);
-/// The connection of @a seat has ended. Before the start the place becomes free, afterwards the player is Gone.
+/// The connection of @a seat has ended. Before the start the players behind it move up, so that the seats never have a gap; afterwards the
+/// player is Gone and keeps the place.
 void left(int seat, bool byChoice);
 /// The session ends on this machine.
 void end();
 
+/// Tells the clients everything again, for the times their messages take. The host calls it now and then.
+void refresh();
 /// A player's own "time" message.
 void heardTime(int seat, const Json::Value& message);
 /// A player opened a screen of the globe's toolbar.

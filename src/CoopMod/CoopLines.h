@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include <vector>
 #include <json/json.h>
 
 namespace OpenXcom
@@ -33,6 +34,7 @@ struct CoopReceived
 	unsigned line = 0; // the connection
 	int seat = -1;     // its player. -1 = the host has not let that player in yet
 	bool leave = false; // that player says goodbye
+	bool ended = false; // no message: the connection has ended, and nothing more comes from that player
 };
 
 /**
@@ -57,6 +59,15 @@ enum End { END_LOST = -2, END_DROPPED = -3 };
 unsigned open(bool toHost, bool proven = false);
 /// The connection has ended, and nothing more is sent over it. Returns the seat of its player, -1 when nobody had one.
 int close(unsigned line);
+/// What the end of a connection means for a host.
+enum class Ended
+{
+	Stranger,  ///< nobody had a seat on it
+	OneOfMore, ///< other players stay. The game thread reads it behind that player's last message
+	Last       ///< it was the only player
+};
+/// The same as close(), for a host.
+Ended end(unsigned line);
 /// Takes the oldest message that waits to be sent. False when there is none.
 bool next(unsigned line, std::string& message);
 /// A message has arrived that is not for the network thread itself. False when it was not taken.
@@ -86,8 +97,10 @@ void drop(unsigned line);
 unsigned ofSeat(int seat);
 /// The next message for the game.
 bool nextReceived(CoopReceived& received);
-/// Whether the goodbye of a player waits for the game thread.
-bool leaveWaits();
+/// The players whose goodbye waits for the game thread.
+std::vector<int> leavesWaiting();
+/// A player moves to another seat, which nobody has.
+void moveSeat(int from, int to);
 /// Throws away what waits, in both directions. The connections stay, and so do the greetings of new players.
 void clearQueues();
 

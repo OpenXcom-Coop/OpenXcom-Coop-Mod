@@ -83,12 +83,13 @@ std::vector<std::function<void(const CoopPlayerEvent&)>>& listeners()
 	return list;
 }
 
-void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true)
+void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true, int from = -1)
 {
 	CoopPlayerEvent event;
 	event.kind = kind;
 	event.seat = seat;
 	event.ok = ok;
+	event.from = from;
 	// by number: a listener may register another one
 	for (size_t i = 0; i < listeners().size(); ++i)
 		listeners()[i](event);
@@ -198,6 +199,26 @@ void commit(const Table& next)
 		if (was.repairing && !now.repairing)
 			tell(CoopPlayerEvent::RepairEnded, seat, now.playing());
 	}
+}
+
+/// A player has left the lobby at @a seat, and @a next has the others one place further up. The same on every machine.
+void commitMoved(const Table& next, int seat)
+{
+	Table before;
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		before = g_table;
+		g_table = next;
+	}
+	for (int to = seat; to + 1 < COOP_MAX_SEATS; ++to)
+		g_clocks[to] = g_clocks[to + 1];
+	g_clocks[COOP_MAX_SEATS - 1] = CoopClock();
+	Log(LOG_INFO) << "[coop-players] seat " << seat << " has left the lobby, " << CoopPlayers::count() << " players, this machine has seat "
+		<< next.mySeat;
+	tell(CoopPlayerEvent::Left, seat);
+	for (int from = seat + 1; from < COOP_MAX_SEATS; ++from)
+		if (before.rows[from].state != CoopPlayerState::Free)
+			tell(CoopPlayerEvent::Moved, from - 1, true, from);
 }
 
 /// The place that @a name gets in @a table, -1 = none.
@@ -527,9 +548,40 @@ void left(int seat, bool byChoice)
 	}
 	else
 	{
-		next.rows[seat] = CoopPlayer();
+		for (int to = seat; to + 1 < COOP_MAX_SEATS; ++to)
+		{
+			next.rows[to] = next.rows[to + 1];
+			CoopLines::moveSeat(to + 1, to);
+		}
+		next.rows[COOP_MAX_SEATS - 1] = CoopPlayer();
+		Json::Value message;
+		message["state"] = "players";
+		message["players"] = rowsToJson(next);
+		message["left"] = seat;
+		for (int to = 1; to < COOP_MAX_SEATS; ++to)
+		{
+			if (!next.rows[to].connected())
+				continue;
+			message["seat"] = to;
+			CoopNet::sendTo(to, message);
+		}
+		commitMoved(next, seat);
+		return;
 	}
 	commit(next);
+}
+
+void refresh()
+{
+	const Table table = tableCopy();
+	if (!table.host)
+		return;
+	Json::Value message;
+	message["state"] = "players";
+	message["players"] = rowsToJson(table);
+	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
+		if (table.rows[seat].connected() && table.rows[seat].state != CoopPlayerState::Joining)
+			CoopNet::sendTo(seat, message);
 }
 
 void end()
@@ -568,7 +620,13 @@ void adopt(const Json::Value& message)
 	if (next.host || next.mySeat < 0)
 		return;
 	rowsFromJson(message["players"], next);
-	commit(next);
+	if (message.isMember("left"))
+	{
+		next.mySeat = message.get("seat", next.mySeat).asInt();
+		commitMoved(next, message["left"].asInt());
+	}
+	else
+		commit(next);
 }
 
 void writeAnswer(Json::Value& answer, int seat)
