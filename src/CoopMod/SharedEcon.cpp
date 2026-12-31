@@ -7007,12 +7007,12 @@ void SelectionBinder::layout(State* screen, TextList* list, Surface* buttons, co
 	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
 	{
 		Uint8 shades[CoopPlayerColours::SHADES];
-		if (!screen->getPlayerShades(seat, shades)) continue;
+		CoopPlayerColours::outlinedShades(mod, screen->getPalette(), seat, shades);
 		_names[seat] = new CoopPlayerText(_label->getWidth(), _label->getHeight(), _label->getX(), _label->getY());
 		screen->add(_names[seat], "text", cat);
 		_names[seat]->setPlayerShades(shades);
 		_names[seat]->setVisible(false);
-		_signs[seat] = new CoopPlayerText(f->getCharSize('+').w, f->getHeight());
+		_signs[seat] = new CoopPlayerText(f->getCharSize('+').w + 1, f->getHeight());
 		_signs[seat]->setPalette(screen->getPalette());
 		_signs[seat]->initText(mod->getFont("FONT_BIG"), mod->getFont("FONT_SMALL"), _game->getLanguage());
 		_signs[seat]->setText("+");

@@ -1041,7 +1041,7 @@ void TextList::drawMarks(size_t row, int y)
 	{
 		return;
 	}
-	const int GAP = 2;
+	const int GAP = 3;
 	const Text *cell = _texts[row].front();
 	const int line = cell->getNumLines() - 1;
 	int width = 0;
