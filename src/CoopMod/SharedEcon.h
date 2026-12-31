@@ -730,7 +730,9 @@ void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& ord
 /// @a playerName's machine shows, in its own language (a replica of another player ignores it).
 void hostPlayerNotice(Game* game, const std::string& playerName, const Json::Value& text);
 
-void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade);
+/// Host: asks the other machines whether @a craft lands. @a number names this question, @a answered are the seats that
+/// have said NO to it already.
+void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number, const std::vector<int>& answered);
 /// Playtest (Bug: waypoint arrival never reached clients): host broadcasts that a craft
 /// reached its patrol waypoint so every replica pops the "reached destination" alert and
 /// clears the now-stale destination + orphan waypoint marker (its frozen sim never would).
@@ -819,11 +821,11 @@ int pendingEventWindows();
 /// drops every queued event window; called from the session teardown (CoopSession::resetSession), so
 /// a window queued in one session can never show in a later game.
 void clearEventWindows();
-/// Playtest: host broadcasts that a craft's landing decision is resolved, so every
-/// other seat's broker ConfirmLandingState closes itself.
+/// Host broadcasts that a craft's landing decision is resolved, so the brokered
+/// ConfirmLandingState of every player who has not answered closes itself.
 void broadcastLandClose(Game* game, Craft* craft);
 
-/// REPLICA: the commanding seat answered its brokered landing dialog. Reports the
+/// This player answered the brokered landing dialog. Reports the
 /// decision to the host (shared_cmd{land_reply}); the host owns the consequence.
 /// @a yes = land; otherwise @a patrol picks "patrol here" over "return to base".
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
