@@ -155,6 +155,9 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
   CoopMod/CraftSeats.cpp
+  CoopMod/CoopPlayers.cpp
+  CoopMod/CoopNet.cpp
+  CoopMod/CoopMessages.cpp
   CoopMod/CoopAlienView.cpp
   CoopMod/SeparateResearchModeWarningState.cpp
   CoopMod/CoopReport.cpp
