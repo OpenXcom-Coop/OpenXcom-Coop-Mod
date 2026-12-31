@@ -81,10 +81,11 @@ enum CoopDialogCode {
 	COOP_DLG_NO_ADDRESS = 566,
 	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
 	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
-	// OK in the battle settings while a player in the lobby has not pressed READY
-	COOP_DLG_NOT_READY = 568,
+	COOP_DLG_MAP_FILE_MISSING = 568, // a player's game cannot load the battle; value 1: its button leaves the game
 	// HOST or JOIN without a player name
 	COOP_DLG_NO_PLAYER_NAME = 569,
+	// OK in the battle settings while a player in the lobby has not pressed READY
+	COOP_DLG_NOT_READY = 571,
 };
 
 /**
@@ -125,7 +126,7 @@ class CoopState : public State
 	bool _ownBattleStays = false; // 21 for a join that failed over the player's own custom battle: OK only closes the dialog
   public:
 	/// Creates the Pause state.
-	CoopState(int state, int value = 0);
+	CoopState(int state, int value = 0, const std::string& text = "");
 	/// Cleans up the Pause state.
 	~CoopState();
 	void init() override;
