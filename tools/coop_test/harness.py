@@ -483,12 +483,12 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
-# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs
-# and reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
+# The silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs and
+# reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
 SILENT, CLIENT_SEAT = None, 1
 if os.environ.get("OXC_SILENT_PLAYERS"):
     import silent
-    SILENT, CLIENT_SEAT = silent.SilentPlayers(), 3 if silent.WAY == 2 else 1
+    SILENT, CLIENT_SEAT = silent.SilentPlayers(), silent.CLIENT_SEAT
 
 
 def machines(host, client):

@@ -95,6 +95,8 @@ command and answer, so a test always finds its client at seat 1. Only what a
 test reads from a save, a log or a report has the real number, that is
 `harness.CLIENT_SEAT`. A file that cannot run this way says why in a line
 `SILENT_SKIP = "reason"`. The runner prints these files and their reasons.
+With `--silent-players 1` only one more player joins, so three games run instead
+of four: player 3 in the first way, player 2 in the second.
 
 ## Everybody plays
 
