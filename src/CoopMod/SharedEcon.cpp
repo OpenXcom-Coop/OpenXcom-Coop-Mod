@@ -4230,36 +4230,37 @@ void dfCmdApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 }
 
 // ---- The landing broker ---------------------------------------------
-// land_prompt payload: { craftId, craftType, initiatorSeat, shade }. Host-origin
-// (simAccept; applier replica-only + seat-gated), exactly like dogfight_start:
-// only the seat that ORDERED the craft is asked whether to land. Battle authority
-// is untouched - if the seat says yes, the HOST still generates the battle.
+// land_prompt payload: { craftId, craftType, initiatorSeat, shade, number, answered }.
+// Host-origin (simAccept; applier replica-only). SHARED asks every player, SEPARATE the
+// craft's owner. The host sends it again while an answer is missing, so it may name a
+// question this player has answered (number, answered) or still has open.
+// Battle authority is untouched - if the answers say yes, the HOST still generates the battle.
 void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host pops its own copy directly
-	// Playtest: EVERY player is alerted that a craft reached its target, not only the
-	// seat that commanded it. The host broadcasts land_prompt to all seats; each pops
-	// the broker dialog and any player may answer (first answer wins, host-arbitrated;
-	// a land_close closes the losers).
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 		&& !SeparateEcon::ownsCraft(game, craft))
 		return;
 	GeoscapeState* gs = findGeoState(game);
 	// The dialog renders the destination's name, so a replica that has not yet
-	// replicated the target (or is not on the geoscape) simply does not participate.
-	// It must NOT auto-decline any more: that would cancel the landing for everyone
-	// now that all seats are prompted. The host always has the target and its own
-	// dialog, so the decision is never stranded.
+	// replicated the target (or is not on the geoscape) cannot ask now. The host
+	// sends the question again.
 	if (!craft || !craft->getDestination() || !gs)
 	{
 		return;
 	}
-	// Separate re-sends an unanswered prompt; keep the dialog that is already open.
-	for (State* state : game->getStates())
-		if (ConfirmLandingState* open = dynamic_cast<ConfirmLandingState*>(state))
-			if (open->getCraft() == craft)
-				return;
+	const int number = payload.get("number", 0).asInt();
+	bool answered = gs->hasAnsweredLanding(number); // the answer is on its way
+	for (const Json::Value& seat : payload["answered"])
+		answered = answered || seat.asInt() == connectionTCP::localSeat();
+	if (answered)
+		return;
+	if (ConfirmLandingState* open = gs->landingWindow(craft))
+	{
+		open->setQuestion(number);
+		return;
+	}
 	// coop: the X-COM player already answered and waits in the "Waiting for" box for the host's battle
 	for (State* st : game->getStates())
 		if (CoopState* hold = dynamic_cast<CoopState*>(st))
@@ -4269,15 +4270,16 @@ void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	// checkStartingCondition or the battle generator (its broker branch submits
 	// land_reply instead), and the only thing it draws from the host's world is
 	// the day/night shade, which rides the payload.
-	game->getCoopMod()->clearLandingResolved(craft->getId()); // fresh prompt on this seat
-	gs->popup(new ConfirmLandingState(craft, nullptr, nullptr,
-		payload.get("shade", 0).asInt(), true /*sharedBroker*/));
+	ConfirmLandingState* window = new ConfirmLandingState(craft, nullptr, nullptr,
+		payload.get("shade", 0).asInt(), true /*sharedBroker*/);
+	window->setQuestion(number);
+	gs->popup(window);
 }
 
 // land_reply payload: { craftId, craftType, yes, patrol }. Client -> host; the
 // applier is HOST-ONLY (the host owns the consequence, and it is the only machine
 // that can generate the authoritative battle).
-void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+void landReplyApply(Game* game, Json::Value& payload, Base* base, int seat)
 {
 	if (!connectionTCP::getHost()) return;
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -4298,12 +4300,15 @@ void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		gs->queueXcomBattleRequest(craft, false, yes, patrol);
 		return;
 	}
-	gs->sharedLandingReply(craft, yes, patrol);
+	gs->sharedLandingReply(craft, seat, yes, patrol);
 }
-void landCloseApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+void landCloseApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
-	if (connectionTCP::getHost()) return; // the host marked itself in sharedLandingReply
-	game->getCoopMod()->markLandingResolved(payload.get("craftId", -1).asInt());
+	if (connectionTCP::getHost()) return; // the host closed its own copy in sharedLandingReply
+	Craft* craft = resolveOrderCraft(game, payload, base);
+	GeoscapeState* gs = findGeoState(game);
+	if (craft && gs)
+		gs->closeLandingWindows(craft);
 }
 
 // patrol_prompt: a craft reached a plain patrol waypoint on the host. Replica-only: the
@@ -8513,7 +8518,7 @@ std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::strin
 	return out;
 }
 
-void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
+void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number, const std::vector<int>& answered)
 {
 	if (!sharedHost(game) || !craft) return;
 	Json::Value p;
@@ -8521,8 +8526,11 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
 	p["craftType"] = craft->getRules()->getType();
 	p["initiatorSeat"] = seat;
 	p["shade"] = shade;
-	Log(LOG_INFO) << "[SHARED] landing prompt brokered to seat " << seat
-		<< " for " << craftKey(craft);
+	p["number"] = number;
+	p["answered"] = Json::Value(Json::arrayValue);
+	for (int player : answered)
+		p["answered"].append(player);
+	Log(LOG_INFO) << "[SHARED] landing prompt " << number << " for " << craftKey(craft);
 	submitLocalCmd(game, "land_prompt", craftBaseIndex(game, craft), p);
 }
 
@@ -9213,9 +9221,8 @@ void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol)
 	submitLocalCmd(game, "land_reply", craftBaseIndex(game, craft), p);
 }
 
-// land_close payload: { craftId, craftType }. Host -> all seats: the landing was
-// resolved (any seat answered), so every remaining broker ConfirmLandingState closes
-// itself (ConfirmLandingState::think consumes the resolved mark). Replica-only apply.
+// land_close payload: { craftId, craftType }. Host -> all seats: the landing is
+// decided, so every remaining broker ConfirmLandingState for that craft closes. Replica-only apply.
 void broadcastLandClose(Game* game, Craft* craft)
 {
 	if (!sharedHost(game) || !craft) return;

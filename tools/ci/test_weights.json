@@ -220,6 +220,7 @@
   "test_item_id_ctr": 20.6,
   "test_join_cancel_tcp": 47.0,
   "test_join_over_own_battle": 24.5,
+  "test_landing_answers": 45.0,
   "test_landing_reply_practice": 51.5,
   "test_last_base_lost_in_battle": 53.9,
   "test_leave_for_menu": 103.6,

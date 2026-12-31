@@ -1661,7 +1661,7 @@ void EquipmentTemplates::save(YAML::YamlNodeWriter writer) const
 	}
 }
 
-void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
+void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number, const std::vector<int>& answered)
 {
 	if (!game || !craft || !(game->getCoopMod()->isSharedCampaign() || game->getCoopMod()->isSeparateCampaign())
 		|| game->getCoopMod()->isSharedCampaign() || !game->getCoopMod()->getServerOwner()) return;
@@ -1670,6 +1670,10 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
 	payload["craftType"] = craft->getRules()->getType();
 	payload["initiatorSeat"] = seat;
 	payload["shade"] = shade;
+	payload["number"] = number;
+	payload["answered"] = Json::Value(Json::arrayValue);
+	for (int player : answered)
+		payload["answered"].append(player);
 	submitLocalCmd(game, "land_prompt", findBaseIndex(game, craft->getBase()), payload);
 }
 
@@ -1680,7 +1684,7 @@ void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol)
 	{
 		GeoscapeState* gs = geo(game);
 		if (gs)
-			gs->sharedLandingReply(craft, yes, patrol, true /*hostDialogAnswered*/);
+			gs->sharedLandingReply(craft, connectionTCP::localSeat(), yes, patrol, true /*hostDialogAnswered*/);
 	}
 	else
 	{

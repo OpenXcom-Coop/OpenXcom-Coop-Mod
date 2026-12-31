@@ -2061,6 +2061,7 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		else
 		{
 			resp["pending"] = gs->hasSharedLandingPending();
+			resp["questions"] = gs->landingQuestions();
 			resp["ok"] = true;
 		}
 	}

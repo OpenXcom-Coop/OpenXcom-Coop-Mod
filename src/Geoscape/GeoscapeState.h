@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 #include "../CoopMod/CoopClockRule.h"
+#include "../CoopMod/CoopVoteRule.h"
 
 namespace Json { class Value; }
 
@@ -42,6 +43,7 @@ class CoopGeoCursorLayer;
 class ComboBox;
 class Timer;
 class DogfightState;
+class ConfirmLandingState;
 class Craft;
 class Target;
 class Ufo;
@@ -149,17 +151,35 @@ private:
 	/// REPLICA: delete the UFOs the host no longer lists (marked by the position snapshot).
 	void replicaRemoveDespawnedUfos();
 
-	// Landing broker (HOST only). A craft another seat commanded reached a
-	// landable target: instead of popping ConfirmLandingState here, we ask THAT
-	// seat and park the craft until it answers. This map is both the "already
-	// asked, do not ask again every tick" guard and the stash of the world data the
-	// dialog needs, which only the host's globe can compute.
-	struct SharedLandingPrompt { Texture* missionTexture; Texture* globeTexture; int shade; Uint32 sentTicks; };
+	// Landing broker (HOST only). A craft reached a landable target: the players who
+	// decide about it are asked - every player in SHARED, the craft's owner in SEPARATE -
+	// and the craft waits there. This map is both the "already asked, do not ask again
+	// every tick" guard and the stash of the world data the dialog needs, which only the
+	// host's globe can compute.
+	struct SharedLandingPrompt
+	{
+		Texture* missionTexture;
+		Texture* globeTexture;
+		int shade;
+		Target* target;               // what the craft was at when the question was asked (compared, never used)
+		CoopVoteRule::Ballot answers;
+		int number = 0;               // a question that is asked again has a new number
+		bool patrol = false;          // a player who said NO wants the craft to stay where it is
+		bool askAgain = false;        // a battle came in between: everybody is asked again after it
+		Uint32 sentTicks = 0;
+	};
 	std::map<Craft*, SharedLandingPrompt> _sharedLandingPending;
+	int _landingNumber = 0;
+	// REPLICA: the questions this player has answered. The host repeats a question until it has the answer.
+	std::set<int> _landingAnswered;
+	/// HOST: asks everybody who decides about this landing, with no answers yet.
+	void askAboutLanding(Craft* craft, SharedLandingPrompt& prompt);
+	/// HOST: sends the question to the other machines.
+	void sendLandingQuestion(Craft* craft, SharedLandingPrompt& prompt);
 	// coop: X-COM battle requests waiting for this globe on a host that plays the aliens
 	struct XcomBattleRequest { Craft* craft; bool cydonia; bool yes; bool patrol; };
 	std::vector<XcomBattleRequest> _xcomBattleRequests;
-	/// Broker this landing to the commanding seat instead of asking here.
+	/// Broker this landing to the players who decide about it instead of asking here.
 	/// True = brokered (the caller must NOT pop its own dialog).
 	bool brokerSharedLanding(Craft* craft, Texture* missionTexture, Texture* globeTexture, int shade);
 
@@ -311,11 +331,21 @@ public:
 	/// (stale/reshuffled membership -> the caller drops + logs once).
 	bool sharedApplyDogfightCmd(int baseId, int craftId, int ufoId, const std::string& craftType,
 	                           const std::string& action, int arg);
-	/// SHARED (HOST): the commanding seat answered a brokered landing
-	/// prompt. @a yes -> generate the battle exactly as the host's own
-	/// ConfirmLandingState would; otherwise patrol here / return to base.
-	void sharedLandingReply(Craft* craft, bool yes, bool patrol,
+	/// HOST: the player in @a seat answered a brokered landing prompt. The first YES generates
+	/// the battle exactly as the host's own ConfirmLandingState would. When everybody who was asked
+	/// has said NO, the craft patrols here / returns to base.
+	void sharedLandingReply(Craft* craft, int seat, bool yes, bool patrol,
 		bool hostDialogAnswered = false);
+	/// HOST: keeps the open landing questions alive, on every pass and under any screen.
+	void updateLandingQuestions();
+	/// The window that asks about this craft on this machine, shown or queued; null without one.
+	ConfirmLandingState* landingWindow(const Craft* craft) const;
+	/// Closes the windows that ask about this craft on this machine.
+	void closeLandingWindows(const Craft* craft);
+	/// REPLICA: this player has answered the question with this number.
+	void landingAnswered(int number) { _landingAnswered.insert(number); }
+	/// REPLICA: has this player answered the question with this number?
+	bool hasAnsweredLanding(int number) const { return _landingAnswered.count(number) != 0; }
 	/// coop: queues an X-COM player's battle request (a landing answer or the final mission) until this globe is on top,
 	/// on a host that plays the aliens.
 	void queueXcomBattleRequest(Craft* craft, bool cydonia, bool yes, bool patrol);
@@ -329,6 +359,8 @@ public:
 	void showBaseDestroyed(Base* base, Ufo* ufo, bool missiles);
 	/// Test-harness: is a brokered landing decision outstanding on this host?
 	bool hasSharedLandingPending() const { return !_sharedLandingPending.empty(); }
+	/// Test-harness: the open landing questions with the answer of every player who is asked.
+	Json::Value landingQuestions() const;
 	/// Test-harness introspection of the live dogfight list.
 	const std::list<DogfightState*>& getDogfights() const { return _dogfights; }
 	/// coop: ends and deletes every dogfight (open, minimized or waiting to start) on @a ufo; co-op code
