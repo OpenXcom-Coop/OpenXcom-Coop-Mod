@@ -377,6 +377,11 @@ en-GB:
   STR_COOP_JOIN_LEAVES_BATTLE: "Leave your battle and join?\nUnsaved progress will be lost."
   # coop: the second player's hold when the host could not repair the battle after a desync (with a Disconnect button).
   STR_COOP_REPAIR_FAILED_HOLD: "The battle could not be repaired.{NEWLINE}The host must save and quit or abandon it."
+  # coop: a map file of a mod is missing (or another version) on one player's machine. {0} is the file.
+  STR_COOP_MAP_FILE_MISSING: "Your game cannot load this battle:{NEWLINE}{0} is missing or damaged."
+  # coop: the same on the other player's screen. {0} is the player whose game cannot load it, {1} the file.
+  STR_COOP_MAP_FILE_MISSING_PARTNER: "{0} cannot load this battle:{NEWLINE}{1} is missing or damaged."
+  STR_COOP_BATTLE_CALLED_OFF: "The battle does not take place."
   STR_OPENXCOM: "OpenXcom"
   STR_NEW_GAME: "New Game"
   STR_LOAD_SAVED_GAME: "Load Game"

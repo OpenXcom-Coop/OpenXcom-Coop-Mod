@@ -5,6 +5,7 @@
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
+#include "CraftSeats.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
 #include "../Engine/Language.h"
@@ -254,8 +255,6 @@ void trimInitialCraftCrews(Game* game)
 	{
 		return;
 	}
-	const int playerCount = std::max(1,
-		static_cast<int>(save->getCoopPlayers().size()));
 	for (Base* base : *save->getBases())
 	{
 		if (!base || base->getOwnerPlayerName().empty()) continue;
@@ -264,11 +263,8 @@ void trimInitialCraftCrews(Game* game)
 		for (Craft* craft : *base->getCrafts())
 		{
 			if (!craft || craft->getMaxUnitsClamped() <= 0) continue;
-			const int capacity = craft->getMaxUnitsClamped();
-			// Divide odd capacities without creating extra physical places: the
-			// first seats receive the remainder, all others receive the floor.
-			const int quota = capacity / playerCount
-				+ (ownerSeat < capacity % playerCount ? 1 : 0);
+			const int quota = CraftSeats::share(craft->getMaxUnitsClamped(),
+				CraftSeats::sharers(), ownerSeat, ownerSeat);
 			int used = craft->getSpaceUsedByOwner(ownerSeat);
 			if (used <= quota) continue;
 			for (auto it = base->getSoldiers()->rbegin();
@@ -1100,11 +1096,7 @@ bool validateCraftAssign(Game* game, const Json::Value& payload, Base* base,
 		if (connectionTCP::isSeparateEconomyStatic())
 		{
 			// The requesting player's share, not the host's own.
-			const int capacity = craft->getMaxUnitsClamped();
-			const int ownerAvailable = (capacity + 1) / 2
-				- craft->getSpaceUsedByOwner(seat);
-			const int physicalAvailable = capacity - craft->getSpaceUsed();
-			space = std::max(0, std::min(ownerAvailable, physicalAvailable));
+			space = craft->getSpaceAvailableTo(seat);
 		}
 		if (craft->validateAddingSoldier(space, soldier) != CPE_None)
 			{ failReason = "STR_NOT_ENOUGH_CRAFT_SPACE"; return false; }

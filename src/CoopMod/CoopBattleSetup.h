@@ -223,7 +223,7 @@ void coopMergeGuestContributions(Game* game, Craft* craft);
  * is materialised on the host: a soldier per entry (Soldier::load of its YAML),
  * a fresh id, setCoop(seat) / setOwnerPlayerId(seat) - assignSeatsAndFactions()
  * then seats its unit for that client - pushed onto @a base's roster and, with a
- * @a craft, onto it space permitting (the host's own crew boards first). A base
+ * @a craft, onto it within that player's share of the craft (CraftSeats). A base
  * defense (no craft) keeps them in the base. A squad whose player is on the
  * aliens by now is left out. HOST-ONLY, from
  * NewBattleState::btnOkClick right before vanilla bgen.run(); a no-op when no

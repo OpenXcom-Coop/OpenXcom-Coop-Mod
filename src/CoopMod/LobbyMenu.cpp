@@ -874,6 +874,7 @@ void LobbyMenu::startCampaign()
 	players.push_back(_game->getCoopMod()->getHostName());
 	players.push_back(_game->getCoopMod()->getCurrentClientName());
 	_game->getSavedGame()->setCoopPlayers(players);
+	_game->getSavedGame()->dealSharedStartingSoldiers(); // now that the number of players is known
 	_game->getSavedGame()->setCoopSave(true);
 	_game->getSavedGame()->setWorldGamemode(connectionTCP::_coopGamemode, CoopSide::sessionList());
 	// coop: when the host plays the aliens on one world it owns no base. The new game's unplaced starting base leaves
