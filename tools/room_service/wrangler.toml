@@ -90,3 +90,55 @@ simple = { limit = 20, period = 60 }
 # location. Use `wrangler tail` for live logs.
 [observability]
 enabled = false
+
+# The same service once more under another name, with its own rooms, relay and
+# key: `wrangler deploy --env four`. It is for a version of the service that
+# the games in use must not meet yet. Wrangler takes the settings below from
+# here only, never from above.
+# Both share the account's 100,000 free requests a day, and each counts only
+# its own. So this one stops early and leaves the larger part to the other.
+[env.four]
+name = "oxc-coop-rooms-four"
+
+[env.four.vars]
+HOLD_MS = "20000"
+POLL_MS = "3000"
+SLOW_POLL_MS = "10000"
+SLOW_POLL_ABOVE_REQUESTS = "35000"
+JOIN_POLL_MS = "1000"
+ROOM_ALIVE_MS = "30000"
+JOIN_LIFE_MS = "60000"
+SAVE_SEEN_MS = "60000"
+MAX_ROOMS = "500"
+DAILY_REQUESTS = "100000"
+WARN_ABOVE_REQUESTS = "20000"
+WRONG_PASSWORDS_PER_MINUTE = "10"
+RELAY_ENABLED = "true"
+RELAY_REQUESTS_PER_DAY = "30000"
+RELAY_STOP_ABOVE_REQUESTS = "40000"
+RELAY_MESSAGES_PER_REQUEST = "20"
+RELAY_TICKET_MS = "86400000"
+RELAY_ALONE_MS = "60000"
+RELAY_BEGAN_MS = "5000"
+RELAY_MAX_MESSAGE_BYTES = "1048576"
+RELAY_MAX_MESSAGES_PER_MINUTE = "6000"
+RELAY_MAX_BYTES_PER_MINUTE = "67108864"
+RELAY_REPORT_EVERY_MESSAGES = "2000"
+
+[[env.four.durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Rooms"
+
+[[env.four.durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[env.four.ratelimits]]
+name = "REQUEST_LIMITER"
+namespace_id = "1004"
+simple = { limit = 180, period = 60 }
+
+[[env.four.ratelimits]]
+name = "CREATE_LIMITER"
+namespace_id = "1005"
+simple = { limit = 20, period = 60 }

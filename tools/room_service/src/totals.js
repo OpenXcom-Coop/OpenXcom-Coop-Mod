@@ -12,6 +12,7 @@ const REFUSALS = {
 	incompatible_version: "other game version",
 	incompatible_mods: "other mods",
 	room_full: "room full",
+	by_host: "by the host",
 };
 
 const dayOf = (time) => new Date(time).toISOString().slice(0, 10);

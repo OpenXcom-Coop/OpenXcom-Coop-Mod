@@ -27,6 +27,7 @@ const KEY_RE = /^[A-Za-z0-9+/_-]{43}=?$/; // 32 bytes in base64
 const SECRET_RE = /^[A-Za-z0-9+/_=-]{1,128}$/;
 const TOKEN_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const REASON_RE = /^[a-z_]{1,32}$/;
 const BEARER_RE = /^Bearer ([A-Za-z0-9_.-]{1,200})$/;
 
 class BadField extends Error {}
@@ -61,6 +62,11 @@ const playerCount = (value) => {
 	if (!Number.isInteger(value) || value < 2 || value > MAX_PLAYERS) throw new BadField();
 	return value;
 };
+// How many players a host has, itself included. A host that does not count them sends nothing.
+const playersNow = (value) => {
+	if (!Number.isInteger(value) || value < 1 || value > MAX_PLAYERS) throw new BadField();
+	return value;
+};
 
 const version = exact(64);
 const modHash = exact(8 * 1024); // the game sends its whole mod list, "id:version;" for each mod
@@ -86,6 +92,8 @@ const CALLS = {
 			campaign: flag(false),
 			listed: flag(true),
 			maxPlayers: playerCount,
+			players: optional(playersNow, undefined),
+			running: flag(false),
 			version,
 			modHash,
 			salt: optional(match(SECRET_RE), ""),
@@ -94,10 +102,21 @@ const CALLS = {
 			attempt,
 		},
 	},
-	"/v1/rooms/poll": { method: "pollRoom", fields: { hostToken: token, wait: flag(false) } },
+	"/v1/rooms/poll": {
+		method: "pollRoom",
+		fields: { hostToken: token, wait: flag(false), players: optional(playersNow, undefined), running: flag(undefined) },
+	},
 	"/v1/rooms/answer": {
 		method: "answerJoin",
 		fields: { hostToken: token, joinId: match(ID_RE), answer: description },
+	},
+	"/v1/rooms/arrived": {
+		method: "arrived",
+		fields: { hostToken: token, joinId: match(ID_RE), players: playersNow, direct: flag(false) },
+	},
+	"/v1/rooms/refuse": {
+		method: "refuseJoin",
+		fields: { hostToken: token, joinId: match(ID_RE), reason: match(REASON_RE) },
 	},
 	"/v1/rooms/connected": { method: "connectedDirectly", fields: { hostToken: token, joinId: match(ID_RE) } },
 	"/v1/rooms/drop": { method: "dropJoin", fields: { hostToken: token, joinId: match(ID_RE) } },
@@ -413,8 +432,24 @@ export class Rooms extends DurableObject {
 		room.joins.delete(joinId);
 	}
 
+	// The players that the host counted, and those on their way to it. A host that does not count them
+	// closes its room when one arrives, so for that one only the joins count.
+	players(room) {
+		let count = room.data.players ?? 1;
+		for (const join of room.joins.values()) if (!join.refused) count++;
+		return count;
+	}
+
 	places(room) {
-		return room.data.maxPlayers - 1 - room.joins.size;
+		return room.data.maxPlayers - this.players(room);
+	}
+
+	// What the host says about its game. It is stored, so that a restart does not empty a room.
+	update(room, news) {
+		const told = Object.entries(news).filter(([name, value]) => value !== undefined && value !== room.data[name]);
+		if (!told.length) return;
+		Object.assign(room.data, Object.fromEntries(told));
+		this.sql.exec("UPDATE rooms SET data = ? WHERE id = ?", JSON.stringify(room.data), room.id);
 	}
 
 	// A token is "<room id>.<secret>" for a host, "<room id>.<join id>.<secret>" for a joiner.
@@ -491,12 +526,13 @@ export class Rooms extends DurableObject {
 				hostName: data.hostName,
 				region: data.region,
 				campaign: data.campaign,
-				players: 1 + room.joins.size,
+				players: this.players(room),
 				maxPlayers: data.maxPlayers,
 				passwordRequired: data.passwordProof !== "",
 				salt: data.salt,
 				version: data.version,
 				modHash: data.modHash,
+				...(data.running && { running: true }),
 			});
 			if (rooms.length >= MAX_LISTED) break;
 		}
@@ -527,10 +563,11 @@ export class Rooms extends DurableObject {
 		return { status: 200, body: { roomId, hostToken, pollMs: this.hostPollMs() } };
 	}
 
-	async pollRoom({ hostToken, wait }, now) {
+	async pollRoom({ hostToken, wait, players, running }, now) {
 		const room = this.hostRoom(hostToken);
 		if (!room) return refuse(404, "room_not_found");
 		room.lastPoll = now;
+		this.update(room, { players, running });
 		if (now - room.savedSeen >= this.saveSeenMs) {
 			room.savedSeen = now;
 			this.sql.exec("UPDATE rooms SET seen = ? WHERE id = ?", now, room.id);
@@ -546,7 +583,7 @@ export class Rooms extends DurableObject {
 	offers(room) {
 		const offers = [];
 		for (const [joinId, join] of room.joins) {
-			if (join.offer && !join.answer) {
+			if (join.offer && !join.answer && !join.refused) {
 				const { player, offer, joinerKey, hostRelay } = join;
 				offers.push({ joinId, player, offer, joinerKey, relay: hostRelay });
 			}
@@ -559,7 +596,7 @@ export class Rooms extends DurableObject {
 		if (!room) return refuse(404, "room_not_found");
 		room.lastPoll = now;
 		const join = room.joins.get(joinId);
-		if (!join || !join.offer) return refuse(404, "join_not_found");
+		if (!join?.offer || join.refused) return refuse(404, "join_not_found");
 		join.answer = answer;
 		this.tell(join);
 		return { status: 200, body: {} };
@@ -570,6 +607,39 @@ export class Rooms extends DurableObject {
 		const room = this.hostRoom(hostToken);
 		if (!room?.joins.has(joinId)) return refuse(404, "join_not_found");
 		this.endJoin(room, joinId);
+		return { status: 200, body: {} };
+	}
+
+	// This joiner is in the host's game, which counts it from now on. The call may be repeated.
+	arrived({ hostToken, joinId, players, direct }, now) {
+		const room = this.hostRoom(hostToken);
+		if (!room) return refuse(404, "room_not_found");
+		room.lastPoll = now;
+		this.update(room, { players });
+		if (room.joins.has(joinId)) {
+			this.endJoin(room, joinId);
+			if (direct) {
+				this.totals.today(now).direct++;
+				this.totals.save();
+			}
+		}
+		return { status: 200, body: {} };
+	}
+
+	// The host does not let this joiner in. The joiner gets the reason with its next poll, and its place
+	// is free at once.
+	refuseJoin({ hostToken, joinId, reason }, now) {
+		const room = this.hostRoom(hostToken);
+		const join = room?.joins.get(joinId);
+		if (!join?.offer || join.answer) return refuse(404, "join_not_found");
+		room.lastPoll = now;
+		if (!join.refused) {
+			const { refused } = this.totals.today(now);
+			refused.by_host = (refused.by_host ?? 0) + 1;
+			this.totals.save();
+		}
+		join.refused = reason;
+		this.tell(join);
 		return { status: 200, body: {} };
 	}
 
@@ -629,6 +699,7 @@ export class Rooms extends DurableObject {
 			offer: "",
 			joinerKey: "",
 			answer: "",
+			refused: "",
 			relay: null,
 			hostRelay: null,
 			direct: false,
@@ -664,10 +735,11 @@ export class Rooms extends DurableObject {
 		const { join } = this.joinOf(joinToken);
 		if (!join) return refuse(404, "join_not_found");
 		join.lastPoll = now;
-		if (wait && !join.answer) {
+		if (wait && !join.answer && !join.refused) {
 			await this.news(join);
 			if (this.joinOf(joinToken).join !== join) return refuse(404, "join_not_found");
 		}
+		if (join.refused) return refuse(409, "refused", { reason: join.refused });
 		if (join.answer) return { status: 200, body: { answer: join.answer } };
 		return { status: 200, body: { waiting: true, pollMs: wait ? 0 : this.joinPollMs } };
 	}
