@@ -1,10 +1,13 @@
 // Checks libs/libjuice on this machine: two agents connect to each other and
-// pass packets of the size the game sends. Nothing leaves the machine.
+// pass packets of the size the game sends. Then three agents of a host share
+// one UDP port, each with its own joiner: all pass packets, one joiner leaves
+// and one vanishes while the others go on, and one comes back. Nothing leaves
+// the machine.
 //
 //   ice_check             uses 127.0.0.1, so it needs no network
 //   ice_check --network   uses the machine's own network addresses
 //
-// Prints one PASS or FAIL line. Exit status 0 when it passes.
+// Prints a PASS or FAIL line for each of the two. Exit status 0 when both pass.
 
 #include "juice/juice.h"
 
@@ -23,6 +26,10 @@
 #define PACKETS 50
 #define STEP_MS 10
 #define LIMIT_MS 15000
+#define SHARED 3
+#ifndef SHARED_MODE
+#define SHARED_MODE JUICE_CONCURRENCY_MODE_MUX
+#endif
 
 typedef struct peer {
 	juice_agent_t *agent;
@@ -54,7 +61,8 @@ static void on_log(juice_log_level_t level, const char *message) {
 	fflush(stdout);
 }
 
-static int create(peer_t *peer, char expected, const char *address) {
+// With a port, the agent shares it with the others that got the same one.
+static int create_on(peer_t *peer, char expected, const char *address, uint16_t port) {
 	memset(peer, 0, sizeof(*peer));
 	peer->expected = expected;
 
@@ -64,8 +72,22 @@ static int create(peer_t *peer, char expected, const char *address) {
 	config.cb_gathering_done = on_gathering_done;
 	config.cb_recv = on_recv;
 	config.user_ptr = peer;
+	if (port) {
+		config.concurrency_mode = SHARED_MODE;
+		config.local_port_range_begin = config.local_port_range_end = port;
+	}
 	peer->agent = juice_create(&config);
 	return peer->agent != NULL;
+}
+
+static int create(peer_t *peer, char expected, const char *address) {
+	return create_on(peer, expected, address, 0);
+}
+
+static void destroy(peer_t *peer) {
+	if (peer->agent)
+		juice_destroy(peer->agent);
+	peer->agent = NULL;
 }
 
 static int connected(const peer_t *peer) {
@@ -90,7 +112,7 @@ static const char *describe(peer_t *peer, char *description, size_t size) {
 }
 
 // The joiner "a" offers and the host "b" answers, as in the game.
-static const char *run(peer_t *a, peer_t *b) {
+static const char *connect_pair(peer_t *a, peer_t *b) {
 	char offer[JUICE_MAX_SDP_STRING_LEN], answer[JUICE_MAX_SDP_STRING_LEN];
 	const char *problem = describe(a, offer, sizeof(offer));
 	if (problem)
@@ -103,26 +125,140 @@ static const char *run(peer_t *a, peer_t *b) {
 	if (juice_set_remote_description(a->agent, answer))
 		return "the answer was refused";
 
-	int waited;
-	for (waited = 0; !connected(a) || !connected(b); waited += STEP_MS) {
+	return NULL;
+}
+
+static void send_packet(peer_t *from, const peer_t *to) {
+	char packet[PACKET_SIZE];
+	memset(packet, to->expected, sizeof(packet));
+	juice_send(from->agent, packet, sizeof(packet));
+}
+
+// Waits until the pairs are connected and PACKETS more packets have arrived on
+// each side. A pair whose joiner is gone is left out, but its host goes on
+// sending to it, as the game does until it notices.
+static const char *pass_packets(peer_t *joiners, peer_t *hosts, int pairs) {
+	int before_joiner[SHARED], before_host[SHARED];
+	int i, waited, waiting = 1;
+	for (waited = 0; waiting; waited += STEP_MS) {
 		if (waited > LIMIT_MS)
 			return "no connection in time";
+		waiting = 0;
+		for (i = 0; i < pairs; ++i)
+			waiting = waiting || (joiners[i].agent && (!connected(&joiners[i]) || !connected(&hosts[i])));
 		sleep_ms(STEP_MS);
 	}
-
-	char packet_a[PACKET_SIZE], packet_b[PACKET_SIZE];
-	memset(packet_a, b->expected, sizeof(packet_a));
-	memset(packet_b, a->expected, sizeof(packet_b));
-	for (waited = 0; a->received < PACKETS || b->received < PACKETS; waited += STEP_MS) {
+	for (i = 0; i < pairs; ++i) {
+		before_joiner[i] = joiners[i].received;
+		before_host[i] = hosts[i].received;
+	}
+	waiting = 1;
+	for (waited = 0; waiting; waited += STEP_MS) {
 		if (waited > LIMIT_MS)
 			return "too few packets arrived";
-		juice_send(a->agent, packet_a, sizeof(packet_a));
-		juice_send(b->agent, packet_b, sizeof(packet_b));
+		waiting = 0;
+		for (i = 0; i < pairs; ++i) {
+			if (joiners[i].agent)
+				send_packet(&joiners[i], &hosts[i]);
+			if (hosts[i].agent)
+				send_packet(&hosts[i], &joiners[i]);
+			waiting = waiting || (joiners[i].agent && (joiners[i].received - before_joiner[i] < PACKETS ||
+			                                           hosts[i].received - before_host[i] < PACKETS));
+		}
 		sleep_ms(STEP_MS);
 	}
-	if (a->damaged || b->damaged)
-		return "a packet arrived damaged";
+	for (i = 0; i < pairs; ++i) {
+		if (joiners[i].damaged || hosts[i].damaged)
+			return "a packet arrived damaged";
+	}
 	return NULL;
+}
+
+static const char *run(peer_t *a, peer_t *b) {
+	const char *problem = connect_pair(a, b);
+	return problem ? problem : pass_packets(a, b, 1);
+}
+
+// The port of the first address in a description.
+static int port_of(const char *description) {
+	const char *candidate = strstr(description, "a=candidate:");
+	int port = 0;
+	if (!candidate || sscanf(candidate, "a=candidate:%*s %*d %*s %*u %*s %d", &port) != 1)
+		return 0;
+	return port;
+}
+
+// Each pair has letters of its own, so a packet that reaches the wrong agent
+// counts as damaged.
+static int create_shared_pair(peer_t *joiner, peer_t *host, int number, const char *address, uint16_t port) {
+	const int joined = create(joiner, (char)('a' + number), address);
+	return create_on(host, (char)('A' + number), address, port) && joined;
+}
+
+static const char *run_shared(peer_t *joiners, peer_t *hosts, const char *address, uint16_t port) {
+	const char *problem;
+	int i;
+	for (i = 0; i < SHARED; ++i) {
+		if (!create_shared_pair(&joiners[i], &hosts[i], i, address, port))
+			return "an agent for the shared port could not be created";
+	}
+	for (i = 0; i < SHARED; ++i) { // all of them before the first one is connected
+		problem = connect_pair(&joiners[i], &hosts[i]);
+		if (problem)
+			return problem;
+	}
+	for (i = 0; i < SHARED; ++i) {
+		char description[JUICE_MAX_SDP_STRING_LEN];
+		if (juice_get_local_description(hosts[i].agent, description, sizeof(description)) || port_of(description) != port)
+			return "an agent does not use the shared port";
+	}
+	problem = pass_packets(joiners, hosts, SHARED);
+	if (problem)
+		return problem;
+
+	destroy(&hosts[0]); // the first one leaves, and it opened the port
+	destroy(&joiners[0]);
+	problem = pass_packets(joiners, hosts, SHARED);
+	if (problem)
+		return "after one left";
+
+	destroy(&joiners[1]); // the second one vanishes, and its host does not know
+	problem = pass_packets(joiners, hosts, SHARED);
+	if (problem)
+		return "after one vanished";
+
+	if (!create_shared_pair(&joiners[0], &hosts[0], 0, address, port))
+		return "the agent for the one that comes back could not be created";
+	problem = connect_pair(&joiners[0], &hosts[0]);
+	if (!problem)
+		problem = pass_packets(joiners, hosts, SHARED);
+	if (problem)
+		return "after one came back";
+	return NULL;
+}
+
+static int check_shared(const char *address) {
+	peer_t joiners[SHARED], hosts[SHARED];
+	memset(joiners, 0, sizeof(joiners));
+	memset(hosts, 0, sizeof(hosts));
+	// A free port: the system chooses one for an agent that closes again.
+	char description[JUICE_MAX_SDP_STRING_LEN] = "";
+	peer_t first;
+	const char *problem = create(&first, 0, address) ? describe(&first, description, sizeof(description))
+	                                                 : "an agent could not be created";
+	destroy(&first);
+	const int port = port_of(description);
+	if (!problem)
+		problem = port ? run_shared(joiners, hosts, address, (uint16_t)port) : "no port in the description";
+	printf("%s %d agents on port %d%s%s (packets", problem ? "FAIL" : "PASS", SHARED, port, problem ? ": " : "",
+	       problem ? problem : "");
+	for (int i = 0; i < SHARED; ++i)
+		printf(" %d and %d%s", joiners[i].received, hosts[i].received, i + 1 < SHARED ? "," : ")\n");
+	for (int i = 0; i < SHARED; ++i) {
+		destroy(&joiners[i]);
+		destroy(&hosts[i]);
+	}
+	return problem != NULL;
 }
 
 int main(int argc, char **argv) {
@@ -151,9 +287,7 @@ int main(int argc, char **argv) {
 
 	printf("%s direct%s%s (packets %d and %d)\n  from %s\n  to   %s\n", problem ? "FAIL" : "PASS",
 	       problem ? ": " : "", problem ? problem : "", a.received, b.received, local, remote);
-	if (a.agent)
-		juice_destroy(a.agent);
-	if (b.agent)
-		juice_destroy(b.agent);
-	return problem != NULL;
+	destroy(&a);
+	destroy(&b);
+	return check_shared(address) || problem != NULL;
 }

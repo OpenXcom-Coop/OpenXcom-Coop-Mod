@@ -21,6 +21,7 @@
 #include <juice/juice.h>
 
 #include <cstring>
+#include <map>
 
 namespace OpenXcom
 {
@@ -30,6 +31,10 @@ namespace
 
 /// The transport repeats what gets lost, so a reader that fell this far behind loses nothing for good.
 const size_t MAX_WAITING_PACKETS = 8192;
+
+// The ports of the links that share one, and how many have it.
+std::mutex g_sharedMutex;
+std::map<uint16_t, int> g_sharedPorts;
 
 std::string candidateType(const char* candidate)
 {
@@ -48,7 +53,7 @@ std::shared_ptr<DirectLink> DirectLink::create(const Config& config)
 	juice_set_log_level(JUICE_LOG_LEVEL_NONE);
 	juice_config_t c;
 	std::memset(&c, 0, sizeof(c));
-	c.concurrency_mode = JUICE_CONCURRENCY_MODE_POLL;
+	c.concurrency_mode = config.sharesPort ? JUICE_CONCURRENCY_MODE_MUX : JUICE_CONCURRENCY_MODE_POLL;
 	if (!config.stunHost.empty())
 	{
 		c.stun_server_host = config.stunHost.c_str();
@@ -69,11 +74,32 @@ std::shared_ptr<DirectLink> DirectLink::create(const Config& config)
 			self->_received.emplace_back(data, size);
 	};
 	link->_agent = juice_create(&c);
-	return link->_agent ? link : nullptr;
+	if (!link->_agent)
+		return nullptr;
+	if (config.sharesPort)
+	{
+		link->_sharedPort = config.localPort;
+		std::lock_guard<std::mutex> lock(g_sharedMutex);
+		++g_sharedPorts[link->_sharedPort];
+	}
+	return link;
+}
+
+bool DirectLink::isShared(uint16_t port)
+{
+	std::lock_guard<std::mutex> lock(g_sharedMutex);
+	return g_sharedPorts.count(port) != 0;
 }
 
 DirectLink::~DirectLink()
 {
+	if (_sharedPort != 0)
+	{
+		std::lock_guard<std::mutex> lock(g_sharedMutex);
+		const auto it = g_sharedPorts.find(_sharedPort);
+		if (--it->second == 0)
+			g_sharedPorts.erase(it);
+	}
 	if (_agent)
 		juice_destroy(_agent);
 }
