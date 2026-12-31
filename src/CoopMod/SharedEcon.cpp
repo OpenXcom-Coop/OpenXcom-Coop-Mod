@@ -6647,6 +6647,10 @@ void update(Game* game)
 			sums["host"] = mine;
 			reportWorldDesync(game, sums, "host", reportId, 1);
 		}
+		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
+		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
+		if (coop->isSharedCampaign() && game->getSavedGame())
+			game->getSavedGame()->migrateSharedSoldierOwnership();
 		coop->sharedResyncStream();
 	}
 }
@@ -9738,6 +9742,29 @@ int64_t chkSoldierStats(SavedGame* save)
 	return cached;
 }
 
+// Whose soldier every soldier is, by soldier id: the soldiers at the bases and those on their way to one in the same sum,
+// so an arrival does not change it. In a Separate campaign a loaded world and every applied result give a soldier without an
+// owner to the player of its base (connectionTCP::refreshSeparateBaseOwnership), on a replica earlier than on the host, so
+// it counts as that player's on both.
+int64_t chkSoldierOwners(Game* game, SavedGame* save)
+{
+	uint64_t sum = 0;
+	for (Base* base : *save->getBases())
+	{
+		const int baseSeat = SeparateEcon::baseOwnerSeat(game, base); // -1 outside a Separate campaign
+		auto add = [&sum, baseSeat](const Soldier* soldier)
+		{
+			if (!soldier) return;
+			int owner = soldier->getOwnerPlayerId();
+			if (owner == 999 && baseSeat >= 0 && soldier->getCoop() == 0) owner = baseSeat;
+			sum += chkMix(chkMix((uint64_t)(int64_t)soldier->getId()) ^ (uint64_t)(int64_t)owner);
+		};
+		for (const Soldier* soldier : *base->getSoldiers()) add(soldier);
+		for (Transfer* transfer : *base->getTransfers()) add(transfer->getSoldier());
+	}
+	return chkValue(sum);
+}
+
 // Separate's one world keeps each player's wallet and private research in that
 // player's profile. getFunds() reads the LOCAL player's wallet, which differs by
 // machine, so the Separate checksum stamps every profile instead: one wallet and
@@ -9840,6 +9867,7 @@ void attachWorldChecksum(Game* game, Json::Value& msg)
 	msg["chkCounters"] = Json::Value::Int64(chkCounters(save, game->getMod()));
 	msg["chkEvents"] = Json::Value::Int64(chkEvents(save));
 	msg["chkSoldierStats"] = Json::Value::Int64(chkSoldierStats(save));
+	msg["chkSoldierOwners"] = Json::Value::Int64(chkSoldierOwners(game, save));
 	const int64_t scores = chkScores(save);
 	msg["chkScores"] = Json::Value::Int64(scores);
 	if (g_scoresNumber >= 0 && scores == g_scoresSent) msg["scoresNumber"] = g_scoresNumber; // what this month_scores told
@@ -9963,6 +9991,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	const int64_t myStores = chkStores(save), myProjects = chkProjects(save);
 	const int64_t myCounters = chkCounters(save, game->getMod()), myEvents = chkEvents(save);
 	const int64_t mySoldierStats = chkSoldierStats(save), myFacilities = chkFacilities(save);
+	const int64_t mySoldierOwners = chkSoldierOwners(game, save);
 	auto contentAgrees = [&msg](const char* key, int64_t mine)
 	{
 		return !msg.isMember(key) || msg[key].asInt64() == mine;
@@ -9978,6 +10007,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 		&& contentAgrees("chkCounters", myCounters)
 		&& contentAgrees("chkEvents", myEvents)
 		&& contentAgrees("chkSoldierStats", mySoldierStats)
+		&& contentAgrees("chkSoldierOwners", mySoldierOwners)
 		&& facilitiesAgree && scoresAgree;
 	if (hostFunds == myFunds && hostBases == myBases && hostResearch == myResearch
 		&& playersAgree && contentAgree
@@ -10032,10 +10062,11 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 			<< ", transfers host=" << hostTransfers << " replica=" << myTransfers
 			<< ", production host=" << hostProductions << " replica=" << myProductions
 			<< ", sites host=" << hostSites << " replica=" << mySites
-			<< ", content (stores/projects/counters/events/soldier stats/facilities/scores) agree="
+			<< ", content (stores/projects/counters/events/soldier stats/facilities/scores/soldier owners) agree="
 			<< contentAgrees("chkStores", myStores) << contentAgrees("chkProjects", myProjects)
 			<< contentAgrees("chkCounters", myCounters) << contentAgrees("chkEvents", myEvents)
-			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree << scoresAgree;
+			<< contentAgrees("chkSoldierStats", mySoldierStats) << facilitiesAgree << scoresAgree
+			<< contentAgrees("chkSoldierOwners", mySoldierOwners);
 		if (separate)
 			Log(LOG_WARNING) << "[SHARED] Separate player terms: wallets host="
 				<< namedTermsText(hostPlayerFunds) << " replica=" << namedTermsText(myPlayerFunds)
