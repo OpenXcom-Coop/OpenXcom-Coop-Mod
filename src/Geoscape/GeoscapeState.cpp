@@ -150,6 +150,7 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -2146,7 +2147,8 @@ void GeoscapeState::updatePeerSpeedIndicators()
 	const Uint8 markerYellow = Palette::blockOffset(15) + 10; // busy ally (renders yellow); tunable
 	// An active ally's marks are drawn in the ally's player colour on this screen's palette.
 	Uint8 allyShades[CoopPlayerColours::SHADES];
-	const bool allyColour = getPlayerShades(connectionTCP::partnerSeat(), allyShades);
+	const std::vector<int> allySeats = CoopPlayers::others();
+	const bool allyColour = !allySeats.empty() && getPlayerShades(allySeats.front(), allyShades);
 	auto active = [&](CoopPlayerText* m)
 	{
 		if (allyColour)

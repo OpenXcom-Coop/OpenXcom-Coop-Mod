@@ -177,6 +177,7 @@
 #include "../Battlescape/CannotReequipState.h"
 
 #include "connectionTCP.h"
+#include "CoopNet.h"
 #include "CoopState.h"
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
@@ -6484,8 +6485,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			PendingCmd pc;
 			pc.cmd = obj.get("cmd", "").asString();
 			pc.seq = obj.get("seq", 0).asInt();
-			// The order comes from the other player's connection, so it is that player's, whatever seat it names.
-			pc.seat = connectionTCP::partnerSeat();
+			// The order comes from that player's connection, so it is that player's, whatever seat it names.
+			pc.seat = CoopNet::sender();
 			pc.baseId = obj.get("baseId", -1).asInt();
 			pc.baseKey = obj.get("baseKey", 0).asInt();
 			pc.payload = obj["payload"];
