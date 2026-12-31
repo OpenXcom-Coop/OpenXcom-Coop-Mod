@@ -2409,6 +2409,12 @@ void GeoscapeState::timeAdvance()
 	if (_game->getCoopMod()->isCampaignReplica())
 		timeSpan = 0;
 
+	if (_harnessClockSteps) // coop: harnessClockSteps() asks, and no step runs
+	{
+		*_harnessClockSteps = timeSpan;
+		return;
+	}
+
 	const bool coopPausedIn = _pause; // coop
 	for (int i = 0; i < timeSpan && !_pause; ++i)
 	{
@@ -8357,6 +8363,18 @@ int GeoscapeState::getTimeSpeedIndex() const
 		if (_timeSpeed == btns[i])
 			return i;
 	return -1;
+}
+
+/**
+ * How many 5-second steps timeAdvance() would run now with the selected speed. No step runs. For the test harness.
+ */
+int GeoscapeState::harnessClockSteps()
+{
+	int steps = -1;
+	_harnessClockSteps = &steps;
+	timeAdvance();
+	_harnessClockSteps = nullptr;
+	return steps;
 }
 
 /**

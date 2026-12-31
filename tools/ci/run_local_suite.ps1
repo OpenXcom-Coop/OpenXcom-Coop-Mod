@@ -5,6 +5,8 @@
 # CI's timings merge (merge_timings.ps1, as the coop-tests job runs it). The shards run AT THE
 # SAME TIME: shard k (1..N) runs on harness slot SlotBase + k - 1 (OXC_HARNESS_SLOT), with the
 # SDL dummy drivers the CI step sets. Windows (Windows PowerShell 5.1 or pwsh 7).
+# Tests with three or four games (coop_tests.ps1) run in a second round, when all others have
+# ended, on half as many shards: the machine never holds more games than in the first round.
 #
 #   ./tools/ci/run_local_suite.ps1 -Out <new or empty dir>                   # the whole suite, 4 shards, slots 0-3
 #   ./tools/ci/run_local_suite.ps1 -Out <dir> -ListOnly                      # print the plan and the test count, run nothing
@@ -74,14 +76,18 @@ if ($slots[-1] -ge 50) {
   Refuse @("slots $($slots -join ',') reach slot 50: test_crash_attribution runs its second game on slot + 50; keep every shard slot below 50") $false
 }
 
-# Same discovery as plan_shards.ps1 and run_coop_suite.ps1.
-$tests = @(Get-ChildItem (Join-Path $testDir "boot_check.py"), (Join-Path $testDir "test_*.py") |
-           Select-Object -ExpandProperty BaseName | Sort-Object)
+# Same discovery as plan_shards.ps1 and run_coop_suite.ps1. -Only takes every test, also one that they leave out.
+. (Join-Path $PSScriptRoot "coop_tests.ps1")
+$found = Get-CoopTests $testDir
+$tests = $found.Tests
+$every = @(Get-ChildItem (Join-Path $testDir "boot_check.py"), (Join-Path $testDir "test_*.py") |
+           Select-Object -ExpandProperty BaseName)
+$manyShards = [math]::Max(1, [int][math]::Floor($Shards / 2))
 $onlyNames = @()
 if ($Only) {   # -File passes "a,b" as one string: split on commas and blanks
   $onlyNames = @($Only | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ } |
                  ForEach-Object { $_ -replace '\.py$', '' } | Sort-Object -Unique)
-  $unknownOnly = @($onlyNames | Where-Object { $tests -notcontains $_ })
+  $unknownOnly = @($onlyNames | Where-Object { $every -notcontains $_ })
   if ($unknownOnly.Count) { Refuse @("-Only names no CI test (boot_check or tools/coop_test/test_*.py): $($unknownOnly -join ', ')") $false }
 }
 
@@ -105,8 +111,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 function Invoke-Planner([string]$root, [string]$timingsArg, [string]$outFile) {
   Push-Location $root
   try {
-    if ($timingsArg) { & $planner -Of $Shards -Timings $timingsArg -Out $outFile }
-    else             { & $planner -Of $Shards -Out $outFile }
+    if ($timingsArg) { & $planner -Of $Shards -ManyOf $manyShards -Timings $timingsArg -Out $outFile }
+    else             { & $planner -Of $Shards -ManyOf $manyShards -Out $outFile }
   } finally { Pop-Location }
 }
 
@@ -118,10 +124,12 @@ if (-not $onlyNames.Count) {
   $stub = Join-Path $Out "only-plan"
   New-Item -ItemType Directory -Force (Join-Path $stub "tools\coop_test"), (Join-Path $stub "tools\ci") | Out-Null
   foreach ($n in (@($onlyNames) + @("boot_check") | Sort-Object -Unique)) {
-    New-Item -ItemType File -Force (Join-Path $stub "tools\coop_test\$n.py") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $testDir "$n.py") -Destination (Join-Path $stub "tools\coop_test")
   }
-  # The planner leaves out the tests local_only_tests.json names, as in a full run.
+  # The planner leaves out the tests local_only_tests.json names, as in a full run. A test with more than two games
+  # that is named here runs, whatever many_games.json says.
   Copy-Item -LiteralPath (Join-Path $repo "tools\coop_test\local_only_tests.json") -Destination (Join-Path $stub "tools\coop_test")
+  '{ "enabled": true }' | Set-Content -LiteralPath (Join-Path $stub "tools\ci\many_games.json") -Encoding ascii
   # The weights the planner would read in the repo: test_weights.json with the -Timings file (if it
   # exists) on top. boot_check's 0 goes into the file the planner reads last, so it wins.
   $wRepo = Join-Path $repo "tools\ci\test_weights.json"
@@ -136,7 +144,7 @@ if (-not $onlyNames.Count) {
   Invoke-Planner $stub $(if ($timingsUsable) { $wStub } else { "" }) $stubPlan
   $sp = Get-Content -LiteralPath $stubPlan -Raw | ConvertFrom-Json
   $runShards = [ordered]@{}
-  foreach ($k in 1..$Shards) { $runShards["$k"] = @(@($sp.shards."$k") | Where-Object { $onlyNames -contains $_ }) }
+  foreach ($k in 1..($Shards + $manyShards)) { $runShards["$k"] = @(@($sp.shards."$k") | Where-Object { $onlyNames -contains $_ }) }
   $runShards["not-run"] = @($tests | Where-Object { $onlyNames -notcontains $_ })
   $runPlan = [ordered]@{
     of      = $Shards
@@ -151,9 +159,10 @@ if (-not $onlyNames.Count) {
 $plan = Get-Content -LiteralPath $planFile -Raw | ConvertFrom-Json
 
 $rows = @()
-foreach ($k in 1..$Shards) {
+foreach ($k in 1..($Shards + $manyShards)) {
+  $round = if ($k -le $Shards) { 1 } else { 2 }
   $rows += [pscustomobject]@{
-    Shard = $k; Slot = $slots[$k - 1]; Tests = @(@($plan.shards."$k") | Where-Object { $_ })
+    Shard = $k; Round = $round; Slot = $slots[$k - 1 - $(if ($round -eq 2) { $Shards } else { 0 })]; Tests = @(@($plan.shards."$k") | Where-Object { $_ })
     TimingsFile = Join-Path $Out "timings-$k.json"; LogDir = Join-Path $Out "logs\shard$k"
     Console = Join-Path $Out "shard$k.console.log"; StdErr = Join-Path $Out "shard$k.stderr.log"
     Proc = $null; Start = $null; End = $null; Exit = $null; Samples = (New-Object System.Collections.Generic.List[double])
@@ -256,51 +265,53 @@ function Get-CrashFiles {
 }
 $crashBefore = Get-CrashFiles
 
-# --- Run: every shard at once ----------------------------------------------------------------
+# --- Run: every shard of a round at once ----------------------------------------------------------------
 function Stop-Tree($p) { try { & taskkill /F /T /PID $p.Id > $null 2>&1 } catch {} }
 $envNames = "OXC_HARNESS_SLOT", "SDL_VIDEODRIVER", "SDL_AUDIODRIVER", "OXC_TIMELOG"
 $savedEnv = @{}
 foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 $status = "ABORTED"
 try {
-  try {
-    $env:SDL_VIDEODRIVER = "dummy"     # the CI step's env (ci-main.yml coop-shard)
-    $env:SDL_AUDIODRIVER = "dummy"
-    [Environment]::SetEnvironmentVariable("OXC_TIMELOG", $null)
-    foreach ($r in $rows) {
-      if (-not $r.Tests.Count) { continue }
-      New-Item -ItemType Directory -Force $r.LogDir | Out-Null
-      $env:OXC_HARNESS_SLOT = "$($r.Slot)"
-      $argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -PlanFile "{1}" -Shard {2} -TimingsOut "{3}" -LogDir "{4}"' -f
-                 $suite, $planFile, $r.Shard, $r.TimingsFile, $r.LogDir
-      $r.Start = Get-Date
-      $r.Proc = Start-Process -FilePath $hostExe -ArgumentList $argLine -WorkingDirectory $repo -NoNewWindow -PassThru `
-                  -RedirectStandardOutput $r.Console -RedirectStandardError $r.StdErr
-      $null = $r.Proc.Handle   # keeps ExitCode readable after the exit (Windows PowerShell)
-      Write-Host ("[{0:s}] start shard {1} slot {2}: {3} test(s)" -f $r.Start, $r.Shard, $r.Slot, $r.Tests.Count)
-    }
-  } finally {
-    foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
-  }
-  $last = if ($cpuOk) { Get-SysTimes } else { $null }
-  $lastSample = Get-Date
-  while ($true) {
-    $running = @($rows | Where-Object { $_.Proc -and $null -eq $_.End })
-    if (-not $running.Count) { break }
-    Start-Sleep -Milliseconds 500
-    if ($cpuOk -and ((Get-Date) - $lastSample).TotalSeconds -ge 5) {
-      $now = Get-SysTimes; $pct = Get-Busy $last $now; $last = $now; $lastSample = Get-Date
-      foreach ($r in $running) { $r.Samples.Add($pct) }
-    }
-    foreach ($r in $running) {
-      if (-not $r.Proc.HasExited) { continue }
-      if ($cpuOk -and -not $r.Samples.Count) {   # a shard shorter than one sample period still gets a number
-        $now = Get-SysTimes; $r.Samples.Add((Get-Busy $last $now))
+  foreach ($round in 1, 2) {   # 2 = the tests with three or four games, when all others have ended
+    try {
+      $env:SDL_VIDEODRIVER = "dummy"     # the CI step's env (ci-main.yml coop-shard)
+      $env:SDL_AUDIODRIVER = "dummy"
+      [Environment]::SetEnvironmentVariable("OXC_TIMELOG", $null)
+      foreach ($r in $rows) {
+        if (-not $r.Tests.Count -or $r.Round -ne $round) { continue }
+        New-Item -ItemType Directory -Force $r.LogDir | Out-Null
+        $env:OXC_HARNESS_SLOT = "$($r.Slot)"
+        $argLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -PlanFile "{1}" -Shard {2} -TimingsOut "{3}" -LogDir "{4}"' -f
+                   $suite, $planFile, $r.Shard, $r.TimingsFile, $r.LogDir
+        $r.Start = Get-Date
+        $r.Proc = Start-Process -FilePath $hostExe -ArgumentList $argLine -WorkingDirectory $repo -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $r.Console -RedirectStandardError $r.StdErr
+        $null = $r.Proc.Handle   # keeps ExitCode readable after the exit (Windows PowerShell)
+        Write-Host ("[{0:s}] start shard {1} slot {2}: {3} test(s)" -f $r.Start, $r.Shard, $r.Slot, $r.Tests.Count)
       }
-      $r.Proc.WaitForExit()
-      $r.End = Get-Date
-      $r.Exit = $r.Proc.ExitCode
-      Write-Host ("[{0:s}] end   shard {1} exit {2} wall {3:N1} s" -f $r.End, $r.Shard, $r.Exit, ($r.End - $r.Start).TotalSeconds)
+    } finally {
+      foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
+    }
+    $last = if ($cpuOk) { Get-SysTimes } else { $null }
+    $lastSample = Get-Date
+    while ($true) {
+      $running = @($rows | Where-Object { $_.Proc -and $null -eq $_.End })
+      if (-not $running.Count) { break }
+      Start-Sleep -Milliseconds 500
+      if ($cpuOk -and ((Get-Date) - $lastSample).TotalSeconds -ge 5) {
+        $now = Get-SysTimes; $pct = Get-Busy $last $now; $last = $now; $lastSample = Get-Date
+        foreach ($r in $running) { $r.Samples.Add($pct) }
+      }
+      foreach ($r in $running) {
+        if (-not $r.Proc.HasExited) { continue }
+        if ($cpuOk -and -not $r.Samples.Count) {   # a shard shorter than one sample period still gets a number
+          $now = Get-SysTimes; $r.Samples.Add((Get-Busy $last $now))
+        }
+        $r.Proc.WaitForExit()
+        $r.End = Get-Date
+        $r.Exit = $r.Proc.ExitCode
+        Write-Host ("[{0:s}] end   shard {1} exit {2} wall {3:N1} s" -f $r.End, $r.Shard, $r.Exit, ($r.End - $r.Start).TotalSeconds)
+      }
     }
   }
   $status = "COMPLETE"
