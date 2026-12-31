@@ -11,6 +11,7 @@ namespace OpenXcom
 namespace YAML { class YamlNodeReader; class YamlNodeWriter; }
 
 class SavedGame;
+class connectionTCP;
 
 /**
  * The side every player plays: X-COM or the aliens.
@@ -111,6 +112,18 @@ bool waitingForFirstXcomBase(const SavedGame* save);
 /// True on an X-COM player's machine in a campaign where the host plays the aliens on one world: a replica that
 /// writes no save and asks the host for every battle.
 bool xcomReplicaOnOneWorld(const SavedGame* save);
+
+/// True when another player of @a save's game, connected or not, is on the side of the player in @a seat.
+bool seatHasAlly(const SavedGame* save, int seat);
+/// True when a connected player other than this machine's plays on this machine's side.
+bool mySideHasOthers();
+/// Sends a message that the other side must not see: the host to the clients on its side, a client to the host, which
+/// passes it on by its line in CoopMessages.cpp. What the host gets this way from the other side is for isFromMySide().
+void sendToMySide(const Json::Value& message);
+/// The same for a value of which only the newest matters (connectionTCP::sendCoopSnapshot()).
+void sendNewestToMySide(connectionTCP* coop, int slot, const Json::Value& message);
+/// While a message is handled: True when a player on this machine's side sent it.
+bool isFromMySide(const Json::Value& message);
 
 /// The name of a side in messages, saves and test answers: "xcom", "alien", or "" for None.
 const char* sideName(Side side);

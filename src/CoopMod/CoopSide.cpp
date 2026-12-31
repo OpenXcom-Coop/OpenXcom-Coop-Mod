@@ -1,5 +1,7 @@
 #include "CoopSide.h"
 #include <vector>
+#include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "connectionTCP.h"
 #include "../Engine/Yaml.h"
 #include "../Savegame/SavedGame.h"
@@ -259,6 +261,51 @@ bool xcomReplicaOnOneWorld(const SavedGame* save)
 {
 	return save && pvpOneWorld(save) && seatPlaysAliens(save, 0) && mySide(save) == Side::Xcom
 		&& connectionTCP::isCampaignReplicaStatic();
+}
+
+bool seatHasAlly(const SavedGame* save, int seat)
+{
+	for (int ally : seatsOnSide(save, sideOf(save, seat)))
+		if (ally != seat)
+			return true;
+	return false;
+}
+
+bool mySideHasOthers()
+{
+	const int me = CoopPlayers::mySeat();
+	const SavedGame* save = connectionTCP::getStaticSave();
+	for (int seat : CoopPlayers::connected())
+		if (seat != me && sameSide(save, seat, me))
+			return true;
+	return false;
+}
+
+void sendToMySide(const Json::Value& message)
+{
+	const int me = CoopPlayers::mySeat();
+	if (me != 0)
+	{
+		CoopNet::sendToHost(message);
+		return;
+	}
+	const SavedGame* save = connectionTCP::getStaticSave();
+	for (int seat : CoopPlayers::clients())
+		if (sameSide(save, seat, me))
+			CoopNet::sendTo(seat, message);
+}
+
+void sendNewestToMySide(connectionTCP* coop, int slot, const Json::Value& message)
+{
+	if (coop && (CoopPlayers::mySeat() != 0 || mySideHasOthers()))
+		coop->sendCoopSnapshot(slot, message.toStyledString());
+}
+
+bool isFromMySide(const Json::Value& message)
+{
+	// A client gets everything from the host; what the host passes on names the player who sent it.
+	const int from = CoopPlayers::mySeat() == 0 ? CoopNet::sender() : message.get("seat", 0).asInt();
+	return sameSide(connectionTCP::getStaticSave(), from, CoopPlayers::mySeat());
 }
 
 const char* sideName(Side side)

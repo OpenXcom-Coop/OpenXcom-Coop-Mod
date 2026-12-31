@@ -325,6 +325,11 @@ en-GB:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
+  # coop: the chat of a game with teams. The first two stand in the empty input box and say who reads the next message;
+  # the third marks a line that only the own team reads: {0} = the writer's name.
+  STR_COOP_CHAT_TO_SIDE: "To your team... (TAB: to all)"
+  STR_COOP_CHAT_TO_ALL: "To all... (TAB: to your team)"
+  STR_COOP_CHAT_SIDE_LINE: "{0} (team)"
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
   STR_COOP_NAMES_LAST: "{0} and {1}"
   STR_COOP_NAMES_NEXT: "{0}, {1}"

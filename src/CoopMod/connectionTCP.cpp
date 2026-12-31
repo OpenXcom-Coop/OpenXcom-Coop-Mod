@@ -11062,7 +11062,7 @@ void coopNoteScannedUnit(BattleUnit* unit, int turn)
 	msg["battleId"] = coopBattleAuthority().battleId.load();
 	msg["unit"] = unit->getId();
 	msg["turn"] = turn;
-	CoopEmit::sendBattle(msg);
+	CoopSide::sendToMySide(msg);
 }
 
 void coopOnScanMark(const Json::Value& msg)
@@ -11070,7 +11070,7 @@ void coopOnScanMark(const Json::Value& msg)
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
 	const std::uint32_t battleId = msg.get("battleId", 0u).asUInt();
 	if (!save || !isCoopBattle() || battleId == 0 || battleId != coopBattleAuthority().battleId.load()
-		|| !coopScanHasPartner())
+		|| !coopScanHasPartner() || !CoopSide::isFromMySide(msg))
 	{
 		return;
 	}
@@ -35892,7 +35892,7 @@ static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 		msg["x"] = x;
 		msg["y"] = y;
 		msg["on"] = on;
-		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, msg.toStyledString());
+		CoopSide::sendNewestToMySide(game->getCoopMod(), SNAP_EQUIP_PTR, msg);
 		CoopPresence::g_ptrSent.fetch_add(1);
 	}
 	int seat = -1;
@@ -35957,7 +35957,8 @@ static void coopBaseOnPeerPointer(Game* game, const Json::Value& msg)
 		return;
 	}
 	const int seat = kept["seat"].asInt();
-	if (!coopBasePresenceCampaign(game) || coopEquipOpen() || seat < 0 || seat >= 4 || seat == connectionTCP::localSeat())
+	if (!coopBasePresenceCampaign(game) || coopEquipOpen() || seat < 0 || seat >= 4 || seat == connectionTCP::localSeat()
+		|| !CoopSide::isFromMySide(msg))
 	{
 		CoopBasePresence::g_dropped.fetch_add(1);
 		return;
@@ -36152,7 +36153,7 @@ static void coopBasePresencePump(Game* game)
 	}
 	if (send)
 	{
-		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, snap.toStyledString());
+		CoopSide::sendNewestToMySide(game->getCoopMod(), SNAP_EQUIP_PTR, snap);
 		CoopBasePresence::g_sent.fetch_add(1);
 	}
 	int seat = -1;
@@ -36251,13 +36252,15 @@ static void coopBaseGearAnnounce(Game* game, bool reply)
 	m["key"] = CoopBaseGear::g_sentKey;
 	m["seat"] = connectionTCP::localSeat();
 	m["reply"] = reply;
-	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
+	CoopSide::sendToMySide(m);
 }
 
 // coop: BOTH - a base_inv_* message from the partner (onTCPMessage). The gear messages wait for the pump.
 static void coopBaseGearOnMessage(Game* game, const std::string& state, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod() || msg.get("seat", -1).asInt() == connectionTCP::localSeat())
+		return;
+	if (state == "base_inv_open" && !CoopSide::isFromMySide(msg))
 		return;
 	if (state == "base_inv_open")
 	{
@@ -43405,9 +43408,11 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		std::string msg_player = obj["msg_player"].asString();
 		std::string msg_text = obj["msg_text"].asString();
 
-		if (_chatMenu)
+		// a message to one side: the host reads the other side's too, to pass it on, but shows it to nobody
+		const bool toSide = obj.get("to", "").asString() == "side";
+		if (_chatMenu && (!toSide || CoopSide::isFromMySide(obj)))
 		{
-			_chatMenu->addMessage(msg_time, msg_player, msg_text);
+			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide);
 		}
 	}
 
