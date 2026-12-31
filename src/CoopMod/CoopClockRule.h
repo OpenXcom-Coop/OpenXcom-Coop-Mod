@@ -25,8 +25,9 @@ namespace OpenXcom
 {
 
 /**
- * How far the geoscape clock of a co-op campaign moves in one step. The host asks before each step. No game state is
- * read here: everything the answer depends on is in the arguments.
+ * How far the geoscape clock of a co-op campaign moves in one step. The slowest speed that a player has chosen counts,
+ * and the clock stands still while any player has a screen or a window open. The host asks before each step. No game
+ * state is read here: everything the answer depends on is in the arguments.
  */
 namespace CoopClockRule
 {
@@ -39,17 +40,17 @@ struct Player
 	/// Where this player is: -1 = on the geoscape, 0 = an open dogfight window or INTERCEPT, 1 to 5 = the screen of
 	/// another button.
 	int screen = -1;
-	/// This player's last message said that a screen covers the geoscape.
+	/// This player's last message said that a screen covers the geoscape. It stops the clock.
 	bool away = false;
-	/// This player has a window open or queued on the geoscape.
+	/// This player has a window open or queued on the geoscape. It stops the clock.
 	bool hold = false;
-	/// This player's screens stop the clock as soon as they are reported (else once the messages stop).
-	bool screenStops = false;
+	/// An open dogfight window of this player stops the clock. In Shared time runs on through it.
+	bool dogfightStops = false;
 	/// Milliseconds since the last message from this player's geoscape.
 	std::uint32_t ageMs = 0;
 };
 
-/// A player who has not been heard from for longer than this has no speed.
+/// A player who has not been heard from for longer than this counts as 5 Secs.
 const std::uint32_t SPEED_AGE_MS = 300;
 /// A player who has not been heard from for longer than this stops the clock.
 const std::uint32_t STOP_AGE_MS = 1000;

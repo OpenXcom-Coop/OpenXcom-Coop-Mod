@@ -2246,10 +2246,9 @@ std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
 	// rides the snapshot slot; the send thread can deliver them in either order. The hold is set in both orders, so it
 	// keeps the clock stopped while the client's window is open. Only a client's heartbeat carries it.
 	player.hold = coop->peerGeoHold.load();
-	// Separate: a screen the client reports stops the clock at once. In Shared, and for a client that plays the aliens,
-	// it stops once the heartbeat is stale: a Shared client's open dogfight window reports a screen too, while that
-	// client stays on the geoscape and time keeps running through it.
-	player.screenStops = _game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame());
+	// Separate: the client's own dogfight stops the clock until its window is minimised. In Shared, and for a client that
+	// plays the aliens, time keeps running through an open dogfight window.
+	player.dogfightStops = _game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame());
 	player.ageMs = SDL_GetTicks() - coop->lastPeerTimePacketMs.load();
 	return std::vector<CoopClockRule::Player>(1, player);
 }
@@ -2319,8 +2318,9 @@ void GeoscapeState::timeAdvance()
 			_timeSpeed = speedButtons[hostSpeed];
 		}
 
-		// Time runs only while every player is on the geoscape. The host's own screens stop it by themselves: its
-		// geoscape does not think under them. For the others the host goes by their messages.
+		// The slowest chosen speed counts, and time runs only while every player is on the geoscape. The host's own
+		// screens stop it by themselves: its geoscape does not think under them. For the others the host goes by their
+		// messages.
 		timeSpan = CoopClockRule::step(getTimeSpeedIndex(), coopClockPlayers());
 
 		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,

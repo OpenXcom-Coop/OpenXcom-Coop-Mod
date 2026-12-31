@@ -13975,7 +13975,7 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 /**
  * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  clock_rule  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
- *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, screenStops,
+ *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, dogfightStops,
  *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
  *              now). Returns steps, one number per row.
  * Returns true if @a cmd was ours.
@@ -13995,7 +13995,7 @@ bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req
 			player.screen = p.get("screen", -1).asInt();
 			player.away = p.get("away", false).asBool();
 			player.hold = p.get("hold", false).asBool();
-			player.screenStops = p.get("screenStops", false).asBool();
+			player.dogfightStops = p.get("dogfightStops", false).asBool();
 			player.ageMs = p.get("ageMs", 0).asUInt();
 			players.push_back(player);
 		}

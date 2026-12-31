@@ -17,6 +17,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopClockRule.h"
+#include <algorithm>
 
 namespace OpenXcom
 {
@@ -43,15 +44,15 @@ int ticks(int speed)
 
 int step(int hostSpeed, const std::vector<Player>& others)
 {
-	bool sameSpeed = !others.empty();
+	int slowest = hostSpeed;
 	for (const Player& player : others)
 	{
-		if (player.ageMs > STOP_AGE_MS || player.hold || (player.screenStops && player.screen >= 0))
+		if (player.ageMs > STOP_AGE_MS || player.hold || player.away || player.screen > 0
+			|| (player.screen == 0 && player.dogfightStops))
 			return 0;
-		if (player.away || player.ageMs > SPEED_AGE_MS || player.speed != hostSpeed)
-			sameSpeed = false;
+		slowest = std::min(slowest, player.ageMs > SPEED_AGE_MS ? 0 : player.speed);
 	}
-	return sameSpeed ? ticks(hostSpeed) : 1;
+	return ticks(slowest);
 }
 
 }
