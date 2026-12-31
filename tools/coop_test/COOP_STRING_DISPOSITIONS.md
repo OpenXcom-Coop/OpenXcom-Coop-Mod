@@ -77,6 +77,18 @@ allowed as long as its row says so.
 | STR_COOP_REPORT_MODE_ALWAYS | WIRED | - | The Multiplayer options value of `coopAutoReport` = 1. |
 | STR_COOP_REPORT_MODE_NEVER | WIRED | - | The Multiplayer options value of `coopAutoReport` = 2. |
 | STR_COOP_REPORT_OPTION_DESC | WIRED | - | The Multiplayer options help line of the report setting (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_FOOTSTEPS_DESC | WIRED | - | The Multiplayer options help line of `EnableOtherPlayerFootsteps` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CAMERA_DESC | WIRED | - | The Multiplayer options help line of `coopFollowPeerActions` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CANCEL_SPOTTED_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnEnemySpotted` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CANCEL_HIT_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnOwnUnitHit` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CANCEL_CONTACT_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnVisibilityGain` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_CANCEL_ACTION_DESC | WIRED | - | The Multiplayer options help line of `coopCancelOnAnyPartnerAction` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_TIMEOUT_DESC | WIRED | - | The Multiplayer options help line of `coopIntentTimeoutSeconds` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_ANIMATE_DESC | WIRED | - | The Multiplayer options help line of `coopGhostStepper` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_DEBUG_DESC | WIRED | - | The Multiplayer options help line of `debugMode` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_LOG_INFO_DESC | WIRED | - | The Multiplayer options help line of `logInfoToFile` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_LOG_PACKETS_DESC | WIRED | - | The Multiplayer options help line of `logPacketMessages` (OptionsMultiplayer.cpp). |
+| STR_COOP_OPTION_LOG_HOTSEAT_DESC | WIRED | - | The Multiplayer options help line of `EnableHotseatDebugMode` (OptionsMultiplayer.cpp). |
 | STR_COOP_REPORT_NOTICE_DESYNC_SENT | WIRED | - | The corner notice after an automatic desync report was sent. |
 | STR_COOP_REPORT_NOTICE_CRASH_SENT | WIRED | - | The corner notice after an automatic crash report was sent. |
 | STR_COOP_REPORT_NOTICE_DESYNC_SENT_ONCE | WIRED | - | The corner notice after SEND ONCE sent a desync report. |
