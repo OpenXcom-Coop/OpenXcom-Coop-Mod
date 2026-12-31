@@ -7437,6 +7437,11 @@ Stats stats()
 	return s;
 }
 
+int lastOrderNumber()
+{
+	return g_seqCounter.load();
+}
+
 std::string lastFailReason()
 {
 	std::lock_guard<std::mutex> lk(g_failMx);

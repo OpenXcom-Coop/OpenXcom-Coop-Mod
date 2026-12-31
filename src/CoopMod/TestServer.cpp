@@ -2804,6 +2804,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["applyCount"] = Json::Value::UInt64(st.apply);
 		resp["unknownCount"] = Json::Value::UInt64(st.unknown);
 		resp["lastFail"] = SharedEcon::lastFailReason();
+		resp["lastOrder"] = SharedEcon::lastOrderNumber(); // this machine's own count of orders
 		resp["applyQueued"] = SharedEcon::applyQueueDepth(); // the replica's queued shared_apply count
 		resp["applyHold"] = SharedEcon::applyHoldOn(); // the replica's apply hold
 		resp["ok"] = true;
