@@ -9074,6 +9074,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeClockRule(cmd, req, resp))
 		return true;
+	if (executeVoteRule(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeGeoCursors(cmd, req, resp))
@@ -13968,6 +13970,29 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
 	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
 	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
+}
+
+/// coop: what the answers of several players add up to (vote_rule), without a vote.
+/// rows: [{rule: "firstYes" | "allYes" | "majority", answers: [-1 none, 0 NO, 1 YES, one per player]}]
+bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "vote_rule")
+		return false;
+	Json::Value results(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		const std::string name = row.get("rule", "").asString();
+		const CoopVoteRule::Rule rule = name == "firstYes" ? CoopVoteRule::Rule::FirstYes
+			: name == "allYes" ? CoopVoteRule::Rule::AllYes : CoopVoteRule::Rule::Majority;
+		CoopVoteRule::Ballot ballot;
+		for (const Json::Value& answer : row["answers"])
+			ballot.voters.push_back(CoopVoteRule::Voter{ static_cast<int>(ballot.voters.size()), answer.asInt() });
+		const CoopVoteRule::Result result = ballot.result(rule);
+		results.append(result == CoopVoteRule::Result::Yes ? "yes" : result == CoopVoteRule::Result::No ? "no" : "open");
+	}
+	resp["results"] = results;
 	resp["ok"] = true;
 	return true;
 }

@@ -3090,6 +3090,9 @@
     <ClInclude Include="CoopMod\CoopClockRule.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CoopVoteRule.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CoopSharedStart.h">
       <Filter>CoopMod</Filter>
     </ClInclude>

@@ -564,6 +564,7 @@
   "test_unit_spawn": 16.5,
   "test_unload_weapon_crash": 5.4,
   "test_user_folder_letters": 4.8,
+  "test_vote_rule": 2.0,
   "test_vote_system": 8.8,
   "test_wait_cover": 27.2,
   "test_walk_zero_step": 9.9,

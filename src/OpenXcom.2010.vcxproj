@@ -964,6 +964,7 @@
     <ClInclude Include="CoopMod\SeparateEcon.h" />
     <ClInclude Include="CoopMod\CoopSide.h" />
     <ClInclude Include="CoopMod\CoopClockRule.h" />
+    <ClInclude Include="CoopMod\CoopVoteRule.h" />
     <ClInclude Include="CoopMod\CoopAlienView.h" />
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h" />
     <ClInclude Include="CoopMod\CoopReport.h" />
