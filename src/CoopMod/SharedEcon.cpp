@@ -5792,6 +5792,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 		Json::Value fail;
 		fail["state"] = pc.separateProtocol ? "separate_fail" : "shared_fail";
 		fail["seq"] = pc.seq;
+		fail["for"] = pc.seat;
 		fail["reason"] = reason;
 		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(fail.toStyledString());
 	}
@@ -5994,6 +5995,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		Json::Value ok;
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
 		ok["seq"] = pc.seq;
+		ok["for"] = pc.seat;
 		game->getCoopMod()->sendTCPPacketData(ok.toStyledString());
 		++g_okN;
 	}
@@ -6467,6 +6469,13 @@ void resendDogfightSet(Game* game)
 void beginRestreamHold();
 void releaseHeldResults(Game* game);
 
+// Every machine numbers its own orders, so an answer's number alone does not say whose order it answers: the host names
+// that player's seat. An older host names none, then the answer is for this machine.
+static bool answersThisMachine(const Json::Value& answer)
+{
+	return !answer.isMember("for") || answer["for"].asInt() == connectionTCP::localSeat();
+}
+
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 {
 	if (state == "shared_restream_mark" || state == "separate_restream_mark")
@@ -6509,12 +6518,14 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "shared_ok" || state == "separate_ok")
 	{
+		if (!answersThisMachine(obj)) return true;
 		++g_okN; // informational: the mutation self-applies from shared_apply
 		recordResult(obj.get("seq", 0).asInt(), 1); // an awaiting screen closes on it
 		return true;
 	}
 	if (state == "shared_fail" || state == "separate_fail")
 	{
+		if (!answersThisMachine(obj)) return true;
 		std::string reason = obj.get("reason", "").asString();
 		++g_failN;
 		setLastFail(reason);

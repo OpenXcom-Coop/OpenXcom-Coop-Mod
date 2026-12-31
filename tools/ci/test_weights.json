@@ -427,6 +427,7 @@
   "test_session_hardening": 64.6,
   "test_shared_alert_hazards": 6.5,
   "test_shared_alerts": 8.5,
+  "test_shared_answer_for_player": 11.0,
   "test_shared_apply_hold_reset": 29.3,
   "test_shared_arrival_owner_labels": 12.3,
   "test_shared_autoend_crashsite": 44.4,
