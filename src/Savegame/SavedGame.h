@@ -320,11 +320,12 @@ private:
 	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
-	/// True only for the cooperative one-world SEPARATE campaign: per-player
-	/// wallets, private research profiles and named base ownership. PvP campaigns
-	/// (game mode 2/3) are stored with the Separate type too, but keep one
-	/// wallet and global research, so every Separate-only rule must test this, never
-	/// the campaign type alone.
+	/// True for a one-world SEPARATE campaign with a wallet, a research profile and
+	/// a score per player: every cooperative one, and a PvP campaign (game mode
+	/// 2/3, stored with the Separate type too) with at least two X-COM players. A
+	/// PvP campaign with one X-COM player keeps one wallet and global research, so
+	/// every rule about a player's own money or research must test this, never the
+	/// campaign type alone. economyPlayers() names the players.
 	bool isSeparateCoopCampaign() const;
 	/// A Separate campaign on the host's one world: isSeparateCoopCampaign(), or a PvP campaign whose game mode plays
 	/// on one world. Ownership-by-name and single-world rules test this; the per-player economy tests isSeparateCoopCampaign().
@@ -337,25 +338,32 @@ private:
 	void migrateSharedSoldierOwnership();
 	/// Locked co-op player list (host first), set at campaign start.
 	const std::vector<std::string> &getCoopPlayers() const { return _coopPlayers; }
+	/// The players of the list who share the campaign's money, income and research among them, in its order. In a PvP
+	/// campaign with several X-COM players those are the X-COM players: an alien player has no wallet, no profile and
+	/// no share. In every other campaign it is the whole list.
+	std::vector<std::string> economyPlayers() const;
+	/// True when at least two players of the list play X-COM.
+	bool hasSeveralXcomPlayers() const;
 	void setCoopPlayers(const std::vector<std::string> &players)
 	{
 		_coopPlayers = players;
 		// Player profiles and wallets are the one-world Separate model only;
-		// SHARED and PvP keep a single wallet.
+		// SHARED and a PvP campaign with one X-COM player keep a single wallet.
 		if (!isSeparateCoopCampaign())
 			return;
-		_separateCampaign.reconcilePlayerNames(_coopPlayers);
-		_separateCampaign.ensurePlayers(_coopPlayers);
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		const std::vector<std::string> owners = economyPlayers();
+		_separateCampaign.reconcilePlayerNames(owners);
+		_separateCampaign.ensurePlayers(owners);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 	}
 	void addCoopPlayer(const std::string &name)
 	{
 		for (const auto &p : _coopPlayers)
 			if (p == name)
 				return;
-		_coopPlayers.push_back(name);
-		_separateCampaign.ensurePlayers(_coopPlayers);
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		std::vector<std::string> players = _coopPlayers;
+		players.push_back(name);
+		setCoopPlayers(players);
 	}
 	SeparateEcon::CampaignData& getSeparateCampaign() { return _separateCampaign; }
 	const SeparateEcon::CampaignData& getSeparateCampaign() const { return _separateCampaign; }

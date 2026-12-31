@@ -376,11 +376,11 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 			storedOwnerId, _coop && (_campaignType == CoopCampaignType::Shared
 				|| isSeparateSingleWorld()));
 	}
-	// Player profiles are the one-world Separate model; PvP keeps none.
+	// Player profiles are the one-world Separate model; a PvP campaign with one X-COM player keeps none.
 	if (isSeparateCoopCampaign())
 	{
-		_separateCampaign.reconcilePlayerNames(_coopPlayers);
-		_separateCampaign.ensurePlayers(_coopPlayers);
+		_separateCampaign.reconcilePlayerNames(economyPlayers());
+		_separateCampaign.ensurePlayers(economyPlayers());
 	}
 
 	reader.tryRead("daysPassed", _daysPassed);
@@ -392,7 +392,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	reader.tryRead("graphFinanceToggles", _graphFinanceToggles);
 	reader.tryRead("funds", _funds);
 	if (isSeparateCoopCampaign())
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
 	reader.tryRead("maintenance", _maintenance);
 	reader.tryRead("userNotes", _userNotes);
 	reader.tryRead("geoscapeDebugLog", _geoscapeDebugLog);
@@ -579,7 +579,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 		std::vector<std::string> legacyResearch;
 		for (const auto* research : _discovered)
 			if (research) legacyResearch.push_back(research->getName());
-		_separateCampaign.migrateLegacyResearch(_coopPlayers, legacyResearch);
+		_separateCampaign.migrateLegacyResearch(economyPlayers(), legacyResearch);
 	}
 
 	// Research Diary
@@ -601,7 +601,7 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 	reader.tryRead("generatedEvents", _generatedEvents);
 	loadUfopediaRuleStatus(reader["ufopediaRuleStatus"]);
 	if (isSeparateCoopCampaign())
-		_separateCampaign.migrateLegacyUfopediaStatus(_coopPlayers, _ufopediaRuleStatus);
+		_separateCampaign.migrateLegacyUfopediaStatus(economyPlayers(), _ufopediaRuleStatus);
 	reader.tryRead("manufactureRuleStatus", _manufactureRuleStatus);
 	reader.tryRead("researchRuleStatus", _researchRuleStatus);
 	reader.tryRead("monthlyPurchaseLimitLog", _monthlyPurchaseLimitLog);
@@ -970,11 +970,11 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 			storedOwnerId, _coop && (_campaignType == CoopCampaignType::Shared
 				|| isSeparateSingleWorld()));
 	}
-	// Player profiles are the one-world Separate model; PvP keeps none.
+	// Player profiles are the one-world Separate model; a PvP campaign with one X-COM player keeps none.
 	if (isSeparateCoopCampaign())
 	{
-		_separateCampaign.reconcilePlayerNames(_coopPlayers);
-		_separateCampaign.ensurePlayers(_coopPlayers);
+		_separateCampaign.reconcilePlayerNames(economyPlayers());
+		_separateCampaign.ensurePlayers(economyPlayers());
 	}
 
 	reader.tryRead("daysPassed", _daysPassed);
@@ -986,7 +986,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	reader.tryRead("graphFinanceToggles", _graphFinanceToggles);
 	reader.tryRead("funds", _funds);
 	if (isSeparateCoopCampaign())
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
 	reader.tryRead("maintenance", _maintenance);
 	reader.tryRead("userNotes", _userNotes);
 	reader.tryRead("geoscapeDebugLog", _geoscapeDebugLog);
@@ -1173,7 +1173,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 		std::vector<std::string> legacyResearch;
 		for (const auto* research : _discovered)
 			if (research) legacyResearch.push_back(research->getName());
-		_separateCampaign.migrateLegacyResearch(_coopPlayers, legacyResearch);
+		_separateCampaign.migrateLegacyResearch(economyPlayers(), legacyResearch);
 	}
 
 	// Research Diary
@@ -1195,7 +1195,7 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 	reader.tryRead("generatedEvents", _generatedEvents);
 	loadUfopediaRuleStatus(reader["ufopediaRuleStatus"]);
 	if (isSeparateCoopCampaign())
-		_separateCampaign.migrateLegacyUfopediaStatus(_coopPlayers, _ufopediaRuleStatus);
+		_separateCampaign.migrateLegacyUfopediaStatus(economyPlayers(), _ufopediaRuleStatus);
 	reader.tryRead("manufactureRuleStatus", _manufactureRuleStatus);
 	reader.tryRead("researchRuleStatus", _researchRuleStatus);
 	reader.tryRead("monthlyPurchaseLimitLog", _monthlyPurchaseLimitLog);
@@ -2148,10 +2148,30 @@ int64_t SavedGame::getFunds() const
 
 bool SavedGame::isSeparateCoopCampaign() const
 {
-	// PvP (game mode 2/3) is stored with the Separate type but keeps one wallet, global research and no player
-	// profiles.
-	const int mode = CoopSide::gamemode(this);
-	return _coop && _campaignType == CoopCampaignType::Separate && mode != 2 && mode != 3;
+	// PvP (game mode 2/3) is stored with the Separate type. With one X-COM player it keeps one wallet, global
+	// research and no player profiles.
+	return _coop && _campaignType == CoopCampaignType::Separate
+		&& (!CoopSide::isPvpMode(CoopSide::gamemode(this)) || hasSeveralXcomPlayers());
+}
+
+bool SavedGame::hasSeveralXcomPlayers() const
+{
+	int players = 0;
+	for (const std::string& name : _coopPlayers)
+		if (!name.empty() && !CoopSide::playerPlaysAliens(this, name) && ++players > 1)
+			return true;
+	return false;
+}
+
+std::vector<std::string> SavedGame::economyPlayers() const
+{
+	if (!CoopSide::isPvpMode(CoopSide::gamemode(this)) || !isSeparateCoopCampaign())
+		return _coopPlayers;
+	std::vector<std::string> players;
+	for (const std::string& name : _coopPlayers)
+		if (!name.empty() && !CoopSide::playerPlaysAliens(this, name))
+			players.push_back(name);
+	return players;
 }
 
 bool SavedGame::isSeparateSingleWorld() const
@@ -2166,6 +2186,10 @@ bool SavedGame::isSeparateSingleWorld() const
 std::string SavedGame::getSeparateFundsContextPlayer() const
 {
 	if (!_separateFundsContext.empty()) return _separateFundsContext;
+	// coop: an alien player has no wallet and no profile. Work on its machine that names no player is X-COM's, and
+	// counts for the first X-COM player, as it counts for the host of a cooperative campaign.
+	if (pvpOneWorldAlienHere() && isSeparateCoopCampaign())
+		return economyPlayers().front();
 	std::string playerName = connectionTCP::seatName(connectionTCP::localSeat());
 	if (!playerName.empty()) return playerName;
 	int seat = connectionTCP::coop_save_owner_player_id;
@@ -2176,13 +2200,9 @@ std::string SavedGame::getSeparateFundsContextPlayer() const
 
 bool SavedGame::usesSeparatePrivateResearch() const
 {
-	// The single place that decides whether research is private. PvP (coop
-	// game modes 2 and 3) keeps the global list.
-	if (!_coop || _campaignType != CoopCampaignType::Separate)
-		return false;
-	if (CoopSide::isPvpMode(CoopSide::gamemode(this)))
-		return false;
-	return !_separateCampaign.isResearchSharingEnabled();
+	// The single place that decides whether research is private. A PvP campaign
+	// with one X-COM player keeps the global list.
+	return isSeparateCoopCampaign() && !_separateCampaign.isResearchSharingEnabled();
 }
 
 std::string SavedGame::getSeparateResearchContextPlayer() const
@@ -2370,20 +2390,21 @@ void SavedGame::setGlobeZoom(int zoom)
 void SavedGame::monthlyFunding()
 {
 	int64_t countryFunding = getCountryFunding();
-	if (isSeparateCoopCampaign() && !_coopPlayers.empty())
+	const std::vector<std::string> owners = economyPlayers();
+	if (isSeparateCoopCampaign() && !owners.empty())
 	{
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 		int totalMaintenance = 0;
 		int64_t totalBalanceDelta = 0;
 		int64_t totalPlayerCosts = 0;
-		for (const std::string& playerName : _coopPlayers)
+		for (const std::string& playerName : owners)
 		{
 			int playerMaintenance = 0;
 			for (Base* base : _bases)
 				// An ownerless (legacy) base came from the host world: bill it once,
 				// to the host, never to every player.
 				if (base && (base->getOwnerPlayerName().empty()
-					? playerName == _coopPlayers.front()
+					? playerName == owners.front()
 					: base->isOwnedByPlayer(playerName)))
 					playerMaintenance += base->getMonthlyMaintenace();
 			totalMaintenance += playerMaintenance;
@@ -2391,7 +2412,7 @@ void SavedGame::monthlyFunding()
 			SeparateEcon::CampaignData::PlayerState* player = _separateCampaign.getPlayer(playerName);
 			if (!player || player->funds.empty()) continue;
 			const int64_t normalNet = countryFunding - playerMaintenance;
-			const int64_t balanceDelta = normalNet / static_cast<int64_t>(_coopPlayers.size());
+			const int64_t balanceDelta = normalNet / static_cast<int64_t>(owners.size());
 			const int64_t playerCosts = normalNet - balanceDelta;
 			_separatePlayerCosts[playerName] = playerCosts;
 			totalBalanceDelta += balanceDelta;
@@ -2404,7 +2425,7 @@ void SavedGame::monthlyFunding()
 
 		// Keep the legacy/global finance series as the sum of the independently
 		// settled player economies. Player-facing balances come from PlayerState.
-		const int64_t pooledIncome = countryFunding * static_cast<int64_t>(_coopPlayers.size());
+		const int64_t pooledIncome = countryFunding * static_cast<int64_t>(owners.size());
 		_funds.back() += totalBalanceDelta;
 		_funds.push_back(_funds.back());
 		_maintenance.back() = totalMaintenance;
@@ -2413,7 +2434,7 @@ void SavedGame::monthlyFunding()
 		_expenditures.push_back(totalMaintenance + totalPlayerCosts);
 		_researchScores.push_back(0);
 		_separateCampaign.newFactionScoreMonth(
-			_coopPlayers, std::min<size_t>(_researchScores.size(), 12));
+			owners, std::min<size_t>(_researchScores.size(), 12));
 
 		if (_incomes.size() > 12) _incomes.erase(_incomes.begin());
 		if (_expenditures.size() > 12) _expenditures.erase(_expenditures.begin());
@@ -2794,7 +2815,8 @@ CoopPracticeBattleHidden::~CoopPracticeBattleHidden()
  */
 void SavedGame::setUfopediaRuleStatus(const std::string &ufopediaRule, int newStatus)
 {
-	if (isSeparateCoopCampaign())
+	// coop: what an alien player reads is not read by an X-COM player
+	if (isSeparateCoopCampaign() && !pvpOneWorldAlienHere())
 	{
 		_separateCampaign.setUfopediaRuleStatus(
 			getSeparateFundsContextPlayer(), ufopediaRule, newStatus);
@@ -3630,7 +3652,7 @@ void SavedGame::getDependableFacilities(std::vector<RuleBaseFacility *> & depend
  */
 int SavedGame::getUfopediaRuleStatus(const std::string &ufopediaRule)
 {
-	if (isSeparateCoopCampaign())
+	if (isSeparateCoopCampaign() && !pvpOneWorldAlienHere())
 	{
 		int status = 0;
 		if (_separateCampaign.getUfopediaRuleStatus(
@@ -3818,7 +3840,7 @@ void SavedGame::setSeparateResearchSharingEnabled(bool enabled, const Mod *mod)
 	if (!isSeparateCoopCampaign())
 		return;
 
-	_separateCampaign.ensurePlayers(_coopPlayers);
+	_separateCampaign.ensurePlayers(economyPlayers());
 	// The mode is saved with the campaign. Loads and option syncs re-apply the
 	// session value; only a real switch (or the first mode of a new campaign)
 	// moves research between the global list and the player profiles.
@@ -5117,7 +5139,7 @@ bool SavedGame::handleResearchUnlockedByMissions(const RuleResearch* research, c
 	if (usesSeparatePrivateResearch())
 	{
 		researchBases.clear();
-		for (const std::string& player : _coopPlayers)
+		for (const std::string& player : economyPlayers())
 		{
 			if (!ownerPlayerName.empty() && player != ownerPlayerName)
 				continue;
