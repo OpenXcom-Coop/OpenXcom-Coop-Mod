@@ -1179,9 +1179,9 @@ void CoopState::layoutWaitRows(bool withAction)
  */
 std::string CoopState::waitingTitle() const
 {
-	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
+	if (global_state == COOP_DLG_WAIT_BASES)
 	{
-		// Three or four players: the names of those whose base is still missing.
+		// Three or four players: the names of those whose base is still missing, also for a host that plays the aliens.
 		SavedGame* save = _game->getSavedGame();
 		if (save && _game->getCoopMod()->isSeparateCampaign() && save->getCoopPlayers().size() > 2)
 		{
@@ -1189,6 +1189,9 @@ std::string CoopState::waitingTitle() const
 			if (!names.empty())
 				return tr("STR_COOP_WAITING_FOR_BASE").arg(CoopNames::list(_game->getLanguage(), names));
 		}
+	}
+	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
+	{
 		// same wording as the client's hold dialog (COOP_DLG_CLIENT_HOLD) -
 		// one message, one look, two actors
 		return "Waiting for all players\nto place their bases...";
@@ -1263,12 +1266,13 @@ bool CoopState::waitSatisfied() const
 {
 	if (global_state == COOP_DLG_WAIT_BASES)
 	{
-		// PvP gm2 is the alien side and never places a base.
-		if (connectionTCP::getCoopGamemode() == 2)
-			return true;
-		// the player list is complete since the start of the campaign, so nobody's base is forgotten
+		// the player list is complete since the start of the campaign, so nobody's base is forgotten. An alien player
+		// never places one.
 		if (_game->getCoopMod()->isSeparateCampaign() && _game->getSavedGame()->getCoopPlayers().size() > 2)
 			return SeparateEcon::playersWithoutBase(_game->getSavedGame()).empty();
+		// Two players, the client plays the aliens: the host's own base is the only one.
+		if (connectionTCP::getCoopGamemode() == 2)
+			return true;
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			const std::string owner = _game->getCoopMod()->getCurrentClientName();
