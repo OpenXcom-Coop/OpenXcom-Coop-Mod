@@ -1091,7 +1091,7 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 
 		if (!(a.hostSim == false && a.localSeat == -1 && a.phase == CoopBattlePhase::Idle
 			&& a.battleId == 0u)) { fail("reset defaults"); ok = false; }
-		if (a.factionOf(0) != (int)FACTION_PLAYER) { fail("factionOf default"); ok = false; }
+		if (a.factionOf(0) != (int)FACTION_NONE) { fail("factionOf default"); ok = false; }
 		if (a.commandsUnit(nullptr) != false) { fail("commandsUnit(null)"); ok = false; }
 		if (a.mySideActive(nullptr) != false) { fail("mySideActive(null)"); ok = false; }
 
@@ -1103,11 +1103,11 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 
 		a.setSeatFaction(0, (int)FACTION_HOSTILE);
 		if (a.factionOf(0) != (int)FACTION_HOSTILE) { fail("setSeatFaction"); ok = false; }
-		if (a.factionOf(1) != (int)FACTION_PLAYER) { fail("factionOf still-unmapped seat"); ok = false; }
-		if (a.factionOf(99) != (int)FACTION_PLAYER) { fail("factionOf out-of-range seat"); ok = false; }
+		if (a.factionOf(1) != (int)FACTION_NONE) { fail("factionOf still-unmapped seat"); ok = false; }
+		if (a.factionOf(99) != (int)FACTION_NONE) { fail("factionOf out-of-range seat"); ok = false; }
 
 		a.resetSeatFactions();
-		if (a.factionOf(0) != (int)FACTION_PLAYER) { fail("resetSeatFactions"); ok = false; }
+		if (a.factionOf(0) != (int)FACTION_NONE) { fail("resetSeatFactions"); ok = false; }
 
 		if (isCoopBattle()) { fail("isCoopBattle true outside Active phase"); ok = false; }
 
@@ -6813,13 +6813,8 @@ BattleAuthority& coopBattleAuthority()
 
 int BattleAuthority::factionOf(int seat) const
 {
-	if (seat >= 0 && seat < kMaxSeats && _seatFaction[seat] != kUnmapped)
-		return _seatFaction[seat];
-
-	// Real seatMap: the classic/SHARED map has no
-	// non-player seats, so every unmapped/out-of-range seat safely defaults
-	// to FACTION_PLAYER; gm2/gm3/gm4 land their own map here.
-	return (int)FACTION_PLAYER;
+	// A seat without an entry belongs to no side: it is never taken for an X-COM player.
+	return seatMapped(seat) ? _seatFaction[seat].load() : (int)FACTION_NONE;
 }
 
 // see BattleAuthority.h.
@@ -10328,8 +10323,7 @@ bool coopMayCommand(const BattleUnit* u, const SavedBattleGame* s)
 // already true and false exactly where it is already false - the helper is a
 // provable NO-OP. The same holds on the gm2 HOST (seat 0 is FACTION_PLAYER).
 // Only a machine whose seat commands a non-player faction ever sees a
-// different value. coopSideIsMine() is a no-op the same way: factionOf(-1)
-// and factionOf(<a player seat>) both return FACTION_PLAYER.
+// different value. coopSideIsMine() is a no-op the same way.
 bool coopUnitVisibleHere(const BattleUnit* u)
 {
 	if (!u)
@@ -32467,6 +32461,8 @@ static Json::Value coopBuildRealSeatMap(const std::vector<int>& seats)
 	{
 		m[std::to_string(seat)] = coopFactionToWireString(coopBattleAuthority().factionOf(seat));
 	}
+	if (s == "none")
+		return (int)FACTION_NONE;
 	return m;
 }
 
@@ -32477,6 +32473,8 @@ struct PendingHost
 	std::uint32_t battleId = 0;
 	std::string saveBlobHex; // this machine's own saveBlob bucket (offerBattle() computes it once)
 
+	if (faction == (int)FACTION_NONE)
+		return "none";
 	// PREPARE/EMIT split. prepareBattleOffer() stashes the
 	// gamemode/seats it resolved here so emitPreparedOffer() - called later,
 	// from BriefingState::btnOkClick after startFirstTurn() - can read them
@@ -33678,17 +33676,16 @@ void offerResumedBattle(Game* game)
 		}
 	}
 
-	// Rebuild the seat->faction store from the LOADED units'
-	// persisted seat tags (BattleUnit::getCoopSeat(), NOT Soldier::getCoop()),
-	// through the SAME canonical map generation uses
-	// (coopSeatCanonicalFaction(), CoopBattleSetup.h) - assignSeatsAndFactions()
+	// Rebuild the seat->faction store through the SAME canonical map generation
+	// uses (coopSeatCanonicalFaction(), CoopBattleSetup.h) - assignSeatsAndFactions()
 	// itself is a generation-time pass and is never called on resume.
-	// The host's own seat (0) is seeded even if no unit still carries its tag
-	// (a spectating/all-dead host is still seat 0); every OTHER seat comes
-	// from a live unit's tag.
+	// Every player's seat gets the side the save keeps for it, also when no unit
+	// carries its tag any more: a player whose units are all gone still watches
+	// for its own side. A tag beyond the player list is kept as it is loaded.
 	const int gamemode = connectionTCP::_coopGamemode;
 	std::unordered_set<int> seatsFound;
-	coopBattleAuthority().setSeatFaction(0, (int)coopSeatCanonicalFaction(gamemode, 0));
+	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
+		coopBattleAuthority().setSeatFaction(seat, (int)coopSeatCanonicalFaction(gamemode, seat));
 	seatsFound.insert(0);
 	for (auto* unit : *battle->getUnits())
 	{

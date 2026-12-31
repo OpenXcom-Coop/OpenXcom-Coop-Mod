@@ -57,6 +57,7 @@
 #include "../Mod/RuleSoldier.h"
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
+#include "CoopSide.h"
 #include "BattleAuthority.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
@@ -1816,15 +1817,9 @@ void CoopState::setGlobe(Globe *globe)
 // generation-time pass).
 UnitFaction coopSeatCanonicalFaction(int gamemode, int seat)
 {
-	switch (gamemode)
-	{
-	case 2: // PvP: seat0 = the vanilla FACTION_PLAYER group, seat1 = hostile
-		return (seat == (int)COOP_SEAT_0) ? FACTION_PLAYER : FACTION_HOSTILE;
-	case 3: // PvP inverted
-		return (seat == (int)COOP_SEAT_0) ? FACTION_HOSTILE : FACTION_PLAYER;
-	default: // 0/1 classic/SHARED: every seated unit is player-side
-		return FACTION_PLAYER;
-	}
+	// PvP: the side the seat's player picked. Every other mode seats player-side units only (with every player on the
+	// aliens too: assignSeatsAndFactions() makes them the player side).
+	return CoopSide::seatPlaysAliens(gamemode, seat) ? FACTION_HOSTILE : FACTION_PLAYER;
 }
 
 // See CoopBattleSetup.h.
@@ -1988,16 +1983,12 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 				continue;
 			}
 
-			const int seat = (gamemode == 2)
-				? (orig == FACTION_PLAYER ? (int)COOP_SEAT_0 : (int)COOP_SEAT_1)
-				: (orig == FACTION_PLAYER ? (int)COOP_SEAT_1 : (int)COOP_SEAT_0);
-			const UnitFaction faction = coopSeatCanonicalFaction(gamemode, seat);
+			// The lowest seat that plays the unit's side.
+			unit->setOriginalFaction(orig); // funnel
+			unit->convertToFaction(orig);
+			unit->setCoopSeat((CoopSeat)coopSeatForUnownedUnit((int)orig));
 
-			unit->setOriginalFaction(faction); // funnel
-			unit->convertToFaction(faction);
-			unit->setCoopSeat((CoopSeat)seat);
-
-			if (faction == FACTION_HOSTILE)
+			if (orig == FACTION_HOSTILE)
 			{
 				// The human-commanded hostile side: stop vanilla's alien-turn
 				// AI from double-driving these units now that a seat commands
