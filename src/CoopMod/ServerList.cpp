@@ -256,24 +256,7 @@ ServerList::ServerList() : _sortable(true)
 
 	// Read saved player name
 	{
-		std::string filepath = Options::getMasterUserFolder() + "player_name.json";
-		std::string savedName;
-
-		if (OpenXcom::CrossPlatform::fileExists(filepath))
-		{
-			std::ifstream file = CrossPlatform::openInput(filepath);
-			if (file.is_open())
-			{
-				Json::Value root;
-				Json::CharReaderBuilder builder;
-				std::string errs;
-
-				if (Json::parseFromStream(builder, file, &root, &errs))
-				{
-					savedName = root.get("name", "").asString();
-				}
-			}
-		}
+		std::string savedName = CoopLobby::savedName();
 
 		if (savedName.empty())
 			savedName = "Jane Kelly";

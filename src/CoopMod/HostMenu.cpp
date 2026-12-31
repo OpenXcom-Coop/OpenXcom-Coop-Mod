@@ -51,6 +51,17 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 		_game->getCoopMod()->setChatMenu(new ChatMenu(smallFont, _game));
 	}
 
+	// A saved campaign is hosted under the name of its host, which the load screen has set. Everything else is hosted under
+	// the name this player typed in the server list, also when that list was not open in this game, and after a campaign
+	// with another host's name was loaded.
+	const SavedGame* save = _game->getSavedGame();
+	if (!save || !save->isCoopSave() || save->getCoopPlayers().empty() || save->getCoopPlayers().front().empty())
+	{
+		const std::string name = CoopLobby::savedName();
+		if (!name.empty())
+			_game->getCoopMod()->setHostName(name);
+	}
+
 	_screen = false;
 
 	int x = 20;

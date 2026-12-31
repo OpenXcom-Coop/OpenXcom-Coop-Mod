@@ -17,14 +17,18 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopLobby.h"
+#include <fstream>
+#include <json/json.h>
 #include "connectionTCP.h"
 #include "CoopNames.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "LobbyMenu.h"
+#include "../Engine/CrossPlatform.h"
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
+#include "../Engine/Options.h"
 #include "../Engine/State.h"
 #include "../Menu/NewBattleState.h"
 #include "../Savegame/Base.h"
@@ -293,6 +297,20 @@ std::vector<int> notReady()
 bool nameMissing(Game *game)
 {
 	return game->getCoopMod()->getHostName().find_first_not_of(" \t") == std::string::npos;
+}
+
+std::string savedName()
+{
+	const std::string path = Options::getMasterUserFolder() + "player_name.json";
+	if (!CrossPlatform::fileExists(path))
+		return "";
+	std::ifstream file = CrossPlatform::openInput(path);
+	Json::Value root;
+	Json::CharReaderBuilder builder;
+	std::string errors;
+	if (!file.is_open() || !Json::parseFromStream(builder, file, &root, &errors) || !root.isObject())
+		return "";
+	return root.get("name", "").asString();
 }
 
 std::string notReadyNames(Game *game)
