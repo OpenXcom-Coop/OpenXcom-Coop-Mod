@@ -365,6 +365,7 @@
     <ClCompile Include="CoopMod\SharedEcon.cpp" />
     <ClCompile Include="CoopMod\SeparateEcon.cpp" />
     <ClCompile Include="CoopMod\CoopSide.cpp" />
+    <ClCompile Include="CoopMod\CraftSeats.cpp" />
     <ClCompile Include="CoopMod\CoopPlayers.cpp" />
     <ClCompile Include="CoopMod\CoopNet.cpp" />
     <ClCompile Include="CoopMod\CoopLines.cpp" />
@@ -388,6 +389,7 @@
     <ClCompile Include="CoopMod\FeedbackIconButton.cpp" />
     <ClCompile Include="CoopMod\FeedbackState.cpp" />
     <ClCompile Include="CoopMod\TestServer.cpp" />
+    <ClCompile Include="CoopMod\TestServerCrew.cpp" />
     <ClCompile Include="CoopMod\TestServerSeats.cpp" />
     <ClCompile Include="CoopMod\VoteMenu.cpp" />
     <ClCompile Include="CoopMod\connectionTCP.cpp" />
@@ -972,6 +974,7 @@
     <ClInclude Include="CoopMod\SharedEcon.h" />
     <ClInclude Include="CoopMod\SeparateEcon.h" />
     <ClInclude Include="CoopMod\CoopSide.h" />
+    <ClInclude Include="CoopMod\CraftSeats.h" />
     <ClInclude Include="CoopMod\CoopPlayers.h" />
     <ClInclude Include="CoopMod\CoopNet.h" />
     <ClInclude Include="CoopMod\CoopLines.h" />
