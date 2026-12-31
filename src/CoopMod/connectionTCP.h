@@ -699,7 +699,10 @@ class connectionTCP
 	void hostDirectLanUDP(std::string port, std::string player, std::string password);
 	void joinDirectLanUDP(std::string ipaddress, std::string port, std::string localport,
 	                      std::string player, std::string password);
+	/// Takes one message: checks that its kind may come from the other side, gives it the seat of its sender, and has
+	/// the host pass it on where the kind says so.
 	void onTCPMessage(std::string data, Json::Value obj);
+	void handleMessage(const std::string& stateString, Json::Value obj);
 	/// Quarantine catch-all: true (and drops/logs) if `state` names one of
 	/// the retired battle-sim wire messages
 	/// (see connectionTCP.cpp).
@@ -900,7 +903,7 @@ class connectionTCP
 	void sharedResyncStream();
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
-	static int partnerSeat();               // the seat of this machine's partner
+	static int clientSeat();                // the seat the host gave this client, 1 while it has none
 	static int seatCount();                 // active roster size
 	static std::string seatName(int seat);  // player name for a seat
 	// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,

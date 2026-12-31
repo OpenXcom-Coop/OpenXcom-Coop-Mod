@@ -195,7 +195,7 @@ void CoopSiteWatchState::follow()
 	}
 	CoopGeoCursor::Snapshot cursor;
 	const bool over = host.step == CoopSharedStart::PLACEMENT_SITE
-		&& CoopGeoCursor::partnerOn(connectionTCP::partnerSeat(), cursor)
+		&& CoopGeoCursor::partnerOn(0, cursor)
 		&& cursor.screen == CoopGeoCursor::SCREEN_SITE && cursor.planet;
 	setHover(over, cursor.lon, cursor.lat);
 }

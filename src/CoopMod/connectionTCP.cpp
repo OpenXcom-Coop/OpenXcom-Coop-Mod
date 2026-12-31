@@ -98,6 +98,8 @@
 #include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
 #include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
 #include "CoopSharedStart.h" // coop: the Shared world streamed at START CAMPAIGN
+#include "CoopPlayers.h" // coop: who plays, by seat
+#include "CoopNet.h" // coop: the sender of a message, sending to one player, the kinds of message
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
 #include "../Battlescape/AIModule.h" // a unitsAdded record's `AI` (load pass 1)
@@ -676,6 +678,8 @@ bool connectionTCP::saveError = false;
 
 CoopSession connectionTCP::session;
 
+static int g_clientSeat = -1; // host: the seat of the player on the connection, -1 = nobody has been let in. Game thread
+
 std::string connectionTCP::joinRefusalReason = "";
 std::string connectionTCP::sharedFailReason = "";
 
@@ -692,6 +696,13 @@ void CoopSession::beginHosting()
 	// can start after the lobby was built.
 	sessionLocked = false;
 	Log(LOG_INFO) << "[coop-session] beginHosting (role=Host, sessionLocked=0)";
+	// The players of a loaded campaign have their places from the start, in the order of its list.
+	const SavedGame* save = connectionTCP::getStaticSave();
+	std::vector<std::string> savedNames;
+	if (connectionTCP::_coopCampaign && save && save->isCoopSave())
+		savedNames = save->getCoopPlayers();
+	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames);
+	g_clientSeat = -1;
 }
 
 void CoopSession::beginJoining()
@@ -789,11 +800,25 @@ void CoopSession::armResumeHandshake(bool hasBattle)
 void CoopSession::markLobbyOpen()
 {
 	lobbyClosed = false;
+	if (role == CoopRole::Host)
+	{
+		// a custom battle that has ended: its lobby takes new players again
+		if (lobbyMode == 0 && !connectionTCP::getStaticBattle())
+			CoopPlayersKeeper::setStarted(false);
+		CoopPlayersKeeper::setState(CoopPlayers::connected(), CoopPlayerState::Lobby);
+	}
 	Log(LOG_INFO) << "[coop-session] markLobbyOpen (lobbyClosed=0)";
 }
 
 void CoopSession::markLobbyClosed()
 {
+	// START or RESUME of a campaign: the host is in the game, every client waits for its world
+	if (role == CoopRole::Host && !lobbyClosed && lobbyMode != 0)
+	{
+		CoopPlayersKeeper::setStarted(true);
+		CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
+		CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
+	}
 	lobbyClosed = true;
 	Log(LOG_INFO) << "[coop-session] markLobbyClosed (lobbyClosed=1)";
 }
@@ -826,6 +851,8 @@ void CoopSession::resetSession()
 	SharedEcon::resetSessionQueues(); // nothing drains into the next session
 	SharedEcon::clearEventWindows(); // a geo_event window queued in this session never shows in a later game
 	role = CoopRole::None;
+	g_clientSeat = -1;
+	CoopPlayersKeeper::end();
 	lobbyMode = 0;
 	clientInLobby = false;
 	sessionLocked = false;
@@ -887,6 +914,9 @@ void CoopSession::onClientDrop()
 	coopResyncOnPeerDrop(); // coop: a drop ends every repair state; the pause is the partner-leave pause
 	SharedEcon::onPeerLeft(-1); // the dropped seat leaves every shared screen
 	clientInLobby = false;
+	const int leftSeat = g_clientSeat;
+	g_clientSeat = -1;
+	CoopPlayersKeeper::left(leftSeat, coopBattleAuthority().peerLeftByChoice);
 	resumeAck = false;
 	resumeBattlePending = false;
 	resumeBattleEligible.clear();
@@ -9953,8 +9983,8 @@ void coopSyncedOnRequest(const Json::Value& obj)
 	Json::Value e(Json::objectValue);
 	e["id"] = obj.get("id", "").asString();
 	e["value"] = obj["value"];
-	e["player"] = obj.get("player", "").asString();
-	e["from"] = obj.get("from", -1).asInt();
+	e["player"] = CoopPlayers::name(CoopNet::sender());
+	e["from"] = CoopNet::sender();
 	e["rid"] = obj.get("rid", 0).asInt();
 	e["arrivedWhileBusy"] = !coopBattleQuiescent();
 	e["heldFrames"] = 0;
@@ -22816,6 +22846,7 @@ static void coopResumedOfferFailedNote(const char* why)
 		g_coopResyncInFlight = false;
 		g_coopResyncDone = false;
 		g_coopResyncHalted = true;
+		CoopPlayersKeeper::endRepair(g_clientSeat, false);
 		coopResyncCount("failed");
 		g_coopResyncRecord["lastFail"] = why;
 		// The second player waits behind a window of its own, which this machine will not release any more.
@@ -33370,6 +33401,9 @@ void emitPreparedOffer(Game* game)
 	// here would wipe them before the offer build gets to use them.
 	g_pendingHost.active = true;
 	g_pendingHost.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
+	CoopPlayersKeeper::setStarted(true); // from here on a player who leaves a custom battle keeps the place in it
+	CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
+	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
@@ -33541,6 +33575,7 @@ void offerRejoinBattle(Game* game)
 		g_pendingHost.saveBlobHex += "-mismatch";
 		Log(LOG_WARNING) << "[coop-resync] TEST-ONLY resync_ready_mismatch fired: the repair offer expects a wrong copy hash";
 	}
+	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
@@ -33747,6 +33782,9 @@ void offerResumedBattle(Game* game)
 	g_pendingHost.resumed = true;
 	g_pendingHost.fromDisk = true;
 	g_pendingHost.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
+	CoopPlayersKeeper::setStarted(true);
+	CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
+	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
@@ -34151,7 +34189,7 @@ void onBlobChunkAppended(Game* game)
 	game->setSavedGame(newSave);
 	if (newSave->getCampaignType() == CoopCampaignType::Shared && !connectionTCP::getServerOwner())
 	{
-		connectionTCP::coop_save_owner_player_id = 1;
+		connectionTCP::coop_save_owner_player_id = connectionTCP::clientSeat();
 	}
 	// The loaded world starts on its first base. As the host does when it generates
 	// the battle, select the base of the player whose craft started it.
@@ -34636,6 +34674,7 @@ void onReady(Game* game, const Json::Value& ready)
 	// thing battle admission actually gates (CoopArbiter::onIntent's
 	// isCoopBattle() check) and does not touch the state stack at all.
 	coopBattleAuthority().phase = CoopBattlePhase::Active;
+	CoopPlayersKeeper::setState({ CoopNet::sender() }, CoopPlayerState::Playing);
 	// The HOST's Active-transition broadcast - the ONE
 	// site common to both a fresh battle and a resumed one, so the
 	// first battle_speed_seats table goes out right after Active either way.
@@ -39253,6 +39292,7 @@ void connectionTCP::updateCoopTask()
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
 			g_coopResyncInFlight = true;
+			CoopPlayersKeeper::beginRepair(g_clientSeat);
 			g_coopResyncDone = false;
 			g_coopResyncRecord["lastOfferSide"] = (int)resyncBattle->getSide();
 			g_coopOfferIsResync = true;
@@ -39288,6 +39328,7 @@ void connectionTCP::updateCoopTask()
 		{
 			g_coopResyncDone = false;
 			g_coopResyncInFlight = false;
+			CoopPlayersKeeper::endRepair(g_clientSeat, true);
 			if (releaseWaitDialog)
 			{
 				connectionTCP::session.sessionLive();
@@ -41869,11 +41910,45 @@ static void readMirrorRadar(Base* base, const Json::Value& marker)
 
 void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 {
+	const bool host = getServerOwner();
+	const int seat = host ? g_clientSeat : 0;
+	CoopNet::SenderScope scope(seat);
+	if (!CoopMessages::allowed(stateString, host))
+		return;
+	if (host)
+	{
+		// Before the host has let a player in, it takes nothing but the greeting.
+		if (seat < 0 && stateString != "INIT_SERVER")
+		{
+			Log(LOG_WARNING) << "[coop-net] message \"" << stateString << "\" dropped: its sender has no seat";
+			return;
+		}
+		// The player number in a message is the seat of the connection it came from, whatever number the message names.
+		if (seat > 0 && obj.isObject())
+		{
+			const int named = obj.isMember("seat") && obj["seat"].isInt() ? obj["seat"].asInt() : seat;
+			if (named != seat)
+				Log(LOG_WARNING) << "[coop-net] message \"" << stateString << "\" from seat " << seat << " names seat " << named;
+			obj["seat"] = seat;
+			if (obj.isMember("from"))
+				obj["from"] = seat;
+			if (stateString == "chat_message")
+				obj["msg_player"] = CoopPlayers::name(seat); // and the host knows who wrote it
+		}
+	}
+	handleMessage(stateString, obj);
+	if (host && seat > 0)
+		CoopMessages::passOn(stateString, seat, obj);
+}
 
-	// Every message a host receives comes from its one client, so the player number in it is that client's, whatever
-	// number the message names: battle orders, END TURN and equip presses, pointers.
-	if (getServerOwner() && obj.isObject() && obj.isMember("seat"))
-		obj["seat"] = partnerSeat();
+void connectionTCP::handleMessage(const std::string& stateString, Json::Value obj)
+{
+
+	if (stateString == "players")
+	{
+		CoopPlayersKeeper::adopt(obj);
+		return;
+	}
 
 	// A host world result that arrives during a resync restream waits for the
 	// adoption of that world, so it applies once, to the world it belongs to.
@@ -42034,7 +42109,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// A Shared or Separate campaign has one world and no guests in it: nothing is taken there.
 			if (getServerOwner() && !isSharedCampaign() && !isSeparateCampaign())
 			{
-				const int seat = partnerSeat(); // the sender's seat, whatever the message names
+				const int seat = CoopNet::sender();
 				if (seat >= 0 && seat < 4)
 				{
 					// one entry per destination (craftId + craftType); an empty soldiers list drops that
@@ -42246,7 +42321,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	{
 		if (getServerOwner() && !_pendingFactionFinaleOwner.empty())
 		{
-			_factionFinaleReadySeats.insert(partnerSeat()); // the sender's seat, whatever the message names
+			_factionFinaleReadySeats.insert(CoopNet::sender());
 			tryStartFactionFinaleVote();
 		}
 		return;
@@ -42289,7 +42364,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 					obj.get("action", "").asString(),
 					obj.get("title", "VOTE").asString(),
 					obj.get("question", "").asString(),
-					partnerSeat());
+					CoopNet::sender());
 			}
 		}
 		return;
@@ -42341,7 +42416,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		if (getServerOwner()
 			&& obj.get("vote_id", Json::UInt64(0)).asUInt64() == _activeVote.id)
 		{
-			acceptVote(partnerSeat(), obj.get("yes", false).asBool());
+			acceptVote(CoopNet::sender(), obj.get("yes", false).asBool());
 		}
 		return;
 	}
@@ -42725,6 +42800,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 				connectionTCP::session.resumeBattleEligible.erase(acker);
 			}
 			connectionTCP::session.resumeAck = true;
+			if (getServerOwner())
+				CoopPlayersKeeper::setState({ CoopNet::sender() }, CoopPlayerState::Playing);
 
 			// issue #91: EVERY streamed world the client adopts parks it in
 			// COOP_DLG_CLIENT_RESUME_HOLD (LoadGameState) - a dialog with no button
@@ -43309,7 +43386,10 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 			// coop: a waiting part 2 is no battle to stream - the partner is back, so RESUME shows; RESUME
 			// re-arms part 2 (coopRearmParkedStage()).
 			if (g_coopStageParked != 0)
+			{
 				connectionTCP::session.resumeAck = true;
+				CoopPlayersKeeper::setState({ CoopNet::sender() }, CoopPlayerState::Playing);
+			}
 			else
 				streamSkirmishBattleToClient();
 		}
@@ -44485,7 +44565,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		std::string hostVersion, hostMods;
 		hostJoinIdentity(obj, hostVersion, hostMods);
 		if (!isCoopJoinCompatible(hostVersion, hostMods, getReportedGameVersion(),
-			getReportedModList(_game->getMod()->getCoopModList())))
+			getReportedModList(_game->getMod()->getCoopModList()))
+			|| !CoopPlayersKeeper::startClient(obj)) // an answer without a seat is another version's
 		{
 
 			_game->getCoopMod()->disconnectTCP();
@@ -44599,7 +44680,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		std::string hostVersion, hostMods;
 		hostJoinIdentity(obj, hostVersion, hostMods);
 		if (!isCoopJoinCompatible(hostVersion, hostMods, getReportedGameVersion(),
-			getReportedModList(_game->getMod()->getCoopModList())))
+			getReportedModList(_game->getMod()->getCoopModList()))
+			|| !CoopPlayersKeeper::startClient(obj)) // an answer without a seat is another version's
 		{
 
 			_game->getCoopMod()->disconnectTCP();
@@ -44746,6 +44828,15 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 
 		}
 
+		if (!CoopPlayersKeeper::hasPlaceFor(playername))
+		{
+			Json::Value refuse;
+			refuse["state"] = "lobby_join_refused";
+			refuse["reason"] = CoopPlayers::count() < COOP_MAX_SEATS ? "The battle has already started." : "The game is full.";
+			refuseJoin(refuse);
+			return;
+		}
+
 		if (overTcp)
 		{
 			dropWaitingMessages();
@@ -44754,6 +44845,7 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		}
 
 		// past every gate: a real client is now attached to the session
+		g_clientSeat = CoopPlayersKeeper::admit(playername);
 		connectionTCP::session.clientAttached();
 		tcpPlayerName = playername;
 		tcpServerName = servername;
@@ -44838,13 +44930,16 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 		root["playername"] = sendTcpPlayer;
 		root["servername"] = sendTcpServerName;
 
-		sendTCPPacketData(root.toStyledString());
+		CoopPlayersKeeper::setState({ g_clientSeat }, root.get("rejoin", false).asBool()
+			? CoopPlayerState::Loading : CoopPlayerState::Lobby);
+		CoopPlayersKeeper::writeAnswer(root, g_clientSeat);
+		CoopNet::sendTo(g_clientSeat, root);
 
 		// coop: the joiner takes the host's synced game options - the full table right after the reply (campaign, skirmish and the issue #93
 		// rejoin alike), no chat line.
 		Json::Value syncedTable = coopSyncedRules();
 		syncedTable["state"] = "synced_options_table";
-		sendTCPPacketData(syncedTable.toStyledString());
+		CoopNet::sendTo(g_clientSeat, syncedTable);
 
 		// "<player> has joined the game" - shown for every lobby mode. The
 		// host's lobby is already open at this point, so this lands on top of
@@ -45682,8 +45777,8 @@ int connectionTCP::loadedSaveOwnerId(int storedOwnerId, bool singleWorldCampaign
 	if (!singleWorldCampaign)
 		return storedOwnerId;
 	// One authoritative world: the host (and a solo or pre-host load) is seat 0,
-	// a connected client is seat 1 (LoadGameState re-asserts it after adoption).
-	return session.role == CoopRole::Client ? 1 : 0;
+	// a connected client has the seat the host gave it (LoadGameState re-asserts it after adoption).
+	return session.role == CoopRole::Client ? clientSeat() : 0;
 }
 
 bool connectionTCP::isCampaignReplicaStatic()
@@ -45841,8 +45936,8 @@ void connectionTCP::sharedResyncStream()
 	SharedEcon::sendRestreamMark(_game);
 }
 
-// this machine's seat. Host is always 0; a client's seat is its
-// roster index, carried today by coop_save_owner_player_id (2-player: 1).
+// this machine's seat. Host is always 0; a client's seat comes from the
+// host's answer to its join. Without a session a loaded save's own seat counts.
 //
 // Do not use getHost() here. onTcpHost describes the current transport/file-
 // transfer direction and is temporarily changed during save/world transfers.
@@ -45864,18 +45959,19 @@ int connectionTCP::localSeat()
 {
 	if (getServerOwner())
 		return 0;
+	const int seat = CoopPlayers::mySeat();
+	if (seat > 0)
+		return seat;
 	return coop_save_owner_player_id > 0 ? coop_save_owner_player_id : 1;
 }
 
-// the seat of this machine's partner: a client's partner is the host (seat 0); the host's is its one client, seat 1
-// (two seats: every seat but the host's is the one client).
-int connectionTCP::partnerSeat()
+int connectionTCP::clientSeat()
 {
-	return getServerOwner() ? 1 : 0;
+	const int seat = CoopPlayers::mySeat();
+	return seat > 0 ? seat : 1;
 }
 
-// active roster size (host + clients). Falls back to the legacy
-// 2-player count before the roster locks.
+// active roster size (host + clients). Before the roster locks it is the number of players at the table, at least 2.
 int connectionTCP::seatCount()
 {
 	if (_staticGame && _staticGame->getSavedGame())
@@ -45884,7 +45980,7 @@ int connectionTCP::seatCount()
 		if (n > 0)
 			return static_cast<int>(n);
 	}
-	return 2;
+	return std::max(2, CoopPlayers::count());
 }
 
 // player name for a seat, or empty if out of range / no roster.
@@ -45896,7 +45992,7 @@ std::string connectionTCP::seatName(int seat)
 		if (seat >= 0 && static_cast<size_t>(seat) < roster.size())
 			return roster[seat];
 	}
-	return std::string();
+	return std::string(); // a custom battle: CoopPlayers::name()
 }
 
 int connectionTCP::getCoopGamemode()
@@ -46013,7 +46109,7 @@ void connectionTCP::sendMissionFile()
 		// Save the player ID that owns the co-op save
 		if (_game->getCoopMod()->getServerOwner() == false)
 		{
-			connectionTCP::coop_save_owner_player_id = 1;
+			connectionTCP::coop_save_owner_player_id = connectionTCP::clientSeat();
 		}
 		// Ensure the server owner's coop_save_owner_player_id value is set to 0.
 		else
@@ -47751,7 +47847,7 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 		return false;
 	}
 	_game->setSavedGame(s);
-	coop_save_owner_player_id = 1;
+	coop_save_owner_player_id = clientSeat();
 	SharedEcon::notifyWorldAdopted();
 	return true;
 }

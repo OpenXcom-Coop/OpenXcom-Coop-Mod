@@ -150,6 +150,7 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -2147,7 +2148,8 @@ void GeoscapeState::updatePeerSpeedIndicators()
 	// An ally's marks are drawn in the ally's player colour on this screen's palette, busy or not: yellow, or any
 	// other colour for "busy", could be another player's.
 	Uint8 allyShades[CoopPlayerColours::SHADES];
-	const bool allyColour = getPlayerShades(connectionTCP::partnerSeat(), allyShades);
+	const std::vector<int> allySeats = CoopPlayers::others();
+	const bool allyColour = !allySeats.empty() && getPlayerShades(allySeats.front(), allyShades);
 	auto colour = [&](CoopPlayerText* m)
 	{
 		if (allyColour)
@@ -2395,6 +2397,12 @@ void GeoscapeState::timeAdvance()
 	// remaining host-derived world frozen until it is discarded or reconnected.
 	if (_game->getCoopMod()->isCampaignReplica())
 		timeSpan = 0;
+
+	if (_harnessClockSteps) // coop: harnessClockSteps() asks, and no step runs
+	{
+		*_harnessClockSteps = timeSpan;
+		return;
+	}
 
 	const bool coopPausedIn = _pause; // coop
 	for (int i = 0; i < timeSpan && !_pause; ++i)
@@ -8344,6 +8352,18 @@ int GeoscapeState::getTimeSpeedIndex() const
 		if (_timeSpeed == btns[i])
 			return i;
 	return -1;
+}
+
+/**
+ * How many 5-second steps timeAdvance() would run now with the selected speed. No step runs. For the test harness.
+ */
+int GeoscapeState::harnessClockSteps()
+{
+	int steps = -1;
+	_harnessClockSteps = &steps;
+	timeAdvance();
+	_harnessClockSteps = nullptr;
+	return steps;
 }
 
 /**
