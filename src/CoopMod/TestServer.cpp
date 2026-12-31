@@ -9072,6 +9072,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeCursorColours(cmd, req, resp))
 		return true;
+	if (executeClockRule(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeGeoCursors(cmd, req, resp))
@@ -13966,6 +13968,40 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	resp["peerScreen"] = coop ? coop->peerFocusScreen.load() : -1;
 	resp["peerAgeMs"] = coop ? (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load()) : 0u;
 	resp["speedIndex"] = geo->getTimeSpeedIndex();
+	resp["ok"] = true;
+	return true;
+}
+
+/**
+ * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  clock_rule  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
+ *              host's speed button (host, 0 to 5) and the other players (players: speed, screen, away, hold, screenStops,
+ *              ageMs, as in CoopClockRule::Player; what is left out is a player on the geoscape who was heard from just
+ *              now). Returns steps, one number per row.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "clock_rule")
+		return false;
+	Json::Value steps(Json::arrayValue);
+	for (const Json::Value& row : req["rows"])
+	{
+		std::vector<CoopClockRule::Player> players;
+		for (const Json::Value& p : row["players"])
+		{
+			CoopClockRule::Player player;
+			player.speed = p.get("speed", -1).asInt();
+			player.screen = p.get("screen", -1).asInt();
+			player.away = p.get("away", false).asBool();
+			player.hold = p.get("hold", false).asBool();
+			player.screenStops = p.get("screenStops", false).asBool();
+			player.ageMs = p.get("ageMs", 0).asUInt();
+			players.push_back(player);
+		}
+		steps.append(CoopClockRule::step(row.get("host", 0).asInt(), players));
+	}
+	resp["steps"] = steps;
 	resp["ok"] = true;
 	return true;
 }

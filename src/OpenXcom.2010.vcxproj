@@ -364,6 +364,7 @@
     <ClCompile Include="CoopMod\SharedEcon.cpp" />
     <ClCompile Include="CoopMod\SeparateEcon.cpp" />
     <ClCompile Include="CoopMod\CoopSide.cpp" />
+    <ClCompile Include="CoopMod\CoopClockRule.cpp" />
     <ClCompile Include="CoopMod\CoopAlienView.cpp" />
     <ClCompile Include="CoopMod\SeparateResearchModeWarningState.cpp" />
     <ClCompile Include="CoopMod\CoopReport.cpp" />
@@ -962,6 +963,7 @@
     <ClInclude Include="CoopMod\SharedEcon.h" />
     <ClInclude Include="CoopMod\SeparateEcon.h" />
     <ClInclude Include="CoopMod\CoopSide.h" />
+    <ClInclude Include="CoopMod\CoopClockRule.h" />
     <ClInclude Include="CoopMod\CoopAlienView.h" />
     <ClInclude Include="CoopMod\SeparateResearchModeWarningState.h" />
     <ClInclude Include="CoopMod\CoopReport.h" />

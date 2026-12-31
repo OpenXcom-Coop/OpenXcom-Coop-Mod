@@ -150,6 +150,7 @@
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CoopClockRule.h"
 #include "../CoopMod/CoopPlayerText.h"
 #include "../CoopMod/CoopGeoCursorLayer.h"
 #include "../CoopMod/CoopSharedStart.h"
@@ -2232,6 +2233,28 @@ int GeoscapeState::coopFocusForPopup(State* state)
 }
 
 /**
+ * What the clock rule has to know about every other player (co-op).
+ */
+std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
+{
+	const connectionTCP* coop = _game->getCoopMod();
+	CoopClockRule::Player player;
+	player.speed = CoopClockRule::speedIndex(coop->peerTimeSpeedId);
+	player.screen = coop->peerFocusScreen.load();
+	player.away = coop->peerGeoAway;
+	// A client's window push reports its screen on the reliable queue, while its last heartbeat (marked away, hold set)
+	// rides the snapshot slot; the send thread can deliver them in either order. The hold is set in both orders, so it
+	// keeps the clock stopped while the client's window is open. Only a client's heartbeat carries it.
+	player.hold = coop->peerGeoHold.load();
+	// Separate: a screen the client reports stops the clock at once. In Shared, and for a client that plays the aliens,
+	// it stops once the heartbeat is stale: a Shared client's open dogfight window reports a screen too, while that
+	// client stays on the geoscape and time keeps running through it.
+	player.screenStops = _game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame());
+	player.ageMs = SDL_GetTicks() - coop->lastPeerTimePacketMs.load();
+	return std::vector<CoopClockRule::Player>(1, player);
+}
+
+/**
  * Advances the game timer according to
  * the timer speed set, and calls the respective
  * triggers. The timer always advances in "5 secs"
@@ -2287,109 +2310,18 @@ void GeoscapeState::timeAdvance()
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
-
-		timeSpan = 1;
-
-		const std::string peerSpeed = _game->getCoopMod()->coopPeerClockSpeed();
-		if (peerSpeed == "_btn5Secs")
+		// The other player's speed button, as long as its messages come. With "only the host sets the speed" a client's
+		// button follows the host's.
+		const int hostSpeed = CoopClockRule::speedIndex(_game->getCoopMod()->coopPeerClockSpeed());
+		if (hostSpeed >= 0 && connectionTCP::_enable_host_only_time_speed && !_game->getCoopMod()->getHost())
 		{
-			if (_timeSpeed == _btn5Secs)
-				timeSpan = 1;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 1;
-				_timeSpeed = _btn5Secs;
-			}
-
-		}
-		else if (peerSpeed == "_btn1Min")
-		{
-			if (_timeSpeed == _btn1Min)
-				timeSpan = 12;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12;
-				_timeSpeed = _btn1Min;
-			}
-		}
-		else if (peerSpeed == "_btn5Mins")
-		{
-			if (_timeSpeed == _btn5Mins)
-				timeSpan = 12 * 5;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5;
-				_timeSpeed = _btn5Mins;
-			}
-		}
-		else if (peerSpeed == "_btn30Mins")
-		{
-			if (_timeSpeed == _btn30Mins)
-				timeSpan = 12 * 5 * 6;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6;
-				_timeSpeed = _btn30Mins;
-			}
-		}
-		else if (peerSpeed == "_btn1Hour")
-		{
-			if (_timeSpeed == _btn1Hour)
-				timeSpan = 12 * 5 * 6 * 2;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6 * 2;
-				_timeSpeed = _btn1Hour;
-			}
-		}
-		else if (peerSpeed == "_btn1Day")
-		{
-			if (_timeSpeed == _btn1Day)
-				timeSpan = 12 * 5 * 6 * 2 * 24;
-
-			if (connectionTCP::_enable_host_only_time_speed == true && _game->getCoopMod()->getHost() == false)
-			{
-				timeSpan = 12 * 5 * 6 * 2 * 24;
-				_timeSpeed = _btn1Day;
-			}
+			TextButton* const speedButtons[] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };
+			_timeSpeed = speedButtons[hostSpeed];
 		}
 
-		// Freeze either local simulation while the peer is away from the geoscape
-		// (base, options, ufopaedia, intercept, popups, post-debrief screens, etc.).
-		// Both peers emit a "time" heartbeat from GeoscapeState::think; if that
-		// heartbeat goes stale, neither side may keep running private 5-second steps.
-		// Combined with the host's own implicit pause (its GeoscapeState stops
-		// thinking inside a sub-state), this double-gates time: it advances only when
-		// BOTH players are on the geoscape, and resumes only once both return.
-		// Separate: the host freezes on the client's focus screen, a stale client heartbeat, or the client's
-		// popup hold. In SHARED and PvP the host freezes on a stale client heartbeat, or on the client's popup
-		// hold. A SHARED client's open dogfight window reports focus 0 while it stays on the geoscape, and time
-		// keeps running through it.
-		// A PvP campaign takes the Separate rule only when the peer plays X-COM (the host plays the aliens). When the peer
-		// plays the aliens, the Shared rule applies: a screen it opens stops the clock once its heartbeat is stale, a popup
-		// at once.
-		const Uint32 grace = 1000; // ms; comfortably above the 100 ms heartbeat gap
-		const bool peerStale =
-			SDL_GetTicks() - _game->getCoopMod()->lastPeerTimePacketMs.load() > grace;
-		if (_game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame()))
-		{
-			// The client's popup push reports focus 0 on the reliable queue, while its last heartbeat (marked away,
-			// hold set) rides the snapshot slot; the send thread can deliver them in either order. The hold flag
-			// is set in both orders, so it keeps the clock stopped while the client's popup is open.
-			if (_game->getCoopMod()->peerFocusScreen >= 0 || peerStale
-				|| (_game->getCoopMod()->getServerOwner() && _game->getCoopMod()->peerGeoHold.load()))
-				timeSpan = 0;
-		}
-		else if (_game->getCoopMod()->getServerOwner()
-			&& (peerStale || _game->getCoopMod()->peerGeoHold.load())) // the client's heartbeat says it has a popup
-		{
-			timeSpan = 0;
-		}
+		// Time runs only while every player is on the geoscape. The host's own screens stop it by themselves: its
+		// geoscape does not think under them. For the others the host goes by their messages.
+		timeSpan = CoopClockRule::step(getTimeSpeedIndex(), coopClockPlayers());
 
 		// coop: a client whose own world walks the host's ticks (no campaign client) runs the ticks the HOST stepped - each once,
 		// in order, as vanilla's 5-second walk below - instead of its own speed span from a clock the heartbeat moved.

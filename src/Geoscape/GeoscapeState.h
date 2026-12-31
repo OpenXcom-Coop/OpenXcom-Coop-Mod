@@ -23,6 +23,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "../CoopMod/CoopClockRule.h"
 
 namespace Json { class Value; }
 
@@ -372,6 +373,8 @@ public:
 	Text *getPeerMarker(int index) const;
 	/// Updates the co-op ally markers on the speed/toolbar buttons.
 	void updatePeerSpeedIndicators();
+	/// What the clock rule has to know about every other player (co-op).
+	std::vector<CoopClockRule::Player> coopClockPlayers() const;
 	/// Tells the other player which geoscape sub-screen this player navigated to (0..5).
 	void sendCoopFocus(int screen);
 	/// Maps an event popup to the ally-marker toolbar button (0..5), or -1 to leave it yellow (busy).
