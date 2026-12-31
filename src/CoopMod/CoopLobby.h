@@ -1,0 +1,83 @@
+#pragma once
+/*
+ * Copyright 2010-2026 OpenXcom Developers.
+ *
+ * This file is part of OpenXcom.
+ *
+ * OpenXcom is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * OpenXcom is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+ */
+#include <string>
+#include <vector>
+
+namespace Json { class Value; }
+
+namespace OpenXcom
+{
+
+class Game;
+
+/**
+ * What the players in a lobby have in common: who has pressed READY. A campaign or a battle starts only when everybody
+ * has, and a setting that changes afterwards takes READY back for all.
+ *
+ * The host keeps the table and sends it on every change (`lobby_table`). A client sends its own button (`lobby_press`).
+ * The table has a number that goes up whenever READY is taken back. A press carries the number of the table it was made
+ * for, so a press that crosses a changed setting on its way does not count.
+ *
+ * A lobby is open for this from the moment the game is hosted until the start: also while the host is in the battle
+ * settings. Over a running game (RESUME GAME) nobody needs READY.
+ */
+namespace CoopLobby
+{
+
+/// Places in a lobby, by seat. The host is seat 0.
+const int MAX_SEATS = 4;
+
+/// Is this session still before its start, so that READY counts?
+bool beforeStart(Game *game);
+/// This machine's seat.
+int mySeat();
+/// The players in the lobby, by seat. On the host only those who have fully joined.
+std::vector<int> players();
+/// The name of the player in @a seat: from the save's player list, else from the connection.
+std::string name(Game *game, int seat);
+
+/// Has the player in @a seat pressed READY?
+bool ready(int seat);
+/// The players who are in the lobby and have not pressed READY.
+std::vector<int> notReady();
+/// Their names, separated by commas.
+std::string notReadyNames(Game *game);
+/// HOST: may the campaign or the battle start? Looks for a changed setting first.
+bool everybodyReady(Game *game);
+/// The last change of a setting took READY back, and this player has not pressed it again.
+bool settingsChanged();
+
+/// This player presses READY or takes it back.
+void press(Game *game, bool on);
+/// Once per frame on every machine: players who came or left, changed settings, the table.
+void tick(Game *game);
+/// Handles this module's messages. False: the message is another one.
+bool onMessage(Game *game, const std::string &kind, const Json::Value &message);
+/// The session is over.
+void reset();
+
+/// TEST-ONLY: press READY by itself in every lobby. Off in a game that no test drives.
+void testAutoReady(bool on);
+/// TEST-ONLY: a press of testAutoReady() is still on its way.
+bool testAutoReadyPending(Game *game);
+
+}
+
+}

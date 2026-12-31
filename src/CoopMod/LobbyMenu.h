@@ -42,8 +42,9 @@ class LobbyMenu : public State
 {
 protected:
 	TextButton *_btnDisconnect, *_btnChat, *_btnCancel;
+	ToggleTextButton *_btnReady;
 	Window *_window;
-	Text *_txtTitle, *_txtName, *_txtLatency, *_txtDetails, *_txtTeam, *_txtChangeTeam;
+	Text *_txtTitle, *_txtName, *_txtLatency, *_txtDetails, *_txtTeam, *_txtStatus, *_txtChangeTeam;
 	TextList *_lstPlayers;
 	ArrowButton *_sortName, *_sortLatency, *_sortTeam;
 	OptionsOrigin _origin;
@@ -62,6 +63,8 @@ protected:
 	bool _resumeToGame = false;
 	/// The last waitingText() put into the details line, so that a new one replaces a row's details but an old one does not.
 	std::string _waitingShown;
+	/// The READY marks the list shows, so that a new one does not wait for the next refresh.
+	std::string _readyShown;
 	/// Campaign seat names come from the locked save roster. The connection
 	/// name fields are machine-relative and are only a pre-roster fallback.
 	std::string campaignSeatName(int seat) const;
@@ -72,6 +75,10 @@ protected:
 	void returnToRunningGame();
 	int _countdown = 30; // seconds
 	void updateArrows();
+	/// Shows who has pressed READY, on this player's button and in the list.
+	void updateReady();
+	/// The text of the READY column for the player in @a seat.
+	std::string readyText(int seat) const;
   public:
 	/// Creates the Game state.
 	LobbyMenu();
@@ -114,8 +121,12 @@ protected:
 	void disableSort();
 	/// Runs the timers and handles popups.
 	void think() override;
-	/// Can the host start the new campaign (>= 1 client connected)?
+	/// Is the other player in the lobby, past every check of its join?
+	bool playersHere() const;
+	/// May the campaign start or resume: the players are here and everybody has pressed READY?
 	bool startEligible() const;
+	/// Handler for pressing READY.
+	void btnReadyPress(Action *action);
 	/// Locks players/teams, writes the initial save and begins base building
 	/// on every machine.
 	void startCampaign();
@@ -144,6 +155,8 @@ protected:
 	std::string detailsText() const;
 	std::vector<std::string> rosterNames() const;
 	std::vector<std::string> rosterTeams() const;
+	/// What the list shows about READY in the row of player @a id, "" without that column.
+	std::string rowStatusById(int id) const;
 	/// Test automation: roster row name by player id (1=host row, 2=client row),
 	/// unsorted (the displayed roster is name-sorted).
 	std::string rowNameById(int id) const;

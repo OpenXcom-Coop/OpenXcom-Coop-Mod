@@ -62,6 +62,7 @@
 #include "../CoopMod/CoopState.h"
 #include "../CoopMod/connectionTCP.h"
 #include "../CoopMod/CoopHandshake.h"
+#include "../CoopMod/CoopLobby.h"
 #include "../CoopMod/CoopBattleSetup.h" // coop: the clients' chosen Custom Battle squads
 
 namespace OpenXcom
@@ -121,6 +122,7 @@ NewBattleState::NewBattleState() :
 
 	// coop + hotseat share the bottom button row (5 slots, width 58, pitch 61)
 	_btnHotseat = new ToggleTextButton(58, 16, 8, 176);
+	_btnReady = new ToggleTextButton(58, 16, 8, 176); // in a co-op session, which excludes hotseat
 	_btnCoop = new TextButton(58, 16, 69, 176);
 	// hotseat and networked co-op are mutually exclusive, so the reaction-fire
 	// toggle occupies the COOP slot while hotseat is armed
@@ -163,6 +165,7 @@ NewBattleState::NewBattleState() :
 
 	// coop + hotseat
 	add(_btnHotseat, "button2", "newBattleMenu");
+	add(_btnReady, "button2", "newBattleMenu");
 	add(_btnCoop, "button2", "newBattleMenu");
 	add(_btnHotseatReactionFire, "button2", "newBattleMenu");
 	add(_btnOk, "button2", "newBattleMenu");
@@ -321,6 +324,10 @@ NewBattleState::NewBattleState() :
 	_btnHotseat->setPressed(_game->getCoopMod()->_isHotseatActive);
 	_btnHotseat->onMouseClick((ActionHandler)&NewBattleState::btnHotseatClick);
 
+	_btnReady->setText(tr("STR_COOP_LOBBY_READY"));
+	_btnReady->onMousePress((ActionHandler)&NewBattleState::btnReadyPress);
+	_btnReady->setVisible(false);
+
 	_btnHotseatReactionFire->setText("REACT FIRE");
 	_btnHotseatReactionFire->setPressed(connectionTCP::_isHotseatReactionFireEnabled);
 	_btnHotseatReactionFire->onMouseClick((ActionHandler)&NewBattleState::btnHotseatReactionFireClick);
@@ -458,6 +465,43 @@ void NewBattleState::init()
 
 	save();
 
+}
+
+/**
+ * A host with a player in its lobby gets READY in the place of HOTSEAT.
+ */
+void NewBattleState::think()
+{
+	State::think();
+	if (!_surfaceBackup.empty())
+		return; // a list covers the screen
+
+	const bool shown = _game->getCoopMod()->getCoopStatic() && _game->getCoopMod()->getServerOwner()
+		&& connectionTCP::session.clientInLobby && CoopLobby::beforeStart(_game);
+	if (_btnReady->getVisible() != shown)
+	{
+		_btnReady->setVisible(shown);
+		_btnHotseat->setVisible(!shown);
+	}
+	const bool ready = CoopLobby::ready(CoopLobby::mySeat());
+	if (_btnReady->getPressed() != ready)
+		_btnReady->setPressed(ready);
+}
+
+void NewBattleState::btnReadyPress(Action *)
+{
+	CoopLobby::press(_game, _btnReady->getPressed());
+}
+
+std::string NewBattleState::settingsKey() const
+{
+	std::string key;
+	for (const ComboBox *box : { _cbxMission, _cbxCraft, _cbxTerrain, _cbxAlienRace, _cbxDifficulty })
+		key += std::to_string(box->getSelected()) + " ";
+	for (const Slider *slider : { _slrDarkness, _slrAlienTech, _slrDepth })
+		key += std::to_string(slider->getValue()) + " ";
+	return key + (_globeTextureVisible ? std::to_string(_selectedGlobeTexture) : "-")
+		+ (_btnUfoLanded->getVisible() ? (_btnUfoLanded->getPressed() ? " landed" : " crashed") : "");
 }
 
 /**
@@ -693,6 +737,13 @@ void NewBattleState::btnOkClick(Action *)
 			return;
 		}
 
+	}
+
+	// Everybody in the lobby has to press READY first, the host here or in the lobby.
+	if (_btnReady->getVisible() && !CoopLobby::everybodyReady(_game))
+	{
+		_game->pushState(new CoopState(COOP_DLG_NOT_READY));
+		return;
 	}
 
 	// Classic/SHARED skirmish co-op runs the SAME vanilla generation as SP
@@ -1075,6 +1126,9 @@ void NewBattleState::openEquipCraftScreen()
 	// coop
 	if (_game->getCoopMod()->getCoopStatic() == true)
 	{
+		// a player who goes back to the crew is not ready any more
+		CoopLobby::press(_game, false);
+
 		// a Custom Battle client choosing its squad: from now on its craft's crew goes to the host (sendCustomBattleSquad)
 		if (!_game->getCoopMod()->getServerOwner() && connectionTCP::session.lobbyMode == 0)
 			connectionTCP::session.customBattleSquadChosen = true;

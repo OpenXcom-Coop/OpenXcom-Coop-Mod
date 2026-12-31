@@ -37,6 +37,7 @@
 #include "../Interface/ArrowButton.h"
 
 #include "HostMenu.h"
+#include "CoopLobby.h"
 #include "BattleAuthority.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
@@ -179,20 +180,25 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	int y = 172;
 	int h = 16;
 
-	int wHost = 101;
-	int wDirect = 101;
-	int wAdd = 101;
+	// READY is for a game that has not started: over a running one its place goes to the other three
+	int wHost = _resumeToGame ? 101 : 68;
+	int wDirect = _resumeToGame ? 101 : 84;
+	int wReady = _resumeToGame ? 0 : 54;
+	int wAdd = _resumeToGame ? 101 : 97;
 
 	int x = 8;
 	_btnDisconnect = new TextButton(wHost, h, x, y);
 	x += wHost;
 	_btnChat = new TextButton(wDirect, h, x, y);
 	x += wDirect;
+	_btnReady = new ToggleTextButton(std::max(wReady, 1), h, x, y);
+	x += wReady;
 	_btnCancel = new TextButton(wAdd, h, x, y);
 
 	_txtTitle = new Text(310, 17, 5, 7);
 	_txtChangeTeam = new Text(310, 9, 5, 23);
 	_txtName = new Text(150, 9, 16, isMobile ? 40 : 32);
+	_txtStatus = new Text(68, 9, 134, isMobile ? 40 : 32);
 	_txtTeam = new Text(110, 9, 204, isMobile ? 40 : 32);
 	_txtLatency = new Text(110, 9, 263, isMobile ? 40 : 32);
 	_lstPlayers = new TextList(288, isMobile ? 104 : 112, 8, isMobile ? 50 : 42);
@@ -207,10 +213,12 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	add(_window, "window", "saveMenus");
 	add(_btnDisconnect, "button", "saveMenus");
 	add(_btnChat, "button", "saveMenus");
+	add(_btnReady, "button", "saveMenus");
 	add(_btnCancel, "button", "saveMenus");
 	add(_txtTitle, "text", "saveMenus");
 	add(_txtChangeTeam, "text", "saveMenus");
 	add(_txtName, "text", "saveMenus");
+	add(_txtStatus, "text", "saveMenus");
 	add(_txtTeam, "text", "saveMenus");
 	add(_txtLatency, "text", "saveMenus");
 	add(_lstPlayers, "list", "saveMenus");
@@ -234,6 +242,9 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	std::string label = std::string(tr("CHAT").c_str()) + " (Press " + n + ")";
 	_btnChat->setText(label.c_str());
 	_btnChat->onMouseClick((ActionHandler)&LobbyMenu::btnChatClick);
+
+	_btnReady->setText(tr("STR_COOP_LOBBY_READY"));
+	_btnReady->onMousePress((ActionHandler)&LobbyMenu::btnReadyPress);
 
 	_btnCancel->setText("CANCEL");
 	_btnCancel->onMouseClick((ActionHandler)&LobbyMenu::btnCancelClick);
@@ -323,7 +334,13 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_txtTeam->setText("Team");
 	_txtLatency->setText("Latency");
 
-	_lstPlayers->setColumns(188, 188, 60, 40);
+	_txtStatus->setText(tr("STR_COOP_LOBBY_STATUS"));
+	_txtStatus->setVisible(!_resumeToGame);
+
+	if (_resumeToGame)
+		_lstPlayers->setColumns(3, 188, 59, 41);
+	else
+		_lstPlayers->setColumns(4, 118, 70, 59, 41);
 	_lstPlayers->setSelectable(true);
 	_lstPlayers->setBackground(_window);
 	_lstPlayers->setMargin(8);
@@ -355,6 +372,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_sortTeam->onMouseClick((ActionHandler)&LobbyMenu::sortTeamClick);
 
 	updateArrows();
+	updateReady();
 
 }
 
@@ -433,7 +451,10 @@ void LobbyMenu::updateList()
 	for (auto &playerInfo : _connectedPlayers)
 	{
 		std::string latencyText = playerInfo.latency + " ms";
-		_lstPlayers->addRow(3, playerInfo.name.c_str(), playerInfo.team.c_str(), latencyText.c_str());
+		if (_resumeToGame)
+			_lstPlayers->addRow(3, playerInfo.name.c_str(), playerInfo.team.c_str(), latencyText.c_str());
+		else
+			_lstPlayers->addRow(4, playerInfo.name.c_str(), readyText(playerInfo.id - 1).c_str(), playerInfo.team.c_str(), latencyText.c_str());
 		if (playerInfo.reserved && _origin != OPT_BATTLESCAPE)
 		{
 			_lstPlayers->setRowColor(row, color);
@@ -537,9 +558,9 @@ public:
 		_game->popState(); // back to the lobby
 	}
 
-	// Nothing else pops this dialog when a client drops (only the top
-	// state's think() runs, so the lobby underneath is dormant). Watch
-	// eligibility here and dismiss ourselves the moment the lone client leaves,
+	// Nothing else pops this dialog when a client drops or takes READY back
+	// (only the top state's think() runs, so the lobby underneath is dormant).
+	// Watch eligibility here and dismiss ourselves the moment it is gone,
 	// so the host never confirms a start into a departed roster. btnOkClick
 	// re-checks too, covering the click-before-this-fires race.
 	void think() override
@@ -547,7 +568,7 @@ public:
 		State::think();
 		if (!_lobby->startEligible())
 		{
-			Log(LOG_INFO) << "[coop] START CAMPAIGN confirm dialog dismissed: client left the lobby";
+			Log(LOG_INFO) << "[coop] START CAMPAIGN confirm dialog dismissed: a player left or took READY back";
 			_game->popState();
 		}
 	}
@@ -603,11 +624,47 @@ public:
 	}
 };
 
-bool LobbyMenu::startEligible() const
+bool LobbyMenu::playersHere() const
 {
 	// >= 1 non-host client attached; N=1 transport today. NOT
 	// getCoopStatic(): onConnect==1 merely means the host is listening.
 	return connectionTCP::session.clientInLobby;
+}
+
+bool LobbyMenu::startEligible() const
+{
+	return playersHere() && CoopLobby::everybodyReady(_game);
+}
+
+/**
+ * Tells the others that this player wants to start, or not yet.
+ */
+void LobbyMenu::btnReadyPress(Action*)
+{
+	CoopLobby::press(_game, _btnReady->getPressed());
+	updateReady();
+}
+
+std::string LobbyMenu::readyText(int seat) const
+{
+	return tr(CoopLobby::ready(seat) ? "STR_COOP_LOBBY_READY" : "STR_COOP_LOBBY_NOT_READY");
+}
+
+void LobbyMenu::updateReady()
+{
+	_btnReady->setVisible(!_resumeToGame && CoopLobby::beforeStart(_game));
+	const bool mine = CoopLobby::ready(CoopLobby::mySeat());
+	if (_btnReady->getPressed() != mine)
+		_btnReady->setPressed(mine);
+
+	std::string shown(CoopLobby::settingsChanged() ? "*" : "");
+	for (int seat = 0; seat < CoopLobby::MAX_SEATS; ++seat)
+		shown += CoopLobby::ready(seat) ? "1" : "0";
+	if (shown != _readyShown)
+	{
+		_readyShown = shown;
+		_rosterRefreshed = false; // the list and the start button follow in this frame
+	}
 }
 
 std::string LobbyMenu::actionButtonText() const
@@ -645,6 +702,18 @@ std::vector<std::string> LobbyMenu::rosterTeams() const
 	return teams;
 }
 
+std::string LobbyMenu::rowStatusById(int id) const
+{
+	for (size_t row = 0; !_resumeToGame && row < _connectedPlayers.size(); ++row)
+	{
+		if (_connectedPlayers[row].id == id && row < _lstPlayers->getTexts())
+		{
+			return _lstPlayers->getCellText(row, 1);
+		}
+	}
+	return "";
+}
+
 /// Test automation: the name in a specific roster ROW by player id (unsorted),
 /// since the displayed roster is sorted so row order is not id order. id 1 = the
 /// host row, id 2 = the client row.
@@ -662,22 +731,7 @@ std::string LobbyMenu::rowNameById(int id) const
 
 std::string LobbyMenu::campaignSeatName(int seat) const
 {
-	if (_game->getSavedGame() && _game->getSavedGame()->isCoopSave())
-	{
-		const std::vector<std::string>& roster = _game->getSavedGame()->getCoopPlayers();
-		if (seat >= 0 && static_cast<size_t>(seat) < roster.size() && !roster[seat].empty())
-			return roster[seat];
-	}
-
-	// Before a new campaign locks its roster, these fields are intentionally
-	// machine-relative: getHostName() is local and getCurrentClientName() peer.
-	if (seat == 0)
-		return _game->getCoopMod()->getServerOwner()
-			? _game->getCoopMod()->getHostName()
-			: _game->getCoopMod()->getCurrentClientName();
-	return _game->getCoopMod()->getServerOwner()
-		? _game->getCoopMod()->getCurrentClientName()
-		: _game->getCoopMod()->getHostName();
+	return CoopLobby::name(_game, seat);
 }
 
 std::string LobbyMenu::campaignSeatDisplayName(int seat) const
@@ -979,16 +1033,13 @@ void LobbyMenu::btnCancelClick(Action*)
 
 	if (connectionTCP::session.sessionLocked == false)
 	{
-		if (startEligible())
+		if (connectionTCP::session.customBattleResumePending)
 		{
-			if (connectionTCP::session.customBattleResumePending)
-			{
-				continueCustomBattle();
-			}
-			else
-			{
-				openBattleSettings();
-			}
+			continueCustomBattle(); // only when everybody is READY
+		}
+		else if (playersHere())
+		{
+			openBattleSettings();
 		}
 		return;
 	}
@@ -1278,7 +1329,7 @@ std::string LobbyMenu::waitingText() const
 		wait += " on port " + std::to_string(tcp_port);
 		return wait;
 	}
-	if (host && !startEligible())
+	if (host && !playersHere())
 	{
 		return "Waiting for players on port " + std::to_string(tcp_port);
 	}
@@ -1288,6 +1339,15 @@ std::string LobbyMenu::waitingText() const
 	if (_resumeToGame || connectionTCP::session.sessionLocked)
 	{
 		return text;
+	}
+	if (!CoopLobby::notReady().empty())
+	{
+		if (CoopLobby::settingsChanged())
+			return tr("STR_COOP_LOBBY_SETTINGS_CHANGED");
+		if (CoopLobby::ready(CoopLobby::mySeat()))
+			return tr("STR_COOP_LOBBY_WAITING_FOR_READY").arg(CoopLobby::notReadyNames(_game));
+		const bool choosesBattle = host && connectionTCP::session.lobbyMode == 0 && !connectionTCP::session.customBattleResumePending;
+		return tr(choosesBattle ? "STR_COOP_LOBBY_CHOOSE_THEN_READY" : "STR_COOP_LOBBY_PRESS_READY");
 	}
 	if (host)
 	{
@@ -1534,6 +1594,8 @@ void LobbyMenu::think()
 
 	}
 
+	updateReady();
+
 	static Uint32 pingSentTime = 0;
 	Uint32 now = SDL_GetTicks();
 
@@ -1596,8 +1658,8 @@ void LobbyMenu::think()
 
 		if (connectionTCP::session.lobbyMode != 0)
 		{
-			// Campaign lobby: host-driven, no ready dance. The host's button
-			// appears once starting is possible.
+			// Campaign lobby: the host starts. Its button appears once
+			// everybody is here and has pressed READY.
 			if (_game->getCoopMod()->getServerOwner() == true && connectionTCP::session.sessionLocked == false)
 			{
 				if (connectionTCP::session.lobbyMode == 1)
@@ -1630,7 +1692,7 @@ void LobbyMenu::think()
 			{
 				_btnCancel->setText(connectionTCP::session.customBattleResumePending
 					? "CONTINUE BATTLE" : "BATTLE SETTINGS");
-				_btnCancel->setVisible(startEligible());
+				_btnCancel->setVisible(connectionTCP::session.customBattleResumePending ? startEligible() : playersHere());
 			}
 			else
 			{
@@ -1711,9 +1773,7 @@ void LobbyMenu::think()
 				itClient = std::prev(_connectedPlayers.end());
 			}
 
-			// status: the skirmish lobby no longer runs a READY dance (the host
-			// owns START BATTLE), so no player carries a ready marker
-			std::string txtStatus2 = "";
+			std::string txtStatus2 = ""; // READY has its own column
 
 			if (_game->getCoopMod()->getCoopGamemode() == 4)
 			{

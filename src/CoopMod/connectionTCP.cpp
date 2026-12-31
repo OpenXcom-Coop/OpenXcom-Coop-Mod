@@ -97,6 +97,7 @@
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
 #include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
 #include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
+#include "CoopLobby.h" // coop: READY in the lobby
 #include "CoopSharedStart.h" // coop: the Shared world streamed at START CAMPAIGN
 #include "../Interface/TextList.h" // the display-only debrief's recovered-items page
 #include "../Savegame/MissionStatistics.h" // the display-only debrief frees its unused MissionStatistics
@@ -821,6 +822,7 @@ void CoopSession::resetSession()
 {
 	Log(LOG_INFO) << "[coop-session] resetSession";
 	CoopSharedStart::reset(); // no world from START CAMPAIGN is awaited in a later session
+	CoopLobby::reset(); // no READY from this lobby counts in the next one
 	CoopSyncedOptions::deactivate(); // the player's own synced option values come back
 	Options::clearSessionOverrides(); // and its own Multiplayer options: it can host from the server list next, without the main menu
 	SharedEcon::resetSessionQueues(); // nothing drains into the next session
@@ -38452,6 +38454,7 @@ void connectionTCP::updateCoopTask()
 		SDL_Delay((Uint32)stallMs);
 	}
 	CoopSyncedOptions::tick(_game); // the synced-options activation edge, main thread only
+	CoopLobby::tick(_game); // who has pressed READY
 
 	// Voting deadlines are host-authoritative. The menu keeps its own display
 	// countdown, but only this main-thread check may resolve a timed-out vote.
@@ -41889,6 +41892,8 @@ void connectionTCP::onTCPMessage(std::string stateString, Json::Value obj)
 	// SharedEcon dispatch table (the anti-if-chain requirement). If SharedEcon
 	// consumes the message, it never falls through to the if-chain below.
 	if (SharedEcon::onMessage(_game, stateString, obj))
+		return;
+	if (CoopLobby::onMessage(_game, stateString, obj))
 		return;
 
 	// Battle-lane routing. Battle kinds are

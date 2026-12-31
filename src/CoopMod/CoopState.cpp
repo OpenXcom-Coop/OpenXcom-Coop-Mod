@@ -38,6 +38,7 @@
 #include "../Geoscape/CraftErrorState.h"
 #include "../Engine/Language.h"
 #include "CoopState.h"
+#include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "DirectConnect.h"
@@ -172,6 +173,12 @@ CoopState::CoopState(int state, int value) : _value(value)
 		// horizontally centered instead of the legacy x=20 strip
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
+	}
+	else if (state == COOP_DLG_NOT_READY)
+	{
+		// the same notice with room for the names of three players
+		_window = new Window(this, 216, 82, 52, 59, POPUP_BOTH);
+		_txtTitle = new Text(196, 36, 62, 69);
 	}
 	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
 	{
@@ -387,6 +394,18 @@ CoopState::CoopState(int state, int value) : _value(value)
 		_btnBack->setText(tr("OK"));
 		_btnBack->setX(110);
 		_btnBack->setY(105);
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_NOT_READY)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game)));
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setX(110);
+		_btnBack->setY(114);
 		_btnBack->setVisible(true);
 	}
 

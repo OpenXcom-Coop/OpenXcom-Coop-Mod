@@ -265,6 +265,7 @@
 #include "../Mod/Armor.h"
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopLobby.h"
 #include "CoopSide.h"
 #include "CoopAlienView.h"
 #include "../Basescape/TechTreeViewerState.h" // alien_screens: what the tech tree marks as available
@@ -4153,11 +4154,16 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["lobbyMode"] = connectionTCP::session.lobbyMode;
 		resp["sessionLocked"] = connectionTCP::session.sessionLocked;
 		resp["startEligible"] = (lobby != nullptr) && lobby->startEligible();
+		resp["readyPending"] = CoopLobby::testAutoReadyPending(_game);
+		resp["ready"][0] = CoopLobby::ready(0); // the host
+		resp["ready"][1] = CoopLobby::ready(1);
 		if (lobby)
 		{
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
+			resp["rowStatus"][CoopLobby::name(_game, 0)] = lobby->rowStatusById(1);
+			resp["rowStatus"][CoopLobby::name(_game, 1)] = lobby->rowStatusById(2);
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
 			resp["clientRowName"] = lobby->rowNameById(2);
 			int idx = 0;
@@ -4267,6 +4273,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 			resp["error"] = "waiting for: " + missing;
 		}
+		else if (!lobby->startEligible())
+		{
+			resp["error"] = "not every player has pressed READY";
+		}
 		else
 		{
 			lobby->resumeCampaign();
@@ -4295,7 +4305,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		}
 		else if (!lobby->startEligible())
 		{
-			resp["error"] = "no client connected";
+			resp["error"] = "no client connected, or not every player has pressed READY";
 		}
 		else
 		{
@@ -16312,6 +16322,13 @@ bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, J
 bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
 	SavedGame* save = _game->getSavedGame();
+	if (cmd == "auto_ready")
+	{
+		// {on}: this machine presses READY by itself in every lobby, also when a window lies over it
+		CoopLobby::testAutoReady(req.get("on", true).asBool());
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "window_craft")
 	{
 		CraftArmorState* armor = findState<CraftArmorState>(_game);
@@ -20142,19 +20159,6 @@ std::string TestServer::execute(const std::string& line)
 				{
 					resp["error"] = "BaseNameState not pushed after placement";
 				}
-			}
-		}
-		else if (cmd == "lobby_ready")
-		{
-			LobbyMenu* lobby = findState<LobbyMenu>(_game);
-			if (lobby)
-			{
-				lobby->btnCancelClick(nullptr);
-				resp["ok"] = true;
-			}
-			else
-			{
-				resp["error"] = "no LobbyMenu in state stack";
 			}
 		}
 		else if (cmd == "get_soldiers")
