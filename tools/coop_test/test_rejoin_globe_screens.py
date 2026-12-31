@@ -1,14 +1,16 @@
 """test_rejoin_globe_screens.py: the second player drops while a screen or a question is open on the globe, and comes back.
 
 One rule for every row: the host's waiting window (CoopState 62) lies over whatever is open, nothing under it closes, the
-clock stands, and after the return and RESUME the host is where it was. One Separate campaign, one boot, the rows run one
-after the other, each with a new process for the returning player.
+clock stands, and after the return and RESUME the host is where it was. One boot with a Separate campaign and one with a
+Shared campaign (its rows are named "shared:..."). The rows run one after the other, each with a new process for the
+returning player.
 
   base_screen     the host is in a base's soldier list.
   popup           a message of the game lies over the host's globe.
   landing_host    the host's craft is at a site, the landing question is open. It can still be answered afterwards.
   landing_client  the second player's craft is at a site and the question is open on the second player's screen. The
-                  craft waits there, and the player is asked again after the return.
+                  craft waits there, and the player is asked again after the return. Separate only: in a Shared campaign
+                  the two players have one base and the host's craft.
   dogfight        the host's interceptor fights a UFO. The fight stands still under the window and goes on afterwards.
   final_mission   the question before the final mission is open on the host.
   month_end       the monthly report is open on both screens. The host keeps its report.
@@ -27,9 +29,10 @@ import drop_fixture as D  # noqa: E402
 import geo  # noqa: E402
 import separate_campaign_fixture as SC  # noqa: E402
 import session  # noqa: E402
+import shared_fixture as SH  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 
-KEY = "48646"
+KEYS = {"coop": "48646", "shared": "48650"}
 GLOBE, WAIT = "GeoscapeState", "CoopState"
 STANDS_S = 2.0      # how long the clock and the fight are watched under the waiting window
 fails = []
@@ -59,8 +62,8 @@ def clock(gc):
 class Globe:
     """the running campaign and the process that plays the second player just now"""
 
-    def __init__(self, key):
-        self.key, self.n = key, 1
+    def __init__(self, key, shared=False):
+        self.key, self.n, self.shared = key, 1, shared
         self.host = GameClient("host", 1, make_user_dir("rejoin_screens_host"))
         self.client = GameClient("client", 2, make_user_dir("rejoin_screens_client"))
         self.gone = []
@@ -106,7 +109,7 @@ class Globe:
             gc.cmd({"cmd": "geo_set_speed", "idx": 0})
         same = ""
         try:
-            SC.assert_same_world(self.host, self.client, row)
+            (SH.assert_world_equal if self.shared else SC.assert_same_world)(self.host, self.client, row)
         except AssertionError as e:
             same = str(e)[:400]
         cell(row + "-goes_on", ready and runs and not same,
@@ -121,13 +124,13 @@ class Globe:
 def row_base_screen(g):
     g.host.ok({"cmd": "open_soldiers", "base": "HostBase"})
     wait(lambda: D.top(g.host) == "SoldiersState", 5.0)
-    g.drop_and_return("base_screen")
+    g.drop_and_return(g.name)
     g.host.cmd({"cmd": "close_screens"})
 
 
 def row_popup(g):
     g.host.ok({"cmd": "show_notice", "message": "A message of the game"})
-    g.drop_and_return("popup")
+    g.drop_and_return(g.name)
     g.host.cmd({"cmd": "dismiss_notice"})
 
 
@@ -138,21 +141,21 @@ def craft_of(g, base, craft):
 
 def row_landing_host(g):
     craft = SC.fly_to_new_site(g.host, g.client, g.host)
-    g.drop_and_return("landing_host")
+    g.drop_and_return(g.name)
     asked = D.top(g.host) == "ConfirmLandingState"
     g.host.cmd({"cmd": "decline_landing"})
     home = wait(lambda: D.stk(g.host) == [GLOBE], 10.0)
-    cell("landing_host-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
+    cell(g.name + "-can_be_answered", asked and home, {"asked": asked, "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
 
 
 def row_landing_client(g):
     craft = SC.fly_to_new_site(g.host, g.client, g.client)
     dest = craft_of(g, "ClientBase", craft)
-    g.drop_and_return("landing_client")
+    g.drop_and_return(g.name)
     for gc in (g.host, g.client):
         gc.cmd({"cmd": "geo_set_speed", "idx": 0})
     asked = wait(lambda: D.top(g.client) == "ConfirmLandingState", 20.0)
-    cell("landing_client-is_asked_again", asked, {"client": D.stk(g.client), "host": D.stk(g.host), "before": dest,
+    cell(g.name + "-is_asked_again", asked, {"client": D.stk(g.client), "host": D.stk(g.host), "before": dest,
                                                   "after": craft_of(g, "ClientBase", craft)})
     g.client.cmd({"cmd": "decline_landing"})
 
@@ -162,8 +165,8 @@ def row_final_mission(g):
     craft = next(c for c in b["crafts"] if c["type"] == "STR_SKYRANGER")
     g.host.ok({"cmd": "open_cydonia", "craft_id": craft["id"], "craft_type": craft["type"]})
     wait(lambda: D.top(g.host) == "ConfirmCydoniaState", 5.0)
-    g.drop_and_return("final_mission")
-    cell("final_mission-still_asked", D.top(g.host) == "ConfirmCydoniaState", D.stk(g.host))
+    g.drop_and_return(g.name)
+    cell(g.name + "-still_asked", D.top(g.host) == "ConfirmCydoniaState", D.stk(g.host))
     g.host.cmd({"cmd": "pop_state"})
 
 
@@ -177,14 +180,14 @@ def row_month_end(g):
                 gc.cmd({"cmd": "geo_set_speed", "idx": 3})
         return D.top(g.host) == D.top(g.client) == "MonthlyReportState"
     both = wait(reports, 90.0, 0.3)
-    cell("month_end-both_read_it", both, {"host": D.stk(g.host), "client": D.stk(g.client)})
+    cell(g.name + "-both_read_it", both, {"host": D.stk(g.host), "client": D.stk(g.client)})
     for gc in (g.host, g.client):
         gc.cmd({"cmd": "geo_set_speed", "idx": 0})
     month = g.host.ok({"cmd": "month_report"})
-    g.drop_and_return("month_end")
+    g.drop_and_return(g.name)
     mine = g.client.ok({"cmd": "month_report"})
     keys = ("monthsPassed", "score", "countryFunding")
-    cell("month_end-one_month", [month.get(k) for k in keys] == [mine.get(k) for k in keys],
+    cell(g.name + "-one_month", [month.get(k) for k in keys] == [mine.get(k) for k in keys],
          {"host": [month.get(k) for k in keys], "client": [mine.get(k) for k in keys], "client stack": D.stk(g.client)})
 
 
@@ -203,11 +206,11 @@ def row_dogfight(g):
         return next(({k: d[k] for k in ("updates", "dist", "minimized", "mode", "visible")}
                      for d in g.host.ok({"cmd": "dogfight_state"})["dogfights"] if d["ufoId"] == ufo and not d["ended"]), None)
     started = wait(lambda: (fight() or {}).get("updates", 0) > 0, 30.0, 0.02)
-    cell("dogfight-runs", started, {"fight": fight(), "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
-    g.drop_and_return("dogfight", watch=fight)
+    cell(g.name + "-runs", started, {"fight": fight(), "host": D.stk(g.host), "craft": craft_of(g, "HostBase", craft)})
+    g.drop_and_return(g.name, watch=fight)
     after = fight()
     runs = after is not None and wait(lambda: fight() is None or fight()["updates"] > after["updates"], 10.0)
-    cell("dogfight-steps_again", runs, {"after": after, "later": fight()})
+    cell(g.name + "-steps_again", runs, {"after": after, "later": fight()})
     g.host.cmd({"cmd": "dogfight_action", "action": "disengage", "ufo_id": ufo})
     wait(lambda: fight() is None, 30.0)
 
@@ -217,22 +220,31 @@ GLOBE_ROWS = {"base_screen": row_base_screen, "popup": row_popup, "landing_host"
               "month_end": row_month_end}
 
 
-def main():
-    want = sys.argv[1:] or list(GLOBE_ROWS)
-    crash0 = session._crash_log_snapshot()
-    g = Globe(KEY)
+def run(shared, want):
+    g = Globe(KEYS["shared" if shared else "coop"], shared)
+    pre = "shared:" if shared else ""
     try:
         g.boot()
-        session.new_campaign(g.host, g.client, port=g.key)
-        for row in [r for r in GLOBE_ROWS if r in want]:
+        session.new_campaign(g.host, g.client, port=g.key, campaign_mode="shared" if shared else "coop")
+        for row in [r for r in GLOBE_ROWS if pre + r in want]:
+            g.name = pre + row
             try:
                 GLOBE_ROWS[row](g)
-                g.end_row(row)
+                g.end_row(g.name)
             except Exception as e:  # noqa: BLE001 - a row that breaks off is a failed row, the next one still runs
-                cell(row + "-reached_its_end", False, {"error": "%s: %s" % (type(e).__name__, str(e)[:500]),
-                                                       "host": D.stk(g.host), "client": D.stk(g.client)})
+                cell(g.name + "-reached_its_end", False, {"error": "%s: %s" % (type(e).__name__, str(e)[:500]),
+                                                          "host": D.stk(g.host), "client": D.stk(g.client)})
     finally:
         g.shut()
+
+
+def main():
+    every = list(GLOBE_ROWS) + ["shared:" + r for r in GLOBE_ROWS if r != "landing_client"]
+    want = sys.argv[1:] or every
+    crash0 = session._crash_log_snapshot()
+    for shared in (False, True):
+        if any(r.startswith("shared:") == shared for r in want):
+            run(shared, want)
     new = sorted(session._crash_log_snapshot() - crash0)
     cell("no_crash_log", not new, new)
     print("test_rejoin_globe_screens %s: %s" % ("FAIL" if fails else "PASS", " ".join(fails) or "every cell"), flush=True)
