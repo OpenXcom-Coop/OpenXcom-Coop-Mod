@@ -105,7 +105,7 @@ private:
 	bool executeCursorColours(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape ally-marker hook (peer_marks). executeIntrospect13 tries it after the own-cursor colour hooks.
 	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
-	/// Commands about the players of a session (clock_rule), in TestServerSeats.cpp. executeIntrospect13 tries it after
+	/// Commands about the players of a session (clock_rule, split_battle, ...), in TestServerSeats.cpp. executeIntrospect13 tries it after
 	/// the ally-marker hook.
 	bool executeSeats(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Geoscape cursor hook (geo_cursors). executeIntrospect13 tries it after the ally-marker hook.

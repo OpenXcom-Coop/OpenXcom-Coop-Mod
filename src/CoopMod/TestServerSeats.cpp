@@ -22,6 +22,7 @@
 
 #include <list>
 #include <string>
+#include <vector>
 
 #include <json/json.h>
 #include <SDL.h>
@@ -30,6 +31,15 @@
 #include "../Engine/Options.h"
 #include "../Engine/State.h"
 #include "../Geoscape/GeoscapeState.h"
+#include "../Mod/Mod.h"
+#include "../Savegame/BattleUnit.h"
+#include "../Savegame/SavedBattleGame.h"
+#include "../Savegame/SavedGame.h"
+#include "../Savegame/Soldier.h"
+#include "ChatMenu.h"
+#include "CoopArbiter.h"
+#include "CoopBattleSetup.h"
+#include "CoopSide.h"
 #include "connectionTCP.h"
 
 namespace OpenXcom
@@ -102,6 +112,171 @@ void clockRule(Game* game, const Json::Value& req, Json::Value& resp)
 	resp["ok"] = true;
 }
 
+std::vector<int> intList(const Json::Value& list)
+{
+	std::vector<int> out;
+	if (list.isArray())
+		for (const Json::Value& one : list)
+			out.push_back(one.asInt());
+	return out;
+}
+
+/**
+ * deal_units {ranks: [n], seats: [n]}: the seat of every unit when units of these ranks are dealt over these seats.
+ * Reply {ok, dealt: [n]}.
+ */
+void dealUnits(const Json::Value& req, Json::Value& resp)
+{
+	Json::Value dealt(Json::arrayValue);
+	for (int seat : coopDealUnits(intList(req["ranks"]), intList(req["seats"])))
+		dealt.append(seat);
+	resp["dealt"] = dealt;
+	resp["ok"] = true;
+}
+
+/**
+ * split_battle {gamemode, sides: ["xcom" | "alien"], owners: [seat], seats: [n]}: splits the loaded battle over players of
+ * these sides, as the host does at a battle's start. `owners` = the seats that own the soldiers, in turn. For a battle of one
+ * game without a session, which can not go on as it was afterwards.
+ * Reply {ok, units: [{id, type, rank, faction, seat, owner (-1 = no soldier), ai}]}.
+ */
+void splitBattle(Game* game, const Json::Value& req, Json::Value& resp)
+{
+	SavedBattleGame* battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
+	if (!battle || connectionTCP::getCoopStatic())
+	{
+		resp["error"] = "split_battle: needs a battle and no session";
+		return;
+	}
+	Json::Value message;
+	message["gamemode"] = req["gamemode"];
+	message["sides"] = req["sides"];
+	CoopSide::readMessage(message);
+	const std::vector<int> owners = intList(req["owners"]);
+	size_t soldiers = 0;
+	for (auto* unit : *battle->getUnits())
+	{
+		unit->setCoopSeat(COOP_SEAT_NONE);
+		if (unit->getGeoscapeSoldier() && !owners.empty())
+			unit->getGeoscapeSoldier()->setCoop(owners[soldiers++ % owners.size()]);
+	}
+	assignSeatsAndFactions(battle, req["gamemode"].asInt(), intList(req["seats"]));
+	Json::Value units(Json::arrayValue);
+	for (auto* unit : *battle->getUnits())
+	{
+		Json::Value one;
+		one["id"] = unit->getId();
+		one["type"] = unit->getType();
+		one["rank"] = unit->getRankIntUnified();
+		one["faction"] = (int)unit->getOriginalFaction();
+		one["seat"] = (int)unit->getCoopSeat();
+		one["owner"] = unit->getGeoscapeSoldier() ? unit->getGeoscapeSoldier()->getCoop() : -1;
+		one["ai"] = unit->getAIModule() != nullptr;
+		units.append(one);
+	}
+	resp["units"] = units;
+	resp["ok"] = true;
+}
+
+/**
+ * new_unit_seat {type, faction, from = -1, killer = -1}: the seat that a unit gets which appears in the battle that
+ * split_battle has split: by itself, made by the unit `from`, or out of `from` after the unit `killer` has struck it down
+ * (this one stays dead). No unit is added.
+ * Reply {ok, seat, ai}.
+ */
+void newUnitSeat(Game* game, const Json::Value& req, Json::Value& resp)
+{
+	SavedBattleGame* battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
+	const Unit* rule = battle ? game->getMod()->getUnit(req.get("type", "").asString(), false) : nullptr;
+	if (!rule)
+	{
+		resp["error"] = "new_unit_seat: no battle or no such unit type";
+		return;
+	}
+	BattleUnit* from = nullptr;
+	for (auto* unit : *battle->getUnits())
+		if (unit->getId() == req.get("from", -1).asInt())
+			from = unit;
+	if (from && req.isMember("killer"))
+	{
+		from->setMurdererId(req["killer"].asInt());
+		from->coopSetStatus(STATUS_DEAD);
+	}
+	BattleUnit* unit = battle->createTempUnit(rule, (UnitFaction)req["faction"].asInt());
+	coopStampSpawnedUnitSeat(unit, from);
+	resp["seat"] = (int)unit->getCoopSeat();
+	resp["ai"] = unit->getAIModule() != nullptr;
+	delete unit;
+	resp["ok"] = true;
+}
+
+/**
+ * chat_say {text, to: "side" | "all" = as the switch stands}: writes a chat line as the input box does. `to` presses the
+ * switch first when it stands the other way. Reply {ok, sides, toSide}.
+ * chat_log: Reply {ok, sides, toSide, messages: [{player, text, side}]}.
+ */
+void chat(Game* game, const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	ChatMenu* menu = game->getCoopMod() ? game->getCoopMod()->getChatMenu() : nullptr;
+	if (!menu)
+	{
+		resp["error"] = cmd + ": no chat";
+		return;
+	}
+	resp["sides"] = menu->hasSides();
+	if (cmd == "chat_say")
+	{
+		if (req.isMember("to") && menu->hasSides() && menu->writesToSide() != (req["to"].asString() == "side"))
+		{
+			SDL_Event tab = {};
+			tab.type = SDL_KEYDOWN;
+			tab.key.keysym.sym = SDLK_TAB;
+			const bool open = menu->isActive();
+			menu->setActive(true);
+			menu->handleEvent(tab);
+			menu->setActive(open);
+		}
+		resp["toSide"] = menu->writesToSide();
+		menu->say(req.get("text", "").asString());
+	}
+	else
+	{
+		resp["toSide"] = menu->writesToSide();
+		Json::Value lines(Json::arrayValue);
+		for (const ChatMessage& line : menu->getMessages())
+		{
+			Json::Value one;
+			one["player"] = line.player;
+			one["text"] = line.text;
+			one["side"] = line.toSide;
+			lines.append(one);
+		}
+		resp["messages"] = lines;
+	}
+	resp["ok"] = true;
+}
+
+/**
+ * battle_scan_mark {unit}: this player's motion scanner finds the unit now. Reply {ok}.
+ */
+void scanMark(Game* game, const Json::Value& req, Json::Value& resp)
+{
+	SavedBattleGame* battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
+	if (battle)
+	{
+		for (auto* unit : *battle->getUnits())
+		{
+			if (unit->getId() == req.get("unit", -1).asInt())
+			{
+				coopNoteScannedUnit(unit, battle->getTurn());
+				resp["ok"] = true;
+				return;
+			}
+		}
+	}
+	resp["error"] = "battle_scan_mark: no battle or no such unit";
+}
+
 } // namespace
 
 /**
@@ -112,6 +287,31 @@ bool TestServer::executeSeats(const std::string& cmd, const Json::Value& req, Js
 	if (cmd == "clock_rule")
 	{
 		clockRule(_game, req, resp);
+		return true;
+	}
+	if (cmd == "deal_units")
+	{
+		dealUnits(req, resp);
+		return true;
+	}
+	if (cmd == "split_battle")
+	{
+		splitBattle(_game, req, resp);
+		return true;
+	}
+	if (cmd == "chat_say" || cmd == "chat_log")
+	{
+		chat(_game, cmd, req, resp);
+		return true;
+	}
+	if (cmd == "battle_scan_mark")
+	{
+		scanMark(_game, req, resp);
+		return true;
+	}
+	if (cmd == "new_unit_seat")
+	{
+		newUnitSeat(_game, req, resp);
 		return true;
 	}
 	return false;
