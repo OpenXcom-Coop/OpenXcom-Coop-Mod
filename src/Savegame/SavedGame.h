@@ -349,7 +349,7 @@ private:
 	/// coop: the players who have money, crews and research of their own in a Separate campaign, in the order of their
 	/// seats. Every loop over those players and every equal share between them uses this list. A seat is a place in
 	/// getCoopPlayers(), not in this list.
-	const std::vector<std::string> &economyPlayers() const { return _coopPlayers; }
+	std::vector<std::string> economyPlayers() const;
 	void setCoopPlayers(const std::vector<std::string> &players)
 	{
 		_coopPlayers = players;
@@ -357,9 +357,10 @@ private:
 		// SHARED and PvP keep a single wallet.
 		if (!isSeparateCoopCampaign())
 			return;
-		_separateCampaign.reconcilePlayerNames(economyPlayers());
-		_separateCampaign.ensurePlayers(economyPlayers());
-		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
+		const std::vector<std::string> owners = economyPlayers();
+		_separateCampaign.reconcilePlayerNames(owners);
+		_separateCampaign.ensurePlayers(owners);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 	}
 	void addCoopPlayer(const std::string &name)
 	{
