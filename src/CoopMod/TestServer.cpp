@@ -874,6 +874,23 @@ static void testServerPushKey(int sym, int unicode = -1)
 	SDL_PushEvent(&ev);
 }
 
+/// A state's class name without its namespace, whichever compiler wrote the type name: "class OpenXcom::SellState"
+/// (MSVC) and "N8OpenXcom9SellStateE" (gcc, clang) both give "SellState"; "none" without a state.
+static std::string bareClassName(const State* s)
+{
+	const std::string n = s ? typeid(*s).name() : "none";
+	const size_t p = n.rfind("::");
+	if (p != std::string::npos)
+		return n.substr(p + 2);
+	const std::string prefix = "N8OpenXcom";
+	if (n.compare(0, prefix.size(), prefix) != 0)
+		return n;
+	size_t at = prefix.size(), length = 0;
+	for (; at < n.size() && n[at] >= '0' && n[at] <= '9'; ++at)
+		length = length * 10 + (size_t)(n[at] - '0');
+	return n.substr(at, length);
+}
+
 static std::string armKeyStateName(const State* s)
 {
 	if (!s)
@@ -11784,11 +11801,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		PurchaseState* buySR = dynamic_cast<PurchaseState*>(topSR);
 		const size_t colsSR = macSR ? 5 : 4, amountColSR = (macSR || buySR) ? 3 : 2;
 		std::vector<TextButton*> tbsSR;
-		auto classSR = [](State* s) {
-			const std::string n = s ? typeid(*s).name() : "none";
-			const size_t p = n.rfind("::");
-			return p == std::string::npos ? n : n.substr(p + 2);
-		};
+		auto classSR = [](State* s) { return bareClassName(s); };
 		auto stripSR = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -12511,11 +12524,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// fills its rows in init() (:110-124), the other three in their ctors: read rows only while `isTop`.
 		// Reply {ok, state ("" = none), isTop, rows [[cells]], stack [class names, bottom to top]}.
 		const auto& statesFU = _game->getStates();
-		auto classFU = [](State* s) {
-			const std::string n = s ? typeid(*s).name() : "none";
-			const size_t p = n.rfind("::");
-			return p == std::string::npos ? n : n.substr(p + 2);
-		};
+		auto classFU = [](State* s) { return bareClassName(s); };
 		auto stripFU = [](const std::string& in) {
 			std::string out;
 			for (char c : in)
@@ -14929,9 +14938,7 @@ bool TestServer::executeOwnerScreens(const std::string& cmd, const Json::Value& 
 	if (cmd != "screen_base" && cmd != "top_list")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
-	const std::string name = top ? typeid(*top).name() : "none";
-	const size_t colons = name.rfind("::");
-	resp["state"] = colons == std::string::npos ? name : name.substr(colons + 2);
+	resp["state"] = bareClassName(top);
 	resp["ok"] = true;
 	if (cmd == "screen_base")
 	{
@@ -18987,9 +18994,7 @@ std::string TestServer::execute(const std::string& line)
 				top = nullptr;
 				for (auto it = _game->getStates().rbegin(); it != _game->getStates().rend() && !top; ++it)
 				{
-					const std::string name = typeid(**it).name();
-					const size_t colons = name.rfind("::");
-					if ((colons == std::string::npos ? name : name.substr(colons + 2)) == wantState)
+					if (bareClassName(*it) == wantState)
 						top = *it;
 				}
 			}
