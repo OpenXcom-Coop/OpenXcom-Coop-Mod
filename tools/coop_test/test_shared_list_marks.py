@@ -17,6 +17,8 @@ other players in their colours.
              other player's row colour is the plain one of a changed row.
   late_confirm: the client's OK of a list that the host sold two sales ago counts as done. It never sells the list the
              host is filling now.
+  other_players_soldier: an order of the client that marks a soldier of the host on the Transfer or the Sell list changes
+             nothing. The client's own soldier is marked, and the OK sacks that one only.
 
 The signs are read from the drawn pixels of the name cell (screen_rows {marks}), never from the list's data.
 Exit 0 = all rows pass, 2 = a row failed.
@@ -32,6 +34,7 @@ import test_shared_selection_screens as scr
 
 X, Y, RIFLE, L = selection.X, selection.Y, scr.RIFLE, scr.L
 SEL_S, SCREEN_S = selection.SEL_S, selection.SCREEN_S
+SEL_KEY = selection.SEL_KEY
 OPTION = "coopShowListEditors"
 HOST, CLIENT = 0, 1
 PORT = "47431"
@@ -253,6 +256,72 @@ def containment_marks_cells(host, client, ctx):
     return cells
 
 
+def other_players_soldier_cells(host, client, ctx):
+    """An order from the client that marks a soldier of the host on the Sell list and on the Transfer list."""
+    m = (host, client)
+    own = scr.soldier_of(ctx)["id"]
+
+    def rows_of(gc, key):
+        return selection.sel_rows(gc, key)
+
+    def mark(key, soldier):
+        client.ok({"cmd": "shared_cmd", "jcmd": "sel_set", "baseId": 0,
+                   "payload": {"key": key, "row": f"s:{soldier}", "amount": 1, "eseq": 900000 + soldier}})
+
+    def c1():
+        close_screens(host, client)
+        mine = [s for s in selection.roster(host) if s.get("owner") == 0 and not s.get("dead")]
+        if not mine:
+            return ["no soldier of the host at the first base"]
+        ctx["hosts"] = mine[0]["id"]
+        if mine[0].get("craftId", -1) != -1:
+            host.ok({"cmd": "craft_assign", "craft_id": mine[0]["craftId"], "soldier_id": mine[0]["id"], "on": False})
+
+        def off():
+            v = {gc.name: [s.get("craftId") for s in selection.roster(gc) if s.get("id") == ctx["hosts"]] for gc in m}
+            return all(x == [-1] for x in v.values()), v
+        ok, got, _ = scr.poll(off, SCREEN_S)
+        return [] if ok else [f"the host's soldier is not off its craft: {got}"]
+
+    def c2():
+        scr.xfer_start(host, client, ctx, scr.boot_of(ctx))
+        mark(scr.XFER_KEY, ctx["hosts"])
+        mark(scr.XFER_KEY, own)
+        want = {f"s:{own}": 1}
+        ok, got, _ = scr.poll(lambda: (lambda v: (all(x == want for x in v.values()), v))(
+            {gc.name: rows_of(gc, scr.XFER_KEY) for gc in m}), SEL_S)
+        ctx["c2list"] = got
+        return [] if ok else [f"the Transfer list {got} (want only the client's own soldier: {want})"]
+
+    def c3():
+        close_screens(host, client)
+        selection.row_start(host, client, ctx)
+        mark(SEL_KEY, ctx["hosts"])
+        mark(SEL_KEY, own)
+        want = {f"s:{own}": 1}
+        ok, got, _ = scr.poll(lambda: (lambda v: (all(x == want for x in v.values()), v))(
+            {gc.name: rows_of(gc, SEL_KEY) for gc in m}), SEL_S)
+        ctx["c3list"] = got
+        return [] if ok else [f"the Sell list {got} (want only the client's own soldier: {want})"]
+
+    def c4():
+        ctx["c4click"] = selection.click(client, selection.SELL_OK)
+        f = selection.gone(client, ctx, "c4gone")
+
+        def left():
+            v = {gc.name: sorted(s["id"] for s in selection.roster(gc) if s.get("id") in (own, ctx["hosts"])) for gc in m}
+            return all(x == [ctx["hosts"]] for x in v.values()), v
+        ok, got, _ = scr.poll(left, SCREEN_S)
+        ctx["c4left"] = got
+        return f or ([] if ok else [f"soldiers left {got} (want the host's {ctx['hosts']} kept, the client's {own} gone)"])
+    return [
+        ("1 a soldier of the host stands at the base", c1),
+        ("2 the Transfer list takes the client's own soldier only", c2),
+        ("3 the Sell list takes the client's own soldier only", c3),
+        ("4 the client's OK sacks its own soldier only", c4),
+    ]
+
+
 def late_confirm_cells(host, client, ctx):
     """The client's OK of a list that was sold two sales ago, while the host has a new list open."""
     m = (host, client)
@@ -320,7 +389,7 @@ def pre(js, ctx):
 
 ROWS = (("sell_marks", sell_marks_cells), ("transfer_marks", transfer_marks_cells),
         ("containment_marks", containment_marks_cells), ("purchase_marks", purchase_marks_cells),
-        ("late_confirm", late_confirm_cells))
+        ("late_confirm", late_confirm_cells), ("other_players_soldier", other_players_soldier_cells))
 
 
 def main():

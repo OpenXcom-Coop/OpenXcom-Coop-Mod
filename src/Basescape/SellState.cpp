@@ -711,7 +711,8 @@ void SellState::btnOkClick(Action *)
 				break;
 			}
 			case TRANSFER_SOLDIER:
-				// Selling another seat's soldier is allowed (shared roster mgmt).
+				// Only this player's own soldiers have a row here (ownsSoldier in delayedInit). Nobody sacks another
+				// player's soldier; the shared list adds the soldiers that their owners marked.
 				soldiers.append(((Soldier*)row.rule)->getId());
 				break;
 			case TRANSFER_CRAFT:

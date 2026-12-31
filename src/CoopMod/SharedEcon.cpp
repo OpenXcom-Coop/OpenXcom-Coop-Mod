@@ -5554,6 +5554,27 @@ int selClamp(Game* game, const std::string& key, const std::string& row, int amo
 	return 0;
 }
 
+// May @a seat mark @a row? A soldier's row belongs to the soldier's owner: nobody sells, sacks or transfers another
+// player's soldier. Every other row is everybody's.
+bool selMayMark(Game* game, const std::string& key, const std::string& row, int seat)
+{
+	if (row.compare(0, 2, "s:") != 0) return true;
+	std::string screen, extra; char variant = 'n'; int idx = -1;
+	Base* base = selParseKey(key, screen, variant, idx, extra) ? resolveBase(game, idx) : nullptr;
+	if (!base) return false;
+	for (auto* s : *base->getSoldiers())
+		if (row == "s:" + std::to_string(s->getId())) return s->getOwnerPlayerId() == seat;
+	return false;
+}
+
+// What of a row already on the list still stands: as much as the confirm would accept, and nothing when the soldier
+// belongs to another player than the one who marked it (it was given away since).
+int selStands(Game* game, const std::string& key, const SharedSel& s, const std::string& row, int amount)
+{
+	auto e = s.editors.find(row);
+	return selMayMark(game, key, row, e == s.editors.end() ? -1 : e->second) ? selClamp(game, key, row, amount) : 0;
+}
+
 // FNV-1a 64 over the sorted "row=amount;" pairs: the identity of a consumed selection.
 uint64_t selHash(const std::map<std::string, int>& rows)
 {
@@ -5615,13 +5636,15 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 			{
 				s.rows.clear(); s.editors.clear(); s.edits.clear();
 				for (const auto& r : selMapOf(payload.get("seed", Json::Value()), true))
-					if (const int a = selClamp(game, key, r.first, r.second)) { s.rows[r.first] = a; s.editors[r.first] = seat; }
+					if (const int a = selMayMark(game, key, r.first, seat) ? selClamp(game, key, r.first, r.second) : 0) { s.rows[r.first] = a; s.editors[r.first] = seat; }
 				++s.rev;
 			}
 			s.viewers.insert(seat);
 		}
 		else if (it == g_sel.end())
 			Log(LOG_INFO) << "[SHARED] sel: " << op << " for " << key << ", which nobody has open - no change";
+		else if (op == "sel_set" && !selMayMark(game, key, row, seat))
+			Log(LOG_WARNING) << "[SHARED] sel: seat " << seat << " may not mark " << row << " on " << key << " (another player's soldier) - no change";
 		else if (op == "sel_set")
 		{
 			const int a = selClamp(game, key, row, payload.get("amount", 0).asInt());
@@ -5637,7 +5660,7 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		{
 			std::map<std::string, int> rows;
 			for (const auto& r : it->second.rows)
-				if (const int a = selClamp(game, key, r.first, r.second)) rows[r.first] = a;
+				if (const int a = selStands(game, key, it->second, r.first, r.second)) rows[r.first] = a;
 			if (rows != it->second.rows) { it->second.rows = rows; ++it->second.rev; }
 		}
 		payload["state"] = selStateJson(key);
@@ -5696,6 +5719,7 @@ void selConsume(Json::Value& payload)
 bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 {
 	g_selConfirmKey.clear();
+	if (cmdPayload.isObject()) cmdPayload.removeMember("markedBy"); // the host's own, below
 	const std::string key = cmdPayload.get("selKey", "").asString();
 	const std::string screen = pc.cmd == "sell" ? "sell|" : pc.cmd == "transfer" ? "xfer|" : pc.cmd == "containment" ? "cont|"
 		: pc.cmd == "buy" ? "buy|" : ""; // + buy
@@ -5711,7 +5735,7 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 	std::map<std::string, int> rows;
 	for (const auto& r : s.rows)
 	{
-		int a = selClamp(game, key, r.first, r.second);
+		int a = selStands(game, key, s, r.first, r.second);
 		if (page3 && r.first.compare(0, 2, "i:") == 0) a = std::min(a, caps.get(r.first, 0).asInt());
 		if (a > 0) rows[r.first] = a;
 	}
@@ -5734,13 +5758,15 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 		g_selConfirmKey = key; g_selConfirmHash = selHash(rows);
 		return false;
 	}
-	Json::Value items(Json::arrayValue), soldiers(Json::arrayValue), crafts(Json::arrayValue);
+	// The rows hold every player's soldiers, each marked by its owner: markedBy {soldier id: seat} says so, whoever confirms.
+	Json::Value items(Json::arrayValue), soldiers(Json::arrayValue), crafts(Json::arrayValue), markedBy(Json::objectValue);
 	for (const auto& r : rows)
 	{
 		const size_t p = r.first.find(':', 2);
 		Json::Value e;
 		if (r.first.compare(0, 2, "i:") == 0) { e["rule"] = r.first.substr(2); e["qty"] = r.second; items.append(e); }
-		else if (r.first.compare(0, 2, "s:") == 0) soldiers.append(std::atoi(r.first.c_str() + 2));
+		else if (r.first.compare(0, 2, "s:") == 0)
+			{ soldiers.append(std::atoi(r.first.c_str() + 2)); markedBy[r.first.substr(2)] = s.editors.at(r.first); }
 		else if (r.first.compare(0, 2, "c:") == 0 && p != std::string::npos)
 			{ e["id"] = std::atoi(r.first.substr(2, p - 2).c_str()); e["type"] = r.first.substr(p + 1); crafts.append(e); }
 	}
@@ -5765,6 +5791,7 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 	else
 	{
 		cmdPayload["items"] = items; cmdPayload["soldiers"] = soldiers; cmdPayload["crafts"] = crafts;
+		if (!markedBy.empty()) cmdPayload["markedBy"] = markedBy;
 		cmdPayload["scientists"] = rows.count("sci") ? rows["sci"] : 0;
 		cmdPayload["engineers"] = rows.count("eng") ? rows["eng"] : 0;
 	}
@@ -5789,7 +5816,7 @@ void selSyncTouched(Game* game, const PendingCmd& pc)
 		const bool touched = pc.baseId < 0 || idx == pc.baseId || (toBase >= 0 && idx == toBase)
 			|| (!other.empty() && (other == std::to_string(pc.baseId) || (toBase >= 0 && other == std::to_string(toBase))));
 		for (const auto& r : kv.second.rows)
-			if (touched && selClamp(game, kv.first, r.first, r.second) != r.second) { changed.push_back({ kv.first, idx }); break; }
+			if (touched && selStands(game, kv.first, kv.second, r.first, r.second) != r.second) { changed.push_back({ kv.first, idx }); break; }
 	}
 	for (const auto& c : changed)
 	{
