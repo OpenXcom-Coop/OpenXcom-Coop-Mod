@@ -42628,6 +42628,11 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			Json::Value start = buildCampaignStartPacket(_game->getSavedGame());
 			CoopNet::answer(start);
 		}
+		else if (_game->getSavedGame() && !busy && CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(asks)))
+		{
+			// coop: the player left before its first base reached this world, so it places the base again, as in a new campaign
+			CoopNet::answer(buildCampaignStartPacket(_game->getSavedGame()));
+		}
 		else if (_game->getSavedGame() && !busy && (isSharedCampaign() || isSeparateCampaign()))
 		{
 

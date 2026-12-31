@@ -64,6 +64,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
+#include "CoopSide.h"
 #include <algorithm>
 #include <map>
 #include <cstdint>
@@ -1499,7 +1500,17 @@ void CoopState::think()
 			// drops after having been ready must get the escape hatch back, not
 			// a RESUME that would resume nobody.
 			const bool ready = waitSatisfied();
-			if (ready != _btnBack->getVisible())
+			const std::vector<int> loading = CoopPlayers::loading();
+			if (global_state == COOP_DLG_WAIT_PLAYERS && !loading.empty() && CoopPlayers::missing().empty()
+				&& std::all_of(loading.begin(), loading.end(), [this](int seat) {
+					return CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(seat)); }))
+			{
+				// everybody is back, and who has no first base yet places it: only the wait for that base goes on
+				CoopPlayersKeeper::setState(loading, CoopPlayerState::Playing);
+				connectionTCP::session.sessionLive();
+				_game->popState();
+			}
+			else if (ready != _btnBack->getVisible())
 			{
 				setWaitAction(ready);
 			}
