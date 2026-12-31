@@ -207,17 +207,18 @@ int seatForPlayerName(const std::string& playerName)
 	return -1;
 }
 
-void reconcileVehicleOwners(Craft* craft)
+void reconcileVehicleOwners(const Base* base, const std::vector<Vehicle*>& vehicles)
 {
-	if (!craft || !craft->getBase()) return;
-	const std::string baseOwner = craft->getBase()->getOwnerPlayerName();
-	for (Vehicle* vehicle : *craft->getVehicles())
+	if (!base) return;
+	const std::string baseOwner = base->getOwnerPlayerName();
+	for (Vehicle* vehicle : vehicles)
 	{
 		if (!vehicle) continue;
 		if (vehicle->getOwnerPlayerName().empty())
 		{
 			// Vehicles from saves predating named ownership belong to the base
-			// owner. This is stable across reconnects, unlike the old seat value.
+			// owner, and so do those a base defence takes out of the stores.
+			// This is stable across reconnects, unlike the old seat value.
 			const std::string legacyOwner = !baseOwner.empty()
 				? baseOwner : connectionTCP::seatName(vehicle->getCoop());
 			vehicle->setOwnerPlayerName(legacyOwner);
@@ -225,6 +226,11 @@ void reconcileVehicleOwners(Craft* craft)
 		const int seat = seatForPlayerName(vehicle->getOwnerPlayerName());
 		if (seat >= 0) vehicle->setCoop(seat);
 	}
+}
+
+void reconcileVehicleOwners(Craft* craft)
+{
+	if (craft) reconcileVehicleOwners(craft->getBase(), *craft->getVehicles());
 }
 }
 
@@ -237,8 +243,12 @@ void synchronizeVehicleOwners(Game* game)
 	}
 	for (Base* base : *save->getBases())
 		if (base)
+		{
 			for (Craft* craft : *base->getCrafts())
 				reconcileVehicleOwners(craft);
+			// a base under attack: also the tanks from its stores
+			reconcileVehicleOwners(base, *base->getVehicles());
+		}
 }
 
 void trimInitialCraftCrews(Game* game)
