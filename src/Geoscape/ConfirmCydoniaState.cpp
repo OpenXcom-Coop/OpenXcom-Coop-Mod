@@ -43,6 +43,8 @@
 
 namespace OpenXcom
 {
+// coop: closes the geoscape windows that hold an object (connectionTCP.cpp)
+bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed);
 
 ConfirmCydoniaState::ConfirmCydoniaState(Craft *craft) : _craft(craft)
 {
@@ -142,7 +144,16 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 	}
 
 	_game->popState();
-	_game->popState();
+	if (connectionTCP::getCoopStatic())
+	{
+		// coop: the destination picker closes, with any other geoscape window on this craft. A host that answers the
+		// second player's request has no picker: the screen under the question is its globe, which has to stay.
+		coopCloseMirrorHolders(_game, { _craft });
+	}
+	else
+	{
+		_game->popState();
+	}
 	startCoopMission();
 }
 
