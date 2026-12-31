@@ -24,7 +24,6 @@ start another test that hosts a UDP room beside this one.
 
 ONE run; exit 0 only all PASS, else 2."""
 
-import ctypes
 import json
 import os
 import socket
@@ -32,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
+from harness import EXE, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir, process_cpu_seconds
 from rendezvous_stub import RendezvousStub
 from room_service_stub import RoomServiceStub
 from test_udp_host_direct_join import direct_join
@@ -69,10 +68,7 @@ def log_has(gc, needle):
 
 def cpu_seconds(gc):
     """The processor time that the game has used so far."""
-    times = [ctypes.c_ulonglong() for _ in range(4)]
-    if not ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(gc.proc._handle)), *[ctypes.byref(t) for t in times]):
-        raise OSError("GetProcessTimes failed")
-    return (times[2].value + times[3].value) / 1e7
+    return process_cpu_seconds(gc.proc)
 
 
 def cpu_share(gc):
