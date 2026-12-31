@@ -14188,6 +14188,27 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 		resp["ok"] = true;
 		return true;
 	}
+	// names_window {names, code, value[, left][, loading]}: opens the co-op window @a code as it waits for these players.
+	// names_window {names, title, question}: opens the vote window with these voters.
+	// names_window {close}: the game's own names again, and the window is gone.
+	if (cmd == "names_window")
+	{
+		std::vector<std::string> names;
+		for (const auto& name : req["names"])
+			names.push_back(name.asString());
+		if (req.get("close", false).asBool())
+			_game->popState();
+		CoopState::harnessWaitedPlayers = req.isMember("code") ? names : std::vector<std::string>();
+		connectionTCP::session.clientInLobby = req.get("loading", false).asBool();
+		coopBattleAuthority().peerLeftByChoice = req.get("left", false).asBool();
+		if (req.isMember("code"))
+			_game->pushState(new CoopState(req["code"].asInt(), req.get("value", 0).asInt()));
+		else if (req.isMember("title"))
+			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
+				(int)names.size(), (int)names.size(), names, 60000));
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd != "top_texts")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();

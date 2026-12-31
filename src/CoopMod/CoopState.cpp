@@ -58,6 +58,7 @@
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
 #include "BattleAuthority.h"
+#include "CoopNames.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include <algorithm>
@@ -423,7 +424,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 
 		_txtTitle->setSmall();
-		_txtTitle->setText("Failed to send items to the other player.");
+		_txtTitle->setText("The items could not be sent.");
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
@@ -520,7 +521,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 		}
 		else
 		{
-			_txtTitle->setText("Waiting for all players\nto place their bases...");
+			_txtTitle->setText(tr("STR_COOP_WAITING_FOR_BASES_ANY"));
 		}
 
 		_btnBack->setVisible(false);
@@ -582,8 +583,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 	if (state == 77)
 	{
 
-		std::string result = "Waiting for " + _game->getCoopMod()->getCurrentClientName();
-		_txtTitle->setText(result);
+		_txtTitle->setText(CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR", "STR_COOP_WAITING_FOR_RECONNECT_ANY", waitedPlayers()));
+		fitTitle();
 
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
@@ -596,8 +597,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 
 	if (state == 88)
 	{
-		std::string result = "Waiting for " + _game->getCoopMod()->getCurrentClientName();
-		_txtTitle->setText(result);
+		_txtTitle->setText(CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR", "STR_COOP_WAITING_FOR_RECONNECT_ANY", waitedPlayers()));
+		fitTitle();
 
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
@@ -695,8 +696,8 @@ CoopState::CoopState(int state, int value) : _value(value)
 	// CLIENT WAITING
 	if (state == 3)
 	{
-		std::string result = "Waiting for " + _game->getCoopMod()->getCurrentClientName();
-		_txtTitle->setText(result);
+		_txtTitle->setText(CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR", "STR_COOP_WAITING_FOR_RECONNECT_ANY", waitedPlayers()));
+		fitTitle();
 
 		_btnBack->setText("Disconnect");
 		_btnBack->setVisible(true);
@@ -818,7 +819,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	{
 
 		_txtTitle->setSmall();
-		_txtTitle->setText("The server is full.\nMaximum allowed is 2 players.");
+		_txtTitle->setText("The game is full.");
 		_btnBack->setVisible(true);
 		_game->getCoopMod()->disconnectTCP();
 		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
@@ -853,6 +854,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 			_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 		}
 		_txtTitle->setText(why.empty() ? _game->getCoopMod()->getCurrentClientName() + " has left the server" : "Connection closed.\n\n" + why);
+		fitTitle();
 		_btnBack->setVisible(true);
 
 		// disconnect: the lobby keeps the sides
@@ -917,7 +919,7 @@ CoopState::CoopState(int state, int value) : _value(value)
 	if (state == 1000)
 	{
 		_txtTitle->setSmall();
-		_txtTitle->setText("Mod Compatibility Issue.\nEnsure both have the same mods installed.");
+		_txtTitle->setText("Mod Compatibility Issue.\nMake sure that all players have the same mods.");
 		_btnBack->setVisible(true);
 
 		// disconnect
@@ -1154,31 +1156,29 @@ void CoopState::layoutWaitRows(bool withAction)
  */
 std::string CoopState::waitingTitle() const
 {
+	const std::vector<std::string> names = waitedPlayers();
+	const Language* lang = _game->getLanguage();
 	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
 	{
-		// same wording as the client's hold dialog (COOP_DLG_CLIENT_HOLD) -
-		// one message, one look, two actors
-		return "Waiting for all players\nto place their bases...";
+		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_BASES", "STR_COOP_WAITING_FOR_BASES_ANY", names);
 	}
 	// coop: the repair's titles, above the lobby wording (the second player stays attached)
 	if (const int repair = coopResyncTitleState())
 	{
-		const std::string name = _game->getCoopMod()->getCurrentClientName();
 		if (repair == 1)
-			return name.empty() ? "Repairing the battle..." : "Repairing the battle with " + name + "...";
+			return CoopNames::sentence(lang, "STR_COOP_REPAIRING_WITH", "STR_COOP_REPAIRING", names);
 		return "The battle could not be repaired.\nSave and quit, or abandon it.";
 	}
 	if (connectionTCP::session.clientInLobby)
 	{
-		return "Waiting for players to load...";
+		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_LOAD", "STR_COOP_WAITING_FOR_LOAD_ANY", names);
 	}
-	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	const std::string reconnect = CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_RECONNECT", "STR_COOP_WAITING_FOR_RECONNECT_ANY", names);
 	const HostRoomTrouble noRoom = hostRoomTrouble();
 	if (!noRoom.textId.empty())
 	{
 		const std::string why = tr(noRoom.textId).arg(noRoom.detail);
-		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(why)) + "\n"
-			+ (peer.empty() ? "Waiting for players to reconnect..." : "Waiting for " + peer + " to reconnect...");
+		return std::string(tr("STR_COOP_NOBODY_CAN_JOIN").arg(why)) + "\n" + reconnect;
 	}
 	// A deliberate leave (battle_leave{reasonKey})
 	// names itself instead of reading as a silent connection loss. Keeps
@@ -1187,13 +1187,39 @@ std::string CoopState::waitingTitle() const
 	// that substring, never an exact match.
 	if (coopBattleAuthority().peerLeftByChoice)
 	{
-		return peer.empty()
-			? "The other player has left the battle.\nWaiting for them to reconnect..."
-			: peer + " has left the battle.\nWaiting for them to reconnect...";
+		if (names.empty())
+			return tr("STR_COOP_WAITING_FOR_LEFT_ANY");
+		return tr("STR_COOP_WAITING_FOR_LEFT", (unsigned)names.size()).arg(CoopNames::list(lang, names));
 	}
 	const std::string why = coopConnectionEnd();
-	return (why.empty() ? "" : why + "\n") + (peer.empty() ? "Waiting for players to reconnect..."
-						: "Waiting for " + peer + " to reconnect...");
+	return (why.empty() ? "" : why + "\n") + reconnect;
+}
+
+/**
+ * A title that is wider than its one line gets the small font and as many lines as it needs, around the same middle.
+ */
+void CoopState::fitTitle()
+{
+	if (_txtTitle->getTextWidth() <= _txtTitle->getWidth())
+		return;
+	const int middle = _txtTitle->getY() + _txtTitle->getHeight() / 2;
+	_txtTitle->setSmall();
+	_txtTitle->setWordWrap(true);
+	_txtTitle->setHeight(_txtTitle->getTextHeight());
+	_txtTitle->setY(middle - _txtTitle->getHeight() / 2);
+}
+
+std::vector<std::string> CoopState::harnessWaitedPlayers;
+
+/**
+ * The names of the players this window waits for.
+ */
+std::vector<std::string> CoopState::waitedPlayers() const
+{
+	if (!harnessWaitedPlayers.empty())
+		return harnessWaitedPlayers;
+	const std::string peer = _game->getCoopMod()->getCurrentClientName();
+	return peer.empty() ? std::vector<std::string>() : std::vector<std::string>{ peer };
 }
 
 /**

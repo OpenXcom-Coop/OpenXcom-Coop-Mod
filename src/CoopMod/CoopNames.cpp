@@ -18,7 +18,10 @@
  */
 #include "CoopNames.h"
 #include "connectionTCP.h"
+#include "../Battlescape/BattlescapeState.h"
+#include "../Engine/Game.h"
 #include "../Engine/Language.h"
+#include "../Savegame/SavedBattleGame.h"
 
 namespace OpenXcom
 {
@@ -51,6 +54,21 @@ std::string joinPair(const std::string &pattern, const std::string &first, const
 		}
 	}
 	return text;
+}
+
+/**
+ * The other player's name in a battle of two players that keeps no list of its players (a custom battle): the live
+ * connection knows it. Empty for every other seat.
+ */
+std::string peerName(int seat)
+{
+	SavedBattleGame *battle = connectionTCP::getStaticBattle();
+	BattlescapeState *screen = battle ? battle->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(screen) || connectionTCP::seatCount() != 2 || seat != connectionTCP::partnerSeat())
+	{
+		return "";
+	}
+	return screen->getGame()->getCoopMod()->getCurrentClientName();
 }
 
 }
@@ -87,10 +105,25 @@ std::string CoopNames::ofSeats(const Language *lang, const std::vector<int> &sea
 	std::vector<std::string> names;
 	for (int seat : seats)
 	{
-		const std::string name = connectionTCP::seatName(seat);
+		std::string name = connectionTCP::seatName(seat);
+		if (name.empty())
+			name = peerName(seat);
 		names.push_back(name.empty() ? std::string(lang->getString("STR_COOP_PLAYER_NUMBER").arg(seat + 1)) : name);
 	}
 	return list(lang, names);
+}
+
+/**
+ * A sentence about players, such as "Waiting for Anna and Ben to reconnect...".
+ * @param lang The game's language.
+ * @param id The text with {0} for the list.
+ * @param idNoNames The text for the case that no name is known, "Waiting for players to reconnect...".
+ * @param names The names in the order in which they are listed.
+ * @return The sentence.
+ */
+std::string CoopNames::sentence(const Language *lang, const std::string &id, const std::string &idNoNames, const std::vector<std::string> &names)
+{
+	return names.empty() ? std::string(lang->getString(idNoNames)) : std::string(lang->getString(id).arg(list(lang, names)));
 }
 
 }
