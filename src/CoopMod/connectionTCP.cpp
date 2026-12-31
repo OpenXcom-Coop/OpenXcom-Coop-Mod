@@ -44442,7 +44442,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// battle  check
 		bool inBattle = false;
 
-		if (_game->getSavedGame()->coopHasRealBattle()) // coop: a practice battle is no battle (an equipment screen's has no BattlescapeState)
+		if (_game->getSavedGame() && _game->getSavedGame()->coopHasRealBattle()) // coop: a practice battle is no battle (an equipment screen's has no BattlescapeState)
 		{
 			inBattle = true; // coop: a real battle counts with or without its BattlescapeState (none yet in its briefing): no battle-screen read
 		}
@@ -44545,7 +44545,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// IF BOTH ARE IN BATTLE AT THE SAME TIME, CREATE A SEPARATE SESSION
 		bool clientInBattle = false;
 
-		if (_game->getSavedGame()->coopHasRealBattle()) // coop: a practice battle is no battle (an equipment screen's has no BattlescapeState)
+		if (_game->getSavedGame() && _game->getSavedGame()->coopHasRealBattle()) // coop: a practice battle is no battle (an equipment screen's has no BattlescapeState)
 		{
 			clientInBattle = true; // coop: ditto
 		}
