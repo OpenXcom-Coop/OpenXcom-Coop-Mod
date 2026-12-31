@@ -1,5 +1,6 @@
 """test_report_bundle_info.py: every desync and crash report bundle carries the same header (schema, report, generated,
-build, active mods with id + version, the player's option values, the session: role, mode, screen, mission, turn)
+build, active mods with id + version, the player's option values, the session: role, seat, players, who is connected, the
+game's number, mode, screen, mission, turn)
 however large openxcom.log has grown (issue #251: a desync bundle whose log member was the last 256 KiB held no startup
 lines, so the reporter's mods and options were unknown), keeps its report-specific fields in one object ("desync" or
 "crash"), and leaves no home-folder path, account name or non-loopback IP address in any text member or in the
@@ -23,7 +24,8 @@ Rows:
      decoded query names that machine's zip file name and holds neither home path form nor the account name.
      desync-log_tail GUARD: each zip's openxcom.log is the 262144-byte tail (within TAIL_SLACK bytes: the scrub
      shortens paths and addresses) and holds no "Active mods:" or "OpenXcom Version:" line (the issue's condition).
-     desync-session FIX: each machine's session: role = that machine ("host" / "client"), mode MODE, mission = the
+     desync-session FIX: each machine's session: role = that machine ("host" / "client"), seat 0 / 1, players 2,
+     connected [0, 1], game = the host's session number (session_seats) in 8 hex digits, mode MODE, mission = the
      host's battle_state missionType (not empty), turn = the host's battle_state turn, screen not empty.
   crash   the desync row's host crashes in its battle: its top state, missionType and turn are read, CRASHED_LINE is
      appended to its log, test_crash_reporter's crash-pending.json marker is planted in its folder (the dump plus the
@@ -109,7 +111,7 @@ PROBE = ("[00-00-0000_00-00-00.000]\t[INFO]\t[bundle-info-probe] win C:\\Users\\
                                 " ".join("%s|%s|" % (k, raw) for k, raw, _ in HOMES)))
 PROBE_KEEPS = ("<home>", "OneDrive - <org>", "<ip>:5000", "<lan-ip>", "127.0.0.1:65000", "v1.2.3.4")
 COMMON = {"schema", "report", "generated", "build", "mods", "options", "session"}
-SESSION_FIELDS = {"role", "mode", "screen", "mission", "turn"}
+SESSION_FIELDS = {"role", "seat", "players", "connected", "game", "mode", "screen", "mission", "turn"}
 DESYNC_FIELDS = {"bucket", "expect", "got", "seq", "kind", "role"}
 CRASH_FIELDS = {"source", "timestamp", "exception", "crash_version", "dump", "log", "contextFrom"}
 
@@ -234,7 +236,8 @@ def scrub_checks(z, paths):
     for name, _, want in HOMES:
         chk["probe %s reads %s" % (name, want)] = bool(probe) and "%s|%s|" % (name, want) in probe[0]
     for label, v in paths.items():
-        chk[label + " starts <home>"] = isinstance(v, str) and v.startswith("<home>")
+        chk["%s starts %s" % (label, harness.REPORT_TEMP_ROOT)] = \
+            isinstance(v, str) and v.startswith(harness.REPORT_TEMP_ROOT)
     ev = {"failed": [k for k, v in chk.items() if not v], "leaks": leaks, "probe": probe[:1],
           "paths": paths, "members": z.get("members"), "error": z.get("error")}
     return all(chk.values()), ev
@@ -376,12 +379,16 @@ def row_desync(results, walls, infos, x):
              all(abs(t["log bytes"] - TAIL_BYTES) <= TAIL_SLACK and not t["Active mods line"] and not t["version line"]
                  for t in tails.values()), tails)
         hb = session.battle_state(x.host)
-        ses = {n: session_checks(infos[n].get("session"), {"role": n, "mode": MODE, "mission": hb.get("missionType"),
-                                                             "turn": hb.get("turn"), "screen": None})
-               for n in ("client", "host")}
-        cell(results, "desync-session", "FIX", "each machine's session names its role, mode %r, the battle's mission "
-             "and turn, and a screen" % MODE, bool(hb.get("missionType")) and all(ok for ok, _ in ses.values()),
-             {**{n: ev for n, (_, ev) in ses.items()}, "host missionType": hb.get("missionType"), "host turn": hb.get("turn")})
+        game = x.host.ok({"cmd": "session_seats"})["sessionNumber"]
+        ses = {n: session_checks(infos[n].get("session"), {"role": n, "seat": seat, "players": 2, "connected": [0, 1],
+                                                             "game": "%08x" % game if game else None, "mode": MODE,
+                                                             "mission": hb.get("missionType"), "turn": hb.get("turn"),
+                                                             "screen": None})
+               for n, seat in (("client", 1), ("host", 0))}
+        cell(results, "desync-session", "FIX", "each machine's session names its role, its seat, how many players "
+             "there are and who is connected, the game's number (the same on both), mode %r, the battle's mission "
+             "and turn, and a screen" % MODE, bool(game) and bool(hb.get("missionType")) and all(ok for ok, _ in ses.values()),
+             {**{n: ev for n, (_, ev) in ses.items()}, "host missionType": hb.get("missionType"), "host turn": hb.get("turn"), "game": game})
     except Exception as e:  # a WAIT or construction miss: every cell not judged FAILs
         print("CAPTURE desync: %s" % js({"error": short(e, 800), "host": tdn.listing(x.host) if x.host else None,
                                          "client": tdn.listing(x.client) if x.client else None}), flush=True)
@@ -401,7 +408,7 @@ def row_crash(results, walls, infos, x):
         d = x.host.user_dir
         ver = startup_version(d)
         hb = session.battle_state(x.host)
-        want = {"role": "host", "mode": MODE, "screen": tcr.lw(x.host)[0], "mission": hb.get("missionType"),
+        want = {"role": "host", "seat": 0, "players": 2, "connected": [0, 1], "mode": MODE, "screen": tcr.lw(x.host)[0], "mission": hb.get("missionType"),
                 "turn": hb.get("turn")}
         append_log(d, CRASHED_LINE.encode("utf-8"))
         tcr.plant_marker(d, tcr.MARKER_TS, tcr.MARKER_EXC)

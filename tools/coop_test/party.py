@@ -58,12 +58,17 @@ def _suspend(proc, stop):
         raise OSError("the process could not be %s" % ("stopped" if stop else "continued"))
 
 
+def players_of(wanted):
+    """How many games a party of `wanted` players starts: OXC_PARTY_PLAYERS wins."""
+    return int(os.environ.get("OXC_PARTY_PLAYERS") or wanted)
+
+
 class Party:
     """See the module text. tag: prefix of the user folders. options: options.cfg values for every game, seat_options:
     {seat: values} on top. relay: seats whose line can be slowed or cut. start=False: boot() starts the games later."""
 
     def __init__(self, tag, players=3, transport="udp", mods=(), options=None, seat_options=None, relay=(), start=True):
-        players = int(os.environ.get("OXC_PARTY_PLAYERS") or players)
+        players = players_of(players)
         if not 2 <= players <= 4:
             raise ValueError("a party has 2 to 4 players, not %d" % players)
         declared = getattr(sys.modules["__main__"], "GAMES", 2)
@@ -73,6 +78,7 @@ class Party:
         self.tag, self.players, self.transport, self.mods = tag, players, transport, tuple(mods)
         self.names, self.bases = NAMES[:players], BASES[:players]
         self.kind = None                # "shared", "separate" or "battle"
+        self.teams = {}                 # {seat: "Alien"}: who does not play for X-COM
         self.key = None
         self.soldiers = {}              # {seat: [soldier ids]} of start_battle
         self._options = [dict(options or {}, **(seat_options or {}).get(n, {})) for n in range(players)]
@@ -204,8 +210,9 @@ class Party:
                           "player": self.names[0]})
         self.host.wait_for("the host's lobby", lambda: session.has_state(self.host, "LobbyMenu"))
 
-    def lobby(self, kind, difficulty=0):
-        """Everybody in the lobby of a new "shared" or "separate" campaign or of a custom "battle", join windows closed."""
+    def lobby(self, kind, difficulty=0, teams=None):
+        """Everybody in the lobby of a new "shared" or "separate" campaign or of a custom "battle", join windows closed.
+        teams: {seat: "Alien"}."""
         self.kind = kind
         h = self.host
         if kind == "battle":
@@ -223,10 +230,11 @@ class Party:
         self._host_lobby(kind != "battle")
         for n in range(1, self.players):
             self.join(n)
+        self.set_teams(teams or {})
 
-    def join_start(self, n):
-        """Send the join of a player and return at once."""
-        req = {"ip": "127.0.0.1", "port": self.key, "player": self.names[n], "campaign": self.kind != "battle"}
+    def join_start(self, n, name=None):
+        """Send the join of a player and return at once. name: another name than the player's own."""
+        req = {"ip": "127.0.0.1", "port": self.key, "player": name or self.names[n], "campaign": self.kind != "battle"}
         if self.transport == "udp":
             req.update(cmd="join_udp", localport="0", password=self._password())
         else:
@@ -241,7 +249,7 @@ class Party:
     def _close_join_windows(self):
         for gc in self.all:
             if session.has_state(gc, "Profile"):
-                gc.cmd({"cmd": "profile_ok"})
+                gc.cmd({"cmd": "profile_ok", "top": True})
 
     def wait_joined(self, n, timeout=BRING_UP_S):
         gc = self.seat(n)
@@ -272,18 +280,26 @@ class Party:
 
     # ---- a campaign -------------------------------------------------------------------------------------------------
 
-    def start_campaign(self, kind, difficulty=0):
-        """A new campaign: lobby, READY, START, first bases, BEGIN. Everybody ends on the globe with no window open."""
-        self.lobby(kind, difficulty)
+    def start_campaign(self, kind, difficulty=0, teams=None):
+        """A new campaign: lobby, READY, START, first bases, BEGIN. Everybody ends on the globe with no window open.
+        teams: {seat: "Alien"} for a PvP campaign."""
+        self.lobby(kind, difficulty, teams)
         self.ready()
         self.press_start()
         self.place_bases(kind)
         self.begin()
 
     def press_start(self):
-        """The host's START button and its question."""
-        self.host.wait_for("START is possible", lambda: self.host.cmd({"cmd": "lobby_state"}).get("startEligible") or None)
-        session.start_campaign_via_button(self.host)
+        """The host's START button. A campaign: its question too, ends before the first base. A custom battle: ends on the
+        battle settings."""
+        h = self.host
+        h.wait_for("START is possible", lambda: (lambda ls: ls.get("startEligible") and ls.get("buttonVisible"))(
+            h.cmd({"cmd": "lobby_state"})) or None)
+        if self.kind == "battle":
+            h.ok({"cmd": "lobby_action"})
+            h.wait_for("the battle settings", lambda: (session.top_state(h) == "NewBattleState") or None)
+        else:
+            session.start_campaign_via_button(h)
 
     def _place(self, n):
         gc = self.seat(n)
@@ -297,12 +313,10 @@ class Party:
         raise AssertionError("seat %d could not place its first base: %s" % (n, tried))
 
     def place_bases(self, kind=None):
-        """The first base of the host, in a Separate campaign of everybody."""
-        self._place(0)
-        if (kind or self.kind) == "separate":
-            for n in range(1, self.players):
-                if self.has_seat(n):
-                    self._place(n)
+        """The first base of the host, in a Separate campaign of everybody. An alien player has no base."""
+        for n in range(self.players if (kind or self.kind) == "separate" else 1):
+            if self.has_seat(n) and self.teams.get(n) != "Alien":
+                self._place(n)
 
     def begin(self, codes=(WAIT_START, WAIT_RESUME)):
         """The host's BEGIN or RESUME when everybody has the world. Ends with everybody on the globe."""
@@ -312,13 +326,22 @@ class Party:
     def resume(self, save_file):
         """Load a co-op save that is in the host's folder, all players join its lobby, RESUME. Every game is at its main
         menu before. Ends on the globe or, for a save with a battle in it, on the battlescape."""
+        self.open_save(save_file)
+        for n in range(1, self.players):
+            self.join(n)
+        self.ready()
+        self.press_resume()
+
+    def open_save(self, save_file):
+        """The host opens the lobby of a co-op save that is in its folder. Nobody has joined yet."""
         h = self.host
         h.ok({"cmd": "load_save_menu", "file": save_file})
         h.wait_for("the host window", lambda: session.has_state(h, "HostMenu"))
         self._host_lobby(True)
-        for n in range(1, self.players):
-            self.join(n)
-        self.ready()
+
+    def press_resume(self):
+        """The host's RESUME button in the lobby of a save. Ends when everybody is on the globe or the battlescape."""
+        h = self.host
         h.wait_for("RESUME is possible", lambda: h.cmd({"cmd": "lobby_state"}).get("startEligible") or None)
         h.ok({"cmd": "lobby_action"})
         self._come_in(self.clients)
@@ -329,7 +352,7 @@ class Party:
             for gc in self.all:
                 info = gc.cmd({"cmd": "coop_dialog_info"}) if session.has_state(gc, "CoopState") else {}
                 if session.has_state(gc, "Profile"):
-                    gc.cmd({"cmd": "profile_ok"})
+                    gc.cmd({"cmd": "profile_ok", "top": True})
                 elif info.get("code") in (WAIT_START, WAIT_RESUME) and info.get("backVisible") is True:
                     gc.cmd({"cmd": "coop_dialog_back"})
             return all(session.top_state(gc) in ("GeoscapeState", "BattlescapeState") for gc in [self.host] + list(waiting)) or None
@@ -344,21 +367,17 @@ class Party:
         """A custom battle, everybody on the battlescape at turn 1.
         seats: {seat: number of soldiers} or {seat: [places in the crew list]}, default two for every client, the rest is
         the host's. teams: {seat: "Alien"}. seed: the random numbers of the map. before_ok(party) runs just before OK."""
-        self.lobby("battle")
-        self.set_teams(teams or {})
+        self.lobby("battle", teams=teams)
         self.ready()
+        self.press_start()
         h = self.host
-        h.wait_for("START is possible", lambda: (lambda ls: ls.get("buttonVisible") and ls.get("startEligible"))(
-            h.cmd({"cmd": "lobby_state"})) or None)
-        h.ok({"cmd": "lobby_action"})
-        h.wait_for("the battle settings", lambda: (session.top_state(h) == "NewBattleState") or None)
         if mission:
             r = h.cmd({"cmd": "newbattle_mission", "type": mission})
             assert r.get("ok"), "no mission %r, there are %s" % (mission, r.get("missionTypes"))
         crew = 0
         self.soldiers = {}
         if seats is None:
-            seats = {n: 2 for n in range(1, self.players) if (teams or {}).get(n) != "Alien"}
+            seats = {n: 2 for n in range(1, self.players) if self.teams.get(n) != "Alien"}
         for n, want in sorted(seats.items()):
             places = range(crew, crew + want) if isinstance(want, int) else want
             crew += len(places)
@@ -372,6 +391,7 @@ class Party:
 
     def set_teams(self, teams):
         """{seat: "XCOM" or "Alien"}: the host clicks these rows of the lobby. Returns when every lobby shows it."""
+        self.teams.update(teams)
         for n, team in teams.items():
             self.host.ok({"cmd": "lobby_set_team", "row": n, "team": team})
         if teams:
@@ -382,6 +402,49 @@ class Party:
         """Every game from the briefing through the equip screen to the battlescape, turn 1."""
         session.briefings_to_battlescape(self.host, self.clients)
         self.wait_battle_idle()
+
+    def land(self, crew, seed=None):
+        """Shared campaign: soldiers of the first base get their owners, {seat: how many}, dealt to the seats in turn, and
+        board the Skyranger, the others stay at home. It lands at a terror site next to the base. Everybody ends on the
+        battlescape, turn 1.
+        seed: the random numbers of the map. Returns {seat: [soldier numbers]}."""
+        h = self.host
+
+        def roster(gc):
+            return [s for b in gc.ok({"cmd": "get_soldiers"})["bases"] for s in b["soldiers"]]
+        base = h.ok({"cmd": "geo_state"})["bases"][0]
+        craft = next(c for c in base["crafts"] if c["type"] == "STR_SKYRANGER")["id"]
+        everybody = sorted(s["id"] for s in roster(h))
+        assert sum(crew.values()) <= len(everybody), "%s of %d soldiers" % (crew, len(everybody))
+        out, rest = {seat: [] for seat in crew}, list(everybody)
+        for place in range(max(crew.values())):
+            for seat in sorted(crew):
+                if place < crew[seat]:
+                    out[seat].append(rest.pop(0))
+                    self.each({"cmd": "set_soldier_owner", "soldier_id": out[seat][-1], "owner": seat})
+        aboard = sorted(n for numbers in out.values() for n in numbers)
+        for on, numbers in ((False, everybody), (True, aboard)):
+            for number in numbers:
+                h.ok({"cmd": "craft_assign", "craft_id": craft, "soldier_id": number, "on": on})
+        self.wait_all("the crew is aboard", lambda gc: sorted(s["id"] for s in roster(gc) if s["craftId"] == craft) == aboard)
+        site = h.ok({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
+                     "race": "STR_SECTOID", "hours": 240, "lon": base["lon"] + 0.35, "lat": base["lat"] + 0.10})["site_id"]
+        self.wait_all("the site is on every globe", lambda gc: any(
+            m["id"] == site for m in gc.ok({"cmd": "geo_state"})["missionSites"]))
+        h.ok({"cmd": "craft_force", "craft_id": craft, "status": "STR_OUT", "dest": "site:%d" % site, "fuel": 999999,
+              "lowFuel": False, "lon": base["lon"] + 0.34, "lat": base["lat"] + 0.10})
+
+        def arrived():
+            if session.has_state(h, "ConfirmLandingState"):
+                return True
+            h.cmd({"cmd": "geo_set_speed", "idx": 2})
+        h.wait_for("the question whether to land", arrived, timeout=90, interval=0.3)
+        if seed is not None:
+            h.ok({"cmd": "set_seed", "seed": seed})
+        h.ok({"cmd": "confirm_landing"})
+        self.wait_all("everybody is in the battle", lambda gc: gc.cmd({"cmd": "battle_state"}).get("inBattle"), timeout=180)
+        self.enter_battle()
+        return out
 
     def leave_battle(self):
         """End the battle by the abort vote with everybody's YES, and go back to the globe (campaign)."""
@@ -439,11 +502,14 @@ class Party:
             else:
                 shared_fixture.assert_world_equal(self.host, c, label, timeout)
 
-    def assert_battles_equal(self, tag=""):
-        """The battle of the host against the battle of every client, by the hash of every part of it."""
+    def assert_battles_equal(self, tag="", full=True):
+        """The battle of the host against the battle of every client, by the hash of every part of it. full=False: without
+        the hash of the whole saved battle, for a moment in which a machine may still hold something of its own open."""
+        if not self.clients:
+            return                      # with two players and one of them gone there is nothing to compare
         self.wait_battle_idle()
         for c in self.clients:
-            session.assert_hash_clean(self.host, c, full=True, what="%s, host and seat %d" % (tag or self.tag, self.seat_of(c)))
+            session.assert_hash_clean(self.host, c, full=full, what="%s, host and seat %d" % (tag or self.tag, self.seat_of(c)))
         print("PASS battles equal [%s]: %d machines" % (tag or self.tag, len(self.all)), flush=True)
 
     def desyncs(self):

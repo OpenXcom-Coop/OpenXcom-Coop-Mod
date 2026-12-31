@@ -156,6 +156,7 @@ set(coopmod_src
   CoopMod/SeparateEcon.cpp
   CoopMod/CoopSide.cpp
   CoopMod/CraftSeats.cpp
+  CoopMod/CoopClockRule.cpp
   CoopMod/CoopPlayers.cpp
   CoopMod/CoopNet.cpp
   CoopMod/CoopMessages.cpp
@@ -170,6 +171,7 @@ set(coopmod_src
   CoopMod/CoopSharedStart.cpp
   CoopMod/CoopSiteWatchState.cpp
   CoopMod/CoopPlayerColours.cpp
+  CoopMod/CoopBattleSale.cpp
   CoopMod/CoopNames.cpp
   CoopMod/CoopPlayerText.cpp
   CoopMod/CoopTextArea.cpp

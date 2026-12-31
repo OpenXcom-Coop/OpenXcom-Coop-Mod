@@ -74,6 +74,28 @@ whole machine, `run_parallel.py` and `tools/ci/run_local_suite.ps1` run these
 tests last, on half as many lanes. While `tools/ci/many_games.json` says
 `"enabled": false` they are left out, except when they are named.
 
+`party.py` starts a host with one, two or three clients and drives them
+together: `Party(tag, players)`, then `start_campaign("shared")`,
+`start_campaign("separate")` or `start_battle(turn_mode)`. A seat is a player's
+number, 0 is the host. `seat(n)` is one game, `wait_all` waits for every game,
+`assert_worlds_equal` and `assert_battles_equal` compare all of them, and
+`slow`, `cut`, `freeze`, `drop`, `leave` and `rejoin` do something to one player.
+The test command `session_seats` tells who plays, as one game knows it. Fault
+commands take a `"seat"` on the host. `OXC_PARTY_PLAYERS=2` runs a party file
+with fewer games than it names.
+
+## Silent players
+
+`run_parallel.py --silent 1` runs the existing files with two more players who
+join and do nothing (`silent.py`): players 3 and 4, or players 2 and 3 with
+`--silent 2`, where the test's client is player 4. At the end of a test the
+worlds of all four must be equal. The test files stay as they are: with
+`--silent 2` the harness exchanges the numbers of players 2 and 4 in every
+command and answer, so a test always finds its client at seat 1. Only what a
+test reads from a save, a log or a report has the real number, that is
+`harness.CLIENT_SEAT`. A file that cannot run this way says why in a line
+`SILENT_SKIP = "reason"`. The runner prints these files and their reasons.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
@@ -82,6 +104,8 @@ tests last, on half as many lanes. While `tools/ci/many_games.json` says
 - `test_bug_fixes.py` - owner resolution, notice display, dialog flicker, etc.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
+- `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
+- `test_silent_player.py` - a player who does nothing holds nobody up: three days of a Separate campaign, a battle with traditional and with parallel turns, an abort vote.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
 - `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.

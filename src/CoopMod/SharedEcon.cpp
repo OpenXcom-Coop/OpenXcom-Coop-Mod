@@ -19,9 +19,11 @@
  */
 
 #include "SharedEcon.h"
+#include "CoopNames.h"
 #include "SeparateEcon.h"
 #include "CoopSharedStart.h"
 #include "CoopSide.h"
+#include "CoopPlayerText.h"
 #include "GiftNoticeState.h"
 #include "../Mod/RuleVideo.h"
 #include "../Menu/CutsceneState.h"
@@ -34,6 +36,7 @@
 #include <cxxabi.h>
 #endif
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -178,10 +181,12 @@
 
 #include "connectionTCP.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
+#include "CoopBattleSale.h"
 
 namespace OpenXcom
 {
@@ -398,18 +403,21 @@ std::map<std::string, int> g_resultByKey; // screen key -> 1 ok / -1 failed, unt
 // ---- the shared selection store, by screen key ----------------------
 // The host's entry is the truth; a replica's is a mirror written only by the sel_* broadcasts and the confirm appliers
 // (selConsume). Main thread only. Row keys: i:<itemType>, s:<soldierId>, c:<craftId>:<craftType>, sci, eng.
+// A row has one amount for everybody, and one record per seat of who changed it: edits[row][seat] = that seat's latest
+// edit number. The records start again when a row leaves 0. editors is the last seat that touched the row (it owns the
+// hires); a list's pre-filled rows have an editor and no record.
 struct SharedSel
 {
-	std::map<std::string, int> rows, editors, eseqs;
+	std::map<std::string, int> rows, editors;
+	std::map<std::string, std::map<int, int>> edits;
 	uint32_t rev = 0;
 	std::set<int> viewers;
-	bool consumed = false;
-	uint32_t consumedRev = 0;
-	uint64_t consumedHash = 0;
+	std::deque<std::pair<uint32_t, uint64_t>> consumed; // host: the latest applied confirms, each {the list's rev, the rows' hash}
 };
+const size_t SEL_CONSUMED_KEPT = 8;
 std::map<std::string, SharedSel> g_sel;
 // This machine's bookkeeping beside the store (never on the wire), per key: per row the highest eseq of its own edits
-// seen in the list (a consume clears the list's eseqs, not this) and how many of its sel_open were answered.
+// seen in the list (a consume clears the list's edits, not this) and how many of its sel_open were answered.
 struct SelLocal { std::map<std::string, int> ownSeen; int openEchoes = 0; };
 std::map<std::string, SelLocal> g_selLocal;
 std::map<std::string, std::pair<bool, int>> g_selCarry; // carried-over key -> the old binder's {acked, open echo wanted}
@@ -1301,7 +1309,21 @@ void containmentApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // Transfer objects arrive later via the host's transfer_arrived broadcast, so host
 // and replica must build them in identical order (they run the same applier).
 
-bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int /*seat*/,
+// The seats, other than @a seat, whose soldiers are aboard this craft of this base.
+std::vector<int> othersAboard(const Base* base, const Craft* craft, int seat)
+{
+	std::set<int> seats;
+	for (auto* s : *const_cast<Base*>(base)->getSoldiers())
+		if (s->getCraft() == craft && s->getOwnerPlayerId() != seat && s->getOwnerPlayerId() >= 0
+			&& s->getOwnerPlayerId() < connectionTCP::seatCount())
+			seats.insert(s->getOwnerPlayerId());
+	return std::vector<int>(seats.begin(), seats.end());
+}
+
+// The refusal's reason: this word and the seats. failSentence makes the names of them.
+const char* const OTHERS_ABOARD = "others aboard";
+
+bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, int seat,
                       int64_t& cost, std::string& failReason)
 {
 	if (!fromBase) { failReason = "source base not found"; return false; }
@@ -1382,6 +1404,17 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		{
 			Craft* c = findCraft(fromBase, jc.get("id", -1).asInt(), jc.get("type", "").asString());
 			if (!c) { failReason = "craft not transferable"; return false; }
+			// The crew goes with the craft, and nobody moves another player's soldier. On a shared list the player
+			// who marked the craft counts, not the one who confirms.
+			const Json::Value marked = payload.get("markedBy", Json::Value(Json::objectValue));
+			const std::string row = "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType();
+			const std::vector<int> others = othersAboard(fromBase, c, marked.isObject() ? marked.get(row, seat).asInt() : seat);
+			if (!others.empty())
+			{
+				failReason = std::string(OTHERS_ABOARD) + ":";
+				for (int other : others) failReason += " " + std::to_string(other);
+				return false;
+			}
 			// A craft in the air only changes its home base and pays no distance price, as on the Transfer screen
 			// (TransferItemsState). It must have the fuel to reach that base.
 			if (c->getStatus() != "STR_OUT")
@@ -2451,7 +2484,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 // campaign base is made at campaign start, host-side pre-stream). baseId is -1 (no existing base);
 // the applier appends the new base at the SAME index on host and every replica so
 // the index stays in lock-step. Host debits the region base cost once.
-bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int /*seat*/,
+bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int seat,
                      int64_t& cost, std::string& failReason)
 {
 	SavedGame* save = game->getSavedGame();
@@ -2459,7 +2492,8 @@ bool baseNewValidate(Game* game, const Json::Value& payload, Base* /*base*/, int
 	if (!save || !mod) { failReason = "no world"; return false; }
 	// The eight-base limit is campaign-wide in both co-op campaign types.  It
 	// must not scale with the number of seats.
-	if (save->getBases()->size() >= 8) { failReason = "STR_MAXIMUM_NUMBER_OF_BASES_REACHED"; return false; }
+	failReason = newBaseRefusal(save, payload.get("ownerPlayerName", connectionTCP::seatName(seat)).asString());
+	if (!failReason.empty()) return false;
 	double lon = payload.get("lon", 0.0).asDouble();
 	double lat = payload.get("lat", 0.0).asDouble();
 	int regionCost = -1;
@@ -4233,36 +4267,37 @@ void dfCmdApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
 }
 
 // ---- The landing broker ---------------------------------------------
-// land_prompt payload: { craftId, craftType, initiatorSeat, shade }. Host-origin
-// (simAccept; applier replica-only + seat-gated), exactly like dogfight_start:
-// only the seat that ORDERED the craft is asked whether to land. Battle authority
-// is untouched - if the seat says yes, the HOST still generates the battle.
+// land_prompt payload: { craftId, craftType, initiatorSeat, shade, number, answered }.
+// Host-origin (simAccept; applier replica-only). SHARED asks every player, SEPARATE the
+// craft's owner. The host sends it again while an answer is missing, so it may name a
+// question this player has answered (number, answered) or still has open.
+// Battle authority is untouched - if the answers say yes, the HOST still generates the battle.
 void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (connectionTCP::getHost()) return; // the host pops its own copy directly
-	// Playtest: EVERY player is alerted that a craft reached its target, not only the
-	// seat that commanded it. The host broadcasts land_prompt to all seats; each pops
-	// the broker dialog and any player may answer (first answer wins, host-arbitrated;
-	// a land_close closes the losers).
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 		&& !SeparateEcon::ownsCraft(game, craft))
 		return;
 	GeoscapeState* gs = findGeoState(game);
 	// The dialog renders the destination's name, so a replica that has not yet
-	// replicated the target (or is not on the geoscape) simply does not participate.
-	// It must NOT auto-decline any more: that would cancel the landing for everyone
-	// now that all seats are prompted. The host always has the target and its own
-	// dialog, so the decision is never stranded.
+	// replicated the target (or is not on the geoscape) cannot ask now. The host
+	// sends the question again.
 	if (!craft || !craft->getDestination() || !gs)
 	{
 		return;
 	}
-	// Separate re-sends an unanswered prompt; keep the dialog that is already open.
-	for (State* state : game->getStates())
-		if (ConfirmLandingState* open = dynamic_cast<ConfirmLandingState*>(state))
-			if (open->getCraft() == craft)
-				return;
+	const int number = payload.get("number", 0).asInt();
+	bool answered = gs->hasAnsweredLanding(number); // the answer is on its way
+	for (const Json::Value& seat : payload["answered"])
+		answered = answered || seat.asInt() == connectionTCP::localSeat();
+	if (answered)
+		return;
+	if (ConfirmLandingState* open = gs->landingWindow(craft))
+	{
+		open->setQuestion(number);
+		return;
+	}
 	// coop: the X-COM player already answered and waits in the "Waiting for" box for the host's battle
 	for (State* st : game->getStates())
 		if (CoopState* hold = dynamic_cast<CoopState*>(st))
@@ -4272,15 +4307,16 @@ void landPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 	// checkStartingCondition or the battle generator (its broker branch submits
 	// land_reply instead), and the only thing it draws from the host's world is
 	// the day/night shade, which rides the payload.
-	game->getCoopMod()->clearLandingResolved(craft->getId()); // fresh prompt on this seat
-	gs->popup(new ConfirmLandingState(craft, nullptr, nullptr,
-		payload.get("shade", 0).asInt(), true /*sharedBroker*/));
+	ConfirmLandingState* window = new ConfirmLandingState(craft, nullptr, nullptr,
+		payload.get("shade", 0).asInt(), true /*sharedBroker*/);
+	window->setQuestion(number);
+	gs->popup(window);
 }
 
 // land_reply payload: { craftId, craftType, yes, patrol }. Client -> host; the
 // applier is HOST-ONLY (the host owns the consequence, and it is the only machine
 // that can generate the authoritative battle).
-void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
+void landReplyApply(Game* game, Json::Value& payload, Base* base, int seat)
 {
 	if (!connectionTCP::getHost()) return;
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -4301,12 +4337,15 @@ void landReplyApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		gs->queueXcomBattleRequest(craft, false, yes, patrol);
 		return;
 	}
-	gs->sharedLandingReply(craft, yes, patrol);
+	gs->sharedLandingReply(craft, seat, yes, patrol);
 }
-void landCloseApply(Game* game, Json::Value& payload, Base* /*base*/, int /*seat*/)
+void landCloseApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 {
-	if (connectionTCP::getHost()) return; // the host marked itself in sharedLandingReply
-	game->getCoopMod()->markLandingResolved(payload.get("craftId", -1).asInt());
+	if (connectionTCP::getHost()) return; // the host closed its own copy in sharedLandingReply
+	Craft* craft = resolveOrderCraft(game, payload, base);
+	GeoscapeState* gs = findGeoState(game);
+	if (craft && gs)
+		gs->closeLandingWindows(craft);
 }
 
 // patrol_prompt: a craft reached a plain patrol waypoint on the host. Replica-only: the
@@ -5553,6 +5592,35 @@ int selClamp(Game* game, const std::string& key, const std::string& row, int amo
 	return 0;
 }
 
+// May @a seat mark @a row? A soldier's row belongs to the soldier's owner: nobody sells, sacks or transfers another
+// player's soldier, and so no craft to another base with such a soldier aboard. Every other row is everybody's.
+bool selMayMark(Game* game, const std::string& key, const std::string& row, int seat)
+{
+	const bool craft = row.compare(0, 2, "c:") == 0;
+	if (row.compare(0, 2, "s:") != 0 && !craft) return true;
+	std::string screen, extra; char variant = 'n'; int idx = -1;
+	Base* base = selParseKey(key, screen, variant, idx, extra) ? resolveBase(game, idx) : nullptr;
+	if (craft && screen != "xfer") return true; // a sold craft leaves its crew at the base
+	if (!base) return false;
+	if (craft)
+	{
+		for (auto* c : *base->getCrafts())
+			if (row == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType()) return othersAboard(base, c, seat).empty();
+		return false;
+	}
+	for (auto* s : *base->getSoldiers())
+		if (row == "s:" + std::to_string(s->getId())) return s->getOwnerPlayerId() == seat;
+	return false;
+}
+
+// What of a row already on the list still stands: as much as the confirm would accept, and nothing when the soldier
+// belongs to another player than the one who marked it (it was given away since).
+int selStands(Game* game, const std::string& key, const SharedSel& s, const std::string& row, int amount)
+{
+	auto e = s.editors.find(row);
+	return selMayMark(game, key, row, e == s.editors.end() ? -1 : e->second) ? selClamp(game, key, row, amount) : 0;
+}
+
 // FNV-1a 64 over the sorted "row=amount;" pairs: the identity of a consumed selection.
 uint64_t selHash(const std::map<std::string, int>& rows)
 {
@@ -5577,13 +5645,16 @@ Json::Value selStateJson(const std::string& key)
 	auto it = g_sel.find(key);
 	st["erased"] = it == g_sel.end();
 	if (it == g_sel.end()) return st;
-	const char* names[] = { "rows", "editors", "eseqs" };
-	const std::map<std::string, int>* maps[] = { &it->second.rows, &it->second.editors, &it->second.eseqs };
-	for (int i = 0; i < 3; ++i)
+	const char* names[] = { "rows", "editors" };
+	const std::map<std::string, int>* maps[] = { &it->second.rows, &it->second.editors };
+	for (int i = 0; i < 2; ++i)
 	{
 		st[names[i]] = Json::Value(Json::objectValue);
 		for (const auto& kv : *maps[i]) st[names[i]][kv.first] = kv.second;
 	}
+	st["edits"] = Json::Value(Json::objectValue);
+	for (const auto& row : it->second.edits)
+		for (const auto& e : row.second) st["edits"][row.first][std::to_string(e.first)] = e.second;
 	st["rev"] = Json::UInt(it->second.rev);
 	st["viewers"] = Json::Value(Json::arrayValue);
 	for (int seat : it->second.viewers) st["viewers"].append(seat); // std::set: sorted
@@ -5609,21 +5680,28 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 			s.viewers.erase(seat);
 			if (s.viewers.empty()) // a lone opener starts the list: at zero, or with its seed
 			{
-				s.rows.clear(); s.editors.clear(); s.eseqs.clear();
+				s.rows.clear(); s.editors.clear(); s.edits.clear();
 				for (const auto& r : selMapOf(payload.get("seed", Json::Value()), true))
-					if (const int a = selClamp(game, key, r.first, r.second)) { s.rows[r.first] = a; s.editors[r.first] = seat; }
+					if (const int a = selMayMark(game, key, r.first, seat) ? selClamp(game, key, r.first, r.second) : 0) { s.rows[r.first] = a; s.editors[r.first] = seat; }
 				++s.rev;
 			}
 			s.viewers.insert(seat);
 		}
 		else if (it == g_sel.end())
 			Log(LOG_INFO) << "[SHARED] sel: " << op << " for " << key << ", which nobody has open - no change";
+		else if (op == "sel_set" && !selMayMark(game, key, row, seat)
+			&& (row.compare(0, 2, "c:") != 0 || payload.get("amount", 0).asInt() > 0)) // a craft's mark may go at any time
+		{
+			Log(LOG_WARNING) << "[SHARED] sel: seat " << seat << " may not mark " << row << " on " << key << " (another player's soldier) - no change";
+			++it->second.rev; // the sender's screen reads the list again and drops the mark
+		}
 		else if (op == "sel_set")
 		{
 			const int a = selClamp(game, key, row, payload.get("amount", 0).asInt());
+			if (!it->second.rows.count(row)) it->second.edits.erase(row); // the row stood at 0: its records start again
 			if (a > 0) it->second.rows[row] = a; else it->second.rows.erase(row);
-			it->second.editors[row] = seat; // kept at amount 0 until the list clears: the sender always sees its echo
-			it->second.eseqs[row] = payload.get("eseq", 0).asInt();
+			it->second.editors[row] = seat; // both kept at amount 0: the sender always sees its echo
+			it->second.edits[row][seat] = payload.get("eseq", 0).asInt();
 			++it->second.rev;
 		}
 		else if (op == "sel_close")
@@ -5632,7 +5710,7 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		{
 			std::map<std::string, int> rows;
 			for (const auto& r : it->second.rows)
-				if (const int a = selClamp(game, key, r.first, r.second)) rows[r.first] = a;
+				if (const int a = selStands(game, key, it->second, r.first, r.second)) rows[r.first] = a;
 			if (rows != it->second.rows) { it->second.rows = rows; ++it->second.rev; }
 		}
 		payload["state"] = selStateJson(key);
@@ -5646,18 +5724,23 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		{
 			SharedSel& s = g_sel[key];
 			s.rows = selMapOf(st["rows"], true); s.editors = selMapOf(st["editors"], false);
-			s.eseqs = selMapOf(st["eseqs"], false); s.rev = st.get("rev", 0).asUInt(); s.viewers.clear();
+			s.rev = st.get("rev", 0).asUInt(); s.edits.clear(); s.viewers.clear();
+			const Json::Value edits = st.get("edits", Json::Value(Json::objectValue));
+			for (const auto& r : edits.isObject() ? edits.getMemberNames() : Json::Value::Members())
+				for (const auto& e : selMapOf(edits[r], false)) s.edits[r][std::atoi(e.first.c_str())] = e.second;
 			for (const auto& v : st["viewers"]) s.viewers.insert(v.asInt());
 		}
 	}
 	SelLocal& loc = g_selLocal[key];
 	const int me = connectionTCP::localSeat();
 	if (op == "sel_open" && seat == me) ++loc.openEchoes;
+	// an edit the host did not take is answered too: the screen shows the list's amount again
+	if (op == "sel_set" && seat == me) loc.ownSeen[row] = std::max(loc.ownSeen[row], payload.get("eseq", 0).asInt());
 	auto it = g_sel.find(key);
 	if (it != g_sel.end())
-		for (const auto& e : it->second.editors)
-			if (e.second == me && it->second.eseqs.count(e.first))
-				loc.ownSeen[e.first] = std::max(loc.ownSeen[e.first], it->second.eseqs.at(e.first));
+		for (const auto& row : it->second.edits)
+			for (const auto& e : row.second)
+				if (e.first == me) loc.ownSeen[row.first] = std::max(loc.ownSeen[row.first], e.second);
 }
 
 // A stamped confirm applied on a list - host: remember what was consumed, clear the list, rev++ and
@@ -5668,8 +5751,13 @@ void selConsume(Json::Value& payload)
 	auto it = g_sel.find(key);
 	if (it == g_sel.end() || (isHost() ? g_selConfirmKey != key : !payload.isMember("selRevAfter"))) return;
 	SharedSel& s = it->second;
-	if (isHost()) { s.consumed = true; s.consumedRev = s.rev; s.consumedHash = g_selConfirmHash; g_selConfirmKey.clear(); }
-	s.rows.clear(); s.editors.clear(); s.eseqs.clear();
+	if (isHost())
+	{
+		s.consumed.push_back({ s.rev, g_selConfirmHash });
+		if (s.consumed.size() > SEL_CONSUMED_KEPT) s.consumed.pop_front();
+		g_selConfirmKey.clear();
+	}
+	s.rows.clear(); s.editors.clear(); s.edits.clear();
 	if (isHost()) payload["selRevAfter"] = Json::UInt(++s.rev);
 	else s.rev = payload["selRevAfter"].asUInt();
 	Log(LOG_INFO) << "[SHARED] sel: " << key << " consumed (rev " << s.rev << ")";
@@ -5683,20 +5771,23 @@ void selConsume(Json::Value& payload)
 bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 {
 	g_selConfirmKey.clear();
+	if (cmdPayload.isObject()) cmdPayload.removeMember("markedBy"); // the host's own, below
 	const std::string key = cmdPayload.get("selKey", "").asString();
 	const std::string screen = pc.cmd == "sell" ? "sell|" : pc.cmd == "transfer" ? "xfer|" : pc.cmd == "containment" ? "cont|"
 		: pc.cmd == "buy" ? "buy|" : ""; // + buy
 	auto it = !screen.empty() && key.compare(0, screen.size(), screen) == 0 ? g_sel.find(key) : g_sel.end();
 	if (it == g_sel.end()) return false;
 	const SharedSel& s = it->second;
-	if (s.consumed && cmdPayload.get("selRev", 0).asUInt() <= s.consumedRev
-		&& selHash(selMapOf(cmdPayload.get("selRows", Json::Value()), true)) == s.consumedHash) return true;
+	const uint32_t seenRev = cmdPayload.get("selRev", 0).asUInt();
+	const uint64_t seenHash = selHash(selMapOf(cmdPayload.get("selRows", Json::Value()), true));
+	for (const auto& c : s.consumed)
+		if (seenRev <= c.first && seenHash == c.second) return true;
 	const bool page3 = key.find("|d|") != std::string::npos;
 	const Json::Value caps = cmdPayload.get("selCaps", Json::Value());
 	std::map<std::string, int> rows;
 	for (const auto& r : s.rows)
 	{
-		int a = selClamp(game, key, r.first, r.second);
+		int a = selStands(game, key, s, r.first, r.second);
 		if (page3 && r.first.compare(0, 2, "i:") == 0) a = std::min(a, caps.get(r.first, 0).asInt());
 		if (a > 0) rows[r.first] = a;
 	}
@@ -5719,15 +5810,21 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 		g_selConfirmKey = key; g_selConfirmHash = selHash(rows);
 		return false;
 	}
-	Json::Value items(Json::arrayValue), soldiers(Json::arrayValue), crafts(Json::arrayValue);
+	// The rows hold every player's soldiers, each marked by its owner: markedBy {soldier id: seat} says so, whoever confirms.
+	// A craft stands there under its row, "c:<id>:<type>".
+	Json::Value items(Json::arrayValue), soldiers(Json::arrayValue), crafts(Json::arrayValue), markedBy(Json::objectValue);
 	for (const auto& r : rows)
 	{
 		const size_t p = r.first.find(':', 2);
 		Json::Value e;
 		if (r.first.compare(0, 2, "i:") == 0) { e["rule"] = r.first.substr(2); e["qty"] = r.second; items.append(e); }
-		else if (r.first.compare(0, 2, "s:") == 0) soldiers.append(std::atoi(r.first.c_str() + 2));
+		else if (r.first.compare(0, 2, "s:") == 0)
+			{ soldiers.append(std::atoi(r.first.c_str() + 2)); markedBy[r.first.substr(2)] = s.editors.at(r.first); }
 		else if (r.first.compare(0, 2, "c:") == 0 && p != std::string::npos)
-			{ e["id"] = std::atoi(r.first.substr(2, p - 2).c_str()); e["type"] = r.first.substr(p + 1); crafts.append(e); }
+		{
+			e["id"] = std::atoi(r.first.substr(2, p - 2).c_str()); e["type"] = r.first.substr(p + 1); crafts.append(e);
+			markedBy[r.first] = s.editors.at(r.first);
+		}
 	}
 	// The soldiers' alternate-equipment gear as item rows, TransferItemsState :784-:817's rule on this world.
 	Base* from = pc.cmd == "transfer" ? resolveBase(game, pc.baseId) : nullptr;
@@ -5750,6 +5847,7 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 	else
 	{
 		cmdPayload["items"] = items; cmdPayload["soldiers"] = soldiers; cmdPayload["crafts"] = crafts;
+		if (!markedBy.empty()) cmdPayload["markedBy"] = markedBy;
 		cmdPayload["scientists"] = rows.count("sci") ? rows["sci"] : 0;
 		cmdPayload["engineers"] = rows.count("eng") ? rows["eng"] : 0;
 	}
@@ -5774,13 +5872,13 @@ void selSyncTouched(Game* game, const PendingCmd& pc)
 		const bool touched = pc.baseId < 0 || idx == pc.baseId || (toBase >= 0 && idx == toBase)
 			|| (!other.empty() && (other == std::to_string(pc.baseId) || (toBase >= 0 && other == std::to_string(toBase))));
 		for (const auto& r : kv.second.rows)
-			if (touched && selClamp(game, kv.first, r.first, r.second) != r.second) { changed.push_back({ kv.first, idx }); break; }
+			if (touched && selStands(game, kv.first, kv.second, r.first, r.second) != r.second) { changed.push_back({ kv.first, idx }); break; }
 	}
 	for (const auto& c : changed)
 	{
 		PendingCmd sync;
 		sync.cmd = "sel_sync"; sync.seq = ++g_seqCounter; sync.seat = connectionTCP::localSeat();
-		sync.baseId = c.second; sync.payload["key"] = c.first;
+		sync.baseId = c.second; sync.payload["key"] = c.first; sync.separateProtocol = connectionTCP::isSeparateEconomyStatic();
 		processHostCmd(game, sync);
 	}
 }
@@ -5893,7 +5991,9 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		const std::string playerName = connectionTCP::seatName(pc.seat);
 		const bool foreign = !base->isOwnedByPlayer(playerName);
 		const bool foreignAllowed = SeparateEcon::allowsForeignBaseCommand(
-			pc.cmd, pc.remote, cmdPayload, base, pc.seat);
+			pc.cmd, pc.remote, cmdPayload, base, pc.seat)
+			|| CoopBattleSale::allows(pc.cmd, cmdPayload, base, playerName) // the recovered items' list
+			|| (!pc.remote && pc.cmd == "sel_sync");                        // that list, as the host holds it
 		if (foreign && !foreignAllowed)
 		{
 			// Normal Separate UI permissions prevent most of these actions; the
@@ -5965,7 +6065,11 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	// Replicas hold the host's base order up to this command, so the broadcast
 	// names the base by the host's index from before the apply (and its key).
 	const int baseKey = base ? base->_coop_base_id : 0;
-	save->setFunds(save->getFunds() - cost);
+	// Separate: a sale on the page after a battle pays every player who had a unit in that battle.
+	const bool battleSale = pc.separateProtocol && pc.cmd == "sell" && cmdPayload.get("debrief", false).asBool()
+		&& CoopBattleSale::isAt(base);
+	if (battleSale) CoopBattleSale::pay(save, -cost);
+	else save->setFunds(save->getFunds() - cost);
 	Json::Value payload = cmdPayload;
 	hit->second.apply(game, payload, base, pc.seat);
 	++g_applyN;
@@ -5981,6 +6085,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	apply["payload"] = payload;
 	apply["funds"] = Json::Value::Int64(save->getFunds());
 	if (pc.separateProtocol) apply["fundsPlayer"] = fundsPlayer;
+	if (battleSale) apply["wallets"] = CoopBattleSale::wallets(save);
 	// Carry the host's authoritative current-month income/expenditure tails
 	// (read AFTER apply, so they include any gross flow the applier booked, e.g. a
 	// prod_done that both sells and restarts a unit). The replica adopts these
@@ -6066,6 +6171,8 @@ void processApply(Game* game, const Json::Value& ap)
 			save->setFunds(ap["funds"].asInt64());
 		}
 	}
+
+	if (separateApply) CoopBattleSale::adoptWallets(save, ap["wallets"]); // a sale that several players share
 
 	std::string cmd = ap.get("cmd", "").asString();
 	Base* base = resolveBaseRef(game, ap.get("baseId", -1).asInt(), ap.get("baseKey", 0).asInt());
@@ -6282,6 +6389,14 @@ static std::string failSentence(Game* game, const std::string& reason)
 		{ "research not running", "STR_COOP_REFUSED_PROJECT_GONE" },
 		{ "production not running", "STR_COOP_REFUSED_PROJECT_GONE" },
 	};
+	const std::string aboard = std::string(OTHERS_ABOARD) + ":";
+	if (reason.compare(0, aboard.size(), aboard) == 0)
+	{
+		std::istringstream list(reason.substr(aboard.size()));
+		std::vector<int> seats;
+		for (int seat; list >> seat; ) seats.push_back(seat);
+		return game->getLanguage()->getString("STR_COOP_CRAFT_OTHERS_ABOARD").arg(CoopNames::ofSeats(game->getLanguage(), seats));
+	}
 	// "research not running: <name>" is looked up without the name
 	const auto known = sentences.find(reason.substr(0, reason.find(':')));
 	const std::string id = known == sentences.end() ? reason : known->second;
@@ -6688,6 +6803,27 @@ bool holdEndingForBaseLossNotice(Game* game, const std::string& cutsceneId)
 	return true;
 }
 
+std::string newBaseRefusal(SavedGame* save, const std::string& player)
+{
+	if (!save) return "";
+	if (save->getBases()->size() >= 8) return "STR_MAXIMUM_NUMBER_OF_BASES_REACHED"; // MiniBaseView::MAX_BASES
+	if (!save->isSeparateCoopCampaign()) return "";
+	auto hasBase = [save](const std::string& name)
+	{
+		for (const Base* base : *save->getBases())
+			if (base->isOwnedByPlayer(name)) return true;
+		return false;
+	};
+	if (!hasBase(player)) return "";
+	size_t kept = 0;
+	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
+	{
+		const std::string name = connectionTCP::seatName(seat);
+		if (!name.empty() && !hasBase(name)) ++kept;
+	}
+	return save->getBases()->size() + kept < 8 ? "" : "STR_COOP_BASE_PLACE_KEPT";
+}
+
 int submitLocalCmd(Game* game, const std::string& cmd, int baseId,
                     const Json::Value& payload)
 
@@ -6755,6 +6891,13 @@ bool sharedGame(Game* game)
 {
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign();
 }
+
+// Do several players edit the list of this screen key? Every list of a SHARED campaign, and in Separate the recovered
+// items after a battle in which several players had a unit.
+bool sharedList(Game* game, const std::string& key)
+{
+	return sharedGame(game) || (key.compare(0, 7, "sell|d|") == 0 && CoopBattleSale::isShared(game));
+}
 }
 
 std::string sellKey(Game* game, Base* base, bool debrief, bool battlescapeOrigin)
@@ -6814,7 +6957,7 @@ void forgetResult(const std::string& key)
 
 bool keepAfterSubmit(Game* game, const std::string& key, int seq, bool bound)
 {
-	if (!bound || !sharedGame(game)) return false; // a harness test command never ran init(): an immediate pop
+	if (!bound || !sharedList(game, key)) return false; // a harness test command never ran init(): an immediate pop
 	if (key.find("|f|") != std::string::npos) return true; // a forced screen stays until solved
 	if (seq <= 0) return false;
 	awaitResult(key, seq); // the screen waits for the host's answer
@@ -6823,7 +6966,7 @@ bool keepAfterSubmit(Game* game, const std::string& key, int seq, bool bound)
 
 bool sellScreenShouldClose(Game* game, Base* base, bool debrief, bool battlescapeOrigin)
 {
-	if (!sharedGame(game) || baseIndex(game, base) < 0) return false;
+	if (!sharedList(game, sellKey(game, base, debrief, battlescapeOrigin)) || baseIndex(game, base) < 0) return false;
 	if (!debrief && battlescapeOrigin) return storageSolved(base);
 	return takeResult(sellKey(game, base, debrief, battlescapeOrigin)) == 1;
 }
@@ -6870,6 +7013,7 @@ void resetSessionQueues()
 	g_applyHold = false;
 	endMismatchStreak(); // the next session's worlds are compared from scratch
 	g_sel.clear(); g_selLocal.clear(); g_selCarry.clear(); // no shared list outlives its session
+	CoopBattleSale::clear();
 	g_xcomArticles.clear(); // no article waits into the next session
 	g_lostCrafts.clear(); // a craft lost in this session must not leave a later game
 	g_goneAlienBases.clear(); // nor an alien base
@@ -6889,16 +7033,30 @@ Json::Value selectionSnapshot()
 }
 
 // the host's seat-leave chokepoint (CoopSession::onClientDrop). The seat (< 0: every
-// other seat, the transport is 1:1) leaves every list; an unviewed list is erased; nothing is broadcast (the peer is gone).
+// other seat) leaves every list; an unviewed list is erased. The amounts and who changed them stay. Other players on a
+// list hear of it with the next pump (a sel_sync), so their screens stop naming the seat.
 void onPeerLeft(int seat)
 {
 	const int me = connectionTCP::localSeat();
 	int dropped = 0;
 	for (auto it = g_sel.begin(); it != g_sel.end();)
 	{
+		int left = 0;
 		for (auto v = it->second.viewers.begin(); v != it->second.viewers.end();)
-			if (seat < 0 ? *v != me : *v == seat) { v = it->second.viewers.erase(v); ++dropped; } else ++v;
-		if (it->second.viewers.empty()) it = g_sel.erase(it); else ++it;
+			if (seat < 0 ? *v != me : *v == seat) { v = it->second.viewers.erase(v); ++left; } else ++v;
+		dropped += left;
+		if (it->second.viewers.empty()) { it = g_sel.erase(it); continue; }
+		if (left > 0 && it->second.viewers.size() > it->second.viewers.count(me))
+		{
+			PendingCmd sync;
+			std::string screen, extra; char variant = 'n';
+			selParseKey(it->first, screen, variant, sync.baseId, extra);
+			sync.cmd = "sel_sync"; sync.seq = ++g_seqCounter; sync.seat = me; sync.payload["key"] = it->first;
+			sync.separateProtocol = connectionTCP::isSeparateEconomyStatic();
+			std::lock_guard<std::mutex> lk(g_mx);
+			g_cmdQ.push_back(sync);
+		}
+		++it;
 	}
 	Log(LOG_INFO) << "[SHARED] sel: seat " << seat << " left - " << dropped << " viewer(s) dropped, " << g_sel.size() << " list(s) left";
 }
@@ -6933,7 +7091,7 @@ std::string buyRowKey(const TransferRow& row)
 	return "";
 }
 
-// ---- Transfer and containment rows, label, highlight ----
+// ---- Transfer and containment rows, label, signs ----
 // A row adopts min(list amount, its maximum) unless its own last edit is not answered yet. True = changed.
 bool selAdopt(int& amount, const std::string& rk, int max, const SharedSel& m, const SelLocal& loc,
 	const std::map<std::string, int>& sent)
@@ -6943,13 +7101,6 @@ bool selAdopt(int& amount, const std::string& rk, int max, const SharedSel& m, c
 	if ((s != sent.end() && (o == loc.ownSeen.end() || o->second < s->second)) || amount == target) return false;
 	amount = target;
 	return true;
-}
-
-std::vector<std::string> selVisible(const std::vector<TransferRow>& items, const std::vector<int>& rows)
-{
-	std::vector<std::string> keys;
-	for (int i : rows) keys.push_back(selRowKey(items[i]));
-	return keys;
 }
 
 uint64_t selSig(const std::vector<int>& v)
@@ -6974,34 +7125,105 @@ Text* selLayout(Game* game, State* screen, TextList* list, Surface* buttons, con
 	return label;
 }
 
-// The label names the other seats on the list; a visible row above 0 last edited by another seat is drawn in the
-// screen's button2 colour, one that loses it goes back to the screen's updater; only on a rev / rows change.
-void selPresent(Game* game, State* screen, const SharedSel& m, Text* label, std::string& shown, TextList* list,
-	const char* cat, uint64_t rowsSig, uint64_t& drawnSig, std::map<std::string, int>& lit,
-	const std::function<std::vector<std::string>()>& visibleKeys, const std::function<void(size_t)>& redraw)
+// Cuts the longest name by one character at a time until the line fits the label.
+void selFitNames(Text* label, const std::function<std::string()>& line, std::vector<std::string>& names)
 {
-	const int me = connectionTCP::localSeat();
-	std::string names;
-	for (int seat : m.viewers)
-		if (seat != me && !connectionTCP::seatName(seat).empty()) names += (names.empty() ? "" : ", ") + connectionTCP::seatName(seat);
-	if (label && names != shown)
-		{ shown = names; label->setText(screen->tr("STR_COOP_ALSO_ON_SCREEN").arg(names)); label->setVisible(!names.empty()); }
-	const uint64_t sig = (rowsSig ^ m.rev) * 1099511628211ULL + 1;
-	if (sig == drawnSig) return;
-	drawnSig = sig;
-	const RuleInterface* ri = game->getMod()->getInterface(cat, false);
-	const Element* b2 = ri ? ri->getElementOptional("button2") : nullptr;
-	const std::vector<std::string> keys = visibleKeys();
-	std::map<std::string, int> now;
-	for (size_t v = 0; v < keys.size(); ++v)
+	for (label->setText(line()); label->getTextWidth() > label->getWidth(); label->setText(line()))
 	{
-		auto r = m.rows.find(keys[v]), e = m.editors.find(keys[v]);
-		if (b2 && r != m.rows.end() && r->second > 0 && e != m.editors.end() && e->second != me)
-			{ list->setRowColor(v, b2->color); now[keys[v]] = 1; }
-		else if (lit.count(keys[v])) redraw(v);
+		auto longest = std::max_element(names.begin(), names.end(),
+			[](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+		UString name = Unicode::convUtf8ToUtf32(*longest);
+		while (!name.empty() && name.back() == '.') name.pop_back();
+		if (name.size() < 2) break;
+		name.pop_back();
+		*longest = Unicode::convUtf32ToUtf8(name) + "..";
 	}
-	lit = now;
 }
+}
+
+// The label, one text per seat for its name on that label, one plus sign per seat for the rows. The texts are the
+// screen's, the signs are drawn by the list only and belong to the binder.
+void SelectionBinder::layout(State* screen, TextList* list, Surface* buttons, const char* cat, bool shrink,
+	const std::function<std::string(size_t)>& rowKey)
+{
+	_label = selLayout(_game, screen, list, buttons, cat, shrink);
+	Mod* mod = _game->getMod();
+	const Font* f = mod->getFont("FONT_SMALL");
+	for (int seat = 0; seat < CoopPlayerColours::SEATS; ++seat)
+	{
+		Uint8 shades[CoopPlayerColours::SHADES];
+		CoopPlayerColours::outlinedShades(mod, screen->getPalette(), seat, shades);
+		_names[seat] = new CoopPlayerText(_label->getWidth(), _label->getHeight(), _label->getX(), _label->getY());
+		screen->add(_names[seat], "text", cat);
+		_names[seat]->setPlayerShades(shades);
+		_names[seat]->setVisible(false);
+		_signs[seat] = new CoopPlayerText(f->getCharSize('+').w + 1, f->getHeight());
+		_signs[seat]->setPalette(screen->getPalette());
+		_signs[seat]->initText(mod->getFont("FONT_BIG"), mod->getFont("FONT_SMALL"), _game->getLanguage());
+		_signs[seat]->setText("+");
+		_signs[seat]->setPlayerShades(shades);
+	}
+	list->setRowMarks([this, rowKey](size_t row)
+	{
+		std::vector<Surface*> signs;
+		auto it = Options::coopShowListEditors ? g_sel.find(_key) : g_sel.end();
+		const std::string rk = it == g_sel.end() ? std::string() : rowKey(row);
+		if (it == g_sel.end() || !it->second.rows.count(rk) || !it->second.edits.count(rk)) return signs; // nothing chosen on this row
+		for (const auto& e : it->second.edits.at(rk))
+			if (e.first >= 0 && e.first < CoopPlayerColours::SEATS && _signs[e.first]) signs.push_back(_signs[e.first]);
+		return signs;
+	});
+}
+
+// The label names the other players on the list, each in that player's colour. The list is drawn again when the
+// signs behind its rows can have changed: a new rev, other rows in view, the setting.
+void SelectionBinder::present(State* screen, TextList* list, uint64_t rowsSig)
+{
+	auto it = g_sel.find(_key);
+	if (it == g_sel.end()) return;
+	std::vector<int> seats;
+	std::vector<std::string> names;
+	std::string shown;
+	auto addName = [&](int seat, const std::string& name)
+	{
+		if (seat == connectionTCP::localSeat() || name.empty()) return;
+		seats.push_back(seat); names.push_back(name);
+		shown += std::to_string(seat) + ":" + name + "\n";
+	};
+	const bool split = !sharedGame(_game); // a Separate list: the players who get a share, on the screen or not
+	if (split) for (const auto& player : CoopBattleSale::players()) addName(player.seat, player.name);
+	else for (int seat : it->second.viewers) addName(seat, connectionTCP::seatName(seat));
+	if (shown != _labelShown)
+	{
+		_labelShown = shown;
+		auto joined = [&](size_t count)
+		{
+			std::string s;
+			for (size_t i = 0; i < count; ++i) s += (i ? ", " : "") + names[i];
+			return s;
+		};
+		auto line = [&]() { return std::string(screen->tr(split ? "STR_COOP_SPLIT_WITH" : "STR_COOP_ALSO_ON_SCREEN").arg(joined(names.size()))); };
+		selFitNames(_label, line, names);
+		const std::string text = line();
+		const std::string head = text.substr(0, text.find(joined(names.size())));
+		const int dir = _game->getLanguage()->getTextDirection() == DIRECTION_RTL ? -1 : 1;
+		for (auto* name : _names) if (name) name->setVisible(false);
+		for (size_t i = 0; i < seats.size(); ++i)
+		{
+			CoopPlayerText* name = seats[i] >= 0 && seats[i] < CoopPlayerColours::SEATS ? _names[seats[i]] : nullptr;
+			if (!name) continue;
+			_label->setText(head + joined(i) + (i ? ", " : "")); // measures what stands before the name
+			name->setX(_label->getX() + dir * _label->getTextWidth());
+			name->setText(names[i]);
+			name->setVisible(true);
+		}
+		_label->setText(text);
+		_label->setVisible(!names.empty());
+	}
+	const uint64_t sig = ((rowsSig ^ it->second.rev) * 1099511628211ULL + (Options::coopShowListEditors ? 1 : 0)) | (1ULL << 63);
+	if (sig == _signSig) return;
+	_signSig = sig;
+	list->invalidate();
 }
 
 std::string SelectionBinder::keyOf(Game* game, SellState* screen)
@@ -7029,7 +7251,8 @@ void SelectionBinder::sendOpen(const Json::Value& seed)
 
 SelectionBinder::~SelectionBinder()
 {
-	if (!_opened || _carried || !connectionTCP::getCoopStatic() || !sharedGame(_game)) return;
+	for (auto* sign : _signs) delete sign;
+	if (!_opened || _carried || !connectionTCP::getCoopStatic() || !sharedList(_game, _key)) return;
 	Json::Value p; p["key"] = _key;
 	try { submitLocalCmd(_game, "sel_close", _baseIdx, p); } catch (...) {}
 }
@@ -7038,9 +7261,10 @@ void SelectionBinder::open(Game* game, SellState* screen, bool bound)
 {
 	if (_opened || _inert) return;
 	_game = game;
-	if (!bound || !sharedGame(game)) { _inert = true; return; }
+	if (!bound || !sharedList(game, keyOf(game, screen))) { _inert = true; return; }
 	_sell = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "sellMenu", true);
+	layout(screen, screen->_lstItems, screen->_btnCancel, "sellMenu", true,
+		[screen](size_t v) { return v < screen->_rows.size() ? selRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen);
 	_baseIdx = baseIndex(game, screen->_base);
 	auto c = g_selCarry.find(_key);
@@ -7061,14 +7285,8 @@ void SelectionBinder::think(SellState* screen)
 	if (it == g_sel.end() || !it->second.viewers.count(connectionTCP::localSeat())) { sendOpen(rowsOf(screen)); return; } // dropped
 	_acked = true;
 	const SharedSel& m = it->second;
-	auto present = [&]() // the presence label and the highlight, after the rows
-	{
-		selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "sellMenu", selSig(screen->_rows), _hlSig, _hlOn,
-			[&]() { return selVisible(screen->_items, screen->_rows); },
-			[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-				_applying = false; screen->_sel = s0; });
-	};
-	if (_seen && m.rev == _seenRev) { present(); return; }
+	present(screen, screen->_lstItems, selSig(screen->_rows));
+	if (_seen && m.rev == _seenRev) return;
 	_seen = true; _seenRev = m.rev;
 	// Each row adopts min(list amount, its maximum), unless its own last edit is not answered yet; then the
 	// totals come from every row plus the list's rows this screen does not show (another seat's soldiers).
@@ -7106,7 +7324,7 @@ void SelectionBinder::think(SellState* screen)
 			if (r.first == "c:" + std::to_string(c->getId()) + ":" + c->getRules()->getType())
 				total += (int64_t)c->getRules()->getSellCost() * r.second;
 	}
-	if (changed.empty() && total == screen->_total && std::fabs(space - screen->_spaceChange) < 1e-9) { present(); return; }
+	if (changed.empty() && total == screen->_total && std::fabs(space - screen->_spaceChange) < 1e-9) return;
 	screen->_total = total; screen->_spaceChange = space;
 	// Redraw through the screen's own updater: each changed visible row, else one row for the totals.
 	const size_t sel0 = screen->_sel;
@@ -7119,12 +7337,11 @@ void SelectionBinder::think(SellState* screen)
 		{ screen->_sel = sel0 < screen->_rows.size() ? sel0 : 0; screen->updateItemStrings(); }
 	else if (!drawn)
 	{
-		screen->_txtSales->setText(screen->tr("STR_VALUE_OF_SALES").arg(Unicode::formatFunding(screen->_total)));
+		screen->showSaleTotal();
 		if (screen->_debriefingState == 0 && Options::storageLimitsEnforced)
 			screen->_btnOk->setVisible(!screen->_base->storesOverfull(screen->_spaceChange));
 	}
 	_applying = false; screen->_sel = sel0;
-	present();
 }
 
 void SelectionBinder::localEdit(SellState* screen)
@@ -7192,7 +7409,8 @@ void SelectionBinder::open(Game* game, TransferItemsState* screen, bool bound)
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; }
 	_game = game; _xfer = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "transferMenu", true);
+	layout(screen, screen->_lstItems, screen->_btnCancel, "transferMenu", true,
+		[screen](size_t v) { return v < screen->_rows.size() ? selRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_baseFrom);
 	auto c = g_selCarry.find(_key);
 	if (c == g_selCarry.end()) { sendOpen(rowsOf(screen)); return; }
@@ -7205,7 +7423,8 @@ void SelectionBinder::open(Game* game, ManageAlienContainmentState* screen, bool
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; }
 	_game = game; _cont = screen; _opened = true; // rebuilds in place: never carried over
-	_label = selLayout(game, screen, screen->_lstAliens, screen->_btnCancel, "manageContainment", false);
+	layout(screen, screen->_lstAliens, screen->_btnCancel, "manageContainment", false,
+		[screen](size_t v) { return v < screen->_aliens.size() ? "i:" + screen->_aliens[v] : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_base);
 	sendOpen(rowsOf(screen));
 }
@@ -7254,10 +7473,7 @@ void SelectionBinder::think(TransferItemsState* screen)
 				{ screen->_sel = v; screen->updateItemStrings(); }
 		_applying = false; screen->_sel = sel0;
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "transferMenu", selSig(screen->_rows), _hlSig, _hlOn,
-		[&]() { return selVisible(screen->_items, screen->_rows); },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstItems, selSig(screen->_rows));
 }
 
 void SelectionBinder::think(ManageAlienContainmentState* screen)
@@ -7272,7 +7488,7 @@ void SelectionBinder::think(ManageAlienContainmentState* screen)
 	_acked = true;
 	const SharedSel& m = it->second;
 	// init() and a refresh rebuild the list in place (resetListAndTotals zeroes and repaints every row): re-apply, re-draw.
-	if (selSig(screen->_qtys) != _contSig) { _seen = false; _hlSig = 0; }
+	if (selSig(screen->_qtys) != _contSig) { _seen = false; _signSig = 0; }
 	if (!_seen || m.rev != _seenRev)
 	{
 		_seen = true; _seenRev = m.rev;
@@ -7289,11 +7505,7 @@ void SelectionBinder::think(ManageAlienContainmentState* screen)
 		_applying = false; screen->_sel = sel0;
 		_contSig = selSig(screen->_qtys);
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstAliens, "manageContainment",
-		selSig(std::vector<int>(1, (int)screen->_qtys.size())), _hlSig, _hlOn,
-		[&]() { std::vector<std::string> k; for (const auto& a : screen->_aliens) k.push_back("i:" + a); return k; },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstAliens, selSig(std::vector<int>(1, (int)screen->_qtys.size())));
 }
 
 void SelectionBinder::localEdit(TransferItemsState* screen)
@@ -7336,7 +7548,8 @@ void SelectionBinder::open(Game* game, PurchaseState* screen, bool bound)
 	if (_opened || _inert) return;
 	if (!bound || !sharedGame(game)) { _inert = true; return; } // the buy test command never runs init()
 	_game = game; _buy = screen; _opened = true;
-	_label = selLayout(game, screen, screen->_lstItems, screen->_btnCancel, "buyMenu", true); // the Sell / Transfer list layout, by analogy
+	layout(screen, screen->_lstItems, screen->_btnCancel, "buyMenu", true, // the Sell / Transfer list layout, by analogy
+		[screen](size_t v) { return v < screen->_rows.size() ? buyRowKey(screen->_items[screen->_rows[v]]) : std::string(); });
 	_key = keyOf(game, screen); _baseIdx = baseIndex(game, screen->_base);
 	auto c = g_selCarry.find(_key);
 	if (c == g_selCarry.end()) { sendOpen(rowsOf(screen)); return; } // seed = the reequip pre-fill only
@@ -7412,10 +7625,7 @@ void SelectionBinder::think(PurchaseState* screen)
 		}
 		_applying = false; screen->_sel = sel0;
 	}
-	selPresent(_game, screen, m, _label, _labelShown, screen->_lstItems, "buyMenu", selSig(screen->_rows), _hlSig, _hlOn,
-		[&]() { std::vector<std::string> k; for (int i : screen->_rows) k.push_back(buyRowKey(screen->_items[i])); return k; },
-		[&](size_t v) { const size_t s0 = screen->_sel; _applying = true; screen->_sel = v; screen->updateItemStrings();
-			_applying = false; screen->_sel = s0; });
+	present(screen, screen->_lstItems, selSig(screen->_rows));
 }
 
 void SelectionBinder::localEdit(PurchaseState* screen)
@@ -8532,7 +8742,7 @@ std::vector<EquipmentLayoutItem*> deserializeLayout(Game* game, const std::strin
 	return out;
 }
 
-void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
+void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number, const std::vector<int>& answered)
 {
 	if (!sharedHost(game) || !craft) return;
 	Json::Value p;
@@ -8540,8 +8750,11 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade)
 	p["craftType"] = craft->getRules()->getType();
 	p["initiatorSeat"] = seat;
 	p["shade"] = shade;
-	Log(LOG_INFO) << "[SHARED] landing prompt brokered to seat " << seat
-		<< " for " << craftKey(craft);
+	p["number"] = number;
+	p["answered"] = Json::Value(Json::arrayValue);
+	for (int player : answered)
+		p["answered"].append(player);
+	Log(LOG_INFO) << "[SHARED] landing prompt " << number << " for " << craftKey(craft);
 	submitLocalCmd(game, "land_prompt", craftBaseIndex(game, craft), p);
 }
 
@@ -9232,9 +9445,8 @@ void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol)
 	submitLocalCmd(game, "land_reply", craftBaseIndex(game, craft), p);
 }
 
-// land_close payload: { craftId, craftType }. Host -> all seats: the landing was
-// resolved (any seat answered), so every remaining broker ConfirmLandingState closes
-// itself (ConfirmLandingState::think consumes the resolved mark). Replica-only apply.
+// land_close payload: { craftId, craftType }. Host -> all seats: the landing is
+// decided, so every remaining broker ConfirmLandingState for that craft closes. Replica-only apply.
 void broadcastLandClose(Game* game, Craft* craft)
 {
 	if (!sharedHost(game) || !craft) return;
@@ -9251,6 +9463,15 @@ bool ownsSoldier(Game* game, const Soldier* soldier)
 	if (!coop || !(coop->isSharedCampaign() || coop->isSeparateCampaign()))
 		return true; // solo: not owner-gated
 	return soldier->getOwnerPlayerId() == connectionTCP::localSeat();
+}
+
+std::string craftTransferRefusal(Game* game, const Base* base, const Craft* craft)
+{
+	connectionTCP* coop = game ? game->getCoopMod() : nullptr;
+	if (!coop || !base || !craft || !(coop->isSharedCampaign() || coop->isSeparateCampaign())) return "";
+	const std::vector<int> others = othersAboard(base, craft, connectionTCP::localSeat());
+	if (others.empty()) return "";
+	return game->getLanguage()->getString("STR_COOP_CRAFT_OTHERS_ABOARD").arg(CoopNames::ofSeats(game->getLanguage(), others));
 }
 
 size_t nextOwnSoldier(Game* game, const std::vector<Soldier*>& list, size_t place, bool forward)
@@ -11359,8 +11580,8 @@ std::string crashTimeString(const char* format)
 // ----- keeping a public report free of personal data -----
 // Reports are attached to public GitHub issues. Every text member of a report (the values of its
 // report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
-// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>"; any drive, any case, either
-// separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or where HOME says; any drive, any
+// case, either separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
 // becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
 // 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
 
@@ -11400,8 +11621,27 @@ bool equalsNoCase(const std::string& s, size_t at, const char* word)
 	return true;
 }
 
-// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>") that
-// starts at `at`, or 0.
+// The length of this machine's own home folder path at `at` when it lies at another place than the usual ones, such as
+// "/root" or "/data/people/<name>" (HOME, which Windows does not set), or 0.
+size_t ownHomeAt(const std::string& s, size_t at)
+{
+	static const std::string home = []
+	{
+		const char* value = std::getenv("HOME");
+		std::string path = value ? value : "";
+		while (!path.empty() && isPathSep(path.back()))
+			path.pop_back();
+		return path;
+	}();
+	if (home.empty() || home[0] != '/' || !equalsNoCase(s, at, home.c_str()))
+		return 0;
+	const size_t end = at + home.size();
+	const unsigned char next = end < s.size() ? (unsigned char)s[end] : ' ';
+	return std::isalnum(next) || next >= 0x80 || next == '_' || next == '-' ? 0 : home.size();
+}
+
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or
+// this machine's own one) that starts at `at`, or 0.
 size_t homePathAt(const std::string& s, size_t at)
 {
 	size_t i = at;
@@ -11421,6 +11661,8 @@ size_t homePathAt(const std::string& s, size_t at)
 	}
 	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
 	{
+		if (const size_t own = ownHomeAt(s, at))
+			return own;
 		++i;
 		if (equalsNoCase(s, i, "var/home")) // where some Linux systems keep the home folders
 			i += 8;
@@ -11635,13 +11877,25 @@ std::string reportStateName(const State* state)
 	return name;
 }
 
-/// the running game's session: this machine's co-op role, the game mode, the top screen, and the
-/// battle's mission and turn (empty and 0 outside a battle)
+/// the running game's session: this machine's co-op role and seat (-1 = none), how many players belong to the game and
+/// which seats are connected, the game's random number (the same in the reports of all its machines, "" outside of a
+/// co-op game), the game mode, the top screen, and the battle's mission and turn (empty and 0 outside a battle).
+/// Reports are public, so no player is named.
 Json::Value liveReportSession(Game* game)
 {
 	Json::Value s(Json::objectValue);
 	const CoopRole role = connectionTCP::session.role;
 	s["role"] = role == CoopRole::Host ? "host" : (role == CoopRole::Client ? "client" : "none");
+	s["seat"] = CoopPlayers::mySeat();
+	s["players"] = CoopPlayers::count();
+	s["connected"] = Json::arrayValue;
+	for (int seat : CoopPlayers::connected())
+		s["connected"].append(seat);
+	const std::uint32_t number = CoopPlayers::sessionNumber();
+	char text[9] = "";
+	if (number != 0)
+		std::snprintf(text, sizeof(text), "%08x", (unsigned)number);
+	s["game"] = text;
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
 	const int gameMode = connectionTCP::getCoopGamemode();
 	if (gameMode == 2 || gameMode == 3)
@@ -11665,6 +11919,10 @@ Json::Value unknownReportSession()
 {
 	Json::Value s(Json::objectValue);
 	s["role"] = "unknown";
+	s["seat"] = -1;
+	s["players"] = -1;
+	s["connected"] = Json::arrayValue;
+	s["game"] = "unknown";
 	s["mode"] = "unknown";
 	s["screen"] = "unknown";
 	s["mission"] = "unknown";
