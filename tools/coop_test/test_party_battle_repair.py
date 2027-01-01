@@ -2,7 +2,8 @@
 wait and keep the battle they have.
 
   repaired  the last player's copy of one soldier is changed. After the next walk that machine finds the difference and
-            gets a new copy. All copies are equal again
+            gets a new copy. All copies are equal again, and everybody has explored the same places, the empty air too,
+            which is in no copy
   others    the machines of the other players load nothing and write no report
   reports   the last player and the host have one report file each, with the same number, and the host's says whose
             machine it was
@@ -15,6 +16,7 @@ import glob
 import json
 import os
 import sys
+import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +26,7 @@ import session  # noqa: E402
 
 GAMES = 3
 REPAIR_S = 60
+EXPLORED_S = 15
 COUNTS = ("desyncs", "teardowns", "loaded")
 
 
@@ -47,6 +50,19 @@ def close_notice(gc):
     return session.top_state(gc) == "BattlescapeState"
 
 
+def same_places(p, c):
+    """The explored places come with the next event behind the copy, so this waits for them."""
+    end = time.monotonic() + EXPLORED_S
+    while True:
+        seen = [gc.ok({"cmd": "reveal_state", "bits": True}) for gc in p.all]
+        alike = [s["playerBits"] == seen[0]["playerBits"] for s in seen]
+        if all(alike) or time.monotonic() > end:
+            break
+        time.sleep(0.25)
+    c.want("explored empty tiles", [s["discoveredVoid"] for s in seen], [seen[0]["discoveredVoid"]] * len(seen))
+    c.want("the same places are explored", alike, [True] * len(seen))
+
+
 def repair(p, c):
     seats = PB.seats_of(p)
     last, player = seats[-1], p.seat(seats[-1])
@@ -60,6 +76,7 @@ def repair(p, c):
     p.wait_all("every player is on the map again", close_notice, timeout=REPAIR_S)
     p.wait_battle_idle()
     p.assert_battles_equal("after the repair")
+    same_places(p, c)
     now = {s: counts(p.seat(s)) for s in seats}
     c.want("the last player: differences found, battles left, battles loaded",
            [now[last][k] - before[last][k] for k in COUNTS], [1, 1, 1])
