@@ -350,6 +350,9 @@ en-US:
   # zero battle units. The click-select ownership refusal deliberately reuses
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
+  STR_COOP_SQUAD_LEFT_OUT:
+    one: "{N} of your soldiers found no place in the craft"
+    other: "{N} of your soldiers found no place in the craft"
   STR_COOP_CHAT_SYSTEM: "System"
   # coop: over the owners' names in the list of bases that a transfer can go to.
   STR_COOP_PLAYER: "Player"

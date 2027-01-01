@@ -283,6 +283,10 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 static std::map<int, std::vector<std::string>> g_customBattleSquads;
 // coop: CLIENT - the last custom_battle_squad payload put on the wire ("" = none yet).
 static std::string g_customBattleSquadSent;
+// coop: CLIENT - the soldiers in that payload. HOST - the soldiers of its own crew that made room for the squads.
+static int g_customBattleSquadSize = 0;
+static int g_hostCrewLeftOut = 0;
+void coopNoteHostCrewLeftOut(int soldiers) { g_hostCrewLeftOut = soldiers; }
 // how much space does the host have in the craft?
 int _hostSpace;
 
@@ -852,6 +856,7 @@ void CoopSession::resetSession()
 	customBattleSquadChosen = false;
 	g_customBattleSquads.clear();
 	g_customBattleSquadSent.clear();
+	g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	CoopStreams::stopAll(); // a world that was still arriving ends with the session
 	customBattleResumePending = false;
 	customBattleResumeLoading = false;
@@ -922,6 +927,7 @@ void CoopSession::onClientDrop()
 		customBattleSquadChosen = false;
 		g_customBattleSquads.clear();
 		g_customBattleSquadSent.clear();
+		g_customBattleSquadSize = g_hostCrewLeftOut = 0;
 	}
 }
 
@@ -31105,6 +31111,25 @@ void showSpectatorMode()
 	showRefusalKey("STR_COOP_SPECTATOR_MODE", BannerClass::Notice);
 }
 
+void showSquadLeftOut(SavedBattleGame* battle)
+{
+	BattlescapeState* bs = activeBattlescapeState();
+	const BattleAuthority& a = coopBattleAuthority();
+	if (!bs || !battle || battle->getTurn() > 1 || a.seatCount() <= 2
+		|| !bs->getGame()->getSavedGame() || bs->getGame()->getSavedGame()->getMonthsPassed() != -1)
+		return; // a campaign's craft, or a battle that goes on
+	int leftOut = g_hostCrewLeftOut;
+	if (!a.hostSim)
+	{
+		leftOut = g_customBattleSquadSize;
+		for (const BattleUnit* unit : *battle->getUnits())
+			leftOut -= unit && unit->getGeoscapeSoldier() && a.commandsUnit(unit, a.localSeat) ? 1 : 0;
+	}
+	g_hostCrewLeftOut = g_customBattleSquadSize = 0; // said once
+	if (leftOut > 0)
+		setBanner(bs, bs->getGame()->getLanguage()->getString("STR_COOP_SQUAD_LEFT_OUT", leftOut), BannerClass::Notice);
+}
+
 // Test/introspection: how many times freezeBattleInputUntilActive()
 // below has refused a host input this process. Battle-scoped; reset alongside the
 // rest of the banner-class bookkeeping in resetBannerState(). std::atomic to match
@@ -33417,6 +33442,7 @@ void selectOwnUnitAtEntry(Game* game)
 		return;
 
 	g_entrySelectDoneBattleId = battleId; // one-shot from here on
+	CoopBattleUi::showSquadLeftOut(battle);
 
 	// Already sitting on a unit this seat commands? Keep vanilla's choice - the
 	// only rule is that a seat never STARTS on a unit it cannot command.
@@ -38021,6 +38047,7 @@ void connectionTCP::sendCustomBattleSquad()
 			root["soldiers"].append(coopSerializeGuestSoldier(_game, soldier));
 	}
 	const std::string payload = root.toStyledString();
+	g_customBattleSquadSize = (int)root["soldiers"].size();
 	if (payload == g_customBattleSquadSent)
 		return;
 	g_customBattleSquadSent = payload;

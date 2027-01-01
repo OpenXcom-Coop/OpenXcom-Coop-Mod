@@ -365,6 +365,11 @@ bool refuseSelectUnitClick(const BattleUnit* target);
 /// deny/pending/cancel replaces it.
 void showSpectatorMode();
 
+/// Custom battle with three or more players: how many of this player's soldiers found no place on the craft, when the
+/// battle starts (STR_COOP_SQUAD_LEFT_OUT). The places are dealt to the players in turn, and a player who comes after the
+/// others have chosen takes some of theirs. An ENTRY notice as showSpectatorMode(). Nothing when all have a place.
+void showSquadLeftOut(SavedBattleGame* battle);
+
 // ---------------------------------------------------------------------------
 // Order feedback.
 //
