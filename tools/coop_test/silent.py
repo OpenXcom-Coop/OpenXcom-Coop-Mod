@@ -15,8 +15,9 @@ A test that changes a unit, a world or an option with the same command on both o
 silent ones too: the harness passes such a command on (see NOT_MIRRORED). A silent game has the mods and the options of the
 test's client. In the answers that a test reads the silent players, their bases and their results are left out of the lists
 (without_silent), so a test that says "two players" or "two bases" runs as it is. A text that names them and a number that
-counts them stay. The worlds are compared whole. A silent player closes every window that would hold up the others, places its first base in a Separate campaign after the players of the test, presses
-READY and END TURN when the others wait for it, and votes YES. It gives no order.
+counts them stay. The worlds are compared whole. A silent player closes every window that would hold up the others, places its first base in a Separate campaign after the players
+of the test, presses READY and END TURN when the others wait for it, and votes YES when all of them have voted. It gives no
+order.
 
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
@@ -144,6 +145,7 @@ class Autopilot:
         self._speed_set = {}
         self._pressed = {}
         self.may_place = lambda i: True     # a first base: when it is the turn of silent player i
+        self.stays = False          # does not leave the page after a custom battle
         self._t0 = time.monotonic()
 
     def take(self, gc):
@@ -219,9 +221,13 @@ class Autopilot:
             what = self._end_turn(gc)
         elif top == "VoteMenu":
             v = gc._cmd({"cmd": "vote_state"})
-            if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
+            votes = v.get("votes") or []
+            # last, when the players who decide have answered
+            if v.get("active") and votes[v.get("localSeat", 0):][:1] == [-1] and votes.count(-1) <= max(1, len(self.games)):
                 gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
                 what = "YES to " + str(v.get("action"))
+        elif top == "DebriefingState" and self.stays and "GeoscapeState" not in stack:
+            return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
             # only an OK: the same button also reads DISCONNECT, RESUME or ABANDON GAME
@@ -261,6 +267,7 @@ class SilentPlayers:
 
     def __init__(self):
         self.pilot = Autopilot()
+        self.pilot.stays = True
         self.host = None
         self.waiting = None         # (the test's client, its join command) of way 1
         self.busy = False
@@ -469,7 +476,8 @@ class SilentPlayers:
             c = self.host._cmd({"cmd": "get_coop"})
             in_session = c.get("coopStatic") and c.get("hasSave") and c.get("lobbyClosed")
             clients = [gc for gc in [self.client] + self.pilot.games if gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic")]
-            if not in_session or not all(gc in clients for gc in self.pilot.games):
+            on_globe = "GeoscapeState" in states(self.host)     # after a custom battle there is no world
+            if not in_session or not (c.get("inBattle") or on_globe) or not all(gc in clients for gc in self.pilot.games):
                 print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
                 return
             if c.get("inBattle"):
