@@ -36,11 +36,6 @@ def places(player, owner="HostPlayer", craft=14):
     return share + (turns.index(player) < left)
 
 
-def base_index(gc, name):
-    """The base's number in the world's list."""
-    return [b["name"] for b in gc._cmd({"cmd": "geo_state"})["bases"]].index(name)
-
-
 def bring_up(tag, ports, host_options=None, client_options=None, mods=()):
     return shared_fixture.bring_up(
         tag, ports, campaign_mode="coop",
