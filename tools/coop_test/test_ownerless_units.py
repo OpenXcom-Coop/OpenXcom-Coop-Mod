@@ -52,6 +52,8 @@ from test_delta_core import both  # noqa: E402
 from test_host_combat import evs_since  # noqa: E402
 from test_ai_origins import host_payloads  # noqa: E402
 
+SILENT_SKIP = "has no room for its tank on a craft that three or four players share"
+
 KEY = "48688"
 SEED_ROSTER, SEED_MAP, SEED_SHOT = 1, 1, 1   # host set_seed before the lobby / newbattle_ok / the conversion shot
 STEP_S = 30                               # every bounded wait (each step measured at <= 3 s)

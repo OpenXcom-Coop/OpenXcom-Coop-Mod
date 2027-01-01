@@ -25,6 +25,8 @@ import session
 import shared_fixture
 import test_failed_base_defense as drop_flow
 
+SILENT_SKIP = "a start that one player cannot finish is undone with two players, with more players the battle waits for the one who is missing"
+
 UFO = {"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH", "region": "STR_NORTH_AMERICA",
        "race": "STR_SECTOID", "trajectory": "P0", "state": "flying"}
 

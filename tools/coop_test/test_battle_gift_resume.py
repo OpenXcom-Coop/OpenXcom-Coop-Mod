@@ -43,6 +43,8 @@ import test_battle_gift_keep as KEEP  # noqa: E402
 import test_midbattle_resume as MBR  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 PORT, PORT2 = "47603", "47604"           # the coop session port of the battle and of its resume
 STEP_S = 30                               # every bounded wait (measured: each step <= 5 s)
 SAVE_S = 15                               # test_midbattle_resume's bound for the save file
