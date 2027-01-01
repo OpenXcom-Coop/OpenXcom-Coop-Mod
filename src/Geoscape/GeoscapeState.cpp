@@ -149,6 +149,7 @@
 #include "../CoopMod/SharedEcon.h"
 #include "../CoopMod/CoopBattleSetup.h"
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopNet.h"
 #include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopClockRule.h"
 #include "../CoopMod/CoopPlayers.h"
@@ -1801,10 +1802,12 @@ void GeoscapeState::think()
 				}
 				jroot["missions"] = jsites;
 
-				// The alien player of a PvP campaign on one world is shown every alien base, found or not, so its
+				// An alien player of a PvP campaign on one world is shown every alien base, found or not, so its
 				// replica must hold each one. Other replicas get alien bases with the world stream and alien_base_found.
-				if (_game->getSavedGame()->pvpOneWorldAlienPeer())
+				if (_game->getSavedGame()->isSeparateSingleWorld() && CoopSide::pvpOneWorld(_game->getSavedGame()))
 				{
+					Json::Value jalien;
+					jalien["state"] = "alien_world";
 					Json::Value jalienBases(Json::arrayValue);
 					for (auto* ab : *_game->getSavedGame()->getAlienBases())
 					{
@@ -1821,9 +1824,9 @@ void GeoscapeState::think()
 						ja["ownerPlayerName"] = ab->getOwnerPlayerName();
 						jalienBases.append(ja);
 					}
-					jroot["alienBases"] = jalienBases;
+					jalien["alienBases"] = jalienBases;
 
-					// X-COM bases a UFO has found (vanilla's retaliation target): shown to the alien player.
+					// X-COM bases a UFO has found (vanilla's retaliation target): shown to the alien players.
 					Json::Value jfound(Json::arrayValue);
 					for (auto* xbase : *_game->getSavedGame()->getBases())
 					{
@@ -1832,7 +1835,15 @@ void GeoscapeState::think()
 						jb["found"] = xbase->getRetaliationTarget();
 						jfound.append(jb);
 					}
-					jroot["basesFound"] = jfound;
+					jalien["basesFound"] = jfound;
+					// again after a while without a change, for a world that the alien player got in the meantime
+					const std::string alienWorld = jalien.toStyledString();
+					if (alienWorld != _coopAlienWorldSent || SDL_GetTicks() - _coopAlienWorldSentAt >= COOP_POSITIONS_KEEPALIVE_MS)
+					{
+						CoopNet::sendToSide(FACTION_HOSTILE, jalien);
+						_coopAlienWorldSent = alienWorld;
+						_coopAlienWorldSentAt = SDL_GetTicks();
+					}
 				}
 
 				_game->getCoopMod()->sendCoopSnapshotOnChange(SNAP_GEO_POSITIONS, jroot, COOP_POSITIONS_KEEPALIVE_MS);

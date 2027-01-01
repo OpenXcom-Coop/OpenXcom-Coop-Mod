@@ -40,6 +40,7 @@ namespace
 // connection itself reads them.
 //    name                                   who may send it   the host passes it on to
 const Kind KINDS[] = {
+	{ "alien_world",                          From::Host,     Pass::No },
 	{ "base_defense_choice",                  From::Client,   Pass::No },
 	{ "base_defense_ok",                      From::Client,   Pass::No },
 	{ "base_defense_open",                    From::Host,     Pass::No },

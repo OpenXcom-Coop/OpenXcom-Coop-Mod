@@ -85,6 +85,8 @@ private:
 	bool _coopPopupHold = false;
 	// coop test-harness: where harnessClockSteps() wants the number of steps, instead of the steps themselves
 	int *_harnessClockSteps = nullptr;
+	std::string _coopAlienWorldSent;   // what the alien players were last told of their bases, and when
+	Uint32 _coopAlienWorldSentAt = 0;
 	// coop: set at the first lose cutscene; a co-op frame walks several 5-second steps, and each reaches the loss check
 	bool _coopLossCutscenePushed = false;
 	// coop: what coopSnapshotsDue() saw when it last said yes, and when.

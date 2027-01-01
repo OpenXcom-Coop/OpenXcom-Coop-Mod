@@ -43661,48 +43661,54 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					sharedLiveSiteIdsValid = true;
 				}
 			}
+		}
+	}
 
-			// alien bases (sent only to the alien player of a PvP campaign on one world): create-or-update by coop id,
-			// because an undiscovered base's display id is 0. None is removed here: an alien base leaves the world through
-			// a battle, whose restream replaces this world, or in the host's daily step, which sends alien_bases.
-			if (obj.isMember("alienBases"))
+	// what only an alien player of a PvP campaign on one world is shown
+	if (stateString == "alien_world" && isSharedReplica() && _game->getSavedGame())
+	{
+		SavedGame* sg = _game->getSavedGame();
+
+		// alien bases: create-or-update by coop id, because an undiscovered base's display id is 0. None is removed
+		// here: an alien base leaves the world through a battle, whose restream replaces this world, or in the host's
+		// daily step, which sends alien_bases.
+		if (obj.isMember("alienBases"))
+		{
+			for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)
 			{
-				for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)
+				const Json::Value& ja = obj["alienBases"][i];
+				const int coopId = ja.get("coopId", 0).asInt();
+				if (coopId == 0) continue;
+				AlienBase* ab = nullptr;
+				for (auto* b : *sg->getAlienBases())
+					if (b->_coop_alienbase_id == coopId) { ab = b; break; }
+				if (!ab)
 				{
-					const Json::Value& ja = obj["alienBases"][i];
-					const int coopId = ja.get("coopId", 0).asInt();
-					if (coopId == 0) continue;
-					AlienBase* ab = nullptr;
-					for (auto* b : *sg->getAlienBases())
-						if (b->_coop_alienbase_id == coopId) { ab = b; break; }
-					if (!ab)
-					{
-						AlienDeployment* dep = _game->getMod()->getDeployment(ja.get("deployment", "").asString(), false);
-						if (!dep) continue;
-						ab = new AlienBase(dep, ja.get("startMonth", 0).asInt());
-						ab->_coop_alienbase_id = coopId;
-						sg->getAlienBases()->push_back(ab);
-					}
-					ab->setId(ja.get("id", 0).asInt());
-					ab->setLongitude(ja["lon"].asDouble());
-					ab->setLatitude(ja["lat"].asDouble());
-					ab->setAlienRace(ja.get("race", "").asString());
-					ab->setPactCountry(ja.get("pactCountry", "").asString());
-					ab->setOwnerPlayerName(ja.get("ownerPlayerName", "").asString());
-					ab->setDiscovered(ja.get("discovered", false).asBool());
+					AlienDeployment* dep = _game->getMod()->getDeployment(ja.get("deployment", "").asString(), false);
+					if (!dep) continue;
+					ab = new AlienBase(dep, ja.get("startMonth", 0).asInt());
+					ab->_coop_alienbase_id = coopId;
+					sg->getAlienBases()->push_back(ab);
 				}
+				ab->setId(ja.get("id", 0).asInt());
+				ab->setLongitude(ja["lon"].asDouble());
+				ab->setLatitude(ja["lat"].asDouble());
+				ab->setAlienRace(ja.get("race", "").asString());
+				ab->setPactCountry(ja.get("pactCountry", "").asString());
+				ab->setOwnerPlayerName(ja.get("ownerPlayerName", "").asString());
+				ab->setDiscovered(ja.get("discovered", false).asBool());
 			}
+		}
 
-			// X-COM bases a UFO has found (sent with the alien bases): the replica keeps the host's flag.
-			if (obj.isMember("basesFound"))
+		// X-COM bases a UFO has found: the replica keeps the host's flag.
+		if (obj.isMember("basesFound"))
+		{
+			for (const Json::Value& jb : obj["basesFound"])
 			{
-				for (const Json::Value& jb : obj["basesFound"])
-				{
-					const int coopBaseId = jb.get("coopBaseId", 0).asInt();
-					for (auto* xbase : *sg->getBases())
-						if (xbase->_coop_base_id == coopBaseId)
-							xbase->setRetaliationTarget(jb.get("found", false).asBool());
-				}
+				const int coopBaseId = jb.get("coopBaseId", 0).asInt();
+				for (auto* xbase : *sg->getBases())
+					if (xbase->_coop_base_id == coopBaseId)
+						xbase->setRetaliationTarget(jb.get("found", false).asBool());
 			}
 		}
 	}
