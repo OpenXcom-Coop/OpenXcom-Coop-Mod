@@ -239,7 +239,7 @@ def rejoin(host, client, client2, ev):
         if session.has_state(host, "Profile"):
             host.cmd({"cmd": "profile_ok"})
             return None
-        return SRB.dialog(host).get("backVisible") or None
+        return session.everybody_is_back(host) or None
     host.wait_for("host dialog offers RESUME", resume_offered, timeout=STEP_S, interval=0.25)
     ev["hostReady"] = SRB.dialog(host)
     ev["resume"] = host.ok({"cmd": "coop_dialog_back"})

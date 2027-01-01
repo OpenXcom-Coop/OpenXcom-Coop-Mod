@@ -52,6 +52,8 @@ class Profile : public State
 	~Profile();
 	/// Handler for the OK button (public so test automation can invoke it).
 	void buttonOK(Action *);
+	/// Closes the window where it would hold up a running game.
+	void think() override;
 
 };
 

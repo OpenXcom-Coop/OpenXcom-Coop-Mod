@@ -2825,6 +2825,19 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 		}
 	}
+	else if (cmd == "finish_new_base")
+	{
+		// A new base whose player is at its name or at its lift already: gives it the name <name> and the lift at <liftX>,<liftY>.
+		if (BaseNameState* nameState = findState<BaseNameState>(_game))
+			nameState->setNameAndConfirm(req.get("name", "New Base").asString());
+		PlaceLiftState* lift = findState<PlaceLiftState>(_game);
+		if (!lift)
+			resp["error"] = "no PlaceLiftState";
+		else if (lift->harnessPlaceLift(req.get("liftX", 2).asInt(), req.get("liftY", 2).asInt()))
+			resp["ok"] = true;
+		else
+			resp["error"] = "no access lift available";
+	}
 	else if (cmd == "shared_cmd")
 	{
 		// Submit an arbitrary shared_cmd through the protocol (used to
@@ -17543,6 +17556,16 @@ std::string TestServer::execute(const std::string& line)
 						// the exact string the geoscape UI would show (shared code
 						// path -> host and client must match)
 						jc["displayStatus"] = c->getDisplayStatus(_game->getLanguage());
+						Json::Value vehicles(Json::arrayValue); // the tanks aboard, each with its player
+						for (const Vehicle* vehicle : *c->getVehicles())
+						{
+							Json::Value row(Json::arrayValue);
+							row.append(vehicle->getRules()->getType());
+							row.append(vehicle->getCoop());
+							row.append(vehicle->getOwnerPlayerName());
+							vehicles.append(row);
+						}
+						jc["vehicles"] = vehicles;
 						crafts.append(jc);
 					}
 					jb["crafts"] = crafts;
@@ -20286,6 +20309,15 @@ std::string TestServer::execute(const std::string& line)
 			// harness to assert dialog wording/scaling and to catch a lingering
 			// "Connecting..." (code 15) buried under the lobby.
 			CoopState* cs = findState<CoopState>(_game);
+			// the host's wait for the players ended without a click; {taken: true} ends the report of it,
+			// {keepWaiting: true} puts that end off until {keepWaiting: false}
+			resp["wentOnByItself"] = CoopState::wentOnByItself;
+			if (req.get("taken", false).asBool())
+				CoopState::wentOnByItself = false;
+			if (req.isMember("keepWaiting"))
+				CoopState::harnessKeepsWaiting = req["keepWaiting"].asBool();
+			resp["keepWaiting"] = CoopState::harnessKeepsWaiting;
+			resp["everybodyBack"] = cs && cs->getStateCode() == COOP_DLG_WAIT_PLAYERS && cs->waitSatisfied();
 			if (!cs)
 			{
 				resp["present"] = false;

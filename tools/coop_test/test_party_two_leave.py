@@ -72,7 +72,7 @@ def row_gone_while_loading(r, row, p):
     p.drop(1)
     L.wait(lambda: L.stack(p.host)[-1:] == ["Profile"], 2.0)    # the host reads that the player has joined
     if L.stack(p.host)[-1:] == ["Profile"]:
-        p.host.cmd({"cmd": "profile_ok"})
+        p.host.cmd({"cmd": "profile_ok", "top": True})
     L.missing(r, row + "-again", p, before, 1)
     p.rejoin(1, wait=False)
     L.back(r, row, p, before)
