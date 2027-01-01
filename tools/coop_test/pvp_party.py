@@ -5,7 +5,9 @@ A player is named by seat. `aliens` is the tuple of the seats that play the alie
 X-COM player has a base, a wallet and a research list of its own, by the rules of a Separate campaign, and the shares are
 counted over the X-COM players only. An alien player has none of them and is shown $1,000.
 
-  start(p, aliens)      lobby, sides, START, one first base per X-COM player, BEGIN. Returns the X-COM seats
+  start(p, aliens)      lobby, sides, START, one first base per X-COM player, BEGIN. Returns the X-COM seats, and p.aliens
+                        names the alien seats from then on
+  cell(), evidence()    one PASS / FAIL or EVIDENCE line. RESULTS keeps every cell of this run
   Rows(name, p, aliens) the rows of the tests test_pvp_party_two_xcom.py and test_pvp_party_four.py
 """
 
@@ -37,6 +39,17 @@ SHOWN = 1000                                        # the balance an alien playe
 RIFLE, RIFLE_COST, RIFLES = "STR_RIFLE", 3000, 3
 SKYRANGER = "STR_SKYRANGER"
 PLACED_S, APPLY_S, DAY_S, MONTH_S, QUIET_S = 60, 20, 90, 180, 2
+RESULTS = {}                                        # {"row.cell": passed}
+
+
+def cell(row, name, bad, good):
+    """One result. bad: the list of what is wrong, empty when the cell passed. good: what was seen then."""
+    print(f"{'FAIL' if bad else 'PASS'} {row}.{name}: {'; '.join(bad) if bad else good}", flush=True)
+    RESULTS[f"{row}.{name}"] = not bad
+
+
+def evidence(row, **what):
+    print(f"EVIDENCE {row}: {json.dumps(what, sort_keys=True, default=str)[:3000]}", flush=True)
 
 
 def make_mod(root, rules=""):
@@ -140,7 +153,7 @@ def place_base(p, seat):
 
 def start(p, aliens, before_last=None):
     """A new campaign up to the running globe. before_last() is called while the last X-COM player still has no base."""
-    aliens = tuple(s for s in aliens if p.has_seat(s))
+    p.aliens = aliens = tuple(s for s in aliens if p.has_seat(s))
     xcom = [s for s in seats(p) if s not in aliens]
     p.lobby("separate")
     pick_sides(p, aliens)
@@ -167,21 +180,25 @@ class Rows:
             ("month", ("bonus_paid", "wallets", "report", "alien_report", "equal")))
 
     def __init__(self, name, p, aliens):
-        self.name, self.p, self.results = name, p, []
+        self.name, self.p = name, p
         self.aliens = [s for s in aliens if p.has_seat(s)]
         self.xcom = [s for s in seats(p) if s not in self.aliens]
 
     # ---- output ----------------------------------------------------------------------------------------------------
 
+    @property
+    def results(self):
+        """[(cell, passed)] of this campaign, in order."""
+        return [(n, ok) for n, ok in RESULTS.items() if n.startswith(self.name + ".")]
+
     def cell(self, row, name, ok, detail):
-        print(f"{'PASS' if ok else 'FAIL'} {self.name}.{row}.{name}: {detail}", flush=True)
-        self.results.append((f"{self.name}.{row}.{name}", bool(ok)))
+        cell(f"{self.name}.{row}", name, [] if ok else [str(detail)], detail)
 
     def equal(self, row, name, got, want, what):
         self.cell(row, name, got == want, f"{what}: {got}" + ("" if got == want else f", want {want}"))
 
     def evidence(self, row, **what):
-        print(f"EVIDENCE {self.name}.{row}: {json.dumps(what, sort_keys=True, default=str)[:3000]}", flush=True)
+        evidence(f"{self.name}.{row}", **what)
 
     # ---- reads -----------------------------------------------------------------------------------------------------
 
@@ -265,8 +282,7 @@ class Rows:
         self.cell("orders", "alien_refused", got == self.everywhere(want)
                   and all(a[0] == len(self.xcom) for a in answers.values()),
                   f"refusals per alien player {answers}, wallets {got}")
-        for gc in p.all:
-            close_windows(gc)
+        self.to_globe()
 
     def row_research(self):
         p, owner = self.p, self.xcom[-1]
@@ -303,12 +319,16 @@ class Rows:
         self.p.wait_all("the globe", lambda gc: close_windows(gc) or geo.on_geoscape(gc), timeout=60)
         self.p.wait_globe()
 
-    def row_month(self):
-        p, n = self.p, len(self.xcom)
+    def near_month_end(self):
+        """The clock stands in the last hours of the month."""
         # a client counts a delivery's hours from the clock, so nothing may be on its way when the clock jumps below
-        assert self.run(lambda: not any(b["transfers"] for gc in p.all for b in bases(gc)), DAY_S, 3), "a delivery is late"
+        assert self.run(lambda: not any(b["transfers"] for gc in self.p.all for b in bases(gc)), DAY_S, 3), "a delivery is late"
+        self.p.host.ok({"cmd": "set_geo_day", "day": 31, "hour": 22})
+
+    def row_month(self, row="month"):
+        p, n = self.p, len(self.xcom)
+        self.near_month_end()
         p.host.ok({"cmd": "add_research_score", "points": 2000 * n})
-        p.host.ok({"cmd": "set_geo_day", "day": 31, "hour": 22})
         before = self.same_wallets()[0]
         funding = p.host.ok({"cmd": "month_report"})["countryFunding"]
         upkeep = {s: base_report(p.host, p.bases[s])["ownerPlayerMaintenance"] for s in self.xcom}
@@ -318,23 +338,23 @@ class Rows:
             session.wait_widget_ready(gc, "OK", timeout=5)
         report = self.by_seat(texts)
         bonus = {s: (money(line(report[s], "Performance Bonus")) or [0])[0] for s in self.xcom}
-        self.evidence("month", before=before, funding=funding, upkeep=upkeep, report=report)
-        self.cell("month", "bonus_paid", all(bonus.values()) and len(set(bonus.values())) == 1,
+        self.evidence(row, before=before, funding=funding, upkeep=upkeep, report=report)
+        self.cell(row, "bonus_paid", all(bonus.values()) and len(set(bonus.values())) == 1,
                   f"control: every X-COM player's bonus is {bonus}")
         net = {s: funding - upkeep[s] for s in self.xcom}
         want = {p.names[s]: before[p.names[s]] + net[s] // n + bonus[s] for s in self.xcom}
-        self.equal("month", "wallets", self.same_wallets(), self.everywhere(want), "wallets after the month")
+        self.equal(row, "wallets", self.same_wallets(), self.everywhere(want), "wallets after the month")
         rows = {s: [money(line(report[s], head)) for head in ("Maintenance", "Player Costs", "Balance")] for s in self.xcom}
-        self.equal("month", "report", rows, {s: [[upkeep[s]], [net[s] - net[s] // n], [want[p.names[s]]]]
-                                             for s in self.xcom}, "own upkeep, player costs, balance")
+        self.equal(row, "report", rows, {s: [[upkeep[s]], [net[s] - net[s] // n], [want[p.names[s]]]]
+                                         for s in self.xcom}, "own upkeep, player costs, balance")
         seen = {s: [line(report[s], "Player Costs"), money(line(report[s], "Balance"))] for s in self.aliens}
-        self.equal("month", "alien_report", seen, {s: [None, [SHOWN]] for s in self.aliens}, "player costs, balance")
+        self.equal(row, "alien_report", seen, {s: [None, [SHOWN]] for s in self.aliens}, "player costs, balance")
         self.to_globe()
         try:
             p.assert_worlds_equal(f"{self.name} after the month")
-            self.cell("month", "equal", True, "every world equal to the host's")
+            self.cell(row, "equal", True, "every world equal to the host's")
         except AssertionError as e:
-            self.cell("month", "equal", False, str(e)[:600])
+            self.cell(row, "equal", False, str(e)[:600])
 
     # ---- driver ----------------------------------------------------------------------------------------------------
 
@@ -352,10 +372,11 @@ class Rows:
                     getattr(self, f"row_{row}")()
                 except Exception as e:  # noqa: BLE001
                     why = f"{type(e).__name__}: {str(e)[:400]}"
+                    print(f"CAPTURE {self.name}.{row}: {why}; {self.p.describe()}"[:3000], flush=True)
                     try:
                         self.to_globe()
-                    except Exception:  # noqa: BLE001 - the next row says what it finds
-                        pass
+                    except Exception:  # noqa: BLE001 - no later row can begin
+                        error = f"after {row}: {why}"
             done = {n for n, _ in self.results}
             if why and why != error and all(f"{self.name}.{row}.{name}" in done for name in cells):
                 self.cell(row, "end", False, why)        # every cell was read, and then the row did not get back to the globe
@@ -365,14 +386,15 @@ class Rows:
         return all(ok for _, ok in self.results)
 
 
-def run_layouts(tag, players, layouts, wanted):
-    """One campaign per layout {name: alien seats}. Exits 0 when every cell passed, else 1."""
+def run_layouts(tag, players, layouts, wanted, rows_of=Rows, **party_args):
+    """One campaign per layout {name: alien seats}, played by rows_of. Exits 0 when every cell passed, else 1."""
     import party
     t0, results = time.time(), []
     with tempfile.TemporaryDirectory(prefix="oxc_pvp_party_") as root:
         for name in wanted or layouts:
-            with party.Party(f"{tag}_{name}", players=players, mods=[make_mod(os.path.join(root, name))]) as p:
-                rows = Rows(name, p, layouts[name])
+            with party.Party(f"{tag}_{name}", players=players, mods=[make_mod(os.path.join(root, name))],
+                             **party_args) as p:
+                rows = rows_of(name, p, layouts[name])
                 rows.play()
                 results += rows.results
     failed = [n for n, ok in results if not ok]
