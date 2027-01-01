@@ -472,7 +472,7 @@ void CraftSoldiersState::initList(size_t scrl)
 	// which they leave the craft. This is a non-destructive local view; row indexing
 	// below goes through _viewSoldiers.
 	_viewSoldiers = CrewOrder::listed(_game, _base);
-	_crewControls.update(_game, _base, true);
+	_crewControls.update(_game, this, _base, c, true);
 	// coop
 	for (auto* soldier : _viewSoldiers)
 	{
@@ -608,6 +608,7 @@ void CraftSoldiersState::think()
 		_base->prepareSoldierStatsWithBonuses();
 		initList(_lstSoldiers->getScroll());
 	}
+	_crewControls.think(_game, this); // coop: names the soldiers who are locked in
 }
 
 /**

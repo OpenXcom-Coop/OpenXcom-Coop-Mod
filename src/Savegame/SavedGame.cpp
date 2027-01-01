@@ -689,6 +689,10 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 			(seat >= 0 && static_cast<size_t>(seat) < _coopPlayers.size())
 			? _separateCampaign.getPlayer(_coopPlayers[seat]) : nullptr;
 		setTemplates(profile ? profile->equipmentTemplates : SeparateEcon::EquipmentTemplates(), mod);
+		// the world's deployments are the host's own: its profile keeps them on a client, for the crafts at the host's bases
+		if (!_coopPlayers.empty())
+			if (SeparateEcon::CampaignData::PlayerState* host = _separateCampaign.getPlayer(_coopPlayers.front()))
+				host->craftDeployments = _customRuleCraftDeployments;
 		_customRuleCraftDeployments = profile ? profile->craftDeployments : std::map<std::string, RuleCraftDeployment>();
 	}
 	else

@@ -87,6 +87,8 @@ enum CoopDialogCode {
 	COOP_DLG_NO_PLAYER_NAME = 569,
 	// OK in the battle settings while a player in the lobby has not pressed READY
 	COOP_DLG_NOT_READY = 571,
+	// coop: HOST - one of several players has left the lobby: "<names> has left the server" + OK. The others are still there.
+	COOP_DLG_PLAYER_HAS_LEFT = 572,
 };
 
 /**

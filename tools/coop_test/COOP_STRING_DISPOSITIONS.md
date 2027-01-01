@@ -155,6 +155,9 @@ allowed as long as its row says so.
 | STR_COOP_DENY_WEAPON_MISSING | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |
 | STR_COOP_DENY_ITEM_MISSING | WIRED | - | The `inv_move` admission deny `item_missing`, `kReasonStrTable` row - the placed item is no longer the actor's own or loose on its tile (a partner's explosion removed it, another unit took it). Shown on the banner and on the inventory's own message line (`CoopBattleUi::inventoryLineText()`). |
 | STR_COOP_DENY_NOT_YOUR_UNIT | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). |
+| STR_COOP_DENY_PLAYERS_UNIT | WIRED | - | The refusal above in a battle with three or four players: it names the player whose soldier it is (`showNotYourUnit()`, connectionTCP.cpp). An order that the host refuses keeps the text above. |
+| STR_COOP_GIFT_TO_WHOM | WIRED | - | The question of the window that gives a soldier away (`GiftSoldierMenu`), in a battle and in a campaign. |
+| STR_COOP_GIFT_RECEIVED | WIRED | - | The window of the player who has received a soldier in a battle (`coopGiftPump`, connectionTCP.cpp). |
 | STR_COOP_DENY_TURN_OVER | WIRED | - | Deny table, `kReasonStrTable` (connectionTCP.cpp). Keeps its own text. |
 | STR_COOP_DENY_NOT_YOUR_GO | WIRED | - | LOCAL-only refusal reason (never a wire deny) - `kReasonStrTable` row (connectionTCP.cpp), rendered with the baton holder's seat name (`showDeny`'s templated arm) via `coopRefuseIfNotMayCommand()`/`BattlescapeState::btnKneelClick` and the two map refusers (`coopBlockLocalExecution`/`coopBlockWalkArm`). |
 | STR_COOP_DENY_READY_WAIT | WIRED | - | Parallel-mode refusal for a player who has pressed END TURN - `kReasonStrTable` row `ready_wait` (connectionTCP.cpp): LOCAL-only (never a wire deny): shown by `coopRefuseIfNotMayCommand()`, `coopRefuseIfReadied()`, the map refusers and the inventory guard; `CoopBattleUi::tick()` clears it from the banner once the player is no longer readied. |
@@ -164,6 +167,7 @@ allowed as long as its row says so.
 | STR_COOP_CANCEL_UNIT_UNDER_FIRE | WIRED | - | Cancel table (connectionTCP.cpp). Reused by the walk halt presenter for `reason:"reaction"`. |
 | STR_COOP_CANCEL_UNIT_DOWN | WIRED | - | Cancel table (connectionTCP.cpp). Reused by the walk halt presenter for `reason:"unit_down"`. |
 | STR_COOP_CANCEL_NEW_CONTACT | WIRED | - | Cancel table (connectionTCP.cpp). |
+| STR_COOP_CANCEL_PAUSED | WIRED | - | The reason `paused` (`kReasonStrTable`, connectionTCP.cpp): an order that waited was given up because a player left or a copy of the battle is repaired, or the host refused an order sent during the pause. |
 | STR_COOP_CANCEL_EVENT | WIRED | - | Unknown-cause fallback, "Order cancelled - {0}" (connectionTCP.cpp). The walk halt presenter never reuses this shape: a halted walk is not a cancelled order and must never render a raw wire enum in a `{0}` slot. |
 | STR_COOP_HALT_PATH_BLOCKED | WIRED | - | The `blocked` row of the WALK HALT presenter, `CoopBattleUi::showWalkHalt()`, raised on the CLIENT apply path when a `bt_action_end` carrying `halted:true` + `reason:"blocked"` resolves an action THIS client ordered. The halt enum is DISTINCT from the deny enum, and its table has NO `{0}` catch-all - an unknown reason shows nothing and logs. Of the eight reasons this is the ONLY coop key: `spot`/`reaction`/`unit_down` reuse the three `_CANCEL_` rows above, `no_tu`/`no_energy` reuse VANILLA's own `STR_NOT_ENOUGH_TIME_UNITS`/`STR_NOT_ENOUGH_ENERGY` (the exact strings vanilla writes to `_action.result` at UnitWalkBState's two guards), and `prox` (`STR_COOP_HALT_PROXIMITY`) / `fall` (`STR_COOP_HALT_FELL`) are reserved and not in the `.yml` files because the walk code cannot produce either - adding them now would create orphans. WORDING: a halted walk is NOT "cancelled" (the unit moved), so it reads "Move stopped - path blocked", never "Order cancelled - ...". |
 | STR_COOP_DESYNC_HALTED | WIRED | - | Sticky desync banner (`CoopBattleUi::showDesyncHalted()` in connectionTCP.cpp, CoopBattleUi.h), "Desync detected - battle halted"; shown from the desync until the automatic repair replaces the battle, and kept by a held or failed repair. |
@@ -186,6 +190,7 @@ allowed as long as its row says so.
 | STR_COOP_PLAYER | WIRED | - | `TransferBaseState`: the heading over the owners' names, only in a Separate campaign with three or four players. |
 | STR_COOP_NAMES_LAST | WIRED | - | `CoopNames::list()` (CoopNames.cpp), the text for a list of players: puts the last name behind the others, "Anna and Ben", "Anna, Ben and Carl". |
 | STR_COOP_NAMES_NEXT | WIRED | - | `CoopNames::list()`: puts each name between the first and the last behind the ones before it. |
+| STR_COOP_NAMES_MORE | WIRED | - | `CrewLock::write()`: the last entry of a list of names that has no room for all of them: {0} = how many are not named, "Anna, Ben and 3 more". |
 | STR_COOP_PLAYER_NUMBER | WIRED | - | `CoopNames::ofSeats()`: stands for a player whose name this machine does not know yet; {0} = the seat, counted from 1. |
 | STR_COOP_WAITING_FOR | WIRED | - | CoopState's waiting windows: the wait for a battle to start ({0} = the list of players). |
 | STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the wait for first bases, for the host and, with three or four players, for a player who has placed one ({0} = those without a base). |
@@ -219,6 +224,8 @@ allowed as long as its row says so.
 | STR_COOP_CREW_ALTERNATE | WIRED | - | Button under the base's and the craft's soldier list (`CrewControls`): the crew leaves the craft in turn, a soldier of each player. Shown while the soldiers of exactly two players are at the base. |
 | STR_COOP_CREW_SEQUENCE | WIRED | - | Button of the same lists: the crew leaves the craft one player after the other, the host's soldiers first. |
 | STR_COOP_CREW_OWN_ONLY | WIRED | - | Switch of the same lists: only the player's own soldiers are listed, and a move keeps them on the places they hold. |
+| STR_COOP_CREW_LOCKED_IN | WIRED | - | With traditional turns, the window over the base's or the craft's soldier list (`CrewLockState`) when soldiers cannot leave their craft in the first turn: {0} = their names. Opens with the list and when a change of the order locks the first one in. |
+| STR_COOP_CREW_LOCKED | WIRED | - | The same as a red line under these lists (`CrewControls`) and on the landing question, as long as somebody is locked in: {0} = the names. |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
@@ -242,6 +249,12 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once all players are there. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
 | STR_COOP_LOBBY_WAITING_FOR_READY | WIRED | - | The same line for a player who has pressed READY: `{0}` = the names of those who have not. |
+| STR_COOP_LOBBY_ONE_JOINS | WIRED | - | The same line while another player's game is not done with its join. |
+| STR_COOP_LOBBY_SOME_JOIN | WIRED | - | The same for more than one player, `{0}` = their names. |
+| STR_COOP_LOBBY_JOINING | WIRED | - | The Status column of a player whose game is not done with its join. |
+| STR_COOP_LOBBY_MISSING | WIRED | - | The Status column of a player of the saved campaign who is not in the lobby. |
+| STR_COOP_PLAYER_HAS_JOINED | WIRED | - | The chat line of the other players when `{0}` joins. |
+| STR_COOP_PLAYER_HAS_LEFT | WIRED | - | The host's window and the chat line of the other players when `{0}` leaves. |
 | STR_COOP_LOBBY_SETTINGS_CHANGED | WIRED | - | The same line after a changed setting took READY back for all, until this player presses it again. |
 | STR_COOP_LOBBY_BATTLE_NEEDS_READY | WIRED | - | The dialog (`COOP_DLG_NOT_READY`) on OK in the battle settings while somebody has not pressed READY: `{0}` = the names. No battle is made. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |

@@ -24,6 +24,7 @@
 #include "../Savegame/SavedBattleGame.h"
 #include "../Engine/Game.h"
 #include "../Engine/Action.h"
+#include "../Engine/Font.h"
 #include "../Engine/Exception.h"
 #include "../Engine/Options.h"
 #include "../Engine/Unicode.h"
@@ -38,6 +39,8 @@
 
 #include "HostMenu.h"
 #include "CoopLobby.h"
+#include "CoopNames.h"
+#include "CoopPlayerText.h"
 #include "CoopPlayers.h"
 #include "BattleAuthority.h"
 #include "SeparateEcon.h"
@@ -58,63 +61,50 @@
 namespace OpenXcom
 {
 
-struct comparePlayerName
+/// What a row shows as its player's ping: "12 ms", or "-" when it is not known.
+static std::string pingText(const CoopPlayer &player)
 {
-	bool _reverse;
+	if (player.seat == 0)
+		return "0 ms"; // the times are those to the host
+	return player.connected() && player.pingMs >= 0 ? std::to_string(player.pingMs) + " ms" : "-";
+}
 
-	comparePlayerName(bool reverse) : _reverse(reverse) {}
+/// The game of the player in @a seat is not done with its join. This player sees the lobby, so its own is.
+static bool stillJoins(int seat)
+{
+	return seat != CoopPlayers::mySeat() && CoopPlayers::player(seat).state == CoopPlayerState::Joining;
+}
+
+/// The order of the list by one column. The same on every machine: players who are equal there stay in the order of their seats.
+struct comparePlayers
+{
+	playerSort _sort;
+
+	explicit comparePlayers(playerSort sort) : _sort(sort) {}
 
 	bool operator()(const playerInfo& a, const playerInfo& b) const
 	{
-		if (a.reserved == b.reserved)
+		const bool down = _sort == SORT_NAME_LOBBY_DESC || _sort == SORT_TEAM_LOBBY_DESC || _sort == SORT_LATENCY_LOBBY_DESC;
+		const playerInfo &first = down ? b : a, &second = down ? a : b;
+		switch (_sort)
 		{
-			return Unicode::naturalCompare(a.name, b.name);
+		case SORT_TEAM_LOBBY_ASC:
+		case SORT_TEAM_LOBBY_DESC:
+			if (first.team != second.team)
+				return Unicode::naturalCompare(first.team, second.team);
+			break;
+		case SORT_LATENCY_LOBBY_ASC:
+		case SORT_LATENCY_LOBBY_DESC:
+			if (first.latency != second.latency)
+				return Unicode::naturalCompare(first.latency, second.latency); // "9 ms" before "10 ms"
+			break;
+		default:
+			if (first.name != second.name)
+				return Unicode::naturalCompare(first.name, second.name);
 		}
-		else
-		{
-			return _reverse ? b.reserved : a.reserved;
-		}
+		return a.id < b.id;
 	}
 };
-
-struct comparePlayerTeam
-{
-	bool _reverse;
-
-	comparePlayerTeam(bool reverse) : _reverse(reverse) {}
-
-	bool operator()(const playerInfo& a, const playerInfo& b) const
-	{
-		if (a.reserved == b.reserved)
-		{
-			return Unicode::naturalCompare(a.team, b.team);
-		}
-		else
-		{
-			return _reverse ? b.reserved : a.reserved;
-		}
-	}
-};
-
-struct comparePlayerLatency
-{
-	bool _reverse;
-
-	comparePlayerLatency(bool reverse) : _reverse(reverse) {}
-
-	bool operator()(const playerInfo& a, const playerInfo& b) const
-	{
-		if (a.reserved == b.reserved)
-		{
-			return a.latency < b.latency;
-		}
-		else
-		{
-			return _reverse ? b.reserved : a.reserved;
-		}
-	}
-};
-
 
 /**
  * Initializes all the elements in the Saved Game screen.
@@ -204,6 +194,10 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	_txtTeam = new Text(110, 9, 204, isMobile ? 40 : 32);
 	_txtLatency = new Text(110, 9, 263, isMobile ? 40 : 32);
 	_lstPlayers = new TextList(288, isMobile ? 104 : 112, 8, isMobile ? 50 : 42);
+	const Font *small = _game->getMod()->getFont("FONT_SMALL");
+	for (int row = 0; row < COOP_MAX_SEATS; ++row)
+		_names[row] = new CoopPlayerText(_resumeToGame ? 188 : 118, small->getHeight(), 16,
+			_lstPlayers->getY() + row * (small->getHeight() + small->getSpacing()));
 	_txtDetails = new Text(288, 16, 16, 156);
 	_sortName = new ArrowButton(ARROW_NONE, 11, 8, 16, isMobile ? 40 : 32);
 	_sortTeam = new ArrowButton(ARROW_NONE, 11, 8, 204, isMobile ? 40 : 32);
@@ -224,6 +218,8 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	add(_txtTeam, "text", "saveMenus");
 	add(_txtLatency, "text", "saveMenus");
 	add(_lstPlayers, "list", "saveMenus");
+	for (CoopPlayerText *name : _names)
+		add(name, "text", "saveMenus");
 	add(_txtDetails, "text", "saveMenus");
 	add(_sortName, "text", "saveMenus");
 	add(_sortTeam, "text", "saveMenus");
@@ -422,46 +418,39 @@ void LobbyMenu::init()
 
 void LobbyMenu::sortList(playerSort sort)
 {
-	switch (sort)
-	{
-	case SORT_NAME_LOBBY_ASC:
-		std::sort(_connectedPlayers.begin(), _connectedPlayers.end(), comparePlayerName(false));
-		break;
-	case SORT_NAME_LOBBY_DESC:
-		std::sort(_connectedPlayers.rbegin(), _connectedPlayers.rend(), comparePlayerName(true));
-		break;
-	case SORT_TEAM_LOBBY_ASC:
-		std::sort(_connectedPlayers.begin(), _connectedPlayers.end(), comparePlayerTeam(false));
-		break;
-	case SORT_TEAM_LOBBY_DESC:
-		std::sort(_connectedPlayers.rbegin(), _connectedPlayers.rend(), comparePlayerTeam(true));
-		break;
-	case SORT_LATENCY_LOBBY_ASC:
-		std::sort(_connectedPlayers.begin(), _connectedPlayers.end(), comparePlayerLatency(false));
-			break;
-	case SORT_LATENCY_LOBBY_DESC:
-		std::sort(_connectedPlayers.rbegin(), _connectedPlayers.rend(), comparePlayerLatency(true));
-		break;
-	}
+	std::sort(_connectedPlayers.begin(), _connectedPlayers.end(), comparePlayers(sort));
 	updateList();
 }
 
+/**
+ * Fills the list. Every player's name is in that player's colour: it is drawn over the list's own.
+ */
 void LobbyMenu::updateList()
 {
+	for (CoopPlayerText *name : _names)
+		name->setVisible(false);
 	int row = 0;
-	int color = _lstPlayers->getSecondaryColor();
-	for (auto &playerInfo : _connectedPlayers)
+	for (const auto &player : _connectedPlayers)
 	{
-		std::string latencyText = playerInfo.latency + " ms";
+		const int seat = player.id - 1;
+		const std::string missing = tr("STR_COOP_LOBBY_MISSING");
 		if (_resumeToGame)
-			_lstPlayers->addRow(3, playerInfo.name.c_str(), playerInfo.team.c_str(), latencyText.c_str());
+			_lstPlayers->addRow(3, player.name.c_str(), player.team.c_str(), player.reserved ? missing.c_str() : player.latency.c_str());
 		else
-			_lstPlayers->addRow(4, playerInfo.name.c_str(), readyText(playerInfo.id - 1).c_str(), playerInfo.team.c_str(), latencyText.c_str());
-		if (playerInfo.reserved && _origin != OPT_BATTLESCAPE)
+			_lstPlayers->addRow(4, player.name.c_str(), player.reserved ? missing.c_str() : readyText(seat).c_str(), player.team.c_str(),
+				player.latency.c_str());
+		Uint8 own[CoopPlayerColours::SHADES];
+		if (row < COOP_MAX_SEATS && getPlayerShades(seat, own))
 		{
-			_lstPlayers->setRowColor(row, color);
+			// the letters in the clear colour of the player's cursor, with a dark outline
+			Uint8 shades[CoopPlayerColours::SHADES];
+			CoopPlayerColours::outlinedShades(_game->getMod(), getPalette(), seat, shades);
+			shades[0] = own[0];
+			_names[row]->setPlayerShades(shades);
+			_names[row]->setText(player.name);
+			_names[row]->setVisible(true);
 		}
-		row++;
+		++row;
 	}
 }
 
@@ -635,7 +624,7 @@ bool LobbyMenu::playersHere() const
 
 bool LobbyMenu::startEligible() const
 {
-	return playersHere() && CoopLobby::everybodyReady(_game);
+	return playersHere() && missingPlayers().empty() && CoopLobby::everybodyReady(_game);
 }
 
 /**
@@ -649,6 +638,8 @@ void LobbyMenu::btnReadyPress(Action*)
 
 std::string LobbyMenu::readyText(int seat) const
 {
+	if (stillJoins(seat))
+		return tr("STR_COOP_LOBBY_JOINING");
 	return tr(CoopLobby::ready(seat) ? "STR_COOP_LOBBY_READY" : "STR_COOP_LOBBY_NOT_READY");
 }
 
@@ -660,8 +651,12 @@ void LobbyMenu::updateReady()
 		_btnReady->setPressed(mine);
 
 	std::string shown(CoopLobby::settingsChanged() ? "*" : "");
-	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
-		shown += CoopLobby::ready(seat) ? "1" : "0";
+	for (int seat : CoopPlayers::seats())
+	{
+		const CoopPlayer player = CoopPlayers::player(seat);
+		shown += player.name + (CoopLobby::ready(seat) ? " 1 " : " 0 ") + std::to_string(static_cast<int>(player.state))
+			+ (player.side == 0 ? " x;" : " a;");
+	}
 	if (shown != _readyShown)
 	{
 		_readyShown = shown;
@@ -689,7 +684,8 @@ std::vector<std::string> LobbyMenu::rosterNames() const
 	std::vector<std::string> names;
 	for (const auto &p : _connectedPlayers)
 	{
-		names.push_back(p.name);
+		if (!p.reserved)
+			names.push_back(p.name);
 	}
 	return names;
 }
@@ -699,7 +695,8 @@ std::vector<std::string> LobbyMenu::rosterTeams() const
 	std::vector<std::string> teams;
 	for (const auto &p : _connectedPlayers)
 	{
-		teams.push_back(p.team);
+		if (!p.reserved)
+			teams.push_back(p.team);
 	}
 	return teams;
 }
@@ -736,7 +733,7 @@ std::string LobbyMenu::rowNameById(int id) const
 {
 	for (const auto &p : _connectedPlayers)
 	{
-		if (p.id == id)
+		if (p.id == id && !p.reserved)
 		{
 			return p.name;
 		}
@@ -764,24 +761,10 @@ std::string LobbyMenu::campaignSeatDisplayName(int seat) const
 
 std::vector<std::string> LobbyMenu::missingPlayers() const
 {
-	// registered players (minus the host) not currently connected
-	std::vector<std::string> missing;
-	if (!_game->getSavedGame())
-	{
-		return missing;
-	}
-	std::string hostName = campaignSeatName(0);
-	std::string connectedClient = connectionTCP::session.clientInLobby
-									  ? campaignSeatName(1)
-									  : "";
-	for (const auto &p : _game->getSavedGame()->getCoopPlayers())
-	{
-		if (p != hostName && p != connectedClient)
-		{
-			missing.push_back(p);
-		}
-	}
-	return missing;
+	std::vector<std::string> names;
+	for (int seat : CoopPlayers::missing())
+		names.push_back(CoopPlayers::name(seat));
+	return names;
 }
 
 void LobbyMenu::resumeCampaign()
@@ -1030,7 +1013,6 @@ void LobbyMenu::btnCancelClick(Action*)
 		}
 		else if (connectionTCP::session.lobbyMode == 2
 			&& _game->getCoopMod()->getServerOwner() == true
-			&& missingPlayers().empty()
 			&& startEligible())
 		{
 			resumeCampaign();
@@ -1339,17 +1321,11 @@ void LobbyMenu::btnChatClick(Action* action)
 std::string LobbyMenu::waitingText() const
 {
 	const bool host = _game->getCoopMod()->getServerOwner();
-	const std::vector<std::string> missing = host && connectionTCP::session.lobbyMode == 2 ? missingPlayers() : std::vector<std::string>();
+	const std::vector<std::string> missing = missingPlayers();
 	if (!missing.empty())
 	{
-		std::string wait = "Waiting for ";
-		for (size_t i = 0; i < missing.size(); ++i)
-		{
-			if (i > 0) wait += ", ";
-			wait += missing[i];
-		}
-		wait += " on port " + std::to_string(tcp_port);
-		return wait;
+		const std::string wait = tr("STR_COOP_WAITING_FOR").arg(CoopNames::list(_game->getLanguage(), missing));
+		return host ? wait + " on port " + std::to_string(tcp_port) : wait;
 	}
 	if (host && !playersHere())
 	{
@@ -1361,6 +1337,15 @@ std::string LobbyMenu::waitingText() const
 	if (_resumeToGame || connectionTCP::session.sessionLocked)
 	{
 		return text;
+	}
+	std::vector<int> joining;
+	for (int seat : CoopPlayers::others())
+		if (stillJoins(seat))
+			joining.push_back(seat);
+	if (!joining.empty())
+	{
+		return tr(joining.size() == 1 ? "STR_COOP_LOBBY_ONE_JOINS" : "STR_COOP_LOBBY_SOME_JOIN")
+			.arg(CoopNames::ofSeats(_game->getLanguage(), joining));
 	}
 	if (!CoopLobby::notReady().empty())
 	{
@@ -1543,9 +1528,19 @@ void LobbyMenu::think()
 
 	}
 
+	refresh();
+
+}
+
+/**
+ * Brings the list, the line under it and the start button up to date: at once when a player came, left or pressed READY,
+ * else once a second. Under an open window too, where this state does not think.
+ */
+void LobbyMenu::refresh()
+{
+
 	updateReady();
 
-	static Uint32 pingSentTime = 0;
 	Uint32 now = SDL_GetTicks();
 
 	if (!_rosterRefreshed || now - _lastRosterRefresh >= 1000)
@@ -1553,37 +1548,6 @@ void LobbyMenu::think()
 
 		_rosterRefreshed = true;
 		_lastRosterRefresh = now;
-
-		// own player
-		std::string txtTeam = "XCOM";
-		const int hostId = 1;
-
-		auto itHost = std::find_if(_connectedPlayers.begin(), _connectedPlayers.end(),
-							   [hostId](const playerInfo& p)
-							   {
-								   return p.id == hostId;
-							   });
-
-		if (itHost == _connectedPlayers.end())
-		{
-
-			// Playtest: the host row must show the HOST's name on BOTH machines.
-			// getHostName() is machine-relative (the LOCAL player's name), so read it
-			// role-relative like the server-name title does - on a client machine the
-			// host's name is the peer, getCurrentClientName().
-			std::string hostRowName = campaignSeatDisplayName(0);
-			_connectedPlayers.push_back(playerInfo({hostId, hostRowName, "0", false, "XCOM", ""}));
-			itHost = std::prev(_connectedPlayers.end());
-
-		}
-
-		if (CoopSide::sideOf(nullptr, 0) == CoopSide::Side::Aliens)
-		{
-			txtTeam = "Alien";
-		}
-
-		// status
-		std::string txtStatus = " ";
 
 		if (connectionTCP::session.lobbyMode != 0)
 		{
@@ -1598,17 +1562,8 @@ void LobbyMenu::think()
 				}
 				else if (connectionTCP::session.lobbyMode == 2)
 				{
-					// resume gate: all registered players must be present
-					std::vector<std::string> missing = missingPlayers();
-					if (missing.empty())
-					{
-						_btnCancel->setText("RESUME CAMPAIGN");
-						_btnCancel->setVisible(startEligible());
-					}
-					else
-					{
-						_btnCancel->setVisible(false);
-					}
+					_btnCancel->setText("RESUME CAMPAIGN");
+					_btnCancel->setVisible(startEligible());
 				}
 			}
 		}
@@ -1657,86 +1612,27 @@ void LobbyMenu::think()
 			_txtDetails->setText(tr("STR_DETAILS").arg(waiting));
 		}
 
-		// role-relative host name (see the host-row insert above): correct on both machines.
-		std::string hostRowName = campaignSeatDisplayName(0);
-		itHost->name = hostRowName + txtStatus;
-		itHost->team = txtTeam;
-		itHost->details = CoopLobby::worthText(0);
-		
-		// other players. Machine-aware presence: the HOST shows a peer only
-		// once it passed every join gate (clientInLobby - a refused wrong-name
-		// attempt must never flash into the roster); the CLIENT shows its
-		// host as soon as it is attached (coopStatic).
-		bool peerPresent = _game->getCoopMod()->getServerOwner()
-							   ? connectionTCP::session.clientInLobby
-							   : _game->getCoopMod()->getCoopStatic() == true;
-		if (peerPresent
-			&& (connectionTCP::session.lobbyMode != 0
-				|| _game->getCoopMod()->isCoopSession() == true))
-		{
-			const int playerId = 2; // fix later...
-
-			// role-relative client name: the CLIENT player's name on both machines.
-			// On a client machine the local player IS the client, so read getHostName().
-			std::string clientName = campaignSeatDisplayName(1);
-			std::string ping = _game->getCoopMod()->getPing();
-
-			auto itClient = std::find_if(_connectedPlayers.begin(), _connectedPlayers.end(),
-										 [playerId](const playerInfo& p)
-										 {
-											 return p.id == playerId;
-										 });
-
-			if (itClient == _connectedPlayers.end())
-			{
-				_connectedPlayers.push_back(playerInfo{playerId, clientName, "-999", false, "XCOM", ""});
-				itClient = std::prev(_connectedPlayers.end());
-			}
-
-			std::string txtStatus2 = ""; // READY has its own column
-
-			txtTeam = CoopSide::sideOf(nullptr, playerId - 1) == CoopSide::Side::Aliens ? "Alien" : "XCOM";
-
-			itClient->name = clientName + txtStatus2;
-			itClient->team = txtTeam;
-			itClient->latency = ping;
-			itClient->details = CoopLobby::worthText(1);
-	
-		}
-		else
-		{
-	
-			const int clientId = 2;
-
-			auto itClient = std::find_if(_connectedPlayers.begin(), _connectedPlayers.end(),
-										 [clientId](const playerInfo& p)
-										 {
-											 return p.id == clientId;
-										 });
-
-			if (itClient != _connectedPlayers.end())
-			{
-				_connectedPlayers.erase(itClient);
-			}
-
-		}
-
-		// the third and the fourth player: a row for as long as the player is connected
-		_connectedPlayers.erase(std::remove_if(_connectedPlayers.begin(), _connectedPlayers.end(),
-			[](const playerInfo& p) { return p.id > 2; }), _connectedPlayers.end());
-		for (int seat = 2; seat < COOP_MAX_SEATS; ++seat)
-		{
-			const CoopPlayer player = CoopPlayers::player(seat);
-			if (player.connected() && player.state != CoopPlayerState::Joining)
-				_connectedPlayers.push_back(playerInfo{seat + 1, player.name, std::to_string(std::max(0, player.pingMs)), false,
-					CoopSide::sideOf(nullptr, seat) == CoopSide::Side::Aliens ? "Alien" : "XCOM", CoopLobby::worthText(seat)});
-		}
-
+		readPlayers();
 		_lstPlayers->clearList();
 		sortList(Options::playerOrder);
 
 	}
 
+}
+
+/**
+ * One row for every player, the same on every machine: who is in the lobby, and who belongs to the saved campaign and is
+ * not here yet.
+ */
+void LobbyMenu::readPlayers()
+{
+	_connectedPlayers.clear();
+	for (int seat : CoopPlayers::seats())
+	{
+		const CoopPlayer player = CoopPlayers::player(seat);
+		_connectedPlayers.push_back(playerInfo{seat + 1, campaignSeatDisplayName(seat), pingText(player), !player.connected(),
+			CoopSide::sideOf(nullptr, seat) == CoopSide::Side::Aliens ? "Alien" : "XCOM", player.connected() ? CoopLobby::worthText(seat) : ""});
+	}
 }
 
 void LobbyMenu::sortNameClick(Action* action)

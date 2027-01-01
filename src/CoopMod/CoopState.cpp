@@ -190,7 +190,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
 	}
-	else if (state == COOP_DLG_NOT_READY)
+	else if (state == COOP_DLG_NOT_READY || state == COOP_DLG_PLAYER_HAS_LEFT)
 	{
 		// the same notice with room for the names of three players
 		_window = new Window(this, 216, 82, 52, 59, POPUP_BOTH);
@@ -403,11 +403,12 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_NOT_READY)
+	if (state == COOP_DLG_NOT_READY || state == COOP_DLG_PLAYER_HAS_LEFT)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
-		_txtTitle->setText(tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game)));
+		_txtTitle->setText(state == COOP_DLG_NOT_READY ? tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game))
+			: tr("STR_COOP_PLAYER_HAS_LEFT").arg(CoopLobby::leftNames(_game)));
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setX(110);
@@ -1382,6 +1383,13 @@ void CoopState::think()
 		{
 			_game->popState();
 		}
+		return;
+	}
+
+	// another player left while this window was open or covered
+	if (global_state == COOP_DLG_PLAYER_HAS_LEFT)
+	{
+		_txtTitle->setText(tr("STR_COOP_PLAYER_HAS_LEFT").arg(CoopLobby::leftNames(_game)));
 		return;
 	}
 

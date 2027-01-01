@@ -22,6 +22,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Engine/Options.h"
 #include "../Menu/OptionsBaseState.h"
+#include "CoopPlayers.h"
 
 namespace OpenXcom
 {
@@ -33,6 +34,7 @@ class TextList;
 class TextEdit;
 class ArrowButton;
 class ToggleTextButton;
+class CoopPlayerText;
 
 /**
  * Base class for saved game screens which
@@ -46,6 +48,7 @@ protected:
 	Window *_window;
 	Text *_txtTitle, *_txtName, *_txtLatency, *_txtDetails, *_txtTeam, *_txtStatus, *_txtChangeTeam;
 	TextList *_lstPlayers;
+	CoopPlayerText *_names[COOP_MAX_SEATS]; // the names of the rows, each in its player's colour
 	ArrowButton *_sortName, *_sortLatency, *_sortTeam;
 	OptionsOrigin _origin;
 	std::vector<playerInfo> _connectedPlayers;
@@ -75,6 +78,8 @@ protected:
 	void returnToRunningGame();
 	int _countdown = 30; // seconds
 	void updateArrows();
+	/// Reads the rows from the table of players.
+	void readPlayers();
 	/// Shows who has pressed READY, on this player's button and in the list.
 	void updateReady();
 	/// The text of the READY column for the player in @a seat.
@@ -121,9 +126,11 @@ protected:
 	void disableSort();
 	/// Runs the timers and handles popups.
 	void think() override;
+	/// Brings the list, the line under it and the start button up to date.
+	void refresh();
 	/// Is the other player in the lobby, past every check of its join?
 	bool playersHere() const;
-	/// May the campaign start or resume: the players are here and everybody has pressed READY?
+	/// May the campaign start or resume: everybody of the save is here, and everybody here has pressed READY?
 	bool startEligible() const;
 	/// Handler for pressing READY.
 	void btnReadyPress(Action *action);
@@ -137,7 +144,7 @@ protected:
 	/// would (pops it, re-checks eligibility, starts only if still eligible).
 	/// Returns true if a confirm dialog was found and clicked.
 	bool clickStartConfirmOk();
-	/// Registered players not yet in the lobby (resume mode).
+	/// The players of a saved campaign who are not in the lobby. Nobody in a new one.
 	std::vector<std::string> missingPlayers() const;
 	/// The "waiting" details line for the CURRENT lobby mode. Resuming a saved co-op
 	/// campaign names the players still missing ("Waiting for A, B on port N") because the
