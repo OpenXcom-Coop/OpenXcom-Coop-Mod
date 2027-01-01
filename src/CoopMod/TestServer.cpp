@@ -3789,15 +3789,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			int currentOwner = GiftSoldierMenu::resolveOwnerId(found);
 			int localPlayerId = connectionTCP::localSeat();
 			Json::Value targets(Json::arrayValue);
-			for (int playerId = 0; playerId <= 1; ++playerId)
+			for (const auto& target : GiftSoldierMenu::targetsFor(currentOwner))
 			{
-				if (playerId != currentOwner)
-				{
-					Json::Value t;
-					t["id"] = playerId;
-					t["name"] = (playerId == localPlayerId) ? coop->getHostName() : coop->getCurrentClientName();
-					targets.append(t);
-				}
+				Json::Value t;
+				t["id"] = target.first;
+				t["name"] = target.second;
+				targets.append(t);
 			}
 			resp["currentOwner"] = currentOwner;
 			resp["localPlayer"] = localPlayerId;

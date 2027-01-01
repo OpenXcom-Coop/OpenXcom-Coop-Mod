@@ -128,6 +128,8 @@ from harness import GameClient, cpu_load, cpu_text, make_user_dir, shutdown_clie
 import session  # noqa: E402
 import test_shared_start_funds as shared_start  # noqa: E402  (main-guarded: bring_up)
 
+SILENT_SKIP = {2: "checks the colour of the second player, and the client is the last one here"}
+
 PORT = "48287"            # this test's own lobby port, so it can run beside test_shared_start_funds
 SEAT = {"host": 0, "client": 1}
 PLANET_HOST = (12, -9)    # from the globe's centre: on the disc, away from its edge
