@@ -357,13 +357,15 @@ CallPtr start(const CommonConfig& cfg, const char* name, const Json::Value& fiel
 }
 
 /// Makes the call until the service answers, also when it refuses. Null when `deadline` passed or
-/// the player cancelled, with the reason in `error`.
-CallPtr callUntilAnswered(const CommonConfig& cfg, const char* name, const Json::Value& fields, uint64_t deadline, std::string* error)
+/// the player cancelled, with the reason in `error`. `last` is the last call that was started.
+CallPtr callUntilAnswered(const CommonConfig& cfg, const char* name, const Json::Value& fields, uint64_t deadline, std::string* error, CallPtr* last = nullptr)
 {
 	std::string trouble = "no answer";
 	for (int tries = 0;; ++tries)
 	{
 		CallPtr call = start(cfg, name, fields);
+		if (last)
+			*last = call;
 		while (!call->done.load())
 		{
 			if (cancelled(cfg))
@@ -404,6 +406,24 @@ Json::Value withToken(const char* name, const std::string& token)
 	Json::Value v;
 	v[name] = token;
 	return v;
+}
+
+/// Nobody waits any more for this call, which makes a room or takes a place in one. Once the service has done that, it is
+/// told to end it with the call `end`. Otherwise others would still find the room, or the place would stay taken.
+void endLater(const CommonConfig& cfg, const CallPtr& call, const char* token, const char* end)
+{
+	if (!call)
+		return;
+	CommonConfig own = cfg;
+	own.cancelRequested = nullptr;
+	const std::string name = token, endCall = end;
+	coopStartDetached([own, call, name, endCall]() {
+		const uint64_t until = nowMs() + 20000;
+		while (!call->done.load() && nowMs() < until)
+			pauseMs(20);
+		if (call->done.load() && call->status == 200)
+			callUntilAnswered(own, endCall.c_str(), withToken(name.c_str(), text(call->body, name.c_str())), nowMs() + 20000, nullptr);
+	});
 }
 
 /// What the player reads for a call that the service refused.
@@ -884,7 +904,10 @@ bool host(const KeepRoomConfig& cfg, RendezvousClient::Result* only, std::string
 		std::string why;
 		// The host of a running game is told soon as well: the caller tries again.
 		const bool soon = first || gameGoesOn();
-		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (soon ? CREATE_MS : hostOfflineMs()), &why);
+		CallPtr asked;
+		const CallPtr created = callUntilAnswered(cfg, "rooms/create", room, nowMs() + (soon ? CREATE_MS : hostOfflineMs()), &why, &asked);
+		if (!created)
+			endLater(cfg, asked, "hostToken", "rooms/close");
 		if (created && created->status != 200)
 			why = errorText(created->refusal());
 		if (!created || created->status != 200)
@@ -1103,9 +1126,13 @@ bool joinRoomAndWait(const RendezvousClient::JoinRoomConfig& cfg, RendezvousClie
 	{
 		if (!salt.empty())
 			fields["passwordProof"] = passwordProof(cfg.password, salt);
-		joined = callUntilAnswered(cfg, "joins/create", fields, deadline, error);
+		CallPtr asked;
+		joined = callUntilAnswered(cfg, "joins/create", fields, deadline, error, &asked);
 		if (!joined)
+		{
+			endLater(cfg, asked, "joinToken", "joins/close");
 			return false;
+		}
 		if (joined->status == 200)
 			break;
 		// A room that is not listed tells its salt here.
