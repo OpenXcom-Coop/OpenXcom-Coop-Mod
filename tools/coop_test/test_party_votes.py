@@ -49,14 +49,19 @@ WOUND = [0, 1, 0, 0, 0, 0]          # one fatal wound
 results = {}
 
 
+ufo_windows = [0]
+
+
 def tops(gc):
-    return [s.split("::")[-1] for s in session.states(gc)]
-
-
-def close_ufo_window(gc):
-    """A UFO of the running world that is detected meanwhile: its window stops the clock."""
-    if tops(gc)[-1] == "UfoDetectedState":
+    """The open windows of this game. The running world can detect a UFO at any moment: its window stops the clock and is
+    no part of any row, so it is closed first."""
+    while True:
+        names = [s.split("::")[-1] for s in session.states(gc)]
+        if names[-1:] != ["UfoDetectedState"]:
+            return names
         gc.cmd({"cmd": "dismiss_popup"})
+        ufo_windows[0] += 1
+        time.sleep(0.05)
 
 
 def vote(gc, action=None):
@@ -126,13 +131,19 @@ def set_speeds(p, buttons):
 
 
 def steps(p):
-    """How far the clock went at each change of it, in steps of five seconds."""
-    out, last, end = set(), p.host.ok({"cmd": "geo_clock"})["stepped"], time.monotonic() + WATCH_S
-    while time.monotonic() < end:
-        now = p.host.ok({"cmd": "geo_clock"})["stepped"]
-        if now != last:
-            out.add(now - last)
-            last = now
+    """How far the clock went at each change of it, in steps of five seconds. Measured again when a UFO was detected meanwhile."""
+    for _ in range(5):
+        out, last, end, windows = set(), p.host.ok({"cmd": "geo_clock"})["stepped"], time.monotonic() + WATCH_S, ufo_windows[0]
+        while time.monotonic() < end:
+            now = p.host.ok({"cmd": "geo_clock"})["stepped"]
+            if now != last:
+                out.add(now - last)
+                last = now
+        for gc in p.all:
+            tops(gc)
+        if ufo_windows[0] == windows:
+            break
+        time.sleep(0.4)     # the heartbeat that says the window is closed
     return sorted(out)
 
 
@@ -146,12 +157,14 @@ def clock_slowest(p):
 def clock_screen(p):
     for n in (1, 2):
         set_speeds(p, (1, 1, 1))
+        for gc in p.all:
+            tops(gc)
         session.click_widget_ready(p.seat(n), "GRAPHS")
         time.sleep(0.5)
         seen = steps(p)
         p.seat(n).ok({"cmd": "close_screens"})
         expect(p, not seen, "a screen of player %d is open and the clock moves by %s steps" % (n + 1, seen))
-        p.wait_globe()
+        p.wait_all("the globe", lambda gc: tops(gc) == [GLOBE], timeout=10)
         set_speeds(p, (1, 1, 1))
         seen = steps(p)
         expect(p, seen == [SPEEDS[1]], "the screen of player %d is closed and the clock moves by %s steps" % (n + 1, seen))
@@ -196,7 +209,6 @@ def fly(p, base_index=0, seats=tuple(range(GAMES))):
 
     def asked_all():
         for gc in p.all:
-            close_ufo_window(gc)
             if tops(gc)[-1] == GLOBE:
                 gc.cmd({"cmd": "geo_set_speed", "idx": 1})
         return all(ASK in tops(p.seat(n)) for n in seats) or None
@@ -325,7 +337,7 @@ def abort_yes(p):
 def ask_final(p, n, seats=(0, 1, 2)):
     ref, gc = {"craft_id": transport(p)["id"], "craft_type": CRAFT}, p.seat(n)
     for g in p.all:
-        close_ufo_window(g)
+        tops(g)
     p.host.ok(dict(ref, cmd="craft_force", status="STR_READY"))
     p.wait_all("the craft is ready", lambda g: next(
         c for c in g.ok({"cmd": "geo_state"})["bases"][0]["crafts"] if c["type"] == CRAFT)["status"] == "STR_READY", timeout=15)
