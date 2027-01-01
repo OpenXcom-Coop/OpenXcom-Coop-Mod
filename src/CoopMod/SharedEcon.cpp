@@ -11385,6 +11385,8 @@ bool saveBlobExcludedTopKey(std::string_view k)
 		// carries it in the battle block instead), same treatment as
 		// coopTurnMode above.
 		|| k == "coopDeployment" || k == "coopActiveSeat"
+		// the players' names of a Custom Battle with more than two, for the lobby of its save
+		|| k == "coopBattlePlayers"
 		// the aliens' explored map in a PvP battle: only the host writes it, for its own save. The
 		// revealHostile bucket compares the live maps.
 		|| k == "coopHostileReveal"

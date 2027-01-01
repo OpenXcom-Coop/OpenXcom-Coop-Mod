@@ -429,7 +429,8 @@ def row_lobby_left(row, save, seed, online):
 
     def enter():
         if online:
-            room = service.wait_room("HostPlayer", after=rooms, timeout=30)
+            # one room for the whole lobby: after a player has left, it is still the same one, and still on the list
+            room = rooms[0] if rooms else service.wait_room("HostPlayer", after=rooms, timeout=30)
             rooms.append(room)
             if not room or not listed(client, room, 20.0):
                 raise AssertionError(f"the host's room {room} is not on the list")

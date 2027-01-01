@@ -435,6 +435,9 @@ public:
 		int activeSeat = -1;
 		std::string deployment;
 		std::string hostileReveal;
+		/// The names of the players by seat, only in a Custom Battle of more than two players (CoopLobby). With two, the
+		/// other player has the other soldiers, under whatever name. A campaign has its list in the SavedGame.
+		std::vector<std::string> players;
 	};
 	CoopResume coopResume;
 	/// the destroyed-objective counter (no

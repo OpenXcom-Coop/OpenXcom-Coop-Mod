@@ -210,7 +210,7 @@ class Pair:
         self.wait_top(host, "NewBattleState")
         self.battle_waits(list(NAMES))
         self.press(client, "READY")
-        client.wait_for("the client's READY", lambda: self.lobby(client).get("ready") == [False, True] or None, timeout=5)
+        self.both_know("the client's READY", [False, True])
         self.battle_waits([NAMES[0]])
         self.both_ready()
 
@@ -235,7 +235,7 @@ class Pair:
         self.press(client, "OK")
         self.wait_top(client, "LobbyMenu")
         self.press(client, "READY")
-        client.wait_for("both READY", lambda: self.lobby(client).get("ready") == [True, True] or None, timeout=5)
+        self.both_know("both READY", [True, True])
 
         self.press(host, "OK")
         for gc in (host, client):
@@ -244,14 +244,19 @@ class Pair:
     def both_ready(self):
         self.press(self.host, "READY") if not self.lobby(self.client)["ready"][0] else None
         self.press(self.client, "READY") if not self.lobby(self.client)["ready"][1] else None
-        self.client.wait_for("both READY", lambda: self.lobby(self.client).get("ready") == [True, True] or None, timeout=5)
+        self.both_know("both READY", [True, True])
+
+    def both_know(self, what, want):
+        """On both machines: a player's own press shows at once there, and reaches the other machine later."""
+        for gc in (self.host, self.client):
+            gc.wait_for(what, lambda: self.lobby(gc).get("ready") == want or None, timeout=5)
 
     def taken_back(self, by, want=(False, False)):
         try:
-            self.client.wait_for("READY taken back", lambda: self.lobby(self.client).get("ready") == list(want) or None,
-                                 timeout=5)
+            self.both_know("READY taken back", list(want))
         except TimeoutError:
-            raise Bad("%s leaves READY at %s, want %s" % (by, self.lobby(self.client).get("ready"), list(want)))
+            raise Bad("%s leaves READY at %s, want %s" % (by, [self.lobby(gc).get("ready") for gc in (self.host, self.client)],
+                                                          list(want)))
 
     def battle_waits(self, names):
         """OK of the battle settings: a window with the names of the players who have not pressed READY, no battle."""
