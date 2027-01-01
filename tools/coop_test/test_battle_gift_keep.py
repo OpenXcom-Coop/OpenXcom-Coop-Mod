@@ -229,6 +229,7 @@ def rejoin(host, client, client2, ev):
     SRB.drop_client_mid_battle(host, client)
     ev["hostDialog"] = SRB.dialog(host)
     client2.spawn(); client2.connect()
+    session.keep_waiting(host)
     SRB.rejoin_skirmish(client2, KEY)
     client2.wait_for("client2 back in the battle", lambda: SRB.in_battle_save(client2) or None, timeout=STEP_S,
                      interval=0.25)
@@ -242,7 +243,7 @@ def rejoin(host, client, client2, ev):
         return session.everybody_is_back(host) or None
     host.wait_for("host dialog offers RESUME", resume_offered, timeout=STEP_S, interval=0.25)
     ev["hostReady"] = SRB.dialog(host)
-    ev["resume"] = host.ok({"cmd": "coop_dialog_back"})
+    ev["resume"] = session.press_back_when_shown(host, "everybody is back", codes=(62,))
     ev["rejoinS"] = round(time.time() - t0, 2)
 
 
