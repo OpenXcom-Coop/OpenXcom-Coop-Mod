@@ -267,7 +267,8 @@ def wait_both_ready(host, client, timeout=90, interval=0.5):
     idle. Returns elapsed seconds; raises TimeoutError with the blocking state.
 
     The story scripts of some mods open Ufopaedia pages on the first day. They are closed here on every machine, and the
-    wait goes on until the host has sent the other players theirs."""
+    wait goes on until the host has sent the other players theirs. A UFO that somebody has seen by chance opens a window too,
+    and nobody else would close that."""
     t0 = time.time()
     deadline = t0 + timeout
     pages_at = None
@@ -275,6 +276,9 @@ def wait_both_ready(host, client, timeout=90, interval=0.5):
         opened = [page for gc in machines(host, client) for page in close_pages(gc)]
         if opened or host.cmd({"cmd": "shared_stats"}).get("heldArticles"):
             pages_at = time.time()
+        for gc in machines(host, client):
+            if str(top_state(gc)).endswith("UfoDetectedState"):
+                gc.cmd({"cmd": "dismiss_popup"})
         if both_ready(host, client) and (pages_at is None or time.time() - pages_at > PAGES_QUIET_S):
             return round(time.time() - t0, 1)
         time.sleep(interval)
