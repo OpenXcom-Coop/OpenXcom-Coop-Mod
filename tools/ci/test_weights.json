@@ -301,6 +301,7 @@
   "test_old_pvp_gm3_refused": 4.3,
   "test_open_project_windows": 38.0,
   "test_order_checks": 20.0,
+  "test_order_for_fighting_soldier": 9.0,
   "test_own_side_messages": 12.0,
   "test_order_line": 2.0,
   "test_ownerless_units": 21.8,
