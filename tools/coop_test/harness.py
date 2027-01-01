@@ -129,9 +129,17 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 EXE = os.environ.get("OXC_TEST_EXE") or os.path.join(REPO, "bin", "x64", "Release", "OpenXcom.exe")
 TEMP_ROOT = os.environ.get("TEMP") or os.environ.get("TMPDIR") or tempfile.gettempdir()
 TEST_ROOT = os.path.join(TEMP_ROOT, "oxc-coop-test")
-# how a path in TEMP_ROOT starts in a report, which hides the home folder. On Linux TEMP_ROOT is not in the home folder.
-REPORT_TEMP_ROOT = "<home>" if os.path.normcase(TEMP_ROOT).startswith(
-    os.path.normcase(os.path.join(os.path.expanduser("~"), ""))) else TEMP_ROOT
+
+
+def path_start_in_report(path, home=os.path.expanduser("~")):
+    """How a path starts in a report, which hides every home folder by its place: "<home>", or the path as it is. The name
+    in the folder does not matter: Windows also writes C:\\Users\\RUNNER~1 for C:\\Users\\runneradmin."""
+    usual = re.match(r"([a-z]:[\\/]+users|/(var/)?home|/users)[\\/]+[^\\/]", path, re.IGNORECASE)
+    return "<home>" if usual or path.startswith(os.path.join(home, "")) else path
+
+
+# how a path in TEMP_ROOT starts in a report. On Linux TEMP_ROOT is not in the home folder.
+REPORT_TEMP_ROOT = path_start_in_report(TEMP_ROOT)
 
 # --- Ephemeral-port model (both socket kinds are OS-assigned) ----------------
 # There are NO fixed ports any more. Two socket kinds, both ephemeral:

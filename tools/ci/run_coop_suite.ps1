@@ -49,7 +49,7 @@ $testDir = Join-Path (Get-Location) "tools/coop_test"
 . (Join-Path $PSScriptRoot "coop_tests.ps1")   # the same discovery as plan_shards.ps1
 $found = Get-CoopTests $testDir
 $tests = $found.Tests
-if ($found.Waiting.Count) { Write-Host "not run, needs more than two players: $($found.Waiting -join ', ')" }
+if ($found.Waiting.Count) { Write-Host "not run, not under 'run' in many_games.json: $($found.Waiting -join ', ')" }
 
 if ($PlanFile) {
   if (-not $Shard) { throw "-PlanFile requires -Shard" }
