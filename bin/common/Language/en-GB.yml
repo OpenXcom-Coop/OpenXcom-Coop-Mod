@@ -116,6 +116,10 @@ en-GB:
   STR_COOP_CREW_ALTERNATE: "ALTERNATE"
   STR_COOP_CREW_SEQUENCE: "SEQUENCE"
   STR_COOP_CREW_OWN_ONLY: "MY SOLDIERS ONLY"
+  # coop: with traditional turns, the soldiers whose way out of the craft is blocked: {0} = their names. The first one is the
+  # window, the second one the red line on the soldier lists and on the landing question.
+  STR_COOP_CREW_LOCKED_IN: "{0} cannot leave the craft in the first turn. The way out leads past soldiers of a player whose turn comes later. Change the order of the soldiers to clear it."
+  STR_COOP_CREW_LOCKED: "LOCKED IN: {0}"
   # coop: the answer to an order for a base when the free places are kept for players who have none.
   STR_COOP_BASE_PLACE_KEPT: "One place is kept free for each player without a base."
   # coop: why the host refused an order (SharedEcon::showFail)
@@ -340,14 +344,25 @@ en-GB:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
+  # coop: over the owners' names in the list of bases that a transfer can go to.
+  STR_COOP_PLAYER: "Player"
+  # coop: the chat of a game with teams. The first two stand in the empty input box and say who reads the next message;
+  # the third marks a line that only the own team reads: {0} = the writer's name.
+  STR_COOP_CHAT_TO_SIDE: "To your team... (TAB: to all)"
+  STR_COOP_CHAT_TO_ALL: "To all... (TAB: to your team)"
+  STR_COOP_CHAT_SIDE_LINE: "{0} (team)"
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
   STR_COOP_NAMES_LAST: "{0} and {1}"
   STR_COOP_NAMES_NEXT: "{0}, {1}"
+  # coop: the end of a list that has no room for all names, "Anna, Ben and 3 more": {0} = how many are not named.
+  STR_COOP_NAMES_MORE: "{0} more"
   # coop: a player whose name is not known yet ({0} = the number of the seat, the host is 1).
   STR_COOP_PLAYER_NUMBER: "Player {0}"
   STR_COOP_WAITING_FOR: "Waiting for {0}"
   STR_COOP_WAITING_FOR_BASES: "Waiting for {0}{NEWLINE}to place a base..."
   STR_COOP_WAITING_FOR_BASES_ANY: "Waiting for all players{NEWLINE}to place their bases..."
+  # coop: the same start, when every player has a base ({0} = the host).
+  STR_COOP_WAITING_FOR_BEGIN: "Waiting for {0}{NEWLINE}to press BEGIN..."
   STR_COOP_WAITING_FOR_LOAD: "Waiting for {0} to load..."
   STR_COOP_WAITING_FOR_LOAD_ANY: "Waiting for players to load..."
   STR_COOP_WAITING_FOR_RECONNECT: "Waiting for {0} to reconnect..."
@@ -372,6 +387,10 @@ en-GB:
   STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
   # coop: the same player, when X-COM has aborted the mission.
   STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
+  # coop: X-COM's players of a PvP battle, when the alien side has given up.
+  STR_COOP_ALIENS_HAVE_SURRENDERED: "The aliens have surrendered."
+  # coop: the alien player's ABORT in a PvP battle, in place of "Abort Mission?".
+  STR_COOP_ALIENS_SURRENDER_QUESTION: "Surrender? X-COM wins the battle and captures your living aliens."
   # coop: a NEW co-op campaign lobby refuses the pick that would put both players on the Alien team.
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.
@@ -379,12 +398,20 @@ en-GB:
   # coop: the lobby. A campaign or a battle starts only when every player has pressed READY.
   STR_COOP_LOBBY_READY: "READY"
   STR_COOP_LOBBY_NOT_READY: "NOT READY"
+  STR_COOP_LOBBY_JOINING: "JOINING"
+  STR_COOP_LOBBY_MISSING: "MISSING"
   STR_COOP_LOBBY_STATUS: "Status"
   STR_COOP_LOBBY_PRESS_READY: "All players connected. Press READY when you want to start."
   STR_COOP_LOBBY_CHOOSE_THEN_READY: "All players connected. Press BATTLE SETTINGS to choose the battle, then READY."
   # coop: {0} = the names of the players who have not pressed READY, in this text and the last one.
   STR_COOP_LOBBY_WAITING_FOR_READY: "Waiting for READY from: {0}"
+  # coop: {0} = one player, or a list of players, whose game is not done with its join.
+  STR_COOP_LOBBY_ONE_JOINS: "{0} is still joining."
+  STR_COOP_LOBBY_SOME_JOIN: "{0} are still joining."
   STR_COOP_LOBBY_SETTINGS_CHANGED: "The settings have changed. Press READY again."
+  # coop: {0} = the player. A window of the host, and a line in the chat of the other players.
+  STR_COOP_PLAYER_HAS_JOINED: "{0} has joined the game"
+  STR_COOP_PLAYER_HAS_LEFT: "{0} has left the server"
   STR_COOP_LOBBY_BATTLE_NEEDS_READY: "The battle starts when everybody has pressed READY. Not ready: {0}"
   # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."

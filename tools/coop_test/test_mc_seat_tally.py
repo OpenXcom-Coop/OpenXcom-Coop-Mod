@@ -276,7 +276,8 @@ def staging_alien_mc(host, client, rec):
 # ===================== row alien_takes_soldier =====================
 
 
-def row_alien_takes_soldier(host, client, crash0, rec):
+def row_alien_takes_soldier(host, client, crash0, rec, only_held=False):
+    """`only_held`: stop once the alien holds the soldier (test_pvp_aliens_surrender goes on from there)."""
     ev, cells = {}, {}
     amp = give_amp(host, client, A_ID)
     set_stat_both(host, client, A_ID, "psiSkill", 100)
@@ -304,6 +305,8 @@ def row_alien_takes_soldier(host, client, crash0, rec):
                                          and s4 == [want_s4, want_s4] and tops,
                                          f"new host contexts {new} (want one {{intent, psi, {A_ID}}}); S4 "
                                          f"host/client {s4} (want {want_s4}); both tops BattlescapeState {tops}")
+    if only_held:
+        return cells, ev
     first = None if cells["alien_takes_soldier-held"][0] else "alien_takes_soldier-held"
 
     def gate(name, fn):

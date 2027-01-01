@@ -178,14 +178,20 @@ allowed as long as its row says so.
 | STR_COOP_CLIENT_CANNOT_SAVE | WIRED | - | `CoopState` code 123: the second player asked for a save of the campaign (`SaveGameState::think`, `PauseState::btnSaveClick`). |
 | STR_COOP_LOCAL_LOAD_BLOCKED | WIRED | - | Two sites: the battlescape quick-load hotkey (`BattlescapeState::handle`, through the `localLoadsAllowed()` wrapper) and `LoadGameState::init`'s own chokepoint. SESSION-scoped, not client-only: `connectionTCP::localLoadsAllowed()` is false for the HOST too while a session is live. Presenter no-ops with no live battle, so a geoscape-side local load stays log-only - stated limit. |
 | STR_COOP_CHAT_SYSTEM | WIRED | - | The player column of a LOCAL system chat line (`ChatMenu::addSystemMessage`, composed by `coopSyncedChat()` in connectionTCP.cpp on every machine, never sent on the wire), distinct from typed chat. Today its one user is the synced-option change line. |
+| STR_COOP_CHAT_TO_SIDE | WIRED | - | The empty input box of the chat window (`ChatMenu::draw()`) in a game with X-COM and alien players while this player has an ally: the next message goes to the own team. TAB switches. |
+| STR_COOP_CHAT_TO_ALL | WIRED | - | The same box after TAB: the next message goes to everybody. |
+| STR_COOP_CHAT_SIDE_LINE | WIRED | - | `ChatMenu::senderText()`: the writer of a line that only one team reads, in the chat window and in the mini chat. |
 | STR_COOP_SYNCED_OPTION_CHANGED | WIRED | - | The synced game option change line, posted on every machine when the host applies a change: {0} = the requester's player name, {1} = the option's own Advanced-screen description (`tr(description)`), {2} = `STR_YES` / `STR_NO` or the number. Host at apply, client at `synced_option_set`; never at a join or a battle_offer re-assert. |
 | STR_COOP_SYNCED_OPTION | WIRED | - | The `[Synced] ` prefix on each synced option's row name in the Advanced options screen while a co-op session is active: {0} = the option's own description (`tr(description)`). Applied by `CoopSyncedOptions::rowName()` in connectionTCP.cpp (OptionsAdvancedState::addSettings); never sent on the wire. |
+| STR_COOP_PLAYER | WIRED | - | `TransferBaseState`: the heading over the owners' names, only in a Separate campaign with three or four players. |
 | STR_COOP_NAMES_LAST | WIRED | - | `CoopNames::list()` (CoopNames.cpp), the text for a list of players: puts the last name behind the others, "Anna and Ben", "Anna, Ben and Carl". |
 | STR_COOP_NAMES_NEXT | WIRED | - | `CoopNames::list()`: puts each name between the first and the last behind the ones before it. |
+| STR_COOP_NAMES_MORE | WIRED | - | `CrewLock::write()`: the last entry of a list of names that has no room for all of them: {0} = how many are not named, "Anna, Ben and 3 more". |
 | STR_COOP_PLAYER_NUMBER | WIRED | - | `CoopNames::ofSeats()`: stands for a player whose name this machine does not know yet; {0} = the seat, counted from 1. |
 | STR_COOP_WAITING_FOR | WIRED | - | CoopState's waiting windows: the wait for a battle to start ({0} = the list of players). |
-| STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the host's wait for first bases ({0} = the list of players). |
-| STR_COOP_WAITING_FOR_BASES_ANY | WIRED | - | The same wait without a known name, and the wait of a player who has placed a base. |
+| STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the wait for first bases, for the host and, with three or four players, for a player who has placed one ({0} = those without a base). |
+| STR_COOP_WAITING_FOR_BASES_ANY | WIRED | - | The same wait without a known name, and with two players the wait of a player who has placed a base. |
+| STR_COOP_WAITING_FOR_BEGIN | WIRED | - | The wait of a player who has placed a base, with three or four players when every player has one ({0} = the host). |
 | STR_COOP_WAITING_FOR_LOAD | WIRED | - | CoopState's waiting windows: the host's wait for players who load the campaign ({0} = the list of players). |
 | STR_COOP_WAITING_FOR_LOAD_ANY | WIRED | - | The same wait without a known name. |
 | STR_COOP_WAITING_FOR_RECONNECT | WIRED | - | CoopState's waiting windows: the wait for lost players ({0} = the list of players). |
@@ -198,8 +204,10 @@ allowed as long as its row says so.
 | STR_COOP_EACH_PLAYER_GETS | WIRED | - | In a Separate campaign, in place of the funds on the Sell screen of the page after a battle in which several players had a unit: {0} = each player's share of the value of the sales, in whole dollars. Drawn by SellState::showSaleTotal(); never sent on the wire. |
 | STR_COOP_SPLIT_WITH | WIRED | - | The line over the buttons of the same screen: {0} = the names of the other players who get a share, each in its player's colour, on the screen or not. Drawn by SharedEcon::SelectionBinder in the place of STR_COOP_ALSO_ON_SCREEN; never sent on the wire. |
 | STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE | WIRED | - | The message the alien player of a PvP campaign gets when a missile strike of its forces destroys an X-COM base: {0} = the base's name. SharedEcon::baseDestroyedText picks it over `STR_ALIEN_MISSILES_HAVE_DESTROYED_OUR_BASE`, which every X-COM player gets. Shown by GeoscapeState::showBaseDestroyed on an alien host and by the `base_destroyed` applier on an alien client; the text is never sent on the wire. |
-| STR_COOP_ALIEN_BRIEFING | WIRED | - | The briefing text of a PvP battle on the machine of the player who plays the aliens, in place of the mission's own text, which holds X-COM's orders. BriefingState's constructor, also when the briefing is opened again during the battle. |
-| STR_COOP_XCOM_HAS_LEFT | WIRED | - | The message over the alien player's debriefing when X-COM aborted a PvP mission, which needs no vote (CoopState 562, connectionTCP::coopTellXcomRetreated). |
+| STR_COOP_ALIEN_BRIEFING | WIRED | - | The briefing text on the machine of a player who plays the aliens, against X-COM players or with every player on the aliens, in place of the mission's own text, which holds X-COM's orders. BriefingState's constructor, also when the briefing is opened again during the battle. |
+| STR_COOP_XCOM_HAS_LEFT | WIRED | - | The message over the alien player's debriefing when X-COM aborted a PvP mission, which needs no vote (CoopState 562, connectionTCP::coopTellBattleGivenUp). |
+| STR_COOP_ALIENS_HAVE_SURRENDERED | WIRED | - | The message over X-COM's debriefing when the alien side of a PvP battle gave up (CoopState 568, connectionTCP::coopTellBattleGivenUp). |
+| STR_COOP_ALIENS_SURRENDER_QUESTION | WIRED | - | The question in the ABORT window of a player who plays the aliens against X-COM players, without the numbers of X-COM's units (AbortMissionState). |
 | STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER | WIRED | - | The text of the small dialog a NEW co-op campaign lobby opens when a team pick would put both players on the Alien team (no PvE2 campaigns): LobbyMenu::setPlayerTeam refuses the pick and pushes CampaignTeamRefusedState (file-local, LobbyMenu.cpp), one OK button that closes it; the row keeps its team and nothing is sent. Never shown in a Custom Battle lobby (PvE2 stays a Custom Battle mode), in a resume lobby or in single player. |
 | STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM | WIRED | - | The text of the small dialog a NEW co-op campaign lobby whose campaign type is Shared opens on any pick that would put a player on the Alien team: LobbyMenu::setPlayerTeam refuses the pick and pushes CampaignTeamRefusedState (the dialog of STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER), one OK button that closes it; the row keeps its team and nothing is sent. Never shown in a Separate campaign lobby (an Alien pick there starts a PvP campaign), in a Custom Battle lobby, in a resume lobby or in single player. |
 | STR_COOP_EQUIP_OWNER | WIRED | - | The pre-battle equip screen's owner line over a partner's soldier (`coopEquipApplyViewLook()`), the same "Owner: <name>" line the released game shows in `InventoryState`. |
@@ -212,6 +220,8 @@ allowed as long as its row says so.
 | STR_COOP_CREW_ALTERNATE | WIRED | - | Button under the base's and the craft's soldier list (`CrewControls`): the crew leaves the craft in turn, a soldier of each player. Shown while the soldiers of exactly two players are at the base. |
 | STR_COOP_CREW_SEQUENCE | WIRED | - | Button of the same lists: the crew leaves the craft one player after the other, the host's soldiers first. |
 | STR_COOP_CREW_OWN_ONLY | WIRED | - | Switch of the same lists: only the player's own soldiers are listed, and a move keeps them on the places they hold. |
+| STR_COOP_CREW_LOCKED_IN | WIRED | - | With traditional turns, the window over the base's or the craft's soldier list (`CrewLockState`) when soldiers cannot leave their craft in the first turn: {0} = their names. Opens with the list and when a change of the order locks the first one in. |
+| STR_COOP_CREW_LOCKED | WIRED | - | The same as a red line under these lists (`CrewControls`) and on the landing question, as long as somebody is locked in: {0} = the names. |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |
@@ -235,6 +245,12 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once all players are there. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
 | STR_COOP_LOBBY_WAITING_FOR_READY | WIRED | - | The same line for a player who has pressed READY: `{0}` = the names of those who have not. |
+| STR_COOP_LOBBY_ONE_JOINS | WIRED | - | The same line while another player's game is not done with its join. |
+| STR_COOP_LOBBY_SOME_JOIN | WIRED | - | The same for more than one player, `{0}` = their names. |
+| STR_COOP_LOBBY_JOINING | WIRED | - | The Status column of a player whose game is not done with its join. |
+| STR_COOP_LOBBY_MISSING | WIRED | - | The Status column of a player of the saved campaign who is not in the lobby. |
+| STR_COOP_PLAYER_HAS_JOINED | WIRED | - | The chat line of the other players when `{0}` joins. |
+| STR_COOP_PLAYER_HAS_LEFT | WIRED | - | The host's window and the chat line of the other players when `{0}` leaves. |
 | STR_COOP_LOBBY_SETTINGS_CHANGED | WIRED | - | The same line after a changed setting took READY back for all, until this player presses it again. |
 | STR_COOP_LOBBY_BATTLE_NEEDS_READY | WIRED | - | The dialog (`COOP_DLG_NOT_READY`) on OK in the battle settings while somebody has not pressed READY: `{0}` = the names. No battle is made. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |

@@ -447,8 +447,10 @@ class Test:
         host, client = self.both()
         self.slow()
         host.ok({"cmd": "discover_research", "topic": TOPIC})
-        for gc in self.both():  # both start with the same money, and the base screens are asked whose money they show
-            gc.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 3000000})
+        # Both start with the same money, and the base screens are asked whose money they show. The client gets the new
+        # money and the topic with the host's world: set here too, a copy that is already on its way would undo it.
+        host.ok({"cmd": "set_funds", "player": SEATS["host"], "value": 3000000})
+        assert wait_until(lambda: wallets(client) == wallets(host), 30), ("setup", wallets(host), wallets(client))
         for gc in self.both():
             look = self.open_bases(gc)
             self.cell(f"{gc.name} start: BASES", [

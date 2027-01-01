@@ -74,8 +74,17 @@ namespace OpenXcom
  * Sets up a BattlescapeGenerator.
  * @param game pointer to Game object.
  */
-BattlescapeGenerator::BattlescapeGenerator(Game *game) :
-	_game(game), _save(game->getSavedGame()->getSavedBattle()), _mod(_game->getMod()),
+BattlescapeGenerator::BattlescapeGenerator(Game *game) : BattlescapeGenerator(game, game->getSavedGame()->getSavedBattle())
+{
+}
+
+/**
+ * coop: Sets up a BattlescapeGenerator for a map of its own.
+ * @param game pointer to Game object.
+ * @param save The map.
+ */
+BattlescapeGenerator::BattlescapeGenerator(Game *game, SavedBattleGame *save) :
+	_game(game), _save(save), _mod(_game->getMod()),
 	_craft(0), _craftRules(0), _ufo(0), _base(0), _mission(0), _alienBase(0), _terrain(0), _baseTerrain(0), _globeTerrain(0), _alternateTerrain(0),
 	_mapsize_x(0), _mapsize_y(0), _mapsize_z(0), _missionTexture(0), _globeTexture(0), _worldShade(0),
 	_unitSequence(0), _craftInventoryTile(0), _alienCustomDeploy(0), _alienCustomMission(0), _alienItemLevel(0), _ufoDamagePercentage(0),
@@ -2881,6 +2890,81 @@ void BattlescapeGenerator::runInventory(Craft *craft)
 	deployXCOM(nullptr, nullptr);
 	delete data;
 	delete set;
+
+	// coop: the screen opens on an own soldier, another player's one can only be looked at
+	const BattleUnit *selected = _save->getSelectedUnit();
+	if (selected && selected->getGeoscapeSoldier() && !SharedEcon::ownsSoldier(_game, selected->getGeoscapeSoldier()))
+	{
+		for (auto* unit : *_save->getUnits())
+		{
+			if (unit->getGeoscapeSoldier() && SharedEcon::ownsSoldier(_game, unit->getGeoscapeSoldier()))
+			{
+				_save->setSelectedUnit(unit);
+				break;
+			}
+		}
+	}
+}
+
+/**
+ * coop: Generates a map that holds nothing but a craft, and puts its crew on it. The crew comes in the same order and
+ * finds its places in the same way as on a battle's map (deployXCOM), so everybody stands where they will stand there.
+ * There is one block of empty ground around the craft. The geoscape's craft and soldiers stay as they are.
+ * @param craft Pointer to a craft that has a battlescape map.
+ */
+void BattlescapeGenerator::runCraftOnly(Craft *craft)
+{
+	_craft = craft;
+	_craftRules = craft->getRules();
+	_save->setCraftForPreview(craft);
+	_unitSequence = BattleUnit::MAX_SOLDIER_ID;
+
+	RuleTerrain *terrain = _craftRules->getBattlescapeTerrainData();
+	MapBlock *block = terrain->getRandomMapBlock(999, 999, 0, false);
+	if (!block)
+	{
+		throw Exception("No map block for " + _craftRules->getType());
+	}
+	char size[3] = { 0, 0, 1 };
+	FileMap::getIStream("MAPS/" + block->getName() + ".MAP")->read(size, sizeof(size));
+	_craftPos.x = 1;
+	_craftPos.y = 1;
+	_craftPos.w = block->getSizeX();
+	_craftPos.h = block->getSizeY();
+	_mapsize_x = block->getSizeX() + 20;
+	_mapsize_y = block->getSizeY() + 20;
+	_mapsize_z = size[2];
+	init(true);
+
+	terrain->refreshMapDataSets(craft->getSkinIndex(), _mod);
+	for (auto* mds : *terrain->getMapDataSets())
+	{
+		mds->loadData(_mod->getMCDPatch(mds->getName()));
+		_save->getMapDataSets()->push_back(mds);
+	}
+	loadMAP(block, _craftPos.x * 10, _craftPos.y * 10, 0, terrain, 0, true, true);
+	_craftDeployed = true;
+
+	craft->resetTemporaryCustomVehicleDeploymentFlags();
+	const std::vector<Soldier*> soldiers = CrewOrder::leaving(craft->getBase());
+	for (const bool big : { true, false })
+	{
+		for (auto* vehicle : *craft->getVehicles())
+		{
+			if ((vehicle->getRules()->getVehicleUnit()->getArmor()->getSize() > 1 || !Mod::EXTENDED_HWP_LOAD_ORDER) == big)
+			{
+				addXCOMVehicle(vehicle);
+			}
+		}
+		for (auto* soldier : soldiers)
+		{
+			if (soldier->getCraft() == craft && (soldier->getArmor()->getSize() > 1) == big)
+			{
+				addXCOMUnit(new BattleUnit(_mod, soldier, 0, nullptr));
+			}
+		}
+	}
+	craft->resetTemporaryCustomVehicleDeploymentFlags();
 }
 
 /**

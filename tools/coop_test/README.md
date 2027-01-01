@@ -136,6 +136,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_host_name_new_campaign.py` - a new campaign is hosted under the saved name without a visit to the server list, a saved campaign under the name of its host.
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
+- `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
 - `test_chat_many_players.py` - four games: each line once on every machine, chat of the own side, a long line, a player who left.
 - `test_custom_battle_many_squads.py` - three games: every player brings a soldier to a custom battle.
@@ -397,6 +398,16 @@ finally:
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
+| `test_separate_four_names.py` | a player list of four in two games: the waiting windows of host and client name everybody without a first base and BEGIN comes only after the last, a fourth of the starting money each, and the transfer list names the owners of the bases |
+| `test_separate_month_money_table.py` | the month end of a Separate campaign with two, three and four players: every wallet, the bonus, the report's Player Costs and the world's income and expenditure against the formulas |
+| `test_separate_month_of_four.py` | four games: orders of all at the same moment, a battle with soldiers of all four, the month's end against the formula, a save, and a resume that waits for the last player |
+| `test_separate_orders_of_three.py` | three games: an order belongs to the player who gave it, the refusal reaches only that player, read marks and gifts name the right player |
+| `test_separate_player_gone_on_globe.py` | three games: the last player's game dies while the second has a purchase window open; both waiting windows name the player, the clock stands, and the window goes on after the return |
+| `test_separate_research_of_three.py` | three games: private research stays with the player whose base did it, shared research reaches all |
+| `test_separate_start_of_four.py` | four games: BEGIN waits for the last first base and names who is missing, uploads side by side, the first world and the starting money of four |
+| `test_separate_third_players_base.py` | three games: the last player's base is visited, defended with guests, lost and built again; a soldier is given away during the battle; who is asked, who reads what, who pays |
+| `test_separate_third_players_craft.py` | three games: the last player's craft lands with guests while the second player is in a base; who commands whom, who can sell the loot, and whose base screens open |
+| `test_separate_to_whom.py` | three games: the gift window has a button for each other player, and the list of bases of a transfer names their owners |
 | `test_separate_owner_screens.py` | the production, research and prisoner overviews, the soldier window, the first containment check after a load and INTERCEPT in the UFO tracker lead each player to its own bases and missions only |
 | `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 | `test_partner_mark_in_base.py` | a player's "+" on the partner's geoscape sits on BASES while that player is in a base, also when a notification, the Intercept window or an event opened the base screen (SHARED, UDP) |

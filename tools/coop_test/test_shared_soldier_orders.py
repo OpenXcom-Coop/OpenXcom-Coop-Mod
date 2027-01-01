@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shared_fixture  # noqa: E402
 import test_order_checks as orders  # noqa: E402
 
+SILENT_SKIP = "its own orders use up three of the four soldiers that each of exactly two players starts with"
 BASE = "HostBase"
 REFUSED = "STR_COOP_NOT_YOUR_SOLDIER"
 SKY = "STR_SKYRANGER"
@@ -144,8 +145,9 @@ def main():
         load_tanks(w, craft_id)
         crowded(w, w.client, 1, craft_id)
         crowded(w, w.host, 0, craft_id)
-        for gc in w.both:
+        for gc in w.both:  # an empty craft again: the rows seat the soldiers they need
             gc.ok({"cmd": "set_option", "name": OPTION, "value": False})
+            gc.ok({"cmd": "craft_crew_raw", "base": BASE, "craft_id": craft_id, "craft_type": SKY, "count": 0})
         others(w, w.client, 0, craft_id)
         others(w, w.host, 1, craft_id)
         own(w, w.client, 1, craft_id)

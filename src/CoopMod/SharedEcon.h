@@ -243,6 +243,10 @@ private:
 	static Json::Value rowsOf(ManageAlienContainmentState* screen);
 	static std::string keyOf(Game* game, PurchaseState* screen); static Json::Value rowsOf(PurchaseState* screen);
 	void sendOpen(const Json::Value& seed);
+	/// Sends this player's new number in a row, with the list's rev it was counted from.
+	void sendEdit(const std::string& row, int amount);
+	/// The rows are about to adopt the list as it is at @a rev. A row with an unanswered own edit keeps its number.
+	void adoptRev(uint32_t rev);
 	Game* _game = nullptr;
 	SellState* _sell = nullptr;
 	std::string _key;
@@ -250,6 +254,7 @@ private:
 	uint32_t _seenRev = 0;
 	bool _opened = false, _inert = false, _acked = false, _seen = false, _carried = false, _applying = false;
 	std::map<std::string, int> _lastSent; // row -> this instance's latest own eseq
+	std::map<std::string, uint32_t> _countedFrom; // a row with an unanswered own edit -> the rev its number comes from
 	TransferItemsState* _xfer = nullptr; ManageAlienContainmentState* _cont = nullptr; Text* _label = nullptr;
 	std::string _labelShown; uint64_t _contSig = 0; // the players the label names; containment's amounts as last seen
 	uint64_t _signSig = 0;                          // what the signs were last drawn for
@@ -939,6 +944,8 @@ struct Stats
 };
 Stats stats();
 std::string lastFailReason();
+/// The number of the last order this machine gave (every machine counts its own from 1). Read-only.
+int lastOrderNumber();
 void resetStats();
 /// the replica's queued shared_apply count (update() step 2's queue). Read-only.
 int applyQueueDepth();

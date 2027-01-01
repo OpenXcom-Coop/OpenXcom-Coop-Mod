@@ -2828,6 +2828,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["applyCount"] = Json::Value::UInt64(st.apply);
 		resp["unknownCount"] = Json::Value::UInt64(st.unknown);
 		resp["lastFail"] = SharedEcon::lastFailReason();
+		resp["lastOrder"] = SharedEcon::lastOrderNumber(); // this machine's own count of orders
 		resp["applyQueued"] = SharedEcon::applyQueueDepth(); // the replica's queued shared_apply count
 		resp["applyHold"] = SharedEcon::applyHoldOn(); // the replica's apply hold
 		resp["ok"] = true;
@@ -9125,6 +9126,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
 		return true;
+	if (executeCampaignRoster(cmd, req, resp))
+		return true;
 	if (executeSiteWatch(cmd, req, resp))
 		return true;
 	if (executeTopScreen(cmd, req, resp))
@@ -12639,7 +12642,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
-				msMP->time = *sgMP->getTime(); // the diary shows its month
 				msMP->type = "coop_test_pad";
 				msMP->time = *sgMP->getTime(); // a real date: the diary shows its month by name
 				sgMP->getMissionStatistics()->push_back(msMP);
@@ -14079,6 +14081,39 @@ bool TestServer::executeClockRule(const std::string& cmd, const Json::Value& req
 }
 
 /**
+ * Campaign player list hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  campaign_roster {names}  this machine's campaign lists these players from now on, the host first, as a campaign with
+ *                           that many players does. In a Separate campaign a new player gets a profile and a wallet. The
+ *                           added players have no game of their own: nobody answers for them. Send it to every machine.
+ *                           Without names a pure read.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeCampaignRoster(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "campaign_roster")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	if (!save || !save->isCoopSave())
+	{
+		resp["error"] = "campaign_roster: no co-op campaign";
+		return true;
+	}
+	if (req.isMember("names"))
+	{
+		std::vector<std::string> names;
+		for (const Json::Value& name : req["names"])
+			names.push_back(name.asString());
+		save->setCoopPlayers(names);
+	}
+	resp["names"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : save->getCoopPlayers())
+		resp["names"].append(name);
+	resp["localSeat"] = connectionTCP::localSeat();
+	resp["ok"] = true;
+	return true;
+}
+
+/**
  * Geoscape cursor hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  geo_cursors  read-only: the cursor snapshots this machine sent, received and dropped; the last one sent; per partner
  *               seat the newest one received and its age in ms; what this machine's own mouse maps to now (the
@@ -14764,6 +14799,19 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		return true;
 	if (executePvpWorld16(cmd, req, resp))
 		return true;
+	if (cmd == "coop_sides_message")
+	{
+		// The session takes the game mode and the sides from a message, as from the other machine's, and writes its own.
+		CoopSide::readMessage(req["message"]);
+		Json::Value sent(Json::objectValue);
+		CoopSide::writeMessage(sent, nullptr);
+		resp["ok"] = true;
+		resp["message"] = sent;
+		const CoopSide::SeatSides list = CoopSide::sides(nullptr);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+			resp["sessionSides"].append(CoopSide::sideName(list.of(seat)));
+		return true;
+	}
 	if (cmd == "coop_sides")
 	{
 		connectionTCP* coop = _game->getCoopMod();
@@ -14781,6 +14829,18 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		resp["separateCampaign"] = coop->isSeparateCampaign();
 		resp["separateEconomy"] = coop->isSeparateEconomy();
 		resp["separateSingleWorld"] = save != nullptr && save->isSeparateSingleWorld();
+		resp["mySide"] = CoopSide::sideName(CoopSide::mySide(save));
+		resp["waitingForFirstXcomBase"] = CoopSide::waitingForFirstXcomBase(save);
+		resp["xcomReplicaOnOneWorld"] = CoopSide::xcomReplicaOnOneWorld(save);
+		// The side of all four seats: of the world in hand, and of the session.
+		const CoopSide::SeatSides worldList = CoopSide::sides(save), sessionList = CoopSide::sides(nullptr);
+		resp["sides"] = Json::Value(Json::arrayValue);
+		resp["sessionSides"] = Json::Value(Json::arrayValue);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+		{
+			resp["sides"].append(CoopSide::sideName(worldList.of(seat)));
+			resp["sessionSides"].append(CoopSide::sideName(sessionList.of(seat)));
+		}
 		Json::Value seats(Json::arrayValue);
 		if (save)
 		{

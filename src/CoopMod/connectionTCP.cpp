@@ -256,6 +256,7 @@ static Json::Value coopHostOptionsJson(Game* game)
 	o["enable_host_only_time_speed"] = connectionTCP::_enable_host_only_time_speed;
 	o["enable_xcom_equipment_aliens_pvp"] = connectionTCP::_enable_xcom_equipment_aliens_pvp;
 	o["unbalanced_craft_soldiers_limit"] = connectionTCP::_unbalanced_craft_soldiers_limit;
+	o["traditional_turns"] = coopSessionTurnModeFromOptions() == CoopTurnMode::Traditional;
 	return o;
 }
 
@@ -273,6 +274,7 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 	take("enable_host_only_time_speed", connectionTCP::_enable_host_only_time_speed, &Options::EnableHostOnlyTimeSpeed);
 	take("enable_xcom_equipment_aliens_pvp", connectionTCP::_enable_xcom_equipment_aliens_pvp, &Options::EnableXcomEquipmentAliensPVP);
 	take("unbalanced_craft_soldiers_limit", connectionTCP::_unbalanced_craft_soldiers_limit, &Options::UnbalancedCraftSoldiersLimit);
+	connectionTCP::_traditional_turns = o["traditional_turns"].asBool(); // no option of this machine; missing = parallel turns
 }
 
 // coop: HOST - the Custom Battle squad each client seat chose for the host's craft (custom_battle_squad): every soldier's
@@ -351,6 +353,7 @@ bool connectionTCP::_enable_host_only_time_speed = false;
 bool connectionTCP::_enable_xcom_equipment_aliens_pvp = false;
 
 bool connectionTCP::_unbalanced_craft_soldiers_limit = false;
+bool connectionTCP::_traditional_turns = false;
 
 bool connectionTCP::_coopCampaign = false;
 
@@ -1112,7 +1115,7 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 
 		if (!(a.hostSim == false && a.localSeat == -1 && a.phase == CoopBattlePhase::Idle
 			&& a.battleId == 0u)) { fail("reset defaults"); ok = false; }
-		if (a.factionOf(0) != (int)FACTION_PLAYER) { fail("factionOf default"); ok = false; }
+		if (a.factionOf(0) != (int)FACTION_NONE) { fail("factionOf default"); ok = false; }
 		if (a.commandsUnit(nullptr) != false) { fail("commandsUnit(null)"); ok = false; }
 		if (a.mySideActive(nullptr) != false) { fail("mySideActive(null)"); ok = false; }
 
@@ -1124,11 +1127,11 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 
 		a.setSeatFaction(0, (int)FACTION_HOSTILE);
 		if (a.factionOf(0) != (int)FACTION_HOSTILE) { fail("setSeatFaction"); ok = false; }
-		if (a.factionOf(1) != (int)FACTION_PLAYER) { fail("factionOf still-unmapped seat"); ok = false; }
-		if (a.factionOf(99) != (int)FACTION_PLAYER) { fail("factionOf out-of-range seat"); ok = false; }
+		if (a.factionOf(1) != (int)FACTION_NONE) { fail("factionOf still-unmapped seat"); ok = false; }
+		if (a.factionOf(99) != (int)FACTION_NONE) { fail("factionOf out-of-range seat"); ok = false; }
 
 		a.resetSeatFactions();
-		if (a.factionOf(0) != (int)FACTION_PLAYER) { fail("resetSeatFactions"); ok = false; }
+		if (a.factionOf(0) != (int)FACTION_NONE) { fail("resetSeatFactions"); ok = false; }
 
 		if (isCoopBattle()) { fail("isCoopBattle true outside Active phase"); ok = false; }
 
@@ -3553,6 +3556,7 @@ static Json::Value battleEndZeros()
 	r["inExitArea"] = 0;
 	r["gameOver"] = false;        // a game-ending cutscene follows, no debrief result comes (both machines)
 	r["retreat"] = false;         // X-COM left a PvP battle without a vote (both machines)
+	r["surrender"] = false;       // the alien side of a PvP battle gave up (both machines)
 	r["perSeatVerdict"] = Json::Value(Json::arrayValue);
 	Json::Value tally(Json::objectValue);
 	tally["liveAliens"] = 0;
@@ -6846,13 +6850,8 @@ BattleAuthority& coopBattleAuthority()
 
 int BattleAuthority::factionOf(int seat) const
 {
-	if (seat >= 0 && seat < kMaxSeats && _seatFaction[seat] != kUnmapped)
-		return _seatFaction[seat];
-
-	// Real seatMap: the classic/SHARED map has no
-	// non-player seats, so every unmapped/out-of-range seat safely defaults
-	// to FACTION_PLAYER; gm2/gm3/gm4 land their own map here.
-	return (int)FACTION_PLAYER;
+	// A seat without an entry belongs to no side: it is never taken for an X-COM player.
+	return seatMapped(seat) ? _seatFaction[seat].load() : (int)FACTION_NONE;
 }
 
 // see BattleAuthority.h.
@@ -8145,9 +8144,10 @@ bool coopWalkSoundSilenced(const BattleUnit* walker, bool sneak, bool startVoice
 		if (seat != me && a.seatMapped(seat) && a.commandsUnit(walker, seat))
 			other = true;
 	}
-	const int gamemode = connectionTCP::getCoopGamemode();
-	const bool optionSilences = other && (!connectionTCP::_enable_other_player_footsteps
-		|| (sneak && (gamemode == 2 || gamemode == 3)));
+	// an opponent's sneaking unit is silent, an ally's is not
+	const bool enemy = other && a.seatMapped(me) && !a.commandsUnit(walker, me)
+		&& (int)walker->getFaction() != a.factionOf(me);
+	const bool optionSilences = other && (!connectionTCP::_enable_other_player_footsteps || (sneak && enemy));
 	const bool silenced = startVoice ? (optionSilences || !(own || other)) : optionSilences;
 	coopNoteWalkSound(walker, startVoice, silenced);
 	return silenced;
@@ -8959,6 +8959,7 @@ static std::atomic<int> g_abortVoteState{AV_IDLE};
 static int g_abortVoteStarter = -1;       // HOST: the asker's seat
 static bool g_abortVoteClientPop = false; // CLIENT: a passed abort vote's screen the pump has not closed yet
 static bool g_xcomRetreats = false;       // HOST: the battle ends because X-COM retreats from a PvP battle
+static bool g_aliensSurrender = false;    // HOST: the battle ends because the alien side of a PvP battle gives up
 
 void resetBattleAuthority()
 {
@@ -10367,8 +10368,7 @@ bool coopMayCommand(const BattleUnit* u, const SavedBattleGame* s)
 // already true and false exactly where it is already false - the helper is a
 // provable NO-OP. The same holds on the gm2 HOST (seat 0 is FACTION_PLAYER).
 // Only a machine whose seat commands a non-player faction ever sees a
-// different value. coopSideIsMine() is a no-op the same way: factionOf(-1)
-// and factionOf(<a player seat>) both return FACTION_PLAYER.
+// different value. coopSideIsMine() is a no-op the same way.
 bool coopUnitVisibleHere(const BattleUnit* u)
 {
 	if (!u)
@@ -11075,7 +11075,7 @@ void coopNoteScannedUnit(BattleUnit* unit, int turn)
 	msg["battleId"] = coopBattleAuthority().battleId.load();
 	msg["unit"] = unit->getId();
 	msg["turn"] = turn;
-	CoopEmit::sendBattle(msg);
+	CoopSide::sendToMySide(msg);
 }
 
 void coopOnScanMark(const Json::Value& msg)
@@ -11083,7 +11083,7 @@ void coopOnScanMark(const Json::Value& msg)
 	SavedBattleGame* save = connectionTCP::getStaticBattle();
 	const std::uint32_t battleId = msg.get("battleId", 0u).asUInt();
 	if (!save || !isCoopBattle() || battleId == 0 || battleId != coopBattleAuthority().battleId.load()
-		|| !coopScanHasPartner())
+		|| !coopScanHasPartner() || !CoopSide::isFromMySide(msg))
 	{
 		return;
 	}
@@ -18522,7 +18522,7 @@ void coopCueSpawn(BattleUnit* unit, const char* cause, const BattleUnit* from)
 {
 	if (!coopCueAuthoring() || !unit)
 		return;
-	coopStampSpawnedUnitSeat(unit); // before the cue, so the seat rides its unitsAdded record
+	coopStampSpawnedUnitSeat(unit, from); // before the cue, so the seat rides its unitsAdded record
 	Json::Value p(Json::objectValue);
 	p["unit"] = unit->getId();
 	p["cause"] = cause ? cause : "";
@@ -20826,6 +20826,28 @@ bool coopSuppressReinforcements(const SavedBattleGame*)
 	return !coopBattleAuthority().hostSim;
 }
 
+// HOST: the alien side of a PvP battle gives up. The debriefing captures an alien that surrenders, so every living alien
+// that can be captured is marked, and an X-COM unit under alien control is X-COM's again. Runs after the end was sent:
+// the hash in it describes the battle that the other machines still hold.
+static void coopMarkSurrendered(SavedBattleGame* save)
+{
+	int marked = 0;
+	for (auto* bu : *save->getUnits())
+	{
+		if (bu->isOut())
+			continue;
+		if (bu->getOriginalFaction() == FACTION_PLAYER && bu->getFaction() == FACTION_HOSTILE)
+			bu->convertToFaction(FACTION_PLAYER);
+		else if (bu->getOriginalFaction() == FACTION_HOSTILE && bu->getFaction() == FACTION_HOSTILE && bu->getCapturable()
+			&& bu->getUnitRules() && (bu->getUnitRules()->getLiveAlienGeoscape() || bu->getUnitRules()->isRecoverableAsCivilian()))
+		{
+			bu->setSurrendering(true);
+			++marked;
+		}
+	}
+	Log(LOG_INFO) << "[coop-battle-end] host: the aliens surrendered, " << marked << " captured alive";
+}
+
 // coopHostBattleEnd's tail, extracted below it (shared with the aliens-crashed end). The caller supplies `h`, so a
 // battle_end held across the Handshake latch carries the hash taken at the latch.
 static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reason, bool aborted, int inExitArea,
@@ -20897,6 +20919,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 		CoopDelta::stageRecordSet("hBuckets", hBuckets);
 		coopBattleAuthority().phase = CoopBattlePhase::Ended;
 		g_coopStageHandOffPending = true;
+		if (g_aliensSurrender)
+			coopMarkSurrendered(save);
 		Log(LOG_INFO) << "[coop-battle-end] host: stage_end seq=" << seq << " fromBattleId=" << fromBattleId
 			<< " inExitArea=" << inExitArea << " - phase Ended, the next stage is offered after nextStage()";
 		return;
@@ -20921,6 +20945,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 		reason = "turnLimit";
 	else if (abort)
 		reason = "abort";
+	else if (g_aliensSurrender && inExitArea > 0)
+		reason = "surrender";
 	else if (save->getObjectiveType() == MUST_DESTROY && save->allObjectivesDestroyed())
 		reason = "objectives";
 	else if (inExitArea == 0)
@@ -20946,6 +20972,8 @@ void coopHostBattleEnd(Game* game, SavedBattleGame* save, bool abort, int inExit
 			video->getWinGame());
 	coopHostSendBattleEnd(coopBuildActionEndHash(save), reason, aborted, inExitArea, xcomVerdict, hostileVerdict, t,
 		gameOver);
+	if (g_aliensSurrender)
+		coopMarkSurrendered(save);
 }
 
 // ===== An all-aliens-dead start ends the
@@ -20991,6 +21019,8 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 		p["gameOver"] = true; // presence-gated - every other battle_end payload is byte-identical
 	if (g_xcomRetreats)
 		p["retreat"] = true; // presence-gated, as gameOver
+	if (g_aliensSurrender)
+		p["surrender"] = true; // presence-gated, as gameOver
 	ev["h"] = h;
 
 	Json::Value hBuckets(Json::arrayValue);
@@ -21007,6 +21037,7 @@ static void coopHostSendBattleEnd(const Json::Value& h, const std::string& reaso
 	CoopDelta::battleEndRecordSet("hBuckets", hBuckets);
 	CoopDelta::battleEndRecordSet("gameOver", gameOver);
 	CoopDelta::battleEndRecordSet("retreat", g_xcomRetreats);
+	CoopDelta::battleEndRecordSet("surrender", g_aliensSurrender);
 
 	CoopEmit::sendEv(ev);
 	coopBattleAuthority().phase = CoopBattlePhase::Ended;
@@ -21281,7 +21312,7 @@ bool connectionTCP::coopDebriefClientFinish(DebriefingState* db)
 		_game->getSavedGame()->setBattleGame(0);
 	_game->getMod()->playMusic(db->_positiveScore ? Mod::DEBRIEF_MUSIC_GOOD : Mod::DEBRIEF_MUSIC_BAD);
 	Log(LOG_INFO) << "[coop-debrief] client: display-only debriefing shown - total=" << total << ", battle dropped";
-	coopTellXcomRetreated();
+	coopTellBattleGivenUp();
 	return true;
 }
 
@@ -21585,12 +21616,13 @@ void connectionTCP::coopSeparateBattleEndRoster(DebriefingState* db)
 // emitted 1), when any partner seat is mapped (the PvP alien side too).
 // Non-seq, never hashed, never an ev (no seq stamp, evsAfter untouched).
 // The host's battle-scoped reset is NOT here.
-void connectionTCP::coopTellXcomRetreated()
+void connectionTCP::coopTellBattleGivenUp()
 {
-	if (!getCoopStatic() || !CoopSide::thisMachinePlaysAliens(_game->getSavedGame())
-		|| !CoopDelta::battleEndRecord().get("retreat", false).asBool())
+	if (!getCoopStatic())
 		return;
-	_game->pushState(new CoopState(COOP_DLG_XCOM_RETREATED));
+	const bool aliens = CoopSide::thisMachinePlaysAliens(_game->getSavedGame());
+	if (CoopDelta::battleEndRecord().get(aliens ? "retreat" : "surrender", false).asBool())
+		_game->pushState(new CoopState(aliens ? COOP_DLG_XCOM_RETREATED : COOP_DLG_ALIENS_SURRENDERED));
 }
 
 void connectionTCP::coopDebriefHostSend(DebriefingState* db)
@@ -23118,19 +23150,20 @@ bool coopAbortVoteHolds(const char* held)
 	return true;
 }
 
-// X-COM may leave a PvP battle at any time: true when the abort @a seat asks for needs no vote, because that seat
-// plays X-COM and every other player in the battle plays the aliens. Partners on one side still vote.
-static bool coopRetreatNeedsNoVote(int seat)
+// Either side of a PvP battle may give it up on its own turn: true when the abort @a seat asks for needs no vote,
+// because every other player in the battle is an opponent. Partners on one side still vote.
+static bool coopGivingUpNeedsNoVote(int seat)
 {
 	const BattleAuthority& a = coopBattleAuthority();
-	if (a.factionOf(seat) != (int)FACTION_PLAYER)
+	const int side = a.factionOf(seat);
+	if (side == (int)FACTION_NONE)
 		return false;
 	bool opponent = false;
 	for (int other = 0; other < 4; ++other)
 	{
 		if (other == seat || !a.seatMapped(other))
 			continue;
-		if (a.factionOf(other) != (int)FACTION_HOSTILE)
+		if (a.factionOf(other) == side)
 			return false;
 		opponent = true;
 	}
@@ -23803,7 +23836,8 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 		CoopDelta::battleEndRecordSet("perSeatVerdict", p.get("perSeatVerdict", Json::Value(Json::arrayValue)));
 		CoopDelta::battleEndRecordSet("tally", p.get("tally", Json::Value(Json::objectValue)));
 		CoopDelta::battleEndRecordSet("gameOver", p.get("gameOver", false).asBool()); // the consumer's branch
-		CoopDelta::battleEndRecordSet("retreat", p.get("retreat", false).asBool()); // coopTellXcomRetreated
+		CoopDelta::battleEndRecordSet("retreat", p.get("retreat", false).asBool()); // coopTellBattleGivenUp
+		CoopDelta::battleEndRecordSet("surrender", p.get("surrender", false).asBool()); // coopTellBattleGivenUp
 		CoopDelta::battleEndRecordSet("latchedMs", SDL_GetTicks());
 		CoopDelta::battleEndRecordSet("skirmish", skirmish);
 		CoopDelta::battleEndRecordSet("campaign", campaignShared);
@@ -32410,6 +32444,8 @@ static int coopWireStringToFaction(const std::string& s)
 		return (int)FACTION_HOSTILE;
 	if (s == "neutral")
 		return (int)FACTION_NEUTRAL;
+	if (s == "none")
+		return (int)FACTION_NONE;
 	return (int)FACTION_PLAYER;
 }
 
@@ -32420,6 +32456,8 @@ static std::string coopFactionToWireString(int faction)
 		return "hostile";
 	if (faction == (int)FACTION_NEUTRAL)
 		return "neutral";
+	if (faction == (int)FACTION_NONE)
+		return "none";
 	return "player";
 }
 
@@ -33812,17 +33850,16 @@ void offerResumedBattle(Game* game, int seat)
 		}
 	}
 
-	// Rebuild the seat->faction store from the LOADED units'
-	// persisted seat tags (BattleUnit::getCoopSeat(), NOT Soldier::getCoop()),
-	// through the SAME canonical map generation uses
-	// (coopSeatCanonicalFaction(), CoopBattleSetup.h) - assignSeatsAndFactions()
+	// Rebuild the seat->faction store through the SAME canonical map generation
+	// uses (coopSeatCanonicalFaction(), CoopBattleSetup.h) - assignSeatsAndFactions()
 	// itself is a generation-time pass and is never called on resume.
-	// The host's own seat (0) is seeded even if no unit still carries its tag
-	// (a spectating/all-dead host is still seat 0); every OTHER seat comes
-	// from a live unit's tag.
+	// Every player's seat gets the side the save keeps for it, also when no unit
+	// carries its tag any more: a player whose units are all gone still watches
+	// for its own side. A tag beyond the player list is kept as it is loaded.
 	const int gamemode = connectionTCP::_coopGamemode;
 	std::unordered_set<int> seatsFound;
-	coopBattleAuthority().setSeatFaction(0, (int)coopSeatCanonicalFaction(gamemode, 0));
+	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
+		coopBattleAuthority().setSeatFaction(seat, (int)coopSeatCanonicalFaction(gamemode, seat));
 	seatsFound.insert(0);
 	for (auto* unit : *battle->getUnits())
 	{
@@ -36117,7 +36154,7 @@ static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 		msg["x"] = x;
 		msg["y"] = y;
 		msg["on"] = on;
-		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, msg.toStyledString());
+		CoopSide::sendNewestToMySide(game->getCoopMod(), SNAP_EQUIP_PTR, msg);
 		CoopPresence::g_ptrSent.fetch_add(1);
 	}
 	int seat = -1;
@@ -36182,7 +36219,8 @@ static void coopBaseOnPeerPointer(Game* game, const Json::Value& msg)
 		return;
 	}
 	const int seat = kept["seat"].asInt();
-	if (!coopBasePresenceCampaign(game) || coopEquipOpen() || seat < 0 || seat >= 4 || seat == connectionTCP::localSeat())
+	if (!coopBasePresenceCampaign(game) || coopEquipOpen() || seat < 0 || seat >= 4 || seat == connectionTCP::localSeat()
+		|| !CoopSide::isFromMySide(msg))
 	{
 		CoopBasePresence::g_dropped.fetch_add(1);
 		return;
@@ -36377,7 +36415,7 @@ static void coopBasePresencePump(Game* game)
 	}
 	if (send)
 	{
-		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, snap.toStyledString());
+		CoopSide::sendNewestToMySide(game->getCoopMod(), SNAP_EQUIP_PTR, snap);
 		CoopBasePresence::g_sent.fetch_add(1);
 	}
 	int seat = -1;
@@ -36476,13 +36514,15 @@ static void coopBaseGearAnnounce(Game* game, bool reply)
 	m["key"] = CoopBaseGear::g_sentKey;
 	m["seat"] = connectionTCP::localSeat();
 	m["reply"] = reply;
-	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
+	CoopSide::sendToMySide(m);
 }
 
 // coop: BOTH - a base_inv_* message from the partner (onTCPMessage). The gear messages wait for the pump.
 static void coopBaseGearOnMessage(Game* game, const std::string& state, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod() || msg.get("seat", -1).asInt() == connectionTCP::localSeat())
+		return;
+	if (state == "base_inv_open" && !CoopSide::isFromMySide(msg))
 		return;
 	if (state == "base_inv_open")
 	{
@@ -36989,7 +37029,7 @@ Json::Value connectionTCP::buildCampaignStartPacket(const SavedGame* save)
 	Json::Value root;
 	root["state"] = "campaign_start";
 	root["difficulty"] = (int)save->getDifficulty();
-	root["gamemode"] = connectionTCP::_coopGamemode;
+	CoopSide::writeMessage(root, nullptr);
 	root["saveID"] = static_cast<Json::Int64>(connectionTCP::saveID);
 	// propagate the campaign economy model so the client adopts it.
 	root["campaignType"] = static_cast<int>(save->getCampaignType());
@@ -37118,6 +37158,12 @@ void connectionTCP::clearGiftSelectedBattleUnit()
 	_giftSelectedBattleUnitId = -1;
 }
 
+// The faction of the units that the player in @a seat may give away: its own side's.
+static int coopGiftFaction(int seat)
+{
+	return coopBattleAuthority().seatMapped(seat) ? coopBattleAuthority().factionOf(seat) : (int)FACTION_PLAYER;
+}
+
 bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 {
 	if (!unit || !_game || !_game->getSavedGame() || !_game->getSavedGame()->getSavedBattle())
@@ -37127,7 +37173,12 @@ bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 
 	// and only in an active co-op battle, never while
 	// the pre-battle equipment screens are open.
-	if (!getCoopStatic() || getCoopGamemode() == 2 || getCoopGamemode() == 3 || !isCoopBattle() || coopEquipOpen())
+	if (!getCoopStatic() || !isCoopBattle() || coopEquipOpen())
+	{
+		return false;
+	}
+	// Between opponents nothing is given: a side with one player has nobody to give to.
+	if (CoopSide::pvpOneWorld(_game->getSavedGame()) && !CoopSide::seatHasAlly(_game->getSavedGame(), localSeat()))
 	{
 		return false;
 	}
@@ -37135,7 +37186,7 @@ bool connectionTCP::canGiftBattleUnit(const BattleUnit* unit) const
 	// Ownership, not the active turn, decides whether the transfer is legal.
 	// This lets both peers gift different soldiers at the same time without
 	// allowing either peer to transfer a soldier controlled by somebody else.
-	return unit->getFaction() == FACTION_PLAYER
+	return (int)unit->getFaction() == coopGiftFaction(localSeat())
 		&& !unit->isOut()
 		&& unit->getHealth() > 0
 		&& (int)unit->getCoopSeat() == localSeat();
@@ -37304,8 +37355,8 @@ static const char* coopGiftRefusal(const BattleUnit* unit, int giverSeat, int ta
 {
 	if (!unit || !isCoopBattle() || !coopBattleAuthority().hostSim)
 		return "no_battle";
-	const int gamemode = connectionTCP::getCoopGamemode();
-	if (gamemode == 2 || gamemode == 3)
+	const SavedGame* save = connectionTCP::getStaticSave();
+	if (CoopSide::pvpOneWorld(save) && !CoopSide::sameSide(save, giverSeat, target))
 		return "pvp";
 	if (coopEquipOpen())
 		return "equip_phase";
@@ -37313,7 +37364,7 @@ static const char* coopGiftRefusal(const BattleUnit* unit, int giverSeat, int ta
 		return "bad_target";
 	if ((int)unit->getCoopSeat() != giverSeat)
 		return "not_owner";
-	if (unit->getFaction() != FACTION_PLAYER || unit->isOut() || unit->getHealth() <= 0)
+	if ((int)unit->getFaction() != coopGiftFaction(giverSeat) || unit->isOut() || unit->getHealth() <= 0)
 		return "not_giftable";
 	if (coopGiftUnitActing(unit->getId()))
 		return "acting";
@@ -38500,6 +38551,8 @@ void connectionTCP::updateCoopTask()
 	// itself (battle_roster_contrib) - a SEPARATE guest seated on a peer
 	// craft must reach the host BEFORE the craft-landing entry merges it.
 	sendGuestRosterContrib();
+	// Same discipline for the names of the players whose first base is still missing (first_bases).
+	SeparateEcon::sendFirstBases(_game);
 	// Same discipline for a Custom Battle client's chosen squad (custom_battle_squad): the host merges it onto its
 	// craft when it presses OK.
 	sendCustomBattleSquad();
@@ -40709,7 +40762,7 @@ bool connectionTCP::requestVote(
 	}
 	else
 	{
-		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopRetreatNeedsNoVote(starter)); // no vote answers a retreat
+		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopGivingUpNeedsNoVote(starter)); // no vote answers a side that gives up
 
 		Json::Value root;
 		root["state"] = "vote_request";
@@ -41099,8 +41152,9 @@ void connectionTCP::abortVotePump(bool quiescent)
 		// A request waits for the fatal-wounds vote (its "end" drops it at 1.).
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
-		g_xcomRetreats = coopRetreatNeedsNoVote(g_abortVoteStarter);
-		if (!g_xcomRetreats)
+		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
+		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
+		if (!alone)
 		{
 			Json::Value note(Json::objectValue);
 			note["openedMs"] = Json::UInt(SDL_GetTicks());
@@ -41112,18 +41166,35 @@ void connectionTCP::abortVotePump(bool quiescent)
 			return;
 		}
 	}
-	// 5. PASSED, or X-COM's retreat: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle), at quiescence.
+	// 5. PASSED, or no vote needed. X-COM's side: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle),
+	// at quiescence. The alien side: X-COM has won, as if every alien were down.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
+	g_aliensSurrender = a.factionOf(g_abortVoteStarter) == (int)FACTION_HOSTILE;
 	Json::Value note(Json::objectValue);
 	note["appliedMs"] = Json::UInt(SDL_GetTicks());
 	note["quiescentAtApply"] = quiescent;
 	note["appliedInExit"] = t.inExit;
 	abortVoteNote(AV_IDLE, "applies", note, "Applied");
-	Log(LOG_INFO) << "[coop-abort] host: " << (g_xcomRetreats ? "X-COM's retreat" : "the passed abort vote")
-		<< " ends the battle (inExit " << t.inExit << ")";
-	save->setAborted(true);
-	bs->finishBattle(true, t.inExit);
+	Log(LOG_INFO) << "[coop-abort] host: " << (g_aliensSurrender ? "the aliens' surrender"
+		: g_xcomRetreats ? "X-COM's retreat" : "the passed abort vote") << " ends the battle (inExit " << t.inExit << ")";
+	if (g_aliensSurrender)
+	{
+		// X-COM's units on their feet, one under alien control too: it is free again with the surrender.
+		int standing = 0;
+		for (auto* bu : *save->getUnits())
+		{
+			if (!bu->isOut() && bu->getOriginalFaction() == FACTION_PLAYER && !bu->isSummonedPlayerUnit())
+				++standing;
+		}
+		bs->finishBattle(false, standing);
+	}
+	else
+	{
+		save->setAborted(true);
+		bs->finishBattle(true, t.inExit);
+	}
 	g_xcomRetreats = false;
+	g_aliensSurrender = false;
 }
 
 namespace
@@ -42220,8 +42291,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// teams are locked once the campaign starts
 		if (connectionTCP::session.sessionLocked == false)
 		{
-			int gamemode = obj["gamemode"].asInt();
-			connectionTCP::_coopGamemode = gamemode;
+			CoopSide::readMessage(obj);
 		}
 
 	}
@@ -42235,7 +42305,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 	{
 
 		int difficulty = obj["difficulty"].asInt();
-		connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+		CoopSide::readMessage(obj);
 		connectionTCP::saveID = obj["saveID"].asInt64();
 		connectionTCP::session.campaignStarted();
 		connectionTCP::session.lobbyMode = 1;
@@ -42286,7 +42356,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			SavedGame* save = _game->getMod()->newSave((GameDifficulty)difficulty);
 			save->setDifficulty((GameDifficulty)difficulty);
 			save->setCoopSave(true);
-			save->setWorldGamemode(connectionTCP::_coopGamemode);
+			save->setWorldGamemode(connectionTCP::_coopGamemode, CoopSide::sessionList());
 			save->setCoopPlayers(players);
 			// adopt the host's campaign economy model (default Separate).
 			save->setCampaignType(campaignType);
@@ -42960,11 +43030,10 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		std::string msg_text = obj["msg_text"].asString();
 
 		// a line for the writer's own side: the host only passes it on when it is on the other one
-		const bool forOthers = getServerOwner() && CoopMessages::onlyForSide(obj)
-			&& CoopPlayers::player(CoopNet::sender()).side != CoopPlayers::player(0).side;
-		if (_chatMenu && !forOthers)
+		const bool toSide = CoopMessages::onlyForSide(obj);
+		if (_chatMenu && (!toSide || CoopSide::isFromMySide(obj)))
 		{
-			_chatMenu->addMessage(msg_time, msg_player, msg_text);
+			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide);
 		}
 	}
 
@@ -44229,7 +44298,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// PvP campaign has its teams already. An older host does not send it.
 			if (obj.isMember("gamemode"))
 			{
-				connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+				CoopSide::readMessage(obj);
 			}
 			connectionTCP::forceCloseCoopStateMenu = true;
 			connectionTCP::forceClosePasswordCheckMenu = true;
@@ -44460,7 +44529,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				|| (connectionTCP::session.lobbyMode != 0 && connectionTCP::session.lobbyClosed == true);
 			root["lobby_mode"] = connectionTCP::session.lobbyMode;
 			// the joining player's lobby shows the teams of this game mode
-			root["gamemode"] = connectionTCP::_coopGamemode;
+			CoopSide::writeMessage(root, nullptr);
 			// tell the joining client the campaign economy model now,
 			// before its save exists, so the lobby type label can render.
 			root["campaignType"] = _game->getSavedGame()
@@ -44521,7 +44590,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		root["state"] = "COOP_READY_HOST";
 		root["playername"] = sendTcpPlayer; // Client player ID will be added later...
 		root["servername"] = sendTcpServerName; // Client player ID will be added later...
-		root["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(root, nullptr);
 
 		// funds
 		int64_t funds = 0;
@@ -44656,7 +44725,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 
 		// set current gamemode
-		connectionTCP::_coopGamemode = obj["gamemode"].asInt();
+		CoopSide::readMessage(obj);
 
 		// funds
 		int64_t funds = obj["funds"].asInt64();
@@ -44945,7 +45014,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		Json::Value markers;
 
 		markers["state"] = "coopBase2";
-		markers["gamemode"] = connectionTCP::_coopGamemode;
+		CoopSide::writeMessage(markers, nullptr);
 
 		int index = 0;
 		for (auto base : *_game->getSavedGame()->getBases())
@@ -44990,8 +45059,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		if (getServerOwner() == false)
 		{
-			int gamemode = obj["gamemode"].asInt();
-			connectionTCP::_coopGamemode = gamemode;
+			CoopSide::readMessage(obj);
 		}
 
 		Json::Value m_markers;
