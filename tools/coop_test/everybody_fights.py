@@ -18,6 +18,7 @@ Exit 0 = every battle ended with equal copies, 1 = a difference, a crash or a ga
 import argparse
 import os
 import random
+import shutil
 import sys
 import time
 
@@ -44,6 +45,11 @@ def at_main_menu(gc):
 class Player(plays.Player):
     """Also one who plays the aliens, and one who attacks: a unit, its weapon, a line of the menu, an enemy, one press each."""
     plan = ()
+
+    def turn(self):
+        """A press takes effect before the next one: a soldier walks, a menu opens."""
+        super().turn()
+        time.sleep(0.05)
 
     def press(self, widgets):
         begins, a, b = (self.rng.random() for _ in range(3))
@@ -332,6 +338,7 @@ def battle(args, n, split, turns):
             run = Battle(p, args, write, split)
             number, orders = 0, (0, {}, 0)
             try:
+                run.gather(chance)          # a computer's X-COM moves first
                 run.meet(chance)
                 for number in range(1, args.rounds + 1):
                     write("--- round %d" % number)
@@ -342,6 +349,11 @@ def battle(args, n, split, turns):
                 title = run.finish()
             except Exception as e:  # noqa: BLE001
                 run.failed(number, e)
+                kept = p.dir(0) + "_battle_%d" % args.seed
+                shutil.rmtree(kept, ignore_errors=True)
+                for gc in p.all:
+                    shutil.copytree(gc.user_dir, os.path.join(kept, gc.name), dirs_exist_ok=True)
+                print("  the folders of all games: " + kept)
                 if "HASH" in str(e):
                     differences(p)
                 return False
