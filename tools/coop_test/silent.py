@@ -73,7 +73,7 @@ SEAT_FIELDS = frozenset((
     "starterSeat", "unpublishedPlayer"))
 SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers", "voters"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
-LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "sides", "table", "votes"))
+LISTS_BY_SEAT = frozenset(("playerNames", "sides", "table", "votes"))
 PLAYERS = ("HostPlayer", "ClientPlayer") + tuple(NAMES)
 SEATS_AS_KEYS = frozenset(("answers", "partners", "seats"))      # {seat: something}
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
@@ -124,6 +124,9 @@ OWN_FIELDS = ("name", "player", "playerName", "owner", "ownerName", "ownerPlayer
 def without_silent(value, field=None):
     """The same answer without the silent players: their entries in lists, and what stands under their names."""
     if isinstance(value, dict):
+        names, teams = value.get("players"), value.get("playerTeams")
+        if isinstance(names, list) and isinstance(teams, list) and len(names) == len(teams):      # one team for each name
+            value = dict(value, playerTeams=[t for n, t in zip(names, teams) if not _silent_entry(n, "players")])
         return {k: without_silent(v, k) for k, v in value.items() if k not in NAMES}
     if isinstance(value, list):
         return [without_silent(v) for v in value if not _silent_entry(v, field)]

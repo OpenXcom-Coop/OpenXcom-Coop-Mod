@@ -48,6 +48,8 @@ from test_client_shoot import new_contexts, set_tu_both  # noqa: E402
 from test_seat_pacing import tab_select  # noqa: E402
 from test_turn_baton import RHAND_NTH, click_nth  # noqa: E402
 
+SILENT_SKIP = "with three players nobody reads a wait text about the other side"
+
 KEY = "48883"
 A_ID, S2_ID = RM.A_ID, RM.S2_ID   # the alien (the client's, seat 1); the X-COM soldier A mind-controls (10)
 XCOM_IDS = [8, 9, 10, 11, 12, 13, 14]
