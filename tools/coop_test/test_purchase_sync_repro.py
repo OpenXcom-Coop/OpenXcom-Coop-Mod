@@ -35,6 +35,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 from test_bug_fixes import bootstrap_fresh_session
 
+SILENT_NO_COMPARE = "takes a craft away on the host alone"
+
 
 def repro_craft_uaf(host):
     r = host.ok({"cmd": "repro_craft_uaf"})

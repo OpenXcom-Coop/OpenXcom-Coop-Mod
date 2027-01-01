@@ -57,6 +57,8 @@ from session import battle_state, assert_hash_clean  # noqa: E402
 import test_old_battle_resume as OBR  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 
+SILENT_SKIP = "resumes old saves of two players, in which a third has no place"
+
 KEY = "46612"
 CONVERT_LINE = (OBR.SEATED[0], OBR.SEATED[1], OBR.UNSEATED, "traditional",
                 OBR.DEPLOYMENT)

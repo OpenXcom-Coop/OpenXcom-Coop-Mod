@@ -40,6 +40,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 import session  # noqa: E402
 import test_old_battle_resume as OBR  # noqa: E402
 
+SILENT_SKIP = "resumes an old save of two players, in which a third has no place"
+
 FIXTURE = os.path.join(HERE, "fixtures", "shared_battle.sav")
 KEY = "46611"
 SEATS_BY_NAME = {"Asbjoorn Solvig": 0, "Dobroslav Janecek": 1}

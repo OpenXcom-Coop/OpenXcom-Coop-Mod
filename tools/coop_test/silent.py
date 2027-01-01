@@ -3,6 +3,7 @@
     OXC_SILENT_PLAYERS=1    players 3 and 4 are silent, the test's client is player 2 as always
     OXC_SILENT_PLAYERS=2    players 2 and 3 are silent, the test's client is player 4: harness.CLIENT_SEAT is 3
     OXC_SILENT_COUNT=1      one silent player instead of two: player 3 in way 1, player 2 in way 2 (the client is player 3)
+    OXC_SILENT_COUNT=0      nobody joins, only the comparison at the end: whether the test itself leaves its two worlds equal
     python run_parallel.py --silent 1 [--silent-players 1] [tests]      # all files, one after the other
     python silent.py 1 test_buy_sell.py                 # one file
 
@@ -12,12 +13,18 @@ the last seat, there a test uses harness.CLIENT_SEAT. The harness lets the silen
 windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
 A test that changes a unit, a world or an option with the same command on both of its machines has changed it on the
 silent ones too: the harness passes such a command on (see NOT_MIRRORED). A silent game has the mods and the options of the
-test's client. A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
-READY and END TURN when the others wait for it, and votes YES. It gives no order.
+test's client. In the answers that a test reads the silent players, their bases and their results are left out of the lists
+(without_silent), so a test that says "two players" or "two bases" runs as it is. A text that names them and a number that
+counts them stay. The worlds are compared whole. A silent player closes every window that would hold up the others, places its first base in a Separate campaign after the players
+of the test, presses READY and END TURN when the others wait for it, and votes YES when all of them have voted. It gives no
+order.
 
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+A file that leaves its own two machines with different worlds, for example with a command for one of them alone, says so too.
+It runs, and only the comparison at its end is left out. OXC_SILENT_COUNT=0 shows such a file:
+    SILENT_NO_COMPARE = "moves the host's world alone at the end"
 """
 import json
 import os
@@ -30,6 +37,8 @@ import traceback
 
 WAY = int(os.environ.get("OXC_SILENT_PLAYERS") or 0)
 COUNT = int(os.environ.get("OXC_SILENT_COUNT") or 2)
+if COUNT == 0:
+    WAY = min(WAY, 1)
 CLIENT_SEAT = 1 + COUNT if WAY == 2 else 1
 NAMES = ("Silent1", "Silent2")[:COUNT]
 BASES = ("SilentBase1", "SilentBase2")[:COUNT]
@@ -41,12 +50,17 @@ JOIN_S = 90
 # A command that the test gives to both its machines, word for word, goes to the silent ones too, except what only reads and
 # what presses a button: the silent players close their own windows.
 NOT_MIRRORED = re.compile(
-    r"^(get_|get$|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|server_list|"
-    r"inject_input|dismiss_popup|profile_ok|press_|disconnect_to_menu|quit|place_first_base|battle_inventory|battle_ui|battle_items$|"
-    r"battle_end_turn|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
-    r"incoming_transfers|option_values|save_markers|month_report|base_report|research_check|craft_loadout)"
-    r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_ok|_pos)$")
+    r"^(get_|get$|list_|find_|is_|can_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|"
+    r"server_list|inject_input|dismiss_|profile_ok|press_|disconnect_to_menu|quit|ping$|place_first_base|inventory_|battle_inventory|"
+    r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
+    r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
+    r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
+    r"craft_error_messages|craft_assign|assign_crew|start_research|shared_cmd|pvp_funds_shown)"
+    r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
+# These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
+# silent players, who have the same copy of the world as the client.
+AS_THE_CLIENT = ("spawn_craft",)
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
@@ -56,6 +70,12 @@ SEAT_FIELDS = frozenset((
 SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
+SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
+RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
+PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+BASE_PLACES = ("base", "baseId", "toBaseId")
+BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
+FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
 
 
@@ -74,7 +94,57 @@ def renamed(value, field=None):
     return value
 
 
+OWN_FIELDS = ("name", "player", "playerName", "owner", "ownerName", "ownerPlayerName", "base", "baseName")
+
+
+def without_silent(value, field=None):
+    """The same answer without the silent players: their entries in lists, and what stands under their names."""
+    if isinstance(value, dict):
+        return {k: without_silent(v, k) for k, v in value.items() if k not in NAMES}
+    if isinstance(value, list):
+        return [without_silent(v) for v in value if not _silent_entry(v, field)]
+    return value
+
+
+def _silent_entry(v, field):
+    if isinstance(v, str):
+        return v.strip() in NAMES + BASES
+    if isinstance(v, dict):
+        return any(isinstance(v.get(k), str) and v[k].strip() in NAMES + BASES for k in OWN_FIELDS) or \
+            (field in RESULTS_BY_SEAT and v.get("seat") in SILENT_SEATS)
+    if isinstance(v, list):
+        return any(isinstance(x, str) and x.strip() in NAMES + BASES for x in v)
+    return field in PLAYERS_BY_SEAT and isinstance(v, int) and not isinstance(v, bool) and v in SILENT_SEATS
+
+
+def read_by_the_test(answer):
+    global BASES_LEFT_OUT
+    bases = answer.get("bases") if isinstance(answer, dict) else None
+    if isinstance(bases, list) and len(bases) > 2 and all(isinstance(b, dict) and "name" in b for b in bases):
+        BASES_LEFT_OUT = [i for i, b in enumerate(bases) if str(b["name"]).strip() in BASES]
+    return without_silent(renamed(answer) if CLIENT_SEAT != 1 else answer)
+
+
+def _real_places(value):
+    """A command that names a base by its place in the list: the test has counted without the silent players' bases."""
+    if isinstance(value, list):
+        return [_real_places(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for k, v in value.items():
+        if k in BASE_PLACES and type(v) is int and 0 <= v < 8:
+            for left_out in BASES_LEFT_OUT:
+                v += v >= left_out
+        out[k] = _real_places(v)
+    return out
+
+
 def renamed_command(obj):
+    if BASES_LEFT_OUT:
+        obj = _real_places(obj)
+    if CLIENT_SEAT == 1:
+        return obj
     if obj.get("cmd") in DEFAULT_SEAT_1:
         obj = dict({"seat": 1}, **obj)
     return renamed(obj)
@@ -99,6 +169,8 @@ class Autopilot:
         self._thread = None
         self._speed_set = {}
         self._pressed = {}
+        self.may_place = lambda i: True     # a first base: when it is the turn of silent player i
+        self.stays = False          # does not leave the page after a custom battle
         self._t0 = time.monotonic()
 
     def take(self, gc):
@@ -163,7 +235,7 @@ class Autopilot:
             gc._cmd({"cmd": "newgame_ok"})
             what = "difficulty"
         elif "BuildNewBaseState" in stack:
-            what = self._place_base(i, gc)
+            what = self._place_base(i, gc) if self.may_place(i) else None
         elif top == "BriefingState":
             gc._cmd({"cmd": "close_briefing"})
             what = "briefing closed"
@@ -174,12 +246,18 @@ class Autopilot:
             what = self._end_turn(gc)
         elif top == "VoteMenu":
             v = gc._cmd({"cmd": "vote_state"})
-            if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
+            votes = v.get("votes") or []
+            # last, when the players who decide have answered
+            if v.get("active") and votes[v.get("localSeat", 0):][:1] == [-1] and votes.count(-1) <= max(1, len(self.games)):
                 gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
                 what = "YES to " + str(v.get("action"))
+        elif top == "DebriefingState" and self.stays and "GeoscapeState" not in stack:
+            return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
-            if d.get("backVisible") is True and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
+            # only an OK: the same button also reads DISCONNECT, RESUME or ABANDON GAME
+            if d.get("backVisible") is True and str(d.get("backText")).strip().upper() == "OK" \
+                    and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
                 what = "message %s closed" % d.get("code")
         else:
             r = gc._cmd({"cmd": "dismiss_popup"})
@@ -214,15 +292,20 @@ class SilentPlayers:
 
     def __init__(self):
         self.pilot = Autopilot()
+        self.pilot.stays = True
         self.host = None
         self.waiting = None         # (the test's client, its join command) of way 1
         self.busy = False
         self.joined = 0             # how often the silent players came into a session
         self.compared = 0
+        self.no_compare = None      # why the worlds of this test are not compared
         self.errors = []            # what the silent players found, apart from the test's own result
         self.mods = None            # the mods of the silent games
         self.given = {}             # {(machine, command): when}, for the commands that both machines get
         self.mirrored = {}          # {command name: how often}
+        self.bases = 0              # how many bases the host has, while the first ones are placed
+        self.bases_asked = self.first_base_at = 0.0
+        self.pilot.may_place = self._may_place
 
     # ---- called by the harness for every command and every end of a game -------------------------------------------
 
@@ -238,17 +321,32 @@ class SilentPlayers:
         """The test's client is about to join. obj is its command with the real port."""
         if self.busy or gc in self.pilot.games:
             return
+        if self._comes_back(obj):
+            self.client = gc
+            return
         if WAY == 2:
             self.waiting = (gc, dict(obj))
             self._come_in()
         else:
             self.waiting = (gc, dict(obj))
 
+    def _comes_back(self, join):
+        """The test's client was gone and joins the game that the silent players are still in."""
+        if not self.joined or not self.pilot.games or self._host_of(join) is not self.host or not self.host.sock:
+            return False
+        with _Busy(self):
+            return states(self.host)[-1:] != ["LobbyMenu"] and all(
+                gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic") for gc in self.pilot.games)
+
     def after(self, gc, obj):
         """A command for both machines goes to the silent ones too. Way 1: the silent players come in as soon as the test
         has closed the join windows of the host and of its own client."""
         if self.joined and not self.busy and not self.waiting:
             self._mirror(gc, obj)
+            if self.first_base_at and time.monotonic() - self.bases_asked > 0.2 and self.host.sock:
+                with _Busy(self):
+                    self.bases = len(self.host._cmd({"cmd": "geo_state"}).get("bases") or [])
+                self.bases_asked = time.monotonic()
         if self.busy or not self.waiting or WAY != 1 or obj.get("cmd") not in WINDOW_COMMANDS:
             return
         host, client = self._host_of(self.waiting[1]), self.waiting[0]
@@ -259,6 +357,16 @@ class SilentPlayers:
         if ready:
             self._come_in()
 
+    def _may_place(self, i):
+        """The bases of the test's own players come first, in the host's list too, then those of the silent ones in order."""
+        if not self.first_base_at:
+            self.first_base_at, self.bases = time.monotonic(), 0
+        if self.bases < 2 + i and time.monotonic() - self.first_base_at < FIRST_BASES_S:
+            return False
+        if i == len(self.pilot.games) - 1:
+            self.first_base_at = 0.0
+        return True
+
     def _mirror(self, gc, obj):
         name = str(obj.get("cmd"))
         pair = (self.host, self.client)
@@ -266,24 +374,28 @@ class SilentPlayers:
             return
         text, now = json.dumps(obj, sort_keys=True), time.monotonic()
         other = pair[1] if gc is pair[0] else pair[0]
-        if now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
+        if name in AS_THE_CLIENT:
+            if gc is self.host:
+                return
+        elif now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
             self.given[gc.name, text] = now
             return
         for m in self.pilot.games:
             if m.sock is None:
                 continue
             with _Busy(self), self.pilot.lock:
-                answer = m._cmd(renamed_command(obj) if CLIENT_SEAT != 1 else obj)
+                answer = m._cmd(renamed_command(obj))
             if not answer.get("ok"):
                 print("[silent] %s refused %s: %s" % (m.name, text[:200], str(answer.get("error"))[:200]), flush=True)
         self.mirrored[name] = self.mirrored.get(name, 0) + 1
 
     def before_end(self, gc):
         """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
-        if self.busy or gc in self.pilot.games or not self.pilot.games:
+        if self.busy or gc in self.pilot.games or not self.joined or self.no_compare:
             return
-        if self.host.sock is None or self.client.sock is None:
-            return
+        for one in (self.host, self.client):    # the test has killed one of them
+            if one.sock is None or one.proc is None or one.proc.poll() is not None:
+                return
         if gc is self.host or gc is getattr(self, "client", None):
             if sys.exc_info()[0] is None:
                 try:
@@ -331,7 +443,7 @@ class SilentPlayers:
         for gc in self.pilot.games:
             gc.connect(timeout=120)
             gc.wait_for("the main menu", lambda gc=gc: "MainMenuState" in states(gc) or None, timeout=120)
-        if self.joined == 0:
+        if self.joined == 0 and COUNT:
             self.pilot.run()
 
     def _come_in(self):
@@ -352,7 +464,7 @@ class SilentPlayers:
             for i, gc in enumerate(self.pilot.games):
                 self._join(i, gc, join, [self.host] + ([client] if WAY == 1 else []))
             self.joined += 1
-            print("[silent] way %d: %s are in the lobby" % (WAY, " and ".join(NAMES)), flush=True)
+            print("[silent] way %d: %s in the lobby" % (WAY, " and ".join(NAMES) or "nobody"), flush=True)
 
     def _join(self, i, gc, join, others):
         with self.pilot.lock:
@@ -389,10 +501,13 @@ class SilentPlayers:
             c = self.host._cmd({"cmd": "get_coop"})
             in_session = c.get("coopStatic") and c.get("hasSave") and c.get("lobbyClosed")
             clients = [gc for gc in [self.client] + self.pilot.games if gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic")]
-            if not in_session or not all(gc in clients for gc in self.pilot.games):
+            stack = states(self.host)
+            in_battle = c.get("inBattle") and "BattlescapeState" in stack       # not the inventory of a base
+            # after a custom battle there is no world
+            if not in_session or not (in_battle or "GeoscapeState" in stack) or not all(gc in clients for gc in self.pilot.games):
                 print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
                 return
-            if c.get("inBattle"):
+            if in_battle:
                 session.wait_seq_barrier(self.host, clients, timeout=timeout)
                 with self.pilot.lock:
                     for gc in clients:
@@ -403,7 +518,7 @@ class SilentPlayers:
                 for gc in clients:
                     same(self.host, gc, "silent run, " + gc.name, timeout)
             self.compared += 1
-            print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if c.get("inBattle") else "world"), flush=True)
+            print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if in_battle else "world"), flush=True)
 
     def close(self):
         self.pilot.stop()
@@ -438,13 +553,13 @@ class _Busy:
         return False
 
 
-def skip_reason(path, way=None):
-    """Why this file does not run in a silent way, None when it does."""
+def skip_reason(path, way=None, mark="SILENT_SKIP"):
+    """Why this file does not run in a silent way (or, with the other mark, why it is not compared), None when it does."""
     import ast
     way = way or WAY
     with open(path, encoding="utf-8") as f:
         for line in f:
-            if line.startswith("SILENT_SKIP"):
+            if line.startswith(mark):
                 reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
                 return reason.get(way) if isinstance(reason, dict) else reason
     return None
@@ -454,7 +569,7 @@ def main():
     """silent.py <way> <test file>: runs the file with the silent players. Exit code 3 = the file does not run so."""
     import runpy
     way, path = int(sys.argv[1]), os.path.abspath(sys.argv[2])
-    reason = skip_reason(path, way)
+    reason = skip_reason(path, way) if COUNT else None
     if reason:
         print("SKIP in silent way %d: %s" % (way, reason))
         return 3
@@ -463,6 +578,9 @@ def main():
     sys.path.insert(0, here)
     import harness
     sys.argv = sys.argv[2:]
+    harness.SILENT.no_compare = skip_reason(path, way, "SILENT_NO_COMPARE") if COUNT else None
+    if harness.SILENT.no_compare:
+        print("[silent] the worlds are not compared at the end: %s" % harness.SILENT.no_compare, flush=True)
     code = 0
     try:
         runpy.run_path(path, run_name="__main__")

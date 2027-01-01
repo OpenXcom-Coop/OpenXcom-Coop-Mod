@@ -17984,7 +17984,8 @@ std::string TestServer::execute(const std::string& line)
 			// TEST-ONLY, one branch for
 			// the four test commands (C1061: execute() gains one nesting level). hold_world_stream (HOST) {on: true} arms it: the
 			// world streamer then waits before its final MAP_RESULT_LOAD_PROGRESS send (10 ms sleeps, 60 s safety cap;
-			// the host log says "[coop-test] hold_world_stream: holding" while it waits). hold_world_adopt (CLIENT)
+			// the host log says "[coop-test] hold_world_stream: holding" while it waits). {seat: 1..3} = only that player's
+			// copy, the others go on. hold_world_adopt (CLIENT)
 			// {on: true} arms the hold the pump's adoption step reads, hold_world_load (CLIENT) the one LoadGameState reads:
 			// a restreamed world then waits unloaded. hold_stream_end (HOST) {on: true}: the streamer waits between the two
 			// steps that end a stream; `holding` = it waits there now, `busy` = this host still counts as sending and turns
@@ -17994,7 +17995,7 @@ std::string TestServer::execute(const std::string& line)
 			if (req.isMember("on"))
 			{
 				const bool on = req.get("on", false).asBool();
-				if (stream) coopTestHoldWorldStreamArm(on); else if (load) coopTestHoldWorldLoadArm(on);
+				if (stream) coopTestHoldWorldStreamArm(on, req.get("seat", 0).asInt()); else if (load) coopTestHoldWorldLoadArm(on);
 				else if (end) coopTestHoldStreamEndArm(on); else coopTestHoldWorldAdoptArm(on);
 				Log(LOG_INFO) << "[coop-test] " << cmd << ": " << (on ? "armed" : "released");
 			}

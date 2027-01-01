@@ -11,6 +11,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 
+SILENT_SKIP = "puts both of exactly two players on one side"
+
 # the clicks (player, team, "" = the other one), then the game mode and the teams that must come out
 STEPS = (
     ("both to the aliens", ((0, "Alien"), (1, "Alien")), 4, ["Alien", "Alien"]),
