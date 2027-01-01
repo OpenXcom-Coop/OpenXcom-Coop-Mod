@@ -12,6 +12,10 @@ every player aboard, in the Shared one the Skyranger does.
                way to player 3, who leaves. The others keep their screens. Player 3 comes back, everybody closes what is
                open and is on the globe with one world, and the clock runs.
 
+  defence      the aliens attack the base of all (shared) or the host's (separate, the others have no soldiers there). Player 3
+               has the battle and has not said so when its game is gone. The others keep the battle, turn 1 does not begin. Player 3 comes back,
+               turn 1 begins for all, the base is won and everybody is on the globe with one world.
+
 The rows of one campaign build on each other. A row that breaks off ends its campaign.
 Run:  python tools/coop_test/test_party_leave_campaign_battle.py [shared|separate]
 Exit 0 = pass, 1 = fail.
@@ -30,6 +34,8 @@ GAMES = 3
 LAST = GAMES - 1
 SEED = 1
 GLOBE, MAP, BRIEFING, EQUIP, LANDING = "GeoscapeState", "BattlescapeState", "BriefingState", "InventoryState", "ConfirmLandingState"
+UFO = {"cmd": "spawn_ufo", "type": "STR_SMALL_SCOUT", "mission": "STR_ALIEN_RESEARCH", "region": "STR_NORTH_AMERICA",
+       "race": "STR_SECTOID", "trajectory": "P0", "state": "flying"}
 STAY = [n for n in range(GAMES) if n != LAST]
 
 
@@ -47,6 +53,41 @@ def settle(p):
             gc.cmd({"cmd": "click_widget", "match": "DON'T SEND"})
         elif top not in (GLOBE, L.WAIT):
             gc.cmd({"cmd": "dismiss_popup"})
+
+
+def turn_1(r, row, p):
+    """the players who stayed close their briefing, everybody equips"""
+    p.host.ok({"cmd": "click_widget", "match": "ok"})
+    for n in STAY[1:]:
+        session.dismiss_client_briefing(p.seat(n))
+    session.equip_both_ready(p.host, p.clients)
+    for gc in p.all:
+        session.dismiss_battle_start_overlays(gc)
+    r.cell(row + "-turn_1_begins_for_all", all(L.stack(gc)[-1:] == [MAP] for gc in p.all)
+           and {session.battle_state(gc).get("turn") for gc in p.all} == {1}, L.screens(p))
+
+
+def wins(r, row, p):
+    """the last alien falls, everybody presses END TURN and reads the page"""
+    PB.win(p)
+    for n in range(GAMES):
+        PB.press_end_turn(p.seat(n))
+
+    def pages():
+        for gc in p.all:
+            if session.top_state(gc) == "NextTurnState":
+                gc.cmd({"cmd": "close_nextturn"})
+        return all(PB.page_open(gc) for gc in p.all)
+    r.cell(row + "-everybody_reads_the_page", L.wait(pages, 90.0, 0.2), L.screens(p))
+
+
+def on_the_globe(r, row, p):
+    def globe():
+        settle(p)
+        return all(L.stack(gc) == [GLOBE] for gc in p.all)
+    r.cell(row + "-everybody_is_on_the_globe", L.wait(globe, 90.0, 0.3), L.screens(p))
+    L.world_equal(r, row, p)
+    L.clock_runs(r, row, p)
 
 
 def row_landing(r, row, p):
@@ -88,14 +129,7 @@ def row_briefing(r, row, p):
     L.back(r, row, p, {n: before[n] for n in STAY})
     equips = L.wait(lambda: L.stack(p.seat(LAST))[-1:] == [EQUIP], 30.0)
     r.cell(row + "-who_comes_back_equips", equips, L.screens(p))
-    p.host.ok({"cmd": "click_widget", "match": "ok"})
-    for n in STAY[1:]:
-        session.dismiss_client_briefing(p.seat(n))
-    session.equip_both_ready(p.host, p.clients)
-    for gc in p.all:
-        session.dismiss_battle_start_overlays(gc)
-    r.cell(row + "-turn_1_begins_for_all", all(L.stack(gc)[-1:] == [MAP] for gc in p.all)
-           and {session.battle_state(gc).get("turn") for gc in p.all} == {1}, L.screens(p))
+    turn_1(r, row, p)
     L.seat_is_kept(r, row, p, LAST)
     L.only_loads(r, row, p, had, LAST)
     L.battle_equal(r, row, p)
@@ -121,16 +155,7 @@ def row_own_turn(r, row, p):
 
 def row_world_after(r, row, p):
     p.seat(LAST).ok({"cmd": "hold_world_adopt", "on": True})
-    PB.win(p)
-    for n in range(GAMES):
-        PB.press_end_turn(p.seat(n))
-
-    def pages():
-        for gc in p.all:
-            if session.top_state(gc) == "NextTurnState":
-                gc.cmd({"cmd": "close_nextturn"})
-        return all(PB.page_open(gc) for gc in p.all)
-    r.cell(row + "-everybody_reads_the_page", L.wait(pages, 90.0, 0.2), L.screens(p))
+    wins(r, row, p)
     two = p.seat(1)
     two.ok({"cmd": "dismiss_popup"})
     r.cell(row + "-player_2_is_on_the_globe", L.wait(lambda: L.stack(two) == [GLOBE], 60.0), L.screens(p))
@@ -140,19 +165,40 @@ def row_world_after(r, row, p):
     L.stands_still(r, row, p, lambda: L.clocks(p))
     had = L.loaded(p)
     p.rejoin(LAST, wait=False)
-
-    def globe():
-        settle(p)
-        return all(L.stack(gc) == [GLOBE] for gc in p.all)
-    r.cell(row + "-everybody_is_on_the_globe", L.wait(globe, 90.0, 0.3), L.screens(p))
+    on_the_globe(r, row, p)
     L.seat_is_kept(r, row, p, LAST)
     L.only_loads(r, row, p, had, LAST)
-    L.world_equal(r, row, p)
-    L.clock_runs(r, row, p)
 
 
-ROWS = {"shared": {"briefing": row_briefing, "own_turn": row_own_turn, "world_after": row_world_after},
-        "separate": {"landing": row_landing, "briefing": row_briefing, "own_turn": row_own_turn, "world_after": row_world_after}}
+def row_defence(r, row, p):
+    base = p.bases[0]
+    p.seat(LAST).ok({"cmd": "hold_battle_ready", "on": True})
+    ufo = p.host.ok(UFO)
+    p.host.ok({"cmd": "trigger_base_defense", "ufo_id": ufo["ufo_id"]})
+    held = L.wait(lambda: p.seat(LAST).cmd({"cmd": "hold_battle_ready"}).get("held") is True
+                  and all(L.stack(p.seat(n))[-1:] == [BRIEFING] for n in STAY), 90.0)
+    r.cell(row + "-everybody_has_the_battle", held, L.screens(p))
+    before, had = {n: s for n, s in L.screens(p).items() if n != LAST}, L.loaded(p)
+    p.drop(LAST)
+    L.missing(r, row, p, before, LAST)
+    r.cell(row + "-the_battle_is_kept", all(session.battle_state(gc).get("inBattle") for gc in p.all), L.screens(p))
+    p.rejoin(LAST, wait=False)
+    L.back(r, row, p, before)
+    there = [EQUIP] if PB.soldiers(p.host, LAST) else ["NextTurnState"]     # without a soldier it waits for turn 1
+    r.cell(row + "-who_comes_back_is_in_it", L.wait(lambda: L.stack(p.seat(LAST))[-1:] == there, 30.0), L.screens(p))
+    turn_1(r, row, p)
+    L.only_loads(r, row, p, had, LAST)
+    L.battle_equal(r, row, p)
+    L.pin_aliens(p)
+    wins(r, row, p)
+    on_the_globe(r, row, p)
+    r.cell(row + "-the_base_stands", all(base in [b["name"] for b in gc.ok({"cmd": "geo_state"})["bases"]] for gc in p.all), base)
+
+
+ROWS = {"shared": {"briefing": row_briefing, "own_turn": row_own_turn, "world_after": row_world_after,
+                   "defence": row_defence},
+        "separate": {"landing": row_landing, "briefing": row_briefing, "own_turn": row_own_turn, "world_after": row_world_after,
+                     "defence": row_defence}}
 
 
 def campaign(r, kind):
