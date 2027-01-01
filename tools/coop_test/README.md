@@ -224,12 +224,8 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
   (empty layout at the peer base), ON keeps its loadout. Runs both modes.
 - `test_coop_quarters_accounting.py` - the base that HOUSES a soldier is the one
   that pays for it. A transfer keeps the soldier in the SENDER's roster (tagged
-  `coopBase` = the destination) and gives the receiver nothing at all
-  (`Base::syncTrade` drops an incoming TRANSFER_SOLDIER because `soldier_rule`
-  is never written), so the guest used to occupy nobody's living quarters.
-  `Base::getUsedQuarters()` now skips soldiers with `coopBase != -1` on a real
-  own base and adds `coop_guests`, which `connectionTCP::sendGuestCensus()`
-  reports to the peer. Moves THREE soldiers each way - one transfer would not
+  `coopBase` = the destination), and `Base::getUsedQuarters()` skips soldiers
+  with `coopBase != -1` on a real own base. Moves THREE soldiers each way - one transfer would not
   have caught the roster being pruned between moves.
 - `test_coop_peer_equip_screens.py` - a transferred soldier must keep its full
   loadout on BOTH equip screens at a peer's co-op base. `deployXCOM` numbered

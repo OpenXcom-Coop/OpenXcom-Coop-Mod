@@ -45,6 +45,8 @@ import session  # noqa: E402
 from test_alien_equip_default import click_option  # noqa: E402
 from test_synced_options_ui import click_exact  # noqa: E402
 
+SILENT_NO_COMPARE = "changes the host's research alone by hand, twice in one game hour, and the game repairs a world once in that time"
+
 MOD = os.path.join(HERE, "mods", "Coop_SeparateResearch_Test")
 # Loaded before MOD: both mods set STR_TERROR_MISSION's despawn research, and MOD's must win.
 LIST_MOD = os.path.join(HERE, "mods", "Coop_ResearchSync_Test")
