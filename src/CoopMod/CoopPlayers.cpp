@@ -182,9 +182,10 @@ void commit(const Table& next)
 		Json::Value message;
 		message["state"] = "players";
 		message["players"] = rowsToJson(next);
-		// a player who joins right now gets the table with the answer
+		// a player who joins right now gets the table with the answer, and what has changed since then once it is in the lobby
 		for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
-			if (before.rows[seat].connected() && before.rows[seat].state != CoopPlayerState::Joining && next.rows[seat].connected())
+			if (before.rows[seat].connected() && next.rows[seat].connected()
+				&& (before.rows[seat].state != CoopPlayerState::Joining || next.rows[seat].state == CoopPlayerState::Lobby))
 				CoopNet::sendTo(seat, message);
 	}
 	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
