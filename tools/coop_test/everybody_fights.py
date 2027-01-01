@@ -143,8 +143,7 @@ class Battle(plays.Run):
                 return
             player.note("the game is killed" if killed else "leaves")
             (self.p.drop if killed else self.p.leave)(gone)
-            self.p.host.wait_for("the host knows it", lambda: self.state(gone) == "gone" or None, timeout=30)
-            time.sleep(choice.random() * 5)
+            time.sleep(choice.random() * 18)        # the host has noticed it by then or not
             player.note("comes back")
             player.gc = self.p.rejoin(gone, wait=False)
             self.p.wait_all("everybody is back in the battle", self.back, timeout=120)
@@ -154,17 +153,14 @@ class Battle(plays.Run):
         finally:
             self.args.presses = every
 
-    def state(self, seat):
-        """What the host says about that player: "playing", "gone" ..."""
-        seats = self.p.host.cmd({"cmd": "session_seats"}).get("seats") or []
-        return next((s.get("state") for s in seats if s.get("seat") == seat), None)
-
     def back(self, gc):
         """The battle is there and no window waits for a player. Screens of the game itself may be open. Who comes back
         before the host's waiting window is open leaves a "has joined" window there, which wants an OK."""
         tops = session.states_stripped(gc)
         if tops[-1:] == ["Profile"]:
             gc.cmd({"cmd": "profile_ok", "top": True})
+        elif tops[-1:] == ["NextTurnState"]:
+            gc.cmd({"cmd": "close_nextturn"})       # the waiting window of who came back lies under it
         return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
 
     def runs(self):
@@ -352,6 +348,7 @@ def battle(args, n, split, turns):
                 for number in range(1, args.rounds + 1):
                     write("--- round %d" % number)
                     run.round(number)
+                    write("--- orders of players 2 to 4 so far, and events: %s" % (run.orders(),))
                     orders = max(orders, run.orders(), key=lambda o: o[2])
                     if run.over():
                         break

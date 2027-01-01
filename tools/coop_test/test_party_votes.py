@@ -53,6 +53,12 @@ def tops(gc):
     return [s.split("::")[-1] for s in session.states(gc)]
 
 
+def close_ufo_window(gc):
+    """A UFO of the running world that is detected meanwhile: its window stops the clock."""
+    if tops(gc)[-1] == "UfoDetectedState":
+        gc.cmd({"cmd": "dismiss_popup"})
+
+
 def vote(gc, action=None):
     """This machine's open vote with its window, or None."""
     v = gc.cmd({"cmd": "vote_state"})
@@ -190,6 +196,7 @@ def fly(p, base_index=0, seats=tuple(range(GAMES))):
 
     def asked_all():
         for gc in p.all:
+            close_ufo_window(gc)
             if tops(gc)[-1] == GLOBE:
                 gc.cmd({"cmd": "geo_set_speed", "idx": 1})
         return all(ASK in tops(p.seat(n)) for n in seats) or None
@@ -317,6 +324,8 @@ def abort_yes(p):
 
 def ask_final(p, n, seats=(0, 1, 2)):
     ref, gc = {"craft_id": transport(p)["id"], "craft_type": CRAFT}, p.seat(n)
+    for g in p.all:
+        close_ufo_window(g)
     p.host.ok(dict(ref, cmd="craft_force", status="STR_READY"))
     p.wait_all("the craft is ready", lambda g: next(
         c for c in g.ok({"cmd": "geo_state"})["bases"][0]["crafts"] if c["type"] == CRAFT)["status"] == "STR_READY", timeout=15)
