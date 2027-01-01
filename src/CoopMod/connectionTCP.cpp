@@ -38805,6 +38805,12 @@ void connectionTCP::updateCoopTask()
 				connectionTCP::_coopGamemode = 0;
 				_game->getCoopMod()->disconnectTCP();
 			}
+			else if (droppedOnSend && getServerOwner() == true && !campaignEnded())
+			{
+				// The last player of an open lobby, or of the battle settings, was lost on a failed send. The host keeps its
+				// lobby and waits for the next player, as after a failed receive.
+				onConnect = -2;
+			}
 			else
 			{
 				closeConnectingDialog();
