@@ -145,6 +145,7 @@
 #include "ModCheckMenu.h"
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
+#include "CoopNames.h"
 #include "CoopReport.h"
 #include "CoopBattleSale.h" // coop: who shares the sale after a Separate battle
 #include "FeedbackState.h" // the report form stays on top when a dialog under it closes
@@ -17993,10 +17994,25 @@ void coopRunDeferredBattleRestart(Game* game)
 // CoopDelta.h, whose doc comment carries the contract. The origin test is the covered driver's above: the context
 // stack's FRONT (base) entry, a lone nested `reaction` / `prox` entry counting by the base origin it carries.
 static const char* coopActorRelation(const BattleUnit* u); // defined before the replay regions below
+// This machine's player has nothing to do now: none of the units on their feet may take an order. That is so after
+// END TURN is pressed, in another player's or another side's turn, and without soldiers (coopMayCommand()).
+static bool coopLocalPlayerIdle()
+{
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	if (!save)
+		return true;
+	for (const BattleUnit* u : *save->getUnits())
+	{
+		if (u && !u->isOut() && coopMayCommand(u, save))
+			return false;
+	}
+	return true;
+}
 // see CoopDelta.h.
 bool coopCameraFollowsPartner(const BattleUnit* u)
 {
-	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner";
+	return Options::coopFollowPeerActions && u && isCoopBattle() && std::string(coopActorRelation(u)) == "partner"
+		&& (!Options::coopFollowOnlyWhenIdle || coopLocalPlayerIdle());
 }
 bool coopHostPartnerCamera(const BattleUnit* actor, const char* what)
 {
@@ -22965,6 +22981,9 @@ static void coopSetPendingBattleReport(const std::string& path, const std::strin
 	r.kind = CoopReport::Kind::BattleDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	const SavedBattleGame* battle = connectionTCP::getStaticBattle();
+	if (connectionTCP::getServerOwner() && CoopNet::sender() > 0 && battle && battle->getBattleState())
+		r.player = CoopNames::ofSeats(battle->getBattleState()->getGame()->getLanguage(), { CoopNet::sender() });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ coopDesyncUrlEncode("[coop desync] " + headline) + "&body=" + coopDesyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE
@@ -30618,6 +30637,20 @@ void showRefusalKey(const char* key, BannerClass cls = BannerClass::Terminal)
 	setBanner(bs, bs->getGame()->getLanguage()->getString(key), cls);
 }
 
+std::string g_waitingForJoinShown; // the host's line as it was shown last
+
+/// The host's line while players have not joined the battle yet, with the names of all of them.
+const std::string& waitingForJoinText(const Language* lang)
+{
+	std::vector<int> open;
+	for (int seat : CoopPlayers::clients())
+		if (!CoopPlayers::player(seat).playing())
+			open.push_back(seat);
+	g_waitingForJoinShown = lang->getString("STR_COOP_WAITING_FOR_JOIN")
+		.arg(CoopNames::ofSeats(lang, open.empty() ? CoopPlayers::clients() : open));
+	return g_waitingForJoinShown;
+}
+
 } // namespace
 
 void showControlRefused(Control c)
@@ -30797,7 +30830,8 @@ bool freezeBattleInputUntilActive()
 	// NOT Sticky - Sticky refuses every later banner write for the rest of the
 	// battle (setBanner's own arbitration rule), which would silence the entry
 	// notices/denies/wait driver once the freeze lifts.
-	showRefusalKey("STR_COOP_WAITING_FOR_JOIN", BannerClass::Notice);
+	if (BattlescapeState* bs = activeBattlescapeState())
+		setBanner(bs, waitingForJoinText(bs->getGame()->getLanguage()), BannerClass::Notice);
 	g_coopHostInputFrozenRefusals.fetch_add(1);   // test/introspection
 	return true;
 }
@@ -31344,7 +31378,7 @@ void clearEntryNotices(const SavedBattleGame* save)
 	Language* lang = bs->getGame()->getLanguage();
 	const std::string text = bs->getCoopWaitText();
 	bool clear = text == std::string(lang->getString("STR_COOP_EQUIP_FROZEN"))
-		|| text == std::string(lang->getString("STR_COOP_WAITING_FOR_JOIN"));
+		|| (!text.empty() && text == g_waitingForJoinShown);
 	if (!clear && text == std::string(lang->getString("STR_COOP_SPECTATOR_MODE")))
 	{
 		const BattleUnit* sel = save->getSelectedUnit();

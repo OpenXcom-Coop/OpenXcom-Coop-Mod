@@ -763,6 +763,7 @@ Report reportFromRequest(const Json::Value& req)
 	r.outcome = outcomeFromName(req.get("outcome", "pending").asString());
 	r.sentByPlayer = req.get("outcome", "").asString() == "sent_once";
 	r.repaired = req.get("repaired", true).asBool();
+	r.player = req.get("player", "").asString();
 	r.reportId = req.get("reportId", r.kind == Kind::Crash ? "" : "3f9c2a71").asString();
 	r.zipPath = req.get("zipPath", Options::getUserFolder() + (r.kind == Kind::Crash ? "crash-reports/crash-test.zip"
 		: "desync-reports/desync-test.zip")).asString();
@@ -777,7 +778,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 	if (cmd == "report_show")
 	{
 		// Opens the report window as a real report moment would (kind battle|world|crash,
-		// outcome pending|sent|sent_once|failed|not_sent, repaired).
+		// outcome pending|sent|sent_once|failed|not_sent, repaired, player: the name in the host's window).
 		game->pushState(new CoopReportState(reportFromRequest(req)));
 		resp["ok"] = true;
 	}
@@ -884,6 +885,7 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 			l["reportId"] = g_lastRaised.reportId;
 			l["zipPath"] = g_lastRaised.zipPath;
 			l["repaired"] = g_lastRaised.repaired;
+			l["player"] = g_lastRaised.player;
 			l["githubUrl"] = g_lastRaised.githubUrl;
 			l["mode"] = g_lastRaisedMode;
 			resp["last"] = l;
@@ -1013,10 +1015,12 @@ void CoopReportState::buildLayout()
 	std::string status;
 	if (crash)
 		status = tr("STR_COOP_REPORT_STATUS_CRASH");
-	else if (_report.kind == Kind::WorldDesync)
-		status = tr(_report.repaired ? "STR_COOP_REPORT_STATUS_WORLD_REPAIRED" : "STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED");
 	else
-		status = tr(_report.repaired ? "STR_COOP_REPORT_STATUS_BATTLE_REPAIRED" : "STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED");
+	{
+		std::string id = _report.kind == Kind::WorldDesync ? "STR_COOP_REPORT_STATUS_WORLD" : "STR_COOP_REPORT_STATUS_BATTLE";
+		id += _report.repaired ? "_REPAIRED" : "_NOT_REPAIRED";
+		status = _report.player.empty() ? tr(id) : tr(id + "_HOST").arg(_report.player);
+	}
 	_txtStatus->setAlign(ALIGN_CENTER);
 	_txtStatus->setWordWrap(true);
 	_txtStatus->setText(status);

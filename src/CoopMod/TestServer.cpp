@@ -121,6 +121,7 @@
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "CoopNames.h" // (test-only): name_list
+#include "CoopPlayers.h" // (test-only): names_window
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -14270,6 +14271,33 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 			seats.push_back(seat.asInt());
 		resp["text"] = req.isMember("seats") ? CoopNames::ofSeats(_game->getLanguage(), seats)
 			: CoopNames::list(_game->getLanguage(), names);
+		resp["ok"] = true;
+		return true;
+	}
+	// names_window {names, code, value[, left][, loading]}: opens the co-op window @a code as it waits for these players.
+	// names_window {names, title, question}: opens the vote window with these voters.
+	// names_window {players: [{seat, name, state}], seat, code}: the window finds the names itself, in this table of players
+	// as the client at @a seat has it.
+	// names_window {close}: the game's own names again, and the window is gone.
+	if (cmd == "names_window")
+	{
+		std::vector<std::string> names;
+		for (const auto& name : req["names"])
+			names.push_back(name.asString());
+		if (req.get("close", false).asBool())
+			_game->popState();
+		CoopState::harnessWaitedPlayers = req.isMember("code") ? names : std::vector<std::string>();
+		connectionTCP::session.clientInLobby = req.get("loading", false).asBool();
+		coopBattleAuthority().peerLeftByChoice = req.get("left", false).asBool();
+		if (req.get("close", false).asBool())
+			CoopPlayersKeeper::end();
+		else if (req.isMember("players") && !CoopPlayersKeeper::startClient(req))
+			return true; // no ok: a client has seat 1 to 3
+		if (req.isMember("code"))
+			_game->pushState(new CoopState(req["code"].asInt(), req.get("value", 0).asInt()));
+		else if (req.isMember("title"))
+			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
+				(int)names.size(), (int)names.size(), names, 60000));
 		resp["ok"] = true;
 		return true;
 	}

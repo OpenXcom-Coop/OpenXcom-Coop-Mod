@@ -161,14 +161,21 @@ UnitFaction coopSpawnFaction(UnitFaction ruleFaction);
 std::vector<int> coopDealUnits(const std::vector<int>& ranks, const std::vector<int>& seats);
 
 /**
+ * The battle seat of a soldier that the player @a ownerPlayerId owns
+ * (Soldier::getOwnerPlayerId()): the owner's own seat, 0 to 3. A soldier
+ * without an owner (999) obeys the host, seat 0. Every battle start uses this
+ * one rule: a landing, a base defense, the same after a lost start, and the
+ * final mission. A seat that has no player in this battle is dealt with later,
+ * by assignSeatsAndFactions(). Body lives in CoopState.cpp.
+ */
+int coopSeatOfOwner(int ownerPlayerId);
+
+/**
  * The owner->seat stamp for ConfirmLandingState::btnYesClick, the entry every
  * mission-site/UFO battle takes (the other three craft-generation entry sites,
  * ConfirmCydoniaState.cpp and GeoscapeState.cpp's SHARED and SEPARATE base
- * defense, stamp seats inline). For every soldier of @a craft's base seated on @a craft
- * (Soldier::getCraft() == @a craft): setCoop(owner == 999 ? 0 : owner) - the
- * N-seat-correct shape already used post-battle (GeoscapeState.cpp:986-989,
- * giftSoldier, SharedEcon.cpp:1522), not the three existing sites' 2-seat-only
- * `(owner == 0 || owner == 999) ? 0 : 1` shape. For every vehicle of @a
+ * defense, loop over their own soldiers). For every soldier of @a craft's base seated on @a craft
+ * (Soldier::getCraft() == @a craft): setCoop(coopSeatOfOwner(owner)). For every vehicle of @a
  * craft: setCoop(0) (HWPs are not seated by owner - assignSeatsAndFactions()
  * above has no Soldier owner to read for them).
  *
