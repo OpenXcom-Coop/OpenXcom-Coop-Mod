@@ -20,6 +20,11 @@ They apply on every Windows version, so all Windows builds run the same code.
 | `src/log.c` | `localtime()` in place of `localtime_s()`. |
 | `src/udp.c` | Where one socket cannot serve both IPv6 and IPv4, the IPv4 one is used. |
 
+Both builds set `JUICE_DISABLE_CONSENT_FRESHNESS=1`, an option of libjuice. Without
+it an agent stops sending for good when its checks get no answer for 30
+seconds. On a full line they are lost by chance while the game's packets still
+arrive, and the game decides itself when the other player is gone.
+
 To update libjuice, copy the two upstream folders again and repeat these
 changes. A new source file also needs a line in `CMakeLists.txt` here and in
 `src/OpenXcom.2010.vcxproj`.
