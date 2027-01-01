@@ -4811,7 +4811,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			AlienMission* m = new AlienMission(*missionRule);
 			m->setRace(req.get("race", "STR_SECTOID").asString());
 			m->setRegion(req.get("region", "STR_NORTH_AMERICA").asString(), *mod);
-			m->setId(sg->getId("STR_ALIEN_MISSIONS"));
+			m->setId(sg->getId("ALIEN_MISSIONS"));
 			sg->getAlienMissions().push_back(m);
 
 			Ufo* u = new Ufo(ufoRule, sg->getId("STR_UFO_UNIQUE"));
@@ -4901,7 +4901,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			AlienMission* m = new AlienMission(*missionRule);
 			m->setRace(req.get("race", "STR_SECTOID").asString());
 			m->setRegion(req.get("region", "STR_NORTH_AMERICA").asString(), *mod);
-			m->setId(sg->getId("STR_ALIEN_MISSIONS"));
+			m->setId(sg->getId("ALIEN_MISSIONS"));
 			sg->getAlienMissions().push_back(m);
 
 			Ufo* u = new Ufo(ufoRule, sg->getId("STR_UFO_UNIQUE"));
@@ -9171,6 +9171,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
+		return true;
+	if (executeMissionLinks(cmd, req, resp))
 		return true;
 	if (executeCampaignRoster(cmd, req, resp))
 		return true;
@@ -14253,6 +14255,77 @@ bool TestServer::executeCampaignRoster(const std::string& cmd, const Json::Value
 	for (const std::string& name : save->getCoopPlayers())
 		resp["names"].append(name);
 	resp["localSeat"] = connectionTCP::localSeat();
+	resp["ok"] = true;
+	return true;
+}
+
+namespace
+{
+
+/// The alien missions of a world, the mission of each UFO, and what is wrong with them.
+Json::Value missionLinks(SavedGame& save)
+{
+	Json::Value links(Json::objectValue), missions(Json::arrayValue), ufos(Json::arrayValue), faults(Json::arrayValue);
+	std::map<int, int> numbers;
+	for (const AlienMission* mission : save.getAlienMissions())
+	{
+		Json::Value m;
+		m["id"] = mission->getId();
+		m["type"] = mission->getRules().getType();
+		missions.append(m);
+		if (++numbers[mission->getId()] == 2)
+			faults.append("several missions have the number " + std::to_string(mission->getId()));
+	}
+	for (const Ufo* ufo : *save.getUfos())
+	{
+		Json::Value u;
+		u["uniqueId"] = ufo->getUniqueId();
+		u["type"] = ufo->getRules()->getType();
+		const AlienMission* mission = ufo->getMission();
+		const auto& all = save.getAlienMissions();
+		if (mission && std::find(all.begin(), all.end(), mission) == all.end()) // it is gone: do not look into it
+			faults.append("the mission of UFO " + std::to_string(ufo->getUniqueId()) + " is not in the list");
+		else if (mission)
+		{
+			u["mission"] = mission->getId();
+			u["missionType"] = mission->getRules().getType();
+		}
+		ufos.append(u);
+	}
+	links["missions"] = missions;
+	links["ufos"] = ufos;
+	links["faults"] = faults;
+	return links;
+}
+
+}
+
+/**
+ * Alien mission report, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  mission_links  read-only: missions [{id, type}], ufos [{uniqueId, type, mission, missionType}] and faults: two missions
+ *                 with one number, a UFO whose mission is not in the list. With a file name in @a saved: the world is saved
+ *                 there, and "loaded" is the same report of that file, loaded into a world that is thrown away.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeMissionLinks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "mission_links")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	if (!save)
+	{
+		resp["error"] = "mission_links: no world";
+		return true;
+	}
+	resp = missionLinks(*save);
+	const std::string file = req.get("saved", "").asString();
+	if (!file.empty())
+	{
+		save->save(file, _game->getMod());
+		SavedGame loaded;
+		loaded.load(file, _game->getMod(), _game->getLanguage());
+		resp["loaded"] = missionLinks(loaded);
+	}
 	resp["ok"] = true;
 	return true;
 }
