@@ -81,6 +81,7 @@
     "test_separate_third_players_base",
     "test_separate_third_players_craft",
     "test_separate_to_whom",
+    "test_shared_middle_player_missing",
     "test_shared_players_battle",
     "test_shared_players_drop",
     "test_shared_players_gear",
