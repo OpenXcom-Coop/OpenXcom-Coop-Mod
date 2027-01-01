@@ -129,6 +129,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_server_list_screens.py` - ADD SERVER, FILTER, DIRECT CONNECT and HOST: keys, saved filters, removing a saved server, invalid ports, missing addresses.
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
+- `test_party_rooms.py` - four games: one room, public or on the local network, brings in every player of the lobby, one of them over the relay, and the one who is missing in a battle.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
@@ -138,6 +139,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
 - `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
+- `test_solo_battle_many_players.py` - three games: a custom battle that the host began alone goes on with three, the soldiers are dealt at CONTINUE BATTLE, every joined player walks one.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
 - `test_chat_many_players.py` - four games: each line once on every machine, chat of the own side, a long line, a player who left.
 - `test_custom_battle_many_squads.py` - three games: every player brings a soldier to a custom battle.

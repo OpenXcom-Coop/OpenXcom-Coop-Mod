@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 from room_service_stub import RoomServiceStub
-from test_room_not_opened_again import Rows, REOPEN_S
+from test_room_not_opened_again import Rows
 import join_checks as jc
 import session
 
@@ -89,8 +89,8 @@ class Late(Rows):
 
     def host_closes(self):
         self.client_leaves()
-        if not self.next_room(REOPEN_S):
-            raise AssertionError("the host did not open its room again")
+        self.host.wait_for("the player's place is free", lambda: not self.host.cmd({"cmd": "get_coop"}).get("coopSession") or None,
+                           timeout=15)
         self.join_held(self.host)
         return self.closes(self.host)
 

@@ -98,6 +98,11 @@ void ErrorMessageState::create(const std::string &str, SDL_Color *palette, Uint8
 	_txtMessage->setBig();
 	_txtMessage->setWordWrap(true);
 	_txtMessage->setText(str);
+	// coop: a text with the names of several players can be too long for the big letters
+	if (_txtMessage->getTextHeight() > _txtMessage->getHeight())
+	{
+		_txtMessage->setSmall();
+	}
 
 	if (bgColor == -1)
 	{
