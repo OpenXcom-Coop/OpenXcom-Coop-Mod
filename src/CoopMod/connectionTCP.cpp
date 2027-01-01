@@ -6945,10 +6945,10 @@ static CoopEquipState g_equip;
 // path (coopEquipRecordSync), adopted and cleared by the pump's end step (coopEquipPumpClient). Main thread only.
 static Json::Value g_equipEndGear;
 
-// ----- coop: the co-op partner's mouse pointer on the PRE-BATTLE equip screen. An ephemeral lane: each machine sends `bt_equip_ptr
+// ----- coop: the other players' mouse pointers on the PRE-BATTLE equip screen. An ephemeral lane: each machine sends `bt_equip_ptr
 // {battleId, seat, x, y, on}` on the SNAP_EQUIP_PTR conflation slot (last write wins: never the reliable FIFO, never an ev, never
 // hashed); x / y = the pointer on the 320x200 Inventory surface. Same-side partners only (coopScanHasPartner(): never a PvP
-// opponent). The receiver draws the game's own Cursor arrow and the partner's name on its own pre-battle screen
+// opponent). The receiver draws the game's own Cursor arrow and the name of each of them, by seat, on its own pre-battle screen
 // (coopEquipPresenceOverlay). The sampler, the overlay and the staleness rule take a State and an Inventory and know
 // nothing of the battle; only the lane kind and its guards are battle-scoped.
 namespace CoopPresence
@@ -6966,9 +6966,9 @@ struct View { const State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerTex
 	Surface* held = nullptr; int heldId = -1; // coop: the held item's picture and the item it shows
 	int seat = -1; }; // the seat whose colour the pointer and the name are drawn in (-1 = none yet)
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
-static Peer g_peer;
-static Drawn g_drawn;
-static View g_view;               // main thread only; the screen owns the surfaces (~State deletes them)
+static Peer g_peer[4];            // by seat, Peer::seat is -1 until that player's pointer was heard
+static Drawn g_drawn[4];          // by seat
+static View g_view[4];            // by seat; main thread only; the screen owns the surfaces (~State deletes them)
 static bool g_lastOn = false;
 static int g_lastX = -1;
 static int g_lastY = -1;
@@ -6989,8 +6989,19 @@ static int g_holdDenies = 0;           // HOST: client pick-ups refused
 static int g_holdTables = 0;           // HOST: tables sent; CLIENT: tables applied
 static std::map<std::string, int> g_holdEnds; // HOST: holds ended, by reason (put, answer, cancel, deny, move, leave, start)
 static bool g_holdsPending = false;    // HOST, main thread only: a table the TEST-ONLY equip_holds_defer held back
-static int g_pendingDenySeat = -1;     // HOST, main thread only: the refusal the next table carries (-1 = none)
-static int g_pendingDenyItem = -1;
+static int g_pendingDeny[4] = { -1, -1, -1, -1 }; // HOST, main thread only: by seat, the refused item the next table carries (-1 = none)
+
+// The seat whose pointer was heard last (-1 = none): with two players the other one. Caller holds g_mx.
+static int lastHeardSeat()
+{
+	int seat = -1;
+	for (int s = 0; s < 4; ++s)
+	{
+		if (g_peer[s].seat >= 0 && (seat < 0 || (Sint32)(g_peer[s].heardAt - g_peer[seat].heardAt) > 0))
+			seat = s;
+	}
+	return seat;
+}
 }
 
 // coop: the host's executor (inside namespace CoopArbiter) ends the order's seat's hold; defined further down.
@@ -7003,8 +7014,12 @@ static void coopEquipHoldsEndAll(const char* why);
 static void coopEquipPresenceZeros(bool counters)
 {
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	CoopPresence::g_peer = CoopPresence::Peer();
-	CoopPresence::g_drawn = CoopPresence::Drawn();
+	for (int s = 0; s < 4; ++s)
+	{
+		CoopPresence::g_peer[s] = CoopPresence::Peer();
+		CoopPresence::g_drawn[s] = CoopPresence::Drawn();
+		CoopPresence::g_pendingDeny[s] = -1;
+	}
 	CoopPresence::g_lastOn = false;
 	CoopPresence::g_lastX = -1;
 	CoopPresence::g_lastY = -1;
@@ -7014,8 +7029,6 @@ static void coopEquipPresenceZeros(bool counters)
 	CoopPresence::g_localHeld = -1;
 	CoopPresence::g_localWhy.clear();
 	CoopPresence::g_holdsPending = false;
-	CoopPresence::g_pendingDenySeat = -1;
-	CoopPresence::g_pendingDenyItem = -1;
 	if (counters)
 	{
 		CoopPresence::g_ptrSent = 0;
@@ -7029,28 +7042,8 @@ static void coopEquipPresenceZeros(bool counters)
 	}
 }
 
-// coop: TEST-ONLY probe half - CoopDelta::equipProbe()'s `presence`.
-static Json::Value coopEquipPresenceProbe()
+static Json::Value coopEquipDrawnJson(const CoopPresence::Drawn& d)
 {
-	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	const CoopPresence::Peer& p = CoopPresence::g_peer;
-	const CoopPresence::Drawn& d = CoopPresence::g_drawn;
-	Json::Value r(Json::objectValue);
-	r["ptrSent"] = CoopPresence::g_ptrSent.load();
-	r["ptrRecv"] = CoopPresence::g_ptrRecv.load();
-	r["ptrDropped"] = CoopPresence::g_ptrDropped.load();
-	Json::Value sent(Json::objectValue);
-	sent["on"] = CoopPresence::g_lastOn;
-	sent["x"] = CoopPresence::g_lastX;
-	sent["y"] = CoopPresence::g_lastY;
-	r["sent"] = sent;
-	Json::Value peer(Json::objectValue);
-	peer["seat"] = p.seat;
-	peer["on"] = p.on;
-	peer["x"] = p.x;
-	peer["y"] = p.y;
-	peer["ageMs"] = p.seat >= 0 ? (int)(SDL_GetTicks() - p.heardAt) : -1;
-	r["peer"] = peer;
 	Json::Value drawn(Json::objectValue);
 	drawn["ptr"] = d.ptr;
 	drawn["x"] = d.x;
@@ -7070,7 +7063,40 @@ static Json::Value coopEquipPresenceProbe()
 	for (int c : d.namePositions)
 		namePositions.append(c);
 	drawn["namePositions"] = namePositions;
-	r["drawn"] = drawn;
+	return drawn;
+}
+
+// coop: TEST-ONLY probe half - CoopDelta::equipProbe()'s `presence`. `peer` and `drawn` = the player heard last (with two
+// players the other one), `seats` = what is drawn for each player heard, by seat.
+static Json::Value coopEquipPresenceProbe()
+{
+	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
+	const int last = CoopPresence::lastHeardSeat();
+	const CoopPresence::Peer p = last >= 0 ? CoopPresence::g_peer[last] : CoopPresence::Peer();
+	Json::Value r(Json::objectValue);
+	r["ptrSent"] = CoopPresence::g_ptrSent.load();
+	r["ptrRecv"] = CoopPresence::g_ptrRecv.load();
+	r["ptrDropped"] = CoopPresence::g_ptrDropped.load();
+	Json::Value sent(Json::objectValue);
+	sent["on"] = CoopPresence::g_lastOn;
+	sent["x"] = CoopPresence::g_lastX;
+	sent["y"] = CoopPresence::g_lastY;
+	r["sent"] = sent;
+	Json::Value peer(Json::objectValue);
+	peer["seat"] = p.seat;
+	peer["on"] = p.on;
+	peer["x"] = p.x;
+	peer["y"] = p.y;
+	peer["ageMs"] = p.seat >= 0 ? (int)(SDL_GetTicks() - p.heardAt) : -1;
+	r["peer"] = peer;
+	r["drawn"] = coopEquipDrawnJson(last >= 0 ? CoopPresence::g_drawn[last] : CoopPresence::Drawn());
+	Json::Value seats(Json::objectValue);
+	for (int s = 0; s < 4; ++s)
+	{
+		if (CoopPresence::g_peer[s].seat >= 0)
+			seats[std::to_string(s)] = coopEquipDrawnJson(CoopPresence::g_drawn[s]);
+	}
+	r["seats"] = seats;
 	// coop: the hold table and its counters
 	Json::Value holds(Json::objectValue);
 	Json::Value table(Json::arrayValue);
@@ -7280,10 +7306,26 @@ static void coopEquipComputeCounted(SavedBattleGame* save)
 	}
 }
 
-// a seat is present unless it is the partner and the partner left (two seats, the pause-on-leave peerAbsent).
+// A seat is present unless its player is missing. While the battle waits and nobody is missing (a copy is repaired) no
+// other player is present.
 static bool coopEquipSeatPresent(int seat)
 {
-	return seat == coopBattleAuthority().localSeat.load() || !coopBattleAuthority().peerAbsent.load();
+	if (seat == coopBattleAuthority().localSeat.load() || !coopBattleAuthority().peerAbsent.load())
+		return true;
+	const std::vector<int> missing = CoopPlayers::missing();
+	return !missing.empty() && std::find(missing.begin(), missing.end(), seat) == missing.end();
+}
+
+// Another player of this battle is here.
+static bool coopEquipAnotherPresent()
+{
+	const BattleAuthority& a = coopBattleAuthority();
+	for (int s = 0; s < 4; ++s)
+	{
+		if (s != a.localSeat.load() && a.seatMapped(s) && coopEquipSeatPresent(s))
+			return true;
+	}
+	return false;
 }
 
 // The barrier's test: every counted seat is ready and present.
@@ -7297,18 +7339,19 @@ static bool coopEquipAllReady()
 	return true;
 }
 
-// Section 3: THIS seat is ready and another counted seat is not - the lowest such seat, else -1.
-static int coopEquipWaitingOnSeat()
+// THIS seat is ready: the other counted seats that are not.
+static std::vector<int> coopEquipWaitingOnSeats()
 {
+	std::vector<int> seats;
 	const int me = coopBattleAuthority().localSeat.load();
 	if (me < 0 || me >= 4 || !g_equip.ready[me].load())
-		return -1;
+		return seats;
 	for (int s = 0; s < 4; ++s)
 	{
 		if (s != me && g_equip.counted[s].load() && !g_equip.ready[s].load())
-			return s;
+			seats.push_back(s);
 	}
-	return -1;
+	return seats;
 }
 
 // the Inventory of THIS machine's recorded pre-battle equip
@@ -7419,8 +7462,8 @@ static void coopEquipRecordSync(const Json::Value& equip)
 // `base_equip_ptr {key, seat, x, y, on}` on the pre-battle pointer's SNAP_EQUIP_PTR conflation slot (last write wins: never the reliable FIFO, never an
 // ev, never hashed; a base screen and a pre-battle screen never coexist on one machine) while its registered base screen is the top
 // state. key = "<base>:<pile>": the SHARED base index (SharedEcon::baseIndex, the shared base key) and the pile (-1 = the Soldiers
-// inventory, else the crew's craft "<type>/<id>"). The receiver keeps the partner's position in CoopPresence::g_peer and draws
-// it with the pre-battle overlay only while the partner's fresh snapshot carries this screen's key (the same pile). Written on the
+// inventory, else the crew's craft "<type>/<id>"). The receiver keeps each player's position in CoopPresence::g_peer and draws
+// it with the pre-battle overlay only while that player's fresh snapshot carries this screen's key (the same pile). Written on the
 // main thread under CoopPresence::g_mx (the probe reads under it); main-thread readers read without it.
 namespace CoopBasePresence
 {
@@ -7428,14 +7471,25 @@ static const void* g_screen = nullptr;           // the registered base inventor
 static std::string g_localKey;                   // its pile key ("" = none)
 static Json::Value g_last(Json::objectValue);    // the last snapshot this machine sent
 static Uint32 g_lastSentAt = 0;
-static Json::Value g_peerMsg(Json::objectValue); // the partner's latest snapshot (its position is also in CoopPresence::g_peer)
+static Json::Value g_peerMsg[4];                 // by seat: that player's latest snapshot (the position is also in CoopPresence::g_peer)
 static std::atomic<int> g_sent{0};
 static std::atomic<int> g_recv{0};
 static std::atomic<int> g_dropped{0};
-// coop: the partner seat whose held item this
-// machine maps onto its own copy (CoopPresence::g_hold[that seat] = the copy's id; -1 = none), and the count of mapping changes.
-static int g_heldSeat = -1;
+// coop: by seat: this machine maps that player's held item onto its own copy (CoopPresence::g_hold[seat] = the copy's id), and
+// the count of mapping changes.
+static bool g_mapped[4] = { false, false, false, false };
 static int g_heldMaps = 0;
+
+// coop: a mapping never outlives its screen. Caller holds CoopPresence::g_mx.
+static void unmapAll()
+{
+	for (int s = 0; s < 4; ++s)
+	{
+		if (g_mapped[s])
+			CoopPresence::g_hold[s] = -1;
+		g_mapped[s] = false;
+	}
+}
 }
 
 // ----- coop: TEST-ONLY `base_held_defer`, either machine
@@ -7509,23 +7563,19 @@ void coopBasePresenceScreen(const void* screen, Game* game, const Base* base, bo
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 		CoopBasePresence::g_screen = screen;
 		CoopBasePresence::g_localKey = key;
-		if (CoopBasePresence::g_heldSeat >= 0)
-			CoopPresence::g_hold[CoopBasePresence::g_heldSeat] = -1; // coop: a mapping never outlives its screen
-		CoopBasePresence::g_heldSeat = -1;
+		CoopBasePresence::unmapAll();
 	}
 	else if (!game && screen && CoopBasePresence::g_screen == screen)
 	{
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 		CoopBasePresence::g_screen = nullptr;
 		CoopBasePresence::g_localKey.clear();
-		if (CoopBasePresence::g_heldSeat >= 0)
-			CoopPresence::g_hold[CoopBasePresence::g_heldSeat] = -1; // coop: a mapping never outlives its screen
-		CoopBasePresence::g_heldSeat = -1;
+		CoopBasePresence::unmapAll();
 	}
 }
 
-// coop: TEST-ONLY probe half - CoopDelta::equipProbe()'s `basePresence`. What the overlay drew is the pre-battle
-// `presence.drawn` (one overlay per machine).
+// coop: TEST-ONLY probe half - CoopDelta::equipProbe()'s `basePresence`. What the overlays drew is the pre-battle
+// `presence.drawn` and `presence.seats`. `peer` and `held` = the player heard last (with two players the other one).
 static Json::Value coopBasePresenceProbe()
 {
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
@@ -7536,11 +7586,15 @@ static Json::Value coopBasePresenceProbe()
 	r["recv"] = CoopBasePresence::g_recv.load();
 	r["dropped"] = CoopBasePresence::g_dropped.load();
 	r["last"] = CoopBasePresence::g_last;
-	r["peer"] = CoopBasePresence::g_peerMsg;
-	r["peerAgeMs"] = CoopPresence::g_peer.seat >= 0 ? (int)(SDL_GetTicks() - CoopPresence::g_peer.heardAt) : -1;
+	const int last = CoopPresence::lastHeardSeat();
+	r["peer"] = last >= 0 && CoopBasePresence::g_peerMsg[last].isObject() ? CoopBasePresence::g_peerMsg[last] : Json::Value(Json::objectValue);
+	r["peerAgeMs"] = last >= 0 ? (int)(SDL_GetTicks() - CoopPresence::g_peer[last].heardAt) : -1;
 	Json::Value held(Json::objectValue); // coop: the partner's held item as this machine maps it
-	held["seat"] = CoopBasePresence::g_heldSeat;
-	held["local"] = CoopBasePresence::g_heldSeat >= 0 ? CoopPresence::g_hold[CoopBasePresence::g_heldSeat] : -1;
+	int mapped = last >= 0 && CoopBasePresence::g_mapped[last] ? last : -1;
+	for (int s = 0; mapped < 0 && s < 4; ++s)
+		mapped = CoopBasePresence::g_mapped[s] ? s : -1;
+	held["seat"] = mapped;
+	held["local"] = mapped >= 0 ? CoopPresence::g_hold[mapped] : -1;
 	held["maps"] = CoopBasePresence::g_heldMaps;
 	held["defer"] = coopTestBaseHeldDeferred();
 	r["held"] = held;
@@ -35273,11 +35327,13 @@ static void coopEquipPumpClient(Game* game, SavedBattleGame* save)
 		<< (pile ? "" : " (no craft pile)");
 }
 
-// BOTH: while this seat is ready and another counted seat is not, the pre-battle
-// screen's own message line keeps "Waiting for {0} to finish equipping" - re-shown while the line is idle or already
-// shows it, so any other message keeps its full 1.2 s and the text then returns.
+// BOTH: while this seat is ready and other counted seats are not, the pre-battle
+// screen's own message line keeps "Waiting for {0} to finish equipping" with the names of all of them - re-shown while the line
+// is idle or already shows it, so any other message keeps its full 1.2 s and the text then returns. A player who gets ready
+// leaves the list at once.
 static void coopEquipWaitLine(Game* game, SavedBattleGame* save)
 {
+	static std::string shown; // the text this function last put into the line
 	if (!coopEquipOpen())
 		return;
 	InventoryState* st = coopEquipTopScreen(game);
@@ -35285,36 +35341,26 @@ static void coopEquipWaitLine(Game* game, SavedBattleGame* save)
 		return;
 	if (!coopBattleAuthority().hostSim)
 		coopEquipComputeCounted(save); // the host's own step computed it this pass
-	const int seat = coopEquipWaitingOnSeat();
-	if (seat < 0)
+	const std::vector<int> seats = coopEquipWaitingOnSeats();
+	if (seats.empty())
 		return;
 	Inventory* inv = coopEquipInventoryOf(st);
 	WarningMessage* line = inv ? inv->getWarning() : nullptr;
 	if (!line)
 		return;
-	const std::string name = CoopBattleUi::seatDisplayName(save->getBattleState(), seat);
-	if (name.empty())
-	{
-		static bool logged = false;
-		if (!logged)
-		{
-			logged = true;
-			Log(LOG_WARNING) << "[coop-equip] the waiting line cannot name seat " << seat << " - nothing shown";
-		}
-		return;
-	}
-	const std::string text = game->getLanguage()->getString("STR_COOP_WAITING_FOR_EQUIP").arg(name);
+	const std::string text = game->getLanguage()->getString("STR_COOP_WAITING_FOR_EQUIP").arg(CoopNames::ofSeats(game->getLanguage(), seats));
 	const bool idle = !line->getVisible();
-	if (idle || line->getMessageText() == text)
+	if (idle || line->getMessageText() == text || line->getMessageText() == shown)
 	{
 		inv->showWarning(text);
+		shown = text;
 		if (idle)
 			g_equip.waitLineShows.fetch_add(1);
 	}
 }
 
-// coop: BOTH - a `bt_equip_ptr` from the partner (direct battle-lane dispatch,
-// onTCPMessage). Kept only for this battle, an open equip phase and a mapped same-side partner seat (a PvP opponent's is
+// coop: BOTH - a `bt_equip_ptr` from another player (direct battle-lane dispatch,
+// onTCPMessage). Kept by seat, only for this battle, an open equip phase and a mapped seat of this side (a PvP opponent's is
 // dropped and counted).
 static void coopEquipOnPeerPointer(const Json::Value& msg)
 {
@@ -35329,36 +35375,38 @@ static void coopEquipOnPeerPointer(const Json::Value& msg)
 		return;
 	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	CoopPresence::g_peer.seat = seat;
-	CoopPresence::g_peer.on = msg.get("on", false).asBool();
-	CoopPresence::g_peer.x = msg.get("x", -1).asInt();
-	CoopPresence::g_peer.y = msg.get("y", -1).asInt();
-	CoopPresence::g_peer.heardAt = SDL_GetTicks();
+	CoopPresence::Peer& peer = CoopPresence::g_peer[seat];
+	peer.seat = seat;
+	peer.on = msg.get("on", false).asBool();
+	peer.x = msg.get("x", -1).asInt();
+	peer.y = msg.get("y", -1).asInt();
+	peer.heardAt = SDL_GetTicks();
 	CoopPresence::g_ptrRecv.fetch_add(1);
 }
 
-// coop: the partner's pointer drawn on @a st (a screen whose Inventory is @a inv; nullptr = not the top state): the
-// game's own Cursor arrow at the partner's position on the Inventory surface and the partner's name @a name beside it, in
-// the partner's colour on the screen's palette (the arrow in its four lightest shades, the name in all five). Created on
+// coop: the pointer of the player in @a seat drawn on @a st (a screen whose Inventory is @a inv; nullptr = not the top state): the
+// game's own Cursor arrow at that player's position on the Inventory surface and the name beside it, in
+// the player's colour on the screen's palette (the arrow in its four lightest shades, the name in all five). Created on
 // the first fresh pointer and added last to the screen's own surface list (drawn over every widget); hidden when @a show
 // is false, when this player hides the other players' cursors (Options::coopShowPartnerCursors off) or the pointer is
 // off or stale. The base screens' pointer reuses it.
-static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool show, const std::string& name)
+static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, int seat, bool show)
 {
 	CoopPresence::Peer p;
 	{
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-		p = CoopPresence::g_peer;
+		p = CoopPresence::g_peer[seat];
 	}
 	const bool fresh = show && Options::coopShowPartnerCursors && p.on && p.seat >= 0 && p.x >= 0 && p.y >= 0
 		&& SDL_GetTicks() - p.heardAt <= (Uint32)CoopPresence::kPtrStaleMs;
 	if (!game || !st || !inv)
 		return;
-	CoopPresence::View& v = CoopPresence::g_view;
+	CoopPresence::View& v = CoopPresence::g_view[seat];
+	if (v.owner != st && !fresh)
+		return;
+	const std::string name = fresh ? CoopPlayers::name(seat) : std::string();
 	if (v.owner != st)
 	{
-		if (!fresh)
-			return;
 		// the inventory's `weight` colour until the partner's own is set below
 		const Element* weight = game->getMod()->getInterface("inventory")->getElement("weight");
 		const Uint8 color = weight ? (Uint8)weight->color : (Uint8)Mod::BATTLESCAPE_CURSOR;
@@ -35432,28 +35480,32 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, bool
 				namePositions.push_back(c);
 	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	CoopPresence::g_drawn.ptr = fresh;
-	CoopPresence::g_drawn.x = fresh ? v.ptr->getX() : -1;
-	CoopPresence::g_drawn.y = fresh ? v.ptr->getY() : -1;
-	CoopPresence::g_drawn.nameShown = named;
-	CoopPresence::g_drawn.nameX = named ? v.name->getX() : -1;
-	CoopPresence::g_drawn.nameY = named ? v.name->getY() : -1;
-	CoopPresence::g_drawn.name = named ? name : std::string();
-	CoopPresence::g_drawn.held = heldItem ? heldId : -1; // coop
-	CoopPresence::g_drawn.heldX = heldItem ? v.held->getX() : -1;
-	CoopPresence::g_drawn.heldY = heldItem ? v.held->getY() : -1;
-	CoopPresence::g_drawn.ptrShades = ptrShades;
-	CoopPresence::g_drawn.namePositions = namePositions;
+	CoopPresence::Drawn& drawn = CoopPresence::g_drawn[seat];
+	drawn.ptr = fresh;
+	drawn.x = fresh ? v.ptr->getX() : -1;
+	drawn.y = fresh ? v.ptr->getY() : -1;
+	drawn.nameShown = named;
+	drawn.nameX = named ? v.name->getX() : -1;
+	drawn.nameY = named ? v.name->getY() : -1;
+	drawn.name = named ? name : std::string();
+	drawn.held = heldItem ? heldId : -1; // coop
+	drawn.heldX = heldItem ? v.held->getX() : -1;
+	drawn.heldY = heldItem ? v.held->getY() : -1;
+	drawn.ptrShades = ptrShades;
+	drawn.namePositions = namePositions;
 }
 
-// coop: the first statement of ~InventoryState - the overlay's two surfaces are deleted with the screen's own.
+// coop: the first statement of ~InventoryState - the overlays' surfaces are deleted with the screen's own.
 void coopEquipPresenceDetach(const State* st)
 {
-	if (!st || CoopPresence::g_view.owner != st)
-		return;
-	CoopPresence::g_view = CoopPresence::View();
-	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	CoopPresence::g_drawn = CoopPresence::Drawn();
+	for (int s = 0; s < 4; ++s)
+	{
+		if (!st || CoopPresence::g_view[s].owner != st)
+			continue;
+		CoopPresence::g_view[s] = CoopPresence::View();
+		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
+		CoopPresence::g_drawn[s] = CoopPresence::Drawn();
+	}
 }
 
 // coop: the pre-battle HOLD - an item on a co-op player's equip cursor is reserved. See CoopArbiter.h. Main thread (the pump,
@@ -35473,8 +35525,11 @@ bool coopEquipHeldByOtherSeat(const BattleItem* item, int seat)
 
 bool coopEquipHeldByOther(const BattleItem* item)
 {
-	if (item && CoopBasePresence::g_heldSeat >= 0 && CoopPresence::g_hold[CoopBasePresence::g_heldSeat] == item->getId())
-		return true; // coop: the partner holds this machine's copy on the same base pile (display only)
+	for (int s = 0; item && s < 4; ++s)
+	{
+		if (CoopBasePresence::g_mapped[s] && CoopPresence::g_hold[s] == item->getId())
+			return true; // coop: another player holds this machine's copy on the same base pile (display only)
+	}
 	return coopEquipHeldByOtherSeat(item, coopBattleAuthority().localSeat.load());
 }
 
@@ -35509,28 +35564,24 @@ static bool coopEquipHoldEnd(int seat, const std::string& why)
 	return true;
 }
 
-// coop: HOST - after a hold changed: the host's pile re-laid and the whole table sent to the
-// partner on the reliable battle lane, `bt_equip_holds {battleId, holds[4], deny}` (@a denySeat / @a denyItem: a refused pick-up,
-// else -1; `deny` null). While the TEST-ONLY equip_holds_defer is on the table waits and its refusal is kept.
+// coop: HOST - after a hold changed: the host's pile re-laid and the whole table sent to every
+// client on the reliable battle lane, `bt_equip_holds {battleId, holds[4], deny}`. `deny` = {seat, item} of a refused pick-up
+// (@a denySeat / @a denyItem, else -1) and only the player who was refused reads it there, `null` for everybody else. While the
+// TEST-ONLY equip_holds_defer is on the table waits and its refusals are kept.
 static void coopEquipHoldsSend(int denySeat, int denyItem)
 {
 	coopEquipHoldRelay();
-	if (denySeat >= 0)
-	{
-		CoopPresence::g_pendingDenySeat = denySeat;
-		CoopPresence::g_pendingDenyItem = denyItem;
-	}
-	if (coopBattleAuthority().peerAbsent.load())
-	{
-		CoopPresence::g_holdsPending = true; // coop: the partner left - the table waits for its rejoin
+	if (denySeat >= 0 && denySeat < 4)
+		CoopPresence::g_pendingDeny[denySeat] = denyItem;
+	// A player who is missing needs the table after coming back.
+	CoopPresence::g_holdsPending = coopBattleAuthority().peerAbsent.load();
+	if (CoopPresence::g_holdsPending && !coopEquipAnotherPresent())
 		return;
-	}
 	if (coopTestEquipHoldsDeferred())
 	{
 		CoopPresence::g_holdsPending = true;
 		return;
 	}
-	CoopPresence::g_holdsPending = false;
 	Json::Value msg(Json::objectValue);
 	msg["state"] = "bt_equip_holds";
 	msg["battleId"] = coopBattleAuthority().battleId.load();
@@ -35538,17 +35589,22 @@ static void coopEquipHoldsSend(int denySeat, int denyItem)
 	for (int s = 0; s < 4; ++s)
 		holds.append(CoopPresence::g_hold[s]);
 	msg["holds"] = holds;
-	Json::Value deny(Json::nullValue);
-	if (CoopPresence::g_pendingDenySeat >= 0)
+	for (int s : CoopPlayers::others())
 	{
-		deny = Json::Value(Json::objectValue);
-		deny["seat"] = CoopPresence::g_pendingDenySeat;
-		deny["item"] = CoopPresence::g_pendingDenyItem;
+		if (!CoopPlayers::isConnected(s))
+			continue;
+		const int refused = s >= 0 && s < 4 ? CoopPresence::g_pendingDeny[s] : -1;
+		Json::Value deny(Json::nullValue);
+		if (refused >= 0)
+		{
+			deny = Json::Value(Json::objectValue);
+			deny["seat"] = s;
+			deny["item"] = refused;
+			CoopPresence::g_pendingDeny[s] = -1;
+		}
+		msg["deny"] = deny;
+		CoopEmit::sendBattleTo(s, msg);
 	}
-	msg["deny"] = deny;
-	CoopPresence::g_pendingDenySeat = -1;
-	CoopPresence::g_pendingDenyItem = -1;
-	CoopEmit::sendBattle(msg);
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
 	++CoopPresence::g_holdTables;
 }
@@ -35664,16 +35720,13 @@ static void coopEquipHoldSample()
 		return;
 	if (a.hostSim && a.peerAbsent.load())
 	{
-		// coop: the partner left - every hold of another seat ends `leave` exactly once and the host's
-		// pile shows those items again at once; the table waits for the rejoin (coopEquipHoldsSend sends nothing meanwhile).
+		// coop: a player left - that player's hold ends `leave` exactly once and everybody's pile shows the item again at
+		// once. The players who stay get the table now, the one who left after coming back.
 		bool ended = false;
 		for (int s = 0; s < 4; ++s)
-			ended = (s != me && coopEquipHoldEnd(s, "leave")) || ended;
+			ended = (s != me && !coopEquipSeatPresent(s) && coopEquipHoldEnd(s, "leave")) || ended;
 		if (ended)
-		{
-			coopEquipHoldRelay();
-			CoopPresence::g_holdsPending = true;
-		}
+			coopEquipHoldsSend(-1, -1);
 	}
 	if (a.hostSim && CoopPresence::g_holdsPending && !a.peerAbsent.load() && !coopTestEquipHoldsDeferred())
 		coopEquipHoldsSend(-1, -1);
@@ -35723,8 +35776,8 @@ static void coopEquipHoldsEndAll(const char* why)
 
 // coop: BOTH, every coopEquipPump() pass. (1) This machine's pointer to the partner while its pre-battle screen is
 // the top state of an open equip phase with a same-side partner: a change at most every kPtrMinMs, an unchanged pointer every
-// kPtrKeepaliveMs, and ONE `on false` once it leaves (the screen covered or closed, the phase ended). (2) The partner's pointer on
-// this machine's screen, hidden while the partner is absent.
+// kPtrKeepaliveMs, and ONE `on false` once it leaves (the screen covered or closed, the phase ended). (2) The pointers of the others
+// on this machine's screen, each hidden while its player is absent.
 static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 {
 	InventoryState* st = coopEquipTopScreen(game);
@@ -35774,13 +35827,11 @@ static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, msg.toStyledString());
 		CoopPresence::g_ptrSent.fetch_add(1);
 	}
-	int seat = -1;
+	for (int seat = 0; seat < 4; ++seat)
 	{
-		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-		seat = CoopPresence::g_peer.seat;
+		if (seat != a.localSeat.load())
+			coopEquipPresenceOverlay(game, st, inv, seat, live && coopEquipSeatPresent(seat));
 	}
-	const std::string name = seat >= 0 ? CoopBattleUi::seatDisplayName(save->getBattleState(), seat) : std::string();
-	coopEquipPresenceOverlay(game, st, inv, live && !a.peerAbsent.load(), name);
 }
 
 void coopEquipPump(Game* game)
@@ -35842,12 +35893,13 @@ static void coopBaseOnPeerPointer(Game* game, const Json::Value& msg)
 		return;
 	}
 	std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-	CoopPresence::g_peer.seat = seat;
-	CoopPresence::g_peer.on = kept["on"].asBool();
-	CoopPresence::g_peer.x = kept["x"].asInt();
-	CoopPresence::g_peer.y = kept["y"].asInt();
-	CoopPresence::g_peer.heardAt = SDL_GetTicks();
-	CoopBasePresence::g_peerMsg = kept;
+	CoopPresence::Peer& peer = CoopPresence::g_peer[seat];
+	peer.seat = seat;
+	peer.on = kept["on"].asBool();
+	peer.x = kept["x"].asInt();
+	peer.y = kept["y"].asInt();
+	peer.heardAt = SDL_GetTicks();
+	CoopBasePresence::g_peerMsg[seat] = kept;
 	CoopBasePresence::g_recv.fetch_add(1);
 }
 
@@ -35885,8 +35937,8 @@ static Inventory* coopBaseScreenInventory(Game* game)
 // coop: THIS machine's copy of the partner's held item @a held on the pile of @a inv - from a soldier: the
 // item at that soldier's slot / x / y with the same rule type; from the ground: the lowest-id ground item of that rule type that is
 // not this machine's own cursor item, else the cursor item itself (both players lifted the last one: both keep it).
-// -1 = none.
-static int coopBaseHeldLocalId(Inventory* inv, const Json::Value& held)
+// @a skip = the copies that stand for what other players hold. -1 = none.
+static int coopBaseHeldLocalId(Inventory* inv, const Json::Value& held, const std::set<int>& skip)
 {
 	BattleUnit* unit = inv ? inv->getSelectedUnit() : nullptr;
 	SavedBattleGame* battle = connectionTCP::getStaticBattle();
@@ -35918,7 +35970,7 @@ static int coopBaseHeldLocalId(Inventory* inv, const Json::Value& held)
 	const BattleItem* best = nullptr;
 	for (BattleItem* bi : *unit->getTile()->getInventory())
 	{
-		if (!bi || bi->getRules()->getType() != type)
+		if (!bi || bi->getRules()->getType() != type || skip.count(bi->getId()))
 			continue;
 		if (!best || (best == cursor && bi != cursor) || ((bi == cursor) == (best == cursor) && bi->getId() < best->getId()))
 			best = bi;
@@ -35926,43 +35978,47 @@ static int coopBaseHeldLocalId(Inventory* inv, const Json::Value& held)
 	return best ? best->getId() : -1;
 }
 
-// coop: BOTH, every coopBasePresencePump() pass before the overlay - the
-// partner's held item (its fresh, on, same-pile snapshot: @a keyed) mapped onto THIS machine's copy: CoopPresence::g_hold[partner
-// seat] = that copy's id, so coopEquipHeldByOther() takes it off this pile (Inventory::arrangeGround parks it, the paperdoll and
-// the bulk tools skip it) and the pre-battle overlay draws it under the partner's pointer. Nothing is arbitrated or refused: each machine's
-// base pile is its own copy. A change re-lays the pile once (a cursor item keeps its own count). While the TEST-ONLY
-// base_held_defer is on the mapping stays as it is.
-static void coopBaseHeldMap(Game* game, bool keyed)
+// coop: BOTH, every coopBasePresencePump() pass before the overlays - what each of the
+// other players holds (a fresh, on, same-pile snapshot: @a keyed, by seat) mapped onto THIS machine's copy: CoopPresence::g_hold[that
+// seat] = the copy's id, so coopEquipHeldByOther() takes it off this pile (Inventory::arrangeGround parks it, the paperdoll and
+// the bulk tools skip it) and the overlay draws it under that player's pointer. Two players who hold items of one kind get two
+// copies. Nothing is arbitrated or refused: each machine's base pile is its own copy. A change re-lays the pile once (a cursor item
+// keeps its own count). While the TEST-ONLY base_held_defer is on the mapping stays as it is.
+static void coopBaseHeldMap(Game* game, const bool (&keyed)[4])
 {
 	if (coopTestBaseHeldDeferred())
 		return;
 	Inventory* inv = coopBaseScreenInventory(game);
-	CoopPresence::Peer p;
-	Json::Value held;
+	std::set<int> taken;
+	bool changed = false;
+	for (int seat = 0; seat < 4; ++seat)
 	{
-		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-		p = CoopPresence::g_peer;
-		held = CoopBasePresence::g_peerMsg.get("held", Json::Value());
+		CoopPresence::Peer p;
+		Json::Value held;
+		{
+			std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
+			p = CoopPresence::g_peer[seat];
+			if (CoopBasePresence::g_peerMsg[seat].isObject())
+				held = CoopBasePresence::g_peerMsg[seat].get("held", Json::Value());
+		}
+		const bool fresh = keyed[seat] && inv && p.on && p.seat == seat && connectionTCP::getCoopStatic()
+			&& SDL_GetTicks() - p.heardAt <= (Uint32)CoopPresence::kPtrStaleMs;
+		const int want = fresh ? coopBaseHeldLocalId(inv, held, taken) : -1;
+		if (want >= 0)
+			taken.insert(want);
+		const int had = CoopBasePresence::g_mapped[seat] ? CoopPresence::g_hold[seat] : -1;
+		if (want == had)
+			continue;
+		{
+			std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
+			CoopPresence::g_hold[seat] = want;
+			CoopBasePresence::g_mapped[seat] = want >= 0;
+			++CoopBasePresence::g_heldMaps;
+		}
+		changed = true;
+		Log(LOG_INFO) << "[coop-equip] base: the held item of seat " << seat << " is this machine's item " << want << " (was " << had << ")";
 	}
-	const bool fresh = keyed && inv && p.on && p.seat >= 0 && p.seat < 4 && connectionTCP::getCoopStatic()
-		&& SDL_GetTicks() - p.heardAt <= (Uint32)CoopPresence::kPtrStaleMs;
-	const int want = fresh ? coopBaseHeldLocalId(inv, held) : -1;
-	const int wantSeat = want >= 0 ? p.seat : -1;
-	const int seat = CoopBasePresence::g_heldSeat;
-	const int had = seat >= 0 ? CoopPresence::g_hold[seat] : -1;
-	if (want == had && wantSeat == seat)
-		return;
-	{
-		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-		if (seat >= 0)
-			CoopPresence::g_hold[seat] = -1;
-		if (wantSeat >= 0)
-			CoopPresence::g_hold[wantSeat] = want;
-		CoopBasePresence::g_heldSeat = wantSeat;
-		++CoopBasePresence::g_heldMaps;
-	}
-	Log(LOG_INFO) << "[coop-equip] base: the partner's held item is this machine's item " << want << " (was " << had << ")";
-	BattleUnit* unit = inv ? inv->getSelectedUnit() : nullptr;
+	BattleUnit* unit = changed && inv ? inv->getSelectedUnit() : nullptr;
 	if (unit && unit->getTile())
 	{
 		BattleItem* cursor = inv->getSelectedItem();
@@ -35983,7 +36039,7 @@ static InventoryState* coopBaseTopScreen(Game* game)
 // coop: BOTH, every updateCoopTask() pass, right after coopEquipPump(). (1) This
 // machine's pointer to the partner while its registered base screen is the top state, the link is up and no equip phase is open:
 // the pre-battle pointer's rate (a change at most every kPtrMinMs, an unchanged pointer every kPtrKeepaliveMs) and ONE `on false` once it leaves (the
-// screen covered or closed). (2) The partner's pointer and name on this screen, drawn with the pre-battle overlay only while the partner's
+// screen covered or closed). (2) The others' pointers and names on this screen, drawn with the pre-battle overlay only while that player's
 // fresh snapshot carries this screen's key (the same pile).
 static void coopBasePresencePump(Game* game)
 {
@@ -36034,18 +36090,19 @@ static void coopBasePresencePump(Game* game)
 		game->getCoopMod()->sendCoopSnapshot(SNAP_EQUIP_PTR, snap.toStyledString());
 		CoopBasePresence::g_sent.fetch_add(1);
 	}
-	int seat = -1;
-	bool keyed = false;
+	bool keyed[4] = { false, false, false, false };
 	{
 		std::lock_guard<std::mutex> lk(CoopPresence::g_mx);
-		seat = CoopPresence::g_peer.seat;
-		keyed = !key.empty() && CoopBasePresence::g_peerMsg.get("key", "").asString() == key;
+		for (int s = 0; s < 4; ++s)
+			keyed[s] = !key.empty() && s != connectionTCP::localSeat() && CoopBasePresence::g_peerMsg[s].isObject()
+				&& CoopBasePresence::g_peerMsg[s].get("key", "").asString() == key;
 	}
-	std::string name = seat >= 0 ? connectionTCP::seatName(seat) : std::string();
-	if (name.empty())
-		name = CoopPlayers::name(seat); // no roster
-	coopBaseHeldMap(game, keyed); // coop: the partner's held item off this pile, drawn under its pointer
-	coopEquipPresenceOverlay(game, st, inv, live && keyed, name);
+	coopBaseHeldMap(game, keyed); // coop: what the others hold off this pile, drawn under their pointers
+	for (int s = 0; s < 4; ++s)
+	{
+		if (s != connectionTCP::localSeat())
+			coopEquipPresenceOverlay(game, st, inv, s, live && keyed[s]);
+	}
 }
 
 // ----- coop: LIVE GEAR on a base inventory screen (SHARED or SEPARATE). While both players show the same pile (the same
