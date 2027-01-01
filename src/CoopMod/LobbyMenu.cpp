@@ -38,7 +38,7 @@
 
 #include "HostMenu.h"
 #include "CoopLobby.h"
-#include "CoopPlayers.h"
+#include "CoopNames.h"
 #include "BattleAuthority.h"
 #include "SeparateEcon.h"
 #include "CoopSide.h"
@@ -1325,9 +1325,9 @@ void LobbyMenu::btnChatClick(Action* action)
 }
 
 /**
- * The details line: who is missing, or that all are here and who acts next. Resuming a saved co-op campaign
+ * The details line: who is missing, or how many are here and who acts next. Resuming a saved co-op campaign
  * (lobbyMode 2) knows its roster, so it names who is still missing; a NEW game has no
- * roster yet and stays generic. Centralised so the mouse-over/out handlers below cannot
+ * roster yet and only counts: more players can still join. Centralised so the mouse-over/out handlers below cannot
  * overwrite the named form with the generic one.
  */
 std::string LobbyMenu::waitingText() const
@@ -1336,14 +1336,7 @@ std::string LobbyMenu::waitingText() const
 	const std::vector<std::string> missing = host && connectionTCP::session.lobbyMode == 2 ? missingPlayers() : std::vector<std::string>();
 	if (!missing.empty())
 	{
-		std::string wait = "Waiting for ";
-		for (size_t i = 0; i < missing.size(); ++i)
-		{
-			if (i > 0) wait += ", ";
-			wait += missing[i];
-		}
-		wait += " on port " + std::to_string(tcp_port);
-		return wait;
+		return "Waiting for " + CoopNames::list(_game->getLanguage(), missing) + " on port " + std::to_string(tcp_port);
 	}
 	if (host && !playersHere())
 	{
@@ -1351,10 +1344,9 @@ std::string LobbyMenu::waitingText() const
 	}
 
 	// the second player sees this lobby only while it is connected
-	std::string text = "All players connected";
 	if (_resumeToGame || connectionTCP::session.sessionLocked)
 	{
-		return text;
+		return "All players connected";
 	}
 	if (!CoopLobby::notReady().empty())
 	{
@@ -1363,15 +1355,16 @@ std::string LobbyMenu::waitingText() const
 		if (CoopLobby::ready(CoopPlayers::mySeat()))
 			return tr("STR_COOP_LOBBY_WAITING_FOR_READY").arg(CoopLobby::notReadyNames(_game));
 		const bool choosesBattle = host && connectionTCP::session.lobbyMode == 0 && !connectionTCP::session.customBattleResumePending;
-		return tr(choosesBattle ? "STR_COOP_LOBBY_CHOOSE_THEN_READY" : "STR_COOP_LOBBY_PRESS_READY");
+		return tr(choosesBattle ? "STR_COOP_LOBBY_CHOOSE_THEN_READY" : "STR_COOP_LOBBY_PRESS_READY",
+			(unsigned)CoopPlayers::connected().size());
 	}
 	if (host)
 	{
-		return text + ". Press " + _btnCancel->getText() + ".";
+		return tr("STR_COOP_LOBBY_ALL_READY_PRESS").arg(_btnCancel->getText());
 	}
-	return text + ". Waiting for " + campaignSeatName(0)
-		+ (connectionTCP::session.lobbyMode == 0 ? " to start the battle."
-			: connectionTCP::session.lobbyMode == 1 ? " to start the campaign." : " to resume the campaign.");
+	return tr(connectionTCP::session.lobbyMode == 0 ? "STR_COOP_LOBBY_ALL_READY_BATTLE"
+		: connectionTCP::session.lobbyMode == 1 ? "STR_COOP_LOBBY_ALL_READY_CAMPAIGN" : "STR_COOP_LOBBY_ALL_READY_RESUME")
+		.arg(campaignSeatName(0));
 }
 
 bool LobbyMenu::teamsCanSwitch() const
