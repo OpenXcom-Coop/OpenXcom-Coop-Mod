@@ -227,9 +227,14 @@ def settled(p, quiet_s=1.5):
 
 def win(p):
     """The last alien falls, the turn ends and every player gets the page after the battle."""
-    p.host.ok({"cmd": "battle_action", "action": "kill_unit_real", "faction": ALIEN})
-    p.host.wait_for("no alien stands", lambda: not [u for u in units(p.host).values()
-                                                    if u.get("faction") == ALIEN and not u.get("isOut")] or None, timeout=60)
+    def none_stands():
+        if not [u for u in units(p.host).values() if u.get("faction") == ALIEN and not u.get("isOut")]:
+            return True
+        s = battle_state(p.host)
+        if not s.get("isBusy") and not s.get("pendingStates"):      # a zombie that falls becomes a new alien
+            p.host.ok({"cmd": "battle_action", "action": "kill_unit_real", "faction": ALIEN})
+        return None
+    p.host.wait_for("no alien stands", none_stands, timeout=60)
     settled(p)
     p.assert_battles_equal("the last alien is down")
 
