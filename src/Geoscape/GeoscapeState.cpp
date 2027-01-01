@@ -755,8 +755,7 @@ void GeoscapeState::coopStartRearmedBaseDefense()
 	_game->getCoopMod()->setHost(true);
 	for (auto* s : *base->getSoldiers())
 	{
-		int owner = s->getOwnerPlayerId();
-		s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+		s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 		s->setCoopBase(-1);
 	}
 	for (auto* v : *base->getVehicles())
@@ -6903,7 +6902,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// world's roster, and the HOST (the only machine whose sim reaches this
 				// handler - the replica's time sim is frozen) is the
 				// battle authority. Stamp the in-battle control split from soldier
-				// ownership (seat 0/unknown -> host control, any other seat -> client),
+				// ownership (each soldier obeys its owner's seat, an unowned one the host),
 				// then generate the battle host-side and ship "battlehost" via the
 				// existing startCoopMission() path. The roster already holds both
 				// players' soldiers, so none is merged in first. Mirrors the co-op
@@ -6913,8 +6912,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					_game->getCoopMod()->setHost(true);
 					for (auto* s : *base->getSoldiers())
 					{
-						int owner = s->getOwnerPlayerId();
-						s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+						s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 						s->setCoopBase(-1);
 					}
 					for (auto* v : *base->getVehicles())
@@ -6942,8 +6940,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					_game->getCoopMod()->setHost(true);
 					for (auto* s : *base->getSoldiers())
 					{
-						int owner = s->getOwnerPlayerId();
-						s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+						s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 						s->setCoopBase(-1);
 					}
 					for (auto* v : *base->getVehicles())

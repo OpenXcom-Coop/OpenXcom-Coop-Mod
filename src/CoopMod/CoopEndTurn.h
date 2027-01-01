@@ -192,11 +192,6 @@ void toggleReady(BattlescapeState* bs);
 /// END TURN again or the side ends. False outside a co-op battle.
 bool localSeatReadied();
 
-/// True on this machine while its own player has nothing to do in the running co-op battle: END TURN is pressed
-/// (localSeatReadied()), another side plays, in traditional turn mode another player has the turn, or no unit of
-/// this player can act any more. False outside a co-op battle.
-bool localSeatIdle();
-
 /// Host-inbound: a client's bt_end_turn_ready. HOST-ONLY (self-guarded). A
 /// press whose `turn` does not match the current side-phase counter is
 /// DROPPED and answered with a re-emitted tally to the whole battle -

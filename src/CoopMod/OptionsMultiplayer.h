@@ -43,7 +43,6 @@ class OptionsMultiplayerState : public OptionsBaseState
 	std::vector<OptionInfo> _settingsGeo[OPTION_OWNER_MAX];
 	std::vector<OptionInfo> _settingsBase[OPTION_OWNER_MAX];
 	std::vector<OptionInfo> _settingsBattle[OPTION_OWNER_MAX];
-	std::vector<OptionInfo> _allSettingsBattle; // _settingsBattle leaves out a sub-option whose option is off
 	std::vector<OptionInfo> _settingsGeneral[OPTION_OWNER_MAX];
 
 	int _offsetGeneralMin = -1;
@@ -61,6 +60,7 @@ class OptionsMultiplayerState : public OptionsBaseState
 	OptionInfo* _selKey;
 	Uint8 _colorSel, _colorNormal;
 
+	void collectSettings();
 	void addControls(const std::vector<OptionInfo>& keys);
 	void addSettings(const std::vector<OptionInfo>& settings);
 	std::string ucWords(std::string str);

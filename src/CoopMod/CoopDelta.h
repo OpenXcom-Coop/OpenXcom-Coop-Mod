@@ -751,8 +751,8 @@ bool coopHostPartnerCamera(const BattleUnit* actor, const char* what);
 
 /// TRUE iff THIS machine's own
 /// Options::coopFollowPeerActions is on (a per-player option, never synced), a co-op battle is active and @a u is
-/// commanded by the partner's seat (another seat of this seat's faction: coopActorRelation() "partner") and, with
-/// Options::coopFollowPeerActionsIdle on, this player has nothing to do (CoopEndTurn::localSeatIdle()). Then the
+/// commanded by the partner's seat (another seat of this seat's faction: coopActorRelation() "partner"). With
+/// Options::coopFollowOnlyWhenIdle on as well, only while this machine's player has nothing to do. Then the
 /// host's guard above answers FALSE for that unit (vanilla's five camera writes run, as for this machine's own units),
 /// UnitWalkBState centres on it when it walks off screen (as on an enemy walker), and the client camera policy gives
 /// it the enemy-turn term "partner" (cameraActorTerm). FALSE with the option off (the partner never moves your

@@ -127,10 +127,40 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 
 	_colorSel = _lstOptions->getScrollbarColor();
 	_colorNormal = _lstOptions->getColor();
+}
 
+/**
+ *
+ */
+OptionsMultiplayerState::~OptionsMultiplayerState()
+{
+}
+
+/**
+ * A sub-option is on the page only while the option above it is on.
+ */
+static bool isShown(const OptionInfo& option)
+{
+	return option.id() != "coopFollowOnlyWhenIdle" || Options::coopFollowPeerActions;
+}
+
+/**
+ * Sorts the options of the page into its groups.
+ */
+void OptionsMultiplayerState::collectSettings()
+{
+	std::vector<OptionInfo>* const groups[] = { _settingsControls, _settingsGeo, _settingsBase, _settingsBattle, _settingsGeneral };
+	for (auto* group : groups)
+	{
+		for (int owner = 0; owner < OPTION_OWNER_MAX; ++owner)
+			group[owner].clear();
+	}
 	for (const auto& optionInfo : Options::getOptionInfo())
 	{
-	
+		if (!isShown(optionInfo))
+		{
+			continue;
+		}
 		if (optionInfo.category() == "STR_GENERAL")
 		{
 			_settingsControls[optionInfo.owner()].push_back(optionInfo);
@@ -153,14 +183,6 @@ OptionsMultiplayerState::OptionsMultiplayerState(OptionsOrigin origin) : Options
 		}
 
 	}
-	_allSettingsBattle = _settingsBattle[OPTION_OTHER];
-}
-
-/**
- *
- */
-OptionsMultiplayerState::~OptionsMultiplayerState()
-{
 }
 
 /**
@@ -234,13 +256,8 @@ void OptionsMultiplayerState::updateList()
 	_offsetBattleMin = -1;
 	_offsetBattleMax = -1;
 
+	collectSettings();
 	_lstOptions->clearList();
-
-	// a sub-option has a row only while the option above it is on
-	_settingsBattle[idx].clear();
-	for (const auto& optionInfo : _allSettingsBattle)
-		if (Options::coopFollowPeerActions || optionInfo.id() != "coopFollowPeerActionsIdle")
-			_settingsBattle[idx].push_back(optionInfo);
 
 	int row = -1;
 
@@ -357,12 +374,14 @@ void OptionsMultiplayerState::addSettings(const std::vector<OptionInfo>& setting
 	for (const auto& optionInfo : settings)
 	{
 		std::string name = tr(optionInfo.description());
+		if (optionInfo.id() == "coopFollowOnlyWhenIdle")
+		{
+			name.insert(0, "  "); // it belongs to the option above it
+		}
 		std::string value;
 		if (optionInfo.type() == OPTION_BOOL)
 		{
 			value = *optionInfo.asBool() ? tr("STR_YES") : tr("STR_NO");
-			if (optionInfo.asBool() == &Options::coopFollowPeerActionsIdle)
-				name = "   " + name; // a sub-option of the row above
 		}
 		else if (optionInfo.type() == OPTION_INT && optionInfo.asInt() == &Options::coopAutoReport)
 		{
@@ -525,16 +544,17 @@ void OptionsMultiplayerState::lstOptionsClick(Action* action)
 		settingText = *b ? tr("STR_YES") : tr("STR_NO");
 		if (b == &Options::EnableResearchSync)
 			applySharedResearch(_game, *b);
-		if (b == &Options::coopFollowPeerActions)
-		{
-			// its sub-option's row comes or goes, below the clicked row
-			const size_t scroll = _lstOptions->getScroll();
-			updateList();
-			_lstOptions->scrollTo(scroll);
-		}
 		if (b == &Options::lazyLoadResources && !*b)
 		{
 			Options::reload = true; // reload when turning lazy loading off
+		}
+		if (b == &Options::coopFollowPeerActions)
+		{
+			// its sub-option comes or goes: the list is filled again at the same place
+			const size_t scroll = _lstOptions->getScroll();
+			updateList();
+			_lstOptions->scrollTo(scroll);
+			return;
 		}
 	}
 	else if (setting->type() == OPTION_INT) // integer variables will need special handling
@@ -697,7 +717,6 @@ static const std::map<std::string, std::string> optionHelpKeys = {
 	{ "coopAutoReport", "STR_COOP_REPORT_OPTION_DESC" },
 	{ "EnableOtherPlayerFootsteps", "STR_COOP_OPTION_FOOTSTEPS_DESC" },
 	{ "coopFollowPeerActions", "STR_COOP_OPTION_CAMERA_DESC" },
-	{ "coopFollowPeerActionsIdle", "STR_COOP_OPTION_CAMERA_IDLE_DESC" },
 	{ "coopCancelOnEnemySpotted", "STR_COOP_OPTION_CANCEL_SPOTTED_DESC" },
 	{ "coopCancelOnOwnUnitHit", "STR_COOP_OPTION_CANCEL_HIT_DESC" },
 	{ "coopCancelOnVisibilityGain", "STR_COOP_OPTION_CANCEL_CONTACT_DESC" },
