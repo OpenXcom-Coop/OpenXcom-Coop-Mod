@@ -530,6 +530,8 @@ class SilentPlayers:
                 print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
                 return
             if in_battle:
+                self.host.wait_for("nothing moves in the host's battle",
+                                   lambda: session.event_state(self.host).get("quiescent", True) or None, timeout=timeout)
                 session.wait_seq_barrier(self.host, clients, timeout=timeout)
                 with self.pilot.lock:
                     for gc in clients:

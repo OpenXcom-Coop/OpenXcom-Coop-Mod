@@ -2825,6 +2825,19 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 		}
 	}
+	else if (cmd == "finish_new_base")
+	{
+		// A new base whose player is at its name or at its lift already: gives it the name <name> and the lift at <liftX>,<liftY>.
+		if (BaseNameState* nameState = findState<BaseNameState>(_game))
+			nameState->setNameAndConfirm(req.get("name", "New Base").asString());
+		PlaceLiftState* lift = findState<PlaceLiftState>(_game);
+		if (!lift)
+			resp["error"] = "no PlaceLiftState";
+		else if (lift->harnessPlaceLift(req.get("liftX", 2).asInt(), req.get("liftY", 2).asInt()))
+			resp["ok"] = true;
+		else
+			resp["error"] = "no access lift available";
+	}
 	else if (cmd == "shared_cmd")
 	{
 		// Submit an arbitrary shared_cmd through the protocol (used to
@@ -9429,6 +9442,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// (-1 = idle / cannot attribute) - the input to the seat-attributed wait
 		// banner, exposed so a test can prove the ATTRIBUTION, not just the text.
 		resp["busyOwnerSeat"] = CoopArbiter::busyOwnerSeat();
+		resp["quiescent"] = coopBattleQuiescent(); // no order runs and nothing moves, also no unit that falls by itself
 		// HOST: the seats whose order waits, longest waiting first (three or more players).
 		resp["orderLine"] = CoopArbiter::orderLine();
 		// The CLIENT's new-contact count
@@ -17524,6 +17538,16 @@ std::string TestServer::execute(const std::string& line)
 						// the exact string the geoscape UI would show (shared code
 						// path -> host and client must match)
 						jc["displayStatus"] = c->getDisplayStatus(_game->getLanguage());
+						Json::Value vehicles(Json::arrayValue); // the tanks aboard, each with its player
+						for (const Vehicle* vehicle : *c->getVehicles())
+						{
+							Json::Value row(Json::arrayValue);
+							row.append(vehicle->getRules()->getType());
+							row.append(vehicle->getCoop());
+							row.append(vehicle->getOwnerPlayerName());
+							vehicles.append(row);
+						}
+						jc["vehicles"] = vehicles;
 						crafts.append(jc);
 					}
 					jb["crafts"] = crafts;
@@ -20823,7 +20847,9 @@ std::string TestServer::execute(const std::string& line)
 								seats.append(0);
 								seats.append(0);
 							}
-							const int vehicleSeat = vehicle->getCoop() == 1 ? 1 : 0;
+							const int vehicleSeat = std::max(0, vehicle->getCoop());
+							while ((int)seats.size() <= vehicleSeat)
+								seats.append(0);
 							seats[vehicleSeat] = seats[vehicleSeat].asInt() + 1;
 							Json::Value& owners = vehicleOwners[vehicle->getRules()->getType()];
 							if (!owners.isArray()) owners = Json::Value(Json::arrayValue);
