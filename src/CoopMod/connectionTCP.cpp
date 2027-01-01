@@ -1219,12 +1219,31 @@ static const bool g_seatMoveHeard = (CoopPlayers::listen([](const CoopPlayerEven
 
 static const std::string LEAVE_ANSWER = "{\"type\":\"LEAVE_READ\"}";
 static constexpr Uint32 LEAVE_ANSWER_MS = 100;  // so long the leaving player waits for it at most
-static std::atomic<bool> g_leaveAnswered{false};
+static std::atomic<int> g_leaveAnswers{0};
+
+// CLIENT: the `bt_cancelled` with which the host ends the session. The connection ends right behind it, and what the game thread has not
+// read by then is gone.
+static std::mutex g_hostsLastWordsMutex;
+static Json::Value g_hostsLastWords;
+
+static Json::Value takeHostsLastWords()
+{
+	std::lock_guard<std::mutex> lock(g_hostsLastWordsMutex);
+	Json::Value words;
+	words.swap(g_hostsLastWords);
+	return words;
+}
 
 static bool queueReceived(unsigned line, std::string&& message, const Json::Value& parsed)
 {
 	// the other player ends the connection once it knows that its last message is here
-	const bool leave = parsed["state"] == "battle_leave";
+	const bool lastWords = parsed["state"] == "bt_cancelled" && parsed["last"] == true && !connectionTCP::getServerOwner();
+	const bool leave = parsed["state"] == "battle_leave" || lastWords;
+	if (lastWords)
+	{
+		std::lock_guard<std::mutex> lock(g_hostsLastWordsMutex);
+		g_hostsLastWords = parsed;
+	}
 	const bool queued = CoopLines::receive(line, std::move(message), parsed);
 	if (leave && queued)
 		CoopLines::reply(line, std::string(LEAVE_ANSWER));
@@ -1235,7 +1254,7 @@ static bool isLeaveAnswer(const std::string& message)
 {
 	if (message != LEAVE_ANSWER)
 		return false;
-	g_leaveAnswered = true;
+	++g_leaveAnswers;
 	return true;
 }
 
@@ -32699,6 +32718,8 @@ static void coopUnwindFailedStart(Game* game, const char* why, int except = -1, 
 	}
 	g_coopStageArm = 0;
 	std::vector<int> haveIt;
+	const bool sessionEnds = !game->getSavedGame() || game->getSavedGame()->getMonthsPassed() == -1; // on the main menu
+	g_leaveAnswers = 0;
 	for (int seat : CoopPlayers::connected())
 	{
 		if (seat == 0 || seat == except || !(g_seatOffers[seat].open || CoopPlayers::player(seat).playing()))
@@ -32712,9 +32733,14 @@ static void coopUnwindFailedStart(Game* game, const char* why, int except = -1, 
 			off["player"] = CoopPlayers::name(except);
 			off["file"] = file;
 		}
+		if (sessionEnds)
+			off["last"] = true;
 		CoopEmit::sendBattleTo(seat, off);
 		haveIt.push_back(seat);
 	}
+	if (sessionEnds) // the connections stay until the others know why they end
+		for (const Uint32 start = SDL_GetTicks(); g_leaveAnswers < (int)haveIt.size() && SDL_GetTicks() - start < LEAVE_ANSWER_MS;)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	coopUnwindToSafeState(game);
 	SeparateEcon::refuseXcomBattle(game, ""); // coop: an X-COM player waiting for this battle is told it did not start
 	int home = 0;
@@ -34177,6 +34203,7 @@ void onCancelled(Game* game, const Json::Value& cancelled)
 	const std::uint32_t battleId = cancelled.get("battleId", 0u).asUInt();
 	if (!game || connectionTCP::getServerOwner() || battleId == 0)
 		return;
+	takeHostsLastWords(); // these are them
 	if (g_coopNamingOfferStash.isObject() && g_coopNamingOfferStash.get("battleId", 0u).asUInt() == battleId)
 		g_coopNamingOfferStash = Json::Value();
 	if (battleId != coopBattleAuthority().battleId.load() || coopBattleAuthority().phase.load() == CoopBattlePhase::Idle)
@@ -38872,6 +38899,9 @@ void connectionTCP::updateCoopTask()
 			}
 			else if (getServerOwner() == false)
 			{
+				const Json::Value words = takeHostsLastWords();
+				if (!words.get("file", "").asString().empty())
+					coopNotePartnerMapFileMissing(_game, words.get("player", "").asString(), words["file"].asString());
 				_game->pushState(new CoopState(21));
 			}
 		}
@@ -46620,17 +46650,17 @@ void connectionTCP::tellHostOfLeave()
 		|| coopBattleAuthority().phase != CoopBattlePhase::Active)
 		return;
 	Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
-	g_leaveAnswered = false;
+	g_leaveAnswers = 0;
 	CoopEmit::sendBattle(leave);
 	// The connection stays until the host's network thread has the message. A TCP socket that closes while the host is late takes away what
 	// the host has not read, and a room sends a lost packet again only as long as it is open. A connection that has ended, or a
 	// host that does not answer, does not hold the player up.
 	const Uint32 start = SDL_GetTicks();
-	while (!g_leaveAnswered && onConnect >= 0 && SDL_GetTicks() - start < LEAVE_ANSWER_MS)
+	while (g_leaveAnswers == 0 && onConnect >= 0 && SDL_GetTicks() - start < LEAVE_ANSWER_MS)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	Log(LOG_INFO) << "[coop-net] this player leaves the battle: " << (g_leaveAnswered ? "the host has the message" : "no answer from the host")
+	Log(LOG_INFO) << "[coop-net] this player leaves the battle: " << (g_leaveAnswers > 0 ? "the host has the message" : "no answer from the host")
 		<< " after " << (SDL_GetTicks() - start) << " ms";
 }
 
@@ -46862,6 +46892,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// value is the label).
 		if (isMain)
 			tellHostOfLeave();
+		takeHostsLastWords(); // not for the next session
 
 		if (teardownAsHost && !spareAuthorityOnPeerAbsent && coopBattleLive(_game))
 			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
