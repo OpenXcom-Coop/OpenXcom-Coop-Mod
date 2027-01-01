@@ -75,6 +75,10 @@ class Player:
     def top(self):
         return session.top_state(self.gc)
 
+    def in_battle(self):
+        """A battle of everybody. The equip screen of a craft holds a battle of its own, which is none."""
+        return self.gc.cmd({"cmd": "battle_state"}).get("phase") not in (None, "Idle")
+
     def world(self):
         return self.gc.cmd({"cmd": "geo_state"})
 
@@ -147,7 +151,7 @@ class Player:
             top = states[-1] if states else ""
             if top == GLOBE:
                 return True
-            if any(s in BATTLE for s in states) or self.gc.cmd({"cmd": "battle_state"}).get("inBattle"):
+            if self.in_battle():
                 self.run.stop.set()
                 return False
             self.answer(top)
@@ -479,7 +483,7 @@ class Run:
         """Everybody closes what is open until all are on the globe and nothing is under way. A battle is given up."""
         end, calm = time.monotonic() + timeout, 0
         while time.monotonic() < end:
-            if any(pl.gc.cmd({"cmd": "battle_state"}).get("inBattle") for pl in self.players):
+            if any(pl.in_battle() for pl in self.players):
                 self.battle()
                 end = time.monotonic() + timeout
             self.stop.clear()
@@ -550,6 +554,9 @@ class Run:
         }
         if self.kind == "separate":
             world["profiles"] = gc.ok({"cmd": "separate_profile_state"})["players"]
+            for profile in world["profiles"]:       # no list of scores yet is the same as a month without points
+                if not any(profile.get("factionScores") or []):
+                    profile.pop("factionScores", None)
         return world
 
     def compare(self, number):

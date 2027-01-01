@@ -4374,7 +4374,6 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
 	if (!craft || !gs) return;
-	if (!SeparateEcon::showsHostNotices(game)) return; // the patrol prompt belongs to the craft's X-COM player
 	gs->clientCraftReachedWaypoint(craft);
 }
 
