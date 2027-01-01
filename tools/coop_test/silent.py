@@ -255,7 +255,7 @@ class Autopilot:
             # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
             if gc._cmd({"cmd": "decline_landing"}).get("ok"):
                 what = "NO to a landing"
-        elif top == "DebriefingState" and self.stays and "GeoscapeState" not in stack:
+        elif top == "DebriefingState" and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})

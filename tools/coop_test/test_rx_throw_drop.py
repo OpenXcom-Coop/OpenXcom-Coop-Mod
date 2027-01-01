@@ -36,6 +36,8 @@ import session  # noqa: E402
 import drop_fixture as F  # noqa: E402
 from harness import GameClient, make_user_dir, cpu_load, cpu_text  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY = "49201"
 POLL_S, W_MARK, W_21, W_21U, W_440, SEEN_S = 0.05, 10.0, 15.0, 25.0, 15.0, 15.0
 SETTLE_S, HOLD_S, STABLE_S, W_GEO, SHOWN_S, CRASH_MAX = 2.0, 5.0, 2.0, 10.0, 10.0, 9

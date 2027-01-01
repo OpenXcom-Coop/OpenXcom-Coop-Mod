@@ -25,6 +25,8 @@ import geo as geoscape
 import session
 import shared_fixture
 
+SILENT_NO_COMPARE = "changes the money of one game on purpose"
+
 PORTS = (47790, 47791, 47792)
 K_ESCAPE, K_RETURN, K_BACKSPACE = 27, 13, 8
 STEP_S, GONE_S = 10.0, 3.0
