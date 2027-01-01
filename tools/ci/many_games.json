@@ -47,6 +47,7 @@
     "test_pvp_party_base_limit",
     "test_pvp_party_battle",
     "test_pvp_party_campaign",
+    "test_pvp_party_campaign_three_one",
     "test_pvp_party_four",
     "test_pvp_party_resume",
     "test_pvp_party_two_xcom",
