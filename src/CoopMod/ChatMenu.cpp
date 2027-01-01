@@ -83,26 +83,7 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 		{
 			if (!inputText.empty())
 			{
-				ChatMessage msg;
-				msg.time = getCurrentTime();
-				msg.player = _game->getCoopMod()->getHostName();
-				msg.text = inputText;
-
-				if (_game->getCoopMod()->getCoopStatic())
-				{
-					Json::Value root;
-					root["state"] = "chat_message";
-					root["msg_time"] = msg.time;
-					root["msg_player"] = msg.player;
-					root["msg_text"] = msg.text;
-
-					_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-				}
-
-				messages.push_back(msg);
-				if (messages.size() > 8)
-					messages.erase(messages.begin());
-
+				say(inputText);
 				inputText.clear();
 			}
 		}
@@ -120,6 +101,29 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 			}
 		}
 	}
+}
+
+void ChatMenu::say(const std::string& text)
+{
+	ChatMessage msg;
+	msg.time = getCurrentTime();
+	msg.player = _game->getCoopMod()->getHostName();
+	msg.text = text;
+
+	if (_game->getCoopMod()->getCoopStatic())
+	{
+		Json::Value root;
+		root["state"] = "chat_message";
+		root["msg_time"] = msg.time;
+		root["msg_player"] = msg.player;
+		root["msg_text"] = msg.text;
+
+		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+	}
+
+	messages.push_back(msg);
+	if (messages.size() > 8)
+		messages.erase(messages.begin());
 }
 
 void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)

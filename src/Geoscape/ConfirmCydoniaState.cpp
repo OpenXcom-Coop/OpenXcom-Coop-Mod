@@ -132,8 +132,7 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 		{
 			if (soldier->getCraft() != _craft)
 				continue;
-			int owner = soldier->getOwnerPlayerId();
-			soldier->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+			soldier->setCoop(coopSeatOfOwner(soldier->getOwnerPlayerId()));
 			soldier->setCoopBase(-1);
 		}
 		for (auto* vehicle : *_craft->getVehicles())

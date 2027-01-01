@@ -82,6 +82,10 @@ enum CoopDialogCode {
 	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
 	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 	COOP_DLG_MAP_FILE_MISSING = 568, // a player's game cannot load the battle; value 1: its button leaves the game
+	// HOST or JOIN without a player name
+	COOP_DLG_NO_PLAYER_NAME = 569,
+	// OK in the battle settings while a player in the lobby has not pressed READY
+	COOP_DLG_NOT_READY = 571,
 	// A client that plays, while another player is gone, loads again or gets a fresh copy of the battle (CoopAbsence).
 	COOP_DLG_WAIT_OTHERS = 572,
 };
@@ -108,7 +112,6 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
-	unsigned _kickedClient = 0; // the player that "Kick this player?" is about (CoopSession::clientsAttached)
 	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.

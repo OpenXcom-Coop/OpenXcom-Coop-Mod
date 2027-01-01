@@ -19,7 +19,11 @@
  */
 #include "TestServer.h"
 #include "CraftSeats.h"
+#include "CrewOrder.h"
+#include "../Basescape/CraftSoldiersState.h"
+#include "../Basescape/SoldiersState.h"
 #include "../Engine/Game.h"
+#include "../Interface/TextList.h"
 #include "../Mod/RuleCraft.h"
 #include "../Mod/RuleItem.h"
 #include "../Savegame/Base.h"
@@ -60,6 +64,10 @@ Craft* requestedCraft(Game* game, const Json::Value& req)
  * machine's player has on that craft, and its vehicles with the seats of their owners.
  * craft_crew_raw: TEST-ONLY write on this machine alone. The first `count` soldiers of the base are the craft's crew,
  * past every check (base, craft_id, craft_type).
+ * crew_rows: the rows of the soldier list on top (a craft's or a base's): the soldier's number, the text of the cells and
+ * how bright the row's text is (red, green and blue of its clearest shade added up).
+ * crew_order: the soldiers of a base in the order in which they leave their craft, now (`order`) and in this world after a
+ * save and a load beside the running game (`saved`), and the crafts whose crew a player has put in order (`byHand`).
  * soldier_split: this world as a game of `players` players whose soldiers have no owner yet, saved and loaded again
  * beside the running game. The number and the seat of every soldier, in the order of the roster. `start` = dealt as at
  * the start of a new campaign instead.
@@ -115,6 +123,58 @@ bool TestServer::executeCrews(const std::string& cmd, const Json::Value& req, Js
 		int left = req.get("count", 0).asInt();
 		for (Soldier* soldier : *craft->getBase()->getSoldiers())
 			soldier->setCraft(left-- > 0 ? craft : nullptr);
+		return true;
+	}
+	if (cmd == "crew_rows")
+	{
+		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
+		std::vector<int> ids;
+		if (const auto* craftList = dynamic_cast<CraftSoldiersState*>(top))
+			ids = craftList->harnessDisplayedSoldierIds();
+		else if (const auto* baseList = dynamic_cast<SoldiersState*>(top))
+			ids = baseList->harnessDisplayedSoldierIds();
+		const TextList* list = nullptr;
+		for (Surface* surface : top ? top->getSurfaces() : std::vector<Surface*>())
+			if (!list)
+				list = dynamic_cast<TextList*>(surface);
+		if (!list || list->getTexts() != ids.size())
+		{
+			resp["error"] = "crew_rows: no soldier list on top";
+			return true;
+		}
+		resp["rows"] = Json::Value(Json::arrayValue);
+		for (size_t row = 0; row < ids.size(); ++row)
+		{
+			Json::Value entry(Json::objectValue);
+			entry["id"] = ids[row];
+			for (size_t cell = 0; cell < list->getCellCount(row); ++cell)
+				entry["cells"].append(list->getCellText(row, cell));
+			const SDL_Color& c = list->getPalette()[list->harnessCellColor(row, 0) + 1];
+			entry["bright"] = c.r + c.g + c.b;
+			resp["rows"].append(entry);
+		}
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "crew_order")
+	{
+		const std::string file = "harness_crew_order.sav";
+		SavedGame world;
+		_game->getSavedGame()->save(file, _game->getMod());
+		world.load(file, _game->getMod(), _game->getLanguage());
+		resp["byHand"] = Json::Value(Json::arrayValue);
+		for (SavedGame* save : { _game->getSavedGame(), &world })
+			for (Base* base : *save->getBases())
+				if (base->getName() == req.get("base", "").asString())
+				{
+					Json::Value& order = resp[save == &world ? "saved" : "order"] = Json::Value(Json::arrayValue);
+					for (const Soldier* soldier : CrewOrder::leaving(base))
+						order.append(soldier->getId());
+					for (const Craft* craft : *base->getCrafts())
+						if (save == &world && craft->isCrewOrderByHand())
+							resp["byHand"].append(craft->getId());
+				}
+		resp["ok"] = true;
 		return true;
 	}
 	if (cmd == "soldier_split")

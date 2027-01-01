@@ -589,6 +589,7 @@ void createAdvancedOptionsOTHER()
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableOtherPlayerFootsteps", &EnableOtherPlayerFootsteps, true,"Enable Other Players' Footstep Sounds", "STR_BATTLESCAPE"));
 	// The option, row text and position of older versions; default OFF here.
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowPeerActions", &coopFollowPeerActions, false, "Follow Teammate Actions with Camera", "STR_BATTLESCAPE"));
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopFollowOnlyWhenIdle", &coopFollowOnlyWhenIdle, false, "STR_COOP_FOLLOW_ONLY_WHEN_IDLE", "STR_BATTLESCAPE"));
 	_info.push_back(OptionInfo(OPTION_OTHER, "EnableXcomEquipmentAliensPVP", &EnableXcomEquipmentAliensPVP, false, "Enable XCOM Equipment for Aliens in PVP", "STR_BATTLESCAPE"));
 	// coop: the partners' cursors on the globe screens and the inventory screens, shown on this machine (Options.inc.h).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopShowPartnerCursors", &coopShowPartnerCursors, true, "Show Other Players' Cursors", "STR_AI"));
@@ -628,6 +629,9 @@ void createAdvancedOptionsOTHER()
 	// description (the coopCancelOnAnyPartnerAction precedent, :596 above),
 	// never a STR_ key (lint_coop_strings' orphan count stays put).
 	_info.push_back(OptionInfo(OPTION_OTHER, "coopGhostStepper", &coopGhostStepper, true, "Co-op: Animate Other Players' Actions", "STR_BATTLESCAPE"));
+
+	// The button MY SOLDIERS ONLY of the soldier lists keeps its state here. Its control is that button.
+	_info.push_back(OptionInfo(OPTION_OTHER, "coopOwnSoldiersOnly", &coopOwnSoldiersOnly, false));
 
 }
 

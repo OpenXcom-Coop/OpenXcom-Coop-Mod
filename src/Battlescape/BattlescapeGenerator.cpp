@@ -65,6 +65,7 @@
 #include "../CoopMod/CoopBattleSetup.h" // coop: coopTagGuestVehicleUnit
 #include "../CoopMod/SharedEcon.h" // coop: SharedEcon::ownsSoldier (a SHARED base screen's Ctrl+Alt open)
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CrewOrder.h"
 
 namespace OpenXcom
 {
@@ -1012,40 +1013,12 @@ void BattlescapeGenerator::deployXCOM(const RuleStartingCondition* startingCondi
 		_craft->resetTemporaryCustomVehicleDeploymentFlags();
 	}
 
-	// Shared's single roster naturally reaches the craft deployment in alternating
-	// seat order. Separate stores the same owners in different base rosters, so
-	// reproduce that ordering explicitly before the normal craft placement code.
-	// The craft/ruleset remains the sole authority for actual tile positions.
+	// coop: the crew boards in the order that the soldier lists of the base and the craft show, for the soldiers of all
+	// players. The craft/ruleset remains the sole authority for actual tile positions.
 	std::vector<Soldier*> deploymentSoldiers;
 	if (_base)
 	{
-		deploymentSoldiers.assign(_base->getSoldiers()->begin(), _base->getSoldiers()->end());
-		if (_craft && _game->getCoopMod() && _game->getCoopMod()->isSeparateCampaign())
-		{
-			// Alternate over this craft's crew only. Garrison soldiers are filtered
-			// out of the deployment later, so counting them here would break the
-			// host/client alternation of the soldiers who actually board.
-			std::vector<Soldier*> hostSoldiers;
-			std::vector<Soldier*> clientSoldiers;
-			std::vector<Soldier*> otherSoldiers;
-			std::vector<Soldier*> notOnCraft;
-			for (Soldier* soldier : deploymentSoldiers)
-			{
-				if (soldier->getCraft() != _craft) notOnCraft.push_back(soldier);
-				else if (soldier->getCoop() == 0) hostSoldiers.push_back(soldier);
-				else if (soldier->getCoop() == 1) clientSoldiers.push_back(soldier);
-				else otherSoldiers.push_back(soldier);
-			}
-			deploymentSoldiers.clear();
-			const size_t rounds = std::max(hostSoldiers.size(), clientSoldiers.size());
-			for (size_t i = 0; i < rounds; ++i)
-			{
-				if (i < hostSoldiers.size()) deploymentSoldiers.push_back(hostSoldiers[i]);
-				if (i < clientSoldiers.size()) deploymentSoldiers.push_back(clientSoldiers[i]);
-			}
-			deploymentSoldiers.insert(deploymentSoldiers.end(), otherSoldiers.begin(), otherSoldiers.end());
-			deploymentSoldiers.insert(deploymentSoldiers.end(), notOnCraft.begin(), notOnCraft.end());
-		}
+		deploymentSoldiers = _craft ? CrewOrder::leaving(_base) : *_base->getSoldiers();
 	}
 
 	// Separate single world: a player's inventory screen at a base, their
