@@ -110,7 +110,6 @@ bool isHostAddress(const std::string& text);
 enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_GEO_CURSOR = 4, SNAP_COUNT };
 
 // To every other machine, or to the host when this game is a client. Any thread, never waits.
-void sendTCPPacketStaticData(std::string data);
 bool enqueueTx(std::string&& s);
 
 // Clears shared TCP/UDP transport queues and the updateCoopTask hold queue.
@@ -469,7 +468,6 @@ class connectionTCP
 	// read the active roster (SavedGame::_coopPlayers). Set once in the ctor.
 	static Game* _staticGame;
 	Uint32 lastRandomClear = 0;
-	void generateCraftSoldiers();
 	bool _onTCP = false;
 	// Stop requests for the worker threads; set on the main thread, read by the
 	// threads themselves.
@@ -564,27 +562,16 @@ class connectionTCP
 	/// The names of the worker threads running now ("" when none).
 	std::string runningWorkerThreads() const;
 	void updateCoopTask();
-	std::vector<std::string> splitVectorMod(std::string s, std::string delimiter);
 	bool hasRequiredMods(const std::string& mod_hash);
 	std::string getCurrentClientName();
 	std::string getCurrentClientServer();
-	void setCurrentClientServer(std::string servername);
 	std::string getHostName();
 	std::string getHostServer();
 	void setHostName(std::string playername);
 	void setHostServer(std::string servername);
 	void deleteAllCoopBases();
 	void fixCoopSave();
-	// coop
-	// battle states
-	void setConfirmLandingState(ConfirmLandingState* landing);
-	void setConfirmCydoniaState(ConfirmCydoniaState* cydonia);
-	void setNewBattleState(NewBattleState* battlesate);
 	void setGeoscapeState(GeoscapeState* base_geo);
-	NewBattleState* getNewBattleState();
-	bool getLanding();
-	void setSelectedCraft(Craft* selectedCraft);
-	Craft* getSelectedCraft();
 	void hostTCPServer(std::string servername, std::string port);
 	/// @a hostPassword is what the player typed for this host, empty before the host has asked for one.
 	void connectTCPServer(std::string ipaddress, std::string port, std::string hostPassword = "");
@@ -599,15 +586,9 @@ class connectionTCP
 	/// The same for a message that came over a connection (CoopLines), from the player in that seat.
 	void onTCPMessage(std::string data, Json::Value obj, int seat, unsigned line);
 	void handleMessage(const std::string& stateString, Json::Value obj, unsigned line);
-	/// Quarantine catch-all: true (and drops/logs) if `state` names one of
-	/// the retired battle-sim wire messages
-	/// (see connectionTCP.cpp).
-	static bool legacyBattleMessageDropped(const std::string& state);
-	void sendMissionFile();
 	/// issue #93: stream the RUNNING skirmish battle to a rejoining client.
 	void streamSkirmishBattleToClient(int seat = -1); // -1 = everybody who is here
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
-	int getCurrentTurn();
 	static bool getCoopStatic(); // is the player actually connected?
 	void sendTCPPacketData(std::string data); // Send TCP packet data
 
@@ -677,9 +658,6 @@ class connectionTCP
 	// Tells the partner where this player's "+" mark belongs on its geoscape: 0..5 = the Intercept, Bases, Graphs,
 	// Ufopaedia, Options or Funding button. The next heartbeat from the geoscape puts it back on the speed button.
 	void sendCoopFocus(int screen);
-	// The geoscape speed the partner plays at right now, for the shared clock: "" while the partner is off the
-	// geoscape or its heartbeat is late.
-	std::string coopPeerClockSpeed() const;
 	// Reliable geoscape lifecycle: returns true (and updates the tracked set) when
 	// the UFO/mission membership in the snapshot changed since the last call. The
 	// conflation slot silently drops transient spawns/despawns, so the caller also
@@ -695,8 +673,6 @@ class connectionTCP
 	// (read by the test server).
 	unsigned _geoMembershipChanges = 0;
 	static bool getHost();
-	static int getHostSpaceAvailable();
-	static void setHostSpaceAvailable(int _hostSpace);
 	bool _coop_task_completed = true; // is the co-op task completed (walk, turn, shoot, etc.)?
 	size_t _coop_selected_craft_id = 0;
 	std::string getPing();
@@ -795,7 +771,6 @@ class connectionTCP
 	// no mode = 0, PVE = 1, PVP = 2, PVP2 = 3, PVE2 = 4,
 	static int getCoopGamemode();
 	void createCoopMenu();
-	static void sendTCPPacketStaticData2(std::string data);
 	bool writeHostMapSaveProgressFile();
 	void writeHostMapLoadProgressFile();
 	bool inventory_battle_window = true; // Do not use inventory if another player joins a saved game
@@ -818,7 +793,6 @@ class connectionTCP
 	// call sites elsewhere in this file, but without exposing the private
 	// _staticGame handle itself. Returns false for a null bs.
 	static bool isBattlescapeStateLive(BattlescapeState* bs);
-	bool ready_coop_battle = false; // notify the other player that the co-op mission is starting
 	std::vector<Soldier*> coopSoldiers;
 	int64_t coopFunds = 0; // Stores the current player’s funds
 	void setHost(bool host);
@@ -858,10 +832,8 @@ class connectionTCP
 	// The campaign-return dialog's percent: the post-battle world's stream, 100 once it has arrived.
 	static int coopCampaignReturnPercent();
 	Json::Value _jsonTargets, _jsonDamages, _jsonInventory, jsonAddedCoopItems;
-	void syncCoopInventory();
 	static bool coopInventory;
 	int _pathLock = -1;
-	void setPathLock(int lock);
 	bool _waitBC = false; // is the client ready in battle?
 	bool _waitBH = false; // is the host ready in battle?
 	bool _battleWindow = false; // end turn screen
@@ -871,24 +843,13 @@ class connectionTCP
 	int getPlayerTurn() const { return _playerTurn; }
 	// is the player actually connected?
 	int isConnected();
-	void setConnected(int state);
 	void disconnectTCP(bool isMain = false);
 	// The second player leaves a running battle on purpose: the host's waiting window says so. Before the connection ends.
 	void tellHostOfLeave();
 	ChatMenu* getChatMenu();
 	void setChatMenu(ChatMenu* menu);
 
-	int unitstatusToInt(UnitStatus status);
-	UnitStatus intToUnitstatus(int status);
 	int ufostatusToInt(Ufo::UfoStatus status);
-	int ItemDamageRandomTypeToInt(ItemDamageRandomType type);
-	ItemDamageRandomType intToItemDamageRandomType(int type);
-	int ItemDamageTypeToInt(ItemDamageType type);
-	ItemDamageType intToItemDamageType(int type);
-	int InventoryTypeToInt(InventoryType type);
-	InventoryType intToInventoryType(int type);
-	int SoldierRanktoInt(SoldierRank rank);
-	SoldierRank intToSoldierRank(int rank);
 
 	// coop projectiles
 	Json::Value _coopProjectilesClient;
@@ -985,9 +946,6 @@ class connectionTCP
 	int coopClientPendingGeoTicks();
 	/// Once per tick of GeoscapeState::timeAdvance(): the host counts its ticks; such a client counts the host ticks it ran.
 	void coopGeoTickDone();
-	/// updateCoopTask(): FALSE = assign the host's heartbeat time, months and days (any other machine, the baseline of a
-	/// world, a host counter restart, or a host clock that moved without stepping); TRUE = the client's own steps keep it.
-	bool coopClientKeepsOwnClock();
 	/// coop: the month / year the monthly_report handler last wrote into such a client's clock
 	/// (setMonthCoop / setYearCoop); coopClientKeepsOwnClock() does not count them as a host jump. Month 0 = none.
 	static int _coopReportMonth;
@@ -1244,10 +1202,6 @@ class connectionTCP
 	// Transfers a deployed unit to another seat. Campaign soldiers use the
 	// permanent gift path; skirmish-only units use a battle-only control flip.
 	void giftBattleUnit(BattleUnit* unit, int newOwnerId, bool broadcast);
-	// Re-evaluates this machine's local tactical roster after a transfer. If no
-	// living local soldiers remain, Battlescape enters spectator mode
-	// immediately. Receiving a soldier restores control from spectator mode.
-	void refreshBattleGiftControlState();
 
 	// Permanently gifts a soldier to another player (0 = host, 1 = client).
 	// Follows the guest-soldier model: a soldier's object lives in its OWNER's

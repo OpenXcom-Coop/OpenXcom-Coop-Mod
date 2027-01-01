@@ -95,6 +95,8 @@ public:
     bool isRunning() const { return _running.load(); }
     bool isPeerReady() const { return _peerReady.load(); }
     uint64_t currentRttMs() const { return _rttMs.load(); }
+    // How long nothing has come from the peer, 0 before the first packet.
+    uint64_t silentMs() const;
     // Whether a packet comes from somebody who looks for this session. It is no proof that the sender has the key.
     static bool looksForSession(const unsigned char* data, size_t len, uint64_t sessionId);
     // Why Config::link ended, or "" when something else ended the session. Read it once isRunning() is false.
@@ -243,7 +245,7 @@ private:
     bool _ackDue = false;
     size_t _unackedPackets = 0;
     uint64_t _askedForRttMs = 0;
-    uint64_t _lastRxMs = 0;
+    std::atomic<uint64_t> _lastRxMs{0};
     uint64_t _lastTxMs = 0;
 
     // Low-frequency diagnostics for UDP stalls. These are updated only from

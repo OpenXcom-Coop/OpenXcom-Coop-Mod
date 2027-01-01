@@ -1079,19 +1079,6 @@ void GeoscapeState::init()
 
 	}
 
-	// IF A CLIENT PLAYER IS INSIDE ANOTHER PLAYER'S BASE EVEN THOUGH A COOP MISSION SHOULD START (SPECIAL CASE)
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_battle == true)
-	{
-
-		CoopState *coopWindow = new CoopState(4);
-		_game->pushState(coopWindow);
-
-		_game->getCoopMod()->sendMissionFile();
-
-		_game->getCoopMod()->ready_coop_battle = false;
-
-	}
-
 	// coop: complete queued in-battle soldier transfers before the cleanup
 	// below deletes other-player soldiers (the queue still references them).
 	if (_game->getCoopMod()->coopMissionEnd == true)
@@ -6980,9 +6967,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// divergent second battle) - it receives the host's offer via
 				// CoopHandshake::onOffer and lands straight in BattlescapeState. The
 				// attacked base already holds BOTH players' garrison soldiers, so the
-				// host generates the full battle with no soldier-transfer step. The
-				// legacy changeHost/craftSoldiers wire messages are quarantined, so no
-				// CoopState(77) two-machine assembly runs.
+				// host generates the full battle with no soldier-transfer step.
 				if (connectionTCP::getServerOwner() == true)
 				{
 					_game->getCoopMod()->setHost(true);
