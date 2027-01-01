@@ -407,12 +407,14 @@ class Player:
 
 
 class Run:
-    def __init__(self, p, kind, seed, write):
+    def __init__(self, p, kind, seed, write, attacks):
         self.p, self.kind, self.seed, self.write = p, kind, seed, write
         self.players = [Player(self, p.seat_of(gc), gc) for gc in p.all]
         self.stop = threading.Event()
         self.there = set()          # the seats whose clock has the time of this round
         self.battles = 0
+        self.attacks = 0
+        self.attack_chance = attacks
         self.fights = set()         # the dogfights somebody has seen: craft and UFO
         self.chase = []             # the round's fighters that go after the new UFO: (seat in Shared, base, craft, UFO)
 
@@ -474,6 +476,14 @@ class Run:
             r = h.cmd(dict({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
                             "race": "STR_SECTOID", "hours": 72}, **place))
             self.write("a mission site near %s: %s" % (base["name"], r))
+        # An attack on a base while everybody works: it ends in a battle, or the base is lost. Everybody keeps a base.
+        owners = [b["ownerPlayerName"] if self.kind == "separate" else "" for b in world["bases"]]
+        spare = [b for b, owner in zip(world["bases"], owners) if owners.count(owner) >= (2 if owner else 3)]
+        if choice.random() < self.attack_chance and spare:
+            self.attacks += 1
+            b = choice.choice(spare)
+            self.write("an attack on %s: %s" % (b["name"], h.cmd({"cmd": "spawn_base_assault", "base": b["name"],
+                                                                     "type": "STR_TERROR_SHIP", "race": "STR_SECTOID"})))
         for b in world["bases"]:
             for project in b["research"]:
                 if choice.random() < 0.3:
@@ -575,19 +585,29 @@ class Run:
         self.p.assert_no_desync(tag)
 
     def clock_runs(self, timeout=20):
-        """Ten minutes on every globe. A window that opens meanwhile is closed."""
+        """Ten minutes on every globe. A window that opens meanwhile is closed, a dogfight is minimized: it stops the clock."""
         then = [minutes_of(self.time(pl.gc)) + 10 for pl in self.players]
 
         def on(gc):
             pl = self.players[self.p.seat_of(gc)]
             top = pl.top()
             if top == GLOBE:
+                for f in fights(gc):
+                    if not f.get("minimized"):
+                        gc.cmd({"cmd": "dogfight_action", "action": "minimize", "craft_id": f["craftId"], "ufo_id": f["ufoId"]})
                 gc.cmd({"cmd": "geo_set_speed", "idx": 1})
             elif top not in BATTLE and top != "ConfirmLandingState":
                 pl.answer(top)
             return minutes_of(self.time(gc)) >= then[pl.seat] or any(
                 x.top() == "ConfirmLandingState" for x in self.players)
-        self.p.wait_all("the clock goes on", on, timeout=timeout)
+
+        def fights(gc):
+            return gc.cmd({"cmd": "dogfight_state"}).get("dogfights") or []
+        try:
+            self.p.wait_all("the clock goes on", on, timeout=timeout)
+        except TimeoutError as e:
+            raise AssertionError("%s dogfights by seat: %s" % (e, [
+                [(f["craftId"], f["ufoId"], f["minimized"], f["ended"]) for f in fights(pl.gc)] for pl in self.players]))
         self.p.slow_clock()
 
     def months(self):
@@ -600,7 +620,7 @@ class Run:
             given += pl.given
             refused += pl.refused
         print("orders: %s" % ", ".join("%s %d" % x for x in sorted(given.items())))
-        print("battles: %d, dogfights: %d" % (self.battles, len(self.fights)))
+        print("battles: %d, dogfights: %d, attacks on bases: %d" % (self.battles, len(self.fights), self.attacks))
         for reason, count in refused.most_common():
             print("  refused %4d times: %s" % (count, reason))
 
@@ -619,6 +639,7 @@ def main():
     parser.add_argument("--months", type=int, default=3)
     parser.add_argument("--orders", type=int, default=15, help="of each player in a round")
     parser.add_argument("--minutes", type=float, default=0, help="stop after the round in which this time is over")
+    parser.add_argument("--attacks", type=float, default=0.15, help="how likely a base is attacked in a round")
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     if args.seed is None:
@@ -636,7 +657,7 @@ def main():
                     out.flush()
             p.host.cmd({"cmd": "set_seed", "seed": args.seed})
             p.start_campaign(args.mode)
-            run = Run(p, args.mode, args.seed, write)
+            run = Run(p, args.mode, args.seed, write, args.attacks)
             while run.months() < args.months and not (args.minutes and time.monotonic() - started > args.minutes * 60):
                 number += 1
                 write("--- round %d" % number)

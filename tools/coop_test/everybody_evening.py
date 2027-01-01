@@ -19,6 +19,7 @@ After each of these all worlds, or all copies of the battle, are equal, nobody h
 every window is closed and the clock runs for everybody.
 
 Kinds of campaign: shared, separate, pvp (the seed chooses who plays the aliens, or --sides XAXA).
+The players are connected by --line tcp, udp, direct or relay, --bad and --cuts N make it a bad line (evening_line.py).
 The log evening.txt next to the host's log says what every player did, and when.
 
 Run:  python tools/coop_test/everybody_evening.py --mode shared [--players 4] [--one-leaves] [--minutes 25] [--months 3] [--seed N]
@@ -36,6 +37,7 @@ import traceback
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evening_line  # noqa: E402
 import everybody_fights as fights  # noqa: E402
 import everybody_plays as plays  # noqa: E402
 import everybody_works as works  # noqa: E402
@@ -51,7 +53,7 @@ XCOM, ALIEN = "XCOM", "Alien"
 NOT_IN_THE_LOBBY = ("other", "start", "cut", "settings")    # of the lobby's random actions
 LAST_PART = "STR_MARS_THE_FINAL_ASSAULT"
 ENDINGS = ("SlideshowState", "VideoState", "CutsceneState", "StatisticsState")      # of a campaign
-SEATS_ON_BOARD = 14
+SEATS_ON_BOARD, CREW_AT_LEAST = 14, 4
 THE_END = "the campaign is over"
 BACK_S = 120
 
@@ -350,6 +352,7 @@ class Evening(works.Run):
 
     def check(self, tag):
         self.p.assert_no_desync(tag)
+        evening_line.chat(self.p)
         new = crash_files() - self.crashes
         assert not new, "crash files: %s" % sorted(new)
 
@@ -408,14 +411,32 @@ class Evening(works.Run):
 
     # ---- the last battles -------------------------------------------------------------------------------------------
 
+    def people(self):
+        return {b["name"]: [s for s in b["soldiers"] if not s["dead"]]
+                for b in self.p.host.ok({"cmd": "get_soldiers"})["bases"]}
+
+    def more_people(self, base):
+        """New soldiers at this base, the same on every machine: of every X-COM player, or of the one whose base it is."""
+        p = self.p
+        for n in range(p.players):
+            if p.teams.get(n) == ALIEN or (self.kind == "separate" and base["ownerPlayerName"] != p.names[n]):
+                continue
+            for gc in reversed(p.all):
+                gc.ok({"cmd": "set_seed", "seed": self.seed + n})
+                gc.ok({"cmd": "spawn_soldier", "base": base["name"], "type": "STR_SOLDIER", "owner": n, "count": CREW_AT_LEAST})
+            self.write("%d new soldiers of seat %d at %s" % (CREW_AT_LEAST, n, base["name"]))
+        return self.people()
+
     def final(self):
-        """A Skyranger with a crew of everybody flies to Mars. Returns False when no base has a soldier."""
+        """A Skyranger with a crew of everybody flies to Mars. Returns False when X-COM has no base."""
         p, choice = self.p, random.Random("%s/final" % self.seed)
         p.slow_clock()
-        people = {b["name"]: [s for s in b["soldiers"] if not s["dead"]] for b in p.host.ok({"cmd": "get_soldiers"})["bases"]}
-        bases = [b for b in p.host.ok({"cmd": "geo_state"})["bases"] if people.get(b["name"])]
+        bases, people = p.host.ok({"cmd": "geo_state"})["bases"], self.people()
         if not bases:
             return False
+        if max(len(people.get(b["name"], ())) for b in bases) < CREW_AT_LEAST:      # too many were lost
+            people = self.more_people(max(bases, key=lambda b: len(people.get(b["name"], ()))))
+        bases = [b for b in bases if people.get(b["name"])]
         craft = [(len(people[b["name"]]), c["id"], b) for b in bases for c in b["crafts"] if c["type"] == "STR_SKYRANGER"]
         if not craft:       # all were lost: a new one at the base with most soldiers, on every machine
             base = max(bases, key=lambda b: len(people[b["name"]]))
@@ -478,7 +499,7 @@ def crash_files():
 
 def play(args, write):
     sides = args.sides or "X" * args.players
-    with Table("evening", players=args.players + args.one_leaves, transport="tcp", options={
+    with evening_line.table(Table, "evening", args.line, args.bad, args.cuts, players=args.players + args.one_leaves, options={
             "battleAutoEnd": False, "CoopTurnMode": random.Random(args.seed).choice(("parallel", "traditional"))}) as p:
         write.out = open(os.path.join(p.dir(0), "evening.txt"), "w", encoding="utf-8")
         p.host.cmd({"cmd": "set_seed", "seed": args.seed})
@@ -497,7 +518,7 @@ def play(args, write):
                                                                time.monotonic() - write.began), flush=True)
             p.finish()
             if args.final and not run.final():
-                print("no final mission: no base has a soldier", flush=True)
+                print("no final mission: X-COM has no base", flush=True)
         except Exception as e:  # noqa: BLE001
             write(traceback.format_exc())
             if run:
@@ -543,6 +564,9 @@ def main():
     parser.add_argument("--turns", type=int, default=6, help="of a battle at most, then the aliens fall")
     parser.add_argument("--presses", type=int, default=12, help="of each player in half a turn of a battle")
     parser.add_argument("--no-final", dest="final", action="store_false", help="without the final mission")
+    parser.add_argument("--line", choices=evening_line.LINES, default="tcp", help="direct and relay: a public room")
+    parser.add_argument("--bad", action="store_true", help="a line with delay that loses packets")
+    parser.add_argument("--cuts", type=float, default=0, help="seconds, one guest again and again")
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     args.seed = args.seed or random.SystemRandom().randrange(1, 1000000)
@@ -551,8 +575,10 @@ def main():
     if args.mode == "pvp" and not args.sides:
         args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA") if args.players == GAMES else (
             "XXA", "XAX", "AXX", "XAA", "AXA"))
-    print("SEED %d: python tools/coop_test/everybody_evening.py --players %d%s --mode %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "", args.minutes, args.months, args.seed), flush=True)
+    print("SEED %d: python tools/coop_test/everybody_evening.py --players %d%s --mode %s%s --line %s%s --minutes %g --months %d --seed %d" % (
+        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "",
+        args.line, (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months,
+        args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 

@@ -90,6 +90,12 @@ uint64_t connectionUDP::nowMs()
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+uint64_t connectionUDP::silentMs() const
+{
+    const uint64_t last = _lastRxMs, now = nowMs();
+    return last != 0 && now > last ? now - last : 0;
+}
+
 void connectionUDP::writeBE16(unsigned char* p, uint16_t v)
 {
     p[0] = static_cast<unsigned char>((v >> 8) & 0xff);

@@ -7,6 +7,8 @@ does not answer, or another program holds the host's UDP port.
                       back to the HOST window with the reason, keeps the campaign, and can host it again
   battle_lobby        the same in the lobby of a New Battle, under the message that the player has left: the host comes
                       back to the server list with the reason
+  left_while_asking   the host goes to the main menu, and a player presses CANCEL, while the service still works on
+                      their call: afterwards it has no room of that host and no place for that player
   campaign_refused    the player leaves the running campaign: the host's waiting window says that nobody can join and why,
                       and stays. Once the service takes rooms again, the room is open and the window no longer says it
   campaign_lost_touch the open room's service does not answer any more. For a moment: the window stays as it is. For
@@ -48,6 +50,7 @@ KEYS = iter(range(49901, 49930))  # one lobby key per hosted lobby (in-process o
 HOST, CLIENT = "HostPlayer", "ClientPlayer"
 SAVE = "waiting.sav"
 FAILED, WAITING = 560, 62         # dialog codes: could not start hosting, the host waits for the second player
+HAS_LEFT = 572                    # the player has left. The host presses OK, and reads what is under it
 TOO_MANY = "there are too many rooms, try again later"
 NOBODY = "Nobody can join at the moment"
 PORT_HELD = "(UDP) is already in use by another program"
@@ -57,6 +60,7 @@ HOST_WINDOW_ONLY = (OTHER_PORT, "Choose another port", "VISIBILITY", "host again
 TOLD_S = 15.0                     # the game asks a second after the player left, and gives a held port 1.5 s
 REOPEN_S = 15.0                   # it tries again every 5 s
 OPENED_HOLD_MS = 20000            # the longest that an opened room is held for the row that closes the game meanwhile
+SLOW_SERVICE_S = 1.0              # the service needs this long for the call during which somebody leaves
 LIMIT_MS = 6000                   # how long the service may be silent, 60000 in play
 SHORT_LIMIT_MS = 2000
 HOLD_MS = 500                     # how long the service holds a poll, 20000 in play: an outage starts with the next one
@@ -108,17 +112,23 @@ class Rows:
         d = self.host.cmd({"cmd": "coop_dialog_info"})
         return (d.get("code"), (d.get("title") or "").replace("\n", " ")) if d.get("present") else (None, "")
 
+    def read_has_left(self):
+        if self.dialog()[0] == HAS_LEFT:
+            self.host.cmd({"cmd": "coop_dialog_back"})
+
     def dialog_says(self, text, timeout, says=True):
         """Waits until the top co-op dialog has `text` in it (or no longer has it). Returns the dialog."""
         end = time.time() + timeout
         while time.time() < end and (text in self.dialog()[1]) != says:
+            self.read_has_left()
             time.sleep(0.05)
         return self.dialog()
 
     def told_and_back(self, under):
         """The host reads why it hosts no more, over `under` and nothing else."""
         end = time.time() + TOLD_S
-        while time.time() < end and self.dialog()[0] in (None, 20):  # 20: "... has left the server"
+        while time.time() < end and self.dialog()[0] in (None, 20, HAS_LEFT):  # 20: "... has left the server"
+            self.read_has_left()
             time.sleep(0.05)
         code, title = self.dialog()
         stack = jc.stack(self.host)
@@ -196,6 +206,50 @@ class Rows:
         fails = self.told_and_back(["MainMenuState", "NewBattleState", "ServerList"])
         self.take_rooms(True)
         return fails
+
+    def left_while_asking(self):
+        jc.to_menu(self.host, self.client)
+        skirmish_client_at_browser(self.host)
+        try:
+            for who in ("host", "player"):
+                self.host.ok({"cmd": "server_list_host"})
+                self.host.wait_for("host window", lambda: session.has_state(self.host, "HostMenu"))
+                before, asked = len(self.stub.events("rooms/create")), len(self.stub.events("joins/create"))
+                self.stub.delay_s = SLOW_SERVICE_S if who == "host" else 0.0
+                if who == "player":
+                    self.press_host()
+                    self.stub.delay_s = 0.0
+                    skirmish_client_at_browser(self.client)
+                    if not listed(self.client, self.rooms[-1], 20.0):
+                        raise AssertionError("room %s is not listed" % self.rooms[-1])
+                    self.stub.delay_s = SLOW_SERVICE_S
+                    self.client.ok({"cmd": "server_list_join", "room": self.rooms[-1], "player": CLIENT})
+                    self.client.wait_for("the call for a place", lambda: len(self.stub.events("joins/create")) > asked or None)
+                    self.client.ok({"cmd": "disconnect_to_menu"})
+                    call, held = "joins/create", lambda: list(self.stub.rooms[self.rooms[-1]]["joins"])
+                else:
+                    self.host._send({"cmd": "host_menu_host", "visibility": 2, "server": "TestSrv", "port": str(next(KEYS)),
+                                     "player": HOST, "password": ""})
+                    self.host.wait_for("the call for a room", lambda: len(self.stub.events("rooms/create")) > before or None)
+                    self.host.ok({"cmd": "disconnect_to_menu"})
+                    call, held = "rooms/create", lambda: list(self.stub.open_rooms())
+                self.stub.delay_s = 0.0
+                end = time.time() + 10
+                while not self.stub.events(call)[-1]["status"]:
+                    if time.time() > end:
+                        raise AssertionError("the service does not answer %s" % call)
+                    time.sleep(0.02)
+                there, end = held(), time.time() + 5
+                while held() and time.time() < end:
+                    time.sleep(0.05)
+                self.record[who] = {"answer": self.stub.events(call)[-1]["status"], "there": there, "left": held()}
+                if who == "host":
+                    self.host.wait_for("host main menu", lambda: jc.stack(self.host)[-1:] == ["MainMenuState"] or None, timeout=30)
+                    skirmish_client_at_browser(self.host)
+        finally:
+            self.stub.delay_s = 0.0
+        return ["5 s after the %s left the service still has %s" % (who, r["left"]) for who, r in self.record.items() if r["left"]] + [
+            "the call of the %s was not in time for this row: %s" % (who, r) for who, r in self.record.items() if r["answer"] != 200]
 
     def waits_and_says(self, text):
         """The running campaign waits, and its window says that nobody can join, with `text` as the reason."""
@@ -396,8 +450,9 @@ def main():
         for gc in (host, client):
             gc.spawn()
             gc.connect()
-        for name in ("campaign_lobby", "battle_lobby", "campaign_refused", "campaign_lost_touch", "campaign_no_answer",
-                     "campaign_rejoin", "campaign_port_held", "campaign_lobby_open", "loaded_lobby", "closed_reopening"):
+        for name in ("campaign_lobby", "battle_lobby", "left_while_asking", "campaign_refused", "campaign_lost_touch",
+                     "campaign_no_answer", "campaign_rejoin", "campaign_port_held", "campaign_lobby_open", "loaded_lobby",
+                     "closed_reopening"):
             rows.run(name)
     except Exception as e:
         fails.append("setup: %s" % e)

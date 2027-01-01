@@ -153,6 +153,7 @@ def start_campaign_via_button(host):
     LobbyMenu::startCampaign() directly and skips btnCancelClick's gating + the
     confirm dialog (the same class of bypass that hid the mid-battle-resume bug).
     Host must be an eligible mode-1 lobby (client joined, startEligible)."""
+    went_on_by_itself(host)     # an earlier game in this process can have left its report
     host.ok({"cmd": "lobby_action"})
     host.wait_for("start confirm dialog",
                   lambda: _has_state(host, "ConfirmStartCampaignState"))
@@ -2936,6 +2937,19 @@ def everybody_is_back(host):
     it. press_back_when_shown(codes=(62,)) is the step after it."""
     d = host.cmd({"cmd": "coop_dialog_info"})
     return d.get("wentOnByItself") is True or d.get("everybodyBack") is True
+
+
+def wait_everybody_back(host, client, what, timeout=60):
+    """Until the client that joined a running game has loaded it. The "player joined" popups are closed as a player would.
+    press_back_when_shown(codes=(62,)) is the step after it. The client's own "Waiting for <host> to resume the game" (68) is no
+    sign for this: the host lets it go in the same moment, and a slow poll never sees it."""
+    def back():
+        for gc in (host, client):
+            if has_state(gc, "Profile"):
+                # top: a press while the world loads would close the LoadGameState over the client's Profile
+                gc.cmd({"cmd": "profile_ok", "top": True})
+        return (everybody_is_back(host) and not has_state(host, "Profile")) or None
+    client.wait_for(what, back, timeout=timeout, interval=0.2)
 
 
 def press_back_when_shown(gc, what, codes=None, timeout=60):
