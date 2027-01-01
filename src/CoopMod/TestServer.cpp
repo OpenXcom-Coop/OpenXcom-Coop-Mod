@@ -16793,11 +16793,13 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		}
 		if (cmd == "chat_open")
 			chat->setActive(req.get("on", true).asBool());
-		for (const auto& drawn : chat->getDrawnLines())
+		for (size_t i = 0; i < chat->getDrawnLines().size(); ++i)
 		{
 			Json::Value line;
-			line["y"] = drawn.first;
-			line["h"] = drawn.second;
+			line["y"] = chat->getDrawnLines()[i].first;
+			line["h"] = chat->getDrawnLines()[i].second;
+			for (const std::string& row : chat->getDrawnRows()[i])
+				line["rows"].append(row);
 			resp["drawn"].append(line);
 		}
 		resp["lines"] = Json::arrayValue;
