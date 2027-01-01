@@ -6,10 +6,12 @@ Not a test of the ordinary run: started by hand, like everybody_plays.py, whose 
            together against the computer and in teams. Its mission, map, units and presses come from the seed
   round    everybody presses at random, then all four copies of the battle are equal, whoever has the turn ends it, and they
            are equal again. Nobody asked for a repair
+  away     with --away 30 in 30 of 100 rounds a player who is not the host leaves, or its game is killed, and comes back
   end      after the last round the other side falls and the battle is over, unless the players ended it themselves. Everybody
            gets the page after the battle with the same numbers, closes it and is at the main menu
 
 Run:  python tools/coop_test/everybody_fights.py [--battles 10] [--rounds 6] [--presses 25] [--seed N] [--only SPLIT/TURNS]
+      [--away 30]
       --only "XXAA/traditional" = that kind of battle alone. X plays X-COM, A the aliens, the host is the first one.
 Exit 0 = every battle ended with equal copies, 1 = a difference, a crash or a game that stands still.
 """
@@ -117,7 +119,38 @@ class Battle(plays.Run):
         self.pilot.stays = True         # on the page after the battle
         # the side of the battle that each one plays. With nobody on X-COM all players are the first side
         aliens = [s for s, c in enumerate(split) if c == "A" and "X" in split]
+        self.away = 0
         self.sides = {PLAYER: [s for s in range(len(split)) if s not in aliens], ALIEN: aliens}
+
+    def presses(self, number):
+        """With --away: in some rounds one of the others leaves between two presses, or its game is killed, and comes back."""
+        choice = random.Random("%s/%s/away" % (self.args.seed, number))
+        gone, killed = choice.randrange(1, len(self.players)), choice.random() < 0.5
+        if choice.randrange(100) >= self.args.away:
+            return super().presses(number)
+        every = self.args.presses
+        self.args.presses = choice.randrange(1, every)
+        try:
+            super().presses(number)
+            player = next(pl for pl in self.players if pl.seat == gone)
+            if self.over() or session.top_state(player.gc) == "MainMenuState":
+                return
+            player.note("the game is killed" if killed else "leaves")
+            (self.p.drop if killed else self.p.leave)(gone)
+            time.sleep(choice.random() * 20)        # noticed by the others or not yet
+            player.note("comes back")
+            player.gc = self.p.rejoin(gone, wait=False)
+            self.p.wait_all("everybody is back in the battle", self.back, timeout=120)
+            self.away += 1
+            self.args.presses = every - self.args.presses
+            super().presses("%s, the rest" % number)
+        finally:
+            self.args.presses = every
+
+    def back(self, gc):
+        """The battle is there and no window waits for a player. Screens of the game itself may be open."""
+        tops = session.states_stripped(gc)
+        return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
 
     def runs(self):
         """The computer moves, or the host still shows something. A shot that answers an order belongs to no player."""
@@ -312,8 +345,10 @@ def battle(args, n, split, turns):
                 if "HASH" in str(e):
                     differences(p)
                 return False
-    print("equal, %d rounds, \"%s\", %.0f s. %d orders of players 2 to 4: %s. %d events" % (
-        number, title, time.monotonic() - started, orders[0], ", ".join("%s %d" % o for o in sorted(orders[1].items())), orders[2]), flush=True)
+    back = ", %d times somebody left and came back" % run.away if args.away else ""
+    print('equal, %d rounds, "%s", %.0f s%s. %d orders of players 2 to 4: %s. %d events' % (
+        number, title, time.monotonic() - started, back, orders[0],
+        ", ".join("%s %d" % o for o in sorted(orders[1].items())), orders[2]), flush=True)
     return True
 
 
@@ -323,6 +358,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=6, help="one turn of a side, or of one player when they play one after the other")
     parser.add_argument("--presses", type=int, default=25, help="of each player in a round")
     parser.add_argument("--seed", type=int, default=None, help="of the first battle, the others count up")
+    parser.add_argument("--away", type=int, default=0, help="percent of the rounds in which a player leaves and comes back")
     parser.add_argument("--only", default="", help="SPLIT/TURNS, one kind of battle")
     parser.add_argument("--go-on", action="store_true", help="play the others too when a battle has failed")
     args = parser.parse_args()
