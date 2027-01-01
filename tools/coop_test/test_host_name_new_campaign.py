@@ -25,6 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import LAND_LAT, LAND_LON, GameClient, make_user_dir, shutdown_clients  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "compares the whole list of players in a saved file"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAVED, FRIEND, OLD, SUGGESTED = "Anna", "ClientPlayer", "Player", "Jane Kelly"
 OTHERS = "shared_battle.sav"        # a campaign of another host

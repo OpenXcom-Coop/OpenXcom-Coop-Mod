@@ -35,6 +35,8 @@ import session
 import shared_fixture
 import test_skirmish_flow as SK
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 COOP_DLG_WAIT_PLAYERS = 62
 
 

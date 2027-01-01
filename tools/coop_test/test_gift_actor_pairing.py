@@ -60,6 +60,8 @@ import test_ownerless_units as OWN  # noqa: E402
 import test_coop_panic_selection as PS  # noqa: E402
 from test_seat_pacing import SDLK_TAB  # noqa: E402
 
+SILENT_SKIP = "compares the buttons of the gift window, which has one for each player"
+
 KEY = "49046"
 HOST_DIR, CLIENT_DIR = "gift_actor_pairing_host", "gift_actor_pairing_client"    # default options (parallel)
 GAMEMODE = 1                      # classic co-op skirmish

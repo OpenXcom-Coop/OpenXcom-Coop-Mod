@@ -42,6 +42,8 @@ import session  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from test_handshake_teardown import drive_to_seated  # noqa: E402
 
+SILENT_SKIP = "a start that one player cannot finish is undone with two players, with more players the battle waits for the one who is missing"
+
 W, POLL = 15.0, 0.2
 KEY_REFUSED, KEY_DROP, KEY_SKIRMISH = "48580", "48581", "48582"
 UNMARKED, STALE = "battle marks cleared=0, crafts sent home=0", "[exit] stale SavedGame reached the main menu"

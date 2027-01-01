@@ -78,6 +78,8 @@ import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 LAYOUTS = ("host_xcom", "host_aliens")
 KEYS = {("host_xcom", "debt"): "53381", ("host_aliens", "debt"): "53383",
         ("host_xcom", "no_base"): "53385", ("host_aliens", "no_base"): "53387",
