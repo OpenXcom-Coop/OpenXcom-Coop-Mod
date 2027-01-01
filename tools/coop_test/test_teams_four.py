@@ -19,6 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party
+import session
 import team_battle as TB
 
 GAMES = 4
@@ -28,8 +29,11 @@ ASKER = {"XXAA": 2, "XAXA": 3, "XAAA": 3, "AXXX": 0, "AAAA": 3}
 def drop_and_return(split, seat):
     def run(p):
         before = {i: (u["faction"], u["coop"]) for i, u in TB.units(p.host).items()}
+        p.wait_all("no window open", lambda gc: (TB.close_turn_window(gc), session.top_state(gc) == "BattlescapeState")[1],
+                   timeout=20)
         p.drop(seat)
-        TB.want(not any(TB.end_turn(gc) is None for gc in p.all), "no answer")
+        # the name is free again when the host has noticed it, over UDP after 15 silent seconds
+        p.host.wait_for(f"the host misses seat {seat}", lambda: not p.seats()["seats"][seat]["connected"] or None, timeout=40)
         turn = TB.side_turn(p.host)
         p.rejoin(seat)
         TB.want(TB.side_turn(p.host) == turn, f"the battle went on without seat {seat}")

@@ -123,7 +123,10 @@ def check_turns(p, split):
         pass_side(seats_of(split, "X"), seats_of(split, "A"), (1, 1))
         pass_side(seats_of(split, "A"), seats_of(split, "X"), (0, 2))
     else:
-        pass_side(list(range(len(split))), [], (0, 2))
+        # the computer's X-COM moves first, by itself. The players' own turn is the second
+        p.wait_all("the players' turn", lambda gc: (close_turn_window(gc), side_turn(gc) == (0, 2))[1], timeout=90)
+        p.wait_battle_idle()
+        pass_side(list(range(len(split))), [], (0, 3))
 
 
 def close_turn_window(gc):
@@ -202,6 +205,9 @@ def check_gifts(p, split):
         if allies:
             gc.ok({"cmd": "battle_gift", "unit_id": unit, "owner": allies[0]})
             p.wait_all("the gift", lambda g: units(g)[unit]["coop"] == allies[0], timeout=10)
+            r = p.seat(allies[0])
+            r.wait_for("the notice of the gift", lambda: session.top_state(r) == "GiftNoticeState" or None, timeout=10)
+            r.ok({"cmd": "dismiss_popup"})
 
 
 def check_giving_up(p, split, asker):
