@@ -34,6 +34,8 @@ import test_battle_end_rules as BER  # noqa: E402
 import test_battle_gift as GIFT  # noqa: E402
 from test_seat_pacing import tab_select  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY = "48618"
 GIVE_KEY = GIFT.GIVE_KEY                  # 258, Options::giveUnit (SDLK_KP2)
 A = BER.A_ID                              # 1000000: the alien, FACTION_HOSTILE, seat 1, (27,12,0)

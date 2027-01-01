@@ -68,6 +68,8 @@ import test_coop_resume_battle_control as resume_control
 import test_old_battle_resume as old_resume
 from harness import GameClient, make_user_dir
 
+SILENT_SKIP = {"4 players": "the client has a tank and soldiers in a Skyranger, and a player of four has only three or four places there"}
+
 TANK = "STR_TANK_CANNON"
 SHELLS = "STR_HWP_CANNON_SHELLS"
 WORLD_STREAM = "[coop-shared] streaming authoritative world to client"   # the host's world-stream log line

@@ -35,6 +35,8 @@ from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT
 import battle_end_helpers as ending
 import session, geo
 
+SILENT_NO_COMPARE = "gives one of the two games a craft that the other one never gets"
+
 PORT = "48003"
 BASE = "XB"
 INTERCEPTOR, SKYRANGER, AVENGER = "STR_INTERCEPTOR", "STR_SKYRANGER", "STR_AVENGER"

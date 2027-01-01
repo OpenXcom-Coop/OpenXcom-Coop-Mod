@@ -15,6 +15,8 @@ import pvp_fixture
 import screen_clicks as ui
 from harness import GameClient, make_user_dir, shutdown_clients
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 BASE = "XcomBase"
 
 failures = []

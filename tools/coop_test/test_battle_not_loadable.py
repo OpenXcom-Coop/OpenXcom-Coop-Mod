@@ -42,6 +42,8 @@ import test_skirmish_rejoin_battle as RJ  # noqa: E402
 from harness import EXE, GameClient, make_user_dir  # noqa: E402
 from test_handshake_teardown import drive_to_seated  # noqa: E402
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 MISSING = "COOPLANE"
 MOD = "coop_craft_map"
 METADATA = """\
@@ -216,7 +218,8 @@ def resumes(host):
         RJ.clear_popups(host, 1)
         return session.everybody_is_back(host)
     back = wait(ready, 60.0)
-    host.cmd({"cmd": "coop_dialog_back"})
+    if back:
+        session.press_back_when_shown(host, "everybody is back", codes=(62,))
     return back
 
 

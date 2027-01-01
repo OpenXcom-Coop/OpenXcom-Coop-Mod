@@ -20,6 +20,8 @@ from harness import GameClient, make_user_dir, shutdown_clients, LAND_LON, LAND_
 import session
 import geo  # Geo.top_state (safe on empty stack)
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 
 def client_clock(gc):
     r = gc.cmd({"cmd": "geo_state"})

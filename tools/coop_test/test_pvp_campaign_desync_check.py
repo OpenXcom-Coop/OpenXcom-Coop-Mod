@@ -51,6 +51,8 @@ from test_separate_world_checksum import NO_REPORT_WINDOW, STREAM_LINE, checksum
 from test_separate_wounded_leave_craft import GEAR, SKYRANGER, WOUND_HP, give_gear, moved, view  # noqa: E402
 from test_slow_link_no_false_desync import log_times, reports  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 # layout: (game mode, the player on the aliens, lobby key, reload key)
 LAYOUTS = {"host_xcom": (2, "client", "53431", "53432"),
            "host_aliens": (3, "host", "53433", "53434")}

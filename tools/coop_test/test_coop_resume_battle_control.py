@@ -44,6 +44,8 @@ from harness import GameClient, make_user_dir
 import session
 import test_pause_on_leave as pause_on_leave
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 PORT = "47960"
 RESUME_PORT = "47961"
 QUICKSAVE = "_quick_.asav"

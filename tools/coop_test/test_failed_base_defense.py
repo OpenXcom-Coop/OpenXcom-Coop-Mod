@@ -38,6 +38,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 from test_failed_battle_start import (q, hook_cmd, stack, bstate, coop, dlg, log, since, marks, wait,  # noqa: E402
                                       changes, Row, Stop, short)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 W, POLL = 15.0, 0.2
 WATCH_CAP_S = 135  # a start wait ends at both phase Active; >= max(120, 2.5 x 30.4 s)
 KEY_CLEAN, KEY_DROP = "48587", "48588"

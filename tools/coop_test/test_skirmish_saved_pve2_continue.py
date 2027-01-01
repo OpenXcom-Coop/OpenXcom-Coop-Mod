@@ -36,6 +36,8 @@ import pvp_fixture as PF  # noqa: E402
 from test_delta_core import both  # noqa: E402
 import test_skirmish_saved_battle_join as J  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY, SAVE_FILE = "49208", "saved_pve2_continue.sav"
 SEED_ROSTER, SEED, MISSION = 1, 1, "STR_MEDIUM_SCOUT"   # the same constants as test_pve2_turns
 GM_PVE2 = 4

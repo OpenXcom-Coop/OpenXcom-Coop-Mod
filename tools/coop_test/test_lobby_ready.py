@@ -22,6 +22,8 @@ from harness import GameClient, make_user_dir, shutdown_clients
 from repro_atom_kneel import skirmish_client_at_browser, skirmish_host
 import session
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 SAVE = "ready.sav"
 NAMES = ("HostPlayer", "ClientPlayer")
 

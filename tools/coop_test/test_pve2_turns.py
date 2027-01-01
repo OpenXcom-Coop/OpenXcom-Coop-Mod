@@ -47,6 +47,8 @@ from test_pvp_gm3 import (Miss, stack, top, log_lines, log_count, bview, units, 
                              tele_both, reactions_zero, hash_now, common, ctx_cell, verdict, run_row, fail_all, shut,
                              record_view)
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY = "48863"
 SEED_ROSTER = 1                   # set_seed on the host before its lobby
 SEED_MAP = 1                      # set_seed on the host right before newbattle_ok

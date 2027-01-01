@@ -51,6 +51,8 @@ from test_join_checks_udp import listed  # noqa: E402
 import session  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 KEY, SAVE = "49207", "saved_continue.sav"
 KEY_AGAIN, SAVE_CLIENT_TURN, SAVE_AGAIN = "49211", "saved_client_turn.sav", "saved_again.sav"
 SEED, SEATED = 1, 2      # set_seed right before newbattle_ok; seat 1 = squad index 0, 1

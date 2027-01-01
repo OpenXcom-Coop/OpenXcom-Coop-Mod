@@ -31,6 +31,8 @@ from test_skirmish_rejoin_battle import (drop_client_mid_battle, rejoin_skirmish
                                          states, has, COOP_DLG_WAIT_PLAYERS, COOP_DLG_CLIENT_RESUME_HOLD)
 from test_delta_core import tele_both, end_turn_cycle, short, desync_record
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 LOBBY_PORT = "48497"          # this file's lobby port (unused by every other test file)
 # Measured values, identical on 4 seed-pinned boots:
 FIRST_TILE, FIRST_DIR = (9, 31, 0), 1      # A_ID's first teleport, facing the map centre: hostile floor 318 -> 1081
