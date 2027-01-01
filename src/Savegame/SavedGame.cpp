@@ -167,15 +167,16 @@ SavedGame::~SavedGame()
 	{
 		delete region;
 	}
+	// coop: before the bases, because a UFO that attacks a base holds it as its destination
+	for (auto* ufo : _ufos)
+	{
+		delete ufo;
+	}
 	for (auto* xbase : _bases)
 	{
 		delete xbase;
 	}
 	delete _previewBase;
-	for (auto* ufo : _ufos)
-	{
-		delete ufo;
-	}
 	for (auto* wp : _waypoints)
 	{
 		delete wp;

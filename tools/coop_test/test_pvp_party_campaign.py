@@ -61,16 +61,17 @@ IGNORED = 4                                         # a UFO that is gone and onl
 
 
 class Campaign(PP.Rows):
-    ROWS = (PP.Rows.ROWS[0],
+    STEPS = dict(PP.Rows.ROWS)                      # the cells of the rows that come from there
+    ROWS = (("start", STEPS["start"]),
             ("missions", ("flown", "aliens_see", "xcom_sees", "equal")),
-            PP.Rows.ROWS[1],
+            ("orders", STEPS["orders"]),
             ("landing", ("asked", "sides", "teams", "round", "killed", "returned", "page", "sale", "equal")),
-            PP.Rows.ROWS[3],
-            PP.Rows.ROWS[2],
+            ("month", STEPS["month"]),
+            ("research", STEPS["research"]),
             ("away", AWAY + ("purchase", "equal")),
             ("defence", ("windows", "others_refused", "same_rows", "waits", "briefing", "sides", "surrender", "kept")),
             ("resume", ("sides", "bases", "wallets", "research", "refused", "equal")),
-            ("month_two", PP.Rows.ROWS[3][1]),
+            ("month_two", STEPS["month"]),
             ("end", ("no_repair", "no_client_save")))
 
     def __init__(self, name, p, aliens):

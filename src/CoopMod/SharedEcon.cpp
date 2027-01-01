@@ -4374,7 +4374,6 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
 	if (!craft || !gs) return;
-	if (!SeparateEcon::showsHostNotices(game)) return; // the patrol prompt belongs to the craft's X-COM player
 	gs->clientCraftReachedWaypoint(craft);
 }
 
@@ -8149,8 +8148,9 @@ void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
 	}
 	if (craft->getDestination() == target) return;
 	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
-	// still follows and then clears it: a snapshot that gets here first leaves that to it.
-	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	// still follows and then clears it: a snapshot that gets here first leaves that to it. A craft that is not
+	// out any more (the snapshot's status is set before this) turned round on the way: no arrival comes then.
+	if (!target && craft->getStatus() == "STR_OUT" && dynamic_cast<Waypoint*>(craft->getDestination())) return;
 	craft->setDestination(target);
 	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
 }
@@ -9327,8 +9327,6 @@ bool firstMonthHost(Game* game)
 void noteGrantArticle(Game* game, const RuleResearch* research, const std::vector<std::string>& players)
 {
 	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game) || firstMonthHost(game))) return;
-	if (!sharedCampaignHost(game) && game->getSavedGame()->isSeparateCoopCampaign() && game->getSavedGame()->getMonthsPassed() > 0)
-		return; // several X-COM players: arc_research opens the article for the topic's player. Month zero goes with the first world
 	g_grantArticles.push_back({ !research->getLookup() ? research->getName() : research->getLookup()->getName(), players });
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)
