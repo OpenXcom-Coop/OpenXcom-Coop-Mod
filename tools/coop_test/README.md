@@ -131,6 +131,8 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_party_rooms.py` - four games: one room, public or on the local network, brings in every player of the lobby, one of them over the relay, and the one who is missing in a battle.
+- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines are slow, lose packets and drop out (`bad_line.py`): lost while the battle is sent, lost again on the way back, the host's own line down.
+- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players, on the globe and in a landing.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
