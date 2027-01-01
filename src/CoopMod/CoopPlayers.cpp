@@ -25,6 +25,7 @@
 #include "../Engine/Logger.h"
 #include "../Savegame/SavedGame.h"
 #include <SDL.h>
+#include <algorithm>
 #include <array>
 #include <mutex>
 #include <random>
@@ -41,7 +42,8 @@ struct Table
 	int mySeat = -1;
 	std::uint32_t number = 0; // the session's
 	bool host = false;
-	bool started = false;     // host: a player who leaves keeps the place
+	bool started = false;     // host: a player who leaves keeps the place, and nobody new gets in
+	bool campaign = false;    // host: what has started is a campaign
 };
 
 std::mutex g_tableMutex; // the network threads read the table too
@@ -83,12 +85,13 @@ std::vector<std::function<void(const CoopPlayerEvent&)>>& listeners()
 	return list;
 }
 
-void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true)
+void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true, int from = -1)
 {
 	CoopPlayerEvent event;
 	event.kind = kind;
 	event.seat = seat;
 	event.ok = ok;
+	event.from = from;
 	// by number: a listener may register another one
 	for (size_t i = 0; i < listeners().size(); ++i)
 		listeners()[i](event);
@@ -198,6 +201,26 @@ void commit(const Table& next)
 		if (was.repairing && !now.repairing)
 			tell(CoopPlayerEvent::RepairEnded, seat, now.playing());
 	}
+}
+
+/// A player has left the lobby at @a seat, and @a next has the others one place further up. The same on every machine.
+void commitMoved(const Table& next, int seat)
+{
+	Table before;
+	{
+		std::lock_guard<std::mutex> lock(g_tableMutex);
+		before = g_table;
+		g_table = next;
+	}
+	for (int to = seat; to + 1 < COOP_MAX_SEATS; ++to)
+		g_clocks[to] = g_clocks[to + 1];
+	g_clocks[COOP_MAX_SEATS - 1] = CoopClock();
+	Log(LOG_INFO) << "[coop-players] seat " << seat << " has left the lobby, " << CoopPlayers::count() << " players, this machine has seat "
+		<< next.mySeat;
+	tell(CoopPlayerEvent::Left, seat);
+	for (int from = seat + 1; from < COOP_MAX_SEATS; ++from)
+		if (before.rows[from].state != CoopPlayerState::Free)
+			tell(CoopPlayerEvent::Moved, from - 1, true, from);
 }
 
 /// The place that @a name gets in @a table, -1 = none.
@@ -445,7 +468,7 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 		next.rows[i].name = savedNames[i];
 		next.rows[i].state = CoopPlayerState::Gone;
 	}
-	next.started = savedNames.size() > 1;
+	next.started = next.campaign = !savedNames.empty();
 	{
 		// a new table, not a change of the old one: nobody joined and nobody left
 		std::lock_guard<std::mutex> lock(g_tableMutex);
@@ -475,11 +498,42 @@ int placeFor(const std::string& name)
 	return findPlace(tableCopy(), name);
 }
 
-void setStarted(bool started)
+CoopRefusal refusalFor(const std::string& name)
+{
+	if (name.find_first_not_of(" \t") == std::string::npos)
+		return CoopRefusal::NoName;
+	const Table table = tableCopy();
+	for (const CoopPlayer& row : table.rows)
+		if (row.connected() && row.name == name)
+			return CoopRefusal::NameInUse;
+	if (findPlace(table, name) >= 0)
+		return CoopRefusal::None;
+	if (table.started && table.campaign)
+		return CoopRefusal::NotInCampaign;
+	const bool full = std::all_of(table.rows.begin(), table.rows.end(), [](const CoopPlayer& row) { return row.connected(); });
+	return full ? CoopRefusal::Full : CoopRefusal::Started;
+}
+
+std::string refusalText(CoopRefusal why)
+{
+	switch (why)
+	{
+	case CoopRefusal::NoName: return "Your player name is missing.";
+	case CoopRefusal::NameInUse: return "That player name is already in use.";
+	case CoopRefusal::NotInCampaign: return "You are not a player in this campaign.";
+	case CoopRefusal::Started: return "The battle has already started.";
+	case CoopRefusal::Full: return "The game is full.";
+	default: return std::string();
+	}
+}
+
+void setStarted(bool started, bool campaign)
 {
 	std::lock_guard<std::mutex> lock(g_tableMutex);
-	if (g_table.host)
-		g_table.started = started;
+	if (!g_table.host)
+		return;
+	g_table.started = started;
+	g_table.campaign = started && (campaign || g_table.campaign);
 }
 
 void setState(const std::vector<int>& seats, CoopPlayerState state)
@@ -527,9 +581,40 @@ void left(int seat, bool byChoice)
 	}
 	else
 	{
-		next.rows[seat] = CoopPlayer();
+		for (int to = seat; to + 1 < COOP_MAX_SEATS; ++to)
+		{
+			next.rows[to] = next.rows[to + 1];
+			CoopLines::moveSeat(to + 1, to);
+		}
+		next.rows[COOP_MAX_SEATS - 1] = CoopPlayer();
+		Json::Value message;
+		message["state"] = "players";
+		message["players"] = rowsToJson(next);
+		message["left"] = seat;
+		for (int to = 1; to < COOP_MAX_SEATS; ++to)
+		{
+			if (!next.rows[to].connected())
+				continue;
+			message["seat"] = to;
+			CoopNet::sendTo(to, message);
+		}
+		commitMoved(next, seat);
+		return;
 	}
 	commit(next);
+}
+
+void refresh()
+{
+	const Table table = tableCopy();
+	if (!table.host)
+		return;
+	Json::Value message;
+	message["state"] = "players";
+	message["players"] = rowsToJson(table);
+	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
+		if (table.rows[seat].connected() && table.rows[seat].state != CoopPlayerState::Joining)
+			CoopNet::sendTo(seat, message);
 }
 
 void end()
@@ -568,7 +653,13 @@ void adopt(const Json::Value& message)
 	if (next.host || next.mySeat < 0)
 		return;
 	rowsFromJson(message["players"], next);
-	commit(next);
+	if (message.isMember("left"))
+	{
+		next.mySeat = message.get("seat", next.mySeat).asInt();
+		commitMoved(next, message["left"].asInt());
+	}
+	else
+		commit(next);
 }
 
 void writeAnswer(Json::Value& answer, int seat)
