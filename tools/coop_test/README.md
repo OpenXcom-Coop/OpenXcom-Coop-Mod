@@ -109,6 +109,18 @@ round all games are compared, and nobody may have asked for a repair. Modes:
 and `--seed` presses the same things again. Start it by hand, no runner takes
 it. All presses are in `presses.txt` next to the host's log.
 
+## Everybody fights
+
+`everybody_fights.py --battles 10 --rounds 8 --presses 40` plays custom battles of
+four players by random moves, one after the other, each to the page after the battle:
+all together and in teams, at the same time and one player after the other. The units
+start close to each other, and everybody attacks what it sees. All copies are
+compared after each round, and the results on the page. With `--away 30` a player
+leaves in 30 of 100 rounds, or its game is killed, and comes back. A failed battle
+prints every field that differs and the command that plays it again. `--only
+XXAA/traditional` plays one kind. Start it by hand, no runner takes it. Ten battles
+take about 10 minutes.
+
 ## Everybody works
 
 `everybody_works.py --players 4 --mode shared --months 4` runs one campaign in
