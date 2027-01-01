@@ -2240,20 +2240,26 @@ int GeoscapeState::coopFocusForPopup(State* state)
  */
 std::vector<CoopClockRule::Player> GeoscapeState::coopClockPlayers() const
 {
-	const connectionTCP* coop = _game->getCoopMod();
-	CoopClockRule::Player player;
-	player.speed = CoopClockRule::speedIndex(coop->peerTimeSpeedId);
-	player.screen = coop->peerFocusScreen.load();
-	player.away = coop->peerGeoAway;
-	// A client's window push reports its screen on the reliable queue, while its last heartbeat (marked away, hold set)
-	// rides the snapshot slot; the send thread can deliver them in either order. The hold is set in both orders, so it
-	// keeps the clock stopped while the client's window is open. Only a client's heartbeat carries it.
-	player.hold = coop->peerGeoHold.load();
-	// Separate: the client's own dogfight stops the clock until its window is minimised. In Shared, and for a client that
-	// plays the aliens, time keeps running through an open dogfight window.
-	player.dogfightStops = _game->getCoopMod()->isSeparateCampaign() && !CoopSide::peerPlaysAliens(_game->getSavedGame());
-	player.ageMs = SDL_GetTicks() - coop->lastPeerTimePacketMs.load();
-	return std::vector<CoopClockRule::Player>(1, player);
+	std::vector<CoopClockRule::Player> players;
+	const bool separate = _game->getCoopMod()->isSeparateCampaign();
+	for (int seat : CoopPlayers::others())
+	{
+		const CoopClock clock = CoopPlayers::clock(seat);
+		CoopClockRule::Player player;
+		player.speed = CoopClockRule::speedIndex(clock.speed);
+		player.screen = clock.screen;
+		player.away = clock.away;
+		// A client's window push reports its screen on the reliable queue, while its last heartbeat (marked away, hold set)
+		// rides the snapshot slot; the send thread can deliver them in either order. The hold is set in both orders, so it
+		// keeps the clock stopped while the client's window is open. Only a client's heartbeat carries it.
+		player.hold = clock.hold;
+		// Separate: the client's own dogfight stops the clock until its window is minimised. In Shared, and for a client
+		// that plays the aliens, time keeps running through an open dogfight window.
+		player.dogfightStops = separate && CoopPlayers::player(seat).side != FACTION_HOSTILE;
+		player.ageMs = SDL_GetTicks() - clock.heardAt;
+		players.push_back(player);
+	}
+	return players;
 }
 
 /**

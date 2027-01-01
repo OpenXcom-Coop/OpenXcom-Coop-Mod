@@ -50,6 +50,21 @@ GeoscapeState* findGeoscape(Game* game)
 	return nullptr;
 }
 
+/// Makes the host believe that the player in @a seat said this @a ageMs ago.
+void setClock(int seat, const std::string& speed, bool away, bool hold, int screen, unsigned ageMs)
+{
+	Json::Value clock;
+	clock["seat"] = seat;
+	clock["speed"] = speed;
+	clock["away"] = away;
+	clock["hold"] = hold;
+	clock["screen"] = screen;
+	clock["ageMs"] = ageMs;
+	Json::Value message;
+	message["clocks"].append(clock);
+	CoopPlayersKeeper::adoptClocks(message);
+}
+
 /**
  * clock_rule {speed: 0..5, partner: {speed: 0..5, ageMs = 0, away = false, hold = false, screen = -1}, hostOnly = false}
  *
@@ -79,29 +94,19 @@ void clockRule(Game* game, const Json::Value& req, Json::Value& resp)
 	}
 
 	const int speedBefore = geo->getTimeSpeedIndex();
-	const std::string nameBefore = coop->peerTimeSpeedId;
-	const Uint32 heardBefore = coop->lastPeerTimePacketMs.load();
-	const bool awayBefore = coop->peerGeoAway, holdBefore = coop->peerGeoHold.load();
-	const int screenBefore = coop->peerFocusScreen.load();
+	const CoopClock clockBefore = CoopPlayers::clock(1);
 	const bool hostOnlyBefore = connectionTCP::_enable_host_only_time_speed;
 
 	geo->setTimeSpeedIndex(speed);
-	coop->peerTimeSpeedId = speedNames[partnerSpeed];
-	coop->lastPeerTimePacketMs = SDL_GetTicks() - (Uint32)partner.get("ageMs", 0).asUInt();
-	coop->peerGeoAway = partner.get("away", false).asBool();
-	coop->peerGeoHold = partner.get("hold", false).asBool();
-	coop->peerFocusScreen = partner.get("screen", -1).asInt();
+	setClock(1, speedNames[partnerSpeed], partner.get("away", false).asBool(), partner.get("hold", false).asBool(),
+		partner.get("screen", -1).asInt(), partner.get("ageMs", 0).asUInt());
 	connectionTCP::_enable_host_only_time_speed = req.get("hostOnly", false).asBool();
 
 	resp["steps"] = geo->harnessClockSteps();
 	resp["speed"] = geo->getTimeSpeedIndex();
 
 	connectionTCP::_enable_host_only_time_speed = hostOnlyBefore;
-	coop->peerFocusScreen = screenBefore;
-	coop->peerGeoHold = holdBefore;
-	coop->peerGeoAway = awayBefore;
-	coop->lastPeerTimePacketMs = heardBefore;
-	coop->peerTimeSpeedId = nameBefore;
+	setClock(1, clockBefore.speed, clockBefore.away, clockBefore.hold, clockBefore.screen, SDL_GetTicks() - clockBefore.heardAt);
 	geo->setTimeSpeedIndex(speedBefore);
 	resp["ok"] = true;
 }
@@ -163,10 +168,11 @@ void sessionSeats(Game* game, Json::Value& resp)
 			if (seat != mySeat && player.connected() && (seat == 0 || mySeat == 0))
 			{
 				row["transport"] = isRendezvousConnectionActive() ? "relay" : isConnectionUDPActive() ? "udp" : "tcp";
-				row["speed"] = coop->peerTimeSpeedId;
-				row["screen"] = coop->peerFocusScreen.load();
-				row["away"] = coop->peerGeoAway;
-				row["ageMs"] = (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load());
+				const CoopClock clock = CoopPlayers::clock(seat);
+				row["speed"] = clock.speed;
+				row["screen"] = clock.screen;
+				row["away"] = clock.away;
+				row["ageMs"] = (Json::UInt)(SDL_GetTicks() - clock.heardAt);
 			}
 		}
 		resp["seats"].append(row);
