@@ -31,6 +31,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/Soldier.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "connectionTCP.h"
 
@@ -93,6 +94,10 @@ void GiftSoldierMenu::init(int currentOwnerId)
 		}
 
 		std::string name = connectionTCP::seatName(playerId);
+		if (name.empty())
+		{
+			name = CoopPlayers::name(playerId); // a custom battle
+		}
 		if (name.empty())
 		{
 			// Legacy two-player fallback for sessions whose roster names have not

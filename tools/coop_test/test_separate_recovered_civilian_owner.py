@@ -194,6 +194,9 @@ def setup(js):
     if x.seat is None or owner != CLIENT_PLAYER:
         raise RuntimeError(f"fixture: client localSeat {x.seat}, {CB} owner {owner!r} (want {CLIENT_PLAYER!r})")
     before = base_ids(h)
+    top = max(before)
+    while record(h, top + 1):       # soldiers of silent players, whom base_ids does not list
+        top += 1
     geo.slow_clock(h, c)
     x.craft = fixture.fly_to_new_site(h, c, c)["id"]
     sbo._enter_battle(h, c, c)
@@ -216,7 +219,6 @@ def setup(js):
         raise RuntimeError(f"fixture: host debrief {hdeb.get('shown')}/{hdeb.get('displayOnly')}, client debrief "
                            f"{shown}, adopted {adopted}, host stack {camp.stack(h)}, client stack {camp.stack(c)}")
     saved = next((rw.get("qty") for rw in hdeb.get("rows") or [] if rw.get("item") == SAVED_ROW), None)
-    top = max(before)
     x.recovered = [i for i in range(top + 1, top + 1 + SCAN) if record(h, i)]
     if not (saved and len(x.recovered) == saved):
         raise RuntimeError(f"fixture: {SAVED_ROW} {saved}, recovered soldiers on the host {x.recovered} "

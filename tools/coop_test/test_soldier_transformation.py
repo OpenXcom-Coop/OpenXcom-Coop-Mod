@@ -25,6 +25,8 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Transform_Test")
 BOOT_SHARED = ("transformation_shared", (49340, 49341, 47330))     # SHARED; lobby 47330
 BOOT_SEPARATE = ("transformation_separate", (49342, 49343, 47332))     # SEPARATE; lobby 47332

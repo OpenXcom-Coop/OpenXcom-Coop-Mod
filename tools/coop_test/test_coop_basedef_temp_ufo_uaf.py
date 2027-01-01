@@ -54,6 +54,8 @@ import session  # noqa: E402
 import geo  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 PORT = "47934"
 RELEASE_DIR = os.path.dirname(harness.EXE)
 BATTLE_STATES = ("BriefingState", "BattlescapeState")

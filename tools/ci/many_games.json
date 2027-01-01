@@ -21,6 +21,7 @@
     "test_party_battle_campaign",
     "test_party_battle_four",
     "test_party_battle_order",
+    "test_party_battle_page",
     "test_party_battle_repair",
     "test_party_battle_rounds",
     "test_party_battle_squads",
@@ -42,6 +43,7 @@
     "test_separate_orders_of_three",
     "test_separate_research_of_three",
     "test_separate_start_of_four",
+    "test_separate_tanks_of_four",
     "test_separate_third_players_craft",
     "test_separate_to_whom",
     "test_shared_players_battle",
@@ -58,6 +60,7 @@
     "test_three_players_mission"
   ],
   "waiting": {
+    "test_battle_save_many_players": "waits for the places of the saved players in the host's table",
     "test_list_of_all_players": "not green yet",
     "test_party_host_leaves": "not green yet",
     "test_party_leave_battle": "not green yet",
@@ -76,6 +79,7 @@
     "test_teams_campaign_four": "not green yet",
     "test_teams_campaign_three": "not green yet",
     "test_teams_four": "not green yet",
+    "test_teams_return": "waits for the return of one player while the others stay",
     "test_teams_saved_battle": "not green yet",
     "test_teams_three": "not green yet"
   }

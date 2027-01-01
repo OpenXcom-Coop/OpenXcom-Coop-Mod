@@ -30,6 +30,8 @@ import party  # noqa: E402
 import session  # noqa: E402
 import silent  # noqa: E402
 
+GAMES = 4
+
 # a button with one of these texts leaves the game, changes the settings of this computer or loads another game
 LEAVES = ("ABANDON", "DISCONNECT", "SAVE", "LOAD", "QUIT", "OPTIONS", "MAIN MENU", "NEW GAME", "MODS", "GITHUB", "FOLDER",
           "SEND", "REPORT", "ABORT")
@@ -141,14 +143,18 @@ class Run:
             gc.cmd({"cmd": "vote_cast", "id": v["id"], "yes": yes})
             self.write("seat %d votes %s" % (self.p.seat_of(gc), "YES" if yes else "NO"))
 
-    def gather(self, choice, timeout=60):
+    def others_turn(self, top):
+        """The presses may have ended the turn of all players: then the aliens and the civilians play first."""
+        return top == "BattlescapeState" and self.p.host.cmd({"cmd": "battle_state"}).get("side") not in (0, "player")
+
+    def gather(self, choice, timeout=120):
         """Everybody closes what is open, until all are on the globe, all on the battlescape or, after a custom battle, all at
         the main menu, and nothing is under way."""
         ends = ("GeoscapeState", "BattlescapeState") + (("MainMenuState",) if self.args.mode == "battle" else ())
         end, calm = time.monotonic() + timeout, 0
         while time.monotonic() < end:
             tops = [session.top_state(gc) for gc in self.p.all]
-            if len(set(tops)) == 1 and tops[0] in ends:
+            if len(set(tops)) == 1 and tops[0] in ends and not self.others_turn(tops[0]):
                 calm += 1
                 if calm == 3:
                     return tops[0]
@@ -159,6 +165,10 @@ class Run:
                         continue
                     if top == "VoteMenu":
                         self.vote(gc, choice)
+                    elif top == "InventoryState":
+                        # an item on the mouse pointer goes back with a right click, before that OK does nothing
+                        gc.cmd({"cmd": "inject_input", "kind": "click", "x": 2, "y": 2, "button": "right"})
+                        gc.cmd({"cmd": "close_inventory"})
                     elif "BuildNewBaseState" in session.states_stripped(gc) or (    # the pilot would place a first base
                             not self.pilot.step(n, gc) and top not in WAITS):
                         gc.cmd({"cmd": "inject_input", "kind": "key", "key": ESCAPE})
