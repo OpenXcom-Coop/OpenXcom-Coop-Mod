@@ -851,6 +851,7 @@ class Run:
             c.connect()
             self.client = c
             cursors["client"] = 0
+            session.keep_waiting(h)
             c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY, "player": CLIENT_NAME})
 
             def held():

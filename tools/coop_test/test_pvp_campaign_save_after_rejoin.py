@@ -128,6 +128,7 @@ class Run:
         c = GameClient("client", None, make_user_dir("pvpsar_client_rejoin"))
         c.spawn(); c.connect()
         self.client = c
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
 
         def held():

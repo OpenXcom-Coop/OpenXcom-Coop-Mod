@@ -107,6 +107,7 @@ def _soldiers(gc, base_name):
 def join_and_resume(host, client, port, before_resume=None):
     """The client joins the running or hosted campaign; the host resumes it. before_resume is called once, when the
     host's RESUME can be pressed."""
+    session.keep_waiting(host)
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
     todo = [before_resume] if before_resume else []
     pressed = []    # the caption of the host's button at each press

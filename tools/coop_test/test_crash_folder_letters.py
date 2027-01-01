@@ -26,6 +26,7 @@ import test_crash_reporter as tcr  # noqa: E402
 import test_crash_two_errors as tce  # noqa: E402
 from harness import make_user_dir  # noqa: E402
 
+CRASHES_A_GAME = True       # on purpose, so the runner does not count it
 ROWS = (("ACCENT", "caf\u00e9", ["memory"]), ("CYRILLIC", "\u0418\u0433\u0440\u0430", ["handled", "divide"]))
 
 
