@@ -820,7 +820,6 @@ class connectionTCP
 	static bool isBattlescapeStateLive(BattlescapeState* bs);
 	bool ready_coop_battle = false; // notify the other player that the co-op mission is starting
 	std::vector<Soldier*> coopSoldiers;
-	std::string current_base_name = "";
 	int64_t coopFunds = 0; // Stores the current player’s funds
 	void setHost(bool host);
 	static bool playerInsideCoopBase; // is the player really in another player's base?
@@ -1327,18 +1326,11 @@ class connectionTCP
 	// after a save load - stale in-memory state must never outlive the save
 	// that is now the authority.
 	void resetGiftSessionState();
-	// COOP living quarters: a soldier TRANSFERRED to a peer's base is never
-	// erased from this machine's roster (it stays tagged with getCoopBase() =
-	// that base's id), so the peer has no object to count. Report the headcount
-	// per peer base so the base that HOUSES a soldier is the one that pays for
-	// it. Sends only when the tally actually changed; call freely.
-	void sendGuestCensus(bool force = false);
 	// Per-tick census of THIS machine's guest
 	// soldiers seated on a peer craft (getCoopBase()/getCoopCraft() both set),
 	// grouped by destination (baseId/craftId/craftType) and sent as
 	// battle_roster_contrib (BattleWire.h) so the host can materialise them at
-	// the craft-landing entry BEFORE generation. Mirrors sendGuestCensus()'s
-	// shape exactly: computed every tick, sent only when a destination's
+	// the craft-landing entry BEFORE generation. Computed every tick, sent only when a destination's
 	// serialized set changed. No-op on SHARED (one world, no guest concept).
 	void sendGuestRosterContrib();
 };

@@ -182,8 +182,7 @@ inline Json::Value makeLeave(int seat, const char* reasonKey)
 /// @a soldiers is each guest's own YAML save (Soldier::save(), the same
 /// form Soldier::load() consumes) - the geoscape-side data a craft-landing
 /// merge needs BEFORE generation. Sent from
-/// connectionTCP::sendGuestRosterContrib() (the sendGuestCensus() pattern -
-/// computed every tick, sent only when the serialized set for this
+/// connectionTCP::sendGuestRosterContrib() (computed every tick, sent only when the serialized set for this
 /// destination differs from the last sent, plus once on connect). Consumed,
 /// host-inbound only, at the craft-landing entry
 /// (CoopBattleSetup.h::coopMergeGuestContributions(), called from

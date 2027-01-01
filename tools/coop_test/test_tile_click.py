@@ -36,6 +36,8 @@ import test_host_combat as HC  # noqa: E402
 from test_client_shoot import place, set_tu_both  # noqa: E402
 from test_seat_pacing import tab_select  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game says whose soldier it is"
+
 KEY = "48696"
 H, U, C, C2 = 10, 11, 8, 9                 # host seat [10..14] (U = the next host-seat id), client seat [8, 9]
 HOST_SEAT, CLIENT_SEAT = [10, 11, 12, 13, 14], [8, 9]

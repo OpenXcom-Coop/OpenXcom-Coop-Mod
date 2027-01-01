@@ -171,11 +171,11 @@ Worth campaignWorth(Game *game, int seat)
 		worth.bases += unowned.bases;
 		worth.crafts += unowned.crafts;
 	}
-	if (CoopSide::isPvpMode(mode)) // X-COM's one treasury
-		worth.funds = CoopSide::seatPlaysAliens(mode, seat) ? 0 : save->getFunds();
+	if (CoopSide::seatPlaysAliens(mode, seat))
+		worth.funds = 0;
 	else if (const std::vector<int64_t> *funds = save->getSeparateCampaign().getPlayerFunds(player))
 		worth.funds = funds->empty() ? 0 : funds->back();
-	else if (seat == 0)
+	else if (seat == 0 || CoopSide::isPvpMode(mode)) // one X-COM player against the aliens has the campaign's one treasury
 		worth.funds = save->getFunds();
 	return worth;
 }
