@@ -77,6 +77,7 @@ PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected", "shownSeats"))
 ENDS = ("DebriefingState", "SlideshowState", "CutsceneState", "StatisticsState")     # after the last battle
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
+SPEED_AGAIN_S = 1.0         # the game puts the clock back to 5 seconds after many events, without a window
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
@@ -231,10 +232,11 @@ class Autopilot:
         if top in ("", "MainMenuState", "StartState", "ServerList", "NewBattleState", "HostMenu"):
             return None
         if top == "GeoscapeState":
-            if not self._speed_set.get(gc.name):
+            last = self._speed_set.get(gc.name)
+            if last is None or time.monotonic() - last > SPEED_AGAIN_S:
                 gc._cmd({"cmd": "geo_set_speed", "idx": FASTEST})
-                self._speed_set[gc.name] = True
-                what = "speed"
+                self._speed_set[gc.name] = time.monotonic()
+                what = None if last else "speed"
         elif top == "Profile":
             gc._cmd({"cmd": "profile_ok", "top": True})
             what = "join window closed"
