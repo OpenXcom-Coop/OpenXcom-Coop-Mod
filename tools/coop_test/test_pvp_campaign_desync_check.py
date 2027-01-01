@@ -224,6 +224,7 @@ class Layout:
         c = self.client = self.boot("client_rejoin")
         c.spawn()
         c.connect()
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": self.key, "player": "ClientPlayer"})
 
         def held():

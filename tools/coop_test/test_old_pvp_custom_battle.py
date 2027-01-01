@@ -54,6 +54,8 @@ import session  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 from repro_atom_side_begin import drive_side_change  # noqa: E402
 
+SILENT_SKIP = {2: "goes on with a battle that was saved for two players: its second half belongs to a silent player here"}
+
 FIX = os.path.join(HERE, "fixtures")
 KEY, RESAVE, DIR = "49254", "old_pvp_custom_battle_resave.sav", "old_pvp_custom_battle"
 XCOM, ALIENS = (8, 9, 10, 11, 12, 13, 14), (1000000,)          # gm2 / gm3 battle unit ids
