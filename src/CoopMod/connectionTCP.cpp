@@ -30743,6 +30743,12 @@ std::string waitBannerText(BattlescapeState* bs)
 	const int me = coopBattleAuthority().localSeat;
 	const bool host = coopBattleAuthority().hostSim;
 	const int owner = CoopArbiter::busyOwnerSeat();
+	// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+	auto opponent = [me](int seat)
+	{
+		return coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(seat) != coopBattleAuthority().factionOf(me);
+	};
 
 	// the persistent OFF-TURN banner. Evaluated
 	// first: while the baton is someone else's, that is what this seat is
@@ -30752,6 +30758,7 @@ std::string waitBannerText(BattlescapeState* bs)
 	SavedBattleGame* bannerSave = connectionTCP::getStaticBattle();
 	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional
 		&& coopBattleAuthority().activeSeat.load() != me
+		&& !opponent(coopBattleAuthority().activeSeat.load())
 		&& bannerSave
 		&& coopBattleAuthority().factionOf(coopBattleAuthority().activeSeat.load()) == (int)bannerSave->getSide())
 	{
@@ -30774,9 +30781,7 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
-		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
-		if (coopBattleAuthority().seatCount() > 2
-			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+		if (opponent(owner))
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
@@ -41374,7 +41379,6 @@ void connectionTCP::abortVotePump(bool quiescent)
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
 		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
-		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
 		const std::vector<int> voters = coopAbortVoters(save);
 		const bool nobodyElse = voters.empty() || (voters.size() == 1 && voters[0] == g_abortVoteStarter);
 		if (!alone && !nobodyElse)
@@ -46959,6 +46963,7 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 // baseIndex is absent or out of range), _destroyBase and the Sell/Transfer visibility from the payload, then vanilla's
 // own applyVisibility(). Vanilla parity: on a destroyed base the buttons show and do nothing (btnSellClick /
 // btnTransferClick guard !_destroyBase). No DebriefingState edit (friend access).
+// An alien player of a PvP campaign has no part in X-COM's base: no buttons, and without _base no window about it after OK.
 void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 {
 	if (!deb)
@@ -46968,8 +46973,9 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 	SavedGame* sg = _game->getSavedGame();
 	const int idx = d.get("baseIndex", -1).asInt();
 	deb->_destroyBase = d.get("destroyBase", false).asBool();
-	deb->_base = (sg && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
-	deb->_showSellButton = d.get("showSell", false).asBool() && (deb->_base != nullptr || deb->_destroyBase);
+	const bool aliens = sg && sg->pvpOneWorldAlienHere();
+	deb->_base = (sg && !aliens && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
+	deb->_showSellButton = d.get("showSell", false).asBool() && !aliens && (deb->_base != nullptr || deb->_destroyBase);
 	deb->_showTransferButton = deb->_showSellButton;
 	if (deb->_base && d.isMember("sale")) // Separate: who had a unit in the battle sells, the base's owner transfers
 	{

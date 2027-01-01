@@ -47,7 +47,8 @@ namespace CoopLobby
 /// Is this session still before its start, so that READY counts?
 bool beforeStart(Game *game);
 
-/// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it.
+/// What the player in @a seat owns, for the DETAILS line of the lobby. Empty until the host has said it. An alien player
+/// of a campaign reads the balance that its other screens show, and nothing about bases and crafts.
 std::string worthText(int seat);
 
 /// Has the player in @a seat pressed READY?

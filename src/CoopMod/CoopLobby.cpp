@@ -358,6 +358,10 @@ std::string worthText(int seat)
 	if (seat < 0 || seat >= COOP_MAX_SEATS || !g_worth[seat].known)
 		return "";
 	const Worth &worth = g_worth[seat];
+	const SavedGame *save = connectionTCP::getStaticSave();
+	const bool campaign = connectionTCP::session.lobbyMode != 0 || (save && save->isCoopSave());
+	if (campaign && CoopSide::thisMachinePlaysAliens(nullptr)) // what X-COM owns is not for the alien players
+		return "Funds: " + std::to_string(CoopSide::FUNDS_SHOWN_TO_ALIENS);
 	return "Funds: " + std::to_string(worth.funds) + " Bases: " + std::to_string(worth.bases)
 		+ " Crafts: " + std::to_string(worth.crafts);
 }
