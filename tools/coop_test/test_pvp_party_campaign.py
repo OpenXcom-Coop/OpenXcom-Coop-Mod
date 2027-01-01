@@ -1,4 +1,5 @@
-"""Two whole months of a PvP campaign with four players: two X-COM players against two alien players, and three against one.
+"""Two whole months of a PvP campaign with four players: two X-COM players against two alien players. Three
+against one is the same campaign in test_pvp_party_campaign_three_one.py.
 
 One campaign per layout, every step after the other in the same world. The clock runs through both months, no day is left
 out. The game is hosted over TCP, because a player leaves and comes back.
@@ -28,7 +29,7 @@ Month 2
 Exit 0 only when every cell passes, else 1. Rows and cells: Campaign.ROWS. The steps come from the tests
 test_pvp_party_battle.py, _base_defense.py and _resume.py, where each of them is explained.
 
-Run:  py -3 tools/coop_test/test_pvp_party_campaign.py [layout ...]   (default: both)
+Run:  py -3 tools/coop_test/test_pvp_party_campaign.py
 """
 
 import os
@@ -60,16 +61,17 @@ IGNORED = 4                                         # a UFO that is gone and onl
 
 
 class Campaign(PP.Rows):
-    ROWS = (PP.Rows.ROWS[0],
+    STEPS = dict(PP.Rows.ROWS)                      # the cells of the rows that come from there
+    ROWS = (("start", STEPS["start"]),
             ("missions", ("flown", "aliens_see", "xcom_sees", "equal")),
-            PP.Rows.ROWS[1],
+            ("orders", STEPS["orders"]),
             ("landing", ("asked", "sides", "teams", "round", "killed", "returned", "page", "sale", "equal")),
-            PP.Rows.ROWS[3],
-            PP.Rows.ROWS[2],
+            ("month", STEPS["month"]),
+            ("research", STEPS["research"]),
             ("away", AWAY + ("purchase", "equal")),
             ("defence", ("windows", "others_refused", "same_rows", "waits", "briefing", "sides", "surrender", "kept")),
             ("resume", ("sides", "bases", "wallets", "research", "refused", "equal")),
-            ("month_two", PP.Rows.ROWS[3][1]),
+            ("month_two", STEPS["month"]),
             ("end", ("no_repair", "no_client_save")))
 
     def __init__(self, name, p, aliens):
@@ -251,5 +253,9 @@ class Campaign(PP.Rows):
                      *[lambda gc=gc: session.assert_client_zero_disk(gc.user_dir) for gc in p.clients])
 
 
+def play(layout):
+    PP.run_layouts("pvp_campaign", GAMES, LAYOUTS, [layout], rows_of=Campaign, transport="tcp")
+
+
 if __name__ == "__main__":
-    PP.run_layouts("pvp_campaign", GAMES, LAYOUTS, sys.argv[1:], rows_of=Campaign, transport="tcp")
+    play("two_two")

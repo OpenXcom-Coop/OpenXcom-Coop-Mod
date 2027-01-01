@@ -3790,15 +3790,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			int currentOwner = GiftSoldierMenu::resolveOwnerId(found);
 			int localPlayerId = connectionTCP::localSeat();
 			Json::Value targets(Json::arrayValue);
-			for (int playerId = 0; playerId <= 1; ++playerId)
+			for (const auto& target : GiftSoldierMenu::targetsFor(currentOwner))
 			{
-				if (playerId != currentOwner)
-				{
-					Json::Value t;
-					t["id"] = playerId;
-					t["name"] = (playerId == localPlayerId) ? coop->getHostName() : coop->getCurrentClientName();
-					targets.append(t);
-				}
+				Json::Value t;
+				t["id"] = target.first;
+				t["name"] = target.second;
+				targets.append(t);
 			}
 			resp["currentOwner"] = currentOwner;
 			resp["localPlayer"] = localPlayerId;
@@ -4815,7 +4812,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			AlienMission* m = new AlienMission(*missionRule);
 			m->setRace(req.get("race", "STR_SECTOID").asString());
 			m->setRegion(req.get("region", "STR_NORTH_AMERICA").asString(), *mod);
-			m->setId(sg->getId("STR_ALIEN_MISSIONS"));
+			m->setId(sg->getId("ALIEN_MISSIONS"));
 			sg->getAlienMissions().push_back(m);
 
 			Ufo* u = new Ufo(ufoRule, sg->getId("STR_UFO_UNIQUE"));
@@ -4905,7 +4902,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			AlienMission* m = new AlienMission(*missionRule);
 			m->setRace(req.get("race", "STR_SECTOID").asString());
 			m->setRegion(req.get("region", "STR_NORTH_AMERICA").asString(), *mod);
-			m->setId(sg->getId("STR_ALIEN_MISSIONS"));
+			m->setId(sg->getId("ALIEN_MISSIONS"));
 			sg->getAlienMissions().push_back(m);
 
 			Ufo* u = new Ufo(ufoRule, sg->getId("STR_UFO_UNIQUE"));
@@ -9175,6 +9172,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 	if (executeGeoCursors(cmd, req, resp))
 		return true;
 	if (executeGeoCursorMarks(cmd, req, resp))
+		return true;
+	if (executeMissionLinks(cmd, req, resp))
 		return true;
 	if (executeCampaignRoster(cmd, req, resp))
 		return true;
@@ -14261,6 +14260,77 @@ bool TestServer::executeCampaignRoster(const std::string& cmd, const Json::Value
 	return true;
 }
 
+namespace
+{
+
+/// The alien missions of a world, the mission of each UFO, and what is wrong with them.
+Json::Value missionLinks(SavedGame& save)
+{
+	Json::Value links(Json::objectValue), missions(Json::arrayValue), ufos(Json::arrayValue), faults(Json::arrayValue);
+	std::map<int, int> numbers;
+	for (const AlienMission* mission : save.getAlienMissions())
+	{
+		Json::Value m;
+		m["id"] = mission->getId();
+		m["type"] = mission->getRules().getType();
+		missions.append(m);
+		if (++numbers[mission->getId()] == 2)
+			faults.append("several missions have the number " + std::to_string(mission->getId()));
+	}
+	for (const Ufo* ufo : *save.getUfos())
+	{
+		Json::Value u;
+		u["uniqueId"] = ufo->getUniqueId();
+		u["type"] = ufo->getRules()->getType();
+		const AlienMission* mission = ufo->getMission();
+		const auto& all = save.getAlienMissions();
+		if (mission && std::find(all.begin(), all.end(), mission) == all.end()) // it is gone: do not look into it
+			faults.append("the mission of UFO " + std::to_string(ufo->getUniqueId()) + " is not in the list");
+		else if (mission)
+		{
+			u["mission"] = mission->getId();
+			u["missionType"] = mission->getRules().getType();
+		}
+		ufos.append(u);
+	}
+	links["missions"] = missions;
+	links["ufos"] = ufos;
+	links["faults"] = faults;
+	return links;
+}
+
+}
+
+/**
+ * Alien mission report, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
+ *  mission_links  read-only: missions [{id, type}], ufos [{uniqueId, type, mission, missionType}] and faults: two missions
+ *                 with one number, a UFO whose mission is not in the list. With a file name in @a saved: the world is saved
+ *                 there, and "loaded" is the same report of that file, loaded into a world that is thrown away.
+ * Returns true if @a cmd was ours.
+ */
+bool TestServer::executeMissionLinks(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "mission_links")
+		return false;
+	SavedGame* save = _game->getSavedGame();
+	if (!save)
+	{
+		resp["error"] = "mission_links: no world";
+		return true;
+	}
+	resp = missionLinks(*save);
+	const std::string file = req.get("saved", "").asString();
+	if (!file.empty())
+	{
+		save->save(file, _game->getMod());
+		SavedGame loaded;
+		loaded.load(file, _game->getMod(), _game->getLanguage());
+		resp["loaded"] = missionLinks(loaded);
+	}
+	resp["ok"] = true;
+	return true;
+}
+
 /**
  * Geoscape cursor hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  geo_cursors  read-only: the cursor snapshots this machine sent, received and dropped; the last one sent; per partner
@@ -16794,11 +16864,13 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		}
 		if (cmd == "chat_open")
 			chat->setActive(req.get("on", true).asBool());
-		for (const auto& drawn : chat->getDrawnLines())
+		for (size_t i = 0; i < chat->getDrawnLines().size(); ++i)
 		{
 			Json::Value line;
-			line["y"] = drawn.first;
-			line["h"] = drawn.second;
+			line["y"] = chat->getDrawnLines()[i].first;
+			line["h"] = chat->getDrawnLines()[i].second;
+			for (const std::string& row : chat->getDrawnRows()[i])
+				line["rows"].append(row);
 			resp["drawn"].append(line);
 		}
 		resp["lines"] = Json::arrayValue;
@@ -20064,9 +20136,9 @@ std::string TestServer::execute(const std::string& line)
 				// Preserve the gamemode from a loaded save (resume lobbies
 				// need the original PvP/PvE mode).  Only default to PVE
 				// when starting a fresh campaign.
-				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave())
+				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave() && connectionTCP::_coopGamemode != 0)
 				{
-					// keep the gamemode from the loaded save
+					// keep the gamemode from the loaded save. 0 = none yet: a new campaign is PVE, as from the host window
 				}
 				else
 				{
@@ -20838,7 +20910,6 @@ std::string TestServer::execute(const std::string& line)
 					: _game->getSavedGame()->getSeparatePlayerFunds(target->getOwnerPlayerName());
 				resp["coopQuarters"] = target->coop_quarters;
 				resp["coopSoldiers"] = target->coop_soldiers;
-				resp["coopGuests"] = target->coop_guests;
 				// our own soldiers stationed at a PEER base (getCoopBase() != -1)
 				{
 					int away = 0;

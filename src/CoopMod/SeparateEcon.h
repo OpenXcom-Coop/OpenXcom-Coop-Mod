@@ -255,8 +255,13 @@ std::string baseWalletOwner(Game* game, const Base* base);
 /// a production makes there, as a hire belongs to its purchaser. -1 elsewhere.
 int baseOwnerSeat(Game* game, const Base* base);
 /// The players of a Separate campaign who own no base, in the order of their seats: at the start the host waits for
-/// them. A player who plays the aliens has none and is not listed.
+/// them. A base that its owner still places does not count. A player who plays the aliens has none and is not listed.
 std::vector<std::string> playersWithoutBase(const SavedGame* save);
+/// Host, a new campaign: this machine's own first base is not placed yet. Its world cannot be written before it is.
+bool hostPlacesFirstBase(const SavedGame* save);
+/// Host, the player at a seat asks for the world: true while there is none to send, because the host still places its first
+/// base. That player hears who has no base yet, so its game keeps asking.
+bool worldWaitsForHostBase(Game* game, int seat);
 /// Host, every frame: while the first bases of three or four players are placed, tells the clients who has none yet. A
 /// client that waits does not have the others' bases in its world before BEGIN.
 void sendFirstBases(Game* game);

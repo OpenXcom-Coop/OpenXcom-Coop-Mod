@@ -190,6 +190,14 @@ def world_equal(host, client):
     return not world_diff(host, client)
 
 
+def assert_missions(host, label):
+    """Every UFO of the host's world has a mission that is in the list, and no two missions have one number. Otherwise the
+    game crashes half an hour later, or the next load gives a UFO a strange mission."""
+    faults = host.ok({"cmd": "mission_links"})["faults"]
+    if faults:
+        raise AssertionError(f"{label}: the host's alien missions are broken: {faults}")
+
+
 def assert_world_equal(host, client, tag="", timeout=45, interval=1.0):
     """THE SHARED invariant: host and replica hold one identical shared world.
 
@@ -203,6 +211,7 @@ def assert_world_equal(host, client, tag="", timeout=45, interval=1.0):
     while time.time() < deadline:
         diff = world_diff(host, client)
         if not diff:
+            assert_missions(host, label)
             print(f"PASS {label}: host and client hold ONE identical shared world")
             return True
         time.sleep(interval)

@@ -167,15 +167,16 @@ SavedGame::~SavedGame()
 	{
 		delete region;
 	}
+	// coop: before the bases, because a UFO that attacks a base holds it as its destination
+	for (auto* ufo : _ufos)
+	{
+		delete ufo;
+	}
 	for (auto* xbase : _bases)
 	{
 		delete xbase;
 	}
 	delete _previewBase;
-	for (auto* ufo : _ufos)
-	{
-		delete ufo;
-	}
 	for (auto* wp : _waypoints)
 	{
 		delete wp;
@@ -3211,6 +3212,15 @@ void SavedGame::addFinishedResearch(const RuleResearch * research, const Mod * m
 void SavedGame::addResearchDiaryEntry(ResearchDiaryEntry* entry)
 {
 	_researchDiary.push_back(entry);
+}
+
+void SavedGame::cutResearchDiary(size_t size)
+{
+	while (_researchDiary.size() > size)
+	{
+		delete _researchDiary.back();
+		_researchDiary.pop_back();
+	}
 }
 
 /**

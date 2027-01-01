@@ -6,6 +6,8 @@ Not a test of the ordinary run: started by hand, because it runs long and looks 
            campaign a mixed crew lands now and then, and the battle is played the same way
   battle   each player selects soldiers, walks, shoots, opens the inventory, clicks every button of the screen, presses
            END TURN. A round is a turn
+  pvp      a campaign as on the globe, in which some players play the aliens. The seed says who
+  sides    a battle in which some players play the aliens. The seed says who
   round    everybody closes the windows, then all worlds or all battles are equal, and nobody asked for a repair
 
 A press is a real mouse click or key. What a press does comes from the seed alone: its random numbers are drawn before the
@@ -14,7 +16,7 @@ gives the same presses again. The time between two games is not the same in ever
 moment may need several runs. The last presses of every player are printed when a round fails, all of them are in the file
 presses.txt next to the host's log.
 
-Run:  python tools/coop_test/everybody_plays.py [--players 4] [--mode shared|separate|battle] [--rounds 20] [--presses 25]
+Run:  python tools/coop_test/everybody_plays.py [--players 4] [--mode shared|separate|battle|pvp|sides] [--rounds 20] [--presses 25]
                                                 [--seed N] [--minutes M]
 Exit 0 = every round passed, 1 = a difference, a crash or a game that stands still.
 """
@@ -27,6 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geo  # noqa: E402
 import party  # noqa: E402
+import pvp_party  # noqa: E402
 import session  # noqa: E402
 import silent  # noqa: E402
 
@@ -44,14 +47,15 @@ ESCAPE, ENTER, SPACE, TAB, BACKSPACE = 27, 13, 32, 9, 8
 GLOBE_KEYS = (ESCAPE, ENTER, ord("b"), ord("i"), ord("1"), ord("2"), ord("3"), ord("u"), ord("g"))
 BATTLE_KEYS = (ESCAPE, ENTER, TAB, BACKSPACE, ord("k"), ord("i"), ord("e"), ord("c"), ord("z"), ord("x"), ord("r"), ord("m"))
 SCREENS = ("purchase", "sell", "research", "new_research", "manufacture", "stores", "soldiers", "crafts")
+BATTLES = ("battle", "sides")   # these modes are one custom battle
 WINDOW_SCALE = 2                # a test game's window is 640x400, its screens are drawn for 320x200
 
 
 class Player:
     """One player who presses at random."""
 
-    def __init__(self, seat, gc, seed, write):
-        self.seat, self.gc, self.seed, self.write = seat, gc, seed, write
+    def __init__(self, seat, gc, seed, write, faction=0):
+        self.seat, self.gc, self.seed, self.write, self.faction = seat, gc, seed, write, faction
         self.done, self.left = [], 0
 
     def note(self, what):
@@ -112,7 +116,8 @@ class Player:
     def battle_tile(self, a, b, c, d):
         """Select an own soldier, or click on the map near the selected one: it walks, turns or shoots."""
         state = self.gc.cmd({"cmd": "battle_state"})
-        own = [u for u in state.get("units") or [] if u.get("coop") == self.seat and u.get("faction") == 0 and not u.get("isOut")]
+        own = [u for u in state.get("units") or [] if u.get("coop") == self.seat and u.get("faction") == self.faction
+               and not u.get("isOut")]
         if not own:
             return self.key(TAB, "BattlescapeState")
         u = next((u for u in own if u["id"] == state.get("selectedUnit")), own[int(a * len(own))])
@@ -127,9 +132,9 @@ class Player:
 
 
 class Run:
-    def __init__(self, p, args, write):
-        self.p, self.args, self.write = p, args, write
-        self.players = [Player(p.seat_of(gc), gc, args.seed, write) for gc in p.all]
+    def __init__(self, p, args, write, aliens=()):
+        self.p, self.args, self.write, self.aliens = p, args, write, aliens
+        self.players = [Player(p.seat_of(gc), gc, args.seed, write, int(p.seat_of(gc) in aliens)) for gc in p.all]
         self.pilot = silent.Autopilot()
         self.bases = 0
 
@@ -148,8 +153,10 @@ class Run:
             self.write("seat %d votes %s" % (self.p.seat_of(gc), "YES" if yes else "NO"))
 
     def others_turn(self, top):
-        """The presses may have ended the turn of all players: then the aliens and the civilians play first."""
-        return top == "BattlescapeState" and self.p.host.cmd({"cmd": "battle_state"}).get("side") not in (0, "player")
+        """The presses may have ended the turn of all players: then the aliens and the civilians play first. Aliens that
+        belong to players wait for those."""
+        ours = (0, "player") + ((1, "hostile") if self.aliens else ())
+        return top == "BattlescapeState" and self.p.host.cmd({"cmd": "battle_state"}).get("side") not in ours
 
     def finish_base(self, gc):
         """A new base that got as far as its name has no way back: it gets its name and its lift."""
@@ -160,7 +167,7 @@ class Run:
     def gather(self, choice, timeout=120):
         """Everybody closes what is open, until all are on the globe, all on the battlescape or, after a custom battle, all at
         the main menu, and nothing is under way."""
-        ends = ("GeoscapeState", "BattlescapeState") + (("MainMenuState",) if self.args.mode == "battle" else ())
+        ends = ("GeoscapeState", "BattlescapeState") + (("MainMenuState",) if self.args.mode in BATTLES else ())
         end, calm = time.monotonic() + timeout, 0
         while time.monotonic() < end:
             tops = [session.top_state(gc) for gc in self.p.all]
@@ -266,7 +273,7 @@ class Run:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--players", type=int, default=4)
-    parser.add_argument("--mode", choices=("shared", "separate", "battle"), default="shared")
+    parser.add_argument("--mode", choices=("shared", "separate", "battle", "pvp", "sides"), default="shared")
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--presses", type=int, default=25, help="of each player in a round")
     parser.add_argument("--minutes", type=float, default=0, help="stop after the round in which this time is over")
@@ -284,11 +291,19 @@ def main():
                 out.write(line + "\n")
                 out.flush()
             p.host.cmd({"cmd": "set_seed", "seed": args.seed})
-            if args.mode == "battle":
-                p.start_battle(seed=args.seed)
+            aliens = ()
+            if args.mode in ("pvp", "sides"):
+                choice = random.Random(args.seed)
+                aliens = tuple(sorted(choice.sample(range(args.players), choice.randrange(1, args.players))))
+                print("the aliens belong to seat %s" % " and ".join(map(str, aliens)), flush=True)
+            if args.mode in BATTLES:
+                p.start_battle(seed=args.seed, teams={n: "Alien" for n in aliens},
+                               mission="STR_TERROR_MISSION" if aliens else None)     # enough aliens for everybody
+            elif args.mode == "pvp":
+                pvp_party.start(p, aliens)
             else:
                 p.start_campaign(args.mode)
-            run = Run(p, args, write)
+            run = Run(p, args, write, aliens)
             for number in range(1, args.rounds + 1):
                 write("--- round %d" % number)
                 try:
@@ -298,7 +313,7 @@ def main():
                     raise
                 print("round %d of %d: equal, %s, %.0f s" % (number, args.rounds, session.top_state(p.host),
                                                               time.monotonic() - started), flush=True)
-                if args.mode == "battle" and not run.in_battle():
+                if args.mode in BATTLES and not run.in_battle():
                     print("the battle is over", flush=True)
                     break
                 if args.minutes and time.monotonic() - started > args.minutes * 60:

@@ -7733,12 +7733,13 @@ bool sharedCampaignHost(Game* game)
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
 }
 
-// The host of a campaign with one research list: SHARED, or PvP on one world. It sends research_grant.
+// The host of a campaign with one research list: SHARED, or PvP on one world with one X-COM player. It sends research_grant.
+// Several X-COM players play by the Separate rules: their topics and events go out as in a Separate campaign.
 bool oneResearchListHost(Game* game)
 {
 	return sharedCampaignHost(game)
 		|| (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign() && game->getCoopMod()->getServerOwner()
-			&& CoopSide::pvpOneWorld(game->getSavedGame()));
+			&& game->getSavedGame() && CoopSide::pvpOneWorld(game->getSavedGame()) && !game->getSavedGame()->isSeparateCoopCampaign());
 }
 
 }
@@ -8147,8 +8148,9 @@ void applyCraftDest(Game* game, Craft* craft, const Json::Value& dest)
 	}
 	if (craft->getDestination() == target) return;
 	// The arrival at a waypoint comes as patrol_prompt, which pops the alert from the waypoint the craft
-	// still follows and then clears it: a snapshot that gets here first leaves that to it.
-	if (!target && dynamic_cast<Waypoint*>(craft->getDestination())) return;
+	// still follows and then clears it: a snapshot that gets here first leaves that to it. A craft that is not
+	// out any more (the snapshot's status is set before this) turned round on the way: no arrival comes then.
+	if (!target && craft->getStatus() == "STR_OUT" && dynamic_cast<Waypoint*>(craft->getDestination())) return;
 	craft->setDestination(target);
 	sweepOrphanWaypoints(save); // a waypoint the craft left dies here too, as on the host
 }
@@ -9180,6 +9182,32 @@ Json::Value eventMark(Game* game)
 	m["diary"] = (int)save->getResearchDiary().size();
 	m["score"] = save->getResearchScores().empty() ? 0 : save->getResearchScores().back();
 	return m;
+}
+
+Json::Value lastDiaryEntries(Game* game, int count)
+{
+	Json::Value entries(Json::arrayValue);
+	if (!game || !game->getSavedGame()) return entries;
+	const auto& diary = game->getSavedGame()->getResearchDiary();
+	for (size_t i = diary.size() - std::min(diary.size(), (size_t)std::max(0, count)); i < diary.size(); ++i)
+	{
+		const ResearchDiaryEntry* e = diary[i];
+		entries.append(geoYaml([&](YAML::YamlNodeWriter w) { e->save(w); }));
+	}
+	return entries;
+}
+
+void adoptDiaryEntries(Game* game, size_t kept, const Json::Value& entries)
+{
+	if (!entries.isArray() || !game || !game->getSavedGame() || !game->getMod()) return;
+	game->getSavedGame()->cutResearchDiary(kept);
+	for (const auto& y : entries)
+	{
+		YAML::YamlRootNodeReader reader(YAML::YamlString{ y.asString() }, "event diary");
+		auto* entry = new ResearchDiaryEntry(nullptr);
+		entry->load(reader["n"], game->getMod());
+		game->getSavedGame()->addResearchDiaryEntry(entry);
+	}
 }
 
 void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, State* eventState)
