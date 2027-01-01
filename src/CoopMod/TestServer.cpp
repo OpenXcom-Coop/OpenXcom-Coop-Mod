@@ -2850,6 +2850,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["lastOrder"] = SharedEcon::lastOrderNumber(); // this machine's own count of orders
 		resp["applyQueued"] = SharedEcon::applyQueueDepth(); // the replica's queued shared_apply count
 		resp["applyHold"] = SharedEcon::applyHoldOn(); // the replica's apply hold
+		resp["heldArticles"] = SharedEcon::heldArticleCount(); // the host's Ufopaedia pages that wait for the other players
 		resp["ok"] = true;
 	}
 	else if (cmd == "shared_reset_stats")
