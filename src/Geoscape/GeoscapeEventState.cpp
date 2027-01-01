@@ -531,6 +531,7 @@ void GeoscapeEventState::eventLogic()
 	_display.rewards = SharedEcon::describeEventRewards(_game, hq, rewardsBefore);
 
 	// 4. give bonus research
+	const size_t coopDiaryBefore = save->getResearchDiary().size(); // coop
 	std::vector<const RuleResearch*> possibilities;
 
 	for (auto* rRule : rule.getResearchList())
@@ -641,6 +642,8 @@ void GeoscapeEventState::eventLogic()
 		SharedEcon::hostResearchSideEffects(_game, topicsToCheck, hq);
 	else
 		save->handlePrimaryResearchSideEffects(topicsToCheck, mod, hq);
+	_display.researchPlayer = hq->getOwnerPlayerName();
+	_display.diary = (int)(save->getResearchDiary().size() - coopDiaryBefore); // coop: the host sends these entries along
 	if (!_coopShared) // coop: the research sync above gives the other player these topics, so its world spawns the same events
 		coopMarkResearchEvents(_game, coopEventsBefore);
 

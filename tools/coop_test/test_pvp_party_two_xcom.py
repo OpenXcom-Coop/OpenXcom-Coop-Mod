@@ -16,6 +16,7 @@ Rows and cells (pvp_party.Rows). n is the number of X-COM players:
             crews          each first Skyranger carries at most its owner's share of the 14 places
   orders    own_wallet     every X-COM player buys 3 rifles, the last one first: each order costs only its own wallet
             alien_refused  a purchase of an alien player for every base is refused and costs nobody anything
+  lobby     own_money      every X-COM player reads in the lobby's lines what each X-COM player really has
   research  own_list       the last X-COM player's project ends: only that player's list has the topic, on every machine
             windows        only that player sees the research window
   month     bonus_paid     control: every X-COM player's report shows the same performance bonus above 0

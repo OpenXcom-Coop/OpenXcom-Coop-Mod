@@ -97,6 +97,8 @@ from test_pvp_host_aliens_landing import (safe, stack, top, q, in_battle, crash_
 from test_pvp_host_aliens_after_battle import (wait, settled, live_aliens, err_text, close_host_boxes,  # noqa: E402
                                                client_settle, drain_host)
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 KEY, KEY_IRON, KEY_MOD = "53343", "53352", "53354"
 BASE, CP, SKYR = "XcomBase", "ClientPlayer", "STR_SKYRANGER"
 POINT = (0.35, 0.10)
