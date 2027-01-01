@@ -24,13 +24,15 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
 TAG, PORTS = "shared_answer_for_player", (49783, 49784, 47782)
 ITEM = "STR_RIFLE"
 SELL_OK = "Sell/Sack"
-CLIENT, OTHER = 1, 2
+CLIENT = harness.CLIENT_SEAT     # in the messages that the test writes itself
+OTHER = 1 if CLIENT == 2 else 2
 ANSWER_S, SCREEN_S = 10, 10   # a round trip or a screen change on this small world takes well under a second
 STAY_S = 2.0                  # the client's screens look for their answer every frame
 ORDER = ["own_no", "other_no", "other_yes", "no_address"]
@@ -89,7 +91,7 @@ class Rows:
             msg["for"] = seat
         if reason is not None:
             msg["reason"] = reason
-        self.host.ok({"cmd": "send_peer_message", "message": msg})
+        self.host.ok({"cmd": "send_peer_message", "seat": 1, "message": msg})
 
     def own_no(self):
         n0 = fails(self.client)[0]

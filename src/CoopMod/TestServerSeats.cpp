@@ -243,7 +243,7 @@ void chat(Game* game, const std::string& cmd, const Json::Value& req, Json::Valu
 			menu->setActive(open);
 		}
 		resp["toSide"] = menu->writesToSide();
-		menu->say(req.get("text", "").asString());
+		menu->say(req.get("text", "").asString(), menu->writesToSide());
 	}
 	else
 	{

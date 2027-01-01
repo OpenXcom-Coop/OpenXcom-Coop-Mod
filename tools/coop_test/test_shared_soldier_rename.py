@@ -37,6 +37,7 @@ def _name_of(gc, sid):
 
 def main():
     js = shared_fixture.bring_up("jsrename", (48780, 48781, 48080))
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         rh = _roster(host)

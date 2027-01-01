@@ -76,6 +76,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 from harness import GameClient, make_user_dir, shutdown_clients
 import session
 import geo
@@ -279,6 +280,21 @@ class SharedSession:
     def __exit__(self, *exc):
         self.shutdown()
         return False
+
+
+# The seats of everybody in the session: 0 and 1, and more in a run with silent players.
+SEATS = tuple(range(2 + (len(harness.SILENT.pilot.names) if harness.SILENT else 0)))
+
+
+def soldiers_of_two(host, client):
+    """All soldiers belong to the host (even numbers) and the client (odd ones), as in a game of two. For a test that needs
+    several soldiers of each of its two players. It changes nothing when nobody else is in the session."""
+    rows = [s for b in host.ok({"cmd": "get_soldiers"})["bases"] for s in b["soldiers"]]
+    if len(SEATS) == 2 or all(s["owner"] == s["id"] % 2 for s in rows):
+        return
+    for s in rows:
+        for gc in (host, client):       # the silent players get a command that both have
+            gc.ok({"cmd": "set_soldier_owner", "soldier_id": s["id"], "owner": s["id"] % 2})
 
 
 def bring_up(tag, ports, wait_ready=True,
