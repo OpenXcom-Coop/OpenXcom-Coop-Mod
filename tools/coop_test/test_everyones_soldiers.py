@@ -30,6 +30,7 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 import test_order_checks as orders  # noqa: E402
 
+SILENT_SKIP = "ALTERNATE is there for two players only, test_crew_many_players.py has the rows for more"
 BASE, SKY = "HostBase", "STR_SKYRANGER"
 MODES = {"shared": ("shared", (48806, 48807, 48101)), "separate": ("coop", (48808, 48809, 48102))}
 ALTERNATE, SEQUENCE, MINE = "ALTERNATE", "SEQUENCE", "MY SOLDIERS ONLY"

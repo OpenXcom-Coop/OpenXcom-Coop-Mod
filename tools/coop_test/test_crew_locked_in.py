@@ -38,6 +38,7 @@ import test_order_checks as orders  # noqa: E402
 from screen_clicks import click, texts  # noqa: E402
 from test_everyones_soldiers import ALTERNATE, BASE, BASE_LIST, CRAFT_LIST, SEQUENCE, SKY, crew_first  # noqa: E402
 
+SILENT_SKIP = "ALTERNATE is there for two players only, test_crew_many_players.py has the rows for more"
 PORTS = {"shared": (48810, 48811, 48103), "separate": (48812, 48813, 48104), "parallel": (48814, 48815, 48105)}
 WINDOW, LANDING = "CrewLockState", "ConfirmLandingState"
 SENTENCE, TEXT = " cannot leave the craft in the first turn.", "LOCKED IN: "

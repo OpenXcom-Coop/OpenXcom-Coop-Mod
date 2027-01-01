@@ -45,7 +45,7 @@ def run(row):
                 gc.ok({"cmd": "give_items", "base": base, "item": item, "count": count})
         craft = next(c for c in w.base(w.host, base)["crafts"] if c["type"] == SKY)
         for s in w.soldiers(w.host, base):  # room for the tank
-            if s["craftId"] >= 0:
+            if s["craftId"] >= 0 and s["owner"] < len(w.both):
                 w.order(w.both[s["owner"]], "craft_assign", base, {"craftId": craft["id"], "craftType": SKY,
                                                                   "soldierId": s["id"], "onOff": False})
         ok, why = w.order(w.both[seat], "craft_equip", base, {"craftId": craft["id"], "craftType": SKY, "item": TANK,
@@ -54,8 +54,8 @@ def run(row):
                   for gc in w.both]
         assert ok and aboard == [1, 1], ("premise: one tank aboard", why, aboard)
         if mode == "coop":
-            places = {(b["lon"], b["lat"]) for b in w.bases(w.host)}
-            assert len(places) == 2, ("premise: the bases are apart", places)
+            places = [(b["lon"], b["lat"]) for b in w.bases(w.host)]
+            assert len(places) >= 2 and len(set(places)) == len(places), ("premise: the bases are apart", places)
         owners = {s["id"]: s["owner"] for s in w.soldiers(w.host, base)}
         w.host.ok({"cmd": "spawn_base_assault", "base": base, "type": "STR_BATTLESHIP"})
         for gc in w.both:
