@@ -40,10 +40,12 @@ WINDOW_COMMANDS = ("profile_ok", "dismiss_popup", "click_widget", "inject_input"
 JOIN_S = 90
 # A command that the test gives to both its machines, word for word, goes to the silent ones too, except what only reads and
 # what presses a button: the silent players close their own windows.
-NOT_MIRRORED = re.compile(r"^(get_|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|coop_dialog|server_list|"
-                          r"inject_input|dismiss_popup|profile_ok|disconnect_to_menu|quit|screenshot|place_first_base|battle_inventory|"
-                          r"battle_end_turn|hold_|stall_|report_)|(_state|_view|_stats|_probe|_info|_dump|_record|_report|_check|"
-                          r"_checksum|_hash|_values|_layouts|_items|_events|_transfers|_markers|_ok|_pos)$|^(coop_sides|get)$")
+NOT_MIRRORED = re.compile(
+    r"^(get_|get$|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|server_list|"
+    r"inject_input|dismiss_popup|profile_ok|press_|disconnect_to_menu|quit|place_first_base|battle_inventory|battle_ui|battle_items$|"
+    r"battle_end_turn|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
+    r"incoming_transfers|option_values|save_markers|month_report|base_report|research_check|craft_loadout)"
+    r"|(_state|_view|_stats|_probe|_info|_dump|_checksum|_ok|_pos)$")
 MIRROR_S = 20
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
