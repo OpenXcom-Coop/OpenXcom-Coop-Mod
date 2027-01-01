@@ -19,8 +19,10 @@ With "two" the order in which the host hears them is open: the test takes over w
 show the same.
 
 usage: test_lobby_random_actions.py [tcp] [udp] [room] [--actions N] [--seed N] [-v]
-Without a name all three run: TCP, direct UDP, and a public room with room_service_stub.py. The numbers in the last line
-start the same run again. Exit 0 only when no check failed, else 1."""
+Without a name a short run over TCP and in a public room (room_service_stub.py). The one over UDP is a file of its own,
+test_lobby_random_actions_udp.py, because a run there takes longest: a player whose game is gone is noticed after 15 s.
+A long run by hand: test_lobby_random_actions.py tcp udp room --actions 200 --seed 5
+The numbers in the last line start the same run again. Exit 0 only when no check failed, else 1."""
 
 import argparse
 import collections
@@ -592,14 +594,14 @@ def run(transport, actions, seed, verbose):
     return not r.finds
 
 
-def main():
+def main(transports=("tcp", "room"), actions=70):
     args = argparse.ArgumentParser()
     args.add_argument("transport", nargs="*", choices=("tcp", "udp", "room", []))
-    args.add_argument("--actions", type=int, default=70)
+    args.add_argument("--actions", type=int, default=actions)
     args.add_argument("--seed", type=int, default=1)
     args.add_argument("-v", action="store_true")
     a = args.parse_args()
-    good = [run(t, a.actions, a.seed, a.v) for t in a.transport or ("tcp", "udp", "room")]
+    good = [run(t, a.actions, a.seed, a.v) for t in a.transport or transports]
     print("RESULT: %s" % ("PASS" if all(good) else "FAIL"), flush=True)
     return 0 if all(good) else 1
 

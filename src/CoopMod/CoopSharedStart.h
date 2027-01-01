@@ -86,8 +86,9 @@ void streamEarlyWorld(Game *game);
 
 /// HOST, a second player asks for the world (`request_load_progress`, it joined again or the campaign was resumed):
 /// when this host still places, names or builds the first base of a Shared campaign (its first month has not begun),
-/// streams the world as it is now to that player, who watches the placement from the step the host is on. False:
-/// the caller streams the world as before. The streamer must be idle.
+/// streams the world as it is now to that player, who watches the placement from the step the host is on. While the host
+/// of a Separate campaign places its first base nothing is sent, and that player asks again. False: the caller streams
+/// the world as before. The streamer must be idle.
 bool streamWorldWhilePlacing(Game *game, int seat);
 
 /// HOST, LobbyMenu::resumeCampaign: true when the resumed world is a Shared campaign saved before its first base was

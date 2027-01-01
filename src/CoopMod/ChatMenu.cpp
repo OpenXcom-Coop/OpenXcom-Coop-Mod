@@ -170,8 +170,21 @@ std::string ChatMenu::senderText(const ChatMessage& msg) const
 	return _game->getLanguage()->getString("STR_COOP_CHAT_SIDE_LINE").arg(msg.player);
 }
 
+/// Whether the word that begins at @a word has room from @a x on.
+bool ChatMenu::wordFits(const UString& text, size_t word, int x, int right) const
+{
+	for (size_t i = word; i < text.size() && text[i] != ' '; ++i)
+	{
+		if (x + _font->getWidth() > right)
+			return false;
+		x += _font->getChar(text[i]).getCrop()->w;
+	}
+	return true;
+}
+
 /**
- * Draws a text from the pen on and leaves the pen behind it. At the right edge it goes on in the next row.
+ * Draws a text from the pen on and leaves the pen behind it. At the right edge it goes on in the next row, with a whole word
+ * unless the word is longer than a row.
  * @param screen Where to draw, nullptr = only move the pen.
  * @param text The text.
  * @param pen Where the next letter goes.
@@ -190,15 +203,23 @@ void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, Pen& pen, 
 		if (uc == ' ')
 		{
 			pen.x += _font->getWidth() / 2; // smaller space for actual space
+			if (pen.rows)
+				pen.rows->back() += ' ';
 			continue;
 		}
 
 		// Wrap if exceeds max width
-		if (pen.x + _font->getWidth() > left + maxWidth)
+		const bool newWord = i > 0 && utext[i - 1] == ' ';
+		if (pen.x + _font->getWidth() > left + maxWidth
+			|| (newWord && !wordFits(utext, i, pen.x, left + maxWidth) && wordFits(utext, i, left, left + maxWidth)))
 		{
 			pen.y += rowHeight();
 			pen.x = left;
+			if (pen.rows)
+				pen.rows->push_back(std::string());
 		}
+		if (pen.rows)
+			pen.rows->back() += Unicode::convUtf32ToUtf8(UString(1, uc));
 
 		SurfaceCrop glyph = _font->getChar(uc);
 
@@ -244,7 +265,7 @@ int ChatMenu::rowHeight() const
  * Draws one line of the chat, the name in the colour of its player.
  * @return The top of the row below it.
  */
-int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth)
+int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth, std::vector<std::string>* rows)
 {
 	SDL_Color colors[CoopPlayerColours::SHADES];
 	Uint8 clear[CoopPlayerColours::SHADES], outlined[CoopPlayerColours::SHADES];
@@ -257,7 +278,9 @@ int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTim
 		for (int i = 0; i < CoopPlayerColours::SHADES; ++i)
 			colors[i] = *globe->getColors(i == 0 ? clear[0] : outlined[i]);
 	}
-	Pen pen = { x, y };
+	Pen pen = { x, y, rows };
+	if (rows)
+		rows->push_back(std::string());
 	if (withTime)
 		drawText(screen, "[" + msg.time + "] ", pen, x, maxWidth);
 	drawText(screen, senderText(msg), pen, x, maxWidth, colored ? colors : nullptr);
@@ -267,7 +290,7 @@ int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTim
 
 void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)
 {
-	Pen pen = { x, y };
+	Pen pen = { x, y, nullptr };
 	drawText(screen, text, pen, x, maxWidth);
 }
 
@@ -341,11 +364,13 @@ void ChatMenu::draw(SDL_Surface* screen)
 			break;
 	}
 	_drawn.clear();
+	_drawnRows.clear();
 	int y = chatBox.y + 5;
 	for (size_t i = first; i < messages.size(); ++i)
 	{
 		const int top = y;
-		y = drawLine(screen, messages[i], true, chatBox.x + 5, y, chatBox.w - 10);
+		_drawnRows.push_back(std::vector<std::string>());
+		y = drawLine(screen, messages[i], true, chatBox.x + 5, y, chatBox.w - 10, &_drawnRows.back());
 		_drawn.push_back(std::make_pair(top, y - top));
 	}
 

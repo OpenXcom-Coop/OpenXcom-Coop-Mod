@@ -104,7 +104,8 @@ of four: player 3 in the first way, player 2 in the second.
 `everybody_plays.py --players 4 --mode shared` lets every player press things at
 random at the same time: on the globe, in the bases and in battle. After each
 round all games are compared, and nobody may have asked for a repair. Modes:
-`shared`, `separate` and `battle` (a custom battle). `--rounds`, `--presses`
+`shared`, `separate`, `battle` (a custom battle), and with some players as the
+aliens `pvp` (a campaign) and `sides` (a custom battle). `--rounds`, `--presses`
 (per player and round) and `--minutes` say how long it runs. It prints its seed,
 and `--seed` presses the same things again. Start it by hand, no runner takes
 it. All presses are in `presses.txt` next to the host's log.
@@ -132,6 +133,19 @@ player and round), `--minutes` and `--seed` as above. Four months take about 10
 minutes. Start it by hand, no runner takes it. All orders and their answers are in
 `orders.txt` next to the host's log.
 
+## An evening
+
+`everybody_evening.py --mode shared --minutes 25` plays one campaign with four
+players from the lobby to the final mission, all at random: join, leave and change
+sides before START, orders of everybody at the same time, attacks on bases, and
+battles of random moves, each to its end. At moments nobody chose a player leaves
+by the menu or is killed and comes back, and once at least the host presses SAVE &
+QUIT and everybody goes on from the save. After each part all games are equal,
+nobody asked for a repair, no window stays and the clock runs. Modes: `shared`,
+`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--months`,
+`--seed` as above. Start it by hand, no runner takes it. What every player did is
+in `evening.txt` next to the host's log.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
@@ -155,8 +169,8 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_party_rooms.py` - four games: one room, public or on the local network, brings in every player of the lobby, one of them over the relay, and the one who is missing in a battle.
-- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines are slow, lose packets and drop out (`bad_line.py`): lost while the battle is sent, lost again on the way back, the host's own line down.
-- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players, on the globe and in a landing.
+- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines lose packets and drop out (`bad_line.py`): lost while the battle is sent, a turn with dropouts, the host's own line down. `--long` adds a player who is lost again on the way back.
+- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players: lost while the world is sent, days with dropouts, lost in a landing. `--long` adds two lost players at once and the host's own line down on the globe.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
@@ -166,7 +180,7 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
 - `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
-- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. Over TCP, UDP and a public room. The last line names the seed of the run.
+- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. A short run over TCP and in a public room. `test_lobby_random_actions_udp.py` is the same over direct UDP. A long one by hand: `test_lobby_random_actions.py tcp udp room --actions 200 --seed 5`. The last line names the seed of the run.
 - `test_solo_battle_many_players.py` - three games: a custom battle that the host began alone goes on with three, the soldiers are dealt at CONTINUE BATTLE, every joined player walks one.
 - `test_battle_save_many_players.py` - three games: the save of a custom battle names its players, and goes on only with them, each with the own soldiers.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
@@ -441,7 +455,7 @@ finally:
 | `test_separate_owner_notices.py` | fuel, craft ready and dogfight notices reach the owner of the base or craft; the buttons of the "we can now ..." windows open an own base; the monthly psi training window lists own soldiers only |
 | `test_partner_mark_in_base.py` | a player's "+" on the partner's geoscape sits on BASES while that player is in a base, also when a notification, the Intercept window or an event opened the base screen (SHARED, UDP) |
 
-The 40K/ROSIGMA tests and `test_separate_campaign_parallel_resume_selection.py` (needs a SAVE argument) are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods or save they exit non-zero with a "needs ... at <path>" message.
+The 40K/ROSIGMA tests are local-only: `local_only_tests.json` keeps them out of every runner's discovery, and without their mods they exit non-zero with a "needs ... at <path>" message.
 
 #### PvP campaigns
 

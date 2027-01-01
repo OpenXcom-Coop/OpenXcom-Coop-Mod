@@ -550,7 +550,8 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			// The host already executed eventLogic and resolved any random research.
 			// Adopt its canonical Shared Research list before constructing the event
 			// state, so the replica cannot select a different event reward.
-			const std::string owner = obj.get("ownerPlayerName", "").asString();
+			const std::string eventOwner = obj.get("ownerPlayerName", "").asString(); // whose window it is
+			const std::string owner = obj.get("researchPlayer", eventOwner).asString(); // whose research the topics go to
 			Base* researchBase = nullptr;
 			for (Base* candidate : *game->getSavedGame()->getBases())
 				if (candidate && (owner.empty()
@@ -563,6 +564,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				researchBase = game->getSavedGame()->getBases()->front();
 
 			std::string adoptedArticle;
+			const size_t diaryBefore = game->getSavedGame()->getResearchDiary().size();
 			const Json::Value& discovered = obj["discoveredResearch"];
 			for (Json::ArrayIndex i = 0; i < discovered.size(); ++i)
 			{
@@ -592,6 +594,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 								rule, game->getMod(), researchBase, true);
 						}
 				}
+			SharedEcon::adoptDiaryEntries(game, diaryBefore, obj["diary"]);
 			// The research side effects of these topics (obsolete projects, spawned
 			// items and events, custom counters such as XCOM Files' Secret Files
 			// unlocks) ran on the host and arrive as its results: research_effects and
@@ -613,7 +616,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					// The replica only shows the host's result. Constructing the
 					// window must not run eventLogic here: that would apply funds,
 					// transfers, mission rolls and RNG to the replica a second time.
-					if ((owner.empty() || owner == connectionTCP::seatName(connectionTCP::localSeat())) && showsHostNotices(game))
+					if ((eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat())) && showsHostNotices(game))
 					{
 						GeoscapeEventDisplay display;
 						display.place = obj.get("place", "").asString();
@@ -623,7 +626,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 								display.rows.push_back(std::make_pair(
 									rows[i][0].asString(), rows[i][1].asString()));
 						GeoscapeEventState* eventState = new GeoscapeEventState(
-							*eventRule, owner, false, &display);
+							*eventRule, eventOwner, false, &display);
 						std::string article = obj.get("researchName", "").asString();
 						if (article.empty()) article = adoptedArticle;
 						eventState->setReplicatedResearchNames(
@@ -962,19 +965,29 @@ std::vector<std::string> playersWithoutBase(const SavedGame* save)
 {
 	std::vector<std::string> names;
 	if (!save) return names;
+	const bool starts = save->getMonthsPassed() == -1;
 	for (const std::string& name : save->getCoopPlayers())
 	{
 		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
 		bool owns = false;
 		for (const Base* base : *save->getBases())
-			if (base && base->isOwnedByPlayer(name))
-			{
-				owns = true;
-				break;
-			}
+		{
+			if (!base || !base->isOwnedByPlayer(name)) continue;
+			// at the start the base of who still places it is there already, without a place or a name
+			if (starts && (base->getName().empty() || (base->getLongitude() == 0 && base->getLatitude() == 0))) continue;
+			owns = true;
+			break;
+		}
 		if (!owns) names.push_back(name);
 	}
 	return names;
+}
+
+bool hostPlacesFirstBase(const SavedGame* save)
+{
+	if (!save || save->getMonthsPassed() != -1) return false;
+	const std::vector<std::string> names = playersWithoutBase(save);
+	return std::find(names.begin(), names.end(), CoopPlayers::name(0)) != names.end();
 }
 
 namespace
@@ -982,6 +995,33 @@ namespace
 
 /// What the host sent last about the first bases, and to whom.
 std::string g_firstBasesSent;
+/// Who asked for the world while there was none to send.
+CoopSeatSet g_askedTooEarly;
+
+Json::Value firstBasesMessage(const SavedGame* save)
+{
+	Json::Value msg;
+	msg["state"] = "first_bases";
+	msg["missing"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : playersWithoutBase(save))
+		msg["missing"].append(name);
+	return msg;
+}
+}
+
+bool worldWaitsForHostBase(Game* game, int seat)
+{
+	const SavedGame* save = game ? game->getSavedGame() : nullptr;
+	const bool waits = save && game->getCoopMod()->isSeparateCampaign() && hostPlacesFirstBase(save);
+	if (save && (waits || g_askedTooEarly.has(seat)))
+		CoopNet::sendTo(seat, firstBasesMessage(save));
+	if (waits && !g_askedTooEarly.has(seat))
+		Log(LOG_INFO) << "[coop] seat " << seat << " asks for the world while the host places its first base: it waits";
+	if (waits)
+		g_askedTooEarly.add(seat);
+	else
+		g_askedTooEarly.remove(seat);
+	return waits;
 }
 
 void sendFirstBases(Game* game)
@@ -993,11 +1033,7 @@ void sendFirstBases(Game* game)
 		g_firstBasesSent.clear();
 		return;
 	}
-	Json::Value msg;
-	msg["state"] = "first_bases";
-	msg["missing"] = Json::Value(Json::arrayValue);
-	for (const std::string& name : playersWithoutBase(save))
-		msg["missing"].append(name);
+	const Json::Value msg = firstBasesMessage(save);
 	// said again to a player who comes back
 	std::string said = msg.toStyledString();
 	for (int seat : CoopPlayers::connected())
@@ -2097,12 +2133,21 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	msg["discoveredResearch"] = discovered;
 	// Private research: eventLogic gave the event's topics to the owner's
 	// profile, not to the canonical list, so carry that profile instead.
+	// An event without an owner gives them to the player of the first base.
 	Json::Value ownerResearch(Json::arrayValue);
-	if (!game->getCoopMod()->_enable_research_sync && !ownerPlayerName.empty())
-		if (const auto* player = game->getSavedGame()->getSeparateCampaign().getPlayer(ownerPlayerName))
+	std::string researchPlayer = ownerPlayerName;
+	if (researchPlayer.empty() && display && game->getSavedGame()->usesSeparatePrivateResearch())
+	{
+		researchPlayer = display->researchPlayer;
+		msg["researchPlayer"] = researchPlayer;
+	}
+	if (!game->getCoopMod()->_enable_research_sync && !researchPlayer.empty())
+		if (const auto* player = game->getSavedGame()->getSeparateCampaign().getPlayer(researchPlayer))
 			for (const std::string& name : player->completedResearch)
 				ownerResearch.append(name);
 	msg["ownerResearch"] = ownerResearch;
+	if (display && game->getCoopMod()->isSeparateEconomy()) // PvP with one X-COM player: research_grant carries the entries
+		msg["diary"] = SharedEcon::lastDiaryEntries(game, display->diary);
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);
