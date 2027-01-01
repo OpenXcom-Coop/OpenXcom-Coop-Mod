@@ -513,6 +513,7 @@ class connectionTCP
 	std::string _finalMissionCraft; // HOST: the craft of the open question about the final mission
 	std::uint64_t _voteToClose = 0; // a vote that is over and whose window this machine closes by itself
 	void sendToVoters(const Json::Value& message);
+	void cancelVotes();
 	void closeOldVoteMenu(); // updateCoopTask() too: a window under another one waits
 	bool beginVoteAsHost(const std::string& action, const std::string& title,
 		const std::string& question, int starterSeat, const std::vector<int>& voters = std::vector<int>());

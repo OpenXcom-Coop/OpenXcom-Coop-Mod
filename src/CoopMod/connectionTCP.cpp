@@ -987,6 +987,11 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 	_staticGame = game;
 	// Register the SHARED economy command handlers (idempotent).
 	SharedEcon::init();
+	CoopPlayers::listen([this](const CoopPlayerEvent& event)
+	{
+		if (event.kind == CoopPlayerEvent::Left)
+			cancelVotes();
+	});
 
 	// Self-test: round-trip every CoopWire
 	// maker plus the two routing predicates. Gated on OXC_TEST_PORT (same
@@ -40427,6 +40432,11 @@ bool connectionTCP::beginVoteAsHost(
 		return false;
 	}
 
+	if (!CoopPlayers::missing().empty() && !VoteSession::isAbortAction(action))
+	{
+		return false; // the game waits for somebody, who could not answer
+	}
+
 	const std::vector<int> players = CoopPlayers::seats();
 	if (action.empty() || question.empty()
 		|| std::find(players.begin(), players.end(), starterSeat) == players.end())
@@ -40548,6 +40558,25 @@ void connectionTCP::sendToVoters(const Json::Value& message)
 
 /// Closes the window of a vote that is over, when the game goes on without the player's CLOSE. A window under another one
 /// waits.
+// A player has left while a vote is open, or the whole connection has ended. The game waits for that player now, so
+// every machine ends the vote without a result and anybody may ask again at once. The window gets its CLOSE button.
+void connectionTCP::cancelVotes()
+{
+	VoteMenu* voteMenu = _activeVote.id ? findVoteMenu(_activeVote.id) : nullptr;
+	if (voteMenu)
+	{
+		voteMenu->cancelVote();
+	}
+	if (_activeVote.action.compare(0, std::string("continue_faction_campaign|").size(), "continue_faction_campaign|") == 0)
+	{
+		resetFactionFinaleReadiness(); // that question comes by itself, once everybody is back on the globe
+	}
+	_activeVote.clear();
+	_voteRequestPending = false;
+	_voteStarterCooldownUntil.clear();
+	coopAbortVoteCancel();
+}
+
 void connectionTCP::closeOldVoteMenu()
 {
 	if (!_voteToClose)
@@ -40809,7 +40838,7 @@ void connectionTCP::abortVotePump(bool quiescent)
 		CoopEndTurn::tryCommit(save); // the held presses are re-evaluated once
 		return;
 	}
-	if (!quiescent || a.peerAbsent.load())
+	if (!quiescent || a.peerAbsent.load() || !CoopPlayers::missing().empty())
 	{
 		abortVoteNote(-1, "waitPasses");
 		return;
@@ -46503,21 +46532,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			connectionTCP::_coopGamemode = 0;
 		}
 		connectionTCP::show_inactive_player_inventory = false;
-		// A transport drop can happen while VoteMenu is the top state. Mark it as
-		// cancelled before clearing the controller state so the popup always gains
-		// a CLOSE button instead of waiting forever for vote_result.
-		if (_activeVote.id != 0)
-		{
-			VoteMenu* voteMenu = findVoteMenu(_activeVote.id);
-			if (voteMenu)
-			{
-				voteMenu->cancelVote();
-			}
-		}
-		_activeVote.clear();
-		_voteRequestPending = false;
-		_voteStarterCooldownUntil.clear();
-		coopAbortVoteCancel(); // coop
+		cancelVotes();
 		// A pending faction finale outlives a peer drop only on the host, which
 		// re-sends it on rejoin; both players must announce readiness again.
 		// A client's copy came from the host and is re-sent when it rejoins.
