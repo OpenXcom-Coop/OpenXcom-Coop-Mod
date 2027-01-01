@@ -787,6 +787,14 @@ class Base;
 /// While registered and the top state, the pump sends this machine's pointer and draws the partner's when both are on the same pile.
 /// @a screen is an identity key, never dereferenced.
 void coopBasePresenceScreen(const void* screen, Game* game, const Base* base, bool noCraft);
+/// coop: that screen, an identity key (nullptr = none), and the key of its pile ("" = none). Two players show the same pile when
+/// the keys are equal.
+const void* coopBaseScreen();
+std::string coopBaseScreenKey();
+class Inventory;
+class InventoryState;
+/// coop: the inventory of @a st, nullptr without one.
+Inventory* coopEquipInventoryOf(InventoryState* st);
 
 /// coop (TEST-ONLY `base_held_defer`, either machine): while on, this
 /// machine keeps its current mapping of the partner's held item on a base screen; off maps it at the next pump pass. Never called by
