@@ -16,6 +16,7 @@ line. ONE foreground run, no skip, every row runs after a failure; exit 0 only w
 Run: python tools/coop_test/test_crash_attribution.py
 """
 import inspect, json, os, shutil, struct, subprocess, sys, tempfile, time, types  # noqa: E401
+CRASHES_A_GAME = True       # on purpose, so the runner does not count it
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import harness  # noqa: E402

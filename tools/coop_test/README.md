@@ -85,6 +85,13 @@ The test command `session_seats` tells who plays, as one game knows it. Fault
 commands take a `"seat"` on the host. `OXC_PARTY_PLAYERS=2` runs a party file
 with fewer games than it names.
 
+## A game that crashes
+
+With `--log-dir` the runner reads the log of every test that has passed. When one
+of its games crashed by itself, the test is red: a game that crashes while the test
+closes it is easily missed. A file that crashes a game on purpose has the line
+`CRASHES_A_GAME = True`.
+
 ## Silent players
 
 `run_parallel.py --silent 1` runs the existing files with two more players who

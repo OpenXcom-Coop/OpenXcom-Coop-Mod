@@ -658,6 +658,7 @@ def row_named(host, client, views, row="named", view_row=True):
     if current != BASE_NAME:
         for key in [BACKSPACE] * len(current) + list(BASE_NAME):
             type_key(host, key)
+    session.keep_waiting(host)      # for row_finished: the client can have the world a moment after the click
     clicked = session.click_widget_ready(host, "OK")
     if not cell(f"{row} precondition: the host clicked OK on the name", clicked.get("ok") is True, "click ok",
                 clicked):
@@ -672,9 +673,8 @@ def row_named(host, client, views, row="named", view_row=True):
 def row_finished(host, client, t0, views, row, view_row=True):
     """From t0 (the host's OK on the base name, or its last start facility): the finished world reaches the client,
     which holds on 68 (its own view kept when `view_row`), then the host's wait 62 ends by itself and both machines are live
-    with equal worlds. session.keep_waiting holds that end back, so that the cells can read the client on 68.
-    True when the session came up live."""
-    session.keep_waiting(host)
+    with equal worlds. The caller holds that end back with session.keep_waiting before the host's last step, so that the
+    cells can read the client on 68. True when the session came up live."""
     seen = {}
     last = None
     while time.time() - t0 < NAMED_S:
@@ -1220,6 +1220,7 @@ def run_rejoin_building():
         seen, stop = [], threading.Event()
         reader = threading.Thread(target=record_world, args=(client, seen, stop), daemon=True)
         reader.start()
+        session.keep_waiting(host)      # for row_finished: the client can have the world a moment after the last facility
         try:
             placed, error = custom_base.place_custom_base(host), None
         except AssertionError as e:

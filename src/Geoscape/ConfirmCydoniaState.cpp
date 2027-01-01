@@ -135,8 +135,8 @@ void ConfirmCydoniaState::btnYesClick(Action *)
 		// back off each generated BattleUnit's geoscape soldier to stamp the
 		// battle-time seat tag (BattleUnit::setCoopSeat()) offerBattle()/the
 		// admission arbiter expect. The handshake covers both campaign types
-		// under gamemode 0/1, so no changeHost hand-off or CoopState(88) wait
-		// dialog runs here.
+		// under gamemode 0/1, so no wait dialog
+		// runs here.
 		stampSeats();
 	}
 

@@ -40,6 +40,7 @@
 #include "Vehicle.h"
 #include "Target.h"
 #include "Ufo.h"
+#include "Waypoint.h"
 #include "../Engine/RNG.h"
 #include "../Engine/Options.h"
 #include "../Mod/RuleSoldier.h"
@@ -87,6 +88,15 @@ Base::Base(const Mod *mod) : Target(), _mod(mod), _scientists(0), _engineers(0),
  */
 Base::~Base()
 {
+	// coop: a second UFO that is on its way to attack this base flies on to the same place. Without a new target it would
+	// keep the deleted one.
+	for (auto* ufo : getUfoFollowers())
+	{
+		Waypoint *wp = new Waypoint();
+		wp->setLongitude(getLongitude());
+		wp->setLatitude(getLatitude());
+		ufo->setDestination(wp);
+	}
 	for (auto* fac : _facilities)
 	{
 		delete fac;
