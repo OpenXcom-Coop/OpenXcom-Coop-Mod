@@ -241,6 +241,7 @@
   "test_level_change_gate": 12.9,
   "test_light_scope": 17.9,
   "test_list_of_all_players": 40.0,
+  "test_list_when_players_cross": 45.0,
   "test_lobby_details_line": 20.0,
   "test_lobby_dialogs": 24.1,
   "test_lobby_gating": 17.9,
