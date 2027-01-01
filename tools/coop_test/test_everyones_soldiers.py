@@ -12,6 +12,8 @@ One base, one Skyranger with soldiers of both players aboard. Rows, for a Shared
   buttons      SEQUENCE puts the crew one player after the other, ALTERNATE deals it in turn
   only mine    the list shows the player's own soldiers. A move keeps them on the places they hold
   sort         sorting the base's list sorts the player's own soldiers on the places they hold
+  inventory    the equipment screen opens on the own soldier of the row, and on the first own soldier in the order from
+               another player's row and from the craft
   saved        the order is the same after a save and a load
   battle       the soldiers stand in the battle in the order of the list, on both machines
 
@@ -273,6 +275,40 @@ def rows_sort(ls):
           (want, ls.seen()))
 
 
+def rows_inventory(ls):
+    owner = ls.owner()
+
+    def opened_on(gc):
+        """The soldier the equipment screen shows first. Closes the screen."""
+        gc.wait_for("the equipment screen", lambda: session.states_stripped(gc)[-1] == "InventoryState" or None, timeout=10)
+        soldier = gc.ok({"cmd": "voice_probe"})["battle"]["selectedSoldier"]
+        gc.ok({"cmd": "battle_inventory", "action": "ok"})
+        gc.wait_for("the screen below", lambda: "InventoryState" not in session.states_stripped(gc) or None, timeout=10)
+        return soldier
+
+    for seat, gc in enumerate(ls.w.both):
+        for m in ls.w.both:
+            ls.open(m, BASE_LIST)
+        order, crew = ls.shown(gc), ls.crew(gc)
+        row = next(n for n, i in enumerate(order) if i in crew and owner[i] != seat)
+        ls.move(gc, BASE_LIST, row, up=True, whole=True)
+        order = moved(order, row, 0)
+        assert ls.both_show(order), ("premise: another player's soldier of the crew first", order, ls.seen())
+        own = [i for i in order if owner[i] == seat]
+        for name, n, want in (("another player's row", 0, own[0]), ("an own row", order.index(own[1]), own[1])):
+            ls.click_row(gc, n, "right")
+            got = opened_on(gc)
+            check(f"{ls.mode}: from {name} the equipment screen of the {gc.name} opens on the own soldier", got == want,
+                  f"opens on {got} of player {owner.get(got)}, wanted {want}, the list {order}")
+        gc.ok({"cmd": "close_screens"})
+        gc.ok({"cmd": "open_craft_equipment", "base": BASE, "craft_id": ls.craft})
+        gc.ok({"cmd": "craft_inventory"})
+        got, want = opened_on(gc), next(i for i in own if i in crew)
+        check(f"{ls.mode}: from the craft the equipment screen of the {gc.name} opens on the own soldier", got == want,
+              f"opens on {got} of player {owner.get(got)}, wanted {want}, the crew {crew_first(order, crew)}")
+        gc.ok({"cmd": "craft_equipment_ok"})
+
+
 def rows_saved(ls):
     for m in ls.w.both:
         ls.open(m, CRAFT_LIST)
@@ -344,6 +380,7 @@ def run(mode):
         rows_buttons(ls)
         rows_only_mine(ls)
         rows_sort(ls)
+        rows_inventory(ls)
         rows_saved(ls)
         rows_battle(ls)
     finally:
