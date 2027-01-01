@@ -48,6 +48,8 @@ from test_campaign_rejoin import Stop, auth, q, short, stack, top, wait  # noqa:
 from test_leave_waiting_window import BS, ESC, GEO, MENU, WAIT_PLAYERS, cell, key, seen  # noqa: E402
 from test_room_not_opened_again import Rows  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY_CUSTOM, KEY_ONLINE, KEY_SHARED, KEY_IRONMAN = "49281", "49282", "49283", IR.KEY
 HELD = "[coop-test] connection_end_hold: held at"
 LINK_S = 15.0      # the hold's own bound; a leave is read within 0.1 s, over UDP within 2 s

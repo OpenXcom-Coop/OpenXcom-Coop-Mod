@@ -32,12 +32,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geo  # noqa: E402
 import shared_fixture  # noqa: E402
 import test_separate_owner_screens as screens  # noqa: E402
+from test_partner_mark_in_base import MARKS  # noqa: E402
 from test_separate_owner_screens import (  # noqa: E402
     FAILS, GLOBE, NET_S, base_list, check, click, hire_into, hold_events, index, shown_base, soldiers, stack, texts, top,
     wait)
 
+BASES_MARK = MARKS.index("BASES")
 NOTICE, REPORT, PSI, PSI_PAGE = "CraftErrorState", "MonthlyReportState", "PsiTrainingState", "AllocatePsiTrainingState"
-BASES_MARK = 1            # peer_marks' peerScreen: INTERCEPT 0, BASES 1, ... FUNDING 5
 PSI_LAB, PSI_CELL = "STR_PSIONIC_LABORATORY", (0, 3)       # a free cell of the starting base
 # the window -> its second button and the screen that opens
 UNLOCKS = {"NewPossibleResearchState": ("ALLOCATE RESEARCH", "ResearchState"),
@@ -183,6 +184,11 @@ def build_lab(host, client, owner, base):
         gc.ok({"cmd": "set_facility_build_time", "baseId": index(gc, base), "index": at(gc), "time": 0})
 
 
+def partner_in_bases(gc):
+    """Whether gc's game knows that its partner is in the bases. The mark itself is drawn when no window covers the globe."""
+    return bool(gc.ok({"cmd": "peer_marks"})["marks"][BASES_MARK]["shownSeats"])
+
+
 def month_end(host, client, last_day):
     """The month ends. Both players close their report and look into every base of the psi training window. Returns
     {machine: {base: the soldiers its page lists}}, {} for a player who got no window; None without a report."""
@@ -203,8 +209,7 @@ def month_end(host, client, last_day):
             wait(lambda: top(gc) == PSI_PAGE)
             other = client if gc is host else host
             check(f"psi: {other.name} sees {gc.name}'s mark on BASES while it is on the page of {base}",
-                  wait(lambda: other.ok({"cmd": "peer_marks"})["peerScreen"] == BASES_MARK, 3),
-                  other.ok({"cmd": "peer_marks"})["peerScreen"])
+                  wait(lambda: partner_in_bases(other), 3), other.ok({"cmd": "peer_marks"})["marks"][BASES_MARK])
             page = wait(lambda: gc.ok({"cmd": "alloc_screen_probe", "base": base}).get("rows"), 3) or []
             seen[gc.name][base] = sorted(r["soldierId"] for r in page)
             click(gc, "OK")

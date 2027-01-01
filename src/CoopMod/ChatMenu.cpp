@@ -88,13 +88,16 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 		else if (event.key.keysym.sym == SDLK_TAB)
 		{
 			if (hasSides())
+			{
 				_toAll = !_toAll;
+				_lineToSide = writesToSide();
+			}
 		}
 		else if (event.key.keysym.sym == SDLK_RETURN)
 		{
 			if (!inputText.empty())
 			{
-				say(inputText);
+				say(inputText, _lineToSide);
 				inputText.clear();
 			}
 		}
@@ -105,6 +108,8 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 
 			if (length < 30) // allow only if under 30 characters
 			{
+				if (inputText.empty())
+					_lineToSide = writesToSide();
 				// Convert a single character to UTF-8 using OpenXcom Unicode
 				OpenXcom::UString u32char;
 				u32char.push_back(static_cast<OpenXcom::UCode>(event.key.keysym.unicode));
@@ -124,14 +129,14 @@ bool ChatMenu::writesToSide() const
 	return hasSides() && !_toAll;
 }
 
-void ChatMenu::say(const std::string& text)
+void ChatMenu::say(const std::string& text, bool toSide)
 {
 	ChatMessage msg;
 	msg.time = getCurrentTime();
 	msg.player = _game->getCoopMod()->getHostName();
 	msg.text = text;
 	msg.seat = CoopPlayers::mySeat();
-	msg.toSide = writesToSide();
+	msg.toSide = toSide;
 
 	if (_game->getCoopMod()->getCoopStatic())
 	{

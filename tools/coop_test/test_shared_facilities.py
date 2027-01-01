@@ -98,6 +98,7 @@ def _dismiss(gc):
 
 def main():
     js = shared_fixture.bring_up("jfac", (48750, 48751, 48050))
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         b0h, b0c = _base0(host), _base0(client)

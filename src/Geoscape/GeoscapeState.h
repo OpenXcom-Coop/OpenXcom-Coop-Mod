@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 #include "../CoopMod/CoopClockRule.h"
+#include "../CoopMod/CoopPlayers.h"
 #include "../CoopMod/CoopVoteRule.h"
 
 namespace Json { class Value; }
@@ -70,12 +71,10 @@ private:
 	TextButton *_sideTop, *_sideBottom;
 	InteractiveSurface *_btnRotateLeft, *_btnRotateRight, *_btnRotateUp, *_btnRotateDown, *_btnZoomIn, *_btnZoomOut;
 	Text *_txtFunds, *_txtHour, *_txtHourSep, *_txtMin, *_txtMinSep, *_txtSec, *_txtWeekday, *_txtDay, *_txtMonth, *_txtYear;
-	// coop: ally-location markers ('+' per other player). _peerSpeedMarker is indexed
-	// 0..5 = 5 Secs / 1 Min / 5 Mins / 30 Mins / 1 Hour / 1 Day (shown while the peer is
-	// on the geoscape). _peerScreenMarker is indexed 0..5 = Intercept / Bases / Graphs /
-	// Ufopaedia / Options / Funding (shown while the peer is looking at that screen).
-	CoopPlayerText *_peerSpeedMarker[6];
-	CoopPlayerText *_peerScreenMarker[6];
+	// coop: ally-location markers, a '+' per other player: the marks of a button from right to left. The buttons
+	// are 0..5 = 5 Secs / 1 Min / 5 Mins / 30 Mins / 1 Hour / 1 Day (shown while that player is on the geoscape) and
+	// 6..11 = Intercept / Bases / Graphs / Ufopaedia / Options / Funding (while that player is looking at that screen).
+	CoopPlayerText *_peerMarker[12][COOP_MAX_SEATS - 1];
 	// coop: the partners' geoscape cursors, over the globe and the side panel
 	CoopGeoCursorLayer *_partnerCursors;
 	Timer *_gameTimer, *_zoomInEffectTimer, *_zoomOutEffectTimer, *_dogfightStartTimer, *_dogfightTimer;
@@ -409,8 +408,10 @@ public:
 	int getTimeSpeedIndex() const;
 	/// How many 5-second steps the clock would run now with the selected speed. Nothing runs. For the test harness.
 	int harnessClockSteps();
-	/// Gets a co-op ally marker: 0-5 on the speed buttons, 6-11 on the toolbar buttons, in the same orders. For the test harness.
-	Text *getPeerMarker(int index) const;
+	/// Gets the button that shows where another player is: 0-5 the speed buttons, 6-11 the toolbar buttons, -1 none.
+	int getPeerButton(int seat) const;
+	/// Gets the co-op ally markers of a button that are in use, from left to right. For the test harness.
+	std::vector<Text*> getPeerMarkers(int button) const;
 	/// Updates the co-op ally markers on the speed/toolbar buttons.
 	void updatePeerSpeedIndicators();
 	/// What the clock rule has to know about every other player (co-op).

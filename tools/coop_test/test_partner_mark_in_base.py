@@ -68,8 +68,8 @@ def click(gc, caption):
 
 
 def marks(gc):
-    """The buttons that carry a "+" on gc's globe."""
-    return [MARKS[m["index"]] for m in gc.ok({"cmd": "peer_marks"})["marks"] if m["text"]]
+    """The buttons that carry the partner's "+" on gc's globe."""
+    return [MARKS[m["index"]] for m in gc.ok({"cmd": "peer_marks"})["marks"] if m["text"] and m["shownSeats"]]
 
 
 def mark_stays_on(gc, button):
