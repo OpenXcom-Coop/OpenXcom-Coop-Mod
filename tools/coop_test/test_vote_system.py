@@ -33,6 +33,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients
 import session
 
+SILENT_SKIP = "counts the votes and the voters of exactly two players, test_party_abort_vote.py has three"
+
 
 VOTE_TIMEOUT_MS = 30_000
 VOTE_COOLDOWN_MS = 60_000

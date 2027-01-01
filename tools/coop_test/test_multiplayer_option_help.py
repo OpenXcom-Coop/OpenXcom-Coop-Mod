@@ -54,7 +54,8 @@ def read_rows(game):
 
 
 def main():
-    game = GameClient("host", None, make_user_dir("multiplayer_option_help"))
+    # "Only while idle" has a row only while the option above it is on
+    game = GameClient("host", None, make_user_dir("multiplayer_option_help", options={"coopFollowPeerActions": True}))
     failed = []
     try:
         game.spawn()
@@ -75,6 +76,7 @@ def main():
             for text, (said, f) in options.items():
                 print(f"  {text}: {said!r} {f['textH']} of {f['h']}")
         assert len(options) >= 20, f"only {len(options)} options read: {sorted(options)}"
+        assert "Only while idle" in options, f"the camera's sub-option has no row: {sorted(options)}"
         for cell, wrong in cells.items():
             print(f"{'PASS' if not wrong else 'FAIL'} {cell}: {len(options) - len(wrong)} of {len(options)}"
                   + (f", wrong: {wrong}" if wrong else ""))

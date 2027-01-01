@@ -5,8 +5,6 @@
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
-#include "CoopNet.h"
-#include "CoopPlayers.h"
 #include "CraftSeats.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -50,6 +48,9 @@
 
 namespace OpenXcom
 {
+// coop: closes the geoscape windows that hold an object (connectionTCP.cpp)
+bool coopCloseMirrorHolders(Game* game, const std::vector<Target*>& doomed);
+
 namespace SeparateEcon
 {
 namespace
@@ -807,7 +808,12 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner())
 		{
 			Craft* craft = resolveCraft(game, obj);
-			if (game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
+			const int seat = CoopNet::sender();
+			if (craft && seat >= 0 && !game->getSavedGame()->getSavedBattle() && game->getCoopMod()->finalMissionNeedsVote(seat))
+			{
+				game->getCoopMod()->askFinalMission(seat, craftMessage("final_mission", game, craft).toStyledString());
+			}
+			else if (game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienHere())
 			{
 				// coop: the host plays the aliens: the X-COM player's final mission starts while the alien player's
 				// globe is on top (its own screens stop the world)
@@ -910,7 +916,7 @@ bool ownsMissionTarget(Game* game, const Target* target, int seat)
 		return true;
 	const std::string owner = missionTargetOwner(target);
 	if (owner.empty()) return true;
-	return owner == connectionTCP::seatName(seat);
+	return game->getSavedGame()->getSeparateCampaign().isSameFaction(owner, connectionTCP::seatName(seat));
 }
 
 bool showResearchCompletion(Game* game, const Base* base)
@@ -1816,6 +1822,30 @@ void requestCydonia(Game* game, Craft* craft)
 	else game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
 }
 
+void startFinalMission(Game* game, const std::string& craftText)
+{
+	Json::Value ref;
+	Json::Reader reader;
+	Craft* craft = reader.parse(craftText, ref) ? resolveCraft(game, ref) : nullptr;
+	if (!craft || game->getSavedGame()->getSavedBattle())
+	{
+		Log(LOG_INFO) << "[coop] the final mission does not start: " << (craft ? "a battle runs" : "its craft is gone");
+		return;
+	}
+	if (game->getSavedGame()->pvpOneWorldAlienHere())
+	{
+		if (GeoscapeState* gs = geo(game))
+			gs->queueXcomBattleRequest(craft, true, true, false);
+		return;
+	}
+	// The windows on this craft close: the player who asked still has the destination window open.
+	coopCloseMirrorHolders(game, { craft });
+	ConfirmCydoniaState* confirm = new ConfirmCydoniaState(craft);
+	game->pushState(confirm);
+	game->popState();
+	confirm->startAgreedMission();
+}
+
 void refuseXcomBattle(Game* game, const std::string& message)
 {
 	if (!game || !game->getCoopMod() || !game->getCoopMod()->getServerOwner() || !game->getSavedGame()
@@ -2286,8 +2316,11 @@ int localFactionScore(Game* game, size_t historyIndex)
 bool CampaignData::wasEventGenerated(const std::string& playerName,
 	const std::string& eventName) const
 {
-	const PlayerState* player = getPlayer(playerName);
-	return player && player->generatedEvents.find(eventName) != player->generatedEvents.end();
+	// the players of one faction share its one-time events
+	for (const auto& entry : _players)
+		if (isSameFaction(entry.first, playerName) && entry.second.generatedEvents.count(eventName) != 0)
+			return true;
+	return false;
 }
 
 void CampaignData::addGeneratedEvent(const std::string& playerName,
@@ -2299,10 +2332,15 @@ void CampaignData::addGeneratedEvent(const std::string& playerName,
 
 int CampaignData::getMissionRuns(const std::string& playerName, const std::string& name) const
 {
-	const PlayerState* player = getPlayer(playerName);
-	if (!player) return 0;
-	auto found = player->missionRuns.find(name);
-	return found == player->missionRuns.end() ? 0 : found->second;
+	// the players of one faction share its run limits
+	int count = 0;
+	for (const auto& entry : _players)
+	{
+		if (!isSameFaction(entry.first, playerName)) continue;
+		auto found = entry.second.missionRuns.find(name);
+		if (found != entry.second.missionRuns.end()) count += found->second;
+	}
+	return count;
 }
 
 void CampaignData::addMissionRun(const std::string& playerName, const std::string& name)
@@ -2316,7 +2354,7 @@ int CampaignData::getOtherPlayersMissionMarkers(const std::string& playerName,
 	int count = 0;
 	for (const auto& entry : _players)
 	{
-		if (entry.first == playerName) continue;
+		if (isSameFaction(entry.first, playerName)) continue;
 		auto found = entry.second.missionMarkers.find(name);
 		if (found != entry.second.missionMarkers.end()) count += found->second;
 	}
@@ -2599,34 +2637,34 @@ bool CampaignData::allPlayerFactionsCompleted(const std::vector<std::string>& pl
 	return true;
 }
 
-std::string CampaignData::nextMissionOwner(const std::vector<std::string>& playerNames)
+std::vector<std::string> CampaignData::monthPlayers(const std::vector<std::string>& playerNames)
 {
-	while (!_pendingFactionRechecks.empty())
-	{
-		const std::string owner = _pendingFactionRechecks.front();
-		_pendingFactionRechecks.erase(_pendingFactionRechecks.begin());
-		if (std::find(playerNames.begin(), playerNames.end(), owner) != playerNames.end()
-			&& !isPlayerFactionCompleted(owner))
-			return owner;
-	}
 	std::vector<std::string> valid;
-	std::set<std::string> seenFactions;
-	const bool distinctFactionCampaign = haveDifferentFactions();
 	for (const auto& name : playerNames)
+		if (!name.empty() && getPlayer(name) && !isPlayerFactionCompleted(name))
+			valid.push_back(name);
+	std::vector<std::string> asked;
+	for (const std::string& name : _pendingFactionRechecks)
+		if (std::find(valid.begin(), valid.end(), name) != valid.end())
+			asked.push_back(name);
+	const bool waiting = !asked.empty();
+	_pendingFactionRechecks.clear();
+	for (size_t i = 0; i < valid.size(); ++i)
 	{
-		const PlayerState* player = getPlayer(name);
-		if (name.empty() || !player || isPlayerFactionCompleted(name)) continue;
-		// A, B, B is a two-faction campaign. Give faction B one generation
-		// turn, not one turn per player, so its finale cannot be spawned twice.
-		if (distinctFactionCampaign && !player->faction.empty()
-			&& !seenFactions.insert(player->faction).second)
-			continue;
-		valid.push_back(name);
+		const std::string& name = valid[(_missionOwnerCursor + i) % valid.size()];
+		if (std::find(asked.begin(), asked.end(), name) == asked.end())
+			asked.push_back(name);
 	}
-	if (valid.empty()) return std::string();
-	const std::string owner = valid[_missionOwnerCursor % valid.size()];
-	_missionOwnerCursor = (_missionOwnerCursor + 1) % valid.size();
-	return owner;
+	if (!waiting && !valid.empty()) // a finale's month takes no turn in the order
+		_missionOwnerCursor = (_missionOwnerCursor + 1) % valid.size();
+	return asked;
+}
+
+bool CampaignData::isSameFaction(const std::string& playerName, const std::string& otherName) const
+{
+	if (playerName == otherName) return true;
+	const std::string faction = getPlayerFaction(playerName);
+	return !faction.empty() && faction == getPlayerFaction(otherName);
 }
 
 int CampaignData::getFactionDifficulty(const std::string& playerName, int fallback) const
