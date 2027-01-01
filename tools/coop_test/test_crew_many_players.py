@@ -1,10 +1,10 @@
 """test_crew_many_players.py: one craft with the soldiers of four players, or of three.
 
-Four players in a Shared campaign, three in a Separate one in which two of them send soldiers to the host's base. The host
-plays with traditional turns, so the players' turns follow each other by seat. Rows:
+Four players in a Shared campaign, and three and four in a Separate one in which the others send soldiers to the host's
+base. The host plays with traditional turns, so the players' turns follow each other by seat. Rows:
 
   owners       Shared: the soldiers at the start belong to the players in turn, the host first
-  shares       Separate: 14 places are 5, 5 and 4, and the host refuses the soldier that is one too many
+  shares       Separate: 14 places are 5, 5 and 4, or 4, 4, 3 and 3, and the host refuses the soldier that is one too many
   lists        every machine shows every soldier of the base in one order, the other players' ones with their names
   default      Separate: the crew leaves in turn, by seat
   buttons      there is no ALTERNATE with three or more players, and SEQUENCE of the last player orders all machines
@@ -19,7 +19,7 @@ Four players in a custom battle with an Avenger of 15 places:
 
   custom       EQUIP CRAFT offers 4, 4, 4 and 3 places, and all 15 soldiers are in the battle on every machine
 
-Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [custom]
+Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [separate4] [custom]
 Exit 0 = every row passed. Any other rc is a failure.
 """
 
@@ -41,7 +41,9 @@ import test_shared_soldier_orders as soldier_orders  # noqa: E402
 from test_everyones_soldiers import ALTERNATE, BASE, BASE_LIST, CRAFT_LIST, SEQUENCE, SKY, crew_first  # noqa: E402
 
 GAMES = 4
-PLAYERS = {"shared": 4, "separate": 3}
+PLAYERS = {"shared": 4, "separate": 3, "separate4": 4}
+SHARES = {3: (5, 5, 4), 4: (4, 4, 3, 3)}    # of 14 places
+SENT = 5                                    # soldiers of each other player who move to the host's base
 check = lists.check
 
 
@@ -76,33 +78,34 @@ def set_up_shared(p, ls):
 
 
 def set_up_separate(p, ls):
-    w = ls.w
-    for seat in (1, 2):
+    w, guests = ls.w, range(1, p.players)
+    for seat in guests:
         gc, home = w.both[seat], p.bases[seat]
-        rows = w.soldiers(gc, home)[:5]
+        rows = w.soldiers(gc, home)[:SENT]
         for s in rows:
             if s["craftId"] >= 0:
                 w.order(gc, "craft_assign", home, {"craftId": s["craftId"], "craftType": s["craft"], "soldierId": s["id"],
                                                    "soldierOwner": seat, "onOff": False})
         ok, why = w.order(gc, "transfer", home, {"to": BASE, "soldiers": [s["id"] for s in rows]})
         assert ok, ("premise: the soldiers move to the host's base", seat, why)
-    orders.poll(lambda: w.host.ok({"cmd": "incoming_transfers", "base": BASE})["soldiers"] == 10)
+    orders.poll(lambda: w.host.ok({"cmd": "incoming_transfers", "base": BASE})["soldiers"] == SENT * len(guests))
     w.host.ok({"cmd": "force_transfer_arrivals", "base": BASE})
-    assert orders.poll(lambda: all(sum(s["owner"] in (1, 2) for s in ls.roster(gc)) == 10 for gc in w.both)), "premise: arrived"
+    assert orders.poll(lambda: all(sum(s["owner"] in guests for s in ls.roster(gc)) == SENT * len(guests) for gc in w.both)), \
+        "premise: arrived"
     for gc in w.both:
         session.drain_host_coop_notice_staged(gc)
     for s in ls.roster(w.host):
         if s["craftId"] >= 0:
             assert assign(ls, s["owner"], s["id"], False)[0], "premise: an empty craft"
-    for seat, share in enumerate((5, 5, 4)):
+    for seat, share in enumerate(SHARES[p.players]):
         own = [s["id"] for s in ls.roster(w.host) if s["owner"] == seat]
         answers = [assign(ls, seat, sid) for sid in own[:share + 1]]
         want = [(True, "")] * share + [(False, "STR_NOT_ENOUGH_CRAFT_SPACE")] * (len(answers) - share)
-        check(f"separate, shares: player {seat + 1} has {share} places", answers == want and len(answers) >= share, answers)
+        check(f"{ls.mode}, shares: player {seat + 1} has {share} places", answers == want and len(answers) >= share, answers)
     one_crew(ls)
     owner = ls.owner()
-    check("separate, default: the crew leaves in turn, by seat",
-          all([owner[i] for i in ls.crew_order(gc)] == [n % 3 for n in range(14)] for gc in w.both),
+    check(f"{ls.mode}, default: the crew leaves in turn, by seat",
+          all([owner[i] for i in ls.crew_order(gc)] == [n % p.players for n in range(14)] for gc in w.both),
           [[owner[i] for i in ls.crew_order(gc)] for gc in w.both])
 
 
@@ -236,9 +239,9 @@ def run(mode):
     players = PLAYERS[mode]
     options = {seat: (locks.TRADITIONAL if seat == 0 else locks.PARALLEL) for seat in range(players)}
     with party.Party(f"crew_{mode}", players=players, seat_options=options) as p:
-        p.start_campaign(mode)
+        p.start_campaign(mode.rstrip("4"))
         p.slow_clock()
-        ls = locks.Locks(mode, World(p, mode == "separate"))
+        ls = locks.Locks(mode, World(p, mode != "shared"))
         orders.slow(ls.w)
         (set_up_shared if mode == "shared" else set_up_separate)(p, ls)
         rows_lists(p, ls)

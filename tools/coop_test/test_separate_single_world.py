@@ -15,6 +15,7 @@ import shared_fixture
 import session
 import geo as geo_helpers
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT
+from separate_campaign_fixture import places
 
 
 SAVE = "separate_schema3_resume.sav"
@@ -422,7 +423,7 @@ def main():
             (crew_screen, foreign_roster)
         assert crew_screen["maxUnits"] == 14, crew_screen
         assert crew_screen["usedNum"] == 0, crew_screen
-        assert crew_screen["availableNum"] == 7, crew_screen
+        assert crew_screen["availableNum"] == places("HostPlayer"), crew_screen
         host.ok({"cmd": "pop_state"})
 
         # Assign the host-owned guest to the client's craft through the real
@@ -443,7 +444,7 @@ def main():
                  "base": "ClientBase", "craft_id": foreign_craft_id})
         assigned_screen = host.ok({"cmd": "screen_state"})
         assert assigned_screen["usedNum"] == 1, assigned_screen
-        assert assigned_screen["availableNum"] == 6, assigned_screen
+        assert assigned_screen["availableNum"] == places("HostPlayer") - 1, assigned_screen
         host.ok({"cmd": "pop_state"})
 
         assert not any(s["id"] == transfer_soldier["id"]

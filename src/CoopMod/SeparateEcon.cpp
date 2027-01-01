@@ -95,6 +95,14 @@ struct BaseDefenseRecord
 };
 BaseDefenseRecord g_baseDefense;
 
+// A player left while the window waits for somebody's OK, and the others stay: the window goes out again after the return.
+void baseDefensePlayerLeft(const CoopPlayerEvent& event)
+{
+	if (event.kind == CoopPlayerEvent::Left && g_baseDefense.save && !g_baseDefense.allClientsOk())
+		g_baseDefense.resend = true;
+}
+const bool g_baseDefenseHears = (CoopPlayers::listen(baseDefensePlayerLeft), true);
+
 // The host's base defence of attack @a attack is open in the loaded world.
 bool recordOpen(Game* game, int attack)
 {

@@ -58,7 +58,7 @@ def main():
         after = dict(after_h["playerFunds"])
         assert after == after_c["playerFunds"], (after_h, after_c)
         income = settled_income
-        player_count = 2
+        player_count = len(fixture.players())
         host_net = income - maintenance["HostPlayer"]
         client_net = income - maintenance["ClientPlayer"]
         host_delta = int(host_net / player_count)

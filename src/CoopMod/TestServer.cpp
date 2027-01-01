@@ -4208,7 +4208,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	}
 	else if (cmd == "lobby_state")
 	{
-		// campaign-lobby introspection
+		// campaign-lobby introspection. {seat}: the second player that "ready", "rowStatus" and "clientRowName" tell about
+		const int second = req.get("seat", 1).asInt();
 		LobbyMenu* lobby = findState<LobbyMenu>(_game);
 		resp["lobbyOpen"] = (lobby != nullptr);
 		resp["lobbyMode"] = connectionTCP::session.lobbyMode;
@@ -4216,14 +4217,14 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["startEligible"] = (lobby != nullptr) && lobby->startEligible();
 		resp["readyPending"] = CoopLobby::testAutoReadyPending(_game);
 		resp["ready"][0] = CoopLobby::ready(0); // the host
-		resp["ready"][1] = CoopLobby::ready(1);
+		resp["ready"][1] = CoopLobby::ready(second);
 		if (lobby)
 		{
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
 			resp["rowStatus"][CoopPlayers::name(0)] = lobby->rowStatusById(1);
-			resp["rowStatus"][CoopPlayers::name(1)] = lobby->rowStatusById(2);
+			resp["rowStatus"][CoopPlayers::name(second)] = lobby->rowStatusById(second + 1);
 			resp["rows"] = Json::arrayValue; // what the list shows: name, READY (not over a running game), team, ping
 			for (const auto& cells : lobby->shownRows())
 			{
@@ -4233,7 +4234,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				resp["rows"].append(shown);
 			}
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
-			resp["clientRowName"] = lobby->rowNameById(2);
+			resp["clientRowName"] = lobby->rowNameById(second + 1);
 			int idx = 0;
 			for (const auto& n : lobby->rosterNames())
 			{
@@ -19941,8 +19942,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["udpActive"] = isConnectionUDPActive();
 			resp["rendezvousActive"] = isRendezvousConnectionActive();
 			resp["sessionLocked"] = connectionTCP::session.sessionLocked;
-			resp["playerReady"] = connectionTCP::isPlayerReady;
-			resp["playersReady"] = connectionTCP::isPlayersReady;
 			resp["lobbyClosed"] = connectionTCP::session.lobbyClosed;
 			resp["lobbyFileStatus"] = connectionTCP::LobbyFileStatus;
 			resp["lobbyMode"] = connectionTCP::session.lobbyMode;
@@ -19955,7 +19954,9 @@ std::string TestServer::execute(const std::string& line)
 			resp["hotseat"] = connectionTCP::_isHotseatActive;
 			resp["hotseatReactionFire"] = connectionTCP::_isHotseatReactionFireEnabled;
 			resp["hostName"] = coop->getHostName();
-			resp["clientName"] = coop->getCurrentClientName();
+			// {seat}: the host tells that player's name
+			resp["clientName"] = connectionTCP::getServerOwner() && req.isMember("seat")
+				? CoopPlayers::name(req["seat"].asInt()) : coop->getCurrentClientName();
 			resp["insideCoopBase"] = coop->playerInsideCoopBase;
 			// this machine's SHARED seat - the value Soldier::getOwnerPlayerId() is
 			// compared against, so a test can pick a soldier this player owns.
