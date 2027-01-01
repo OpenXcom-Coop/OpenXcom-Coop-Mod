@@ -2860,6 +2860,7 @@ bool craftOrderValidate(Game* game, const Json::Value& payload, Base* base, int 
 {
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	if (!craft) { failReason = "craft not found"; return false; }
+	if (craft->isInBattlescape()) { failReason = "craft not ready"; return false; } // its battle has just begun, see craftExistsValidate
 	// vanilla launch/redirect gate (InterceptState::lstCraftsLeftClick allowStart).
 	const std::string status = craft->getStatus();
 	bool allow = status == "STR_READY"
@@ -2968,7 +2969,11 @@ void craftOrderApply(Game* game, Json::Value& payload, Base* base, int seat)
 bool craftExistsValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
                          int64_t& cost, std::string& failReason)
 {
-	if (!resolveOrderCraft(game, payload, base)) { failReason = "craft not found"; return false; }
+	const Craft* craft = resolveOrderCraft(game, payload, base);
+	if (!craft) { failReason = "craft not found"; return false; }
+	// An order can arrive when the craft's battle has just begun. The end of a battle reads from the craft's destination what
+	// was fought over: with the own base there, the battle would count as a lost defence of that base and destroy it.
+	if (craft->isInBattlescape()) { failReason = "craft not ready"; return false; }
 	cost = 0;
 	return true;
 }
