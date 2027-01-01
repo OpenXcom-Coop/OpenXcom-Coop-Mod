@@ -59,15 +59,19 @@ class Table:
         return [line.strip()[2:] for line in block.group(1).splitlines()] if block else []
 
     @staticmethod
-    def start(gc):
-        gc.spawn()
-        gc.connect()
-
-    @staticmethod
-    def to_menu(gc):
-        gc.ok({"cmd": "disconnect_to_menu"})
+    def at_menu(gc):
+        """The main menu is on top and has ended what was before it. A command sent earlier is undone by that."""
         gc.wait_for("the main menu", lambda: (session.top_state(gc) == "MainMenuState" and not gc.cmd(
             {"cmd": "get_state"}).get("mainMenuInitPending")) or None)
+
+    def start(self, gc):
+        gc.spawn()
+        gc.connect()
+        self.at_menu(gc)
+
+    def to_menu(self, gc):
+        gc.ok({"cmd": "disconnect_to_menu"})
+        self.at_menu(gc)
 
     def new_window(self):
         self.host.ok({"cmd": "open_new_game", "mode": "shared"})
