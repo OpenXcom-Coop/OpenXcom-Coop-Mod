@@ -7829,7 +7829,12 @@ static std::atomic<bool> g_coopTestHoldWorldLoad{false};
 static std::atomic<bool> g_coopTestHoldStreamEnd{false};
 static std::atomic<bool> g_coopTestStreamEndHolding{false};
 
-void coopTestHoldWorldStreamArm(bool on) { g_coopTestHoldWorldStream.store(on); }
+static std::atomic<int> g_coopTestHoldWorldSeat{0}; // whose copy waits, 0 = everybody's
+void coopTestHoldWorldStreamArm(bool on, int seat)
+{
+	g_coopTestHoldWorldSeat.store(seat);
+	g_coopTestHoldWorldStream.store(on);
+}
 bool coopTestHoldWorldStreamArmed() { return g_coopTestHoldWorldStream.load(); }
 void coopTestHoldWorldAdoptArm(bool on) { g_coopTestHoldWorldAdopt.store(on); }
 bool coopTestHoldWorldAdoptArmed() { return g_coopTestHoldWorldAdopt.load(); }
@@ -7850,12 +7855,15 @@ bool coopTestStreamEndIsHeld()
 	return g_coopTestStreamEndHolding.load();
 }
 
-// The streaming thread asks: whether a world waits before its final MAP_RESULT_LOAD_PROGRESS.
-bool coopTestWorldStreamIsHeld()
+// The streaming thread asks: whether this player's world waits before its final MAP_RESULT_LOAD_PROGRESS.
+bool coopTestWorldStreamIsHeld(int seat)
 {
-	static bool holding = false;
-	static Uint32 since = 0;
-	const bool armed = g_coopTestHoldWorldStream.load();
+	static std::map<int, bool> holdingBySeat;
+	static std::map<int, Uint32> sinceBySeat;
+	bool& holding = holdingBySeat[seat];
+	Uint32& since = sinceBySeat[seat];
+	const int only = g_coopTestHoldWorldSeat.load();
+	const bool armed = g_coopTestHoldWorldStream.load() && (only == 0 || only == seat);
 	if (armed && !holding)
 	{
 		holding = true;

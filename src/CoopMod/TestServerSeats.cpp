@@ -31,6 +31,7 @@
 #include "../Engine/Options.h"
 #include "../Engine/State.h"
 #include "../Geoscape/GeoscapeState.h"
+#include "CoopLines.h"
 #include "CoopPlayers.h"
 #include "connectionTCP.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
@@ -123,7 +124,8 @@ const char* stateName(CoopPlayerState state)
  * session_seats: who plays, as this machine knows it, one row for every place. A client knows less than the host, and
  * a value that this machine does not know is left out of the row.
  * Reply {ok, localSeat, maxPlayers, players, sessionNumber (0 = no session), seats: [{seat, name, state, local, host,
- * side: "xcom" | "alien", connected, leftByChoice, repairing, pingMs, vote: "none" | "open" | "yes" | "no",
+ * side: "xcom" | "alien", connected, leftByChoice, repairing, queue: {messages, bytes, oldestMs} (what waits to be sent
+ * to that player), pingMs, vote: "none" | "open" | "yes" | "no",
  * transport, speed, screen (-1 = the globe), away, ageMs}]}.
  */
 void sessionSeats(Game* game, Json::Value& resp)
@@ -151,6 +153,13 @@ void sessionSeats(Game* game, Json::Value& resp)
 			row["connected"] = player.connected();
 			row["leftByChoice"] = player.leftByChoice;
 			row["repairing"] = player.repairing;
+			if (seat != mySeat && (seat == 0 || mySeat == 0))
+			{
+				const CoopLines::Waiting waiting = CoopLines::waiting(seat);
+				row["queue"]["messages"] = (Json::UInt)waiting.messages;
+				row["queue"]["bytes"] = (Json::UInt)waiting.bytes;
+				row["queue"]["oldestMs"] = waiting.oldestMs;
+			}
 			if (player.pingMs >= 0)
 				row["pingMs"] = player.pingMs;
 			const int cast = vote.active && seat < (int)vote.votes.size() ? vote.votes[seat] : -2;

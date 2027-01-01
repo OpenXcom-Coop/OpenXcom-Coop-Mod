@@ -384,12 +384,12 @@ bool equipOkPressed();
 
 // TEST-ONLY world-stream holds (TestServer hold_world_stream / hold_stream_end / hold_world_adopt / hold_world_load),
 // inert unless armed; bodies: connectionTCP.cpp beside hold_battle_ready.
-void coopTestHoldWorldStreamArm(bool on);
+void coopTestHoldWorldStreamArm(bool on, int seat); // seat 0 = every player's copy
 bool coopTestHoldWorldStreamArmed();
 void coopTestHoldStreamEndArm(bool on);
 bool coopTestHoldStreamEndArmed();
 bool coopTestHoldStreamEndHolding();
-bool coopTestWorldStreamIsHeld(); // the streaming thread asks, for each copy it could end
+bool coopTestWorldStreamIsHeld(int seat); // the streaming thread asks, for each copy it could end
 bool coopTestStreamEndIsHeld();
 void coopTestHoldWorldAdoptArm(bool on);
 bool coopTestHoldWorldAdoptArmed();
