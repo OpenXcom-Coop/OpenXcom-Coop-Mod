@@ -17,6 +17,9 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopSharedStart.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
+#include "CoopStreams.h"
 #include "connectionTCP.h"
 #include "../Engine/Game.h"
 #include "../Engine/Logger.h"
@@ -36,8 +39,8 @@ namespace CoopSharedStart
 namespace
 {
 
-/// HOST: the early world went out and the second player has not acknowledged it yet.
-bool g_earlyWorldPending = false;
+/// HOST: the players who got the early world and have not acknowledged it yet.
+CoopSeatSet g_earlyWorldAt;
 /// HOST: the finished world waits for that acknowledgement (or for the streamer).
 bool g_finishedWorldHeld = false;
 /// HOST: the early world is being written right now.
@@ -132,20 +135,27 @@ bool hostPlacesFirstBase(Game *game)
 }
 
 /**
- * HOST: streams this world, whose first base is not named yet, to the second player. Its acknowledgement then comes
+ * HOST: streams this world, whose first base is not named yet, to a player or to all others (-1). Its acknowledgement then comes
  * before the finished world goes out, and the second player watches the placement: the step this host is on goes out
  * on the next frame, whatever was sent before.
  * @return True when the world streams.
  */
-bool streamPlacementWorld(Game *game)
+bool streamPlacementWorld(Game *game, int seat)
 {
 	g_writingEarlyWorld = true;
-	game->getCoopMod()->streamSharedWorldToClient();
+	game->getCoopMod()->streamSharedWorldToClient(seat);
 	g_writingEarlyWorld = false;
-	g_earlyWorldPending = connectionTCP::coopWorldStreamBusy();
-	g_placementWatched = g_earlyWorldPending;
+	bool streaming = false;
+	for (int receiver : seat > 0 ? std::vector<int>{ seat } : CoopPlayers::clients())
+	{
+		if (!CoopStreams::busy(receiver))
+			continue;
+		g_earlyWorldAt.add(receiver);
+		streaming = true;
+	}
+	g_placementWatched = g_placementWatched || streaming;
 	g_placementSent = Json::Value();
-	return g_earlyWorldPending;
+	return streaming;
 }
 
 }
@@ -179,7 +189,7 @@ bool writingEarlyWorld()
 
 void streamEarlyWorld(Game *game)
 {
-	g_earlyWorldPending = false;
+	g_earlyWorldAt.clear();
 	g_finishedWorldHeld = false;
 	g_placementWatched = false;
 	if (!hostPlacesFirstBase(game) || !firstBaseUnplaced(game->getSavedGame()))
@@ -192,19 +202,19 @@ void streamEarlyWorld(Game *game)
 		return;
 	}
 	// the second player watches the placement from here: the steps go out from the next frame on
-	const bool streaming = streamPlacementWorld(game);
+	const bool streaming = streamPlacementWorld(game, -1);
 	Log(LOG_INFO) << "[coop-shared] the world goes to the second player while the first base is placed: "
 		<< (streaming ? "streaming" : "FAILED");
 }
 
-bool streamWorldWhilePlacing(Game *game)
+bool streamWorldWhilePlacing(Game *game, int seat)
 {
 	// the caller answers a busy streamer itself, so the streamer is idle here
 	if (!hostPlacesFirstBase(game) || !beforeFirstMonth(game->getSavedGame()))
 	{
 		return false;
 	}
-	const bool streaming = streamPlacementWorld(game);
+	const bool streaming = streamPlacementWorld(game, seat);
 	Log(LOG_INFO) << "[coop-shared] the second player asks for the world while the first base is placed: "
 		<< (streaming ? "streaming" : "FAILED") << "; it watches from the step the host is on";
 	return true;
@@ -226,20 +236,20 @@ bool holdFinishedWorld(Game *game)
 {
 	connectionTCP *coop = game ? game->getCoopMod() : nullptr;
 	if (!coop || !connectionTCP::getServerOwner() || !coop->isSharedCampaign()
-		|| (!g_earlyWorldPending && !connectionTCP::coopWorldStreamBusy()))
+		|| (g_earlyWorldAt.empty() && !connectionTCP::coopWorldStreamBusy()))
 	{
 		return false;
 	}
 	g_finishedWorldHeld = true;
 	Log(LOG_INFO) << "[coop-shared] the finished world waits until the second player has adopted the world from START"
-		" CAMPAIGN (adopted=" << !g_earlyWorldPending << " streamerBusy=" << connectionTCP::coopWorldStreamBusy() << ")";
+		" CAMPAIGN (adopted=" << g_earlyWorldAt.empty() << " streamerBusy=" << connectionTCP::coopWorldStreamBusy() << ")";
 	return true;
 }
 
 void pump(Game *game)
 {
 	pumpPlacement(game);
-	if (!g_finishedWorldHeld || g_earlyWorldPending || !game || !game->getCoopMod() || !connectionTCP::getServerOwner()
+	if (!g_finishedWorldHeld || !g_earlyWorldAt.empty() || !game || !game->getCoopMod() || !connectionTCP::getServerOwner()
 		|| connectionTCP::coopWorldStreamBusy())
 	{
 		return;
@@ -253,9 +263,9 @@ void pump(Game *game)
 
 bool earlyWorldAckSuperseded(bool adoptedWorld)
 {
-	if (!adoptedWorld || !g_earlyWorldPending || !connectionTCP::getServerOwner())
+	if (!adoptedWorld || !g_earlyWorldAt.has(CoopNet::sender()) || !connectionTCP::getServerOwner())
 		return false;
-	g_earlyWorldPending = false;
+	g_earlyWorldAt.remove(CoopNet::sender());
 	if (!g_finishedWorldHeld)
 		return false;
 	Log(LOG_INFO) << "[coop-shared] the world from START CAMPAIGN adopted after the base was named; the finished world"
@@ -300,9 +310,14 @@ const Placement &hostPlacement()
 	return g_hostPlacement;
 }
 
+void onPlayerLeft(int seat)
+{
+	g_earlyWorldAt.remove(seat);
+}
+
 void reset()
 {
-	g_earlyWorldPending = false;
+	g_earlyWorldAt.clear();
 	g_finishedWorldHeld = false;
 	g_writingEarlyWorld = false;
 	g_placementWatched = false;

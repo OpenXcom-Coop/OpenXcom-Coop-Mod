@@ -19,6 +19,7 @@
  */
 #include "../Engine/State.h"
 #include "../CoopMod/SharedEcon.h"
+#include "../CoopMod/CrewControls.h"
 #include <vector>
 #include "SoldierSortUtil.h"
 
@@ -59,6 +60,7 @@ private:
 	/// this roster, which in SHARED is the ONE shared roster.
 	SharedEcon::ScreenRefresh _sharedRefresh;
 	void initList(size_t scrl);
+	CrewControls _crewControls; // coop: the buttons of a list with the soldiers of all players
 public:
 	/// Creates the Soldiers state.
 	SoldiersState(Base *base);
@@ -88,6 +90,12 @@ public:
 	void moveSoldierDown(Action *action, unsigned int row, bool max = false);
 	/// Handler for clicking the OK button.
 	void btnOkClick(Action *action);
+	/// coop: handler for clicking the Alternate button.
+	void btnAlternateClick(Action *action);
+	/// coop: handler for clicking the Sequence button.
+	void btnSequenceClick(Action *action);
+	/// coop: handler for clicking the My Soldiers Only button.
+	void btnOwnOnlyClick(Action *action);
 	/// Handler for clicking the Psi Training button.
 	void btnPsiTrainingClick(Action *action);
 	void btnTrainingClick(Action *action);

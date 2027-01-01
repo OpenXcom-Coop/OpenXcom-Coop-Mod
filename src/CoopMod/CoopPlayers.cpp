@@ -18,11 +18,13 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopPlayers.h"
+#include "CoopLines.h"
 #include "CoopNet.h"
 #include "CoopSide.h"
 #include "connectionTCP.h"
 #include "../Engine/Logger.h"
 #include "../Savegame/SavedGame.h"
+#include <SDL.h>
 #include <array>
 #include <mutex>
 #include <random>
@@ -44,6 +46,10 @@ struct Table
 
 std::mutex g_tableMutex; // the network threads read the table too
 Table g_table;
+std::array<CoopClock, COOP_MAX_SEATS> g_clocks; // game thread
+
+/// Three missed messages. A player whose game hangs must not let the clock run on.
+const unsigned CLOCK_LATE_MS = 300;
 
 const char* const STATE_NAMES[] = { "free", "joining", "lobby", "loading", "playing", "gone" };
 
@@ -111,8 +117,8 @@ Json::Value rowsToJson(const Table& table)
 		out["seat"] = seat;
 		out["name"] = row.name;
 		out["state"] = stateName(row.state);
-		if (row.pingMs >= 0)
-			out["ping"] = row.pingMs;
+		if (CoopLines::ping(seat) >= 0)
+			out["ping"] = CoopLines::ping(seat);
 		if (row.leftByChoice)
 			out["byChoice"] = true;
 		if (row.repairing)
@@ -174,7 +180,7 @@ void commit(const Table& next)
 		message["players"] = rowsToJson(next);
 		// a player who joins right now gets the table with the answer
 		for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
-			if (before.rows[seat].connected() && next.rows[seat].connected())
+			if (before.rows[seat].connected() && before.rows[seat].state != CoopPlayerState::Joining && next.rows[seat].connected())
 				CoopNet::sendTo(seat, message);
 	}
 	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
@@ -195,7 +201,7 @@ void commit(const Table& next)
 }
 
 /// The place that @a name gets in @a table, -1 = none.
-int placeFor(const Table& table, const std::string& name)
+int findPlace(const Table& table, const std::string& name)
 {
 	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
 		if (table.rows[seat].state != CoopPlayerState::Free && table.rows[seat].name == name)
@@ -237,6 +243,9 @@ CoopPlayer player(int seat)
 		row = g_table.rows[seat];
 	}
 	row.seat = seat;
+	const int ping = CoopLines::ping(seat); // a client has a connection to the host only, and the other times from there
+	if (ping >= 0)
+		row.pingMs = ping;
 	if (row.state != CoopPlayerState::Free)
 	{
 		const SavedGame* save = connectionTCP::getStaticSave();
@@ -334,16 +343,15 @@ bool allPlaying()
 	return open.empty();
 }
 
-std::string names(const std::vector<int>& seats)
+CoopClock clock(int seat)
 {
-	std::string text;
-	for (int seat : seats)
-	{
-		const std::string one = name(seat);
-		if (!one.empty())
-			text += (text.empty() ? "" : ", ") + one;
-	}
-	return text;
+	return validSeat(seat) ? g_clocks[seat] : CoopClock();
+}
+
+std::string clockSpeed(int seat)
+{
+	const CoopClock heard = clock(seat);
+	return heard.away || SDL_GetTicks() - heard.heardAt > CLOCK_LATE_MS ? std::string() : heard.speed;
 }
 
 std::uint32_t sessionNumber()
@@ -361,6 +369,68 @@ void listen(std::function<void(const CoopPlayerEvent&)> what)
 
 namespace CoopPlayersKeeper
 {
+
+void heardTime(int seat, const Json::Value& message)
+{
+	if (!validSeat(seat))
+		return;
+	CoopClock& clock = g_clocks[seat];
+	clock.speed = message.get("time_speed", "").asString();
+	clock.hold = message.get("hold", false).asBool();
+	// the last message before another screen covers the globe says so, and nothing about where the player is
+	clock.away = message.get("away", false).asBool();
+	if (!clock.away)
+	{
+		clock.screen = message.get("geo_focus", -1).asInt();
+		clock.heardAt = SDL_GetTicks();
+	}
+}
+
+void heardScreen(int seat, int screen)
+{
+	if (validSeat(seat))
+		g_clocks[seat].screen = screen;
+}
+
+void writeClocks(Json::Value& message)
+{
+	const std::vector<int> clients = CoopPlayers::clients();
+	if (clients.size() < 2)
+		return;
+	Json::Value list(Json::arrayValue);
+	for (int seat : clients)
+	{
+		const CoopClock& clock = g_clocks[seat];
+		Json::Value out;
+		out["seat"] = seat;
+		out["speed"] = clock.speed;
+		out["away"] = clock.away;
+		out["hold"] = clock.hold;
+		out["screen"] = clock.screen;
+		out["ageMs"] = SDL_GetTicks() - clock.heardAt;
+		list.append(out);
+	}
+	message["clocks"] = list;
+}
+
+void adoptClocks(const Json::Value& message)
+{
+	const Json::Value& list = message["clocks"];
+	if (!list.isArray())
+		return;
+	for (const Json::Value& in : list)
+	{
+		const int seat = in.get("seat", -1).asInt();
+		if (!validSeat(seat) || seat == 0 || seat == CoopPlayers::mySeat())
+			continue;
+		CoopClock& clock = g_clocks[seat];
+		clock.speed = in.get("speed", "").asString();
+		clock.away = in.get("away", false).asBool();
+		clock.hold = in.get("hold", false).asBool();
+		clock.screen = in.get("screen", -1).asInt();
+		clock.heardAt = SDL_GetTicks() - in.get("ageMs", 0u).asUInt();
+	}
+}
 
 void startHost(const std::string& hostName, const std::vector<std::string>& savedNames)
 {
@@ -387,7 +457,7 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 int admit(const std::string& name)
 {
 	Table next = tableCopy();
-	const int seat = placeFor(next, name);
+	const int seat = findPlace(next, name);
 	if (seat < 0)
 		return -1;
 	next.rows[seat].name = name;
@@ -395,13 +465,14 @@ int admit(const std::string& name)
 	next.rows[seat].pingMs = -1;
 	next.rows[seat].leftByChoice = false;
 	next.rows[seat].repairing = false;
+	g_clocks[seat] = CoopClock();
 	commit(next);
 	return seat;
 }
 
-bool hasPlaceFor(const std::string& name)
+int placeFor(const std::string& name)
 {
-	return placeFor(tableCopy(), name) >= 0;
+	return findPlace(tableCopy(), name);
 }
 
 void setStarted(bool started)
@@ -420,14 +491,6 @@ void setState(const std::vector<int>& seats, CoopPlayerState state)
 		if (validSeat(seat) && next.rows[seat].connected())
 			next.rows[seat].state = state;
 	commit(next);
-}
-
-void setPing(int seat, int pingMs)
-{
-	if (!validSeat(seat))
-		return;
-	std::lock_guard<std::mutex> lock(g_tableMutex);
-	g_table.rows[seat].pingMs = pingMs;
 }
 
 void beginRepair(int seat)
@@ -477,6 +540,7 @@ void end()
 			return;
 		g_table = Table();
 	}
+	g_clocks = std::array<CoopClock, COOP_MAX_SEATS>();
 	Log(LOG_INFO) << "[coop-players] the session has ended on this machine";
 	tell(CoopPlayerEvent::SessionEnded, -1);
 }
