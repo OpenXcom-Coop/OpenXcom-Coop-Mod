@@ -71,6 +71,7 @@
     "test_right_click_keeps_walk",
     "test_separate_base_limit_of_four",
     "test_separate_month_of_four",
+    "test_separate_one_leaves_lobby",
     "test_separate_orders_of_three",
     "test_separate_player_gone_on_globe",
     "test_separate_research_of_three",
