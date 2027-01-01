@@ -550,12 +550,12 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			// The host already executed eventLogic and resolved any random research.
 			// Adopt its canonical Shared Research list before constructing the event
 			// state, so the replica cannot select a different event reward.
-			const std::string owner = obj.get("ownerPlayerName", "").asString();
-			const std::string researchOwner = obj.get("researchPlayer", owner).asString();
+			const std::string eventOwner = obj.get("ownerPlayerName", "").asString(); // whose window it is
+			const std::string owner = obj.get("researchPlayer", eventOwner).asString(); // whose research the topics go to
 			Base* researchBase = nullptr;
 			for (Base* candidate : *game->getSavedGame()->getBases())
-				if (candidate && (researchOwner.empty()
-					? !candidate->_isForeignBase : candidate->isOwnedByPlayer(researchOwner)))
+				if (candidate && (owner.empty()
+					? !candidate->_isForeignBase : candidate->isOwnedByPlayer(owner)))
 				{
 					researchBase = candidate;
 					break;
@@ -581,11 +581,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			// Private research: the host gave the event's topics to the owner's
 			// profile, so adopt that profile's new topics at the owner's base.
 			const Json::Value& ownerResearch = obj["ownerResearch"];
-			if (!researchOwner.empty() && researchBase && researchBase->isOwnedByPlayer(researchOwner))
+			if (!owner.empty() && researchBase && researchBase->isOwnedByPlayer(owner))
 				for (Json::ArrayIndex i = 0; i < ownerResearch.size(); ++i)
 				{
 					const std::string name = ownerResearch[i].asString();
-					if (!game->getSavedGame()->isResearchedForPlayer(name, researchOwner, false))
+					if (!game->getSavedGame()->isResearchedForPlayer(name, owner, false))
 						if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 						{
 							adoptedArticle = !rule->getLookup()
@@ -616,7 +616,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 					// The replica only shows the host's result. Constructing the
 					// window must not run eventLogic here: that would apply funds,
 					// transfers, mission rolls and RNG to the replica a second time.
-					if ((owner.empty() || owner == connectionTCP::seatName(connectionTCP::localSeat())) && showsHostNotices(game))
+					if ((eventOwner.empty() || eventOwner == connectionTCP::seatName(connectionTCP::localSeat())) && showsHostNotices(game))
 					{
 						GeoscapeEventDisplay display;
 						display.place = obj.get("place", "").asString();
@@ -626,7 +626,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 								display.rows.push_back(std::make_pair(
 									rows[i][0].asString(), rows[i][1].asString()));
 						GeoscapeEventState* eventState = new GeoscapeEventState(
-							*eventRule, owner, false, &display);
+							*eventRule, eventOwner, false, &display);
 						std::string article = obj.get("researchName", "").asString();
 						if (article.empty()) article = adoptedArticle;
 						eventState->setReplicatedResearchNames(
