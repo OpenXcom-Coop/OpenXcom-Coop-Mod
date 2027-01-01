@@ -1,9 +1,10 @@
-"""An evening: four players, one campaign, from the lobby to the last battle, everything at random and everybody at once.
+"""An evening: three or four players, one campaign, from the lobby to the last battle, everything at random and everybody at once.
 
 Not a test of the ordinary run: started by hand. It joins what the other random runs do one by one.
 
   lobby    test_lobby_random_actions.py: players join, leave, press READY, lose their game, the host clicks their teams.
-           Then everybody is there, the sides are the ones of this evening, and the host presses START
+           Then everybody is there, the sides are the ones of this evening, and the host presses START. With --one-leaves
+           one more player has come, and leaves for good before START: everybody behind that player moves up
   globe    everybody_works.py: everybody gives orders of its own at the same time, and sometimes only presses what is there
            (everybody_plays.py). UFOs, mission sites and attacks on bases come from the seed
   battle   everybody_fights.py: random moves of everybody, turn after turn, until the battle ends. After --turns turns the
@@ -20,7 +21,7 @@ every window is closed and the clock runs for everybody.
 Kinds of campaign: shared, separate, pvp (the seed chooses who plays the aliens, or --sides XAXA).
 The log evening.txt next to the host's log says what every player did, and when.
 
-Run:  python tools/coop_test/everybody_evening.py --mode shared [--minutes 25] [--months 3] [--seed N]
+Run:  python tools/coop_test/everybody_evening.py --mode shared [--players 4] [--one-leaves] [--minutes 25] [--months 3] [--seed N]
 The same seed brings the same plan. Who is first when two do something at once is different in every run.
 Exit 0 = the evening was clean, 1 = a difference, a crash or a game that stands still.
 """
@@ -90,7 +91,7 @@ class Table(rooms.Party):
 # ---- the lobby ----------------------------------------------------------------------------------------------------------
 
 
-def lobby(p, kind, sides, seed, actions, write):
+def lobby(p, kind, sides, seed, actions, write, one_leaves=False):
     """Random actions, then everybody is there with these sides, START, and everybody is on the globe."""
     rng = random.Random("%s/lobby" % seed)
     rooms.WEIGHTS.update(dict.fromkeys(NOT_IN_THE_LOBBY, 0))
@@ -103,6 +104,13 @@ def lobby(p, kind, sides, seed, actions, write):
         done = run.do_join(rng)
         run.settle(done[0], done[1])
         write("lobby: %s" % done[2])
+    if one_leaves:
+        n = run.lobby.seats[rng.randrange(1, p.players - 1)]        # somebody sits behind this player
+        write("lobby: %s leaves for good, the seats were %s" % (p.names[n], [p.names[i] for i in run.lobby.seats]))
+        run.games[n].ok({"cmd": "disconnect_to_menu"})
+        run.gone(n)
+        run.settle((n,), 20)
+        run.games[n].shutdown()
     for seat, n in enumerate(run.lobby.seats):
         team = ALIEN if sides[seat] == "A" else XCOM
         if run.lobby.teams[n] != team:
@@ -115,6 +123,7 @@ def lobby(p, kind, sides, seed, actions, write):
     run.settle()
     write("lobby: START with the seats %s, sides %s" % ([p.names[n] for n in run.lobby.seats], sides))
     p.take_seats(run.lobby.seats)
+    p.players = len(run.lobby.seats)
     p.teams = {seat: ALIEN for seat, side in enumerate(sides) if side == "A"}
     p.press_start()
     p.place_bases(kind)
@@ -468,14 +477,15 @@ def crash_files():
 
 
 def play(args, write):
-    sides = args.sides or "XXXX"
-    with Table("evening", players=GAMES, transport="tcp", options={
+    sides = args.sides or "X" * args.players
+    with Table("evening", players=args.players + args.one_leaves, transport="tcp", options={
             "battleAutoEnd": False, "CoopTurnMode": random.Random(args.seed).choice(("parallel", "traditional"))}) as p:
         write.out = open(os.path.join(p.dir(0), "evening.txt"), "w", encoding="utf-8")
         p.host.cmd({"cmd": "set_seed", "seed": args.seed})
         run, number, months = None, 0, 0
         try:
-            lobby(p, "shared" if args.mode == "shared" else "separate", sides, args.seed, args.actions, write)
+            lobby(p, "shared" if args.mode == "shared" else "separate", sides, args.seed, args.actions, write,
+                  args.one_leaves)
             print("START, sides %s, %.0f s" % (sides, time.monotonic() - write.began), flush=True)
             run = Evening(p, args, sides, write)
             while run.months() < args.months and run.part() < 1:
@@ -523,6 +533,8 @@ class Log:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--mode", choices=("shared", "separate", "pvp"), default="shared")
+    parser.add_argument("--players", type=int, choices=(3, 4), default=GAMES)
+    parser.add_argument("--one-leaves", action="store_true", help="a fourth player leaves the lobby for good before START, with --players 3")
     parser.add_argument("--sides", default="", help="pvp: a letter for each seat, X plays X-COM and A the aliens")
     parser.add_argument("--minutes", type=float, default=25)
     parser.add_argument("--months", type=int, default=3)
@@ -534,10 +546,13 @@ def main():
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     args.seed = args.seed or random.SystemRandom().randrange(1, 1000000)
+    if args.one_leaves and args.players == GAMES:
+        parser.error("--one-leaves needs --players 3")
     if args.mode == "pvp" and not args.sides:
-        args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA"))
-    print("SEED %d: python tools/coop_test/everybody_evening.py --mode %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.mode, " --sides " + args.sides if args.sides else "", args.minutes, args.months, args.seed), flush=True)
+        args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA") if args.players == GAMES else (
+            "XXA", "XAX", "AXX", "XAA", "AXA"))
+    print("SEED %d: python tools/coop_test/everybody_evening.py --players %d%s --mode %s%s --minutes %g --months %d --seed %d" % (
+        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "", args.minutes, args.months, args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 

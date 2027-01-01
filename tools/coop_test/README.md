@@ -119,7 +119,7 @@ start close to each other, and everybody attacks what it sees. All copies are
 compared after each round, and the results on the page. With `--away 30` a player
 leaves in 30 of 100 rounds, or its game is killed, and comes back. A failed battle
 prints every field that differs and the command that plays it again. `--only
-XXAA/traditional` plays one kind. Start it by hand, no runner takes it. Ten battles
+XXAA/traditional` plays one kind, `--players 3` the kinds for three. Start it by hand, no runner takes it. Ten battles
 take about 10 minutes.
 
 ## Everybody works
@@ -142,8 +142,9 @@ battles of random moves, each to its end. At moments nobody chose a player leave
 by the menu or is killed and comes back, and once at least the host presses SAVE &
 QUIT and everybody goes on from the save. After each part all games are equal,
 nobody asked for a repair, no window stays and the clock runs. Modes: `shared`,
-`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--months`,
-`--seed` as above. Start it by hand, no runner takes it. What every player did is
+`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--players 3`
+plays it with three. With `--one-leaves` too, a fourth player leaves the lobby for good
+before START, and the players behind move up. `--months`, `--seed` as above. Start it by hand, no runner takes it. What every player did is
 in `evening.txt` next to the host's log.
 
 ## Tests
