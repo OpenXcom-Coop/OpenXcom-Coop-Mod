@@ -20039,9 +20039,9 @@ std::string TestServer::execute(const std::string& line)
 				// Preserve the gamemode from a loaded save (resume lobbies
 				// need the original PvP/PvE mode).  Only default to PVE
 				// when starting a fresh campaign.
-				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave())
+				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave() && connectionTCP::_coopGamemode != 0)
 				{
-					// keep the gamemode from the loaded save
+					// keep the gamemode from the loaded save. 0 = none yet: a new campaign is PVE, as from the host window
 				}
 				else
 				{
