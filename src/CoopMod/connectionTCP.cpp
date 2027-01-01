@@ -23425,6 +23425,18 @@ bool coopAbortVoteHolds(const char* held)
 	return true;
 }
 
+// True when a player of the other side is in the battle with the player at @a seat.
+static bool coopHasOpponent(int seat)
+{
+	const BattleAuthority& a = coopBattleAuthority();
+	for (int other = 0; other < COOP_MAX_SEATS; ++other)
+	{
+		if (a.seatMapped(other) && a.factionOf(other) != a.factionOf(seat))
+			return true;
+	}
+	return false;
+}
+
 // Either side of a PvP battle may give it up on its own turn: true when the abort @a seat asks for needs no vote,
 // because every other player in the battle is an opponent. Partners on one side still vote.
 static bool coopGivingUpNeedsNoVote(int seat)
@@ -41186,6 +41198,7 @@ void connectionTCP::abortVotePump(bool quiescent)
 	// at quiescence. The alien side: X-COM has won, as if every alien were down.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
 	g_aliensSurrender = a.factionOf(g_abortVoteStarter) == (int)FACTION_HOSTILE;
+	g_xcomRetreats = !g_aliensSurrender && coopHasOpponent(g_abortVoteStarter);
 	Json::Value note(Json::objectValue);
 	note["appliedMs"] = Json::UInt(SDL_GetTicks());
 	note["quiescentAtApply"] = quiescent;

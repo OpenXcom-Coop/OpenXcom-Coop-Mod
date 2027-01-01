@@ -244,11 +244,17 @@ def check_giving_up(p, split, asker):
 
 def check_page(p, split, asker):
     """The page after the battle is the same on every machine, with the result of X-COM. Then everybody leaves it."""
+    told = {}
+
     def page(gc):
         if session.top_state(gc) == "CoopState":
+            told[gc.name] = gc.cmd({"cmd": "coop_dialog_info"}).get("code")
             gc.cmd({"cmd": "coop_dialog_back"})
         return session.top_state(gc) == "DebriefingState"
     p.wait_all("the page after the battle", page, timeout=30)
+    message = session.COOP_DLG_XCOM_RETREATED if split[asker] == "X" else session.COOP_DLG_ALIENS_SURRENDERED
+    expect = {p.seat(n).name: message for n in range(len(split)) if split[n] != split[asker]}
+    want(told == expect, f"messages about the other side: {told}, want {expect}")
     shown = {n: p.seat(n).ok({"cmd": "debrief_state"}) for n in range(len(split))}
     title = "Craft is lost" if "X" not in split else "UFO is recovered" if split[asker] == "A" else "UFO is not recovered"
     want(shown[0]["title"] == title, f"the page says {shown[0]['title']!r}, want {title!r}")
