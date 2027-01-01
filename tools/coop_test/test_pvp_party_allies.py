@@ -13,6 +13,7 @@ Rows and cells:
   templates  own       both X-COM players save a layout and a craft loadout in the same slots: each of them keeps the own
                        ones, the host stores those of another player by name, and no alien player has any
              resumed   the same after save, quit and resume
+             unread    an article that an alien player reads before the save is not read for any X-COM player after the resume
   chat       side      a line on the globe reaches the ally and nobody else, from both sides
              all       with the switch to everybody it reaches everybody
   scripts    events    the month's scripts ask for topics. The one that both X-COM players have gives one event to one of
@@ -81,11 +82,12 @@ ufopaedia:
     text: {MONTH.PRE}ARC_{suffix}
 """ for suffix in ("BOTH", "HOST", "CLIENT"))
 LAYOUT_SLOT, CRAFT_SLOT = TMP.LAYOUT_SLOT, TMP.CRAFT_SLOT
+ARTICLE = "STR_SKYRANGER"
 WINDOW_S = 10
 
 
 class Allies(PP.Rows):
-    ROWS = (("gift", ("offered", "given", "refused")), ("templates", ("own", "resumed")), ("chat", ("side", "all")),
+    ROWS = (("gift", ("offered", "given", "refused")), ("templates", ("own", "resumed", "unread")), ("chat", ("side", "all")),
             ("scripts", ("events", "missions", "topics", "articles", "diary")), ("event", ("window", "money", "topic", "no_owner", "diary")), ("worlds", ("equal",)))
 
     def boot(self):
@@ -200,9 +202,21 @@ class Allies(PP.Rows):
     def row_templates(self):
         want = {s: self.save_templates(s) for s in self.xcom}
         self.templates_kept("own", want)
+        reader = self.p.seat(self.aliens[0])
+        reader.ok({"cmd": "open_article", "id": ARTICLE})
+        reader.ok({"cmd": "inject_input", "kind": "key", "key": 27})
         self.to_globe()
+        before = self.read_articles()
         RES.quit_and_resume(self.p, f"pvp_party_allies_{self.name}.sav")
         self.templates_kept("resumed", want)
+        after = self.read_articles()
+        self.cell("templates", "unread", after == before == self.everywhere({self.p.names[s]: {} for s in self.xcom}),
+                  f"marks of the X-COM players by seat, before {before}, after {after}")
+
+    def read_articles(self):
+        """{seat: {X-COM player: {article: 0 new, 1 read, 2 hidden}}} as every machine holds it."""
+        return self.by_seat(lambda gc: {e["name"]: e.get("ufopediaRuleStatus") or {}
+                                        for e in gc.ok({"cmd": "separate_profile_state"})["players"]})
 
     def row_chat(self):
         p = self.p

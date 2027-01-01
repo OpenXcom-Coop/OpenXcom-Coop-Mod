@@ -607,7 +607,8 @@ void SavedGame::loadCoopSaveFromMemory(const std::string& filename, Mod* mod, La
 
 	reader.tryRead("generatedEvents", _generatedEvents);
 	loadUfopediaRuleStatus(reader["ufopediaRuleStatus"]);
-	if (isSeparateCoopCampaign())
+	// the marks outside the players' own lists are the host's: none of an alien host go to an X-COM player
+	if (isSeparateCoopCampaign() && !_coopPlayers.empty() && !CoopSide::playerPlaysAliens(this, _coopPlayers.front()))
 		_separateCampaign.migrateLegacyUfopediaStatus(economyPlayers(), _ufopediaRuleStatus);
 	reader.tryRead("manufactureRuleStatus", _manufactureRuleStatus);
 	reader.tryRead("researchRuleStatus", _researchRuleStatus);
@@ -1233,7 +1234,8 @@ void SavedGame::load(const std::string &filename, Mod *mod, Language *lang)
 
 	reader.tryRead("generatedEvents", _generatedEvents);
 	loadUfopediaRuleStatus(reader["ufopediaRuleStatus"]);
-	if (isSeparateCoopCampaign())
+	// the marks outside the players' own lists are the host's: none of an alien host go to an X-COM player
+	if (isSeparateCoopCampaign() && !_coopPlayers.empty() && !CoopSide::playerPlaysAliens(this, _coopPlayers.front()))
 		_separateCampaign.migrateLegacyUfopediaStatus(economyPlayers(), _ufopediaRuleStatus);
 	reader.tryRead("manufactureRuleStatus", _manufactureRuleStatus);
 	reader.tryRead("researchRuleStatus", _researchRuleStatus);
