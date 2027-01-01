@@ -20,7 +20,8 @@ Month 1
 Month 2
   research   one player's topic ends: only that player has it
   away       an X-COM player leaves by the menu and comes back: everybody waits and reads the name, seat, wallets and bases
-             are as before, and a purchase after the return is paid from the own wallet
+             are as before, and a purchase after the return is paid from the own wallet. A page of the Ufopaedia that the
+             aliens have read is not marked as read for an X-COM player
   defence    a battleship attacks the base of an X-COM player: the window on every machine, the choice for the owner only,
              the battle after everybody's OK. All alien players vote to give up, and that is a surrender
   resume     save, everybody quits, everybody comes back: sides, bases, wallets, research
@@ -57,6 +58,7 @@ MISSION_DAYS = 15
 MONTHS = {1: 31, 2: 28}                             # the last days of January and February 1999
 AWAY = ("waits", "seat", "sides", "bases", "wallets")
 DAY_SPEED, HOUR_SPEED = 5, 4
+PAGE = "STR_MEDI_KIT"
 IGNORED = 4                                         # a UFO that is gone and only still in the list
 
 
@@ -68,7 +70,7 @@ class Campaign(PP.Rows):
             ("landing", ("asked", "sides", "teams", "round", "killed", "returned", "page", "sale", "equal")),
             ("month", STEPS["month"]),
             ("research", STEPS["research"]),
-            ("away", AWAY + ("purchase", "equal")),
+            ("away", AWAY + ("pages", "purchase", "equal")),
             ("defence", ("windows", "others_refused", "same_rows", "waits", "briefing", "sides", "surrender", "kept")),
             ("resume", ("sides", "bases", "wallets", "research", "refused", "equal")),
             ("month_two", STEPS["month"]),
@@ -194,6 +196,8 @@ class Campaign(PP.Rows):
 
     def row_away(self):
         p, gone = self.p, LEAVES[self.name]
+        for seat in self.aliens:
+            p.seat(seat).ok({"cmd": "separate_ufopedia_status", "rule": PAGE, "status": 1})
         before = self.snapshots()
         p.leave(gone)
         self.named("away", "waits", gone)
@@ -204,6 +208,9 @@ class Campaign(PP.Rows):
         self.equal("away", "seat", seat, gone, "the seat after the return")
         expected = RES.expected(p, [])
         RES.compare(p, f"{self.name}.away", before, after, {k: expected[k] for k in ("sides", "bases", "wallets")})
+        read = self.by_seat(lambda gc: gc.ok({"cmd": "separate_ufopedia_status", "rule": PAGE})["players"])
+        self.cell("away", "pages", not any(1 in marks.values() for marks in read.values()),
+                  f"a page that the aliens have read is unread for every X-COM player: {read}")
         want = dict(PP.wallets(p.host))
         p.seat(gone).ok({"cmd": "buy", "item": PP.RIFLE, "count": PP.RIFLES, "base": p.bases[gone]})
         want[p.names[gone]] -= PP.RIFLES * PP.RIFLE_COST

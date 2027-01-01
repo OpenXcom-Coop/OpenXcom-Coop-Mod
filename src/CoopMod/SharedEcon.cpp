@@ -1121,6 +1121,18 @@ static bool soldierOrderOwnerOk(Game* game, const Soldier* s, int seat)
 		|| (s->getOwnerPlayerId() == 999 && separateSoldierOwnerOk(game, s, seat));
 }
 
+// An order can arrive when the soldier's battle has just begun. It must not dismiss, sell or move the soldier: the unit
+// in the battle still points to it. An open equipment screen of a base is such a battle too.
+static bool soldierFights(Game* game, const Soldier* s)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	SavedBattleGame* battle = save ? save->getSavedBattle() : nullptr;
+	if (battle)
+		for (const auto* unit : *battle->getUnits())
+			if (unit->getGeoscapeSoldier() == s) return true;
+	return false;
+}
+
 // Whose order a soldier on a Sell or Transfer order is. The OK of a shared list carries
 // out every player's marks: markedBy {soldier id: seat}, which the host writes itself,
 // says who marked the soldier. Without it the soldier is the sender's order.
@@ -1180,7 +1192,7 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int seat,
 			const Soldier* found = nullptr;
 			for (auto* s : *base->getSoldiers())
 				if (s->getId() == id && s->getCraft() == 0) { found = s; break; }
-			if (!found) { failReason = "soldier not sellable"; return false; }
+			if (!found || soldierFights(game, found)) { failReason = "soldier not sellable"; return false; }
 			if (!soldierOrderOwnerOk(game, found, soldierMarkSeat(payload, id, seat)))
 				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 		}
@@ -1430,7 +1442,7 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 			const Soldier* found = nullptr;
 			for (auto* s : *fromBase->getSoldiers())
 				if (s->getId() == id && s->getCraft() == 0) { found = s; break; }
-			if (!found) { failReason = "soldier not transferable"; return false; }
+			if (!found || soldierFights(game, found)) { failReason = "soldier not transferable"; return false; }
 			if (!soldierOrderOwnerOk(game, found, soldierMarkSeat(payload, id, seat)))
 				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 			total += soldierCost;
@@ -2246,6 +2258,7 @@ bool sackValidate(Game* game, const Json::Value& payload, Base* base, int seat,
 		{
 			if (!soldierOrderOwnerOk(game, s, seat))
 				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+			if (soldierFights(game, s)) { failReason = "soldier not eligible"; return false; }
 			cost = 0;
 			return true;
 		}

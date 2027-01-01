@@ -108,6 +108,8 @@ class CoopState : public State
 	// issues #79/#81: the host's escape hatch out of a campaign wait that a
 	// missing peer may never end. Only ever built/shown for isHostWaitDialog().
 	TextButton *_btnSaveQuit, *_btnAbandon;
+	static const unsigned ABANDON_AFTER_MS = 700; // the host's ABANDON GAME takes a click after this time on the screen
+	unsigned _onTopSince = 0;
 	int global_state = 0;
 	// The world download dialog state whose request this dialog already sent. init()
 	// runs again whenever the dialog returns to the top (an error popup over it),

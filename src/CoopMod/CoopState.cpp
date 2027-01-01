@@ -835,6 +835,7 @@ CoopState::~CoopState()
 void CoopState::init()
 {
 	State::init();
+	_onTopSince = SDL_GetTicks();
 
 	// Open the world download dialog first and only then ask the host for the
 	// world. One request per dialog: a later init() is only the dialog coming
@@ -1721,9 +1722,13 @@ void CoopState::btnSaveQuitClick(Action *)
  * menu, nothing written - the same contract as AbandonGameState's YES, minus
  * the confirmation step (the host already chose this over SAVE & QUIT).
  */
-void CoopState::btnAbandonClick(Action *)
+void CoopState::btnAbandonClick(Action *action)
 {
 	_game->resetTouchButtonFlags();
+
+	// The window opens by itself, also under a click that was meant for the map. Such a click does not end the game for everybody.
+	if (action && SDL_GetTicks() - _onTopSince < ABANDON_AFTER_MS)
+		return;
 
 	// Captured BEFORE disconnectTCP()
 	// below clears BattleAuthority::peerAbsent - that flag IS "this ABANDON
