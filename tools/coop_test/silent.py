@@ -54,7 +54,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|assign_crew|start_research|shared_cmd|pvp_funds_shown)"
+    r"craft_error_messages|craft_assign|craft_equip|start_research|shared_cmd|pvp_funds_shown)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -352,6 +352,8 @@ class SilentPlayers:
             return
         if self.host.sock is None or self.client.sock is None:
             return
+        if any(m.proc is not None and m.proc.poll() is not None for m in (self.host, self.client)):
+            return      # the test has killed one of them itself
         if gc is self.host or gc is getattr(self, "client", None):
             if sys.exc_info()[0] is None:
                 try:
