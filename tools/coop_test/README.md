@@ -120,6 +120,19 @@ player and round), `--minutes` and `--seed` as above. Four months take about 10
 minutes. Start it by hand, no runner takes it. All orders and their answers are in
 `orders.txt` next to the host's log.
 
+## An evening
+
+`everybody_evening.py --mode shared --minutes 25` plays one campaign with four
+players from the lobby to the final mission, all at random: join, leave and change
+sides before START, orders of everybody at the same time, attacks on bases, and
+battles of random moves, each to its end. At moments nobody chose a player leaves
+by the menu or is killed and comes back, and once at least the host presses SAVE &
+QUIT and everybody goes on from the save. After each part all games are equal,
+nobody asked for a repair, no window stays and the clock runs. Modes: `shared`,
+`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--months`,
+`--seed` as above. Start it by hand, no runner takes it. What every player did is
+in `evening.txt` next to the host's log.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
