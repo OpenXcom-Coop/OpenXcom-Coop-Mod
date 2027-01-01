@@ -58,7 +58,7 @@ import battle_end_helpers as BES  # noqa: E402
 import repro_atom_side_begin as RSB  # noqa: E402
 import test_pvp_gm3 as G3F  # noqa: E402
 
-SILENT_SKIP = {2: "gives the host and the client the same research, and the first X-COM player is a silent one here"}
+SILENT_SKIP = "gives the host and the client one research list, two X-COM players have one each"
 
 # ----- pinned values, each measured on two boots -----
 KEY = "48011"
