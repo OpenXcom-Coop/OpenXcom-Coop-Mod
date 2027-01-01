@@ -247,8 +247,12 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_READY | WIRED | - | The READY button of the lobby (`LobbyMenu`) and of the host's battle settings (`NewBattleState`), and the mark in the lobby's Status column. |
 | STR_COOP_LOBBY_NOT_READY | WIRED | - | The mark in the lobby's Status column for a player who has not pressed READY. |
 | STR_COOP_LOBBY_STATUS | WIRED | - | The heading of the lobby's READY column. |
-| STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once all players are there. |
+| STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once somebody has joined: `{N}` = how many players are here. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
+| STR_COOP_LOBBY_ALL_READY_PRESS | WIRED | - | The same line for the host when everybody has pressed READY: `{0}` = the button that starts. |
+| STR_COOP_LOBBY_ALL_READY_BATTLE | WIRED | - | The same for the others before a custom battle: `{0}` = the host's name. |
+| STR_COOP_LOBBY_ALL_READY_CAMPAIGN | WIRED | - | The same for the others before a new campaign: `{0}` = the host's name. |
+| STR_COOP_LOBBY_ALL_READY_RESUME | WIRED | - | The same for the others before a saved campaign: `{0}` = the host's name. |
 | STR_COOP_LOBBY_WAITING_FOR_READY | WIRED | - | The same line for a player who has pressed READY: `{0}` = the names of those who have not. |
 | STR_COOP_LOBBY_ONE_JOINS | WIRED | - | The same line while another player's game is not done with its join. |
 | STR_COOP_LOBBY_SOME_JOIN | WIRED | - | The same for more than one player, `{0}` = their names. |

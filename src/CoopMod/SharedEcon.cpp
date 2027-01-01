@@ -2490,10 +2490,8 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			const int previousOwner = s->getOwnerPlayerId();
 			s->setOwnerPlayerId(newOwner);
 			s->setCoop(newOwner);
-			// Separate: tell the receiving player about the gift.
-			// SHARED shows no notice.
-			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
-				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
+			// tell the receiving player about the gift, and nobody else
+			if (game && previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
 				game->pushState(new GiftNoticeState(CoopNames::ofSeats(game->getLanguage(), { previousOwner })
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
@@ -8349,12 +8347,13 @@ void baseEquipOk(Game* game, Base* base)
 
 namespace
 {
-/// The machines whose template saves go to the host world's own slots: every Shared player, and the X-COM player of
-/// a PvP campaign on one world, whose templates are the world's slots.
+/// The machines whose template saves go to the host world's own slots: every Shared player, and the one X-COM player of
+/// a PvP campaign on one world, whose templates are the world's slots. Several X-COM players keep theirs in their profiles.
 bool sendsWorldTemplates(Game* game)
 {
 	return game->getCoopMod()->isSharedCampaign()
-		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica());
+		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica()
+			&& !game->getCoopMod()->isSeparateEconomy());
 }
 }
 

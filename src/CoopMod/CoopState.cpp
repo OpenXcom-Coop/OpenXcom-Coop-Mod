@@ -905,6 +905,10 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 			if (cs && cs->getStateCode() == COOP_DLG_MAP_FILE_MISSING)
 				why = cs->getTitleText();
 		}
+		// or because another player's game misses one, which this player has had no chance to read yet
+		const std::string calledOff = coopTakeCalledOffText();
+		if (!calledOff.empty())
+			why = calledOff;
 		if (!why.empty())
 			makeRoomForReason(_txtTitle);
 		_txtTitle->setText(why.empty() ? "Server connection lost" : "Server connection lost.\n\n" + why);
@@ -1154,7 +1158,8 @@ std::string CoopState::waitingTitle() const
 {
 	const std::vector<std::string> names = waitedPlayers();
 	const Language* lang = _game->getLanguage();
-	if (global_state == COOP_DLG_WAIT_BASES && !alienHostBaseWait())
+	// With three or four players a host that plays the aliens reads whose first base is missing too.
+	if (global_state == COOP_DLG_WAIT_BASES && (!alienHostBaseWait() || _game->getSavedGame()->getCoopPlayers().size() > 2))
 	{
 		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_BASES", "STR_COOP_WAITING_FOR_BASES_ANY", names);
 	}
@@ -1282,12 +1287,13 @@ bool CoopState::waitSatisfied() const
 {
 	if (global_state == COOP_DLG_WAIT_BASES)
 	{
-		// PvP gm2 is the alien side and never places a base.
-		if (connectionTCP::getCoopGamemode() == 2)
-			return true;
-		// the player list is complete since the start of the campaign, so nobody's base is forgotten
+		// the player list is complete since the start of the campaign, so nobody's base is forgotten. An alien player
+		// never places one.
 		if (_game->getCoopMod()->isSeparateCampaign() && _game->getSavedGame()->getCoopPlayers().size() > 2)
 			return SeparateEcon::playersWithoutBase(_game->getSavedGame()).empty();
+		// Two players, the client plays the aliens: the host's own base is the only one.
+		if (connectionTCP::getCoopGamemode() == 2)
+			return true;
 		if ((_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
 		{
 			const std::string owner = _game->getCoopMod()->getCurrentClientName();

@@ -37,7 +37,7 @@ def joined_ms(gc):
 
 def battle(name, host, client, stub, ctx, path, reports):
     """The client joins the host's public room, and both play a turn. path: how the client's log says it is connected;
-    reports: the answers that the host got to rooms/connected."""
+    reports: what the host told the service with rooms/arrived, as (the answer's status, direct)."""
     room = public_room(host, stub, "")
     host_name = stub.open_rooms()[room]["hostName"]
     skirmish_client_at_browser(client)
@@ -63,9 +63,9 @@ def battle(name, host, client, stub, ctx, path, reports):
     after = UR.battle_state(host).get("turn")
     if after != turn + 1:
         fails.append("the battle is on turn %s after turn %s" % (after, turn))
-    connected = [e["status"] for e in stub.events("rooms/connected")]
-    if connected != reports or room in stub.open_rooms():
-        fails.append("rooms/connected answered %s, the room is open: %s" % (connected, room in stub.open_rooms()))
+    arrived = [(e["status"], e["fields"].get("direct")) for e in stub.events("rooms/arrived")]
+    if arrived != reports or room in stub.open_rooms():
+        fails.append("rooms/arrived answered %s, the room is open: %s" % (arrived, room in stub.open_rooms()))
     joined = joined_ms(client)
     if not joined or not joined[1].startswith(path):
         fails.append("the client's log says %s" % (joined,))
@@ -73,12 +73,12 @@ def battle(name, host, client, stub, ctx, path, reports):
         if UR.coop(gc).get("udpActive") is not True:
             fails.append("%s has no UDP session: %s" % (gc.name, UR.coop(gc)))
     UR.evidence(name, {"room": room, "joinMs": joined and joined[0], "path": joined and joined[1], "clickToPopupMs": popup_ms,
-                                  "turns": [turn, after], "battleId": ctx["B0"], "connected": connected})
+                                  "turns": [turn, after], "battleId": ctx["B0"], "arrived": arrived})
     return fails
 
 
 def row_direct_battle(host, client, stub, ctx):
-    return battle("direct_battle", host, client, stub, ctx, "direct, host to ", [200])
+    return battle("direct_battle", host, client, stub, ctx, "direct, host to ", [(200, True)])
 
 
 def main():

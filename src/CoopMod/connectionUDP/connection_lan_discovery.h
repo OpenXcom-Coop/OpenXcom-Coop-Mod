@@ -20,8 +20,10 @@ uint16_t lanDiscoveryPort();
 // Starts or updates the host-side LAN discovery responder for the currently
 // listed rendezvous room. This does not create a second UDP game session; it
 // only advertises the existing rendezvous room on the local network.
+// `players` is asked for each answer how many players are there now.
 // Does nothing once `cancelled` says that the host has left that room.
-void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<bool()>& cancelled);
+void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<uint32_t()>& players,
+                           const std::function<bool()>& cancelled);
 
 // Stops the host-side LAN discovery responder.
 void stopLanDiscoveryHost();

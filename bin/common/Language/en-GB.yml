@@ -411,8 +411,18 @@ en-GB:
   STR_COOP_LOBBY_JOINING: "JOINING"
   STR_COOP_LOBBY_MISSING: "MISSING"
   STR_COOP_LOBBY_STATUS: "Status"
-  STR_COOP_LOBBY_PRESS_READY: "All players connected. Press READY when you want to start."
-  STR_COOP_LOBBY_CHOOSE_THEN_READY: "All players connected. Press BATTLE SETTINGS to choose the battle, then READY."
+  # coop: {N} = how many players are in the lobby. More can still join, so it never says that all are here.
+  STR_COOP_LOBBY_PRESS_READY:
+    one: "{N} player is here. Press READY when you want to start."
+    other: "{N} players are here. Press READY when you want to start."
+  STR_COOP_LOBBY_CHOOSE_THEN_READY:
+    one: "{N} player is here. Press BATTLE SETTINGS to choose the battle, then READY."
+    other: "{N} players are here. Press BATTLE SETTINGS to choose the battle, then READY."
+  # coop: {0} = the host's next button, in the other three the host's name.
+  STR_COOP_LOBBY_ALL_READY_PRESS: "Everybody is ready. Press {0}."
+  STR_COOP_LOBBY_ALL_READY_BATTLE: "Everybody is ready. Waiting for {0} to start the battle."
+  STR_COOP_LOBBY_ALL_READY_CAMPAIGN: "Everybody is ready. Waiting for {0} to start the campaign."
+  STR_COOP_LOBBY_ALL_READY_RESUME: "Everybody is ready. Waiting for {0} to resume the campaign."
   # coop: {0} = the names of the players who have not pressed READY, in this text and the last one.
   STR_COOP_LOBBY_WAITING_FOR_READY: "Waiting for READY from: {0}"
   # coop: {0} = one player, or a list of players, whose game is not done with its join.

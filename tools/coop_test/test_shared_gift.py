@@ -3,13 +3,15 @@ between the players' soldier lists.
 
 Decision: keep the give-unit feature in SHARED. Gifting a soldier changes its owner;
 it must then leave the giver's list and appear in the recipient's, and BOTH machines
-must agree on the new owner (shared world).
+must agree on the new owner (shared world). The receiver reads who gave which
+soldier, the giver gets no window.
 
 Run:  python tools/coop_test/test_shared_gift.py
 """
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shared_fixture
@@ -35,6 +37,25 @@ def _name(gc, sid):
         if s["id"] == sid:
             return s["name"]
     return None
+
+
+def _notice(gc):
+    """The text of the gift window on this machine, None without one."""
+    messages = gc.ok({"cmd": "get_notices"})["messages"]
+    return messages[0] if messages else None
+
+
+def _told(receiver, giver, giver_name, soldier):
+    """The receiver has the gift window with both names, the giver has none. Closes it."""
+    end = time.time() + 10
+    while _notice(receiver) is None and time.time() < end:
+        time.sleep(0.1)
+    text = _notice(receiver)
+    assert text, f"the receiver has no gift window, its screens: {session.states_stripped(receiver)}"
+    assert giver_name in text and soldier in text, f"the gift window does not name {giver_name} and {soldier}: {text!r}"
+    assert _notice(giver) is None, f"the giver has a gift window: {_notice(giver)!r}"
+    receiver.ok({"cmd": "dismiss_notice"})
+    print(f"PASS window: only {receiver.name} reads {text!r}")
 
 
 def _displayed(gc):
@@ -72,6 +93,9 @@ def main():
         assert _owner(client, gift_id) == 1, "client did not adopt the new owner"
         print(f"PASS owner: soldier {gift_id} now owner 1 on BOTH machines")
 
+        names = [gc.ok({"cmd": "get_coop"})["hostName"] for gc in (host, client)]  # each machine's own name
+        _told(client, host, names[0], gname)
+
         # the VIEWS must move it: gone from host's list, present on client's
         host_sees = _displayed(host)
         client_sees = _displayed(client)
@@ -84,6 +108,11 @@ def main():
         assert sorted(client_sees) == sorted(client_owned + [gift_id]), \
             f"client list wrong after gift: {client_sees}"
         print(f"PASS views: host now {host_sees}, client now {client_sees}")
+
+        # and back again: the host reads it now
+        client.ok({"cmd": "gift", "name": gname, "owner": 0})
+        host.wait_for("the host owns the soldier again", lambda: (_owner(host, gift_id) == 0) or None, timeout=30, interval=0.5)
+        _told(host, client, names[1], gname)
         print("ALL SHARED GIFT TESTS PASSED")
     finally:
         js.shutdown()
