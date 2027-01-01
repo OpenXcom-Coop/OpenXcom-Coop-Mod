@@ -39369,12 +39369,14 @@ void connectionTCP::updateCoopTask()
 
 	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
 	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
-	// counts as running until the host has closed it.
+	// counts as running until the host has closed it. Nobody is waited for on the page after a custom battle and on the way
+	// from there to the main menu.
 	{
 		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
-		CoopAbsence::pump(_game, g_battleFrozen.load()
+		const bool over = coopBattleEndDebriefOnStack(_game) || coopLeavingForMainMenu(_game);
+		CoopAbsence::pump(_game, !over && (g_battleFrozen.load()
 			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
-				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0))));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).
