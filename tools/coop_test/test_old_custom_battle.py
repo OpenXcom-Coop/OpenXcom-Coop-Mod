@@ -47,6 +47,8 @@ from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 import session  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 
+SILENT_SKIP = {2: "goes on with a battle that was saved for two players: its second half belongs to a silent player here"}
+
 FIXTURE = os.path.join(HERE, "fixtures", "custom_battle.sav")
 KEY, RESAVE, SOLO = "49221", "old_custom_battle_resave.sav", "custom_battle_solo.sav"
 # unit id: seat

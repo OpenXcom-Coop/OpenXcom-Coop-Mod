@@ -331,9 +331,6 @@ bool onceTime = false;
 // base markers
 std::string j_markers;
 
-// trading
-Json::Value waitedTrades;
-
 int connectionTCP::_coopGamemode = 0;
 
 int connectionTCP::coop_save_owner_player_id = 0; 
@@ -37966,67 +37963,6 @@ void connectionTCP::sendInitialSeparateBaseToHost()
 	Log(LOG_INFO) << "[coop-separate] sending initial base contribution to host";
 }
 
-// Last census actually put on the wire, so an unchanged tally costs nothing.
-static std::string _lastGuestCensus;
-
-/**
- * COOP living quarters: tell the peer how many of OUR soldiers are stationed at
- * each of THEIR bases.
- *
- * A soldier transferred to a peer base keeps living in this machine's roster
- * (TransferItemsState::completeTransfer deliberately skips the erase when the
- * destination is a co-op base) and tags itself with getCoopBase() = that base's
- * id. The peer therefore has no Soldier object for it at all - its syncTrade
- * drops the incoming TRANSFER_SOLDIER outright - so without this report the
- * guest occupies nobody's living quarters. Base::getUsedQuarters() subtracts
- * these guests here and adds the peer's census as coop_guests there, so the
- * base that HOUSES a soldier is the one that pays for it.
- */
-void connectionTCP::sendGuestCensus(bool force)
-{
-	// paused while the live world is the SEPARATE battle world (the debrief window).
-	if (coopSepBackgroundHeld(_game))
-		return;
-	if (!getCoopStatic() || !getCoopCampaign() || !_game->getSavedGame())
-		return;
-	// SHARED has one world: a transfer really moves the soldier, and
-	// getTotalSoldiers() already counts it at the destination while it is in
-	// transit. Nothing to report.
-	if ((isSharedCampaign() || isSeparateCampaign()))
-		return;
-	std::map<int, int> guests; // peer base coop id -> headcount
-	for (auto* base : *_game->getSavedGame()->getBases())
-	{
-		// only OUR real bases hold our soldiers; a visited peer base is a
-		// swapped-in copy and would double-count them
-		if (base->_isForeignBase || base->_coopIcon)
-			continue;
-		for (auto* soldier : *base->getSoldiers())
-		{
-			if (soldier->getCoopBase() != -1)
-				guests[soldier->getCoopBase()]++;
-		}
-	}
-
-	Json::Value root;
-	root["state"] = "guest_census";
-	Json::Value list(Json::arrayValue);
-	for (const auto& entry : guests)
-	{
-		Json::Value e;
-		e["base_id"] = entry.first;
-		e["guests"] = entry.second;
-		list.append(e);
-	}
-	root["bases"] = list;
-
-	std::string payload = root.toStyledString();
-	if (!force && payload == _lastGuestCensus)
-		return;
-	_lastGuestCensus = payload;
-	sendTCPPacketData(payload);
-}
-
 // Serialize a guest Soldier for the wire (the
 // same Soldier::save()/YAML form CoopState.cpp's coopMergeGuestContributions()
 // deserialises via Soldier::load() - see its doc comment).
@@ -38049,8 +37985,7 @@ static std::string coopSerializeGuestVehicle(const Vehicle* vehicle)
 }
 
 // Last battle_roster_contrib payload actually put on the wire, per
-// destination key ("baseId:craftId:craftType") - mirrors _lastGuestCensus
-// above, one entry per destination instead of one for the whole machine.
+// destination key ("baseId:craftId:craftType").
 static std::map<std::string, std::string> _lastRosterContribSent;
 
 std::vector<std::pair<int, std::string>> coopCustomBattleSquadSoldiers()
@@ -38099,17 +38034,15 @@ void connectionTCP::sendCustomBattleSquad()
 
 /**
  * Per-tick census of THIS machine's guest
- * soldiers seated on a peer craft (sendGuestCensus()'s "compute every tick,
- * send only on change" shape, extended from a headcount to the actual
- * Soldier YAML a craft-landing merge needs). A guest is any soldier at one of
+ * soldiers seated on a peer craft: computed every tick, sent only on change,
+ * with the Soldier YAML a craft-landing merge needs. A guest is any soldier at one of
  * OUR real bases (not a visited peer-base copy) with getCoopBase() != -1
  * (living at a peer base) AND getCoopCraft() != -1 (seated on a peer craft -
  * it must be on the host's craft BEFORE bgen.run(); a guest not
  * yet seated on a craft has nothing to contribute yet). Grouped by
  * destination (baseId=getCoopBase(), craftId=getCoopCraft(), craftType=
  * getCoopCraftType()) so a future multi-destination guest set sends one
-  * battle_roster_contrib per destination. SHARED no-ops (one world, no guest concept - same guard as
- * sendGuestCensus()). Host-inbound consumer: CoopState.cpp's
+  * battle_roster_contrib per destination. SHARED no-ops (one world, no guest concept). Host-inbound consumer: CoopState.cpp's
  * coopMergeGuestContributions(), via the onTCPMessage handler beside
  * "battle_leave".
  */
@@ -38647,13 +38580,8 @@ void connectionTCP::updateCoopTask()
 	// coopMissionEnd path in GeoscapeState).
 	processPendingSoldierGifts();
 
-	// COOP living quarters: re-report our guest headcount whenever it changes.
-	// Driven from here rather than from each mutation site (transfer, gift,
-	// sack, base loss) so no path can forget it; sendGuestCensus is a cheap
-	// tally and only touches the wire when the result actually differs.
-	sendGuestCensus();
-	// Same discipline for the guest ROSTER
-	// itself (battle_roster_contrib) - a SEPARATE guest seated on a peer
+	// Every frame, and sent only when it has changed: the guest roster
+	// (battle_roster_contrib) - a SEPARATE guest seated on a peer
 	// craft must reach the host BEFORE the craft-landing entry merges it.
 	sendGuestRosterContrib();
 	// Same discipline for the names of the players whose first base is still missing (first_bases).
@@ -38737,61 +38665,8 @@ void connectionTCP::updateCoopTask()
 
 	}
 
-	// coop
-	// trade
-	if (getCoopStatic() && !waitedTrades.empty())
-	{
-		Json::Value newWaitedTrades(Json::arrayValue);
-
-		for (Json::Value::ArrayIndex i = 0; i < waitedTrades.size(); ++i)
-		{
-
-			Base* currentBase = nullptr;
-
-			int base_id = waitedTrades[i]["base_to_id"].asInt();
-
-			for (auto base : *_game->getSavedGame()->getBases())
-			{
-				// My bad, _coop_base_id should be used instead of the base name.
-				if (base->_coop_base_id == base_id)
-				{
-					currentBase = base;
-					break;
-				}
-			}
-
-			if (currentBase)
-			{
-				current_base_name = currentBase->getName(_game->getLanguage());
-
-				CoopState* window = new CoopState(150);
-				_game->pushState(window);
-
-				// the queued trade lands on this base now (syncTrade: timed Transfers, 0-hour items at once)
-				const size_t transfersBefore = currentBase->getTransfers()->size();
-				currentBase->syncTrade(waitedTrades[i].toStyledString().c_str(), _game->getSavedGame(), _game->getMod());
-				Log(LOG_INFO) << "[coop-trade] apply " << waitedTrades[i].get("state", "").asString() << " to base '" << current_base_name
-					<< "' id=" << base_id << ": items=" << waitedTrades[i].get("items", Json::Value(Json::arrayValue)).size()
-					<< " transfers " << transfersBefore << " -> " << currentBase->getTransfers()->size()
-					<< " soldiers=" << currentBase->getSoldiers()->size();
-
-				// Clear or mark element as empty
-				waitedTrades[i] = 0; // Set the element to null
-			}
-
-			// Check a condition for keeping items. In this example, keep non-empty elements.
-			if (waitedTrades[i] != 0)
-			{
-				newWaitedTrades.append(waitedTrades[i]); // Add the item to be kept into the new array
-			}
-		}
-
-		// Replace the original array with the new one, where unwanted elements have been removed
-		waitedTrades = newWaitedTrades;
-	}
-
-	// drain the SHARED economy protocol queues at the same controlled
-	// main-thread point as waitedTrades (host validates+applies+broadcasts queued
+	// drain the SHARED economy protocol queues at one controlled
+	// main-thread point (host validates+applies+broadcasts queued
 	// shared_cmd; replicas apply queued shared_apply and surface shared_fail).
 	if (!CoopSyncedOptions::testSharedUpdateDeferred()) SharedEcon::update(_game); // test hook shared_update_defer (inert unless armed)
 
@@ -46271,6 +46146,10 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
+	// This host has ended the game itself (SAVE & QUIT, ABANDON GAME, out of the lobby): the players go one after the other,
+	// and none of them is waited for, also while the way to the main menu still lies under a window that saves.
+	if (onConnect == -1)
+		return;
 	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.

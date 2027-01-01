@@ -58,6 +58,8 @@ import battle_end_helpers as BES  # noqa: E402
 import repro_atom_side_begin as RSB  # noqa: E402
 import test_pvp_gm3 as G3F  # noqa: E402
 
+SILENT_SKIP = {2: "gives the host and the client the same research, and the first X-COM player is a silent one here"}
+
 # ----- pinned values, each measured on two boots -----
 KEY = "48011"
 SEED_ENTRY = 1                               # set on both machines right before the X-COM client's confirm_landing
