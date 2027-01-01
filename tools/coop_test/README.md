@@ -143,8 +143,8 @@ minutes. Start it by hand, no runner takes it. All orders and their answers are 
 - `test_server_list_requests.py` - the room list while an earlier request is still open: REFRESH, the list opened again, another server.
 - `test_room_not_opened_again.py` - no room can be opened for the next player, or the open one is out of reach: the lobby of a campaign or battle, and a running campaign.
 - `test_party_rooms.py` - four games: one room, public or on the local network, brings in every player of the lobby, one of them over the relay, and the one who is missing in a battle.
-- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines are slow, lose packets and drop out (`bad_line.py`): lost while the battle is sent, lost again on the way back, the host's own line down.
-- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players, on the globe and in a landing.
+- `test_party_rooms_bad_line.py` - a custom battle of four players in a public room whose lines lose packets and drop out (`bad_line.py`): lost while the battle is sent, a turn with dropouts, the host's own line down. `--long` adds a player who is lost again on the way back.
+- `test_party_rooms_bad_line_campaign.py` - the same for a Shared campaign of three players: lost while the world is sent, days with dropouts, lost in a landing. `--long` adds two lost players at once and the host's own line down on the globe.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
