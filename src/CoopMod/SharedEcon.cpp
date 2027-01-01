@@ -10102,6 +10102,13 @@ std::string namedTermsText(const Json::Value& terms)
 void attachWorldChecksum(Game* game, Json::Value& msg)
 {
 	if (!game || !game->getSavedGame()) return;
+	// A copy of the world is on its way to one player, and until it is there nobody gets a result (update()). This world goes on,
+	// so the others are behind it through no fault of their own, and have nothing to compare.
+	if (connectionTCP::coopWorldStreamBusy())
+	{
+		msg["chkWaits"] = true;
+		return;
+	}
 	SavedGame* save = game->getSavedGame();
 	Json::Value playerFunds, playerResearch;
 	int64_t totalFunds = 0;
@@ -10211,6 +10218,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// profile (separateChecksumTerms), never this machine's own wallet.
 	if (!game || !game->getSavedGame() || !game->getCoopMod()
 		|| !game->getCoopMod()->isSharedReplica()) return;
+	if (msg.get("chkWaits", false).asBool()) { endMismatchStreak(); return; } // the host holds its results back
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host
 	if (g_craftStage.isObject()) { g_mismatchSinceMs = -1; return; } // this machine's own option-ON staging moves its stores until the screen closes
 	// A new Separate client still on its own temporary start world: the host's merged world is on its way, and on a slow link

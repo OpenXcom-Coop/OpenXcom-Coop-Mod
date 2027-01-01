@@ -42516,6 +42516,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		connectionTCP::saveID = obj["saveID"].asInt64();
 		connectionTCP::session.campaignStarted();
 		connectionTCP::session.lobbyMode = 1;
+		_coopCampaign = true; // before the start world below is made: its craft is no custom battle's
 
 		std::vector<std::string> players;
 		for (const auto& p : obj["players"])
