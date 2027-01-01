@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir, shutdown_clients, LAND_LON, LAND_LAT
 import session
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 HOST_LON, HOST_LAT = 0.35, 0.85
 
 WAIT_BASES_MSG = "Waiting for ClientPlayer\nto place a base..."

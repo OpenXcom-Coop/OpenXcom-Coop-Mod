@@ -55,6 +55,8 @@ import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers: capture, s
 import test_pve2_resume_refused as refusal_test  # noqa: E402  (to_lobby, refused_row)
 import test_old_battle_resume as OB  # noqa: E402  (CONVERT, CONVERT_RE, REFUSAL, upgrade_save)
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 # ----- fixture values -----
 KEY = "48246"
 TAGS = {"gm2_resumes": "old_pvp_gm2", "pve2_refused": "old_pvp_pve2"}

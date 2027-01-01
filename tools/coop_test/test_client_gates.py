@@ -73,6 +73,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 import session
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 SDLK_TAB = 9        # Options::keyBattleNextUnit default (as in test_equip_freeze)
 SDLK_ESCAPE = 27    # Options::keyCancel - AbortMissionState's own cancel binding
 SDLK_RIGHT, SDLK_LEFT = 275, 276  # Options::keyBattleRight / keyBattleLeft defaults, they scroll the map while held
