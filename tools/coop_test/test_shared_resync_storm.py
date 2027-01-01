@@ -77,10 +77,12 @@ Run:  python tools/coop_test/test_shared_resync_storm.py
 """
 
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 import shared_fixture
 import geo
 
@@ -139,6 +141,7 @@ class Handshake:
     """
 
     STREAM = "[coop-shared] streaming authoritative world to client"
+    STREAM_TO_CLIENT = re.escape(STREAM) + r".* seat %d\b" % harness.CLIENT_SEAT
     RELEASE = "restream adopted; released the client hold"
     LOADING = "[coop-ui] push class OpenXcom::LoadGameState"
     ADOPTED = f"[coop-dialog] open code={COOP_DLG_CLIENT_RESUME_HOLD} "
@@ -149,7 +152,7 @@ class Handshake:
     def counts(self):
         """(worlds streamed, worlds the client adopted, releases sent)"""
         t = self.host.tail()
-        return t.count(self.STREAM), self.client.count(self.ADOPTED), t.count(self.RELEASE)
+        return len(re.findall(self.STREAM_TO_CLIENT, t)), self.client.count(self.ADOPTED), t.count(self.RELEASE)
 
 
 def _held(client):

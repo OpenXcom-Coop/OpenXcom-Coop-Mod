@@ -45,6 +45,8 @@ ONE foreground run, no skip path; exit 0 only when every cell passes, else 2.
 Run:  python tools/coop_test/test_shared_campaign_alien_pick_refused.py
 """
 
+SILENT_SKIP = "checks the alien picks and the game modes of exactly two players: with a third one both may be aliens"
+
 import glob
 import json
 import os

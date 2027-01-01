@@ -15,11 +15,12 @@ base. The host plays with traditional turns, so the players' turns follow each o
   landing      the landing question names them
   battle       on every machine every soldier stands on the place the check has found, and obeys its own player
 
-Four players in a custom battle with an Avenger of 15 places:
+Three and four players in a custom battle with an Avenger of 15 places:
 
-  custom       EQUIP CRAFT offers 4, 4, 4 and 3 places, and all 15 soldiers are in the battle on every machine
+  custom3      EQUIP CRAFT offers 5 places to each, and all 15 soldiers are in the battle on every machine
+  custom       the same with 4, 4, 4 and 3 places
 
-Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [separate4] [custom]
+Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [separate4] [custom3] [custom]
 Exit 0 = every row passed. Any other rc is a failure.
 """
 
@@ -43,6 +44,7 @@ from test_everyones_soldiers import ALTERNATE, BASE, BASE_LIST, CRAFT_LIST, SEQU
 GAMES = 4
 PLAYERS = {"shared": 4, "separate": 3, "separate4": 4}
 SHARES = {3: (5, 5, 4), 4: (4, 4, 3, 3)}    # of 14 places
+PRACTICE = {"custom3": (5, 5, 5), "custom": (4, 4, 4, 3)}   # of 15 places
 SENT = 5                                    # soldiers of each other player who move to the host's base
 check = lists.check
 
@@ -253,11 +255,11 @@ def run(mode):
         rows_landing_and_battle(p, ls)
 
 
-def run_custom():
+def run_custom(mode):
     root = tempfile.mkdtemp(prefix="crew_custom_")
-    want = (4, 4, 4, 3)
+    want = PRACTICE[mode]
     try:
-        with party.Party("crew_custom", players=4, mods=[shares.make_mod(root)]) as p:
+        with party.Party(f"crew_{mode}", players=len(want), mods=[shares.make_mod(root)]) as p:
             p.lobby("battle")
             p.ready()
             p.press_start()
@@ -274,12 +276,12 @@ def run_custom():
                 gc.wait_for("the craft's screen", lambda: session.has_state(gc, "CraftInfoState") or None, timeout=20)
                 base, aboard = shares.practice_crew(gc)
                 free = shares.practice_free(gc)
-                check(f"custom: EQUIP CRAFT of player {seat + 1} has {want[seat]} places",
+                check(f"{mode}: EQUIP CRAFT of player {seat + 1} has {want[seat]} places",
                       len(aboard) + (free or 0) == want[seat], f"aboard {len(aboard)}, free {free}")
                 for s in gc.ok({"cmd": "get_soldiers"})["bases"][0]["soldiers"]:
                     gc.cmd({"cmd": "craft_assign", "soldier_id": s["id"], "craft_id": 1, "craft_type": shares.AVENGER,
                             "base": base, "on": True})
-                check(f"custom: {want[seat]} soldiers of player {seat + 1} go aboard, not one more",
+                check(f"{mode}: {want[seat]} soldiers of player {seat + 1} go aboard, not one more",
                       len(shares.practice_crew(gc)[1]) == want[seat], len(shares.practice_crew(gc)[1]))
                 gc.ok({"cmd": "dismiss_popup"})
             time.sleep(1.5)  # the other players' squads go out every 500 ms
@@ -287,19 +289,19 @@ def run_custom():
             p.enter_battle()
             for seat, gc in enumerate(p.all):
                 units = [u for u in session.battle_state(gc)["units"] if u["faction"] == 0]
-                seats = tuple(sum(u["coop"] == n for u in units) for n in range(4))
-                check(f"custom, battle, player {seat + 1}: 4, 4, 4 and 3 soldiers", seats == want and len(units) == 15,
+                seats = tuple(sum(u["coop"] == n for u in units) for n in range(len(want)))
+                check(f"{mode}, battle, player {seat + 1}: {want} soldiers by seat", seats == want and len(units) == 15,
                       f"by seat {seats}, all {len(units)}")
-            p.assert_battles_equal("custom: at the start of the battle")
+            p.assert_battles_equal(f"{mode}: at the start of the battle")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def main():
     t0 = time.time()
-    for mode in sys.argv[1:] or [*PLAYERS, "custom"]:
-        if mode == "custom":
-            run_custom()
+    for mode in sys.argv[1:] or [*PLAYERS, *PRACTICE]:
+        if mode in PRACTICE:
+            run_custom(mode)
         else:
             run(mode)
     print(f"test_crew_many_players: {'PASS' if not lists.failures else 'FAIL ' + str(lists.failures)} "

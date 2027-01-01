@@ -320,7 +320,7 @@ class Test:
             f"{name} with the same {len(want)} buttons as the first base")
         self.look_at_partner(gc, partner_base, "after")
 
-        index = fixture.base_index(self.host, name)
+        index = list(bases(self.host)).index(name)
         for facility, x, y in (("STR_LIVING_QUARTERS", 1, 2), ("STR_HANGAR", 3, 2)):
             gc.ok({"cmd": "fac_build", "base": name, "facility": facility, "x": x, "y": y})
         for m in self.both():

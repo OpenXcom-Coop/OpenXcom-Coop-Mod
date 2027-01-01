@@ -71,6 +71,8 @@ from harness import GameClient, make_user_dir, cpu_load, LAND_LON, LAND_LAT  # n
 import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 HOST, CLIENT, BASE, ALIEN_HQ = "HostPlayer", "ClientPlayer", "XcomBase", "AlienHQ"
 FALLBACK = (0.706, -0.507)                 # pvp_fixture's fallback land point
 WAIT_BASES, WAIT_PLAYERS, CLIENT_HOLD = 60, 62, 65
