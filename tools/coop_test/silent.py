@@ -73,6 +73,7 @@ SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
 PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+ENDS = ("DebriefingState", "SlideshowState", "CutsceneState", "StatisticsState")     # after the last battle
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
@@ -257,7 +258,7 @@ class Autopilot:
             # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
             if gc._cmd({"cmd": "decline_landing"}).get("ok"):
                 what = "NO to a landing"
-        elif top == "DebriefingState" and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
+        elif top in ENDS and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})

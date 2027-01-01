@@ -27,6 +27,8 @@ from repro_atom_kneel import skirmish_client_at_browser  # noqa: E402
 import join_checks as jc  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 TAG = "no_name"
 KEY = "47961"
 TEXT = "player name"

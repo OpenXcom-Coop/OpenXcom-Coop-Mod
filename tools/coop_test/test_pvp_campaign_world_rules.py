@@ -62,6 +62,8 @@ from session import battle_state
 from test_campaign_resume_roles import save_keys
 from test_pvp_host_aliens_battle_saves import both_to_globe
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 PORT_GM3 = "52190"
 PORT_GM2 = "52191"
 # {game mode: (key of the campaign hosted again, key of the loaded campaign)}
