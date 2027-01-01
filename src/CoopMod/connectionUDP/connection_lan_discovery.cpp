@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -160,10 +161,10 @@ namespace
             return;
         }
 
-        UDPsocket sock = SDLNet_UDP_Open(kLanDiscoveryPort);
+        UDPsocket sock = SDLNet_UDP_Open(lanDiscoveryPort());
         if (!sock)
         {
-            DebugLog(("LAN discovery: could not open UDP port " + std::to_string(kLanDiscoveryPort) +
+            DebugLog(("LAN discovery: could not open UDP port " + std::to_string(lanDiscoveryPort()) +
                       "; LAN list will be disabled\n").c_str());
             return;
         }
@@ -177,7 +178,7 @@ namespace
         }
 
         DebugLog(("LAN discovery: responder listening on UDP " +
-                  std::to_string(kLanDiscoveryPort) + "\n").c_str());
+                  std::to_string(lanDiscoveryPort()) + "\n").c_str());
 
         while (!g_lanStop.load())
         {
@@ -236,6 +237,17 @@ namespace
         SDLNet_UDP_Close(sock);
         DebugLog("LAN discovery: responder stopped\n");
     }
+}
+
+uint16_t lanDiscoveryPort()
+{
+    static const uint16_t port = []() -> uint16_t
+    {
+        const char* own = std::getenv("OXC_TEST_PORT") ? std::getenv("OXC_LAN_PORT") : nullptr;
+        const int number = own ? std::atoi(own) : 0;
+        return number > 0 && number < 65535 ? static_cast<uint16_t>(number) : static_cast<uint16_t>(39002);
+    }();
+    return port;
 }
 
 void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<bool()>& cancelled)
@@ -301,7 +313,7 @@ void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
     }
 
     IPaddress broadcast{};
-    if (SDLNet_ResolveHost(&broadcast, "255.255.255.255", kLanDiscoveryPort) == -1)
+    if (SDLNet_ResolveHost(&broadcast, "255.255.255.255", lanDiscoveryPort()) == -1)
     {
         SDLNet_FreePacket(pkt);
         SDLNet_UDP_Close(sock);
@@ -361,7 +373,7 @@ bool findLanRoomByAddress(const std::string& hostLanIp,
     }
 
     IPaddress target{};
-    if (SDLNet_ResolveHost(&target, hostLanIp.c_str(), kLanDiscoveryPort) == -1)
+    if (SDLNet_ResolveHost(&target, hostLanIp.c_str(), lanDiscoveryPort()) == -1)
     {
         SDLNet_FreePacket(pkt);
         SDLNet_UDP_Close(sock);
