@@ -24,6 +24,7 @@
     "test_party_battle_teams",
     "test_party_battle_turns",
     "test_party_full_craft",
+    "test_party_lines",
     "test_party_traffic",
     "test_party_votes",
     "test_party_votes_four",

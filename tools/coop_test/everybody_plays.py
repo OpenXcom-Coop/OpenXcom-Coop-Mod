@@ -164,6 +164,10 @@ class Run:
             else:
                 calm = 0
                 for n, (gc, top) in enumerate(zip(self.p.all, tops)):
+                    if top == "BattlescapeState" and "BasescapeState" in session.states_stripped(gc):
+                        # a click on the lift of a base shows how its soldiers would stand in a defence
+                        gc.cmd({"cmd": "inject_input", "kind": "key", "key": ESCAPE})
+                        continue
                     if top in ("GeoscapeState", "BattlescapeState", "MainMenuState"):
                         continue
                     if top == "VoteMenu":
