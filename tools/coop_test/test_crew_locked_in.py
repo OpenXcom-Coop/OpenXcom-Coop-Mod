@@ -12,6 +12,7 @@ chosen by the host and parallel turns in the client's options:
                the list names them
   once         another change while they are locked in brings no second window
   opening      the window comes again each time one of the two lists is opened
+  hyphen       Separate, which locks four soldiers in: the window names everybody also when a hyphen ends one of its lines
   random       both lists and the check leave the random numbers of each machine as they were
   orders       for a number of orders the text names exactly the soldiers that a drawing of the deck finds locked in
   gone         ALTERNATE takes the text away, and the lists open without a window
@@ -45,6 +46,7 @@ WINDOW, LANDING = "CrewLockState", "ConfirmLandingState"
 SENTENCE, TEXT = " cannot leave the craft in the first turn.", "LOCKED IN: "
 DECK = [(x, y, 1) for y in range(9, 16) for x in (4, 5)]    # in the order in which the crew fills it
 RAMP_ROW = 9
+HYPHEN = ("Kamea Matenga", "Nathan Maes", "Jale Okuyan", "Joon-ho Gang")    # "Joon-" ends the window's first line
 TRADITIONAL, PARALLEL = {"CoopTurnMode": "traditional"}, {"CoopTurnMode": "parallel"}
 check = lists.check
 
@@ -89,8 +91,11 @@ class Locks(lists.Lists):
     def top(self, gc):
         return session.states_stripped(gc)[-1]
 
+    def roster_names(self, gc):
+        return {s["id"]: s["name"] for s in self.roster(gc)}
+
     def names(self, ids):
-        by_id = {s["id"]: s["name"] for s in self.roster(self.host)}
+        by_id = self.roster_names(self.host)
         return [by_id[i] for i in ids]
 
     def text(self, gc):
@@ -203,6 +208,16 @@ def rows_lists(ls):
         now = {gc.name: gc.ok({"cmd": "crew_places", "base": BASE, "craft_id": ls.craft, "craft_type": SKY})["seeds"]
                for gc in ls.w.both}
         check(f"{mode}, random, the {which}", now == {name: [seed, seed] for name, seed in seeds.items()}, (seeds, now))
+    if mode != "separate":
+        return True
+    assert len(want) == len(HYPHEN), ("premise: four of them", want)
+    for sid, name in zip(want, HYPHEN):
+        ok, why = ls.w.order(ls.host, "soldier_rename", BASE, {"soldierId": sid, "name": name})
+        assert ok, ("premise: the name", why)
+    assert orders.poll(lambda: all(ls.roster_names(gc)[want[0]] == HYPHEN[0] for gc in ls.w.both)), "premise: the names arrive"
+    for gc in ls.w.both:
+        ls.open(gc, CRAFT_LIST)
+    expect(ls, f"{mode}, hyphen", want, True)
     return True
 
 

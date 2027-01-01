@@ -418,6 +418,11 @@ EventRewardSnapshot snapshotEventRewards(Game* game, Base* hq);
 std::string describeEventRewards(Game* game, Base* hq, const EventRewardSnapshot& before);
 /// Replica: applies a describeEventRewards result.
 void applyEventRewards(Game* game, const Json::Value& rewards);
+/// Separate host: the last @a count entries of the research diary.
+Json::Value lastDiaryEntries(Game* game, int count);
+/// Replica: the host's @a entries (lastDiaryEntries) in place of those that this machine wrote after its first @a kept ones.
+/// An older host sends none: null changes nothing.
+void adoptDiaryEntries(Game* game, size_t kept, const Json::Value& entries);
 
 /// Facility construction finished on the host (time1Day): replica sets the
 /// facility at (x,y) buildTime 0 and mirrors the completion popup.

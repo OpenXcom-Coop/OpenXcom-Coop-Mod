@@ -44,6 +44,10 @@ struct GeoscapeEventDisplay
 	/// Separate host: what eventLogic gave or took at the owner's bases (stores,
 	/// craft items, transfers, crafts) as JSON text, for the replica to apply.
 	std::string rewards;
+	/// How many entries eventLogic added to the research diary.
+	int diary = 0;
+	/// The player at whose base eventLogic filed the topics: the event's owner, or the player of the first base.
+	std::string researchPlayer;
 };
 
 /**

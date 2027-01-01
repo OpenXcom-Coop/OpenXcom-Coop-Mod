@@ -23,6 +23,8 @@ from repro_atom_kneel import skirmish_client_at_browser
 import join_checks as jc
 import session
 
+SILENT_SKIP = {2: "checks who gets into a game and when, and here the silent player would be the first who joins"}
+
 PASSWORD = "joinpw"
 KEYS = iter(range(49311, 49340))   # one lobby key per hosted lobby (in-process only)
 
