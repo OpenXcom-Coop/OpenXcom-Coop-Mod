@@ -109,6 +109,17 @@ round all games are compared, and nobody may have asked for a repair. Modes:
 and `--seed` presses the same things again. Start it by hand, no runner takes
 it. All presses are in `presses.txt` next to the host's log.
 
+## Everybody works
+
+`everybody_works.py --players 4 --mode shared --months 4` runs one campaign in
+which every player gives real orders at the same time: buy, sell, hire, research,
+produce, build, transfer, new bases, crews, craft in the air, dogfights, landings,
+votes, the speed of the clock. After each round all worlds are compared, and the
+clock has to go on for everybody. Modes: `shared` and `separate`. `--orders` (per
+player and round), `--minutes` and `--seed` as above. Four months take about 10
+minutes. Start it by hand, no runner takes it. All orders and their answers are in
+`orders.txt` next to the host's log.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
