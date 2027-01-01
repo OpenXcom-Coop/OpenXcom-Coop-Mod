@@ -130,12 +130,12 @@ def check_turns(p, split):
 
 
 def close_turn_window(gc):
-    """The window of a new turn, and the game's message that an own unit is down, which the computer's shots bring."""
+    """Closes the window between two turns, and the box that tells this player about a stunned or panicking unit."""
     top = session.top_state(gc)
     if top == "NextTurnState":
         gc.cmd({"cmd": "close_nextturn"})
     elif top == "InfoboxOKState":
-        gc.cmd({"cmd": "dismiss_popup"})
+        gc.cmd({"cmd": "click_widget", "match": "ok"})
 
 
 def check_message_stays(p, split, sender, send, read, what):

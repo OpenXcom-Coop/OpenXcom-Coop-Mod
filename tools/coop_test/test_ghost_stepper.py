@@ -14,6 +14,8 @@ import os
 import runpy
 import sys
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 

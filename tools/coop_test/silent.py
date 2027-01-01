@@ -16,7 +16,7 @@ silent ones too: the harness passes such a command on (see NOT_MIRRORED). A sile
 test's client. In the answers that a test reads the silent players, their bases and their results are left out of the lists
 (without_silent), so a test that says "two players" or "two bases" runs as it is. A text that names them and a number that
 counts them stay. The worlds are compared whole. A silent player closes every window that would hold up the others, places its first base in a Separate campaign after the players
-of the test, presses READY and END TURN when the others wait for it, and votes YES when all of them have voted. It gives no
+of the test, presses READY and END TURN when the others wait for it, says NO to a landing, and votes YES when all of them have voted. It gives no
 order.
 
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
@@ -55,7 +55,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|assign_crew|start_research|shared_cmd|pvp_funds_shown)"
+    r"craft_error_messages|craft_assign|craft_equip|start_research|shared_cmd|pvp_funds_shown)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -67,7 +67,7 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
+SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
@@ -76,7 +76,7 @@ PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
 BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
-DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
+DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
 
 def renamed(value, field=None):
@@ -84,6 +84,8 @@ def renamed(value, field=None):
     if isinstance(value, dict):
         # the owner of an item in a battle is a unit, not a player
         unit_owner = "slot" in value and "owner" in value
+        if field == "vehicleSeats":     # how many vehicles of one kind each player has, the host's first
+            return {k: [(v + [0] * 4)[SWAP.get(seat, seat)] for seat in range(2)] for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
         if field in LISTS_BY_SEAT and len(value) == 4:
@@ -251,7 +253,11 @@ class Autopilot:
             if v.get("active") and votes[v.get("localSeat", 0):][:1] == [-1] and votes.count(-1) <= max(1, len(self.games)):
                 gc._cmd({"cmd": "vote_cast", "id": v["id"], "yes": True})
                 what = "YES to " + str(v.get("action"))
-        elif top == "DebriefingState" and self.stays and "GeoscapeState" not in stack:
+        elif top == "ConfirmLandingState":
+            # its answer: one YES of the others lands the craft all the same, and it goes home when all have said NO
+            if gc._cmd({"cmd": "decline_landing"}).get("ok"):
+                what = "NO to a landing"
+        elif top == "DebriefingState" and self.stays and not gc._cmd({"cmd": "get_coop"}).get("coopCampaign"):
             return None         # the OK after a custom battle leaves the game, and the others would get a window about it
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
@@ -298,6 +304,7 @@ class SilentPlayers:
         self.busy = False
         self.joined = 0             # how often the silent players came into a session
         self.compared = 0
+        self.client_name = ""
         self.no_compare = None      # why the worlds of this test are not compared
         self.errors = []            # what the silent players found, apart from the test's own result
         self.mods = None            # the mods of the silent games
@@ -389,6 +396,17 @@ class SilentPlayers:
                 print("[silent] %s refused %s: %s" % (m.name, text[:200], str(answer.get("error"))[:200]), flush=True)
         self.mirrored[name] = self.mirrored.get(name, 0) + 1
 
+    def answer(self, gc, obj, answer):
+        """What the test reads. "Is the other player there?" means its own client: while the silent ones are still there the
+        host's session goes on."""
+        if obj.get("cmd") == "get_coop" and gc is self.host and answer.get("coopSession") and self.joined and not self.busy:
+            with _Busy(self):
+                seats = gc._cmd({"cmd": "session_seats"}).get("seats") or []
+            # by name: in a lobby the next player takes the place that is free
+            if seats and not any(str(row.get("name")).strip() == self.client_name and row.get("connected") for row in seats):
+                answer = dict(answer, coopSession=False)
+        return read_by_the_test(answer)
+
     def before_end(self, gc):
         """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
         if self.busy or gc in self.pilot.games or not self.joined or self.no_compare:
@@ -449,7 +467,7 @@ class SilentPlayers:
     def _come_in(self):
         client, join = self.waiting
         self.waiting = None
-        self.client = client
+        self.client, self.client_name = client, str(join.get("player") or "ClientPlayer").strip()
         self.host = self._host_of(join)
         if self.host is None:
             raise RuntimeError("silent players: the host of %s is not known" % join)

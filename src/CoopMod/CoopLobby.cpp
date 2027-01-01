@@ -405,12 +405,36 @@ std::string leftNames(Game *game)
 	return CoopNames::list(game->getLanguage(), g_left);
 }
 
+std::string hostName(Game *game)
+{
+	SavedGame *save = game->getSavedGame();
+	if (save && !save->isCoopSave() && save->getSavedBattle() && !save->getSavedBattle()->coopResume.players.empty())
+		return save->getSavedBattle()->coopResume.players.front();
+	return savedName();
+}
+
+/// A Custom Battle of more than two players knows their names, so that its save goes on with these players, each with the
+/// own soldiers. Kept in the battle, because the table of players is empty once the connection has ended.
+static void nameBattlePlayers(Game *game)
+{
+	SavedGame *save = game->getSavedGame();
+	if (!save || save->isCoopSave() || !save->getSavedBattle() || game->getCoopMod()->getCoopCampaign()
+		|| coopBattleAuthority().phase.load() != CoopBattlePhase::Active)
+		return;
+	std::vector<std::string> names;
+	for (int seat : CoopPlayers::seats())
+		names.push_back(CoopPlayers::name(seat));
+	if (names.size() > 2)
+		save->getSavedBattle()->coopResume.players = names;
+}
+
 bool soloBattle(Game *game)
 {
 	// only a Custom Battle hosted from its pause menu, and only when no unit belongs to another player yet: a campaign never
 	// changes hands, and every other host keeps the battle as it is
 	SavedBattleGame *battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
-	if (!battle || game->getCoopMod()->getCoopCampaign() || !connectionTCP::session.customBattleResumePending)
+	if (!battle || game->getCoopMod()->getCoopCampaign() || !connectionTCP::session.customBattleResumePending
+		|| !battle->coopResume.players.empty())
 		return false;
 	for (BattleUnit *unit : *battle->getUnits())
 		if (unit && (int)unit->getCoopSeat() > 0)
@@ -530,6 +554,7 @@ void tick(Game *game)
 			if (LobbyMenu *lobby = dynamic_cast<LobbyMenu*>(state))
 				if (lobby != game->getStates().back()) // the top one does it by itself
 					lobby->refresh();
+	nameBattlePlayers(game);
 	const bool before = beforeStart(game);
 	if (!before)
 	{

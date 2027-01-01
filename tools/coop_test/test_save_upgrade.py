@@ -57,6 +57,8 @@ import pvp_fixture
 import session
 import synth
 
+SILENT_SKIP = "compares the version of the save, which depends on the number of players"
+
 PORT = 48710
 
 # Template slots in the classic keys each schema-2 world keeps them in.

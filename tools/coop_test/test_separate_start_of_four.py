@@ -88,6 +88,10 @@ def begun(p):
     check("begin: the soldiers of a base are its owner's", all(
         c == {b: [seat] for seat, b in enumerate(p.bases)} for c in crews.values()), crews)
     ids = [s["id"] for b in p.bases for s in sep.soldiers(p.host, b)]
+    aboard = {b: next(c["soldiers"] for c in p.host.ok({"cmd": "base_report", "base": b})["crafts"] if c["type"] == "STR_SKYRANGER")
+              for b in p.bases}
+    share = -(-14 // len(p.names))      # the places of a Skyranger are dealt in turn, its owner first
+    check("begin: each owner's craft starts with the owner's share aboard", set(aboard.values()) == {share}, f"{aboard}, want {share}")
     check("begin: no soldier number twice", len(ids) == len(set(ids)), sorted(i for i in set(ids) if ids.count(i) > 1))
     rosters = p.each({"cmd": "campaign_roster"})
     check("roster: every player, in the order of joining", all(r.get("names") == list(p.names) for r in rosters.values()),

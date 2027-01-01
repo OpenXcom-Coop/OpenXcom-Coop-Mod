@@ -55,6 +55,8 @@ import session  # noqa: E402
 from session import battle_state, event_state, assert_hash_clean  # noqa: E402
 import test_coop_resume_battle_control as rc  # noqa: E402
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 FIXTURE = os.path.join(HERE, "fixtures", "separate_battle.sav")
 KEY = "46610"
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"          # the save's coopPlayers

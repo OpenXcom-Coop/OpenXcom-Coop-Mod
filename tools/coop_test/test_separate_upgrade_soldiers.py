@@ -44,6 +44,8 @@ import geo
 import session
 from harness import GameClient, make_user_dir, shutdown_clients
 
+SILENT_SKIP = "loads a campaign that two players saved, so a third one has no place in it"
+
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "separate_host_autosave.asav")
 OLD_SAVE = "old_campaign.sav"
