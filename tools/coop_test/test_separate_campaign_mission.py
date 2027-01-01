@@ -13,6 +13,8 @@ import geo
 import session
 import separate_campaign_fixture as fixture
 
+SILENT_SKIP = {"4 players": "the client has a tank and soldiers in a Skyranger, and a player of four has only three or four places there"}
+
 
 def states(gc):
     return gc.cmd({"cmd": "get_state"})["states"]

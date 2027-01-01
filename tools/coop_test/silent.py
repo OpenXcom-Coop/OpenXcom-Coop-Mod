@@ -22,6 +22,7 @@ order.
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+    SILENT_SKIP = {"4 players": "one player's share of a small craft is too small for a tank"}      # both ways, four in all
 A file that leaves its own two machines with different worlds, for example with a command for one of them alone, says so too.
 It runs, and only the comparison at its end is left out. OXC_SILENT_COUNT=0 shows such a file:
     SILENT_NO_COMPARE = "moves the host's world alone at the end"
@@ -596,7 +597,7 @@ class _Busy:
         return False
 
 
-def skip_reason(path, way=None, mark="SILENT_SKIP"):
+def skip_reason(path, way=None, mark="SILENT_SKIP", count=None):
     """Why this file does not run in a silent way (or, with the other mark, why it is not compared), None when it does."""
     import ast
     way = way or WAY
@@ -604,7 +605,7 @@ def skip_reason(path, way=None, mark="SILENT_SKIP"):
         for line in f:
             if line.startswith(mark):
                 reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
-                return reason.get(way) if isinstance(reason, dict) else reason
+                return reason.get(way) or reason.get("%d players" % (2 + (count or COUNT))) if isinstance(reason, dict) else reason
     return None
 
 
