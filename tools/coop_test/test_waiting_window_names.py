@@ -1,8 +1,9 @@
 """A co-op window that waits for players names all of them, and the list fits the window at 320x200.
 
 ONE game at the main menu, no partner. names_window opens a window as it waits for one to four players, with short names
-and with names of 22 letters. Windows: the host's wait for the players' bases (60) and for players who load, left the
-battle or lost their connection (62), the wait for a battle to start (3), and the vote window.
+and with names of 22 letters. Windows: the wait for the players' bases on the host (60) and on a client (65), the
+host's wait for players who load, left the battle or lost their connection (62), the wait for a battle to start (3), and
+the vote window.
   names   the window shows the whole list: "Anna", "Anna and Ben", "Anna, Ben and Carl", "Anna, Ben, Carl and Dora". The
           vote window shows one line per player.
   table   the window looks into the table of players itself, on the machine of the player with seat 3: it names those who
@@ -33,6 +34,7 @@ SHORT = ["Anna", "Ben", "Carl", "Dora"]
 LONG = ["Commander Maximilian W", "Wolfgang Wermuth-Wagne", "Mademoiselle Marguerit", "Bartholomew Wintermann"]
 WAITS = {   # window -> what names_window needs besides the names
     "bases": {"code": 60},
+    "hold": {"code": 65},
     "reconnect": {"code": 62},
     "left": {"code": 62, "left": True},
     "load": {"code": 62, "loading": True},
@@ -121,6 +123,8 @@ def main():
         for states, names in TABLES:
             rows = [{"seat": i, "name": SHORT[i], "state": state} for i, state in enumerate(states)]
             for window, more in WAITS.items():
+                if window == "hold":
+                    continue   # its names come from the host
                 game.ok({"cmd": "names_window", "seat": 3, "session": 1, "players": rows, **more})
                 sc.wait_top(game, "CoopState")
                 one_line = re.sub(r"\s+", " ", " ".join(t["text"] for t in game.ok({"cmd": "top_texts"})["texts"] if t["visible"]))

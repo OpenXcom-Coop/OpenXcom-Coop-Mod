@@ -137,7 +137,7 @@ bool joinLanRoomViaRendezvous(const std::string& roomId,
 
 // Direct Connect helper for LAN hosts that were created with
 // hostListedViaRendezvousAsync(...). The user only provides the host LAN IP;
-// this function queries that host on kLanDiscoveryPort to get roomId/lanPort, then joins
+// this function queries that host on lanDiscoveryPort() to get roomId/lanPort, then joins
 // the same rendezvous room through the LAN endpoint. modHash is this game's own
 // mod list (getReportedModList): a room on another build version or with another
 // mod list is refused (onConnect -4) before any password is asked for.

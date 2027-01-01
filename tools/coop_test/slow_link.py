@@ -22,6 +22,7 @@ class SlowLink:
         self.bytes_per_s = bytes_per_s
         self.cut = False
         self.packets = 0            # relayed in both directions: 0 after a join means the relay was not used
+        self.to_host, self.to_client = 0, 0     # bytes
         self._open = True
         self._sockets = []
 
@@ -61,10 +62,12 @@ class SlowLink:
 
         def from_client(data, addr):
             peer[:] = [addr]
+            self.to_host += len(data)
             to_host(data, ("127.0.0.1", host_port))
 
         def from_host(data, _addr):
             if peer:
+                self.to_client += len(data)
                 to_client(data, peer[0])
         self._receiver(front, from_client)
         self._receiver(back, from_host)
