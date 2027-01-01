@@ -24125,7 +24125,13 @@ void applyEvPayload(SavedBattleGame* save, const Json::Value& ev)
 			if (pu.isMember("fire"))
 				u->coopSetFireAbsolute(pu["fire"].asInt());
 			if (coopTakeFacing(pu, "dir", ev, u->getId(), taken))
+			{
 				u->coopSetBodyDirection(taken);
+				// The turret reset above used the direction this machine knew. The unit may have turned on the host since
+				// the last event (an alien that looks out of a window), and the host's reset used that direction.
+				if (u->getOriginalFaction() != FACTION_PLAYER)
+					u->setTurretDirection(taken);
+			}
 
 			// LAST among this unit's perUnit writes (after
 			// `floating`). ABSOLUTE overwrite of the unit's script

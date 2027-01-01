@@ -6,8 +6,10 @@ for that moment, so it reads the press of its player and the end of the connecti
   resume     the host presses RESUME in the lobby of a save.
   battle     the host presses OK on the settings of a custom battle.
   land       the host says yes to a landing in a SHARED campaign.
+  quit       player 3 is on its way back and loads the world when the host presses SAVE & QUIT. Both clients read that the game
+             has ended, player 3 does not go into the old world, and the save brings all three back.
 
-Every row ends with everybody in the same game, one equal copy, and nobody reads a waiting window.
+Every other row ends with everybody in the same game, one equal copy, and nobody reads a waiting window.
 
 Run:  python tools/coop_test/test_party_same_moment.py [row ...]
 Exit 0 = pass, 1 = fail.
@@ -26,6 +28,7 @@ GAMES = 3
 LAST = GAMES - 1
 GLOBE = "GeoscapeState"
 LEFT = 572       # "... has left the server"
+LOST = 21        # "Server connection lost"
 
 
 def at_once(p, press):
@@ -162,7 +165,40 @@ def row_land(r, row, p):
     L.battle_equal(r, row, p)
 
 
-ROWS = {"start_shared": row_start, "start_separate": row_start, "resume": row_resume, "battle": row_battle, "land": row_land}
+def row_quit(r, row, p):
+    p.start_campaign("shared")
+    p.slow_clock()
+    h = p.host
+    p.drop(LAST)
+    L.wait(lambda: L.states(p).get(LAST) == "gone" and L.window(h).get("buttons"), 30.0)
+    back = p._games[LAST] = p._new_game(LAST)
+    p._to_menu(back)
+    back.ok({"cmd": "hold_world_load", "on": True})
+    p.join_start(LAST)
+    loads = L.wait(lambda: (L.close_join_windows(p), L.states(p).get(LAST) == "loading")[1], 30.0)
+    r.cell(row + "-player_3_loads", loads, {"states": L.states(p), "stacks": L.screens(p)})
+    session.click_widget_ready(h, "SAVE & QUIT")
+    h.wait_for("the list of saves", lambda: L.stack(h)[-1:] == ["ListSaveState"] or None, timeout=15)
+    h.ok({"cmd": "list_save_confirm", "name": "moment_quit"})
+    r.cell(row + "-the_host_is_out", L.wait(lambda: L.stack(h) == ["MainMenuState"], 30.0), L.stack(h))
+    back.ok({"cmd": "hold_world_load", "on": False})
+    for gc in p.clients:
+        n = p.seat_of(gc)
+        r.cell(row + "-seat_%d_is_told" % n, L.wait(lambda gc=gc: L.window(gc).get("code") == LOST, 30.0), {"window": L.window(gc), "stack": L.stack(gc)})
+        gc.cmd({"cmd": "coop_dialog_back"})
+        L.wait(lambda: False, 2.0)
+        r.cell(row + "-seat_%d_ends_at_the_menu" % n, L.stack(gc) == ["MainMenuState"], L.stack(gc))
+    p.open_save("moment_quit.sav")
+    for n in range(1, GAMES):
+        p.join(n)
+    p.ready()
+    p.press_resume()
+    r.cell(row + "-all_are_back", all(L.stack(gc) == [GLOBE] for gc in p.all), L.screens(p))
+    L.world_equal(r, row, p)
+    L.clock_runs(r, row, p)
+
+
+ROWS = {"quit": row_quit, "start_shared": row_start, "start_separate": row_start, "resume": row_resume, "battle": row_battle, "land": row_land}
 
 
 def main():
