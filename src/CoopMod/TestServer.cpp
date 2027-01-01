@@ -14367,8 +14367,13 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 		if (req.isMember("code"))
 			_game->pushState(new CoopState(req["code"].asInt(), req.get("value", 0).asInt()));
 		else if (req.isMember("title"))
+		{
+			std::vector<int> voters;
+			for (int seat = 0; seat < (int)names.size(); ++seat)
+				voters.push_back(seat);
 			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
-				(int)names.size(), (int)names.size(), names, 60000));
+				voters, (int)names.size(), names, 60000));
+		}
 		resp["ok"] = true;
 		return true;
 	}
