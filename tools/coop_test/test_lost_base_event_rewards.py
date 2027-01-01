@@ -64,6 +64,8 @@ import harness, session, geo  # noqa: E401,E402
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT  # noqa: E402
 import yaml  # noqa: E402
 
+SILENT_SKIP = "compares the whole list of bases in a saved file"
+
 KEY = "49708"                               # lobby key (no other user in src + tools)
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_GeoEvent_Test")
 B2 = (LAND_LON + 0.06, LAND_LAT + 0.03)     # the second base (land, accepted on both machines when measured)

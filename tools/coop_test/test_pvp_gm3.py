@@ -46,6 +46,8 @@ from test_battle_end_rules import host_chain_done, host_next_turn_up, wait_until
 from test_client_shoot import new_contexts  # noqa: E402
 from test_host_combat import evs_since  # noqa: E402
 
+SILENT_SKIP = "counts a line of the log that the host writes once for each player"
+
 GM3_KEY, ALIENS_DOWN_KEY = "48674", "48676"
 SEED_ROSTER = 1                   # set_seed on the host before its lobby (the roster pin, test_client_pvp :470)
 GAMEMODE_GM3 = 3

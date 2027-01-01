@@ -30,6 +30,8 @@ import party  # noqa: E402
 import session  # noqa: E402
 import silent  # noqa: E402
 
+GAMES = 4
+
 # a button with one of these texts leaves the game, changes the settings of this computer or loads another game
 LEAVES = ("ABANDON", "DISCONNECT", "SAVE", "LOAD", "QUIT", "OPTIONS", "MAIN MENU", "NEW GAME", "MODS", "GITHUB", "FOLDER",
           "SEND", "REPORT", "ABORT")

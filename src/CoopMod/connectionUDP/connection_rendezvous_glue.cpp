@@ -630,8 +630,6 @@ static void resetLobbyStateAfterRemoteDisconnect()
     // Remote player is gone. The old TCP disconnect branch will keep the host
     // alive, but the previous ready/locked state is no longer valid.
     connectionTCP::session.sessionLocked = false;
-    connectionTCP::isPlayerReady = false;
-    connectionTCP::isPlayersReady = false;
     connectionTCP::LobbyFileStatus = -1;
     connectionTCP::lobby_timer = -1;
 }
@@ -917,8 +915,6 @@ static void setHostWaitingState()
     onConnect = 1;
 
     connectionTCP::session.sessionLocked = false;
-    connectionTCP::isPlayerReady = false;
-    connectionTCP::isPlayersReady = false;
     connectionTCP::LobbyFileStatus = -1;
     connectionTCP::lobby_timer = -1;
 }
