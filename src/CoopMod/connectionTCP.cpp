@@ -38439,6 +38439,32 @@ static bool isPasswordPromptOpen(Game* game)
 	return false;
 }
 
+/// HOST: somebody joins under the name of a player who has a connection. That may be this player, whose game has crashed: the greeting waits
+/// until something comes over the old connection. One that stays silent ends, and the player gets its seat back.
+static bool coopMayBeBack(const CoopReceived& greeting)
+{
+	Json::CharReaderBuilder builder;
+	std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+	Json::Value obj;
+	std::string errs;
+	if (!reader->parse(greeting.text.data(), greeting.text.data() + greeting.text.size(), &obj, &errs) || obj.get("state", "").asString() != "INIT_SERVER")
+		return false;
+	const int seat = CoopPlayers::seatOf(obj.get("playername", "").asString());
+	if (seat <= 0 || !CoopPlayers::player(seat).connected())
+		return false;
+	const unsigned waits = CoopLines::greetingAge(greeting.line), old = CoopLines::ofSeat(seat);
+	if (old == 0) // it has ended, and the game reads that in a moment
+		return waits < 2 * CoopLines::REPLACED_MS;
+	const unsigned silent = CoopLines::silence(seat);
+	if (silent > CoopLines::REPLACED_MS)
+	{
+		Log(LOG_INFO) << "[coop-net] " << CoopPlayers::name(seat) << " (seat " << seat << ") is back, and nothing came over the old connection for "
+			<< silent << " ms: it has ended";
+		CoopLines::lose(old);
+	}
+	return silent >= waits;
+}
+
 void connectionTCP::updateCoopTask()
 {
 	coopNoteFrameTick(); // TEST-ONLY walk-timing probe's frame gaps (CoopDelta.h)
@@ -38887,7 +38913,7 @@ void connectionTCP::updateCoopTask()
 				continue;
 			}
 			// The last player's connection has ended, and the host reads that in the next frame: the greeting of the next one waits for it.
-			if (received.seat < 0 && onTcpHost && onConnect != 1)
+			if (received.seat < 0 && onTcpHost && (onConnect != 1 || coopMayBeBack(received)))
 			{
 				std::lock_guard<std::mutex> lock(g_rxHoldMutex);
 				g_rxHold.emplace_back(std::move(received));
@@ -39866,7 +39892,7 @@ int runTcpLine(unsigned line, bool host, CoopSocket& sock, const std::function<b
 	while (!over())
 	{
 		if (CoopLines::mustEnd(line))
-			return CoopLines::END_DROPPED;
+			return CoopLines::isLost(line) ? CoopLines::END_LOST : CoopLines::END_DROPPED;
 		bool idle = true;
 
 		// ---- Send as much as the other side takes
@@ -39912,6 +39938,7 @@ int runTcpLine(unsigned line, bool host, CoopSocket& sock, const std::function<b
 		{
 			idle = false;
 			heardAt = now_ms();
+			CoopLines::setSilence(line, 0);
 			in.insert(in.end(), buf.data(), buf.data() + bytes);
 			size_t read = 0;
 			while (in.size() - read >= 4)
