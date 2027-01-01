@@ -32,8 +32,8 @@ lanes by measured weight (tools/ci/test_weights.json, same table the CI shard
 planner uses). Each lane runs its queue serially as subprocesses. A test with a
 line GAMES = 3 or GAMES = 4 starts that many games: these run in a second round, when
 all others have ended, on half as many lanes, so the machine never holds more games
-than in the first round. Without names they are left out while tools/ci/many_games.json
-says so. Exit taxonomy:
+than in the first round. Without names only those run that tools/ci/many_games.json
+names under "run". Exit taxonomy:
 0 = PASS, any other exit code = FAIL. There is no SKIP
 status: a fixture that cannot be built is a failure (every test must exercise
 its scenario every time; a test that cannot is rewritten, never re-run).
@@ -164,13 +164,11 @@ def discover():
         if fn.startswith("test_") and fn.endswith(".py") and fn[:-3] not in skip:
             names.append(fn[:-3])
     with open(MANY_GAMES_FILE, encoding="utf-8") as f:
-        many = json.load(f)["enabled"]
-    if not many:
-        waiting = [n for n in names if games_of(n) > 2]
-        if waiting:
-            print("left out, needs more than two players: %s" % ", ".join(waiting))
-        names = [n for n in names if n not in waiting]
-    return names
+        green = json.load(f)["run"]
+    waiting = [n for n in names if games_of(n) > 2 and n not in green]
+    if waiting:
+        print("left out, not under 'run' in many_games.json: %s" % ", ".join(waiting))
+    return [n for n in names if n not in waiting]
 
 
 def load_weights():

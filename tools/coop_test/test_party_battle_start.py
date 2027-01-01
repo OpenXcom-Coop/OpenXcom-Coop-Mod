@@ -113,10 +113,11 @@ def pointers(p, c):
     for seat in PB.seats_of(p):
         seen = equip(p.seat(seat)).get("presence") or {}
         # one entry per player. A build with one pointer for "the other player" has that one only
-        drawn = seen.get("drawnAll") or [dict(seen.get("drawn") or {}, seat=(seen.get("peer") or {}).get("seat"))]
+        drawn = {int(k): d for k, d in (seen.get("seats") or {}).items()} or \
+            {(seen.get("peer") or {}).get("seat"): seen.get("drawn") or {}}
         r = view(p.seat(seat))["rect"]
         c.want(f"seat {seat} sees the pointers of the others",
-               sorted((d.get("seat"), d.get("name"), d.get("x") - r["x"], d.get("y") - r["y"]) for d in drawn if d.get("ptr")),
+               sorted((k, d.get("name"), d.get("x") - r["x"], d.get("y") - r["y"]) for k, d in drawn.items() if d.get("ptr")),
                [(s, p.names[s]) + POINTS[s] for s in PB.seats_of(p) if s != seat])
 
 
