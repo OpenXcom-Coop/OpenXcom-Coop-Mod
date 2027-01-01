@@ -130,6 +130,7 @@ class Run:
         self.games = {n: p.seat(n) for n in range(p.players)}
         self.saves = []                 # (file, seats, teams, mode)
         self.lobby = None
+        self.untold = set()             # who has left the lobby, and the host has not read it yet
         self.log = collections.deque(maxlen=12)
         self.count, self.finds, self.worst = collections.Counter(), [], (0.0, "")
         for gc in self.games.values():
@@ -158,6 +159,7 @@ class Run:
                     break
                 if n or info.get("code") not in (LEFT, LAST_LEFT):
                     raise Bad("%s has the window %s" % (self.p.names[n], found[-1]))
+                self.untold = {name for name in self.untold if name not in info["title"]}
                 gc.cmd({"cmd": "coop_dialog_back"})
             elif top == "CampaignTeamRefusedState":
                 found.append(top)
@@ -208,7 +210,8 @@ class Run:
                     quiet = False
                     if n != 0 and n not in concerned:
                         odd.append("%s gets the window %s" % (self.p.names[n], window))
-            return self.wrong() or ("" if quiet else "a window was open")
+            return self.wrong() or ("" if quiet else "a window was open") or (
+                "the host got no window about %s, who left" % " and ".join(sorted(self.untold)) if self.untold else "")
 
         while True:
             bad = look()
@@ -231,9 +234,9 @@ class Run:
             for n in self.machines():
                 self.windows(n)
             if self.lobby.settings:
-                rows = next((self.shown(n)[0] for n in self.machines() if n), None)
-                if rows is None:
+                if len(self.lobby.here) < 2:
                     return
+                rows = next(filter(None, (self.shown(n)[0] for n in self.machines() if n)), None)  # one of them can still be joining
             else:
                 rows = self.shown(0)[0]
             seats, _ = self.seat_names(0)
@@ -286,7 +289,7 @@ class Run:
 
     def do_join(self, rng):
         free = [n for n in self.out() if not self.lobby.saved or n in self.lobby.seats]
-        if not free or (self.lobby.settings and self.p.transport == "room"):    # the room is closed during the battle settings
+        if not free:
             return None
         n = rng.choice(free)
         self.knock(n)
@@ -307,6 +310,7 @@ class Run:
         return (n,), 20, "%s leaves %s" % (self.p.names[n], how)
 
     def gone(self, n):
+        self.untold.add(self.p.names[n])
         self.sit(n, False)
         self.lobby.leave(n)
 
@@ -381,12 +385,13 @@ class Run:
             if len(lob.here) < 2:
                 return None
             h.ok({"cmd": "lobby_action"})
-            h.wait_for("the battle settings", lambda: session.top_state(h) == "NewBattleState" or None)
+            h.wait_for("the battle settings", lambda: not session.has_state(h, "LobbyMenu") or None)   # a window can lie on top
             lob.settings = True
             return (0,), 8, "the host opens the battle settings"
         if rng.random() < 0.5:
-            h.ok({"cmd": "newbattle_coop"})
-            h.wait_for("the lobby", lambda: session.top_state(h) == "LobbyMenu" or None)
+            if not h.cmd({"cmd": "newbattle_coop", "top": True}).get("ok"):
+                return None                 # the window about a player who has just left is over the button
+            h.wait_for("the lobby", lambda: session.has_state(h, "LobbyMenu") or None)
             lob.settings = False
             return (0,), 8, "the host comes back to the lobby"
         waiting = [self.p.names[n] for n in lob.seats if n not in lob.ready]
@@ -445,6 +450,7 @@ class Run:
     def open_other(self, rng):
         """The host ends its game and opens another lobby. The others see that, and go to their main menu."""
         h, p = self.games[0], self.p
+        self.untold.clear()
         if self.lobby:
             self.to_menu(0)
             for n in self.machines()[1:]:
@@ -487,6 +493,9 @@ class Run:
                 said.append(done[2])
         if not said:
             return None
+        for n in self.games:
+            if any(t.startswith(self.p.names[n] + " joins") for t in said):
+                self.untold.discard(self.p.names[n])        # left again, perhaps before the host let the player in
         self.adopt()
         return tuple(concerned | set(self.out())), 30, "AT ONCE " + " + ".join(said)
 
@@ -562,8 +571,6 @@ class Rooms(RoomParty):
         gc = self.seat(n)
         if not session.has_state(gc, "ServerList"):
             skirmish_client_at_browser(gc)
-        if self.rooms[-1] not in self.stub.open_rooms():    # the host was in the battle settings, this lobby has a new room
-            self.new_room()
         if not listed(gc, self.rooms[-1], 20.0):
             raise AssertionError("the room %s is not in the list of %s, which shows %s. Open are %s" % (
                 self.rooms, self.names[n], [(r.get("id"), r.get("name")) for r in rows(gc)], self.stub.open_rooms()))

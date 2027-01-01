@@ -291,8 +291,11 @@ class Pair:
             if [row[:2] for row in rows] != [[NAMES[0], "READY"]]:
                 raise Bad("the host is not READY any more after the guest has left: %s" % rows)
             time.sleep(0.05)
-        if session.top_state(host) == "CoopState":      # the host of a custom battle gets a window about it
-            host.ok({"cmd": "coop_dialog_back"})
+        window = host.cmd({"cmd": "coop_dialog_info"})
+        if session.top_state(host) != "CoopState" or window.get("title") != NAMES[1] + " has left the server":
+            raise Bad("the host gets no window about the guest who has left: %s %r" % (session.states_stripped(host), window.get("title")))
+        self.press(host, "OK")
+        self.wait_top(host, "LobbyMenu")
         client.wait_for("main menu", lambda: session.top_state(client) == "MainMenuState" or None)
         if kind == "battle":
             skirmish_client_at_browser(client)

@@ -63,8 +63,6 @@ const unsigned RUNNING_GAME_INTERVAL_MS = 1000; // how often the table is looked
 
 CoopSeatSet g_ready;
 Worth g_worth[COOP_MAX_SEATS];
-/// The name on every seat. Who leaves the lobby is out of the table of players before this module hears of it.
-std::string g_names[COOP_MAX_SEATS];
 /// HOST: who the window about players who left the lobby names.
 std::vector<std::string> g_left;
 /// CLIENT: the own world's worth that the host was told last.
@@ -262,7 +260,7 @@ void tellInChat(Game *game, const char *text, const std::string &name)
 		chat->addSystemMessage(game->getLanguage()->getString("STR_COOP_CHAT_SYSTEM"), game->getLanguage()->getString(text).arg(name));
 }
 
-/// HOST: the window about a player who has left the lobby while others stay. One that is still open gets the name too.
+/// HOST: the window about a player who has left the lobby. One that is still open gets the name too.
 void openLeftWindow(Game *game, const std::string &name)
 {
 	for (State *state : game->getStates())
@@ -279,6 +277,12 @@ void openLeftWindow(Game *game, const std::string &name)
 	game->pushState(new CoopState(COOP_DLG_PLAYER_HAS_LEFT));
 }
 
+/// HOST: does the end of the last connection open a window by itself? In the lobby of a custom battle it does.
+bool endHasItsWindow(Game *game)
+{
+	return connectionTCP::session.lobbyMode == 0 && !(game->getSavedGame() && game->getSavedGame()->getSavedBattle());
+}
+
 /// Is a window open in which this player can press READY?
 bool buttonThere(Game *game)
 {
@@ -292,12 +296,6 @@ bool buttonThere(Game *game)
 /// table goes out again.
 void onPlayer(Game *game, const CoopPlayerEvent &event)
 {
-	if (event.kind == CoopPlayerEvent::SessionEnded)
-	{
-		for (std::string &name : g_names)
-			name.clear();
-		return;
-	}
 	if (event.seat < 0 || event.seat >= COOP_MAX_SEATS)
 		return;
 	const bool host = connectionTCP::getServerOwner();
@@ -313,28 +311,25 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		g_ready.remove(event.from);
 		g_worth[event.seat] = g_worth[event.from];
 		g_worth[event.from] = Worth();
-		g_names[event.seat] = g_names[event.from];
-		g_names[event.from].clear();
 	}
 	else if (event.kind == CoopPlayerEvent::Joined || event.kind == CoopPlayerEvent::Left)
 	{
 		g_ready.remove(event.seat);
 		if (event.seat > 0)
 			g_worth[event.seat] = Worth();
-		if (chat && event.kind == CoopPlayerEvent::Left && CoopPlayers::name(event.seat) != g_names[event.seat])
+		if (chat && event.kind == CoopPlayerEvent::Left && CoopPlayers::name(event.seat) != event.name)
 			chat->changeSeat(event.seat, -1); // the place is not kept for that player
 		if (event.kind == CoopPlayerEvent::Joined)
 		{
-			g_names[event.seat] = CoopPlayers::name(event.seat);
 			if (CoopPlayers::connected().size() == 2)
 				g_settingsChanged = false; // the first guest of this lobby has lost nothing
 			if (!host || CoopPlayersKeeper::hasStarted()) // before the start the host has a window about it
-				tellInChat(game, "STR_COOP_PLAYER_HAS_JOINED", g_names[event.seat]);
+				tellInChat(game, "STR_COOP_PLAYER_HAS_JOINED", event.name);
 		}
 		else if (!host)
-			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", g_names[event.seat]);
-		else if (beforeStart(game) && buttonThere(game) && CoopPlayers::connected().size() > 1)
-			openLeftWindow(game, g_names[event.seat]);
+			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", event.name);
+		else if (beforeStart(game) && buttonThere(game) && (CoopPlayers::connected().size() > 1 || !endHasItsWindow(game)))
+			openLeftWindow(game, event.name);
 	}
 	else
 		return;
@@ -551,8 +546,6 @@ void tick(Game *game)
 		listening = true;
 		CoopPlayers::listen([game](const CoopPlayerEvent &event) { onPlayer(game, event); });
 	}
-	for (int seat : CoopPlayers::seats())
-		g_names[seat] = CoopPlayers::name(seat);
 	if (!game->getStates().empty() && connectionTCP::getCoopStatic())
 		for (State *state : game->getStates())
 			if (LobbyMenu *lobby = dynamic_cast<LobbyMenu*>(state))

@@ -2588,20 +2588,18 @@ void emitPendingOtherSides()
 
 void armHostileBaseline()
 {
+	SavedBattleGame* battle = connectionTCP::getStaticBattle();
 	std::lock_guard<std::mutex> lock(g_revealMutex);
 	g_hostileBaseNeeded = true;
-}
-
-void resendEmptyTiles(SavedBattleGame* battle)
-{
-	std::lock_guard<std::mutex> lock(g_revealMutex);
-	const int n = battle ? battle->getMapSizeXYZ() : 0;
-	if (g_publishedReveal.size() != (std::size_t)n)
-		return; // nothing is published yet, so everything goes out
-	for (int i = 0; i < n; ++i)
+	// The copy has no empty tiles in the air either (see seedPublished). Somebody who got a fresh one in the middle of a
+	// battle hears with the next event which of them have been seen, the others have them already.
+	if (battle && g_publishedReveal.size() == (std::size_t)battle->getMapSizeXYZ())
 	{
-		if (battle->getTile(i)->isVoid())
-			g_publishedReveal[(std::size_t)i] = 0u;
+		for (std::size_t i = 0; i < g_publishedReveal.size(); ++i)
+		{
+			if (battle->getTile((int)i)->isVoid())
+				g_publishedReveal[i] = 0;
+		}
 	}
 }
 
@@ -33688,7 +33686,13 @@ void selectOwnUnitAtEntry(Game* game)
 	// single unconditional call at the pump point and is completely inert
 	// in SP and outside a co-op battle.
 	if (!game || !isCoopBattle())
+	{
+		// a client that loads the same battle again (it came back with the same game, or its copy was repaired) gets
+		// the selection of the host's file, so it selects again. Not the host: its selection off its side is the AI's.
+		if (!coopBattleAuthority().hostSim)
+			g_entrySelectDoneBattleId = 0;
 		return;
+	}
 	// not while the pre-battle equip phase is open - the
 	// entry selection runs after the equip end, i.e. after the host's startFirstTurn() re-selected the ramp's unit.
 	if (coopEquipOpen())
@@ -34258,7 +34262,6 @@ void offerRejoinBattle(Game* game, int seat, bool resync)
 		g_pendingHost = kept;
 		CoopFog::authorHostilePass(battle, true);
 		CoopReveal::armHostileBaseline();
-		CoopReveal::resendEmptyTiles(battle);
 	}
 
 	Log(LOG_INFO) << "[coop-handshake] rejoin battle_offer sent (battleId=" << battleId
@@ -35558,7 +35561,6 @@ void onReady(Game* game, const Json::Value& ready)
 		CoopFog::ensureAllocated(activeBattle);
 		CoopFog::authorHostilePass(activeBattle, true);
 		CoopReveal::armHostileBaseline();
-		CoopReveal::resendEmptyTiles(activeBattle); // the host may have sent them while nobody was there
 		// the returning player's END TURN press is dropped (it must press again)
 		// and both machines get the true tally; the pause kept it.
 		CoopEndTurn::onSeatRejoined(activeBattle, seat);

@@ -1,4 +1,4 @@
-"""test_party_rooms.py: one public room brings in up to three players, and stays open until START.
+"""test_party_rooms.py: one public room brings in up to three players, and stays open until the game starts.
 
 The service is room_service_stub.py on 127.0.0.1. One host and up to three guests. The first guest is connected directly,
 the second one through the relay, because its direct way is blocked.
@@ -11,7 +11,8 @@ the second one through the relay, because its direct way is blocked.
   leave         a guest leaves the lobby: the others stay connected, the room is the same one with a free place, and the
                 guest comes back into it
   vanish        the same for a guest whose game is killed: 15 seconds later its place is free, and its next game takes it
-  start         START closes the room
+  start         the room stays open while the host is in the battle settings: a guest leaves and comes back through it. The
+                start of the battle closes it
   battle        a guest's game disappears in the battle. The others stay connected, the host opens a room for the missing
                 player, a stranger is refused, and the missing player comes back over it
   save          a room of a saved game has as many places as the save has players, and refuses every other name
@@ -249,14 +250,28 @@ def row_start(p):
         h.cmd({"cmd": "lobby_state"})) or None)
     h.ok({"cmd": "lobby_action"})
     h.wait_for("the battle settings", lambda: session.top_state(h) == "NewBattleState" or None)
-    fails = said("rooms after START", settles(lambda: list(p.stub.open_rooms()), [])) \
-        + said("the answer on the local network after START", settles(lambda: on_lan(p.rooms[0]), None))
+    time.sleep(2.5)                         # a host who closes the room does it within a second
+    fails = said("in the battle settings", shown_count(p, p.players))
+    gone = p.players - 1
+    p.leave(gone)
+    fails += said("in the battle settings", shown_count(p, p.players - 1))
+    h.wait_for("the window about the guest", lambda: h.cmd({"cmd": "coop_dialog_info"}).get("present") or None)
+    h.ok({"cmd": "coop_dialog_back"})
+    if not fails:
+        p.rejoin(gone, wait=False)
+        for gc in (h, p.seat(gone)):        # each of them gets the window about a player who joins
+            gc.wait_for("the join window", lambda: session.top_state(gc) == "Profile" or None, timeout=30)
+            gc.ok({"cmd": "profile_ok", "top": True})
+        h.wait_for("the battle settings", lambda: session.top_state(h) == "NewBattleState" or None)
+        fails += said("in the battle settings", shown_count(p, p.players) + connected(p, range(1, p.players)))
+        p.ready()
     for n in range(1, p.players):
         for i in (2 * n - 2, 2 * n - 1):
             h.ok({"cmd": "newbattle_seat_soldier", "seat": n, "index": i})
     h.ok({"cmd": "newbattle_ok"})
     p.enter_battle()
-    return fails
+    return fails + said("rooms after the start", settles(lambda: list(p.stub.open_rooms()), [])) \
+        + said("the answer on the local network after the start", settles(lambda: on_lan(p.rooms[0]), None))
 
 
 def row_battle(p):

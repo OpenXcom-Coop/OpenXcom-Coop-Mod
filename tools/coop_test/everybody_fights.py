@@ -143,7 +143,8 @@ class Battle(plays.Run):
                 return
             player.note("the game is killed" if killed else "leaves")
             (self.p.drop if killed else self.p.leave)(gone)
-            time.sleep(choice.random() * 20)        # noticed by the others or not yet
+            self.p.host.wait_for("the host knows it", lambda: self.state(gone) == "gone" or None, timeout=30)
+            time.sleep(choice.random() * 5)
             player.note("comes back")
             player.gc = self.p.rejoin(gone, wait=False)
             self.p.wait_all("everybody is back in the battle", self.back, timeout=120)
@@ -152,6 +153,11 @@ class Battle(plays.Run):
             super().presses("%s, the rest" % number)
         finally:
             self.args.presses = every
+
+    def state(self, seat):
+        """What the host says about that player: "playing", "gone" ..."""
+        seats = self.p.host.cmd({"cmd": "session_seats"}).get("seats") or []
+        return next((s.get("state") for s in seats if s.get("seat") == seat), None)
 
     def back(self, gc):
         """The battle is there and no window waits for a player. Screens of the game itself may be open."""

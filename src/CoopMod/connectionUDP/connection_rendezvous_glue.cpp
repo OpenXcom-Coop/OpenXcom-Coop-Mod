@@ -788,8 +788,10 @@ struct RoomNeed
 
 static RoomNeed roomNeed()
 {
-    const bool lobby = !connectionTCP::session.lobbyClosed && !connectionTCP::session.sessionLocked;
     const bool started = CoopPlayersKeeper::hasStarted();
+    // the host of a custom battle closes the lobby for the battle settings, and players can still come until the battle starts
+    const bool lobby = !connectionTCP::session.sessionLocked
+        && (!connectionTCP::session.lobbyClosed || (connectionTCP::session.lobbyMode == 0 && !started));
     RoomNeed need;
     need.open = lobby || (started && !CoopPlayers::missing().empty());
     if (!need.open)
