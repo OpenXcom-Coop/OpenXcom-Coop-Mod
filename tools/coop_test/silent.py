@@ -21,6 +21,9 @@ READY and END TURN when the others wait for it, and votes YES. It gives no order
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+A file that leaves its own two machines with different worlds, for example with a command for one of them alone, says so too.
+It runs, and only the comparison at its end is left out. OXC_SILENT_COUNT=0 shows such a file:
+    SILENT_NO_COMPARE = "moves the host's world alone at the end"
 """
 import json
 import os
@@ -49,11 +52,14 @@ NOT_MIRRORED = re.compile(
     r"^(get_|get$|list_|find_|is_|can_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|"
     r"server_list|inject_input|dismiss_|profile_ok|press_|disconnect_to_menu|quit|ping$|place_first_base|inventory_|battle_inventory|"
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
-    r"display_rules|equip_layouts|geo_clock|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
+    r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
     r"craft_error_messages|craft_assign|assign_crew|start_research|shared_cmd|pvp_funds_shown)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
+# These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
+# silent players, who have the same copy of the world as the client.
+AS_THE_CLIENT = ("spawn_craft",)
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
@@ -218,7 +224,9 @@ class Autopilot:
                 what = "YES to " + str(v.get("action"))
         elif top == "CoopState":
             d = gc._cmd({"cmd": "coop_dialog_info"})
-            if d.get("backVisible") is True and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
+            # only an OK: the same button also reads DISCONNECT, RESUME or ABANDON GAME
+            if d.get("backVisible") is True and str(d.get("backText")).strip().upper() == "OK" \
+                    and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
                 what = "message %s closed" % d.get("code")
         else:
             r = gc._cmd({"cmd": "dismiss_popup"})
@@ -258,6 +266,7 @@ class SilentPlayers:
         self.busy = False
         self.joined = 0             # how often the silent players came into a session
         self.compared = 0
+        self.no_compare = None      # why the worlds of this test are not compared
         self.errors = []            # what the silent players found, apart from the test's own result
         self.mods = None            # the mods of the silent games
         self.given = {}             # {(machine, command): when}, for the commands that both machines get
@@ -322,7 +331,10 @@ class SilentPlayers:
             return
         text, now = json.dumps(obj, sort_keys=True), time.monotonic()
         other = pair[1] if gc is pair[0] else pair[0]
-        if now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
+        if name in AS_THE_CLIENT:
+            if gc is self.host:
+                return
+        elif now - self.given.pop((other.name, text), -MIRROR_S) >= MIRROR_S:
             self.given[gc.name, text] = now
             return
         for m in self.pilot.games:
@@ -336,7 +348,7 @@ class SilentPlayers:
 
     def before_end(self, gc):
         """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
-        if self.busy or gc in self.pilot.games or not self.joined:
+        if self.busy or gc in self.pilot.games or not self.joined or self.no_compare:
             return
         if self.host.sock is None or self.client.sock is None:
             return
@@ -494,13 +506,13 @@ class _Busy:
         return False
 
 
-def skip_reason(path, way=None):
-    """Why this file does not run in a silent way, None when it does."""
+def skip_reason(path, way=None, mark="SILENT_SKIP"):
+    """Why this file does not run in a silent way (or, with the other mark, why it is not compared), None when it does."""
     import ast
     way = way or WAY
     with open(path, encoding="utf-8") as f:
         for line in f:
-            if line.startswith("SILENT_SKIP"):
+            if line.startswith(mark):
                 reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
                 return reason.get(way) if isinstance(reason, dict) else reason
     return None
@@ -510,7 +522,7 @@ def main():
     """silent.py <way> <test file>: runs the file with the silent players. Exit code 3 = the file does not run so."""
     import runpy
     way, path = int(sys.argv[1]), os.path.abspath(sys.argv[2])
-    reason = skip_reason(path, way)
+    reason = skip_reason(path, way) if COUNT else None
     if reason:
         print("SKIP in silent way %d: %s" % (way, reason))
         return 3
@@ -519,6 +531,9 @@ def main():
     sys.path.insert(0, here)
     import harness
     sys.argv = sys.argv[2:]
+    harness.SILENT.no_compare = skip_reason(path, way, "SILENT_NO_COMPARE") if COUNT else None
+    if harness.SILENT.no_compare:
+        print("[silent] the worlds are not compared at the end: %s" % harness.SILENT.no_compare, flush=True)
     code = 0
     try:
         runpy.run_path(path, run_name="__main__")
