@@ -62,6 +62,11 @@ bool nameMissing(Game *game);
 std::string savedName();
 /// HOST: who has left the lobby while other players stay, as one text, for the window about it.
 std::string leftNames(Game *game);
+/// HOST: a Custom Battle that one player began alone is hosted to go on with others, and its soldiers are still all the
+/// host's.
+bool soloBattle(Game *game);
+/// HOST: deals the soldiers of such a battle over the players who are here, when the battle goes on.
+void dealSoloBattle(Game *game);
 /// HOST: may the campaign or the battle start? Looks for a changed setting first.
 bool everybodyReady(Game *game);
 /// HOST: a click gave a player another team, which is a changed setting like any other.

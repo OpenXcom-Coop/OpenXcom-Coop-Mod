@@ -188,6 +188,8 @@ CoopRefusal refusalFor(const std::string& name);
 std::string refusalText(CoopRefusal why);
 /// The game has started, a campaign or a battle without one: from now on a player who leaves keeps the place, and nobody new gets in.
 void setStarted(bool started, bool campaign = false);
+/// Whether the places belong to their players: then a missing one can come back, and nobody else gets in. Any thread.
+bool hasStarted();
 /// The connected players of @a seats go to @a state. A state that is already there changes nothing.
 void setState(const std::vector<int>& seats, CoopPlayerState state);
 /// The host sends @a seat a fresh copy. The player loads until endRepair(); @a ok = the copy is right now.

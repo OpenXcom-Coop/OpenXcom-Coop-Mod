@@ -99,8 +99,9 @@ bool resumesPlacement(Game *game);
 /// placed after the resume).
 bool firstMonthInSession(Game *game);
 
-/// HOST, the first-month setup: true when the finished world must wait for the early world's adoption (or for the
-/// streamer), in which case pump() streams it. False: stream it now, as before.
+/// HOST, the first-month setup: from here every other player counts as loading, until that player has the finished
+/// world. True when that world must wait for the early world's adoption (or for the streamer), in which case pump()
+/// streams it. False: stream it now, as before.
 bool holdFinishedWorld(Game *game);
 
 /// HOST, every frame: streams a held finished world once the early world is adopted and the streamer is idle, and
@@ -108,7 +109,8 @@ bool holdFinishedWorld(Game *game);
 void pump(Game *game);
 
 /// HOST, on a world acknowledgement (`resume_ack` with adoptedWorld). True when it is the early world's and the
-/// finished world already waits behind it: the acknowledgement opens nothing then.
+/// finished world already waits behind it: the acknowledgement opens nothing then. When somebody else still loads, the
+/// player who has acknowledged the early world is released here and watches at once.
 bool earlyWorldAckSuperseded(bool adoptedWorld);
 
 /// CLIENT, GeoscapeState::init: true when this machine holds the host's Shared world before its first month, so its

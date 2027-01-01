@@ -99,11 +99,11 @@ class HostMenu : public State
 	int _hotseatOption = -1;
 	TextList *_lstSaves;
 	TextEdit *_serverName, *_port, *_password;
-	ComboBox *_cbxVisibility, *_cbxMaxPlayers, *_cbxRegions;
+	ComboBox *_cbxVisibility, *_cbxRegions;
 	Window *_window;
 	Text *_txtTitle, *_lblServerName, *_lblPort, *_lblPassword;
 	std::map<Surface *, bool> _surfaceBackup;
-	std::vector<std::string> _visibilityTypes, _maxplayersTypes, _regionTypes;
+	std::vector<std::string> _visibilityTypes, _regionTypes;
 	Craft *_craft;
 	NewBattleSelectType _selectType;
 	bool _isRightClick;
@@ -111,7 +111,6 @@ class HostMenu : public State
 	static const int TFTD_DEPLOYMENTS = 22;
 	std::string selectedRegion = "NORTH AMERICA";
 	bool isListed = false;
-	void convertUnits();
   public:
 	/// Creates the New Host state.
 	HostMenu();
@@ -124,7 +123,6 @@ class HostMenu : public State
 	void hostTCPGame(Action *action);
 	void btnChatClick(Action* action);
 	void cbxVisibilityChange(Action* action);
-	void cbxMaxPlayersChange(Action* action);
 	void cbxRegionChange(Action* action);
 	/// Test hooks: drive the host window like a user would.
 	void testHostWithVisibility(int comboIndex);

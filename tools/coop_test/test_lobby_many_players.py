@@ -7,8 +7,9 @@ Four games, a new Shared campaign. One line per row, in this order, each goes on
             chat line and no window
   list      every machine shows the same four rows in the same order, sorted by name as at first, each with READY or
             NOT READY, X-COM and a ping. No text of the window is cut off at 320x200
-  ready     two of four have pressed READY: no START, and the line under the list names exactly the two others, on the
-            machines that wait. A third READY changes the same mark on all four machines. With all four START is there
+  ready     nobody has pressed READY: the line under the list says how many players are here, on every machine. Then two of
+            four have: no START, and the line names exactly the two others, on the machines that wait. A third READY changes
+            the same mark on all four machines. With all four START is there, and the line says that everybody is ready
   leave     the third player presses DISCONNECT: the host gets the window "... has left", the two others a chat line and no
             window. Three rows on every machine, and nobody else loses READY
   back      the same player joins again and is in every list. A window only for the host and that player
@@ -148,6 +149,7 @@ class Rows:
             gc.ok({"cmd": "auto_ready", "on": False})
             gc.ok({"cmd": "press_ready", "on": False})
         expect(p, "nobody is READY", lambda gc: set(marks(gc).values()) == {"NOT READY"})
+        self.line("%d players are here. Press READY" % p.players)
         for n in (1, p.players - 1):
             p.seat(n).ok({"cmd": "press_ready"})
         rest = [n for n in range(p.players) if n not in (1, p.players - 1)]
@@ -165,6 +167,13 @@ class Rows:
             want[p.names[n]] = "READY"
             expect(p, "the marks %s on every machine" % want, lambda gc: marks(gc) == want)
         expect(p, "START is offered", lambda gc: gc is not p.host or lobby(gc)["buttonVisible"])
+        self.line("Everybody is ready. ")
+
+    def line(self, want):
+        try:
+            self.p.wait_all("the line %r" % want, lambda gc: want in lobby(gc)["detailsText"].replace("\n", " "), timeout=5)
+        except TimeoutError:
+            raise Bad("the line wants %r and reads %s" % (want, [lobby(gc)["detailsText"] for gc in self.p.all])) from None
 
     def leave(self):
         p, gone = self.p, 2

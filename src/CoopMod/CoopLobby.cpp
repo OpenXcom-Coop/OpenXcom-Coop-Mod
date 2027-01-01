@@ -17,9 +17,11 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "CoopLobby.h"
+#include <algorithm>
 #include <fstream>
 #include <json/json.h>
 #include "connectionTCP.h"
+#include "BattleAuthority.h"
 #include "ChatMenu.h"
 #include "CoopNames.h"
 #include "CoopNet.h"
@@ -35,7 +37,10 @@
 #include "../Engine/State.h"
 #include "../Menu/NewBattleState.h"
 #include "../Savegame/Base.h"
+#include "../Savegame/BattleUnit.h"
+#include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
+#include "../Savegame/Soldier.h"
 
 namespace OpenXcom
 {
@@ -271,6 +276,15 @@ void openLeftWindow(Game *game, const std::string &name)
 	game->pushState(new CoopState(COOP_DLG_PLAYER_HAS_LEFT));
 }
 
+/// Is a window open in which this player can press READY?
+bool buttonThere(Game *game)
+{
+	for (State *state : game->getStates())
+		if (dynamic_cast<LobbyMenu*>(state) || (connectionTCP::getServerOwner() && dynamic_cast<NewBattleState*>(state)))
+			return true;
+	return false;
+}
+
 /// A player came, left or moved to another seat: the marks and the details stay with the player they belong to, and the
 /// table goes out again.
 void onPlayer(Game *game, const CoopPlayerEvent &event)
@@ -284,8 +298,11 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 	if (event.seat < 0 || event.seat >= COOP_MAX_SEATS)
 		return;
 	const bool host = connectionTCP::getServerOwner();
+	ChatMenu *chat = game->getCoopMod()->getChatMenu();
 	if (event.kind == CoopPlayerEvent::Moved)
 	{
+		if (chat)
+			chat->changeSeat(event.from, event.seat);
 		if (g_ready.has(event.from))
 			g_ready.add(event.seat);
 		else
@@ -301,6 +318,8 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		g_ready.remove(event.seat);
 		if (event.seat > 0)
 			g_worth[event.seat] = Worth();
+		if (chat && event.kind == CoopPlayerEvent::Left && CoopPlayers::name(event.seat) != g_names[event.seat])
+			chat->changeSeat(event.seat, -1); // the place is not kept for that player
 		if (event.kind == CoopPlayerEvent::Joined)
 		{
 			g_names[event.seat] = CoopPlayers::name(event.seat);
@@ -311,21 +330,12 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		}
 		else if (!host)
 			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", g_names[event.seat]);
-		else if (beforeStart(game) && CoopPlayers::connected().size() > 1)
+		else if (beforeStart(game) && buttonThere(game) && CoopPlayers::connected().size() > 1)
 			openLeftWindow(game, g_names[event.seat]);
 	}
 	else
 		return;
 	g_sent.clear();
-}
-
-/// Is a window open in which this player can press READY?
-bool buttonThere(Game *game)
-{
-	for (State *state : game->getStates())
-		if (dynamic_cast<LobbyMenu*>(state) || (connectionTCP::getServerOwner() && dynamic_cast<NewBattleState*>(state)))
-			return true;
-	return false;
 }
 
 }
@@ -337,7 +347,9 @@ bool beforeStart(Game *game)
 		return false;
 	if (session.lobbyMode != 0 || session.customBattleResumePending)
 		return true;
-	// a custom battle has started once there is a battle
+	// a custom battle has started once there is a battle. After it there is none again, but the host has no lobby open then
+	if (connectionTCP::getServerOwner() && !buttonThere(game))
+		return false;
 	return !game->getSavedGame() || !game->getSavedGame()->getSavedBattle();
 }
 
@@ -387,6 +399,85 @@ std::string notReadyNames(Game *game)
 std::string leftNames(Game *game)
 {
 	return CoopNames::list(game->getLanguage(), g_left);
+}
+
+bool soloBattle(Game *game)
+{
+	// only a Custom Battle hosted from its pause menu, and only when no unit belongs to another player yet: a campaign never
+	// changes hands, and every other host keeps the battle as it is
+	SavedBattleGame *battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
+	if (!battle || game->getCoopMod()->getCoopCampaign() || !connectionTCP::session.customBattleResumePending)
+		return false;
+	for (BattleUnit *unit : *battle->getUnits())
+		if (unit && (int)unit->getCoopSeat() > 0)
+			return false;
+	return true;
+}
+
+/**
+ * The battle becomes a co-op battle. The soldiers are dealt evenly in unit-list order: the first ones to the second player,
+ * the next ones to the third and the fourth, the rest to the host. Who is left over goes to the host first, a squad of one
+ * soldier included, then to the second player. Every other original-PLAYER unit (a tank) is the host's, every other unit has
+ * no seat. Each soldier's owner follows its seat (as NewBattleState seats a fresh co-op battle). The battle plays in the host
+ * window's TURNS mode and the traditional baton opens at the first live seat; offerResumedBattle() rebuilds the
+ * seat->faction store from these tags.
+ */
+void dealSoloBattle(Game *game)
+{
+	if (!soloBattle(game))
+		return;
+	SavedBattleGame *battle = game->getSavedGame()->getSavedBattle();
+	const std::vector<int> seats = CoopPlayers::seats();
+	int soldiers = 0;
+	for (BattleUnit *unit : *battle->getUnits())
+		if (unit && unit->getOriginalFaction() == FACTION_PLAYER && unit->getGeoscapeSoldier())
+			++soldiers;
+
+	std::vector<CoopSeat> owners; // of the soldiers, in unit-list order, without the host's at the end
+	std::string dealt;
+	const int players = std::max<int>(1, (int)seats.size());
+	int place = 0;
+	for (int seat : seats)
+	{
+		if (seat > 0)
+		{
+			const int share = soldiers / players + (place < soldiers % players ? 1 : 0);
+			owners.insert(owners.end(), share, (CoopSeat)seat);
+			dealt += "seat " + std::to_string(seat) + ": " + std::to_string(share) + ", ";
+		}
+		++place;
+	}
+
+	size_t next = 0;
+	int others = 0, unseated = 0;
+	for (BattleUnit *unit : *battle->getUnits())
+	{
+		if (!unit)
+			continue;
+		if (unit->getOriginalFaction() != FACTION_PLAYER)
+		{
+			unit->setCoopSeat(COOP_SEAT_NONE);
+			++unseated;
+			continue;
+		}
+		Soldier *soldier = unit->getGeoscapeSoldier();
+		CoopSeat seat = COOP_SEAT_0;
+		if (!soldier)
+			++others;
+		else if (next < owners.size())
+			seat = owners[next++];
+		unit->setCoopSeat(seat);
+		if (soldier)
+			soldier->setCoop((int)seat);
+	}
+	coopBattleAuthority().turnMode = coopSessionTurnModeFromOptions();
+	coopBattleAuthority().activeSeat = -1;
+	battle->coopResume.coop = true;
+	battle->coopResume.traditional = coopBattleAuthority().turnMode == CoopTurnMode::Traditional;
+	battle->coopResume.activeSeat = -1;
+	Log(LOG_INFO) << "[coop] the single-player Custom Battle is now co-op: " << soldiers << " soldier(s), " << dealt
+		<< "seat 0: " << (soldiers - (int)owners.size()) << " + " << others << " other unit(s), " << unseated
+		<< " unit(s) unseated, turn mode " << coopTurnModeName(coopBattleAuthority().turnMode.load());
 }
 
 bool everybodyReady(Game *game)
