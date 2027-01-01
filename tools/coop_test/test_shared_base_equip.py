@@ -107,8 +107,10 @@ def compact(e):
 
 
 def forged_one(e):
+    """FORGED has no clip: the same pistol with its clip is the gear from before, and not the applied one."""
     L = (e or {}).get("layout") or []
-    return len(L) == 1 and [L[0].get(k) for k in ("type", "slot", "x", "y")] == [ITEM, "STR_LEFT_HAND", 0, 0]
+    return (len(L) == 1 and [L[0].get(k) for k in ("type", "slot", "x", "y")] == [ITEM, "STR_LEFT_HAND", 0, 0]
+            and not any(L[0].get("ammo") or []))
 
 
 def stats3(gc):
