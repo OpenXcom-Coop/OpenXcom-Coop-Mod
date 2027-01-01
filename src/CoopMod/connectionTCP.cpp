@@ -1009,6 +1009,11 @@ connectionTCP::connectionTCP(Game* game) : _game(game)
 	_staticGame = game;
 	// Register the SHARED economy command handlers (idempotent).
 	SharedEcon::init();
+	CoopPlayers::listen([this](const CoopPlayerEvent& event)
+	{
+		if (event.kind == CoopPlayerEvent::Left)
+			cancelVotes();
+	});
 
 	// Self-test: round-trip every CoopWire
 	// maker plus the two routing predicates. Gated on OXC_TEST_PORT (same
@@ -23440,13 +23445,27 @@ int coopFatalVoteOpen()
 	if (!coopBattleAuthority().hostSim.load() || (st != FV_OPEN && st != FV_DECIDED))
 		return -1;
 	const int me = coopBattleAuthority().localSeat.load();
-	std::lock_guard<std::mutex> lock(g_fatalVoteMutex);
-	for (int v : g_fatalVote.voters)
+	for (int v : coopFatalVoteMissing())
 	{
-		if (v != me && !g_fatalVote.answers.count(v))
+		if (v != me)
 			return v;
 	}
 	return 0;
+}
+
+std::vector<int> coopFatalVoteMissing()
+{
+	std::vector<int> missing;
+	const int st = g_fatalVoteState.load();
+	if (st != FV_OPEN && st != FV_DECIDED)
+		return missing;
+	std::lock_guard<std::mutex> lock(g_fatalVoteMutex);
+	for (int v : g_fatalVote.voters)
+	{
+		if (!g_fatalVote.answers.count(v))
+			missing.push_back(v);
+	}
+	return missing;
 }
 
 // ----- coop: the abort vote - the #87 vote with the abort action; the host ARMS a request, its pump opens it and
@@ -23526,6 +23545,20 @@ static bool coopGivingUpNeedsNoVote(int seat)
 	return opponent;
 }
 
+// Who is asked before the active side gives the battle up: its players who still command a living unit, as END TURN counts
+// them.
+static std::vector<int> coopAbortVoters(SavedBattleGame* save)
+{
+	std::vector<int> voters;
+	const unsigned mask = CoopEndTurn::coopEndTurnLiveUnitMask(save);
+	for (int seat = 0; seat < COOP_MAX_SEATS; ++seat)
+	{
+		if (mask & (1u << seat))
+			voters.push_back(seat);
+	}
+	return voters;
+}
+
 // HOST (beginVoteAsHost, an abort request): Idle -> Armed; a request while one is in progress is counted and ignored.
 static bool coopAbortVoteArm(int starterSeat)
 {
@@ -23599,7 +23632,7 @@ static void coopFatalVoteOnAnswer(const Json::Value& msg)
 	const BattleAuthority& a = coopBattleAuthority();
 	const std::uint32_t battleId = msg.get("battleId", 0u).asUInt();
 	const std::uint32_t voteId = msg.get("voteId", 0u).asUInt();
-	const int seat = msg.get("seat", -1).asInt();
+	const int seat = CoopNet::sender();
 	std::string result;
 	if (!connectionTCP::getServerOwner() || !a.hostSim.load() || battleId == 0 || battleId != a.battleId.load()
 		|| g_fatalVoteState.load() != FV_OPEN || seat == a.localSeat.load()
@@ -39240,6 +39273,11 @@ void connectionTCP::updateCoopTask()
 
 	// The abort vote's pump, before the deferred-save / pause latches. Self-guarded.
 	abortVotePump(coopQuiescentNow);
+	closeOldVoteMenu();
+	// One battle at a time: a battle that starts while the players are asked about the final mission ends the question.
+	if (_activeVote.active && getServerOwner() && VoteSession::isFinalMission(_activeVote.action)
+		&& _game->getSavedGame() && _game->getSavedGame()->coopHasRealBattle())
+		finishVote(false, true);
 
 	// The landing questions that players still have to answer.
 	for (State* state : _game->getStates())
@@ -40548,27 +40586,54 @@ void connectionTCP::openVoteMenu()
 		return;
 	}
 
-	// The abort vote shows vanilla's texts in THIS machine's language, no countdown.
-	const bool abortVote = VoteSession::isAbortAction(_activeVote.action);
+	// A player who is not asked gets no window.
+	if (!_activeVote.ballot.asks(localSeat()))
+	{
+		return;
+	}
+
+	// The window of a vote that is over makes room for the new one.
+	if (VoteMenu* old = dynamic_cast<VoteMenu*>(_game->getStates().empty() ? nullptr : _game->getStates().back()))
+	{
+		if (old->isFinished())
+		{
+			_game->popState();
+		}
+	}
+
+	// ABORT and the final mission show the game's own texts in THIS machine's language, no countdown.
+	std::string title = _activeVote.title, question = _activeVote.question;
+	if (VoteSession::isAbortAction(_activeVote.action))
+	{
+		title = _game->getLanguage()->getString("STR_ABORT_MISSION");
+		question = _game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION");
+	}
+	else if (VoteSession::isFinalMission(_activeVote.action))
+	{
+		title = _game->getLanguage()->getString("STR_COOP_FINAL_MISSION");
+		question = _game->getLanguage()->getString("STR_ARE_YOU_SURE_CYDONIA");
+	}
 	_game->pushState(new VoteMenu(
 		_activeVote.id,
 		_activeVote.action,
-		abortVote ? std::string(_game->getLanguage()->getString("STR_ABORT_MISSION")) : _activeVote.title,
-		abortVote ? std::string(_game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION")) : _activeVote.question,
-		_activeVote.totalPlayers,
-		_activeVote.requiredYesVotes,
+		title,
+		question,
+		_activeVote.voters(),
+		_activeVote.requiredYesVotes(),
 		_activeVote.playerNames,
 		_activeVote.noDeadline ? VoteSession::NO_DEADLINE_MS : _activeVote.remainingMilliseconds()));
 }
 
-std::vector<std::string> connectionTCP::buildVotePlayerNames(int totalPlayers) const
+std::vector<std::string> connectionTCP::buildVotePlayerNames(const std::vector<int>& voters) const
 {
 	// The host freezes the roster at vote start and sends the same ordered list
 	// to every client. This is more reliable than asking each VoteMenu to read
 	// its current SavedGame: battle/save streaming can temporarily replace that
 	// object, and older saves may not yet carry the locked co-op roster.
-	std::vector<std::string> names(
-		static_cast<std::size_t>(std::max(1, totalPlayers)));
+	int lastSeat = 0;
+	for (int seat : voters)
+		lastSeat = std::max(lastSeat, seat);
+	std::vector<std::string> names(static_cast<std::size_t>(lastSeat) + 1);
 
 	if (_game && _game->getSavedGame())
 	{
@@ -40580,9 +40645,16 @@ std::vector<std::string> connectionTCP::buildVotePlayerNames(int totalPlayers) c
 		}
 	}
 
-	// The lobby connection knows the two live names even before a new campaign
+	// The table of players knows the live names even before a new campaign
 	// has written SavedGame::_coopPlayers. Keep these fallbacks so a vote opened
 	// from the lobby also shows identities instead of PLAYER 1 / PLAYER 2.
+	for (std::size_t i = 0; i < names.size(); ++i)
+	{
+		if (names[i].empty())
+		{
+			names[i] = CoopPlayers::name(static_cast<int>(i));
+		}
+	}
 	if (_game && !names.empty() && names[0].empty())
 	{
 		names[0] = _game->getCoopMod()->getHostName();
@@ -40613,7 +40685,7 @@ void connectionTCP::updateVoteMenu()
 		return;
 	}
 
-	menu->setVotes(_activeVote.votes);
+	menu->setVotes(_activeVote.votesBySeat());
 	if (_activeVote.active)
 	{
 		menu->setRemainingMilliseconds(_activeVote.remainingMilliseconds());
@@ -40761,7 +40833,7 @@ bool connectionTCP::requestVote(
 	}
 	else
 	{
-		_voteRequestPending = !(VoteSession::isAbortAction(action) && coopGivingUpNeedsNoVote(starter)); // no vote answers a side that gives up
+		_voteRequestPending = !VoteSession::isAbortAction(action); // no vote may answer an abort request
 
 		Json::Value root;
 		root["state"] = "vote_request";
@@ -40782,8 +40854,8 @@ bool connectionTCP::castVote(std::uint64_t voteId, bool yes)
 	}
 
 	const int seat = localSeat();
-	if (seat < 0 || seat >= _activeVote.totalPlayers
-		|| _activeVote.votes[static_cast<std::size_t>(seat)] != VoteSession::NOT_VOTED)
+	const std::vector<int> open = _activeVote.ballot.seats(VoteSession::NOT_VOTED);
+	if (std::find(open.begin(), open.end(), seat) == open.end())
 	{
 		return false;
 	}
@@ -40809,24 +40881,30 @@ bool connectionTCP::beginVoteAsHost(
 	const std::string& title,
 	const std::string& question,
 	int starterSeat,
-	bool abortOpen)
+	const std::vector<int>& voters)
 {
 	if (!getServerOwner() || _activeVote.active)
 	{
 		return false;
 	}
 
-	const int players = std::max(2, std::min(4, seatCount()));
-	if (action.empty() || question.empty() || starterSeat < 0 || starterSeat >= players)
+	if (!CoopPlayers::missing().empty() && !VoteSession::isAbortAction(action))
+	{
+		return false; // the game waits for somebody, who could not answer
+	}
+
+	const std::vector<int> players = CoopPlayers::seats();
+	if (action.empty() || question.empty()
+		|| std::find(players.begin(), players.end(), starterSeat) == players.end())
 	{
 		return false;
 	}
 
-	// A request only ARMS (the pump opens it: abortOpen); no starter cooldown.
-	const bool abortVote = VoteSession::isAbortAction(action);
-	if (abortVote && !abortOpen)
+	// An abort request only ARMS, its pump opens the vote and names the voters.
+	if (VoteSession::isAbortAction(action) && voters.empty())
 		return coopAbortVoteArm(starterSeat);
-	const std::uint32_t cooldownMs = abortVote ? 0u : voteStarterCooldownRemainingMs(starterSeat);
+	const bool noWait = VoteSession::needsEverybody(action); // no waiting time before the next one
+	const std::uint32_t cooldownMs = noWait ? 0u : voteStarterCooldownRemainingMs(starterSeat);
 	if (cooldownMs > 0)
 	{
 		// The host enforces the cooldown for every seat. A local host gets the
@@ -40849,13 +40927,14 @@ bool connectionTCP::beginVoteAsHost(
 	// Only the host creates VoteSession. The seat names are snapshotted here and
 	// then travel with vote_start, while all later packets only need the vote id
 	// and seat-indexed choices.
+	const std::vector<int>& asked = voters.empty() ? players : voters;
 	_activeVote.start(
-		voteId, action, title, question, players,
-		buildVotePlayerNames(players), starterSeat);
+		voteId, action, title, question, asked,
+		buildVotePlayerNames(asked), starterSeat);
 	// Cooldown starts when the host accepts the request, not when the vote ends.
 	// The vote may remain open for 30 seconds, while the same starter must wait
 	// a full 60 seconds from acceptance before starting another vote.
-	if (!abortVote) // no wait before a new abort vote
+	if (!noWait)
 		beginVoteStarterCooldown(starterSeat);
 	_voteRequestPending = false;
 
@@ -40904,8 +40983,13 @@ void connectionTCP::broadcastVoteStart()
 	root["action"] = _activeVote.action;
 	root["title"] = _activeVote.title;
 	root["question"] = _activeVote.question;
-	root["total_players"] = _activeVote.totalPlayers;
-	root["required_yes"] = _activeVote.requiredYesVotes;
+	root["total_players"] = _activeVote.totalPlayers();
+	root["required_yes"] = _activeVote.requiredYesVotes();
+	root["voters"] = Json::arrayValue;
+	for (int seat : _activeVote.voters())
+	{
+		root["voters"].append(seat);
+	}
 	root["starter_seat"] = _activeVote.starterSeat;
 	root["remaining_ms"] = Json::UInt(_activeVote.remainingMilliseconds());
 	root["player_names"] = Json::arrayValue;
@@ -40913,7 +40997,58 @@ void connectionTCP::broadcastVoteStart()
 	{
 		root["player_names"].append(name);
 	}
-	sendTCPPacketData(root.toStyledString());
+	sendToVoters(root);
+}
+
+/// Only the players who are asked hear of a vote: an opponent or a player who only watches does not.
+void connectionTCP::sendToVoters(const Json::Value& message)
+{
+	for (int seat : _activeVote.voters())
+	{
+		if (seat != localSeat())
+		{
+			CoopNet::sendTo(seat, message);
+		}
+	}
+}
+
+/// Closes the window of a vote that is over, when the game goes on without the player's CLOSE. A window under another one
+/// waits.
+// A player has left while a vote is open, or the whole connection has ended. The game waits for that player now, so
+// every machine ends the vote without a result and anybody may ask again at once. The window gets its CLOSE button.
+void connectionTCP::cancelVotes()
+{
+	VoteMenu* voteMenu = _activeVote.id ? findVoteMenu(_activeVote.id) : nullptr;
+	if (voteMenu)
+	{
+		voteMenu->cancelVote();
+	}
+	if (_activeVote.action.compare(0, std::string("continue_faction_campaign|").size(), "continue_faction_campaign|") == 0)
+	{
+		resetFactionFinaleReadiness(); // that question comes by itself, once everybody is back on the globe
+	}
+	_activeVote.clear();
+	_voteRequestPending = false;
+	_voteStarterCooldownUntil.clear();
+	coopAbortVoteCancel();
+}
+
+void connectionTCP::closeOldVoteMenu()
+{
+	if (!_voteToClose)
+	{
+		return;
+	}
+	VoteMenu* menu = findVoteMenu(_voteToClose);
+	if (!menu)
+	{
+		_voteToClose = 0;
+	}
+	else if (_game->getStates().back() == menu)
+	{
+		_game->popState();
+		_voteToClose = 0;
+	}
 }
 
 void connectionTCP::broadcastVoteUpdate()
@@ -40930,11 +41065,11 @@ void connectionTCP::broadcastVoteUpdate()
 	root["no_votes"] = _activeVote.noVotes();
 	root["remaining_ms"] = Json::UInt(_activeVote.remainingMilliseconds());
 	root["votes"] = Json::arrayValue;
-	for (int vote : _activeVote.votes)
+	for (int vote : _activeVote.votesBySeat())
 	{
 		root["votes"].append(vote);
 	}
-	sendTCPPacketData(root.toStyledString());
+	sendToVoters(root);
 }
 
 void connectionTCP::readVoteSnapshot(const Json::Value& obj)
@@ -40944,22 +41079,12 @@ void connectionTCP::readVoteSnapshot(const Json::Value& obj)
 		return;
 	}
 
-	std::vector<int> snapshot(
-		static_cast<std::size_t>(_activeVote.totalPlayers),
-		VoteSession::NOT_VOTED);
-	const Json::Value& arr = obj["votes"];
-	const int count = std::min(
-		_activeVote.totalPlayers,
-		static_cast<int>(arr.size()));
-	for (int i = 0; i < count; ++i)
+	std::vector<int> votes;
+	for (const Json::Value& vote : obj["votes"])
 	{
-		const int value = arr[static_cast<Json::ArrayIndex>(i)].asInt();
-		if (value == VoteSession::VOTED_YES || value == VoteSession::VOTED_NO)
-		{
-			snapshot[static_cast<std::size_t>(i)] = value;
-		}
+		votes.push_back(vote.asInt());
 	}
-	_activeVote.votes.swap(snapshot);
+	_activeVote.setVotesBySeat(votes);
 }
 
 void connectionTCP::evaluateVote()
@@ -40986,7 +41111,7 @@ void connectionTCP::evaluateVote()
 	}
 }
 
-void connectionTCP::finishVote(bool passed)
+void connectionTCP::finishVote(bool passed, bool closeMenu)
 {
 	if (!_activeVote.active || _activeVote.finished)
 	{
@@ -41008,13 +41133,19 @@ void connectionTCP::finishVote(bool passed)
 	root["state"] = "vote_result";
 	root["vote_id"] = Json::UInt64(_activeVote.id);
 	root["passed"] = passed;
+	root["close"] = closeMenu;
 	root["action"] = action;
 	root["votes"] = Json::arrayValue;
-	for (int vote : _activeVote.votes)
+	for (int vote : _activeVote.votesBySeat())
 	{
 		root["votes"].append(vote);
 	}
-	sendTCPPacketData(root.toStyledString());
+	sendToVoters(root);
+	if (closeMenu)
+	{
+		_voteToClose = _activeVote.id;
+		closeOldVoteMenu();
+	}
 
 	if (passed)
 	{
@@ -41075,6 +41206,34 @@ void connectionTCP::executeVoteAction(const std::string& action)
 	// A pass only ARMS the apply - the pump ends the battle at quiescence, never this path.
 	if (VoteSession::isAbortAction(action))
 		coopAbortVotePassed();
+	else if (VoteSession::isFinalMission(action))
+	{
+		_voteToClose = _activeVote.id;
+		closeOldVoteMenu();
+		SeparateEcon::startFinalMission(_game, _finalMissionCraft);
+	}
+}
+
+bool connectionTCP::finalMissionNeedsVote(int seat) const
+{
+	return CoopPlayers::onSide(CoopPlayers::player(seat).side).size() > 1;
+}
+
+void connectionTCP::askFinalMission(int seat, const std::string& craft)
+{
+	if (_activeVote.active)
+	{
+		// Two players confirm the same mission at the same time: the second one's YES is a vote.
+		if (VoteSession::isFinalMission(_activeVote.action) && _finalMissionCraft == craft)
+		{
+			acceptVote(seat, true);
+		}
+		return;
+	}
+	_finalMissionCraft = craft;
+	beginVoteAsHost("final_mission", _game->getLanguage()->getString("STR_COOP_FINAL_MISSION"),
+		_game->getLanguage()->getString("STR_ARE_YOU_SURE_CYDONIA"), seat,
+		CoopPlayers::onSide(CoopPlayers::player(seat).side));
 }
 
 // The abort vote's pump, called only by updateCoopTask() (never from drainApplyQueue).
@@ -41135,7 +41294,7 @@ void connectionTCP::abortVotePump(bool quiescent)
 		CoopEndTurn::tryCommit(save); // the held presses are re-evaluated once
 		return;
 	}
-	if (!quiescent || a.peerAbsent.load())
+	if (!quiescent || a.peerAbsent.load() || !CoopPlayers::missing().empty())
 	{
 		abortVoteNote(-1, "waitPasses");
 		return;
@@ -41153,19 +41312,21 @@ void connectionTCP::abortVotePump(bool quiescent)
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
 		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
 		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
-		if (!alone)
+		const std::vector<int> voters = coopAbortVoters(save);
+		const bool nobodyElse = voters.empty() || (voters.size() == 1 && voters[0] == g_abortVoteStarter);
+		if (!alone && !nobodyElse)
 		{
 			Json::Value note(Json::objectValue);
 			note["openedMs"] = Json::UInt(SDL_GetTicks());
 			abortVoteNote(AV_OPEN, "opens", note);
 			Log(LOG_INFO) << "[coop-abort] host: seat " << g_abortVoteStarter << "'s abort vote opens";
 			if (!beginVoteAsHost("abandon_mission", _game->getLanguage()->getString("STR_ABORT_MISSION"),
-				_game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION"), g_abortVoteStarter, true))
+				_game->getLanguage()->getString("STR_ABORT_MISSION_QUESTION"), g_abortVoteStarter, voters))
 				coopAbortVoteDrop("open refused");
 			return;
 		}
 	}
-	// 5. PASSED, or no vote needed. X-COM's side: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle),
+	// 5. PASSED, or nobody else to ask. X-COM's side: the apply = vanilla's AbortMissionState OK (setAborted + finishBattle),
 	// at quiescence. The alien side: X-COM has won, as if every alien were down.
 	const BattlescapeTally t = save->getBattleGame()->tallyUnits();
 	g_aliensSurrender = a.factionOf(g_abortVoteStarter) == (int)FACTION_HOSTILE;
@@ -41504,7 +41665,7 @@ void connectionTCP::tryStartFactionFinaleVote()
 		|| _activeVote.active)
 		return;
 
-	const int players = std::max(2, std::min(4, seatCount()));
+	const std::vector<int> players = CoopPlayers::seats();
 	const std::string factionName = SeparateEcon::factionDisplayName(
 		_game, _pendingFactionFinaleOwner);
 	const std::uint64_t now = static_cast<std::uint64_t>(getDateTimeCoop());
@@ -42061,8 +42222,15 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		if (!getServerOwner())
 		{
 			const std::uint64_t voteId = obj.get("vote_id", Json::UInt64(0)).asUInt64();
-			const int totalPlayers = std::max(2, std::min(4,
-				obj.get("total_players", seatCount()).asInt()));
+			std::vector<int> voters;
+			for (const Json::Value& seat : obj["voters"])
+			{
+				voters.push_back(seat.asInt());
+			}
+			if (voters.empty())
+			{
+				voters = CoopPlayers::seats();
+			}
 			const int starterSeat = obj.get("starter_seat", -1).asInt();
 			if (voteId != 0 && (!_activeVote.active || _activeVote.id != voteId))
 			{
@@ -42085,7 +42253,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					obj.get("action", "").asString(),
 					obj.get("title", "VOTE").asString(),
 					obj.get("question", "").asString(),
-					totalPlayers,
+					voters,
 					playerNames,
 					starterSeat,
 					remainingMs);
@@ -42133,6 +42301,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			_activeVote.finish(passed);
 			if (passed && VoteSession::isAbortAction(_activeVote.action))
 				coopAbortVoteClientPassed(); // the client's pump closes this screen
+			else if (obj.get("close", false).asBool() || (passed && VoteSession::isFinalMission(_activeVote.action)))
+				_voteToClose = _activeVote.id;
 			_voteRequestPending = false;
 			if (_activeVote.action.compare(0,
 				std::string("continue_faction_campaign|").size(),
@@ -42150,6 +42320,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				resetFactionFinaleReadiness();
 			}
 			updateVoteMenu();
+			closeOldVoteMenu();
 		}
 		return;
 	}
@@ -44009,48 +44180,54 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 					sharedLiveSiteIdsValid = true;
 				}
 			}
+		}
+	}
 
-			// alien bases (sent only to the alien player of a PvP campaign on one world): create-or-update by coop id,
-			// because an undiscovered base's display id is 0. None is removed here: an alien base leaves the world through
-			// a battle, whose restream replaces this world, or in the host's daily step, which sends alien_bases.
-			if (obj.isMember("alienBases"))
+	// what only an alien player of a PvP campaign on one world is shown
+	if (stateString == "alien_world" && isSharedReplica() && _game->getSavedGame())
+	{
+		SavedGame* sg = _game->getSavedGame();
+
+		// alien bases: create-or-update by coop id, because an undiscovered base's display id is 0. None is removed
+		// here: an alien base leaves the world through a battle, whose restream replaces this world, or in the host's
+		// daily step, which sends alien_bases.
+		if (obj.isMember("alienBases"))
+		{
+			for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)
 			{
-				for (Json::ArrayIndex i = 0; i < obj["alienBases"].size(); i++)
+				const Json::Value& ja = obj["alienBases"][i];
+				const int coopId = ja.get("coopId", 0).asInt();
+				if (coopId == 0) continue;
+				AlienBase* ab = nullptr;
+				for (auto* b : *sg->getAlienBases())
+					if (b->_coop_alienbase_id == coopId) { ab = b; break; }
+				if (!ab)
 				{
-					const Json::Value& ja = obj["alienBases"][i];
-					const int coopId = ja.get("coopId", 0).asInt();
-					if (coopId == 0) continue;
-					AlienBase* ab = nullptr;
-					for (auto* b : *sg->getAlienBases())
-						if (b->_coop_alienbase_id == coopId) { ab = b; break; }
-					if (!ab)
-					{
-						AlienDeployment* dep = _game->getMod()->getDeployment(ja.get("deployment", "").asString(), false);
-						if (!dep) continue;
-						ab = new AlienBase(dep, ja.get("startMonth", 0).asInt());
-						ab->_coop_alienbase_id = coopId;
-						sg->getAlienBases()->push_back(ab);
-					}
-					ab->setId(ja.get("id", 0).asInt());
-					ab->setLongitude(ja["lon"].asDouble());
-					ab->setLatitude(ja["lat"].asDouble());
-					ab->setAlienRace(ja.get("race", "").asString());
-					ab->setPactCountry(ja.get("pactCountry", "").asString());
-					ab->setOwnerPlayerName(ja.get("ownerPlayerName", "").asString());
-					ab->setDiscovered(ja.get("discovered", false).asBool());
+					AlienDeployment* dep = _game->getMod()->getDeployment(ja.get("deployment", "").asString(), false);
+					if (!dep) continue;
+					ab = new AlienBase(dep, ja.get("startMonth", 0).asInt());
+					ab->_coop_alienbase_id = coopId;
+					sg->getAlienBases()->push_back(ab);
 				}
+				ab->setId(ja.get("id", 0).asInt());
+				ab->setLongitude(ja["lon"].asDouble());
+				ab->setLatitude(ja["lat"].asDouble());
+				ab->setAlienRace(ja.get("race", "").asString());
+				ab->setPactCountry(ja.get("pactCountry", "").asString());
+				ab->setOwnerPlayerName(ja.get("ownerPlayerName", "").asString());
+				ab->setDiscovered(ja.get("discovered", false).asBool());
 			}
+		}
 
-			// X-COM bases a UFO has found (sent with the alien bases): the replica keeps the host's flag.
-			if (obj.isMember("basesFound"))
+		// X-COM bases a UFO has found: the replica keeps the host's flag.
+		if (obj.isMember("basesFound"))
+		{
+			for (const Json::Value& jb : obj["basesFound"])
 			{
-				for (const Json::Value& jb : obj["basesFound"])
-				{
-					const int coopBaseId = jb.get("coopBaseId", 0).asInt();
-					for (auto* xbase : *sg->getBases())
-						if (xbase->_coop_base_id == coopBaseId)
-							xbase->setRetaliationTarget(jb.get("found", false).asBool());
-				}
+				const int coopBaseId = jb.get("coopBaseId", 0).asInt();
+				for (auto* xbase : *sg->getBases())
+					if (xbase->_coop_base_id == coopBaseId)
+						xbase->setRetaliationTarget(jb.get("found", false).asBool());
 			}
 		}
 	}
@@ -46890,21 +47067,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 			connectionTCP::_coopGamemode = 0;
 		}
 		connectionTCP::show_inactive_player_inventory = false;
-		// A transport drop can happen while VoteMenu is the top state. Mark it as
-		// cancelled before clearing the controller state so the popup always gains
-		// a CLOSE button instead of waiting forever for vote_result.
-		if (_activeVote.id != 0)
-		{
-			VoteMenu* voteMenu = findVoteMenu(_activeVote.id);
-			if (voteMenu)
-			{
-				voteMenu->cancelVote();
-			}
-		}
-		_activeVote.clear();
-		_voteRequestPending = false;
-		_voteStarterCooldownUntil.clear();
-		coopAbortVoteCancel(); // coop
+		cancelVotes();
 		// A pending faction finale outlives a peer drop only on the host, which
 		// re-sends it on rejoin; both players must announce readiness again.
 		// A client's copy came from the host and is re-sent when it rejoins.

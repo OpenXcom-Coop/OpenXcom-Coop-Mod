@@ -94,10 +94,14 @@ def enter_tactical(host, client):
 
 def vote_abort(asker, voter, host):
     """ABORT on `asker` and OK on its confirm, YES on `voter`; returns once the host saw
-    the vote pass. The vote that AbortMissionState's OK opens counts the asker's YES.
+    the vote pass. The vote that AbortMissionState's OK opens counts the asker's YES when that
+    player has a soldier in the battle. An asker without one is not asked and gets no window.
     The pass is read off the host's records (session.abort_vote_yes): the vote screens
     and the vote record close with the battle, so a wait for `finished` on both
     machines races the battle end."""
+    asked = session.abort_voters(host, asker, voter)
+    if voter not in asked:
+        raise Inconclusive(f"{voter.name} has no soldier in the battle and is not asked")
     asker.ok({"cmd": "battle_action", "action": "abort"})
     asker.wait_for(asker.name + " abort confirm (AbortMissionState)",
                    lambda: has(asker, "AbortMissionState") or None, timeout=30, interval=0.25)
@@ -112,10 +116,12 @@ def vote_abort(asker, voter, host):
                      else None)(gc.ok({"cmd": "vote_state"})),
             timeout=25, interval=0.25)
 
-    for gc in (asker, voter):
+    for gc in asked:
         v = vote(gc, "active")
         if v["action"] != "abandon_mission":
             raise Inconclusive(f"{gc.name}: ABORT opened the wrong vote: {v}")
+    if asker not in asked and has(asker, "VoteMenu"):
+        raise Inconclusive(f"{asker.name} has no soldier in the battle and has the vote window")
     try:
         session.abort_vote_yes(host, voter)
     except (TimeoutError, AssertionError) as e:

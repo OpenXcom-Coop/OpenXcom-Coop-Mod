@@ -1,0 +1,255 @@
+# Test mod for test_month_scripts.py (raw keys, no language file).
+# Every script asks for one topic (BOTH, CLIENT, HOST: who gets it in the test) or, from month 2 on, for a difficulty (EASY,
+# HARD: the two factions). The missions never send a UFO within the test, so each run stays in the list of alien missions.
+# STR_MONTHSCR_ONCE_HARD may run once and STR_MONTHSCR_EV_ONCE_HARD comes once: for the faction, not for each of its players.
+research:
+  - name: STR_MONTHSCR_LOCK
+    cost: 1000
+  - name: STR_MONTHSCR_TOPIC_BOTH
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+  - name: STR_MONTHSCR_ARC_BOTH
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+  - name: STR_MONTHSCR_TOPIC_CLIENT
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+  - name: STR_MONTHSCR_ARC_CLIENT
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+  - name: STR_MONTHSCR_TOPIC_HOST
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+  - name: STR_MONTHSCR_ARC_HOST
+    cost: 1000
+    dependencies: [STR_MONTHSCR_LOCK]
+arcScripts:
+  - type: STR_MONTHSCR_ARCS_BOTH
+    firstMonth: 1
+    lastMonth: 1
+    sequentialArcs: [STR_MONTHSCR_ARC_BOTH]
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_BOTH: true
+  - type: STR_MONTHSCR_ARCS_CLIENT
+    firstMonth: 1
+    lastMonth: 1
+    sequentialArcs: [STR_MONTHSCR_ARC_CLIENT]
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_CLIENT: true
+  - type: STR_MONTHSCR_ARCS_HOST
+    firstMonth: 1
+    lastMonth: 1
+    sequentialArcs: [STR_MONTHSCR_ARC_HOST]
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_HOST: true
+events:
+  - name: STR_MONTHSCR_EV_BOTH
+    description: STR_MONTHSCR_EV_BOTH
+    timer: 600000
+  - name: STR_MONTHSCR_EV_CLIENT
+    description: STR_MONTHSCR_EV_CLIENT
+    timer: 600000
+  - name: STR_MONTHSCR_EV_HOST
+    description: STR_MONTHSCR_EV_HOST
+    timer: 600000
+  - name: STR_MONTHSCR_EV_EASY
+    description: STR_MONTHSCR_EV_EASY
+    timer: 600000
+  - name: STR_MONTHSCR_EV_HARD
+    description: STR_MONTHSCR_EV_HARD
+    timer: 600000
+  - name: STR_MONTHSCR_EV_ALL
+    description: STR_MONTHSCR_EV_ALL
+    timer: 600000
+  - name: STR_MONTHSCR_EV_ONCE_HARD
+    description: STR_MONTHSCR_EV_ONCE_HARD
+    timer: 600000
+eventScripts:
+  - type: STR_MONTHSCR_EVENTS_BOTH
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_BOTH: true
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_BOTH]
+  - type: STR_MONTHSCR_EVENTS_CLIENT
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_CLIENT: true
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_CLIENT]
+  - type: STR_MONTHSCR_EVENTS_HOST
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_HOST: true
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_HOST]
+  - type: STR_MONTHSCR_EVENTS_EASY
+    firstMonth: 2
+    lastMonth: 2
+    maxDifficulty: 1
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_EASY]
+  - type: STR_MONTHSCR_EVENTS_HARD
+    firstMonth: 2
+    lastMonth: 2
+    minDifficulty: 2
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_HARD]
+  - type: STR_MONTHSCR_EVENTS_ALL
+    firstMonth: 2
+    lastMonth: 2
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_ALL]
+  - type: STR_MONTHSCR_EVENTS_ONCE_HARD
+    firstMonth: 2
+    minDifficulty: 2
+    oneTimeSequentialEvents: [STR_MONTHSCR_EV_ONCE_HARD]
+alienMissions:
+  - type: STR_MONTHSCR_BOTH
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_CLIENT
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_HOST
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_EASY
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_HARD
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_ALL
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+  - type: STR_MONTHSCR_ONCE_HARD
+    points: 0
+    raceWeights:
+      0:
+        STR_SECTOID: 100
+    waves:
+      - ufo: STR_SMALL_SCOUT
+        count: 1
+        trajectory: P0
+        timer: 600000
+missionScripts:
+  - type: STR_MONTHSCR_RUN_BOTH
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_BOTH: true
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_BOTH: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_CLIENT
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_CLIENT: true
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_CLIENT: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_HOST
+    firstMonth: 1
+    lastMonth: 1
+    researchTriggers:
+      STR_MONTHSCR_TOPIC_HOST: true
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_HOST: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_EASY
+    firstMonth: 2
+    lastMonth: 2
+    maxDifficulty: 1
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_EASY: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_HARD
+    firstMonth: 2
+    lastMonth: 2
+    minDifficulty: 2
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_HARD: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_ALL
+    firstMonth: 2
+    lastMonth: 2
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_ALL: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100
+  - type: STR_MONTHSCR_RUN_ONCE_HARD
+    firstMonth: 2
+    minDifficulty: 2
+    maxRuns: 1
+    varName: monthscrOnceHard
+    useTable: false
+    missionWeights:
+      0:
+        STR_MONTHSCR_ONCE_HARD: 100
+    regionWeights:
+      0:
+        STR_EUROPE: 100

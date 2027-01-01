@@ -5,7 +5,8 @@ there. That YES used to close two windows, the question and the destination pick
 the second window was its globe: the host played the whole mission without a globe under it, and its game crashed on the
 empty list of screens after the debriefing (issue 493).
 
-In each row the second player opens the destination picker for a transport, then the question, and presses YES.
+In each row the second player opens the destination picker for a transport, then the question, and presses YES; the host says
+YES in the vote about it.
 Boot shared: SHARED campaign, mods/Coop_FinalGoesOn_Test (the first part has no lose and no abort cutscene, so the
 campaign goes on after it), a crew of one soldier of each player.
   shared_aborted  the second player's game dies in the battle and a new one joins; then the host aborts and the second
@@ -125,18 +126,23 @@ def crew(gc, base_name, craft_id):
 
 
 def board(b, base_name, count, owners=None):
-    """`count` soldiers of the base board its transport by the second player's hand; `owners` first gives each of them
-    an owner (SHARED). Returns the transport."""
+    """`count` soldiers of the base are aboard its transport and the others are not. `owners` (SHARED) first gives each of
+    the `count` an owner, the second player has the others, and everybody moves the own soldiers. Without `owners` the
+    second player moves them all. Returns the transport."""
     craft = transport(b, base_name)
     roster = sorted(s["id"] for x in b.host.ok({"cmd": "get_soldiers"})["bases"] if x["name"] == base_name
                     for s in x["soldiers"])
     squad = roster[:count]
-    for sid, owner in zip(squad, owners or ()):
-        for gc in (b.host, b.client):
-            gc.ok({"cmd": "set_soldier_owner", "soldier_id": sid, "owner": owner})
+    hands = {sid: 1 for sid in roster}
+    if owners:
+        hands.update(zip(squad, owners))
+        for sid, owner in hands.items():
+            for gc in (b.host, b.client):
+                gc.ok({"cmd": "set_soldier_owner", "soldier_id": sid, "owner": owner})
     for sid in roster:
-        b.client.ok({"cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"], "base": base_name,
-                     "soldier_id": sid, "on": sid in squad})
+        (b.client if hands[sid] else b.host).ok({
+            "cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"], "base": base_name,
+            "soldier_id": sid, "on": sid in squad})
     for gc in (b.host, b.client):
         gc.wait_for("the crew aboard on " + gc.name, lambda gc=gc: crew(gc, base_name, craft["id"]) == squad or None,
                     timeout=30, interval=0.2)
@@ -154,7 +160,7 @@ def second_player_starts(b, craft, intercept=False):
     if intercept:
         session.click_widget_ready(b.host, "INTERCEPT")
         b.host.wait_for("the host's INTERCEPT list", lambda: screens(b.host) == [GLOBE, "InterceptState"] or None, timeout=10)
-    b.client.ok({"cmd": "confirm_cydonia"})
+    session.confirm_final_mission(b.client, b.host)
     b.host.wait_for("the host's briefing", lambda: BRIEFING in top(b.host) or None, timeout=60, interval=0.1)
 
 
