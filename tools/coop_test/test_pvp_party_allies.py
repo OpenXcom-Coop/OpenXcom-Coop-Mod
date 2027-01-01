@@ -1,7 +1,10 @@
 """PvP campaign with two players on each side: what two players of one side share, and what each X-COM player has alone.
 
-Two layouts: the aliens are the host and seat 2, or seats 1 and 3. Private research. The first X-COM player by seat is
-called the receiver, the other one the giver.
+The first X-COM player by seat is called the receiver, the other one the giver. Layouts:
+  host_aliens  the host and seat 2 play the aliens. Every X-COM player has an own research list
+  host_xcom    seats 1 and 3 play the aliens. Own research lists too
+  one_list     as host_aliens, and all X-COM players share one research list: rows scripts, event and worlds only. There each
+               topic is known to all, and every X-COM player reads each article
 
 Rows and cells:
   gift       offered   the give-unit window of the giver has one button, for the receiver
@@ -18,13 +21,16 @@ Rows and cells:
              topics    the story topics go to the X-COM players who fulfil their conditions, on every machine, and no alien
                        player has a research list
              articles  each X-COM player reads the articles of the own topics, once, and the aliens read none
+             diary     every machine has the host's research diary, so no topic was booked twice
   event      window    an event of the giver opens its window for the giver and for nobody else
              money     its money goes to the wallet of the giver, on every machine
              topic     its topic goes to the research of the giver alone, on every machine
+             no_owner  an event without an owner gives its topic to the player of the first base, on every machine
+             diary     as above, after both events
   worlds     equal     every world equal to the host's, no difference seen, no repair, no save on a client's disk
 Exit 0 only when every cell passes, else 1.
 
-Run:  py -3 tools/coop_test/test_pvp_party_allies.py
+Run:  py -3 tools/coop_test/test_pvp_party_allies.py [layout ...]   (default: all)
 """
 
 import os
@@ -44,15 +50,23 @@ import test_pvp_party_resume as RES  # noqa: E402
 import test_separate_equipment_templates as TMP  # noqa: E402
 
 GAMES = 4
-LAYOUTS = {"host_aliens": (0, 2), "host_xcom": (1, 3)}
+LAYOUTS = {"host_aliens": (0, 2), "host_xcom": (1, 3), "one_list": (0, 2)}
 EVENT, EVENT_MONEY = "STR_PVP_PARTY_EVENT", 70000
 EVENT_TOPIC = "STR_PVP_PARTY_TOPIC"
+COMMON_EVENT, COMMON_TOPIC = "STR_PVP_PARTY_COMMON_EVENT", "STR_PVP_PARTY_COMMON_TOPIC"
 RULES = f"""\
 research:
   - name: {EVENT_TOPIC}
     cost: 1000
     dependencies: [{MONTH.PRE}LOCK]
+  - name: {COMMON_TOPIC}
+    cost: 1000
+    dependencies: [{MONTH.PRE}LOCK]
 events:
+  - name: {COMMON_EVENT}
+    description: {COMMON_EVENT}
+    points: 0
+    researchList: [{COMMON_TOPIC}]
   - name: {EVENT}
     description: {EVENT}
     funds: {EVENT_MONEY}
@@ -72,13 +86,33 @@ WINDOW_S = 10
 
 class Allies(PP.Rows):
     ROWS = (("gift", ("offered", "given", "refused")), ("templates", ("own", "resumed")), ("chat", ("side", "all")),
-            ("scripts", ("events", "missions", "topics", "articles")), ("event", ("window", "money", "topic")), ("worlds", ("equal",)))
+            ("scripts", ("events", "missions", "topics", "articles", "diary")), ("event", ("window", "money", "topic", "no_owner", "diary")), ("worlds", ("equal",)))
 
     def boot(self):
         PP.start(self.p, self.aliens)
         self.receiver, self.giver = self.xcom
+        self.one_list = self.name == "one_list"
+        if self.one_list:
+            self.ROWS = tuple(r for r in self.ROWS if r[0] in ("scripts", "event", "worlds"))
         # topic of the mod's scripts: who has it
         self.known = {"BOTH": (self.receiver, self.giver), "HOST": (self.receiver,), "CLIENT": (self.giver,)}
+        if self.one_list:
+            self.known = dict.fromkeys(self.known, (self.receiver, self.giver))
+
+    def knows(self, gc, topic):
+        """The X-COM players who have this topic, as this machine holds it."""
+        if self.one_list:
+            known = gc.ok({"cmd": "research_probe", "names": [topic]})["researched"][topic]
+            return sorted(self.p.names[s] for s in self.xcom) if known else []
+        return sorted(e["name"] for e in gc.ok({"cmd": "separate_profile_state"})["players"]
+                      if topic in (e.get("completedResearch") or []))
+
+    def same_diary(self, row):
+        diaries = self.by_seat(lambda gc: [(e["name"], e["date"], e["sourceName"]) for e in
+                                           gc.ok({"cmd": "research_probe", "tail": 999})["diary"]["tail"]])
+        self.cell(row, "diary", diaries == self.everywhere(diaries[0]),
+                  f"{len(diaries[0])} entries on the host, entries by seat { {s: len(d) for s, d in diaries.items()} }, "
+                  f"host {diaries[0][-8:]}")
 
     def owners(self):
         """{seat: {soldier: owner}} of every machine, over all bases."""
@@ -191,22 +225,23 @@ class Allies(PP.Rows):
         p = self.p
         for gc in p.all:
             for suffix, seats in self.known.items():
-                for s in seats:
+                if self.one_list:
+                    gc.ok({"cmd": "discover_research", "topic": f"{MONTH.PRE}TOPIC_{suffix}"})
+                for s in seats if not self.one_list else ():
                     gc.ok({"cmd": "separate_profile_set", "player": p.names[s], "research": f"{MONTH.PRE}TOPIC_{suffix}"})
         before, cursors = MONTH.missions(p.host), self.by_seat(geo._log_cursor)
         MONTH.roll_month(*p.all)
         events, new = MONTH.events(p.host), [m for m in MONTH.missions(p.host) if m not in before]
         mine = MONTH.own(new)
         topics = {suffix: sorted(p.names[s] for s in seats) for suffix, seats in self.known.items()}
-        both = [owner for kind, owner in events if kind == "BOTH"]
         self.evidence("scripts", events=events, missions=new)
-        self.cell("scripts", "events", len(events) == 3 and len(both) == 1 and both[0] in topics["BOTH"]
-                  and ("HOST", p.names[self.receiver]) in events and ("CLIENT", p.names[self.giver]) in events, f"events {events}")
+        self.cell("scripts", "events", [kind for kind, _ in events] == sorted(self.known)
+                  and all(owner in topics[kind] for kind, owner in events), f"events {events}, could go to {topics}")
         self.equal("scripts", "missions", sorted(kind for kind, _ in mine), sorted(self.known), "missions of the scripts")
         self.to_globe()
 
         def lists(gc):
-            return {suffix: MONTH.topics(gc, suffix) for suffix in self.known}
+            return {suffix: self.knows(gc, f"{MONTH.PRE}ARC_{suffix}") for suffix in self.known}
         PP.wait(lambda: all(lists(gc) == topics for gc in p.all), PP.APPLY_S)
         names = self.by_seat(lambda gc: sorted(e["name"] for e in gc.ok({"cmd": "separate_profile_state"})["players"]))
         xcom = sorted(p.names[s] for s in self.xcom)
@@ -214,6 +249,7 @@ class Allies(PP.Rows):
                   f"who has the story topics: {self.by_seat(lists)}, players with a research list: {names}")
         self.equal("scripts", "articles", self.opened("ArticleStateText", cursors),
                    {s: sum(s in seats for seats in self.known.values()) for s in PP.seats(p)}, "articles by seat")
+        self.same_diary("scripts")
 
     def row_event(self):
         p = self.p
@@ -227,9 +263,16 @@ class Allies(PP.Rows):
         self.equal("event", "window", seen, [self.giver], "the seats with the event's window")
         self.to_globe()
         self.equal("event", "money", self.same_wallets(), self.everywhere(want), "wallets after the event")
-        self.equal("event", "topic", self.by_seat(lambda gc: [e["name"] for e in gc.ok({"cmd": "separate_profile_state"})[
-            "players"] if EVENT_TOPIC in (e.get("completedResearch") or [])]), self.everywhere([p.names[self.giver]]),
+        owners = sorted(p.names[s] for s in (self.xcom if self.one_list else [self.giver]))
+        self.equal("event", "topic", self.by_seat(lambda gc: self.knows(gc, EVENT_TOPIC)), self.everywhere(owners),
                    "who has the event's topic")
+        first = PP.bases(p.host)[0]["ownerPlayerName"]
+        p.host.ok({"cmd": "spawn_event", "name": COMMON_EVENT})
+        self.run(lambda: all(self.knows(gc, COMMON_TOPIC) for gc in p.all), 20, 2)
+        self.to_globe()
+        self.equal("event", "no_owner", self.by_seat(lambda gc: self.knows(gc, COMMON_TOPIC)),
+                   self.everywhere(owners if self.one_list else [first]), "who has the topic of the event without an owner")
+        self.same_diary("event")
 
     def row_worlds(self):
         p = self.p
@@ -246,12 +289,12 @@ class Allies(PP.Rows):
 
 def main():
     import party
-    t0 = time.time()
+    t0, chosen = time.time(), sys.argv[1:] or list(LAYOUTS)
     with tempfile.TemporaryDirectory(prefix="oxc_pvp_allies_") as root:
         mods = [PP.make_mod(root, RULES), MONTH.MOD]
-        for name, aliens in LAYOUTS.items():
+        for name, aliens in ((n, LAYOUTS[n]) for n in chosen):
             with party.Party(f"pvp_allies_{name}", players=GAMES, mods=mods,
-                             options={"EnableResearchSync": False}) as p:
+                             options={"EnableResearchSync": name == "one_list"}) as p:
                 Allies(name, p, aliens).play()
     failed = [n for n, ok in PP.RESULTS.items() if not ok]
     print(f"\n==== allies in a PvP campaign: {len(PP.RESULTS) - len(failed)}/{len(PP.RESULTS)} cells PASS, "

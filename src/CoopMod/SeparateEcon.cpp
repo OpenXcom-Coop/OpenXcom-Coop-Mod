@@ -551,10 +551,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			// Adopt its canonical Shared Research list before constructing the event
 			// state, so the replica cannot select a different event reward.
 			const std::string owner = obj.get("ownerPlayerName", "").asString();
+			const std::string researchOwner = obj.get("researchPlayer", owner).asString();
 			Base* researchBase = nullptr;
 			for (Base* candidate : *game->getSavedGame()->getBases())
-				if (candidate && (owner.empty()
-					? !candidate->_isForeignBase : candidate->isOwnedByPlayer(owner)))
+				if (candidate && (researchOwner.empty()
+					? !candidate->_isForeignBase : candidate->isOwnedByPlayer(researchOwner)))
 				{
 					researchBase = candidate;
 					break;
@@ -563,6 +564,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				researchBase = game->getSavedGame()->getBases()->front();
 
 			std::string adoptedArticle;
+			const size_t diaryBefore = game->getSavedGame()->getResearchDiary().size();
 			const Json::Value& discovered = obj["discoveredResearch"];
 			for (Json::ArrayIndex i = 0; i < discovered.size(); ++i)
 			{
@@ -579,11 +581,11 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 			// Private research: the host gave the event's topics to the owner's
 			// profile, so adopt that profile's new topics at the owner's base.
 			const Json::Value& ownerResearch = obj["ownerResearch"];
-			if (!owner.empty() && researchBase && researchBase->isOwnedByPlayer(owner))
+			if (!researchOwner.empty() && researchBase && researchBase->isOwnedByPlayer(researchOwner))
 				for (Json::ArrayIndex i = 0; i < ownerResearch.size(); ++i)
 				{
 					const std::string name = ownerResearch[i].asString();
-					if (!game->getSavedGame()->isResearchedForPlayer(name, owner, false))
+					if (!game->getSavedGame()->isResearchedForPlayer(name, researchOwner, false))
 						if (RuleResearch* rule = game->getMod()->getResearch(name, false))
 						{
 							adoptedArticle = !rule->getLookup()
@@ -592,6 +594,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 								rule, game->getMod(), researchBase, true);
 						}
 				}
+			SharedEcon::adoptDiaryEntries(game, diaryBefore, obj["diary"]);
 			// The research side effects of these topics (obsolete projects, spawned
 			// items and events, custom counters such as XCOM Files' Secret Files
 			// unlocks) ran on the host and arrive as its results: research_effects and
@@ -2097,12 +2100,21 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	msg["discoveredResearch"] = discovered;
 	// Private research: eventLogic gave the event's topics to the owner's
 	// profile, not to the canonical list, so carry that profile instead.
+	// An event without an owner gives them to the player of the first base.
 	Json::Value ownerResearch(Json::arrayValue);
-	if (!game->getCoopMod()->_enable_research_sync && !ownerPlayerName.empty())
-		if (const auto* player = game->getSavedGame()->getSeparateCampaign().getPlayer(ownerPlayerName))
+	std::string researchPlayer = ownerPlayerName;
+	if (researchPlayer.empty() && display && game->getSavedGame()->usesSeparatePrivateResearch())
+	{
+		researchPlayer = display->researchPlayer;
+		msg["researchPlayer"] = researchPlayer;
+	}
+	if (!game->getCoopMod()->_enable_research_sync && !researchPlayer.empty())
+		if (const auto* player = game->getSavedGame()->getSeparateCampaign().getPlayer(researchPlayer))
 			for (const std::string& name : player->completedResearch)
 				ownerResearch.append(name);
 	msg["ownerResearch"] = ownerResearch;
+	if (display && game->getCoopMod()->isSeparateEconomy()) // PvP with one X-COM player: research_grant carries the entries
+		msg["diary"] = SharedEcon::lastDiaryEntries(game, display->diary);
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);

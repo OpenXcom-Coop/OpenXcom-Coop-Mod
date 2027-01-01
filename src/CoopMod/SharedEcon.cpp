@@ -9171,6 +9171,32 @@ Json::Value eventMark(Game* game)
 	return m;
 }
 
+Json::Value lastDiaryEntries(Game* game, int count)
+{
+	Json::Value entries(Json::arrayValue);
+	if (!game || !game->getSavedGame()) return entries;
+	const auto& diary = game->getSavedGame()->getResearchDiary();
+	for (size_t i = diary.size() - std::min(diary.size(), (size_t)std::max(0, count)); i < diary.size(); ++i)
+	{
+		const ResearchDiaryEntry* e = diary[i];
+		entries.append(geoYaml([&](YAML::YamlNodeWriter w) { e->save(w); }));
+	}
+	return entries;
+}
+
+void adoptDiaryEntries(Game* game, size_t kept, const Json::Value& entries)
+{
+	if (!entries.isArray() || !game || !game->getSavedGame() || !game->getMod()) return;
+	game->getSavedGame()->cutResearchDiary(kept);
+	for (const auto& y : entries)
+	{
+		YAML::YamlRootNodeReader reader(YAML::YamlString{ y.asString() }, "event diary");
+		auto* entry = new ResearchDiaryEntry(nullptr);
+		entry->load(reader["n"], game->getMod());
+		game->getSavedGame()->addResearchDiaryEntry(entry);
+	}
+}
+
 void hostGeoEvent(Game* game, const RuleEvent& rule, const Json::Value& mark, State* eventState)
 {
 	auto* ev = dynamic_cast<GeoscapeEventState*>(eventState);
