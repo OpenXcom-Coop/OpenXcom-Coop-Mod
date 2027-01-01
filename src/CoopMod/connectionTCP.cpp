@@ -18005,7 +18005,7 @@ int busyOwnerSeat()
 
 bool otherOrderRuns()
 {
-	return orderLineInUse() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
+	return isCoopBattle() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
 }
 
 bool holdHostPress(const char* kind, const Position& pos, int button)
