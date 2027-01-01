@@ -160,8 +160,11 @@ class Battle(plays.Run):
         return next((s.get("state") for s in seats if s.get("seat") == seat), None)
 
     def back(self, gc):
-        """The battle is there and no window waits for a player. Screens of the game itself may be open."""
+        """The battle is there and no window waits for a player. Screens of the game itself may be open. Who comes back
+        before the host's waiting window is open leaves a "has joined" window there, which wants an OK."""
         tops = session.states_stripped(gc)
+        if tops[-1:] == ["Profile"]:
+            gc.cmd({"cmd": "profile_ok", "top": True})
         return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
 
     def runs(self):
