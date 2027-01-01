@@ -364,6 +364,8 @@ public:
 	void clientCraftReachedWaypoint(Craft* craft);
 	/// Shows (or, for another Separate player's base, applies) a base loss.
 	void showBaseDestroyed(Base* base, Ufo* ufo, bool missiles);
+	/// coop: PvP on one world: opens this machine's ending when X-COM's last base is gone, without a step of the clock.
+	void showLastBaseLost();
 	/// Test-harness: is a brokered landing decision outstanding on this host?
 	bool hasSharedLandingPending() const { return !_sharedLandingPending.empty(); }
 	/// Test-harness: the open landing questions with the answer of every player who is asked.

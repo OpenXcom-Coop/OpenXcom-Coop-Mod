@@ -215,33 +215,36 @@ def check_gifts(p, split):
 
 
 def check_giving_up(p, split, asker):
-    """ABORT of `asker` on its side's turn: only its side votes, with everybody's YES. X-COM leaves, or the aliens
-    surrender, and each player gets the result of its own side."""
+    """ABORT of `asker` on its side's turn: only its side votes, and everybody of it who has a living unit says YES. X-COM
+    leaves, or the aliens surrender, and each player gets the result of its own side."""
     letter = split[asker]
-    voters = seats_of(split, letter)
-    enemies = [n for n in range(len(split)) if n not in voters]
+    side = seats_of(split, letter)
+    voters = [n for n in side if alive(p.host, n)]      # the computer's turn may have killed all units of a player
+    enemies = [n for n in range(len(split)) if n not in side]
     gc = p.seat(asker)
     gc.ok({"cmd": "battle_action", "action": "abort"})
     gc.wait_for("the ABORT window", lambda: session.top_state(gc) == "AbortMissionState" or None, timeout=20)
     gc.ok({"cmd": "dismiss_popup"})
-    for n in voters:
-        if n == asker or len(voters) == 1:
-            continue
+    others = [n for n in voters if n != asker]
+    for n in others:            # the vote stays open until all of them have answered
         v = p.seat(n)
         v.wait_for("the vote", lambda: v.cmd({"cmd": "vote_state"}).get("active") or None, timeout=20)
+    for n in others:
         for e in enemies:       # the host's machine counts every vote, so there it is the window that must not be
             seen = p.seat(e).cmd({"cmd": "vote_state"})
             want(not seen.get("menuOpen") and (e == 0 or not seen.get("active")), f"seat {e}, an enemy, sees the vote: {seen}")
-        v.ok({"cmd": "vote_cast", "id": v.cmd({"cmd": "vote_state"})["id"], "yes": True})
+        vote = p.seat(n).cmd({"cmd": "vote_state"})
+        want(vote["requiredYes"] == len(voters), f"{vote['requiredYes']} YES are enough, seats {voters} have living units")
+        p.seat(n).ok({"cmd": "vote_cast", "id": vote["id"], "yes": True})
     p.wait_all("the end", lambda g: (event_state(g).get("battleEnd") or {}).get("seq") or None, timeout=60)
     end = event_state(p.host)["battleEnd"]
     got = {v["seat"]: v["verdict"] for v in end["perSeatVerdict"]}
     if "X" not in split:
-        expect = {n: "abort" for n in voters}
+        expect = {n: "abort" for n in side}
     elif letter == "X":
-        expect = {**{n: "abort" for n in voters}, **{n: "win" for n in enemies}}
+        expect = {**{n: "abort" for n in side}, **{n: "win" for n in enemies}}
     else:
-        expect = {**{n: "lose" for n in voters}, **{n: "win" for n in enemies}}
+        expect = {**{n: "lose" for n in side}, **{n: "win" for n in enemies}}
         want(end["reason"] == "surrender" and end["aborted"] is False, f"the end: {end}")
     want(got == expect, f"results {got}, want {expect}")
 
