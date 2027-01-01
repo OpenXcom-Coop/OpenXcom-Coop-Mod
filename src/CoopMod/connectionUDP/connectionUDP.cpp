@@ -536,7 +536,7 @@ void connectionUDP::pumpOutgoingJson(uint64_t now)
         return;
 
     // Retransmit first so old reliable data keeps moving before we accept more
-    // gameplay JSON from g_txQ.
+    // gameplay JSON.
     sendPendingTimedOut(now);
 
     size_t pendingPackets = 0;

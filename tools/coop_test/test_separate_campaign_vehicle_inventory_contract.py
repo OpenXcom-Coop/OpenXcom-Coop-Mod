@@ -82,7 +82,10 @@ def main():
     # A Shared campaign routes a vehicle move through the same command; the host resolves the count.
     assert "void craftEquipVehicles(Json::Value& payload, Base* base, Craft* craft, const RuleItem* item)" in shared
     vehicle_capacity = craft.split("int Craft::validateAddingVehicles", 1)[1]
-    assert "getSpaceUsedByOwner(ownerSeat)" in vehicle_capacity
+    vehicle_capacity = vehicle_capacity.split("\n}", 1)[0]
+    assert "available = getSpaceAvailableTo(ownerSeat);" in vehicle_capacity
+    owner_places = craft.split("int Craft::getSpaceAvailableTo", 1)[1].split("\n}", 1)[0]
+    assert "share - getSpaceUsedByOwner(seat)" in owner_places
     assert "vehicle->getOwnerPlayerName() == ownerPlayerName" in craft
 
     randomize = battle.split("void SavedBattleGame::randomizeItemLocations", 1)[1]

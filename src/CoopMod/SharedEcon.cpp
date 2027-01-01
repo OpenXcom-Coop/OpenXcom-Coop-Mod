@@ -179,6 +179,7 @@
 #include "../Savegame/Vehicle.h"
 #include "../Battlescape/CannotReequipState.h"
 
+#include "CrewOrder.h"
 #include "connectionTCP.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
@@ -1094,6 +1095,36 @@ void buyApply(Game* game, Json::Value& payload, Base* base, int seat)
 	if (payload.isMember("selKey")) selConsume(payload); // the shared list is consumed
 }
 
+// A player acts only on their own soldiers, wherever they are stationed (a visitor
+// may sack or rename their own soldier at another player's base). In SHARED this
+// one asks nothing: it stands in front of checks of their own.
+static bool separateSoldierOwnerOk(Game* game, const Soldier* s, int seat)
+{
+	if (!game || !game->getSavedGame()
+		|| game->getSavedGame()->getCampaignType() != CoopCampaignType::Separate)
+		return true;
+	return s->getOwnerPlayerId() == seat;
+}
+
+// The orders that dispose of a soldier or change what its owner chose for it (sell,
+// sack, transfer, seat, rename, rank, nationality, equipment layout) are for the
+// soldier's owner alone, in both campaign types and for the host too. In SHARED a
+// soldier that nobody owns stays open to everybody.
+static bool soldierOrderOwnerOk(Game* game, const Soldier* s, int seat)
+{
+	return s->getOwnerPlayerId() == seat
+		|| (s->getOwnerPlayerId() == 999 && separateSoldierOwnerOk(game, s, seat));
+}
+
+// Whose order a soldier on a Sell or Transfer order is. The OK of a shared list carries
+// out every player's marks: markedBy {soldier id: seat}, which the host writes itself,
+// says who marked the soldier. Without it the soldier is the sender's order.
+static int soldierMarkSeat(const Json::Value& payload, int id, int seat)
+{
+	const Json::Value& marks = payload["markedBy"];
+	return marks.isObject() ? marks.get(std::to_string(id), seat).asInt() : seat;
+}
+
 // ---- "sell" ---------------------------------------------------------
 // Payload: { items:[{rule, qty}], soldiers:[id...], crafts:[{id,type}...],
 //            scientists:int, engineers:int }. baseId = the base being sold from.
@@ -1101,7 +1132,7 @@ void buyApply(Game* game, Json::Value& payload, Base* base, int seat)
 // re-prices against the live world (another player may have sold first); any
 // missing quantity rejects the WHOLE command. cost is NEGATIVE (a credit).
 
-bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat*/,
+bool sellValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                   int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
@@ -1141,10 +1172,12 @@ bool sellValidate(Game* game, const Json::Value& payload, Base* base, int /*seat
 		for (const auto& sid : soldiers)
 		{
 			int id = sid.asInt();
-			bool found = false;
+			const Soldier* found = nullptr;
 			for (auto* s : *base->getSoldiers())
-				if (s->getId() == id && s->getCraft() == 0) { found = true; break; }
+				if (s->getId() == id && s->getCraft() == 0) { found = s; break; }
 			if (!found) { failReason = "soldier not sellable"; return false; }
+			if (!soldierOrderOwnerOk(game, found, soldierMarkSeat(payload, id, seat)))
+				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 		}
 
 	const Json::Value& crafts = payload["crafts"];
@@ -1389,10 +1422,12 @@ bool transferValidate(Game* game, const Json::Value& payload, Base* fromBase, in
 		for (const auto& sid : soldiers)
 		{
 			int id = sid.asInt();
-			bool found = false;
+			const Soldier* found = nullptr;
 			for (auto* s : *fromBase->getSoldiers())
-				if (s->getId() == id && s->getCraft() == 0) { found = true; break; }
+				if (s->getId() == id && s->getCraft() == 0) { found = s; break; }
 			if (!found) { failReason = "soldier not transferable"; return false; }
+			if (!soldierOrderOwnerOk(game, found, soldierMarkSeat(payload, id, seat)))
+				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 			total += soldierCost;
 			incomingPersonnel++;
 		}
@@ -2195,19 +2230,7 @@ void baseRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*sea
 	base->setName(payload.get("name", base->getName()).asString());
 }
 
-// sack payload: { soldierId }. Policy: ANY player may sack ANY soldier (shared
-// roster management, consistent with sell). No refund (vanilla).
-// Separate Campaign: a player acts only on their own soldiers, wherever they are
-// stationed (a visitor may sack or rename their own soldier at another player's
-// base). SHARED keeps its any-player roster policy.
-static bool separateSoldierOwnerOk(Game* game, const Soldier* s, int seat)
-{
-	if (!game || !game->getSavedGame()
-		|| game->getSavedGame()->getCampaignType() != CoopCampaignType::Separate)
-		return true;
-	return s->getOwnerPlayerId() == seat;
-}
-
+// sack payload: { soldierId }. The owner's own soldiers only. No refund (vanilla).
 bool sackValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                   int64_t& cost, std::string& failReason)
 {
@@ -2216,7 +2239,7 @@ bool sackValidate(Game* game, const Json::Value& payload, Base* base, int seat,
 	for (auto* s : *base->getSoldiers())
 		if (s->getId() == id)
 		{
-			if (!separateSoldierOwnerOk(game, s, seat))
+			if (!soldierOrderOwnerOk(game, s, seat))
 				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 			cost = 0;
 			return true;
@@ -2402,8 +2425,8 @@ void soldierTransformApply(Game* game, Json::Value& payload, Base* base, int sea
 
 // soldier_rename payload: { soldierId, name }. Soldier renames were
 // local-only; in SHARED they ride the shared_cmd like base_rename (host applies +
-// broadcasts, last-write-wins). ANY player may rename ANY soldier (shared roster,
-// consistent with sack). The soldier is looked up by id at the command's base.
+// broadcasts, last-write-wins). The owner's own soldiers only. The soldier is
+// looked up by id at the command's base.
 bool soldierRenameValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                            int64_t& cost, std::string& failReason)
 {
@@ -2412,7 +2435,7 @@ bool soldierRenameValidate(Game* game, const Json::Value& payload, Base* base, i
 	for (auto* s : *base->getSoldiers())
 		if (s->getId() == id)
 		{
-			if (!separateSoldierOwnerOk(game, s, seat))
+			if (!soldierOrderOwnerOk(game, s, seat))
 				{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 			cost = 0;
 			return true;
@@ -2993,6 +3016,7 @@ bool craftAssignValidate(Game* game, const Json::Value& payload, Base* base, int
 	Soldier* s = findSoldierAtBase(base, payload.get("soldierId", -1).asInt(),
 		payload.get("soldierOwner", -1).asInt());
 	if (!s) { failReason = "soldier not found"; return false; }
+	if (!soldierOrderOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 	const bool onOff = payload.get("onOff", false).asBool();
 	// A craft already OUT on a mission is locked (vanilla lstSoldiersClick).
 	if (s->getCraft() && s->getCraft()->getStatus() == "STR_OUT")
@@ -3455,7 +3479,7 @@ bool soldierRankValidate(Game* game, const Json::Value& payload, Base* base, int
 	if (!base) { failReason = "base not found"; return false; }
 	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
 	if (!s) { failReason = "soldier not found"; return false; }
-	if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	if (!soldierOrderOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 	int rank = payload.get("rank", -1).asInt();
 	if (rank < (int)RANK_ROOKIE || rank > (int)RANK_COMMANDER) { failReason = "bad rank"; return false; }
 	return true;
@@ -3490,7 +3514,7 @@ bool soldierNationalityValidate(Game* game, const Json::Value& payload, Base* ba
 	if (!base) { failReason = "base not found"; return false; }
 	Soldier* s = findSoldier(base, payload.get("soldierId", -1).asInt());
 	if (!s) { failReason = "soldier not found"; return false; }
-	if (!separateSoldierOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
+	if (!soldierOrderOwnerOk(game, s, seat)) { failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 	if (payload.get("nationality", -1).asInt() < 0) { failReason = "bad nationality"; return false; }
 	return true;
 }
@@ -4117,7 +4141,7 @@ bool soldierLayoutValidate(Game* game, const Json::Value& payload, Base* base, i
 		Soldier* s = findSoldierAtBase(base, entry.get("soldierId", -1).asInt(),
 			entry.get("soldierOwner", -1).asInt());
 		if (!s) { failReason = "soldier not found"; return false; }
-		if (!separateSoldierOwnerOk(game, s, seat))
+		if (!soldierOrderOwnerOk(game, s, seat))
 			{ failReason = "STR_COOP_NOT_YOUR_SOLDIER"; return false; }
 	}
 	return true;
@@ -4177,12 +4201,12 @@ void baseMoveApply(Game* game, Json::Value& /*payload*/, Base* base, int /*seat*
 	std::swap(bases[from], bases[to]);
 }
 
-// soldier_order payload: { order:[soldierId...] }. baseId = the base. The roster
-// screens show a player only their own soldiers, so move up / down reorders that
-// player's soldiers among the roster places they already hold; every other
-// soldier keeps its place. Ids no longer at the base are skipped and own
-// soldiers the order leaves out keep their relative order after the listed ones,
-// so a sack or arrival in flight cannot fail the move.
+// soldier_order payload: { order:[soldierId...] }. baseId = the base. The named
+// soldiers take the places they hold together in the order in which the base's
+// soldiers leave their craft; every other soldier keeps its place. Every player may
+// order the soldiers of all players, at every base: that takes nothing from anybody.
+// Ids no longer at the base are skipped, so a sack or arrival in flight cannot fail
+// the move.
 bool soldierOrderValidate(Game* /*game*/, const Json::Value& payload, Base* base, int /*seat*/,
                           int64_t& cost, std::string& failReason)
 {
@@ -4192,31 +4216,12 @@ bool soldierOrderValidate(Game* /*game*/, const Json::Value& payload, Base* base
 	return true;
 }
 
-void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int seat)
+void soldierOrderApply(Game* /*game*/, Json::Value& payload, Base* base, int /*seat*/)
 {
 	if (!base || !payload["order"].isArray()) return;
-	auto& roster = *base->getSoldiers();
-	std::vector<size_t> places;
-	std::vector<Soldier*> own;
-	for (size_t i = 0; i < roster.size(); ++i)
-		if (roster[i]->getOwnerPlayerId() == seat)
-		{
-			places.push_back(i);
-			own.push_back(roster[i]);
-		}
-	std::vector<Soldier*> ordered;
-	for (const auto& id : payload["order"])
-		for (Soldier*& s : own)
-			if (s && s->getId() == id.asInt())
-			{
-				ordered.push_back(s);
-				s = nullptr;
-				break;
-			}
-	for (Soldier* s : own)
-		if (s) ordered.push_back(s);
-	for (size_t i = 0; i < places.size(); ++i)
-		roster[places[i]] = ordered[i];
+	std::vector<int> ids;
+	for (const auto& id : payload["order"]) ids.push_back(id.asInt());
+	CrewOrder::change(base, ids);
 }
 
 // df_open applier (REPLICA only). The host publishes the FULL dogfight
@@ -6742,16 +6747,16 @@ void update(Game* game)
 		SeparateEcon::onCommandFailed(fail.second); // coop: a refused landing answer closes the X-COM player's "Waiting for" box
 	}
 
-	// 4) Host: serve the players who asked for a fresh world, each down the bootstrap lane. The streamer has one
-	// slot. With one client a request that finds it busy is dropped, the next mismatching checksum asks again. With
-	// several clients it may be busy with somebody else's world, so the requests wait here.
+	// 4) Host: serve the players who asked for a fresh world, each down the bootstrap lane. Several copies can be on
+	// their way at the same time, one per player. A request of a player whose copy is still on its way is dropped, the
+	// next mismatching checksum asks again.
 	for (;;)
 	{
 		int seat = -1;
 		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			if (g_repairQ.empty() || (connectionTCP::coopWorldStreamBusy() && CoopPlayers::clients().size() > 1)) break;
+			if (g_repairQ.empty()) break;
 			seat = g_repairQ.begin()->first;
 			reportId = g_repairQ.begin()->second;
 			g_repairQ.erase(g_repairQ.begin());
@@ -6777,7 +6782,7 @@ void update(Game* game)
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
 		if (coop->isSharedCampaign() && game->getSavedGame())
 			game->getSavedGame()->migrateSharedSoldierOwnership();
-		coop->sharedResyncStream();
+		coop->sharedResyncStream(seat);
 	}
 }
 
@@ -8153,7 +8158,7 @@ bool removeOwnCraftPilots(Game* game, Craft* craft)
 	return true;
 }
 
-void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff)
+void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff, int seat)
 {
 	if (!game || !craft || !soldier) return;
 	Json::Value p;
@@ -8162,7 +8167,7 @@ void submitCraftAssign(Game* game, Craft* craft, Soldier* soldier, bool onOff)
 	p["soldierId"] = soldier->getId();
 	p["soldierOwner"] = soldier->getOwnerPlayerId();
 	p["onOff"] = onOff;
-	submitLocalCmd(game, "craft_assign", craftBaseIndex(game, craft), p);
+	submitCommandEngine(game, "craft_assign", craftBaseIndex(game, craft), p, false, seat);
 }
 
 void submitCraftEquip(Game* game, Craft* craft, const std::string& itemType, int desiredOnCraft)
@@ -8487,7 +8492,8 @@ void craftStageClose(Game* game, Base* base)
 		if (s->getCraft() || !w["seats"].isMember(key) || !w["seats"][key].isObject()) continue;
 		Craft* c = findCraft(base, w["seats"][key]["craftId"].asInt(), w["seats"][key]["craftType"].asString());
 		if (!c) continue;
-		submitCraftAssign(game, c, s, false); // vanilla's capacity outcome here is the shared seat (the partner's soldier too)
+		if (!ownsSoldier(game, s)) { s->setCraftAndMoveEquipment(c, base, false); continue; } // another player's soldier keeps its seat
+		submitCraftAssign(game, c, s, false); // vanilla's capacity outcome here is the shared seat
 		unseated.insert(c);
 	}
 	for (const auto& rec : w["crafts"])
@@ -9526,15 +9532,18 @@ bool submitSoldierMove(Game* game, Base* base, const std::vector<Soldier*>& visi
 	order.erase(order.begin() + row);
 	const size_t to = max ? (up ? 0 : order.size()) : (up ? row - 1 : row + 1);
 	order.insert(order.begin() + to, moved);
-	submitSoldierOrder(game, base, order);
+	submitSoldierOrder(game, base, order, visible);
 	return true;
 }
 
-void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order)
+void submitSoldierOrder(Game* game, Base* base, const std::vector<Soldier*>& order, const std::vector<Soldier*>& shown)
 {
-	if (!game || !base) return;
+	if (!game || !base || order == shown || order.size() != shown.size()) return;
+	size_t from = 0, to = order.size();
+	while (order[from] == shown[from]) ++from;
+	while (order[to - 1] == shown[to - 1]) --to;
 	Json::Value ids(Json::arrayValue);
-	for (const Soldier* s : order) ids.append(s->getId());
+	for (size_t i = from; i < to; ++i) ids.append(order[i]->getId());
 	Json::Value p;
 	p["order"] = ids;
 	submitLocalCmd(game, "soldier_order", baseIndex(game, base), p);
@@ -10808,14 +10817,17 @@ void awaitPostBattleWorld()
 	g_streamProgressMs = steadyMs();
 }
 
-void sendRestreamMark(Game* game)
+void sendRestreamMark(Game* game, int seat)
 {
 	if (!game || !game->getCoopMod()) return;
 	Json::Value mark;
 	// Separate keeps its own wire namespace (SeparateEcon.h).
 	mark["state"] = game->getCoopMod()->isSeparateCampaign()
 		? "separate_restream_mark" : "shared_restream_mark";
-	game->getCoopMod()->sendTCPPacketData(mark.toStyledString());
+	if (seat > 0)
+		CoopNet::sendTo(seat, mark);
+	else
+		CoopNet::sendAll(mark);
 }
 
 void beginRestreamHold()
