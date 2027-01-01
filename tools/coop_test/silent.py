@@ -71,6 +71,7 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
+# "marks" and "seats" are also what a command reads from the colours on the screen. A test does not turn them a second time.
 SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers", "voters"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "sides", "table", "votes"))
@@ -604,6 +605,16 @@ class SilentPlayers:
                 same = shared_fixture.assert_world_equal if c.get("shared") else \
                     lambda h, m, tag, timeout: separate.assert_same_world(h, m, tag, timeout)
                 for gc in clients:
+                    try:
+                        same(self.host, gc, "silent run, " + gc.name, 10)
+                        continue
+                    except AssertionError:
+                        # No other game is repaired while the host's window about a repair is open: a player presses its OK.
+                        for _ in range(5):
+                            if states(self.host)[-1:] == ["CoopReportState"]:
+                                print("[silent] the host's window about a repair closed", flush=True)
+                                self.host._cmd({"cmd": "close_screens"})
+                                time.sleep(0.3)
                     same(self.host, gc, "silent run, " + gc.name, timeout)
             self.compared += 1
             print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if in_battle else "world"), flush=True)

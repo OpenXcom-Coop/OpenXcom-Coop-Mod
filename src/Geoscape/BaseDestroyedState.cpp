@@ -17,6 +17,7 @@
  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include "BaseDestroyedState.h"
+#include "GeoscapeState.h"
 #include "../Engine/Game.h"
 #include "../Mod/Mod.h"
 #include "../Engine/LocalizedText.h"
@@ -173,6 +174,8 @@ void BaseDestroyedState::btnOkClick(Action *)
 	}
 
 	removeBase();
+	if (GeoscapeState* geoscape = _game->getGeoscapeState())
+		geoscape->showLastBaseLost(); // coop
 }
 
 /**

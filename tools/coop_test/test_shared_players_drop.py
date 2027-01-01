@@ -5,6 +5,8 @@ Every player has two soldiers in the battle. Player 2's game is killed on turn 1
             not sent anything new and still holds the same battle as the host.
   back      player 2 joins again: all three are on the battlescape, the window is gone, and all hold the same battle. The
             soldiers belong to whom they belonged before.
+  explored  every machine has explored the same places again, the empty air too, as before player 2 left. Smoke that
+            drifts into a place that one machine has not explored would make the battles differ.
   goes_on   everybody presses END TURN: turn 2 begins on every machine.
   campaign  everybody votes to leave: all three are on the globe with one and the same world.
   repair    player 3's copy of the world has one wrong owner and its repair is on its way when player 2's game ends. The
@@ -29,13 +31,23 @@ from shared_players import (Rows, answer_reports, back_again, box_text, end_turn
 GAMES = 3
 
 GONE = 1
-NOTICED_S, REPAIR_S, BACK_S = 30, 25, 90
+NOTICED_S, REPAIR_S, BACK_S, EXPLORED_S = 30, 25, 90, 15
 
 
 def same_battle(p, seat):
     """No part of that machine's battle differs from the host's."""
     session.assert_hash_clean(p.host, p.seat(seat), full=True, what=f"host and seat {seat}")
     return True
+
+
+def explored(p):
+    """Per machine the players' explored map, tile by tile, and how many of its tiles are empty air."""
+    got = {n: p.seat(n).ok({"cmd": "reveal_state", "bits": True}) for n in seats(p)}
+    return {n: x["playerBits"] for n, x in got.items()}, {n: x["discoveredVoid"] for n, x in got.items()}
+
+
+def explored_alike(p):
+    return len(set(explored(p)[0].values())) == 1
 
 
 def loads(gc):
@@ -97,6 +109,7 @@ def main():
 
         # waiting
         stay = [n for n in seats(p) if n != GONE]
+        alike, air = until(lambda: explored_alike(p), EXPLORED_S), explored(p)[1]
         before = {n: loads(p.seat(n)) for n in stay}
         p.drop(GONE)
         named = names_the_gone(p, stay)
@@ -116,6 +129,12 @@ def main():
         if not r.check("back", ok and kept and all(fighters(gc) == want for gc in p.all),
                        {"stacks": [stack(gc) for gc in p.all], "soldiers": [fighters(gc) for gc in p.all],
                         "the others loaded nothing": kept}):
+            return r.result()
+
+        # explored
+        ok = until(lambda: explored_alike(p), EXPLORED_S)
+        if not r.check("explored", alike and ok and min(air.values()) > 0, {"alike before": alike, "alike now": ok,
+                                                                           "explored air before": air, "now": explored(p)[1]}):
             return r.result()
 
         # goes_on

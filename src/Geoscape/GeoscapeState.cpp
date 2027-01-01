@@ -1079,19 +1079,6 @@ void GeoscapeState::init()
 
 	}
 
-	// IF A CLIENT PLAYER IS INSIDE ANOTHER PLAYER'S BASE EVEN THOUGH A COOP MISSION SHOULD START (SPECIAL CASE)
-	if (_game->getCoopMod()->getCoopStatic() == true && _game->getCoopMod()->getHost() == false && _game->getCoopMod()->ready_coop_battle == true)
-	{
-
-		CoopState *coopWindow = new CoopState(4);
-		_game->pushState(coopWindow);
-
-		_game->getCoopMod()->sendMissionFile();
-
-		_game->getCoopMod()->ready_coop_battle = false;
-
-	}
-
 	// coop: complete queued in-battle soldier transfers before the cleanup
 	// below deletes other-player soldiers (the queue still references them).
 	if (_game->getCoopMod()->coopMissionEnd == true)
@@ -6980,9 +6967,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// divergent second battle) - it receives the host's offer via
 				// CoopHandshake::onOffer and lands straight in BattlescapeState. The
 				// attacked base already holds BOTH players' garrison soldiers, so the
-				// host generates the full battle with no soldier-transfer step. The
-				// legacy changeHost/craftSoldiers wire messages are quarantined, so no
-				// CoopState(77) two-machine assembly runs.
+				// host generates the full battle with no soldier-transfer step.
 				if (connectionTCP::getServerOwner() == true)
 				{
 					_game->getCoopMod()->setHost(true);
@@ -7055,25 +7040,32 @@ void GeoscapeState::showBaseDestroyed(Base* base, Ufo* ufo, bool missiles)
 		destroyed->removeBase();
 		delete destroyed;
 		const RuleInterface* itf = _game->getMod()->getInterface("geoscape");
-		SavedGame* save = _game->getSavedGame();
-		const bool alienHere = save->pvpOneWorldAlienHere();
+		const bool alienHere = _game->getSavedGame()->pvpOneWorldAlienHere();
 		popup(new ErrorMessageState(
 			tr(SharedEcon::baseDestroyedText(_game, missiles)).arg(baseName),
 			_palette, itf->getElement("genericWindow")->color, "BACK01.SCR",
 			itf->getElement("palette")->color), alienHere);
-		if (alienHere && save->getBases()->empty())
-		{
-			// The loss check in time5Seconds() runs on the clock, and the clock stands while the X-COM player still has a
-			// window open. This player's ending depends on its own window only, so it is queued behind it here.
-			save->setEnding(END_LOSE);
-			_coopLossCutscenePushed = true;
-			if (save->isIronman())
-				popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
-			popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
-		}
+		showLastBaseLost();
 		return;
 	}
 	popup(new BaseDestroyedState(base, ufo, missiles, false));
+}
+
+/**
+ * PvP on one world, on the host, after a base was removed: the ending when it was X-COM's last one. The loss check in
+ * time5Seconds() runs on the clock, and the clock stands while another player still has a window open. This player's
+ * ending depends on its own window only, so it is queued behind it here.
+ */
+void GeoscapeState::showLastBaseLost()
+{
+	SavedGame* save = _game->getSavedGame();
+	if (!_game->getCoopMod()->getServerOwner() || !CoopSide::pvpOneWorld(save) || !save->getBases()->empty() || _coopLossCutscenePushed)
+		return;
+	save->setEnding(END_LOSE);
+	_coopLossCutscenePushed = true;
+	if (save->isIronman())
+		popup(new SaveGameState(OPT_GEOSCAPE, SAVE_IRONMAN, _palette));
+	popup(new CutsceneState(_game->getMod()->getLoseDefeatCutscene()));
 }
 
 /**

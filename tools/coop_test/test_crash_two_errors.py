@@ -43,6 +43,7 @@ import test_crash_reporter as tcr  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from report_relay_mock import MockRelay  # noqa: E402
 
+CRASHES_A_GAME = True       # on purpose, so the runner does not count it
 AV, DIV, CXX, HEAP, STACK = 0xC0000005, 0xC0000094, 0xE06D7363, 0xC0000374, 0xC00000FD
 FASTFAIL = 0xC0000409
 ENDED = "This error ended the game. The first error of this run: "

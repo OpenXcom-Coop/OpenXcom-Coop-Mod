@@ -306,7 +306,7 @@ class Pair:
         self.offered("BATTLE SETTINGS" if kind == "battle" else "START CAMPAIGN")
         now = [gc.ok({"cmd": "coop_sides"})["sessionGamemode"] for gc in (host, client)]
         if now != [mode, mode]:
-            print("NOTE %s: the mode of the game is %s, it was %s" % (where, now, mode), flush=True)
+            raise Bad("the mode of the game is %s, it was %s" % (now, mode))
 
     def both_ready(self):
         self.press(self.host, "READY") if not self.lobby(self.client)["ready"][0] else None

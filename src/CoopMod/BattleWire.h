@@ -37,9 +37,8 @@ namespace OpenXcom
  *
  * Transport: existing framed reliable lane (CoopLines), same as
  * every other coop wire message - see connectionTCP.cpp. Battle kinds are
- * routed out of the legacy dispatch by isBattleKind() before the legacy
-  * allowlist/hold-deque logic and the legacyBattleMessageDropped catch-all
-  * can see them.
+ * routed out of the legacy dispatch by isBattleKind() before the
+  * allowlist/hold-deque logic can see them.
  */
 namespace CoopWire
 {

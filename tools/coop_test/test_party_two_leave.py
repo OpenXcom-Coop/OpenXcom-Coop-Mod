@@ -73,6 +73,8 @@ def row_gone_while_loading(r, row, p):
     L.wait(lambda: L.stack(p.host)[-1:] == ["Profile"], 2.0)    # the host reads that the player has joined
     if L.stack(p.host)[-1:] == ["Profile"]:
         p.host.cmd({"cmd": "profile_ok", "top": True})
+    # the window still names the player from the first time. Until the host knows that this game is gone too, the name is in use
+    r.cell(row + "-again-noticed", L.wait(lambda: L.states(p).get(1) == "gone", 30.0), L.states(p))
     L.missing(r, row + "-again", p, before, 1)
     p.rejoin(1, wait=False)
     L.back(r, row, p, before)
