@@ -280,9 +280,6 @@ void scanMark(Game* game, const Json::Value& req, Json::Value& resp)
 	resp["error"] = "battle_scan_mark: no battle or no such unit";
 }
 
-// how many players the connection takes in, the host included
-const int CONNECTED_PLAYERS_MAX = 2;
-
 const char* stateName(CoopPlayerState state)
 {
 	switch (state)
@@ -308,7 +305,7 @@ void sessionSeats(Game* game, Json::Value& resp)
 	connectionTCP* coop = game->getCoopMod();
 	const int mySeat = CoopPlayers::mySeat();
 	resp["localSeat"] = mySeat;
-	resp["maxPlayers"] = CONNECTED_PLAYERS_MAX;
+	resp["maxPlayers"] = COOP_MAX_SEATS;
 	resp["players"] = CoopPlayers::count();
 	resp["sessionNumber"] = CoopPlayers::sessionNumber();
 	resp["seats"] = Json::arrayValue;

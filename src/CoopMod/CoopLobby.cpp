@@ -82,8 +82,10 @@ NewBattleState *battleSettings(Game *game)
 std::string settingsNow(Game *game)
 {
 	const CoopSession &session = connectionTCP::session;
-	std::string now = std::to_string(connectionTCP::_coopGamemode)
-		+ " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
+	std::string now = std::to_string(connectionTCP::_coopGamemode);
+	for (int seat : CoopPlayers::seats())
+		now += std::string(" ") + CoopSide::sideName(CoopSide::sideOf(nullptr, seat));
+	now += " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
 	if (session.lobbyMode == 0 && !session.customBattleResumePending)
 	{
 		if (const NewBattleState *settings = battleSettings(game))

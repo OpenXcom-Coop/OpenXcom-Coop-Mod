@@ -138,6 +138,28 @@ int close(unsigned number)
 	return seat;
 }
 
+Ended end(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	const Line* line = find(number);
+	const int seat = line && line->stage == Stage::Joined ? line->seat : -1;
+	g_lines.erase(number);
+	if (seat < 0)
+		return Ended::Stranger;
+	for (const auto& entry : g_lines)
+	{
+		if (entry.second.stage != Stage::Joined)
+			continue;
+		CoopReceived received;
+		received.line = number;
+		received.seat = seat;
+		received.ended = true;
+		g_received.push_back(std::move(received));
+		return Ended::OneOfMore;
+	}
+	return Ended::Last;
+}
+
 bool next(unsigned number, std::string& message)
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
@@ -200,8 +222,11 @@ bool mustEnd(unsigned number)
 	const Line* line = find(number);
 	if (!line || line->end)
 		return true;
-	// One that was refused, such as a player who types the password, stays until its place is needed.
-	return !line->proven && (line->stage == Stage::Silent || (line->stage == Stage::Refused && countStrangers() >= MAX_STRANGERS / 2))
+	// One that was refused, such as a player who types the password, stays until its place is needed. Who has shown the password reads the
+	// answer and has nothing else to say.
+	if (line->proven)
+		return line->stage == Stage::Refused && ageMs(line->stageSince) > PATIENCE_MS;
+	return (line->stage == Stage::Silent || (line->stage == Stage::Refused && countStrangers() >= MAX_STRANGERS / 2))
 		&& ageMs(line->stageSince) > PATIENCE_MS;
 }
 
@@ -216,6 +241,13 @@ bool hasRoom()
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
 	return countStrangers() < MAX_STRANGERS;
+}
+
+bool hasPassword(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	const Line* line = find(number);
+	return line && line->proven;
 }
 
 bool waitsForAnswer(unsigned number)
@@ -276,13 +308,25 @@ bool nextReceived(CoopReceived& received)
 	return true;
 }
 
-bool leaveWaits()
+std::vector<int> leavesWaiting()
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
+	std::vector<int> seats;
 	for (const CoopReceived& received : g_received)
 		if (received.leave)
-			return true;
-	return false;
+			seats.push_back(received.seat);
+	return seats;
+}
+
+void moveSeat(int from, int to)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	for (auto& entry : g_lines)
+		if (entry.second.seat == from)
+			entry.second.seat = to;
+	for (CoopReceived& received : g_received)
+		if (received.seat == from)
+			received.seat = to;
 }
 
 void clearQueues()

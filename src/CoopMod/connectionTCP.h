@@ -257,6 +257,7 @@ struct CoopSession
 	// --- the ONLY reset paths ---
 	void resetSession();     // full teardown / back to main menu
 	void onClientDrop();     // host side: the campaign/lobby context survives
+	void onOneClientLeft(int seat);  // the same for one of several players: the others stay
 };
 
 // Host-authoritative state for one multiplayer vote.
@@ -552,6 +553,8 @@ class connectionTCP
 	// research
 	Json::Value waitedResearch;
 	static bool _isChatActiveStatic;
+	void waitForMissingPlayer(bool battle);
+	void oneClientLeft(int seat, unsigned line);
 	void initProfile(bool clientInBattle, bool inBattle);
 	/// Push a state without burying an open "player joined" (Profile) popup.
 	void pushKeepingProfileOnTop(State* state);

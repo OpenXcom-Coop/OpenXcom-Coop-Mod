@@ -5,6 +5,7 @@
 #include "CoopPlayers.h"
 #include "connectionTCP.h"
 #include "../Engine/Yaml.h"
+#include "../Savegame/Base.h"
 #include "../Savegame/SavedGame.h"
 
 namespace OpenXcom
@@ -256,6 +257,17 @@ bool waitingForFirstXcomBase(const SavedGame* save)
 {
 	return save && pvpOneWorld(save) && seatPlaysAliens(save, 0)
 		&& save->getMonthsPassed() == -1 && save->getBases()->empty();
+}
+
+bool firstBaseMissing(const SavedGame* save, const std::string& player)
+{
+	if (!save || save->getCampaignType() != CoopCampaignType::Separate || save->getMonthsPassed() != -1
+		|| pvpOneWorld(save))
+		return false;
+	for (const Base* base : *save->getBases())
+		if (base && base->isOwnedByPlayer(player))
+			return false;
+	return true;
 }
 
 bool xcomReplicaOnOneWorld(const SavedGame* save)
