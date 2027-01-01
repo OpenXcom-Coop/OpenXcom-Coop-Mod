@@ -2416,21 +2416,21 @@ void SavedGame::setGlobeZoom(int zoom)
 void SavedGame::monthlyFunding()
 {
 	int64_t countryFunding = getCountryFunding();
-	const std::vector<std::string>& players = economyPlayers();
-	if (isSeparateCoopCampaign() && !players.empty())
+	const std::vector<std::string> owners = economyPlayers();
+	if (isSeparateCoopCampaign() && !owners.empty())
 	{
-		_separateCampaign.ensurePlayerFunds(players, _funds);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 		int totalMaintenance = 0;
 		int64_t totalBalanceDelta = 0;
 		int64_t totalPlayerCosts = 0;
-		for (const std::string& playerName : players)
+		for (const std::string& playerName : owners)
 		{
 			int playerMaintenance = 0;
 			for (Base* base : _bases)
 				// An ownerless (legacy) base came from the host world: bill it once,
 				// to the host, never to every player.
 				if (base && (base->getOwnerPlayerName().empty()
-					? playerName == players.front()
+					? playerName == owners.front()
 					: base->isOwnedByPlayer(playerName)))
 					playerMaintenance += base->getMonthlyMaintenace();
 			totalMaintenance += playerMaintenance;
@@ -2438,7 +2438,7 @@ void SavedGame::monthlyFunding()
 			SeparateEcon::CampaignData::PlayerState* player = _separateCampaign.getPlayer(playerName);
 			if (!player || player->funds.empty()) continue;
 			const int64_t normalNet = countryFunding - playerMaintenance;
-			const int64_t balanceDelta = normalNet / static_cast<int64_t>(players.size());
+			const int64_t balanceDelta = normalNet / static_cast<int64_t>(owners.size());
 			const int64_t playerCosts = normalNet - balanceDelta;
 			_separatePlayerCosts[playerName] = playerCosts;
 			totalBalanceDelta += balanceDelta;
@@ -2451,7 +2451,7 @@ void SavedGame::monthlyFunding()
 
 		// Keep the legacy/global finance series as the sum of the independently
 		// settled player economies. Player-facing balances come from PlayerState.
-		const int64_t pooledIncome = countryFunding * static_cast<int64_t>(players.size());
+		const int64_t pooledIncome = countryFunding * static_cast<int64_t>(owners.size());
 		_funds.back() += totalBalanceDelta;
 		_funds.push_back(_funds.back());
 		_maintenance.back() = totalMaintenance;
@@ -2460,7 +2460,7 @@ void SavedGame::monthlyFunding()
 		_expenditures.push_back(totalMaintenance + totalPlayerCosts);
 		_researchScores.push_back(0);
 		_separateCampaign.newFactionScoreMonth(
-			players, std::min<size_t>(_researchScores.size(), 12));
+			owners, std::min<size_t>(_researchScores.size(), 12));
 
 		if (_incomes.size() > 12) _incomes.erase(_incomes.begin());
 		if (_expenditures.size() > 12) _expenditures.erase(_expenditures.begin());

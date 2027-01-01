@@ -361,9 +361,10 @@ private:
 		// SHARED and a PvP campaign with one X-COM player keep a single wallet.
 		if (!isSeparateCoopCampaign())
 			return;
-		_separateCampaign.reconcilePlayerNames(economyPlayers());
-		_separateCampaign.ensurePlayers(economyPlayers());
-		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
+		const std::vector<std::string> owners = economyPlayers();
+		_separateCampaign.reconcilePlayerNames(owners);
+		_separateCampaign.ensurePlayers(owners);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 	}
 	void addCoopPlayer(const std::string &name)
 	{

@@ -156,10 +156,14 @@ en-US:
   # coop: automatic desync and crash reports - the report window, its setting and the corner notice (CoopReport.cpp)
   STR_COOP_REPORT_TITLE_DESYNC: "DESYNC DETECTED"
   STR_COOP_REPORT_TITLE_CRASH: "CRASH DETECTED"
-  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about this battle, so the host sent its copy again and repaired it."
-  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED: "The two games disagreed about this battle and the automatic repair did not work, so the battle is halted."
-  STR_COOP_REPORT_STATUS_WORLD_REPAIRED: "Your game is fine and you can keep playing. The two games disagreed about the campaign, so the host sent its copy again and repaired it."
-  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED: "The two games disagreed about the campaign and the automatic repair did not work. Ask the host to save and reload the campaign."
+  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED: "Your game is fine and you can keep playing. Your copy of this battle was not the same as the host's, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED: "Your copy of this battle is not the same as the host's and the automatic repair did not work, so the battle is halted."
+  STR_COOP_REPORT_STATUS_WORLD_REPAIRED: "Your game is fine and you can keep playing. Your copy of the campaign was not the same as the host's, so the host sent its copy again and repaired it."
+  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED: "Your copy of the campaign is not the same as the host's and the automatic repair did not work. Ask the host to save and reload the campaign."
+  STR_COOP_REPORT_STATUS_BATTLE_REPAIRED_HOST: "Your game is fine and you can keep playing. {0}'s copy of this battle was not the same as yours, so your copy was sent again and repaired it."
+  STR_COOP_REPORT_STATUS_BATTLE_NOT_REPAIRED_HOST: "{0}'s copy of this battle is not the same as yours and the automatic repair did not work, so the battle is halted."
+  STR_COOP_REPORT_STATUS_WORLD_REPAIRED_HOST: "Your game is fine and you can keep playing. {0}'s copy of the campaign was not the same as yours, so your copy was sent again and repaired it."
+  STR_COOP_REPORT_STATUS_WORLD_NOT_REPAIRED_HOST: "{0}'s copy of the campaign is not the same as yours and the automatic repair did not work. Save the campaign and load it again."
   STR_COOP_REPORT_STATUS_CRASH: "OpenXcom crashed the last time it ran."
   STR_COOP_REPORT_SEND_QUESTION: "Send a report to the developers?"
   STR_COOP_REPORT_SENDING: "Sending the report to the developers..."
@@ -200,6 +204,9 @@ en-US:
   STR_COOP_REPORT_NOTICE_CRASH: "Crash detected"
   STR_COOP_REPORT_NOTICE_FAILED: "Auto-report failed. Please report it manually."
   STR_COOP_REPORT_NOTICE_CLICK: "Click for details"
+  # coop: the options page of Multiplayer, the row under "Follow Teammate Actions with Camera"
+  STR_COOP_FOLLOW_ONLY_WHEN_IDLE: "Only while idle"
+  STR_COOP_FOLLOW_ONLY_WHEN_IDLE_DESC: "Follow only while you have nothing to do: END TURN is pressed, it is not your turn, or you have no soldiers left."
   STR_COOP_FEEDBACK_FAILED: "Could not send: {0}. Your report is kept, so you can try again later."
   STR_COOP_FEEDBACK_REASON_OFFLINE: "no connection to the report server"
   STR_COOP_FEEDBACK_REASON_REFUSED: "the report server refused it ({0})"
@@ -299,7 +306,7 @@ en-US:
   # that opens because the coop blob snapshot is taken AFTER
   # SavedBattleGame::startFirstTurn()) - an entry notice explaining an
   # absence (the client has not joined yet), not a refused press.
-  STR_COOP_WAITING_FOR_JOIN: "Waiting for the other player to join the battle"
+  STR_COOP_WAITING_FOR_JOIN: "Waiting for {0} to join the battle"
   # coop: shown on the pre-battle equip screen while you are ready and {0} still equips.
   STR_COOP_WAITING_FOR_EQUIP: "Waiting for {0} to finish equipping"
   # coop: the pre-battle equip screen's line over a partner's soldier, as older versions show it ({0} = that player).
@@ -318,7 +325,7 @@ en-US:
   STR_COOP_LEVEL_CHANGE_HOST_ONLY: "Only the host can move a unit between levels"
   STR_COOP_LOCAL_LOAD_BLOCKED: "Saved games cannot be loaded during a co-op session"
   # coop: the second player asked for a save (F5)
-  STR_COOP_CLIENT_CANNOT_SAVE: "Only the host can save the campaign. The host's save holds the progress of both players."
+  STR_COOP_CLIENT_CANNOT_SAVE: "Only the host can save the campaign. The host's save holds the progress of all players."
   # coop: battle-entry SPECTATOR
   # notice - this seat commands no unit in this battle, so the entry auto-select
   # had nothing to select. Older versions raised the same message from their own client
@@ -329,8 +336,6 @@ en-US:
   # STR_COOP_DENY_NOT_YOUR_UNIT above - same reason, same words as the wire deny.
   STR_COOP_SPECTATOR_MODE: "You command no soldiers - spectator mode"
   STR_COOP_CHAT_SYSTEM: "System"
-  # coop: the start of a Separate campaign with three or four players. {0} = the names of those who have no base yet.
-  STR_COOP_WAITING_FOR_BASE: "Waiting for {0} to place a base..."
   # coop: over the owners' names in the list of bases that a transfer can go to.
   STR_COOP_PLAYER: "Player"
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
@@ -338,6 +343,21 @@ en-US:
   STR_COOP_NAMES_NEXT: "{0}, {1}"
   # coop: a player whose name is not known yet ({0} = the number of the seat, the host is 1).
   STR_COOP_PLAYER_NUMBER: "Player {0}"
+  STR_COOP_WAITING_FOR: "Waiting for {0}"
+  STR_COOP_WAITING_FOR_BASES: "Waiting for {0}{NEWLINE}to place a base..."
+  STR_COOP_WAITING_FOR_BASES_ANY: "Waiting for all players{NEWLINE}to place their bases..."
+  # coop: the same start, when every player has a base ({0} = the host).
+  STR_COOP_WAITING_FOR_BEGIN: "Waiting for {0}{NEWLINE}to press BEGIN..."
+  STR_COOP_WAITING_FOR_LOAD: "Waiting for {0} to load..."
+  STR_COOP_WAITING_FOR_LOAD_ANY: "Waiting for players to load..."
+  STR_COOP_WAITING_FOR_RECONNECT: "Waiting for {0} to reconnect..."
+  STR_COOP_WAITING_FOR_RECONNECT_ANY: "Waiting for players to reconnect..."
+  STR_COOP_WAITING_FOR_LEFT:
+    one: "{0} has left the battle.{NEWLINE}Waiting for them to reconnect..."
+    other: "{0} have left the battle.{NEWLINE}Waiting for them to reconnect..."
+  STR_COOP_WAITING_FOR_LEFT_ANY: "A player has left the battle.{NEWLINE}Waiting for them to reconnect..."
+  STR_COOP_REPAIRING_WITH: "Repairing the battle with {0}..."
+  STR_COOP_REPAIRING: "Repairing the battle..."
   STR_COOP_SYNCED_OPTION_CHANGED: "{0} changed {1} to {2}"
   STR_COOP_SYNCED_OPTION: "[Synced] {0}"
   # coop: the presence line on a SHARED Sell / Transfer / Alien Containment screen.

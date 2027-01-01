@@ -755,8 +755,7 @@ void GeoscapeState::coopStartRearmedBaseDefense()
 	_game->getCoopMod()->setHost(true);
 	for (auto* s : *base->getSoldiers())
 	{
-		int owner = s->getOwnerPlayerId();
-		s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+		s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 		s->setCoopBase(-1);
 	}
 	for (auto* v : *base->getVehicles())
@@ -1215,8 +1214,9 @@ void GeoscapeState::init()
 			// own vanilla opening balance: (full starting funds - that player's
 			// month-zero non-personnel base charge) / player count. Every later base
 			// owned by that player shares the same player wallet.
-			const int64_t playerCount = static_cast<int64_t>(save->economyPlayers().size());
-			for (const std::string& playerName : save->economyPlayers())
+			const std::vector<std::string> players = save->economyPlayers();
+			const int64_t playerCount = static_cast<int64_t>(players.size());
+			for (const std::string& playerName : players)
 			{
 				Base* playerBase = nullptr;
 				for (Base* base : *save->getBases())
@@ -1249,7 +1249,7 @@ void GeoscapeState::init()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
 			SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
-			const std::vector<std::string>& players = _game->getSavedGame()->economyPlayers();
+			const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 			if (!players.empty())
 			{
 				const std::string first = separate.getPlayer(initialBase->getOwnerPlayerName())
@@ -4820,7 +4820,7 @@ void GeoscapeState::time1Day()
 				SharedEcon::textLiteral(Unicode::formatFunding(income)), SharedEcon::textLiteral(Unicode::formatFunding(maintenance)),
 				SharedEcon::textLiteral(Unicode::formatFunding(projection))});
 		};
-		const std::vector<std::string>& players = _game->getSavedGame()->economyPlayers();
+		const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 		if (_game->getCoopMod()->isSeparateEconomy() && !players.empty())
 		{
 			// Separate: each player's own wallet and maintenance, shown only to
@@ -6881,7 +6881,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 				// world's roster, and the HOST (the only machine whose sim reaches this
 				// handler - the replica's time sim is frozen) is the
 				// battle authority. Stamp the in-battle control split from soldier
-				// ownership (seat 0/unknown -> host control, any other seat -> client),
+				// ownership (each soldier obeys its owner's seat, an unowned one the host),
 				// then generate the battle host-side and ship "battlehost" via the
 				// existing startCoopMission() path. The roster already holds both
 				// players' soldiers, so none is merged in first. Mirrors the co-op
@@ -6891,8 +6891,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					_game->getCoopMod()->setHost(true);
 					for (auto* s : *base->getSoldiers())
 					{
-						int owner = s->getOwnerPlayerId();
-						s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+						s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 						s->setCoopBase(-1);
 					}
 					for (auto* v : *base->getVehicles())
@@ -6920,8 +6919,7 @@ void GeoscapeState::handleBaseDefense(Base *base, Ufo *ufo)
 					_game->getCoopMod()->setHost(true);
 					for (auto* s : *base->getSoldiers())
 					{
-						int owner = s->getOwnerPlayerId();
-						s->setCoop((owner == 0 || owner == 999) ? 0 : 1);
+						s->setCoop(coopSeatOfOwner(s->getOwnerPlayerId()));
 						s->setCoopBase(-1);
 					}
 					for (auto* v : *base->getVehicles())

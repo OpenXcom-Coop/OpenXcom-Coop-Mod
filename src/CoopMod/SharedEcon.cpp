@@ -184,6 +184,7 @@
 #include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
+#include "CoopNames.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 #include "CoopBattleSale.h"
@@ -270,6 +271,7 @@ bool g_resyncPending = false;          // replica: a world restream is in flight
 bool g_resyncGaveUp = false;           // replica: throttled out, popup already shown
 std::string g_worldReportId;           // replica: the open campaign desync's id (its report is written and pending)
 std::string g_resyncServeId;           // host: the newest resync request's desync id (under g_mx)
+int g_resyncServeSeat = -1;            // host: whose game asked for it (under g_mx)
 std::string g_lastServedReportId;      // host: the desync id the host last wrote its own report for
 int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last resync
 // Replica: wall-clock ms of the last sign that a world stream is coming - the
@@ -2470,9 +2472,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
-				// a soldier who had no owner comes from the partner
-				const std::string giver = connectionTCP::seatName(previousOwner);
-				game->pushState(new GiftNoticeState((giver.empty() ? game->getCoopMod()->getCurrentClientName() : giver)
+				game->pushState(new GiftNoticeState(CoopNames::ofSeats(game->getLanguage(), { previousOwner })
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
 			}
 			break;
@@ -6660,6 +6660,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			++g_resyncServeQ;
+			g_resyncServeSeat = CoopNet::sender();
 			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
 			if (!id.empty())
 				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
@@ -6753,10 +6754,12 @@ void update(Game* game)
 	{
 		bool have = false;
 		std::string reportId;
+		int seat = -1;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
 			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
 			reportId = g_resyncServeId;
+			seat = g_resyncServeSeat;
 		}
 		if (!have) break;
 		connectionTCP* coop = game->getCoopMod();
@@ -6774,7 +6777,7 @@ void update(Game* game)
 			Json::Value mine(Json::objectValue);
 			attachWorldChecksum(game, mine);
 			sums["host"] = mine;
-			reportWorldDesync(game, sums, "host", reportId, 1);
+			reportWorldDesync(game, sums, "host", reportId, 1, seat);
 		}
 		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
@@ -12866,7 +12869,8 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 
 } // namespace
 
-bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now)
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
+	int seat)
 {
 	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
 	if (path.empty())
@@ -12883,6 +12887,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	if (seat > 0)
+		r.player = CoopNames::ofSeats(game->getLanguage(), { seat });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE

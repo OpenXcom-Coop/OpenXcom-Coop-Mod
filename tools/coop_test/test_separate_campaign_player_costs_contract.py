@@ -30,7 +30,9 @@ def main():
     assert "int baseMaintenance = getBaseMaintenance();" in saved
     assert "_separateCampaign.getPlayerFunds(playerName)" in saved
     assert "const int64_t normalNet = countryFunding - playerMaintenance;" in saved
-    assert "normalNet / static_cast<int64_t>(players.size())" in saved
+    assert "const std::vector<std::string> owners = economyPlayers();" in saved
+    assert "for (const std::string& playerName : owners)" in saved
+    assert "normalNet / static_cast<int64_t>(owners.size())" in saved
     assert "const int64_t playerCosts = normalNet - balanceDelta;" in saved
     assert "_separatePlayerCosts[playerName] = playerCosts;" in saved
     assert "playerFunds->back() += balanceDelta;" in saved
@@ -44,7 +46,9 @@ def main():
     assert "_txtBonus->setY(57);" in report
     assert "_txtDesc->setY(57);" in report
     assert "_txtDesc->setY(65);" in report
-    assert "for (const std::string& playerName : save->economyPlayers())" in geo
+    assert "const std::vector<std::string> players = save->economyPlayers();" in geo
+    assert "const int64_t playerCount = static_cast<int64_t>(players.size());" in geo
+    assert "for (const std::string& playerName : players)" in geo
     assert "playerBase->getMonthlyMaintenace()" in geo
     assert "playerBase->getPersonnelMaintenance()" in geo
     assert "save->setSeparateFundsContext(playerName);" in geo
