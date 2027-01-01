@@ -36,7 +36,7 @@ def start(p, split, mission=MISSION, race=None):
     teams = {n: "Alien" for n in seats_of(split, "A")}
     xcom = seats_of(split, "X")
     crew = {n: list(range(CREW))[place::len(xcom)] for place, n in enumerate(xcom) if n}     # in turn, the host keeps the rest
-    before = (lambda: p.host.ok({"cmd": "newbattle_race", "race": race})) if race else None
+    before = (lambda p: p.host.ok({"cmd": "newbattle_race", "race": race})) if race else None
     p.start_battle(mission=mission, teams=teams, seats=crew, seed=1, before_ok=before)
 
 
@@ -219,7 +219,9 @@ def check_giving_up(p, split, asker):
             continue
         v = p.seat(n)
         v.wait_for("the vote", lambda: v.cmd({"cmd": "vote_state"}).get("active") or None, timeout=20)
-        want(not any(p.seat(e).cmd({"cmd": "vote_state"}).get("active") for e in enemies), "an enemy sees the vote")
+        for e in enemies:       # the host's machine counts every vote, so there it is the window that must not be
+            seen = p.seat(e).cmd({"cmd": "vote_state"})
+            want(not seen.get("menuOpen") and (e == 0 or not seen.get("active")), f"seat {e}, an enemy, sees the vote: {seen}")
         v.ok({"cmd": "vote_cast", "id": v.cmd({"cmd": "vote_state"})["id"], "yes": True})
     p.wait_all("the end", lambda g: (event_state(g).get("battleEnd") or {}).get("seq") or None, timeout=60)
     end = event_state(p.host)["battleEnd"]
@@ -268,7 +270,10 @@ def play(tag, split, asker, checks=tuple(CHECKS), more=None):
         step("equal", lambda: (p.assert_battles_equal(tag), p.assert_no_desync(tag)))
         if more:
             step("more", lambda: more(p))
-        if split[asker] == "A" and both_sides:
-            aliens_turn(p, split)
-        step("giving_up", lambda: check_giving_up(p, split, asker))
+
+        def give_up():
+            if split[asker] == "A" and both_sides:
+                aliens_turn(p, split)
+            check_giving_up(p, split, asker)
+        step("giving_up", give_up)
     return bad
