@@ -36,6 +36,8 @@ namespace CoopNames
 	std::string list(const Language *lang, const std::vector<std::string> &names);
 	/// Puts the names of these seats into one list. A seat whose name is not known reads "Player 3".
 	std::string ofSeats(const Language *lang, const std::vector<int> &seats);
+	/// The text @a id with the list of @a names at its {0}. The text @a idNoNames while there is no name to show.
+	std::string sentence(const Language *lang, const std::string &id, const std::string &idNoNames, const std::vector<std::string> &names);
 }
 
 }
