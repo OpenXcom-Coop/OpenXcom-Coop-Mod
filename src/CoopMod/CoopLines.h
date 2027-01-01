@@ -103,8 +103,8 @@ void refuse(unsigned line, std::string&& answer);
 bool admit(unsigned line, int seat);
 /// Ends the connection, because a message from it cannot be handled.
 void drop(unsigned line);
-/// Ends the connection of a player who is not there any more.
-void lose(unsigned line);
+/// Ends the connection of a player who is not there any more. False when it ends already.
+bool lose(unsigned line);
 /// The connection of a player, 0 when that player has none.
 unsigned ofSeat(int seat);
 /// How long nothing has come from that player, in milliseconds. 0 when that player has no connection.

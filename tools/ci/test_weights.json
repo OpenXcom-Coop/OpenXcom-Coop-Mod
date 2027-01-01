@@ -22,7 +22,7 @@
   "test_atom_spot": 12.7,
   "test_atom_turn": 12.1,
   "test_atom_walk": 21.9,
-  "test_back_at_once": 42.0,
+  "test_back_at_once": 57.0,
   "test_base_name_empty": 12.1,
   "test_base_partner_held": 21.1,
   "test_base_partner_pointer": 19.5,
