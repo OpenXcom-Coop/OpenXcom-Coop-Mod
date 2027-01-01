@@ -175,8 +175,8 @@ class Player:
             if d.get("backVisible") is True and str(d.get("backText")).strip().upper() == "OK":
                 self.gc.cmd({"cmd": "coop_dialog_back"})
         else:
-            # the briefing of a battle that begins in this moment has more to do than to close
-            r = self.gc.cmd({"cmd": "dismiss_popup", "keep": ["BriefingState"]})
+            # a briefing that was not there a moment ago begins a battle, and has more to do than to close
+            r = self.gc.cmd({"cmd": "dismiss_popup", "keep": [] if top == "BriefingState" else ["BriefingState"]})
             if not r.get("ok") and not r.get("wait"):
                 self.gc.cmd({"cmd": "close_screens"})
 
