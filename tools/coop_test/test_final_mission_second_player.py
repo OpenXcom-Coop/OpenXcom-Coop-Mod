@@ -125,18 +125,20 @@ def crew(gc, base_name, craft_id):
 
 
 def board(b, base_name, count, owners=None):
-    """`count` soldiers of the base board its transport by the second player's hand; `owners` first gives each of them
-    an owner (SHARED). Returns the transport."""
+    """`count` soldiers of the base board its transport, each by its owner's hand, and the others leave it; `owners` first
+    gives each of them an owner (SHARED). Returns the transport."""
+    def soldiers():
+        return {s["id"]: s["owner"] for x in b.host.ok({"cmd": "get_soldiers"})["bases"] if x["name"] == base_name
+                for s in x["soldiers"]}
+
     craft = transport(b, base_name)
-    roster = sorted(s["id"] for x in b.host.ok({"cmd": "get_soldiers"})["bases"] if x["name"] == base_name
-                    for s in x["soldiers"])
-    squad = roster[:count]
+    squad = sorted(soldiers())[:count]
     for sid, owner in zip(squad, owners or ()):
         for gc in (b.host, b.client):
             gc.ok({"cmd": "set_soldier_owner", "soldier_id": sid, "owner": owner})
-    for sid in roster:
-        b.client.ok({"cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"], "base": base_name,
-                     "soldier_id": sid, "on": sid in squad})
+    for sid, owner in sorted(soldiers().items()):   # the host refuses an order for another player's soldier
+        (b.client if owner == 1 else b.host).ok({"cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"],
+                                                 "base": base_name, "soldier_id": sid, "on": sid in squad})
     for gc in (b.host, b.client):
         gc.wait_for("the crew aboard on " + gc.name, lambda gc=gc: crew(gc, base_name, craft["id"]) == squad or None,
                     timeout=30, interval=0.2)
