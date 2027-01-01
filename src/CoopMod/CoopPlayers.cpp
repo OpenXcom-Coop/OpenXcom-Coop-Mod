@@ -25,6 +25,7 @@
 #include "../Engine/Logger.h"
 #include "../Savegame/SavedGame.h"
 #include <SDL.h>
+#include <algorithm>
 #include <array>
 #include <mutex>
 #include <random>
@@ -41,7 +42,8 @@ struct Table
 	int mySeat = -1;
 	std::uint32_t number = 0; // the session's
 	bool host = false;
-	bool started = false;     // host: a player who leaves keeps the place
+	bool started = false;     // host: a player who leaves keeps the place, and nobody new gets in
+	bool campaign = false;    // host: what has started is a campaign
 };
 
 std::mutex g_tableMutex; // the network threads read the table too
@@ -466,7 +468,7 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 		next.rows[i].name = savedNames[i];
 		next.rows[i].state = CoopPlayerState::Gone;
 	}
-	next.started = savedNames.size() > 1;
+	next.started = next.campaign = !savedNames.empty();
 	{
 		// a new table, not a change of the old one: nobody joined and nobody left
 		std::lock_guard<std::mutex> lock(g_tableMutex);
@@ -496,11 +498,42 @@ int placeFor(const std::string& name)
 	return findPlace(tableCopy(), name);
 }
 
-void setStarted(bool started)
+CoopRefusal refusalFor(const std::string& name)
+{
+	if (name.find_first_not_of(" \t") == std::string::npos)
+		return CoopRefusal::NoName;
+	const Table table = tableCopy();
+	for (const CoopPlayer& row : table.rows)
+		if (row.connected() && row.name == name)
+			return CoopRefusal::NameInUse;
+	if (findPlace(table, name) >= 0)
+		return CoopRefusal::None;
+	if (table.started && table.campaign)
+		return CoopRefusal::NotInCampaign;
+	const bool full = std::all_of(table.rows.begin(), table.rows.end(), [](const CoopPlayer& row) { return row.connected(); });
+	return full ? CoopRefusal::Full : CoopRefusal::Started;
+}
+
+std::string refusalText(CoopRefusal why)
+{
+	switch (why)
+	{
+	case CoopRefusal::NoName: return "Your player name is missing.";
+	case CoopRefusal::NameInUse: return "That player name is already in use.";
+	case CoopRefusal::NotInCampaign: return "You are not a player in this campaign.";
+	case CoopRefusal::Started: return "The battle has already started.";
+	case CoopRefusal::Full: return "The game is full.";
+	default: return std::string();
+	}
+}
+
+void setStarted(bool started, bool campaign)
 {
 	std::lock_guard<std::mutex> lock(g_tableMutex);
-	if (g_table.host)
-		g_table.started = started;
+	if (!g_table.host)
+		return;
+	g_table.started = started;
+	g_table.campaign = started && (campaign || g_table.campaign);
 }
 
 void setState(const std::vector<int>& seats, CoopPlayerState state)

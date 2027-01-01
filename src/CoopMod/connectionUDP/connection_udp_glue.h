@@ -21,6 +21,14 @@ bool isUdpPeerStarting();
 // sendTCPPacketStaticData(...), which sends over UDP as well.
 void sendUDPPacketStaticData(std::string data);
 
+// HOST: from now on this game takes players over UDP, until stopUdpPeer(). Nobody is here yet. The loss of the last player does not end it, nor
+// whatever brings the players. Does nothing and returns false once `cancelled` says that this game has left.
+bool openUdpHost(const std::function<bool()>& cancelled = nullptr);
+bool udpHostStays();
+
+// Starts the connection to one player, on any thread. On a host that has openUdpHost() behind it, or that has other players, this adds one more
+// and changes nothing for the others. The player's greeting comes over it, and the game decides then who gets a place. When that player is
+// gone, or was refused, the connection ends and lets go of the link.
 // With a link the players are connected already, and the addresses and ports are not used.
 // Does nothing and returns false once `cancelled` says that this player has left.
 bool startUdpPeer(const std::string& remoteHost,
@@ -36,7 +44,7 @@ bool startUdpPeer(const std::string& remoteHost,
 
 using DirectLanBoolCallback = std::function<void(bool ok)>;
 
-// Direct LAN host helper kept for compatibility with older drafts.
+// Direct LAN host helper: one UDP port that takes every player who knows the password, for tests.
 // The normal host path is hostListedViaRendezvousAsync(...), which creates one
 // shared Internet/LAN-discovery room.
 // password may be empty; it deterministically derives the UDP sessionId/sessionKey.

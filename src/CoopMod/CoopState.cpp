@@ -839,18 +839,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	// SERVER FULL
-	if (state == 444)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("The server is full.\nMaximum allowed is 2 players.");
-		_btnBack->setVisible(true);
-		_game->getCoopMod()->disconnectTCP();
-		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
-
-	}
-
 	if (state == 16)
 	{
 		const std::string reason = coopTakeConnectFailure();
@@ -1690,7 +1678,7 @@ void CoopState::previous(Action *)
 		_game->setState(new GoToMainMenuState(false));
 	}
 	// coop: the constructors of
-	// 440 / 444 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
+	// 440 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
 	// disconnectTCP() has already replaced the whole stack with GoToMainMenuState (issue #82), so that pop removed it and the dialog
 	// became the only state. Popping it here emptied the stack and Game::run crashed reading it. The only state leaves through
 	// GoToMainMenuState instead, as 21 does; every other dialog pops exactly as before.

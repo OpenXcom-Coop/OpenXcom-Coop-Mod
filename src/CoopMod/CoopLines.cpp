@@ -222,8 +222,11 @@ bool mustEnd(unsigned number)
 	const Line* line = find(number);
 	if (!line || line->end)
 		return true;
-	// One that was refused, such as a player who types the password, stays until its place is needed.
-	return !line->proven && (line->stage == Stage::Silent || (line->stage == Stage::Refused && countStrangers() >= MAX_STRANGERS / 2))
+	// One that was refused, such as a player who types the password, stays until its place is needed. Who has shown the password reads the
+	// answer and has nothing else to say.
+	if (line->proven)
+		return line->stage == Stage::Refused && ageMs(line->stageSince) > PATIENCE_MS;
+	return (line->stage == Stage::Silent || (line->stage == Stage::Refused && countStrangers() >= MAX_STRANGERS / 2))
 		&& ageMs(line->stageSince) > PATIENCE_MS;
 }
 
@@ -238,6 +241,13 @@ bool hasRoom()
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
 	return countStrangers() < MAX_STRANGERS;
+}
+
+bool hasPassword(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	const Line* line = find(number);
+	return line && line->proven;
 }
 
 bool waitsForAnswer(unsigned number)

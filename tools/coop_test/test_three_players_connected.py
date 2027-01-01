@@ -1,4 +1,6 @@
-"""test_three_players_connected.py: three games in one Shared campaign over TCP, and what one does never costs another.
+"""test_three_players_connected.py: three games in one Shared campaign, and what one does never costs another.
+
+One boot over TCP and one over UDP, every row in both ("tcp ..." and "udp ...").
 
   same_number   players 1 and 2 each give their first order, so both orders have number 1. The host works on both at
                 once. Each player gets its own answer and nobody the answer of another.
@@ -11,6 +13,7 @@
                 worlds are equal and nothing had to be repaired.
   left          the same with a player who presses DISCONNECT, this time player 2 leaves and player 1 stays.
 ONE run; prints PASS / FAIL per row; exit 0 only if all pass, else 2.
+Run:  python tools/coop_test/test_three_players_connected.py [tcp|udp]
 """
 
 import os
@@ -21,11 +24,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 from test_join_many_players import table  # noqa: E402
 from test_message_sender import chat, say  # noqa: E402
-from test_order_checks import check, poll, results  # noqa: E402
+from test_order_checks import check as check_row, poll, results  # noqa: E402
 from test_party_seats import buy, ordered  # noqa: E402
 
 GAMES = 3
 PISTOL, RIFLE = "STR_PISTOL", "STR_RIFLE"
+over = ""   # the connection type of this boot
+
+
+def check(name, ok, detail):
+    check_row(over + " " + name, ok, detail)
 
 
 def fails(gc):
@@ -120,15 +128,17 @@ def gone_and_back(p, row, n, go):
 
 
 def main():
-    with party.Party("three", players=GAMES, transport="tcp") as p:
-        p.start_campaign("shared")
-        p.slow_clock()
-        same_number(p)
-        own_name(p)
-        stopped(p)
-        gone_and_back(p, "dropped", 1, p.drop)
-        gone_and_back(p, "left", 2, p.leave)
-        p.finish()
+    global over
+    for over in sys.argv[1:] or ("tcp", "udp"):
+        with party.Party("three_" + over, players=GAMES, transport=over) as p:
+            p.start_campaign("shared")
+            p.slow_clock()
+            same_number(p)
+            own_name(p)
+            stopped(p)
+            gone_and_back(p, "dropped", 1, p.drop)
+            gone_and_back(p, "left", 2, p.leave)
+            p.finish()
     failed = [name for name, ok in results if not ok]
     print(f"test_three_players_connected: {len(results) - len(failed)}/{len(results)} rows passed {failed or ''}")
     return 2 if failed or not results else 0

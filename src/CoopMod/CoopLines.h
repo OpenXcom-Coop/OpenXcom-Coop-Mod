@@ -85,6 +85,8 @@ bool hasRoom();
 
 // ---- game thread
 
+/// Whether the other side has shown the password before its greeting.
+bool hasPassword(unsigned line);
 /// Whether the connection with this greeting is still there and has no answer.
 bool waitsForAnswer(unsigned line);
 /// Answers a greeting. The connection stays without a seat.

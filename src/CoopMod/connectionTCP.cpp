@@ -793,7 +793,7 @@ void CoopSession::markLobbyClosed()
 	// START or RESUME of a campaign: the host is in the game, every client waits for its world
 	if (role == CoopRole::Host && !lobbyClosed && lobbyMode != 0)
 	{
-		CoopPlayersKeeper::setStarted(true);
+		CoopPlayersKeeper::setStarted(true, true);
 		CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
 		CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 	}
@@ -38671,13 +38671,11 @@ void connectionTCP::updateCoopTask()
 
 				// coop: a message whose handler throws is
 				// a bad frame. It is dropped, never put back (it throws on every retry: a waiting window over a connected partner and
-				// ~400 crash logs a second). A host drops the partner: on TCP through its network thread (the canonical
-				// drop), on UDP by the canonical -2 (disconnectTCP() stops the UDP peer). A client keeps the -3 (440).
+				// ~400 crash logs a second). A host drops the partner through the thread that owns the connection (the canonical
+				// drop). A client keeps the -3 (440).
 				Log(LOG_WARNING) << "[coop] a message could not be handled - "
 					<< (getServerOwner() == true ? "the partner is dropped" : "the session ends");
-				if (getServerOwner() == true && OpenXcom::isConnectionUDPActive())
-					onConnect = -2;
-				else if (getServerOwner() == true)
+				if (getServerOwner() == true)
 					CoopLines::drop(received.line);
 				else
 					onConnect = -3;
@@ -43959,8 +43957,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 	{
 
 		// Nothing in this game changes before the greeting has passed every gate below. A TCP connection has nobody's word yet
-		// (CoopLines). A UDP one proved the password when it was made.
-		const bool overTcp = !OpenXcom::isConnectionUDPActive();
+		// (CoopLines).
 		if (!CoopLines::waitsForAnswer(line))
 			return;
 		const auto refuseJoin = [&](const Json::Value& refusal)
@@ -43971,58 +43968,15 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		std::string playername = obj.get("playername", "defaultState").asString();
 		std::string servername = obj.get("servername", "defaultState").asString();
 
-		// A joiner may never take a name already in use in this session -
-		// the host's own name, or any currently attached client's. (The
-		// host's name passes the roster check below and would collapse both
-		// players into one identity; a DROPPED client's name stays available
-		// on purpose - that is how a rejoin identifies itself.)
-		if (playername.find_first_not_of(" \t") == std::string::npos)
+		// The name decides who somebody is: a player who was lost comes back under it, and nobody takes a name that is in use.
+		const CoopRefusal why = CoopPlayersKeeper::refusalFor(playername);
+		if (why != CoopRefusal::None)
 		{
 			Json::Value refuse;
 			refuse["state"] = "lobby_join_refused";
-			refuse["reason"] = "Your player name is missing.";
+			refuse["reason"] = CoopPlayersKeeper::refusalText(why);
 			refuseJoin(refuse);
 			return;
-		}
-		const bool nameInUse = playername == _game->getCoopMod()->getHostName()
-			|| CoopPlayers::isConnected(CoopPlayers::seatOf(playername));
-		if (nameInUse)
-		{
-			Json::Value refuse;
-			refuse["state"] = "lobby_join_refused";
-			refuse["reason"] = "That player name is already in use.";
-			refuseJoin(refuse);
-			return;
-		}
-
-		// Campaign roster gate: once the player list is
-		// locked (non-empty), only registered names may connect - covers the
-		// resume lobby, mid-session rejoin, and strangers joining a running
-		// campaign. An empty list = pre-START lobby, anyone may join.
-		if (_game->getCoopMod()->getCoopCampaign() == true
-			&& _game->getSavedGame()
-			&& _game->getSavedGame()->isCoopSave())
-		{
-			const auto& registered = _game->getSavedGame()->getCoopPlayers();
-			if (!registered.empty())
-			{
-				bool known = false;
-				for (const auto& p : registered)
-				{
-					if (p == playername)
-					{
-						known = true;
-					}
-				}
-				if (!known)
-				{
-					Json::Value refuse;
-					refuse["state"] = "lobby_join_refused";
-					refuse["reason"] = "You are not a player in this campaign.";
-					refuseJoin(refuse);
-					return;
-				}
-			}
 		}
 
 		Json::Value root;
@@ -44043,7 +43997,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 
 		// password
-		if (connectionTCP::isPasswordRequired == true && overTcp)
+		if (connectionTCP::isPasswordRequired == true && !CoopLines::hasPassword(line))
 		{
 
 			std::string tcp_password = obj.get("tcp_password", "").asString();
@@ -44067,16 +44021,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 
 		const int seat = CoopPlayersKeeper::placeFor(playername);
-		if (seat < 0)
-		{
-			Json::Value refuse;
-			refuse["state"] = "lobby_join_refused";
-			refuse["reason"] = CoopPlayers::connected().size() < static_cast<size_t>(COOP_MAX_SEATS) ? "The battle has already started." : "The game is full.";
-			refuseJoin(refuse);
-			return;
-		}
-
-		if (!CoopLines::admit(line, seat))
+		if (seat < 0 || !CoopLines::admit(line, seat))
 			return;
 		forgetSentSnapshots();
 

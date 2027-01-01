@@ -41,6 +41,17 @@ enum class CoopPlayerState
 	Gone     // belongs to the game and is not connected
 };
 
+/// Why a player cannot come into a game.
+enum class CoopRefusal
+{
+	None,
+	NoName,        // empty, or only blanks
+	NameInUse,     // somebody with this name is here
+	NotInCampaign, // a campaign belongs to the players it was started with
+	Started,       // a battle without a campaign runs, and it was started without this player
+	Full
+};
+
 /// One place at the table.
 struct CoopPlayer
 {
@@ -171,8 +182,12 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 int admit(const std::string& name);
 /// The seat that admit() would give to @a name, -1 = there is none.
 int placeFor(const std::string& name);
-/// The game has started (or a battle without a campaign): from now on a player who leaves keeps the place.
-void setStarted(bool started);
+/// Why @a name cannot come in now. Any thread.
+CoopRefusal refusalFor(const std::string& name);
+/// What the player reads then.
+std::string refusalText(CoopRefusal why);
+/// The game has started, a campaign or a battle without one: from now on a player who leaves keeps the place, and nobody new gets in.
+void setStarted(bool started, bool campaign = false);
 /// The connected players of @a seats go to @a state. A state that is already there changes nothing.
 void setState(const std::vector<int>& seats, CoopPlayerState state);
 /// The host sends @a seat a fresh copy. The player loads until endRepair(); @a ok = the copy is right now.
