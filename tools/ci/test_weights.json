@@ -310,6 +310,7 @@
   "test_party_leave_battle": 120.0,
   "test_party_leave_globe": 240.0,
   "test_party_leave_start": 90.0,
+  "test_party_long_names": 30.0,
   "test_party_repair_leave": 90.0,
   "test_party_save_missing": 60.0,
   "test_party_slow_line": 110.0,

@@ -396,7 +396,7 @@ en-US:
   # coop: a PvP campaign's alien player, when its missiles destroy an X-COM base ({0} = the base's name).
   STR_COOP_ALIEN_MISSILES_DESTROYED_XCOM_BASE: "Alien missiles have destroyed the X-COM base {0}"
   # coop: a PvP battle's briefing for the player who plays the aliens.
-  STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when every X-COM soldier is down or X-COM leaves the battle."
+  STR_COOP_ALIEN_BRIEFING: "You command the aliens. Stop the X-COM squad.{NEWLINE}{NEWLINE}You win when no X-COM soldier is left."
   # coop: the same player, when X-COM has aborted the mission.
   STR_COOP_XCOM_HAS_LEFT: "X-COM has left the battle."
   # coop: X-COM's players of a PvP battle, when the alien side has given up.
@@ -434,6 +434,8 @@ en-US:
   # coop: {0} = the player. A window of the host, and a line in the chat of the other players.
   STR_COOP_PLAYER_HAS_JOINED: "{0} has joined the game"
   STR_COOP_PLAYER_HAS_LEFT: "{0} has left the server"
+  # coop: the same window of the host about more than one player.
+  STR_COOP_PLAYERS_HAVE_LEFT: "{0} have left the server"
   STR_COOP_LOBBY_BATTLE_NEEDS_READY: "The battle starts when everybody has pressed READY. Not ready: {0}"
   # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."

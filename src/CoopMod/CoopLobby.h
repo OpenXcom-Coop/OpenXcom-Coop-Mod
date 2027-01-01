@@ -64,8 +64,8 @@ std::string savedName();
 /// The name this machine hosts the loaded world under: a Custom Battle of more than two players belongs to the players in its
 /// save, and the first one is its host. Else the name this player typed.
 std::string hostName(Game *game);
-/// HOST: who has left the lobby while other players stay, as one text, for the window about it.
-std::string leftNames(Game *game);
+/// HOST: the text of the window about the players who have left the lobby while others stay.
+std::string leftText(Game *game);
 /// HOST: a Custom Battle that one player began alone is hosted to go on with others, and its soldiers are still all the
 /// host's.
 bool soloBattle(Game *game);

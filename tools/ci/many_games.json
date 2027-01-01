@@ -32,6 +32,7 @@
     "test_party_battle_turns",
     "test_party_full_craft",
     "test_party_lines",
+    "test_party_long_names",
     "test_party_repair_leave",
     "test_party_traffic",
     "test_party_votes",

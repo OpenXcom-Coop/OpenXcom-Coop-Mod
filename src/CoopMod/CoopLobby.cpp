@@ -268,7 +268,8 @@ void openLeftWindow(Game *game, const std::string &name)
 		const CoopState *window = dynamic_cast<CoopState*>(state);
 		if (window && window->getStateCode() == COOP_DLG_PLAYER_HAS_LEFT)
 		{
-			g_left.push_back(name);
+			if (std::find(g_left.begin(), g_left.end(), name) == g_left.end()) // once, also after coming back and leaving again
+				g_left.push_back(name);
 			return;
 		}
 	}
@@ -400,9 +401,10 @@ std::string notReadyNames(Game *game)
 	return CoopNames::ofSeats(game->getLanguage(), notReady());
 }
 
-std::string leftNames(Game *game)
+std::string leftText(Game *game)
 {
-	return CoopNames::list(game->getLanguage(), g_left);
+	const Language *lang = game->getLanguage();
+	return lang->getString(g_left.size() > 1 ? "STR_COOP_PLAYERS_HAVE_LEFT" : "STR_COOP_PLAYER_HAS_LEFT").arg(CoopNames::list(lang, g_left));
 }
 
 std::string hostName(Game *game)

@@ -36209,7 +36209,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, int 
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.name = new CoopPlayerText(160, 9, 0, 0);
 		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
