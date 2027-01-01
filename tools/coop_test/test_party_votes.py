@@ -7,18 +7,20 @@ Boot "campaign", in this order:
   land_all_no     players 1 and 2 say NO: player 3 is still asked and the craft waits. Player 3's NO sends it home.
   land_away       players 1 and 3 say NO, then the game of player 2 dies before it has answered: the craft waits. Player 2
                   comes back and has the question again, the others have not. Its NO sends the craft home.
+  final_no        player 3 wants the final mission. Player 1 says YES: nothing starts. Player 2 says NO: it does not start.
+  final_away      the same question and player 1's YES, then the game of player 2 dies: nothing starts. The others' windows
+                  say that the vote is over. Once player 2 is back, all three can be asked again.
   land_one_yes    players 1 and 2 say NO, player 3 says YES: the craft lands and all three are in the battle.
   abort_no        player 3 presses ABORT and all three have the window with the three names. Player 1 says YES: still open.
                   Player 2 says NO: the battle goes on.
   abort_dead      player 2 has no living soldier and presses ABORT: the other two are asked, player 2 has no window. YES and
                   NO: the battle goes on.
   abort_yes       player 1 presses ABORT, player 3 says YES: the battle ends for all three.
-  final_no        player 3 wants the final mission. Player 1 says YES: nothing starts. Player 2 says NO: it does not start.
-  final_away      the same question and player 1's YES, then the game of player 2 dies: nothing starts. The others' windows
-                  say that the vote is over. Once player 2 is back, all three can be asked again.
   final_yes       player 2 wants it, players 1 and 3 say YES: all three are in the battle.
-  abort_away      player 3 presses ABORT and player 1 says YES, then the game of player 2 dies: the battle does not end.
-                  Once player 2 is back, all three are asked again, and three YES end it.
+  abort_away      player 3 presses ABORT and player 1 says YES, then the game of player 2 dies: the battle does not end
+                  and the vote is over for the other two.
+  abort_again     only with the word "again" in the command line, it needs a player who can come back into a battle beside
+                  another one: all three are asked once more, and three YES end the battle.
 Boot "separate" (each player has a base with a craft):
   land_owner_no   player 3's craft arrives: only player 3 is asked, and the NO sends the craft home.
   land_owner_yes  player 3's YES lands it, and all three are in the battle.
@@ -27,7 +29,7 @@ Boot "battle" (custom battle):
                   Two YES: it does not end and the third player is the one who is waited for. The third YES ends it.
 
 A row whose start needs an earlier one is not run when that one failed. Exit 0 only if every row passes, else 2.
-Run:  python tools/coop_test/test_party_votes.py [campaign] [separate] [battle]
+Run:  python tools/coop_test/test_party_votes.py [campaign] [separate] [battle] [again]
 """
 
 import json
@@ -215,6 +217,7 @@ def land_away(p):
     p.seat(2).ok({"cmd": "decline_landing"})
     away(p, 1, lambda: not flies_home(p))
     p.rejoin(1, wait=False)
+    p._come_in([])      # player 2 does not end on the globe but in front of the question
     p.seat(1).wait_for("player 2 is asked again after the return", lambda: ASK in tops(p.seat(1)) or None, timeout=90)
     stays(p, lambda: all(ASK not in tops(p.seat(n)) for n in (0, 2)), "a player who has answered is asked again", 1.0)
     p.seat(1).ok({"cmd": "decline_landing"})
@@ -307,7 +310,7 @@ def abort_yes(p):
 # ----- the final mission -----
 
 
-def ask_final(p, n):
+def ask_final(p, n, seats=(0, 1, 2)):
     ref, gc = {"craft_id": transport(p)["id"], "craft_type": CRAFT}, p.seat(n)
     p.host.ok(dict(ref, cmd="craft_force", status="STR_READY"))
     p.wait_all("the craft is ready", lambda g: next(
@@ -315,13 +318,10 @@ def ask_final(p, n):
     gc.ok(dict(ref, cmd="open_select_destination"))
     gc.ok(dict(ref, cmd="open_cydonia"))
     gc.ok({"cmd": "confirm_cydonia"})
-    asked(p, "final_mission", (0, 1, 2), n)
+    asked(p, "final_mission", seats, n)
 
 
 def final_no(p):
-    # player 2's soldiers died in the first battle: the highest number left is player 2's now
-    left = p.host.ok({"cmd": "get_soldiers"})["bases"][0]["soldiers"]
-    p.each({"cmd": "set_soldier_owner", "soldier_id": max(s["id"] for s in left), "owner": 1})
     ask_final(p, 2)
     answer(p.host, "YES")
     stays(p, lambda: not in_battle(p.host) and vote(p.seat(1)), "two YES of three started the final mission")
@@ -333,23 +333,41 @@ def final_no(p):
     p.wait_globe()
 
 
-def cancelled(p, seats):
-    """The vote is over without a result for these players, and its window closes with CLOSE."""
+def cancelled(p, number, seats):
+    """The vote with this number is over without a result on these machines, and its window says so."""
     for n in seats:
-        gc = p.seat(n)
-        v = gc.ok({"cmd": "vote_state"})
+        v = p.seat(n).ok({"cmd": "vote_state"})
+        menu = p.seat(n).ok({"cmd": "vote_menu_state", "id": number})
         expect(p, not v["active"] and not v["passed"], "the vote of player %d goes on: %s" % (n + 1, v))
-        if "VoteMenu" in tops(gc):
-            answer(gc, "CLOSE")
-            gc.wait_for("the window has closed", lambda: "VoteMenu" not in tops(gc) or None, timeout=5)
+        expect(p, menu.get("menuStatus") == "CONNECTION LOST - VOTE CANCELLED", "the window of player %d says %s" % (n + 1, menu))
+
+
+def back(p, n):
+    """Player n comes back, and the others close the window of the vote that is over."""
+    p.rejoin(n, wait=False)
+
+    def there():
+        for gc in p.all:
+            if tops(gc)[-1] == "VoteMenu":
+                gc.cmd({"cmd": "click_widget", "match": "CLOSE"})
+        try:
+            p._come_in([p.seat(n)], timeout=0.5)
+            return True
+        except TimeoutError:
+            return None
+    try:
+        p.host.wait_for("everybody is back", there, timeout=60)
+    except TimeoutError as e:
+        raise TimeoutError("%s: %s" % (e, p.describe())) from e
 
 
 def final_away(p):
     ask_final(p, 2)
     answer(p.host, "YES")
+    number = vote(p.host)["id"]
     away(p, 1, lambda: not in_battle(p.host))
-    p.rejoin(1)
-    cancelled(p, (0, 2))
+    cancelled(p, number, (0, 2))
+    back(p, 1)
     for gc in p.all:
         gc.cmd({"cmd": "close_screens"})
     p.wait_globe()
@@ -362,6 +380,9 @@ def final_away(p):
 
 
 def final_yes(p):
+    # player 2's soldiers died in the first battle: the highest number left is player 2's now
+    left = p.host.ok({"cmd": "get_soldiers"})["bases"][0]["soldiers"]
+    p.each({"cmd": "set_soldier_owner", "soldier_id": max(s["id"] for s in left), "owner": 1})
     ask_final(p, 1)
     answer(p.host, "YES")
     answer(p.seat(2), "YES")
@@ -376,9 +397,13 @@ def abort_away(p):
     press_abort(p, 2)
     asked(p, "abandon_mission", (0, 1, 2), 2)
     answer(p.host, "YES")
+    number = vote(p.host)["id"]
     away(p, 1, lambda: fights_on(p) and in_battle(p.host))
-    p.rejoin(1)
-    cancelled(p, (0, 2))
+    cancelled(p, number, (0, 2))
+
+
+def abort_again(p):
+    back(p, 1)
     p.wait_battle_idle()
     press_abort(p, 2)
     asked(p, "abandon_mission", (0, 1, 2), 2)
@@ -436,10 +461,12 @@ def custom_battle():
 
 
 def campaign():
-    rows = (clock_slowest, clock_screen, land_all_no, land_away, land_one_yes, abort_no, abort_dead, abort_yes, final_no,
-            final_away, final_yes, abort_away)
-    needs = {"abort_no": "land_one_yes", "abort_dead": "abort_no", "abort_yes": "land_one_yes", "final_no": "abort_yes",
-             "final_away": "final_no", "final_yes": "final_no", "abort_away": "final_yes"}
+    rows = (clock_slowest, clock_screen, land_all_no, land_away, final_no, final_away, land_one_yes, abort_no, abort_dead,
+            abort_yes, final_yes, abort_away)
+    needs = {"abort_no": "land_one_yes", "abort_dead": "abort_no", "abort_yes": "land_one_yes", "final_yes": "abort_yes",
+             "abort_away": "final_yes", "abort_again": "abort_away"}
+    if "again" in sys.argv:
+        rows += (abort_again,)
     with party.Party("partyvotes", players=GAMES, transport="tcp") as p:
         p.start_campaign("shared")
         p.slow_clock()
