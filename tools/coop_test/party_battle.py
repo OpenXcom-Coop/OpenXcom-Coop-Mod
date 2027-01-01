@@ -135,6 +135,44 @@ def walk(p, seat, uid, lane):
     send_back(p, uid, home)
 
 
+def step(p, seat, wait_s=3):
+    """That player walks one of its soldiers to a tile next to it, on any map: the first one that has a free tile it can
+    reach. The copies are equal afterwards. Returns (unit, tile)."""
+    occupied = {(u["x"], u["y"], u["z"]) for u in units(p.host).values() if not u.get("isOut")}
+    tried = []
+    for uid in soldiers(p.host, seat):
+        here = pos(p.host, uid)
+        on_all(p, {"cmd": "battle_set_unit_state", "unit": uid, "tu": FULL_TU})
+        for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0), (1, -1), (1, 1), (-1, 1), (-1, -1)):
+            dest = (here[0] + dx, here[1] + dy, here[2])
+            if dest not in occupied and here[2] and not session.tile_walkable(p.host, dest, occupied):
+                dest = (dest[0], dest[1], here[2] - 1)          # down the ramp of a craft
+            if dest in occupied or not session.tile_walkable(p.host, dest, occupied):
+                continue
+            tried.append((uid, dest))
+            try:
+                order_walk(p, seat, uid, dest)
+                p.host.wait_for("the step", lambda: arrived(p, uid, dest) or None, timeout=wait_s)
+            except (AssertionError, TimeoutError):      # a wall between the two tiles: no walk is sent, or none starts
+                p.wait_battle_idle()
+                continue
+            p.assert_battles_equal(f"after the step of seat {seat}")
+            return uid, dest
+    return None
+
+
+def everybody_steps(p, rounds=12):
+    """Every player walks a soldier. In a full craft somebody else has to make room first."""
+    left = set(seats_of(p))
+    for _ in range(rounds):
+        for seat in seats_of(p):
+            if step(p, seat):
+                left.discard(seat)
+        if not left:
+            return
+    raise AssertionError(f"no soldier of seat {sorted(left)} could step anywhere")
+
+
 def end_turn_text(gc):
     return battle_state(gc).get("coopEndTurnText")
 

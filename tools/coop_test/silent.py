@@ -1,13 +1,14 @@
-"""Silent players: two more games in every session that a test starts, which join and do nothing.
+"""Silent players: one or two more games in every session that a test starts, which join and do nothing.
 
     OXC_SILENT_PLAYERS=1    players 3 and 4 are silent, the test's client is player 2 as always
     OXC_SILENT_PLAYERS=2    players 2 and 3 are silent, the test's client is player 4: harness.CLIENT_SEAT is 3
-    python run_parallel.py --silent 1 [tests]           # all files, one after the other
+    OXC_SILENT_COUNT=1      one silent player instead of two: player 3 in way 1, player 2 in way 2 (the client is player 3)
+    python run_parallel.py --silent 1 [--silent-players 1] [tests]      # all files, one after the other
     python silent.py 1 test_buy_sell.py                 # one file
 
-The test itself does not change. In way 2 the harness renames the seats in every command and answer, 1 and 3 change
-places, so the test still reads and names its client as seat 1. In saves, logs and reports the client is seat 3, there a
-test uses harness.CLIENT_SEAT. The harness lets the silent players in when the test's client joins, closes the join
+The test itself does not change. In way 2 the harness renames the seats in every command and answer, 1 and the
+last one change places, so the test still reads and names its client as seat 1. In saves, logs and reports the client has
+the last seat, there a test uses harness.CLIENT_SEAT. The harness lets the silent players in when the test's client joins, closes the join
 windows that the test does not know, and at the end of the test compares their worlds, or their battles, with the host's.
 A silent player closes every window that would hold up the others, places its first base in a Separate campaign, presses
 READY and END TURN when the others wait for it, and votes YES. It gives no order.
@@ -23,8 +24,10 @@ import time
 import traceback
 
 WAY = int(os.environ.get("OXC_SILENT_PLAYERS") or 0)
-NAMES = ("Silent1", "Silent2")
-BASES = ("SilentBase1", "SilentBase2")
+COUNT = int(os.environ.get("OXC_SILENT_COUNT") or 2)
+CLIENT_SEAT = 1 + COUNT if WAY == 2 else 1
+NAMES = ("Silent1", "Silent2")[:COUNT]
+BASES = ("SilentBase1", "SilentBase2")[:COUNT]
 PLACES = ((4.45, -0.70), (1.70, -0.60), (5.20, 0.45), (2.40, 0.55))     # apart from the bases of the tests
 FASTEST = 5                 # the slowest speed counts, so the silent players leave the choice to the others
 START_COMMANDS = ("lobby_action", "lobby_ready", "lobby_start_campaign", "lobby_resume_campaign")
@@ -38,19 +41,19 @@ SEAT_FIELDS = frozenset((
     "starterSeat", "unpublishedPlayer"))
 SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
-SWAP = {1: 3, 3: 1}
+SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
 
 
 def renamed(value, field=None):
-    """The same command or answer with seats 1 and 3 in each other's place."""
+    """The same command or answer with seat 1 and the client's seat in each other's place."""
     if isinstance(value, dict):
         # the owner of an item in a battle is a unit, not a player
         unit_owner = "slot" in value and "owner" in value
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
         if field in LISTS_BY_SEAT and len(value) == 4:
-            return [value[0], value[3], value[2], value[1]]
+            return [value[SWAP.get(seat, seat)] for seat in range(4)]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
         return SWAP.get(value, value)
@@ -258,7 +261,7 @@ class SilentPlayers:
 
     def _spawn(self):
         from harness import GameClient, make_user_dir
-        for i in range(2):
+        for i in range(COUNT):
             gc = GameClient("silent%d" % (i + 1), 0, make_user_dir("silent_%d" % (i + 1)))
             gc.silent = True
             gc.spawn()
