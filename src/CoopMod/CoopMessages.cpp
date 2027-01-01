@@ -57,6 +57,7 @@ const Kind KINDS[] = {
 	{ "battle_speed_seats",                   From::Host,     Pass::No },
 	{ "bt_ack",                               From::Host,     Pass::No },
 	{ "bt_action_end",                        From::Host,     Pass::No },
+	{ "bt_cancelled",                         From::Host,     Pass::No },
 	{ "bt_debrief_result",                    From::Host,     Pass::No },
 	{ "bt_deny",                              From::Host,     Pass::No },
 	{ "bt_desync",                            From::Client,   Pass::No },

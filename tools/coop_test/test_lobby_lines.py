@@ -2,8 +2,8 @@
 
 Two games, TCP, buttons and rows pressed with the mouse. One line per row, all rows in one boot.
 
-  line_custom_battle   New Battle > CO-OP: the lobby's line says that the second player is missing, and once it is there it
-                       says so on both machines and who acts next. The team hint shows, and a click switches the team
+  line_custom_battle   New Battle > CO-OP: the lobby's line says that the second player is missing, and once both are ready
+                       it says so on both machines and who acts next. The team hint shows, and a click switches the team
   line_new_campaign    the same in the lobby of a new Separate campaign
   cancel_new_campaign  DISCONNECT and CANCEL before the campaign has started: the main menu at once, no question
   cancel_running       Options, CO-OP, DISCONNECT, CANCEL in a running campaign: a question first. CANCEL there goes back
@@ -109,8 +109,8 @@ class Pair:
 
     def both_there(self, host_part, client_part):
         """Both lines once the second player is in, the hint, and one switch of a team by a click."""
-        found = self.want_line(self.host, "All players connected", host_part)
-        found += self.want_line(self.client, "All players connected", client_part)
+        found = self.want_line(self.host, "Everybody is ready. ", host_part)
+        found += self.want_line(self.client, "Everybody is ready. ", client_part)
         if not self.hint(self.host):
             found.append("no team hint in a lobby whose teams can be switched")
         if self.hint(self.client):
@@ -211,8 +211,8 @@ class Pair:
         port = self.host_window("0")
         found += self.want_line(self.host, "Waiting for ClientPlayer on port " + port)
         self.join(port)
-        found += self.want_line(self.host, "All players connected", "RESUME CAMPAIGN")
-        found += self.want_line(self.client, "All players connected", "HostPlayer")
+        found += self.want_line(self.host, "Everybody is ready. ", "RESUME CAMPAIGN")
+        found += self.want_line(self.client, "Everybody is ready. ", "HostPlayer")
         before = self.teams()
         self.click_row(1)
         time.sleep(1.5)  # one update of the list

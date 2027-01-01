@@ -3,8 +3,8 @@
 Two games. The room service is room_service_stub.py on 127.0.0.1. It refuses a new room because there are too many or
 does not answer, or another program holds the host's UDP port.
 
-  campaign_lobby      the player leaves the lobby of a new campaign: the host comes back to the HOST window with the
-                      reason, keeps the campaign, and can host it again
+  campaign_lobby      the service has lost the room of a new campaign's lobby, and the player in it leaves: the host comes
+                      back to the HOST window with the reason, keeps the campaign, and can host it again
   battle_lobby        the same in the lobby of a New Battle, under the message that the player has left: the host comes
                       back to the server list with the reason
   campaign_refused    the player leaves the running campaign: the host's waiting window says that nobody can join and why,
@@ -21,9 +21,9 @@ does not answer, or another program holds the host's UDP port.
                       GAME, and the player leaves: the host's waiting window comes over the lobby and says that nobody can
                       join and why, and the room is open once the service takes rooms again
   loaded_lobby        the host loads that campaign. While another program has the port in the HOST window, the message
-                      there says to choose another one. Then the player leaves the lobby: as in campaign_lobby
-  closed_reopening    the player leaves that lobby again, and the host closes the game in the moment in which its room is
-                      opened again: the game ends normally
+                      there says to choose another one. Then the room is lost: as in campaign_lobby
+  closed_reopening    the service has lost the room again, and the host closes the game in the moment in which the next one
+                      is opened: the game ends normally
 
 In a running game the reason never names what only the HOST window has: the port and the visibility.
 
@@ -145,6 +145,7 @@ class Rows:
         self.connect(self.host, self.client)
         self.both_in_lobby()
         self.take_rooms(False)
+        self.stub.forget_rooms()  # as long as the player is there, the lobby stays
         self.client_leaves()
         fails = self.told_and_back(["GeoscapeState", "HostMenu"])
         self.take_rooms(True)
@@ -190,6 +191,7 @@ class Rows:
         self.connect(self.host, self.client)
         self.both_in_lobby()
         self.take_rooms(False)
+        self.stub.forget_rooms()
         self.client_leaves()
         fails = self.told_and_back(["MainMenuState", "NewBattleState", "ServerList"])
         self.take_rooms(True)
@@ -359,6 +361,7 @@ class Rows:
         self.join()
         self.both_in_lobby()
         self.host.ok({"cmd": "hold_opened_room", "ms": OPENED_HOLD_MS})
+        self.stub.forget_rooms()
         self.client_leaves()
         self.host.wait_for("the next room", lambda: log_has(self.host, "the opened room is held") or None, timeout=REOPEN_S)
         fails = jc.shutdown(self.host, ())

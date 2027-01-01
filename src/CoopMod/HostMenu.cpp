@@ -92,8 +92,7 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	_btnStartHotseat = new TextButton(224, 18, x + 18, 112);
 	_btnReactionFire = new TextButton(224, 18, x + 18, 132);
 	_cbxVisibility = new ComboBox(this, 224, 18, x + 18, 50);
-	_cbxRegions = new ComboBox(this, 112, 18, x + 18, 112); 
-	_cbxMaxPlayers = new ComboBox(this, 112, 18, x + 130, 112); 
+	_cbxRegions = new ComboBox(this, 224, 18, x + 18, 112);
 	_password = new TextEdit(this, 116, 18, x + 126, 132);
 	_btnCancel = new TextButton(112, 18, x + 130, 172);
 	_txtTitle = new Text(250, 17, x + 5, 32);
@@ -123,7 +122,6 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	add(_btnCancel, "button", "pauseMenu");
 	add(_cbxVisibility, "button", "pauseMenu");
 	add(_cbxRegions, "button", "pauseMenu");
-	add(_cbxMaxPlayers, "button", "pauseMenu");
 	add(_txtTitle, "text", "pauseMenu");
 
 	centerAllSurfaces();
@@ -266,10 +264,6 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 	_cbxRegions->setOptions(_regionTypes, false);
 	_cbxRegions->onChange((ActionHandler)&HostMenu::cbxRegionChange);
 
-	_maxplayersTypes.push_back("MAX PLAYERS: 2");
-	_cbxMaxPlayers->setOptions(_maxplayersTypes, false);
-	_cbxMaxPlayers->onChange((ActionHandler)&HostMenu::cbxMaxPlayersChange);
-
 	_password->setColor(color);
 	_password->setBig();
 	_password->setBorderColor(color);
@@ -304,7 +298,6 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 		_cbxVisibility->setVisible(false);
 		_password->setVisible(false);
 		_lblPassword->setVisible(false);
-		_cbxMaxPlayers->setVisible(false);
 		_cbxRegions->setVisible(false);
 
 	}
@@ -318,7 +311,6 @@ HostMenu::HostMenu() : _craft(0), _selectType(NewBattleSelectType::MISSION), _is
 		_cbxVisibility->setVisible(true);
 		_password->setVisible(true);
 		_lblPassword->setVisible(true);
-		_cbxMaxPlayers->setVisible(true);
 		_cbxRegions->setVisible(true);
 
 	}
@@ -416,7 +408,6 @@ void HostMenu::init()
 		_cbxVisibility->setVisible(false);
 		_password->setVisible(false);
 		_lblPassword->setVisible(false);
-		_cbxMaxPlayers->setVisible(false);
 		_cbxRegions->setVisible(false);
 
 	}
@@ -430,72 +421,11 @@ void HostMenu::init()
 		_cbxVisibility->setVisible(true);
 		_password->setVisible(true);
 		_lblPassword->setVisible(true);
-		_cbxMaxPlayers->setVisible(true);
 		_cbxRegions->setVisible(true);
 
 	}
 	updateTurnModeButton(); // coop
 	updateHotseatControls(); // coop
-}
-
-void HostMenu::convertUnits()
-{
-	// coop: a single-player Custom Battle hosted from the
-	// pause menu becomes a classic co-op battle before the lobby opens. Soldiers
-	// split in unit-list order (v2.0.6's order): the second player (seat 1) takes the first floor(N/2), the host (seat 0) the rest -
-	// the extra one of an odd squad, a 1-soldier squad included. Every other original-PLAYER unit (a tank) is the host's; every
-	// other unit has no seat. Each soldier's owner follows its seat (as NewBattleState seats a fresh co-op battle). The battle
-	// plays in the host window's TURNS mode and the traditional baton opens at the first live seat; offerResumedBattle()
-	// rebuilds the seat->faction store from these tags.
-	SavedBattleGame* battle = _game->getSavedGame()->getSavedBattle();
-	if (!battle)
-	{
-		return;
-	}
-	int soldiers = 0;
-	for (auto* unit : *battle->getUnits())
-	{
-		if (unit && unit->getOriginalFaction() == FACTION_PLAYER && unit->getGeoscapeSoldier())
-			++soldiers;
-	}
-	int toClient = soldiers / 2;
-	int seat0 = 0, seat1 = 0, others = 0, unseated = 0;
-	for (auto* unit : *battle->getUnits())
-	{
-		if (!unit)
-			continue;
-		if (unit->getOriginalFaction() != FACTION_PLAYER)
-		{
-			unit->setCoopSeat(COOP_SEAT_NONE);
-			++unseated;
-			continue;
-		}
-		Soldier* soldier = unit->getGeoscapeSoldier();
-		CoopSeat seat = COOP_SEAT_0;
-		if (soldier && toClient > 0)
-		{
-			seat = COOP_SEAT_1;
-			--toClient;
-		}
-		unit->setCoopSeat(seat);
-		if (soldier)
-			soldier->setCoop((int)seat);
-		if (seat == COOP_SEAT_1)
-			++seat1;
-		else if (soldier)
-			++seat0;
-		else
-			++others;
-	}
-	connectionTCP::_coopGamemode = 1;
-	coopBattleAuthority().turnMode = coopSessionTurnModeFromOptions();
-	coopBattleAuthority().activeSeat = -1;
-	battle->coopResume.coop = true;
-	battle->coopResume.traditional = coopBattleAuthority().turnMode == CoopTurnMode::Traditional;
-	battle->coopResume.activeSeat = -1;
-	Log(LOG_INFO) << "[coop] the single-player Custom Battle is now co-op: " << soldiers << " soldier(s), seat 1: "
-		<< seat1 << ", seat 0: " << seat0 << " + " << others << " other unit(s), " << unseated << " unit(s) unseated, turn mode "
-		<< coopTurnModeName(coopBattleAuthority().turnMode.load());
 }
 
 void HostMenu::btnChatClick(Action* action)
@@ -523,7 +453,6 @@ void HostMenu::cbxVisibilityChange(Action* action)
 	_lblServerName->setVisible(true);
 	_password->setVisible(true);
 	_lblPassword->setVisible(true);
-	_cbxMaxPlayers->setVisible(true);
 	_cbxRegions->setVisible(true);
 
 	// UDP (private)
@@ -546,10 +475,6 @@ void HostMenu::cbxVisibilityChange(Action* action)
 
 	updateTurnModeButton(); // coop
 	updateHotseatControls(); // coop
-}
-
-void HostMenu::cbxMaxPlayersChange(Action* action)
-{
 }
 
 void HostMenu::cbxRegionChange(Action*)
@@ -690,43 +615,11 @@ void HostMenu::hostTCPGame(Action* action)
 
 	_game->getCoopMod()->setPlayerTurn(3);
 
-	bool convert = true;
-
-	if (_game->getSavedGame()->getSavedBattle())
+	// coop: a single-player Custom Battle hosted from its pause menu is played as a co-op battle. Its soldiers change hands
+	// at CONTINUE BATTLE, when it is known who plays (CoopLobby::dealSoloBattle()).
+	if (CoopLobby::soloBattle(_game))
 	{
-
-		// check if already converted units...
-		for (auto unit : *_game->getSavedGame()->getSavedBattle()->getUnits())
-		{
-
-			if ((int)unit->getCoopSeat() == 1)
-			{
-
-				convert = false;
-				break;
-			}
-		}
-
-	}
-	else
-	{
-
-		convert = false;
-
-	}
-
-	// coop: only a single-player Custom Battle hosted from the pause menu (main #181's
-	// CONTINUE BATTLE route, customBattleResumePending) converts, and only when no unit carries seat 1 yet (the scan above); a
-	// campaign never does, and every other host keeps its battle as it is.
-	if (_game->getCoopMod()->getCoopCampaign() == true
-		|| !connectionTCP::session.customBattleResumePending)
-	{
-		convert = false;
-	}
-
-	if (convert == true)
-	{
-		convertUnits();
+		connectionTCP::_coopGamemode = 1;
 	}
 
 	// HOST GAME
@@ -906,7 +799,6 @@ void HostMenu::updateHotseatControls()
 		_lblServerName->setVisible(false);
 		_password->setVisible(false);
 		_lblPassword->setVisible(false);
-		_cbxMaxPlayers->setVisible(false);
 		_cbxRegions->setVisible(false);
 	}
 	// hotseat is armed and disarmed between battles only: over a battle the window just says whether it is on

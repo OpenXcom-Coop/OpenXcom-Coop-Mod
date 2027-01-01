@@ -8347,12 +8347,13 @@ void baseEquipOk(Game* game, Base* base)
 
 namespace
 {
-/// The machines whose template saves go to the host world's own slots: every Shared player, and the X-COM player of
-/// a PvP campaign on one world, whose templates are the world's slots.
+/// The machines whose template saves go to the host world's own slots: every Shared player, and the one X-COM player of
+/// a PvP campaign on one world, whose templates are the world's slots. Several X-COM players keep theirs in their profiles.
 bool sendsWorldTemplates(Game* game)
 {
 	return game->getCoopMod()->isSharedCampaign()
-		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica());
+		|| (CoopSide::pvpOneWorld(game->getSavedGame()) && game->getCoopMod()->isCampaignReplica()
+			&& !game->getCoopMod()->isSeparateEconomy());
 }
 }
 
