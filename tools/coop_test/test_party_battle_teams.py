@@ -9,7 +9,8 @@ Players who play at the same time:
   waits    while a unit walks, the allies of its player read whom they wait for, and the other side does not
   count    END TURN 1/2, 2/2 counts the side whose turn it is. The other side reads whose movement it is
 One player after the other (traditional turns):
-  turns    the players of X-COM one after the other, then those of the aliens. Only the active one can walk
+  turns    the players of X-COM one after the other, then those of the aliens. Only the active one can walk. Its allies read
+           whose turn it is, the other side does not
 Copies are equal after every part.
 
 Run:  python tools/coop_test/test_party_battle_teams.py [XXAA] [XXXA] [AXXA]     (default: all three)
@@ -36,6 +37,7 @@ KEEP = {"coopCancelOnEnemySpotted": False, "coopCancelOnVisibilityGain": False, 
 FACTION = {"X": PB.PLAYER, "A": PB.ALIEN}
 MOVEMENT = {PB.PLAYER: "X-COM movement", PB.ALIEN: "Alien movement"}
 WAITS = "Please wait for %s's action to finish"
+ON_TURN = "It is %s's turn"
 LONG = (PB.LANES[0][0], (21, 24, 0))
 STEPS = (((12, 26, 0), (13, 26, 0)), ((15, 26, 0), (16, 26, 0)), ((18, 26, 0), (19, 26, 0)))
 
@@ -230,6 +232,7 @@ def traditional(split):
             for letter, then in (("X", (1, turn)), ("A", (0, turn + 1))):
                 for seat in TB.seats_of(split, letter):
                     turns.wait_holder(p, c, seat)
+                    who_reads_whose_turn(p, c, split, seat)
                     if turn == 1:
                         c.step(f"seat {seat} walks alone", walks_alone, p, c, split, seat)
                     PB.press_end_turn(p.seat(seat))
@@ -237,6 +240,19 @@ def traditional(split):
                 p.assert_battles_equal(f"side and turn {then}")
         c.step("end", p.finish)
     return c.done()
+
+
+def who_reads_whose_turn(p, c, split, active):
+    """The line stands above the map once the windows of the new turn are closed."""
+    text = ON_TURN % p.names[active]
+    allies = [s for s in TB.seats_of(split, split[active]) if s != active]
+    read, begin = set(), time.time()
+    while time.time() < begin + 1 or (time.time() < begin + 5 and not set(allies) <= read):
+        for s in PB.seats_of(p):
+            TB.close_turn_window(p.seat(s))
+            if text in (battle_state(p.seat(s)).get("coopWaitText") or ""):
+                read.add(s)
+    c.want(f"who reads \"{text}\"", sorted(read), allies)
 
 
 def walks_alone(p, c, split, active):

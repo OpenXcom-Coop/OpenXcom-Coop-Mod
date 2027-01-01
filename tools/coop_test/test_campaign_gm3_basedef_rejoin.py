@@ -54,6 +54,8 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_pvp_base_defense_screen as BDS  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 # ----- pins -----
 KEY = "48037"
 TAG = "campaign_gm3_basedef_rejoin"

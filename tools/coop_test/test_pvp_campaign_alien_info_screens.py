@@ -46,6 +46,8 @@ import geo
 import pvp_fixture
 import session
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 LAYOUTS = {"host_xcom": {"key": "53351", "alien_player": "client", "gamemode": 2, "dirs": "pvp_alien_info"},
            "host_aliens": {"key": "53346", "alien_player": "host", "gamemode": 3, "dirs": "pvp_alien_info_aliens"}}
 SEED = 241

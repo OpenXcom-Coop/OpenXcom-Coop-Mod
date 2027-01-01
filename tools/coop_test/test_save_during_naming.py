@@ -48,6 +48,8 @@ import test_pvp_host_aliens_resume as HR  # noqa: E402
 import test_pvp_host_aliens_start as HA  # noqa: E402
 from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT  # noqa: E402
 
+SILENT_SKIP = "waits for the base of its one client"
+
 KEY, RELOAD_KEY = "49235", "49236"          # the lobby keys: the start, the resume
 CLIENT = "ClientPlayer"
 FALLBACK = (0.706, -0.507)                  # pvp_fixture's fallback land point

@@ -114,7 +114,8 @@ def gift(p, owner, guest):
     return sid
 
 
-def won(p, owner, guest, given):
+def win(p):
+    """The last alien falls, everybody closes the page after the battle and is on the globe."""
     p.host.ok({"cmd": "set_option", "name": "battleAutoEnd", "value": True})
     aliens = [u["id"] for u in session.battle_state(p.host)["units"] if u.get("faction") == 1 and not u.get("isOut")]
     p.host.ok({"cmd": "battle_action", "action": "kill_units_real", "units": aliens})
@@ -130,6 +131,10 @@ def won(p, owner, guest, given):
         ending.press_ok(gc)
     sep.close_windows(p)
     p.slow_clock()
+
+
+def won(p, owner, guest, given):
+    win(p)
     at = {n: {s["id"]: s["owner"] for s in sep.soldiers(p.seat(n), p.bases[owner])}.get(given) for n in range(p.players)}
     check("won: the base stands, and the soldier is still the other player's", set(at.values()) == {guest}, at)
     p.assert_worlds_equal("after the defence")

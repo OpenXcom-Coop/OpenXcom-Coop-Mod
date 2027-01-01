@@ -32,6 +32,8 @@ from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 import session  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 
+SILENT_SKIP = "compares how two players share the soldiers of a craft"
+
 LOBBY_KEY, SEED = "49209", 1        # measured: N 14 (ids 1-14), T 0, one alien, every seat -1 before the host
 CLIENT_S, STEP_S = 120, 30      # bounds (s); the client was measured in battle 1.16 s after CONTINUE BATTLE
 N_CONV = "[coop] the single-player Custom Battle is now co-op"

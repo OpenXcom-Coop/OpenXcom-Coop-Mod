@@ -74,6 +74,8 @@ import geo  # noqa: E402
 import pvp_fixture  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 KEY = "53291"
 HOST_NAME, CLIENT_NAME = "HostPlayer", "ClientPlayer"
 BASE = "XcomBase"  # the X-COM player's first base (pvp_fixture)

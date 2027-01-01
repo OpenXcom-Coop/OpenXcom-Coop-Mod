@@ -268,7 +268,8 @@ void openLeftWindow(Game *game, const std::string &name)
 		const CoopState *window = dynamic_cast<CoopState*>(state);
 		if (window && window->getStateCode() == COOP_DLG_PLAYER_HAS_LEFT)
 		{
-			g_left.push_back(name);
+			if (std::find(g_left.begin(), g_left.end(), name) == g_left.end()) // once, also after coming back and leaving again
+				g_left.push_back(name);
 			return;
 		}
 	}
@@ -358,6 +359,10 @@ std::string worthText(int seat)
 	if (seat < 0 || seat >= COOP_MAX_SEATS || !g_worth[seat].known)
 		return "";
 	const Worth &worth = g_worth[seat];
+	const SavedGame *save = connectionTCP::getStaticSave();
+	const bool campaign = connectionTCP::session.lobbyMode != 0 || (save && save->isCoopSave());
+	if (campaign && CoopSide::thisMachinePlaysAliens(nullptr)) // what X-COM owns is not for the alien players
+		return "Funds: " + std::to_string(CoopSide::FUNDS_SHOWN_TO_ALIENS);
 	return "Funds: " + std::to_string(worth.funds) + " Bases: " + std::to_string(worth.bases)
 		+ " Crafts: " + std::to_string(worth.crafts);
 }
@@ -396,9 +401,33 @@ std::string notReadyNames(Game *game)
 	return CoopNames::ofSeats(game->getLanguage(), notReady());
 }
 
-std::string leftNames(Game *game)
+std::string leftText(Game *game)
 {
-	return CoopNames::list(game->getLanguage(), g_left);
+	const Language *lang = game->getLanguage();
+	return lang->getString(g_left.size() > 1 ? "STR_COOP_PLAYERS_HAVE_LEFT" : "STR_COOP_PLAYER_HAS_LEFT").arg(CoopNames::list(lang, g_left));
+}
+
+std::string hostName(Game *game)
+{
+	SavedGame *save = game->getSavedGame();
+	if (save && !save->isCoopSave() && save->getSavedBattle() && !save->getSavedBattle()->coopResume.players.empty())
+		return save->getSavedBattle()->coopResume.players.front();
+	return savedName();
+}
+
+/// A Custom Battle of more than two players knows their names, so that its save goes on with these players, each with the
+/// own soldiers. Kept in the battle, because the table of players is empty once the connection has ended.
+static void nameBattlePlayers(Game *game)
+{
+	SavedGame *save = game->getSavedGame();
+	if (!save || save->isCoopSave() || !save->getSavedBattle() || game->getCoopMod()->getCoopCampaign()
+		|| coopBattleAuthority().phase.load() != CoopBattlePhase::Active)
+		return;
+	std::vector<std::string> names;
+	for (int seat : CoopPlayers::seats())
+		names.push_back(CoopPlayers::name(seat));
+	if (names.size() > 2)
+		save->getSavedBattle()->coopResume.players = names;
 }
 
 bool soloBattle(Game *game)
@@ -406,7 +435,8 @@ bool soloBattle(Game *game)
 	// only a Custom Battle hosted from its pause menu, and only when no unit belongs to another player yet: a campaign never
 	// changes hands, and every other host keeps the battle as it is
 	SavedBattleGame *battle = game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr;
-	if (!battle || game->getCoopMod()->getCoopCampaign() || !connectionTCP::session.customBattleResumePending)
+	if (!battle || game->getCoopMod()->getCoopCampaign() || !connectionTCP::session.customBattleResumePending
+		|| !battle->coopResume.players.empty())
 		return false;
 	for (BattleUnit *unit : *battle->getUnits())
 		if (unit && (int)unit->getCoopSeat() > 0)
@@ -526,6 +556,7 @@ void tick(Game *game)
 			if (LobbyMenu *lobby = dynamic_cast<LobbyMenu*>(state))
 				if (lobby != game->getStates().back()) // the top one does it by itself
 					lobby->refresh();
+	nameBattlePlayers(game);
 	const bool before = beforeStart(game);
 	if (!before)
 	{

@@ -24,6 +24,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 import session  # noqa: E402
 import test_handshake as handshake  # noqa: E402
 
+SILENT_SKIP = "a start that one player cannot finish is undone with two players, with more players the battle waits for the one who is missing"
+
 REFUSED_KEY, KILLED_KEY = "48560", "48561"
 POLL_S = 0.2             # client_never_active: the client poll interval
 WINDOW_S = 15.0          # the capture window after newbattle_ok (both machines settle within about 1.5 s)

@@ -58,6 +58,8 @@ from test_seat_pacing import tab_select  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 from test_client_shoot import new_contexts  # noqa: E402
 
+SILENT_SKIP = "has no room for its tank on a craft that three or four players share"
+
 KEY = "48617"
 GIVE_KEY = 258                            # Options::giveUnit, default SDLK_KP2 (Options.cpp :629)
 SEED_ROSTER, SEED_MAP = 1, 1              # host set_seed before the lobby / right before newbattle_ok
