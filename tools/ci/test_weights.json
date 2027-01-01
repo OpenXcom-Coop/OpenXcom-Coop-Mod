@@ -337,6 +337,7 @@
   "test_party_slow_line": 110.0,
   "test_party_traffic": 110.0,
   "test_party_two_leave": 240.0,
+  "test_party_two_repairs": 20.0,
   "test_party_votes": 75.0,
   "test_party_votes_four": 60.0,
   "test_party_wounded_vote": 30.0,
