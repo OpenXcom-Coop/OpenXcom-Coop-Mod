@@ -43342,6 +43342,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		connectionTCP::saveID = saveID;
 
 		tcpPlayerName = obj.get("playername", tcpPlayerName).asString();
+		tcpServerName = obj.get("servername", tcpServerName).asString(); // the title of the lobby
 
 		// The chat window ended with the last connection (disconnectTCP), and a rejoin into a running game shows no lobby
 		// that would make a new one.
@@ -45356,8 +45357,9 @@ void connectionTCP::disconnectTCP(bool isMain)
 			&& keptWorld && keptWorld->isCoopSave()
 			&& keptWorld->getMonthsPassed() != -1;
 		// The host of a custom battle goes back to the lobby and waits for the next player, with the sides it picked there.
-		const bool hostKeepsLobby = partnerLost() && session.role == CoopRole::Host && session.lobbyMode == 0
-			&& !customBattleDebriefing;
+		// The lobby of a campaign is still open, and the next player joins the same game.
+		const bool hostKeepsLobby = partnerLost() && session.role == CoopRole::Host && !customBattleDebriefing
+			&& (session.lobbyMode == 0 || !session.lobbyClosed);
 		if (!coopBattleLive(_game) && !coopPvpAlienHost && !coopPvpXcomHost && !hostKeepsCampaign && !hostKeepsLobby) // coop: a PvP campaign host keeps its mode
 		{
 			connectionTCP::_coopGamemode = 0;
