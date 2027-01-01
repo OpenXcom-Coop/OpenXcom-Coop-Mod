@@ -45,6 +45,8 @@ import test_shared_page3 as P3  # noqa: E402
 from test_pvp_host_aliens_battle_saves import kill_aliens  # noqa: E402
 from test_pvp_host_aliens_landing import checksum, crash_set, log_mark, screens  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 KEY, BASE = "53465", "XcomBase"
 MEDALS_MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Medals_Test")
 SITE_LON, SEED = 0.35, 1            # the landing site beside the base; the seed of the battle's map

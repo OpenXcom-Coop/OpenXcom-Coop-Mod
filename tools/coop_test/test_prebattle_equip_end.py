@@ -126,6 +126,8 @@ from test_delta_items import items_by_id
 from test_battle_end import (H_BUCKETS, DEBRIEF_WIDGETS, DEBRIEF_FIELDS, CLIENT_LEAVE_S, HOST_HOLD_S, verdicts,
                                 tally, debrief_view)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 PORT_ACTIVE = "48837"              # Boot active's lobby port (unused by every other test file)
 PORT_HANDSHAKE = "48838"           # Boot handshake's lobby port (unused by every other test file)
 PORT_HANDSHAKE_HOST_OK = "48839"   # Boot handshake_host_ok's lobby port (unused by every other test file)

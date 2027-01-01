@@ -268,7 +268,8 @@ void openLeftWindow(Game *game, const std::string &name)
 		const CoopState *window = dynamic_cast<CoopState*>(state);
 		if (window && window->getStateCode() == COOP_DLG_PLAYER_HAS_LEFT)
 		{
-			g_left.push_back(name);
+			if (std::find(g_left.begin(), g_left.end(), name) == g_left.end()) // once, also after coming back and leaving again
+				g_left.push_back(name);
 			return;
 		}
 	}
@@ -358,6 +359,10 @@ std::string worthText(int seat)
 	if (seat < 0 || seat >= COOP_MAX_SEATS || !g_worth[seat].known)
 		return "";
 	const Worth &worth = g_worth[seat];
+	const SavedGame *save = connectionTCP::getStaticSave();
+	const bool campaign = connectionTCP::session.lobbyMode != 0 || (save && save->isCoopSave());
+	if (campaign && CoopSide::thisMachinePlaysAliens(nullptr)) // what X-COM owns is not for the alien players
+		return "Funds: " + std::to_string(CoopSide::FUNDS_SHOWN_TO_ALIENS);
 	return "Funds: " + std::to_string(worth.funds) + " Bases: " + std::to_string(worth.bases)
 		+ " Crafts: " + std::to_string(worth.crafts);
 }
@@ -396,9 +401,10 @@ std::string notReadyNames(Game *game)
 	return CoopNames::ofSeats(game->getLanguage(), notReady());
 }
 
-std::string leftNames(Game *game)
+std::string leftText(Game *game)
 {
-	return CoopNames::list(game->getLanguage(), g_left);
+	const Language *lang = game->getLanguage();
+	return lang->getString(g_left.size() > 1 ? "STR_COOP_PLAYERS_HAVE_LEFT" : "STR_COOP_PLAYER_HAS_LEFT").arg(CoopNames::list(lang, g_left));
 }
 
 std::string hostName(Game *game)
@@ -653,8 +659,8 @@ void testAutoReady(bool on)
 
 bool testAutoReadyPending(Game *game)
 {
-	return g_autoReady && beforeStart(game) && joinDone(game)
-		&& CoopPlayers::connected().size() > 1 && !everybodyReady(game);
+	// a player whose join is not done yet presses READY in a moment too
+	return g_autoReady && beforeStart(game) && CoopPlayers::connected().size() > 1 && !everybodyReady(game);
 }
 
 }

@@ -50,12 +50,11 @@ def main():
         print(f"PASS setup: {len(oh)} starting soldiers")
 
         # ---- SPLIT: no soldier left unowned; even 0/1 division ---------------
-        unowned = [sid for sid, o in oh.items() if o not in (0, 1)]
+        unowned = [sid for sid, o in oh.items() if o not in shared_fixture.SEATS]
         assert not unowned, f"soldiers with no valid seat owner (co-owned): {unowned}"
-        n0 = sum(1 for o in oh.values() if o == 0)
-        n1 = sum(1 for o in oh.values() if o == 1)
-        assert abs(n0 - n1) <= 1, f"starting roster not split evenly: seat0={n0} seat1={n1}"
-        print(f"PASS split: seat0={n0} seat1={n1} (every soldier owned, even split)")
+        per_seat = [sum(1 for o in oh.values() if o == seat) for seat in shared_fixture.SEATS]
+        assert max(per_seat) - min(per_seat) <= 1, f"starting roster not split evenly: by seat {per_seat}"
+        print(f"PASS split: by seat {per_seat} (every soldier owned, even split)")
 
         # ---- MIRROR: host and client agree on every owner -------------------
         assert oh == oc, f"host/client disagree on ownership:\n host={oh}\n client={oc}"

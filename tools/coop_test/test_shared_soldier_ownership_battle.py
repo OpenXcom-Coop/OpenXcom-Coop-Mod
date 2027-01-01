@@ -32,6 +32,8 @@ crash, no desyncSeen).
 Run:  python tools/coop_test/test_shared_soldier_ownership_battle.py
 """
 
+SILENT_SKIP = {2: "needs the first two soldiers of the roster to belong to the host and the client"}
+
 import os
 import sys
 
@@ -154,7 +156,7 @@ def main():
         assert rt.get("ok"), f"roundtrip failed: {rt}"
         loaded = {s["id"]: s["owner"] for s in rt["soldiers"]}
         assert loaded, "roundtrip returned no soldiers"
-        assert all(o in (0, 1) for o in loaded.values()), \
+        assert all(o in shared_fixture.SEATS for o in loaded.values()), \
             f"on-load migration left unowned soldiers: {loaded}"
         n0 = sum(1 for o in loaded.values() if o == 0)
         n1 = sum(1 for o in loaded.values() if o == 1)

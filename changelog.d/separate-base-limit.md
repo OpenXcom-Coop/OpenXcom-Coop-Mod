@@ -1,6 +1,4 @@
 ### Changed
-
-- Separate campaign: of the eight bases a campaign can hold, one place now
-  stays free for each player who has no base. Before, the other player could
-  take the last place while a player who had lost the last base wanted to
-  build a new one.
+- Separate campaigns: the players together can have eight bases, and one place
+  stays free for each player who has none. Before, each player could have
+  eight.

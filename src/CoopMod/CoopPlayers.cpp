@@ -85,11 +85,12 @@ std::vector<std::function<void(const CoopPlayerEvent&)>>& listeners()
 	return list;
 }
 
-void tell(CoopPlayerEvent::Kind kind, int seat, bool ok = true, int from = -1)
+void tell(CoopPlayerEvent::Kind kind, int seat, const std::string& name, bool ok = true, int from = -1)
 {
 	CoopPlayerEvent event;
 	event.kind = kind;
 	event.seat = seat;
+	event.name = name;
 	event.ok = ok;
 	event.from = from;
 	// by number: a listener may register another one
@@ -191,15 +192,15 @@ void commit(const Table& next)
 		const CoopPlayer& was = before.rows[seat];
 		const CoopPlayer& now = next.rows[seat];
 		if (was.connected() && !now.connected())
-			tell(CoopPlayerEvent::Left, seat);
+			tell(CoopPlayerEvent::Left, seat, was.name);
 		else if (!was.connected() && now.connected())
-			tell(CoopPlayerEvent::Joined, seat);
+			tell(CoopPlayerEvent::Joined, seat, now.name);
 		else if (was.state == CoopPlayerState::Loading && now.playing() && !was.repairing)
-			tell(CoopPlayerEvent::Loaded, seat);
+			tell(CoopPlayerEvent::Loaded, seat, now.name);
 		if (now.connected() && !was.repairing && now.repairing)
-			tell(CoopPlayerEvent::RepairStarted, seat);
+			tell(CoopPlayerEvent::RepairStarted, seat, now.name);
 		if (was.repairing && !now.repairing)
-			tell(CoopPlayerEvent::RepairEnded, seat, now.playing());
+			tell(CoopPlayerEvent::RepairEnded, seat, now.name, now.playing());
 	}
 }
 
@@ -217,10 +218,10 @@ void commitMoved(const Table& next, int seat)
 	g_clocks[COOP_MAX_SEATS - 1] = CoopClock();
 	Log(LOG_INFO) << "[coop-players] seat " << seat << " has left the lobby, " << CoopPlayers::count() << " players, this machine has seat "
 		<< next.mySeat;
-	tell(CoopPlayerEvent::Left, seat);
+	tell(CoopPlayerEvent::Left, seat, before.rows[seat].name);
 	for (int from = seat + 1; from < COOP_MAX_SEATS; ++from)
 		if (before.rows[from].state != CoopPlayerState::Free)
-			tell(CoopPlayerEvent::Moved, from - 1, true, from);
+			tell(CoopPlayerEvent::Moved, from - 1, before.rows[from].name, true, from);
 }
 
 /// The place that @a name gets in @a table, -1 = none.
@@ -638,7 +639,7 @@ void end()
 	}
 	g_clocks = std::array<CoopClock, COOP_MAX_SEATS>();
 	Log(LOG_INFO) << "[coop-players] the session has ended on this machine";
-	tell(CoopPlayerEvent::SessionEnded, -1);
+	tell(CoopPlayerEvent::SessionEnded, -1, std::string());
 }
 
 bool startClient(const Json::Value& answer)

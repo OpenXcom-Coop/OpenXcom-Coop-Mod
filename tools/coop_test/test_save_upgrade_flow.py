@@ -43,6 +43,8 @@ import yaml
 from harness import GameClient, make_user_dir, shutdown_clients
 import session
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 HOST_NAME = "HostPlayer"
 CLIENT_NAME = "ClientPlayer"
 DUAL_HOST = "dual_host.sav"

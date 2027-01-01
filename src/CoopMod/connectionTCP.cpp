@@ -30743,6 +30743,12 @@ std::string waitBannerText(BattlescapeState* bs)
 	const int me = coopBattleAuthority().localSeat;
 	const bool host = coopBattleAuthority().hostSim;
 	const int owner = CoopArbiter::busyOwnerSeat();
+	// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+	auto opponent = [me](int seat)
+	{
+		return coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(seat) != coopBattleAuthority().factionOf(me);
+	};
 
 	// the persistent OFF-TURN banner. Evaluated
 	// first: while the baton is someone else's, that is what this seat is
@@ -30752,6 +30758,7 @@ std::string waitBannerText(BattlescapeState* bs)
 	SavedBattleGame* bannerSave = connectionTCP::getStaticBattle();
 	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional
 		&& coopBattleAuthority().activeSeat.load() != me
+		&& !opponent(coopBattleAuthority().activeSeat.load())
 		&& bannerSave
 		&& coopBattleAuthority().factionOf(coopBattleAuthority().activeSeat.load()) == (int)bannerSave->getSide())
 	{
@@ -30774,9 +30781,7 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
-		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
-		if (coopBattleAuthority().seatCount() > 2
-			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+		if (opponent(owner))
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
@@ -36204,7 +36209,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, int 
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.name = new CoopPlayerText(160, 9, 0, 0);
 		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
@@ -38421,6 +38426,13 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
+// Nothing is left to do together: a custom battle is over (or has not begun), a campaign has its end, or this machine is on
+// its way to the main menu. Everybody reads the last pages and leaves alone, and nobody waits for a player who is gone.
+static bool coopPlayedToTheEnd(Game* game)
+{
+	return (connectionTCP::session.lobbyMode == 0 && !coopBattleLive(game)) || connectionTCP::campaignEnded() || coopLeavingForMainMenu(game);
+}
+
 // this client's display-only CAMPAIGN DebriefingState on the stack, or null.
 static DebriefingState* coopCampaignDisplayDebrief(Game* game)
 {
@@ -39374,12 +39386,10 @@ void connectionTCP::updateCoopTask()
 
 	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
 	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
-	// counts as running until the host has closed it. Nobody is waited for on the page after a custom battle and on the way
-	// from there to the main menu.
+	// counts as running until the host has closed it. Nobody is waited for once everything is played to its end.
 	{
 		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
-		const bool over = coopBattleEndDebriefOnStack(_game) || coopLeavingForMainMenu(_game);
-		CoopAbsence::pump(_game, !over && (g_battleFrozen.load()
+		CoopAbsence::pump(_game, !coopPlayedToTheEnd(_game) && (g_battleFrozen.load()
 			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
 				&& !(mapOnTop && CoopGhost::queueDepth() > 0))));
 	}
@@ -41369,7 +41379,6 @@ void connectionTCP::abortVotePump(bool quiescent)
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
 		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
-		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
 		const std::vector<int> voters = coopAbortVoters(save);
 		const bool nobodyElse = voters.empty() || (voters.size() == 1 && voters[0] == g_abortVoteStarter);
 		if (!alone && !nobodyElse)
@@ -43368,6 +43377,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 						if (jc.isMember("fuel")) craft->setFuel(jc["fuel"].asInt());
 						if (jc.isMember("damage")) craft->setDamage(jc["damage"].asInt());
 						if (jc.isMember("shield")) craft->setShield(jc["shield"].asInt());
+						if (jc.isMember("lowFuel")) craft->setLowFuel(jc["lowFuel"].asBool());
+						if (jc.isMember("mission")) craft->setMissionComplete(jc["mission"].asBool());
 						// host-simulated rearm progress: each slot's ammo and rearming flag, only while the slot
 						// holds the same weapon as the host's, so a snapshot sent before a weapon change never
 						// lands on the new weapon.
@@ -46247,7 +46258,7 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
-	if (!session.lobbyClosed || (session.lobbyMode == 0 && !coopBattleLive(_game)) || coopLeavingForMainMenu(_game))
+	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
 	const CoopBattlePhase phase = coopBattleAuthority().phase.load();
@@ -46952,6 +46963,7 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 // baseIndex is absent or out of range), _destroyBase and the Sell/Transfer visibility from the payload, then vanilla's
 // own applyVisibility(). Vanilla parity: on a destroyed base the buttons show and do nothing (btnSellClick /
 // btnTransferClick guard !_destroyBase). No DebriefingState edit (friend access).
+// An alien player of a PvP campaign has no part in X-COM's base: no buttons, and without _base no window about it after OK.
 void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 {
 	if (!deb)
@@ -46961,8 +46973,9 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 	SavedGame* sg = _game->getSavedGame();
 	const int idx = d.get("baseIndex", -1).asInt();
 	deb->_destroyBase = d.get("destroyBase", false).asBool();
-	deb->_base = (sg && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
-	deb->_showSellButton = d.get("showSell", false).asBool() && (deb->_base != nullptr || deb->_destroyBase);
+	const bool aliens = sg && sg->pvpOneWorldAlienHere();
+	deb->_base = (sg && !aliens && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
+	deb->_showSellButton = d.get("showSell", false).asBool() && !aliens && (deb->_base != nullptr || deb->_destroyBase);
 	deb->_showTransferButton = deb->_showSellButton;
 	if (deb->_base && d.isMember("sale")) // Separate: who had a unit in the battle sells, the base's owner transfers
 	{
