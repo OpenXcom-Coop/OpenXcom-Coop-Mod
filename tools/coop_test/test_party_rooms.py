@@ -107,10 +107,14 @@ def call(stub, name, **fields):
         return e.code, json.load(e)
 
 
+def ask_for_place(stub, room, name):
+    made = next(e["fields"] for e in stub.events("rooms/create") if (e["answer"] or {}).get("roomId") == room)
+    return call(stub, "joins/create", roomId=room, player=name, version=made["version"], modHash=made["modHash"])
+
+
 def stranger(stub, room, name):
     """Somebody asks for a place and sends an address. Returns what the host says: "answered", or the refusal."""
-    found = stub.rooms[room]
-    status, join = call(stub, "joins/create", roomId=room, player=name, version=found["version"], modHash=found["modHash"])
+    status, join = ask_for_place(stub, room, name)
     if status != 200:
         return join["error"]
     call(stub, "joins/offer", joinToken=join["joinToken"], offer=OFFER, joinerKey=GUEST_KEY)
@@ -298,8 +302,7 @@ def row_lan(p):
         if row.get("players") != "%d/%d" % (n, PLACES):
             fails.append("%s sees %r with %d players" % (p.names[n], row.get("players"), n))
         if n == p.players - 1:
-            taken = [call(p.stub, "joins/create", roomId=room, player="Other%d" % i, version=p.stub.rooms[room]["version"],
-                          modHash=p.stub.rooms[room]["modHash"])[1]["joinToken"] for i in range(PLACES - n)]
+            taken = [ask_for_place(p.stub, room, "Other%d" % i)[1]["joinToken"] for i in range(PLACES - n)]
             p.by_address(gc, p.names[n])
             outcome, _, dialog = watch(gc)
             if outcome != "dialog" or "The game is full." not in str(dialog[1]):
@@ -320,11 +323,15 @@ def main():
     os.makedirs(folder, exist_ok=True)
     os.environ["OXC_RENDEZVOUS_CONFIG"] = stub.write_config(os.path.join(folder, "rooms.json"))
     fails = []
-    only = sys.argv[1:]
+    rows = {row.__name__[4:]: row for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_vanish, row_start,
+                                              row_battle, row_save, row_lan)}
+    only = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if set(only) - set(rows):
+        raise SystemExit("the rows are " + " ".join(rows))
     try:
         with RoomParty("rooms4", stub, players=GAMES) as p:
-            for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_vanish, row_start, row_battle, row_save, row_lan):
-                name, t0 = row.__name__[4:], time.time()
+            for name, row in rows.items():
+                t0 = time.time()
                 if only and name not in only:
                     continue
                 try:
