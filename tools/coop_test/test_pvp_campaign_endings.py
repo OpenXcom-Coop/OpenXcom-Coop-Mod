@@ -42,7 +42,8 @@ notice):
           X-COM base XcomBase" with no end screen pushed, still so after 1 s, and its OK starts its ending; since the
           attack it pushed exactly one ErrorMessageState, before its CutsceneState, and no BaseDestroyedState or
           CommendationState), close_order (host_xcom: the X-COM host's CutsceneState is pushed while the alien
-          player's window is still open; host_aliens no_base: after the X-COM player's OK it waits on its globe, the
+          player's window is still open, or that window has stopped the clock before the host's next step: then the host
+          waits on its globe and its date stands still until the alien player's OK; host_aliens no_base: after the X-COM player's OK it waits on its globe, the
           host's date stands still and neither machine pushes an end screen until the alien player's OK; host_aliens
           no_base_alien_first: the alien player's OK starts its ending while the X-COM player's attack alert is still
           open with no end screen pushed on the X-COM machine), xcom_notice (host_xcom: the X-COM host pushed
@@ -515,11 +516,15 @@ def close_both(b, row, marks):
     failures, order failures)."""
     h, a, x = b.host, b.alien, b.xcom
     if b.layout == "host_xcom":
+        d0 = date(h)
         alien = alien_window(b, row, marks)
         started, s = wait(lambda: "CutsceneState" in end_screens(b, x, marks), OK_S)
-        still = bool(base_notice(a))
-        row.ev["order"] = {"xcomEndingS": s, "alienWindowStillOpen": still, "xcomEndScreens": end_screens(b, x, marks)}
-        order = [] if started else [f"the X-COM host pushed no CutsceneState within {OK_S} s; stack {stack(x)}"]
+        still, d1 = bool(base_notice(a)), date(h)
+        row.ev["order"] = {"xcomEndingS": s, "alienWindowStillOpen": still, "xcomEndScreens": end_screens(b, x, marks),
+                           "dates": [d0, d1]}
+        waits = top(x) == "GeoscapeState" and d0 == d1
+        order = [] if started or waits else [f"the X-COM host pushed no CutsceneState within {OK_S} s and does not wait on its "
+                                             f"globe; stack {stack(x)}, date {d0} -> {d1}"]
         order += [] if still else [f"the alien player's window was not open then; stack {stack(a)}"]
         return None, alien + ([] if alien else alien_ok(b, row, marks)), order
     row.alert = attack_alert(b, row)
@@ -586,7 +591,7 @@ def row_nuke(b, row):
                                                         "CutsceneState)"]),
               f"the alien machine showed '{ALIEN_TEXT}' once and its ending started after its OK")
     row.check("close_order", order, {
-        "host_xcom": "the X-COM host's ending started while the alien player's window was open",
+        "host_xcom": "the X-COM host's ending started while the alien player's window was open, or the clock waited for its OK",
         "no_base": "the X-COM client waited on its globe with the clock stopped until the alien player's OK",
         "no_base_alien_first": "the alien host's ending started while the X-COM player's alert was open"}[
             b.layout if b.layout == "host_xcom" else b.name])

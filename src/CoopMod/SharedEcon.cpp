@@ -4375,7 +4375,6 @@ void patrolPromptApply(Game* game, Json::Value& payload, Base* base, int /*seat*
 	Craft* craft = resolveOrderCraft(game, payload, base);
 	GeoscapeState* gs = findGeoState(game);
 	if (!craft || !gs) return;
-	if (!SeparateEcon::showsHostNotices(game)) return; // the patrol prompt belongs to the craft's X-COM player
 	gs->clientCraftReachedWaypoint(craft);
 }
 
@@ -9353,8 +9352,6 @@ bool firstMonthHost(Game* game)
 void noteGrantArticle(Game* game, const RuleResearch* research, const std::vector<std::string>& players)
 {
 	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game) || firstMonthHost(game))) return;
-	if (!sharedCampaignHost(game) && game->getSavedGame()->isSeparateCoopCampaign() && game->getSavedGame()->getMonthsPassed() > 0)
-		return; // several X-COM players: arc_research opens the article for the topic's player. Month zero goes with the first world
 	g_grantArticles.push_back({ !research->getLookup() ? research->getName() : research->getLookup()->getName(), players });
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)

@@ -6445,8 +6445,8 @@ void GeoscapeState::clientCraftReachedWaypoint(Craft* craft)
 	Waypoint* wp = dynamic_cast<Waypoint*>(dest);
 	// Pop the same alert the host shows. Its ctor reads the destination name, so pop
 	// BEFORE clearing _dest; skip while auto-patrolling, matching the host's gate.
-	// Separate: only the craft owner is prompted.
-	if (dest && !craft->getIsAutoPatrolling() && SeparateEcon::ownsCraft(_game, craft))
+	// Separate: only the craft owner is prompted, never an alien player.
+	if (dest && !craft->getIsAutoPatrolling() && SeparateEcon::ownsCraft(_game, craft) && SeparateEcon::showsHostNotices(_game))
 		popup(new CraftPatrolState(craft, _globe));
 	craft->setDestination(0);
 	// Prune the now-orphan waypoint (its last follower just left), mirroring the host's
