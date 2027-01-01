@@ -38,6 +38,8 @@ class Game;
  *
  * A lobby is open for this from the moment the game is hosted until the start: also while the host is in the battle
  * settings. Over a running game (RESUME GAME) nobody needs READY, and the table shows what the players own by now.
+ *
+ * With more than two players it also tells who comes and goes: the host gets a window, the other players a line in the chat.
  */
 namespace CoopLobby
 {
@@ -58,6 +60,8 @@ std::string notReadyNames(Game *game);
 bool nameMissing(Game *game);
 /// The name this player typed in the server list, in this game or an earlier one. "" = none yet.
 std::string savedName();
+/// HOST: who has left the lobby while other players stay, as one text, for the window about it.
+std::string leftNames(Game *game);
 /// HOST: may the campaign or the battle start? Looks for a changed setting first.
 bool everybodyReady(Game *game);
 /// The last change of a setting took READY back, and this player has not pressed it again.

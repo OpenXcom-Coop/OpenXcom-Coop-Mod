@@ -20,13 +20,16 @@
 #include <fstream>
 #include <json/json.h>
 #include "connectionTCP.h"
+#include "ChatMenu.h"
 #include "CoopNames.h"
 #include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
+#include "CoopState.h"
 #include "LobbyMenu.h"
 #include "../Engine/CrossPlatform.h"
 #include "../Engine/Game.h"
+#include "../Engine/Language.h"
 #include "../Engine/Logger.h"
 #include "../Engine/Options.h"
 #include "../Engine/State.h"
@@ -55,6 +58,10 @@ const unsigned RUNNING_GAME_INTERVAL_MS = 1000; // how often the table is looked
 
 CoopSeatSet g_ready;
 Worth g_worth[COOP_MAX_SEATS];
+/// The name on every seat. Who leaves the lobby is out of the table of players before this module hears of it.
+std::string g_names[COOP_MAX_SEATS];
+/// HOST: who the window about players who left the lobby names.
+std::vector<std::string> g_left;
 /// CLIENT: the own world's worth that the host was told last.
 std::string g_worthSent;
 /// HOST: SDL_GetTicks() of the last look at the table of a running game.
@@ -240,16 +247,74 @@ bool joinDone(Game *game)
 	return connectionTCP::session.lobbyMode != 0 || game->getCoopMod()->isCoopSession();
 }
 
-/// A player came or left: no mark is left at that place from the one before, and the table goes out again.
-void onPlayer(const CoopPlayerEvent &event)
+/// CLIENT: a line in the chat about another player.
+void tellInChat(Game *game, const char *text, const std::string &name)
 {
-	if (event.kind != CoopPlayerEvent::Joined && event.kind != CoopPlayerEvent::Left)
+	if (ChatMenu *chat = game->getCoopMod()->getChatMenu())
+		chat->addSystemMessage(game->getLanguage()->getString("STR_COOP_CHAT_SYSTEM"), game->getLanguage()->getString(text).arg(name));
+}
+
+/// HOST: the window about a player who has left the lobby while others stay. One that is still open gets the name too.
+void openLeftWindow(Game *game, const std::string &name)
+{
+	for (State *state : game->getStates())
+	{
+		const CoopState *window = dynamic_cast<CoopState*>(state);
+		if (window && window->getStateCode() == COOP_DLG_PLAYER_HAS_LEFT)
+		{
+			g_left.push_back(name);
+			return;
+		}
+	}
+	g_left.assign(1, name);
+	game->pushState(new CoopState(COOP_DLG_PLAYER_HAS_LEFT));
+}
+
+/// A player came, left or moved to another seat: the marks and the details stay with the player they belong to, and the
+/// table goes out again.
+void onPlayer(Game *game, const CoopPlayerEvent &event)
+{
+	if (event.kind == CoopPlayerEvent::SessionEnded)
+	{
+		for (std::string &name : g_names)
+			name.clear();
 		return;
-	g_ready.remove(event.seat);
-	if (event.seat > 0 && event.seat < COOP_MAX_SEATS)
-		g_worth[event.seat] = Worth();
-	if (event.kind == CoopPlayerEvent::Joined && CoopPlayers::connected().size() == 2)
-		g_settingsChanged = false; // the first guest of this lobby has lost nothing
+	}
+	if (event.seat < 0 || event.seat >= COOP_MAX_SEATS)
+		return;
+	const bool host = connectionTCP::getServerOwner();
+	if (event.kind == CoopPlayerEvent::Moved)
+	{
+		if (g_ready.has(event.from))
+			g_ready.add(event.seat);
+		else
+			g_ready.remove(event.seat);
+		g_ready.remove(event.from);
+		g_worth[event.seat] = g_worth[event.from];
+		g_worth[event.from] = Worth();
+		g_names[event.seat] = g_names[event.from];
+		g_names[event.from].clear();
+	}
+	else if (event.kind == CoopPlayerEvent::Joined || event.kind == CoopPlayerEvent::Left)
+	{
+		g_ready.remove(event.seat);
+		if (event.seat > 0)
+			g_worth[event.seat] = Worth();
+		if (event.kind == CoopPlayerEvent::Joined)
+		{
+			g_names[event.seat] = CoopPlayers::name(event.seat);
+			if (CoopPlayers::connected().size() == 2)
+				g_settingsChanged = false; // the first guest of this lobby has lost nothing
+			if (!host)
+				tellInChat(game, "STR_COOP_PLAYER_HAS_JOINED", g_names[event.seat]);
+		}
+		else if (!host)
+			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", g_names[event.seat]);
+		else if (beforeStart(game) && CoopPlayers::connected().size() > 1)
+			openLeftWindow(game, g_names[event.seat]);
+	}
+	else
+		return;
 	g_sent.clear();
 }
 
@@ -315,10 +380,12 @@ std::string savedName()
 
 std::string notReadyNames(Game *game)
 {
-	std::vector<std::string> names;
-	for (int seat : notReady())
-		names.push_back(CoopPlayers::name(seat));
-	return CoopNames::list(game->getLanguage(), names);
+	return CoopNames::ofSeats(game->getLanguage(), notReady());
+}
+
+std::string leftNames(Game *game)
+{
+	return CoopNames::list(game->getLanguage(), g_left);
 }
 
 bool everybodyReady(Game *game)
@@ -353,8 +420,15 @@ void tick(Game *game)
 	if (!listening)
 	{
 		listening = true;
-		CoopPlayers::listen(onPlayer);
+		CoopPlayers::listen([game](const CoopPlayerEvent &event) { onPlayer(game, event); });
 	}
+	for (int seat : CoopPlayers::seats())
+		g_names[seat] = CoopPlayers::name(seat);
+	if (!game->getStates().empty() && connectionTCP::getCoopStatic())
+		for (State *state : game->getStates())
+			if (LobbyMenu *lobby = dynamic_cast<LobbyMenu*>(state))
+				if (lobby != game->getStates().back()) // the top one does it by itself
+					lobby->refresh();
 	const bool before = beforeStart(game);
 	if (!before)
 	{

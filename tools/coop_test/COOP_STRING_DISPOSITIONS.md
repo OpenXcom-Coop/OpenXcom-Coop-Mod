@@ -240,6 +240,12 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once all players are there. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
 | STR_COOP_LOBBY_WAITING_FOR_READY | WIRED | - | The same line for a player who has pressed READY: `{0}` = the names of those who have not. |
+| STR_COOP_LOBBY_ONE_JOINS | WIRED | - | The same line while another player's game is not done with its join. |
+| STR_COOP_LOBBY_SOME_JOIN | WIRED | - | The same for more than one player, `{0}` = their names. |
+| STR_COOP_LOBBY_JOINING | WIRED | - | The Status column of a player whose game is not done with its join. |
+| STR_COOP_LOBBY_MISSING | WIRED | - | The Status column of a player of the saved campaign who is not in the lobby. |
+| STR_COOP_PLAYER_HAS_JOINED | WIRED | - | The chat line of the other players when `{0}` joins. |
+| STR_COOP_PLAYER_HAS_LEFT | WIRED | - | The host's window and the chat line of the other players when `{0}` leaves. |
 | STR_COOP_LOBBY_SETTINGS_CHANGED | WIRED | - | The same line after a changed setting took READY back for all, until this player presses it again. |
 | STR_COOP_LOBBY_BATTLE_NEEDS_READY | WIRED | - | The dialog (`COOP_DLG_NOT_READY`) on OK in the battle settings while somebody has not pressed READY: `{0}` = the names. No battle is made. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |

@@ -389,12 +389,20 @@ en-US:
   # coop: the lobby. A campaign or a battle starts only when every player has pressed READY.
   STR_COOP_LOBBY_READY: "READY"
   STR_COOP_LOBBY_NOT_READY: "NOT READY"
+  STR_COOP_LOBBY_JOINING: "JOINING"
+  STR_COOP_LOBBY_MISSING: "MISSING"
   STR_COOP_LOBBY_STATUS: "Status"
   STR_COOP_LOBBY_PRESS_READY: "All players connected. Press READY when you want to start."
   STR_COOP_LOBBY_CHOOSE_THEN_READY: "All players connected. Press BATTLE SETTINGS to choose the battle, then READY."
   # coop: {0} = the names of the players who have not pressed READY, in this text and the last one.
   STR_COOP_LOBBY_WAITING_FOR_READY: "Waiting for READY from: {0}"
+  # coop: {0} = one player, or a list of players, whose game is not done with its join.
+  STR_COOP_LOBBY_ONE_JOINS: "{0} is still joining."
+  STR_COOP_LOBBY_SOME_JOIN: "{0} are still joining."
   STR_COOP_LOBBY_SETTINGS_CHANGED: "The settings have changed. Press READY again."
+  # coop: {0} = the player. A window of the host, and a line in the chat of the other players.
+  STR_COOP_PLAYER_HAS_JOINED: "{0} has joined the game"
+  STR_COOP_PLAYER_HAS_LEFT: "{0} has left the server"
   STR_COOP_LOBBY_BATTLE_NEEDS_READY: "The battle starts when everybody has pressed READY. Not ready: {0}"
   # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."
