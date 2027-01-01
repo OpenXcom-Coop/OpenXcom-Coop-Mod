@@ -405,6 +405,7 @@
   "test_pvp_pace_gm3": 25.5,
   "test_pvp_panic_selection": 43.0,
   "test_pvp_party_base_defense": 28.0,
+  "test_pvp_party_base_limit": 5.0,
   "test_pvp_party_battle": 22.0,
   "test_pvp_party_four": 72.0,
   "test_pvp_party_resume": 8.0,

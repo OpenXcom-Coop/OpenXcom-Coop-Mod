@@ -6833,11 +6833,8 @@ std::string newBaseRefusal(SavedGame* save, const std::string& player)
 	};
 	if (!hasBase(player)) return "";
 	size_t kept = 0;
-	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
-	{
-		const std::string name = connectionTCP::seatName(seat);
+	for (const std::string& name : save->economyPlayers()) // an alien player never has a base
 		if (!name.empty() && !hasBase(name)) ++kept;
-	}
 	return save->getBases()->size() + kept < 8 ? "" : "STR_COOP_BASE_PLACE_KEPT";
 }
 

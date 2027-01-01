@@ -28,6 +28,7 @@
     "test_party_votes",
     "test_party_votes_four",
     "test_pvp_party_base_defense",
+    "test_pvp_party_base_limit",
     "test_pvp_party_battle",
     "test_pvp_party_four",
     "test_pvp_party_resume",
@@ -47,7 +48,13 @@
     "test_shared_players_owners",
     "test_shared_players_repair",
     "test_solo_battle_many_players",
+    "test_teams_campaign_four",
+    "test_teams_campaign_three",
+    "test_teams_four",
     "test_teams_lobby",
+    "test_teams_return",
+    "test_teams_saved_battle",
+    "test_teams_three",
     "test_three_players_connected"
   ],
   "waiting": {
@@ -70,12 +77,6 @@
     "test_separate_third_players_base": "not green yet",
     "test_shared_players_drop": "not green yet",
     "test_shared_players_start": "not green yet",
-    "test_teams_campaign_four": "not green yet",
-    "test_teams_campaign_three": "not green yet",
-    "test_teams_four": "not green yet",
-    "test_teams_return": "waits for the return of one player while the others stay",
-    "test_teams_saved_battle": "not green yet",
-    "test_teams_three": "not green yet",
     "test_three_players_battle": "not green yet"
   }
 }
