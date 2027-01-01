@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import party_battle as PB  # noqa: E402
+import session  # noqa: E402
 import test_party_battle_order as order  # noqa: E402
 
 GAMES = 3
@@ -82,7 +83,7 @@ def battle(c, players, in_turn):
         PB.begin(p, seats={s: 2 for s in range(1, players)})
         if in_turn:
             PB.press_end_turn(p.host)
-            p.wait_all("player 2's turn", lambda gc: PB.event_state(gc).get("coopActiveSeat") == 1)
+            p.wait_all("player 2's turn", lambda gc: session.event_state(gc).get("coopActiveSeat") == 1)
         c.step(what, partner_walk, p, c, what)
         if players == 2 and not in_turn:
             c.step("own walk", own_walk, p, c)

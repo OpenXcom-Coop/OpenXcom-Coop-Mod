@@ -3,13 +3,13 @@
   start    while the world is sent, one player's line is cut until it is lost. It comes back through the host's new room,
            the host presses RESUME, and the campaign begins
   days     orders of all players and six days while every few seconds somebody is cut off for 5 seconds
-  two      two players are lost on the globe a few seconds apart and come back together
-  host     the host's own line is down for 20 seconds: every guest reads it, all come back at once
+  two      (only with --long) two players are lost on the globe a few seconds apart and come back together
+  host     (only with --long) the host's own line is down until every guest is lost: each one reads it, all come back at once
   landing  a landing, and the player on the relay is lost in the battle and comes back, then the battle ends
 
 After each row all worlds are equal (in the landing the battles too), and nobody is reported as out of step.
 
-Run:  python tools/coop_test/test_party_rooms_bad_line_campaign.py
+Run:  python tools/coop_test/test_party_rooms_bad_line_campaign.py [--long]
 Exit 0 = pass, 1 = fail.
 """
 import os
@@ -85,18 +85,8 @@ def row_landing(p, c):
 def main():
     c = PB.Checks("test_party_rooms_bad_line_campaign")
     with bad_line.party_on("badlinec", players=party.players_of(GAMES), relay=(2,)) as p:
-        for row in (row_start, row_days, row_two, row_host, row_landing):
-            t0, wrong = time.time(), len(c.wrong)
-
-            def run():
-                row(p, c)
-                p.assert_worlds_equal(row.__name__[4:])
-                p.assert_no_desync(row.__name__[4:])
-            c.step(row.__name__[4:], run)
-            print("%s %s (%.1f s)" % ("PASS" if len(c.wrong) == wrong else "FAIL", row.__name__[4:], time.time() - t0), flush=True)
-            if len(c.wrong) != wrong:       # the later rows build on this one
-                print(p.describe(), flush=True)
-                break
+        bad_line.run_rows(c, p, (row_start, row_days, row_landing), (row_start, row_days, row_two, row_host, row_landing),
+                          lambda p, name: p.assert_worlds_equal(name))
     return c.done()
 
 

@@ -40,7 +40,6 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 import test_shared_base_equip as sbe  # noqa: E402  (main-guarded: X, setup, q / stack / wait_until)
 import test_shared_craft_loads as cl  # noqa: E402  (main-guarded: park, release, converge, guard, sky, st, rs, watch, timed, Row)
-import harness  # noqa: E402
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 from test_shared_base_equip import q, stack, wait_until  # noqa: E402
 from test_shared_base_writes import bso  # noqa: E402
@@ -51,7 +50,6 @@ HB, CB, GEO, SKYR = "HostBase", "ClientBase", "GeoscapeState", "STR_SKYRANGER"
 TC, TLC, SH = "STR_TANK_CANNON", "STR_TANK_LASER_CANNON", "STR_HWP_CANNON_SHELLS"
 AP, W, POLL, RW, SETTLE, SPACE0 = 30, 10.0, 0.25, cl.RW, 1.0, 6  # AP 30, RW 5 s, spaceAvailable 6 with no tank
 NOT_ROUTED = "vehicles not routed"
-CREW = 3 if harness.CLIENT_SEAT == 3 else 4     # of four players the last one begins with a smaller squad, and a seat is free
 ROWS_SHARED, ROWS_SEPARATE = ["hwp_load_%d" % n for n in range(1, 8)], ["hwp_load_8"]
 ORDER = ROWS_SHARED + ROWS_SEPARATE
 
@@ -315,16 +313,16 @@ def row_separate_reaches_host(x, r):
     crew = [s.get("id") for s in rep.get("soldiers") or [] if s.get("craft") == sid]
     gv = [q(g, {"cmd": "give_items", "item": it, "count": n, "base": CB}) for g in (c, h) for it, n in ((TC, 1), (SH, AP))]
     stocked, s_st = cl.timed(lambda: cl.st(h, CB) == cl.st(c, CB), W)
-    off = [q(c, {"cmd": "craft_assign", "soldier_id": i, "craft_id": sid, "base": CB, "on": False}) for i in crew[:CREW]]
+    off = [q(c, {"cmd": "craft_assign", "soldier_id": i, "craft_id": sid, "base": CB, "on": False}) for i in crew[:4]]
     room, s_room = cl.timed(lambda: (V(c, x, CB, sid).get("spaceAvailable") or 0) >= 4, W)
     v0 = V(c, x, CB, sid)
     stg = {"ClientBase SKY": sid, "crew": crew, "give_items": gv, "ST equal within (s)": s_st if stocked else None,
            "craft_assign off": off, "client V after the staging": v0, "spaceAvailable >= 4 within (s)": s_room if room else None}
     print(f"EVIDENCE hwp_load_8 (staging): {json.dumps(stg, sort_keys=True, default=str)}", flush=True)
     r.ev["staging"] = stg
-    if not (r.cell(f"guard: a ClientBase SKYRANGER with >= {CREW} crew, stock given on both", sid is not None and len(crew) >= CREW
+    if not (r.cell("guard: a ClientBase SKYRANGER with >= 4 crew, stock given on both", sid is not None and len(crew) >= 4
                    and all(g.get("ok") for g in gv) and stocked, stg)
-            and r.cell(f"guard: craft_assign took {CREW} crew off within W (spaceAvailable >= 4)", all(o.get("ok") for o in off) and len(off) == CREW
+            and r.cell("guard: craft_assign took 4 crew off within W (spaceAvailable >= 4)", all(o.get("ok") for o in off) and len(off) == 4
                        and room and v0.get("vehicles") == {}, stg)):
         return r.evidence()
     s0, st0, k0 = {g.name: sbe.stats3(g) for g in (h, c)}, cl.st(c, CB), cl.sky(c, sid, CB)

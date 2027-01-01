@@ -134,7 +134,7 @@ ConfirmLandingState::ConfirmLandingState(Craft *craft, Texture *missionTexture, 
 		CoopPlayerText *txtLocked = new CoopPlayerText(206, 18, _window->getX() + 5, _window->getY() + 91);
 		add(txtLocked);
 		txtLocked->setAlign(ALIGN_CENTER);
-		txtLocked->setWordWrap(true);
+		txtLocked->setWordWrap(true, false, true); // a name stays whole, also one with a hyphen
 		CrewLock::paint(txtLocked, _game, getPalette(), true);
 		CrewLock::write(txtLocked, _game->getLanguage(), "STR_COOP_CREW_LOCKED", lockedIn);
 	}

@@ -15,6 +15,8 @@ import contextlib, glob, io, json, os, shutil, socket, struct, subprocess, sys, 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness, session  # noqa: E401,E402
 import repro_atom_walk as raw  # noqa: E402
+
+SILENT_SKIP = {2: "puts stand-ins in the place of the games, and a silent player cannot join a stand-in"}
 KEY_LATE, KEY_NEVER = "47277", "47278"
 JT = {"cmd": "join_tcp", "ip": "127.0.0.1", "player": "ClientPlayer"}
 VIEW = ("onConnect", "coopDialog", "serverOwner", "coopSession", "clientName", "host")
