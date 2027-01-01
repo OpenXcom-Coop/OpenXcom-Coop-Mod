@@ -760,7 +760,7 @@ bool coopTestHoldBattleAcceptTake(Json::Value& out);
 
 /// coop (TEST-ONLY `throw_next_rx`, either machine, main thread): marks the next message the receive loop handles (of
 /// `state`, "" = any; `backHidden`: only under a back-hidden co-op dialog); it throws on every attempt. Never called by game logic.
-void coopTestThrowNextRxArm(const std::string& state, bool backHidden);
+void coopTestThrowNextRxArm(const std::string& state, bool backHidden, int seat = 0);
 
 /// coop (TEST-ONLY `equip_holds_defer`, HOST): while on, the host's
 /// pre-battle hold table waits (its newest refusal kept); off sends it at the next pump pass. Never called by game logic.
@@ -770,7 +770,7 @@ bool coopTestEquipHoldsDeferred();
 /// coop (TEST-ONLY `force_send_failure`, HOST): arms a one-shot - the host's TCP thread takes its real
 /// send-failure branch at its next send to the partner (onConnect -3, the partner's socket closed). Inert unless armed.
 /// Never called by game logic.
-void coopTestForceSendFailureArm();
+void coopTestForceSendFailureArm(int seat = 0);
 
 /// coop (TEST-ONLY `force_server_error`, HOST): onConnect -3 from the main thread with the partner's socket still open, the
 /// state a message handler's exception leaves; updateCoopTask's -3 campaign arm runs at the next pump. Never called by game logic.
