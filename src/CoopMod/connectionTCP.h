@@ -607,7 +607,7 @@ class connectionTCP
 	static bool legacyBattleMessageDropped(const std::string& state);
 	void sendMissionFile();
 	/// issue #93: stream the RUNNING skirmish battle to a rejoining client.
-	void streamSkirmishBattleToClient();
+	void streamSkirmishBattleToClient(int seat = -1); // -1 = everybody who is here
 	int gamePaused = 0; // 0 = no set, 1 = team, 2 = your
 	int getCurrentTurn();
 	static bool getCoopStatic(); // is the player actually connected?

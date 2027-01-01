@@ -33906,7 +33906,13 @@ void offerBattleTo(Game* game, int seat)
 		Log(LOG_WARNING) << "[coop-handshake] seat " << seat << " asks for the battle that is on its way to it - ignoring";
 		return;
 	}
+	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Active && !coopBattleAuthority().peerAbsent.load())
+	{
+		Log(LOG_WARNING) << "[coop-handshake] seat " << seat << " asks for a battle that nobody is missing in - ignoring";
+		return;
+	}
 	g_offerWaits.add(seat);
+	CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Loading);
 	offerWaitingBattles(game);
 }
 
@@ -33938,13 +33944,12 @@ void offerWaitingBattles(Game* game)
 			if (!coopBattleQuiescent())
 				continue; // a copy is made between two actions
 			g_offerWaits.remove(seat);
-			if (!CoopPlayers::player(seat).playing())
-				coopBattleAuthority().peerAbsent = true; // everybody waits while it loads
 			offerRejoinBattle(game, seat);
 		}
-		else
+		else // the battle is over
 		{
 			g_offerWaits.remove(seat);
+			CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Playing);
 		}
 	}
 }
@@ -39268,7 +39273,7 @@ void connectionTCP::updateCoopTask()
 				}
 			}
 			coopBattleAuthority().peerAbsent = true;
-			if (CoopHandshake::coopOnlyPlayerOfBattle(seat))
+			if (CoopPlayers::connected().size() <= 2) // nobody else counts the events of this battle
 				CoopPump::reset(false);
 			connectionTCP::session.resumeAck = false;
 			if (!resyncWaitDialog)
@@ -42963,7 +42968,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				connectionTCP::session.resumeAck = CoopPlayers::missing().empty() && CoopPlayers::loading().empty();
 			}
 			else
-				streamSkirmishBattleToClient();
+				streamSkirmishBattleToClient(CoopNet::sender());
 		}
 		else if (_game->getSavedGame() && !busy && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
 		{
@@ -45710,7 +45715,7 @@ void connectionTCP::sendMissionFile()
  * Only the host serves this; the live-battle/authority-paused guards live in
  * offerRejoinBattle() itself (see CoopHandshake.h's doc comment).
  */
-void connectionTCP::streamSkirmishBattleToClient()
+void connectionTCP::streamSkirmishBattleToClient(int seat)
 {
 	if (!getServerOwner() || !_game->getSavedGame() || !_game->getSavedGame()->getSavedBattle())
 	{
@@ -45722,19 +45727,19 @@ void connectionTCP::streamSkirmishBattleToClient()
 	connectionTCP::coop_save_owner_player_id = 0;
 
 	// coop: CONTINUE BATTLE streams a battle loaded off disk with nothing offered yet (phase Idle): the disk-resume offer, not the
-	// in-memory rejoin below (that one needs a live paused battle, phase Active).
-	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle && connectionTCP::session.customBattleResumeLoading)
+	// in-memory rejoin (that one needs a live paused battle, phase Active).
+	const bool loaded = coopBattleAuthority().phase.load() == CoopBattlePhase::Idle && connectionTCP::session.customBattleResumeLoading;
+	for (int to : seat > 0 ? std::vector<int>{ seat } : CoopPlayers::connected())
 	{
-		CoopHandshake::offerBattleTo(_game, CoopNet::sender());
-		Log(LOG_INFO) << "[coop] CONTINUE BATTLE offers the loaded Custom Battle to "
-			<< CoopPlayers::name(CoopNet::sender()) << " (disk-resume offer)";
-		return;
+		if (to == 0)
+			continue;
+		CoopHandshake::offerBattleTo(_game, to);
+		if (loaded)
+			Log(LOG_INFO) << "[coop] CONTINUE BATTLE offers the loaded Custom Battle to " << CoopPlayers::name(to)
+				<< " (disk-resume offer)";
+		else
+			Log(LOG_INFO) << "[coop] skirmish rejoin: streaming the live battle to " << CoopPlayers::name(to);
 	}
-
-	CoopHandshake::offerBattleTo(_game, CoopNet::sender());
-
-	Log(LOG_INFO) << "[coop] skirmish rejoin: streaming the live battle to "
-		<< CoopPlayers::name(CoopNet::sender());
 }
 
 int connectionTCP::getCurrentTurn()
