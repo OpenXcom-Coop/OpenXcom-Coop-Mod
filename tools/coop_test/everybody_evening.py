@@ -284,7 +284,7 @@ class Fight(fights.Battle):
 
 class Evening(works.Run):
     def __init__(self, p, args, sides, write):
-        super().__init__(p, "shared" if args.mode == "shared" else "separate", args.seed, write)
+        super().__init__(p, "shared" if args.mode == "shared" else "separate", args.seed, write, 0)     # the evening has attacks of its own
         self.args, self.sides, self.started = args, sides, time.monotonic()
         self.players = [Player(self, p.seat_of(gc), gc) for gc in p.all]
         self.crashes = crash_files()

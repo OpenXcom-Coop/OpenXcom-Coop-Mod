@@ -135,7 +135,7 @@ class Player:
                 self.dogfight(None, 0, None, *[self.rng.random() for _ in range(3)])
                 time.sleep(0.1)
             if not self.run.stop.is_set():
-                raise AssertionError("the clock stands still or is too slow")
+                raise AssertionError("the clock stands still or is too slow: wanted minute %d, %s" % (until, self.run.clocks()))
         except Exception as e:  # noqa: BLE001
             self.error = "%s: %s" % (type(e).__name__, str(e)[:1500])
             self.run.write("seat %d: %s" % (self.seat, traceback.format_exc()))
@@ -583,6 +583,20 @@ class Run:
             assert time.monotonic() < end, "%s: another world than the host's (host != player):\n  %s" % (tag, "\n  ".join(wrong))
             time.sleep(0.5)
         self.p.assert_no_desync(tag)
+
+    def clocks(self):
+        """What can hold the clock, of every player, twice a second apart: the time, the buttons, the windows, the dogfights."""
+        told = []
+        for _ in range(2):
+            for pl in self.players:
+                air = pl.gc.cmd({"cmd": "dogfight_state"})
+                told.append({"seat": pl.seat, "minute": minutes_of(self.time(pl.gc)), "states": session.states(pl.gc),
+                             "clock": pl.gc.cmd({"cmd": "geo_clock"}), "fights to begin": air.get("pending"), "dogfights": [
+                                 {k: f.get(k) for k in ("craftType", "craftId", "ufoId", "minimized", "ended", "visible", "statusText")}
+                                 for f in air.get("dogfights") or []]})
+            time.sleep(1)
+        told.append(self.players[0].gc.cmd({"cmd": "session_seats"}))
+        return told
 
     def clock_runs(self, timeout=20):
         """Ten minutes on every globe. A window that opens meanwhile is closed, a dogfight is minimized: it stops the clock."""
