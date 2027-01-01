@@ -2592,6 +2592,19 @@ void armHostileBaseline()
 	g_hostileBaseNeeded = true;
 }
 
+void resendEmptyTiles(SavedBattleGame* battle)
+{
+	std::lock_guard<std::mutex> lock(g_revealMutex);
+	const int n = battle ? battle->getMapSizeXYZ() : 0;
+	if (g_publishedReveal.size() != (std::size_t)n)
+		return; // nothing is published yet, so everything goes out
+	for (int i = 0; i < n; ++i)
+	{
+		if (battle->getTile(i)->isVoid())
+			g_publishedReveal[(std::size_t)i] = 0u;
+	}
+}
+
 /// CLIENT: apply ONE reveal delta object @a d (an envelope's `reveal`, or one entry of its `revealOther`).
 static void applyOneDelta(SavedBattleGame* battle, const Json::Value& d, std::uint32_t seq, const std::string& kind)
 {
@@ -34238,13 +34251,14 @@ void offerRejoinBattle(Game* game, int seat, bool resync)
 	else
 	{
 		// The battle stays Active for the others, and nobody acts in it while somebody is missing or loads (peerAbsent).
-		// The aliens' knowledge of the map is in no copy: it is the first event behind this one.
+		// The aliens' knowledge of the map and the explored empty tiles are in no copy: they are the first events behind this one.
 		const PendingHost kept = g_pendingHost;
 		g_pendingHost = pending;
 		coopSendStartOffer(seat, true);
 		g_pendingHost = kept;
 		CoopFog::authorHostilePass(battle, true);
 		CoopReveal::armHostileBaseline();
+		CoopReveal::resendEmptyTiles(battle);
 	}
 
 	Log(LOG_INFO) << "[coop-handshake] rejoin battle_offer sent (battleId=" << battleId
@@ -35544,6 +35558,7 @@ void onReady(Game* game, const Json::Value& ready)
 		CoopFog::ensureAllocated(activeBattle);
 		CoopFog::authorHostilePass(activeBattle, true);
 		CoopReveal::armHostileBaseline();
+		CoopReveal::resendEmptyTiles(activeBattle); // the host may have sent them while nobody was there
 		// the returning player's END TURN press is dropped (it must press again)
 		// and both machines get the true tally; the pause kept it.
 		CoopEndTurn::onSeatRejoined(activeBattle, seat);

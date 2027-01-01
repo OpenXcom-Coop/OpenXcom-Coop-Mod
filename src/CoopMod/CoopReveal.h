@@ -149,6 +149,9 @@ void emitPendingOtherSides();
 /// HOST: arm emitPendingBaseline(). Called once, when the host's battle reaches
 /// phase Active.
 void armHostileBaseline();
+/// HOST, a player gets a copy of the running battle: no save carries empty tiles, so the next event sends again which of
+/// them the players have explored. Smoke that drifts into one makes it a tile of the save.
+void resendEmptyTiles(SavedBattleGame* battle);
 
 /// CLIENT: apply @a env's `reveal` field to @a battle, if present, then each entry of its `revealOther`.
 /// Handles both shapes: `add` (sparse delta) and
