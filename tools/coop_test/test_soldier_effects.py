@@ -427,8 +427,7 @@ def row_7(r, x, st):  # the client leaves to the main menu and rejoins: the worl
             if session.has_state(gc, "Profile"):      # the Profile popups a join pushes
                 # top: a press while the world loads would close the LoadGameState over the client's Profile
                 gc.cmd({"cmd": "profile_ok", "top": True})
-        d = host_dialog(h)
-        return d["code"] == RECONNECT and d["backVisible"] is True
+        return session.everybody_is_back(h)
     shown = wait_until(resume_shown, 120, 0.2)
     r.ev["join_tcp, RESUME shown s"] = [join.get("ok"), round(time.time() - t1, 2)]
     r.need("resumeShown", shown, {"host": [host_dialog(h), stack(h)], "client": stack(c)})

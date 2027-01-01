@@ -143,6 +143,7 @@ def rejoin(r, under):
     c2 = r.client2 = GameClient("client2", None, make_user_dir(f"fatal_vote_client2_{r.rid.lower()}"))
     r.machines.append(c2)
     step(r, "3 client2 spawn and connect", lambda: (c2.spawn(), c2.connect()))
+    session.keep_waiting(h)
     step(r, "4 rejoin_skirmish", lambda: rejoin_skirmish(c2, r.port))
 
     def s5():
@@ -155,10 +156,10 @@ def rejoin(r, under):
         def offered():
             if session.has_state(h, "Profile"):        # the join's popup sits over the dialog
                 return h.cmd({"cmd": "profile_ok"}) and None
-            return dialog(h).get("backVisible") or None
+            return session.everybody_is_back(h) or None
         h.wait_for("host dialog offers RESUME", offered, timeout=REJOIN_S, interval=0.5)
         d = dialog(h)
-        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and d.get("backText") == "RESUME", f"host dialog {d}"
+        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and not d.get("backVisible"), f"host dialog {d}"
 
     def s7():
         h.wait_for(f"host top {under}", lambda: (fvt.top(h) == under) or None, timeout=REJOIN_S, interval=0.25)
@@ -181,7 +182,7 @@ def rejoin(r, under):
                             "client2Fv": fvt.norm(fvt.fv(c2))}
     if st2[-1:] != [DLG] or fvt.QUESTION in st2:
         r.fail("rejoin", f"client2 stack {st2} before RESUME (want dialog 68 on top and no question)")
-    h.ok({"cmd": "coop_dialog_back"})
+    session.press_back_when_shown(h, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
     t_res = time.time()
     step(r, "7 RESUME: the host's question/hold back on top, client2 off dialog 68", s7)
     step(r, "8 phase Active on both, peerAbsent false, battleId unchanged", s8)

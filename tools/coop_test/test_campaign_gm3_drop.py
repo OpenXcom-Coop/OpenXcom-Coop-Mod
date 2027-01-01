@@ -278,7 +278,7 @@ def rejoin_geoscape(host, x, ev):
             if top(gc) == "Profile" and (gc is host or dlg(c2).get("code") != 52):
                 pok.append([gc.name, round(time.time() - t_j, 2), gc.cmd({"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(host)
-        return top(host) == "CoopState" and d.get("code") == 62 and d.get("backVisible") is True
+        return session.everybody_is_back(host)
     ok, secs = wait(ready, REJOIN_S)
     ev.update(profileOk=pok, readyS=secs, afterJoin=dict(host_view(host), client2Gamemode=G3E.coop(c2).get("gamemode")))
     if not ok:

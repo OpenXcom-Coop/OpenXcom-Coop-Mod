@@ -86,6 +86,7 @@ def rejoin(host, client2, ev):
     """test_rejoin_end_turn.stage_rejoin steps 3-9 (:179-218), the RESUME press through press_back_when_shown."""
     m = (host, client2)
     guarded("gm2 rejoin", lambda: (client2.spawn(), client2.connect()), m)
+    session.keep_waiting(host)
     guarded("gm2 rejoin", lambda: rejoin_skirmish(client2, KEY), m)
 
     def held():
@@ -102,10 +103,10 @@ def rejoin(host, client2, ev):
             # the join's popup sits over the dialog (test_rejoin_end_turn :193-194)
             if session.has_state(host, "Profile"):
                 return host.cmd({"cmd": "profile_ok"}) and None
-            return dialog(host).get("backVisible") or None
+            return session.everybody_is_back(host) or None
         host.wait_for("host dialog offers RESUME", up, timeout=REJOIN_S, interval=0.5)
         d = dialog(host)
-        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and d.get("backText") == "RESUME", f"host dialog {d}"
+        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and not d.get("backVisible"), f"host dialog {d}"
         return {k: d.get(k) for k in ("code", "backText", "backVisible")}
     ev["offer"] = guarded("gm2 rejoin", offered, m)
     ev["press"] = guarded("gm2 rejoin", lambda: session.press_back_when_shown(host, "host RESUME",
