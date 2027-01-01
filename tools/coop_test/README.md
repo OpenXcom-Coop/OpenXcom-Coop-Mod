@@ -71,8 +71,9 @@ campaign each run.
 A file that starts more than two games says so in a line `GAMES = 3` or
 `GAMES = 4` at the start of a line. The runners read it: CI gives such a test a
 whole machine, `run_parallel.py` and `tools/ci/run_local_suite.ps1` run these
-tests last, on half as many lanes. While `tools/ci/many_games.json` says
-`"enabled": false` they are left out, except when they are named.
+tests last, on half as many lanes. `tools/ci/many_games.json` names the green ones under
+`"run"`. The others wait there with a reason and are left out, except when they are
+named on the command line. A new file goes into one of the two lists.
 
 `party.py` starts a host with one, two or three clients and drives them
 together: `Party(tag, players)`, then `start_campaign("shared")`,
