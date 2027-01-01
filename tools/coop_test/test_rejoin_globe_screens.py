@@ -17,7 +17,8 @@ returning player.
   sell_list       Shared only: both have the Sell list open and each has changed a row. The host keeps the list, both
                   amounts and its place in it, and the player who dropped is no longer named on it. The returning player
                   who opens the list again sees the same amounts.
-  gift_sent       Shared only: the second player gives a soldier away and is gone at once. Done or not done, on both.
+  gift_sent       Shared only: the second player gives a soldier away and is gone at once. Done or not done, on both,
+                  and the host has the window about it only when it is done.
 
 One EVIDENCE line and one PASS / FAIL line per cell. Every row runs after a failure. Exit 0 only when every cell passes,
 else 2.
@@ -79,8 +80,9 @@ class Globe:
         for gc in (self.host, self.client):
             gc.connect()
 
-    def drop_and_return(self, row, watch=None):
-        """drop the second player with the host's stack as it is; the cells every row has; then the return and RESUME"""
+    def drop_and_return(self, row, watch=None, last_window=None):
+        """drop the second player with the host's stack as it is; the cells every row has; then the return and RESUME.
+        last_window: what the player's last order opens on the host, if it still arrives"""
         before = D.stk(self.host)
         self.client.kill()
         self.gone.append(self.client)
@@ -89,6 +91,8 @@ class Globe:
         time.sleep(STANDS_S)
         second = (clock(self.host), watch() if watch else None)
         under = D.stk(self.host)
+        if last_window in under:
+            before = before + [last_window]
         cell(row + "-waits", up and under == before + [WAIT] and "ClientPlayer" in (D.dlg(self.host).get("title") or ""),
              {"before": before, "under": under, "dialog": D.dlg(self.host)})
         cell(row + "-stands_still", first == second, {"first": first, "second": second})
@@ -259,8 +263,10 @@ def row_gift_sent(g):
     before = owners()[0]
     name = next(n for n, o in sorted(before.items()) if o == 1)
     g.client.ok({"cmd": "gift", "name": name, "owner": 0})
-    g.drop_and_return(g.name)
+    g.drop_and_return(g.name, last_window="GiftNoticeState")
     after = owners()
+    told = "GiftNoticeState" in D.stk(g.host)
+    cell(g.name + "-the_receiver_is_told", told == (after[0][name] == 0), {"owner": after[0].get(name), "host": D.stk(g.host)})
     cell(g.name + "-not_half", after[0] == after[1] and after[0][name] in (0, 1)
          and {k: v for k, v in after[0].items() if k != name} == {k: v for k, v in before.items() if k != name},
          {"soldier": name, "host": after[0].get(name), "client": after[1].get(name)})

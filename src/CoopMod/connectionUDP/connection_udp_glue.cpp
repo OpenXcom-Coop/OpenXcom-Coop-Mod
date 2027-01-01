@@ -74,12 +74,22 @@ static std::vector<UdpPeer> udpPeers()
 }
 
 // true while this HOST holds a paused battle (peer left mid-Active, the
-// authority spared and peerAbsent latched by handleUdpRemotePeerLost()/disconnectTCP()). Atomics only: safe on
-// the main, ping and relist threads alike.
+// authority spared and peerAbsent latched by disconnectTCP()), also while a player was on its way back into it.
 static bool udpPausedBattleHeld()
 {
 	const BattleAuthority& a = coopBattleAuthority();
-	return a.hostSim.load() && a.peerAbsent.load() && a.phase.load() == CoopBattlePhase::Active;
+	const CoopBattlePhase phase = a.phase.load();
+	return a.hostSim.load() && a.peerAbsent.load() && (phase == CoopBattlePhase::Active || phase == CoopBattlePhase::Handshake);
+}
+
+// Nothing of an earlier connection is left for the next one. The battle belongs to the game thread: a connection that is
+// started on another thread leaves it alone.
+static void clearEarlierSession()
+{
+	if (coopOnGameThread())
+		clearNetworkSessionQueues(!udpPausedBattleHeld());
+	else
+		clearNetworkTransportQueues();
 }
 
 static std::string jsonToCompactString(const Json::Value& v)
@@ -481,7 +491,7 @@ bool openUdpHost(const std::function<bool()>& cancelled)
 		return false;
 	const UdpStarting starting;
 	stopUdpTransports();
-	clearNetworkSessionQueues(!udpPausedBattleHeld());
+	clearEarlierSession();
 	coopNoteConnectionEnd(std::string());
 	s_udpHostStays = true;
 	coopSession = false; // until a player is in
@@ -529,7 +539,7 @@ bool startUdpPeer(const std::string& remoteHost,
 	// being delivered after a new peer joins.
 	// the relist rejoin still drops the old peer's queues, but a held
 	// paused battle keeps its authority, so offerRejoinBattle() finds it still paused.
-	clearNetworkSessionQueues(!udpPausedBattleHeld());
+	clearEarlierSession();
 	coopNoteConnectionEnd(std::string());
 
 	const std::weak_ptr<connectionUDP> transport = addTransport(cfg, isHost);
@@ -681,7 +691,7 @@ void stopUdpPeer()
 	// Drop any queued gameplay packets from the old peer.
 	// the queues still drop, but a held paused battle keeps its
 	// authority (battleId, seat map, baton), as the TCP leave's spared clear does.
-	clearNetworkSessionQueues(!udpPausedBattleHeld());
+	clearEarlierSession();
 
 	// Only stop the UDP transport. Do not change onConnect, coopSession,
 	// server_owner or onTcpHost here. The old connectionTCP::disconnectTCP()

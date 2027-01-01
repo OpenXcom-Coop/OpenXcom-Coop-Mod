@@ -1241,8 +1241,10 @@ void GeoscapeState::init()
 
 		// Private Separate research must still start identically for players who
 		// selected the same faction. Month-zero arc scripts have only now settled
-		// the host's real starting profile. Copy that baseline once, before the
-		// authoritative world is streamed; subsequent research remains private.
+		// the real starting profile of the first base's owner: the host, or the first
+		// X-COM player to build when the host plays the aliens. Copy that baseline
+		// once, before the authoritative world is streamed; subsequent research
+		// remains private.
 		if (_game->getCoopMod()->isSeparateEconomy()
 			&& !_game->getSavedGame()->getSeparateCampaign().isResearchSharingEnabled())
 		{
@@ -1250,19 +1252,21 @@ void GeoscapeState::init()
 			const std::vector<std::string> players = _game->getSavedGame()->economyPlayers();
 			if (!players.empty())
 			{
-				const SeparateEcon::CampaignData::PlayerState* hostProfile = separate.getPlayer(players.front());
-				if (hostProfile)
-					for (size_t i = 1; i < players.size(); ++i)
+				const std::string first = separate.getPlayer(initialBase->getOwnerPlayerName())
+					? initialBase->getOwnerPlayerName() : players.front();
+				const SeparateEcon::CampaignData::PlayerState* firstProfile = separate.getPlayer(first);
+				if (firstProfile)
+					for (const std::string& player : players)
 					{
-						SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(players[i]);
-						if (peerProfile && peerProfile->faction == hostProfile->faction)
+						SeparateEcon::CampaignData::PlayerState* peerProfile = separate.getPlayer(player);
+						if (peerProfile && player != first && peerProfile->faction == firstProfile->faction)
 						{
-							separate.replaceCompletedResearch(players[i], hostProfile->completedResearch);
+							separate.replaceCompletedResearch(player, firstProfile->completedResearch);
 							// Private research keeps the topics a discovery disables per
-							// player. The partner takes the host's disabled topics too, or
+							// player. The partner takes that player's disabled topics too, or
 							// its research menu would offer topics the shared starting
 							// research already closed.
-							peerProfile->disabledResearch = hostProfile->disabledResearch;
+							peerProfile->disabledResearch = firstProfile->disabledResearch;
 						}
 					}
 			}
