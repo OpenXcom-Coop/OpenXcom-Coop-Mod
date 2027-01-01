@@ -86,7 +86,7 @@ def teams(p):
     holds(p, "for the aliens", aliens, aliens[0])
     say(p, 0, "for the squad")
     holds(p, "for the squad", xcom, 0)
-    say(p, aliens[-1], "for everybody", all=True)
+    say(p, aliens[-1], "for everybody", to="all")
     holds(p, "for everybody", range(p.players), aliens[-1])
     p.set_teams({n: "XCOM" for n in aliens})
 

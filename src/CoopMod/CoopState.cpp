@@ -60,6 +60,7 @@
 #include "../Mod/RuleSoldier.h"
 #include "../Engine/Yaml.h"
 #include "CoopBattleSetup.h"
+#include "CoopSide.h"
 #include "CraftSeats.h"
 #include "BattleAuthority.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
@@ -195,7 +196,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_window = new Window(this, 216, 82, 52, 59, POPUP_BOTH);
 		_txtTitle = new Text(196, 36, 62, 69);
 	}
-	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
+	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED || state == COOP_DLG_ALIENS_SURRENDERED)
 	{
 		// content-sized notice: two wrapped lines plus a single OK row
 		_window = new Window(this, 216, 64, 52, 68, POPUP_BOTH);
@@ -415,12 +416,12 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_XCOM_RETREATED)
+	if (state == COOP_DLG_XCOM_RETREATED || state == COOP_DLG_ALIENS_SURRENDERED)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
 		_txtTitle->setAlign(ALIGN_CENTER);
-		_txtTitle->setText(tr("STR_COOP_XCOM_HAS_LEFT"));
+		_txtTitle->setText(tr(state == COOP_DLG_XCOM_RETREATED ? "STR_COOP_XCOM_HAS_LEFT" : "STR_COOP_ALIENS_HAVE_SURRENDERED"));
 
 		_btnBack->setText(tr("STR_OK"));
 		_btnBack->setX(110);
@@ -1882,15 +1883,9 @@ void CoopState::setGlobe(Globe *globe)
 // generation-time pass).
 UnitFaction coopSeatCanonicalFaction(int gamemode, int seat)
 {
-	switch (gamemode)
-	{
-	case 2: // PvP: seat0 = the vanilla FACTION_PLAYER group, seat1 = hostile
-		return (seat == (int)COOP_SEAT_0) ? FACTION_PLAYER : FACTION_HOSTILE;
-	case 3: // PvP inverted
-		return (seat == (int)COOP_SEAT_0) ? FACTION_HOSTILE : FACTION_PLAYER;
-	default: // 0/1 classic/SHARED: every seated unit is player-side
-		return FACTION_PLAYER;
-	}
+	// PvP: the side the seat's player picked. Every other mode seats player-side units only (with every player on the
+	// aliens too: assignSeatsAndFactions() makes them the player side).
+	return CoopSide::seatPlaysAliens(gamemode, seat) ? FACTION_HOSTILE : FACTION_PLAYER;
 }
 
 // See CoopBattleSetup.h.
@@ -1904,16 +1899,131 @@ int coopSeatForUnownedUnit(int faction)
 	return (int)COOP_SEAT_NONE;
 }
 
-void coopStampSpawnedUnitSeat(BattleUnit* unit)
+// The battle's seats that command @a faction, in order.
+static std::vector<int> coopSeatsOfFaction(int faction)
+{
+	std::vector<int> found;
+	for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+		if (coopBattleAuthority().seatMapped(seat) && coopBattleAuthority().factionOf(seat) == faction)
+			found.push_back(seat);
+	return found;
+}
+
+// The seat of the player who made a new unit of @a faction out of @a from or with its item, none when that player is
+// not on that side. A Chryssalid out of a zombie stays with the zombie's player; a zombie belongs to whoever struck
+// the dead victim last.
+static int coopSeatOfMaker(SavedBattleGame* save, int faction, const BattleUnit* from)
+{
+	if (!save || !from)
+		return (int)COOP_SEAT_NONE;
+	const std::vector<int> seats = coopSeatsOfFaction(faction);
+	const auto commands = [&seats](const BattleUnit* unit)
+	{
+		return std::find(seats.begin(), seats.end(), (int)unit->getCoopSeat()) != seats.end();
+	};
+	if (commands(from))
+		return (int)from->getCoopSeat();
+	if (!from->isOut())
+		return (int)COOP_SEAT_NONE;
+	for (const auto* unit : *save->getUnits())
+		if (unit && unit->getId() == from->getMurdererId() && commands(unit))
+			return (int)unit->getCoopSeat();
+	return (int)COOP_SEAT_NONE;
+}
+
+// The seat among those that command @a faction with the fewest living units; the lowest one when several are equal.
+static int coopSeatWithFewestUnits(SavedBattleGame* save, int faction)
+{
+	int best = (int)COOP_SEAT_NONE, fewest = 0;
+	for (int seat : coopSeatsOfFaction(faction))
+	{
+		int living = 0;
+		for (const auto* unit : *save->getUnits())
+			if (unit && (int)unit->getCoopSeat() == seat && !unit->isOut())
+				++living;
+		if (best == (int)COOP_SEAT_NONE || living < fewest)
+		{
+			best = seat;
+			fewest = living;
+		}
+	}
+	return best;
+}
+
+void coopStampSpawnedUnitSeat(BattleUnit* unit, const BattleUnit* from)
 {
 	if (!unit || unit->getCoopSeat() != COOP_SEAT_NONE)
 		return;
-	const int seat = coopSeatForUnownedUnit((int)unit->getOriginalFaction());
+	const int faction = (int)unit->getOriginalFaction();
+	const int gamemode = CoopSide::gamemode(connectionTCP::getStaticSave());
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	int seat = (int)COOP_SEAT_NONE;
+	if (gamemode == 4 || CoopSide::isPvpMode(gamemode))
+	{
+		seat = coopSeatOfMaker(save, faction, from);
+		// Several players on the alien side share what appears by itself. Two players of an all-alien battle keep
+		// their rule: the host's.
+		const bool aliens = gamemode == 4 ? faction == (int)FACTION_PLAYER : faction == (int)FACTION_HOSTILE;
+		if (seat == (int)COOP_SEAT_NONE && save && aliens && (gamemode != 4 || coopSeatsOfFaction(faction).size() > 2))
+			seat = coopSeatWithFewestUnits(save, faction);
+	}
+	if (seat == (int)COOP_SEAT_NONE)
+		seat = coopSeatForUnownedUnit(faction);
 	if (seat == (int)COOP_SEAT_NONE)
 		return; // an AI side (co-op aliens / civilians, PvP civilians): unseated, its AI module kept (vanilla)
 	unit->setCoopSeat((CoopSeat)seat);
 	if (unit->getOriginalFaction() != FACTION_PLAYER)
 		unit->setAIModule(nullptr); // a PvP side a seat commands: no AI module, as at generation
+}
+
+// See CoopBattleSetup.h.
+UnitFaction coopSpawnFaction(UnitFaction ruleFaction)
+{
+	if (!isCoopBattle() || CoopSide::gamemode(connectionTCP::getStaticSave()) != 4)
+		return ruleFaction;
+	if (ruleFaction == FACTION_HOSTILE)
+		return FACTION_PLAYER;
+	return ruleFaction == FACTION_PLAYER ? FACTION_HOSTILE : ruleFaction;
+}
+
+// See CoopBattleSetup.h.
+std::vector<int> coopDealUnits(const std::vector<int>& ranks, const std::vector<int>& seats)
+{
+	std::vector<int> dealt(ranks.size(), (int)COOP_SEAT_NONE);
+	if (seats.empty())
+		return dealt;
+	std::vector<size_t> order(ranks.size());
+	for (size_t i = 0; i < order.size(); ++i)
+		order[i] = i;
+	std::stable_sort(order.begin(), order.end(), [&ranks](size_t a, size_t b) { return ranks[a] > ranks[b]; });
+	for (size_t i = 0; i < order.size(); ++i)
+		dealt[order[i]] = seats[i % seats.size()];
+	return dealt;
+}
+
+// Deals @a units over @a seats (coopDealUnits()).
+static void coopDealSeats(const std::vector<BattleUnit*>& units, const std::vector<int>& seats)
+{
+	std::vector<int> ranks;
+	for (const BattleUnit* unit : units)
+		ranks.push_back(unit->getRankIntUnified());
+	const std::vector<int> dealt = coopDealUnits(ranks, seats);
+	for (size_t i = 0; i < units.size(); ++i)
+		units[i]->setCoopSeat((CoopSeat)dealt[i]);
+}
+
+// How many units each seat commands, for the log.
+static std::string coopSeatCounts(SavedBattleGame* save, const std::vector<int>& seats)
+{
+	std::string text;
+	for (int seat : seats)
+	{
+		int units = 0;
+		for (const auto* unit : *save->getUnits())
+			units += unit && (int)unit->getCoopSeat() == seat ? 1 : 0;
+		text += (text.empty() ? "seat " : ", seat ") + std::to_string(seat) + ": " + std::to_string(units);
+	}
+	return text;
 }
 
 // See CoopBattleSetup.h for the full
@@ -1935,7 +2045,8 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 		// (one canonical assignment, identical on both machines). Every generated hostile
 		// unit becomes FACTION_PLAYER with no AI module, seated in v2.0.6's order: the first
 		// floor(N/2) aliens in unit-list order to the client seat, the rest to
-		// the host's seat 0. Every generated player-side unit (soldiers, tanks) becomes FACTION_HOSTILE and
+		// the host's seat 0. Three and four players get them dealt rank by rank instead (coopDealUnits()).
+		// Every generated player-side unit (soldiers, tanks) becomes FACTION_HOSTILE and
 		// unseated: the host's alien-turn AI runs it (handleAI() gives it an AI module on its first move).
 		// Civilians stay as generated. Both seats map to FACTION_PLAYER (coopSeatCanonicalFaction()'s
 		// default arm, which the disk-resume seat rebuild reuses).
@@ -1955,6 +2066,7 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 		}
 		const int clientAliens = (clientSeat == (int)COOP_SEAT_NONE) ? 0 : aliens / 2;
 		int toClient = clientAliens;
+		std::vector<BattleUnit*> alienUnits;
 		for (auto* unit : *save->getUnits())
 		{
 			if (!unit)
@@ -1965,6 +2077,9 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 				unit->setOriginalFaction(FACTION_PLAYER); // funnel
 				unit->convertToFaction(FACTION_PLAYER);
 				unit->setAIModule(nullptr);
+				if (unit->getSpawnUnitFaction() == FACTION_HOSTILE)
+					unit->setSpawnUnitFaction(FACTION_PLAYER); // what comes out of a zombie stays on its side
+				alienUnits.push_back(unit);
 				if (toClient > 0)
 				{
 					unit->setCoopSeat((CoopSeat)clientSeat);
@@ -1994,9 +2109,10 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 				unit->setCoopSeat(COOP_SEAT_NONE); // civilians never seated
 			}
 		}
-		Log(LOG_INFO) << "[coop-battle-setup] PvE2 split: " << aliens << " alien(s) to the players (seat 0: "
-			<< (aliens - clientAliens) << ", seat " << clientSeat << ": " << clientAliens
-			<< "); the X-COM side to the host's AI";
+		if (seats.size() > 2)
+			coopDealSeats(alienUnits, seats);
+		Log(LOG_INFO) << "[coop-battle-setup] PvE2 split: " << aliens << " alien(s) to the players ("
+			<< coopSeatCounts(save, seats) << "); the X-COM side to the host's AI";
 		return;
 	}
 
@@ -2007,6 +2123,7 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 		coopBattleAuthority().setSeatFaction(seat, (int)coopSeatCanonicalFaction(gamemode, seat));
 	}
 
+	std::vector<BattleUnit*> alienUnits; // PvP
 	for (auto* unit : *save->getUnits())
 	{
 		if (!unit)
@@ -2054,23 +2171,34 @@ void assignSeatsAndFactions(SavedBattleGame* save, int gamemode, const std::vect
 				continue;
 			}
 
-			const int seat = (gamemode == 2)
-				? (orig == FACTION_PLAYER ? (int)COOP_SEAT_0 : (int)COOP_SEAT_1)
-				: (orig == FACTION_PLAYER ? (int)COOP_SEAT_1 : (int)COOP_SEAT_0);
-			const UnitFaction faction = coopSeatCanonicalFaction(gamemode, seat);
+			unit->setOriginalFaction(orig); // funnel
+			unit->convertToFaction(orig);
 
-			unit->setOriginalFaction(faction); // funnel
-			unit->convertToFaction(faction);
-			unit->setCoopSeat((CoopSeat)seat);
-
-			if (faction == FACTION_HOSTILE)
+			if (orig == FACTION_PLAYER)
 			{
+				// Several X-COM players: a soldier obeys its owner, a Separate campaign's tank the player who owns it.
+				// Everything else is the first X-COM player's.
+				const Soldier* soldier = unit->getGeoscapeSoldier();
+				const int owner = soldier ? soldier->getCoop()
+					: (connectionTCP::isSeparateCampaignStatic() ? (int)unit->getCoopSeat() : -1);
+				const bool ownerHere = std::find(seats.begin(), seats.end(), owner) != seats.end()
+					&& coopBattleAuthority().factionOf(owner) == (int)FACTION_PLAYER;
+				unit->setCoopSeat(ownerHere ? (CoopSeat)owner : (CoopSeat)coopSeatForUnownedUnit((int)orig));
+			}
+			else
+			{
+				alienUnits.push_back(unit); // dealt below
 				// The human-commanded hostile side: stop vanilla's alien-turn
 				// AI from double-driving these units now that a seat commands
 				// them directly.
 				unit->setAIModule(nullptr);
 			}
 		}
+	}
+	if (CoopSide::isPvpMode(gamemode))
+	{
+		coopDealSeats(alienUnits, coopSeatsOfFaction((int)FACTION_HOSTILE));
+		Log(LOG_INFO) << "[coop-battle-setup] PvP split: " << coopSeatCounts(save, seats);
 	}
 }
 
@@ -2186,7 +2314,7 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	const std::vector<std::pair<int, std::string>> squads = coopCustomBattleSquadSoldiers();
 	if (squads.empty())
 		return;
-	int merged = 0, full = 0;
+	int merged = 0, full = 0, aliens = 0;
 	// The places of the craft are dealt to the players in turn, the host first, and every player's own EQUIP CRAFT
 	// offers that share. Without shares (the option for an uneven crew) the squads fill what the host's crew leaves.
 	const int capacity = craft ? craft->getMaxUnitsClamped() : 0;
@@ -2198,6 +2326,12 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 	const size_t hostRoster = base->getSoldiers()->size(); // the soldiers of the squads are added behind them
 	for (const auto& entry : squads)
 	{
+		// A squad chosen before its player changed to the aliens stays at home.
+		if (CoopSide::sideOf(game->getSavedGame(), entry.first) != CoopSide::Side::Xcom)
+		{
+			++aliens;
+			continue;
+		}
 		Soldier* soldier = coopDeserializeGuestSoldier(game, entry.second);
 		if (!soldier)
 			continue;
@@ -2244,7 +2378,8 @@ void coopMergeCustomBattleSquads(Game* game, Craft* craft, Base* base)
 		++merged;
 	}
 	Log(LOG_INFO) << "[coop-skirmish] host: " << merged << " soldier(s) of the clients' squads on the "
-		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string());
+		<< (craft ? "craft" : "base") << (full ? ", " + std::to_string(full) + " left out (no room)" : std::string())
+		<< (aliens ? ", " + std::to_string(aliens) + " left out (their player is on the aliens)" : std::string());
 }
 
 // See the doc comment in CoopBattleSetup.h.

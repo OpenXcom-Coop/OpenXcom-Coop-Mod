@@ -36,6 +36,7 @@ import test_host_combat as HC  # noqa: E402
 SKYRANGER, INTERCEPTOR, AVENGER = "STR_SKYRANGER", "STR_INTERCEPTOR", "STR_AVENGER"
 TANK = "STR_TANK_CANNON"
 AMMO = "STR_HWP_CANNON_SHELLS"
+SILENT_SKIP = "the 15 places of its battle are 8 and 7 for exactly two players, the table row has three and four"
 KEY = "49961"                     # this file's lobby key
 CONFIRM_EQUIP_CRAFT = 557         # CoopState COOP_DLG_CONFIRM_EQUIP_CRAFT
 MOD_NAME = "coop_seat_shares"

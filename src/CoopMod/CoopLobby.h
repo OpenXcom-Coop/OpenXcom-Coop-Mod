@@ -69,6 +69,8 @@ bool soloBattle(Game *game);
 void dealSoloBattle(Game *game);
 /// HOST: may the campaign or the battle start? Looks for a changed setting first.
 bool everybodyReady(Game *game);
+/// HOST: a click gave a player another team, which is a changed setting like any other.
+void teamPicked();
 /// The last change of a setting took READY back, and this player has not pressed it again.
 bool settingsChanged();
 

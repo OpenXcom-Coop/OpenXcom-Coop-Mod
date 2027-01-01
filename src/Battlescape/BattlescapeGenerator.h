@@ -170,6 +170,8 @@ private:
 public:
 	/// Creates a new BattlescapeGenerator class
 	BattlescapeGenerator(Game* game);
+	/// coop: Creates a generator for a map of its own, not for the saved game's battle.
+	BattlescapeGenerator(Game* game, SavedBattleGame* save);
 	/// Cleans up the BattlescapeGenerator.
 	~BattlescapeGenerator();
 	/// Sets the XCom craft.
@@ -206,6 +208,8 @@ public:
 	void nextStage();
 	/// Generates an inventory battlescape.
 	void runInventory(Craft *craft);
+	/// coop: Generates a map with a craft alone and its crew on their places.
+	void runCraftOnly(Craft *craft);
 	/// coop (Separate): also put these base-store items on a craft inventory screen,
 	/// in place of moving the stores onto the craft for the screen.
 	void setInventoryStoreItems(const ItemContainer *items) { _inventoryStoreItems = items; }

@@ -34,6 +34,7 @@ struct ChatMessage
 	std::string player;
 	std::string text;
 	int seat = -1; // who wrote it, for the colour of the name. -1 = the game itself
+	bool toSide = false; // coop: only the players of one side read it
 };
 
 class ChatMenu
@@ -46,7 +47,10 @@ class ChatMenu
 	// coop: is this point (the game's screen coordinates, where draw() puts the window) inside the chat window?
 	bool containsPoint(double x, double y) const;
 	void draw(SDL_Surface* screen);
-	void addMessage(std::string time, std::string player, std::string text, int seat = -1);
+	void addMessage(std::string time, std::string player, std::string text, bool toSide = false, int seat = -1);
+	// coop: with players on both sides and an ally here, a message goes to the own side or to everybody (TAB). Else to everybody
+	bool hasSides() const;
+	bool writesToSide() const;
 	void clearMessages();
 	// coop: the player in seat @a from has seat @a to now, -1 = is gone and the place is free: the lines follow
 	void changeSeat(int from, int to);
@@ -70,6 +74,7 @@ class ChatMenu
 	Uint32 lastMiniChatClear = 0;
 	Uint32 pingSentTime = 0;
 	std::string inputText;
+	bool _toAll = false; // coop: the switch, for a game with sides
 	OpenXcom::Font* _font;
 	OpenXcom::Game* _game;
 	/// Where the next letter goes.
@@ -80,6 +85,7 @@ class ChatMenu
 	int rowHeight() const;
 	std::vector<std::pair<int, int> > _drawn; // top and height of every line in the window, as drawn last
 	std::string getCurrentTime();
+	std::string senderText(const ChatMessage& msg) const;
 };
 
 }

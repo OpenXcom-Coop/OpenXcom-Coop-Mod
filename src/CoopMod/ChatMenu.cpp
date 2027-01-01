@@ -31,6 +31,8 @@
 #include "CoopPlayers.h"
 #include "../Engine/Palette.h"
 #include "../Mod/Mod.h"
+#include "CoopSide.h" // coop: who reads a message
+#include "../Engine/Language.h"
 #include "CoopReport.h" // coop: the mini chat starts below the report corner notice
 #include <ctime>
 #include <algorithm>
@@ -83,6 +85,11 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 			// Remove last UTF-8 character properly
 			inputText = Unicode::codePointSubstrUTF8(inputText, 0, Unicode::codePointLengthUTF8(inputText) - 1);
 		}
+		else if (event.key.keysym.sym == SDLK_TAB)
+		{
+			if (hasSides())
+				_toAll = !_toAll;
+		}
 		else if (event.key.keysym.sym == SDLK_RETURN)
 		{
 			if (!inputText.empty())
@@ -107,6 +114,16 @@ void ChatMenu::handleEvent(const SDL_Event& event)
 	}
 }
 
+bool ChatMenu::hasSides() const
+{
+	return CoopSide::pvpOneWorld(_game->getSavedGame()) && CoopSide::mySideHasOthers();
+}
+
+bool ChatMenu::writesToSide() const
+{
+	return hasSides() && !_toAll;
+}
+
 void ChatMenu::say(const std::string& text)
 {
 	ChatMessage msg;
@@ -114,6 +131,7 @@ void ChatMenu::say(const std::string& text)
 	msg.player = _game->getCoopMod()->getHostName();
 	msg.text = text;
 	msg.seat = CoopPlayers::mySeat();
+	msg.toSide = writesToSide();
 
 	if (_game->getCoopMod()->getCoopStatic())
 	{
@@ -123,13 +141,28 @@ void ChatMenu::say(const std::string& text)
 		root["msg_player"] = msg.player;
 		root["msg_text"] = msg.text;
 		root["seat"] = msg.seat;
-
-		_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+		if (msg.toSide)
+		{
+			root["to"] = "side";
+			CoopSide::sendToMySide(root);
+		}
+		else
+		{
+			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+		}
 	}
 
 	messages.push_back(msg);
 	if (messages.size() > 8)
 		messages.erase(messages.begin());
+}
+
+// The writer of a line, with a mark when only one side reads it.
+std::string ChatMenu::senderText(const ChatMessage& msg) const
+{
+	if (!msg.toSide)
+		return msg.player;
+	return _game->getLanguage()->getString("STR_COOP_CHAT_SIDE_LINE").arg(msg.player);
 }
 
 /**
@@ -222,7 +255,7 @@ int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTim
 	Pen pen = { x, y };
 	if (withTime)
 		drawText(screen, "[" + msg.time + "] ", pen, x, maxWidth);
-	drawText(screen, msg.player, pen, x, maxWidth, colored ? colors : nullptr);
+	drawText(screen, senderText(msg), pen, x, maxWidth, colored ? colors : nullptr);
 	drawText(screen, ": " + msg.text, pen, x, maxWidth);
 	return pen.y + rowHeight();
 }
@@ -285,7 +318,10 @@ void ChatMenu::draw(SDL_Surface* screen)
 
 	SDL_FillRect(screen, &inputBox, SDL_MapRGB(screen->format, 40, 40, 40));
 
-	if (inputText.empty())
+	if (inputText.empty() && hasSides())
+		drawText(screen, _game->getLanguage()->getString(writesToSide() ? "STR_COOP_CHAT_TO_SIDE" : "STR_COOP_CHAT_TO_ALL"),
+			inputBox.x + 3, inputBox.y + 2, inputBox.w - 6);
+	else if (inputText.empty())
 		drawText(screen, "Type a message...", inputBox.x + 3, inputBox.y + 2, inputBox.w - 6);
 	else
 		drawText(screen, inputText, inputBox.x + 3, inputBox.y + 2, inputBox.w - 6);
@@ -357,13 +393,14 @@ void ChatMenu::draw(SDL_Surface* screen)
 	}
 }
 
-void ChatMenu::addMessage(std::string time, std::string player, std::string text, int seat)
+void ChatMenu::addMessage(std::string time, std::string player, std::string text, bool toSide, int seat)
 {
 	ChatMessage msg;
 	msg.seat = seat;
 	msg.time = time;
 	msg.player = player;
 	msg.text = text;
+	msg.toSide = toSide;
 
 	// Add to main chat
 	messages.push_back(msg);
@@ -391,6 +428,7 @@ void ChatMenu::clearMessages()
 {
 	messages.clear();
 	miniMessages.clear();
+	_toAll = false;
 }
 
 // coop: read-only view of the chat lines (the synced_options_state probe)

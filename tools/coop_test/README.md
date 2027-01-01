@@ -71,8 +71,9 @@ campaign each run.
 A file that starts more than two games says so in a line `GAMES = 3` or
 `GAMES = 4` at the start of a line. The runners read it: CI gives such a test a
 whole machine, `run_parallel.py` and `tools/ci/run_local_suite.ps1` run these
-tests last, on half as many lanes. While `tools/ci/many_games.json` says
-`"enabled": false` they are left out, except when they are named.
+tests last, on half as many lanes. `tools/ci/many_games.json` names the green ones under
+`"run"`. The others wait there with a reason and are left out, except when they are
+named on the command line. A new file goes into one of the two lists.
 
 `party.py` starts a host with one, two or three clients and drives them
 together: `Party(tag, players)`, then `start_campaign("shared")`,
@@ -406,6 +407,7 @@ finally:
 | `test_separate_player_gone_on_globe.py` | three games: the last player's game dies while the second has a purchase window open; both waiting windows name the player, the clock stands, and the window goes on after the return |
 | `test_separate_research_of_three.py` | three games: private research stays with the player whose base did it, shared research reaches all |
 | `test_separate_start_of_four.py` | four games: BEGIN waits for the last first base and names who is missing, uploads side by side, the first world and the starting money of four |
+| `test_separate_third_players_base.py` | three games: the last player's base is visited, defended with guests, lost and built again; a soldier is given away during the battle; who is asked, who reads what, who pays |
 | `test_separate_third_players_craft.py` | three games: the last player's craft lands with guests while the second player is in a base; who commands whom, who can sell the loot, and whose base screens open |
 | `test_separate_to_whom.py` | three games: the gift window has a button for each other player, and the list of bases of a transfer names their owners |
 | `test_separate_owner_screens.py` | the production, research and prisoner overviews, the soldier window, the first containment check after a load and INTERCEPT in the UFO tracker lead each player to its own bases and missions only |
