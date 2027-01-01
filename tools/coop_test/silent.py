@@ -355,6 +355,7 @@ class SilentPlayers:
         self.no_compare = None      # why the worlds of this test are not compared
         self.errors = []            # what the silent players found, apart from the test's own result
         self.mods = None            # the mods of the silent games
+        self.clocks_seen = False    # the host knows the speed of the silent players
         self.given = {}             # {(machine, command): when}, for the commands that both machines get
         self.mirrored = {}          # {command name: how often}
         self.bases = 0              # how many bases the host has, while the first ones are placed
@@ -374,6 +375,23 @@ class SilentPlayers:
             self._crew_for_the_client()
         if name in BEFORE_THE_HOST and self.joined and not self.waiting and gc is self.host:
             self._pass_on(obj)
+        if name == "geo_set_speed" and not self.clocks_seen and self.joined and not self.waiting and self.host.sock:
+            self._see_clocks()
+
+    def _see_clocks(self):
+        """The clock takes the slowest player. So before a test sets its speeds for the first time the host has to know that
+        the silent players have pressed the fastest one. They may still be somewhere else than on the globe: then no wait."""
+        end = time.monotonic() + 5
+        seats = range(3 - WAY, 3 - WAY + COUNT)
+        with _Busy(self):
+            while time.monotonic() < end:
+                if any(gc.sock is None or states(gc)[-1:] != ["GeoscapeState"] for gc in self.pilot.games):
+                    return
+                shown = {r.get("seat"): r.get("speed") for r in self.host._cmd({"cmd": "session_seats"}).get("seats") or []}
+                if all(shown.get(seat) == "_btn1Day" for seat in seats):
+                    break
+                time.sleep(0.05)
+        self.clocks_seen = True
 
     def _crew_for_the_client(self):
         """The host plays the aliens: the soldiers that nobody has chosen go to the first X-COM player. That is the client
@@ -538,7 +556,7 @@ class SilentPlayers:
     def _come_in(self):
         global SWAPPED
         client, join = self.waiting
-        self.waiting = None
+        self.waiting, self.clocks_seen = None, False
         self.client, self.client_name = client, str(join.get("player") or "ClientPlayer").strip()
         self.host = self._host_of(join)
         if self.host is None:
