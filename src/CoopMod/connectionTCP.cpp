@@ -691,7 +691,10 @@ void CoopSession::beginHosting()
 	std::vector<std::string> savedNames;
 	if (connectionTCP::_coopCampaign && save && save->isCoopSave())
 		savedNames = save->getCoopPlayers();
-	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames);
+	// A saved Custom Battle of more than two players goes on with these players, too.
+	else if (customBattleResumePending && connectionTCP::getStaticBattle())
+		savedNames = connectionTCP::getStaticBattle()->coopResume.players;
+	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames, connectionTCP::_coopCampaign);
 	g_leftByChoice.clear();
 }
 
