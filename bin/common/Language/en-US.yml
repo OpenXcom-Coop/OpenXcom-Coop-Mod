@@ -271,6 +271,11 @@ en-US:
   STR_COOP_DENY_WEAPON_MISSING: "Order cancelled - weapon unavailable"
   STR_COOP_DENY_ITEM_MISSING: "Order cancelled - item unavailable"
   STR_COOP_DENY_NOT_YOUR_UNIT: "Not one of your soldiers"
+  # coop: the same with three or four players, {0} = the player whose soldier it is
+  STR_COOP_DENY_PLAYERS_UNIT: "{0}'s soldier"
+  # coop: a player gives a soldier away in a battle. {0} = the soldier; {0} = the giver, {1} = the soldier
+  STR_COOP_GIFT_TO_WHOM: "Gift {0} to another player?"
+  STR_COOP_GIFT_RECEIVED: "{0} gave {1} to you."
   STR_COOP_DENY_TURN_OVER: "The turn has already ended"
   # coop: the combat admission deny `cannot_use` - the one
   # refusal vanilla has no text for (canUseWeapon() false with no message).
@@ -285,6 +290,8 @@ en-US:
   STR_COOP_CANCEL_UNIT_UNDER_FIRE: "Order cancelled - unit under fire"
   STR_COOP_CANCEL_UNIT_DOWN: "Order cancelled - unit down"
   STR_COOP_CANCEL_NEW_CONTACT: "Order cancelled - new contact"
+  # coop: an order that waited when a player left or a copy of the battle was repaired
+  STR_COOP_CANCEL_PAUSED: "Order cancelled - the game was paused"
   # {0}=event kind name, used only for unrecognized cancel-cause kinds
   STR_COOP_CANCEL_EVENT: "Order cancelled - {0}"
   # coop: the WALK HALT

@@ -4,6 +4,7 @@ Player 2 walks a long way. While its soldier walks, player 3 orders first, the h
 second soldier last. Every order is carried out without a second click, in the order in which the players asked.
 
   host first     the same with the host's click before player 3's order
+  right click    the host turns its soldier while player 2's soldier walks: the walk goes on, the soldier turns after it
   pause          an order that waits is cancelled when the game is paused, and its player reads why
 Copies are equal after each part.
 
@@ -69,23 +70,52 @@ def served(p, long_walker, asked):
     return done
 
 
+def right_click(p, c, tired):
+    """The host right-clicks while player 2's soldier walks a long way, the one that has not done so yet."""
+    uid = PB.soldiers(p.host, 0)[0]
+    walker = next(u for u in PB.soldiers(p.host, 1) if u != tired)
+    put(p, tired, STEPS[1][0])
+    start = STEPS[0][0]
+    put(p, uid, start)   # looks east
+    put(p, walker, LONG[0])
+    PB.select(p.host, uid)
+    p.host.ok({"cmd": "inject_input", "kind": "key", "key": PB.KEY_HOME})
+    p.wait_battle_idle()
+    PB.order_walk(p, 1, walker, LONG[1])
+    p.host.wait_for("the long walk runs", lambda: busy(p) or None, timeout=10, interval=0.02)
+    hit = p.host.cmd({"cmd": "map_tile_click", "x": start[0], "y": start[1] + 2, "z": start[2], "button": "right"})
+    c.want("the right click is on the map", hit.get("clicked"), True)
+    time.sleep(0.3)
+    p.wait_battle_idle()
+    time.sleep(1.5)
+    p.wait_battle_idle()
+    c.want("the walk of player 2 goes on to its end", PB.pos(p.host, walker), LONG[1])
+    c.want("the host's soldier looks south", direction(p.host, uid), PB.EAST + 2)
+    p.assert_battles_equal("after the right click")
+
+
+def direction(gc, uid):
+    return next(u["direction"] for u in battle_state(gc)["units"] if u["id"] == uid)
+
+
 def paused(p, c):
-    """The last player's order waits when player 2's game goes away."""
+    """The last player's order waits when player 2 leaves the game."""
     last = len(p.all) - 1
     uid = PB.soldiers(p.host, last)[0]
     walker = PB.soldiers(p.host, 0)[0]
-    put(p, uid, STEPS[0][0])
+    start, end = PB.LANES[3]
+    put(p, uid, start)
     put(p, walker, LONG[0])
     p.wait_battle_idle()
-    PB.order_walk(p, 0, walker, LONG[1])
+    PB.order_walk(p, 0, walker, (23, 24, 0))   # the tile before the one where player 2's soldier stands
     p.host.wait_for("the long walk runs", lambda: busy(p) or None, timeout=10, interval=0.02)
-    PB.order_walk(p, last, uid, STEPS[0][1])
-    p.drop(1)
+    PB.order_walk(p, last, uid, end)
     gc = p.seat(last)
-    gc.wait_for(PAUSED, lambda: battle_state(gc).get("coopWaitText") == PAUSED or None, timeout=30)
-    p.rejoin(1)
-    time.sleep(2)
-    c.want("the cancelled order is not carried out later", PB.pos(p.host, uid), STEPS[0][0])
+    gc.wait_for("the order waits", lambda: battle_state(gc).get("coopPendingIntent") or None, timeout=5, interval=0.02)
+    p.leave(1)
+    gc.wait_for(PAUSED, lambda: battle_state(gc).get("coopWaitText") == PAUSED or None, timeout=30, interval=0.05)
+    time.sleep(3)   # the long walk of the host's soldier has ended
+    c.want("the cancelled order is not carried out later", PB.pos(p.host, uid), start)
     p.assert_battles_equal("after the pause")
 
 
@@ -100,6 +130,7 @@ def main(games=GAMES):
             got = c.step(name, served, p, walker, asked)
             c.want(f"{name}: served in this order", got, asked)
         if len(p.all) > 2:
+            c.step("right click", right_click, p, c, walker)
             c.step("pause", paused, p, c)
         c.step("end", p.finish)
     return c.done()

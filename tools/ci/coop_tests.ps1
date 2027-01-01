@@ -12,20 +12,20 @@ function Get-TestGames([string]$Path) {
 
 # boot_check + every test_*.py of $TestDir, by name, sorted, without
 #   - the tests of local_only_tests.json (mod installs, private saves, CLI arguments)
-#   - the tests with more than two games while many_games.json says enabled = false: .Waiting
+#   - the tests with more than two games that many_games.json does not name under "run": .Waiting
 # .Tests = the names, .Games = @{ name = number of games }, for every name in .Tests.
 function Get-CoopTests([string]$TestDir) {
   $names = @(Get-ChildItem (Join-Path $TestDir "boot_check.py"), (Join-Path $TestDir "test_*.py") |
              Select-Object -ExpandProperty BaseName | Sort-Object)
   $localOnly = @((Get-Content (Join-Path $TestDir "local_only_tests.json") -Raw | ConvertFrom-Json).tests.PSObject.Properties.Name)
-  $many = [bool](Get-Content (Join-Path $TestDir "../ci/many_games.json") -Raw | ConvertFrom-Json).enabled
+  $many = @((Get-Content (Join-Path $TestDir "../ci/many_games.json") -Raw | ConvertFrom-Json).run)
   $games = @{}
   $waiting = @()
   $tests = @()
   foreach ($n in $names) {
     if ($localOnly -contains $n) { continue }
     $g = Get-TestGames (Join-Path $TestDir "$n.py")
-    if ($g -gt 2 -and -not $many) { $waiting += "$n ($g games)"; continue }
+    if ($g -gt 2 -and $many -notcontains $n) { $waiting += "$n ($g games)"; continue }
     $tests += $n
     $games[$n] = $g
   }

@@ -546,6 +546,35 @@ int visibleHostileCount();
 /// single guarded call.
 bool cancelPendingIntent();
 
+/// HOST, three or more players who play at the same time: a click on the map (@a button at @a pos) or the kneel button
+/// (@a kind "click" / "kneel") of the host's player while another player's order runs or is next. True = the press waits in
+/// the line of the players who want to order and is carried out when its turn comes; the caller does nothing more. False
+/// everywhere else, and for every press that vanilla or the co-op gates answer themselves.
+bool holdHostPress(const char* kind, const Position& pos, int button);
+
+/// HOST, three or more players who play at the same time: does the order of another player run now?
+bool otherOrderRuns();
+
+/// BOTH, once per pump pass. HOST: gives the next order to the player who has waited longest: carries out the host's own
+/// waiting press, or releases the orders the clients hold. That player has the next order alone for a second. CLIENT: tells
+/// the host once that a refused order was given up (`bt_order_drop`).
+void orderLinePass();
+
+/// HOST: a client gave up the order it waits with.
+void onOrderDrop(const Json::Value& msg);
+
+/// HOST: a side begins: nobody waits any more.
+void onSideChanged();
+
+/// HOST: an event left: the four cancel options for the host's own waiting press.
+void onEvSentCancelCheck(const Json::Value& ev);
+
+/// HOST: the seat whose order is next, -1 = nobody waits.
+int nextOrderSeat();
+
+/// Test/introspection: HOST - the seats that wait, longest waiting first.
+Json::Value orderLine();
+
 /// Test/introspection (TestServer battle_state): the held plan as
 /// {kind, actorId, iseq} - iseq being the iseq of the intent whose busy deny
 /// created it - or Json::Value() (null) when nothing is pending.
@@ -575,16 +604,16 @@ Json::Value pendingIntent();
 /// intent is held, the blocker is the only OTHER seat there can be. The
 /// other-seat branch is deliberately gated on `seatCount() == 2` - the same
 /// 2-player bridge older versions' own name fallback carries, and for the same
-/// reason: there is no wire field that names a busy owner, so with 3+ seats this
-/// returns -1 and the presenter falls back to the generic busy row rather
-/// than guessing. NO new wire field is added for this.
+/// reason: a guess. With 3+ seats the host's busy answer names the seat whose order
+/// goes first (`served`); without that field this returns -1 and the presenter falls
+/// back to the generic busy row.
 /// Before that
 /// bridge, in a co-op battle with parallel turns (never PvP, never the baton mode), the oldest open action of
 /// ANOTHER seat that this client is applying - from its first non-consequence ev to its bt_action_end - names
 /// the seat that commands its unit (the HOST arm's rule); a unit no seat commands names nobody.
 int busyOwnerSeat();
 
-/// CLIENT: is a busy-denied intent currently HELD in the pending slot? Read by
+/// CLIENT: is a busy-denied intent currently HELD in the pending slot? HOST: does the host's own press wait? Read by
 /// the wait-banner driver (a client also waits while ANOTHER seat's action runs,
 /// busyOwnerSeat()).
 bool hasPendingIntent();
