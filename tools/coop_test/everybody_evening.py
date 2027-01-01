@@ -192,7 +192,7 @@ class Fight(fights.Battle):
 
     def __init__(self, evening, number):
         self.evening = evening
-        args = types.SimpleNamespace(seed="%s/battle %d" % (evening.seed, number), presses=evening.args.presses, mode="battle")
+        args = types.SimpleNamespace(seed="%s/battle %d" % (evening.seed, number), presses=evening.args.presses, mode="battle", away=0)
         sides = "".join("A" if evening.p.teams.get(n) == ALIEN else "X" for n in range(evening.p.players))
         super().__init__(evening.p, args, evening.write, sides)
         self.choice = random.Random(args.seed)
