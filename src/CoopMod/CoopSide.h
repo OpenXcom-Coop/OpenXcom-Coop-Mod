@@ -41,6 +41,8 @@ bool peerPlaysAliens(const SavedGame* save);
 /// True while a campaign where the host plays the aliens on one world waits for the X-COM player's first base:
 /// month -1 and no base in the host's world yet.
 bool waitingForFirstXcomBase(const SavedGame* save);
+/// A new Separate campaign (month zero has not run) still waits for the first base of this second player.
+bool firstBaseMissing(const SavedGame* save, const std::string& player);
 /// True on the X-COM player's machine in a campaign where the host plays the aliens on one world: a replica that
 /// writes no save and asks the host for every battle.
 bool xcomReplicaOnOneWorld(const SavedGame* save);
