@@ -42,6 +42,12 @@ bool startUdpPeer(const std::string& remoteHost,
                   const std::shared_ptr<PacketLink>& link = nullptr,
                   const std::function<bool()>& cancelled = nullptr);
 
+// The same for one more player who arrives over a link, once for each of them.
+bool addUdpPeer(const std::shared_ptr<PacketLink>& link,
+                uint64_t sessionId,
+                const std::array<unsigned char, connectionUDP::kSessionKeyBytes>& sessionKey,
+                const std::function<bool()>& cancelled = nullptr);
+
 using DirectLanBoolCallback = std::function<void(bool ok)>;
 
 // Direct LAN host helper: one UDP port that takes every player who knows the password, for tests.

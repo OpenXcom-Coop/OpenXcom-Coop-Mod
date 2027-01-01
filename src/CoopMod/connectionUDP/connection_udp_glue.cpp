@@ -577,6 +577,14 @@ bool startUdpPeer(const std::string& remoteHost,
 	return true;
 }
 
+bool addUdpPeer(const std::shared_ptr<PacketLink>& link,
+				uint64_t sessionId,
+				const std::array<unsigned char, connectionUDP::kSessionKeyBytes>& sessionKey,
+				const std::function<bool()>& cancelled)
+{
+	return startUdpPeer(std::string(), 0, 0, sessionId, sessionKey, true, std::string(), false, link, cancelled);
+}
+
 bool startDirectLanHost(uint16_t localUdpPort,
 						const std::string& playerName,
 						const std::string& password)
@@ -605,7 +613,7 @@ bool startDirectLanHost(uint16_t localUdpPort,
 	std::lock_guard<std::mutex> lock(s_udpPeerMutex);
 	std::unique_ptr<UdpHostPort> port(new UdpHostPort());
 	if (!port->open(localUdpPort, sessionId, [sessionId, sessionKey](const std::shared_ptr<PacketLink>& path, const std::function<bool()>& closing)
-		{ startUdpPeer(std::string(), 0, 0, sessionId, sessionKey, true, std::string(), false, path, closing); }))
+		{ addUdpPeer(path, sessionId, sessionKey, closing); }))
 	{
 		Log(LOG_INFO) << "[coop-udp] the host's port could not be opened: localPort=" << localUdpPort << " sdl='" << SDLNet_GetError() << "'";
 		s_udpHostStays = false;
