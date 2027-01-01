@@ -19,6 +19,8 @@
  */
 #include "CrewControls.h"
 #include "CoopPlayers.h"
+#include "CoopPlayerText.h"
+#include "CrewLock.h"
 #include "CrewOrder.h"
 #include "SharedEcon.h"
 #include "../Engine/Font.h"
@@ -41,6 +43,8 @@ namespace
 
 /// The row of buttons: its place on the screen, and the gap to the list above it.
 const int ROW_Y = 156, ROW_GAP = 4;
+/// The text about the soldiers who are locked in stands in place of the list's last row.
+const int TEXT_Y = 145, TEXT_HEIGHT = 9, LIST_ROW = 8;
 /// The greys of another player's soldier who is aboard, and of one who is not.
 const Uint8 DARK_ABOARD = 5, DARK_ASHORE = 8;
 /// Room for a player's name in the rank column, up to the arrows.
@@ -64,12 +68,13 @@ std::string fitting(const Game *game, const std::string &text, int width)
 
 }
 
-CrewControls::CrewControls() : _btnAlternate(nullptr), _btnSequence(nullptr), _btnOwnOnly(nullptr), _list(nullptr), _fullHeight(0)
+CrewControls::CrewControls() : _btnAlternate(nullptr), _btnSequence(nullptr), _btnOwnOnly(nullptr), _list(nullptr), _txtLocked(nullptr),
+	_fullHeight(0), _locked(false), _announce(false)
 {
 }
 
 /**
- * Creates the three buttons, hidden until update().
+ * Creates the three buttons and the text above them, hidden until update().
  * @param state The screen.
  * @param list Its soldier list.
  * @param category The interface category of the screen.
@@ -85,6 +90,10 @@ void CrewControls::create(State *state, TextList *list, const std::string &categ
 	state->add(_btnAlternate, "button", category);
 	state->add(_btnSequence, "button", category);
 	state->add(_btnOwnOnly, "button", category);
+	_txtLocked = new CoopPlayerText(288, TEXT_HEIGHT, 16, TEXT_Y);
+	state->add(_txtLocked);
+	_txtLocked->setWordWrap(true);
+	_txtLocked->setVisible(false);
 	_btnAlternate->setText(state->tr("STR_COOP_CREW_ALTERNATE"));
 	_btnAlternate->onMouseClick(alternate);
 	_btnSequence->setText(state->tr("STR_COOP_CREW_SEQUENCE"));
@@ -99,8 +108,9 @@ void CrewControls::create(State *state, TextList *list, const std::string &categ
 /**
  * The buttons are there while the base has soldiers of another player. The two that arrange everybody are hidden while
  * the list hides the others, and ALTERNATE with three or more players: their soldiers would stand in each other's way.
+ * The text is there while a soldier is locked in.
  */
-void CrewControls::update(Game *game, Base *base, bool active)
+void CrewControls::update(Game *game, State *state, Base *base, const Craft *craft, bool active)
 {
 	const std::vector<Soldier*> soldiers = active ? CrewOrder::everyone(game, base) : std::vector<Soldier*>();
 	const bool mixed = std::any_of(soldiers.begin(), soldiers.end(), [&](const Soldier *soldier)
@@ -111,9 +121,34 @@ void CrewControls::update(Game *game, Base *base, bool active)
 	_btnOwnOnly->setVisible(mixed);
 	if (_btnOwnOnly->getPressed() != Options::coopOwnSoldiersOnly)
 		_btnOwnOnly->setPressed(Options::coopOwnSoldiersOnly);
-	const int height = mixed ? _btnOwnOnly->getY() - ROW_GAP - _list->getY() : _fullHeight;
+	_txtLocked->setVisible(false);
+	if (active)
+	{
+		_names = CrewLock::names(game, base, craft);
+		_announce = !_names.empty() && (_announce || !_locked);
+		_locked = !_names.empty();
+		if (_locked)
+		{
+			CrewLock::paint(_txtLocked, game, state->getPalette(), false);
+			CrewLock::write(_txtLocked, game->getLanguage(), "STR_COOP_CREW_LOCKED", _names);
+			_txtLocked->setVisible(true);
+		}
+	}
+	const int height = (mixed ? _btnOwnOnly->getY() - ROW_GAP - _list->getY() : _fullHeight) - (_txtLocked->getVisible() ? LIST_ROW : 0);
 	if (_list->getHeight() != height)
 		_list->setHeight(height);
+}
+
+/**
+ * Runs while the list is the screen on top, so the window never covers another one.
+ */
+void CrewControls::think(Game *game, State *state)
+{
+	if (_announce)
+	{
+		_announce = false;
+		game->pushState(new CrewLockState(_names, state->getPalette()));
+	}
 }
 
 void CrewControls::ownOnlyClick()

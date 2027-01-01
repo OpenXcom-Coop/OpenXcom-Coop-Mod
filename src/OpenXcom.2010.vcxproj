@@ -367,6 +367,7 @@
     <ClCompile Include="CoopMod\CoopSide.cpp" />
     <ClCompile Include="CoopMod\CraftSeats.cpp" />
     <ClCompile Include="CoopMod\CrewControls.cpp" />
+    <ClCompile Include="CoopMod\CrewLock.cpp" />
     <ClCompile Include="CoopMod\CrewOrder.cpp" />
     <ClCompile Include="CoopMod\CoopClockRule.cpp" />
     <ClCompile Include="CoopMod\CoopPlayers.cpp" />
@@ -977,6 +978,7 @@
     <ClInclude Include="CoopMod\CoopSide.h" />
     <ClInclude Include="CoopMod\CraftSeats.h" />
     <ClInclude Include="CoopMod\CrewControls.h" />
+    <ClInclude Include="CoopMod\CrewLock.h" />
     <ClInclude Include="CoopMod\CrewOrder.h" />
     <ClInclude Include="CoopMod\CoopClockRule.h" />
     <ClInclude Include="CoopMod\CoopVoteRule.h" />

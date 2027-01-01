@@ -176,6 +176,7 @@ allowed as long as its row says so.
 | STR_COOP_SYNCED_OPTION | WIRED | - | The `[Synced] ` prefix on each synced option's row name in the Advanced options screen while a co-op session is active: {0} = the option's own description (`tr(description)`). Applied by `CoopSyncedOptions::rowName()` in connectionTCP.cpp (OptionsAdvancedState::addSettings); never sent on the wire. |
 | STR_COOP_NAMES_LAST | WIRED | - | `CoopNames::list()` (CoopNames.cpp), the text for a list of players: puts the last name behind the others, "Anna and Ben", "Anna, Ben and Carl". |
 | STR_COOP_NAMES_NEXT | WIRED | - | `CoopNames::list()`: puts each name between the first and the last behind the ones before it. |
+| STR_COOP_NAMES_MORE | WIRED | - | `CrewLock::write()`: the last entry of a list of names that has no room for all of them: {0} = how many are not named, "Anna, Ben and 3 more". |
 | STR_COOP_PLAYER_NUMBER | WIRED | - | `CoopNames::ofSeats()`: stands for a player whose name this machine does not know yet; {0} = the seat, counted from 1. |
 | STR_COOP_ALSO_ON_SCREEN | WIRED | - | The presence label on a SHARED Sell / Transfer / Alien Containment screen while another player has the same screen (same selection key) open: {0} = the other players' roster names. Drawn by SharedEcon::SelectionBinder; never sent on the wire. |
 | STR_COOP_EACH_PLAYER_GETS | WIRED | - | In a Separate campaign, in place of the funds on the Sell screen of the page after a battle in which several players had a unit: {0} = each player's share of the value of the sales, in whole dollars. Drawn by SellState::showSaleTotal(); never sent on the wire. |
@@ -195,6 +196,8 @@ allowed as long as its row says so.
 | STR_COOP_CREW_ALTERNATE | WIRED | - | Button under the base's and the craft's soldier list (`CrewControls`): the crew leaves the craft in turn, a soldier of each player. Shown while the soldiers of exactly two players are at the base. |
 | STR_COOP_CREW_SEQUENCE | WIRED | - | Button of the same lists: the crew leaves the craft one player after the other, the host's soldiers first. |
 | STR_COOP_CREW_OWN_ONLY | WIRED | - | Switch of the same lists: only the player's own soldiers are listed, and a move keeps them on the places they hold. |
+| STR_COOP_CREW_LOCKED_IN | WIRED | - | With traditional turns, the window over the base's or the craft's soldier list (`CrewLockState`) when soldiers cannot leave their craft in the first turn: {0} = their names. Opens with the list and when a change of the order locks the first one in. |
+| STR_COOP_CREW_LOCKED | WIRED | - | The same as a red line under these lists (`CrewControls`) and on the landing question, as long as somebody is locked in: {0} = the names. |
 | STR_COOP_MONTHLY_LIMIT_REACHED | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the order holds more than the monthly purchase limit leaves. |
 | STR_COOP_NOT_FOR_SALE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the Purchase screen does not offer this row at this base. |
 | STR_COOP_REFUSED_BASE_GONE | WIRED | - | A refused campaign order (`SharedEcon::showFail`): the sentence for the host's short reason, `failSentence` maps it. |

@@ -116,6 +116,10 @@ en-US:
   STR_COOP_CREW_ALTERNATE: "ALTERNATE"
   STR_COOP_CREW_SEQUENCE: "SEQUENCE"
   STR_COOP_CREW_OWN_ONLY: "MY SOLDIERS ONLY"
+  # coop: with traditional turns, the soldiers whose way out of the craft is blocked: {0} = their names. The first one is the
+  # window, the second one the red line on the soldier lists and on the landing question.
+  STR_COOP_CREW_LOCKED_IN: "{0} cannot leave the craft in the first turn. The way out leads past soldiers of a player whose turn comes later. Change the order of the soldiers to clear it."
+  STR_COOP_CREW_LOCKED: "LOCKED IN: {0}"
   # coop: the answer to an order for a base when the free places are kept for players who have none.
   STR_COOP_BASE_PLACE_KEPT: "One place is kept free for each player without a base."
   # coop: why the host refused an order (SharedEcon::showFail)
@@ -336,6 +340,8 @@ en-US:
   # coop: a list of player names, "Anna, Ben and Carl": {0} = the names so far, {1} = the last one or one of the others.
   STR_COOP_NAMES_LAST: "{0} and {1}"
   STR_COOP_NAMES_NEXT: "{0}, {1}"
+  # coop: the end of a list that has no room for all names, "Anna, Ben and 3 more": {0} = how many are not named.
+  STR_COOP_NAMES_MORE: "{0} more"
   # coop: a player whose name is not known yet ({0} = the number of the seat, the host is 1).
   STR_COOP_PLAYER_NUMBER: "Player {0}"
   STR_COOP_SYNCED_OPTION_CHANGED: "{0} changed {1} to {2}"

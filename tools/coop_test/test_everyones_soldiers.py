@@ -323,22 +323,9 @@ def rows_saved(ls):
         check(f"{ls.mode}, {gc.name}: the order is the same after a save and a load", r["order"] == want == r["saved"], r)
 
 
-def rows_battle(ls):
+def land(ls):
+    """The craft reaches a terror site, and the host is asked."""
     host, client = ls.host, ls.client
-    for m in ls.w.both:
-        ls.open(m, CRAFT_LIST)
-    crew = ls.crew(host)
-    ls.press(client, SEQUENCE)
-    orders.poll(lambda: crew_first(ls.shown(host), crew) == sorted(crew_first(ls.shown(host), crew), key=ls.owner().get), 6)
-    order = ls.shown(client)
-    row = order.index(crew_first(order, crew)[-1])
-    ls.move(client, CRAFT_LIST, row, up=True, whole=True)
-    ls.both_show(moved(order, row, 0))
-    want = crew_first(ls.shown(host), crew)
-    premise = crew_first(ls.shown(client), ls.crew(client)) == want and want != in_turn(want, ls.owner())
-    assert premise, ("premise: an order that is not the default one", want, ls.seen())
-    for m in ls.w.both:
-        m.ok({"cmd": "close_screens"})
     here = ls.w.base(host, BASE)
     lon, lat = here["lon"] + 0.35, here["lat"] + 0.10
     site = host.ok({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
@@ -356,9 +343,34 @@ def rows_battle(ls):
         return None
 
     host.wait_for("the landing question", landing, timeout=60, interval=0.2)
+
+
+def enter(ls):
+    """YES, then both players through the briefing to the battlescape."""
+    host, client = ls.host, ls.client
     host.ok({"cmd": "confirm_landing" if ls.mode == "shared" else "coop_mission_start"})
     host.wait_for("the briefing", lambda: session.has_state(host, "BriefingState") or None, timeout=120, interval=0.2)
     assert session.drive_both_to_tactical(host, client), ("premise: the battle", session.states(host), session.states(client))
+
+
+def rows_battle(ls):
+    host, client = ls.host, ls.client
+    for m in ls.w.both:
+        ls.open(m, CRAFT_LIST)
+    crew = ls.crew(host)
+    ls.press(client, SEQUENCE)
+    orders.poll(lambda: crew_first(ls.shown(host), crew) == sorted(crew_first(ls.shown(host), crew), key=ls.owner().get), 6)
+    order = ls.shown(client)
+    row = order.index(crew_first(order, crew)[-1])
+    ls.move(client, CRAFT_LIST, row, up=True, whole=True)
+    ls.both_show(moved(order, row, 0))
+    want = crew_first(ls.shown(host), crew)
+    premise = crew_first(ls.shown(client), ls.crew(client)) == want and want != in_turn(want, ls.owner())
+    assert premise, ("premise: an order that is not the default one", want, ls.seen())
+    for m in ls.w.both:
+        m.ok({"cmd": "close_screens"})
+    land(ls)
+    enter(ls)
     for gc in ls.w.both:
         got = [u["soldierId"] for u in session.battle_state(gc)["units"] if u["faction"] == 0 and u["soldierId"] in want]
         check(f"{ls.mode}, read on the {gc.name}: the soldiers stand in the battle in the order of the list", got == want,
