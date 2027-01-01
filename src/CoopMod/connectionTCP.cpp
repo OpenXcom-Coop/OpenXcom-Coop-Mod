@@ -2587,8 +2587,19 @@ void emitPendingOtherSides()
 
 void armHostileBaseline()
 {
+	SavedBattleGame* battle = connectionTCP::getStaticBattle();
 	std::lock_guard<std::mutex> lock(g_revealMutex);
 	g_hostileBaseNeeded = true;
+	// The copy has no empty tiles in the air either (see seedPublished). Somebody who got a fresh one in the middle of a
+	// battle hears with the next event which of them have been seen, the others have them already.
+	if (battle && g_publishedReveal.size() == (std::size_t)battle->getMapSizeXYZ())
+	{
+		for (std::size_t i = 0; i < g_publishedReveal.size(); ++i)
+		{
+			if (battle->getTile((int)i)->isVoid())
+				g_publishedReveal[i] = 0;
+		}
+	}
 }
 
 /// CLIENT: apply ONE reveal delta object @a d (an envelope's `reveal`, or one entry of its `revealOther`).
