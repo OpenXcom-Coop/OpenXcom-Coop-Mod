@@ -28,6 +28,7 @@
 #include "../CoopMod/CoopScriptOwner.h" // coop: CoopScriptDebriefOwner around postMissionProcedures
 #include "../CoopMod/CoopBattleSetup.h" // coop: coopGuestTankRecovered
 #include "../CoopMod/SeparateEcon.h"
+#include "../CoopMod/CoopSide.h"
 #include "../CoopMod/CoopBattleSale.h" // coop: who shares the sale of the recovered items
 #include "../Engine/Action.h"
 #include "../Engine/Game.h"
@@ -932,10 +933,15 @@ void DebriefingState::btnOkClick(Action *)
 			if (_game->getCoopMod()->getServerOwner()
 				&& _game->getSavedGame()->canSpawnInstantEvent(_eventToSpawn))
 			{
-				// coop: the alien player's machine never shows the X-COM battle's event; with no owner name it is the X-COM seat's
+				// coop: the alien player's machine never shows the X-COM battle's event; with no owner name it is the first X-COM player's
 				const bool alienHost = _game->getSavedGame()->pvpOneWorldAlienHere();
-				const std::string eventOwner = alienHost && _eventOwnerPlayerName.empty()
-					? connectionTCP::seatName(1) : _eventOwnerPlayerName;
+				std::string eventOwner = _eventOwnerPlayerName;
+				if (alienHost && eventOwner.empty())
+				{
+					const std::vector<int> xcomSeats = CoopSide::seatsOnSide(_game->getSavedGame(), CoopSide::Side::Xcom);
+					if (!xcomSeats.empty())
+						eventOwner = connectionTCP::seatName(xcomSeats.front());
+				}
 				const Json::Value eventFxMark = SharedEcon::eventMark(_game); // coop: the world before the event's reward
 				GeoscapeEventState* eventState = new GeoscapeEventState(
 					*_eventToSpawn, eventOwner);
