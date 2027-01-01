@@ -1053,6 +1053,8 @@ class connectionTCP
 	static bool _enable_xcom_equipment_aliens_pvp;
 
 	static bool _unbalanced_craft_soldiers_limit;
+	// client: the host starts battles with traditional turns (the host itself asks coopSessionTurnModeFromOptions())
+	static bool _traditional_turns;
 
 	int walk_end_unit_id = -1;
 
