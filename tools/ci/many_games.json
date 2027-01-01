@@ -31,6 +31,7 @@
     "test_party_battle_squads",
     "test_party_battle_start",
     "test_party_battle_teams",
+    "test_party_battle_teams_in_turn",
     "test_party_battle_turns",
     "test_party_full_craft",
     "test_party_host_leaves",
