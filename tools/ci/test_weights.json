@@ -317,6 +317,7 @@
   "test_party_host_leaves": 90.0,
   "test_party_leave_battle": 120.0,
   "test_party_leave_campaign_battle": 120.0,
+  "test_party_leave_endings": 75.0,
   "test_party_leave_globe": 240.0,
   "test_party_leave_screens": 45.0,
   "test_party_leave_start": 90.0,
