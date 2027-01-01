@@ -400,6 +400,7 @@ finally:
 | `test_separate_single_world.py` | full end-to-end Separate integration, including save/resume; retained as the slower aggregate regression |
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
+| `test_inventory_rename.py` | a new name given in the inventory screen of a base reaches the other player, Separate and Shared, from the client and from the host |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
 | `test_separate_four_names.py` | a player list of four in two games: the waiting windows of host and client name everybody without a first base and BEGIN comes only after the last, a fourth of the starting money each, and the transfer list names the owners of the bases |
 | `test_separate_month_money_table.py` | the month end of a Separate campaign with two, three and four players: every wallet, the bonus, the report's Player Costs and the world's income and expenditure against the formulas |
