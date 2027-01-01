@@ -939,6 +939,8 @@ struct Stats
 };
 Stats stats();
 std::string lastFailReason();
+/// The number of the last order this machine gave (every machine counts its own from 1). Read-only.
+int lastOrderNumber();
 void resetStats();
 /// the replica's queued shared_apply count (update() step 2's queue). Read-only.
 int applyQueueDepth();
