@@ -54,6 +54,7 @@ class Stranger:
     def __init__(self, key):
         self.sock = socket.create_connection(("127.0.0.1", int(harness._EPHEMERAL_COOP_PORTS[key])), 5)
         self.buf, self.closed = b"", False
+        self.messages = []  # every message that answers() has read, whole
 
     def send(self, message):
         """A frame of the game's protocol. bytes go out as they are."""
@@ -82,6 +83,7 @@ class Stranger:
                 n = struct.unpack(">I", self.buf[:4])[0]
                 one = json.loads(self.buf[4:4 + n])
                 self.buf = self.buf[4 + n:]
+                self.messages.append(one)
                 got.append(one.get("state") or one.get("type"))
             if got and not until_closed and got[-1] == "tcp_password":
                 break
