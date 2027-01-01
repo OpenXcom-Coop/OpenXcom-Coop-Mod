@@ -1239,6 +1239,12 @@ static void doDogfightAction(GeoscapeState* geo, const Json::Value& req, Json::V
 	DogfightState* df = resolveDogfight(geo, req.get("craft_id", -1).asInt(),
 	                                    req.get("ufo_id", -1).asInt());
 	if (!df) { resp["error"] = "no matching dogfight"; return; }
+	if (action == "aggressiveEverywhere") // the right click on AGGRESSIVE: all open windows of this machine
+	{
+		df->btnAggressiveRightPress(nullptr);
+		resp["ok"] = true;
+		return;
+	}
 	int warg = req.get("arg", 0).asInt();
 	SDL_Event ev;
 	ev.type = SDL_MOUSEBUTTONDOWN;
@@ -5501,6 +5507,9 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				jd["soundsPlayed"] = df->harnessSoundsPlayed(); // SFX raised on this machine
 				jd["replica"] = df->isReplicaView();
 				jd["visible"] = df->isLocallyVisible();
+				jd["window"] = Json::Value(Json::arrayValue);
+				jd["window"].append(df->harnessWindowPosition().first);
+				jd["window"].append(df->harnessWindowPosition().second);
 				if (df->isLocallyVisible()) ++visibleCount;
 				// Full per-machine frame-agreement fields.
 				jd["isReplicaView"] = df->isReplicaView();

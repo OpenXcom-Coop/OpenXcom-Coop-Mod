@@ -146,6 +146,7 @@
   "test_desync_resync_campaign": 76.8,
   "test_desync_resync_fail": 62.0,
   "test_dialog_back_guard": 25.2,
+  "test_dogfight_limit": 60.0,
   "test_door_deterministic": 44.3,
   "test_drop_dialog_first_frame": 40.0,
   "test_edge_pass": 13.3,

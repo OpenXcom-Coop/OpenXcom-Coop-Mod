@@ -395,8 +395,10 @@ public:
 	/// df_open it applied). Lets a test assert host/replica epoch lock-step across an
 	/// HK reshuffle (no stale-epoch window survives).
 	int harnessDogfightEpoch() const;
-	/// Get first free dogfight slot.
-	int getFirstFreeDogfightSlot();
+	/// Get first free dogfight slot: a place on this machine's screen, or a number among all running dogfights.
+	int getFirstFreeDogfightSlot(bool onScreen);
+	/// How many dogfights count for the limit of four when this craft wants to start one.
+	size_t dogfightsBeside(const Craft* craft) const;
 	/// Handler for clicking the timer button.
 	void btnTimerClick(Action *action);
 	/// Selects a time-speed button by index (0=5s,1=1min,2=5min,3=30min,4=1hr,5=1day). For the test harness.

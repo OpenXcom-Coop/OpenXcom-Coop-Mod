@@ -2823,7 +2823,7 @@ void GeoscapeState::time5Seconds()
 						// df_open/df_state replicate it to every player: there
 						// is no exclusive "flyer" to route to.
 						// Not more than 4 interceptions at a time... but hunter-killers are always allowed
-						if (!u->isHunterKiller() && _dogfights.size() + _dogfightsToBeStarted.size() >= 4)
+						if (!u->isHunterKiller() && dogfightsBeside(xcraft) >= 4)
 						{
 							++craftIt;
 							continue;
@@ -5935,7 +5935,8 @@ void GeoscapeState::handleDogfightMultiAction(int button)
 {
 	for (auto* dfs : _dogfights)
 	{
-		if (dfs->isMinimized())
+		// coop: the host's copy of another player's dogfight is not on this screen
+		if (dfs->isMinimized() || !dfs->isLocallyVisible())
 			continue;
 
 		SDL_Event ev;
@@ -6034,13 +6035,15 @@ void GeoscapeState::startDogfight()
 		{
 			_dogfights.push_back(_dogfightsToBeStarted.back());
 			_dogfightsToBeStarted.pop_back();
-			_dogfights.back()->setInterceptionNumber(getFirstFreeDogfightSlot());
-			_dogfights.back()->setInterceptionsCount(_dogfights.size() + _dogfightsToBeStarted.size());
+			_dogfights.back()->setFightNumber(getFirstFreeDogfightSlot(false));
+			_dogfights.back()->setInterceptionNumber(getFirstFreeDogfightSlot(true));
 		}
 		// Set correct number of interceptions for every dogfight.
+		const size_t onScreen = std::count_if(_dogfights.begin(), _dogfights.end(),
+			[](const DogfightState* dfs) { return dfs->isLocallyVisible(); });
 		for (auto* dfs : _dogfights)
 		{
-			dfs->setInterceptionsCount(_dogfights.size());
+			dfs->setInterceptionsCount(onScreen);
 		}
 	}
 }
@@ -6768,17 +6771,38 @@ bool GeoscapeState::sharedApplyDogfightCmd(int baseId, int craftId, int ufoId, c
 	return true;
 }
 
-int GeoscapeState::getFirstFreeDogfightSlot()
+int GeoscapeState::getFirstFreeDogfightSlot(bool onScreen)
 {
-	int slotNo = 1;
+	std::set<int> taken;
 	for (auto* dfs : _dogfights)
 	{
-		if (dfs->getInterceptionNumber() == slotNo)
-		{
-			++slotNo;
-		}
+		if (!onScreen)
+			taken.insert(dfs->getFightNumber());
+		else if (dfs->isLocallyVisible())
+			taken.insert(dfs->getInterceptionNumber());
+	}
+	int slotNo = 1;
+	while (taken.count(slotNo))
+	{
+		++slotNo;
 	}
 	return slotNo;
+}
+
+/**
+ * All dogfights count, because every player sees every window. In a Separate campaign each player sees only the windows
+ * of the own crafts, so only the dogfights of the player who owns this craft count.
+ */
+size_t GeoscapeState::dogfightsBeside(const Craft* craft) const
+{
+	const bool ownOnly = connectionTCP::getCoopStatic() && _game->getCoopMod()->isSeparateCampaign();
+	size_t count = 0;
+	for (const auto* fights : { &_dogfights, &_dogfightsToBeStarted })
+		for (const auto* dfs : *fights)
+			if (!ownOnly || (dfs->getCraft()
+				&& dfs->getCraft()->getBase()->getOwnerPlayerName() == craft->getBase()->getOwnerPlayerName()))
+				++count;
+	return count;
 }
 
 /**
