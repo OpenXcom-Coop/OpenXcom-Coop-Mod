@@ -110,6 +110,8 @@ from test_delta_core import end_turn_cycle
 from test_skirmish_rejoin_battle import (drop_client_mid_battle, rejoin_skirmish, dialog, in_battle_save, has,
                                          COOP_DLG_WAIT_PLAYERS, COOP_DLG_CLIENT_RESUME_HOLD)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 # ----- bring-up (the test_turn_cues.py default-map boot) -----
 PORT = "48639"                   # no other test uses this lobby port
 HOST_PORT, CLIENT_PORT = 49990, 49991

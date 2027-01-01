@@ -71,6 +71,8 @@ from test_delta_core import end_turn_cycle
 from test_skirmish_rejoin_battle import (drop_client_mid_battle, rejoin_skirmish, dialog, in_battle_save, has,
                                          COOP_DLG_WAIT_PLAYERS, COOP_DLG_CLIENT_RESUME_HOLD)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 SDLK_ESCAPE = 27
 PORT = "47997"                   # this file's lobby key (unchanged)
 HOST_PORT, CLIENT_PORT = 48850, 48851    # GameClient labels (each instance writes its own port file)

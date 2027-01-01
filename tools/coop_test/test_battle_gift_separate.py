@@ -48,6 +48,8 @@ import test_battle_gift as GF  # noqa: E402
 import test_battle_gift_keep as KEEP  # noqa: E402
 import battle_end_helpers as SEP  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 PORT = "47602"                            # the coop session port (no other test uses it)
 STEP_S = 30                               # every bounded staging wait (measured: gifts land in 0.1 s)
 KILL_S = 45                               # chain_settled after each kill (measured: 2.2-2.6 s)

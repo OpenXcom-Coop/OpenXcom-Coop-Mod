@@ -59,6 +59,7 @@ def _craft_screen(gc, cid):
 
 def main():
     js = shared_fixture.bring_up("jcap", (48820, 48821, 48120))
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         for gc in (host, client):  # the lists show the soldiers of all players: this test reads the own ones from them

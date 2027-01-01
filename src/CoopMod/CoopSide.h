@@ -42,6 +42,9 @@ enum class Side { None, Xcom, Aliens };
 /// The number of seats in one game.
 constexpr int MAX_SEATS = 4;
 
+/// The balance that an alien player of a PvP campaign reads wherever X-COM's would stand.
+constexpr int FUNDS_SHOWN_TO_ALIENS = 1000;
+
 /// The side of every seat of one game.
 struct SeatSides
 {

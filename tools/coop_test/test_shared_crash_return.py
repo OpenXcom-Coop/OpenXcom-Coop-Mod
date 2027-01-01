@@ -37,6 +37,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 import session
 from session import battle_state, event_state
 import shared_fixture
@@ -51,6 +52,7 @@ CRASH_HOST_S = 5          # the host's AliensCrashState after its briefing OK (t
                           # CRASH_WAIT_S)
 DEBRIEF_S = 10            # a DebriefingState after an AliensCrashState OK (test_prebattle_equip_end's
                           # DEBRIEF_WAIT_S)
+HOST_PHASE = "Active" if harness.SILENT else "Handshake"     # the first player who has the battle makes it Active
 LEAVE_S = 10              # the client's briefing gone after its close_briefing
 CRASH_S = 20              # cell 1: within 20 s of the host's DebriefingState
 HELD_S = 15               # cell 2: within 15 s
@@ -141,7 +143,7 @@ def stage_crash_ending(js, ctx):
     ctx["clientBriefing"] = {"ok": g, "secs": d, "hold": hold(client), "hostPhase": event_state(host).get("phase"),
                              "mapFingerprint": [battle_state(host).get("mapFingerprint"),
                                                 battle_state(client).get("mapFingerprint")]}
-    if not (g and ctx["clientBriefing"]["hold"].get("held") is True and ctx["clientBriefing"]["hostPhase"] == "Handshake"
+    if not (g and ctx["clientBriefing"]["hold"].get("held") is True and ctx["clientBriefing"]["hostPhase"] == HOST_PHASE
             and top(host) == "BriefingState"):
         capture("client briefing (battle_ready held)", f"{ctx['clientBriefing']} host stack {stack(host)}", m, ctx)
     s = pe.stage_aliens(host, client, ctx)   # every live alien STATUS_DEAD on both, client first
@@ -161,8 +163,9 @@ def stage_crash_ending(js, ctx):
     ctx["hostDebriefAt"] = time.time()
     hv = view(host)
     ctx["hostOk"] = {"press": {k: hp.get(k) for k in ("ok", "handled", "error")}, "ok": g, "secs": d, "view": hv}
-    if not (g and hp.get("handled") == "AliensCrashState" and hv["phase"] == "Handshake"
-            and hv["record"].get("resultSent") == 0):
+    # Another player who has the battle already gets the result at once, this client when it is ready.
+    want = ("Ended", 1) if harness.SILENT else ("Handshake", 0)
+    if not (g and hp.get("handled") == "AliensCrashState" and (hv["phase"], hv["record"].get("resultSent")) == want):
         capture("host DebriefingState (the result held)", f"{ctx['hostOk']}", m, ctx)
     cc = client.cmd({"cmd": "close_briefing"})
     g, d = wait_until(lambda: "BriefingState" not in stack(client), LEAVE_S)

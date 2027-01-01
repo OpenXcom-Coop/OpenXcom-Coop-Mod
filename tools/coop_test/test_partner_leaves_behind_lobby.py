@@ -35,6 +35,8 @@ from test_campaign_rejoin import Stop, auth, dlg, hash_ok, q, short, stack, top,
 from test_leave_waiting_window import BS, CS, ESC, GEO, LOST, MENU, WAIT_PLAYERS, cell, key, seen  # noqa: E402
 from repro_atom_walk import bring_up_lobby  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY_SHARED, KEY_SEPARATE, KEY_PVP, KEY_CUSTOM = 49241, 49242, 49243, 49244
 LOBBY, PAUSE = "LobbyMenu", "PauseState"
 WINDOW_S = 10.0          # the window comes 0.1 s after a normal leave, a lost connection takes up to 3 s
