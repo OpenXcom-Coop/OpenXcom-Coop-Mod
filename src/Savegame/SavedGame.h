@@ -518,6 +518,8 @@ private:
 	void addFinishedResearch(const RuleResearch *research, const Mod *mod, Base *base, bool score = true);
 	/// Add a new record to the research diary
 	void addResearchDiaryEntry(ResearchDiaryEntry* entry);
+	/// coop: Removes every research diary entry after the first @a size ones.
+	void cutResearchDiary(size_t size);
 	/// Gets the research diary.
 	const std::vector<ResearchDiaryEntry*> & getResearchDiary() const { return _researchDiary; }
 	/// Get the list of already discovered research projects
