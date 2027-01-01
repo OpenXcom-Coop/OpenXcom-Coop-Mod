@@ -1358,6 +1358,12 @@
     <ClCompile Include="CoopMod\CraftSeats.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CrewControls.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CrewOrder.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopPlayers.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -1398,6 +1404,9 @@
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopGeoCursorLayer.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
+    <ClCompile Include="CoopMod\CoopLobby.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
     <ClCompile Include="CoopMod\CoopClockRule.cpp">
@@ -3099,6 +3108,12 @@
     <ClInclude Include="CoopMod\CraftSeats.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CrewControls.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CrewOrder.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CoopPlayers.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
@@ -3136,6 +3151,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopGeoCursorLayer.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopLobby.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopClockRule.h">

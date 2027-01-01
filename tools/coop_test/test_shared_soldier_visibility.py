@@ -1,16 +1,11 @@
-"""Playtest (co-ownership REPRO): each player's soldier LIST must show only the
-soldiers they own - not the whole shared roster.
+"""The soldier LIST (SoldiersState) of a SHARED campaign shows the soldiers of all
+players, on both machines in the order of the one shared roster. With MY SOLDIERS
+ONLY it shows exactly the soldiers the player owns (host = owner 0, client = owner 1).
 
 A SHARED campaign holds ONE shared roster on both machines (the streamed world), so
-`get_soldiers` (the raw base roster) legitimately returns every soldier on both -
-that is NOT the bug and is what my earlier tests wrongly checked. The bug is in the
-soldier-list SCREEN (SoldiersState): in SHARED it filters nothing, so BOTH players
-SEE every soldier. Each should see only the half they own (host = owner 0, client =
-owner 1), the way SEPARATE mode shows each machine only its own soldiers.
-
-This test is a REPRO ONLY (no fix yet): open the real SoldiersState on both machines
-and read what it displays (screen_state.displayed). Today both show all N -> the
-assertions fail, proving the co-ownership is a view-filtering gap.
+`get_soldiers` (the raw base roster) returns every soldier on both. This test opens
+the real SoldiersState on both machines and reads what it displays
+(screen_state.displayed).
 
 Run:  python tools/coop_test/test_shared_soldier_visibility.py
 """
@@ -31,8 +26,9 @@ def _roster(gc):
     raise AssertionError("no real base in get_soldiers")
 
 
-def _displayed(gc):
+def _displayed(gc, own_only):
     """The soldier ids the SoldiersState screen actually shows on this machine."""
+    gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": own_only})
     r = gc.ok({"cmd": "open_screen", "screen": "soldiers"})
     assert r.get("ok"), f"could not open soldiers screen: {r}"
     gc.wait_for("soldiers screen up",
@@ -41,7 +37,7 @@ def _displayed(gc):
     ss = gc.cmd({"cmd": "screen_state"})
     ids = ss.get("displayed", [])
     gc.ok({"cmd": "close_screens"})
-    return sorted(ids)
+    return ids
 
 
 def main():
@@ -57,24 +53,22 @@ def main():
         print(f"setup: {len(owner)} soldiers; host owns {host_owned}, client owns {client_owned}")
 
         # what each machine's soldier LIST actually shows.
-        host_sees = _displayed(host)
-        client_sees = _displayed(client)
+        everybody = [s["id"] for s in _roster(host)]
+        for gc in (host, client):
+            shown = _displayed(gc, False)
+            assert shown == everybody, f"{gc.name} soldier list shows {shown}, want the whole roster {everybody}"
+        print("PASS: each player's soldier list shows everybody, in the order of the roster")
+
+        host_sees = sorted(_displayed(host, True))
+        client_sees = sorted(_displayed(client, True))
         print(f"host soldier list shows:   {host_sees}")
         print(f"client soldier list shows: {client_sees}")
 
-        # THE repro: today both see the WHOLE roster (bug). Assert the DESIRED state so
-        # the test is RED now and turns green when the view is filtered by ownership.
-        all_ids = sorted(owner)
-        both_see_all = (host_sees == all_ids and client_sees == all_ids)
-        if both_see_all:
-            print("REPRO CONFIRMED: BOTH players' soldier lists show the ENTIRE roster "
-                  f"({all_ids}) - soldiers are co-owned in the view.")
         assert host_sees == host_owned, \
-            f"host soldier list shows {host_sees}, should show only its own {host_owned} " \
-            f"(sees {'ALL' if host_sees == all_ids else 'extra'})"
+            f"host soldier list shows {host_sees}, should show only its own {host_owned}"
         assert client_sees == client_owned, \
             f"client soldier list shows {client_sees}, should show only its own {client_owned}"
-        print("PASS: each player sees only their owned half of the roster")
+        print("PASS: with MY SOLDIERS ONLY each player sees only their owned half of the roster")
     finally:
         js.shutdown()
 

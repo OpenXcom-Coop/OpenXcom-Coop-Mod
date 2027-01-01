@@ -24,12 +24,18 @@
 // changes; every save writes it into the header as "saveSchema". The in-game
 // Save Upgrader (src/Savegame/Upgrade/) detects older schemas and migrates
 // them up one step at a time to the schema of the save's game mode.
-// SAVE_SCHEMA_CURRENT is the newest schema this build reads and writes: a PvP
-// campaign kept as one world. SAVE_SCHEMA_SEPARATE is the cooperative Separate
-// campaign's one-world layout. Solo and SHARED saves did not change and are
-// still written at SAVE_SCHEMA_OTHER_MODES, so a build that only knows that
-// schema can still open them. SaveUpgrade::schemaForMode picks between them.
-#define SAVE_SCHEMA_CURRENT 4
+// SAVE_SCHEMA_CURRENT is the newest schema this build reads and writes: any
+// co-op campaign with more than two players (SAVE_SCHEMA_MANY_PLAYERS). Its
+// layout is the one of its game mode, so nothing is ever upgraded to it. The
+// number keeps builds for two players from opening it. With two players,
+// SAVE_SCHEMA_PVP is a PvP campaign kept as one world, and SAVE_SCHEMA_SEPARATE
+// the cooperative Separate campaign's one-world layout. Solo and SHARED saves did
+// not change and are still written at SAVE_SCHEMA_OTHER_MODES, so a build that
+// only knows that schema can still open them. SaveUpgrade::schemaForSave picks
+// between them.
+#define SAVE_SCHEMA_CURRENT 5
+#define SAVE_SCHEMA_MANY_PLAYERS 5
+#define SAVE_SCHEMA_PVP 4
 #define SAVE_SCHEMA_SEPARATE 3
 #define SAVE_SCHEMA_OTHER_MODES 2
 

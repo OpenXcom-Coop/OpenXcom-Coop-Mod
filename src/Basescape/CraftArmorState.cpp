@@ -293,7 +293,7 @@ void CraftArmorState::cbxSortByChange(Action *action)
 
 	if (oneWorld && ownOrder != unsorted)
 	{
-		SharedEcon::submitSoldierOrder(_game, _base, ownOrder);
+		SharedEcon::submitSoldierOrder(_game, _base, ownOrder, unsorted);
 	}
 
 	initList(_lstSoldiers->getScroll());

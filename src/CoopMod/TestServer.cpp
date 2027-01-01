@@ -271,6 +271,8 @@
 #include "../Mod/Armor.h"
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopLobby.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "CoopAlienView.h"
 #include "../Basescape/TechTreeViewerState.h" // alien_screens: what the tech tree marks as available
@@ -2186,8 +2188,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		}
 		else if (auto* ss = dynamic_cast<SoldiersState*>(top))
 		{
-			// Playtest: what the soldier-list SCREEN actually displays. In either
-			// one-world campaign type each player sees only their owned soldiers.
+			// What the soldier-list SCREEN actually displays: the soldiers of all
+			// players in either one-world campaign type.
 			resp["top"] = "soldiers";
 			Json::Value arr(Json::arrayValue);
 			for (int id : ss->harnessDisplayedSoldierIds()) arr.append(id);
@@ -4175,11 +4177,24 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["lobbyMode"] = connectionTCP::session.lobbyMode;
 		resp["sessionLocked"] = connectionTCP::session.sessionLocked;
 		resp["startEligible"] = (lobby != nullptr) && lobby->startEligible();
+		resp["readyPending"] = CoopLobby::testAutoReadyPending(_game);
+		resp["ready"][0] = CoopLobby::ready(0); // the host
+		resp["ready"][1] = CoopLobby::ready(1);
 		if (lobby)
 		{
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
+			resp["rowStatus"][CoopPlayers::name(0)] = lobby->rowStatusById(1);
+			resp["rowStatus"][CoopPlayers::name(1)] = lobby->rowStatusById(2);
+			resp["rows"] = Json::arrayValue; // what the list shows: name, READY (not over a running game), team, ping
+			for (const auto& cells : lobby->shownRows())
+			{
+				Json::Value shown(Json::arrayValue);
+				for (const auto& cell : cells)
+					shown.append(cell);
+				resp["rows"].append(shown);
+			}
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
 			resp["clientRowName"] = lobby->rowNameById(2);
 			int idx = 0;
@@ -4289,6 +4304,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 			resp["error"] = "waiting for: " + missing;
 		}
+		else if (!lobby->startEligible())
+		{
+			resp["error"] = "not every player has pressed READY";
+		}
 		else
 		{
 			lobby->resumeCampaign();
@@ -4317,7 +4336,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		}
 		else if (!lobby->startEligible())
 		{
-			resp["error"] = "no client connected";
+			resp["error"] = "no client connected, or not every player has pressed READY";
 		}
 		else
 		{
@@ -12620,7 +12639,9 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
+				msMP->time = *sgMP->getTime(); // the diary shows its month
 				msMP->type = "coop_test_pad";
+				msMP->time = *sgMP->getTime(); // a real date: the diary shows its month by name
 				sgMP->getMissionStatistics()->push_back(msMP);
 				if (sMP) sMP->getDiary()->getMissionIdList().push_back(msMP->id);
 				idsMP.append(msMP->id);
@@ -15398,7 +15419,7 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 	}
 	if (cmd == "lobby_row_click")
 	{
-		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (nothing).
 		TextList* rows = nullptr;
 		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
 			for (auto* s : lobby->getSurfaces())
@@ -15700,14 +15721,14 @@ bool TestServer::executeBaseScreens(const std::string& cmd, const Json::Value& r
 		// Drive the TOP roster screen's real sort / reorder handlers: the
 		// martial or psi training list, crew armor or craft crew. action
 		// "sort" (sort = combobox index), "move_up" / "move_down" (row = shown
-		// row, moved to the top / bottom like a right-click: the one-place move
-		// warps the mouse through its Action) or "view" (only report). Replies
+		// row, moved to the top / bottom like a right-click; max false: one place
+		// like a left-click) or "view" (only report). Replies
 		// with the screen and the soldier ids it shows, in its order.
 		State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
 		const std::string action = req.get("action", "view").asString();
 		const size_t sortIdx = (size_t)req.get("sort", 2).asInt();
 		const unsigned int row = (unsigned int)req.get("row", 1).asInt();
-		const bool max = true;
+		const bool max = req.get("max", true).asBool();
 		std::vector<int> shown;
 		bool known = true;
 		auto drive = [&](auto* st, const char* name)
@@ -16486,6 +16507,43 @@ bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, J
 bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
 	SavedGame* save = _game->getSavedGame();
+	if (cmd == "auto_ready")
+	{
+		// {on}: this machine presses READY by itself in every lobby, also when a window lies over it
+		CoopLobby::testAutoReady(req.get("on", true).asBool());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "press_ready")
+	{
+		// {on}: this player's READY button in the lobby
+		CoopLobby::press(_game, req.get("on", true).asBool());
+		resp["ready"] = CoopLobby::ready(CoopPlayers::mySeat());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "chat_say" || cmd == "chat_lines")
+	{
+		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
+		if (!chat)
+		{
+			resp["error"] = "no chat on this machine";
+			return true;
+		}
+		if (cmd == "chat_say")
+			chat->say(req["text"].asString());
+		resp["lines"] = Json::arrayValue;
+		for (const ChatMessage& line : chat->getMessages())
+		{
+			Json::Value shown;
+			shown["player"] = line.player;
+			shown["text"] = line.text;
+			resp["lines"].append(shown);
+		}
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "window_craft")
 	{
 		CraftArmorState* armor = findState<CraftArmorState>(_game);
@@ -17580,9 +17638,9 @@ std::string TestServer::execute(const std::string& line)
 					if (found) break;
 				}
 			}
-			// In SHARED either machine may seat any
-			// soldier at the base (mixed-owner squads are built from one machine,
-			// and the SHARED host does not owner-gate craft_assign). Separate
+			// In SHARED the host's machine seats any soldier at the base, each one as
+			// its owner's order (mixed-owner squads are built from one machine); the
+			// host refuses the client's order for another player's soldier. Separate
 			// Campaign gates on the local seat, as its host validator does.
 			const bool caOwnerGated = coop && coop->isSeparateCampaign();
 			Soldier* sol = nullptr;
@@ -20329,19 +20387,6 @@ std::string TestServer::execute(const std::string& line)
 				}
 			}
 		}
-		else if (cmd == "lobby_ready")
-		{
-			LobbyMenu* lobby = findState<LobbyMenu>(_game);
-			if (lobby)
-			{
-				lobby->btnCancelClick(nullptr);
-				resp["ok"] = true;
-			}
-			else
-			{
-				resp["error"] = "no LobbyMenu in state stack";
-			}
-		}
 		else if (cmd == "get_soldiers")
 		{
 			if (!_game->getSavedGame())
@@ -21074,8 +21119,8 @@ std::string TestServer::execute(const std::string& line)
 		{
 			// Drive a sack through the REAL SackSoldierState OK path.
 			// <soldierId> = the soldier's stable getId() (resolved to a roster index
-			// here). In SHARED this emits a sack shared_cmd (any player may sack any
-			// soldier); solo/SEPARATE runs the vanilla local path.
+			// here). In a one-world campaign this emits a sack command, which the host
+			// refuses for another player's soldier; solo runs the vanilla local path.
 			int soldierId = req.get("soldierId", -1).asInt();
 			std::string baseName = req.get("base", "").asString();
 			Base* target = nullptr;
