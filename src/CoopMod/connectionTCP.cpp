@@ -18086,7 +18086,8 @@ void orderLinePass()
 		return;
 	if (!coopBattleAuthority().hostSim)
 	{
-		if (g_coopPausedTextDue != 0 && !coopBattleAuthority().peerAbsent.load())
+		if (g_coopPausedTextDue != 0 && !coopBattleAuthority().peerAbsent.load()
+			&& CoopPlayers::player(coopBattleAuthority().localSeat.load()).playing()) // the new copy is on the screen
 		{
 			SavedBattleGame* save = connectionTCP::getStaticBattle();
 			BattlescapeState* bs = save ? save->getBattleState() : nullptr;

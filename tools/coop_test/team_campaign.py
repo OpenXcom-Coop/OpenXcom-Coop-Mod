@@ -6,6 +6,7 @@ Steps, one PASS / FAIL line each:
   start      every machine names the same sides. There is one base, the X-COM player's, on every machine.
   objects    an undetected UFO of the host's world is on every alien player's globe.
   orders     the host refuses each order of an alien player. X-COM's own order goes through.
+  waypoint   X-COM's craft reaches a point on the globe: the point is gone on every machine, only X-COM has the window.
   lobby      the line about a player in the lobby, before START and over the running campaign: an alien player reads $1,000
              and nothing about X-COM's bases and crafts, the X-COM player reads its own.
   defence    a UFO reaches the base: every player has the window, only the X-COM player chooses, and the battle starts
@@ -17,6 +18,7 @@ Steps, one PASS / FAIL line each:
 
 import time
 
+import geo
 import party
 import pvp_fixture
 import session
@@ -96,6 +98,31 @@ def check_orders(p, split):
         session.press_back_when_shown(p.seat(n), f"the refusal at seat {n}", codes=(REFUSED,), timeout=10)
     p.seat(split.index("X")).ok({"cmd": "shared_cmd", "jcmd": "buy", "baseId": 0, "payload": BUY})
     p.wait_all("X-COM's own order", lambda gc: flares(gc) == 1, timeout=10)
+
+
+def check_waypoint(p, split):
+    """X-COM's craft reaches a point on the globe: the point and the craft's target are gone on every machine, and only the
+    X-COM player has the window about it."""
+    xcom = p.seat(split.index("X"))
+
+    def craft(gc):
+        return next(c for b in geo_state(gc)["bases"] for c in b["crafts"] if c["type"] == "STR_INTERCEPTOR")
+
+    def targets():
+        return [(len(geo_state(gc)["waypoints"]), craft(gc)["destKind"]) for gc in p.all]
+
+    xcom.ok({"cmd": "craft_order", "order": "target", "craft_id": craft(xcom)["id"], "craft_type": "STR_INTERCEPTOR",
+             "lon": LAND_LON + 0.03, "lat": LAND_LAT})
+    p.wait_all("the craft's point", lambda gc: (len(geo_state(gc)["waypoints"]), craft(gc)["destKind"]) == (1, "other"), timeout=10)
+    p.skip_minutes(120, speed_idx=2, interest=geo.popup("CraftPatrolState"))
+    TB.want(session.has_state(xcom, "CraftPatrolState"), f"the craft did not arrive within two hours: {targets()}")
+    time.sleep(1.0)
+    shown = [n for n in range(len(split)) if session.has_state(p.seat(n), "CraftPatrolState")]
+    TB.want(shown == [split.index("X")], f"the window about the craft is open at the seats {shown}")
+    TB.want(targets() == [(0, "none")] * len(split), f"points on the globe and the craft's target per seat: {targets()}")
+    xcom.ok({"cmd": "dismiss_popup"})
+    xcom.ok({"cmd": "craft_order", "order": "return", "craft_id": craft(xcom)["id"], "craft_type": "STR_INTERCEPTOR"})
+    p.wait_globe()
 
 
 def check_lobby(p, split):
@@ -211,7 +238,7 @@ def check_month(p, split):
         TB.want(shown == SHOWN_FUNDS, f"seat {n} is shown {shown}")
 
 
-STEPS = {"start": check_start, "objects": check_objects, "orders": check_orders, "lobby": check_lobby,
+STEPS = {"start": check_start, "objects": check_objects, "orders": check_orders, "waypoint": check_waypoint, "lobby": check_lobby,
          "defence": check_defence, "battle": check_battle, "month": check_month}
 
 
