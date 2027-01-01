@@ -74,7 +74,7 @@ $first = @($bins | Where-Object { $_.Shard -le $Of })
 $span = ($first | Measure-Object Seconds -Maximum).Maximum - ($first | Measure-Object Seconds -Minimum).Minimum
 Write-Host ("plan: {0} tests -> {1} shards, weights from {2}" -f $tests.Count, $Of, $source)
 if ($unknown.Count) { Write-Host ("  {0} test(s) with no recorded time, assumed {1}s: {2}" -f $unknown.Count, $median, ($unknown -join ', ')) }
-if ($found.Waiting.Count) { Write-Host "  not planned, needs more than two players: $($found.Waiting -join ', ')" }
+if ($found.Waiting.Count) { Write-Host "  not planned, not under 'run' in many_games.json: $($found.Waiting -join ', ')" }
 foreach ($b in $bins) {
   $m = @($b.Tests | Where-Object { $games[$_] -gt 2 }).Count
   Write-Host ("  shard {0}: {1,2} tests, ~{2,6:N0}s{3}" -f $b.Shard, $b.Tests.Count, $b.Seconds, $(if ($m) { ", $m with 3 or 4 games" } else { "" }))
@@ -86,7 +86,7 @@ if ($env:GITHUB_STEP_SUMMARY) {
           "| Shard | Tests | Estimated |", "| --- | ---: | ---: |")
   foreach ($b in $bins) { $md += "| $($b.Shard) | $($b.Tests.Count) | $([math]::Round($b.Seconds))s |" }
   if ($unknown.Count) { $md += ""; $md += "New/unweighted tests assumed ${median}s: $($unknown -join ', ')" }
-  if ($found.Waiting.Count) { $md += ""; $md += "Not planned, needs more than two players: $($found.Waiting -join ', ')" }
+  if ($found.Waiting.Count) { $md += ""; $md += "Not planned, not under 'run' in many_games.json: $($found.Waiting -join ', ')" }
   $md -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY
 }
 exit 0

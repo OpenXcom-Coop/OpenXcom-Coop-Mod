@@ -1358,6 +1358,9 @@
     <ClCompile Include="CoopMod\CraftSeats.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CrewLock.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CrewControls.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -3108,6 +3111,9 @@
     <ClInclude Include="CoopMod\CraftSeats.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
+    <ClInclude Include="CoopMod\CrewLock.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
     <ClInclude Include="CoopMod\CrewControls.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
@@ -3157,6 +3163,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopClockRule.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopOrderLine.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopVoteRule.h">

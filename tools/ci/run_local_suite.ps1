@@ -129,7 +129,7 @@ if (-not $onlyNames.Count) {
   # The planner leaves out the tests local_only_tests.json names, as in a full run. A test with more than two games
   # that is named here runs, whatever many_games.json says.
   Copy-Item -LiteralPath (Join-Path $repo "tools\coop_test\local_only_tests.json") -Destination (Join-Path $stub "tools\coop_test")
-  '{ "enabled": true }' | Set-Content -LiteralPath (Join-Path $stub "tools\ci\many_games.json") -Encoding ascii
+  ConvertTo-Json @{ run = @($onlyNames) } | Set-Content -LiteralPath (Join-Path $stub "tools\ci\many_games.json") -Encoding ascii
   # The weights the planner would read in the repo: test_weights.json with the -Timings file (if it
   # exists) on top. boot_check's 0 goes into the file the planner reads last, so it wins.
   $wRepo = Join-Path $repo "tools\ci\test_weights.json"

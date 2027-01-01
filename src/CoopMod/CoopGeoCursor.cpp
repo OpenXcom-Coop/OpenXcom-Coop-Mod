@@ -21,6 +21,7 @@
 #include <exception>
 #include <string>
 #include <typeinfo>
+#include "CoopSide.h"
 #include "connectionTCP.h"
 #include "CoopPlayerColours.h"
 #include "CoopSiteWatchState.h"
@@ -56,12 +57,6 @@ Snapshot g_partner[SEATS];              ///< each partner seat's newest snapshot
 Uint32 g_heardAt[SEATS] = {};           ///< when it arrived (SDL ticks)
 Drawn g_drawn[SEATS];                   ///< what the globe screens drew for each partner seat in their last frame
 Uint32 g_drawnAt[SEATS] = {};           ///< when (SDL ticks, 0 = never)
-
-/// True in a session whose partners see the cursor: Shared and Separate, never PvP.
-bool sharedSession()
-{
-	return connectionTCP::_coopGamemode != 2 && connectionTCP::_coopGamemode != 3;
-}
 
 const char *screenName(Screen screen)
 {
@@ -239,14 +234,14 @@ static Snapshot fromJson(const Json::Value &v)
 }
 
 /**
- * Sends this machine's snapshot while a Shared or Separate partner is connected: when it changed and the last one
+ * Sends this machine's snapshot while another player of its side is connected: when it changed and the last one
  * went at least MIN_INTERVAL_MS ago, again every KEEPALIVE_MS while on a globe screen, and once with on false after
  * the player leaves the globe screens.
  * @param game The game.
  */
 void pump(Game *game)
 {
-	if (!game || !game->getCoopMod() || !CoopPlayerColours::sessionLive() || !sharedSession())
+	if (!game || !game->getCoopMod() || !CoopPlayerColours::sessionLive() || !CoopSide::mySideHasOthers())
 		return;
 	Json::Value msg = toJson(sample(game));
 	msg["state"] = "geo_cursor";
@@ -261,7 +256,7 @@ void pump(Game *game)
 		g_last = msg;
 		g_lastSentAt = now;
 		++g_sent;
-		game->getCoopMod()->sendCoopSnapshot(SNAP_GEO_CURSOR, msg.toStyledString());
+		CoopSide::sendNewestToMySide(game->getCoopMod(), SNAP_GEO_CURSOR, msg);
 	}
 }
 
@@ -284,7 +279,7 @@ void onMessage(const Json::Value &msg)
 		return;
 	}
 	const int seat = snapshot.seat;
-	if (!sharedSession() || seat < 0 || seat >= SEATS || seat == connectionTCP::localSeat())
+	if (!CoopSide::isFromMySide(msg) || seat < 0 || seat >= SEATS || seat == connectionTCP::localSeat())
 	{
 		++g_dropped;
 		return;

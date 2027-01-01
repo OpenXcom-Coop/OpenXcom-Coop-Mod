@@ -19,10 +19,12 @@
  */
 #include "TestServer.h"
 #include "CraftSeats.h"
+#include "CrewLock.h"
 #include "CrewOrder.h"
 #include "../Basescape/CraftSoldiersState.h"
 #include "../Basescape/SoldiersState.h"
 #include "../Engine/Game.h"
+#include "../Engine/RNG.h"
 #include "../Interface/TextList.h"
 #include "../Mod/RuleCraft.h"
 #include "../Mod/RuleItem.h"
@@ -174,6 +176,48 @@ bool TestServer::executeCrews(const std::string& cmd, const Json::Value& req, Js
 						if (save == &world && craft->isCrewOrderByHand())
 							resp["byHand"].append(craft->getId());
 				}
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "crew_places" || cmd == "crew_own_layout")
+	{
+		Craft* craft = requestedCraft(_game, req);
+		if (!craft)
+		{
+			resp["error"] = cmd + ": craft not found";
+			return true;
+		}
+		if (cmd == "crew_own_layout")
+		{
+			craft->resetCustomDeployment();
+			for (const Json::Value& at : req["places"]) // [soldier, x, y, z]
+				craft->getCustomSoldierDeployment()[at[0u].asInt()] =
+					std::make_pair(Position(at[1u].asInt(), at[2u].asInt(), at[3u].asInt()), 0);
+			resp["ok"] = true;
+			return true;
+		}
+		const uint64_t seed = RNG::getSeed();
+		const Uint32 start = SDL_GetTicks();
+		std::map<const Soldier*, Position> places;
+		const std::set<const Soldier*> locked = CrewLock::check(_game, craft, &places);
+		resp["ms"] = (int)(SDL_GetTicks() - start);
+		resp["sameSeed"] = RNG::getSeed() == seed;
+		resp["places"] = Json::Value(Json::arrayValue);
+		resp["locked"] = Json::Value(Json::arrayValue);
+		for (const Soldier* soldier : CrewOrder::leaving(craft->getBase()))
+		{
+			if (places.count(soldier))
+			{
+				Json::Value at;
+				at["id"] = soldier->getId();
+				at["x"] = places[soldier].x;
+				at["y"] = places[soldier].y;
+				at["z"] = places[soldier].z;
+				resp["places"].append(at);
+			}
+			if (locked.count(soldier))
+				resp["locked"].append(soldier->getId());
+		}
 		resp["ok"] = true;
 		return true;
 	}

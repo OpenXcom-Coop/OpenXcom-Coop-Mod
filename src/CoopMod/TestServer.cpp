@@ -122,6 +122,7 @@
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "CoopNames.h" // (test-only): name_list
+#include "CoopOrderLine.h" // (test-only): order_line
 #include "CoopPlayers.h" // (test-only): names_window
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
@@ -9119,6 +9120,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeVoteRule(cmd, req, resp))
 		return true;
+	if (executeOrderLine(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeSeats(cmd, req, resp))
@@ -9396,6 +9399,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// (-1 = idle / cannot attribute) - the input to the seat-attributed wait
 		// banner, exposed so a test can prove the ATTRIBUTION, not just the text.
 		resp["busyOwnerSeat"] = CoopArbiter::busyOwnerSeat();
+		// HOST: the seats whose order waits, longest waiting first (three or more players).
+		resp["orderLine"] = CoopArbiter::orderLine();
 		// The CLIENT's new-contact count
 		// (CoopArbiter::visibleHostileCount) - a pure read (the cancel policy's toggle-3 basis).
 		resp["visibleHostileCount"] = CoopArbiter::visibleHostileCount();
@@ -12643,7 +12648,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
-				msMP->time = *sgMP->getTime(); // the diary shows its month
 				msMP->type = "coop_test_pad";
 				msMP->time = *sgMP->getTime(); // a real date: the diary shows its month by name
 				sgMP->getMissionStatistics()->push_back(msMP);
@@ -14048,6 +14052,39 @@ bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req,
 	return true;
 }
 
+/// coop: the line of the players who wait to order (order_line), without a battle.
+/// steps: [["wait", seat] | ["leave", seat] | ["pass", free, ms] | ["may", seat]], results: the line after a wait or leave,
+/// the seat whose turn begins after a pass (-1 = none begins), true or false after a may.
+bool TestServer::executeOrderLine(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "order_line")
+		return false;
+	CoopOrderLine line;
+	Json::Value results(Json::arrayValue);
+	for (const Json::Value& step : req["steps"])
+	{
+		const std::string what = step[0u].asString();
+		if (what == "pass")
+			results.append(line.pass(step[1u].asBool(), step[2u].asUInt()) ? line.first() : -1);
+		else if (what == "may")
+			results.append(line.mayOrder(step[1u].asInt()));
+		else
+		{
+			if (what == "wait")
+				line.wait(step[1u].asInt());
+			else
+				line.leave(step[1u].asInt());
+			Json::Value seats(Json::arrayValue);
+			for (int seat : line.seats())
+				seats.append(seat);
+			results.append(seats);
+		}
+	}
+	resp["results"] = results;
+	resp["ok"] = true;
+	return true;
+}
+
 /**
  * Geoscape clock rule hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
  *  clock_rule_players  read-only, needs no game: how many 5 second steps the clock moves for each row of "rows". A row holds the
@@ -14807,6 +14844,19 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		return true;
 	if (executePvpWorld16(cmd, req, resp))
 		return true;
+	if (cmd == "coop_sides_message")
+	{
+		// The session takes the game mode and the sides from a message, as from the other machine's, and writes its own.
+		CoopSide::readMessage(req["message"]);
+		Json::Value sent(Json::objectValue);
+		CoopSide::writeMessage(sent, nullptr);
+		resp["ok"] = true;
+		resp["message"] = sent;
+		const CoopSide::SeatSides list = CoopSide::sides(nullptr);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+			resp["sessionSides"].append(CoopSide::sideName(list.of(seat)));
+		return true;
+	}
 	if (cmd == "coop_sides")
 	{
 		connectionTCP* coop = _game->getCoopMod();
@@ -14824,6 +14874,18 @@ bool TestServer::executeSides15(const std::string& cmd, const Json::Value& req, 
 		resp["separateCampaign"] = coop->isSeparateCampaign();
 		resp["separateEconomy"] = coop->isSeparateEconomy();
 		resp["separateSingleWorld"] = save != nullptr && save->isSeparateSingleWorld();
+		resp["mySide"] = CoopSide::sideName(CoopSide::mySide(save));
+		resp["waitingForFirstXcomBase"] = CoopSide::waitingForFirstXcomBase(save);
+		resp["xcomReplicaOnOneWorld"] = CoopSide::xcomReplicaOnOneWorld(save);
+		// The side of all four seats: of the world in hand, and of the session.
+		const CoopSide::SeatSides worldList = CoopSide::sides(save), sessionList = CoopSide::sides(nullptr);
+		resp["sides"] = Json::Value(Json::arrayValue);
+		resp["sessionSides"] = Json::Value(Json::arrayValue);
+		for (int seat = 0; seat < CoopSide::MAX_SEATS; ++seat)
+		{
+			resp["sides"].append(CoopSide::sideName(worldList.of(seat)));
+			resp["sessionSides"].append(CoopSide::sideName(sessionList.of(seat)));
+		}
 		Json::Value seats(Json::arrayValue);
 		if (save)
 		{

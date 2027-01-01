@@ -396,10 +396,19 @@ class Party:
         """{seat: "XCOM" or "Alien"}: the host clicks these rows of the lobby. Returns when every lobby shows it."""
         self.teams.update(teams)
         for n, team in teams.items():
-            self.host.ok({"cmd": "lobby_set_team", "row": n, "team": team})
+            self.host.ok({"cmd": "lobby_set_team", "row": self.lobby_row(self.host, n), "team": team})
         if teams:
             self.wait_all("the teams in every lobby", lambda gc: all(
-                (gc.cmd({"cmd": "lobby_state"}).get("playerTeams") or [""] * 4)[n] == team for n, team in teams.items()))
+                (gc.cmd({"cmd": "lobby_state"}).get("playerTeams") or [""] * 4)[self.lobby_row(gc, n)] == team
+                for n, team in teams.items()))
+
+    def lobby_row(self, gc, seat):
+        """The row of this player in the list of a lobby. The list is sorted by name."""
+        names = gc.cmd({"cmd": "lobby_state"}).get("players") or []
+        for row, name in enumerate(names):
+            if self.names[seat] in name:
+                return row
+        raise AssertionError("%s is not in the lobby of %s: %s" % (self.names[seat], gc.name, names))
 
     def enter_battle(self):
         """Every game from the briefing through the equip screen to the battlescape, turn 1."""
