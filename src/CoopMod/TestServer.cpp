@@ -2128,7 +2128,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 		while (popped < 16 && _game->getStates().size() > 1
 			&& !dynamic_cast<GeoscapeState*>(_game->getStates().back())
 			&& !testServerRestreamOwned(_game->getStates().back()) // stop at a world load or its hold
-			&& !(coopBattleAuthority().phase.load() != CoopBattlePhase::Idle && findState<BattlescapeState>(_game))) // and at a battle
+			&& !(coopBattleAuthority().phase.load() != CoopBattlePhase::Idle
+				&& (findState<BattlescapeState>(_game) || findState<BriefingState>(_game)))) // and at a battle or its briefing
 		{
 			_game->popState();
 			++popped;
