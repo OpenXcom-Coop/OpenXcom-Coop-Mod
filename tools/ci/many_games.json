@@ -30,6 +30,7 @@
     "test_three_players_connected"
   ],
   "waiting": {
+    "test_battle_save_many_players": "waits for the places of the saved players in the host's table",
     "test_list_of_all_players": "not green yet",
     "test_party_abort_vote": "not green yet",
     "test_party_battle_four": "not green yet",

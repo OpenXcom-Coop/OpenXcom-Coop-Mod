@@ -116,9 +116,12 @@ bool haveReserchVector(const std::vector<const RuleResearch*> &vec,  const std::
 /// The saveSchema stamp for a world of this game mode: a PvP campaign is written
 /// at SAVE_SCHEMA_PVP, a cooperative Separate campaign at SAVE_SCHEMA_SEPARATE,
 /// and solo, SHARED and skirmish worlds at SAVE_SCHEMA_OTHER_MODES. A campaign with
-/// more than two players is written at SAVE_SCHEMA_MANY_PLAYERS.
-int saveSchemaStamp(const SavedGame& save)
+/// more than two players is written at SAVE_SCHEMA_MANY_PLAYERS, and so is a Custom
+/// Battle with more than two, whose list of players is in the battle.
+int saveSchemaStamp(const SavedGame& save, const SavedBattleGame* battle)
 {
+	if (!save.isCoopSave() && battle && battle->coopResume.players.size() > 2)
+		return SAVE_SCHEMA_MANY_PLAYERS;
 	return SaveUpgrade::schemaForSave(save.isCoopSave(),
 		static_cast<int>(save.getCampaignType()), CoopSide::gamemode(&save), save.getCoopPlayers().size());
 }
@@ -1498,7 +1501,7 @@ void SavedGame::saveCoopToMemory(const std::string& filename, Mod* mod, const st
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
 	// See src/Savegame/Upgrade/.
-	headerWriter.write("saveSchema", saveSchemaStamp(*this));
+	headerWriter.write("saveSchema", saveSchemaStamp(*this, _battleGame));
 	_time->save(headerWriter["time"]);
 	// coop: a preview battle (the Ufopaedia craft deployment, the base preview) is not part of the world - vanilla never
 	// saves one, and a peer loading it null-derefs the Ufopaedia's stand-in soldiers (ids -1..-n, in no base): a co-op blob
@@ -1788,7 +1791,7 @@ void SavedGame::save(const std::string &filename, Mod *mod) const
 	// are full 2-doc saves) carries its game mode's save schema so the load gate
 	// can classify old saves. Unstamped schema-2 saves gain this on their next save.
 	// See src/Savegame/Upgrade/.
-	headerWriter.write("saveSchema", saveSchemaStamp(*this));
+	headerWriter.write("saveSchema", saveSchemaStamp(*this, _battleGame));
 	_time->save(headerWriter["time"]);
 	if (_battleGame != 0)
 	{
