@@ -31,6 +31,8 @@ from test_skirmish_rejoin_battle import (drop_client_mid_battle, rejoin_skirmish
                                          states, has, COOP_DLG_WAIT_PLAYERS, COOP_DLG_CLIENT_RESUME_HOLD)
 from test_delta_core import tele_both, end_turn_cycle, short, desync_record
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 LOBBY_PORT = "48497"          # this file's lobby port (unused by every other test file)
 # Measured values, identical on 4 seed-pinned boots:
 FIRST_TILE, FIRST_DIR = (9, 31, 0), 1      # A_ID's first teleport, facing the map centre: hostile floor 318 -> 1081
@@ -158,6 +160,7 @@ def stage_rejoin(host, client, ctx):
     client2 = ctx["client2"] = GameClient("rejoin", None, make_user_dir("rejoin_reveal_rearm_rejoin"))
     m.append(client2)
     step("3 client2 spawn and connect", lambda: (client2.spawn(), client2.connect()), m)
+    session.keep_waiting(host)
     step("4 rejoin_skirmish", lambda: rejoin_skirmish(client2, LOBBY_PORT), m)
 
     def s5():
@@ -171,13 +174,13 @@ def stage_rejoin(host, client, ctx):
         def offered():
             if session.has_state(host, "Profile"):        # the join's popup sits over the dialog
                 return host.cmd({"cmd": "profile_ok"}) and None
-            return dialog(host).get("backVisible") or None
+            return session.everybody_is_back(host) or None
         host.wait_for("host dialog offers RESUME", offered, timeout=120, interval=0.5)
         d = dialog(host)
-        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and d.get("backText") == "RESUME", f"host dialog {d}"
+        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and not d.get("backVisible"), f"host dialog {d}"
 
     def s7():
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         for gc in (host, client2):
             gc.wait_for(f"{gc.name} top BattlescapeState", lambda gc=gc: (top(gc) == "BattlescapeState") or None,
                         timeout=120, interval=0.5)

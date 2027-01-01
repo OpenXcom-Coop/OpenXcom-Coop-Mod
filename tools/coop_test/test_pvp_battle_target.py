@@ -52,6 +52,8 @@ import battle_end_helpers as BES  # noqa: E402
 import test_campaign_battle_gm3 as G3B  # noqa: E402
 import test_campaign_battle_gm2 as G2F  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 # ----- measured values -----
 KEY = "48043"
 SEED = 1                                  # set on the X-COM CLIENT right before its confirm_landing

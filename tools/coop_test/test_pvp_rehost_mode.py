@@ -228,8 +228,7 @@ def resume(host, c2, ev):
     except Exception as e:  # noqa: BLE001
         return f"resume_campaign_via_button: {str(e)[:200]}"
     ack, ev["ackS"] = wait(lambda: tick() and host.cmd({"cmd": "get_coop"}).get("resumeAck") is True, RESUME_S)
-    shown, ev["shownS"] = wait(lambda: tick()[0] == "CoopState" and dlg(host).get("code") in (60, 62)
-                               and dlg(host).get("backVisible") is True, RESUME_S)
+    shown, ev["shownS"] = wait(lambda: tick() and session.everybody_is_back(host), RESUME_S)
     try:
         ev["press"] = session.press_back_when_shown(host, "host RESUME", codes=(60, 62), timeout=10)
     except Exception as e:  # noqa: BLE001
@@ -415,8 +414,7 @@ def row_battle_rejoin(x, ev):
         if not acked_ok:
             ev["ackCapture"] = capture("rejoin", host, c2)
             raise RowEnd(f"no host resumeAck true with peerAbsent false within {ACK_S} s")
-        shown, _s = wait(lambda: (profile_press(host, c2, prof, t_j) or True) and top(host) == "CoopState"
-                         and dlg(host).get("code") == 62 and dlg(host).get("backVisible") is True, 60)
+        shown, _s = wait(lambda: (profile_press(host, c2, prof, t_j) or True) and session.everybody_is_back(host), 60)
         try:
             ev["press"] = session.press_back_when_shown(host, "host RESUME", codes=(62,), timeout=10)
         except Exception as e:  # noqa: BLE001

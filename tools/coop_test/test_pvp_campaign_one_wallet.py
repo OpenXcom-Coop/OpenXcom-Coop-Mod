@@ -51,6 +51,8 @@ import geo  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 LAYOUTS = {"host_xcom": ("client", "53461"), "host_aliens": ("host", "53463")}
 BASE = "XcomBase"
 MOD_NAME = "Coop_Pvp_One_Wallet_Test"

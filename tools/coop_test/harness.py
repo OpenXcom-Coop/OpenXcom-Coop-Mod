@@ -736,7 +736,7 @@ class GameClient:
         if SILENT is None:
             return self._cmd(obj)
         SILENT.before(self, obj)
-        answer = self._cmd(silent.renamed_command(obj))
+        answer = self._cmd(silent.renamed_command(obj, self is SILENT.host))
         SILENT.after(self, obj)
         return SILENT.answer(self, obj, answer)
 

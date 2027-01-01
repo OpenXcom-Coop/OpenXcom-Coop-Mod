@@ -192,12 +192,13 @@ def join(host, client, port):
 def rejoin(host, client, port, under):
     """rejoin up to the waiting window over `under`, the host offering RESUME"""
     host_waits(host)
+    session.keep_waiting(host)
     join(host, client, port)
 
     def held():
         popups(host, client)
         st = stack(client)
-        return st[-2:] == [under, CS] and waits(client) and dlg(host).get("backVisible") is True and dlg(host).get("code") == WAIT_PLAYERS
+        return st[-2:] == [under, CS] and waits(client) and session.everybody_is_back(host) and dlg(host).get("code") == WAIT_PLAYERS
     wait("the client's wait over %s and the host's RESUME" % under, held, 90.0)
 
 
@@ -313,6 +314,7 @@ def boot_battle():
                  and ref["battle"]["peerAbsent"] is True, ref)
 
         def battle_arrives():
+            session.keep_waiting(host)
             held_world(host, client, lambda: join(host, client, KEY_BATTLE))
             try:
                 ask(client, "battle_arrives")
@@ -361,7 +363,7 @@ def boot_battle():
                 seen(lambda: asked(client), QUESTION_S)   # a question that still opens takes no key
                 key(client, ESC)
             cell("ask the client is still connected", seen(lambda: waits(client)) and auth(host).get("peerAbsent") is False
-                 and dlg(host).get("backVisible") is True, {"onConnect": connected(host, client), "host": host_view(host)})
+                 and session.everybody_is_back(host), {"onConnect": connected(host, client), "host": host_view(host)})
 
         def host_resumes():
             over_battle()
@@ -542,6 +544,7 @@ def boot_repair():
 
         def repair_fails():
             q(client, {"cmd": "hold_battle_ready", "on": True})
+            session.keep_waiting(host)      # the host hears of the other copy only after the hold
             failed_repair.provoke(x, "resync_ready_mismatch")
             # the client's report window waits under the waiting window
             wait("the client waits over the repaired battle", lambda: BS in stack(client) and waits(client), 40.0)

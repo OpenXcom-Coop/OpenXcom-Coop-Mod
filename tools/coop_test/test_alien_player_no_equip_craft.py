@@ -27,6 +27,8 @@ import pvp_fixture as PF
 import test_host_combat as HC
 import test_skirmish_client_squad as SQ
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY = "48973"
 CELLS = ("xcom_button", "alien_button", "other_way", "own_crew", "common")
 CHOSE = "[coop-skirmish] host: seat 1 chose 1 soldier(s) for the craft"

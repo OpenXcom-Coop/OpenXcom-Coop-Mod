@@ -205,6 +205,7 @@ def leave(name, host, gc, own):
 def returned(host, gc):
     gc.spawn()
     gc.connect()
+    session.keep_waiting(host)
     RB.rejoin_skirmish(gc, KEY)
     gc.wait_for("the client back in the battle", lambda: RB.in_battle_save(gc) or None, timeout=60)
 
@@ -212,9 +213,9 @@ def returned(host, gc):
         if session.has_state(host, "Profile"):
             host.cmd({"cmd": "profile_ok"})
             return None
-        return RB.dialog(host).get("backVisible") or None
+        return session.everybody_is_back(host) or None
     host.wait_for("RESUME on the host", resume, timeout=60)
-    host.ok({"cmd": "coop_dialog_back"})
+    session.press_back_when_shown(host, "everybody is back", codes=(62,))
     for m in (host, gc):
         wait_top(m, "BattlescapeState")
     session.wait_host_idle(host, gc, timeout=STEP_S)
@@ -238,7 +239,7 @@ def geo_defaults(host, client):
 def geo_returned(host, client):
     client.ok({"cmd": "disconnect_to_menu"})
     LW.rejoin(host, client, KEY_CAMPAIGN, "GeoscapeState")
-    host.ok({"cmd": "coop_dialog_back"})
+    session.press_back_when_shown(host, "everybody is back", codes=(62,))
     for m in (host, client):
         wait_top(m, "GeoscapeState")
         session.wait_coop_session(m)   # the client takes the host's settings with it, up to 0.5 s after RESUME

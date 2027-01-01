@@ -93,7 +93,7 @@ def host_offers(host, timeout):  # the rejoin_end_turn pattern: close a host Pro
     def offered():
         if session.has_state(host, "Profile"):
             return host.cmd({"cmd": "profile_ok"}) and None
-        return dlg(host).get("backVisible") or None
+        return dlg(host).get("backVisible") or session.everybody_is_back(host) or None
     v, secs = until(offered, timeout, 0.25)
     return v, dict(dlg(host), s=secs, stack=stk(host))
 def capture(r):
@@ -179,6 +179,7 @@ def row_rejoin_hold(r, ctx):
     r.guard("host 62 after the kill", v, r.ev["host62"])
     rj = r.client = ctx["rejoiner"] = GameClient("client", 49328, make_user_dir("dialog_back_separate_client2"))
     rj.spawn(); rj.connect()
+    session.keep_waiting(host)
     j = rj.cmd({"cmd": "join_tcp", "ip": "127.0.0.1", "port": "47306", "player": "ClientPlayer"})
     r.guard("join_tcp", j.get("ok"), j)
     v, secs = until(lambda: dlg(rj).get("code") == 68, 120, 0.25)
@@ -194,11 +195,11 @@ def row_rejoin_hold(r, ctx):
     held = lost is None and on_hold(r.both("after")["client"], 68) and polls[-1]["t"] >= 2.0
     res = back = None
     if refused(rep, 68) and held:
-        res = r.ev["resume"] = host.cmd({"cmd": "coop_dialog_back"})
+        res = r.ev["resume"] = session.press_back_when_shown(host, "everybody is back", codes=(62,))
         back, secs = until(lambda: stk(rj)[-1:] == GEO, 10.0, 0.25)
         r.ev["release"] = {"rejoinerTop": back, "s": secs, "host": stk(host)}
     ok = (refused(rep, 68) and held and res and res.get("ok") is True and res.get("code") == 62
-          and res.get("backVisible") is True and back and r.ev["release"]["host"][-1:] == GEO)
+          and back and r.ev["release"]["host"][-1:] == GEO)
     pressed = rep.get("ok") is True and lost is not None
     r.cell("press on the rejoin hold", ok, {"reply": rep, "gone": lost, "resume": res},
            "coop_dialog_back on the rejoin hold disconnected the rejoining client" if pressed else "unexpected outcome")
