@@ -229,7 +229,16 @@ allowed as long as its row says so.
 | STR_COOP_ACTION_REFUSED | WIRED | - | Separate campaign command refusal (`SharedEcon`) for a command aimed at the partner's base that the base owner rules do not allow. Battle orders never use it (distinct deny rows). |
 | STR_COOP_BASE_PLACE_KEPT | WIRED | - | The host's refusal of an order for a new base in a Separate campaign when the only free places of the eight are kept for players who have no base (`SharedEcon::newBaseRefusal`). Sent as the refusal's reason and shown in the refusal window (COOP_DLG_SHARED_FAIL). |
 | STR_COOP_HOST_SELECTING_BASE_SITE | WIRED | - | Shared campaign start: the second player's watch strip (`CoopSiteWatchState`) while the host places the first base; {0} is the host's name. |
+| STR_COOP_LOBBY_READY | WIRED | - | The READY button of the lobby (`LobbyMenu`) and of the host's battle settings (`NewBattleState`), and the mark in the lobby's Status column. |
+| STR_COOP_LOBBY_NOT_READY | WIRED | - | The mark in the lobby's Status column for a player who has not pressed READY. |
+| STR_COOP_LOBBY_STATUS | WIRED | - | The heading of the lobby's READY column. |
+| STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once all players are there. |
+| STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
+| STR_COOP_LOBBY_WAITING_FOR_READY | WIRED | - | The same line for a player who has pressed READY: `{0}` = the names of those who have not. |
+| STR_COOP_LOBBY_SETTINGS_CHANGED | WIRED | - | The same line after a changed setting took READY back for all, until this player presses it again. |
+| STR_COOP_LOBBY_BATTLE_NEEDS_READY | WIRED | - | The dialog (`COOP_DLG_NOT_READY`) on OK in the battle settings while somebody has not pressed READY: `{0}` = the names. No battle is made. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |
+| STR_COOP_NO_PLAYER_NAME | WIRED | - | The dialog (`COOP_DLG_NO_PLAYER_NAME`) on HOST or JOIN with an empty player name: in the server list, the HOST window and the DIRECT CONNECT window. |
 | STR_COOP_NO_ADDRESS | WIRED | - | The dialog (`COOP_DLG_NO_ADDRESS`) over DIRECT CONNECT, ADD SERVER or the server list when the typed or saved address is empty or still the placeholder. OK returns to that window, nothing is saved or sent. |
 | STR_COOP_NOBODY_CAN_JOIN | WIRED | - | The host's waiting window while its running game waits for the second player and the last try to open a room for them failed, or the server that has the room has been silent for a minute. `{0}` = one of the STR_COOP_NO_ROOM_* texts. The "Waiting for ... to reconnect" line follows. |
 | STR_COOP_NO_ROOM_PORT_IN_USE | WIRED | - | The reason in STR_COOP_NOBODY_CAN_JOIN: another program has the host's port (`{0}`). Picked by `waitingHostTrouble()`, as the three below. The HOST window has a text of its own, which advises another port. |

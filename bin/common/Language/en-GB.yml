@@ -376,10 +376,22 @@ en-GB:
   STR_COOP_CAMPAIGN_NEEDS_XCOM_PLAYER: "There must be at least one player on the X-COM team for campaign games."
   # coop: a NEW Shared campaign lobby refuses a pick that would put either player on the Alien team.
   STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM: "The Alien team is not available in a Shared campaign. Start a Separate campaign to play as the aliens."
+  # coop: the lobby. A campaign or a battle starts only when every player has pressed READY.
+  STR_COOP_LOBBY_READY: "READY"
+  STR_COOP_LOBBY_NOT_READY: "NOT READY"
+  STR_COOP_LOBBY_STATUS: "Status"
+  STR_COOP_LOBBY_PRESS_READY: "All players connected. Press READY when you want to start."
+  STR_COOP_LOBBY_CHOOSE_THEN_READY: "All players connected. Press BATTLE SETTINGS to choose the battle, then READY."
+  # coop: {0} = the names of the players who have not pressed READY, in this text and the last one.
+  STR_COOP_LOBBY_WAITING_FOR_READY: "Waiting for READY from: {0}"
+  STR_COOP_LOBBY_SETTINGS_CHANGED: "The settings have changed. Press READY again."
+  STR_COOP_LOBBY_BATTLE_NEEDS_READY: "The battle starts when everybody has pressed READY. Not ready: {0}"
   # coop: the port in the HOST, DIRECT CONNECT or ADD SERVER window, or of a saved server.
   STR_COOP_INVALID_PORT: "This is not a valid port (1 to 65535)."
   # coop: no address in the DIRECT CONNECT or ADD SERVER window, or in a saved server.
   STR_COOP_NO_ADDRESS: "The address of the host is missing."
+  # coop: HOST or JOIN without a player name. The field is in the server list.
+  STR_COOP_NO_PLAYER_NAME: "Your player name is missing. Type it into the PLAYER NAME field of the server list."
   # coop: the host's running game waits for the second player, who cannot find it ({0} = why, one of the four texts below).
   STR_COOP_NOBODY_CAN_JOIN: "Nobody can join at the moment. {0} The game keeps trying."
   STR_COOP_NO_ROOM_PORT_IN_USE: "Port {0} (UDP) is already in use by another program on this machine. Close that program."

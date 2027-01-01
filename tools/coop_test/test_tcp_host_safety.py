@@ -11,8 +11,8 @@ Two games and plain sockets that play a stranger, a port scanner, a web browser 
                    lost the connection while typing the password stays at the prompt and gets in later
   pvp_side         the host plays the aliens. The friend joins with the password: no "has left the server", and the sides
                    stay, also after the friend left and came back
-  late_kick        the host answers "Kick this player?" with YES after the player left: neither the next player nor one who
-                   came in meanwhile is kicked. A kick of the player it is about still works
+  no_kick          nobody can be removed from a lobby: a right click on a player's row does nothing on either machine, and
+                   the old message for it changes nothing
   bad_host         a joiner outlives a hostile TCP host that sends the same messages
   bad_udp_message  a host over UDP outlives such a message from its partner
   bad_list         the server browser outlives a matchmaking server that answers with such messages
@@ -40,7 +40,7 @@ TAG = "tcp_safety"
 PASSWORD = "right-horse-9"
 UDP_KEY = "49391"
 SILENT_LIMIT_S = 9.0      # the host gives a connection a few seconds to greet it
-DLG_LEFT, DLG_ERROR, DLG_KICK, DLG_KICKED, DLG_CONNECTING = 20, 440, 12345, 123456, 15
+DLG_LEFT, DLG_ERROR, DLG_CONNECTING = 20, 440, 15
 
 NESTED = "[" * 300
 BAD = [("not_an_object", "[]"), ("type_not_text", '{"type":[1]}'), ("nested", NESTED)]
@@ -400,36 +400,32 @@ def row_pvp_side(host, client, record):
     return fails
 
 
-def row_late_kick(host, client, record):
+def row_no_kick(host, client, record):
     ensure(client)
     fails = []
-    for name in ("next_player", "came_in_meanwhile", "still_there"):
-        key, _ = new_lobby(host, password="")
-        jc.to_menu(client)
-        skirmish_client_at_browser(client)
-        join(client, key)
-        both_in(host, client)
-        click_row(host, "ClientPlayer", "right")
-        host.wait_for("the kick question", lambda: coop(host).get("coopDialog") == DLG_KICK or None, timeout=5)
-        if name != "still_there":
-            leaves(host, client)
-            client.wait_for("the browser again", lambda: jc.stack(client)[-1:] == ["ServerList"] or None, timeout=10)
-        if name == "came_in_meanwhile":
-            join(client, key)
-            for gc in (client, host):
-                gc.wait_for("%s: the join popup" % gc.name, lambda gc=gc: session.has_state(gc, "Profile") or None, timeout=20)
-                gc.ok({"cmd": "profile_ok"})
-        question = jc.stack(host)[-1:] == ["CoopState"] and coop(host).get("coopDialog") == DLG_KICK
-        if question:
-            host.ok({"cmd": "coop_dialog_yes"})
-        if name == "next_player":
-            join(client, key)
-        codes = seen_dialogs(client, 3, until=DLG_KICKED)
-        record[name] = {"question": question, "client": codes, "stack": jc.stack(client)[-2:]}
-        if (DLG_KICKED in codes) != (name == "still_there"):
-            fails.append("%s: the player %s kicked (%s)" % (name, "is" if DLG_KICKED in codes else "is not", record[name]))
-        if name != "still_there" and not coop(client).get("coopSession"):
-            fails.append("%s: the player is not in the lobby: %s" % (name, record[name]))
+    key, _ = new_lobby(host, password="")
+    jc.to_menu(client)
+    skirmish_client_at_browser(client)
+    join(client, key)
+    both_in(host, client)
+    before = {gc.name: jc.stack(gc) for gc in (host, client)}
+    for gc in (host, client):
+        for name in ("HostPlayer", "ClientPlayer"):
+            click_row(gc, name, "right")
+            end = time.time() + 1
+            while time.time() < end and jc.stack(gc) == before[gc.name]:
+                time.sleep(0.05)
+            now = jc.stack(gc)
+            record["%s right-clicks %s" % (gc.name, name)] = "nothing" if now == before[gc.name] else now[-1:]
+            if now != before[gc.name]:
+                fails.append("a right click of the %s on %s opens %s (dialog %s)" % (
+                    gc.name, name, now[-1:], coop(gc).get("coopDialog")))
+                gc.cmd({"cmd": "pop_state"})
+    host.ok({"cmd": "send_peer_text", "text": json.dumps({"state": "kick_player"})})
+    time.sleep(1)
+    record["message"] = {"stack": jc.stack(client)[-1:], "onConnect": coop(client).get("onConnect")}
+    if jc.stack(client) != before["client"] or coop(client).get("onConnect") != 1 or not coop(host).get("clientInLobby", True):
+        fails.append("the message kick_player changes the player's game: %s" % record["message"])
     return fails
 
 
@@ -497,7 +493,7 @@ def main():
     client = GameClient("client", None, make_user_dir(TAG + "_client"))
     rows = [("bad_messages", row_bad_messages, host), ("not_a_game", row_not_a_game, host),
             ("no_greeting", row_no_greeting, host), ("seat", row_seat, host), ("pvp_side", row_pvp_side, host),
-            ("late_kick", row_late_kick, host), ("bad_host", row_bad_host, host),
+            ("no_kick", row_no_kick, host), ("bad_host", row_bad_host, host),
             ("bad_udp_message", row_bad_udp_message, host), ("bad_list", row_bad_list, server)]
     only = sys.argv[1:]
     fails = []
