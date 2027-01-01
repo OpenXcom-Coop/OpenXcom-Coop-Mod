@@ -13,7 +13,9 @@ namespace OpenXcom
 // Fixed LAN discovery UDP port. This is only for finding rooms on the local
 // network. The actual game UDP port can be different and is carried in
 // RoomInfo::lanPort.
-static const uint16_t kLanDiscoveryPort = 39002;
+// 39002. Only one game on a computer can hold it, so two tests at the same time each name a port of their own (OXC_LAN_PORT,
+// read only in a game that a test drives).
+uint16_t lanDiscoveryPort();
 
 // Starts or updates the host-side LAN discovery responder for the currently
 // listed rendezvous room. This does not create a second UDP game session; it
@@ -26,7 +28,7 @@ void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::fu
 // Stops the host-side LAN discovery responder.
 void stopLanDiscoveryHost();
 
-// Sends a LAN broadcast to kLanDiscoveryPort and merges discovered LAN rooms
+// Sends a LAN broadcast to lanDiscoveryPort() and merges discovered LAN rooms
 // into ioRooms. If a LAN room has the same roomId as an existing internet
 // rendezvous room, that existing row is marked as LAN and gets lanHost/lanPort.
 void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
@@ -35,7 +37,7 @@ void refreshLanServerList(std::vector<RendezvousClient::RoomInfo>& ioRooms,
                           bool compatibleOnly,
                           uint32_t timeoutMs = 500);
 
-// Sends a unicast LAN discovery query to a specific host IP on kLanDiscoveryPort.
+// Sends a unicast LAN discovery query to a specific host IP on lanDiscoveryPort().
 // This is used by the Direct Connect menu when the user knows the host LAN IP
 // but not the rendezvous roomId. Returns true if one valid LAN room response
 // was received from that address.

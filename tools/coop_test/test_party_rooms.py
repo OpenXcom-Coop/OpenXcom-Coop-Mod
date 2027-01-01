@@ -15,8 +15,7 @@ the second one through the relay, because its direct way is blocked.
                 player, a stranger is refused, and the missing player comes back over it
   save          a room of a saved game has as many places as the save has players, and refuses every other name
 
-Only one game on the machine can hold the port for the local network (39002): never run this test beside another one that
-hosts a UDP room.
+Only one game can hold the port for the local network, so each lane of the harness has its own (harness.LAN_PORT).
 
 ONE run; exit 0 only all PASS, else 1."""
 
@@ -29,7 +28,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import HARNESS_SLOT, TEST_ROOT
+from harness import HARNESS_SLOT, LAN_PORT, TEST_ROOT
 from repro_atom_kneel import skirmish_client_at_browser
 from room_service_stub import RoomServiceStub
 from test_join_checks_udp import listed
@@ -40,7 +39,6 @@ import session
 
 GAMES = 4
 PLACES = 4
-LAN_PORT = 39002
 SAVE = "rooms.sav"
 OFFER = "a=ice-ufrag:gone\r\na=ice-pwd:%s\r\na=candidate:1 1 UDP 2122317823 127.0.0.1 9 typ host\r\na=end-of-candidates\r\n" % ("p" * 24)
 GUEST_KEY = "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
