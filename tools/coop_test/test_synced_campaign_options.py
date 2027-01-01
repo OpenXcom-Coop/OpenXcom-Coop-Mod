@@ -48,6 +48,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 # ----- constants -----
 LOBBY_PORT = 47244                      # SHARED coop rendezvous
 CTRL = (49244, 49245)                   # ephemeral control-socket LABELS (do not bind)

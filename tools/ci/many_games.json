@@ -60,15 +60,18 @@
     "test_separate_sale_of_all_players",
     "test_separate_start_of_four",
     "test_separate_tanks_of_four",
+    "test_separate_third_players_base",
     "test_separate_third_players_craft",
     "test_separate_to_whom",
     "test_shared_players_battle",
+    "test_shared_players_drop",
     "test_shared_players_gear",
     "test_shared_players_globe",
     "test_shared_players_month",
     "test_shared_players_orders",
     "test_shared_players_owners",
     "test_shared_players_repair",
+    "test_shared_players_start",
     "test_shared_players_three_months",
     "test_solo_battle_many_players",
     "test_teams_campaign_four",
@@ -87,9 +90,6 @@
     "test_party_leave_globe": "not green yet",
     "test_party_leave_start": "not green yet",
     "test_party_save_missing": "not green yet",
-    "test_party_two_leave": "not green yet",
-    "test_separate_third_players_base": "not green yet",
-    "test_shared_players_drop": "not green yet",
-    "test_shared_players_start": "not green yet"
+    "test_party_two_leave": "not green yet"
   }
 }

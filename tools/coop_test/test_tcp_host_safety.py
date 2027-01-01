@@ -36,10 +36,12 @@ from test_join_checks_tcp import host_lobby
 import join_checks as jc
 import session
 
+SILENT_SKIP = "talks to the host's port by hand, and no other game gets in meanwhile"
+
 TAG = "tcp_safety"
 PASSWORD = "right-horse-9"
 UDP_KEY = "49391"
-SILENT_LIMIT_S = 9.0      # the host gives a connection a few seconds to greet it
+QUIET_LIMIT_S = 9.0      # the host gives a connection a few seconds to greet it
 DLG_LEFT, DLG_ERROR, DLG_CONNECTING = 20, 440, 15
 
 NESTED = "[" * 300
@@ -333,19 +335,19 @@ def row_seat(host, client, record):
     time.sleep(0.3)
     client.ok({"cmd": "coop_push_connecting"})
     client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": key, "player": "ClientPlayer"})
-    outcome, _, last = jc.watch(client, timeout=SILENT_LIMIT_S + 6)
+    outcome, _, last = jc.watch(client, timeout=QUIET_LIMIT_S + 6)
     record["behindASilentOne"] = [outcome, round(time.time() - t0, 1), last]
     if outcome != "password":
         fails.append("behind a silent connection the player gets %s, not the password prompt" % [outcome, last])
         silent.close()
         return fails
-    silent.answers(max(1.0, t0 + SILENT_LIMIT_S - time.time()), until_closed=True)
+    silent.answers(max(1.0, t0 + QUIET_LIMIT_S - time.time()), until_closed=True)
     if not silent.closed:
         fails.append("the silent connection is still open")
     # the player types for a while, and another one wants to join: nobody is kept out, and the typing goes on
     second, t0 = Stranger(key), time.time()
     second.send({"state": "INIT_SERVER", "playername": "Second", "tcp_password": password})
-    got = second.answers(SILENT_LIMIT_S + 3)
+    got = second.answers(QUIET_LIMIT_S + 3)
     record["behindAPrompt"] = [got, round(time.time() - t0, 1)]
     if "COOP_READY_CLIENT_REQUEST_PROFILE" not in got:
         fails.append("behind a player at the password prompt the next one gets %s" % got)

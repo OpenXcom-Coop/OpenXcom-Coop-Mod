@@ -90,13 +90,21 @@ class Pair:
     def teams(self):
         return self.host.ok({"cmd": "lobby_state"}).get("playerTeams")
 
-    def click_row(self, row):
+    def row_at(self, row):
+        """A point on a player's row, on the 320x200 screen."""
         def shown():  # a window that is still opening hides its list, and a hidden list takes no click
             found = [w for w in self.widgets(self.host) if "TextList" in w["type"]][0]
             return None if found["hidden"] else found
         box = self.host.wait_for("the open lobby", shown)
-        self.host.ok({"cmd": "inject_input", "kind": "click",  # the test window is twice the game's screen
-                      "x": 2 * (box["x"] + 30), "y": 2 * (box["y"] + 8 * row + 4)})
+        return box["x"] + 30, box["y"] + 8 * row + 4
+
+    def click_row(self, row):
+        x, y = self.row_at(row)
+        self.host.ok({"cmd": "inject_input", "kind": "click", "x": 2 * x, "y": 2 * y})  # the window is twice the screen
+
+    def mouse_to(self, x, y):
+        """The line holds a player's details while the mouse is on that row, and is the lobby's own again beside it."""
+        self.host.ok({"cmd": "inject_input", "kind": "motion", "x": 2 * x, "y": 2 * y})
 
     def join(self, port):
         self.client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
@@ -143,7 +151,12 @@ class Pair:
         for gc in (self.host, self.client):
             gc.ok({"cmd": "auto_ready", "on": False})
         self.click_row(1)  # back to X-COM, which also takes READY back
+        self.mouse_to(160, 6)
         found = self.want_line(self.host, "BATTLE SETTINGS", "EQUIP CRAFT", "READY")
+        self.mouse_to(*self.row_at(1))
+        found += self.want_line(self.host, "Funds")
+        self.mouse_to(160, 6)
+        found += self.want_line(self.host, "BATTLE SETTINGS", "EQUIP CRAFT", "READY")
         self.press(self.host, "BATTLE SETTINGS")
         self.wait_top(self.host, "NewBattleState")
         self.press(self.host, "EQUIP CRAFT")
