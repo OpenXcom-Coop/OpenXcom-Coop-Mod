@@ -4,6 +4,8 @@ Two games, TCP, buttons and rows pressed with the mouse. One line per row, all r
 
   line_custom_battle   New Battle > CO-OP: the lobby's line says that the second player is missing, and once both are ready
                        it says so on both machines and who acts next. The team hint shows, and a click switches the team
+  line_choose_soldiers the same lobby: a player without soldiers reads about EQUIP CRAFT, the host until the craft is chosen
+                       there, the other until the own crew was open. Nobody reads it afterwards, or on the aliens
   line_new_campaign    the same in the lobby of a new Separate campaign
   cancel_new_campaign  DISCONNECT and CANCEL before the campaign has started: the main menu at once, no question
   cancel_running       Options, CO-OP, DISCONNECT, CANCEL in a running campaign: a question first. CANCEL there goes back
@@ -135,6 +137,42 @@ class Pair:
         self.join(port)
         return found + self.both_there("BATTLE SETTINGS", "HostPlayer")
 
+    def line_choose_soldiers(self):
+        for gc in (self.host, self.client):
+            gc.ok({"cmd": "auto_ready", "on": False})
+        self.click_row(1)  # back to X-COM, which also takes READY back
+        found = self.want_line(self.host, "BATTLE SETTINGS", "EQUIP CRAFT", "READY")
+        self.press(self.host, "BATTLE SETTINGS")
+        self.wait_top(self.host, "NewBattleState")
+        self.press(self.host, "EQUIP CRAFT")
+        self.wait_top(self.host, "CoopState")
+        self.press(self.host, "YES")
+        self.wait_top(self.host, "CraftInfoState")
+        self.press(self.host, "OK")
+        self.wait_top(self.host, "NewBattleState")
+        self.press(self.host, "COOP")
+        self.wait_top(self.host, "LobbyMenu")
+        found += self.no_equip(self.host)
+        found += self.want_line(self.client, "Press EQUIP CRAFT", "soldiers", "READY")
+        self.press(self.client, "EQUIP CRAFT")
+        self.wait_top(self.client, "CraftInfoState")
+        self.press(self.client, "OK")
+        self.wait_top(self.client, "LobbyMenu")
+        found += self.no_equip(self.client)
+        self.client.ok({"cmd": "auto_ready", "on": True})
+        self.host.ok({"cmd": "auto_ready", "on": True})
+        found += self.want_line(self.host, "Everybody is ready. ")
+        return found
+
+    def no_equip(self, gc):
+        """The line asks for READY within a few updates and no longer names EQUIP CRAFT."""
+        found = self.want_line(gc, "READY")
+        end = time.time() + 5
+        while time.time() < end and "EQUIP CRAFT" in self.line(gc):
+            time.sleep(0.1)
+        text = self.line(gc)
+        return found + (["%s still reads %r" % (gc.name, text)] if "EQUIP CRAFT" in text else [])
+
     def line_new_campaign(self):
         self.to_menu()
         self.host.ok({"cmd": "open_new_game", "mode": "coop"})
@@ -248,6 +286,7 @@ def main():
         for gc in (p.host, p.client):
             gc.connect()
         p.run("line_custom_battle", p.line_custom_battle)
+        p.run("line_choose_soldiers", p.line_choose_soldiers)
         p.run("line_new_campaign", p.line_new_campaign)
         p.run("cancel_new_campaign", p.cancel_new_campaign)
         p.run("cancel_running", p.cancel_running)
