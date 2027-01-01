@@ -32,6 +32,8 @@ from test_tcp_host_safety import BAD, ended, ensure
 import join_checks as jc
 import session
 
+SILENT_SKIP = {2: "checks who gets into a game and when, and here the silent player would be the first who joins"}
+
 TAG = "rooms_lan"
 KEYS = iter(range(49671, 49680))   # one lobby key per hosted lobby (in-process only)
 PASSWORD = "lan-pw-5513"

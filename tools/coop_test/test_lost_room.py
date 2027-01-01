@@ -42,6 +42,7 @@ TAG = "lost_room"
 KEYS = iter(range(49701, 49730))   # one lobby key per hosted lobby (in-process only)
 HOSTS = iter(range(1, 100))        # one host player name per lobby, so the stub tells the rooms apart
 REOPEN_S = 10.0                    # the server is there again at once
+SILENT_SKIP = {2: "checks who gets into a game and when, and here the silent player would be the first who joins"}
 SILENT_S = 30.0                    # the host speaks to its server every 15 s
 PORT_WAIT_S = 60.0                 # for the end of another test's game that holds the port
 LEFT_S = 4.0                       # more than two tries of a host that is still after its room

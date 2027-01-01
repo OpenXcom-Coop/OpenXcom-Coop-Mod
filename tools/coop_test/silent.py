@@ -93,8 +93,8 @@ HOST_FAULTS = ("force_send_failure", "send_peer_message", "throw_next_rx")
 def renamed(value, field=None):
     """The same command or answer with seat 1 and the client's seat in each other's place."""
     if isinstance(value, dict):
-        # the owner of an item in a battle is a unit, not a player
-        unit_owner = "slot" in value and "owner" in value
+        # the owner of an item in a battle is a unit, that of an option a part of the program
+        unit_owner = "owner" in value and ("slot" in value or "category" in value)
         if field == "vehicleSeats":     # how many vehicles of one kind each player has, the host's first
             return {k: [(v + [0] * 4)[SWAP.get(seat, seat)] for seat in range(2)] for k, v in value.items()}
         if field in SEATS_BY_ROW:
