@@ -1,9 +1,10 @@
-"""Playtest: every soldier LIST view shows only YOUR soldiers.
+"""Which soldiers each soldier LIST view shows.
 
 Covers the views with a harness `displayed` accessor: the base roster
 (SoldiersState), the craft-crew assignment (CraftSoldiersState), and the crew-armor
-screen (CraftArmorState). Each must show only the local player's own half of the
-shared roster, on both machines.
+screen (CraftArmorState). The first two show the soldiers of all players in the order
+of the roster, and with MY SOLDIERS ONLY only the local player's own half of the
+shared roster. The crew-armor screen always shows only that half. On both machines.
 
 (Sell/Transfer/Memorial/Pilots/Transform use the identical one-line build-loop
 `&& SharedEcon::ownsSoldier(...)` filter validated by the same pattern.)
@@ -33,7 +34,8 @@ def _craft_id(gc):
     raise AssertionError("no craft")
 
 
-def _displayed(gc, screen, top, **kw):
+def _displayed(gc, screen, top, own_only, **kw):
+    gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": own_only})
     r = gc.ok({"cmd": "open_screen", "screen": screen, **kw})
     assert r.get("ok"), f"open {screen}: {r}"
     gc.wait_for(f"{screen} up",
@@ -41,7 +43,7 @@ def _displayed(gc, screen, top, **kw):
                 timeout=15, interval=0.3)
     ids = gc.cmd({"cmd": "screen_state"}).get("displayed", [])
     gc.ok({"cmd": "close_screens"})
-    return sorted(ids)
+    return ids
 
 
 def main():
@@ -61,8 +63,14 @@ def main():
             ("craft_armor", "craft_armor", {"craft_id": cid}),
         ]
         for screen, top, kw in views:
-            h = _displayed(host, screen, top, **kw)
-            c = _displayed(client, screen, top, **kw)
+            if screen != "craft_armor":
+                everybody = [s["id"] for s in _roster(host)]
+                for gc in (host, client):
+                    shown = _displayed(gc, screen, top, False, **kw)
+                    assert shown == everybody, f"{screen}: {gc.name} sees {shown}, want {everybody}"
+                print(f"PASS {screen}: both see everybody, in the order of the roster")
+            h = sorted(_displayed(host, screen, top, screen != "craft_armor", **kw))
+            c = sorted(_displayed(client, screen, top, screen != "craft_armor", **kw))
             assert h == host_owned, f"{screen}: host sees {h}, want {host_owned}"
             assert c == client_owned, f"{screen}: client sees {c}, want {client_owned}"
             print(f"PASS {screen}: host {h} / client {c} (each only its own)")

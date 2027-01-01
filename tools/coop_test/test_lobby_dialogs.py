@@ -9,8 +9,8 @@
    the lobby must not resurface the buried password menu or either dialog.
 2. New game, all bases placed: the host dialog must read "All bases placed." with
    a "BEGIN" button (was "All players connected" / "RESUME").
-3. The host's "waiting for bases" dialog must use the SAME message and compact
-   scaling as the client's hold dialog (was a big, poorly-scaled window).
+3. The host's "waiting for bases" dialog must name the player without a base and
+   use the compact scaling of the client's hold dialog (was a big, poorly-scaled window).
 4. A rejoining client must hold with "Waiting for host to resume the game." (was
    the fresh-placement message "Waiting for all players to place their bases...").
 5. The "Waiting for <player> to reconnect" wait dialog must be compact (a
@@ -32,7 +32,8 @@ import session
 
 HOST_LON, HOST_LAT = 0.35, 0.85
 
-WAIT_BASES_MSG = "Waiting for all players\nto place their bases..."
+WAIT_BASES_MSG = "Waiting for ClientPlayer\nto place a base..."
+HOLD_BASES_MSG = "Waiting for all players\nto place their bases..."
 RESUME_HOLD_MSG = "Waiting for host to resume the game."
 
 
@@ -183,7 +184,7 @@ def test_wait_bases_dialog():
         if not r.get("ok"):
             host.ok({"cmd": "place_first_base", "lon": LAND_LON, "lat": LAND_LAT, "name": "HostBase"})
 
-        # bug 3: while waiting, same message + compact window as the client hold
+        # bug 3: while waiting, the missing player's name + a compact window as the client hold
         host.wait_for("host wait-bases dialog",
                       lambda: (dlg(host).get("code") == 60) or None,
                       timeout=60)
@@ -197,14 +198,14 @@ def test_wait_bases_dialog():
         assert hd["windowHeight"] <= 64, f"BUG3: host wait dialog not compact: {hd}"
         assert hd["saveQuitVisible"] and hd["abandonVisible"], \
             f"BUG3/#81: host wait-bases offers no escape hatch: {hd}"
-        print(f"PASS bug3: host wait-bases matches client message, compact (h={hd['windowHeight']})")
+        print(f"PASS bug3: host wait-bases names the missing player, compact (h={hd['windowHeight']})")
 
-        # the client, having placed, holds with the SAME message (proves reuse)
+        # the client, having placed, holds for all players
         client.wait_for("client base placement", lambda: session.has_state(client, "BuildNewBaseState"))
         client.ok({"cmd": "place_first_base", "lon": LAND_LON, "lat": LAND_LAT, "name": "ClientBase"})
         client.wait_for("client hold", lambda: (dlg(client).get("code") == 65) or None, timeout=60)
         cd = dlg(client)
-        assert cd["title"] == WAIT_BASES_MSG, f"BUG3: client hold message drifted: {cd!r}"
+        assert cd["title"] == HOLD_BASES_MSG, f"BUG3: client hold message drifted: {cd!r}"
 
         # bug 2: once all bases arrive, host flips to "All bases placed." / BEGIN
         host.wait_for("all bases placed", lambda: (dlg(host).get("backVisible")) or None, timeout=120)

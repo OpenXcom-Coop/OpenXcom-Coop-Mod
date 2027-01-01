@@ -88,88 +88,9 @@ inline void DebugLog(const char* msg)
 	DebugLog(std::string(msg));
 }
 
-// Bounded ring buffer of std::string slots. NOTE: despite the name, this is NOT
-// single-producer/single-consumer in this codebase. g_txQ/g_rxQ each have 3+
-// producers and 2+ consumers (main thread, network thread, loopData thread, UDP
-// thread, plus clearNetworkSessionQueues). Concurrent buf[] std::string moves on
-// the same slot double-free the heap (the crash mis-symbolized as SDL_FreeRW). So
-// every operation is serialized by an internal mutex that covers the buf[] move,
-// not just the cursor. The name is kept to avoid churn at ~40 call sites.
-template <size_t N>
-struct SPSCQueue
-{
-	std::array<std::string, N> buf{};
-	size_t head{0}; // producer writes (guarded by m)
-	size_t tail{0}; // consumer reads  (guarded by m)
-	mutable std::mutex m;
-
-	bool push(std::string&& s)
-	{
-		std::lock_guard<std::mutex> lk(m);
-		size_t n = (head + 1) % N;
-		if (n == tail)
-			return false; // full
-		buf[head] = std::move(s);
-		head = n;
-		return true;
-	}
-
-	bool pop(std::string& out)
-	{
-		std::lock_guard<std::mutex> lk(m);
-		if (tail == head)
-			return false; // empty
-		out = std::move(buf[tail]);
-		tail = (tail + 1) % N;
-		return true;
-	}
-
-	bool empty() const
-	{
-		std::lock_guard<std::mutex> lk(m);
-		return tail == head;
-	}
-
-	bool full() const
-	{
-		std::lock_guard<std::mutex> lk(m);
-		return ((head + 1) % N) == tail;
-	}
-};
-
-// The received messages. It grows instead of refusing one: the other machine counts a message that arrived here as
-// delivered and never sends it again, so one thrown away here (a game that stood still while more than a fixed number
-// came in) was lost for good, and with it a step of the running battle.
-struct RxQueue
-{
-	std::deque<std::string> buf;
-	mutable std::mutex m;
-
-	bool push(std::string&& s)
-	{
-		std::lock_guard<std::mutex> lk(m);
-		buf.push_back(std::move(s));
-		return true;
-	}
-
-	bool pop(std::string& out)
-	{
-		std::lock_guard<std::mutex> lk(m);
-		if (buf.empty())
-			return false;
-		out = std::move(buf.front());
-		buf.pop_front();
-		return true;
-	}
-};
-
 namespace OpenXcom
 {
 
-// Shared network queues used by both connectionTCP and connectionUDP.
-// Definitions must exist exactly once in a .cpp file, normally connectionTCP.cpp:
-extern SPSCQueue<1024> g_txQ;
-extern RxQueue g_rxQ;
 extern int tcp_port;
 
 /// Reads a port that a player typed or a file holds. False unless the text is a whole number from 1 to 65535.
@@ -179,39 +100,16 @@ extern const char* const ADDRESS_PLACEHOLDER;
 /// Whether a player typed anything as an address. An unknown name is found out when the game connects.
 bool isHostAddress(const std::string& text);
 
-// Count of packets dropped because the TX queue was full (test harness reads
-// this via the coop_stats command to detect the "TX queue full" backlog bug).
-extern std::atomic<uint64_t> g_txDropCount;
-
-// ===== Geoscape sync conflation slot =====
-// The two GeoscapeState::think() heartbeats are full-state, last-write-wins
-// snapshots. Instead of FIFO-queuing every per-frame copy onto g_txQ (which
-// overflows on a slow link), each channel keeps a single overwrite slot; the
-// send thread emits the freshest one at whatever rate the link drains, so a slow
-// link never builds a backlog. The senders hand over a snapshot when it changed
-// (or its keepalive is due), not once per main-loop pass.
+// The states of which only the newest matters: the geoscape heartbeats and pointers. Each keeps one place in what waits for a player
+// (CoopLines::sendNewest), so a slow connection never has a queue of them. The senders hand over a state when it changed (or its keepalive
+// is due), not once per main-loop pass.
 // coop: SNAP_EQUIP_PTR = the co-op partner's mouse pointer on
 // the pre-battle equip screen (`bt_equip_ptr`; last write wins, never the FIFO, never hashed).
 // SNAP_GEO_CURSOR = this player's mouse on a globe screen (`geo_cursor`, CoopGeoCursor; the same rules).
 enum CoopSnapSlot { SNAP_GEO_POSITIONS = 0, SNAP_GEO_TIME = 1, SNAP_DOGFIGHT = 2, SNAP_EQUIP_PTR = 3, SNAP_GEO_CURSOR = 4, SNAP_COUNT };
 
-// Overwrite the conflation slot with the newest snapshot (thread-safe).
-void enqueueSnapshot(CoopSnapSlot slot, std::string&& s);
-
-// True if any conflation slot has an unsent snapshot (send thread wake check).
-bool anySnapshotDirty();
-
-// Pop one dirty conflation slot as a raw (unframed) payload, clearing its dirty
-// flag; returns false if none pending. Used by the UDP transport, whose datagram
-// path sends whole messages (the TCP path uses drainSnapshotsInto, which frames).
-bool popSnapshot(std::string& out);
-
-// Existing name kept for compatibility: this only enqueues to g_txQ.
-// It does not have to mean that the active transport is TCP.
+// To every other machine, or to the host when this game is a client. Any thread, never waits.
 void sendTCPPacketStaticData(std::string data);
-
-// Single place for enqueue logic.
-// Returns false if queue is full, so caller may log/drop/retry.
 bool enqueueTx(std::string&& s);
 
 // Clears shared TCP/UDP transport queues and the updateCoopTask hold queue.
@@ -230,12 +128,11 @@ void clearNetworkSessionQueues(bool resetAuthority = true);
 void clearNetworkTransportQueues();
 // The second player's last message before it ends the connection is battle_leave (tellHostOfLeave). What the host has not read by the end can
 // be lost with the connection, so the host's network thread answers it at once, and the player's game waits a moment for that answer.
-// Network thread of a host: hands a message to the game thread, and answers a leave.
-bool queueReceived(std::string&& message);
-// Network thread of a client: true for the answer. It is not for the game thread.
-bool isLeaveAnswer(const std::string& message);
-// The connection to the second player has ended: reads its leave out of the messages that wait for the game thread, and drops the others in
-// g_rxQ. Call it before the queues are cleared.
+// Network thread: a message has arrived. The game thread gets it, unless it is for the network threads themselves. A host answers a leave.
+// False when no game sends such a message.
+bool takeLineMessage(unsigned line, std::string&& text);
+// The connection to the second player has ended: looks for its leave in the messages that wait for the game thread. Call it before the
+// queues are cleared.
 void readWaitingLeave();
 
 class Game;
@@ -661,7 +558,6 @@ class connectionTCP
 	/// Retire the "Connecting..." dialog when a connect attempt resolves.
 	void closeConnectingDialog();
 	long long getDateTimeCoop() const;
-	void clearAllReceivedTCPPackets();
 	void createLoopdataThread();
 	/// Ask the worker threads (data loop, TCP host, TCP client) to stop and join
 	/// them, waiting at most timeoutMs for each. A thread still running then is
@@ -702,7 +598,9 @@ class connectionTCP
 	/// Takes one message: checks that its kind may come from the other side, gives it the seat of its sender, and has
 	/// the host pass it on where the kind says so.
 	void onTCPMessage(std::string data, Json::Value obj);
-	void handleMessage(const std::string& stateString, Json::Value obj);
+	/// The same for a message that came over a connection (CoopLines), from the player in that seat.
+	void onTCPMessage(std::string data, Json::Value obj, int seat, unsigned line);
+	void handleMessage(const std::string& stateString, Json::Value obj, unsigned line);
 	/// Quarantine catch-all: true (and drops/logs) if `state` names one of
 	/// the retired battle-sim wire messages
 	/// (see connectionTCP.cpp).
@@ -851,7 +749,7 @@ class connectionTCP
 	// Serialize the host's authoritative world fresh and hand it to the
 	// streamer (single-client resume-blob lane) so the connected client adopts
 	// it as its replica. Host only; used at SHARED campaign start and resume.
-	void streamSharedWorldToClient();
+	void streamSharedWorldToClient(int seat = -1); // -1: to every other player
 	// HOST - true once (then cleared) when this battle's SHARED
 	// post-battle world went out at the debriefing (GeoscapeState's restream is skipped); the world streamer is busy
 	// (SharedEcon's command fence). CLIENT - adopt the streamed world held under @a key in place (false = nothing).
@@ -886,7 +784,7 @@ class connectionTCP
 	// hold was never released. The handler now decides from the host's own state
 	// (no wait dialog on the stack => the release is owed), which covers every
 	// stream site instead of the two that remembered to arm a flag.
-	void sharedResyncStream();
+	void sharedResyncStream(int seat);
 	// Seat = index into SavedGame::_coopPlayers (host = 0). N-player safe.
 	static int localSeat();                 // this machine's seat
 	static int clientSeat();                // the seat the host gave this client, 1 while it has none
@@ -973,7 +871,6 @@ class connectionTCP
 	int _playerTurn = 0; // 0 = no one, 1 = team, 2 = your, 3 = waiting, 4 = spectator mode
 	void setPlayerTurn(int turn);
 	int getPlayerTurn() const { return _playerTurn; }
-	void sendFile();
 	// is the player actually connected?
 	int isConnected();
 	void setConnected(int state);

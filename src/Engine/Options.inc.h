@@ -111,6 +111,10 @@ OPT int coopAutoReport;
 // only on this machine, never on the wire, not in the synced table (CoopMod/CoopSyncedOptions.h); its row is on the
 // Multiplayer options screen (OPTION_OTHER, Battlescape group).
 OPT bool coopFollowPeerActions;
+// coop: the sub-option of the one above: follow only while this machine's player has nothing to do
+// (coopLocalPlayerIdle(), CoopMod/connectionTCP.cpp). Off by default, per player, never on the wire. Its row shows only
+// while the option above is on.
+OPT bool coopFollowOnlyWhenIdle;
 
 // The four CLIENT-SIDE auto-cancel toggles for a busy-held
 // pending battle intent. Per-machine, read LIVE at each evaluation, zero
@@ -164,6 +168,8 @@ OPT bool coopGhostStepper;
 // true. Per player, never synced. keyPartnerCursors (default H) flips it on any screen while a session is live and
 // saves the options file (Game::run).
 OPT bool coopShowPartnerCursors;
+// coop: the MY SOLDIERS ONLY button of the soldier lists (CoopMod/CrewControls.h)
+OPT bool coopOwnSoldiersOnly;
 OPT SDLKey keyPartnerCursors;
 
 // coop: "Show Who Changed a List". On a list that several players edit together (Sell/Sack, Purchase/Hire, Transfer,

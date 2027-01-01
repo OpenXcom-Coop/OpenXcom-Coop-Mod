@@ -74,7 +74,7 @@ from test_skirmish_rejoin_battle import (drop_client_mid_battle, rejoin_skirmish
 SDLK_ESCAPE = 27
 PORT = "47997"                   # this file's lobby key (unchanged)
 HOST_PORT, CLIENT_PORT = 48850, 48851    # GameClient labels (each instance writes its own port file)
-TEXT_WAITING_FOR_JOIN = "Waiting for the other player to join the battle"   # STR_COOP_WAITING_FOR_JOIN (en-US)
+TEXT_WAITING_FOR_JOIN = "Waiting for ClientPlayer to join the battle"   # STR_COOP_WAITING_FOR_JOIN (en-US)
 HELD_S = 10.0                    # client2's battle_ready stashed after RESUME (bounded wait)
 ACTIVE_S = 60                    # phase Active on both after the release
 

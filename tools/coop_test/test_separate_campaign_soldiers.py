@@ -12,6 +12,8 @@ def main():
     js = fixture.bring_up("sep_soldiers", (48944, 48945, 48244))
     host, client = js.host, js.client
     try:
+        for gc in (host, client):  # the lists show the soldiers of all players: this test reads the own ones from them
+            gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
         fixture.assert_fresh_named_world(host, client)
         host.ok({"cmd": "buy", "item": "STR_SOLDIER", "count": 1,
                  "kind": "soldier", "base": "ClientBase"})

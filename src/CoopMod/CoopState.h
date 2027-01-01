@@ -82,6 +82,10 @@ enum CoopDialogCode {
 	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
 	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 	COOP_DLG_MAP_FILE_MISSING = 568, // a player's game cannot load the battle; value 1: its button leaves the game
+	// HOST or JOIN without a player name
+	COOP_DLG_NO_PLAYER_NAME = 569,
+	// OK in the battle settings while a player in the lobby has not pressed READY
+	COOP_DLG_NOT_READY = 571,
 };
 
 /**
@@ -106,7 +110,6 @@ class CoopState : public State
 	int _downloadRequestedState = -1;
 	int state_counter = 0;
 	int _value = 0; // optional dialog-specific numeric value
-	unsigned _kickedClient = 0; // the player that "Kick this player?" is about (CoopSession::clientsAttached)
 	// Retry bookkeeping for the client load-wait dialog (52). When
 	// the host replies "busy", wait ~2s (_loadWaitTicks at the 500ms gate) then
 	// re-send request_load_progress, up to a bounded number of retries.
@@ -146,6 +149,12 @@ class CoopState : public State
 	/// What this host-wait dialog is waiting on, worded from the peer's CURRENT
 	/// presence rather than from whatever the push site assumed.
 	std::string waitingTitle() const;
+	/// A title that is wider than its one line gets the small font and more lines.
+	void fitTitle();
+	/// The names of the players this window waits for, by seat. Empty while no name is known.
+	std::vector<std::string> waitedPlayers() const;
+	/// TEST-ONLY: the names every window takes instead, to check that a longer list fits. Empty in a game.
+	static std::vector<std::string> harnessWaitedPlayers;
 	/// The base-wait dialog of a host that plays the aliens on one world: it places no base of its own, so it uses
 	/// the words of the player wait.
 	bool alienHostBaseWait() const;

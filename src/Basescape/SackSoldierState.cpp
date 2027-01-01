@@ -107,11 +107,11 @@ void SackSoldierState::btnOkClick(Action *)
 
 	Soldier* soldier = _base->getSoldiers()->at(_soldierId);
 
-	// SHARED: any player may sack any soldier (shared roster). Emit a sack
-	// shared_cmd keyed by the soldier's stable id; mutate NOTHING locally. The host
-	// validates + removes + broadcasts shared_apply. Separate routes the same way
-	// at every base: a visitor sacking their own soldier stationed at another
-	// player's base goes through the host too, which checks the owner.
+	// SHARED: emit a sack shared_cmd keyed by the soldier's stable id; mutate
+	// NOTHING locally. The host validates + removes + broadcasts shared_apply, and
+	// refuses another player's soldier. Separate routes the same way at every base:
+	// a visitor sacking their own soldier stationed at another player's base goes
+	// through the host too, which checks the owner.
 	if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
 		int baseId = 0;

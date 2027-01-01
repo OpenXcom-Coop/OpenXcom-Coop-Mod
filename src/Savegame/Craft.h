@@ -116,6 +116,7 @@ private:
 	double _lonAuto, _latAuto;
 	std::vector<int> _pilots;
 	std::map<int, SoldierDeploymentData> _customSoldierDeployment;
+	bool _crewOrderByHand = false; // coop: a player has put the crew into an order of its own (CrewOrder)
 	std::vector<VehicleDeploymentData> _customVehicleDeployment;
 	int _skinIndex;
 	ScriptValues<Craft> _scriptValues;
@@ -303,6 +304,10 @@ public:
 	int getSpaceUsed() const;
 	/// Gets soldier space used by one co-op owner seat.
 	int getSpaceUsedByOwner(int ownerSeat) const;
+	/// coop: Has a player put the crew into an order of its own?
+	bool isCrewOrderByHand() const { return _crewOrderByHand; }
+	/// coop: Sets whether a player has put the crew into an order of its own.
+	void setCrewOrderByHand(bool byHand) { _crewOrderByHand = byHand; }
 	/// Checks if the commander is onboard.
 	bool isCommanderOnboard() const;
 	/// Checks if there are only permitted soldier types onboard.
