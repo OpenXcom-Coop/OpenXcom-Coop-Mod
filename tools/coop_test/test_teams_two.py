@@ -17,6 +17,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import team_battle  # noqa: E402
 
+SILENT_SKIP = "has one player on each side, a silent third one is an ally of X-COM. test_teams_three.py has the rows for that"
+
 
 def main():
     bad = []

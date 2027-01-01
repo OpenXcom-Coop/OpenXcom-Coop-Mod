@@ -30,7 +30,8 @@ def test_faction_scripts_use_common_score_plus_owner_score():
 
     assert "currentScore += save->getSeparateCampaign().getFactionScore(" in geoscape
     assert "missionOwner, scoreIndex" in geoscape
-    assert "!missionOwner.empty() && save->getSeparateCampaign().haveDifferentFactions()" in geoscape
+    assert "const bool differentFactions = save->getSeparateCampaign().haveDifferentFactions();" in geoscape
+    assert "playerFactionScripts = !missionOwner.empty() && differentFactions;" in geoscape
 
 
 def test_same_faction_keeps_the_existing_common_score_path():

@@ -212,7 +212,7 @@ def boot_cydonia(host, client, ctx):
     host.ok({"cmd": "open_cydonia", "craft_id": craft})
     host.wait_for("Cydonia confirmation", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
     host.ok({"cmd": "set_seed", "seed": multistage_campaign.SEED})
-    host.ok({"cmd": "confirm_cydonia"})
+    session.confirm_final_mission(host, client)
     ctx["stackAfterConfirm"] = stack(host)
     session.briefings_to_battlescape(host, client)
     hb, cb = bview(host), bview(client)

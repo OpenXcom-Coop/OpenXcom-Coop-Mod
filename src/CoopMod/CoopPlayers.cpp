@@ -415,6 +415,12 @@ void heardScreen(int seat, int screen)
 		g_clocks[seat].screen = screen;
 }
 
+void setClock(int seat, const CoopClock& clock)
+{
+	if (validSeat(seat))
+		g_clocks[seat] = clock;
+}
+
 void writeClocks(Json::Value& message)
 {
 	const std::vector<int> clients = CoopPlayers::clients();

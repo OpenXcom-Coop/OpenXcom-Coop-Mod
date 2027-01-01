@@ -46,6 +46,7 @@ OXC_HARNESS_WINDOWED=1 is exported for interactive debugging.
 """
 
 import argparse
+import fnmatch
 import glob
 import json
 import os
@@ -377,14 +378,39 @@ def _run_lane(slot, queue, base_env, results, lock, run_start, quiet, budget_cfg
                     print("  !! %s" % reason, flush=True)
 
 
+def failed_names(results):
+    """The names of the tests that did not pass in a --json file."""
+    return [r["test"] for r in results["results"] if r["status"] not in ("PASS", "QUARANTINED")]
+
+
+RED_LINE = re.compile(r"\[?FAIL\]?\b|\w*(Error|Exception)\b|\[silent\] (FAIL|.* refused )")
+
+
+def red_lines(path, count=4):
+    """The first lines of a log that say what was wrong."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if RED_LINE.match(line) and line[:80] not in [x[:80] for x in out]:
+                out.append(line)
+    # what the silent players found stands at the end and counts more than what they could not repeat
+    out.sort(key=lambda x: " refused " in x)
+    return out[:count]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help="test names/paths; default = whole suite")
     ap.add_argument("-k", "--slots", type=int, default=None,
-                    help="number of lanes (default %d, with --silent 1; >%d is CPU-bound, not "
+                    help="number of lanes (default %d; >%d is CPU-bound, not "
                          "port-bound)" % (MAX_SAFE_SLOTS, MAX_SAFE_SLOTS))
     ap.add_argument("--file", help="read test names from this file, one per line")
+    ap.add_argument("--match", action="append", default=[], metavar="PATTERN",
+                    help="of the whole suite only the names that fit, for example 'test_separate_*' (may stand several times)")
+    ap.add_argument("--part", metavar="K/N", help="only part K of N equally long parts, for example 2/4")
+    ap.add_argument("--failed-of", metavar="JSON", help="only the tests that failed in an earlier run (its --json file)")
     ap.add_argument("--json", help="write machine-readable results here")
     ap.add_argument("--list-only", action="store_true", help="print the plan and exit")
     ap.add_argument("--quiet", action="store_true", help="suppress the per-test lines")
@@ -395,15 +421,15 @@ def main():
                     "s<slot>_* user dirs to FAIL_COPY_DIR/<test>/")
     ap.add_argument("--silent", type=int, choices=(1, 2), help="two more players join every session and do nothing "
                     "(silent.py): 1 = as players 3 and 4, 2 = as players 2 and 3")
-    ap.add_argument("--silent-players", type=int, choices=(1, 2), default=2, help="with --silent: 1 = only one more player, "
-                    "player 3 in way 1 and player 2 in way 2")
+    ap.add_argument("--silent-players", type=int, choices=(0, 1, 2), default=2, help="with --silent: 1 = only one more player, "
+                    "player 3 in way 1 and player 2 in way 2; 0 = nobody more, only the comparison at the end")
     args = ap.parse_args()
     base = (args.slot_base if args.slot_base is not None
             else int(os.environ.get("OXC_HARNESS_SLOT", "0")))
     if base < 0:
         ap.error("--slot-base must be >= 0")
     if args.slots is None:
-        args.slots = 1 if args.silent else MAX_SAFE_SLOTS
+        args.slots = MAX_SAFE_SLOTS
 
     if args.slots < 1:
         ap.error("--slots must be >= 1")
@@ -418,9 +444,17 @@ def main():
         with open(args.file, encoding="utf-8") as f:
             names += [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
     names += list(args.tests)
-    names = [n[:-3] if n.endswith(".py") else os.path.basename(n) for n in names]
+    if args.failed_of:
+        with open(args.failed_of, encoding="utf-8") as f:
+            names += failed_names(json.load(f))
+        if not names:
+            print("nothing failed in %s" % args.failed_of)
+            return 0
+    names = [os.path.basename(n)[:-3] if n.endswith(".py") else os.path.basename(n) for n in names]
     if not names:
         names = discover()
+    if args.match:
+        names = [n for n in names if any(fnmatch.fnmatch(n, pattern) for pattern in args.match)]
     # de-dup, keep order
     seen = set()
     tests = [n for n in names if not (n in seen or seen.add(n))]
@@ -432,13 +466,18 @@ def main():
     if args.silent:
         import silent
         for t in list(tests):
-            reason = ("starts more than two games itself" if games_of(t) > 2
+            reason = ("starts more than two games itself" if games_of(t) > 2 else None if args.silent_players == 0
                       else silent.skip_reason(os.path.join(TESTDIR, t + ".py"), args.silent))
             if reason:
                 print("left out in silent way %d: %s (%s)" % (args.silent, t, reason))
                 tests.remove(t)
 
     weights = load_weights()
+    if args.part:
+        part, parts = (int(x) for x in args.part.split("/"))
+        if not 1 <= part <= parts:
+            ap.error("--part K/N: K goes from 1 to N")
+        tests = sorted(tests, key=lambda t: (-weights.get(t, 30.0), t))[part - 1::parts]
     budget_cfg = load_budget()
     default_budget, hard_mult, exceptions = budget_cfg
     many = [t for t in tests if games_of(t) > 2]
@@ -521,6 +560,12 @@ def main():
         for r in fails:
             if r.get("reason"):
                 print("  !! %s" % r["reason"])
+        if args.log_dir:
+            print("\nthe first lines that say why:")
+            for r in fails:
+                print("%s (%.0f s)" % (r["test"], r["seconds"]))
+                for line in red_lines(os.path.join(args.log_dir, r["test"] + ".log")):
+                    print("    %s" % line[:300])
     if quars:
         print("QUARANTINED: %s" % ", ".join(r["test"] for r in quars))
 
