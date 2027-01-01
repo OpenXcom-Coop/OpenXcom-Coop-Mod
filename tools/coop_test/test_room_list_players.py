@@ -2,8 +2,9 @@
 
 One game, New Battle > CO-OP. The room service is room_service_stub.py on 127.0.0.1, and this file plays the hosts.
 
-  list_players   the list shows "1/2", "2/4" and "3/4", and no row for a game with all four players
-  full           the last place is taken after the list came. A click on the row gives "The game is full."
+  list_players   the list shows "1/2", "2/4", "3/4" and "4/4"
+  full           a click on the row of a game with all four players gives "The game is full."
+  just_full      the same when the last place was taken after the list came
   refused_*      the host refuses the player before any connection, and the player reads why
 
 ONE run; exit 0 only all PASS, else 2."""
@@ -55,7 +56,7 @@ def shown(rows):
 def list_players(rows):
     rows.to_list()
     hosts = [Host(rows, "two", 1, 2), Host(rows, "half", 2), Host(rows, "last place", 3), Host(rows, "all here", 4)]
-    want = {"two": "1/2", "half": "2/4", "last place": "3/4"}
+    want = {"two": "1/2", "half": "2/4", "last place": "3/4", "all here": "4/4"}
     try:
         rows.wait_refreshed(lambda: len(shown(rows)) >= len(want), "the rooms")
         return [] if shown(rows) == want else ["the list shows %s" % shown(rows)]
@@ -78,10 +79,10 @@ def click(rows, name, host, message):
     return [] if text.endswith("  " + message) else ["the player reads %r" % text]
 
 
-def full(rows):
+def full(rows, players):
     rows.to_list()
     rows.press("REFRESH")  # notes where the window's points are, for the click
-    room = Host(rows, "full", 3)
+    room = Host(rows, "full", players)
     try:
         return click(rows, "full", lambda: room.call("rooms/poll", hostToken=room.token, players=4), "The game is full.")
     finally:
@@ -108,7 +109,8 @@ def main():
     os.environ["OXC_RENDEZVOUS_CONFIG"] = stub.write_config(os.path.join(rows.dir, "rooms.json"))
     try:
         rows.run("list_players", list_players, rows)
-        rows.run("full", full, rows)
+        rows.run("full", full, rows, 4)
+        rows.run("just_full", full, rows, 3)
         for reason in REFUSALS:
             rows.run("refused_" + reason, refused, rows, reason)
     finally:

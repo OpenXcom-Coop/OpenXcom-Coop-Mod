@@ -26,7 +26,7 @@ LIMIT = "The relay has reached today's free limit."
 
 
 def row_relay_battle(host, client, stub, ctx):
-    fails = battle("relay_battle", host, client, stub, ctx, "relay", [])
+    fails = battle("relay_battle", host, client, stub, ctx, "relay", [(200, False)])
     sizes = {side: stub.relay_messages(side) for side in ("host", "joiner")}
     UR.evidence("relay", {side: {"messages": len(got), "bytes": sum(got), "largest": max(got or [0])}
                           for side, got in sizes.items()})

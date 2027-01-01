@@ -31,6 +31,7 @@ namespace
 
     std::mutex g_lanMutex;
     RendezvousClient::RoomInfo g_lanRoom;
+    std::function<uint32_t()> g_lanPlayers;
     bool g_lanRoomValid = false;
     std::atomic<bool> g_lanStop(false);
     std::thread g_lanThread;
@@ -194,6 +195,7 @@ namespace
                     if (!g_lanRoomValid)
                         continue;
                     room = g_lanRoom;
+                    room.players = g_lanPlayers();
                 }
 
                 const std::string requestedVersion = req.get("game_version", "").asString();
@@ -250,7 +252,8 @@ uint16_t lanDiscoveryPort()
     return port;
 }
 
-void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<bool()>& cancelled)
+void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::function<uint32_t()>& players,
+                           const std::function<bool()>& cancelled)
 {
     // Whoever cancels stops the thread after that, under this lock: a room that opens late cannot start it again.
     std::lock_guard<std::mutex> threadLock(g_lanThreadMutex);
@@ -260,6 +263,7 @@ void startLanDiscoveryHost(const RendezvousClient::RoomInfo& room, const std::fu
     {
         std::lock_guard<std::mutex> lock(g_lanMutex);
         g_lanRoom = room;
+        g_lanPlayers = players;
         g_lanRoom.isLan = true;
         if (g_lanRoom.region.empty())
             g_lanRoom.region = "LAN";
