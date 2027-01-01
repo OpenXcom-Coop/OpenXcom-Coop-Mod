@@ -38,6 +38,8 @@ import geo  # noqa: E402
 import separate_campaign_fixture as fixture  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = {2: "gives the campaign its own list of players, in which the client is player 2"}
+
 PORTS = (49970, 49971, 48157)
 PLAYERS = ["HostPlayer", "ClientPlayer", "Player3", "Player4"]
 WALLETS = [1000001, 2000003, -500001, 3000007]

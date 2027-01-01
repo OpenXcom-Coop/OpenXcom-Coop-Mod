@@ -56,6 +56,8 @@ from test_pvp_gm3 import (Miss, stack, top, log_lines, log_count, bview, pos, es
                              hash_now, common, ctx_cell, run_row, fail_all, shut)
 from test_pve2_turns import side_turn, drive_to_side0, cut_kinds, walk_done, CYCLE_KINDS  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY = "48864"
 HOST_DIR, CLIENT_DIR, CLIENT2_DIR = "pve2_end_turn_host", "pve2_end_turn_client", "pve2_end_turn_client2"
 SAVE = "pve2_end_turn.sav"

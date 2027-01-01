@@ -52,6 +52,8 @@ import pvp_fixture as PF  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 import test_campaign_battle_gm3 as G3B  # noqa: E402
 
+SILENT_SKIP = "gives research to the only X-COM player, with two each has its own"
+
 KEY = "48046"
 SEED_ENTRY = 1                # set on the X-COM CLIENT right before its confirm_landing (as in G3B)
 SQUAD = 2

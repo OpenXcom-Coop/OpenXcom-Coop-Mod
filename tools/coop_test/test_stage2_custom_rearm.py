@@ -40,6 +40,8 @@ import test_multistage as multistage  # noqa: E402
 from test_multistage import FACTION_PLAYER  # noqa: E402
 import test_skirmish_flow as SK  # noqa: E402
 
+SILENT_SKIP = "a start that one player cannot finish is undone with two players, with more players the battle waits for the one who is missing"
+
 KEY = "48585"
 W, POLL, RJ = 15.0, 0.2, 60.0
 UNWIND, PARK = "failed battle start (", "part 2 waits for the partner"
