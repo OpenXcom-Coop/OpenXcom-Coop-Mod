@@ -221,7 +221,7 @@ class Campaign(PP.Rows):
     def surrender(self, p, owner):
         self.checked("defence", "surrender", "every alien player votes, nobody else is asked, and X-COM wins",
                      lambda: TB.aliens_turn(p, self.split), lambda: TB.check_giving_up(p, self.split, self.aliens[-1]))
-        TC.close_pages(p)
+        TC.close_pages(p, self.split)
 
     def row_resume(self):
         p, row, actor = self.p, f"{self.name}.resume", self.xcom[-1]

@@ -56,6 +56,8 @@ import battle_end_helpers as BES  # noqa: E402
 import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 
+SILENT_SKIP = "expects that nobody but the one X-COM player decides about the last mission: a silent player in the same squad is asked too"
+
 # ----- pins -----
 KEY = "48027"
 SEED = 1                                     # set on the X-COM CLIENT right before confirm_cydonia
