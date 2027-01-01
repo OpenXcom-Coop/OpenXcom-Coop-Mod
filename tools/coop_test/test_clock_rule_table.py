@@ -40,6 +40,8 @@ import separate_campaign_fixture  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 
+SILENT_SKIP = {2: "sets the state of the second player itself, and the second player is a silent one here"}
+
 NAMES = ("5 Secs", "1 Min", "5 Mins", "30 Mins", "1 Hour", "1 Day")
 STEPS = (1, 12, 60, 360, 720, 17280)    # 5-second steps of one tick at each speed
 

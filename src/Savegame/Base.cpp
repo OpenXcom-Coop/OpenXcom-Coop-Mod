@@ -115,93 +115,6 @@ Base::~Base()
 	Collections::deleteAll(_vehiclesFromBase);
 }
 
-void Base::syncTrade(std::string items, SavedGame *save, Mod *mod)
-{
-
-	Json::Value root;
-	Json::Reader reader;
-
-	reader.parse(items, root);
-
-	for (auto item : root["items"])
-	{
-
-		std::string name = item["name"].asString();
-		std::string craft_rule = item["craft_rule"].asString();
-		std::string soldier_rule = item["soldier_rule"].asString();
-		int amount = item["amount"].asInt();
-		int hour = item["hour"].asInt();
-		int int_type = item["type"].asInt();
-
-
-
-		TransferType type = (TransferType)int_type;
-
-		// TRANSFER_ITEM = 0 TRANSFER_CRAFT = 1 TRANSFER_SOLDIER = 2 TRANSFER_SCIENTIST = 3 TRANSFER_ENGINEER = 4
-
-		Transfer *t = 0;
-		t = new Transfer(hour);
-
-		if (type == TRANSFER_CRAFT)
-		{
-
-			RuleCraft *rule = mod->getCraft(craft_rule);
-		
-			Craft *craft = new Craft(rule, this, save->getId(rule->getType()));
-
-			craft->setStatus("STR_REFUELLING");
-			t->setCraft(craft);
-
-		}
-		else if (type == TRANSFER_SOLDIER)
-		{
-
-			if (soldier_rule == "")
-			{
-				continue;
-			}
-				
-			RuleSoldier *rule = mod->getSoldier(soldier_rule);
-
-			int nationality = save->selectSoldierNationalityByLocation(mod, rule, this);
-			t->setSoldier(mod->genSoldier(save, rule, nationality));
-
-
-		}
-		else if (type == TRANSFER_ENGINEER)
-		{
-			t->setEngineers(amount);
-		}
-		else if (type == TRANSFER_SCIENTIST)
-		{
-			t->setScientists(amount);
-		}
-		else
-		{
-
-			RuleItem *rule_item = mod->getItem(name);
-
-			// A 0-hour item transfer (the co-op "equipment travels with the
-			// soldier" path) lands immediately, matching the instant soldier
-			// move, instead of queuing as a timed transfer.
-			if (hour <= 0)
-			{
-				getStorageItems()->addItem(rule_item, amount);
-				delete t;
-				continue;
-			}
-
-			t->setItems(rule_item, amount);
-		}
-
-		getTransfers()->push_back(t);
-
-
-	}
-
-
-}
-
 /**
  * Loads the base from a YAML file.
  * @param node YAML node.
@@ -992,9 +905,6 @@ int Base::getUsedQuarters() const
 	// roster (TransferItemsState::completeTransfer keeps it when the destination
 	// is a co-op base, tagged with getCoopBase() = that base's id) - so without
 	// this it would go on consuming quarters at a base it no longer lives in.
-	// The mirror image is coop_guests: soldiers the PEER has stationed here have
-	// no Soldier object on this machine at all, so they are counted from the
-	// headcount the peer reports.
 	//
 	// Only a real own base gets this treatment. While visiting a peer base the
 	// world is swapped and the guests genuinely ARE that base's residents, so
@@ -1008,7 +918,6 @@ int Base::getUsedQuarters() const
 				total--;
 			}
 		}
-		total += coop_guests;
 	}
 
 	for (const auto* prod : _productions)

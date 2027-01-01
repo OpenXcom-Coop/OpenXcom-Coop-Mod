@@ -3789,15 +3789,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			int currentOwner = GiftSoldierMenu::resolveOwnerId(found);
 			int localPlayerId = connectionTCP::localSeat();
 			Json::Value targets(Json::arrayValue);
-			for (int playerId = 0; playerId <= 1; ++playerId)
+			for (const auto& target : GiftSoldierMenu::targetsFor(currentOwner))
 			{
-				if (playerId != currentOwner)
-				{
-					Json::Value t;
-					t["id"] = playerId;
-					t["name"] = (playerId == localPlayerId) ? coop->getHostName() : coop->getCurrentClientName();
-					targets.append(t);
-				}
+				Json::Value t;
+				t["id"] = target.first;
+				t["name"] = target.second;
+				targets.append(t);
 			}
 			resp["currentOwner"] = currentOwner;
 			resp["localPlayer"] = localPlayerId;
@@ -20840,7 +20837,6 @@ std::string TestServer::execute(const std::string& line)
 					: _game->getSavedGame()->getSeparatePlayerFunds(target->getOwnerPlayerName());
 				resp["coopQuarters"] = target->coop_quarters;
 				resp["coopSoldiers"] = target->coop_soldiers;
-				resp["coopGuests"] = target->coop_guests;
 				// our own soldiers stationed at a PEER base (getCoopBase() != -1)
 				{
 					int away = 0;
