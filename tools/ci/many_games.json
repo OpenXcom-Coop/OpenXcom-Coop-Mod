@@ -8,6 +8,7 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_battle_save_many_players",
     "test_chat_many_players",
     "test_crew_many_players",
     "test_custom_battle_many_squads",
@@ -32,9 +33,12 @@
     "test_party_battle_teams",
     "test_party_battle_turns",
     "test_party_full_craft",
+    "test_party_host_leaves",
     "test_party_lines",
     "test_party_long_names",
     "test_party_repair_leave",
+    "test_party_rooms",
+    "test_party_slow_line",
     "test_party_traffic",
     "test_party_votes",
     "test_party_votes_four",
@@ -42,6 +46,7 @@
     "test_pvp_party_base_defense",
     "test_pvp_party_base_limit",
     "test_pvp_party_battle",
+    "test_pvp_party_campaign",
     "test_pvp_party_four",
     "test_pvp_party_resume",
     "test_pvp_party_two_xcom",
@@ -79,14 +84,10 @@
     "test_three_players_mission"
   ],
   "waiting": {
-    "test_battle_save_many_players": "waits for the places of the saved players in the host's table",
-    "test_party_host_leaves": "not green yet",
     "test_party_leave_battle": "not green yet",
     "test_party_leave_globe": "not green yet",
     "test_party_leave_start": "not green yet",
-    "test_party_rooms": "not green yet",
     "test_party_save_missing": "not green yet",
-    "test_party_slow_line": "not green yet",
     "test_party_two_leave": "not green yet",
     "test_shared_players_drop": "not green yet",
     "test_shared_players_start": "not green yet"

@@ -122,8 +122,8 @@ def start(r):
             return p.names[slow] in title and not any(p.names[n] in title for n in fast)
         session.click_widget_ready(p.host, "OK")
         named = until(last_one_named, SLOW_S)
-        begin = until(lambda: p.host.ok({"cmd": "coop_dialog_info"}).get("backVisible"), SLOW_S)
-        r.check("names", named and begin, dict(seen, **{"BEGIN shows in the end": begin}))
+        begin = until(lambda: session.everybody_is_back(p.host), SLOW_S)
+        r.check("names", named and begin, dict(seen, **{"the wait ends by itself": begin}))
 
         # begin
         p.begin()

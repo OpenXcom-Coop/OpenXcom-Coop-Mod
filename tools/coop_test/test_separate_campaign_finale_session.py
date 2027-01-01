@@ -108,7 +108,7 @@ def main():
         if session.has_state(host, "Profile"):
             host.ok({"cmd": "profile_ok"})
             time.sleep(0.5)
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(62,))
         # The finale vote may open the moment the client reaches the Geoscape,
         # so its VoteMenu can already be on top.
         client.wait_for("client back on the Geoscape",

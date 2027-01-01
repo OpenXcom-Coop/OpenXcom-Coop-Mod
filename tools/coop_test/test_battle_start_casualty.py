@@ -26,6 +26,8 @@ import session  # noqa: E402
 import repro_atom_walk as W  # noqa: E402
 import test_corpse_node as CN  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 WAIT_S, POLL_S, EQ_S = 10.0, 0.1, 20.0
 SEED_NEG = 1                                  # no unit of any faction dead or stunned at A
 FINGERPRINT_NEG = 8.922486664436846e+18       # SEED_NEG's map fingerprint

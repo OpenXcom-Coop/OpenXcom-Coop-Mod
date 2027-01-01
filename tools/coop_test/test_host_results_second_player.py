@@ -34,6 +34,8 @@ import geo  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_HostResults_Test")
 PORTS = {"separate": (49610, 49611, 48610), "shared": (49612, 49613, 48612)}
 ARC, LOCK, DESTRUCT, PROJECT = "STR_HOSTRES_ARC", "STR_HOSTRES_LOCK", "STR_HOSTRES_DESTRUCT", "STR_HOSTRES_PROJECT"
