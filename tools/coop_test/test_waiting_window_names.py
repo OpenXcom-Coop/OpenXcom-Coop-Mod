@@ -7,6 +7,9 @@ battle or lost their connection (62), the wait for a battle to start (3), and th
           vote window shows one line per player.
   table   the window looks into the table of players itself, on the machine of the player with seat 3: it names those who
           are gone or load, and all others when everybody plays, never the player who reads it.
+  away    the same table, one sentence for each kind: who left the battle, who has to reconnect, who loads and with whom the
+          battle is repaired. In the host's wait (62), and where nobody but other players is waited for, in the two windows
+          of a client: the one it waits in after its own return (68) and the one of a client that plays (572).
   verb    one player "has left the battle", several "have left the battle".
   fits    no text of the window is wider or higher than its own field, every field lies inside the window, no text lies
           over a button, and the window lies on the screen.
@@ -41,6 +44,14 @@ TABLES = [   # the states of Anna, Ben, Carl and Dora, who reads the window; who
     (("loading", "gone", "gone", "loading"), ["Anna", "Ben", "Carl"]),
     (("playing", "playing", "playing", "loading"), ["Anna", "Ben", "Carl"]),
 ]
+AWAY = [     # what Anna, Ben and Carl do, Dora reads; the text with {1}, {2} and {3} for their names
+    (("playing", "gone", "playing"), "Waiting for {2} to reconnect..."),
+    (("playing", "gone", "loading"), "Waiting for {2} to reconnect... Waiting for {3} to load..."),
+    (("playing", "left", "gone"), "{2} has left the battle. Waiting for them to reconnect... Waiting for {3} to reconnect..."),
+    (("playing", "left", "left"), "{2} and {3} have left the battle. Waiting for them to reconnect..."),
+    (("playing", "repair", "gone"), "Repairing the battle with {2}... Waiting for {3} to reconnect..."),
+    (("loading", "left", "gone"), "{2} has left the battle. Waiting for them to reconnect... Waiting for {3} to reconnect... Waiting for {1} to load..."),
+]
 VOTE = {"title": "ABORT MISSION", "question": "Abort this mission for all players?"}
 
 
@@ -72,7 +83,8 @@ def misfits(game):
 def main():
     shots = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
     game = GameClient("host", None, make_user_dir("waiting_window_names"))
-    wrong, count = {"names": {}, "table": {}, "verb": {}, "fits": {}}, {"names": 0, "table": 0, "verb": 0, "fits": 0}
+    cells = ("names", "table", "away", "verb", "fits")
+    wrong, count = {cell: {} for cell in cells}, {cell: 0 for cell in cells}
 
     def check(cell, where, bad):
         count[cell] += 1
@@ -113,9 +125,29 @@ def main():
                 sc.wait_top(game, "CoopState")
                 one_line = re.sub(r"\s+", " ", " ".join(t["text"] for t in game.ok({"cmd": "top_texts"})["texts"] if t["visible"]))
                 said = [x for x in SHORT if x in one_line]
-                check("table", f"{window}, {'/'.join(states)}", "" if said == names and as_list(names) in one_line else one_line)
+                # the host's wait (62) has one sentence for those who are gone and one for those who load
+                parts = [[x for x in names if states[SHORT.index(x)] == kind] for kind in ("gone", "loading")] if more["code"] == 62 else [names]
+                good = said == names and all(as_list(part) in one_line for part in parts if part)
+                check("table", f"{window}, {'/'.join(states)}", "" if good else one_line)
                 game.ok({"cmd": "names_window", "close": True})
                 sc.wait_top(game, "MainMenuState")
+        kinds = {"left": {"state": "gone", "byChoice": True}, "repair": {"state": "loading", "repair": True}}
+        for states, want in AWAY:
+            for kind, pool in (("short", SHORT), ("long", LONG)):
+                rows = [{"seat": i, "name": pool[i], **kinds.get(state, {"state": state})} for i, state in enumerate(states + ("playing",))]
+                text = want.format("", *pool)
+                for code in (62, 68, 572) if states[0] == "playing" else (62, 68):     # 572: the host plays, else it is a start
+                    game.ok({"cmd": "names_window", "seat": 3, "session": 1, "players": rows, "code": code})
+                    sc.wait_top(game, "CoopState")
+                    said = [t["text"] for t in game.ok({"cmd": "top_texts"})["texts"] if t["visible"]]
+                    where = f"{code}, {'/'.join(states)}, {kind}"
+                    check("away", where, "" if [re.sub(r"\s+", " ", x) for x in said] == [text] else said)
+                    check("fits", where, misfits(game))
+                    if shots:
+                        time.sleep(1.0)
+                        game.ok({"cmd": "screenshot", "path": os.path.join(shots, f"away_{code}_{'_'.join(states)}_{kind}.png")})
+                    game.ok({"cmd": "names_window", "close": True})
+                    sc.wait_top(game, "MainMenuState")
     finally:
         game.kill()
     for cell, bad in wrong.items():

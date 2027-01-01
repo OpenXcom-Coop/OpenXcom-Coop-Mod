@@ -246,6 +246,7 @@
   "test_message_sender": 4.0,
   "test_messages": 46.5,
   "test_midbattle_resume": 84.6,
+  "test_missing_player_window": 60.0,
   "test_mission_labels": 12.8,
   "test_multiplayer_option_help": 8.8,
   "test_multiplayer_options_handshake": 12.1,

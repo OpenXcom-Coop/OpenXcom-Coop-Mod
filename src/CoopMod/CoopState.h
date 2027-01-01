@@ -82,6 +82,8 @@ enum CoopDialogCode {
 	// A player with a custom battle of its own joins another player's game, which ends that battle: yes or no.
 	COOP_DLG_JOIN_LEAVES_BATTLE = 567,
 	COOP_DLG_MAP_FILE_MISSING = 568, // a player's game cannot load the battle; value 1: its button leaves the game
+	// A client that plays, while another player is gone, loads again or gets a fresh copy of the battle (CoopAbsence).
+	COOP_DLG_WAIT_OTHERS = 572,
 };
 
 /**
@@ -161,8 +163,12 @@ class CoopState : public State
 	void showRepairFailed();
 	/// The cancel key on the second player's resume hold: asks whether to disconnect.
 	void resumeHoldCancelPress(Action *);
-	/// The resume hold right under this disconnect question, or null.
+	/// The window under this disconnect question that asked it (the resume hold, or the wait for other players), or null.
 	CoopState *resumeHoldBelow() const;
+	/// A client leaves the game for the main menu and tells the host.
+	void leaveTheHost();
+	/// The text of the resume hold, in a window that is high enough for it.
+	void setHoldTitle(const std::string &title);
 	/// Is the thing this host-wait dialog waits for satisfied right now?
 	bool waitSatisfied() const;
 	void setGlobe(Globe *globe);
@@ -190,14 +196,15 @@ class CoopState : public State
 		return code == COOP_DLG_WAIT_BASES
 			|| code == COOP_DLG_WAIT_PLAYERS;
 	}
-	/// True for the campaign-wait family (60/62/65/68): dialogs that manage
+	/// True for the campaign-wait family (60/62/65/68/572): dialogs that manage
 	/// their own lifetime and must never be popped by save/load-progress handlers.
 	bool isCampaignWaitDialog() const
 	{
 		return global_state == COOP_DLG_WAIT_BASES
 			|| global_state == COOP_DLG_WAIT_PLAYERS
 			|| global_state == COOP_DLG_CLIENT_HOLD
-			|| global_state == COOP_DLG_CLIENT_RESUME_HOLD;
+			|| global_state == COOP_DLG_CLIENT_RESUME_HOLD
+			|| global_state == COOP_DLG_WAIT_OTHERS;
 	}
 	static bool isWorldDownloadDialog(int code)
 	{
