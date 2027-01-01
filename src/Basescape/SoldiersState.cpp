@@ -54,6 +54,7 @@
 #include "../CoopMod/GiftSoldierMenu.h" // coop
 #include "../CoopMod/SharedEcon.h" // coop (soldier ownership parity)
 #include "../CoopMod/CoopSide.h"
+#include "../CoopMod/CrewOrder.h" // coop
 
 namespace OpenXcom
 {
@@ -63,7 +64,7 @@ namespace OpenXcom
  * @param game Pointer to the core game.
  * @param base Pointer to the base to get info from.
  */
-SoldiersState::SoldiersState(Base *base) : _base(base), _origSoldierOrder(*_base->getSoldiers()), _dynGetter(NULL), _mainOffset(0)
+SoldiersState::SoldiersState(Base *base) : _base(base), _origSoldierOrder(CrewOrder::leaving(_base)), _dynGetter(NULL), _mainOffset(0)
 {
 	bool isPsiBtnVisible = Options::anytimePsiTraining && _base->getAvailablePsiLabs() > 0;
 	bool isTrnBtnVisible = _base->getAvailableTraining() > 0;
@@ -108,6 +109,9 @@ SoldiersState::SoldiersState(Base *base) : _base(base), _origSoldierOrder(*_base
 	add(_txtRank, "text2", "soldierList");
 	add(_txtCraft, "text2", "soldierList");
 	add(_lstSoldiers, "list", "soldierList");
+	// coop: the list shows the soldiers of all players
+	_crewControls.create(this, _lstSoldiers, "soldierList", (ActionHandler)&SoldiersState::btnAlternateClick,
+		(ActionHandler)&SoldiersState::btnSequenceClick, (ActionHandler)&SoldiersState::btnOwnOnlyClick);
 	add(_cbxSortBy, "button", "soldierList");
 	if (showCombobox)
 	{
@@ -311,27 +315,18 @@ void SoldiersState::cbxSortByChange(Action *action)
 
 	SortFunctor *compFunc = _sortFunctors[selIdx];
 	_dynGetter = NULL;
-	// A visitor never reorders another player's roster: the host owns its
-	// order. Keep the dynamic column only.
-	if (_game->getCoopMod()->isSeparateCampaign() && _base->_isForeignBase)
-	{
-		if (compFunc && selIdx != 2 && selIdx != 3)
-		{
-			_dynGetter = compFunc->getGetter();
-		}
-		initList(_lstSoldiers->getScroll());
-		return;
-	}
 	// One-world campaigns (SHARED and Separate) never reorder the host-owned
 	// roster locally: the sort runs on a copy of the player's own soldiers, the
 	// result goes to the host as soldier_order, and the list refreshes when it
-	// lands, so both machines show the same order.
+	// lands, so every machine shows the same order. The own soldiers stay on the
+	// places they hold among the soldiers of all players. "Original order" puts
+	// every soldier of the list back.
 	const bool oneWorld = _game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign();
 	std::vector<Soldier*> ownOrder;
 	std::vector<Soldier*> *roster = _base->getSoldiers();
 	if (oneWorld)
 	{
-		ownOrder = SharedEcon::visibleSoldiers(_game, _base);
+		ownOrder = compFunc ? SharedEcon::visibleSoldiers(_game, _base) : CrewOrder::listed(_game, _base);
 		roster = &ownOrder;
 	}
 	const std::vector<Soldier*> unsorted = ownOrder;
@@ -409,7 +404,7 @@ void SoldiersState::cbxSortByChange(Action *action)
 
 	if (oneWorld && ownOrder != unsorted)
 	{
-		SharedEcon::submitSoldierOrder(_game, _base, ownOrder);
+		SharedEcon::submitSoldierOrder(_game, _base, ownOrder, unsorted);
 	}
 
 	size_t originalScrollPos = _lstSoldiers->getScroll();
@@ -472,13 +467,15 @@ void SoldiersState::initList(size_t scrl)
 	}
 
 	int offset = 0;
+	_crewControls.update(_game, _base, selAction == "STR_SOLDIER_INFO"); // coop
 	if (selAction == "STR_SOLDIER_INFO")
 	{
 		_lstSoldiers->setArrowColumn(188, ARROW_VERTICAL);
 
-		// Both one-world campaign types show only the local player's soldiers.
-		// Filter a local copy: the authoritative unified roster is never mutated.
-		_filteredListOfSoldiers = SharedEcon::visibleSoldiers(_game, _base);
+		// Both one-world campaign types show the soldiers of all players in the order
+		// in which they leave the craft, in a local copy: the authoritative unified
+		// roster is never mutated.
+		_filteredListOfSoldiers = CrewOrder::listed(_game, _base);
 	}
 	else
 	{
@@ -541,7 +538,8 @@ void SoldiersState::initList(size_t scrl)
 			// call corresponding getter
 			int dynStat = (*_dynGetter)(_game, soldier);
 			std::ostringstream ss;
-			ss << dynStat;
+			if (SharedEcon::ownsSoldier(_game, soldier)) // coop: no numbers of another player's soldier
+				ss << dynStat;
 			_lstSoldiers->addRow(4, soldier->getName(true).c_str(), tr(soldier->getRankString()).c_str(), craftString.c_str(), ss.str().c_str());
 		}
 		else
@@ -557,6 +555,8 @@ void SoldiersState::initList(size_t scrl)
 		{
 			_lstSoldiers->setRowColor(row, _txtCraft->getColor());
 		}
+		if (!SharedEcon::ownsSoldier(_game, soldier)) // coop
+			_crewControls.drawOther(_game, row, soldier, soldier->getCraft() != 0);
 		row++;
 	}
 	if (scrl)
@@ -596,14 +596,13 @@ void SoldiersState::lstItemsLeftArrowClick(Action *action)
 void SoldiersState::moveSoldierUp(Action *action, unsigned int row, bool max)
 {
 	// One-world campaigns (SHARED and Separate) never reorder the host-owned
-	// roster locally, and the row is an index into the owner-filtered list, not
-	// into _base->getSoldiers(). The player's new order of their own soldiers
-	// goes to the host (soldier_order); the list refreshes when it lands. A
-	// visitor never reorders another player's roster.
+	// roster locally, and the row is an index into the shown list, not into
+	// _base->getSoldiers(). Every player may move every soldier of the list, at
+	// every base. The new order goes to the host (soldier_order); the list
+	// refreshes when it lands.
 	if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
-		if (_base->_isForeignBase
-			|| !SharedEcon::submitSoldierMove(_game, _base, _filteredListOfSoldiers, row, true, max))
+		if (!SharedEcon::submitSoldierMove(_game, _base, _filteredListOfSoldiers, row, true, max))
 			return;
 		if (!max && action)
 		{
@@ -672,14 +671,13 @@ void SoldiersState::lstItemsRightArrowClick(Action *action)
 void SoldiersState::moveSoldierDown(Action *action, unsigned int row, bool max)
 {
 	// One-world campaigns (SHARED and Separate) never reorder the host-owned
-	// roster locally, and the row is an index into the owner-filtered list, not
-	// into _base->getSoldiers(). The player's new order of their own soldiers
-	// goes to the host (soldier_order); the list refreshes when it lands. A
-	// visitor never reorders another player's roster.
+	// roster locally, and the row is an index into the shown list, not into
+	// _base->getSoldiers(). Every player may move every soldier of the list, at
+	// every base. The new order goes to the host (soldier_order); the list
+	// refreshes when it lands.
 	if (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign())
 	{
-		if (_base->_isForeignBase
-			|| !SharedEcon::submitSoldierMove(_game, _base, _filteredListOfSoldiers, row, false, max))
+		if (!SharedEcon::submitSoldierMove(_game, _base, _filteredListOfSoldiers, row, false, max))
 			return;
 		if (!max && action)
 		{
@@ -723,6 +721,31 @@ void SoldiersState::moveSoldierDown(Action *action, unsigned int row, bool max)
 void SoldiersState::btnOkClick(Action *)
 {
 	_game->popState();
+}
+
+/**
+ * coop: ALTERNATE. Every craft's crew leaves it in turn, a soldier of each player.
+ */
+void SoldiersState::btnAlternateClick(Action *)
+{
+	SharedEcon::submitSoldierOrder(_game, _base, CrewOrder::arranged(_filteredListOfSoldiers, nullptr, true), _filteredListOfSoldiers);
+}
+
+/**
+ * coop: SEQUENCE. Every craft's crew leaves it one player after the other.
+ */
+void SoldiersState::btnSequenceClick(Action *)
+{
+	SharedEcon::submitSoldierOrder(_game, _base, CrewOrder::arranged(_filteredListOfSoldiers, nullptr, false), _filteredListOfSoldiers);
+}
+
+/**
+ * coop: MY SOLDIERS ONLY. The list hides or shows the soldiers of the other players.
+ */
+void SoldiersState::btnOwnOnlyClick(Action *)
+{
+	_crewControls.ownOnlyClick();
+	initList(0);
 }
 
 /**
@@ -892,7 +915,7 @@ void SoldiersState::lstSoldiersClick(Action *action)
 		}
 		else
 		{
-			// The list is owner-filtered in both one-world campaign types, so the
+			// The list has an order of its own in both one-world campaign types, so the
 			// display row is NOT the base-roster index SoldierInfoState expects. Map
 			// it back to the authoritative roster index.
 			size_t _row = _lstSoldiers->getSelectedRow();
@@ -900,6 +923,7 @@ void SoldiersState::lstSoldiersClick(Action *action)
 			if (_row < _filteredListOfSoldiers.size())
 			{
 				Soldier* _sel = _filteredListOfSoldiers[_row];
+				if (!SharedEcon::ownsSoldier(_game, _sel)) return; // coop: another player's soldier can be moved in the order, nothing else
 				auto& _all = *_base->getSoldiers();
 				for (size_t _i = 0; _i < _all.size(); ++_i)
 					if (_all[_i] == _sel) { _baseIdx = (int)_i; break; }
@@ -981,6 +1005,7 @@ void SoldiersState::lstSoldiersGiveUnitPress(Action *)
 		return;
 	}
 	Soldier *soldier = _filteredListOfSoldiers[row];
+	if (!SharedEcon::ownsSoldier(_game, soldier)) return; // another player's soldier is not this player's to give
 	_game->pushState(new GiftSoldierMenu(soldier, GiftSoldierMenu::resolveOwnerId(soldier), _base));
 }
 

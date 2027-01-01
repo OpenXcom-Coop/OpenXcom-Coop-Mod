@@ -1316,8 +1316,11 @@ void InventoryState::btnOkClick(Action *)
 		if (Options::oxceAlternateCraftEquipmentManagement && !_tu && _base && _noCraft && !separateBaseScreen())
 		{
 			// assign all soldiers back, if possible
+			// coop: the other players' first, so only an own soldier can lose its seat here
+			for (bool own : { false, true })
 			for (auto* soldier : *_base->getSoldiers())
 			{
+				if (SharedEcon::ownsSoldier(_game, soldier) != own) continue;
 				Craft* c = _backup[soldier];
 				if (!soldier->getCraft() && c && c->getStatus() != "STR_OUT")
 				{

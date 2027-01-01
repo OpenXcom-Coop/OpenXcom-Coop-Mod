@@ -7,8 +7,9 @@ reorders and renames bases). The craft list, the training screens and the resear
 alone. The soldier-list sort and the crew-armor sort reorder the clicking player's own soldiers among the places they
 already hold, through the host, on both machines; the partner's soldiers keep their places. soldier_arrows: on the
 Soldiers, crew and crew-armor screens the up and down arrows, the wheel over the arrows and a right-click on the up
-arrow (to the top) move one of the clicking player's own soldiers the same way (each screen lists only that player's
-soldiers), and a soldier_order the client sends naming the host's soldiers moves nothing. The base strip moves
+arrow (to the top) move one of the clicking player's own soldiers the same way (with MY SOLDIERS ONLY each screen lists
+only that player's soldiers), and a soldier_order the client sends naming the host's soldiers moves those among their
+places: every player may order everybody. The base strip moves
 the selected base one place left on both machines, so a later command that names a base by its index reaches the same
 base on both. There is no ORIGINAL ORDER row after an arrival: the host clock stops while the client sits in a base
 screen, so the test cannot stage one. Boot separate (SEPARATE; 49333/49334, lobby 47312): separate_reorders (guard row:
@@ -360,6 +361,9 @@ def row_soldier_arrows(x, r):   # Soldiers (client), crew (host), crew-armor (cl
          "the client's crew-armor screen", (("up", 1), ("down", 2), ("wheelup", 3), ("top", 2))))
     words = {"up": "UP arrow", "down": "DOWN arrow", "wheelup": "wheel up", "wheeldown": "wheel down",
              "top": "right-click UP arrow (top)"}
+    for gc in (h, c):
+        r.need(f"guard:soldier_arrows MY SOLDIERS ONLY on the {gc.name}",
+               q(gc, {"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True}).get("ok"))
     for gc, tag, screen, state, kv, pos, where, moves in screens:
         open_screen(r, gc, tag, screen, state, **kv)
         if screen == "craft_armor":   # the crew-armor arrows show with a stat column: the ID sort shows one, no reorder
@@ -379,7 +383,8 @@ def row_soldier_arrows(x, r):   # Soldiers (client), crew (host), crew-armor (cl
     r.need("guard:arrows_partner the host owns >= 2 soldiers", len(names) >= 2, b)
     both_cell(x, r, "arrows_partner client soldier_order naming the host's soldiers", c, lambda m: owned(m, base),
               lambda: q(c, {"cmd": "shared_cmd", "jcmd": "soldier_order", "baseId": 0, "payload": {"order": names}}),
-              b, "a soldier_order from the client moved the host's soldiers", keep=lambda o: o)
+              reversed_own(b, SEAT[H]), "a soldier_order from the client did not order the host's soldiers on both machines",
+              keep=lambda o: partner_places(o, SEAT[H]))
 def row_martial_training(x, r):   # martial training: arrows (client), sort box (host)
     h, c = x.host, x.client
     L = open_alloc(r, c, "martial", "martial_client_down")

@@ -4,10 +4,11 @@ In a SHARED campaign there is ONE shared base / craft / roster. This test proves
 
   1. Both players see the FULL roster at the shared base (the SEPARATE
      guest-filter is fenced off in SHARED).
-  2. Craft assignment is a shared-world mutation: the CLIENT assigns BOTH a
-     host-owned (seat 0) and its own (seat 1) soldier to the shared craft via
-     the real CraftSoldiersState path (-> craft_assign command); the host
-     validates capacity and broadcasts, and BOTH machines agree on the result.
+  2. Craft assignment is a shared-world mutation: each player assigns their own
+     soldier, one host-owned (seat 0) and one client-owned (seat 1), to the
+     shared craft via the real CraftSoldiersState path (-> craft_assign command);
+     the host validates capacity and broadcasts, and BOTH machines agree on the
+     result. (test_shared_soldier_orders.py: another player's soldier is refused.)
   3. Un-assigning likewise rides the protocol and agrees on both sides.
 
 Ownership (Soldier::ownerPlayerId / seat) is stamped deterministically on both
@@ -86,30 +87,33 @@ def main():
         assert _sol(host, b)["owner"] == _sol(client, b)["owner"] == 1
         print(f"PASS mixed-owner: soldier {a} -> seat 0 (host), {b} -> seat 1 (client)")
 
+        def owner_of(sid):
+            """The machine of the soldier's owner: only that player seats it."""
+            return (host, client)[_sol(host, sid)["owner"]]
+
         # empty the shared craft (starting soldiers fill it) so the assignment
-        # below is capacity-independent; also proves the CLIENT can de-assign any
-        # soldier from the shared craft.
+        # below is capacity-independent; each player takes their own soldiers off.
         for sid in rh:
-            client.ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": sid, "on": False})
+            owner_of(sid).ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": sid, "on": False})
         host.wait_for("host craft empty",
                       lambda: all(not _on_craft(host, s, cid) for s in rh) or None, timeout=30, interval=0.5)
         client.wait_for("client craft empty",
                         lambda: all(not _on_craft(client, s, cid) for s in rh) or None, timeout=30, interval=0.5)
-        print(f"PASS deassign-all: client cleared shared craft {cid}; both agree it is empty")
+        print(f"PASS deassign-all: both players cleared shared craft {cid}; both agree it is empty")
 
-        # ---- CLIENT assigns BOTH the host-owned and its own soldier -------
+        # ---- each player assigns their own soldier ------------------------
         for sid in (a, b):
-            client.ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": sid, "on": True})
+            owner_of(sid).ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": sid, "on": True})
 
         for label, sid in (("host-owned", a), ("client-owned", b)):
             host.wait_for(f"host sees {label} {sid} aboard",
                           lambda sid=sid: _on_craft(host, sid, cid) or None, timeout=30, interval=0.5)
             client.wait_for(f"client sees {label} {sid} aboard",
                             lambda sid=sid: _on_craft(client, sid, cid) or None, timeout=30, interval=0.5)
-        print(f"PASS assign: client put host-owned {a} + own {b} on shared craft {cid}; both agree")
+        print(f"PASS assign: host-owned {a} and client-owned {b} are on shared craft {cid}; both agree")
 
         # ---- 3) un-assign the host-owned soldier, both agree --------------
-        client.ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": a, "on": False})
+        host.ok({"cmd": "craft_assign", "craft_id": cid, "soldier_id": a, "on": False})
         host.wait_for("host sees A removed",
                       lambda: (not _on_craft(host, a, cid)) or None, timeout=30, interval=0.5)
         client.wait_for("client sees A removed",

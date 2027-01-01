@@ -176,6 +176,8 @@ LAN_PORT = 39002 + 2 * HARNESS_SLOT
 # keyed on the (now inert) port literal the test passes to both sides.
 _COOP_HOST_CMDS = frozenset(("host_tcp", "host_udp", "host_menu_host"))
 _COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp", "direct_connect_join"))
+# commands that press a start: before them every player in the lobby has to be READY (auto_ready)
+_START_CMDS = frozenset(("lobby_action", "lobby_start_campaign", "lobby_resume_campaign", "newbattle_ok"))
 # {rendezvous_key -> actual ephemeral coop port}. Process-global: a test's host
 # and client GameClients share it; run_parallel gives each test its own process,
 # so keys never cross runs. Distinct live pairs must use distinct keys (the same
@@ -672,6 +674,10 @@ class GameClient:
                 self.sock.settimeout(30)
                 if self.cmd({"cmd": "ping"}).get("pong"):
                     print(f"[{self.name}] connected on :{self.port}")
+                    # A co-op game starts only after every player in the lobby has pressed READY. Every game presses it
+                    # by itself in a test. A test about READY switches that off after connect(). A build without the
+                    # command answers with an error, which nobody reads.
+                    self.cmd({"cmd": "auto_ready", "on": True})
                     # OXC_WIRE_ORDER=1 turns the wire_order_state setting on for
                     # EVERY instance the harness boots, so the whole suite runs with
                     # it on, unmodified. Unset or 0 leaves the default (off) untouched.
@@ -769,7 +775,17 @@ class GameClient:
             if SILENT is not None:
                 SILENT.before_join(self, obj)
             return self._send(obj)
+        if name in _START_CMDS:
+            self._wait_everybody_ready()
         return self._send(obj)
+
+    def _wait_everybody_ready(self, timeout=10):
+        """Before a command that starts a campaign or a battle: the READY that the other game presses by itself
+        (auto_ready) may still be on its way, right after a join or a changed setting. Waits for nothing where READY is
+        pressed by the test, outside a lobby and in a build without READY."""
+        deadline = time.time() + timeout
+        while self._send({"cmd": "lobby_state"}).get("readyPending") and time.time() < deadline:
+            time.sleep(0.005)
 
     def _wait_menu_init(self, timeout=10):
         """The game pumps test commands BEFORE it inits a newly pushed state, so a join that lands before

@@ -5,8 +5,9 @@ Every row checks the AUTHORITATIVE host world, not only the visitor's screen:
 
   sack            the visitor sacks its own soldier there -> gone on both machines
   rename          the visitor renames its own soldier there -> the host has the name
-  reorder         move-up and sort on the visitor's filtered list leave the roster
-                  order identical on both machines (a visitor never reorders there)
+  reorder         move-up and sort on the visitor's list go through the host: both
+                  machines end with the same new order. The move takes any soldier of
+                  the base, the sort the visitor's own ones, on the places they hold
   armor           the visitor changes its own soldier's armor there, taking it
                   from that base's stores; the partner's soldier stays refused
   transform view  the soldier transformation view lists only the local player's
@@ -261,27 +262,28 @@ def row_rename(host, client, guest):
 
 
 def row_reorder(host, client):
-    # Compare each machine with itself: an earlier failing row can leave the two
-    # rosters different, and this row is about the order, not the membership.
-    before_host = ids_at(host, "HostBase")
-    before_client = ids_at(client, "HostBase")
-    client.ok({"cmd": "open_soldiers", "base": "HostBase"})
-    client.ok({"cmd": "soldiers_reorder", "action": "move_up", "row": 1})
-    time.sleep(1.0)  # a host-routed move would have landed by now
-    after_move = ids_at(client, "HostBase")
+    before = ids_at(client, "HostBase")
+    check("reorder: both machines start with one order", ids_at(host, "HostBase") == before,
+          f"host={ids_at(host, 'HostBase')} client={before}")
+    owner = {s["id"]: s["owner"] for s in soldiers_at(client, "HostBase")}
     names = {s["id"]: s["name"] for s in soldiers_at(client, "HostBase")}
-    by_name = sorted(before_client, key=lambda i: names[i])
+    client.ok({"cmd": "open_soldiers", "base": "HostBase"})
+
+    def both(want):
+        return poll(lambda: (ids_at(host, "HostBase") == want and ids_at(client, "HostBase") == want) or None)
+
+    row = next(n for n in range(1, len(before)) if owner[before[n]] == 0)
+    want = [before[row]] + before[:row] + before[row + 1:]
+    client.ok({"cmd": "soldiers_reorder", "action": "move_up", "row": row})
+    check("reorder: the visitor's move of a host's soldier reorders both machines", bool(both(want)),
+          f"want={want} host={ids_at(host, 'HostBase')} client={ids_at(client, 'HostBase')}")
+    now = ids_at(client, "HostBase")
+    own = iter(sorted((i for i in now if owner[i] == 1), key=lambda i: names[i]))
+    want = [next(own) if owner[i] == 1 else i for i in now]
     client.ok({"cmd": "soldiers_reorder", "action": "sort", "sort": 2})
-    after_sort = ids_at(client, "HostBase")
+    check("reorder: the visitor's sort takes the own soldiers alone, on both machines", bool(both(want)),
+          f"want={want} host={ids_at(host, 'HostBase')} client={ids_at(client, 'HostBase')}")
     client.ok({"cmd": "soldiers_ok"})
-    check("reorder: move-up leaves the foreign roster order unchanged",
-          after_move == before_client, f"before={before_client} after={after_move}")
-    check("reorder: sort leaves the foreign roster order unchanged"
-          + ("" if by_name != before_client else " (vacuous: already name order)"),
-          after_sort == before_client, f"before={before_client} after={after_sort}")
-    check("reorder: host roster order untouched",
-          ids_at(host, "HostBase") == before_host,
-          f"host={ids_at(host, 'HostBase')}")
 
 
 def row_armor(host, client, guest):
