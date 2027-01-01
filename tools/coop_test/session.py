@@ -55,7 +55,7 @@ WIDGET_READY_S = 10.0   # bound of wait_widget_ready (a POPUP window opens in ab
 
 
 def wait_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S, interval=0.05):
-    """Wait until the TextButton that
+    """Wait until the TextButton (or ToggleTextButton) that
     `click_widget {match, nth}` would pick (click_widget's own rule: the nth VISIBLE TextButton of the top state
     whose caption contains `match`, case-insensitive) exists and is NOT hidden. A POPUP window (InterceptState,
     UfopaediaStartState, ...) hides every surface of its state while it opens (Window::think -> State::hideAll), a
@@ -67,7 +67,7 @@ def wait_widget_ready(gc, match, nth=0, timeout=WIDGET_READY_S, interval=0.05):
     while True:
         try:
             tbs = [w for w in gc.cmd({"cmd": "list_widgets"}).get("widgets", [])
-                   if str(w.get("type", "")).endswith("::TextButton") and w.get("visible")
+                   if str(w.get("type", "")).endswith(("::TextButton", "::ToggleTextButton")) and w.get("visible")
                    and lc in str(w.get("text") or "").lower()]
             if len(tbs) > nth and tbs[nth].get("hidden") is False:
                 return round(time.time() - t0, 3)

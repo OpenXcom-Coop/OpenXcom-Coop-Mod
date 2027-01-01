@@ -1406,6 +1406,9 @@
     <ClCompile Include="CoopMod\CoopGeoCursorLayer.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
+    <ClCompile Include="CoopMod\CoopLobby.cpp">
+      <Filter>CoopMod</Filter>
+    </ClCompile>
     <ClCompile Include="CoopMod\CoopClockRule.cpp">
       <Filter>CoopMod</Filter>
     </ClCompile>
@@ -3148,6 +3151,9 @@
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopGeoCursorLayer.h">
+      <Filter>CoopMod</Filter>
+    </ClInclude>
+    <ClInclude Include="CoopMod\CoopLobby.h">
       <Filter>CoopMod</Filter>
     </ClInclude>
     <ClInclude Include="CoopMod\CoopClockRule.h">

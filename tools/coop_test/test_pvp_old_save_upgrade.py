@@ -21,7 +21,7 @@ folder (xcom1/):
   pvp_embed_host.sav                  synth.pvp_embed_host(): schema 2, game mode 2, HostBase, roster HostGuy / Bob, the
                                       alien player's world (ClientBase) embedded
   pvp_embed_host_stamp4.sav           the same with its ONE header line saveSchema 2 -> 4 (CRLF-aware split)
-  pvp_xcom_host_geoscape_next.sav     the upgraded Geoscape save with its ONE header line saveSchema 4 -> 5 (written
+  pvp_xcom_host_geoscape_next.sav     the upgraded Geoscape save with its ONE header line saveSchema 4 -> 6 (written
                                       once that upgrade exists)
   pvp_alien_host_geoscape.sav         host plays the aliens, this build's host save at the Geoscape: schema 2, outer
                                       base AlienHQ, the X-COM player's world (month -1, XcomBase) embedded (fixtures/)
@@ -54,7 +54,7 @@ EVIDENCE.
   xcom_host_synth_file    the same for the synth save, plus bases == [HostBase] owned by HostGuy, soldiers 1 and 2
                           ownerplayerid 0, "Dropped the alien player's world (1 base(s))."
   xcom_host_stamp_guard   upgrade_detect of the stamp-4 file: legacy / embed / schema 3, and its upgrade succeeds with
-                          stamp 4 and no coopClientSaves; upgrade_detect of the stamp-5 file: unknown_future
+                          stamp 4 and no coopClientSaves; upgrade_detect of the stamp-6 file: unknown_future
   alien_host_old_battle   upgrade_detect of the older version's game-mode-3 battle save and of its copy under another
                           battle protocol: both current (the load refuses them with its own message, as before)
   xcom_host_loads         load_save_menu of the upgraded Geoscape save: HostMenu within LOAD_S, no ErrorMessageState,
@@ -700,7 +700,7 @@ def row_stamp_guard(x, ev):
     geo_up = os.path.join(d, upgraded_name(GEO))
     if os.path.exists(geo_up):
         with open(geo_up, "rb") as f:
-            data = restamp(f.read(), 4, 5)
+            data = restamp(f.read(), 4, 6)
         with open(os.path.join(d, NEXT), "wb") as f:
             f.write(data)
         x["placed"][NEXT] = sha(os.path.join(d, NEXT))
