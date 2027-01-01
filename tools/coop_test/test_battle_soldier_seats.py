@@ -110,6 +110,8 @@ def row_final_mission():
         host.ok({"cmd": "open_cydonia", "craft_id": craft, "craft_type": "STR_SKYRANGER"})
         host.wait_for("the question", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
         host.ok({"cmd": "confirm_cydonia"})
+        client.wait_for("the second player is asked", lambda: session.has_state(client, "VoteMenu") or None)
+        session.click_widget_ready(client, "YES")
         wait_battle(host, "host")
         wait_battle(client, "client")
         return check("final_mission", host, client, base, owners)
