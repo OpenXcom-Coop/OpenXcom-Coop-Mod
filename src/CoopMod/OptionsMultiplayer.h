@@ -60,6 +60,7 @@ class OptionsMultiplayerState : public OptionsBaseState
 	OptionInfo* _selKey;
 	Uint8 _colorSel, _colorNormal;
 
+	void collectSettings();
 	void addControls(const std::vector<OptionInfo>& keys);
 	void addSettings(const std::vector<OptionInfo>& settings);
 	std::string ucWords(std::string str);

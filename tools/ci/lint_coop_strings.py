@@ -36,6 +36,14 @@ WHAT IT CHECKS
      table in failSentence, src/CoopMod) that no English language file under
      bin/common defines, and that not every stock game defines either. The
      player would read the id.
+  6. ONE OTHER PLAYER - a text a player reads that speaks as if there were one
+     other player only: "the other player", "your partner", "both players",
+     "the two games". A game has two to four players. Name the player ({0},
+     CoopNames::list for several) or write "the other players", "all players".
+     Checked: every value in the two language files, and the literals in
+     src/CoopMod and src/Engine/Options.cpp on a line that sets a window's
+     text, a help text or an option's name. The STR_SAVE_UPGRADE_* texts are
+     exempt: they are about saves of versions that had two players only.
 
 It deliberately does NOT check the deployed copy under bin/x64/Release/** -
 that is a gitignored deploy artifact, and the robocopy that stages it is a
@@ -74,6 +82,13 @@ REFUSAL_REL = [
 ]
 REFUSAL_RE = re.compile(r'(?:failReason = |rejectHostCmd\([^"]*|^\t\t\{ "[^"]*", )"(STR_[A-Z0-9_]+)"')
 ANY_KEY_RE = re.compile(r"^\s+\"?(STR_[A-Z0-9_]+)\"?\s*:")
+
+
+ONE_OTHER_RE = re.compile(r"\b(other player(?!s\b|s')|partner\w*|both players|both have|two (?:games|players)|2 players)\b", re.I)
+ONE_OTHER_EXEMPT = "STR_SAVE_UPGRADE_"
+VALUE_RE = re.compile(r"^\s+\"?(\w+)\"?\s*:\s*\"(.*)\"\s*$")
+SHOWN_RE = re.compile(r"setText\(|OptionInfo\(|\bdesc = ")
+LITERAL_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
 def read_lines(path):
@@ -167,6 +182,33 @@ def main():
     for key in sorted(refusals - shown):
         problems.append("REFUSAL WITHOUT TEXT: the host answers an order with %s, which no English "
                         "language file defines" % key)
+
+    # 6. ONE OTHER PLAYER.
+    def one_other(where, text):
+        m = ONE_OTHER_RE.search(text)
+        if m:
+            problems.append("ONE OTHER PLAYER: %s says \"%s\" - a game has two to four players: name the "
+                            "player, or write \"the other players\" / \"all players\": %s" % (where, m.group(0), text))
+
+    for rel in LANG_REL:
+        key = ""
+        for line in read_lines(os.path.join(root, rel)):
+            m = VALUE_RE.match(line)
+            if not m:
+                key = line.strip().rstrip(":") if line.rstrip().endswith(":") else key   # a text with "one" and "other"
+                continue
+            name = key + "/" + m.group(1) if m.group(1) in ("zero", "one", "few", "many", "other") else m.group(1)
+            if not name.startswith(ONE_OTHER_EXEMPT):
+                one_other("%s in %s" % (name, rel), m.group(2))
+    sources = [os.path.join("src", "Engine", "Options.cpp")]
+    for folder, _dirs, files in os.walk(os.path.join(root, "src", "CoopMod")):
+        sources += sorted(os.path.relpath(os.path.join(folder, f), root) for f in files
+                          if f.endswith(".cpp") and not f.startswith("TestServer"))
+    for rel in sources:
+        for number, line in enumerate(read_lines(os.path.join(root, rel)), 1):
+            if SHOWN_RE.search(line) and not line.lstrip().startswith("//"):
+                for text in LITERAL_RE.findall(line):
+                    one_other("%s:%d" % (rel, number), text)
 
     if problems:
         for p in problems:

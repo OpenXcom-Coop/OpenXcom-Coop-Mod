@@ -91,6 +91,8 @@ def test_bug1a_list_open(host, client):
 
     # notification must pop on the receiver
     client.wait_for("gift notice", lambda: any("GiftNoticeState" in s for s in client.cmd({"cmd": "get_state"})["states"]) or None, timeout=30)
+    said = " ".join(t["text"] for t in client.ok({"cmd": "top_texts"})["texts"])
+    assert f"HostPlayer gifted {soldier} to you" in " ".join(said.split()), f"the notice does not name the giver: {said!r}"
     client.ok({"cmd": "dismiss_notice"})
     client.ok({"cmd": "soldiers_ok"})
 

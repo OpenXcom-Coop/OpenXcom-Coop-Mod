@@ -14,7 +14,7 @@ fixture's fallback land point when that one is refused) through pvp_fixture.star
 Rows and cells (machine):
   new_start (key 53311)
     window_host      host after START, before naming: 0 bases, none named AlienHQ, monthsPassed -1,
-                     top CoopState 60 titled "Waiting for players to load...", SAVE & QUIT and ABANDON shown, the
+                     top CoopState 60 titled "Waiting for ClientPlayer to load...", SAVE & QUIT and ABANDON shown, the
                      back button hidden
     window_client    client top BuildNewBaseState, no NewGameState on its stack, its world's difficulty = the host's
     merged           host within MERGE_S of naming: exactly 1 base, XcomBase, owner ClientPlayer, coopIcon false,
@@ -74,7 +74,7 @@ import session  # noqa: E402
 HOST, CLIENT, BASE, ALIEN_HQ = "HostPlayer", "ClientPlayer", "XcomBase", "AlienHQ"
 FALLBACK = (0.706, -0.507)                 # pvp_fixture's fallback land point
 WAIT_BASES, WAIT_PLAYERS, CLIENT_HOLD = 60, 62, 65
-TITLE_WAIT, TITLE_READY, RECONNECT = "Waiting for players to load...", "All players connected", "to reconnect"
+TITLE_WAIT, TITLE_READY, RECONNECT = "Waiting for ClientPlayer to load...", "All players connected", "to reconnect"
 MERGE_S, DROP_S, REJOIN_S, PRESS_S, CHECKSUM_S, RUN_S, GEO_S = 15, 20, 60, 60, 10, 10, 60
 POPUP_S = 15                               # the host's join popup after the rejoined client is on its placement
 GLOBE_RAD = 0.2
