@@ -137,7 +137,7 @@ class Run:
         """Everybody has an opinion on what is asked. The host's own vote is YES already."""
         v = gc.cmd({"cmd": "vote_state"})
         if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
-            yes = choice.random() < 0.6
+            yes = choice.random() < (0.1 if v.get("action") == "abandon_mission" else 0.6)   # a long battle shows more
             gc.cmd({"cmd": "vote_cast", "id": v["id"], "yes": yes})
             self.write("seat %d votes %s" % (self.p.seat_of(gc), "YES" if yes else "NO"))
 
