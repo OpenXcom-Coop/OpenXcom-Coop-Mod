@@ -985,7 +985,7 @@ def on_watch(st):
 def back_on_watch(host, client, t0, row):
     """From t0 (the client's join, or RESUME CAMPAIGN): the host's player-joined pop-up and the client's (when no world
     download is open under it) are closed and the host's RESUME on its wait dialog 62 is pressed when they show, as
-    players do, until the client is on the watch screen with no co-op dialog or REJOIN_S passed. Every co-op dialog the
+    players do, until the client is on the watch screen and neither has a co-op dialog, or REJOIN_S passed. Every co-op dialog the
     host shows is kept. (on the watch screen, seconds, the host's dialogs)"""
     host_dialogs, last, pressed = [], None, False
     while True:
@@ -998,7 +998,7 @@ def back_on_watch(host, client, t0, row):
             last = key
             print(f"EVIDENCE {row} {time.time() - t0:6.2f}s host={hs[-4:]} host dialog={hd} client={cs[-4:]} "
                   f"dialog={cd}", flush=True)
-        if on_watch(cs) and cd is None:
+        if on_watch(cs) and cd is None and hd is None:      # a player who loads faster than others watches before RESUME
             return True, round(time.time() - t0, 2), host_dialogs
         if time.time() - t0 >= REJOIN_S:
             return False, round(time.time() - t0, 2), host_dialogs
