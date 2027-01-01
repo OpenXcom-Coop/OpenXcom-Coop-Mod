@@ -69,7 +69,13 @@ def row_two_at_once(r, p):
     old = {n: set(reports(p, n)) for n in seats(p)}
     sids = {n: spoil(p, n) for n in wrong}
     t0 = time.time()
-    ok = until(lambda: all(right_again(p, n, sids[n]) for n in wrong), REPAIR_S)
+    def repaired():
+        # The host's check may come between the two: then one is repaired first, and the host's window about it stops the
+        # next check until somebody answers.
+        if stack(p.host)[-1:] == ["CoopReportState"]:
+            p.host.cmd({"cmd": "click_widget", "match": "DON'T SEND"})
+        return all(right_again(p, n, sids[n]) for n in wrong)
+    ok = until(repaired, REPAIR_S)
     took = round(time.time() - t0, 1)
     time.sleep(STAY_S)
     asked = requests(p)

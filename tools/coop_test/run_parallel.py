@@ -295,6 +295,21 @@ def quarantine_marker(name):
 OWN_GROUP = {} if os.name == "nt" else {"start_new_session": True}
 
 
+def crash_in_log(name, log_path):
+    """The line of a test's log that says that one of its games crashed, or None. A test can miss that: the game it closes at
+    its end crashes, and all its checks have passed. A file that crashes a game on purpose has the line
+    CRASHES_A_GAME = True at the start of a line."""
+    with open(os.path.join(TESTDIR, name + ".py"), encoding="utf-8", errors="replace") as f:
+        if re.search(r"^CRASHES_A_GAME = True", f.read(), re.M):
+            return None
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("OpenXcom has crashed") or (
+                    line.startswith("[harness-crash] {") and '"crashLog": null' not in line):
+                return line.strip()[:200]
+    return None
+
+
 def _run_once(name, slot, base_env, hard_timeout, log_path=None):
     command = [sys.executable, os.path.join(TESTDIR, name + ".py")]
     env = dict(base_env)
@@ -339,9 +354,10 @@ def _run_lane(slot, queue, base_env, results, lock, run_start, quiet, budget_cfg
         attempts = len(rc_attempts)
         e0 = round(time.time() - run_start, 1)
         over_budget = (rc == 0 and not timed_out and secs > budget)
+        crash = crash_in_log(name, log_path) if log_path and rc == 0 and not timed_out else None
         quarantine = (quarantine_marker(name)
-                      if (rc == 0 and not timed_out and not over_budget) else None)
-        status = "FAIL" if (timed_out or rc != 0 or over_budget) else ("QUARANTINED" if quarantine else "PASS")
+                      if (rc == 0 and not timed_out and not over_budget and not crash) else None)
+        status = "FAIL" if (timed_out or rc != 0 or over_budget or crash) else ("QUARANTINED" if quarantine else "PASS")
         reason = None
         if timed_out:
             reason = ("BUDGET HARD-KILL: %s still running after %.1fs (%gx its %gs "
@@ -350,6 +366,8 @@ def _run_lane(slot, queue, base_env, results, lock, run_start, quiet, budget_cfg
         elif over_budget:
             reason = ("BUDGET EXCEEDED: %s took %.1fs > %gs budget - re-engineer the "
                       "test or add a justified exception" % (name, secs, budget))
+        elif crash:
+            reason = "A GAME CRASHED: %s passed its checks, but its log says: %s" % (name, crash)
         fail_copy = (_copy_fail_dirs(name, slot, start_epoch, fail_dir)
                      if fail_dir and status == "FAIL" else None)
         rec = {"test": name, "slot": slot, "status": status, "seconds": secs,
@@ -369,6 +387,8 @@ def _run_lane(slot, queue, base_env, results, lock, run_start, quiet, budget_cfg
                     note.append("rc=%d" % rc)
                 elif over_budget:
                     note.append("over %gs budget" % budget)
+                elif crash:
+                    note.append("a game crashed")
                 elif quarantine:
                     note.append("quarantined")
                 suffix = " (%s)" % ", ".join(note) if note else ""

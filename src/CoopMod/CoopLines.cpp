@@ -58,7 +58,9 @@ struct Line
 	Clock::time_point stageSince;
 	int seat = -1;
 	int pingMs = -1;
+	Clock::time_point heardAt;
 	bool end = false;
+	bool lost = false;
 	std::deque<Message> messages;
 	size_t bytes = 0;
 	std::map<int, std::string> newest;
@@ -125,6 +127,7 @@ unsigned open(bool toHost, bool proven)
 	Line& line = g_lines[++g_lastLine];
 	line.proven = proven;
 	line.seat = toHost ? 0 : -1;
+	line.heardAt = Clock::now();
 	setStage(line, toHost ? Stage::Joined : Stage::Silent);
 	return g_lastLine;
 }
@@ -237,6 +240,20 @@ void setPing(unsigned number, unsigned ms)
 		line->pingMs = (int)ms;
 }
 
+void setSilence(unsigned number, unsigned ms)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	if (Line* line = find(number))
+		line->heardAt = Clock::now() - std::chrono::milliseconds(ms);
+}
+
+bool isLost(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	const Line* line = find(number);
+	return line && line->lost;
+}
+
 bool hasRoom()
 {
 	std::lock_guard<std::mutex> lock(g_mutex);
@@ -255,6 +272,13 @@ bool waitsForAnswer(unsigned number)
 	std::lock_guard<std::mutex> lock(g_mutex);
 	const Line* line = find(number);
 	return line && line->stage == Stage::Greeted;
+}
+
+unsigned greetingAge(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	const Line* line = find(number);
+	return line && line->stage == Stage::Greeted ? ageMs(line->stageSince) : 0;
 }
 
 void refuse(unsigned number, std::string&& answer)
@@ -287,6 +311,25 @@ void drop(unsigned number)
 	std::lock_guard<std::mutex> lock(g_mutex);
 	if (Line* line = find(number))
 		line->end = true;
+}
+
+bool lose(unsigned number)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	Line* line = find(number);
+	if (!line || line->lost)
+		return false;
+	line->end = line->lost = true;
+	return true;
+}
+
+unsigned silence(int seat)
+{
+	std::lock_guard<std::mutex> lock(g_mutex);
+	for (const auto& entry : g_lines)
+		if (entry.second.stage == Stage::Joined && entry.second.seat == seat)
+			return ageMs(entry.second.heardAt);
+	return 0;
 }
 
 unsigned ofSeat(int seat)

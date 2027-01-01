@@ -70,7 +70,7 @@ class Ufo;
  * connectionTCP.cpp's own close_load_progress handler already uses
  * (its "inBattleResume" guarded while loop).
  *
- * On battle_accept the blob streams over the KEPT sendMissionFile carrier
+ * On battle_accept the blob streams as a saved file
  * (map_result_data 3KB chunks + WAIT_MAP_SENDER ack). On battle_ready it
  * compares the saveBlob bucket (the saveBlob field alone; a populated "h" is
  * logged, never compared, at the handshake): a match flips phase to

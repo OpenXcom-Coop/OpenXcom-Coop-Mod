@@ -157,8 +157,13 @@ function Invoke-LoggedTest {
   try {
     while ($true) {
       $live = @(0, 1 | Where-Object { $null -ne $tasks[$_] })
-      if (-not $live.Count) { break }
-      [void][System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($live | ForEach-Object { $tasks[$_] }), 100)
+      if (-not $live.Count) {
+        # a test closes its output a moment before its process ends, and the exit code is there only then
+        if ($p.HasExited) { break }
+        Start-Sleep -Milliseconds 20
+      } else {
+        [void][System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($live | ForEach-Object { $tasks[$_] }), 100)
+      }
       foreach ($i in $live) {
         if (-not $tasks[$i].IsCompleted) { continue }
         $line = $tasks[$i].Result
@@ -186,7 +191,20 @@ function Invoke-LoggedTest {
     try { $p.WaitForExit(15000) | Out-Null } catch {}
     return [pscustomobject]@{ Rc = 124; Seconds = [math]::Round($killAt.TotalSeconds, 1); TimedOut = $true }
   }
+  if ($null -eq $exitAt) { $exitAt = $sw.Elapsed }
   return [pscustomobject]@{ Rc = $p.ExitCode; Seconds = [math]::Round($exitAt.TotalSeconds, 1); TimedOut = $false }
+}
+
+# -LogDir only: the line of a test's log that says that one of its games crashed, or $null. A test can miss that: the
+# game it closes at its end crashes, and all its checks have passed. The same rule as crash_in_log() of
+# tools/coop_test/run_parallel.py: a file that crashes a game on purpose has the line CRASHES_A_GAME = True.
+function Find-GameCrash {
+  param([string]$TestPath, [string]$LogPath)
+  if (Select-String -LiteralPath $TestPath -Pattern '^CRASHES_A_GAME = True' -CaseSensitive -Quiet) { return $null }
+  $hit = Select-String -LiteralPath $LogPath -Pattern '^OpenXcom has crashed|^\[harness-crash\] \{' -CaseSensitive |
+    Where-Object { $_.Line -notmatch '"crashLog": null' } | Select-Object -First 1
+  if (-not $hit) { return $null }
+  return $hit.Line.Substring(0, [math]::Min(200, $hit.Line.Length))
 }
 
 # Feeds the next run's plan. PASSes only: a failing test bails out early and its
@@ -245,8 +263,9 @@ foreach ($t in $tests) {
   $secs       = $r.Seconds
   $timedOut   = $r.TimedOut
   $overBudget = ($rc -eq 0 -and -not $timedOut -and $secs -gt $budget)
+  $crash      = if ($LogDir -and $rc -eq 0 -and -not $timedOut) { Find-GameCrash $testPath (Join-Path $LogDir "$t.log") } else { $null }
 
-  # Classify. Precedence: hang > real failure > over-budget > pass. Quarantine
+  # Classify. Precedence: hang > real failure > over-budget > a game crashed > pass. Quarantine
   # downgrades any of the failure kinds to a non-gating KNOWN-FAIL.
   $reason = $null
   if ($timedOut) {
@@ -257,6 +276,9 @@ foreach ($t in $tests) {
     $isFail = $true
   } elseif ($overBudget) {
     $reason = "BUDGET EXCEEDED: $t took ${secs}s > $($budget)s budget - re-engineer the test or add a justified exception"
+    $isFail = $true
+  } elseif ($crash) {
+    $reason = "A GAME CRASHED: $t passed its checks, but its log says: $crash"
     $isFail = $true
   } else {
     $isFail = $false
@@ -271,6 +293,7 @@ foreach ($t in $tests) {
   if ($timedOut)                { $note += "HANG rc=124" }
   elseif ($rc -ne 0)            { $note += "rc=$rc" }
   elseif ($overBudget)          { $note += "over ${budget}s budget" }
+  elseif ($crash)               { $note += "a game crashed" }
   $suffix = if ($note) { " ($($note -join ', '))" } else { "" }
   Write-Host ("{0,-11} {1,8:N1}s  {2}{3}" -f $status, $secs, $t, $suffix)
   if ($reason -and $status -eq "FAIL") { Write-Host "::error::$reason" }

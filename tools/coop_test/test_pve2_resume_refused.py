@@ -59,7 +59,7 @@ import test_campaign_resume_roles as RR  # noqa: E402  (pure helpers + resume_ca
 
 # ----- pins -----
 KEY = "48283"
-SRC_MODE = 0            # the mode session.new_campaign's saves carry (measured); pve2_copy makes it 4
+SRC_MODE = 1            # the mode session.new_campaign's saves carry (measured); pve2_copy makes it 4
 TEXT = "There must be at least one player on the X-COM team for campaign games."   # the dialog's exact text
 DIALOG = "CampaignTeamRefusedState"                                                 # LobbyMenu.cpp's dialog
 ORDINARY_SAVE, GEOSCAPE_PVE2_SAVE, BATTLE_PVE2_SAVE = ("refused_ordinary.sav", "refused_geoscape_pve2.sav",

@@ -184,13 +184,13 @@ def _walk(gc, interest=None, keep=None, limit=25, stalled=None):
             return dismissed, None, True
         if wait_resync_clear(gc) > 0:
             continue   # the restream may have replaced the stack while we waited - re-read it
-        if harness.SILENT is not None and "ConfirmLandingState" in top:
+        k = keep if keep is not None else getattr(interest, "keep", None)
+        if harness.SILENT is not None and "ConfirmLandingState" in top and not any(s in top for s in k or ()):
             # with more than two players the question comes back until everybody has answered it
             if gc.cmd({"cmd": "decline_landing"}).get("ok"):
                 dismissed.append(top)
                 continue
         req = {"cmd": "dismiss_popup"}
-        k = keep if keep is not None else getattr(interest, "keep", None)
         if k:
             req["keep"] = list(k)
         r = gc.cmd(req)
