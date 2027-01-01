@@ -832,8 +832,6 @@ class GameClient:
         """Deliberately drop this test peer, validating and reaping the killed process."""
         if not self.proc or self.proc.poll() is not None:
             raise RuntimeError(f"{self.name}: cannot kill a game that is not running")
-        if SILENT is not None:
-            SILENT.before_end(self)
         _port_file_event("intentional_kill", user_dir=self.user_dir, game_pid=self.proc.pid)
         self.proc.kill()
         self.proc.wait(timeout=15)
