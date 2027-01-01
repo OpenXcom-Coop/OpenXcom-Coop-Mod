@@ -42,6 +42,7 @@ private:
 	TextButton *_btnCancel;
 	Window *_window;
 	Text *_txtTitle, *_txtFunds, *_txtName, *_txtArea;
+	Text *_txtPlayer; // coop: over the column with the owners' names
 	TextList *_lstBases;
 	std::vector<Base*> _bases;
 	bool coopHoldsGoneBase() const override { return coopBaseGone(_base) || coopBasesGone(_bases); } // coop

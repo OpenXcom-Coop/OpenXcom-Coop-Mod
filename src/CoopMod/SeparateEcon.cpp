@@ -463,7 +463,7 @@ int playerMaintenance(Game* game, const std::string& playerName)
 		if (!base) continue;
 		// An ownerless (legacy) base is the host's: billed once.
 		const bool billed = base->getOwnerPlayerName().empty()
-			? !save->getCoopPlayers().empty() && playerName == save->getCoopPlayers().front()
+			? !save->economyPlayers().empty() && playerName == save->economyPlayers().front()
 			: base->isOwnedByPlayer(playerName);
 		if (!playerName.empty() && billed)
 		{
@@ -488,6 +488,15 @@ int localPlayerMaintenance(Game* game)
 	return total;
 }
 
+namespace
+{
+
+/// What this client read last about the first bases, and in which session.
+std::vector<std::string> g_firstBasesMissing;
+std::uint32_t g_firstBasesSession = 0;
+
+}
+
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 {
 	if (state == "separate_ufopedia_status")
@@ -502,6 +511,14 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);
 		}
+		return true;
+	}
+	if (state == "first_bases")
+	{
+		g_firstBasesMissing.clear();
+		for (const Json::Value& name : obj["missing"])
+			g_firstBasesMissing.push_back(name.asString());
+		g_firstBasesSession = CoopPlayers::sessionNumber();
 		return true;
 	}
 	if (state == "separate_geoscape_event")
@@ -922,6 +939,62 @@ int baseOwnerSeat(Game* game, const Base* base)
 	const std::vector<std::string>& players = game->getSavedGame()->getCoopPlayers();
 	const auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
 	return seat == players.end() ? -1 : (int)(seat - players.begin());
+}
+
+std::vector<std::string> playersWithoutBase(const SavedGame* save)
+{
+	std::vector<std::string> names;
+	if (!save) return names;
+	for (const std::string& name : save->getCoopPlayers())
+	{
+		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
+		bool owns = false;
+		for (const Base* base : *save->getBases())
+			if (base && base->isOwnedByPlayer(name))
+			{
+				owns = true;
+				break;
+			}
+		if (!owns) names.push_back(name);
+	}
+	return names;
+}
+
+namespace
+{
+
+/// What the host sent last about the first bases, and to whom.
+std::string g_firstBasesSent;
+}
+
+void sendFirstBases(Game* game)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || save->getMonthsPassed() != -1 || save->getCoopPlayers().size() <= 2
+		|| !game->getCoopMod()->getServerOwner() || !game->getCoopMod()->isSeparateCampaign())
+	{
+		g_firstBasesSent.clear();
+		return;
+	}
+	Json::Value msg;
+	msg["state"] = "first_bases";
+	msg["missing"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : playersWithoutBase(save))
+		msg["missing"].append(name);
+	// said again to a player who comes back
+	std::string said = msg.toStyledString();
+	for (int seat : CoopPlayers::connected())
+		said += std::to_string(seat);
+	if (said == g_firstBasesSent) return;
+	g_firstBasesSent = said;
+	CoopNet::sendAll(msg);
+}
+
+bool hostFirstBases(std::vector<std::string>& names)
+{
+	if (g_firstBasesSession == 0 || g_firstBasesSession != CoopPlayers::sessionNumber()) return false;
+	names = g_firstBasesMissing;
+	return true;
 }
 
 bool ownsBase(Game* game, const Base* base)
@@ -1991,7 +2064,7 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);
-	for (const std::string& playerName : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& playerName : game->getSavedGame()->economyPlayers())
 		playerFunds[playerName] = Json::Value::Int64(
 			game->getSavedGame()->getSeparatePlayerFunds(playerName));
 	msg["playerFunds"] = playerFunds;
@@ -2581,9 +2654,9 @@ bool resolveFactionFinalOutcome(Game* game, const std::string& ownerPlayerName,
 	if (!victory) return true;
 	campaign.completePlayerFaction(ownerPlayerName);
 	const bool allCompleted = campaign.allPlayerFactionsCompleted(
-		game->getSavedGame()->getCoopPlayers());
+		game->getSavedGame()->economyPlayers());
 	if (!allCompleted)
-		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->getCoopPlayers());
+		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->economyPlayers());
 	return allCompleted;
 }
 
@@ -2598,7 +2671,7 @@ bool factionFinalOutcomeEndsCampaign(Game* game, const std::string& ownerPlayerN
 	// allPlayerFactionsCompleted() with the owner's faction counted as done.
 	const std::string ownerFaction = campaign.getPlayerFaction(ownerPlayerName);
 	bool anyFaction = false;
-	for (const std::string& name : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& name : game->getSavedGame()->economyPlayers())
 	{
 		const std::string faction = campaign.getPlayerFaction(name);
 		if (faction.empty()) continue;

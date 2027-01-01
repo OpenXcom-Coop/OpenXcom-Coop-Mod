@@ -35,6 +35,7 @@
 #include "BasescapeState.h"
 #include "../Battlescape/DebriefingState.h"
 #include "../CoopMod/connectionTCP.h"
+#include "../CoopMod/SeparateEcon.h"
 
 namespace OpenXcom
 {
@@ -54,6 +55,7 @@ TransferBaseState::TransferBaseState(Base *base, DebriefingState *debriefingStat
 	_txtFunds = new Text(250, 9, 30, 54);
 	_txtName = new Text(130, 17, 28, 64);
 	_txtArea = new Text(130, 17, 160, 64);
+	_txtPlayer = new Text(70, 17, 124, 64);
 	_lstBases = new TextList(248, 64, 28, 80);
 
 	// Set palette
@@ -65,6 +67,7 @@ TransferBaseState::TransferBaseState(Base *base, DebriefingState *debriefingStat
 	add(_txtFunds, "text", "transferBaseSelect");
 	add(_txtName, "text", "transferBaseSelect");
 	add(_txtArea, "text", "transferBaseSelect");
+	add(_txtPlayer, "text", "transferBaseSelect");
 	add(_lstBases, "list", "transferBaseSelect");
 
 	centerAllSurfaces();
@@ -88,7 +91,20 @@ TransferBaseState::TransferBaseState(Base *base, DebriefingState *debriefingStat
 	_txtArea->setText(tr("STR_AREA"));
 	_txtArea->setBig();
 
-	_lstBases->setColumns(2, 130, 116);
+	// coop: with three or four players who each own bases, the list says whose base it is
+	const bool withOwners = _game->getCoopMod()->isSeparateCampaign() && _game->getSavedGame()->economyPlayers().size() > 2;
+	_txtPlayer->setText(withOwners ? std::string(tr("STR_COOP_PLAYER")) : std::string());
+	_txtPlayer->setBig();
+	if (withOwners)
+	{
+		_txtArea->setX(_txtArea->getX() + 36);
+		_lstBases->setColumns(3, 96, 72, 78);
+		_lstBases->setWordWrap(true);
+	}
+	else
+	{
+		_lstBases->setColumns(2, 130, 116);
+	}
 	_lstBases->setSelectable(true);
 	_lstBases->setBackground(_window);
 	_lstBases->setMargin(2);
@@ -111,7 +127,15 @@ TransferBaseState::TransferBaseState(Base *base, DebriefingState *debriefingStat
 			}
 			std::ostringstream ss;
 			ss << Unicode::TOK_COLOR_FLIP << area;
-			_lstBases->addRow(2, xbase->getName().c_str(), ss.str().c_str());
+			if (withOwners)
+			{
+				const std::string owner = SeparateEcon::ownsBase(_game, xbase) ? std::string() : xbase->getOwnerPlayerName();
+				_lstBases->addRow(3, xbase->getName().c_str(), owner.c_str(), ss.str().c_str());
+			}
+			else
+			{
+				_lstBases->addRow(2, xbase->getName().c_str(), ss.str().c_str());
+			}
 			_bases.push_back(xbase);
 			row++;
 		}

@@ -183,12 +183,14 @@ allowed as long as its row says so.
 | STR_COOP_CHAT_SIDE_LINE | WIRED | - | `ChatMenu::senderText()`: the writer of a line that only one team reads, in the chat window and in the mini chat. |
 | STR_COOP_SYNCED_OPTION_CHANGED | WIRED | - | The synced game option change line, posted on every machine when the host applies a change: {0} = the requester's player name, {1} = the option's own Advanced-screen description (`tr(description)`), {2} = `STR_YES` / `STR_NO` or the number. Host at apply, client at `synced_option_set`; never at a join or a battle_offer re-assert. |
 | STR_COOP_SYNCED_OPTION | WIRED | - | The `[Synced] ` prefix on each synced option's row name in the Advanced options screen while a co-op session is active: {0} = the option's own description (`tr(description)`). Applied by `CoopSyncedOptions::rowName()` in connectionTCP.cpp (OptionsAdvancedState::addSettings); never sent on the wire. |
+| STR_COOP_PLAYER | WIRED | - | `TransferBaseState`: the heading over the owners' names, only in a Separate campaign with three or four players. |
 | STR_COOP_NAMES_LAST | WIRED | - | `CoopNames::list()` (CoopNames.cpp), the text for a list of players: puts the last name behind the others, "Anna and Ben", "Anna, Ben and Carl". |
 | STR_COOP_NAMES_NEXT | WIRED | - | `CoopNames::list()`: puts each name between the first and the last behind the ones before it. |
 | STR_COOP_PLAYER_NUMBER | WIRED | - | `CoopNames::ofSeats()`: stands for a player whose name this machine does not know yet; {0} = the seat, counted from 1. |
 | STR_COOP_WAITING_FOR | WIRED | - | CoopState's waiting windows: the wait for a battle to start ({0} = the list of players). |
-| STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the host's wait for first bases ({0} = the list of players). |
-| STR_COOP_WAITING_FOR_BASES_ANY | WIRED | - | The same wait without a known name, and the wait of a player who has placed a base. |
+| STR_COOP_WAITING_FOR_BASES | WIRED | - | CoopState's waiting windows: the wait for first bases, for the host and, with three or four players, for a player who has placed one ({0} = those without a base). |
+| STR_COOP_WAITING_FOR_BASES_ANY | WIRED | - | The same wait without a known name, and with two players the wait of a player who has placed a base. |
+| STR_COOP_WAITING_FOR_BEGIN | WIRED | - | The wait of a player who has placed a base, with three or four players when every player has one ({0} = the host). |
 | STR_COOP_WAITING_FOR_LOAD | WIRED | - | CoopState's waiting windows: the host's wait for players who load the campaign ({0} = the list of players). |
 | STR_COOP_WAITING_FOR_LOAD_ANY | WIRED | - | The same wait without a known name. |
 | STR_COOP_WAITING_FOR_RECONNECT | WIRED | - | CoopState's waiting windows: the wait for lost players ({0} = the list of players). |
