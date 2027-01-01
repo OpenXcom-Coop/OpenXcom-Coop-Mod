@@ -10461,7 +10461,7 @@ void worldExtrasApply(Game* game, Json::Value& payload, Base* /*base*/, int /*se
 void takeFactionScores(SavedGame* save, const Json::Value& factions)
 {
 	if (factions.empty()) return;
-	save->getSeparateCampaign().ensureFactionScores(save->getCoopPlayers(), save->getResearchScores().size());
+	save->getSeparateCampaign().ensureFactionScores(save->economyPlayers(), save->getResearchScores().size());
 	for (const std::string& name : factions.getMemberNames())
 		if (SeparateEcon::CampaignData::PlayerState* player = save->getSeparateCampaign().getPlayer(name))
 			if (!player->factionScores.empty()) player->factionScores.back() = factions[name].asInt();

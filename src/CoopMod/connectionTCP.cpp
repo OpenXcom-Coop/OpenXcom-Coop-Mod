@@ -38158,6 +38158,8 @@ void connectionTCP::updateCoopTask()
 	// itself (battle_roster_contrib) - a SEPARATE guest seated on a peer
 	// craft must reach the host BEFORE the craft-landing entry merges it.
 	sendGuestRosterContrib();
+	// Same discipline for the names of the players whose first base is still missing (first_bases).
+	SeparateEcon::sendFirstBases(_game);
 	// Same discipline for a Custom Battle client's chosen squad (custom_battle_squad): the host merges it onto its
 	// craft when it presses OK.
 	sendCustomBattleSquad();

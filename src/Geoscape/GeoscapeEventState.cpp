@@ -240,7 +240,7 @@ void GeoscapeEventState::eventLogic()
 	if (playerFactionScore)
 	{
 		save->getSeparateCampaign().ensureFactionScores(
-			save->getCoopPlayers(), save->getResearchScores().size());
+			save->economyPlayers(), save->getResearchScores().size());
 		save->getSeparateCampaign().addFactionScore(_ownerPlayerName, rule.getPoints());
 	}
 	else if (regionRule)
