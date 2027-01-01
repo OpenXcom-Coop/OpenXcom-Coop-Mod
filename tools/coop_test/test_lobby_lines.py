@@ -6,7 +6,7 @@ Two games, TCP, buttons and rows pressed with the mouse. One line per row, all r
                        it says so on both machines and who acts next. The team hint shows, and a click switches the team
   line_choose_soldiers the same lobby: a player without soldiers reads about EQUIP CRAFT, the host until the craft is chosen
                        there, the other until the own crew was open. Nobody reads it afterwards, or on the aliens
-  line_new_campaign    the same in the lobby of a new Separate campaign
+  line_new_campaign    the same in the lobby of a new Separate campaign, which has the host's name for the game on both
   cancel_new_campaign  DISCONNECT and CANCEL before the campaign has started: the main menu at once, no question
   cancel_running       Options, CO-OP, DISCONNECT, CANCEL in a running campaign: a question first. CANCEL there goes back
                        to the HOST window, SAVE & QUIT writes the campaign as it was and leaves for the main menu
@@ -81,6 +81,16 @@ class Pair:
             time.sleep(0.1)
         return ["%s reads %r, want %s" % (gc.name, text, list(parts))]
 
+    def want_title(self, gc, title):
+        """The lobby is called what the host typed, on both machines."""
+        end, texts = time.time() + 5, []
+        while time.time() < end:
+            texts = [t["text"] for t in gc.ok({"cmd": "top_texts"})["texts"] if t["visible"]]
+            if title in texts:
+                return []
+            time.sleep(0.1)
+        return ["%s has no title %r: %s" % (gc.name, title, texts[:3])]
+
     def widgets(self, gc):
         return gc.ok({"cmd": "list_widgets"})["widgets"]
 
@@ -113,9 +123,9 @@ class Pair:
             gc.ok({"cmd": "profile_ok"})
             self.wait_top(gc, "LobbyMenu")
 
-    def host_window(self, port):
+    def host_window(self, port, name="Lines"):
         self.wait_top(self.host, "HostMenu")
-        r = self.host.ok({"cmd": "host_menu_host", "visibility": 0, "server": "Lines", "port": port, "player": "HostPlayer"})
+        r = self.host.ok({"cmd": "host_menu_host", "visibility": 0, "server": name, "port": port, "player": "HostPlayer"})
         self.wait_top(self.host, "LobbyMenu")
         return str(r["port"])
 
@@ -193,9 +203,11 @@ class Pair:
         self.host.ok({"cmd": "open_new_game", "mode": "coop"})
         self.wait_top(self.host, "NewGameState")
         self.host.ok({"cmd": "newgame_ok"})
-        port = self.host_window("0")
+        port = self.host_window("0", "Other lines")
         found = self.want_line(self.host, "Waiting for players on port " + port)
         self.join(port)
+        for gc in (self.host, self.client):
+            found += self.want_title(gc, "Other lines  [SEPARATE]")
         return found + self.both_there("START CAMPAIGN", "HostPlayer")
 
     def cancel_new_campaign(self):
