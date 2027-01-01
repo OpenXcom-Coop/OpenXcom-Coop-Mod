@@ -12,7 +12,7 @@ Two games, TCP unless a row says otherwise, buttons pressed with the mouse. One 
                  With both READY the battle starts on both machines
   guest_returns  the only guest leaves the lobby and comes back, over TCP and over UDP: the host stays READY, the guest has to
                  press again, and both machines have the same mode of game as before. New campaigns of both kinds and the
-                 lobby of a custom battle
+                 lobby of a custom battle. The same when the host's own send fails, which can be how the host hears of it
 
 usage: test_lobby_ready.py [row ...]. ONE run; exit 0 only all PASS, else 2."""
 
@@ -251,17 +251,18 @@ class Pair:
 
     def guest_returns(self):
         wrong = []
-        for kind, udp in (("shared", False), ("coop", False), ("battle", False), ("shared", True), ("coop", True)):
-            where = "%s over %s" % ({"coop": "separate"}.get(kind, kind), "UDP" if udp else "TCP")
+        for kind, udp, lost in (("shared", False, False), ("coop", False, False), ("battle", False, False), ("shared", True, False),
+                                ("coop", True, False), ("shared", False, True), ("battle", False, True)):
+            where = "%s over %s%s" % ({"coop": "separate"}.get(kind, kind), "UDP" if udp else "TCP", ", a failed send" if lost else "")
             try:
-                self.guest_returns_to(kind, udp, where)
+                self.guest_returns_to(kind, udp, where, lost)
             except (Bad, TimeoutError) as e:
                 wrong.append("%s: %s" % (where, e))
             self.to_menu()
         if wrong:
             raise Bad(" | ".join(wrong))
 
-    def guest_returns_to(self, kind, udp, where):
+    def guest_returns_to(self, kind, udp, where, lost):
         host, client = self.host, self.client
         if kind == "battle":
             skirmish_host(host, "47955")
@@ -283,6 +284,9 @@ class Pair:
         mode = host.ok({"cmd": "coop_sides"})["sessionGamemode"]
         self.press(host, "READY")
         self.marks(True, False, "after the host's READY")
+        if lost:
+            host.ok({"cmd": "force_send_failure"})
+            client.wait_for("the lost connection", lambda: client.cmd({"cmd": "coop_dialog_info"}).get("code") == 21 or None)
         client.ok({"cmd": "disconnect_to_menu"})
         host.wait_for("the lobby without the guest", lambda: len(self.lobby(host).get("rows") or "xx") == 1 or None, timeout=20)
         end = time.time() + 1.5
@@ -291,8 +295,11 @@ class Pair:
             if [row[:2] for row in rows] != [[NAMES[0], "READY"]]:
                 raise Bad("the host is not READY any more after the guest has left: %s" % rows)
             time.sleep(0.05)
-        if session.top_state(host) == "CoopState":      # the host of a custom battle gets a window about it
-            host.ok({"cmd": "coop_dialog_back"})
+        window = host.cmd({"cmd": "coop_dialog_info"})
+        if session.top_state(host) != "CoopState" or window.get("title") != NAMES[1] + " has left the server":
+            raise Bad("the host gets no window about the guest who has left: %s %r" % (session.states_stripped(host), window.get("title")))
+        self.press(host, "OK")
+        self.wait_top(host, "LobbyMenu")
         client.wait_for("main menu", lambda: session.top_state(client) == "MainMenuState" or None)
         if kind == "battle":
             skirmish_client_at_browser(client)
@@ -303,7 +310,7 @@ class Pair:
         self.offered("BATTLE SETTINGS" if kind == "battle" else "START CAMPAIGN")
         now = [gc.ok({"cmd": "coop_sides"})["sessionGamemode"] for gc in (host, client)]
         if now != [mode, mode]:
-            print("NOTE %s: the mode of the game is %s, it was %s" % (where, now, mode), flush=True)
+            raise Bad("the mode of the game is %s, it was %s" % (now, mode))
 
     def both_ready(self):
         self.press(self.host, "READY") if not self.lobby(self.client)["ready"][0] else None

@@ -143,7 +143,8 @@ class Battle(plays.Run):
                 return
             player.note("the game is killed" if killed else "leaves")
             (self.p.drop if killed else self.p.leave)(gone)
-            time.sleep(choice.random() * 20)        # noticed by the others or not yet
+            self.p.host.wait_for("the host knows it", lambda: self.state(gone) == "gone" or None, timeout=30)
+            time.sleep(choice.random() * 5)
             player.note("comes back")
             player.gc = self.p.rejoin(gone, wait=False)
             self.p.wait_all("everybody is back in the battle", self.back, timeout=120)
@@ -153,9 +154,17 @@ class Battle(plays.Run):
         finally:
             self.args.presses = every
 
+    def state(self, seat):
+        """What the host says about that player: "playing", "gone" ..."""
+        seats = self.p.host.cmd({"cmd": "session_seats"}).get("seats") or []
+        return next((s.get("state") for s in seats if s.get("seat") == seat), None)
+
     def back(self, gc):
-        """The battle is there and no window waits for a player. Screens of the game itself may be open."""
+        """The battle is there and no window waits for a player. Screens of the game itself may be open. Who comes back
+        before the host's waiting window is open leaves a "has joined" window there, which wants an OK."""
         tops = session.states_stripped(gc)
+        if tops[-1:] == ["Profile"]:
+            gc.cmd({"cmd": "profile_ok", "top": True})
         return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
 
     def runs(self):

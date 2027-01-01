@@ -20065,7 +20065,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["rxBufferBytes"] = (Json::UInt64)CoopStreams::receivedBytes(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
-			resp["readyCoopBattle"] = coop->ready_coop_battle;
 			resp["isLoadProgress"] = coop->_isLoadProgress;
 			resp["shared"] = coop->isSharedCampaign();
 			resp["gamemode"] = connectionTCP::getCoopGamemode();
@@ -20346,7 +20345,8 @@ std::string TestServer::execute(const std::string& line)
 		}
 		else if (cmd == "newbattle_coop")
 		{
-			NewBattleState* nb = findState<NewBattleState>(_game);
+			// "top": only as a player can press it, with no other window over the screen
+			NewBattleState* nb = req.get("top", false).asBool() ? topState<NewBattleState>(_game) : findState<NewBattleState>(_game);
 			if (!nb)
 			{
 				resp["error"] = "no NewBattleState in state stack";

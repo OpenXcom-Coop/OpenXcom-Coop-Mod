@@ -302,12 +302,7 @@ LobbyMenu::LobbyMenu() : _sortable(true)
 	// save yet) uses the type carried in the join handshake.
 	if (connectionTCP::session.lobbyMode != 0)
 	{
-		int ct = connectionTCP::_lobbyCampaignType;
-		if (_game->getCoopMod()->getServerOwner() == true && _game->getSavedGame())
-		{
-			ct = static_cast<int>(_game->getSavedGame()->getCampaignType());
-		}
-		lobby_title += (ct == static_cast<int>(CoopCampaignType::Shared)) ? "  [SHARED]" : "  [SEPARATE]";
+		lobby_title += sharedCampaign() ? "  [SHARED]" : "  [SEPARATE]";
 	}
 
 	_txtTitle->setText(lobby_title);
@@ -1371,10 +1366,19 @@ std::string LobbyMenu::waitingText() const
 		.arg(campaignSeatName(0));
 }
 
+bool LobbyMenu::sharedCampaign() const
+{
+	int type = connectionTCP::_lobbyCampaignType;
+	if (_game->getCoopMod()->getServerOwner() == true && _game->getSavedGame())
+		type = static_cast<int>(_game->getSavedGame()->getCampaignType());
+	return type == static_cast<int>(CoopCampaignType::Shared);
+}
+
 bool LobbyMenu::teamsCanSwitch() const
 {
 	return _game->getCoopMod()->getServerOwner() == true && connectionTCP::session.sessionLocked == false
-		&& connectionTCP::session.lobbyMode != 2 && !connectionTCP::session.customBattleResumePending;
+		&& connectionTCP::session.lobbyMode != 2 && !connectionTCP::session.customBattleResumePending
+		&& !(connectionTCP::session.lobbyMode == 1 && sharedCampaign());
 }
 
 /**
@@ -1452,19 +1456,11 @@ bool LobbyMenu::setPlayerTeam(int row, const std::string& team)
 		// coop: a Shared campaign is one X-COM world for all players, so a NEW Shared campaign lobby refuses every pick that
 		// would put a player on the Alien team: the row keeps its team, the game mode stays, nothing is sent, and a small
 		// dialog points to a Separate campaign. The campaign type is read as the lobby title reads it.
-		if (connectionTCP::session.lobbyMode == 1 && anyAlien)
+		if (connectionTCP::session.lobbyMode == 1 && anyAlien && sharedCampaign())
 		{
-			int campaignType = connectionTCP::_lobbyCampaignType;
-			if (_game->getCoopMod()->getServerOwner() == true && _game->getSavedGame())
-			{
-				campaignType = static_cast<int>(_game->getSavedGame()->getCampaignType());
-			}
-			if (campaignType == static_cast<int>(CoopCampaignType::Shared))
-			{
-				Log(LOG_INFO) << "[coop] Shared campaign lobby: an Alien team pick is refused";
-				_game->pushState(new CampaignTeamRefusedState("STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM"));
-				return true;
-			}
+			Log(LOG_INFO) << "[coop] Shared campaign lobby: an Alien team pick is refused";
+			_game->pushState(new CampaignTeamRefusedState("STR_COOP_SHARED_CAMPAIGN_NO_ALIEN_TEAM"));
+			return true;
 		}
 
 		// coop: no PvE2 (game mode 4) campaigns - a NEW campaign lobby refuses the pick that would put

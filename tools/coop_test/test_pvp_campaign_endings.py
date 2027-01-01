@@ -33,6 +33,9 @@ Boot debt (the host's funds set to -100,000,000 first; a miss blocks every row o
           alien's OK while the X-COM report is open), xcom_failure_screen (OK on the X-COM machine shows "You have
           failed"), ending_both (its second OK: both machines ending 2, statistics, no faction name), one_cutscene (per
           machine exactly 1 CutsceneState and 1 StatisticsState, the same lose screen class on both).
+Boot no_base_alien_busy (host_xcom; the last base falls while the alien player reads its graphs, which stop the clock):
+  busy    xcom_ending (the X-COM host's CutsceneState is pushed within 5 s of its OK), alien_waits (the alien machine still
+          has its graphs and the base-loss window and pushed no end screen), ending_both (after the alien player closed both).
 Boots no_base and no_base_alien_first (the host spawns a Battleship assault on XcomBase, then speed index 2; popups are
 dismissed only on the X-COM machine, never an end screen, and in host_aliens never the attack alert or the base-loss
 notice):
@@ -83,8 +86,8 @@ SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a
 LAYOUTS = ("host_xcom", "host_aliens")
 KEYS = {("host_xcom", "debt"): "53381", ("host_aliens", "debt"): "53383",
         ("host_xcom", "no_base"): "53385", ("host_aliens", "no_base"): "53387",
-        ("host_aliens", "no_base_alien_first"): "53405"}
-BOOTS = {"host_xcom": ("debt", "no_base"), "host_aliens": ("debt", "no_base", "no_base_alien_first")}
+        ("host_aliens", "no_base_alien_first"): "53405", ("host_xcom", "no_base_alien_busy"): "53407"}
+BOOTS = {"host_xcom": ("debt", "no_base", "no_base_alien_busy"), "host_aliens": ("debt", "no_base", "no_base_alien_first")}
 BASE = "XcomBase"
 SEED = 241
 EVENT_PUSH_MIN = 60 * 24 * 90
@@ -611,6 +614,40 @@ def row_nuke(b, row):
                   "alien host")
 
 
+def row_busy(b, row):
+    """The loss of the last base does not wait for a clock that another player's screen has stopped."""
+    h, a = b.host, b.alien
+    marks = {gc.name: mark(gc) for gc in b.both()}
+    q(h, "spawn_base_assault", **ASSAULT)
+    b.speed(2)
+    up, s = wait(lambda: top(h) == "BaseDestroyedState", NUKE_S)
+    q(a, "open_graphs")
+    time.sleep(HOLD_S)          # the host has heard of the open screen
+    row.ev["before"] = {"windowS": s, "stacks": {b.role(gc): stack(gc) for gc in b.both()}}
+    if not up or stack(a)[-1:] != ["GraphsState"]:
+        row.block(row.cells, f"no base-destroyed window on the host with the alien player's graphs open: {row.ev['before']}")
+        return
+    d0 = date(h)
+    ok = safe(lambda: session.click_widget_ready(h, "OK", timeout=OK_S))
+    started, s = wait(lambda: "CutsceneState" in end_screens(b, h, marks), OK_S)
+    row.ev["xcomOk"] = {"ok": ok, "endingS": s, "dates": [d0, date(h)], "hostEnding": ending(h), "stack": stack(h)}
+    row.check("xcom_ending", [] if started else [f"no CutsceneState on the X-COM host {OK_S} s after its OK; stack {stack(h)}, "
+                                                 f"ending {ending(h)}, date {d0} -> {date(h)}"],
+              f"the X-COM host's ending started {s} s after its OK")
+    wait(lambda: base_notice(a), NOTICE_S)
+    time.sleep(HOLD_S)
+    now, early = stack(a), end_screens(b, a, marks)
+    bad = [] if "GraphsState" in now and base_notice(a) else [f"the alien machine shows {now}"]
+    bad += [f"the alien machine pushed {early} before its window closed"] if early else []
+    row.check("alien_waits", bad, f"the alien machine keeps {now}")
+    safe(lambda: session.click_widget_ready(a, "OK", timeout=OK_S))
+    if top(a) == "GraphsState":
+        q(a, "dismiss_popup")
+    b.speed(2)
+    bad, s = wait_ending(b, row)
+    row.check("ending_both", bad, f"both machines ending 2, statistics, no faction name ({s} s)")
+
+
 def row_common(b, row):
     new = sorted(crash_files() - b.crash0)
     alive = {b.role(gc): bool(gc.proc and gc.proc.poll() is None) for gc in b.both()}
@@ -626,6 +663,8 @@ def boot_rows(layout, name):
                                         "warned_world"]),
                 ("month2", row_month2, ["xcom_failure_text", "alien_no_failure_text", "alien_ok_quiet",
                                         "world_waits", "xcom_failure_screen", "ending_both", "one_cutscene"])]
+    if name == "no_base_alien_busy":
+        return [("busy", row_busy, ["xcom_ending", "alien_waits", "ending_both"])]
     cells = ["base_gone", "ending_both", "one_cutscene", "same_screens", "alien_notice", "close_order", "xcom_notice"]
     return [("nuke", row_nuke, cells + (["xcom_text", "xcom_alert"] if layout == "host_aliens" else []))]
 

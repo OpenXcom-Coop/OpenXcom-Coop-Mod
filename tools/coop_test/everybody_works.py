@@ -575,19 +575,29 @@ class Run:
         self.p.assert_no_desync(tag)
 
     def clock_runs(self, timeout=20):
-        """Ten minutes on every globe. A window that opens meanwhile is closed."""
+        """Ten minutes on every globe. A window that opens meanwhile is closed, a dogfight is minimized: it stops the clock."""
         then = [minutes_of(self.time(pl.gc)) + 10 for pl in self.players]
 
         def on(gc):
             pl = self.players[self.p.seat_of(gc)]
             top = pl.top()
             if top == GLOBE:
+                for f in fights(gc):
+                    if not f.get("minimized"):
+                        gc.cmd({"cmd": "dogfight_action", "action": "minimize", "craft_id": f["craftId"], "ufo_id": f["ufoId"]})
                 gc.cmd({"cmd": "geo_set_speed", "idx": 1})
             elif top not in BATTLE and top != "ConfirmLandingState":
                 pl.answer(top)
             return minutes_of(self.time(gc)) >= then[pl.seat] or any(
                 x.top() == "ConfirmLandingState" for x in self.players)
-        self.p.wait_all("the clock goes on", on, timeout=timeout)
+
+        def fights(gc):
+            return gc.cmd({"cmd": "dogfight_state"}).get("dogfights") or []
+        try:
+            self.p.wait_all("the clock goes on", on, timeout=timeout)
+        except TimeoutError as e:
+            raise AssertionError("%s dogfights by seat: %s" % (e, [
+                [(f["craftId"], f["ufoId"], f["minimized"], f["ended"]) for f in fights(pl.gc)] for pl in self.players]))
         self.p.slow_clock()
 
     def months(self):

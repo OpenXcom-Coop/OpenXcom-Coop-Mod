@@ -18,6 +18,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 
+CRASHES_A_GAME = True       # on purpose, so the runner does not count it
 PORT = 48971
 # The Windows fixture exits 3; 0xC0000005 is the fault recorded in its crash log,
 # not the process exit code.

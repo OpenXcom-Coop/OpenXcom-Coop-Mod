@@ -18,6 +18,7 @@ After each of these all worlds, or all copies of the battle, are equal, nobody h
 every window is closed and the clock runs for everybody.
 
 Kinds of campaign: shared, separate, pvp (the seed chooses who plays the aliens, or --sides XAXA).
+The players are connected by --line tcp, udp, direct or relay, --bad and --cuts N make it a bad line (evening_line.py).
 The log evening.txt next to the host's log says what every player did, and when.
 
 Run:  python tools/coop_test/everybody_evening.py --mode shared [--minutes 25] [--months 3] [--seed N]
@@ -35,6 +36,7 @@ import traceback
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evening_line  # noqa: E402
 import everybody_fights as fights  # noqa: E402
 import everybody_plays as plays  # noqa: E402
 import everybody_works as works  # noqa: E402
@@ -341,6 +343,7 @@ class Evening(works.Run):
 
     def check(self, tag):
         self.p.assert_no_desync(tag)
+        evening_line.chat(self.p)
         new = crash_files() - self.crashes
         assert not new, "crash files: %s" % sorted(new)
 
@@ -487,7 +490,7 @@ def crash_files():
 
 def play(args, write):
     sides = args.sides or "XXXX"
-    with Table("evening", players=GAMES, transport="tcp", options={
+    with evening_line.table(Table, "evening", args.line, args.bad, args.cuts, players=GAMES, options={
             "battleAutoEnd": False, "CoopTurnMode": random.Random(args.seed).choice(("parallel", "traditional"))}) as p:
         write.out = open(os.path.join(p.dir(0), "evening.txt"), "w", encoding="utf-8")
         p.host.cmd({"cmd": "set_seed", "seed": args.seed})
@@ -549,13 +552,17 @@ def main():
     parser.add_argument("--turns", type=int, default=6, help="of a battle at most, then the aliens fall")
     parser.add_argument("--presses", type=int, default=12, help="of each player in half a turn of a battle")
     parser.add_argument("--no-final", dest="final", action="store_false", help="without the final mission")
+    parser.add_argument("--line", choices=evening_line.LINES, default="tcp", help="direct and relay: a public room")
+    parser.add_argument("--bad", action="store_true", help="a line with delay that loses packets")
+    parser.add_argument("--cuts", type=float, default=0, help="seconds, one guest again and again")
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
     args.seed = args.seed or random.SystemRandom().randrange(1, 1000000)
     if args.mode == "pvp" and not args.sides:
         args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA"))
-    print("SEED %d: python tools/coop_test/everybody_evening.py --mode %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.mode, " --sides " + args.sides if args.sides else "", args.minutes, args.months, args.seed), flush=True)
+    print("SEED %d: python tools/coop_test/everybody_evening.py --mode %s%s --line %s%s --minutes %g --months %d --seed %d" % (
+        args.seed, args.mode, " --sides " + args.sides if args.sides else "", args.line,
+        (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months, args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 

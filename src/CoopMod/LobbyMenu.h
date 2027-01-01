@@ -152,7 +152,9 @@ protected:
 	/// "Waiting for players on port N". Used everywhere the line is (re)written, so a
 	/// mouse-over/out no longer overwrites the named form with the generic one.
 	std::string waitingText() const;
-	/// Does a click on a player's row switch its team here? Not in a resumed or running game.
+	/// Is this the lobby of a Shared campaign? The host knows it from its world, a client from the host.
+	bool sharedCampaign() const;
+	/// Does a click on a player's row switch its team here? Not in a resumed or running game, and not in a Shared campaign.
 	bool teamsCanSwitch() const;
 	/// Serves every resuming player its world and waits for acks.
 	void resumeCampaign();
