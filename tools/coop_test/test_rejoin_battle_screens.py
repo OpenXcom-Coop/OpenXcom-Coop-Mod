@@ -58,16 +58,17 @@ class Battle:
         self.client = GameClient("client%d" % self.n, self.n + 1, make_user_dir("rejoin_battle_screens_client%d" % self.n))
         self.client.spawn()
         self.client.connect()
+        session.keep_waiting(self.host)
         RJ.rejoin_skirmish(self.client, KEY)
 
         def ready():
             for gc in (self.host, self.client):
                 if D.top(gc) == "Profile":
                     gc.cmd({"cmd": "profile_ok"})
-            return D.dlg(self.host).get("backVisible") is True
+            return session.everybody_is_back(self.host)
         back = wait(ready, 60.0)
         held = D.stk(self.client)
-        resume = D.real_click(self.host, "RESUME")
+        resume = D.goes_on(self.host)
         same = wait(lambda: D.stk(self.host) == before, 10.0)
         cell(row + "-host_is_where_it_was", back and resume.get("ok") is True and same,
              {"before": before, "after": D.stk(self.host), "resume": resume.get("ok"), "client held on": held})

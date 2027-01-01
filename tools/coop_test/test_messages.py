@@ -760,6 +760,7 @@ def rejoin_drive(host, client, m, rec, ev):
     ev["arm"] = hold(c2, on=True)
     rej.check("rejoin_entry_notice hold_battle_ready {on: true} on client2", [] if (
         ev["arm"]["ok"] and ev["arm"]["armed"] is True and not ev["arm"]["held"]) else [f"arm {ev['arm']}"], m)
+    session.keep_waiting(host)
     rej.step("rejoin_entry_notice 4 rejoin_skirmish", lambda: rejoin_skirmish(c2, PORT_REJOIN), m)
 
     def back_in_battle():
@@ -773,13 +774,13 @@ def rejoin_drive(host, client, m, rec, ev):
         def offered():
             if session.has_state(host, "Profile"):        # the join's popup sits over the dialog
                 return host.cmd({"cmd": "profile_ok"}) and None
-            return dialog(host).get("backVisible") or None
+            return session.everybody_is_back(host) or None
         host.wait_for("host dialog offers RESUME", offered, timeout=120, interval=0.5)
         d = dialog(host)
-        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and d.get("backText") == "RESUME", f"host dialog {d}"
+        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and not d.get("backVisible"), f"host dialog {d}"
 
     def press_resume():
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         for gc in (host, c2):
             gc.wait_for(f"{gc.name} top BattlescapeState", lambda gc=gc: (top(gc) == "BattlescapeState") or None,
                         timeout=120, interval=0.5)

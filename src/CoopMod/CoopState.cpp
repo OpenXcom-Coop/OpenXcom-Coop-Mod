@@ -100,7 +100,7 @@ const int kWaitPad     = 8;    // inner margin: border to content, all four side
 const int kWaitGap     = 6;    // between the title and a row, and between rows
 const int kWaitBtnH    = 17;   // _btnBack's stock height; the pair matches it
 const int kWaitBtnW    = 99;   // two of these + kWaitGap fit the padded width
-const int kWaitActionW = 100;  // RESUME / BEGIN, centered on its own row
+const int kWaitActionW = 100;  // BEGIN, centered on its own row
 const int kWaitTitleH  = 22;   // two small wrapped lines
 const int kWaitCenterY = 100;  // the dialogs stay centered on this line
 const int kHoldTitleH  = 26;   // the second player's hold (65/68): two small wrapped lines, more when the text needs them
@@ -115,7 +115,7 @@ const int kHoldGiveUpTicks = 40;
 const Uint32 kPeerLiveGraceMs = 1000;
 
 // padding, title, one button row, padding. ONE row is all these dialogs ever
-// need: the escape hatch and the RESUME/BEGIN action are mutually exclusive
+// need: the escape hatch and the BEGIN action are mutually exclusive
 // (see setWaitAction), so the window never has to grow or leave a hole.
 const int kWaitH = kWaitPad + kWaitTitleH + kWaitGap + kWaitBtnH + kWaitPad;
 // the same with a second row, for CANCEL
@@ -536,10 +536,10 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 	// and a mid-session drop waiting for a reconnect are the SAME
 	// dialog - see COOP_DLG_WAIT_PLAYERS. Wording comes from waitingTitle(), so
 	// it follows the peer instead of the push site; the shared host-wait block
-	// below does the rest.
+	// below does the rest. It closes by itself once everybody is here (think()).
 	if (state == COOP_DLG_WAIT_PLAYERS)
 	{
-		_btnBack->setText("RESUME");
+		wentOnByItself = false;
 	}
 
 	// non-host player finished early (base placed / world loaded) and holds
@@ -629,7 +629,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_txtTitle->setVerticalAlign(ALIGN_MIDDLE);
 
 		// wording, visibility and layout all come from the one state machine
-		setWaitAction(waitSatisfied());
+		setWaitAction(state != COOP_DLG_WAIT_PLAYERS && waitSatisfied());
 	}
 
 	// Main campaign base defense
@@ -1114,7 +1114,7 @@ int CoopState::getWindowHeight() const
  * to its own window at any display scale - an absolute setY would not.
  * Every widget already has its final SIZE from the constructor; this only moves
  * them, so nothing re-wraps or re-renders.
- * @param withAction The row holds RESUME/BEGIN rather than the escape hatch.
+ * @param withAction The row holds BEGIN rather than the escape hatch.
  */
 void CoopState::layoutWaitRows(bool withAction)
 {
@@ -1151,14 +1151,15 @@ void CoopState::layoutWaitRows(bool withAction)
 /**
  * Issues #79/#81: switch a host-wait dialog between its two states.
  *
- * WAITING  the peer is missing, so there is nothing to RESUME/BEGIN and the
+ * WAITING  the peer is missing, so there is nothing to BEGIN and the
  *          only useful actions are leaving - SAVE & QUIT / ABANDON GAME.
  * READY    the peer is back, so the wait is over and quitting the campaign is
- *          not what this dialog is for; RESUME/BEGIN is the only action.
+ *          not what this dialog is for; BEGIN is the only action. The wait for
+ *          players who load or come back has none: it closes by itself.
  *
  * They are mutually exclusive, which is why one button row is enough. Driven
  * from think() in BOTH directions: a peer that drops again gets the escape
- * hatch back rather than being left with a RESUME that resumes nobody.
+ * hatch back rather than being left with a BEGIN for nobody.
  */
 /**
  * Issues #79/#81: what a host-wait dialog is waiting on, worded from the peer's
@@ -1249,6 +1250,8 @@ void CoopState::fitTitle()
 }
 
 std::vector<std::string> CoopState::harnessWaitedPlayers;
+bool CoopState::wentOnByItself = false;
+bool CoopState::harnessKeepsWaiting = false;
 
 /**
  * The names of the players this window waits for.
@@ -1335,7 +1338,7 @@ bool CoopState::waitSatisfied() const
 		}
 		return false;
 	}
-	// coop: never RESUME over a refused or mismatched rejoin / repair - admission stays closed.
+	// coop: the game never goes on over a refused or mismatched rejoin / repair - admission stays closed.
 	if (!connectionTCP::session.resumeAck || coopResumedOfferFailed())
 		return false;
 	// one player is here again, another one may not be
@@ -1610,7 +1613,7 @@ void CoopState::think()
 
 			// One poll for the whole family. Tracks BOTH directions: a peer that
 			// drops after having been ready must get the escape hatch back, not
-			// a RESUME that would resume nobody.
+			// a BEGIN for somebody who is not there.
 			const bool ready = waitSatisfied();
 			const std::vector<int> loading = CoopPlayers::loading();
 			if (global_state == COOP_DLG_WAIT_PLAYERS && !loading.empty() && CoopPlayers::missing().empty()
@@ -1621,6 +1624,16 @@ void CoopState::think()
 				CoopPlayersKeeper::setState(loading, CoopPlayerState::Playing);
 				connectionTCP::session.sessionLive();
 				_game->popState();
+			}
+			else if (ready && global_state == COOP_DLG_WAIT_PLAYERS)
+			{
+				// everybody is here and has loaded: the game goes on without a click
+				if (!harnessKeepsWaiting)
+				{
+					wentOnByItself = true;
+					letTheGameGoOn();
+					_game->popState();
+				}
 			}
 			else if (ready != _btnBack->getVisible())
 			{
@@ -1730,29 +1743,10 @@ void CoopState::previous(Action *)
 		&& Options::EnableResearchSync
 		&& _game->getSavedGame()->getSeparateCampaign().haveDifferentFactions();
 
-	// The host clicked RESUME on a waiting dialog: release every non-host
-	// player from their "waiting for players" hold.
+	// The host clicked BEGIN on a waiting dialog.
 	if (isHostWaitDialog(global_state))
 	{
-		connectionTCP::session.sessionLive();
-
-		if (global_state == COOP_DLG_WAIT_BASES
-			&& (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
-		{
-			// Do not stream here. Popping this dialog lets GeoscapeState::init
-			// finish the new world first (month zero, maintenance and starting
-			// craft assignments). It then streams that settled authoritative world
-			// and opens COOP_DLG_WAIT_PLAYERS until the client has adopted it.
-		}
-		else
-		{
-			// A finale vote the client missed must reach it before the release.
-			_game->getCoopMod()->sendPendingFactionFinale();
-			Json::Value root;
-			root["state"] = "campaign_begun";
-			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-			SeparateEcon::resendBaseDefense(_game); // coop: an open base defence reaches the rejoined player again
-		}
+		letTheGameGoOn();
 	}
 
 	// issue #91: OK on a resume hold that the host never released. Nothing on this
@@ -1826,6 +1820,30 @@ void CoopState::previous(Action *)
 	}
 
 
+}
+
+/**
+ * The host's wait is over: every other player is released from the "waiting for players" hold.
+ */
+void CoopState::letTheGameGoOn()
+{
+	connectionTCP::session.sessionLive();
+
+	if (global_state == COOP_DLG_WAIT_BASES
+		&& (_game->getCoopMod()->isSharedCampaign() || _game->getCoopMod()->isSeparateCampaign()))
+	{
+		// Do not stream here. Popping this dialog lets GeoscapeState::init
+		// finish the new world first (month zero, maintenance and starting
+		// craft assignments). It then streams that settled authoritative world
+		// and opens COOP_DLG_WAIT_PLAYERS until the client has adopted it.
+		return;
+	}
+	// A finale vote the client missed must reach it before the release.
+	_game->getCoopMod()->sendPendingFactionFinale();
+	Json::Value root;
+	root["state"] = "campaign_begun";
+	_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
+	SeparateEcon::resendBaseDefense(_game); // coop: an open base defence reaches the rejoined player again
 }
 
 /**

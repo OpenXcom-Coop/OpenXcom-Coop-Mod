@@ -154,6 +154,7 @@ def rejoin(host, gc, port, name, join_s=10.0, ack_s=30.0, at_join=None):
     if at_join is not None:
         c["atJoin"] = at_join(host)
     tj = time.time()
+    session.keep_waiting(host)
     c["join_tcp"] = q(gc, {"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": name})
     c["profile_ok"], trail, c["buildNewBase"], c["t68"], c["ack"] = [], [], None, None, None
     def poll():
@@ -188,9 +189,16 @@ def rejoin(host, gc, port, name, join_s=10.0, ack_s=30.0, at_join=None):
     c["log"] = lines_since(host, c["n0"])[-25:]
     return c
 
+def goes_on(host):
+    """The host's wait of rejoin() ends. Nobody presses anything."""
+    try:
+        return session.press_back_when_shown(host, "everybody is back", codes=(62,), timeout=15.0)
+    except TimeoutError as e:
+        return {"ok": False, "error": str(e)[:400]}
+
 def resume_and_clear(host):
-    """real_click RESUME; the host's top after up to 5 s"""
-    c = {"resume": real_click(host, "RESUME", 15.0)}
+    """the host's wait ends by itself (rejoin() held it until here); the host's top after up to 5 s"""
+    c = {"resume": goes_on(host)}
     t0 = time.time()
     while time.time() - t0 < 2.0 and dlg(host).get("code") == 62:
         time.sleep(0.05)
