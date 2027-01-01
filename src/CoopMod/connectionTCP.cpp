@@ -843,6 +843,7 @@ void CoopSession::resetSession()
 	role = CoopRole::None;
 	g_leftByChoice.clear();
 	CoopPlayersKeeper::end();
+	CoopState::wentOnByItself = false; // TEST-ONLY: the next session tells of its own wait
 	lobbyMode = 0;
 	clientInLobby = false;
 	sessionLocked = false;
@@ -38450,9 +38451,10 @@ static bool coopMayBeBack(const CoopReceived& greeting)
 	std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
 	Json::Value obj;
 	std::string errs;
-	if (!reader->parse(greeting.text.data(), greeting.text.data() + greeting.text.size(), &obj, &errs) || obj.get("state", "").asString() != "INIT_SERVER")
-		return false;
-	const int seat = CoopPlayers::seatOf(obj.get("playername", "").asString());
+	if (!reader->parse(greeting.text.data(), greeting.text.data() + greeting.text.size(), &obj, &errs) || !obj.isObject()
+		|| obj["state"] != Json::Value("INIT_SERVER") || !obj["playername"].isString())
+		return false; // the handler answers it, or drops it
+	const int seat = CoopPlayers::seatOf(obj["playername"].asString());
 	if (seat <= 0 || !CoopPlayers::player(seat).connected())
 		return false;
 	const unsigned waits = CoopLines::greetingAge(greeting.line), old = CoopLines::ofSeat(seat);
