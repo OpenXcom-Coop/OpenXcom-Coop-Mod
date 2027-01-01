@@ -17869,13 +17869,12 @@ int busyOwnerSeat()
 	if (g_coopClientRunningActionId != 0)
 		return me;  // MY admitted action is what is running - not waiting on anyone
 
-	// In a co-op battle with parallel turns (parallelTurnActive(): never PvP, never the baton mode) - ANOTHER seat's
-	// action that this client is applying names that seat for as long as it runs here: the oldest open one
+	// In a battle with parallel turns (never the baton mode) - the action of ANOTHER seat of this player's side
+	// that this client is applying names that seat for as long as it runs here: the oldest open one
 	// (g_coopClientOpenActor, from its first non-consequence ev to its bt_action_end) whose unit a seat commands, by the
-	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; this seat's own units are
-	// skipped, so a held order keeps the bridge below.
-	const int gamemode = connectionTCP::getCoopGamemode();
-	if (gamemode != 2 && gamemode != 3 && coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
+	// HOST arm's commander rule above. A unit no seat commands (the AI's) names nobody; an opponent's and this seat's
+	// own units are skipped, so a held order keeps the bridge below.
+	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel)
 	{
 		SavedBattleGame* save = connectionTCP::getStaticBattle();
 		for (const auto& rec : g_coopClientOpenActor)
@@ -17887,7 +17886,7 @@ int busyOwnerSeat()
 			if (actor->getFaction() != actor->getOriginalFaction())
 				commander = findUnitById(save, actor->getMindControllerId());
 			const int seat = commander ? (int)commander->getCoopSeat() : 0;
-			if (seat >= 0 && seat != me)
+			if (seat >= 0 && seat != me && coopBattleAuthority().factionOf(seat) == coopBattleAuthority().factionOf(me))
 				return seat;
 		}
 	}
@@ -30642,6 +30641,10 @@ std::string waitBannerText(BattlescapeState* bs)
 				: std::string(bs->getGame()->getLanguage()->getString("STR_COOP_WAIT_FOR_PLAYER_ACTION").arg(name));
 		}
 		if (owner < 0 || owner == me)
+			return std::string();
+		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+		if (coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
