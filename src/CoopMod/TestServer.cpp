@@ -3789,15 +3789,12 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			int currentOwner = GiftSoldierMenu::resolveOwnerId(found);
 			int localPlayerId = connectionTCP::localSeat();
 			Json::Value targets(Json::arrayValue);
-			for (int playerId = 0; playerId <= 1; ++playerId)
+			for (const auto& target : GiftSoldierMenu::targetsFor(currentOwner))
 			{
-				if (playerId != currentOwner)
-				{
-					Json::Value t;
-					t["id"] = playerId;
-					t["name"] = (playerId == localPlayerId) ? coop->getHostName() : coop->getCurrentClientName();
-					targets.append(t);
-				}
+				Json::Value t;
+				t["id"] = target.first;
+				t["name"] = target.second;
+				targets.append(t);
 			}
 			resp["currentOwner"] = currentOwner;
 			resp["localPlayer"] = localPlayerId;
@@ -17168,6 +17165,7 @@ std::string TestServer::execute(const std::string& line)
 				for (const std::string& t : nb->harnessMissionTypes())
 					types.append(t);
 				resp["missionTypes"] = types;
+				resp["before"] = nb->settingsKey();
 				if (req.isMember("type"))
 				{
 					const std::string want = req["type"].asString();
@@ -20116,7 +20114,12 @@ std::string TestServer::execute(const std::string& line)
 			}
 			connectionTCP::password = password;
 			connectionTCP::isPasswordRequired = !password.empty();
-			connectionTCP::_coopGamemode = 1; // PVE
+			// a saved PvP campaign keeps its mode and its sides, as in HostMenu::hostTCPGame
+			const SavedGame *udpWorld = campaign && connectionTCP::session.lobbyMode == 2 ? _game->getSavedGame() : nullptr;
+			if (udpWorld && CoopSide::isPvpMode(udpWorld->getWorldGamemode()))
+				CoopSide::setSession(udpWorld->getWorldGamemode(), udpWorld->getWorldSides());
+			else
+				connectionTCP::_coopGamemode = 1; // PVE
 			// Ephemeral coop host port (port "0"): bind an OS-assigned UDP port
 			// and report it so the peer's join_udp dials the right one.
 			if (port == "0")
@@ -20831,7 +20834,6 @@ std::string TestServer::execute(const std::string& line)
 					: _game->getSavedGame()->getSeparatePlayerFunds(target->getOwnerPlayerName());
 				resp["coopQuarters"] = target->coop_quarters;
 				resp["coopSoldiers"] = target->coop_soldiers;
-				resp["coopGuests"] = target->coop_guests;
 				// our own soldiers stationed at a PEER base (getCoopBase() != -1)
 				{
 					int away = 0;

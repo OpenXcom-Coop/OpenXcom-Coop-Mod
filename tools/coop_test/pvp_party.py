@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geo  # noqa: E402
 import harness  # noqa: E402
 import session  # noqa: E402
+import test_lobby_details_line as details  # noqa: E402
 
 XCOM, ALIEN = "XCOM", "Alien"                       # the team names of the lobby's rows
 SITES = {0: (0.35, -0.85), 1: (harness.LAND_LON, harness.LAND_LAT), 2: (-1.7, -0.7), 3: (2.3, 0.45)}     # land, far apart
@@ -176,6 +177,7 @@ class Rows:
 
     ROWS = (("start", ("waits", "bases", "wallets", "shown", "crews")),
             ("orders", ("own_wallet", "alien_refused")),
+            ("lobby", ("own_money",)),
             ("research", ("own_list", "windows")),
             ("month", ("bonus_paid", "wallets", "report", "alien_report", "equal")))
 
@@ -283,6 +285,26 @@ class Rows:
         self.cell("orders", "alien_refused", got == self.everywhere(want)
                   and all(a[0] == len(self.xcom) for a in answers.values()),
                   f"refusals per alien player {answers}, wallets {got}")
+        self.to_globe()
+
+    def row_lobby(self):
+        p, last = self.p, self.xcom[-1]
+        want = dict(wallets(p.host))
+        want[p.names[last]] -= RIFLE_COST       # so that no two X-COM players have the same money
+        p.seat(last).ok({"cmd": "buy", "item": RIFLE, "count": 1, "base": p.bases[last]})
+        wait(lambda: wallets(p.host) == want, APPLY_S)
+        for gc in p.all:
+            details.coop_lobby(gc)
+
+        def read(gc):
+            lines = details.shown(gc)
+            return {n: next((v[0] if isinstance(v, tuple) else v for k, v in lines.items() if k.startswith(n)), None)
+                    for n in want}
+        right = {s: want for s in self.xcom}
+        wait(lambda: self.by_seat(read, self.xcom) == right, APPLY_S)
+        self.equal("lobby", "own_money", self.by_seat(read, self.xcom), right, "the money in the lobby's lines")
+        for gc in p.all:
+            gc.ok({"cmd": "dismiss_popup"})
         self.to_globe()
 
     def row_research(self):
