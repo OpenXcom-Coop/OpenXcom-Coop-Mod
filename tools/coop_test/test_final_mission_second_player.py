@@ -5,7 +5,8 @@ there. That YES used to close two windows, the question and the destination pick
 the second window was its globe: the host played the whole mission without a globe under it, and its game crashed on the
 empty list of screens after the debriefing (issue 493).
 
-In each row the second player opens the destination picker for a transport, then the question, and presses YES.
+In each row the second player opens the destination picker for a transport, then the question, and presses YES; the host says
+YES in the vote about it.
 Boot shared: SHARED campaign, mods/Coop_FinalGoesOn_Test (the first part has no lose and no abort cutscene, so the
 campaign goes on after it), a crew of one soldier of each player.
   shared_aborted  the second player's game dies in the battle and a new one joins; then the host aborts and the second
@@ -156,7 +157,7 @@ def second_player_starts(b, craft, intercept=False):
     if intercept:
         session.click_widget_ready(b.host, "INTERCEPT")
         b.host.wait_for("the host's INTERCEPT list", lambda: screens(b.host) == [GLOBE, "InterceptState"] or None, timeout=10)
-    b.client.ok({"cmd": "confirm_cydonia"})
+    session.confirm_final_mission(b.client, b.host)
     b.host.wait_for("the host's briefing", lambda: BRIEFING in top(b.host) or None, timeout=60, interval=0.1)
 
 

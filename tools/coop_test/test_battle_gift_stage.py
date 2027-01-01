@@ -42,6 +42,8 @@ import test_battle_gift_keep as KEEP  # noqa: E402
 import test_multistage as MS  # noqa: E402
 import test_multistage_end as MSE  # noqa: E402
 
+SILENT_SKIP = "puts tanks in the places of its craft that the soldiers of a third player take"
+
 KEY = "48648"
 STEP_S = 30                               # every bounded wait (measured: steps <= 3 s; MSE's ENTRY_S bounds the entry)
 SEED = MSE.SEED_MOD                       # 1, right before newbattle_ok

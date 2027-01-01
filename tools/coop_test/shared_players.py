@@ -126,8 +126,15 @@ def type_text(gc, text):
 
 
 def set_funds(p, value):
-    for gc in reversed(p.all):  # the host last, so that no client sees a difference for long
-        gc.ok({"cmd": "set_funds", "value": value})
+    """The common money on every machine. The host first: a message that it sent a moment before can still bring the old
+    amount to a client, so this looks until all have the new one."""
+    def same():
+        for gc in p.all:
+            if gc.ok({"cmd": "geo_state"})["funds"] != value:
+                gc.ok({"cmd": "set_funds", "value": value})
+        time.sleep(0.2)
+        return all(gc.ok({"cmd": "geo_state"})["funds"] == value for gc in p.all)
+    assert until(same), [gc.ok({"cmd": "geo_state"})["funds"] for gc in p.all]
 
 
 def hire(p, each):

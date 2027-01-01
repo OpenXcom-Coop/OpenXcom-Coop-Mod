@@ -192,7 +192,7 @@ def boot_campaign(host, client):
         host.ok({"cmd": "open_cydonia", "craft_id": craft})
         host.wait_for("Cydonia confirmation", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
         host.ok({"cmd": "set_seed", "seed": SEED_CAMPAIGN})
-        host.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(host, client)
     step("open + confirm Cydonia", cydonia, m)
     step("stage-1 spine", lambda: run_spine(host, client), m)
     if (stack(client) or [None])[0] != "GeoscapeState":

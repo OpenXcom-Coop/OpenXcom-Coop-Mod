@@ -26,7 +26,6 @@
 #include <SDL.h>
 #include "connectionTCP.h"
 #include "CoopArbiter.h"
-#include "CoopNet.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "SharedEcon.h"
@@ -41,7 +40,7 @@
 #include "../Savegame/SavedGame.h"
 #include "../Savegame/Soldier.h"
 
-// The messages, all reliable and in order:
+// The messages, all reliable, in order and for the own side only:
 //   base_inv_open  {key, seat, reply}              the pile this player's base screen shows ("" = none). Without reply: answer.
 //   base_inv_rec   {key, seat, to, seq, full, units: [{id, gear}]}   own soldiers, to the leader @a to. full: tell me everything.
 //   base_inv_state {key, seat, acks: {seat: seq}, full, units}       from the leader: what changed, or everything.
@@ -181,7 +180,7 @@ Json::Value listOf(const std::vector<SoldierGear>& soldiers)
 	return list;
 }
 
-void announce(Game* game, bool reply)
+void announce(bool reply)
 {
 	Json::Value m = message("base_inv_open", g_sentKey);
 	m["reply"] = reply;
@@ -189,7 +188,7 @@ void announce(Game* game, bool reply)
 }
 
 // Not the leader: own soldiers to the leader. @a full asks for every soldier's gear.
-void sendRec(Game* game, const std::string& key, bool full, const std::vector<SoldierGear>& soldiers)
+void sendRec(const std::string& key, bool full, const std::vector<SoldierGear>& soldiers)
 {
 	Json::Value m = message("base_inv_rec", key);
 	m["to"] = g_leader;
@@ -312,12 +311,12 @@ void applyState(Game* game, InventoryState* st, const std::string& key, const Js
 		Log(LOG_INFO) << "[coop-equip] base: the gear of " << shortfalls << " soldier(s) from the leader did not fit this pile"
 			<< (full ? " (full)" : "");
 		if (!g_fullAsked && g_fullTries < FULL_TRIES_MAX)
-			sendRec(game, key, true, std::vector<SoldierGear>());
+			sendRec(key, true, std::vector<SoldierGear>());
 	}
 }
 
 // The leader: every soldier whose gear changed since it was last sent, or everybody when a rec asked, with the answers.
-void leaderPass(Game* game, InventoryState* st, const std::string& key)
+void leaderPass(InventoryState* st, const std::string& key)
 {
 	std::vector<SoldierGear> changed;
 	for (const SoldierGear& s : allGear(st))
@@ -379,7 +378,7 @@ void newLeader(Game* game, InventoryState* st, const std::string& key, int leade
 	}
 	else
 	{
-		sendRec(game, key, true, ownGear(game, st, false));
+		sendRec(key, true, ownGear(game, st, false));
 	}
 }
 
@@ -394,7 +393,7 @@ void onMessage(Game* game, const std::string& state, const Json::Value& msg)
 	{
 		g_keys[seat] = msg.get("key", "").asString();
 		if (!msg.get("reply", false).asBool())
-			announce(game, true);
+			announce(true);
 	}
 	else if (g_inbox.size() < INBOX_MAX)
 	{
@@ -431,7 +430,7 @@ void pump(Game* game)
 	{
 		g_sentKey = key;
 		if (link)
-			announce(game, false);
+			announce(false);
 	}
 	const int me = connectionTCP::localSeat();
 	const std::set<int> others = viewers(key);
@@ -479,13 +478,13 @@ void pump(Game* game)
 	g_lastPass = now;
 	if (leader == me)
 	{
-		leaderPass(game, st, key);
+		leaderPass(st, key);
 	}
 	else
 	{
 		const std::vector<SoldierGear> changed = ownGear(game, st, true);
 		if (!changed.empty())
-			sendRec(game, key, false, changed);
+			sendRec(key, false, changed);
 	}
 }
 
