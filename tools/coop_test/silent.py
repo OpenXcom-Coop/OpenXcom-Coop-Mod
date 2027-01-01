@@ -73,6 +73,8 @@ SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
 PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
+BASE_PLACES = ("base", "baseId", "toBaseId")
+BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
 
@@ -116,10 +118,33 @@ def _silent_entry(v, field):
 
 
 def read_by_the_test(answer):
+    global BASES_LEFT_OUT
+    bases = answer.get("bases") if isinstance(answer, dict) else None
+    if isinstance(bases, list) and len(bases) > 2 and all(isinstance(b, dict) and "name" in b for b in bases):
+        BASES_LEFT_OUT = [i for i, b in enumerate(bases) if str(b["name"]).strip() in BASES]
     return without_silent(renamed(answer) if CLIENT_SEAT != 1 else answer)
 
 
+def _real_places(value):
+    """A command that names a base by its place in the list: the test has counted without the silent players' bases."""
+    if isinstance(value, list):
+        return [_real_places(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for k, v in value.items():
+        if k in BASE_PLACES and type(v) is int and 0 <= v < 8:
+            for left_out in BASES_LEFT_OUT:
+                v += v >= left_out
+        out[k] = _real_places(v)
+    return out
+
+
 def renamed_command(obj):
+    if BASES_LEFT_OUT:
+        obj = _real_places(obj)
+    if CLIENT_SEAT == 1:
+        return obj
     if obj.get("cmd") in DEFAULT_SEAT_1:
         obj = dict({"seat": 1}, **obj)
     return renamed(obj)
@@ -359,7 +384,7 @@ class SilentPlayers:
             if m.sock is None:
                 continue
             with _Busy(self), self.pilot.lock:
-                answer = m._cmd(renamed_command(obj) if CLIENT_SEAT != 1 else obj)
+                answer = m._cmd(renamed_command(obj))
             if not answer.get("ok"):
                 print("[silent] %s refused %s: %s" % (m.name, text[:200], str(answer.get("error"))[:200]), flush=True)
         self.mirrored[name] = self.mirrored.get(name, 0) + 1
@@ -476,11 +501,13 @@ class SilentPlayers:
             c = self.host._cmd({"cmd": "get_coop"})
             in_session = c.get("coopStatic") and c.get("hasSave") and c.get("lobbyClosed")
             clients = [gc for gc in [self.client] + self.pilot.games if gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic")]
-            on_globe = "GeoscapeState" in states(self.host)     # after a custom battle there is no world
-            if not in_session or not (c.get("inBattle") or on_globe) or not all(gc in clients for gc in self.pilot.games):
+            stack = states(self.host)
+            in_battle = c.get("inBattle") and "BattlescapeState" in stack       # not the inventory of a base
+            # after a custom battle there is no world
+            if not in_session or not (in_battle or "GeoscapeState" in stack) or not all(gc in clients for gc in self.pilot.games):
                 print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
                 return
-            if c.get("inBattle"):
+            if in_battle:
                 session.wait_seq_barrier(self.host, clients, timeout=timeout)
                 with self.pilot.lock:
                     for gc in clients:
@@ -491,7 +518,7 @@ class SilentPlayers:
                 for gc in clients:
                     same(self.host, gc, "silent run, " + gc.name, timeout)
             self.compared += 1
-            print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if c.get("inBattle") else "world"), flush=True)
+            print("[silent] %d games are equal: %s" % (len(clients) + 1, "battle" if in_battle else "world"), flush=True)
 
     def close(self):
         self.pilot.stop()
