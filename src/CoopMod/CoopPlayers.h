@@ -185,6 +185,8 @@ void end();
 void heardTime(int seat, const Json::Value& message);
 /// A player opened a screen of the globe's toolbar.
 void heardScreen(int seat, int screen);
+/// For the tests: what a player last said, without a message.
+void setClock(int seat, const CoopClock& clock);
 /// The host writes every client's clock into its own "time" message, when there is more than one client to tell.
 void writeClocks(Json::Value& message);
 /// A client takes the other clients' clocks from the host's "time" message.

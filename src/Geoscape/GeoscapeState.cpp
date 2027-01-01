@@ -2331,7 +2331,7 @@ void GeoscapeState::timeAdvance()
 	{
 		// The other player's speed button, as long as its messages come. With "only the host sets the speed" a client's
 		// button follows the host's.
-		const int hostSpeed = CoopClockRule::speedIndex(_game->getCoopMod()->coopPeerClockSpeed());
+		const int hostSpeed = CoopClockRule::speedIndex(CoopPlayers::clockSpeed(0));
 		if (hostSpeed >= 0 && connectionTCP::_enable_host_only_time_speed && !_game->getCoopMod()->getHost())
 		{
 			TextButton* const speedButtons[] = { _btn5Secs, _btn1Min, _btn5Mins, _btn30Mins, _btn1Hour, _btn1Day };

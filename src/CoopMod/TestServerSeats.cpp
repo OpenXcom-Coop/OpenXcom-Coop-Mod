@@ -50,21 +50,6 @@ GeoscapeState* findGeoscape(Game* game)
 	return nullptr;
 }
 
-/// Makes the host believe that the player in @a seat said this @a ageMs ago.
-void setClock(int seat, const std::string& speed, bool away, bool hold, int screen, unsigned ageMs)
-{
-	Json::Value clock;
-	clock["seat"] = seat;
-	clock["speed"] = speed;
-	clock["away"] = away;
-	clock["hold"] = hold;
-	clock["screen"] = screen;
-	clock["ageMs"] = ageMs;
-	Json::Value message;
-	message["clocks"].append(clock);
-	CoopPlayersKeeper::adoptClocks(message);
-}
-
 /**
  * clock_rule {speed: 0..5, partner: {speed: 0..5, ageMs = 0, away = false, hold = false, screen = -1}, hostOnly = false}
  *
@@ -93,20 +78,32 @@ void clockRule(Game* game, const Json::Value& req, Json::Value& resp)
 		return;
 	}
 
+	if (CoopPlayers::others().empty())
+	{
+		resp["error"] = "clock_rule: no other player";
+		return;
+	}
+
 	const int speedBefore = geo->getTimeSpeedIndex();
-	const CoopClock clockBefore = CoopPlayers::clock(1);
+	const int seat = CoopPlayers::others().front();
+	const CoopClock clockBefore = CoopPlayers::clock(seat);
 	const bool hostOnlyBefore = connectionTCP::_enable_host_only_time_speed;
 
 	geo->setTimeSpeedIndex(speed);
-	setClock(1, speedNames[partnerSpeed], partner.get("away", false).asBool(), partner.get("hold", false).asBool(),
-		partner.get("screen", -1).asInt(), partner.get("ageMs", 0).asUInt());
+	CoopClock said;
+	said.speed = speedNames[partnerSpeed];
+	said.away = partner.get("away", false).asBool();
+	said.hold = partner.get("hold", false).asBool();
+	said.screen = partner.get("screen", -1).asInt();
+	said.heardAt = SDL_GetTicks() - partner.get("ageMs", 0).asUInt();
+	CoopPlayersKeeper::setClock(seat, said);
 	connectionTCP::_enable_host_only_time_speed = req.get("hostOnly", false).asBool();
 
 	resp["steps"] = geo->harnessClockSteps();
 	resp["speed"] = geo->getTimeSpeedIndex();
 
 	connectionTCP::_enable_host_only_time_speed = hostOnlyBefore;
-	setClock(1, clockBefore.speed, clockBefore.away, clockBefore.hold, clockBefore.screen, SDL_GetTicks() - clockBefore.heardAt);
+	CoopPlayersKeeper::setClock(seat, clockBefore);
 	geo->setTimeSpeedIndex(speedBefore);
 	resp["ok"] = true;
 }

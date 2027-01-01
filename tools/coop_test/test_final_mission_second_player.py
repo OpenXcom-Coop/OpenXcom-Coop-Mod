@@ -127,7 +127,7 @@ def crew(gc, base_name, craft_id):
 
 def board(b, base_name, count, owners=None):
     """`count` soldiers of the base board its transport by the second player's hand; `owners` first gives each of them
-    an owner (SHARED). Returns the transport."""
+    an owner (SHARED), who then boards it. Returns the transport."""
     craft = transport(b, base_name)
     roster = sorted(s["id"] for x in b.host.ok({"cmd": "get_soldiers"})["bases"] if x["name"] == base_name
                     for s in x["soldiers"])
@@ -135,8 +135,9 @@ def board(b, base_name, count, owners=None):
     for sid, owner in zip(squad, owners or ()):
         for gc in (b.host, b.client):
             gc.ok({"cmd": "set_soldier_owner", "soldier_id": sid, "owner": owner})
+    hands = {sid: b.host for sid, owner in zip(squad, owners or ()) if owner == 0}
     for sid in roster:
-        b.client.ok({"cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"], "base": base_name,
+        hands.get(sid, b.client).ok({"cmd": "craft_assign", "craft_id": craft["id"], "craft_type": craft["type"], "base": base_name,
                      "soldier_id": sid, "on": sid in squad})
     for gc in (b.host, b.client):
         gc.wait_for("the crew aboard on " + gc.name, lambda gc=gc: crew(gc, base_name, craft["id"]) == squad or None,
