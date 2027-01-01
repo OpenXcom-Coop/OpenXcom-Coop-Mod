@@ -33,6 +33,8 @@ import session  # noqa: E402
 import test_delta_core as dc  # noqa: E402
 from repro_atom_spot import pin_reaction_fire  # noqa: E402
 
+SILENT_SKIP = "counts a line of the log that the host writes once for each player"
+
 KEY, RESUME_KEY = "48562", "48563"
 AIM_STEPS = 4            # the target rule: T is this many steps from S along its facing
 AUTO_SHOTS = 3           # an autoshot spends 3 rounds of the clip (20 -> 17 on 3/3 boots)

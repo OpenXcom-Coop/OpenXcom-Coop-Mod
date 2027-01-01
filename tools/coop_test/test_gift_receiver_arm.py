@@ -40,6 +40,8 @@ import test_ownerless_units as OWN  # noqa: E402
 import test_pvp_react_mc as RM  # noqa: E402
 from test_seat_pacing import SDLK_TAB  # noqa: E402
 
+SILENT_SKIP = "has no room for its tank on a craft that three or four players share"
+
 KEY = "49120"
 HOST_DIR, CLIENT_DIR = "gift_receiver_arm_host", "gift_receiver_arm_client"    # default options
 GU, X = TBG.C2, TBG.C1            # 9 (alien_turn_gift's gift to the host, client_line_clears's to the client) /

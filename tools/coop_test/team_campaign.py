@@ -91,7 +91,7 @@ def build_defence(p, xcom):
                "index": pvp_fixture._facility_index(gc, BASE, kind, x, y)})
 
 
-def check_defence(p, split):
+def check_defence(p, split, before_choice=None):
     x = split.index("X")
     build_defence(p, p.seat(x))
     p.host.ok({"cmd": "spawn_base_assault", "base": BASE, "type": "STR_BATTLESHIP"})
@@ -99,6 +99,8 @@ def check_defence(p, split):
         gc.cmd({"cmd": "geo_set_speed", "idx": 1})
     p.wait_all("the base defence window", lambda gc: gc.ok({"cmd": "base_defense_view"})["found"], timeout=30)
     p.slow_clock()
+    if before_choice:
+        before_choice()
     chooser = [n for n in range(len(split)) if p.seat(n).ok({"cmd": "base_defense_view"})["buttons"].get(LET_IN)]
     TB.want(chooser == [x], f"the choice is offered to the seats {chooser}, want {[x]}")
     session.click_widget_ready(p.seat(x), LET_IN)

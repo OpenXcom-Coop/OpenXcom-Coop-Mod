@@ -737,6 +737,14 @@ void InventoryState::edtSoldierChange(Action *)
 			s->setName(_txtName->getText());
 			// also set the unit's name (with a statstring)
 			unit->setName(s->getName(true));
+			if (separateBaseScreen()) // coop: as SoldierInfoState::edtSoldierChange, the host holds the world
+			{
+				auto* bases = _game->getSavedGame()->getBases();
+				Json::Value payload;
+				payload["soldierId"] = s->getId();
+				payload["name"] = _txtName->getText();
+				SeparateEcon::submitLocalCmd(_game, "soldier_rename", (int)(std::find(bases->begin(), bases->end(), _base) - bases->begin()), payload);
+			}
 		}
 	}
 }

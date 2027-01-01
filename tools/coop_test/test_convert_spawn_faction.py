@@ -79,6 +79,8 @@ CELLS = ("player_convert-pre", "player_convert-chain", "player_convert-unit", "p
 # in the bucket's own order; the bucket is the sum of the entity values mod 2**64, printed "%016x" like hash_now.
 import copy
 
+SILENT_SKIP = "has no room for its tank on a craft that three or four players share"
+
 MASK64 = (1 << 64) - 1
 FNV_OFFSET = 1469598103934665603
 FNV_PRIME = 1099511628211

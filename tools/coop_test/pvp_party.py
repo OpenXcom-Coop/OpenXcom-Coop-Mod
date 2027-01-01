@@ -39,11 +39,11 @@ SKYRANGER = "STR_SKYRANGER"
 PLACED_S, APPLY_S, DAY_S, MONTH_S, QUIET_S = 60, 20, 90, 180, 2
 
 
-def make_mod(root):
-    """The test mod, written into @a root. Returns its folder."""
+def make_mod(root, rules=""):
+    """The test mod, written into @a root, with the lines @a rules added to its rules. Returns its folder."""
     mod = os.path.join(root, MOD_NAME)
     os.makedirs(os.path.join(mod, "Ruleset"))
-    for name, text in (("metadata.yml", METADATA), (os.path.join("Ruleset", "party.rul"), RULESET)):
+    for name, text in (("metadata.yml", METADATA), (os.path.join("Ruleset", "party.rul"), RULESET + rules)):
         with open(os.path.join(mod, name), "w", encoding="utf-8") as f:
             f.write(text)
     return mod
