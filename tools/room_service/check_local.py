@@ -499,7 +499,7 @@ def row_count(s):
     poll(JOIN_LIFE_S + 0.5)  # without a number: it stays
     expect_eq(shown(), (3, 4), "after the joins are over")
     arrive(s, room, 4)
-    expect_eq(shown(), None, "the full room")
+    expect_eq(shown(), (4, 4), "the full room")
     s.refused(409, "room_full", "joins/create", **s.join_fields(room))
     poll(0, players=3)
     expect_eq(shown(), (3, 4), "after one player left")

@@ -100,6 +100,7 @@
 #include "../Interface/Cursor.h" // the ordering client's cursor restore
 #include "../Interface/Text.h" // coop: the partner's name beside its pointer
 #include "CoopPlayerText.h" // coop: the partner's name in the partner's colour
+#include "CoopBaseGear.h" // coop: the gear that several players change on one base's pile
 #include "CoopGeoCursor.h" // coop: the partner's mouse on a globe screen
 #include "CoopLobby.h" // coop: READY in the lobby
 #include "CoopSharedStart.h" // coop: the Shared world streamed at START CAMPAIGN
@@ -777,7 +778,6 @@ void CoopSession::completeCustomBattleResumeLoad()
 void CoopSession::armResumeHandshake(bool hasBattle)
 {
 	resumeAck = false;
-	resumeBattlePending = hasBattle;
 	Log(LOG_INFO) << "[coop-session] armResumeHandshake (battlePending=" << hasBattle << ")";
 }
 
@@ -844,7 +844,6 @@ void CoopSession::resetSession()
 	joinsOverOwnBattle = false;
 	lobbyClosed = true;
 	resumeAck = false;
-	resumeBattlePending = false;
 	resumeBattleEligible.clear();
 	campaignBegun = false;
 	customBattleCraftLocked = false;
@@ -894,7 +893,8 @@ void CoopSession::onClientDrop()
 {
 	Log(LOG_INFO) << "[coop-session] onClientDrop";
 	CoopSharedStart::reset(); // the player the world from START CAMPAIGN went to has left
-	coopResyncOnPeerDrop(); // coop: a drop ends every repair state; the pause is the partner-leave pause
+	for (int seat : CoopPlayers::clients())
+		coopResyncOnPeerDrop(seat);
 	SharedEcon::onPeerLeft(-1); // the dropped seat leaves every shared screen
 	clientInLobby = false;
 	const std::vector<int> leaving = CoopPlayers::connected();
@@ -903,7 +903,6 @@ void CoopSession::onClientDrop()
 			CoopPlayersKeeper::left(*seat, g_leftByChoice.has(*seat));
 	g_leftByChoice.clear();
 	resumeAck = false;
-	resumeBattlePending = false;
 	resumeBattleEligible.clear();
 	campaignBegun = false;
 	// role/lobbyMode/sessionLocked/lobbyClosed survive: the campaign context
@@ -928,6 +927,7 @@ void CoopSession::onClientDrop()
 void CoopSession::onOneClientLeft(int seat)
 {
 	Log(LOG_INFO) << "[coop-session] onOneClientLeft (seat " << seat << ", the others stay)";
+	coopResyncOnPeerDrop(seat);
 	resumeBattleEligible.erase(CoopPlayers::name(seat));
 	if (!CoopPlayers::missing().empty() || lobbyClosed)
 		resumeAck = false;
@@ -995,6 +995,10 @@ static bool g_coopPumpSelfTestGap = false;
 // TEST-ONLY probe (CoopPump::resetsOnMain/OffMain, event_state battleResets): the thread that built
 // connectionTCP (the game's main thread) and the CoopPump::reset() calls split by the thread that ran them.
 static std::thread::id g_coopMainThreadId;
+bool coopOnGameThread()
+{
+	return std::this_thread::get_id() == g_coopMainThreadId;
+}
 static std::atomic<std::uint32_t> g_coopResetsOnMain{0};
 static std::atomic<std::uint32_t> g_coopResetsOffMain{0};
 
@@ -1220,12 +1224,31 @@ static const bool g_seatMoveHeard = (CoopPlayers::listen([](const CoopPlayerEven
 
 static const std::string LEAVE_ANSWER = "{\"type\":\"LEAVE_READ\"}";
 static constexpr Uint32 LEAVE_ANSWER_MS = 100;  // so long the leaving player waits for it at most
-static std::atomic<bool> g_leaveAnswered{false};
+static std::atomic<int> g_leaveAnswers{0};
+
+// CLIENT: the `bt_cancelled` with which the host ends the session. The connection ends right behind it, and what the game thread has not
+// read by then is gone.
+static std::mutex g_hostsLastWordsMutex;
+static Json::Value g_hostsLastWords;
+
+static Json::Value takeHostsLastWords()
+{
+	std::lock_guard<std::mutex> lock(g_hostsLastWordsMutex);
+	Json::Value words;
+	words.swap(g_hostsLastWords);
+	return words;
+}
 
 static bool queueReceived(unsigned line, std::string&& message, const Json::Value& parsed)
 {
 	// the other player ends the connection once it knows that its last message is here
-	const bool leave = parsed["state"] == "battle_leave";
+	const bool lastWords = parsed["state"] == "bt_cancelled" && parsed["last"] == true && !connectionTCP::getServerOwner();
+	const bool leave = parsed["state"] == "battle_leave" || lastWords;
+	if (lastWords)
+	{
+		std::lock_guard<std::mutex> lock(g_hostsLastWordsMutex);
+		g_hostsLastWords = parsed;
+	}
 	const bool queued = CoopLines::receive(line, std::move(message), parsed);
 	if (leave && queued)
 		CoopLines::reply(line, std::string(LEAVE_ANSWER));
@@ -1236,7 +1259,7 @@ static bool isLeaveAnswer(const std::string& message)
 {
 	if (message != LEAVE_ANSWER)
 		return false;
-	g_leaveAnswered = true;
+	++g_leaveAnswers;
 	return true;
 }
 
@@ -1337,20 +1360,20 @@ bool coopResyncHoldArm(bool on)
 // - seen latch (both machines): the battleId whose desync this machine saw (the second player raised it; the host got
 //   the report). Kept across the repair (the second player's teardown resets the authority), cleared only when a battle
 //   with another id starts (initBattleAuthority()). Read by coopDesyncSeenLatched() for the test probes.
-// - pending (HOST): a report to answer at the next quiescent pump pass. In flight (HOST): the repair offer is out and its
-//   release not done. Done (HOST): onReady() found the copy EQUAL; the pump releases the pause. Halted (HOST): a repair
-//   failed in this battle - no further repair. A drop clears all four (coopResyncOnPeerDrop()).
-// - offer flag (HOST): set around the one offerRejoinBattle() call that is a repair, so the offer carries `resync`.
+// - pending (HOST): the players whose reports the next quiescent pump pass answers. In flight (HOST): their new copy is on
+//   its way. Done (HOST): onReady() found the copy EQUAL; the pump releases the pause once nobody's copy is in flight.
+//   Halted (HOST): this player's repair failed in this battle - no further one. A player who leaves is taken out of all
+//   four (coopResyncOnPeerDrop()).
 // - teardown latch + offer stash + kept research (CLIENT): the repair offer, stashed by onOffer() while this battle is
 //   desync-frozen and replayed by the pump after the in-process teardown; its accept ships this machine's
 //   own research list. =====
 static std::uint32_t g_coopDesyncSeenBattleId = 0;
-static bool g_coopResyncPending = false;
-static bool g_coopResyncInFlight = false;
-static bool g_coopResyncDone = false;
-static bool g_coopResyncHalted = false;
-static bool g_coopOfferIsResync = false;
+static CoopSeatSet g_coopResyncPending;
+static CoopSeatSet g_coopResyncInFlight;
+static CoopSeatSet g_coopResyncDone;
+static CoopSeatSet g_coopResyncHalted;
 static bool g_coopResyncTeardownLatch = false;
+static std::atomic<bool> g_coopTestStreamKeyMiss{false}; // TEST-ONLY, see coopTestStreamKeyMissSet()
 static Json::Value g_coopResyncOfferStash;
 static Json::Value g_coopResyncKeptResearch;
 // CLIENT: the host said that the repair of this battle failed (bt_resync_failed); the pump tells the player.
@@ -1390,9 +1413,9 @@ static bool coopTestResyncReadyMismatchTake()
 	return armed;
 }
 
-// coop: the last rejoin or repair offer was refused or its copy did not match (HOST). Cleared
-// by a later offer, a drop and a new battle. CoopState::waitSatisfied() withholds RESUME while it is set.
-static bool g_coopResumedOfferFailed = false;
+// coop: the players whose last rejoin or repair offer was refused or whose copy did not match (HOST). Cleared
+// by a later offer, a drop and a new battle. CoopState::waitSatisfied() withholds RESUME while there is one.
+static CoopSeatSet g_coopResumedOfferFailed;
 
 // The hash mismatch path (freeze -> bt_desync -> bundle -> banner), factored out
 // of CoopHashCheck::verify() (this file) so the reveal `base` n-mismatch
@@ -2974,6 +2997,40 @@ uint32_t lastSeqApplied()
 	return g_battleLastSeqApplied.load();
 }
 
+void startAfter(std::uint32_t seq)
+{
+	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
+	g_battleApplyQueue.erase(std::remove_if(g_battleApplyQueue.begin(), g_battleApplyQueue.end(),
+		[seq](const Json::Value& ev) { return ev.get("seq", 0u).asUInt() <= seq; }), g_battleApplyQueue.end());
+	g_battleLastSeqApplied.store(seq);
+}
+
+std::deque<Json::Value> waitingAfter(std::uint32_t seq)
+{
+	std::deque<Json::Value> later;
+	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
+	for (const Json::Value& ev : g_battleApplyQueue)
+		if (ev.get("seq", 0u).asUInt() > seq)
+			later.push_back(ev);
+	return later;
+}
+
+std::deque<Json::Value> waitingForNextBattle()
+{
+	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
+	// the events of every battle start at 1
+	for (auto first = g_battleApplyQueue.rbegin(); first != g_battleApplyQueue.rend(); ++first)
+		if (first->get("seq", 0u).asUInt() == 1u)
+			return std::deque<Json::Value>(std::prev(first.base()), g_battleApplyQueue.end());
+	return std::deque<Json::Value>();
+}
+
+void keepWaiting(std::deque<Json::Value>&& events)
+{
+	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
+	g_battleApplyQueue = std::move(events);
+}
+
 std::uint32_t resetsOnMain()
 {
 	return g_coopResetsOnMain.load();
@@ -2992,7 +3049,7 @@ uint32_t queueDepth()
 
 void reset(bool resetChainState)
 {
-	(std::this_thread::get_id() == g_coopMainThreadId ? g_coopResetsOnMain : g_coopResetsOffMain).fetch_add(1u);
+	(coopOnGameThread() ? g_coopResetsOnMain : g_coopResetsOffMain).fetch_add(1u);
 	std::lock_guard<std::mutex> lock(g_battleApplyQueueMutex);
 	g_battleApplyQueue.clear();
 	g_battleLastSeqApplied.store(0u);
@@ -7341,6 +7398,8 @@ static bool coopEquipAnotherPresent()
 // The barrier's test: every counted seat is ready and present.
 static bool coopEquipAllReady()
 {
+	if (CoopHandshake::startWaits())
+		return false;
 	for (int s = 0; s < 4; ++s)
 	{
 		if (g_equip.counted[s].load() && (!g_equip.ready[s].load() || !coopEquipSeatPresent(s)))
@@ -7561,6 +7620,18 @@ static std::string coopBasePileKey(Game* game, const Base* base, bool noCraft)
 		pile = craft->getRules()->getType() + "/" + std::to_string(craft->getId());
 	}
 	return std::to_string(index) + ":" + pile;
+}
+
+// coop: see CoopArbiter.h.
+const void* coopBaseScreen()
+{
+	return CoopBasePresence::g_screen;
+}
+
+// coop: see CoopArbiter.h.
+std::string coopBaseScreenKey()
+{
+	return CoopBasePresence::g_localKey;
 }
 
 // coop: see CoopArbiter.h.
@@ -8187,7 +8258,7 @@ void initBattleAuthority(std::uint32_t battleId)
 	// function with the same battleId); a battle with another id starts unseen.
 	if (battleId != g_coopDesyncSeenBattleId)
 		g_coopDesyncSeenBattleId = 0;
-	g_coopResumedOfferFailed = false; // coop: a new battle starts with no failed offer
+	g_coopResumedOfferFailed.clear(); // coop: a new battle starts with no failed offer
 	a.resetSeatFactions();
 	// the session-lifetime battleEnd
 	// record is cleared here and nowhere else (CoopDelta.h).
@@ -8594,13 +8665,15 @@ bool coopResearchSeparate(Game* game)
 // campaign with private research every player's list sits in the one shared
 // save, and a plain read answers for this machine's own player; a seat's check
 // names that seat's player, so both machines read the same list for the same
-// unit (seat 0 is the host's player). Empty: no player to name (a seat outside
+// unit (seat 0 is the host's player). An alien player has no list, its checks
+// read the first X-COM player's. Empty: no player to name (a seat outside
 // 0..3, or one research list for everyone).
 static std::string coopSeatResearchPlayer(const SavedGame* live, int seat)
 {
 	if (!live || seat < 0 || seat > 3 || !live->usesSeparatePrivateResearch())
 		return std::string();
-	return connectionTCP::seatName(seat);
+	const std::string player = connectionTCP::seatName(seat);
+	return CoopSide::playerPlaysAliens(live, player) ? live->economyPlayers().front() : player;
 }
 
 bool coopSeatIsResearched(Game* game, int seat, const std::vector<const RuleResearch*>& req)
@@ -15107,6 +15180,12 @@ void onIntent(const Json::Value& intent)
 			return;
 		}
 		Log(LOG_WARNING) << "[coop-arbiter] bt_intent received while peerAbsent - dropped";
+		return;
+	}
+	// The soldiers can be equipped already while another player still loads the battle, but turn 1 waits for that player.
+	if (CoopHandshake::startWaits() && !coopEquipOpen())
+	{
+		Log(LOG_INFO) << "[coop-arbiter] bt_intent received while the battle still loads for another player - dropped";
 		return;
 	}
 
@@ -22714,21 +22793,15 @@ void seedRejoinPhase(int phase)
 	Log(LOG_INFO) << "[coop-handshake] rejoin END TURN side-phase counter seeded to " << phase;
 }
 
-// see CoopEndTurn.h. The returning seat is the one whose message is being handled.
-void onSeatRejoined(SavedBattleGame* save)
+// see CoopEndTurn.h.
+void onSeatRejoined(SavedBattleGame* save, int seat)
 {
 	if (!save || !isCoopBattle() || !coopBattleAuthority().hostSim)
 		return;
-	const int returning = CoopNet::sender();
-	int droppedPresses = 0;
-	for (int s = 1; s < kMaxSeats; ++s)
-	{
-		if (returning > 0 && s != returning)
-			continue; // the press of a player who stayed
-		if (g_hostReady[s])
-			++droppedPresses;
-		g_hostReady[s] = false;
-	}
+	const bool returns = seat > 0 && seat < kMaxSeats;
+	const int droppedPresses = returns && g_hostReady[seat] ? 1 : 0;
+	if (returns)
+		g_hostReady[seat] = false;
 	Log(LOG_INFO) << "[coop-handshake] rejoin dropped " << droppedPresses
 		<< " END TURN press(es) of the returning seat; tally re-sent (side-phase counter " << g_turn << ")";
 	emitTally(save);
@@ -22753,7 +22826,7 @@ void onQuiescentPass(SavedBattleGame* save, bool quiescent)
 		return;
 	// the tally freezes while a seat is paused away (the rejoin re-sends it, onSeatRejoined()); turn 1 has
 	// not started while the pre-battle equip phase is open; tryCommit() needs a live BattlescapeState.
-	if (coopBattleAuthority().peerAbsent.load() || coopEquipOpen()
+	if (coopBattleAuthority().peerAbsent.load() || CoopHandshake::startWaits() || coopEquipOpen()
 		|| !connectionTCP::isBattlescapeStateLive(save->getBattleState()))
 		return;
 	// PvE2's opening - the players'
@@ -23130,16 +23203,17 @@ static void coopHostOnPeerDesync(const Json::Value& report)
 		g_coopResyncRecord["reportId"] = reportId;
 		coopSetPendingBattleReport(g_coopResyncRecord["bundle"].asString(), reportId);
 	}
+	const int seat = CoopNet::sender();
 	const char* skip = nullptr;
 	if (a.phase.load() != CoopBattlePhase::Active)
 		skip = "phase";
 	else if (g_coopStageHandOffPending || g_coopStageOfferPending)
 		skip = "stage";
-	else if (a.peerAbsent.load())
-		skip = "peerAbsent";
-	else if (g_coopResyncPending || g_coopResyncInFlight)
+	else if (!CoopPlayers::player(seat).playing() && !g_coopResyncInFlight.has(seat))
+		skip = "peerAbsent"; // the battle is already on its way to that player
+	else if (g_coopResyncPending.has(seat) || g_coopResyncInFlight.has(seat))
 		skip = "inFlight";
-	else if (g_coopResyncHalted)
+	else if (g_coopResyncHalted.has(seat))
 		skip = "halted";
 	if (!skip && g_coopResyncHoldArmed)
 	{
@@ -23155,50 +23229,46 @@ static void coopHostOnPeerDesync(const Json::Value& report)
 		Log(LOG_WARNING) << "[coop-resync] host: no automatic repair (" << skip << ", battleId=" << battleId << ")";
 		return;
 	}
-	g_coopResyncPending = true;
+	g_coopResyncPending.add(seat);
 	Log(LOG_INFO) << "[coop-resync] host: desync report (bucket=" << report.get("bucket", "").asString() << ", seq="
 		<< report.get("seq", 0u).asUInt() << ") - the automatic repair runs at the next quiescent pass";
 }
 
-// coop: a partner drop ends every repair state - the pause becomes the partner-drop pause (a later rejoin offer is not a
-// repair). From CoopSession::onClientDrop() (the host's drop path; harmless anywhere else).
-void coopResyncOnPeerDrop()
+// coop: a player who leaves ends its repair - the pause is for somebody who is missing now (a later rejoin offer is not a
+// repair). From CoopSession::onClientDrop() and onOneClientLeft() (harmless anywhere but on the host).
+void coopResyncOnPeerDrop(int seat)
 {
-	const bool anyRepairState = g_coopResyncPending || g_coopResyncInFlight || g_coopResyncDone || g_coopResyncHalted;
-	g_coopResyncPending = g_coopResyncInFlight = g_coopResyncDone = g_coopResyncHalted = false;
-	g_coopOfferIsResync = false;
-	g_coopResumedOfferFailed = false; // coop: a drop clears it (the next rejoin answers afresh)
+	bool any = false;
+	for (CoopSeatSet* seats : { &g_coopResyncPending, &g_coopResyncInFlight, &g_coopResyncDone, &g_coopResyncHalted })
+	{
+		any = any || seats->has(seat);
+		seats->remove(seat);
+	}
+	g_coopResumedOfferFailed.remove(seat); // coop: a drop clears it (the next rejoin answers afresh)
 
-	if (anyRepairState)
+	if (any)
 		Log(LOG_INFO) << "[coop-resync] the partner dropped - the repair state is cleared (the pause is now the partner-drop pause)";
 }
 
-// ===== coop: a resumed offer (a rejoin or the automatic repair) that the second player
+// ===== coop: a resumed offer (a rejoin or the automatic repair) that the player at @a seat
 // refused, or whose copy did not match. The pause stays; RESUME is withheld until a later
-// offer; a failed REPAIR ends repairs in this battle (no loop) and its waiting screen says so. Message-handler
+// offer; a failed REPAIR ends repairs of that player in this battle (no loop) and its waiting screen says so. Message-handler
 // context: flags and the record only. =====
-static void coopRepairedSeatsEnd(bool ok)
+static void coopResumedOfferFailedNote(int seat, const char* why)
 {
-	for (int seat : CoopPlayers::clients())
-		CoopPlayersKeeper::endRepair(seat, ok);
-}
-
-static void coopResumedOfferFailedNote(const char* why)
-{
-	g_coopResumedOfferFailed = true;
-	if (g_coopResyncInFlight)
+	g_coopResumedOfferFailed.add(seat);
+	if (g_coopResyncInFlight.has(seat))
 	{
-		g_coopResyncInFlight = false;
-		g_coopResyncDone = false;
-		g_coopResyncHalted = true;
-		coopRepairedSeatsEnd(false);
+		g_coopResyncInFlight.remove(seat);
+		g_coopResyncHalted.add(seat);
+		CoopPlayersKeeper::endRepair(seat, false);
 		coopResyncCount("failed");
 		g_coopResyncRecord["lastFail"] = why;
-		// The second player waits behind a window of its own, which this machine will not release any more.
+		// That player waits behind a window of its own, which this machine will not release any more.
 		Json::Value failed(Json::objectValue);
 		failed["state"] = "bt_resync_failed";
 		failed["battleId"] = coopBattleAuthority().battleId.load();
-		CoopEmit::sendBattle(failed);
+		CoopEmit::sendBattleTo(seat, failed);
 		Log(LOG_ERROR) << "[coop-resync] host: the automatic repair failed (" << why
 			<< ") - the battle stays paused, no further repair, no RESUME";
 	}
@@ -23210,12 +23280,15 @@ static void coopResumedOfferFailedNote(const char* why)
 
 bool coopResumedOfferFailed()
 {
-	return g_coopResumedOfferFailed;
+	return !g_coopResumedOfferFailed.empty();
 }
 
 int coopResyncTitleState()
 {
-	return g_coopResyncHalted ? 2 : (g_coopResyncInFlight ? 1 : 0);
+	if (!g_coopResyncHalted.empty())
+		return 2;
+	// a repaired player has its copy, and the pause may go on for somebody else
+	return !g_coopResyncInFlight.empty() || (!g_coopResyncDone.empty() && CoopPlayers::allPlaying()) ? 1 : 0;
 }
 
 // ===== coop: this machine's report of a battle desync (issue #253). Every desync writes a report zip on both
@@ -31131,7 +31204,7 @@ bool freezeBattleInputUntilActive()
 	BattleAuthority& a = coopBattleAuthority();
 	if (!a.hostSim.load())
 		return false;
-	if (a.phase.load() != CoopBattlePhase::Handshake)
+	if (a.phase.load() != CoopBattlePhase::Handshake && !CoopHandshake::startWaits())
 		return false;
 	// NOT Sticky - Sticky refuses every later banner write for the rest of the
 	// battle (setBanner's own arbitration rule), which would silence the entry
@@ -32297,7 +32370,10 @@ static void coopResetBattleScope()
 				keepContrib[s].push_back(entry);
 		}
 	}
+	// The next battle may have begun for another player already: its events wait here until this machine has loaded it.
+	std::deque<Json::Value> nextBattle = CoopPump::waitingForNextBattle();
 	CoopPump::reset(true);
+	CoopPump::keepWaiting(std::move(nextBattle));
 	CoopIdMaps::reset();
 	resetBattleAuthority();
 	CoopHandshake::resetPendingState();
@@ -32832,10 +32908,111 @@ struct PendingHost
 	// skipped. Always false when `resumed` is false.
 	bool fromDisk = false;
 
-	// The players who accepted the battle and do not get it yet, because another copy is still on its way to them.
-	std::set<int> streamsTo;
+	// What goes out to every player of this battle, and to one who comes back before it is Active: nothing has happened in it
+	// since this copy was made.
+	Json::Value offer;
+	std::shared_ptr<const std::string> blob;
 };
 static PendingHost g_pendingHost;
+
+// ----- HOST: the battle on its way to one player. Game thread -----
+struct SeatOffer
+{
+	bool open = false;       // offered, and the player has neither loaded nor refused it
+	bool accepted = false;   // the copy may leave
+	bool streaming = false;  // and has begun to
+	bool resumed = false;    // the player waits for RESUME after loading it
+	bool resync = false;     // the player's own copy was wrong
+	bool stage = false;      // a mission's next part
+	std::uint32_t battleId = 0;
+	std::string saveBlobHex; // what the player's copy must come to
+	std::shared_ptr<const std::string> blob;
+};
+static std::array<SeatOffer, COOP_MAX_SEATS> g_seatOffers;
+// The players who have asked for the battle and have no offer yet: an action runs, or the battle is not ready to go out.
+static CoopSeatSet g_offerWaits;
+
+// What a copy for the players is made from, as it goes over the wire (a test may have changed it after its hash was taken).
+static std::shared_ptr<const std::string> coopBattleBlob()
+{
+	std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
+	return std::make_shared<const std::string>(connectionTCP::coopFilesHost["battlehost"]);
+}
+
+// Offers the battle that starts to one player. @a returning: that player has been away, so it waits until all are there.
+static void coopSendStartOffer(int seat, bool returning)
+{
+	if (seat <= 0 || seat >= COOP_MAX_SEATS)
+		return;
+	Json::Value offer = g_pendingHost.offer;
+	if (returning)
+		offer["resumed"] = true;
+	SeatOffer& own = g_seatOffers[seat];
+	own = SeatOffer();
+	own.open = true;
+	own.resumed = offer.get("resumed", false).asBool();
+	own.resync = offer.get("resync", false).asBool();
+	own.stage = offer.isMember("stageOf");
+	own.battleId = g_pendingHost.battleId;
+	own.saveBlobHex = g_pendingHost.saveBlobHex;
+	own.blob = g_pendingHost.blob;
+	g_coopResumedOfferFailed.remove(seat); // coop: a new offer, a new answer
+	CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Loading);
+	CoopEmit::sendBattleTo(seat, offer);
+}
+
+// The open offer of @a battleId to the player whose message this is, nullptr when there is none.
+static SeatOffer* coopSenderOffer(std::uint32_t battleId)
+{
+	const int seat = CoopNet::sender();
+	if (seat <= 0 || seat >= COOP_MAX_SEATS || !g_seatOffers[seat].open || g_seatOffers[seat].battleId != battleId)
+		return nullptr;
+	return &g_seatOffers[seat];
+}
+
+// Whether the battle is on its way to somebody.
+static bool coopAnyOfferOpen()
+{
+	return std::any_of(g_seatOffers.begin(), g_seatOffers.end(), [](const SeatOffer& own) { return own.open; });
+}
+
+// Whether the player at @a seat would be the only one besides the host who has this battle.
+static bool coopOnlyPlayerOfBattle(int seat)
+{
+	for (int other : CoopPlayers::connected())
+		if (other != 0 && other != seat && (CoopPlayers::player(other).playing() || g_seatOffers[other].open))
+			return false;
+	return true;
+}
+
+static void coopDropOffers()
+{
+	g_seatOffers.fill(SeatOffer());
+	g_offerWaits.clear();
+}
+
+void onPlayerLeft(int seat)
+{
+	if (seat <= 0 || seat >= COOP_MAX_SEATS)
+		return;
+	if (g_seatOffers[seat].open)
+		Log(LOG_WARNING) << "[coop-handshake] seat " << seat << " was lost while the battle was on its way to it (battleId="
+			<< g_seatOffers[seat].battleId << ")";
+	g_seatOffers[seat] = SeatOffer();
+	g_offerWaits.remove(seat);
+}
+
+bool startWaits()
+{
+	return coopBattleAuthority().hostSim.load() && coopBattleAuthority().phase.load() == CoopBattlePhase::Active
+		&& CoopPlayers::count() > 2 && !CoopPlayers::allPlaying();
+}
+
+bool seatLoaded(int seat)
+{
+	return seat == 0 || (seat > 0 && seat < COOP_MAX_SEATS && !g_seatOffers[seat].open && !g_offerWaits.has(seat)
+		&& CoopPlayers::player(seat).playing());
+}
 
 // (see CoopHandshake.h's top doc comment for the crash this fixes):
 // bounded unwind back to a safe state, used ONLY on the onRefuse()/onReady()
@@ -32942,7 +33119,9 @@ static int coopRestoreWorldAfterFailedStart(Game* game, int& home)
 // coop: the ONE unwind of a failed FRESH co-op battle start - onRefuse(), onReady()'s mismatch, and a partner lost
 // during the start (connectionTCP::disconnectTCP(), updateCoopTask()'s failed-send arm). The host's screens unwind as
 // before (coopUnwindToSafeState), the world is restored, then the battle and the authority are dropped.
-static void coopUnwindFailedStart(Game* game, const char* why)
+// @a except: the player who could not load it has nothing of it. Everybody else who has the battle, or gets it, goes back too.
+// @a file: the map file that this player's game misses, "" for another reason.
+static void coopUnwindFailedStart(Game* game, const char* why, int except = -1, const std::string& file = "")
 {
 	// coop: a part 2 whose partner was lost during its offer WAITS instead - no unwind: the host keeps
 	// its screens and the part-2 battle (part 1's results in it), the authority and the offer are dropped, and
@@ -32955,12 +33134,37 @@ static void coopUnwindFailedStart(Game* game, const char* why)
 		g_coopStageArm = 0;
 		resetBattleAuthority();
 		g_pendingHost = PendingHost();
+		coopDropOffers();
 		g_coopStageOfferPending = false;
 		Log(LOG_WARNING) << "[coop-handshake] part 2's start lost its partner (" << why
 			<< ") - part 2 waits for the partner (battle kept, stageOf " << g_coopStageParked << ")";
 		return;
 	}
 	g_coopStageArm = 0;
+	std::vector<int> haveIt;
+	const bool sessionEnds = !game->getSavedGame() || game->getSavedGame()->getMonthsPassed() == -1; // on the main menu
+	g_leaveAnswers = 0;
+	for (int seat : CoopPlayers::connected())
+	{
+		if (seat == 0 || seat == except || !(g_seatOffers[seat].open || CoopPlayers::player(seat).playing()))
+			continue;
+		CoopStreams::stop(seat);
+		Json::Value off(Json::objectValue);
+		off["state"] = "bt_cancelled";
+		off["battleId"] = coopBattleAuthority().battleId.load();
+		if (!file.empty())
+		{
+			off["player"] = CoopPlayers::name(except);
+			off["file"] = file;
+		}
+		if (sessionEnds)
+			off["last"] = true;
+		CoopEmit::sendBattleTo(seat, off);
+		haveIt.push_back(seat);
+	}
+	if (sessionEnds) // the connections stay until the others know why they end
+		for (const Uint32 start = SDL_GetTicks(); g_leaveAnswers < (int)haveIt.size() && SDL_GetTicks() - start < LEAVE_ANSWER_MS;)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	coopUnwindToSafeState(game);
 	SeparateEcon::refuseXcomBattle(game, ""); // coop: an X-COM player waiting for this battle is told it did not start
 	int home = 0;
@@ -32970,9 +33174,15 @@ static void coopUnwindFailedStart(Game* game, const char* why)
 
 	resetBattleAuthority();
 	g_pendingHost = PendingHost();
+	coopDropOffers();
 	g_coopStageOfferPending = false; // coop: the start ended
+	CoopPlayersKeeper::setState(CoopPlayers::connected(), CoopPlayerState::Playing);
+	// A player who has loaded the battle has its world, which is from before the start was undone.
+	if (game->getSavedGame() && game->getSavedGame()->getMonthsPassed() != -1)
+		for (int seat : haveIt)
+			game->getCoopMod()->streamSharedWorldToClient(seat);
 	Log(LOG_WARNING) << "[coop-handshake] failed battle start (" << why << ") unwound - battle marks cleared="
-		<< marks << ", crafts sent home=" << home;
+		<< marks << ", crafts sent home=" << home << ", other players told=" << haveIt.size();
 }
 
 // coop: true on the host while a FRESH battle start is in flight (phase Handshake and a prepared offer that is
@@ -32982,24 +33192,6 @@ static bool coopHostFreshStartPending()
 	return connectionTCP::getServerOwner() && coopBattleAuthority().hostSim.load()
 		&& coopBattleAuthority().phase.load() == CoopBattlePhase::Handshake
 		&& g_pendingHost.prepared && !g_pendingHost.resumed;
-}
-
-// coop: the UDP twin of the partner-loss read. handleUdpRemotePeerLost() (the UDP monitor
-// thread) resets the authority and the pending offer itself before the main thread's connectionTCP::disconnectTCP() runs,
-// so that read would find no start in flight. The UDP thread records the start here first; disconnectTCP() reads and
-// clears the record in every call, so it never outlives one teardown. A stage-2 offer is recorded too: the
-// unwind parks it by g_coopStageArm, which this reset leaves alone.
-static std::atomic<bool> g_coopFreshStartLostUdp{false};
-
-void latchFreshStartLostUdp()
-{
-	if (coopHostFreshStartPending())
-		g_coopFreshStartLostUdp.store(true);
-}
-
-bool consumeFreshStartLostUdp()
-{
-	return g_coopFreshStartLostUdp.exchange(false);
 }
 
 // coop: true on the host while an IN-MEMORY rejoin offer is in flight -
@@ -33019,7 +33211,6 @@ bool coopStageWaitsForPeer()
 
 // coop: the rejoiner was lost during its rejoin - back to the pause the rejoin started from: phase Active,
 // peerAbsent left set, the offer dropped, so the next rejoin is offered the same battle (offerRejoinBattle()'s guard).
-// No log line here: the UDP monitor thread calls it too; connectionTCP::disconnectTCP() logs the TCP case.
 void coopRestorePauseAfterLostRejoin()
 {
 	coopBattleAuthority().phase = CoopBattlePhase::Active;
@@ -33064,6 +33255,8 @@ struct PendingClient
 	// coop: the side a live offer names (a faction) - the repair's
 	// and every partner-drop rejoin's; -1 = absent (a fresh, stage or disk-resume offer).
 	int resyncSide = -1;
+	// The last event that the copy contains.
+	std::uint32_t streamSeq = 0;
 };
 static PendingClient g_pendingClient;
 
@@ -33599,6 +33792,7 @@ void prepareBattleOffer(Game* game, int gamemode)
 	// called later from BriefingState::btnOkClick's freeze branch AFTER
 	// startFirstTurn().
 	g_pendingHost = PendingHost();
+	coopDropOffers();
 	g_coopStageOfferPending = false; // coop: a new start; hook H marks its own after this PREPARE
 	g_coopStageArm = 0; // coop: a new start (hook H and the re-arm set their own after this PREPARE)
 	g_coopStageParked = 0;
@@ -33698,7 +33892,6 @@ void emitPreparedOffer(Game* game)
 	g_pendingHost.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
 	CoopPlayersKeeper::setStarted(true); // from here on a player who leaves a custom battle keeps the place in it
 	CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
-	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
@@ -33765,7 +33958,13 @@ void emitPreparedOffer(Game* game)
 	if (g_coopStageOfNext != 0)
 		offer["stageOf"] = g_coopStageOfNext;
 
-	CoopEmit::sendBattle(offer);
+	g_pendingHost.offer = offer;
+	g_pendingHost.blob = coopBattleBlob();
+	for (int seat : CoopPlayers::connected())
+	{
+		if (seat != 0 && CoopPlayers::player(seat).state != CoopPlayerState::Joining)
+			coopSendStartOffer(seat, false);
+	}
 
 	Log(LOG_INFO) << "[coop-handshake] battle_offer sent (battleId=" << g_pendingHost.battleId
 		<< ", gamemode=" << g_pendingHost.gamemode << ", blobBytes=" << blob.size()
@@ -33774,7 +33973,7 @@ void emitPreparedOffer(Game* game)
 		<< ") [turn-0 snapshot, equip phase open]";
 }
 
-void offerRejoinBattle(Game* game)
+void offerRejoinBattle(Game* game, int seat, bool resync)
 {
 	// See CoopHandshake.h's doc comment for the full rationale. Guard on the
 	// EXACT state the partner-drop pause leaves a mid-Active-battle leave in - a fresh join
@@ -33787,7 +33986,8 @@ void offerRejoinBattle(Game* game)
 		Log(LOG_WARNING) << "[coop-handshake] offerRejoinBattle() called on a non-host machine - ignoring";
 		return;
 	}
-	if (coopBattleAuthority().phase != CoopBattlePhase::Active || !coopBattleAuthority().peerAbsent.load())
+	if (coopBattleAuthority().phase != CoopBattlePhase::Active || !coopBattleAuthority().peerAbsent.load()
+		|| seat <= 0 || seat >= COOP_MAX_SEATS || g_seatOffers[seat].open)
 	{
 		Log(LOG_WARNING) << "[coop-handshake] offerRejoinBattle() called while the battle is not "
 			"paused (phase=" << static_cast<int>(coopBattleAuthority().phase.load()) << ", peerAbsent="
@@ -33809,13 +34009,22 @@ void offerRejoinBattle(Game* game)
 	// assignSeatsAndFactions() for a battle being generated for the first
 	// time.
 	const std::uint32_t battleId = coopBattleAuthority().battleId;
-	g_coopResumedOfferFailed = false; // coop: a new offer, a new answer
+
+	// When others stay in this battle, their stream goes on: what has changed since the last event goes out to them
+	// first, so the copy below is the battle as they have it, and it says which event is the last one in it.
+	const bool alone = coopOnlyPlayerOfBattle(seat);
+	if (!alone)
+	{
+		CoopReveal::flushQuiescent();
+		CoopDelta::flushSync();
+	}
 
 	// Snapshot the LIVE battle exactly as it stands right now
 	// (emitPreparedOffer()'s precedent) - the rejoiner gets the battle
 	// as it currently is, not as it was when the peer left.
 	game->getSavedGame()->saveCoopToMemory("battlehost", game->getMod(), "battlehost");
-	CoopDelta::seed(battle); // re-seed from the live battle the rejoiner receives
+	if (alone)
+		CoopDelta::seed(battle); // re-seed from the live battle the rejoiner receives
 
 	std::string blob;
 	{
@@ -33832,7 +34041,7 @@ void offerRejoinBattle(Game* game)
 	const std::string sha = coopSha256Hex(blob);
 	// coop (TEST-ONLY): corrupt_next_blob is consumed by an automatic repair's offer too, after the
 	// sha (offerBattle()'s own flip), so the second player refuses it `corrupt`. Inert unless armed; never a rejoin offer.
-	if (g_coopOfferIsResync && g_coopCorruptNextBlobRequested)
+	if (resync && g_coopCorruptNextBlobRequested)
 	{
 		g_coopCorruptNextBlobRequested = false;
 		std::lock_guard<std::mutex> lock(connectionTCP::coopFilesMutex);
@@ -33851,33 +34060,28 @@ void offerRejoinBattle(Game* game)
 		seats.push_back(s);
 	}
 
-	// Reopen the handshake (Handshake, not Idle) while the rejoiner streams
-	// in - onReady() flips it back to Active on success (and clears
-	// peerAbsent there, not here: a refuse/mismatch must leave the pause
-	// exactly as it was, see onRefuse()/onReady()'s own resumed branches).
-	coopBattleAuthority().phase = CoopBattlePhase::Handshake;
-
-	g_pendingHost = PendingHost();
-	g_pendingHost.prepared = true;
-	g_pendingHost.active = true;
-	g_pendingHost.battleId = battleId;
-	g_pendingHost.gamemode = connectionTCP::_coopGamemode;
-	g_pendingHost.seats = seats;
-	g_pendingHost.resumed = true;
-	g_pendingHost.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
+	PendingHost pending;
+	pending.prepared = true;
+	pending.active = true;
+	pending.battleId = battleId;
+	pending.gamemode = connectionTCP::_coopGamemode;
+	pending.seats = seats;
+	pending.resumed = true;
+	pending.blob = coopBattleBlob();
+	pending.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
 	// coop (TEST-ONLY `resync_ready_mismatch`, HOST): the repair offer expects a wrong copy hash. Inert unless armed.
-	if (g_coopOfferIsResync && coopTestResyncReadyMismatchTake())
+	if (resync && coopTestResyncReadyMismatchTake())
 	{
-		g_pendingHost.saveBlobHex += "-mismatch";
+		pending.saveBlobHex += "-mismatch";
 		Log(LOG_WARNING) << "[coop-resync] TEST-ONLY resync_ready_mismatch fired: the repair offer expects a wrong copy hash";
 	}
-	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
 	offer["protocolVersion"] = 1;
 	offer["battleId"] = battleId;
-	offer["gamemode"] = g_pendingHost.gamemode;
+	offer["gamemode"] = pending.gamemode;
+	offer["streamSeq"] = CoopEmit::lastSeqEmitted();
 	offer["seatMap"] = coopBuildRealSeatMap(seats);
 	offer["blobBytes"] = Json::UInt64(blob.size());
 	offer["blobSha"] = sha;
@@ -33893,7 +34097,7 @@ void offerRejoinBattle(Game* game)
 	// rejoiner starts its own there (CoopEndTurn::seedRejoinPhase()). Additive key; protocolVersion stays 1.
 	offer["endTurnPhase"] = CoopEndTurn::rejoinPhase();
 	// coop: the automatic desync repair's offer says so; a rejoin offer never carries the key.
-	if (g_coopOfferIsResync)
+	if (resync)
 		offer["resync"] = true;
 	// coop: the battle document carries no side (vanilla saves only on the player's turn), so
 	// the repair's offer names the side the host's battle is on; the second player's reload takes it before the release.
@@ -33929,12 +34133,34 @@ void offerRejoinBattle(Game* game)
 		equip["ready"] = coopEquipReadyJson();
 		offer["equip"] = equip;
 	}
+	pending.offer = offer;
 
-	CoopEmit::sendBattle(offer);
+	if (alone)
+	{
+		// Reopen the handshake (Handshake, not Idle) while the rejoiner streams
+		// in - onReady() flips it back to Active on success (and clears
+		// peerAbsent there, not here: a refuse/mismatch must leave the pause
+		// exactly as it was, see onRefuse()/onReady()'s own resumed branches).
+		coopBattleAuthority().phase = CoopBattlePhase::Handshake;
+		g_pendingHost = pending;
+		coopSendStartOffer(seat, true);
+	}
+	else
+	{
+		// The battle stays Active for the others, and nobody acts in it while somebody is missing or loads (peerAbsent).
+		// The aliens' knowledge of the map is in no copy: it is the first event behind this one.
+		const PendingHost kept = g_pendingHost;
+		g_pendingHost = pending;
+		coopSendStartOffer(seat, true);
+		g_pendingHost = kept;
+		CoopFog::authorHostilePass(battle, true);
+		CoopReveal::armHostileBaseline();
+	}
 
 	Log(LOG_INFO) << "[coop-handshake] rejoin battle_offer sent (battleId=" << battleId
-		<< ", blobBytes=" << blob.size() << ", saveBlob=" << g_pendingHost.saveBlobHex << ")"
-		<< (equipOpen ? " [equip phase open, kept ready flags]" : "");
+		<< ", blobBytes=" << blob.size() << ", saveBlob=" << pending.saveBlobHex << ")"
+		<< (equipOpen ? " [equip phase open, kept ready flags]" : "")
+		<< (alone ? "" : " [the others stay, last event " + std::to_string(CoopEmit::lastSeqEmitted()) + "]");
 }
 
 // The DISK-RESUME sibling of offerRejoinBattle() above -
@@ -33946,7 +34172,7 @@ void offerRejoinBattle(Game* game)
 // initBattleAuthority() (mints a FRESH battleId, same shared counter
 // prepareBattleOffer() uses) and DOES rebuild the seat->faction store,
 // unlike the rejoin sibling which reuses both verbatim.
-void offerResumedBattle(Game* game)
+void offerResumedBattle(Game* game, int seat)
 {
 	if (!game || !connectionTCP::getServerOwner())
 	{
@@ -34078,9 +34304,9 @@ void offerResumedBattle(Game* game)
 	g_pendingHost.resumed = true;
 	g_pendingHost.fromDisk = true;
 	g_pendingHost.saveBlobHex = coopComputeSaveBlobBucketHex(battle);
+	coopDropOffers();
 	CoopPlayersKeeper::setStarted(true);
 	CoopPlayersKeeper::setState({ 0 }, CoopPlayerState::Playing);
-	CoopPlayersKeeper::setState(CoopPlayers::clients(), CoopPlayerState::Loading);
 
 	Json::Value offer(Json::objectValue);
 	offer["state"] = "battle_offer";
@@ -34110,12 +34336,71 @@ void offerResumedBattle(Game* game)
 	offer["missionLabel"] = missionLabel;
 	offer["mapSets"] = coopBattleMapSets(battle);
 
-	CoopEmit::sendBattle(offer);
+	g_pendingHost.offer = offer;
+	g_pendingHost.blob = coopBattleBlob();
+	coopSendStartOffer(seat, true);
 
 	Log(LOG_INFO) << "[coop-handshake] disk-resume battle_offer sent (battleId=" << battleId
 		<< ", gamemode=" << gamemode << ", blobBytes=" << blob.size()
 		<< ", turnMode=" << coopTurnModeName(coopBattleAuthority().turnMode)
 		<< ", saveBlob=" << g_pendingHost.saveBlobHex << ")";
+}
+
+void offerBattleTo(Game* game, int seat)
+{
+	if (!game || !connectionTCP::getServerOwner() || seat <= 0 || seat >= COOP_MAX_SEATS)
+		return;
+	if (g_seatOffers[seat].open)
+	{
+		Log(LOG_WARNING) << "[coop-handshake] seat " << seat << " asks for the battle that is on its way to it - ignoring";
+		return;
+	}
+	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Active && !coopBattleAuthority().peerAbsent.load())
+	{
+		Log(LOG_WARNING) << "[coop-handshake] seat " << seat << " asks for a battle that nobody is missing in - ignoring";
+		return;
+	}
+	g_offerWaits.add(seat);
+	CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Loading);
+	offerWaitingBattles(game);
+}
+
+void offerWaitingBattles(Game* game)
+{
+	if (g_offerWaits.empty())
+		return;
+	for (int seat : CoopPlayers::clients())
+	{
+		if (!g_offerWaits.has(seat))
+			continue;
+		const CoopBattlePhase phase = coopBattleAuthority().phase.load();
+		if (phase == CoopBattlePhase::Idle)
+		{
+			g_offerWaits.remove(seat);
+			offerResumedBattle(game, seat);
+		}
+		else if (phase == CoopBattlePhase::Handshake)
+		{
+			if (!g_pendingHost.active)
+				continue; // it has not gone out to anybody yet
+			g_offerWaits.remove(seat);
+			coopSendStartOffer(seat, true);
+			Log(LOG_INFO) << "[coop-handshake] the battle that starts is offered to seat " << seat << " too (battleId="
+				<< g_pendingHost.battleId << ")";
+		}
+		else if (phase == CoopBattlePhase::Active)
+		{
+			if (!coopBattleQuiescent())
+				continue; // a copy is made between two actions
+			g_offerWaits.remove(seat);
+			offerRejoinBattle(game, seat);
+		}
+		else // the battle is over
+		{
+			g_offerWaits.remove(seat);
+			CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Playing);
+		}
+	}
 }
 
 void abandonPreparedOffer(Game* game)
@@ -34138,6 +34423,7 @@ void abandonPreparedOffer(Game* game)
 		"before the briefing entered the battle - resetting authority";
 	resetBattleAuthority();
 	g_pendingHost = PendingHost();
+	coopDropOffers();
 }
 
 void onOffer(Game* game, const Json::Value& offer)
@@ -34187,6 +34473,7 @@ void onOffer(Game* game, const Json::Value& offer)
 		{
 			g_coopResyncOfferStash = offer;
 			g_coopResyncTeardownLatch = true;
+			CoopPump::keepWaiting({}); // what came before the offer belongs to the wrong copy; what comes behind it, to the new one
 			Log(LOG_INFO) << "[coop-resync] client: repair offer (battleId=" << battleId
 				<< ") stashed - this battle is torn down at the pump";
 			return;
@@ -34262,6 +34549,7 @@ void onOffer(Game* game, const Json::Value& offer)
 	g_pendingClient.stage = offer.isMember("stageOf"); // a stage offer (probe only)
 	g_pendingClient.resync = offer.get("resync", false).asBool(); // coop: the automatic repair's offer
 	g_pendingClient.resyncSide = offer.isMember("resyncSide") ? coopWireStringToFaction(offer["resyncSide"].asString()) : -1;
+	g_pendingClient.streamSeq = offer.get("streamSeq", 0u).asUInt(); // presence-gated, 0 = absent
 	// presence-gated - the host's synced game options, a full-table re-assert
 	// (applies at a version >= the last one applied; heals a dropped set).
 	const Json::Value hostRulesSO = offer.get("hostRules", Json::Value());
@@ -34331,6 +34619,36 @@ void onOffer(Game* game, const Json::Value& offer)
 		<< (g_pendingClient.turnMode.empty() ? " [key ABSENT - parallel default]" : "")
 		<< ", expecting " << g_pendingClient.blobBytes << " bytes)"
 		<< ", research=" << research.size();
+}
+
+void onCancelled(Game* game, const Json::Value& cancelled)
+{
+	const std::uint32_t battleId = cancelled.get("battleId", 0u).asUInt();
+	if (!game || connectionTCP::getServerOwner() || battleId == 0)
+		return;
+	takeHostsLastWords(); // these are them
+	if (g_coopNamingOfferStash.isObject() && g_coopNamingOfferStash.get("battleId", 0u).asUInt() == battleId)
+		g_coopNamingOfferStash = Json::Value();
+	if (battleId != coopBattleAuthority().battleId.load() || coopBattleAuthority().phase.load() == CoopBattlePhase::Idle)
+		return;
+	const bool loaded = coopBattleAuthority().phase.load() == CoopBattlePhase::Active;
+	Log(LOG_WARNING) << "[coop-handshake] the host has called off battle " << battleId << (loaded ? ", which this machine has loaded" : "");
+	CoopStreams::receivedAll(0);
+	if (SavedBattleGame* battle = loaded && game->getSavedGame() ? game->getSavedGame()->getSavedBattle() : nullptr)
+	{
+		game->getCursor()->setVisible(true);
+		if (battle->getAmbientSound() != Mod::NO_SOUND)
+			game->getMod()->getSoundByDepth(0, battle->getAmbientSound())->stopLoop();
+		game->resetTouchButtonFlags();
+		coopUnwindToSafeState(game);
+		Options::baseXResolution = Options::baseXGeoscape;
+		Options::baseYResolution = Options::baseYGeoscape;
+		game->getScreen()->resetDisplay(false);
+		game->getSavedGame()->setBattleGame(0);
+	}
+	coopResetBattleScope();
+	if (!cancelled.get("file", "").asString().empty())
+		coopNotePartnerMapFileMissing(game, cancelled.get("player", "").asString(), cancelled["file"].asString());
 }
 
 bool clientBlobProgress(std::uint64_t* have, std::uint64_t* want)
@@ -34525,6 +34843,8 @@ void onBlobChunkAppended(Game* game)
 	// Same re-apply for the turn mode, same reason - the initBattleAuthority()
 	// call above reset the mirror to the parallel default.
 	coopBattleAuthority().turnMode = coopTurnModeFromString(g_pendingClient.turnMode);
+	// The events that the host sent while this copy was on its way wait already: those behind it are applied from here on.
+	CoopPump::startAfter(g_pendingClient.streamSeq);
 	coopBattleAuthority().phase = CoopBattlePhase::Active;
 	// This CLIENT's Active-transition seed - the per-
 	// battle point for both a fresh join and a rejoin after a partner drop (this
@@ -34783,18 +35103,20 @@ void onBlobChunkAppended(Game* game)
 // HOST: the battle goes to each player who accepted it, as soon as no other copy is on its way there. Called on every frame.
 void coopStartWaitingBattles()
 {
-	if (!g_pendingHost.active || coopBattleAuthority().phase != CoopBattlePhase::Handshake)
-		return;
-	for (auto it = g_pendingHost.streamsTo.begin(); it != g_pendingHost.streamsTo.end();)
+	for (int seat = 1; seat < COOP_MAX_SEATS; ++seat)
 	{
-		if (CoopStreams::busy(*it))
-		{
-			++it;
+		SeatOffer& own = g_seatOffers[seat];
+		if (!own.open || !own.accepted || own.streaming || CoopStreams::busy(seat))
 			continue;
-		}
-		CoopStreams::start(*it, CoopStreams::Kind::Battle, []() { return coopStreamText("battlehost"); });
-		Log(LOG_INFO) << "[coop-handshake] the battle streams to seat " << *it << " (battleId=" << g_pendingHost.battleId << ")";
-		it = g_pendingHost.streamsTo.erase(it);
+		own.streaming = true;
+		const std::shared_ptr<const std::string> blob = own.blob;
+		CoopStreams::start(seat, CoopStreams::Kind::Battle, [blob]()
+		{
+			if (g_coopTestStreamKeyMiss.load()) // TEST-ONLY, inert unless armed
+				throw std::runtime_error("Failed to read from hash map with key: battlehost");
+			return *blob;
+		});
+		Log(LOG_INFO) << "[coop-handshake] the battle streams to seat " << seat << " (battleId=" << own.battleId << ")";
 	}
 }
 
@@ -34803,17 +35125,12 @@ void onAccept(Game* game, const Json::Value& accept)
 	if (!game || !connectionTCP::getServerOwner())
 		return;
 
-	if (!g_pendingHost.active || coopBattleAuthority().phase != CoopBattlePhase::Handshake)
-	{
-		Log(LOG_WARNING) << "[coop-handshake] battle_accept received with no matching pending offer - ignoring";
-		return;
-	}
-
 	const std::uint32_t battleId = accept.get("battleId", 0u).asUInt();
-	if (battleId != g_pendingHost.battleId)
+	SeatOffer* own = coopSenderOffer(battleId);
+	if (!own || own->accepted)
 	{
-		Log(LOG_WARNING) << "[coop-handshake] battle_accept battleId mismatch (" << battleId
-			<< " != " << g_pendingHost.battleId << ") - ignoring";
+		Log(LOG_WARNING) << "[coop-handshake] battle_accept received with no matching pending offer (battleId=" << battleId
+			<< ", seat " << CoopNet::sender() << ") - ignoring";
 		return;
 	}
 
@@ -34825,17 +35142,15 @@ void onAccept(Game* game, const Json::Value& accept)
 	// the line below says researchTopics=-1.
 	const int researchSeat = accept.get("seat", -1).asInt();
 	bool researchStored = false;
-	if (accept.isMember("research") && researchSeat >= 1 && researchSeat <= 3
-		&& std::find(g_pendingHost.seats.begin(), g_pendingHost.seats.end(), researchSeat) != g_pendingHost.seats.end())
+	if (accept.isMember("research") && researchSeat == CoopNet::sender())
 	{
 		coopStoreSeatResearch(researchSeat, accept["research"], game->getMod());
 		researchStored = true;
 	}
 
 	// A world may still be on its way to that player: the battle follows it.
-	const int streamSeat = CoopNet::sender() > 0 ? CoopNet::sender() : researchSeat;
-	g_pendingHost.streamsTo.insert(streamSeat);
-	if (CoopStreams::busy(streamSeat))
+	own->accepted = true;
+	if (CoopStreams::busy(CoopNet::sender()))
 		Log(LOG_INFO) << "[coop-handshake] battle blob deferred: a world stream to the partner is still running";
 	coopStartWaitingBattles();
 
@@ -34846,6 +35161,16 @@ void onAccept(Game* game, const Json::Value& accept)
 		<< ", researchUnknown=" << (researchStored ? coopSeatResearchUnknown(researchSeat) : 0);
 }
 
+// A running battle whose offer failed: it stays paused. Another player's offer goes on.
+static void coopBackToPause()
+{
+	coopBattleAuthority().peerAbsent = true;
+	if (coopBattleAuthority().phase != CoopBattlePhase::Handshake || coopAnyOfferOpen())
+		return;
+	coopBattleAuthority().phase = CoopBattlePhase::Active;
+	g_pendingHost = PendingHost();
+}
+
 void onRefuse(Game* game, const Json::Value& refuse)
 {
 	if (!game || !connectionTCP::getServerOwner())
@@ -34854,17 +35179,22 @@ void onRefuse(Game* game, const Json::Value& refuse)
 	const std::uint32_t battleId = refuse.get("battleId", 0u).asUInt();
 	const std::string reason = refuse.get("reason", "").asString();
 
-	if (!g_pendingHost.active || battleId != g_pendingHost.battleId)
+	SeatOffer* own = coopSenderOffer(battleId);
+	if (!own)
 	{
 		Log(LOG_WARNING) << "[coop-handshake] battle_refuse for an unknown/stale battleId ("
 			<< battleId << ", reason=" << reason << ") - ignoring";
 		return;
 	}
+	const int seat = CoopNet::sender();
+	const SeatOffer refused = *own;
+	*own = SeatOffer();
+	CoopStreams::stop(seat);
 
 	Log(LOG_ERROR) << "[coop-handshake] battle_refuse received (battleId=" << battleId
 		<< ", reason=" << reason << ") - tearing down and returning to geoscape/lobby cleanly";
 
-	if (g_pendingHost.resumed)
+	if (refused.resumed)
 	{
 		// A REJOIN's offer never regenerated a battle -
 		// it is the host's own still-alive one, paused when the partner left. Unlike
@@ -34874,10 +35204,9 @@ void onRefuse(Game* game, const Json::Value& refuse)
 		// made, instead of tearing down the very battle the pause kept alive.
 		Log(LOG_WARNING) << "[coop-handshake] rejoin refused (" << reason
 			<< ") - the host's paused battle is untouched; peerAbsent stays set";
-		coopResumedOfferFailedNote("refused"); // coop
-		coopSetWaitsForMapFile(game, CoopPlayers::name(CoopNet::sender()), refuse.get("file", "").asString()); // coop
-		coopBattleAuthority().phase = CoopBattlePhase::Active;
-		g_pendingHost = PendingHost();
+		coopResumedOfferFailedNote(seat, "refused"); // coop
+		coopSetWaitsForMapFile(game, CoopPlayers::name(seat), refuse.get("file", "").asString()); // coop
+		coopBackToPause();
 		return;
 	}
 
@@ -34888,21 +35217,30 @@ void onRefuse(Game* game, const Json::Value& refuse)
 	const std::string file = refuse.get("file", "").asString();
 	if (file.empty())
 	{
-		coopUnwindFailedStart(game, "refused");
+		coopUnwindFailedStart(game, "refused", seat);
 		return;
 	}
 	// coop: that player's game misses a map file. A battle that can be called off is, and the host reads why. A base defense and
 	// a mission's next part cannot: they wait for the player, as for one who was lost during the start.
-	const std::string player = CoopPlayers::name(CoopNet::sender());
-	const bool waits = g_coopStageArm != 0 || (coopFailedStartInScope(game)
+	const std::string player = CoopPlayers::name(seat);
+	const bool waits = refused.stage || g_coopStageArm != 0 || (coopFailedStartInScope(game)
 		&& game->getSavedGame()->getSavedBattle()->getMissionType() == "STR_BASE_DEFENSE");
-	coopUnwindFailedStart(game, waits ? "partner lost" : "refused");
+	if (waits && !coopOnlyPlayerOfBattle(seat))
+	{
+		// The others have this battle or are about to. It stays for them, and waits for the one who cannot load it.
+		coopResumedOfferFailedNote(seat, "refused");
+		coopSetWaitsForMapFile(game, player, file);
+		coopBattleAuthority().peerAbsent = true;
+		game->getCoopMod()->waitForMissingPlayer(true);
+		return;
+	}
+	coopUnwindFailedStart(game, waits ? "partner lost" : "refused", seat, file);
 	if (!waits)
 	{
 		coopNotePartnerMapFileMissing(game, player, file);
 		return;
 	}
-	coopResumedOfferFailedNote("refused");
+	coopResumedOfferFailedNote(seat, "refused");
 	coopSetWaitsForMapFile(game, player, file);
 	connectionTCP::session.resumeAck = false;
 	connectionTCP::session.freeze();
@@ -34916,12 +35254,16 @@ void onReady(Game* game, const Json::Value& ready)
 
 	const std::uint32_t battleId = ready.get("battleId", 0u).asUInt();
 
-	if (!g_pendingHost.active || battleId != g_pendingHost.battleId)
+	SeatOffer* own = coopSenderOffer(battleId);
+	if (!own)
 	{
 		Log(LOG_WARNING) << "[coop-handshake] battle_ready for an unknown/stale battleId ("
 			<< battleId << ") - ignoring";
 		return;
 	}
+	const int seat = CoopNet::sender();
+	const SeatOffer mine = *own;
+	*own = SeatOffer();
 
 	const std::string clientSaveBlob = ready.get("saveBlob", "").asString();
 	const bool hPresent = ready.isMember("h") && ready["h"].isObject() && ready["h"].size() > 0;
@@ -34945,14 +35287,14 @@ void onReady(Game* game, const Json::Value& ready)
 	// does (coopUnwindToSafeState + drop the battle + resetBattleAuthority)
 	// and simply never advances phase to Active; the client gets no
 	// refusal notice.
-	if (clientSaveBlob.empty() || clientSaveBlob != g_pendingHost.saveBlobHex)
+	if (clientSaveBlob.empty() || clientSaveBlob != mine.saveBlobHex)
 	{
 		Log(LOG_ERROR) << "[coop-handshake] battle_ready saveBlob MISMATCH (battleId=" << battleId
-			<< ", host=" << g_pendingHost.saveBlobHex << ", client=" << clientSaveBlob
+			<< ", host=" << mine.saveBlobHex << ", client=" << clientSaveBlob
 			<< ") - real divergence under the canonical bucket hash; refusing/"
 			"tearing down - no battle starts unequal";
 
-		if (g_pendingHost.resumed)
+		if (mine.resumed)
 		{
 			// Same reasoning as onRefuse()'s resumed
 			// branch - a rejoin's client copy failed to match, but the
@@ -34962,26 +35304,27 @@ void onReady(Game* game, const Json::Value& ready)
 			// mismatch discards the just-generated one.
 			Log(LOG_WARNING) << "[coop-handshake] rejoin desync - the host's "
 				"paused battle is untouched; peerAbsent stays set for a further rejoin attempt";
-			coopResumedOfferFailedNote("ready mismatch"); // coop
-			coopBattleAuthority().phase = CoopBattlePhase::Active;
-			g_pendingHost = PendingHost();
+			coopResumedOfferFailedNote(seat, "ready mismatch"); // coop
+			coopBackToPause();
 			return;
 		}
 
-		coopUnwindFailedStart(game, "ready mismatch");
+		coopUnwindFailedStart(game, "ready mismatch", CoopPlayers::connected().size() > 2 ? -1 : seat);
 		return;
 	}
 
 	Log(LOG_INFO) << "[coop-handshake] battle_ready saveBlob EQUAL (" << clientSaveBlob
 		<< ", battleId=" << battleId << ")";
 
+	// The first player who has it makes the battle Active. The others find what happened since in their queues.
+	const bool first = coopBattleAuthority().phase.load() == CoopBattlePhase::Handshake;
 	// Captured before the g_pendingHost reset just below
 	// clears it.
-	const bool wasResumed = g_pendingHost.resumed;
+	const bool wasResumed = first ? g_pendingHost.resumed : mine.resumed;
 	// Same reason - captured before the reset. Always
 	// false when wasResumed is false (offerResumedBattle() is the only writer
 	// of fromDisk, and it always sets resumed=true alongside it).
-	const bool fromDisk = g_pendingHost.fromDisk;
+	const bool fromDisk = first && g_pendingHost.fromDisk;
 	// The persisted baton holder, read from the
 	// BattleAuthority::activeSeat MIRROR coopLoadActiveSeat() (BattleAuthority.h)
 	// populated at SavedBattleGame::load() time - captured here, before
@@ -34995,12 +35338,18 @@ void onReady(Game* game, const Json::Value& ready)
 	// thing battle admission actually gates (CoopArbiter::onIntent's
 	// isCoopBattle() check) and does not touch the state stack at all.
 	coopBattleAuthority().phase = CoopBattlePhase::Active;
-	CoopPlayersKeeper::setState({ CoopNet::sender() }, CoopPlayerState::Playing);
+	if (mine.resync)
+		CoopPlayersKeeper::endRepair(seat, true);
+	CoopPlayersKeeper::setState({ seat }, CoopPlayerState::Playing);
 	// The HOST's Active-transition broadcast - the ONE
 	// site common to both a fresh battle and a resumed one, so the
 	// first battle_speed_seats table goes out right after Active either way.
 	CoopSpeed::tableChanged();
-	if (wasResumed)
+	// nobody acts while somebody else is missing or still loads
+	const bool everybodyIsIn = CoopPlayers::allPlaying();
+	if (mine.resumed)
+		coopSession = true;
+	if (everybodyIsIn && (wasResumed || mine.resumed || coopBattleAuthority().peerAbsent.load()))
 	{
 		// The rejoin succeeded - resume admission. The partner-drop pause latched
 		// peerAbsent instead of tearing the battle down when the peer left;
@@ -35012,20 +35361,13 @@ void onReady(Game* game, const Json::Value& ready)
 		// resumed battle starts clean, so a LATER, separate leave never
 		// inherits this one's reason.
 		coopBattleAuthority().peerLeftByChoice = false;
-		// disconnectTCP()
-		// unconditionally zeroes this global at the TOP of every disconnect
-		// (including the mid-Active-battle leave the partner-drop pause otherwise
-		// spares), and the older mechanism that set it back on a resume
-		// (close_load_progress -> ... -> COOP_READY_HOST, see that handler's
-		// own comment) is disabled along with
-		// campaign_resume_battle - nothing sets it true on ANY resume without
-		// this. The handshake's own hash-checked success is the reliable
-		// signal (mirrors the client-side onBlobChunkAppended code).
-		coopSession = true;
 	}
-	g_pendingHost = PendingHost();
-	g_coopStageOfferPending = false; // coop: the start is Active
-	g_coopStageArm = 0; // coop: part 2 started; nothing left to park
+	if (first)
+	{
+		g_pendingHost = PendingHost();
+		g_coopStageOfferPending = false; // coop: the start is Active
+		g_coopStageArm = 0; // coop: part 2 started; nothing left to park
+	}
 
 	// The host closed its briefing on an all-aliens-dead start while
 	// still in phase Handshake - the held aliens-crashed battle_end is the first ev after Active, and the fresh-battle
@@ -35067,7 +35409,15 @@ void onReady(Game* game, const Json::Value& ready)
 	// state is freshly allocated on ITS side regardless (onBlobChunkAppended's
 	// CoopFog::reset()/ensureAllocated()) and EMPTY: the host's hostile
 	// baseline restate fills it, after a rejoin too.
-	if (!wasResumed || fromDisk)
+	if (!first)
+	{
+		// The battle runs for others. This player's END TURN press is dropped after a return (it must press again), and the count,
+		// which is no event, goes out again with everybody in it. So does what the players hold before turn 1.
+		if (SavedBattleGame* activeBattle = connectionTCP::getStaticBattle())
+			CoopEndTurn::onSeatRejoined(activeBattle, mine.resumed ? seat : -1);
+		CoopPresence::g_holdsPending = true;
+	}
+	else if (!wasResumed || fromDisk)
 	{
 		if (SavedBattleGame* activeBattle = connectionTCP::getStaticBattle())
 		{
@@ -35106,14 +35456,15 @@ void onReady(Game* game, const Json::Value& ready)
 		CoopReveal::armHostileBaseline();
 		// the returning player's END TURN press is dropped (it must press again)
 		// and both machines get the true tally; the pause kept it.
-		CoopEndTurn::onSeatRejoined(activeBattle);
+		CoopEndTurn::onSeatRejoined(activeBattle, seat);
 	}
 
 	// coop: an in-memory offer that was the automatic repair's - the copy is EQUAL; the pump releases
-	// the pause once the second player's resume_ack is in. Flag only (a message handler).
-	if (wasResumed && !fromDisk && g_coopResyncInFlight)
+	// the pause once that player's resume_ack is in. Flag only (a message handler).
+	if (g_coopResyncInFlight.has(seat))
 	{
-		g_coopResyncDone = true;
+		g_coopResyncInFlight.remove(seat);
+		g_coopResyncDone.add(seat);
 		coopResyncCount("completed");
 		Log(LOG_INFO) << "[coop-resync] host: the repaired copy is EQUAL (battleId=" << battleId << ") - released at the pump";
 	}
@@ -35121,14 +35472,13 @@ void onReady(Game* game, const Json::Value& ready)
 	// An in-memory rejoin during an
 	// OPEN fatal-wounds vote re-sends its open ev through the vote's ONE emitter, after the hostile `base` restate the
 	// choke ships first. The returning seat's stored answer is dropped first, so it is asked again
-	// (seat 0 is this host, every other seat the one peer in this 2-seat build); this host's stands.
+	// and every other player's stands.
 	// The rejoined client asks once no co-op dialog is on top (dialog 68 until RESUME); the host's decided
 	// latch waits under dialog 62. An armed vote opens by itself and a decided one closes once 62 pops.
-	if (wasResumed && !fromDisk)
+	if (mine.resumed && !fromDisk)
 	{
 		if (g_fatalVoteState.load() == FV_OPEN)
 		{
-			const int me = coopBattleAuthority().localSeat.load();
 			int dropped = 0;
 			Json::Value note(Json::objectValue);
 			note["answers"] = Json::Value(Json::objectValue);
@@ -35136,7 +35486,7 @@ void onReady(Game* game, const Json::Value& ready)
 				std::lock_guard<std::mutex> lock(g_fatalVoteMutex);
 				for (auto it = g_fatalVote.answers.begin(); it != g_fatalVote.answers.end();)
 				{
-					if (it->first != me)
+					if (it->first == seat)
 					{
 						it = g_fatalVote.answers.erase(it);
 						++dropped;
@@ -35156,7 +35506,7 @@ void onReady(Game* game, const Json::Value& ready)
 	// coop: a CONTINUE BATTLE resume has no host RESUME press (as main #181). The host's wait
 	// dialog (LobbyMenu::continueCustomBattle pushed it) closes here, so the second player's resume_ack, queued right behind its
 	// battle_ready, finds no host wait dialog and releases the player's hold (campaign_begun); the loading flag ends here.
-	if (fromDisk && connectionTCP::session.customBattleResumeLoading)
+	if (everybodyIsIn && connectionTCP::session.customBattleResumeLoading)
 	{
 		{
 			// coop: the player's report form over the wait dialog closes, and opens again on top once it is gone
@@ -35168,6 +35518,12 @@ void onReady(Game* game, const Json::Value& ready)
 		connectionTCP::session.completeCustomBattleResumeLoad();
 	}
 
+	if (!first)
+	{
+		Log(LOG_INFO) << "[coop-handshake] seat " << seat << " is in the battle too (battleId=" << battleId
+			<< (everybodyIsIn ? "), everybody is" : "), the battle still waits for somebody");
+		return;
+	}
 	Log(LOG_INFO) << "[coop-handshake] HOST phase Active (battleId=" << battleId
 		<< (fromDisk ? ", RESUMED (disk) - peerAbsent cleared, admission resumed, "
 			"fog/reveal re-authored, baton restored"
@@ -35178,6 +35534,7 @@ void onReady(Game* game, const Json::Value& ready)
 void resetPendingState()
 {
 	g_pendingHost = PendingHost();
+	coopDropOffers();
 	g_coopStageOfferPending = false; // coop: the session or battle scope reset
 	g_pendingClient = PendingClient();
 	g_coopCorruptNextBlobRequested = false; // don't leak a stale request into the next battle
@@ -35198,7 +35555,7 @@ void resetPendingState()
 // (above, beside initBattleAuthority()); everything here runs on the main thread (the pump, InventoryState's OK). =====
 
 // The Inventory surface of an InventoryState (its own surface list - no vanilla accessor).
-static Inventory* coopEquipInventoryOf(InventoryState* st)
+Inventory* coopEquipInventoryOf(InventoryState* st)
 {
 	if (!st)
 		return nullptr;
@@ -36082,7 +36439,7 @@ static void coopEquipHoldSample()
 		// once. The players who stay get the table now, the one who left after coming back.
 		bool ended = false;
 		for (int s = 0; s < 4; ++s)
-			ended = (s != me && !coopEquipSeatPresent(s) && coopEquipHoldEnd(s, "leave")) || ended;
+			ended = (s != me && !CoopPlayers::player(s).playing() && coopEquipHoldEnd(s, "leave")) || ended;
 		if (ended)
 			coopEquipHoldsSend(-1, -1);
 	}
@@ -36464,394 +36821,6 @@ static void coopBasePresencePump(Game* game)
 	}
 }
 
-// ----- coop: LIVE GEAR on a base inventory screen (SHARED or SEPARATE). While both players show the same pile (the same
-// CoopBasePresence key) the host owns the gear of every soldier on it, as in the pre-battle equip phase. The client sends its
-// own soldiers' gear after each change it makes (`base_inv_rec {key, seat, seq, full, units: [{id, gear}]}`); the host rebuilds
-// them and answers with the gear it then holds (`base_inv_state {key, seat, ack, full, units}`: every soldier whose gear
-// changed on the host, and each soldier of the rec it could not fill as sent). Each screen rebuilds a soldier from its own
-// pile to the gear it gets (InventoryState::coopAdoptGear), so the piles follow: both come from the same stores. A SEPARATE
-// screen shows only its player's soldiers: a partner soldier it does not show (InventoryState::coopHiddenSoldiers) takes
-// its gear's items off the pile instead. gear =
-// InventoryState::coopGearOf(). A client soldier waits for the answer to the last rec that carried it. A rebuild that comes out
-// short asks for every soldier (full) at most kFullTriesMax times in a row. `base_inv_open {key, seat, reply}` tells the partner
-// which pile this machine's base screen shows ("" = none); a non-reply one is answered. Reliable FIFO messages, main thread.
-// Nothing here writes the world: each screen's OK commits its own soldiers as before (SHARED: SharedEcon::baseEquipOk;
-// SEPARATE: InventoryState::submitOneWorldLayouts).
-namespace CoopBaseGear
-{
-static std::string g_sentKey;             // the pile this machine last announced
-static std::string g_peerKey;             // the pile the partner last announced
-static bool g_live = false;               // both show g_sentKey
-static int g_seq = 0;                     // CLIENT: the last rec sent (never reset)
-static std::map<int, int> g_unitSeq;      // CLIENT: soldier id -> the rec that last carried it
-static int g_ack = 0;                     // HOST: the last rec applied
-static int g_ackSent = 0;                 // HOST: the last ack sent
-static std::map<int, std::string> g_sent; // soldier id -> the gear last sent or rebuilt (HOST: every soldier; CLIENT: its own)
-static std::set<int> g_force;             // HOST: soldiers sent on the next pass (a rec it could not fill as sent)
-static bool g_fullDue = false;            // HOST: the next pass sends every soldier
-static bool g_fullAsked = false;          // CLIENT: a full answer is awaited
-static int g_fullTries = 0;               // CLIENT: full answers in a row that still came out short
-static Uint32 g_lastPass = 0;
-static std::vector<Json::Value> g_inbox;  // base_inv_rec / base_inv_state, applied by the pump
-static const Uint32 kPassMs = 100;
-static const int kFullTriesMax = 3;
-static const size_t kInboxMax = 256;
-}
-
-// coop: the registered base screen anywhere on the stack (covered too) while its battle is the save's; else nullptr.
-static InventoryState* coopBaseGearScreen(Game* game)
-{
-	if (!game || !CoopBasePresence::g_screen || !game->getSavedGame())
-		return nullptr;
-	for (State* s : game->getStates())
-	{
-		if (s == CoopBasePresence::g_screen)
-		{
-			InventoryState* st = dynamic_cast<InventoryState*>(s);
-			return st && st->coopBattle() && st->coopBattle() == game->getSavedGame()->getSavedBattle() ? st : nullptr;
-		}
-	}
-	return nullptr;
-}
-
-// coop: the unit of soldier @a soldierId on @a st; else nullptr.
-static BattleUnit* coopBaseGearUnit(InventoryState* st, int soldierId)
-{
-	for (BattleUnit* u : *st->coopBattle()->getUnits())
-	{
-		const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
-		if (s && s->getId() == soldierId)
-			return u;
-	}
-	return nullptr;
-}
-
-// coop: the soldier @a soldierId when @a st does not show it but it shares the pile (InventoryState::coopHidesSoldier); else
-// nullptr.
-static const Soldier* coopBaseGearHiddenSoldier(Game* game, InventoryState* st, int soldierId)
-{
-	if (!st->coopHidesSoldier(soldierId))
-		return nullptr;
-	for (Base* b : *game->getSavedGame()->getBases())
-		for (const Soldier* s : *b->getSoldiers())
-			if (s->getId() == soldierId)
-				return s;
-	return nullptr;
-}
-
-static void coopBaseGearAnnounce(Game* game, bool reply)
-{
-	Json::Value m(Json::objectValue);
-	m["state"] = "base_inv_open";
-	m["key"] = CoopBaseGear::g_sentKey;
-	m["seat"] = connectionTCP::localSeat();
-	m["reply"] = reply;
-	CoopSide::sendToMySide(m);
-}
-
-// coop: BOTH - a base_inv_* message from the partner (onTCPMessage). The gear messages wait for the pump.
-static void coopBaseGearOnMessage(Game* game, const std::string& state, const Json::Value& msg)
-{
-	if (!game || !game->getCoopMod() || msg.get("seat", -1).asInt() == connectionTCP::localSeat())
-		return;
-	if (state == "base_inv_open" && !CoopSide::isFromMySide(msg))
-		return;
-	if (state == "base_inv_open")
-	{
-		CoopBaseGear::g_peerKey = msg.get("key", "").asString();
-		if (!msg.get("reply", false).asBool())
-			coopBaseGearAnnounce(game, true);
-		return;
-	}
-	if (CoopBaseGear::g_inbox.size() < CoopBaseGear::kInboxMax)
-		CoopBaseGear::g_inbox.push_back(msg);
-}
-
-// coop: CLIENT - a rec of @a units (soldier id, gear); @a full asks the host for every soldier.
-static void coopBaseGearSendRec(Game* game, const std::string& key, bool full, const std::vector<std::pair<int, std::string> >& units)
-{
-	using namespace CoopBaseGear;
-	Json::Value m(Json::objectValue);
-	m["state"] = "base_inv_rec";
-	m["key"] = key;
-	m["seat"] = connectionTCP::localSeat();
-	m["seq"] = ++g_seq;
-	m["full"] = full;
-	m["units"] = Json::Value(Json::arrayValue);
-	for (const auto& u : units)
-	{
-		Json::Value e(Json::objectValue);
-		e["id"] = u.first;
-		e["gear"] = u.second;
-		m["units"].append(e);
-		g_unitSeq[u.first] = g_seq;
-		g_sent[u.first] = u.second;
-	}
-	if (full)
-		g_fullAsked = true;
-	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
-}
-
-// coop: CLIENT - every own soldier's gear on @a st, changed or not (@a changedOnly false), else only those that changed.
-static std::vector<std::pair<int, std::string> > coopBaseGearOwn(Game* game, InventoryState* st, bool changedOnly)
-{
-	std::vector<std::pair<int, std::string> > out;
-	for (BattleUnit* u : *st->coopBattle()->getUnits())
-	{
-		Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
-		if (!s || !SharedEcon::ownsSoldier(game, s))
-			continue;
-		const std::string gear = st->coopGearOf(u);
-		const auto it = CoopBaseGear::g_sent.find(s->getId());
-		if (changedOnly && it != CoopBaseGear::g_sent.end() && it->second == gear)
-			continue;
-		out.emplace_back(s->getId(), gear);
-	}
-	return out;
-}
-
-// coop: HOST - a client's rec: its own soldiers rebuilt to the gear it sent (this machine's lifted item kept); a soldier that
-// comes out different goes back to it on the next pass.
-static void coopBaseGearOnRec(Game* game, InventoryState* st, const Json::Value& msg)
-{
-	using namespace CoopBaseGear;
-	const int seat = msg.get("seat", -1).asInt();
-	std::vector<std::pair<BattleUnit*, std::string> > list;
-	std::vector<std::pair<int, std::string> > hidden;
-	for (const Json::Value& u : msg["units"])
-	{
-		const int id = u.get("id", -1).asInt();
-		const std::string gear = u.get("gear", "").asString();
-		BattleUnit* unit = coopBaseGearUnit(st, id);
-		const Soldier* s = unit ? unit->getGeoscapeSoldier() : coopBaseGearHiddenSoldier(game, st, id);
-		if (!s || s->getOwnerPlayerId() != seat)
-			continue; // the sender's own soldiers only
-		if (!unit && st->coopHiddenGearOf(id) != gear)
-			hidden.emplace_back(id, gear);
-		else if (unit && st->coopGearOf(unit) != gear)
-			list.emplace_back(unit, gear);
-	}
-	if (!list.empty() || !hidden.empty())
-		st->coopAdoptGear(list, true, hidden);
-	for (const auto& e : list)
-	{
-		if (st->coopGearOf(e.first) != e.second)
-		{
-			g_force.insert(e.first->getGeoscapeSoldier()->getId());
-			Log(LOG_INFO) << "[coop-equip] base: soldier " << e.first->getGeoscapeSoldier()->getId()
-				<< "'s gear from the partner did not fit this pile; this machine's goes back";
-		}
-	}
-	for (const auto& e : hidden)
-	{
-		if (st->coopHiddenGearOf(e.first) != e.second)
-		{
-			g_force.insert(e.first);
-			Log(LOG_INFO) << "[coop-equip] base: hidden soldier " << e.first
-				<< "'s gear from the partner did not fit this pile; this machine's goes back";
-		}
-	}
-	g_ack = std::max(g_ack, msg.get("seq", 0).asInt());
-	if (msg.get("full", false).asBool())
-		g_fullDue = true;
-}
-
-// coop: CLIENT - the host's gear: rebuilt here, an own soldier only once the host answered the last rec that carried it. A
-// rebuild that came out short asks for every soldier.
-static void coopBaseGearOnState(Game* game, InventoryState* st, const std::string& key, const Json::Value& msg)
-{
-	using namespace CoopBaseGear;
-	const int ack = msg.get("ack", 0).asInt();
-	const bool full = msg.get("full", false).asBool();
-	std::vector<std::pair<BattleUnit*, std::string> > list;
-	std::vector<std::pair<int, std::string> > hidden;
-	for (const Json::Value& u : msg["units"])
-	{
-		const int id = u.get("id", -1).asInt();
-		BattleUnit* unit = coopBaseGearUnit(st, id);
-		const Soldier* s = unit ? unit->getGeoscapeSoldier() : nullptr;
-		if (!s)
-		{
-			const std::string gear = u.get("gear", "").asString();
-			if (st->coopHidesSoldier(id) && st->coopHiddenGearOf(id) != gear)
-				hidden.emplace_back(id, gear); // the host's soldier this screen does not show
-			continue;
-		}
-		const bool own = SharedEcon::ownsSoldier(game, s);
-		const auto seq = g_unitSeq.find(id);
-		if (own && seq != g_unitSeq.end() && ack < seq->second)
-			continue; // a newer change of ours is on its way
-		const std::string gear = u.get("gear", "").asString();
-		if (st->coopGearOf(unit) == gear)
-		{
-			if (own)
-				g_sent[id] = gear;
-			continue;
-		}
-		list.emplace_back(unit, gear);
-	}
-	int shortfalls = 0;
-	if (!list.empty() || !hidden.empty())
-	{
-		st->coopAdoptGear(list, false, hidden);
-		for (const auto& e : hidden)
-			if (st->coopHiddenGearOf(e.first) != e.second)
-				++shortfalls;
-		for (const auto& e : list)
-		{
-			const Soldier* s = e.first->getGeoscapeSoldier();
-			const std::string now = st->coopGearOf(e.first);
-			if (SharedEcon::ownsSoldier(game, s))
-				g_sent[s->getId()] = now;
-			if (now != e.second)
-				++shortfalls;
-		}
-	}
-	if (full)
-	{
-		g_fullAsked = false;
-		g_fullTries = shortfalls ? g_fullTries + 1 : 0;
-	}
-	if (shortfalls)
-	{
-		Log(LOG_INFO) << "[coop-equip] base: " << shortfalls << " soldier(s) of the host's gear did not fit this pile"
-			<< (full ? " (full)" : "");
-		if (!g_fullAsked && g_fullTries < kFullTriesMax)
-			coopBaseGearSendRec(game, key, true, std::vector<std::pair<int, std::string> >());
-	}
-}
-
-// coop: HOST - every soldier whose gear changed since it was last sent (all of them when a rec asked), with the ack.
-static void coopBaseGearHostPass(Game* game, InventoryState* st, const std::string& key)
-{
-	using namespace CoopBaseGear;
-	Json::Value units(Json::arrayValue);
-	auto add = [&units](int id, const std::string& gear)
-	{
-		const auto it = g_sent.find(id);
-		if (!g_fullDue && !g_force.count(id) && it != g_sent.end() && it->second == gear)
-			return;
-		g_sent[id] = gear;
-		Json::Value e(Json::objectValue);
-		e["id"] = id;
-		e["gear"] = gear;
-		units.append(e);
-	};
-	for (BattleUnit* u : *st->coopBattle()->getUnits())
-	{
-		const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
-		if (s)
-			add(s->getId(), st->coopGearOf(u));
-	}
-	for (int id : st->coopHiddenSoldiers())
-		add(id, st->coopHiddenGearOf(id));
-	if (units.empty() && g_ack == g_ackSent && !g_fullDue)
-		return;
-	Json::Value m(Json::objectValue);
-	m["state"] = "base_inv_state";
-	m["key"] = key;
-	m["seat"] = connectionTCP::localSeat();
-	m["ack"] = g_ack;
-	m["full"] = g_fullDue;
-	m["units"] = units;
-	game->getCoopMod()->sendTCPPacketData(m.toStyledString());
-	g_ackSent = g_ack;
-	g_fullDue = false;
-	g_force.clear();
-}
-
-// coop: BOTH, every updateCoopTask() pass, after coopBasePresencePump(). (1) An armor change that landed while the base screen
-// was open reloads the shown unit (InventoryState::init()) once nothing is lifted. (2) The live gear above.
-static void coopBaseGearPump(Game* game)
-{
-	using namespace CoopBaseGear;
-	if (!game || !game->getCoopMod())
-		return;
-	InventoryState* st = coopBaseGearScreen(game);
-	if (st && st == coopBaseTopScreen(game) && st->coopArmorStale())
-	{
-		Inventory* inv = coopEquipInventoryOf(st);
-		if (inv && !inv->getSelectedItem())
-			st->init();
-	}
-	const bool link = connectionTCP::getCoopStatic();
-	const std::string key = st && link && (connectionTCP::isSharedCampaignStatic() || connectionTCP::isSeparateCampaignStatic())
-		&& !coopEquipOpen()
-		? CoopBasePresence::g_localKey : std::string();
-	if (!link)
-		g_peerKey.clear();
-	if (key != g_sentKey)
-	{
-		g_sentKey = key;
-		if (link)
-			coopBaseGearAnnounce(game, false);
-	}
-	const bool live = !key.empty() && key == g_peerKey;
-	const bool host = connectionTCP::getHost();
-	if (live != g_live)
-	{
-		g_live = live;
-		g_sent.clear();
-		g_unitSeq.clear();
-		g_force.clear(); // the inbox stays: the partner's first rec can arrive with the message that starts the session
-		g_ack = g_ackSent = g_fullTries = 0;
-		g_fullDue = g_fullAsked = false;
-		Log(LOG_INFO) << "[coop-equip] base: live gear " << (live ? "starts" : "ends") << " on pile " << (live ? key : std::string("-"));
-		if (live && host)
-		{
-			for (BattleUnit* u : *st->coopBattle()->getUnits())
-			{
-				const Soldier* s = u ? u->getGeoscapeSoldier() : nullptr;
-				if (s)
-					g_sent[s->getId()] = st->coopGearOf(u); // the partner's first rec asks for every soldier
-			}
-			for (int id : st->coopHiddenSoldiers())
-				g_sent[id] = st->coopHiddenGearOf(id);
-		}
-		else if (live)
-		{
-			coopBaseGearSendRec(game, key, true, coopBaseGearOwn(game, st, false));
-		}
-	}
-	if (!live)
-	{
-		g_inbox.clear();
-		return;
-	}
-	bool answer = false;
-	std::vector<Json::Value> inbox;
-	inbox.swap(g_inbox);
-	for (const Json::Value& msg : inbox)
-	{
-		if (msg.get("key", "").asString() != key)
-			continue;
-		const std::string state = msg.get("state", "").asString();
-		if (host && state == "base_inv_rec")
-		{
-			coopBaseGearOnRec(game, st, msg);
-			answer = true;
-		}
-		else if (!host && state == "base_inv_state")
-		{
-			coopBaseGearOnState(game, st, key, msg);
-		}
-	}
-	const Uint32 now = SDL_GetTicks();
-	if (!answer && now - g_lastPass < kPassMs)
-		return;
-	g_lastPass = now;
-	if (host)
-	{
-		coopBaseGearHostPass(game, st, key);
-	}
-	else
-	{
-		const std::vector<std::pair<int, std::string> > changed = coopBaseGearOwn(game, st, true);
-		if (!changed.empty())
-			coopBaseGearSendRec(game, key, false, changed);
-	}
-}
-
 // ===== client-side post-apply hash verify (BattlePump.h) =====
 // The ONE call site for the whole mismatch path
 // (bucket compare -> freeze -> bt_desync -> bundle -> banner) - wired from
@@ -37115,8 +37084,6 @@ static void coopLeaveOwnCustomBattle(Game* game)
 // ----- coop (TEST-ONLY force_stream_key_miss, either machine): while
 // armed, loopData's host-bound stream finds no blob under its key (the state a refused memory save leaves), so the stream fails
 // and retries until the test hook is turned off. Inert unless armed; never called by game logic.
-static std::atomic<bool> g_coopTestStreamKeyMiss{false};
-
 void coopTestStreamKeyMissSet(bool on)
 {
 	g_coopTestStreamKeyMiss.store(on);
@@ -38984,6 +38951,9 @@ void connectionTCP::updateCoopTask()
 			}
 			else if (getServerOwner() == false)
 			{
+				const Json::Value words = takeHostsLastWords();
+				if (!words.get("file", "").asString().empty())
+					coopNotePartnerMapFileMissing(_game, words.get("player", "").asString(), words["file"].asString());
 				_game->pushState(new CoopState(21));
 			}
 		}
@@ -39225,7 +39195,7 @@ void connectionTCP::updateCoopTask()
 	coopBasePresencePump(_game); // coop: the partner's pointer on a base inventory screen, both ways
 	CoopGeoCursor::pump(_game); // coop: this player's mouse on a globe screen, to the partner
 	coopGeoHeartbeatPump(); // coop: tells the partner's clock at once that this player left the geoscape
-	coopBaseGearPump(_game); // coop: a base screen's armor reload, and its live gear while both players show the same pile
+	CoopBaseGear::pump(_game); // coop: a base screen's armor reload, and its live gear while several players show the same pile
 
 	// TEST-ONLY STOPGAP (delete once real network
 	// latency/loss can be injected another way): defer_intents' release half.
@@ -39349,17 +39319,23 @@ void connectionTCP::updateCoopTask()
 		}
 	}
 
+	// The battle for the players who have asked for it while an action ran.
+	CoopHandshake::offerWaitingBattles(_game);
+
 	// coop: the HOST's automatic desync repair, at quiescence, after the deferred-save
 	// and pause latches above - the partner-drop pause with nobody leaving: admission closed (peerAbsent), the leave's
 	// battle-side reset (the seq mint back to 1; the delta re-seeded by the offer; the chain state and the hostile set
 	// kept), the waiting screen, then the in-memory offer with `resync`. Re-checked here: a drop or an end since the report
-	// clears it.
-	if (g_coopResyncPending && coopQuiescentNow && getServerOwner())
+	// clears it. Only the player whose copy is wrong gets a new one: while others have the battle too, there is no reset, their
+	// stream goes on and the new copy names the event it follows.
+	for (int seat : CoopPlayers::clients())
 	{
-		g_coopResyncPending = false;
+		if (!g_coopResyncPending.has(seat) || !coopQuiescentNow || !getServerOwner())
+			continue;
+		g_coopResyncPending.remove(seat);
 		SavedBattleGame* resyncBattle = connectionTCP::getStaticBattle();
 		const BattleAuthority& ra = coopBattleAuthority();
-		if (!resyncBattle || ra.phase.load() != CoopBattlePhase::Active || ra.peerAbsent.load() || g_coopResyncHalted
+		if (!resyncBattle || ra.phase.load() != CoopBattlePhase::Active || !CoopPlayers::isConnected(seat) || g_coopResyncHalted.has(seat)
 			|| g_coopStageHandOffPending || g_coopStageOfferPending)
 		{
 			coopResyncCount("skipped");
@@ -39379,21 +39355,19 @@ void connectionTCP::updateCoopTask()
 				}
 			}
 			coopBattleAuthority().peerAbsent = true;
-			CoopPump::reset(false);
+			if (CoopPlayers::connected().size() <= 2) // nobody else counts the events of this battle
+				CoopPump::reset(false);
 			connectionTCP::session.resumeAck = false;
 			if (!resyncWaitDialog)
 			{
 				connectionTCP::session.freeze();
 				_game->pushState(new CoopState(COOP_DLG_WAIT_PLAYERS));
 			}
-			g_coopResyncInFlight = true;
-			for (int seat : CoopPlayers::clients())
-				CoopPlayersKeeper::beginRepair(seat);
-			g_coopResyncDone = false;
+			g_coopResyncInFlight.add(seat);
+			g_coopResyncDone.remove(seat);
+			CoopPlayersKeeper::beginRepair(seat);
 			g_coopResyncRecord["lastOfferSide"] = (int)resyncBattle->getSide();
-			g_coopOfferIsResync = true;
-			CoopHandshake::offerRejoinBattle(_game);
-			g_coopOfferIsResync = false;
+			CoopHandshake::offerRejoinBattle(_game, seat, true);
 			coopResyncCount("offered");
 			Log(LOG_INFO) << "[coop-resync] host: automatic repair offered (battleId=" << coopBattleAuthority().battleId.load()
 				<< ", side " << (int)resyncBattle->getSide() << ")";
@@ -39401,13 +39375,13 @@ void connectionTCP::updateCoopTask()
 	}
 
 	// coop: a failed repair - the host's report says the battle could not be repaired (once: raising empties the slot)
-	if (g_coopResyncHalted && getServerOwner())
+	if (!g_coopResyncHalted.empty() && getServerOwner())
 		coopRaiseBattleReport(_game, false);
 
 	// coop: the automatic release - the repaired copy was EQUAL (onReady()) and the second player
 	// adopted it (resume_ack): what the host's RESUME press does (CoopState::previous(): sessionLive, campaign_begun, pop).
 	// Waits while another screen sits over the waiting screen; a RESUME pressed first already released it.
-	if (g_coopResyncDone && connectionTCP::session.resumeAck && getServerOwner())
+	if (!g_coopResyncDone.empty() && g_coopResyncInFlight.empty() && connectionTCP::session.resumeAck && getServerOwner())
 	{
 		bool releaseWaitDialog = false;
 		for (State* st : _game->getStates())
@@ -39422,9 +39396,7 @@ void connectionTCP::updateCoopTask()
 		CoopState* releaseTop = _game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(_game->getStates().back());
 		if (!releaseWaitDialog || (releaseTop && releaseTop->getStateCode() == COOP_DLG_WAIT_PLAYERS))
 		{
-			g_coopResyncDone = false;
-			g_coopResyncInFlight = false;
-			coopRepairedSeatsEnd(true);
+			g_coopResyncDone.clear();
 			if (releaseWaitDialog)
 			{
 				connectionTCP::session.sessionLive();
@@ -39634,7 +39606,10 @@ void connectionTCP::updateCoopTask()
 			_game->getMod()->getSoundByDepth(0, frozenBattle->getAmbientSound())->stopLoop();
 		_game->resetTouchButtonFlags();
 		coopBattleAuthority().phase = CoopBattlePhase::Ended;
+		// What the host has sent behind the new copy still counts.
+		std::deque<Json::Value> behindCopy = CoopPump::waitingAfter(g_coopResyncOfferStash.get("streamSeq", 0u).asUInt());
 		coopResetBattleScope();
+		CoopPump::keepWaiting(std::move(behindCopy));
 		_game->pushState(new CoopStageHold(frozenBattle));
 		coopResyncCount("teardowns");
 		Log(LOG_INFO) << "[coop-resync] client: battle " << frozenBattleId
@@ -41876,6 +41851,11 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// quiescent pump pass (flags only here).
 			coopHostOnPeerDesync(obj);
 		}
+		else if (stateString == "bt_cancelled")
+		{
+			// Client-inbound.
+			CoopHandshake::onCancelled(_game, obj);
+		}
 		else if (stateString == "bt_resync_failed")
 		{
 			// Client-inbound. The battle's own number is gone when this machine refused the copy, the desync's is kept.
@@ -42465,16 +42445,15 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		// coop: a waiting part 2 is no battle to stream - this world ack opens RESUME, and RESUME
 		// re-arms part 2 (coopRearmParkedStage()).
 		if (g_coopStageParked != 0)
-			connectionTCP::session.resumeBattlePending = false;
+			battleEligible = false;
 		if (getServerOwner() && CoopSharedStart::earlyWorldAckSuperseded(obj.get("adoptedWorld", false).asBool()))
 		{
 			// coop: the world streamed at START CAMPAIGN, adopted after the host named its base. The finished world
 			// follows it, and that world's acknowledgement is the one the host's wait dialog waits for.
 		}
-		else if (connectionTCP::session.resumeBattlePending && battleEligible && !combinedBattle)
+		else if (battleEligible && !combinedBattle)
 		{
-			connectionTCP::session.resumeBattlePending = false;
-			connectionTCP::session.resumeBattleEligible.clear();
+			connectionTCP::session.resumeBattleEligible.erase(acker);
 
 			// A battle resume uses the same handshake offerRejoinBattle() uses for a live
 			// in-memory pause/rejoin (the old "campaign_resume_battle" message has no receive
@@ -42482,16 +42461,12 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// coop: a LIVE pause - the partner-drop pause kept the battle Active with peerAbsent set - is an
 			// in-memory rejoin, the offer a skirmish rejoin gets (offerRejoinBattle()); only a battle loaded off disk (phase Idle,
 			// lobbyMode 2) takes the disk-resume offer. Each offer refuses, with its own log line, outside its state.
-			if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle)
-				CoopHandshake::offerResumedBattle(_game);
-			else
-				CoopHandshake::offerRejoinBattle(_game);
+			CoopHandshake::offerBattleTo(_game, CoopNet::sender());
 		}
 		else
 		{
 			if (combinedBattle)
 			{
-				connectionTCP::session.resumeBattlePending = false;
 				connectionTCP::session.resumeBattleEligible.erase(acker);
 			}
 			if (getServerOwner())
@@ -43062,7 +43037,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		const bool toSide = CoopMessages::onlyForSide(obj);
 		if (_chatMenu && (!toSide || CoopSide::isFromMySide(obj)))
 		{
-			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide);
+			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide, obj.get("seat", -1).asInt());
 		}
 	}
 
@@ -43096,7 +43071,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				connectionTCP::session.resumeAck = CoopPlayers::missing().empty() && CoopPlayers::loading().empty();
 			}
 			else
-				streamSkirmishBattleToClient();
+				streamSkirmishBattleToClient(CoopNet::sender());
 		}
 		else if (_game->getSavedGame() && !busy && CoopSide::waitingForFirstXcomBase(_game->getSavedGame()))
 		{
@@ -43134,9 +43109,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				// The authoritative snapshot includes its live SavedBattleGame. Track
 				// the pending battle until the client confirms that the combined world
 				// was adopted; no second battle-file transfer is needed.
-				connectionTCP::session.resumeBattlePending =
-					_game->getSavedGame()->coopHasRealBattle(); // coop: a practice battle is no battle to resume
-				if (connectionTCP::session.resumeBattlePending)
+				if (_game->getSavedGame()->coopHasRealBattle()) // coop: a practice battle is no battle to resume
 				{
 					connectionTCP::session.resumeBattleEligible.insert(CoopPlayers::name(CoopNet::sender()));
 				}
@@ -43149,10 +43122,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 		else if (_game->getSavedGame() && !busy)
 		{
-
-			// neither a campaign world nor a live skirmish battle: the arms
-			// above serve those, so normally no battle is pending here
-			connectionTCP::session.resumeBattlePending = _game->getSavedGame()->coopHasRealBattle(); // coop: ditto
 
 			{
 
@@ -43481,8 +43450,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 	}
 	else if (stateString == "base_inv_open" || stateString == "base_inv_rec" || stateString == "base_inv_state")
 	{
-		// coop: either direction - live gear on a SHARED base inventory screen (coopBaseGearPump). Self-guarded.
-		coopBaseGearOnMessage(_game, stateString, obj);
+		// coop: either direction - live gear on a base inventory screen. Self-guarded.
+		CoopBaseGear::onMessage(_game, stateString, obj);
 	}
 	else if (stateString == "time")
 	{
@@ -45396,15 +45365,13 @@ bool connectionTCP::isSeparateCampaign()
 		&& (CoopSide::gamemode(save) == 0 || CoopSide::gamemode(save) == 1 || CoopSide::pvpOneWorld(save));
 }
 
-// The per-player economy of a co-op Separate campaign: each player's wallet, research profile, faction, score
-// and mission ownership. A PvP campaign is stored as Separate too but keeps one wallet, global research and
-// vanilla score, so it never has one.
+// The per-player economy of a Separate campaign: each player's wallet, research profile, faction, score
+// and mission ownership. A PvP campaign is stored as Separate too. It has this economy for its X-COM players when
+// there are several of them; with one it keeps one wallet, global research and vanilla score.
 bool connectionTCP::isSeparateEconomy()
 {
 	SavedGame* save = _game ? _game->getSavedGame() : nullptr;
-	return save && save->isCoopSave()
-		&& save->getCampaignType() == CoopCampaignType::Separate
-		&& (CoopSide::gamemode(save) == 0 || CoopSide::gamemode(save) == 1);
+	return isSeparateCampaign() && save->isSeparateCoopCampaign();
 }
 
 // Static mirror of isSharedCampaign() for engine-level callers that hold no CoopMod
@@ -45848,7 +45815,7 @@ void connectionTCP::sendMissionFile()
  * Only the host serves this; the live-battle/authority-paused guards live in
  * offerRejoinBattle() itself (see CoopHandshake.h's doc comment).
  */
-void connectionTCP::streamSkirmishBattleToClient()
+void connectionTCP::streamSkirmishBattleToClient(int seat)
 {
 	if (!getServerOwner() || !_game->getSavedGame() || !_game->getSavedGame()->getSavedBattle())
 	{
@@ -45860,19 +45827,19 @@ void connectionTCP::streamSkirmishBattleToClient()
 	connectionTCP::coop_save_owner_player_id = 0;
 
 	// coop: CONTINUE BATTLE streams a battle loaded off disk with nothing offered yet (phase Idle): the disk-resume offer, not the
-	// in-memory rejoin below (that one needs a live paused battle, phase Active).
-	if (coopBattleAuthority().phase.load() == CoopBattlePhase::Idle && connectionTCP::session.customBattleResumeLoading)
+	// in-memory rejoin (that one needs a live paused battle, phase Active).
+	const bool loaded = coopBattleAuthority().phase.load() == CoopBattlePhase::Idle && connectionTCP::session.customBattleResumeLoading;
+	for (int to : seat > 0 ? std::vector<int>{ seat } : CoopPlayers::connected())
 	{
-		CoopHandshake::offerResumedBattle(_game);
-		Log(LOG_INFO) << "[coop] CONTINUE BATTLE offers the loaded Custom Battle to "
-			<< CoopPlayers::name(CoopNet::sender()) << " (disk-resume offer)";
-		return;
+		if (to == 0)
+			continue;
+		CoopHandshake::offerBattleTo(_game, to);
+		if (loaded)
+			Log(LOG_INFO) << "[coop] CONTINUE BATTLE offers the loaded Custom Battle to " << CoopPlayers::name(to)
+				<< " (disk-resume offer)";
+		else
+			Log(LOG_INFO) << "[coop] skirmish rejoin: streaming the live battle to " << CoopPlayers::name(to);
 	}
-
-	CoopHandshake::offerRejoinBattle(_game);
-
-	Log(LOG_INFO) << "[coop] skirmish rejoin: streaming the live battle to "
-		<< CoopPlayers::name(CoopNet::sender());
 }
 
 int connectionTCP::getCurrentTurn()
@@ -46753,17 +46720,17 @@ void connectionTCP::tellHostOfLeave()
 		|| coopBattleAuthority().phase != CoopBattlePhase::Active)
 		return;
 	Json::Value leave = CoopWire::makeLeave(coopBattleAuthority().localSeat, "quit");
-	g_leaveAnswered = false;
+	g_leaveAnswers = 0;
 	CoopEmit::sendBattle(leave);
 	// The connection stays until the host's network thread has the message. A TCP socket that closes while the host is late takes away what
 	// the host has not read, and a room sends a lost packet again only as long as it is open. A connection that has ended, or a
 	// host that does not answer, does not hold the player up.
 	const Uint32 start = SDL_GetTicks();
-	while (!g_leaveAnswered && onConnect >= 0 && SDL_GetTicks() - start < LEAVE_ANSWER_MS)
+	while (g_leaveAnswers == 0 && onConnect >= 0 && SDL_GetTicks() - start < LEAVE_ANSWER_MS)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	Log(LOG_INFO) << "[coop-net] this player leaves the battle: " << (g_leaveAnswered ? "the host has the message" : "no answer from the host")
+	Log(LOG_INFO) << "[coop-net] this player leaves the battle: " << (g_leaveAnswers > 0 ? "the host has the message" : "no answer from the host")
 		<< " after " << (SDL_GetTicks() - start) << " ms";
 }
 
@@ -46840,13 +46807,16 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 			g_rxHold.end());
 	}
 	CoopStreams::stop(seat);
+	CoopHandshake::onPlayerLeft(seat);
 	CoopSharedStart::onPlayerLeft(seat);
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
 	if (!session.lobbyClosed || (session.lobbyMode == 0 && !coopBattleLive(_game)) || coopLeavingForMainMenu(_game))
 		return;
-	const bool battle = coopBattleLive(_game) && coopBattleAuthority().phase == CoopBattlePhase::Active;
+	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
+	const CoopBattlePhase phase = coopBattleAuthority().phase.load();
+	const bool battle = coopBattleLive(_game) && (phase == CoopBattlePhase::Active || phase == CoopBattlePhase::Handshake);
 	if (battle)
 		coopBattleAuthority().peerAbsent = true;
 	waitForMissingPlayer(battle);
@@ -46976,11 +46946,8 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// rejoin or a disk resume is not one). The start fails as a refused one does (after deleteAllCoopBases() below)
 		// instead of the wait dialog over a battle that never started, which no rejoin could resume (offerRejoinBattle()
 		// needs Active). Read here, before clearNetworkSessionQueues() resets the authority and the pending offer.
-		// coop: or the UDP monitor thread recorded the start before its own reset
-		// (handleUdpRemotePeerLost()); read and cleared in every call, so a record never outlives one teardown.
-		const bool startLostUdp = CoopHandshake::consumeFreshStartLostUdp();
 		const bool startLost = teardownAsHost && partnerLost()
-			&& (CoopHandshake::coopHostFreshStartPending() || startLostUdp) && CoopHandshake::coopFailedStartInScope(_game);
+			&& CoopHandshake::coopHostFreshStartPending() && CoopHandshake::coopFailedStartInScope(_game);
 
 		// A DELIBERATE client leave (isMain - the
 		// caller is already committed to the teardown, e.g.
@@ -46995,9 +46962,14 @@ void connectionTCP::disconnectTCP(bool isMain)
 		// value is the label).
 		if (isMain)
 			tellHostOfLeave();
+		takeHostsLastWords(); // not for the next session
 
 		if (teardownAsHost && !spareAuthorityOnPeerAbsent && coopBattleLive(_game))
 			coopKeepBattleForResume(_game->getSavedGame()->getSavedBattle());
+
+		// said before the transport stops, which keeps a battle that is paused
+		if (spareAuthorityOnPeerAbsent)
+			coopBattleAuthority().peerAbsent = true;
 
 		CoopJoin::end();
 	    OpenXcom::disconnectRendezvousUdp(isMain);
@@ -47032,7 +47004,7 @@ void connectionTCP::disconnectTCP(bool isMain)
 		OpenXcom::clearNetworkSessionQueues(!spareAuthorityOnPeerAbsent);
 		if (spareAuthorityOnPeerAbsent)
 		{
-			coopBattleAuthority().peerAbsent = true;
+			CoopHandshake::coopDropOffers();
 			if (rejoinLost) // coop: back to the pause the lost rejoin started from
 			{
 				CoopHandshake::coopRestorePauseAfterLostRejoin();
@@ -47368,11 +47340,13 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
 		const int hostDifficulty = static_cast<int>(_game->getSavedGame()->getDifficulty());
 		const int clientDifficulty = static_cast<int>(coopFile->getDifficulty());
-		// coop: factions, research profiles and template slots belong to a co-op Separate player; a PvP campaign has one research list and the world's template slots.
+		// coop: factions, research profiles and template slots belong to a player with a wallet of its own. A PvP campaign with one X-COM player has one research list and the world's template slots, and a host that plays the aliens gets none of them.
+		const bool hostPlaysXcom = !_game->getSavedGame()->pvpOneWorldAlienHere();
 		if (isSeparateEconomy())
 		{
-			separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
-				"difficulty:" + std::to_string(hostDifficulty));
+			if (hostPlaysXcom)
+				separate.setFaction(connectionTCP::seatName(connectionTCP::localSeat()),
+					"difficulty:" + std::to_string(hostDifficulty));
 			separate.setFaction(owner,
 				"difficulty:" + std::to_string(clientDifficulty));
 			auto researchNames = [](const SavedGame* save)
@@ -47385,8 +47359,9 @@ bool connectionTCP::writeHostMapSaveProgressFile()
 			};
 			const std::vector<std::string> hostFactionResearch = researchNames(_game->getSavedGame());
 			std::vector<std::string> clientFactionResearch = researchNames(coopFile);
-			separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
-				hostFactionResearch);
+			if (hostPlaysXcom)
+				separate.setFactionResearch(connectionTCP::seatName(connectionTCP::localSeat()),
+					hostFactionResearch);
 			separate.setFactionResearch(owner, clientFactionResearch);
 			// Faction-start discoveries may exist in the temporary world's global list
 			// or in a profile created before the final network player name was known.

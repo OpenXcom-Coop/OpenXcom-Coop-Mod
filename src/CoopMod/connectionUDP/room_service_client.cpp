@@ -1068,6 +1068,10 @@ std::string refusalText(const std::string& reason)
 		return "You are not a player in this campaign.";
 	if (reason == HAS_STARTED)
 		return "The battle has already started.";
+	if (reason == NO_NAME)
+		return "Your player name is missing.";
+	if (reason == IS_FULL)
+		return GAME_FULL;
 	return "the host refused: " + reason; // of a newer version
 }
 

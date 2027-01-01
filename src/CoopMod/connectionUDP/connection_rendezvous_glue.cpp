@@ -23,15 +23,14 @@
 #include "../connectionTCP.h"
 #include "../CoopConnectFailure.h"
 #include "../CoopJson.h"
+#include "../CoopPlayers.h"
 #include "../CoopThread.h"
-// handleUdpRemotePeerLost() below needs
-// coopBattleAuthority()/isCoopBattle() for the mid-Active-battle peer-leave
-// gate - the same reason connectionTCP.cpp includes this header directly.
+// gameGoesOnWithoutPeer() and handleUdpRemotePeerLost() below ask whether a battle runs.
 #include "../BattleAuthority.h"
-// coop: handleUdpRemotePeerLost() records a fresh battle start before its reset.
 #include "../CoopHandshake.h"
 #include "../CoopDelta.h" // coopTestHoldHostThreadWait()
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -524,6 +523,9 @@ static uint16_t normalizeHostLocalUdpPortForLanDiscovery(uint16_t localUdpPort)
     return localUdpPort;
 }
 
+// In a room that ends with its first player.
+static uint32_t onlyTheHost() { return 1; }
+
 static void publishLanRoomForDiscovery(const std::string& roomId,
                                        const std::string& roomName,
                                        const std::string& hostName,
@@ -534,6 +536,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
                                        bool isCampaign,
                                        uint32_t desiredPlayers,
                                        uint16_t localUdpPort,
+                                       const std::function<uint32_t()>& players,
                                        const std::function<bool()>& cancelled)
 {
     if (roomId.empty() || localUdpPort == 0)
@@ -544,7 +547,6 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
     room.name = roomName;
     room.hostName = hostName.empty() ? std::string("Host") : hostName;
     room.region = region.empty() ? std::string("LAN") : region;
-    room.players = 1;
     room.maxPlayers = desiredPlayers == 0 ? 2 : desiredPlayers;
     room.locked = false;
     room.passwordRequired = passwordRequired;
@@ -554,7 +556,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
     room.isLan = true;
     room.lanPort = localUdpPort;
 
-    startLanDiscoveryHost(room, cancelled);
+    startLanDiscoveryHost(room, players, cancelled);
     DebugLog(("LAN discovery: advertising room " + roomId + " on UDP " +
               std::to_string(lanDiscoveryPort()) + ", game UDP port " +
               std::to_string(localUdpPort) + "\n").c_str());
@@ -563,6 +565,12 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
 
 
 static bool closeListedRoomNow(uint32_t timeoutMs = 5000);
+static void noteHostRoom(const std::string& rendezvousHost,
+                         uint16_t rendezvousTcpPort,
+                         uint16_t rendezvousUdpPort,
+                         const RendezvousClient::ServerKeys& keys,
+                         const std::string& roomId,
+                         const std::string& hostToken);
 static void rememberHostRoomForClose(const std::string& rendezvousHost,
                                      uint16_t rendezvousTcpPort,
                                      uint16_t rendezvousUdpPort,
@@ -710,7 +718,7 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
                                      partial);
             publishLanRoomForDiscovery(roomId, cfgCopy.roomName, cfgCopy.playerName, cfgCopy.region,
                                        !cfgCopy.roomPassword.empty(), cfgCopy.gameVersion,
-                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort, cancelled);
+                                       cfgCopy.modHash, cfgCopy.isCampaign, 2, actualLocalUdpPort, onlyTheHost, cancelled);
         };
 
         RendezvousClient::Result rv;
@@ -763,6 +771,136 @@ static void reopenHostRoomAfterRemoteDisconnectAsync()
         std::lock_guard<std::mutex> lock(g_relistMutex);
         g_relistInProgress = false;
     });
+}
+
+static void setHostWaitingState();
+
+// What the host's game needs of its room at the moment.
+struct RoomNeed
+{
+    bool open = false;    // somebody can come in
+    bool running = false; // the game goes on without a player who belongs to it
+    uint32_t places = 0;
+
+    bool operator==(const RoomNeed& other) const
+    {
+        return open == other.open && running == other.running && places == other.places;
+    }
+};
+
+static RoomNeed roomNeed()
+{
+    const bool lobby = !connectionTCP::session.lobbyClosed && !connectionTCP::session.sessionLocked;
+    const bool started = CoopPlayersKeeper::hasStarted();
+    RoomNeed need;
+    need.open = lobby || (started && !CoopPlayers::missing().empty());
+    if (!need.open)
+        return need;
+    need.running = started && gameGoesOnWithoutPeer();
+    need.places = started ? static_cast<uint32_t>(std::max<int>(2, CoopPlayers::count())) : static_cast<uint32_t>(COOP_MAX_SEATS);
+    return need;
+}
+
+// The host's game refuses a player before any address is passed on. "" = the player can come in.
+static std::string roomRefusal(const std::string& name)
+{
+    switch (CoopPlayersKeeper::refusalFor(name))
+    {
+    case CoopRefusal::None: return std::string();
+    case CoopRefusal::NoName: return RoomService::NO_NAME;
+    case CoopRefusal::NameInUse: return RoomService::NAME_IN_USE;
+    case CoopRefusal::NotInCampaign: return RoomService::NOT_IN_CAMPAIGN;
+    case CoopRefusal::Started: return RoomService::HAS_STARTED;
+    default: return RoomService::IS_FULL;
+    }
+}
+
+// Keeps the host's game open at the room service until the host leaves: one room for the whole lobby, and one for each
+// time that a player of the running game is missing. Every player gets a connection of its own. False = the host has left,
+// or there is no room and nobody here who plays on without one.
+static bool keepHostRoom(const LastHostConfig& host, const std::function<bool()>& cancelled)
+{
+    const auto guests = std::make_shared<RoomService::Guests>();
+    const auto pause = [&cancelled](uint32_t ms, const std::function<bool()>& over) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end && !cancelled() && !over())
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    };
+
+    // The lobby opens right after this. Until then a loaded game looks like one that goes on without its players.
+    pause(2000, []() { return !connectionTCP::session.lobbyClosed; });
+    while (!cancelled())
+    {
+        const RoomNeed need = roomNeed();
+        const auto needChanged = [need]() { return !(roomNeed() == need); };
+        if (!need.open)
+        {
+            setHostRoomTrouble(HostRoomTrouble());
+            pause(1000, needChanged);
+            continue;
+        }
+
+        RoomService::KeepRoomConfig cfg;
+        fillCommon(cfg, host.rendezvousHost, host.rendezvousTcpPort, host.rendezvousUdpPort, host.keys);
+        cfg.cancelRequested = [cancelled, needChanged]() { return cancelled() || needChanged(); };
+        cfg.roomName = host.roomName;
+        cfg.playerName = host.playerName;
+        cfg.region = host.region;
+        cfg.password = host.roomPassword;
+        cfg.passwordRequired = !host.roomPassword.empty();
+        cfg.listed = host.listed;
+        cfg.isCampaign = host.isCampaign;
+        cfg.gameVersion = host.gameVersion;
+        cfg.modHash = host.modHash;
+        cfg.desiredPlayers = need.places;
+        cfg.localUdpPort = host.localUdpPort;
+        cfg.timeoutMs = 0; // for as long as the host likes
+        cfg.guests = guests;
+        cfg.running = need.running;
+        if (need.running)
+            cfg.gameGoesOn = gameGoesOnWithoutPeer;
+        cfg.refusal = roomRefusal;
+        cfg.onArrived = [cancelled](const RendezvousClient::Result& player) {
+            addUdpPeer(player.link, player.sessionId, player.sessionKey, cancelled);
+        };
+        cfg.onServerLost = [&host](const std::string& why) {
+            setHostRoomTrouble(why.empty() ? HostRoomTrouble() : waitingHostTrouble(why, host.localUdpPort));
+        };
+        cfg.onRoomCreated = [&](const std::string& roomId, const std::string& hostToken, uint64_t, uint32_t, uint16_t port) {
+            setHostRoomTrouble(HostRoomTrouble());
+            {
+                std::lock_guard<std::mutex> lock(g_roomCloseMutex);
+                noteHostRoom(host.rendezvousHost, host.rendezvousTcpPort, host.rendezvousUdpPort, host.keys, roomId, hostToken);
+            }
+            publishLanRoomForDiscovery(roomId, host.roomName, host.playerName, host.region, cfg.passwordRequired,
+                                       host.gameVersion, host.modHash, host.isCampaign, need.places, port,
+                                       [guests]() { return 1 + guests->count(); }, cancelled);
+        };
+
+        std::string err;
+        RoomService::keepRoom(cfg, &err);
+        if (cancelled())
+            break;
+        forgetHostRoom();
+        if (needChanged())
+            continue;
+        cfg.log("no room: " + err);
+        if (gameGoesOnWithoutPeer() || guests->count() > 0)
+        {
+            // Those who are here play on for as long as they like. The host reads meanwhile why nobody can join.
+            setHostRoomTrouble(waitingHostTrouble(err, host.localUdpPort));
+            pause(5000, needChanged);
+            continue;
+        }
+        setHostRoomTrouble(HostRoomTrouble());
+        g_rendezvousFlowActive.store(false);
+        // nobody is here: -6 returns to the host window with the world kept (updateCoopTask)
+        coopNoteConnectFailure(hostingFailureText(err, host.localUdpPort));
+        onConnect = -6;
+        return false;
+    }
+    setHostRoomTrouble(HostRoomTrouble());
+    return false;
 }
 
 static void setHostWaitingState()
@@ -825,6 +963,23 @@ static bool closeListedRoomNow(uint32_t timeoutMs)
     return ok;
 }
 
+// What closes the host's open room when the host leaves. The caller holds g_roomCloseMutex.
+static void noteHostRoom(const std::string& rendezvousHost,
+                         uint16_t rendezvousTcpPort,
+                         uint16_t rendezvousUdpPort,
+                         const RendezvousClient::ServerKeys& keys,
+                         const std::string& roomId,
+                         const std::string& hostToken)
+{
+    g_closeHost = rendezvousHost;
+    g_closeTcpPort = rendezvousTcpPort;
+    g_closeUdpPort = rendezvousUdpPort;
+    g_closeKeys = keys;
+    g_closeRoomId = roomId;
+    g_closeHostToken = hostToken;
+    g_roomCloseDone = false;
+}
+
 static void rememberHostRoomForClose(const std::string& rendezvousHost,
                                      uint16_t rendezvousTcpPort,
                                      uint16_t rendezvousUdpPort,
@@ -836,14 +991,8 @@ static void rememberHostRoomForClose(const std::string& rendezvousHost,
 
     {
         std::lock_guard<std::mutex> lock(g_roomCloseMutex);
-        g_closeHost = rendezvousHost;
-        g_closeTcpPort = rendezvousTcpPort;
-        g_closeUdpPort = rendezvousUdpPort;
-        g_closeKeys = keys;
-        g_closeRoomId = rv.roomId;
-        g_closeHostToken = rv.hostToken;
+        noteHostRoom(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, rv.roomId, rv.hostToken);
         g_roomCloseRequested = true;
-        g_roomCloseDone = false;
 
         if (g_roomCloseMonitorRunning)
             return;
@@ -958,52 +1107,15 @@ void disconnectRendezvousUdp(bool ownLeave)
 
 void handleUdpRemotePeerLost()
 {
-    // coop: a rejoiner lost during its in-memory rejoin handshake keeps the pause - the UDP twin
-    // of connectionTCP::disconnectTCP()'s rejoinLost (the spare below, then the pause restored). Read before the clear.
-    const bool udpRejoinLost = connectionTCP::getServerOwner() && onConnect != -1 && CoopHandshake::coopHostRejoinPending();
-
-    // The UDP twin of
-    // connectionTCP::disconnectTCP()'s host branch: a mid-`Active`-battle
-    // peer loss on the HOST keeps the co-op battle authority ALIVE instead
-    // of tearing it down to Idle. Must be read BEFORE clearNetworkSessionQueues()
-    // below (it decides that call's resetAuthority argument) and BEFORE
-    // onConnect is overwritten a few lines down. isCoopBattle() is
-    // getCoopStatic() (onConnect==1, still true on every path that reaches
-    // this function while a battle is live) && phase==Active - exactly the
-    // mid-Active-battle condition the pause needs.
-    const bool sparePeerAbsentUdp =
-        connectionTCP::getServerOwner()
-        && onConnect != -1
-        && (isCoopBattle() || udpRejoinLost)
-        && !connectionTCP::campaignEnded();
+    // A battle_leave that still waits would be wiped by the clear below before the game read it.
+    if (connectionTCP::getServerOwner() && onConnect != -1 && coopBattleAuthority().phase.load() != CoopBattlePhase::Idle)
+        readWaitingLeave();
 
     // Drop packets from the old peer before the host relists or the client
     // returns to menus. This matches a fresh process start more closely.
-    // resetAuthority=false on the mid-Active-battle spare path
-    // (see sparePeerAbsentUdp above). stopUdpPeer()'s
-    // later clear keeps the authority too while udpPausedBattleHeld().
-    // The UDP twin of disconnectTCP()'s battle_leave peek. A
-    // battle_leave still queued (mutex-guarded) would be wiped by the
-    // clear below before onTCPMessage() saw it: read it on the way past.
-    if (sparePeerAbsentUdp)
-        readWaitingLeave();
-    // coop: record a fresh co-op battle start in flight before the clear below resets
-    // it, so the main thread's disconnectTCP() still unwinds it as a failed start (the TCP path reads it before its reset).
-    if (connectionTCP::getServerOwner() && onConnect != -1)
-        CoopHandshake::latchFreshStartLostUdp();
-    // A client resets only the packet queues here (this can be the UDP ping
-    // thread): its battle state is the main thread's, and the main thread's
-    // disconnectTCP resets it once it sees onConnect -2 below.
-    if (connectionTCP::getServerOwner())
-        clearNetworkSessionQueues(!sparePeerAbsentUdp);
-    else
-        clearNetworkTransportQueues();
-    if (sparePeerAbsentUdp)
-    {
-        coopBattleAuthority().peerAbsent = true;
-        if (udpRejoinLost)
-            CoopHandshake::coopRestorePauseAfterLostRejoin(); // coop
-    }
+    // Only the packet queues: this runs on the UDP monitor thread, and the battle is the
+    // game thread's, whose disconnectTCP() pauses or ends it once it sees onConnect -2 below.
+    clearNetworkTransportQueues();
 
     // Called by connectionUDP glue when the UDP worker stops by itself. This
     // covers both a graceful F_CLOSE and a forced client shutdown detected by
@@ -1441,6 +1553,34 @@ void hostListedViaRendezvousAsync(const std::string& roomName,
                                   uint16_t localUdpPort,
                                   RendezvousBoolCallback callback)
 {
+    const BuiltInRendezvousConfig server = getBuiltInRendezvousConfig();
+    if (RoomService::isAddress(server.host))
+    {
+        LastHostConfig host;
+        host.rendezvousHost = server.host;
+        host.rendezvousTcpPort = server.tcpPort;
+        host.rendezvousUdpPort = server.udpPort;
+        host.roomName = roomName;
+        host.roomPassword = roomPassword;
+        host.playerName = playerName;
+        host.region = region;
+        host.gameVersion = server.gameVersion;
+        host.modHash = modHash;
+        host.isCampaign = isCampaign;
+        host.listed = listed;
+        host.localUdpPort = normalizeHostLocalUdpPortForLanDiscovery(localUdpPort);
+
+        // Before the thread starts: a host that leaves at once cancels it.
+        const std::function<bool()> cancelled = cancelledFromNowOn();
+        setHostWaitingState();
+        openUdpHost(cancelled);
+        coopStartDetached([host, cancelled, callback]() mutable {
+            coopTestHoldHostThreadWait();
+            callBoolCallback(std::move(callback), keepHostRoom(host, cancelled));
+        });
+        return;
+    }
+
     coopStartDetached([roomName, roomPassword, playerName, region, modHash, listed, isCampaign, localUdpPort, callback]() mutable {
         coopTestHoldHostThreadWait();
         const bool ok = hostListedViaRendezvous(roomName,
@@ -1760,7 +1900,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort, cancelled);
+                                   gameVersion, modHash, isCampaign, 2, actualLocalUdpPort, onlyTheHost, cancelled);
     };
 
     RendezvousClient::Result rv;
@@ -2196,7 +2336,7 @@ bool hostListedViaRendezvous(const std::string& rendezvousHost,
         partial.hostToken = hostToken;
         rememberHostRoomForClose(rendezvousHost, rendezvousTcpPort, rendezvousUdpPort, keys, partial);
         publishLanRoomForDiscovery(roomId, roomName, playerName, region, !optionalPassword.empty(),
-                                   gameVersion, modHash, false, 2, actualLocalUdpPort, cancelled);
+                                   gameVersion, modHash, false, 2, actualLocalUdpPort, onlyTheHost, cancelled);
     };
 
     RendezvousClient::Result rv;

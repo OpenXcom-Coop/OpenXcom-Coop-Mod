@@ -37,7 +37,7 @@ namespace
 {
 const int kMcdPartBytes = 62; // one part's record in an MCD file (MapDataSet::loadData)
 
-std::string g_calledOffText; // the host's window that still has to open
+std::string g_calledOffText; // the window about another player's game that still has to open
 std::string g_waitsText;     // the words of the host's waiting window
 Uint32 g_screenUpSince = 0;  // since when the screen for the host's window is on top
 const Uint32 kScreenSettleMs = 500;
@@ -91,6 +91,13 @@ void coopShowOwnMapFileMissing(Game* game, const std::string& file, bool leaves)
 void coopNotePartnerMapFileMissing(Game* game, const std::string& player, const std::string& file)
 {
 	g_calledOffText = partnerText(game, player, file) + "\n\n" + std::string(game->getLanguage()->getString("STR_COOP_BATTLE_CALLED_OFF"));
+}
+
+std::string coopTakeCalledOffText()
+{
+	std::string text;
+	text.swap(g_calledOffText);
+	return text;
 }
 
 void coopMapFileMissingPump(Game* game)

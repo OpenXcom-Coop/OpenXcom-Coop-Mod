@@ -36,7 +36,7 @@ def start(p, split, mission=MISSION, race=None):
     teams = {n: "Alien" for n in seats_of(split, "A")}
     xcom = seats_of(split, "X")
     crew = {n: list(range(CREW))[place::len(xcom)] for place, n in enumerate(xcom) if n}     # in turn, the host keeps the rest
-    before = (lambda: p.host.ok({"cmd": "newbattle_race", "race": race})) if race else None
+    before = (lambda p: p.host.ok({"cmd": "newbattle_race", "race": race})) if race else None
     p.start_battle(mission=mission, teams=teams, seats=crew, seed=1, before_ok=before)
 
 
@@ -123,7 +123,10 @@ def check_turns(p, split):
         pass_side(seats_of(split, "X"), seats_of(split, "A"), (1, 1))
         pass_side(seats_of(split, "A"), seats_of(split, "X"), (0, 2))
     else:
-        pass_side(list(range(len(split))), [], (0, 2))
+        # the computer's X-COM moves first, by itself. The players' own turn is the second
+        p.wait_all("the players' turn", lambda gc: (close_turn_window(gc), side_turn(gc) == (0, 2))[1], timeout=90)
+        p.wait_battle_idle()
+        pass_side(list(range(len(split))), [], (0, 3))
 
 
 def close_turn_window(gc):
@@ -202,6 +205,9 @@ def check_gifts(p, split):
         if allies:
             gc.ok({"cmd": "battle_gift", "unit_id": unit, "owner": allies[0]})
             p.wait_all("the gift", lambda g: units(g)[unit]["coop"] == allies[0], timeout=10)
+            r = p.seat(allies[0])
+            r.wait_for("the notice of the gift", lambda: session.top_state(r) == "GiftNoticeState" or None, timeout=10)
+            r.ok({"cmd": "dismiss_popup"})
 
 
 def check_giving_up(p, split, asker):
@@ -219,7 +225,9 @@ def check_giving_up(p, split, asker):
             continue
         v = p.seat(n)
         v.wait_for("the vote", lambda: v.cmd({"cmd": "vote_state"}).get("active") or None, timeout=20)
-        want(not any(p.seat(e).cmd({"cmd": "vote_state"}).get("active") for e in enemies), "an enemy sees the vote")
+        for e in enemies:       # the host's machine counts every vote, so there it is the window that must not be
+            seen = p.seat(e).cmd({"cmd": "vote_state"})
+            want(not seen.get("menuOpen") and (e == 0 or not seen.get("active")), f"seat {e}, an enemy, sees the vote: {seen}")
         v.ok({"cmd": "vote_cast", "id": v.cmd({"cmd": "vote_state"})["id"], "yes": True})
     p.wait_all("the end", lambda g: (event_state(g).get("battleEnd") or {}).get("seq") or None, timeout=60)
     end = event_state(p.host)["battleEnd"]
@@ -268,7 +276,10 @@ def play(tag, split, asker, checks=tuple(CHECKS), more=None):
         step("equal", lambda: (p.assert_battles_equal(tag), p.assert_no_desync(tag)))
         if more:
             step("more", lambda: more(p))
-        if split[asker] == "A" and both_sides:
-            aliens_turn(p, split)
-        step("giving_up", lambda: check_giving_up(p, split, asker))
+
+        def give_up():
+            if split[asker] == "A" and both_sides:
+                aliens_turn(p, split)
+            check_giving_up(p, split, asker)
+        step("giving_up", give_up)
     return bad

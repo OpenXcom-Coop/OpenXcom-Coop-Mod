@@ -614,7 +614,7 @@ class RoomServiceStub:
     def _rooms_list(self, version, modHash):
         rooms = []
         for room_id, r in self.rooms.items():
-            if not r["listed"] or self._players(r) >= r["maxPlayers"]:
+            if not r["listed"] or (r["players"] is None and self._players(r) >= r["maxPlayers"]):
                 continue
             if (version and r["version"] != version) or (modHash and r["modHash"] != modHash):
                 continue
