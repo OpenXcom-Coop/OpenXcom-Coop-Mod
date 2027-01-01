@@ -198,6 +198,10 @@ void requestDropNext(const std::string& cls = std::string());
 /// freezes. Unconditional: phase is still Handshake at the fresh offer.
 void seed(SavedBattleGame* battle);
 
+/// HOST: the next event carries what every unit sees and has spotted, in full. For a player who loads a battle that goes on
+/// for others: the saved battle has no such lists, and the snapshot stays as it is for the others.
+void sendAllSight();
+
 /// Disarm and clear the snapshot. Called from CoopPump::reset().
 /// A disarmed host attaches nothing.
 void reset();

@@ -5330,6 +5330,13 @@ void seed(SavedBattleGame* battle)
 		<< g_snapBattleFields.itemIdCtr << ", turn " << g_snapBattleFields.turn << ")";
 }
 
+void sendAllSight()
+{
+	std::lock_guard<std::mutex> lock(g_snapMutex);
+	if (g_deltaArmed.load())
+		g_sightForceFull = true;
+}
+
 void reset()
 {
 	std::lock_guard<std::mutex> lock(g_snapMutex);
@@ -33998,6 +34005,8 @@ void offerRejoinBattle(Game* game, int seat, bool resync)
 	game->getSavedGame()->saveCoopToMemory("battlehost", game->getMod(), "battlehost");
 	if (alone)
 		CoopDelta::seed(battle); // re-seed from the live battle the rejoiner receives
+	else
+		CoopDelta::sendAllSight();
 
 	std::string blob;
 	{
