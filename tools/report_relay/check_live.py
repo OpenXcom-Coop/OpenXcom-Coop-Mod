@@ -12,7 +12,7 @@ It sends, and prints the relay's answer and the time taken for each:
   3. a search for the largest screenshot total the post accepts: 10 screenshots of equal size, halving the range
      between --low and --high until it is narrower than --step. A refusal prints the relay's reason, which says
      whether the relay's own FEEDBACK_MAX_IMAGE_BYTES or Discord refused it.
-It waits --pause seconds between requests (13 by default) to stay under the relay's limit of 5 reports a minute
+It waits --pause seconds between requests (13 by default) to stay under the relay's limit of 10 reports a minute
 from one address, and waits and repeats a request the relay answers with 429 or 503.
 
 The relay posts the screenshots before it reads the zip, so the rest of the upload waits while Discord takes the
