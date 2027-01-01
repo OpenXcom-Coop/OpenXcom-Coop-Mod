@@ -32,6 +32,8 @@ import session  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from test_skirmish_rejoin_battle import drop_client_mid_battle, rejoin_skirmish, start_skirmish_battle  # noqa: E402
 
+SILENT_SKIP = "a start that one player cannot finish is undone with two players, with more players the battle waits for the one who is missing"
+
 WATCH_CAP_S = 135  # REJOIN's wait ends at resumeAck; >= max(120, 2.5 x the loaded rejoin)
 POLL, W, W_POLL, W_ACK, W_PAUSE, W_FLIGHT = 0.25, 15.0, 0.2, WATCH_CAP_S, 30.0, 60.0
 KEY, TAG = "48601", "rejoin_lost_restream"

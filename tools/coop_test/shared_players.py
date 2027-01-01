@@ -84,7 +84,7 @@ def back_again(p, seat):
     True when no waiting window is left on any machine."""
     joining = [gc for gc in p.all if session.has_state(gc, "Profile")]
     for gc in joining:
-        gc.cmd({"cmd": "profile_ok"})
+        gc.cmd({"cmd": "profile_ok", "top": True})
     if len(seats(p)) == 2 and p.host.ok({"cmd": "coop_dialog_info"}).get("backVisible"):
         p.host.cmd({"cmd": "coop_dialog_back"})
     return p.has_seat(seat) and not joining and not any(boxes(gc) for gc in p.all)

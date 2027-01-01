@@ -3618,15 +3618,18 @@ def assert_seat_commands(host, client, seat1_actor_id, seat0_actor_id=None, host
     print(f"[seat_commands{tag} CAPTURE] host click-select refusal: coopWaitText="
           f"{hb.get('coopWaitText')!r} warningText={hb.get('warningText')!r} "
           f"selectedId={hb.get('selectedId')!r} target={seat1_actor_id}")
-    assert hb.get("coopWaitText") == "Not one of your soldiers", (
+    # With more than two players the refusal says whose soldier it is.
+    import harness as _harness
+    want = "ClientPlayer's soldier" if _harness.SILENT else "Not one of your soldiers"
+    assert hb.get("coopWaitText") == want, (
         f"seat_commands{tag}: host coopWaitText={hb.get('coopWaitText')!r} after "
-        f"clicking the client's unit's tile, want 'Not one of your soldiers' "
+        f"clicking the client's unit's tile, want {want!r} "
         f"(STR_COOP_DENY_NOT_YOUR_UNIT) - full battle_state: {hb}")
     assert hb.get("selectedId") != seat1_actor_id, (
         f"seat_commands{tag}: the host's click SELECTED the client's unit "
         f"{seat1_actor_id} instead of being refused: {hb}")
     print(f"PASS seat_commands{tag}: host click-select on seat-1 unit {seat1_actor_id}'s "
-          f"tile refused ('Not one of your soldiers'), selectedId="
+          f"tile refused ({want!r}), selectedId="
           f"{hb.get('selectedId')!r}")
 
 

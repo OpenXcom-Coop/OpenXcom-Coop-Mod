@@ -23,6 +23,8 @@ import geo  # noqa: E402
 import session  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 
+SILENT_SKIP = "gives the campaign its own list of four players and checks the windows and wallets of exactly these four"
+
 PLAYERS = ["HostPlayer", "ClientPlayer", "Cara", "Dave"]
 HOST_AT, CLIENT_AT = (4.45, -0.70), (1.70, -0.60)
 ADDED = {"Cara": ("CaraBase", 4.90, -0.55, 31003), "Dave": ("DaveBase", 2.40, -0.55, 31004)}

@@ -19,6 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Allocation_Test")
 BOOT_SHARED = ("allocations_shared", (49320, 49321, 47300))
 NOT_YOURS = "STR_COOP_NOT_YOUR_SOLDIER"  # the host's refusal of the partner's soldier (shown as "Not one of your soldiers")

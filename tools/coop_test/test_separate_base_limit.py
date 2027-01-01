@@ -87,10 +87,10 @@ class Limit(after_loss.Test):
         self.lose_to_missiles(client, "ClientBase")
         self.cell("lost", ["the campaign ended" if loss.ending(host) else "",
                                          self.buttons({"host": True, "client": True})], "both may build")
-        for i in range(MAX_BASES - 2):
+        for i in range(MAX_BASES - 2 - len(fixture.silent_players())):
             stands, said = self.order(host, f"more{i}")
             assert stands, f"setup: more{i} was refused: {said}"
-        assert len(loss.base_names(host)) == MAX_BASES - 1, loss.base_names(host)
+        assert len(loss.base_names(host)) + len(fixture.silent_players()) == MAX_BASES - 1, loss.base_names(host)
 
         self.cell("kept", [self.buttons({"host": False, "client": True}), *self.refused(host, "toomany", KEPT)],
                   f"base {MAX_BASES} is refused to the host while the second player has none")
