@@ -10,6 +10,7 @@ the second one through the relay, because its direct way is blocked.
   same_name     somebody who uses a guest's name is refused before any address is passed on
   leave         a guest leaves the lobby: the others stay connected, the room is the same one with a free place, and the
                 guest comes back into it
+  vanish        the same for a guest whose game is killed: 15 seconds later its place is free, and its next game takes it
   start         START closes the room
   battle        a guest's game disappears in the battle. The others stay connected, the host opens a room for the missing
                 player, a stranger is refused, and the missing player comes back over it
@@ -155,11 +156,11 @@ def said(what, fails):
     return ["%s: %s" % (what, f) for f in fails]
 
 
-def shown_count(p, players):
+def shown_count(p, players, seconds=10.0):
     """The room is the first one, and list and local network say this many players."""
     room = p.rooms[0]
     want = "%d/%d" % (players, PLACES)
-    return said("list with %d players" % players, settles(lambda: in_list(p.stub, room), want)) \
+    return said("list with %d players" % players, settles(lambda: in_list(p.stub, room), want, seconds)) \
         + said("local network with %d players" % players, settles(lambda: on_lan(room), want)) \
         + ([] if room in p.stub.open_rooms() else ["with %d players the room is closed" % players])
 
@@ -226,6 +227,15 @@ def row_leave(p):
     p.wait_joined(1)
     return fails + shown_count(p, p.players) + connected(p, range(1, p.players)) \
         + ([] if len(p.stub.events("rooms/create")) == 1 else ["the host opened %d rooms" % len(p.stub.events("rooms/create"))])
+
+
+def row_vanish(p):
+    p.drop(1)
+    others = range(2, p.players)
+    fails = shown_count(p, p.players - 1, 25.0) + connected(p, others)
+    p.rejoin(1, wait=False)
+    p.wait_joined(1)
+    return fails + shown_count(p, p.players) + connected(p, range(1, p.players))
 
 
 def row_start(p):
@@ -313,7 +323,7 @@ def main():
     only = sys.argv[1:]
     try:
         with RoomParty("rooms4", stub, players=GAMES) as p:
-            for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_start, row_battle, row_save, row_lan):
+            for row in (row_open, row_address, row_one_room, row_same_name, row_leave, row_vanish, row_start, row_battle, row_save, row_lan):
                 name, t0 = row.__name__[4:], time.time()
                 if only and name not in only:
                     continue
