@@ -104,7 +104,8 @@ of four: player 3 in the first way, player 2 in the second.
 `everybody_plays.py --players 4 --mode shared` lets every player press things at
 random at the same time: on the globe, in the bases and in battle. After each
 round all games are compared, and nobody may have asked for a repair. Modes:
-`shared`, `separate` and `battle` (a custom battle). `--rounds`, `--presses`
+`shared`, `separate`, `battle` (a custom battle), and with some players as the
+aliens `pvp` (a campaign) and `sides` (a custom battle). `--rounds`, `--presses`
 (per player and round) and `--minutes` say how long it runs. It prints its seed,
 and `--seed` presses the same things again. Start it by hand, no runner takes
 it. All presses are in `presses.txt` next to the host's log.
