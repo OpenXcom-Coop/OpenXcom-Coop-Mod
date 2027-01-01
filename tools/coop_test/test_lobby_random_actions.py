@@ -381,13 +381,13 @@ class Run:
             if len(lob.here) < 2:
                 return None
             h.ok({"cmd": "lobby_action"})
-            h.wait_for("the battle settings", lambda: session.top_state(h) == "NewBattleState" or None)
+            h.wait_for("the battle settings", lambda: not session.has_state(h, "LobbyMenu") or None)   # a window can lie on top
             lob.settings = True
             return (0,), 8, "the host opens the battle settings"
         if rng.random() < 0.5:
             if not h.cmd({"cmd": "newbattle_coop", "top": True}).get("ok"):
                 return None                 # the window about a player who has just left is over the button
-            h.wait_for("the lobby", lambda: session.top_state(h) == "LobbyMenu" or None)
+            h.wait_for("the lobby", lambda: session.has_state(h, "LobbyMenu") or None)
             lob.settings = False
             return (0,), 8, "the host comes back to the lobby"
         waiting = [self.p.names[n] for n in lob.seats if n not in lob.ready]
