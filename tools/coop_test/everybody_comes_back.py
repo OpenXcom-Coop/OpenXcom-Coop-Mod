@@ -200,9 +200,12 @@ class Run(plays.Run):
             return
         seats = {n: self.p.seat(n).cmd({"cmd": "get_coop"}).get("localSeat") for n in range(self.p.players)}
         assert all(n == seat for n, seat in seats.items()), "the seats have changed: %s" % seats
-        for n in range(self.p.players):
-            names = {s["seat"]: (s["name"], s["state"]) for s in self.p.seats(n)["seats"] if s["state"] != "free"}
-            assert names == {i: (name, "playing") for i, name in enumerate(self.p.names)}, "seat %d's list: %s" % (n, names)
+        want = {i: (name, "playing") for i, name in enumerate(self.p.names)}
+
+        def names(n):
+            return {s["seat"]: (s["name"], s["state"]) for s in self.p.seats(n)["seats"] if s["state"] != "free"}
+        for n in range(self.p.players):     # a game that hung a moment ago still reads what was sent to it meanwhile
+            assert party_leave.wait(lambda n=n: names(n) == want, 15.0), "seat %d's list: %s" % (n, names(n))
 
     def compare_all(self, choice, where, number):
         """A wrong value that no order has shown yet is not found before the next one: then the turn ends first."""

@@ -22,7 +22,7 @@ Kinds of campaign: shared, separate, pvp (the seed chooses who plays the aliens,
 The players are connected by --line tcp, udp, direct or relay, --bad and --cuts N make it a bad line (evening_line.py).
 The log evening.txt next to the host's log says what every player did, and when.
 
-Run:  python tools/coop_test/everybody_evening.py --mode shared [--players 4] [--one-leaves] [--minutes 25] [--months 3] [--seed N]
+Run:  python tools/coop_test/everybody_evening.py --mode shared [--players 4] [--one-leaves] [--line tcp] [--minutes 25] [--months 3] [--seed N]
 The same seed brings the same plan. Who is first when two do something at once is different in every run.
 Exit 0 = the evening was clean, 1 = a difference, a crash or a game that stands still.
 """
@@ -482,8 +482,10 @@ class Evening(works.Run):
         return True
 
     def to_the_menu(self, gc):
-        """From the last pictures of the campaign."""
+        """From the last pictures of the campaign. The host looks at them until everybody has them: its way out ends the line."""
         top = session.top_state(gc)
+        if gc is self.p.host and any(session.top_state(c) == MAP for c in self.p.clients):
+            return False
         if top == "StatisticsState":
             gc.cmd({"cmd": "click_widget", "match": "OK"})
         elif top == fights.PAGE:
@@ -576,9 +578,8 @@ def main():
         args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA") if args.players == GAMES else (
             "XXA", "XAX", "AXX", "XAA", "AXA"))
     print("SEED %d: python tools/coop_test/everybody_evening.py --players %d%s --mode %s%s --line %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "",
-        args.line, (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months,
-        args.seed), flush=True)
+        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "", args.line,
+        (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months, args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 
