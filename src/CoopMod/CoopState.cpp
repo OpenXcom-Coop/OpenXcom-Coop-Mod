@@ -697,20 +697,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 	{
 	}
 
-	if (state == 99)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Completed Research by\n " + _game->getCoopMod()->getCurrentClientName() + ".");
-		_btnBack->setVisible(true);
-	}
-
-	if (state == 150)
-	{
-		_txtTitle->setSmall();
-		_txtTitle->setText("Items received from " + _game->getCoopMod()->getCurrentClientName() + ".\nTransferred to " + _game->getCoopMod()->current_base_name + " base.");
-		_btnBack->setVisible(true);
-	}
-
 	// base orig
 	if (state == 66)
 	{
