@@ -8,11 +8,15 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_chat_many_players",
     "test_custom_battle_many_squads",
     "test_join_many_players",
+    "test_lobby_many_players",
+    "test_lobby_seat_moves",
     "test_party_battle_turns",
     "test_party_full_craft",
     "test_party_traffic",
+    "test_resume_many_players",
     "test_separate_orders_of_three",
     "test_separate_research_of_three",
     "test_separate_start_of_four",
@@ -22,12 +26,11 @@
     "test_shared_players_globe",
     "test_shared_players_orders",
     "test_shared_players_owners",
+    "test_solo_battle_many_players",
     "test_three_players_connected"
   ],
   "waiting": {
-    "test_chat_many_players": "not green yet",
     "test_list_of_all_players": "not green yet",
-    "test_lobby_many_players": "not green yet",
     "test_party_abort_vote": "not green yet",
     "test_party_battle_four": "not green yet",
     "test_party_battle_order": "not green yet",
@@ -48,7 +51,6 @@
     "test_pvp_party_four": "not green yet",
     "test_pvp_party_resume": "not green yet",
     "test_pvp_party_two_xcom": "not green yet",
-    "test_resume_many_players": "not green yet",
     "test_separate_month_of_four": "not green yet",
     "test_separate_player_gone_on_globe": "not green yet",
     "test_separate_sale_of_all_players": "not green yet",

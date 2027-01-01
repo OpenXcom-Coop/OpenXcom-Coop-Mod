@@ -43029,7 +43029,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		const bool toSide = CoopMessages::onlyForSide(obj);
 		if (_chatMenu && (!toSide || CoopSide::isFromMySide(obj)))
 		{
-			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide);
+			_chatMenu->addMessage(msg_time, msg_player, msg_text, toSide, obj.get("seat", -1).asInt());
 		}
 	}
 

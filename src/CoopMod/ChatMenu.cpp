@@ -27,6 +27,10 @@
 #include "../Engine/Unicode.h"
 #include "../Savegame/SavedBattleGame.h"
 #include "../Savegame/SavedGame.h"
+#include "CoopPlayerColours.h"
+#include "CoopPlayers.h"
+#include "../Engine/Palette.h"
+#include "../Mod/Mod.h"
 #include "CoopSide.h" // coop: who reads a message
 #include "../Engine/Language.h"
 #include "CoopReport.h" // coop: the mini chat starts below the report corner notice
@@ -126,6 +130,7 @@ void ChatMenu::say(const std::string& text)
 	msg.time = getCurrentTime();
 	msg.player = _game->getCoopMod()->getHostName();
 	msg.text = text;
+	msg.seat = CoopPlayers::mySeat();
 	msg.toSide = writesToSide();
 
 	if (_game->getCoopMod()->getCoopStatic())
@@ -135,6 +140,7 @@ void ChatMenu::say(const std::string& text)
 		root["msg_time"] = msg.time;
 		root["msg_player"] = msg.player;
 		root["msg_text"] = msg.text;
+		root["seat"] = msg.seat;
 		if (msg.toSide)
 		{
 			root["to"] = "side";
@@ -159,44 +165,105 @@ std::string ChatMenu::senderText(const ChatMessage& msg) const
 	return _game->getLanguage()->getString("STR_COOP_CHAT_SIDE_LINE").arg(msg.player);
 }
 
-void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)
+/**
+ * Draws a text from the pen on and leaves the pen behind it. At the right edge it goes on in the next row.
+ * @param screen Where to draw, nullptr = only move the pen.
+ * @param text The text.
+ * @param pen Where the next letter goes.
+ * @param left The left edge of every row.
+ * @param maxWidth The width of a row.
+ * @param colors The colours of the letters and of their outline, from light to dark. nullptr = as the font has them.
+ */
+void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, Pen& pen, int left, int maxWidth, const SDL_Color* colors)
 {
 	OpenXcom::UString utext = OpenXcom::Unicode::convUtf8ToUtf32(text);
 
-	int posX = x;
 	for (size_t i = 0; i < utext.size(); ++i)
 	{
 		OpenXcom::UCode uc = utext[i];
 
 		if (uc == ' ')
 		{
-			posX += _font->getWidth() / 2; // smaller space for actual space
+			pen.x += _font->getWidth() / 2; // smaller space for actual space
 			continue;
 		}
 
 		// Wrap if exceeds max width
-		if (posX + _font->getWidth() > x + maxWidth)
+		if (pen.x + _font->getWidth() > left + maxWidth)
 		{
-			y += _font->getHeight() + 2;
-			posX = x;
+			pen.y += rowHeight();
+			pen.x = left;
 		}
 
 		SurfaceCrop glyph = _font->getChar(uc);
 
 		// SDL_Rect: x, y = Sint16, w, h = Uint16
 		SDL_Rect dst;
-		dst.x = static_cast<Sint16>(posX);
-		dst.y = static_cast<Sint16>(y);
+		dst.x = static_cast<Sint16>(pen.x);
+		dst.y = static_cast<Sint16>(pen.y);
 		dst.w = 0;
 		dst.h = 0;
 
 		SDL_Rect crop = *glyph.getCrop();
 		Surface* surf = const_cast<Surface*>(glyph.getSurface());
-		SDL_BlitSurface(surf->getSurface(), &crop, screen, &dst);
+		if (screen && !colors)
+			SDL_BlitSurface(surf->getSurface(), &crop, screen, &dst);
+		else if (screen)
+		{
+			// a letter of its own, whose positions 1 to 5 are the colours; 0 is see-through
+			SDL_Surface* letter = SDL_CreateRGBSurface(SDL_SWSURFACE, crop.w, crop.h, 8, 0, 0, 0, 0);
+			if (letter)
+			{
+				SDL_SetColors(letter, const_cast<SDL_Color*>(colors), 1, CoopPlayerColours::SHADES);
+				SDL_SetColorKey(letter, SDL_SRCCOLORKEY, 0);
+				for (int y = 0; y < crop.h; ++y)
+					for (int x = 0; x < crop.w; ++x)
+						static_cast<Uint8*>(letter->pixels)[y * letter->pitch + x] =
+							std::min<Uint8>(surf->getPixel(crop.x + x, crop.y + y), CoopPlayerColours::SHADES);
+				SDL_BlitSurface(letter, nullptr, screen, &dst);
+				SDL_FreeSurface(letter);
+			}
+		}
 
 		// Move by actual glyph width, not fixed font width
-		posX += crop.w;
+		pen.x += crop.w;
 	}
+}
+
+int ChatMenu::rowHeight() const
+{
+	return _font->getHeight() + 2;
+}
+
+/**
+ * Draws one line of the chat, the name in the colour of its player.
+ * @return The top of the row below it.
+ */
+int ChatMenu::drawLine(SDL_Surface* screen, const ChatMessage& msg, bool withTime, int x, int y, int maxWidth)
+{
+	SDL_Color colors[CoopPlayerColours::SHADES];
+	Uint8 clear[CoopPlayerColours::SHADES], outlined[CoopPlayerColours::SHADES];
+	const Palette* globe = _game->getMod()->getPalette("PAL_GEOSCAPE", false);
+	const bool colored = globe && CoopPlayerColours::seatShades(msg.seat, "PAL_GEOSCAPE", clear);
+	if (colored)
+	{
+		// the letters in the clear colour of the player's cursor, with a dark outline
+		CoopPlayerColours::outlinedShades(_game->getMod(), globe->getColors(), msg.seat, outlined);
+		for (int i = 0; i < CoopPlayerColours::SHADES; ++i)
+			colors[i] = *globe->getColors(i == 0 ? clear[0] : outlined[i]);
+	}
+	Pen pen = { x, y };
+	if (withTime)
+		drawText(screen, "[" + msg.time + "] ", pen, x, maxWidth);
+	drawText(screen, senderText(msg), pen, x, maxWidth, colored ? colors : nullptr);
+	drawText(screen, ": " + msg.text, pen, x, maxWidth);
+	return pen.y + rowHeight();
+}
+
+void ChatMenu::drawText(SDL_Surface* screen, const std::string& text, int x, int y, int maxWidth)
+{
+	Pen pen = { x, y };
+	drawText(screen, text, pen, x, maxWidth);
 }
 
 void ChatMenu::drawMiniChat(SDL_Surface* screen)
@@ -209,9 +276,7 @@ void ChatMenu::drawMiniChat(SDL_Surface* screen)
 
 	for (const auto& msg : miniMessages)
 	{
-		std::string displayText = senderText(msg) + ": " + msg.text;
-		drawText(screen, displayText, x, y, 250);
-		y += _font->getHeight() + 2;
+		y = drawLine(screen, msg, false, x, y, 250);
 	}
 }
 
@@ -244,15 +309,6 @@ void ChatMenu::draw(SDL_Surface* screen)
 	SDL_BlitSurface(overlay, nullptr, screen, &chatBox);
 	SDL_FreeSurface(overlay);
 
-	// Messages
-	int y = chatBox.y + 5;
-	for (const auto& msg : messages)
-	{
-		std::string fullMsg = "[" + msg.time + "] " + senderText(msg) + ": " + msg.text;
-		drawText(screen, fullMsg, chatBox.x + 5, y, chatBox.w - 10);
-		y += _font->getHeight() + 2;
-	}
-
 	// Input box
 	SDL_Rect inputBox;
 	inputBox.x = static_cast<Sint16>(chatBox.x + 5);
@@ -269,6 +325,24 @@ void ChatMenu::draw(SDL_Surface* screen)
 		drawText(screen, "Type a message...", inputBox.x + 3, inputBox.y + 2, inputBox.w - 6);
 	else
 		drawText(screen, inputText, inputBox.x + 3, inputBox.y + 2, inputBox.w - 6);
+
+	// Messages: as many of the newest as there is room for, above the two lines below
+	const int room = inputBox.y - (_font->getHeight() * 2 + 8) - (chatBox.y + 5);
+	size_t first = messages.size();
+	for (int used = 0; first > 0; --first)
+	{
+		used += drawLine(nullptr, messages[first - 1], true, chatBox.x + 5, 0, chatBox.w - 10);
+		if (used > room)
+			break;
+	}
+	_drawn.clear();
+	int y = chatBox.y + 5;
+	for (size_t i = first; i < messages.size(); ++i)
+	{
+		const int top = y;
+		y = drawLine(screen, messages[i], true, chatBox.x + 5, y, chatBox.w - 10);
+		_drawn.push_back(std::make_pair(top, y - top));
+	}
 
 	// === Camera coordinates with safe null checks ===
 	bool hasCamera = false;
@@ -319,9 +393,10 @@ void ChatMenu::draw(SDL_Surface* screen)
 	}
 }
 
-void ChatMenu::addMessage(std::string time, std::string player, std::string text, bool toSide)
+void ChatMenu::addMessage(std::string time, std::string player, std::string text, bool toSide, int seat)
 {
 	ChatMessage msg;
+	msg.seat = seat;
 	msg.time = time;
 	msg.player = player;
 	msg.text = text;
@@ -339,6 +414,14 @@ void ChatMenu::addMessage(std::string time, std::string player, std::string text
 
 	// Reset mini chat timer so new message is guaranteed to show for 10s
 	lastMiniChatClear = SDL_GetTicks();
+}
+
+void ChatMenu::changeSeat(int from, int to)
+{
+	for (std::vector<ChatMessage>* list : { &messages, &miniMessages })
+		for (ChatMessage& msg : *list)
+			if (msg.seat == from)
+				msg.seat = to;
 }
 
 void ChatMenu::clearMessages()

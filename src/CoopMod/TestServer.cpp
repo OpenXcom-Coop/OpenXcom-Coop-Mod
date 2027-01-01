@@ -16624,23 +16624,32 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		resp["ok"] = true;
 		return true;
 	}
-	if (cmd == "chat_say" || cmd == "chat_lines")
+	if (cmd == "chat_lines" || cmd == "chat_open")
 	{
-		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		// chat_open {on}: the chat window. Both answer with the lines of this machine, each with the seat of its writer, and
+		// with the place of each line in the open window ("drawn"). To write a line: chat_say.
 		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
 		if (!chat)
 		{
 			resp["error"] = "no chat on this machine";
 			return true;
 		}
-		if (cmd == "chat_say")
-			chat->say(req["text"].asString());
+		if (cmd == "chat_open")
+			chat->setActive(req.get("on", true).asBool());
+		for (const auto& drawn : chat->getDrawnLines())
+		{
+			Json::Value line;
+			line["y"] = drawn.first;
+			line["h"] = drawn.second;
+			resp["drawn"].append(line);
+		}
 		resp["lines"] = Json::arrayValue;
 		for (const ChatMessage& line : chat->getMessages())
 		{
 			Json::Value shown;
 			shown["player"] = line.player;
 			shown["text"] = line.text;
+			shown["seat"] = line.seat; // -1 = the game itself
 			resp["lines"].append(shown);
 		}
 		resp["ok"] = true;
