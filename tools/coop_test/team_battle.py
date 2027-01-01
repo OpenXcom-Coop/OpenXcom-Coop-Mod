@@ -242,6 +242,26 @@ def check_giving_up(p, split, asker):
     want(got == expect, f"results {got}, want {expect}")
 
 
+def check_page(p, split, asker):
+    """The page after the battle is the same on every machine, with the result of X-COM. Then everybody leaves it."""
+    def page(gc):
+        if session.top_state(gc) == "CoopState":
+            gc.cmd({"cmd": "coop_dialog_back"})
+        return session.top_state(gc) == "DebriefingState"
+    p.wait_all("the page after the battle", page, timeout=30)
+    shown = {n: p.seat(n).ok({"cmd": "debrief_state"}) for n in range(len(split))}
+    title = "Craft is lost" if "X" not in split else "UFO is recovered" if split[asker] == "A" else "UFO is not recovered"
+    want(shown[0]["title"] == title, f"the page says {shown[0]['title']!r}, want {title!r}")
+    for n in range(1, len(split)):
+        wrong = {k: (shown[n].get(k), shown[0].get(k)) for k in ("title", "rows", "total", "rating")
+                 if shown[n].get(k) != shown[0].get(k)}
+        want(not wrong, f"seat {n} reads another page than the host: {wrong}")
+    for n in reversed(range(len(split))):
+        gc = p.seat(n)
+        gc.ok({"cmd": "dismiss_popup"})
+        gc.wait_for("the main menu", lambda: session.top_state(gc) == "MainMenuState" or None, timeout=20)
+
+
 def aliens_turn(p, split):
     """X-COM ends its turn, and the alien players are next."""
     for s in seats_of(split, "X"):
@@ -282,4 +302,5 @@ def play(tag, split, asker, checks=tuple(CHECKS), more=None):
                 aliens_turn(p, split)
             check_giving_up(p, split, asker)
         step("giving_up", give_up)
+        step("page", lambda: check_page(p, split, asker))
     return bad
