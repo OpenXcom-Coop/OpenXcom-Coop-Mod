@@ -92,7 +92,7 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros">
     <JuiceIncludes>$(ProjectDir)..\libs\libjuice\include;$(ProjectDir)..\libs\libjuice\include\juice;$(ProjectDir)..\libs\libjuice\src</JuiceIncludes>
-    <JuiceDefinitions>JUICE_STATIC;NO_SERVER;USE_NETTLE=0;RELEASE=1;WIN32_LEAN_AND_MEAN;NOMINMAX;_CRT_SECURE_NO_WARNINGS</JuiceDefinitions>
+    <JuiceDefinitions>JUICE_STATIC;NO_SERVER;USE_NETTLE=0;RELEASE=1;JUICE_DISABLE_CONSENT_FRESHNESS=1;WIN32_LEAN_AND_MEAN;NOMINMAX;_CRT_SECURE_NO_WARNINGS</JuiceDefinitions>
   </PropertyGroup>
   <PropertyGroup>
     <_ProjectFileVersion>10.0.30319.1</_ProjectFileVersion>
