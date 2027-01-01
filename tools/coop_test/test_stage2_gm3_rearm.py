@@ -52,6 +52,8 @@ from test_campaign_gm3_cydonia import (stack, has, bview, census, seats_bad, att
 from test_stage2_failed_start import (Row, Stop, q, short, ev, log, since, dlg, part2, wait, rejoin,  # noqa: E402
                                          UNWIND, PARK, REARM, OFFER)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 # ----- lobby key, user-dir tag, missions -----
 KEY, TAG = "48607", "gm3_rearm"
 MT1, MT2 = MISSION_1, MISSION_2

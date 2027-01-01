@@ -146,16 +146,17 @@ def _check_upgraded_return(host, client, row):
 def _board_tank(host, client, base_name, craft_id):
     """The client puts one tank on the craft of @a base_name through its own
     craft equipment command (the owner of the tank is the client). Each player
-    has half of a craft's places: on the client's own craft, three of its
-    soldiers stay aboard so the tank fits in the client's half."""
+    has an equal share of a craft's places: on the client's own craft, as many of
+    its soldiers stay aboard as leave the tank's four places in that share."""
     if base_name == "ClientBase":
         aboard = [s for s in fixture.soldiers_at(host, base_name) if s.get("craftId") == craft_id]
-        for soldier in aboard[3:]:
+        stay = fixture.places("ClientPlayer", owner="ClientPlayer") - 4
+        for soldier in aboard[stay:]:
             client.ok({"cmd": "craft_assign", "base": base_name, "craft_id": craft_id,
                        "soldier_id": soldier["id"], "on": False})
         host.wait_for(
-            "three client soldiers left aboard on the host",
-            lambda: (lambda c: c if c["soldiers"] == 3 else None)(
+            f"{stay} client soldiers left aboard on the host",
+            lambda: (lambda c: c if c["soldiers"] == stay else None)(
                 _craft_report(host, base_name, craft_id)),
             timeout=30, interval=0.3)
     for gc in (host, client):
@@ -247,9 +248,9 @@ def _campaign_exit(host, client, row):
     assert ok, f"{row}: the client's OK did not reach its geoscape: {ending.stack(client)}"
     branch = ending.record(client).get("debriefOkBranch")
     assert branch == "campaign-client-shared", (row, ending.record(client))
-    extra, secs = ending.wait_until(lambda: ending.log_count(host, WORLD_STREAM) - streams != 1, ending.HOST_HOLD_S)
+    extra, secs = ending.wait_until(lambda: ending.log_count(host, WORLD_STREAM) - streams != len(fixture.players()) - 1, ending.HOST_HOLD_S)
     assert not extra, (f"{row}: the host streamed its world {ending.log_count(host, WORLD_STREAM) - streams} "
-                       f"times after the battle (want once)")
+                       f"times after the battle (want once to each other player)")
     for gc, label in ((host, "host"), (client, "client")):
         assert session.event_state(gc).get("desyncSeen") is False, f"{row}: {label} desync after the battle"
     print(f"PASS {row} exit: the client's debriefing stayed until its OK, then its geoscape on the host's world")
@@ -530,6 +531,8 @@ def older_save():
 def main():
     rows = sys.argv[1:] or ["host_craft", "client_craft", "client_cydonia", "partner_save", "partner_autosave",
                             "host_autosave", "older_save"]
+    if fixture.silent_players() and not sys.argv[1:]:
+        rows.remove("older_save")       # two players made that save, so a third one has no place in it
     for name in rows:
         {"host_craft": host_craft, "client_craft": client_craft, "client_cydonia": client_cydonia,
          "partner_save": partner_save, "partner_autosave": partner_autosave, "host_autosave": host_autosave,

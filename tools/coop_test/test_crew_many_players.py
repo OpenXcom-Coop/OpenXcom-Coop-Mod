@@ -1,10 +1,10 @@
 """test_crew_many_players.py: one craft with the soldiers of four players, or of three.
 
-Four players in a Shared campaign, three in a Separate one in which two of them send soldiers to the host's base. The host
-plays with traditional turns, so the players' turns follow each other by seat. Rows:
+Four players in a Shared campaign, and three and four in a Separate one in which the others send soldiers to the host's
+base. The host plays with traditional turns, so the players' turns follow each other by seat. Rows:
 
   owners       Shared: the soldiers at the start belong to the players in turn, the host first
-  shares       Separate: 14 places are 5, 5 and 4, and the host refuses the soldier that is one too many
+  shares       Separate: 14 places are 5, 5 and 4, or 4, 4, 3 and 3, and the host refuses the soldier that is one too many
   lists        every machine shows every soldier of the base in one order, the other players' ones with their names
   default      Separate: the crew leaves in turn, by seat
   buttons      there is no ALTERNATE with three or more players, and SEQUENCE of the last player orders all machines
@@ -15,11 +15,12 @@ plays with traditional turns, so the players' turns follow each other by seat. R
   landing      the landing question names them
   battle       on every machine every soldier stands on the place the check has found, and obeys its own player
 
-Four players in a custom battle with an Avenger of 15 places:
+Three and four players in a custom battle with an Avenger of 15 places:
 
-  custom       EQUIP CRAFT offers 4, 4, 4 and 3 places, and all 15 soldiers are in the battle on every machine
+  custom3      EQUIP CRAFT offers 5 places to each, and all 15 soldiers are in the battle on every machine
+  custom       the same with 4, 4, 4 and 3 places
 
-Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [custom]
+Run:  python tools/coop_test/test_crew_many_players.py [shared] [separate] [separate4] [custom3] [custom]
 Exit 0 = every row passed. Any other rc is a failure.
 """
 
@@ -41,7 +42,10 @@ import test_shared_soldier_orders as soldier_orders  # noqa: E402
 from test_everyones_soldiers import ALTERNATE, BASE, BASE_LIST, CRAFT_LIST, SEQUENCE, SKY, crew_first  # noqa: E402
 
 GAMES = 4
-PLAYERS = {"shared": 4, "separate": 3}
+PLAYERS = {"shared": 4, "separate": 3, "separate4": 4}
+SHARES = {3: (5, 5, 4), 4: (4, 4, 3, 3)}    # of 14 places
+PRACTICE = {"custom3": (5, 5, 5), "custom": (4, 4, 4, 3)}   # of 15 places
+SENT = 5                                    # soldiers of each other player who move to the host's base
 check = lists.check
 
 
@@ -76,33 +80,34 @@ def set_up_shared(p, ls):
 
 
 def set_up_separate(p, ls):
-    w = ls.w
-    for seat in (1, 2):
+    w, guests = ls.w, range(1, p.players)
+    for seat in guests:
         gc, home = w.both[seat], p.bases[seat]
-        rows = w.soldiers(gc, home)[:5]
+        rows = w.soldiers(gc, home)[:SENT]
         for s in rows:
             if s["craftId"] >= 0:
                 w.order(gc, "craft_assign", home, {"craftId": s["craftId"], "craftType": s["craft"], "soldierId": s["id"],
                                                    "soldierOwner": seat, "onOff": False})
         ok, why = w.order(gc, "transfer", home, {"to": BASE, "soldiers": [s["id"] for s in rows]})
         assert ok, ("premise: the soldiers move to the host's base", seat, why)
-    orders.poll(lambda: w.host.ok({"cmd": "incoming_transfers", "base": BASE})["soldiers"] == 10)
+    orders.poll(lambda: w.host.ok({"cmd": "incoming_transfers", "base": BASE})["soldiers"] == SENT * len(guests))
     w.host.ok({"cmd": "force_transfer_arrivals", "base": BASE})
-    assert orders.poll(lambda: all(sum(s["owner"] in (1, 2) for s in ls.roster(gc)) == 10 for gc in w.both)), "premise: arrived"
+    assert orders.poll(lambda: all(sum(s["owner"] in guests for s in ls.roster(gc)) == SENT * len(guests) for gc in w.both)), \
+        "premise: arrived"
     for gc in w.both:
         session.drain_host_coop_notice_staged(gc)
     for s in ls.roster(w.host):
         if s["craftId"] >= 0:
             assert assign(ls, s["owner"], s["id"], False)[0], "premise: an empty craft"
-    for seat, share in enumerate((5, 5, 4)):
+    for seat, share in enumerate(SHARES[p.players]):
         own = [s["id"] for s in ls.roster(w.host) if s["owner"] == seat]
         answers = [assign(ls, seat, sid) for sid in own[:share + 1]]
         want = [(True, "")] * share + [(False, "STR_NOT_ENOUGH_CRAFT_SPACE")] * (len(answers) - share)
-        check(f"separate, shares: player {seat + 1} has {share} places", answers == want and len(answers) >= share, answers)
+        check(f"{ls.mode}, shares: player {seat + 1} has {share} places", answers == want and len(answers) >= share, answers)
     one_crew(ls)
     owner = ls.owner()
-    check("separate, default: the crew leaves in turn, by seat",
-          all([owner[i] for i in ls.crew_order(gc)] == [n % 3 for n in range(14)] for gc in w.both),
+    check(f"{ls.mode}, default: the crew leaves in turn, by seat",
+          all([owner[i] for i in ls.crew_order(gc)] == [n % p.players for n in range(14)] for gc in w.both),
           [[owner[i] for i in ls.crew_order(gc)] for gc in w.both])
 
 
@@ -236,9 +241,9 @@ def run(mode):
     players = PLAYERS[mode]
     options = {seat: (locks.TRADITIONAL if seat == 0 else locks.PARALLEL) for seat in range(players)}
     with party.Party(f"crew_{mode}", players=players, seat_options=options) as p:
-        p.start_campaign(mode)
+        p.start_campaign(mode.rstrip("4"))
         p.slow_clock()
-        ls = locks.Locks(mode, World(p, mode == "separate"))
+        ls = locks.Locks(mode, World(p, mode != "shared"))
         orders.slow(ls.w)
         (set_up_shared if mode == "shared" else set_up_separate)(p, ls)
         rows_lists(p, ls)
@@ -250,11 +255,11 @@ def run(mode):
         rows_landing_and_battle(p, ls)
 
 
-def run_custom():
+def run_custom(mode):
     root = tempfile.mkdtemp(prefix="crew_custom_")
-    want = (4, 4, 4, 3)
+    want = PRACTICE[mode]
     try:
-        with party.Party("crew_custom", players=4, mods=[shares.make_mod(root)]) as p:
+        with party.Party(f"crew_{mode}", players=len(want), mods=[shares.make_mod(root)]) as p:
             p.lobby("battle")
             p.ready()
             p.press_start()
@@ -271,12 +276,12 @@ def run_custom():
                 gc.wait_for("the craft's screen", lambda: session.has_state(gc, "CraftInfoState") or None, timeout=20)
                 base, aboard = shares.practice_crew(gc)
                 free = shares.practice_free(gc)
-                check(f"custom: EQUIP CRAFT of player {seat + 1} has {want[seat]} places",
+                check(f"{mode}: EQUIP CRAFT of player {seat + 1} has {want[seat]} places",
                       len(aboard) + (free or 0) == want[seat], f"aboard {len(aboard)}, free {free}")
                 for s in gc.ok({"cmd": "get_soldiers"})["bases"][0]["soldiers"]:
                     gc.cmd({"cmd": "craft_assign", "soldier_id": s["id"], "craft_id": 1, "craft_type": shares.AVENGER,
                             "base": base, "on": True})
-                check(f"custom: {want[seat]} soldiers of player {seat + 1} go aboard, not one more",
+                check(f"{mode}: {want[seat]} soldiers of player {seat + 1} go aboard, not one more",
                       len(shares.practice_crew(gc)[1]) == want[seat], len(shares.practice_crew(gc)[1]))
                 gc.ok({"cmd": "dismiss_popup"})
             time.sleep(1.5)  # the other players' squads go out every 500 ms
@@ -284,19 +289,19 @@ def run_custom():
             p.enter_battle()
             for seat, gc in enumerate(p.all):
                 units = [u for u in session.battle_state(gc)["units"] if u["faction"] == 0]
-                seats = tuple(sum(u["coop"] == n for u in units) for n in range(4))
-                check(f"custom, battle, player {seat + 1}: 4, 4, 4 and 3 soldiers", seats == want and len(units) == 15,
+                seats = tuple(sum(u["coop"] == n for u in units) for n in range(len(want)))
+                check(f"{mode}, battle, player {seat + 1}: {want} soldiers by seat", seats == want and len(units) == 15,
                       f"by seat {seats}, all {len(units)}")
-            p.assert_battles_equal("custom: at the start of the battle")
+            p.assert_battles_equal(f"{mode}: at the start of the battle")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
 def main():
     t0 = time.time()
-    for mode in sys.argv[1:] or [*PLAYERS, "custom"]:
-        if mode == "custom":
-            run_custom()
+    for mode in sys.argv[1:] or [*PLAYERS, *PRACTICE]:
+        if mode in PRACTICE:
+            run_custom(mode)
         else:
             run(mode)
     print(f"test_crew_many_players: {'PASS' if not lists.failures else 'FAIL ' + str(lists.failures)} "

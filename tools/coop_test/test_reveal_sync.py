@@ -14,6 +14,8 @@ import os
 import runpy
 import sys
 
+SILENT_SKIP = "damages the copy of one game on purpose and reads the report about it"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 

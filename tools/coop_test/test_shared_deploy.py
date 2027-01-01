@@ -60,6 +60,7 @@ def _on_craft(gc, sid, cid):
 
 def main():
     js = shared_fixture.bring_up("jdep", (48760, 48761, 48060))
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     fail = []
     try:

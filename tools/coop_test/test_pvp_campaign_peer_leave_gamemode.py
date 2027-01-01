@@ -25,6 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
 import pvp_fixture
 
+SILENT_SKIP = "expects the one world of a PvP campaign with one X-COM player"
+
 
 def main():
     fails = []

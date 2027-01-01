@@ -38,6 +38,8 @@ from test_campaign_rejoin import Stop, dlg, hash_ok, q, short, stack, top, wait 
 from test_leave_waiting_window import BS, GEO, cell, seen  # noqa: E402
 from test_room_not_opened_again import listed  # noqa: E402
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 KEY_OWN, KEY_OTHER, KEY_CAMPAIGN, KEY_ONLINE, KEY_NOBODY = "49811", "49812", "49813", "49814", "49815"
 PAUSE, NEW, LIST, DIRECT, LOBBY, WINDOW = "PauseState", "NewBattleState", "ServerList", "DirectConnect", "LobbyMenu", "HostMenu"
 MENU = "MainMenuState"

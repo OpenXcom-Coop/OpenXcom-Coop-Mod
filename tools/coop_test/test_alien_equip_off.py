@@ -47,6 +47,8 @@ import test_prebattle_equip as PEQ  # noqa: E402
 import test_alien_equip as AE  # noqa: E402
 import test_alien_equip_cycle as CY  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 BER = AE.BER
 
 KEY = "49068"

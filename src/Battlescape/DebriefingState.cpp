@@ -2358,6 +2358,7 @@ void DebriefingState::reequipCraft(Base *base, Craft *craft, bool vehicleItemsCa
 
 	// Now let's see the vehicles
 	ItemContainer craftVehicles;
+	std::map<const RuleItem*, std::vector<std::pair<std::string, int> > > vehicleOwners; // coop: whose tanks they are, by type
 	for (auto* vehicle : *craft->getVehicles())
 	{
 		// coop: a tank THIS world parked at a co-op
@@ -2366,6 +2367,7 @@ void DebriefingState::reequipCraft(Base *base, Craft *craft, bool vehicleItemsCa
 		if (vehicle->getCoopCraft() == -1)
 		{
 			craftVehicles.addItem(vehicle->getRules());
+			vehicleOwners[vehicle->getRules()].push_back(std::make_pair(vehicle->getOwnerPlayerName(), vehicle->getCoop()));
 		}
 		else
 		{
@@ -2384,6 +2386,16 @@ void DebriefingState::reequipCraft(Base *base, Craft *craft, bool vehicleItemsCa
 	}
 	craft->getVehicles()->clear();
 
+	// coop: a tank that comes back aboard keeps its player. When some of a type are missing, the first ones get theirs back.
+	auto addVehicle = [&](const RuleItem *rule, int size, int number)
+	{
+		const std::pair<std::string, int>& owner = vehicleOwners[rule][number];
+		Vehicle *vehicle = new Vehicle(rule, rule->getVehicleClipSize(), size);
+		vehicle->setOwnerPlayerName(owner.first);
+		vehicle->setCoop(owner.second);
+		craft->getVehicles()->push_back(vehicle);
+	};
+
 	// Ok, now read those vehicles
 	for (const auto& pair : *craftVehicles.getContents())
 	{
@@ -2401,7 +2413,7 @@ void DebriefingState::reequipCraft(Base *base, Craft *craft, bool vehicleItemsCa
 		{ // so this tank does NOT require ammo
 			for (int j = 0; j < canBeAdded; ++j)
 			{
-				craft->getVehicles()->push_back(new Vehicle(tankRule, tankRule->getVehicleClipSize(), size));
+				addVehicle(tankRule, size, j);
 			}
 			base->getStorageItems()->removeItem(pair.first, canBeAdded);
 		}
@@ -2422,7 +2434,7 @@ void DebriefingState::reequipCraft(Base *base, Craft *craft, bool vehicleItemsCa
 			{
 				for (int j = 0; j < canBeAdded; ++j)
 				{
-					craft->getVehicles()->push_back(new Vehicle(tankRule, tankRule->getVehicleClipSize(), size));
+					addVehicle(tankRule, size, j);
 					base->getStorageItems()->removeItem(ammo, ammoPerVehicle);
 				}
 				base->getStorageItems()->removeItem(pair.first, canBeAdded);

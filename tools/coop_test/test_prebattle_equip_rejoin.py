@@ -112,6 +112,8 @@ from test_prebattle_equip import (SEED_MAP, MAP_FP, C_IDS, H_IDS, PILE, COOP_SEA
                                      TURN_WAIT_S, DRAIN_WAIT_S)
 from test_skirmish_rejoin_battle import rejoin_skirmish, dialog, in_battle_save
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 PORT = "48792"                     # this file's lobby port (unused by every other test file)
 STAGE_TYPES_PILE = ("STR_RIFLE", "STR_RIFLE_CLIP", "STR_GRENADE", "STR_PROXIMITY_GRENADE")   # the four staged types
 HOST_NEXT_PRESSES = 3              # host_equips_in_handshake: "host next x3"

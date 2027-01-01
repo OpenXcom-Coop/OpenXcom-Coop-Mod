@@ -5,7 +5,35 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 import shared_fixture
+import silent
+
+
+# The silent players of silent.py are in the world too, but a test does not see them in the lists it reads. These tell it
+# what depends on their number. In an ordinary run there are two players, and no silent ones.
+
+def silent_players():
+    return list(silent.NAMES) if harness.SILENT else []
+
+
+def silent_games():
+    """A test that changes the client's world with another command than the host's gives that command to these games too."""
+    return list(harness.SILENT.pilot.games) if harness.SILENT else []
+
+
+def players():
+    """Every player of the world, in the order of the seats."""
+    names = silent_players()
+    names.insert(harness.CLIENT_SEAT - 1, "ClientPlayer")
+    return ["HostPlayer"] + names
+
+
+def places(player, owner="HostPlayer", craft=14):
+    """This player's places in a craft of this owner. They are dealt in turn: the owner first, then the others by seat."""
+    turns = sorted(players(), key=lambda name: name != owner)
+    share, left = divmod(craft, len(turns))
+    return share + (turns.index(player) < left)
 
 
 def bring_up(tag, ports, host_options=None, client_options=None, mods=()):

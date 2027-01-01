@@ -32,6 +32,8 @@ import shared_fixture
 from test_separate_partner_craft import hire, roster, seat
 from test_soldier_transformation import BOOST, OPTION, RAISE, RETIRE, ROCKET, dropdown
 
+SILENT_SKIP = "needs more soldiers of each player than a craft has that three or four players share"
+
 BASE = "HostBase"
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODS = [os.path.join(HERE, "mods", m) for m in ("Coop_Transform_Test", "Coop_Voice_Test")]

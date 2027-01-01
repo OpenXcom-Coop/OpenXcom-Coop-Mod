@@ -21,6 +21,7 @@ import shared_fixture  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SITES = ("src/Savegame/SavedGame.cpp", "src/Geoscape/GeoscapeEventState.cpp", "src/Battlescape/DebriefingState.cpp",
          "src/CoopMod/SharedEcon.cpp")
+SILENT_SKIP = "checks the split of a game with exactly two players, and works out those of three and four itself"
 failures = []
 
 

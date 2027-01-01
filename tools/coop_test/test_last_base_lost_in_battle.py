@@ -46,6 +46,8 @@ import shared_fixture
 from harness import GameClient, make_user_dir, shutdown_clients
 from test_separate_campaign_base_loss import base_names, drain, ending, pushed, top, wait_until
 
+SILENT_SKIP = "a PvP campaign goes on while another X-COM player has a base"
+
 AUTOSAVE = "_autogeo_.asav"
 SAVE_BOX = 995          # "Save failed (MEMORY), please try again."
 LOST = 2                # ending_state: the campaign is lost

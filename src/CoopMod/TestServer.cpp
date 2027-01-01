@@ -4195,7 +4195,8 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 	}
 	else if (cmd == "lobby_state")
 	{
-		// campaign-lobby introspection
+		// campaign-lobby introspection. {seat}: the second player that "ready", "rowStatus" and "clientRowName" tell about
+		const int second = req.get("seat", 1).asInt();
 		LobbyMenu* lobby = findState<LobbyMenu>(_game);
 		resp["lobbyOpen"] = (lobby != nullptr);
 		resp["lobbyMode"] = connectionTCP::session.lobbyMode;
@@ -4203,14 +4204,14 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["startEligible"] = (lobby != nullptr) && lobby->startEligible();
 		resp["readyPending"] = CoopLobby::testAutoReadyPending(_game);
 		resp["ready"][0] = CoopLobby::ready(0); // the host
-		resp["ready"][1] = CoopLobby::ready(1);
+		resp["ready"][1] = CoopLobby::ready(second);
 		if (lobby)
 		{
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
 			resp["rowStatus"][CoopPlayers::name(0)] = lobby->rowStatusById(1);
-			resp["rowStatus"][CoopPlayers::name(1)] = lobby->rowStatusById(2);
+			resp["rowStatus"][CoopPlayers::name(second)] = lobby->rowStatusById(second + 1);
 			resp["rows"] = Json::arrayValue; // what the list shows: name, READY (not over a running game), team, ping
 			for (const auto& cells : lobby->shownRows())
 			{
@@ -4220,7 +4221,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 				resp["rows"].append(shown);
 			}
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
-			resp["clientRowName"] = lobby->rowNameById(2);
+			resp["clientRowName"] = lobby->rowNameById(second + 1);
 			int idx = 0;
 			for (const auto& n : lobby->rosterNames())
 			{
@@ -14011,9 +14012,10 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 
 /**
  * Geoscape ally-marker hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
- *  peer_marks  read-only: for each of the twelve '+' markers of the geoscape on the stack (the six speed buttons, 5 Secs
- *              to 1 Day, then the six toolbar buttons, Intercept to Funding) its text, whether it is visible and every
- *              colour in its drawn surface; the partner's reported speed button and screen, how long ago its last
+ *  peer_marks  read-only: for each of the twelve buttons with '+' markers of the geoscape on the stack (the six speed
+ *              buttons, 5 Secs to 1 Day, then the six toolbar buttons, Intercept to Funding) the text of its marks, whether
+ *              they are visible and every colour in their drawn surfaces, shownSeats = the players whose marks stand there
+ *              and seatColours = the colours of each one's mark; the partner's reported speed button and screen, how long ago its last
  *              time packet came, and this machine's own selected speed.
  * Returns true if @a cmd was ours.
  */
@@ -14032,16 +14034,33 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	Json::Value marks(Json::arrayValue);
 	for (int i = 0; i < 12; ++i)
 	{
-		Text* mark = geo->getPeerMarker(i);
 		Json::Value m(Json::objectValue);
 		m["index"] = i;
 		m["button"] = i < 6 ? "speed" : "screen";
-		m["text"] = mark->getText();
-		m["visible"] = mark->getVisible();
+		m["shownSeats"] = Json::Value(Json::arrayValue);
+		for (int seat : CoopPlayers::others())
+			if (geo->getPeerButton(seat) == i)
+				m["shownSeats"].append(seat);
+		std::string text;
+		bool visible = true;
 		bool used[256] = {};
-		for (int y = 0; y < mark->getHeight(); ++y)
-			for (int x = 0; x < mark->getWidth(); ++x)
-				used[mark->getPixel(x, y)] = true;
+		m["seatColours"] = Json::Value(Json::arrayValue);
+		for (Text* mark : geo->getPeerMarkers(i))
+		{
+			bool usedHere[256] = {};
+			text += mark->getText();
+			visible = visible && mark->getVisible();
+			for (int y = 0; y < mark->getHeight(); ++y)
+				for (int x = 0; x < mark->getWidth(); ++x)
+					used[mark->getPixel(x, y)] = usedHere[mark->getPixel(x, y)] = true;
+			Json::Value colours(Json::arrayValue);
+			for (int c = 1; c < 256; ++c)
+				if (usedHere[c])
+					colours.append(c);
+			m["seatColours"].append(colours);
+		}
+		m["text"] = text;
+		m["visible"] = visible;
 		Json::Value positions(Json::arrayValue);
 		for (int c = 1; c < 256; ++c)
 			if (used[c])
@@ -19930,7 +19949,9 @@ std::string TestServer::execute(const std::string& line)
 			resp["hotseat"] = connectionTCP::_isHotseatActive;
 			resp["hotseatReactionFire"] = connectionTCP::_isHotseatReactionFireEnabled;
 			resp["hostName"] = coop->getHostName();
-			resp["clientName"] = coop->getCurrentClientName();
+			// {seat}: the host tells that player's name
+			resp["clientName"] = connectionTCP::getServerOwner() && req.isMember("seat")
+				? CoopPlayers::name(req["seat"].asInt()) : coop->getCurrentClientName();
 			resp["insideCoopBase"] = coop->playerInsideCoopBase;
 			// this machine's SHARED seat - the value Soldier::getOwnerPlayerId() is
 			// compared against, so a test can pick a soldier this player owns.
@@ -20821,7 +20842,9 @@ std::string TestServer::execute(const std::string& line)
 								seats.append(0);
 								seats.append(0);
 							}
-							const int vehicleSeat = vehicle->getCoop() == 1 ? 1 : 0;
+							const int vehicleSeat = std::max(0, vehicle->getCoop());
+							while ((int)seats.size() <= vehicleSeat)
+								seats.append(0);
 							seats[vehicleSeat] = seats[vehicleSeat].asInt() + 1;
 							Json::Value& owners = vehicleOwners[vehicle->getRules()->getType()];
 							if (!owners.isArray()) owners = Json::Value(Json::arrayValue);

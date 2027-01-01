@@ -48,6 +48,7 @@ from session import battle_state, event_state
 import test_battle_end_campaign as camp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SILENT_SKIP = "loads a save of two players, a third one is not let in"
 FIXTURE = os.path.join(HERE, "fixtures", "auto_end_crash.sav")
 SAVE = os.path.basename(FIXTURE)
 PORT = "47943"                      # this file's lobby key (unique in tools/coop_test)
