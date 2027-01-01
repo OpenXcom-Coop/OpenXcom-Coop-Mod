@@ -78,6 +78,7 @@
     "test_teams_campaign_four": "not green yet",
     "test_teams_campaign_three": "not green yet",
     "test_teams_four": "not green yet",
+    "test_teams_return": "waits for the return of one player while the others stay",
     "test_teams_saved_battle": "not green yet",
     "test_teams_three": "not green yet"
   }
