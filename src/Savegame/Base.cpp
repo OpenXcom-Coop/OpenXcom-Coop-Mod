@@ -40,6 +40,7 @@
 #include "Vehicle.h"
 #include "Target.h"
 #include "Ufo.h"
+#include "Waypoint.h"
 #include "../Engine/RNG.h"
 #include "../Engine/Options.h"
 #include "../Mod/RuleSoldier.h"
@@ -87,6 +88,15 @@ Base::Base(const Mod *mod) : Target(), _mod(mod), _scientists(0), _engineers(0),
  */
 Base::~Base()
 {
+	// A UFO that is on its way to this base flies on to the same place. It deletes its target when that is a waypoint, and
+	// a base that is gone cannot answer what it is: a second attacker of a lost base, or a save that is closed meanwhile.
+	for (auto* ufo : getUfoFollowers())
+	{
+		Waypoint *wp = new Waypoint();
+		wp->setLongitude(getLongitude());
+		wp->setLatitude(getLatitude());
+		ufo->setDestination(wp);
+	}
 	for (auto* fac : _facilities)
 	{
 		delete fac;
