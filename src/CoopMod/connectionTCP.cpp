@@ -1430,7 +1430,7 @@ static void coopRaiseBattleDesync(const char* bucket, const std::string& expect,
 	// coop: the desync's id - this machine names it, the host's report of it carries it too (issue #253)
 	const std::string reportId = CoopReport::newReportId();
 	const std::string bundlePath = SharedEcon::writeDesyncBundle(bucket, expect, got, seq, kind,
-		saveBlobYaml, "client", std::string(), reportId);
+		saveBlobYaml, "client", std::string(), reportId, CoopPlayers::mySeat());
 	g_coopResyncRecord["bundle"] = bundlePath; // coop: the report names this machine's own zip
 	g_coopResyncRecord["reportId"] = reportId;
 	coopSetPendingBattleReport(bundlePath, reportId);
@@ -22763,7 +22763,8 @@ static void coopHostOnPeerDesync(const Json::Value& report)
 		const std::string reportId = CoopReport::cleanReportId(report.get("reportId", "").asString());
 		g_coopResyncRecord["bundle"] = SharedEcon::writeDesyncBundle(report.get("bucket", "").asString(),
 			report.get("expect", "").asString(), report.get("got", "").asString(), report.get("seq", 0u).asUInt(),
-			report.get("kind", "").asString(), &hostYaml, "host", report.get("bundlePath", "").asString(), reportId);
+			report.get("kind", "").asString(), &hostYaml, "host", report.get("bundlePath", "").asString(), reportId,
+			CoopNet::sender());
 		g_coopResyncRecord["reportId"] = reportId;
 		coopSetPendingBattleReport(g_coopResyncRecord["bundle"].asString(), reportId);
 	}
@@ -22905,6 +22906,7 @@ static void coopSetPendingBattleReport(const std::string& path, const std::strin
 	r.kind = CoopReport::Kind::BattleDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	r.seat = connectionTCP::getServerOwner() ? CoopNet::sender() : CoopPlayers::mySeat();
 	const SavedBattleGame* battle = connectionTCP::getStaticBattle();
 	if (connectionTCP::getServerOwner() && CoopNet::sender() > 0 && battle && battle->getBattleState())
 		r.player = CoopNames::ofSeats(battle->getBattleState()->getGame()->getLanguage(), { CoopNet::sender() });
@@ -37783,6 +37785,8 @@ void connectionTCP::updateCoopTask()
 	// itself (battle_roster_contrib) - a SEPARATE guest seated on a peer
 	// craft must reach the host BEFORE the craft-landing entry merges it.
 	sendGuestRosterContrib();
+	// Same discipline for the names of the players whose first base is still missing (first_bases).
+	SeparateEcon::sendFirstBases(_game);
 	// Same discipline for a Custom Battle client's chosen squad (custom_battle_squad): the host merges it onto its
 	// craft when it presses OK.
 	sendCustomBattleSquad();
