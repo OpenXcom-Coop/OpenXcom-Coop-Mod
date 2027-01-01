@@ -156,7 +156,7 @@ void sessionSeats(Game* game, Json::Value& resp)
 			row["repairing"] = player.repairing;
 			if (player.pingMs >= 0)
 				row["pingMs"] = player.pingMs;
-			const int cast = vote.active && seat < (int)vote.votes.size() ? vote.votes[seat] : -2;
+			const int cast = vote.active && vote.ballot.asks(seat) ? vote.votesBySeat()[seat] : -2;
 			row["vote"] = cast == VoteSession::VOTED_YES ? "yes" : cast == VoteSession::VOTED_NO ? "no"
 				: cast == VoteSession::NOT_VOTED ? "open" : "none";
 			// the one connection of this machine

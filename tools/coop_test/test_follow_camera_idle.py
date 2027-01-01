@@ -34,8 +34,8 @@ FOLLOW, IDLE = "coopFollowPeerActions", "coopFollowPeerActionsIdle"
 FOLLOW_TEXT, IDLE_TEXT = "Follow Teammate Actions with Camera", "Only while idle"
 KEYS = {"parallel": "46654", "traditional": "46655"}
 HOST_MAN, CLIENT_MAN = 10, 8
-HOST_ENDS, CLIENT_ENDS = ((14, 24, 0), (17, 24, 0)), ((12, 26, 0), (15, 26, 0))   # each walk goes to the other end
-EAST, WEST = 2, 6
+HOST_WAY, CLIENT_WAY = ((14, 24, 0), (17, 24, 0)), ((12, 26, 0), (15, 26, 0))   # from, to
+EAST = 2
 STEP_S = 30
 RESULTS = {}
 
@@ -140,21 +140,16 @@ def boot(mode):
     return host, client
 
 
-def place(host, client, uid, ends):
-    """The soldier at the first end of its walk, facing the second."""
-    CSH.place(host, client, uid, ends[0], EAST)
-    CSH.set_tu_both(host, client, uid, 255)
-
-
 def spot(gc, uid):
     u = session.units_by_id(session.battle_state(gc)).get(uid)
     return (u["x"], u["y"], u["z"])
 
 
 def walk(host, client, walker, watcher):
-    """`walker`'s soldier walks to the other end; True when `watcher`'s camera moved, after both machines are done."""
-    uid, ends = (HOST_MAN, HOST_ENDS) if walker is host else (CLIENT_MAN, CLIENT_ENDS)
-    dest = ends[1] if spot(host, uid) == ends[0] else ends[0]
+    """`walker`'s soldier goes its way; True when `watcher`'s camera moved, after both machines are done. The soldier starts
+    with its face to the way: one that turns first can see an alien and stop."""
+    uid, (start, dest) = (HOST_MAN, HOST_WAY) if walker is host else (CLIENT_MAN, CLIENT_WAY)
+    CSH.place(host, client, uid, start, EAST)
     CSH.set_tu_both(host, client, uid, 255)
     far_away = HC.CAM_FAR_TERROR if watcher is client else HC.CAM_HOST_FAR_TERROR
     staged = HC.cam_offset(HC.stage_camera(watcher, far_away))
@@ -175,8 +170,13 @@ def end_turn(gc, others, want):
     gc.ok({"cmd": "battle_action", "action": "end_turn_button"})
     for m in (gc,) + others:
         m.wait_for(f"END TURN of {gc.name}: {want} ready",
-                   lambda m=m: len((session.event_state(m).get("endTurn") or {}).get("ready") or []) == want or None,
+                   lambda m=m: len((session.event_state(m).get("coopEndTurnTally") or {}).get("ready") or []) == want or None,
                    timeout=10, interval=0.1)
+
+
+def alive(gc):
+    """The second player's soldiers that can still act."""
+    return [u["id"] for u in session.seat_units(gc, 1) if not u.get("isOut")]
 
 
 def moved(name, got, want):
@@ -186,8 +186,6 @@ def moved(name, got, want):
 def parallel_rows():
     host, client = boot("parallel")
     try:
-        place(host, client, HOST_MAN, HOST_ENDS)
-        place(host, client, CLIENT_MAN, CLIENT_ENDS)
         moved("busy", {"camera follows": walk(host, client, host, client)}, {"camera follows": False})
         end_turn(client, (host,), 1)
         moved("end_turn", {"camera follows": walk(host, client, host, client)}, {"camera follows": True})
@@ -198,10 +196,10 @@ def parallel_rows():
         got["after END TURN"] = walk(host, client, client, host)
         moved("host", got, {"before END TURN": False, "after END TURN": True})
         end_turn(host, (client,), 0)
-        for uid in session.seat_units(host, 1):
-            for gc in (client, host):
-                gc.ok({"cmd": "battle_set_unit_state", "unit": uid, "health": 0})
-        assert not session.seat_units(host, 1), "setup: the second player still has a soldier"
+        host.ok({"cmd": "battle_action", "action": "kill_units_real", "units": alive(host)})
+        session.wait_host_idle(host, client, timeout=STEP_S)
+        client.wait_for("the second player's soldiers are out", lambda: not alive(host) and not alive(client) or None,
+                        timeout=STEP_S)
         moved("no_soldiers", {"camera follows": walk(host, client, host, client)}, {"camera follows": True})
     finally:
         for gc in (host, client):
@@ -211,12 +209,10 @@ def parallel_rows():
 def traditional_rows():
     host, client = boot("traditional")
     try:
-        place(host, client, HOST_MAN, HOST_ENDS)
-        place(host, client, CLIENT_MAN, CLIENT_ENDS)
         got = {"the host's turn": walk(host, client, host, client)}
         host.ok({"cmd": "battle_action", "action": "end_turn_button"})
         for gc in (host, client):
-            gc.wait_for("the second player's turn", lambda gc=gc: session.event_state(gc).get("activeSeat") == 1 or None,
+            gc.wait_for("the second player's turn", lambda gc=gc: session.event_state(gc).get("coopActiveSeat") == 1 or None,
                         timeout=10, interval=0.1)
         got["the second player's turn"] = walk(host, client, client, host)
         moved("not_my_turn", got, {"the host's turn": True, "the second player's turn": True})
