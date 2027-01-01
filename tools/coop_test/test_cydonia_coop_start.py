@@ -126,7 +126,7 @@ def run_mode(mode, test_ports, coop_port):
         host.ok({"cmd": "open_cydonia", "craft_id": host_craft})
         host.wait_for("Cydonia confirmation",
                       lambda: _has(host, "ConfirmCydoniaState") or None)
-        host.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(host, client)
 
         # The host pushes BriefingState unconditionally right after vanilla
         # generation (exactly like SP - offerBattle() is a pure network side

@@ -39,6 +39,7 @@
 #include "ChatMenu.h"
 #include "CoopArbiter.h"
 #include "CoopBattleSetup.h"
+#include "CoopLines.h"
 #include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "connectionTCP.h"
@@ -87,30 +88,32 @@ void clockRule(Game* game, const Json::Value& req, Json::Value& resp)
 		return;
 	}
 
+	if (CoopPlayers::others().empty())
+	{
+		resp["error"] = "clock_rule: no other player";
+		return;
+	}
+
 	const int speedBefore = geo->getTimeSpeedIndex();
-	const std::string nameBefore = coop->peerTimeSpeedId;
-	const Uint32 heardBefore = coop->lastPeerTimePacketMs.load();
-	const bool awayBefore = coop->peerGeoAway, holdBefore = coop->peerGeoHold.load();
-	const int screenBefore = coop->peerFocusScreen.load();
+	const int seat = CoopPlayers::others().front();
+	const CoopClock clockBefore = CoopPlayers::clock(seat);
 	const bool hostOnlyBefore = connectionTCP::_enable_host_only_time_speed;
 
 	geo->setTimeSpeedIndex(speed);
-	coop->peerTimeSpeedId = speedNames[partnerSpeed];
-	coop->lastPeerTimePacketMs = SDL_GetTicks() - (Uint32)partner.get("ageMs", 0).asUInt();
-	coop->peerGeoAway = partner.get("away", false).asBool();
-	coop->peerGeoHold = partner.get("hold", false).asBool();
-	coop->peerFocusScreen = partner.get("screen", -1).asInt();
+	CoopClock said;
+	said.speed = speedNames[partnerSpeed];
+	said.away = partner.get("away", false).asBool();
+	said.hold = partner.get("hold", false).asBool();
+	said.screen = partner.get("screen", -1).asInt();
+	said.heardAt = SDL_GetTicks() - partner.get("ageMs", 0).asUInt();
+	CoopPlayersKeeper::setClock(seat, said);
 	connectionTCP::_enable_host_only_time_speed = req.get("hostOnly", false).asBool();
 
 	resp["steps"] = geo->harnessClockSteps();
 	resp["speed"] = geo->getTimeSpeedIndex();
 
 	connectionTCP::_enable_host_only_time_speed = hostOnlyBefore;
-	coop->peerFocusScreen = screenBefore;
-	coop->peerGeoHold = holdBefore;
-	coop->peerGeoAway = awayBefore;
-	coop->lastPeerTimePacketMs = heardBefore;
-	coop->peerTimeSpeedId = nameBefore;
+	CoopPlayersKeeper::setClock(seat, clockBefore);
 	geo->setTimeSpeedIndex(speedBefore);
 	resp["ok"] = true;
 }
@@ -297,7 +300,8 @@ const char* stateName(CoopPlayerState state)
  * session_seats: who plays, as this machine knows it, one row for every place. A client knows less than the host, and
  * a value that this machine does not know is left out of the row.
  * Reply {ok, localSeat, maxPlayers, players, sessionNumber (0 = no session), seats: [{seat, name, state, local, host,
- * side: "xcom" | "alien", connected, leftByChoice, repairing, pingMs, vote: "none" | "open" | "yes" | "no",
+ * side: "xcom" | "alien", connected, leftByChoice, repairing, queue: {messages, bytes, oldestMs} (what waits to be sent
+ * to that player), pingMs, vote: "none" | "open" | "yes" | "no",
  * transport, speed, screen (-1 = the globe), away, ageMs}]}.
  */
 void sessionSeats(Game* game, Json::Value& resp)
@@ -325,19 +329,27 @@ void sessionSeats(Game* game, Json::Value& resp)
 			row["connected"] = player.connected();
 			row["leftByChoice"] = player.leftByChoice;
 			row["repairing"] = player.repairing;
+			if (seat != mySeat && (seat == 0 || mySeat == 0))
+			{
+				const CoopLines::Waiting waiting = CoopLines::waiting(seat);
+				row["queue"]["messages"] = (Json::UInt)waiting.messages;
+				row["queue"]["bytes"] = (Json::UInt)waiting.bytes;
+				row["queue"]["oldestMs"] = waiting.oldestMs;
+			}
 			if (player.pingMs >= 0)
 				row["pingMs"] = player.pingMs;
-			const int cast = vote.active && seat < (int)vote.votes.size() ? vote.votes[seat] : -2;
+			const int cast = vote.active && vote.ballot.asks(seat) ? vote.votesBySeat()[seat] : -2;
 			row["vote"] = cast == VoteSession::VOTED_YES ? "yes" : cast == VoteSession::VOTED_NO ? "no"
 				: cast == VoteSession::NOT_VOTED ? "open" : "none";
 			// the one connection of this machine
 			if (seat != mySeat && player.connected() && (seat == 0 || mySeat == 0))
 			{
 				row["transport"] = isRendezvousConnectionActive() ? "relay" : isConnectionUDPActive() ? "udp" : "tcp";
-				row["speed"] = coop->peerTimeSpeedId;
-				row["screen"] = coop->peerFocusScreen.load();
-				row["away"] = coop->peerGeoAway;
-				row["ageMs"] = (Json::UInt)(SDL_GetTicks() - coop->lastPeerTimePacketMs.load());
+				const CoopClock clock = CoopPlayers::clock(seat);
+				row["speed"] = clock.speed;
+				row["screen"] = clock.screen;
+				row["away"] = clock.away;
+				row["ageMs"] = (Json::UInt)(SDL_GetTicks() - clock.heardAt);
 			}
 		}
 		resp["seats"].append(row);

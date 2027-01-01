@@ -1,0 +1,6 @@
+name: "Coop month-scripts test"
+version: 1.0
+description: "Test-only: events, missions and story topics of the month that ask for a topic or a difficulty."
+author: coop harness
+
+master: xcom1

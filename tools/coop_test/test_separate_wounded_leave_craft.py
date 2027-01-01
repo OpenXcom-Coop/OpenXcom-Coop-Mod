@@ -115,10 +115,11 @@ def fight(host, client, owner, sid, early):
     ending.both(host, client, {"cmd": "battle_set_unit_state", "unit": unit["id"], "health": unit["health"] - WOUND_HP})
     if early:
         client.ok({"cmd": "hold_world_adopt", "on": True})
+    voters = session.abort_voters(host, client)
     host.ok({"cmd": "battle_action", "action": "abort"})
     host.wait_for("abort dialog", lambda: session.has_state(host, "AbortMissionState") or None, timeout=30, interval=0.1)
     host.ok({"cmd": "dismiss_popup"})
-    session.abort_vote_yes(host, client)
+    session.abort_answers(host, voters, (client,))
     for gc in (host, client):
         gc.wait_for("debriefing", lambda gc=gc: ending.top(gc) == "DebriefingState" or None,
                     timeout=ending.DEBRIEF_S, interval=0.1)

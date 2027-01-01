@@ -20,8 +20,8 @@ def main():
     settled = geo.index("// Private Separate research must still start identically")
     streamed = geo.index("streamSharedWorldToClient()", settled)
     assert settled < streamed
-    assert "player != first && peerProfile->faction == firstProfile->faction" in geo[settled:streamed]
-    assert "replaceCompletedResearch(player, firstProfile->completedResearch)" in geo[settled:streamed]
+    assert "firstOfFaction = coopFirstOfFaction(" in geo[settled:streamed]
+    assert "separate.replaceCompletedResearch(player, research)" in geo[settled:streamed]
     assert "replaceCompletedResearch" in separate_h
     assert "_players[playerName].completedResearch = research" in separate_cpp
     print("PASS same-faction private research baseline settles before first world stream")

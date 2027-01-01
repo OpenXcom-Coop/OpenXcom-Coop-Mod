@@ -27,8 +27,10 @@ def main():
     assert "_completedFactions.insert(faction)" in separate
     assert "allPlayerFactionsCompleted" in separate
     assert "if (!victory) return true;" in separate
-    assert "std::set<std::string> seenFactions" in separate
-    assert "!seenFactions.insert(player->faction).second" in separate
+    # Every player is asked each month, and the players of one faction share its run limits, so a finale comes once.
+    runs = separate.split("int CampaignData::getMissionRuns(", 1)[1].split("\n}\n", 1)[0]
+    assert "if (!isSameFaction(entry.first, playerName)) continue;" in runs
+    assert "monthPlayers(" in separate
     assert "resolveFactionFinalOutcome" in battle
     assert "partialFactionVictory" in battle
     # A partial faction victory opens the faction finale vote, which
@@ -45,7 +47,7 @@ def main():
     assert "isPlayerFactionCompleted(ownerPlayerName)" in separate
     assert "isPlayerFactionCompleted(name)" in separate
     assert "queueUnfinishedFactionRechecks" in separate
-    assert 'resp["remainingOwnerSequence"].append(model.nextMissionOwner(names))' in test_server
+    assert 'resp["remainingOwnerSequence"].append(asked.empty() ? std::string() : asked.front())' in test_server
     assert '"STR_FINAL_MISSION_MARINES"' in rosigma_test
     assert '"STR_MARS_CYDONIA_LANDING_ADEPTAS"' in rosigma_test
     assert '"action": "finish_victory"' in rosigma_test

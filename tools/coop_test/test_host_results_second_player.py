@@ -4,13 +4,13 @@ Only the host simulates. Each row lets the host change the world and compares bo
 a checksum mismatch must last, so that a world repair can never pass as the result. Test mod Coop_HostResults_Test.
 
 Boot "separate" (one world, HostPlayer on difficulty 1, ClientPlayer on difficulty 4, private research):
-  arc_owner       a monthly story arc grants a topic to the player whose month it is, on both machines.
-  arc_other       the next month's arc grants it to the other player.
+  arc_owner       a monthly story arc grants a topic to each player, on both machines.
+  arc_other       the next month's arc grants it to the one player who lacks it.
   run_limit       a mission script with "maxRuns: 1" that both difficulties share runs once in two months.
   run_counter     a script that waits for one earlier run of that mission starts.
   marker_counter  a script that waits for a terror site on the globe starts.
   event_once      a "one time" event that a despawned mission site already sent is not sent again by the month.
-  arc_same        both players on one difficulty: two months give each player the topic.
+  arc_same        both players on one difficulty: one month gives each player the topic.
   arc_shared      shared research: one month gives the topic to both machines' common list.
   base_changed    an alien base is upgraded and changes its race at the month's end.
   base_destroyed  a researched topic destroys the alien base while a craft of the second player flies to it.
@@ -169,7 +169,7 @@ def month_rows(host, client, rows):
     ev = {"host": first, "client": topic_owners(client, ARC), "requests": requests(client)}
     base_ev = {"before": before, "host": bases, "client": alien_bases(client)}
     quiet(host, client)
-    rows.row("arc_owner", [("one player has the topic on the host", len(first) == 1, first),
+    rows.row("arc_owner", [("both players have the topic on the host", len(first) == 2, first),
                            ("the second player's copy has it", ev["client"] == first, ev)], ev)
     rows.row("base_changed", [("setup: upgraded and another race on the host", bases[0][2:4] == [
         "STR_FLOATER", "STR_HOSTRES_BASE_UPGRADED"], bases),
@@ -177,6 +177,9 @@ def month_rows(host, client, rows):
     sent = {n: EVENT in (p.get("generatedEvents") or []) for n, p in profiles(host).items()}
     rows.row("event_once", [("the month sent it again", not any(sent.values()), sent)], {"sent by the month": sent})
 
+    for gc in (host, client):
+        gc.ok({"cmd": "separate_profile_set", "player": "ClientPlayer", "removeResearch": ARC})
+    assert topic_owners(host, ARC) == ["HostPlayer"], "setup: one player lacks the topic"
     ev = arc_month(host, client)
     ev["scores"] = [gc.ok({"cmd": "geo_event_probe"})["researchScores"] for gc in (host, client)]
     rows.row("arc_other", [("both players have the topic on the host", len(ev["host"]) == 2, ev),
@@ -193,10 +196,8 @@ def month_rows(host, client, rows):
         gc.ok({"cmd": "separate_profile_set", "player": "ClientPlayer", "faction": "difficulty:0"})
         for player in ("HostPlayer", "ClientPlayer"):
             gc.ok({"cmd": "separate_profile_set", "player": player, "removeResearch": ARC})
-    one, two = arc_month(host, client), arc_month(host, client)
-    ev = {"first month": one, "second month": two}
-    rows.row("arc_same", [("one player after the first month", len(one["host"]) == 1 and one["same"], one),
-                          ("both players after the second month", len(two["host"]) == 2 and two["same"], two)], ev)
+    ev = arc_month(host, client)
+    rows.row("arc_same", [("both players after one month", len(ev["host"]) == 2 and ev["same"], ev)], ev)
 
     for gc in (host, client):
         for player in ("HostPlayer", "ClientPlayer"):

@@ -73,7 +73,7 @@ def test_duplicate_faction_needs_one_finale():
         assert one_b["allCompleted"] is False, one_b
         assert one_b["completedFactions"] == ["faction:B"], one_b
         assert one_b["ownerSequence"] == [
-            "Player1", "Player2", "Player1", "Player2"
+            "Player1", "Player2", "Player3", "Player1"
         ], one_b
         assert one_b["remainingOwnerSequence"] == [
             "Player1", "Player1", "Player1", "Player1"
