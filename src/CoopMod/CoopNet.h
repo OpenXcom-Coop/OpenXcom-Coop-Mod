@@ -41,6 +41,8 @@ void sendAll(const Json::Value& message);
 void sendAllExcept(int seat, const Json::Value& message);
 /// On a client: to the host.
 void sendToHost(const Json::Value& message);
+/// To the player whose message is being handled. False outside of a handler, or when that player has gone.
+bool answer(const Json::Value& message);
 
 /// The seat of the player whose message is being handled: a client's on the host, 0 on a client, -1 outside of a
 /// handler. It is the seat of the connection, never a number from the text.
@@ -74,13 +76,16 @@ struct Kind
 	const char* name;
 	From from; // who may send it. The same kind from the other side is dropped
 	Pass pass; // what the host does with a client's message after its own handler: nothing, or on to the other clients
+	int newest = -1; // only the newest one of each player matters: the slot (CoopSnapSlot) it waits in. -1 = every one arrives
 };
 
 /// The line of @a name, nullptr when there is none.
 const Kind* find(const std::string& name);
 /// True when this machine takes a message @a name. Otherwise it is logged, once per kind and reason.
 bool allowed(const std::string& name, bool thisIsTheHost);
-/// The host passes a client's message on, as its kind says. @a message carries the sender's seat.
+/// Whether @a message is only for the side of the player who wrote it: a chat line with "to": "side".
+bool onlyForSide(const Json::Value& message);
+/// The host passes a client's message on, as its kind says, and never to the other side when onlyForSide(). @a message carries the sender's seat.
 void passOn(const std::string& name, int senderSeat, const Json::Value& message);
 
 }

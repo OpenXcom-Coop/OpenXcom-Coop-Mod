@@ -36,6 +36,7 @@
 #include <cxxabi.h>
 #endif
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -181,8 +182,10 @@
 #include "CrewOrder.h"
 #include "connectionTCP.h"
 #include "CoopNet.h"
+#include "CoopPlayers.h"
 #include "CoopState.h"
 #include "CoopReport.h"
+#include "CoopNames.h"
 #include "CoopDelta.h" // the battleEnd record's fenceDeferredPasses
 #include "../version.h" // coop: the crash report's build fields
 #include "CoopBattleSale.h"
@@ -228,7 +231,7 @@ std::mutex g_mx;                     // guards the four queues below
 std::deque<PendingCmd>  g_cmdQ;      // host:      to validate+apply+broadcast
 std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
-int g_resyncServeQ = 0;              // host:      pending shared_resync_requests
+std::deque<int> g_resyncServeQ;     // host:      pending shared_resync_requests, the seats that asked
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
 State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
@@ -2491,7 +2494,7 @@ void soldierGiftApply(Game* game, Json::Value& payload, Base* base, int /*seat*/
 			if (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign()
 				&& previousOwner != newOwner && newOwner == connectionTCP::localSeat())
 			{
-				game->pushState(new GiftNoticeState(game->getCoopMod()->getCurrentClientName()
+				game->pushState(new GiftNoticeState(CoopNames::ofSeats(game->getLanguage(), { previousOwner })
 					+ " gifted " + s->getName() + " to you at base " + base->getName()));
 			}
 			break;
@@ -5897,7 +5900,7 @@ void rejectHostCmd(Game* game, const PendingCmd& pc, const std::string& reason)
 		fail["seq"] = pc.seq;
 		fail["for"] = pc.seat;
 		fail["reason"] = reason;
-		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(fail.toStyledString());
+		CoopNet::sendTo(pc.seat, fail);
 	}
 	else
 	{
@@ -6106,7 +6109,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
 		ok["seq"] = pc.seq;
 		ok["for"] = pc.seat;
-		game->getCoopMod()->sendTCPPacketData(ok.toStyledString());
+		CoopNet::sendTo(pc.seat, ok);
 		++g_okN;
 	}
 
@@ -6661,7 +6664,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (isHost())
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			++g_resyncServeQ;
+			g_resyncServeQ.push_back(CoopNet::sender());
 			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
 			if (!id.empty())
 				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
@@ -6749,18 +6752,18 @@ void update(Game* game)
 	}
 
 	// 4) Host: serve queued resync requests. Re-stream the authoritative
-	// world down the bootstrap lane; the streamer is single-slot, so if it is
-	// busy we drop the request - the replica's next mismatching checksum re-asks.
+	// world down the bootstrap lane; while another copy is on its way to that
+	// player we drop the request - the replica's next mismatching checksum re-asks.
 	for (;;)
 	{
-		bool have = false;
+		int asks = -1;
 		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			if (g_resyncServeQ > 0) { --g_resyncServeQ; have = true; }
+			if (!g_resyncServeQ.empty()) { asks = g_resyncServeQ.front(); g_resyncServeQ.pop_front(); }
 			reportId = g_resyncServeId;
 		}
-		if (!have) break;
+		if (asks < 0) break;
 		connectionTCP* coop = game->getCoopMod();
 		if (!coop || !coop->getServerOwner()
 			|| (!coop->isSharedCampaign() && !coop->isSeparateCampaign())) continue;
@@ -6776,13 +6779,13 @@ void update(Game* game)
 			Json::Value mine(Json::objectValue);
 			attachWorldChecksum(game, mine);
 			sums["host"] = mine;
-			reportWorldDesync(game, sums, "host", reportId, 1);
+			reportWorldDesync(game, sums, "host", reportId, 1, asks);
 		}
 		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
 		if (coop->isSharedCampaign() && game->getSavedGame())
 			game->getSavedGame()->migrateSharedSoldierOwnership();
-		coop->sharedResyncStream();
+		coop->sharedResyncStream(asks);
 	}
 }
 
@@ -7004,6 +7007,7 @@ void resetSessionQueues()
 		g_cmdQ.clear();
 		g_applyQ.clear();
 		g_failQ.clear();
+		g_resyncServeQ.clear();
 	}
 	{
 		std::lock_guard<std::mutex> lk(g_resMx);
@@ -10811,14 +10815,17 @@ void awaitPostBattleWorld()
 	g_streamProgressMs = steadyMs();
 }
 
-void sendRestreamMark(Game* game)
+void sendRestreamMark(Game* game, int seat)
 {
 	if (!game || !game->getCoopMod()) return;
 	Json::Value mark;
 	// Separate keeps its own wire namespace (SeparateEcon.h).
 	mark["state"] = game->getCoopMod()->isSeparateCampaign()
 		? "separate_restream_mark" : "shared_restream_mark";
-	game->getCoopMod()->sendTCPPacketData(mark.toStyledString());
+	if (seat > 0)
+		CoopNet::sendTo(seat, mark);
+	else
+		CoopNet::sendAll(mark);
 }
 
 void beginRestreamHold()
@@ -11585,8 +11592,8 @@ std::string crashTimeString(const char* format)
 // ----- keeping a public report free of personal data -----
 // Reports are attached to public GitHub issues. Every text member of a report (the values of its
 // report object, the log, the crash log, the battle document) goes through scrubReportText(): a home
-// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>"; any drive, any case, either
-// separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
+// folder ("C:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or where HOME says; any drive, any
+// case, either separator) becomes "<home>", the company in a work OneDrive folder right under it ("OneDrive - <company>")
 // becomes "<org>", and an IPv4 address becomes "<lan-ip>" (private ranges) or "<ip>". Loopback,
 // 0.0.0.0 and ports stay. The minidump is binary and goes as it is.
 
@@ -11626,8 +11633,27 @@ bool equalsNoCase(const std::string& s, size_t at, const char* word)
 	return true;
 }
 
-// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>") that
-// starts at `at`, or 0.
+// The length of this machine's own home folder path at `at` when it lies at another place than the usual ones, such as
+// "/root" or "/data/people/<name>" (HOME, which Windows does not set), or 0.
+size_t ownHomeAt(const std::string& s, size_t at)
+{
+	static const std::string home = []
+	{
+		const char* value = std::getenv("HOME");
+		std::string path = value ? value : "";
+		while (!path.empty() && isPathSep(path.back()))
+			path.pop_back();
+		return path;
+	}();
+	if (home.empty() || home[0] != '/' || !equalsNoCase(s, at, home.c_str()))
+		return 0;
+	const size_t end = at + home.size();
+	const unsigned char next = end < s.size() ? (unsigned char)s[end] : ' ';
+	return std::isalnum(next) || next >= 0x80 || next == '_' || next == '-' ? 0 : home.size();
+}
+
+// The length of a home folder path ("<drive>:\Users\<name>", "/home/<name>", "/var/home/<name>", "/Users/<name>", or
+// this machine's own one) that starts at `at`, or 0.
 size_t homePathAt(const std::string& s, size_t at)
 {
 	size_t i = at;
@@ -11647,6 +11673,8 @@ size_t homePathAt(const std::string& s, size_t at)
 	}
 	else if (s[i] == '/' && !std::isalnum(prev) && !isPathSep((char)prev) && prev != ':' && prev != '.' && prev != '_' && prev != '-')
 	{
+		if (const size_t own = ownHomeAt(s, at))
+			return own;
 		++i;
 		if (equalsNoCase(s, i, "var/home")) // where some Linux systems keep the home folders
 			i += 8;
@@ -11861,13 +11889,25 @@ std::string reportStateName(const State* state)
 	return name;
 }
 
-/// the running game's session: this machine's co-op role, the game mode, the top screen, and the
-/// battle's mission and turn (empty and 0 outside a battle)
+/// the running game's session: this machine's co-op role and seat (-1 = none), how many players belong to the game and
+/// which seats are connected, the game's random number (the same in the reports of all its machines, "" outside of a
+/// co-op game), the game mode, the top screen, and the battle's mission and turn (empty and 0 outside a battle).
+/// Reports are public, so no player is named.
 Json::Value liveReportSession(Game* game)
 {
 	Json::Value s(Json::objectValue);
 	const CoopRole role = connectionTCP::session.role;
 	s["role"] = role == CoopRole::Host ? "host" : (role == CoopRole::Client ? "client" : "none");
+	s["seat"] = CoopPlayers::mySeat();
+	s["players"] = CoopPlayers::count();
+	s["connected"] = Json::arrayValue;
+	for (int seat : CoopPlayers::connected())
+		s["connected"].append(seat);
+	const std::uint32_t number = CoopPlayers::sessionNumber();
+	char text[9] = "";
+	if (number != 0)
+		std::snprintf(text, sizeof(text), "%08x", (unsigned)number);
+	s["game"] = text;
 	SavedGame* save = game ? game->getSavedGame() : nullptr;
 	const int gameMode = connectionTCP::getCoopGamemode();
 	if (gameMode == 2 || gameMode == 3)
@@ -11891,6 +11931,10 @@ Json::Value unknownReportSession()
 {
 	Json::Value s(Json::objectValue);
 	s["role"] = "unknown";
+	s["seat"] = -1;
+	s["players"] = -1;
+	s["connected"] = Json::arrayValue;
+	s["game"] = "unknown";
 	s["mode"] = "unknown";
 	s["screen"] = "unknown";
 	s["mission"] = "unknown";
@@ -12834,7 +12878,8 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 
 } // namespace
 
-bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now)
+bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
+	int seat)
 {
 	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
 	if (path.empty())
@@ -12851,6 +12896,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
+	if (seat > 0)
+		r.player = CoopNames::ofSeats(game->getLanguage(), { seat });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
 		+ "&template=bug_report.md"; // the "Report a problem" template in .github/ISSUE_TEMPLATE

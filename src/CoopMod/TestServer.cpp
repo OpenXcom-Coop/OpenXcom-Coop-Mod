@@ -121,6 +121,7 @@
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "CoopNames.h" // (test-only): name_list
+#include "CoopPlayers.h" // (test-only): names_window
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
 #include "../Mod/RuleInventory.h"
@@ -215,6 +216,10 @@
 #include "HostMenu.h"
 #include "Profile.h"
 #include "connectionTCP.h"
+#include "CoopLines.h"
+#include "CoopNet.h"
+#include "CoopPlayers.h"
+#include "CoopStreams.h"
 #include "ServerList.h"
 #include "DirectConnect.h"
 #include "connectionUDP/connection_rendezvous_glue.h" // join_rendezvous, get_coop rendezvousActive
@@ -281,6 +286,7 @@
 #include "CoopFog.h"
 #include "CoopDoor.h"
 #include "CoopGhost.h" // event_state's ghostEnqueued/ghostCompleted/ghostQueueDepth
+#include "CoopNet.h"
 #include "CoopEndTurn.h" // battle_end_turn_ready test command + event_state's coopEndTurn* fields
 #include "CoopSpeed.h" // event_state's speed + three set_option arms
 #include "CoopDelta.h" // event_state's delta probes + the delta_drop_next test command
@@ -305,12 +311,6 @@
 
 namespace OpenXcom
 {
-
-// coop: connectionTCP.cpp's inbound blob buffer
-// (OpenXcom::mapData, TCP :229), read only by get_coop.rxBufferBytes below.
-extern std::string mapData;
-// the host's stream to the client is in flight, read only by hold_stream_end below.
-extern std::atomic<bool> sendFileClient;
 
 namespace {
 // The state-stack scan `for (auto* s : game->getStates()) if (auto*
@@ -1931,7 +1931,8 @@ bool TestServer::executeShared10(const std::string& cmd, const Json::Value& req,
 			resp["error"] = "not a SHARED campaign";
 		else if (connectionTCP::getServerOwner())
 		{
-			coop->sharedResyncStream();
+			for (int seat : CoopPlayers::clients())
+				coop->sharedResyncStream(seat);
 			resp["role"] = "host";
 			resp["ok"] = true;
 		}
@@ -9221,7 +9222,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// bt_deny this machine received this battle, or null if none yet.
 		resp["lastDeny"] = CoopArbiter::lastDeny();
 		resp["desyncSeen"] = a.desyncFrozen.load() || coopDesyncSeenLatched(); // coop: a repaired desync stays seen
-		resp["txDrains"] = CoopEmit::txDrainEvents();
 		// How
 		// many times coopBlockLocalExecution() has refused a LOCAL execution in
 		// BattlescapeGame::primaryAction on this machine. Test introspection
@@ -14273,6 +14273,33 @@ bool TestServer::executeTexts(const std::string& cmd, const Json::Value& req, Js
 		resp["ok"] = true;
 		return true;
 	}
+	// names_window {names, code, value[, left][, loading]}: opens the co-op window @a code as it waits for these players.
+	// names_window {names, title, question}: opens the vote window with these voters.
+	// names_window {players: [{seat, name, state}], seat, code}: the window finds the names itself, in this table of players
+	// as the client at @a seat has it.
+	// names_window {close}: the game's own names again, and the window is gone.
+	if (cmd == "names_window")
+	{
+		std::vector<std::string> names;
+		for (const auto& name : req["names"])
+			names.push_back(name.asString());
+		if (req.get("close", false).asBool())
+			_game->popState();
+		CoopState::harnessWaitedPlayers = req.isMember("code") ? names : std::vector<std::string>();
+		connectionTCP::session.clientInLobby = req.get("loading", false).asBool();
+		coopBattleAuthority().peerLeftByChoice = req.get("left", false).asBool();
+		if (req.get("close", false).asBool())
+			CoopPlayersKeeper::end();
+		else if (req.isMember("players") && !CoopPlayersKeeper::startClient(req))
+			return true; // no ok: a client has seat 1 to 3
+		if (req.isMember("code"))
+			_game->pushState(new CoopState(req["code"].asInt(), req.get("value", 0).asInt()));
+		else if (req.isMember("title"))
+			_game->pushState(new VoteMenu(1, "harness", req["title"].asString(), req["question"].asString(),
+				(int)names.size(), (int)names.size(), names, 60000));
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd != "top_texts")
 		return false;
 	State* top = _game->getStates().empty() ? nullptr : _game->getStates().back();
@@ -14431,6 +14458,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 				r["id"] = s.id;
 				r["name"] = s.name;
 				r["player"] = s.player;
+				r["players"] = std::to_string(s.currentPlayers) + "/" + std::to_string(s.maxPlayers);
 				r["isUDP"] = s.isUDP;
 				r["added"] = s.added;
 				r["passwordRequired"] = s.passwordRequired;
@@ -14442,6 +14470,7 @@ bool TestServer::executeJoinChecks14(const std::string& cmd, const Json::Value& 
 			}
 			resp["rows"] = rows;
 			resp["notice"] = browser->getNotice();
+			resp["ownMods"] = getReportedModList(_game->getMod()->getCoopModList()); // a room with other mods is not joined
 			resp["ok"] = true;
 		}
 	}
@@ -15329,8 +15358,15 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 			resp["error"] = "send_peer_message needs message.state";
 			return true;
 		}
-		_game->getCoopMod()->sendTCPPacketData(message.toStyledString());
-		resp["ok"] = true;
+		// {seat: 1..3} on the host: to this player alone
+		const int seat = faultSeat(cmd, req, resp);
+		if (seat > 0)
+			resp["ok"] = CoopNet::sendTo(seat, message);
+		else if (seat == 0)
+		{
+			CoopNet::sendToHost(message);
+			resp["ok"] = true;
+		}
 		return true;
 	}
 	if (cmd == "base_set_raw")
@@ -16577,7 +16613,7 @@ std::string TestServer::execute(const std::string& line)
 			// the last measured coop ping. txDropCount > 0 means the geoscape
 			// heartbeat flood overran the send thread on this instance.
 			resp["ok"] = true;
-			resp["txDropCount"] = Json::UInt64(g_txDropCount.load());
+			resp["txDropCount"] = Json::UInt64(CoopLines::dropped());
 			std::string p = coop ? coop->getPing() : std::string();
 			resp["ping"] = p.empty() ? std::string("0") : p;
 			resp["coopStatic"] = connectionTCP::getCoopStatic();
@@ -17790,7 +17826,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["armed"] = stream ? coopTestHoldWorldStreamArmed()
 				: load ? coopTestHoldWorldLoadArmed() : end ? coopTestHoldStreamEndArmed() : coopTestHoldWorldAdoptArmed();
 			if (end) resp["holding"] = coopTestHoldStreamEndHolding();
-			if (end) resp["busy"] = sendFileClient.load();
+			if (end) resp["busy"] = CoopStreams::anyBusy();
 			resp["ok"] = true;
 		}
 		else if (cmd == "close_briefing")
@@ -17830,8 +17866,7 @@ std::string TestServer::execute(const std::string& line)
 				authority["peerLeftByChoice"] = a.peerLeftByChoice.load();
 				resp["authority"] = authority;
 				resp["queueDepth"] = CoopPump::queueDepth();
-				resp["txDrains"] = CoopEmit::txDrainEvents();
-				// The deferred mid-battle
+						// The deferred mid-battle
 				// coop save latch (armed by SaveGameState::think() when a
 				// save was requested while the battle was not quiescent) so
 				// a test can prove a save was requested busy and written
@@ -19616,7 +19651,7 @@ std::string TestServer::execute(const std::string& line)
 			resp["separateWorld"] = _game->getSavedGame() != nullptr
 				&& _game->getSavedGame()->isSeparateCoopCampaign();
 			resp["factionFinale"] = coop->factionFinaleStateForTest();
-			resp["rxBufferBytes"] = (Json::UInt64)mapData.size(); // coop: TEST INTROSPECTION, a pure read
+			resp["rxBufferBytes"] = (Json::UInt64)CoopStreams::receivedBytes(); // coop: TEST INTROSPECTION, a pure read
 			// Post-battle / mission-lifecycle introspection.
 			resp["coopMissionEnd"] = coop->coopMissionEnd;
 			resp["readyCoopBattle"] = coop->ready_coop_battle;

@@ -152,7 +152,7 @@ PANIC_KINDS = ["side_transition", "side_begin", "panic", "bt_action_end", "side_
 
 # ----- rejoin_entry_notice: the rejoin boot -----
 PORT_REJOIN = "48649"            # the rejoin boot's lobby port (no other test uses it)
-TEXT_WAITING_FOR_JOIN = "Waiting for the other player to join the battle"   # STR_COOP_WAITING_FOR_JOIN (en-US)
+TEXT_WAITING_FOR_JOIN = "Waiting for ClientPlayer to join the battle"   # STR_COOP_WAITING_FOR_JOIN (en-US)
 SDLK_HOME = 278                  # Options::keyBattleCenterUnit default: the ONE real host map input
 REJOIN_NOTICE_S = 5.0            # the notice up and the refusal counted after the HOME key
 REJOIN_ACTIVE_S = 30.0           # phase Active on both after the release
