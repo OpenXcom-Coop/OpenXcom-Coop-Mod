@@ -79,6 +79,9 @@ BASES_LEFT_OUT = []         # the places of the silent players' bases in the lis
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
+# these faults need a seat as soon as the host has two other players, a test for two players means the client
+HOST_FAULTS = ("force_send_failure", "send_peer_message", "throw_next_rx")
+
 
 def renamed(value, field=None):
     """The same command or answer with seat 1 and the client's seat in each other's place."""
@@ -143,9 +146,11 @@ def _real_places(value):
     return out
 
 
-def renamed_command(obj):
+def renamed_command(obj, to_host=False):
     if BASES_LEFT_OUT:
         obj = _real_places(obj)
+    if to_host and obj.get("cmd") in HOST_FAULTS:
+        obj = dict({"seat": 1}, **obj)
     if CLIENT_SEAT == 1:
         return obj
     if obj.get("cmd") in DEFAULT_SEAT_1:
