@@ -26,7 +26,7 @@ def main():
     assert "SeparateEcon::CampaignData _separateCampaign" in saved_h
     assert 'reader["separateCampaign"]' in saved_cpp
     assert 'writer["separateCampaign"]' in saved_cpp
-    assert "migrateLegacyResearch(_coopPlayers, legacyResearch)" in saved_cpp
+    assert "migrateLegacyResearch(economyPlayers(), legacyResearch)" in saved_cpp
     assert "if (_loadedFromSave || playerNames.empty()" in impl
     assert 'writer.write("version", 3)' in impl
     assert 'playerReader.tryRead("funds", player.funds)' in impl

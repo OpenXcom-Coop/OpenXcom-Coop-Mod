@@ -94,6 +94,7 @@ const Kind KINDS[] = {
 	{ "faction_campaign_end",                 From::Host,     Pass::No },
 	{ "faction_finale_pending",               From::Host,     Pass::No },
 	{ "faction_finale_ready",                 From::Client,   Pass::No },
+	{ "first_bases",                          From::Host,     Pass::No },
 	{ "geo_cursor",                           From::Anybody,  Pass::Side, SNAP_GEO_CURSOR },
 	{ "geo_focus",                            From::Anybody,  Pass::Others },
 	{ "INIT_SERVER",                          From::Client,   Pass::No },
