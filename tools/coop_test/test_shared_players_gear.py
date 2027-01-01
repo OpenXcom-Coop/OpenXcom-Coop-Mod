@@ -7,7 +7,8 @@ the globe until `host_joins`. "Shows" always means the open screen of that machi
               the same. Then the other way round.
   last_item   there is one motion scanner. Both players click it in the same moment: one soldier has it, the same one on
               both screens, and no pile has another one.
-  host_joins  the host opens the same screen: it shows what both soldiers carry, and its pile counts the same.
+  host_joins  the host opens the same screen, and so does player 4 in a game of four: it shows what both soldiers carry,
+              and its pile counts the same.
   pointers    all three move their mouse: every screen draws the pointers of the two others, each with its name, where
               that player's mouse is.
   host_leaves the host closes its screen. Player 2 puts one more item on its soldier: player 3's screen shows it.
@@ -33,7 +34,7 @@ GAMES = 3
 
 BASE, LAST, PLENTY = "HostBase", "STR_MOTION_SCANNER", "STR_GRENADE"
 SHOW_S = 6      # a change shows on the other screen within some tenths of a second
-PLACES = (pointer.PT1, pointer.PT2, (100, 135))
+PLACES = (pointer.PT1, pointer.PT2, (100, 135), (60, 110))
 
 
 def open_screen(gc, soldier):
@@ -124,10 +125,12 @@ class Test:
         r.check("last_item", all(cells) and ok, dict(self.evidence(), cells=cells))
 
     def row_host_joins(self, r):
-        if 0 in self.on:
+        late = [n for n in seats(self.p) if n not in self.on]
+        if not late:
             return
-        open_screen(self.p.host, self.own[self.a])
-        self.on.append(0)
+        for n in late:
+            open_screen(self.p.seat(n), self.own[self.a])
+        self.on += late
         r.check("host_joins", until(self.agree, SHOW_S), self.evidence())
 
     def row_pointers(self, r):

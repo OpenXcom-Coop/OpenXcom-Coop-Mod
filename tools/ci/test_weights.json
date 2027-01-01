@@ -606,6 +606,7 @@
   "test_shared_players_owners": 80.0,
   "test_shared_players_repair": 60.0,
   "test_shared_players_start": 90.0,
+  "test_shared_players_three_months": 150.0,
   "test_shared_production_sell": 9.2,
   "test_shared_production_unit_sync": 36.0,
   "test_shared_purchase": 7.2,
