@@ -254,14 +254,7 @@ class Run:
         self.dirs.append(c.user_dir)
         session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": self.port, "player": "ClientPlayer"})
-
-        def held():
-            for gc in self.both():
-                if session.has_state(gc, "Profile"):
-                    gc.cmd({"cmd": "profile_ok", "top": True})
-            return (session.has_state(c, "CoopState") and not session.has_state(self.host, "Profile")
-                    and self.host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-        c.wait_for("the new game holds the world", held, timeout=60, interval=0.2)
+        session.wait_everybody_back(self.host, c, "the new game holds the world")
         session.press_back_when_shown(self.host, "host RESUME", codes=(60, 62))
         geo.wait_both_ready(self.host, self.client)
         geo.slow_clock(self.host, self.client)
