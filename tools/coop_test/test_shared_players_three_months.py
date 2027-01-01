@@ -99,15 +99,15 @@ class Run:
         self.same(name)
 
     def away(self, name, seat, top):
-        """That player's game ends and the player comes back. The host presses RESUME if its window has that button: whether
-        the window closes by itself is a row of test_shared_players_drop."""
+        """That player's game ends and the player comes back. The others wait for the player by name, and the game goes on
+        without a press of anybody."""
         p = self.p
         p.drop(seat)
         stay = seats(p)
         named = until(lambda: all(p.names[seat] in (box_text(p.seat(n)) or "") for n in stay), 30)
         texts = {n: box_text(p.seat(n)) for n in stay}
         p.rejoin(seat, wait=False)
-        back = until(lambda: back_again(p, seat, press=True) and all(stack(gc)[-1:] == [top] for gc in p.all), BACK_S)
+        back = until(lambda: back_again(p, seat) and all(stack(gc)[-1:] == [top] for gc in p.all), BACK_S)
         self.need(f"{name}: player {seat + 1} is back", named and back, {"windows": texts, "stacks": {
             n: stack(p.seat(n)) for n in seats(p)}})
 

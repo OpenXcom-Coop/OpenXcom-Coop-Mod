@@ -78,16 +78,10 @@ def close_boxes(p):
             time.sleep(0.2)
 
 
-def back_again(p, seat, press=False):
-    """One look at the way back of a player who joins again: closes the "has joined" windows and, in a game of two, presses
-    the host's RESUME. In a bigger game nobody presses anything: the window has to close by itself. press: the host presses
-    RESUME there too if its window has that button, for a test that is about something else.
-    True when no waiting window is left on any machine."""
-    joining = [gc for gc in p.all if session.has_state(gc, "Profile")]
-    for gc in joining:
-        gc.cmd({"cmd": "profile_ok", "top": True})
-    if (press or len(seats(p)) == 2) and p.host.ok({"cmd": "coop_dialog_info"}).get("backVisible"):
-        p.host.cmd({"cmd": "coop_dialog_back"})
+def back_again(p, seat):
+    """One look at the way back of a player who joins again. Nobody presses anything for it, every window closes by itself.
+    True when the player is there and no machine has such a window any more."""
+    joining = any(session.has_state(gc, "Profile") for gc in p.all)
     return p.has_seat(seat) and not joining and not any(boxes(gc) for gc in p.all)
 
 
