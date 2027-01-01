@@ -231,6 +231,13 @@ def check_giving_up(p, split, asker):
     want(got == expect, f"results {got}, want {expect}")
 
 
+def aliens_turn(p, split):
+    """X-COM ends its turn, and the alien players are next."""
+    for s in seats_of(split, "X"):
+        end_turn(p.seat(s))
+    p.wait_all("the aliens' turn", lambda gc: (close_turn_window(gc), side_turn(gc)[0] == 1)[1], timeout=60)
+
+
 CHECKS = {"sides": check_sides, "units": check_units, "sight": check_sight, "turns": check_turns, "marks": check_marks,
           "chat": check_chat, "gifts": check_gifts}
 
@@ -259,8 +266,6 @@ def play(tag, split, asker, checks=tuple(CHECKS), more=None):
         if more:
             step("more", lambda: more(p))
         if split[asker] == "A" and both_sides:
-            for s in seats_of(split, "X"):
-                end_turn(p.seat(s))
-            p.wait_all("the aliens' turn", lambda gc: (close_turn_window(gc), side_turn(gc)[0] == 1)[1], timeout=60)
+            aliens_turn(p, split)
         step("giving_up", lambda: check_giving_up(p, split, asker))
     return bad

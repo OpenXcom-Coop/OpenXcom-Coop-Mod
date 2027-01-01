@@ -38,7 +38,7 @@ def main():
     bad = []
     for name, teams, arrives in BATTLES:
         with party.Party("own_side_" + name, players=2) as p:
-            p.start_battle(MISSION, teams=teams)
+            p.start_battle(MISSION, teams=teams, seed=1)     # a map on which aliens outlive the crash
             state = session.battle_state(p.host)
             aliens = [u["id"] for u in state["units"] if u["id"] >= 1000000]
             for sender, reader, unit in ((p.host, p.seat(1), aliens[0]), (p.seat(1), p.host, aliens[1])):
