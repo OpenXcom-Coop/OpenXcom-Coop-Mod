@@ -25,6 +25,8 @@ from repro_atom_kneel import skirmish_client_at_browser  # noqa: E402
 import join_checks as jc  # noqa: E402
 from test_join_checks_tcp import host_lobby  # noqa: E402
 
+SILENT_NO_COMPARE = "sets the money on the host alone"
+
 ROW_Y, ROW_H = 46, 8     # the first row of the list and the height of one, in the 320x200 picture
 LINE = re.compile(r"Funds: (-?\d+) Bases: (\d+) Crafts: (\d+)")
 

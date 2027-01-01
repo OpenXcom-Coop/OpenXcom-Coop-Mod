@@ -58,6 +58,12 @@ def row_leave(r, row, p):
     away_and_back(r, row, p, p.leave)
 
 
+def typed(gc):
+    """The amount of pistols that the player wants to buy, the last column of the list."""
+    row = next((x for x in gc.cmd({"cmd": "screen_rows"}).get("rows") or [] if x.get("item") == "STR_PISTOL"), None)
+    return row and str(row.get("amount", row["cells"][-1]))
+
+
 def row_buying(r, row, p):
     two = p.seat(1)
     two.ok({"cmd": "open_screen", "screen": "purchase", "base": p.bases[0 if p.kind == "shared" else 1]})
@@ -65,8 +71,7 @@ def row_buying(r, row, p):
     SEL.set_amount(two, 3, item="STR_PISTOL")
     away_and_back(r, row, p, p.drop)
     if p.has_seat(1) and L.stack(p.seat(1))[-1:] == ["PurchaseState"]:
-        amount = SEL.amount(p.seat(1), "STR_PISTOL")
-        r.cell(row + "-the_amount_stays", amount == 3, {"amount": amount})
+        r.cell(row + "-the_amount_stays", typed(p.seat(1)) == "3", {"amount": typed(p.seat(1))})
         p.seat(1).cmd({"cmd": "close_screens"})
 
 

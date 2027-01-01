@@ -901,6 +901,58 @@ def abort_vote_yes(host, voter, timeout=20):
     raise TimeoutError(f"the host's abort vote did not pass within {timeout}s of the partner's YES")
 
 
+def abort_voters(host, *others):
+    """The machines of `others` whose player still commands a living unit: they are asked when somebody presses ABORT.
+    Read it before the ABORT."""
+    return [gc for gc in others if seat_units(host, gc.ok({"cmd": "vote_state"})["localSeat"])]
+
+
+def abort_answers(host, voters, others, timeout=20):
+    """The answers to an ABORT whose window behind it was closed with OK. Every machine of `voters` (abort_voters) says
+    YES. Without a voter the battle has to end by itself, and none of `others` may be asked."""
+    for gc in voters[:-1]:
+        end, v = time.time() + timeout, {}
+        while not (v.get("active") and v.get("action") == "abandon_mission" and v.get("menuOpen")):
+            if time.time() > end:
+                raise TimeoutError(f"the abort vote never opened on {gc.name} within {timeout}s: {v}")
+            time.sleep(0.05)
+            v = gc.cmd({"cmd": "vote_state"})
+        r = gc.cmd({"cmd": "vote_cast", "id": v.get("id"), "yes": True})
+        if not r.get("accepted"):
+            raise AssertionError(f"the abort YES of {gc.name} was not accepted: {r}")
+    if voters:
+        return abort_vote_yes(host, voters[-1], timeout)
+    end = time.time() + timeout
+    while time.time() < end:
+        for gc in others:
+            v = gc.cmd({"cmd": "vote_state"})
+            if v.get("active"):
+                raise AssertionError(f"{gc.name} has no living unit and was asked about the ABORT: {v}")
+        e = event_state(host)
+        if any((e.get(k) or {}).get("aborted") is True for k in ("stage", "battleEnd")):
+            return {"asked": 0}
+        time.sleep(0.05)
+    raise TimeoutError(f"the battle did not end within {timeout}s of the ABORT although nobody else has a living unit; "
+                       f"host top {(states(host) or ['?'])[-1]}")
+
+
+def confirm_final_mission(asker, *others, timeout=20):
+    """`asker` says YES in its ConfirmCydoniaState, and every player in `others` says YES in the vote window that asks
+    about it. The battle starts with the last YES. Raises TimeoutError when a player is not asked, AssertionError when a
+    YES is not taken."""
+    asker.ok({"cmd": "confirm_cydonia"})
+    for gc in others:
+        end, v = time.time() + timeout, {}
+        while not (v.get("active") and v.get("action") == "final_mission" and v.get("menuOpen")):
+            if time.time() > end:
+                raise TimeoutError(f"{gc.name} was not asked about the final mission within {timeout}s: {v}, top {(states(gc) or ['?'])[-1]}")
+            time.sleep(0.05)
+            v = gc.cmd({"cmd": "vote_state"})
+        r = gc.cmd({"cmd": "vote_cast", "id": v.get("id"), "yes": True})
+        if not r.get("accepted"):
+            raise AssertionError(f"the YES of {gc.name} for the final mission was not taken: {r}")
+
+
 COOP_DLG_XCOM_RETREATED = 562   # CoopState.h: the alien player's message that X-COM has left the battle
 COOP_DLG_ALIENS_SURRENDERED = 570   # CoopState.h: X-COM's message that the aliens have surrendered
 
@@ -947,8 +999,8 @@ def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
                       interval=0.4):
     """End a live co-op battle through the unanimous abort vote: the host's btnAbortClick pushes the vanilla
     AbortMissionState, its OK (dismiss_popup -> AbortMissionState::btnOkClick)
-    opens the unanimous abort vote with the host's YES counted, and the
-    partner's YES (abort_vote_yes) passes it; the host then runs vanilla's
+    opens the unanimous abort vote with the host's YES counted, and the YES of
+    every other player with a living unit (abort_answers) passes it; the host then runs vanilla's
     setAborted() + finishBattle() -> DebriefingState -> geoscape.
 
     finishBattle is battle-wide and host-authoritative:
@@ -962,6 +1014,8 @@ def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
     passed, or (with both machines' top states) if an EXPECTED machine never
     reaches the geoscape.
     """
+    others = machines(host, client)[1:]
+    voters = abort_voters(host, *others)
     host.ok({"cmd": "battle_action", "action": "abort"})
     host.wait_for("host abort confirm dialog (AbortMissionState)",
                   lambda: has_state(host, "AbortMissionState") or None,
@@ -969,7 +1023,7 @@ def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,
     r = host.cmd({"cmd": "dismiss_popup"})
     assert r.get("handled") == "AbortMissionState", \
         f"host abort confirm was not AbortMissionState::btnOkClick: {r}"
-    abort_vote_yes(host, client)  # the OK opened the vote; the partner's YES passes it
+    abort_answers(host, voters, others)  # the OK opened the vote; the YES of the others passes it
 
     deadline = time.time() + drain_timeout
     everybody = machines(host, client)

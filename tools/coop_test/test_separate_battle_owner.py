@@ -344,7 +344,7 @@ def client_cydonia():
         client.wait_for("the client's Cydonia confirmation",
                         lambda: any("ConfirmCydoniaState" in s for s in session.states(client)) or None,
                         timeout=30, interval=0.3)
-        client.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(client, host)
         for gc, label in ((host, "host"), (client, "client")):
             gc.wait_for(f"{label} entered the Cydonia battle",
                         lambda gc=gc: gc.cmd({"cmd": "battle_state"}).get("inBattle") or None,

@@ -50,6 +50,10 @@ public:
 	void btnYesClick(Action *action);
 	/// Generates Cydonia after the separate-campaign craft merge has completed.
 	void startCoopMission();
+	/// coop: the same, after every player has said YES.
+	void startAgreedMission();
+	/// coop: each soldier of the craft gets the seat of its player.
+	void stampSeats();
 
 };
 
