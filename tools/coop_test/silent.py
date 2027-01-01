@@ -289,11 +289,22 @@ class SilentPlayers:
         """The test's client is about to join. obj is its command with the real port."""
         if self.busy or gc in self.pilot.games:
             return
+        if self._comes_back(obj):
+            self.client = gc
+            return
         if WAY == 2:
             self.waiting = (gc, dict(obj))
             self._come_in()
         else:
             self.waiting = (gc, dict(obj))
+
+    def _comes_back(self, join):
+        """The test's client was gone and joins the game that the silent players are still in."""
+        if not self.joined or not self.pilot.games or self._host_of(join) is not self.host or not self.host.sock:
+            return False
+        with _Busy(self):
+            return states(self.host)[-1:] != ["LobbyMenu"] and all(
+                gc.sock and gc._cmd({"cmd": "get_coop"}).get("coopStatic") for gc in self.pilot.games)
 
     def after(self, gc, obj):
         """A command for both machines goes to the silent ones too. Way 1: the silent players come in as soon as the test
@@ -350,8 +361,9 @@ class SilentPlayers:
         """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
         if self.busy or gc in self.pilot.games or not self.joined or self.no_compare:
             return
-        if self.host.sock is None or self.client.sock is None:
-            return
+        for one in (self.host, self.client):    # the test has killed one of them
+            if one.sock is None or one.proc is None or one.proc.poll() is not None:
+                return
         if gc is self.host or gc is getattr(self, "client", None):
             if sys.exc_info()[0] is None:
                 try:
