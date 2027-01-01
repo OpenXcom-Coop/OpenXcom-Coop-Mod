@@ -12,6 +12,8 @@ import os
 import runpy
 import sys
 
+SILENT_NO_COMPARE = "makes one copy of the battle wrong on purpose and leaves it wrong"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 

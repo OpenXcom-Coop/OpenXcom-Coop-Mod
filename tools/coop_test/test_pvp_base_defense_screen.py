@@ -81,6 +81,8 @@ import session  # noqa: E402
 from session import battle_state  # noqa: E402
 import test_stage2_failed_start as S2F  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 HOST, CLIENT, BASE = "HostPlayer", "ClientPlayer", "XcomBase"
 # Lobby keys, one per row (replacement: the next free key, `git grep -n -w <key> -- tools/coop_test` empty).
 KEYS = {"alien_host": "53370", "xcom_host": "53371", "destroyed": "53372", "skip": "53373", "grav": "53374",

@@ -247,7 +247,7 @@ def event_without_a_base(host, client, base_name):
         if not wait_until(lambda: stock(host, base_name) == stock(client, base_name) < RIFLES, 10):
             bad.append(f"the client's sale did not count: {stock(host, base_name)} / {stock(client, base_name)}")
         for gc in (host, client):
-            if not wait_until(lambda: top(gc) == "GeoscapeState", 10):
+            if not wait_until(lambda: back_on_globe(gc), 10):
                 bad.append(f"{gc.name} is not back on the globe: {states(gc)}")
         now = {gc.name: gc.ok({"cmd": "shared_stats"})["failCount"] for gc in (host, client)}
         if not opened["host"] and now != refused:
@@ -275,6 +275,13 @@ def pushed(gc, cursor):
 
 def top(gc):
     return (session.states_stripped(gc) or [""])[-1]
+
+
+def back_on_globe(gc):
+    """A UFO can be sighted at any moment, so its window is closed on the way."""
+    if top(gc) == "UfoDetectedState":
+        gc.cmd({"cmd": "dismiss_popup"})
+    return top(gc) == "GeoscapeState"
 
 
 def wait_until(pred, timeout, interval=0.05):

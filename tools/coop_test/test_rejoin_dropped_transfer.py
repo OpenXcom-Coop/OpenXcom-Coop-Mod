@@ -43,6 +43,8 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from test_campaign_rejoin import Stop, coop, dlg, hash_ok, log, pos, q, short, stack, top, wait, walk_far  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 KEYS = {"tcp": "53911", "udp": "53913", "upload": "53915"}
 PIECE = 48 * 1024                   # connectionTCP::loopData's piece size
 PAD = 500                           # finished missions of about 200 bytes: the campaign needs three pieces
@@ -190,12 +192,13 @@ class Boot:
     # ---- the rejoin after it
     def back(self, row, screen, playing):
         n = len(self.said)
+        session.keep_waiting(self.host)
         self.join()
 
         def held():
             popups(self.host, self.client)
             return stack(self.client)[-2:] == [screen, CS] and dlg(self.client).get("code") == HOLD \
-                and dlg(self.host).get("code") == WAIT_PLAYERS and dlg(self.host).get("backVisible") is True
+                and dlg(self.host).get("code") == WAIT_PLAYERS and session.everybody_is_back(self.host)
         t0 = time.time()
         ok = seen(held, REJOIN_S)
         cell(row + " back", ok, {"s": round(time.time() - t0, 1), "client": [stack(self.client), dlg(self.client)],

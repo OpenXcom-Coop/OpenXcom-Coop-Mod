@@ -54,6 +54,8 @@ from test_battle_end_rules import wait_until  # noqa: E402
 from test_pvp_gm3 import (Miss, stack, top, log_count, bview, hash_now, capture, guarded, common,  # noqa: E402
                              reactions_zero, verdict, shut)
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY, SAVE_AGAIN = "49253", "saved_pvp_again.sav"
 SEED_ROSTER = 1                   # set_seed on the host before its lobby, as test_pvp_gm3 does
 LOAD_S, CLIENT_S = 120, 120       # the menu load / the partner in battle after CONTINUE BATTLE (0.1 s / 0.95 s)

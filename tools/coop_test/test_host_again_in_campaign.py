@@ -32,6 +32,8 @@ import test_partner_leaves_behind_lobby as PB  # noqa: E402
 from test_campaign_rejoin import Stop, hash_ok, q, short, stack, top, wait, walk_far  # noqa: E402
 from test_leave_waiting_window import BS, ESC, GEO, cell, key, seen  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY_SHARED, KEY_SEPARATE, KEY_PVP = 49231, 49232, 49233
 RESUME = "RESUME CAMPAIGN"
 CLOCK_S = 5.0            # the globe's clock moves about 5 minutes a second at the speed set here

@@ -145,6 +145,7 @@ def row_leave_cancels_vote(r, m):
     try:
         c2.spawn()
         c2.connect()
+        session.keep_waiting(host)
         rejoin_skirmish(c2, KEY_LEAVE)
     except Exception as e:
         r.res.setdefault("resume_no_vote", []).append(f"client2 spawn / connect / rejoin_skirmish: {short(e, 400)}")
@@ -158,12 +159,12 @@ def row_leave_cancels_vote(r, m):
         if session.has_state(host, "Profile"):        # the join's popup sits over the dialog
             host.cmd({"cmd": "profile_ok"})
             return False
-        return bool(dialog(host).get("backVisible"))
+        return session.everybody_is_back(host)
     r.wait("resume_no_vote", "host dialog offers RESUME", offered, REJOIN_S, interval=0.5)
     d = dialog(host)
-    r.check("resume_no_vote", (d.get("code"), d.get("backText")) == (COOP_DLG_WAIT_PLAYERS, "RESUME"),
-            f"host dialog code/backText={d.get('code')}/{d.get('backText')!r} (want 62/'RESUME')")
-    host.cmd({"cmd": "coop_dialog_back"})
+    r.check("resume_no_vote", (d.get("code"), d.get("backVisible")) == (COOP_DLG_WAIT_PLAYERS, False),
+            f"host dialog code/backVisible={d.get('code')}/{d.get('backVisible')!r} (want 62/False)")
+    session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
     r.wait("resume_no_vote", "after RESUME host top the cancelled VoteMenu, client2 top BattlescapeState",
            lambda: top(host) == "VoteMenu" and top(c2) == "BattlescapeState", REJOIN_S,
            lambda: f"host {stack(host)} client2 {stack(c2)}", interval=0.25)

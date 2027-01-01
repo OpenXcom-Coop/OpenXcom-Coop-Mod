@@ -22,6 +22,7 @@ order.
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+    SILENT_SKIP = {"4 players": "one player's share of a small craft is too small for a tank"}      # both ways, four in all
 A file that leaves its own two machines with different worlds, for example with a command for one of them alone, says so too.
 It runs, and only the comparison at its end is left out. OXC_SILENT_COUNT=0 shows such a file:
     SILENT_NO_COMPARE = "moves the host's world alone at the end"
@@ -79,6 +80,9 @@ BASE_PLACES = ("base", "baseId", "toBaseId")
 BASES_LEFT_OUT = []         # the places of the silent players' bases in the list, from the last answer that had it
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
 DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
+
+# these faults need a seat as soon as the host has two other players, a test for two players means the client
+HOST_FAULTS = ("force_send_failure", "send_peer_message", "throw_next_rx")
 
 
 def renamed(value, field=None):
@@ -147,9 +151,11 @@ def _real_places(value):
     return out
 
 
-def renamed_command(obj):
+def renamed_command(obj, to_host=False):
     if BASES_LEFT_OUT:
         obj = _real_places(obj)
+    if to_host and obj.get("cmd") in HOST_FAULTS:
+        obj = dict({"seat": 1}, **obj)
     if CLIENT_SEAT == 1:
         return obj
     if obj.get("cmd") in DEFAULT_SEAT_1:
@@ -270,6 +276,11 @@ class Autopilot:
             if d.get("backVisible") is True and str(d.get("backText")).strip().upper() == "OK" \
                     and gc._cmd({"cmd": "coop_dialog_back"}).get("ok"):
                 what = "message %s closed" % d.get("code")
+        elif top == "BaseDefenseState":
+            # dismiss_popup only takes the window away, and everybody would wait for this player's OK
+            if (gc._cmd({"cmd": "base_defense_view"}).get("buttons") or {}).get("OK") is True \
+                    and gc._cmd({"cmd": "click_widget", "match": "OK"}).get("ok"):
+                what = "OK to a base defence"
         else:
             r = gc._cmd({"cmd": "dismiss_popup"})
             if r.get("ok"):
@@ -539,6 +550,8 @@ class SilentPlayers:
                 print("[silent] nothing to compare: the session has ended (host %s)" % states(self.host), flush=True)
                 return
             if in_battle:
+                self.host.wait_for("nothing moves in the host's battle",
+                                   lambda: not session.battle_state(self.host).get("isBusy") or None, timeout=timeout)
                 session.wait_seq_barrier(self.host, clients, timeout=timeout)
                 with self.pilot.lock:
                     for gc in clients:
@@ -584,7 +597,7 @@ class _Busy:
         return False
 
 
-def skip_reason(path, way=None, mark="SILENT_SKIP"):
+def skip_reason(path, way=None, mark="SILENT_SKIP", count=None):
     """Why this file does not run in a silent way (or, with the other mark, why it is not compared), None when it does."""
     import ast
     way = way or WAY
@@ -592,7 +605,7 @@ def skip_reason(path, way=None, mark="SILENT_SKIP"):
         for line in f:
             if line.startswith(mark):
                 reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
-                return reason.get(way) if isinstance(reason, dict) else reason
+                return reason.get(way) or reason.get("%d players" % (2 + (count or COUNT))) if isinstance(reason, dict) else reason
     return None
 
 
