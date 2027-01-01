@@ -117,6 +117,7 @@ def main():
         print("--- client reconnecting ---")
         client2 = GameClient("client2", 48922, make_user_dir("pvp_rc_c2"))
         client2.spawn(); client2.connect()
+        session.keep_waiting(host)
         client2.ok({"cmd":"join_tcp","ip":"127.0.0.1","port":PORT,"player":"ClientPlayer"})
         time.sleep(5)
 

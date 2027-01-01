@@ -95,7 +95,9 @@ NewBattleState *battleSettings(Game *game)
 std::string settingsNow(Game *game)
 {
 	const CoopSession &session = connectionTCP::session;
-	std::string now = std::to_string(connectionTCP::_coopGamemode) + " " + std::to_string(g_teamPicks)
+	// 0 and 1 are the same game, everybody is X-COM: the host's game has 0 once its last guest has left.
+	const int mode = connectionTCP::_coopGamemode == 0 ? 1 : connectionTCP::_coopGamemode;
+	std::string now = std::to_string(mode) + " " + std::to_string(g_teamPicks)
 		+ " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
 	if (session.lobbyMode == 0 && !session.customBattleResumePending)
 	{
@@ -558,6 +560,10 @@ void tick(Game *game)
 					lobby->refresh();
 	nameBattlePlayers(game);
 	const bool before = beforeStart(game);
+	// The last guest has left, and the host's door opens again for the next one. For that moment nobody counts as connected,
+	// but the lobby is the same one: the host stays READY, as when one of several guests leaves.
+	if (!before && connectionTCP::getServerOwner() && !connectionTCP::getCoopStatic() && buttonThere(game))
+		return;
 	if (!before)
 	{
 		// started, or over: the next lobby begins without marks

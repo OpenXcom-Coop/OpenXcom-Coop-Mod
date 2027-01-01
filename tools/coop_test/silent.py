@@ -22,6 +22,7 @@ order.
 A file that cannot run so says why at the start of a line, and is skipped (exit code 3):
     SILENT_SKIP = "counts the players in the lobby"         # both ways
     SILENT_SKIP = {2: "loads a save in which the client is player 2"}
+    SILENT_SKIP = {"4 players": "one player's share of a small craft is too small for a tank"}      # both ways, four in all
 A file that leaves its own two machines with different worlds, for example with a command for one of them alone, says so too.
 It runs, and only the comparison at its end is left out. OXC_SILENT_COUNT=0 shows such a file:
     SILENT_NO_COMPARE = "moves the host's world alone at the end"
@@ -55,7 +56,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|buy$)"
+    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|dogfight_action|buy$)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -632,7 +633,7 @@ class _Busy:
         return False
 
 
-def skip_reason(path, way=None, mark="SILENT_SKIP"):
+def skip_reason(path, way=None, mark="SILENT_SKIP", count=None):
     """Why this file does not run in a silent way (or, with the other mark, why it is not compared), None when it does."""
     import ast
     way = way or WAY
@@ -640,7 +641,7 @@ def skip_reason(path, way=None, mark="SILENT_SKIP"):
         for line in f:
             if line.startswith(mark):
                 reason = ast.literal_eval(line.split("=", 1)[1].split("  #")[0].strip())
-                return reason.get(way) if isinstance(reason, dict) else reason
+                return reason.get(way) or reason.get("%d players" % (2 + (count or COUNT))) if isinstance(reason, dict) else reason
     return None
 
 

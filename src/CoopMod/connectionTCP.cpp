@@ -691,7 +691,10 @@ void CoopSession::beginHosting()
 	std::vector<std::string> savedNames;
 	if (connectionTCP::_coopCampaign && save && save->isCoopSave())
 		savedNames = save->getCoopPlayers();
-	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames);
+	// A saved Custom Battle of more than two players goes on with these players, too.
+	else if (customBattleResumePending && connectionTCP::getStaticBattle())
+		savedNames = connectionTCP::getStaticBattle()->coopResume.players;
+	CoopPlayersKeeper::startHost(sendTcpPlayer, savedNames, connectionTCP::_coopCampaign);
 	g_leftByChoice.clear();
 }
 
@@ -5485,7 +5488,7 @@ void flushSync(const Json::Value* equip)
 // `unload`: coopInvGuardHead), the reload key (coopInterceptReload) and the screen's close
 // (coopInventoryCloseGravityUnit, from ~InventoryState). A no-op anywhere but on the co-op host in an active
 // battle, so single player and the client never set it; no baton-refused or side-refused path reaches a site.
-// The host's hand-reaction toggles stay unwrapped. Consumed by flushHostInventoryLatch below.
+// The host's choice of the hand for reactions sets it too. Consumed by flushHostInventoryLatch below.
 void noteHostInventoryChange(const char* site)
 {
 	if (!site || !isCoopBattle() || !coopBattleAuthority().hostSim)
@@ -19933,14 +19936,17 @@ bool coopInterceptReactionHands(BattleUnit* unit, SavedBattleGame* save, bool ri
 	if (coopBattleAuthority().hostSim)
 	{
 		// The baton at the execution point; then Control::HandReaction's own HOST
-		// term - the ownership refusal (STR_COOP_DENY_NOT_YOUR_UNIT). The host's own
-		// toggle stays unwrapped and rides the next emission.
+		// term - the ownership refusal (STR_COOP_DENY_NOT_YOUR_UNIT). The choice goes to
+		// the clients as soon as nothing runs, so the copies are equal again.
 		if (coopBatonTermIsTheFailure(unit, save) || coopReadyTermIsTheFailure(unit, save))
 		{
 			coopRefuseIfNotMayCommand(unit, save);
 			return true;
 		}
-		return CoopBattleUi::refuseControl(CoopBattleUi::Control::HandReaction, unit, save);
+		if (CoopBattleUi::refuseControl(CoopBattleUi::Control::HandReaction, unit, save))
+			return true;
+		CoopDelta::noteHostInventoryChange("reaction_hands");
+		return false;
 	}
 
 	// CLIENT: the baton, then the press becomes a `reaction_hands`
@@ -43707,8 +43713,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		CoopNet::answer(root);
 
-		// coop: the X-COM player's arc articles that waited for it to hold this world
-		SharedEcon::sendHeldXcomArticles(_game);
+		// coop: the arc articles that waited for the other players to hold this world
+		SharedEcon::sendHeldArticles(_game);
 
 	}
 

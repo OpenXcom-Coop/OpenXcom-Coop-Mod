@@ -244,15 +244,38 @@ def drain_popups(gc, interest=None, limit=25):
 
 # --- readiness gate --------------------------------------------------------
 
+PAGES_QUIET_S = 1.0  # the last page closed this long ago, then no other one is on its way
+
+
+def close_pages(gc):
+    """Press OK on the Ufopaedia pages on top of `gc`, one after the other. Returns their ids. All that were ever closed
+    here are in gc.pages_closed, in order."""
+    closed = []
+    while gc.cmd({"cmd": "pedia_state"}).get("kind") == "article":
+        r = gc.cmd({"cmd": "dismiss_popup"})
+        if not r.get("article"):
+            break       # another window came on top in between
+        closed.append(r["article"])
+    gc.pages_closed = getattr(gc, "pages_closed", []) + closed
+    return closed
+
+
 def wait_both_ready(host, client, timeout=90, interval=0.5):
     """Block until both players are settled on the coop geoscape (session live,
     no CoopState WAIT / map-download dialog on top). Call this right after the
     session comes up so a test starts driving immediately instead of sitting
-    idle. Returns elapsed seconds; raises TimeoutError with the blocking state."""
+    idle. Returns elapsed seconds; raises TimeoutError with the blocking state.
+
+    The story scripts of some mods open Ufopaedia pages on the first day. They are closed here on every machine, and the
+    wait goes on until the host has sent the other players theirs."""
     t0 = time.time()
     deadline = t0 + timeout
+    pages_at = None
     while time.time() < deadline:
-        if both_ready(host, client):
+        opened = [page for gc in machines(host, client) for page in close_pages(gc)]
+        if opened or host.cmd({"cmd": "shared_stats"}).get("heldArticles"):
+            pages_at = time.time()
+        if both_ready(host, client) and (pages_at is None or time.time() - pages_at > PAGES_QUIET_S):
             return round(time.time() - t0, 1)
         time.sleep(interval)
     blocking = {gc.name: top_state(gc) for gc in machines(host, client)}
