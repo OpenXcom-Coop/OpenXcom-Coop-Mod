@@ -12,9 +12,9 @@ PF.row_for; teams are read by name in [ClientPlayer, HostPlayer] order.
 
 Three boots, one after the other, each a fresh host and client:
   shared (key "48241", dirs shared_alien_pick_host / _client): New Game > Co-op, campaign type Shared, both joined,
-     START CAMPAIGN shown. Precondition: host save_markers.campaignType 1, lobbyMode 1, both gamemode 0 (a new
-     campaign lobby before any pick), teams [XCOM, XCOM].
-     shared_client_row: in the untouched lobby the host clicks the client's row; the game mode stays 0.
+     START CAMPAIGN shown. Precondition: host save_markers.campaignType 1, lobbyMode 1, both gamemode 1 (the
+     host window gives it to every new campaign), teams [XCOM, XCOM].
+     shared_client_row: in the untouched lobby the host clicks the client's row; the game mode stays 1.
      shared_host_row: setup HOST -> XCOM, CLIENT -> XCOM (gamemode 1, the precondition), then the host clicks its own
      row; the game mode stays 1.
      Cells per row: -mode (the reply ok with the game mode as it was; both get_coop.gamemode the same; both teams
@@ -22,7 +22,7 @@ Three boots, one after the other, each a fresh host and client:
      one Text == TEXT_SHARED; the client's top LobbyMenu), -ok (click_widget OK: host top LobbyMenu <= 5 s; 1.5 s
      later START CAMPAIGN shown, both game modes as they were, both teams [XCOM, XCOM], the client's top LobbyMenu).
   separate (key "48243", dirs separate_alien_pick_host / _client): the same with campaign type Separate
-     (campaignType 0, both gamemode 0).
+     (campaignType 0, both gamemode 1).
      separate_client_alien: the host clicks the client's row: accepted. -mode (reply gamemode 2; both gamemode 2;
         both teams [Alien, XCOM]), -no_dialog (no CampaignTeamRefusedState on either stack; both tops LobbyMenu).
      separate_second_alien: setup CLIENT -> Alien (gamemode 2), then the host clicks its own row: refused with
@@ -354,9 +354,9 @@ def boot_shared(host, client):
         rows = bring_up_campaign(host, client, KEY_SHARED, "shared")
     except Exception as e:  # noqa: BLE001
         capture_boot("shared", f"bring-up: {type(e).__name__}: {e}", host, client)
-    check_start("shared", host, client, 1, CAMPAIGN_SHARED, "START CAMPAIGN", 0)
+    check_start("shared", host, client, 1, CAMPAIGN_SHARED, "START CAMPAIGN", 1)
     reset = [("HOST", "XCOM", None), ("CLIENT", "XCOM", 1)]
-    refused_row("shared_client_row", host, client, rows, [], ("CLIENT", CLICK), 0, XCOM2, TEXT_SHARED,
+    refused_row("shared_client_row", host, client, rows, [], ("CLIENT", CLICK), 1, XCOM2, TEXT_SHARED,
                 "START CAMPAIGN")
     refused_row("shared_host_row", host, client, rows, reset, ("HOST", CLICK), 1, XCOM2, TEXT_SHARED,
                 "START CAMPAIGN")
@@ -367,7 +367,7 @@ def boot_separate(host, client):
         rows = bring_up_campaign(host, client, KEY_SEPARATE, "coop")
     except Exception as e:  # noqa: BLE001
         capture_boot("separate", f"bring-up: {type(e).__name__}: {e}", host, client)
-    check_start("separate", host, client, 1, CAMPAIGN_SEPARATE, "START CAMPAIGN", 0)
+    check_start("separate", host, client, 1, CAMPAIGN_SEPARATE, "START CAMPAIGN", 1)
     accepted_row("separate_client_alien", host, client, rows, [], ("CLIENT", CLICK), 2, CLIENT_ALIEN)
     refused_row("separate_second_alien", host, client, rows, [("CLIENT", "Alien", 2)], ("HOST", CLICK), 2,
                 CLIENT_ALIEN, TEXT_SECOND_ALIEN, "START CAMPAIGN")
