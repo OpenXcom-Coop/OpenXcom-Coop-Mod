@@ -58,6 +58,8 @@ import test_pvp_battle_target as BT  # noqa: E402
 import test_pvp_landing_hold as LH  # noqa: E402
 import test_pvp_gm3 as G3F  # noqa: E402
 
+SILENT_SKIP = {1: "the first player who refuses a wrong copy ends the start of the battle, and that can be a silent one"}
+
 # ----- fixture values -----
 KEY = "48015"
 SEED = 1                                     # set on the X-COM client right before each confirm_landing
