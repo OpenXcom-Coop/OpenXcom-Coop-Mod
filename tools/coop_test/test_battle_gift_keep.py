@@ -46,6 +46,8 @@ import test_battle_gift as GF  # noqa: E402
 import test_skirmish_rejoin_battle as SRB  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 
+SILENT_SKIP = "has more in the craft than it holds when a third player's soldier is aboard"
+
 KEY = "48619"
 STEP_S = 30                               # every bounded wait (measured: each step <= 3 s, the rejoin 5.5 s in all)
 TRADITIONAL = "traditional"
@@ -229,6 +231,7 @@ def rejoin(host, client, client2, ev):
     SRB.drop_client_mid_battle(host, client)
     ev["hostDialog"] = SRB.dialog(host)
     client2.spawn(); client2.connect()
+    session.keep_waiting(host)
     SRB.rejoin_skirmish(client2, KEY)
     client2.wait_for("client2 back in the battle", lambda: SRB.in_battle_save(client2) or None, timeout=STEP_S,
                      interval=0.25)
@@ -242,7 +245,7 @@ def rejoin(host, client, client2, ev):
         return session.everybody_is_back(host) or None
     host.wait_for("host dialog offers RESUME", resume_offered, timeout=STEP_S, interval=0.25)
     ev["hostReady"] = SRB.dialog(host)
-    ev["resume"] = host.ok({"cmd": "coop_dialog_back"})
+    ev["resume"] = session.press_back_when_shown(host, "everybody is back", codes=(62,))
     ev["rejoinS"] = round(time.time() - t0, 2)
 
 

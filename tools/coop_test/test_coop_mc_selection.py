@@ -57,6 +57,8 @@ import test_client_shoot as CSH  # noqa: E402
 import test_seat_pacing as RSP  # noqa: E402
 import test_tile_click as TTC  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 KEY = "49041"
 HOST_DIR, CLIENT_DIR = "coop_mc_selection_host", "coop_mc_selection_client"    # default options
 X = MSC.X_ID                      # 1000000, the one alien (seat NONE, pinned AI-neutral)

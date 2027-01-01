@@ -66,6 +66,8 @@ import session  # noqa: E402
 import test_base_partner_pointer as partner_pointer  # noqa: E402  (main-guarded: move, at, drawn)
 import test_shared_start_funds as shared_start  # noqa: E402  (main-guarded: bring_up)
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 PORT = "48285"   # this test's own lobby port, so it can run beside test_shared_start_funds
 HB = "HostBase"  # the base bring_up names
 POLL_S = 2.0

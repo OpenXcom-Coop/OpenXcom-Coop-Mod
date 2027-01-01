@@ -47,7 +47,10 @@ class Checks:
 
 
 def on_all(p, req):
-    """The host last: it may send an event with the check value of the battle right after the change."""
+    """The same command for every machine, the host last. The host may send an event with the check value of the battle a
+    moment after a change. So every client has applied what came after the last change before it gets the next one, and it
+    gets the next one before the host does."""
+    p.wait_battle_idle()
     answers = p.each(req, sorted(p._live(), reverse=True))
     bad = {s: a for s, a in answers.items() if not a.get("ok")}
     assert not bad, f"{req} was refused: {bad}"

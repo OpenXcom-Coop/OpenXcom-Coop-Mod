@@ -92,6 +92,8 @@ from session import (battle_state, event_state, event_log, pin_ai_neutral,
                       assert_hash_clean, FACTION_PLAYER, FACTION_HOSTILE)
 from test_turn_mode import set_mode, live_mode, TRADITIONAL, PARALLEL
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 COOP_SEAT_0 = 0
 COOP_SEAT_1 = 1
 MISSION = "STR_SMALL_SCOUT"

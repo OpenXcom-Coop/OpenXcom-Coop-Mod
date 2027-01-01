@@ -9849,7 +9849,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		{
 			// coop (TEST-ONLY, HOST): the host TCP thread's next send to the partner takes its real send-failure
 			// branch (onConnect -3, the partner's socket closed). One-shot; inert unless armed. Response {ok, armed}.
-			coopTestForceSendFailureArm();
+			coopTestForceSendFailureArm(req.get("seat", 0).asInt());
 			Log(LOG_INFO) << "[coop-test] force_send_failure: armed";
 			resp["armed"] = true;
 		}
@@ -13806,7 +13806,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// loop's try, and so does every retry of it. One-shot arm; inert unless armed. Response {ok, armed}.
 		const std::string rxState = req.get("state", "").asString();
 		const bool rxBackHidden = req.get("backHidden", false).asBool();
-		coopTestThrowNextRxArm(rxState, rxBackHidden);
+		coopTestThrowNextRxArm(rxState, rxBackHidden, req.get("seat", 0).asInt());
 		Log(LOG_INFO) << "[coop-test] throw_next_rx: armed (state '" << rxState << "', backHidden " << (rxBackHidden ? 1 : 0) << ")";
 		resp["armed"] = true;
 		resp["ok"] = true;

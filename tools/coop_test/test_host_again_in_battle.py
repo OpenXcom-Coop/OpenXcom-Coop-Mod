@@ -41,6 +41,8 @@ from test_campaign_rejoin import Stop, dlg, hash_ok, q, short, stack, top, wait,
 from test_leave_waiting_window import BS, ESC, MENU, WAIT_PLAYERS, cell, key, seen  # noqa: E402
 from test_room_not_opened_again import Rows  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY_CUSTOM, KEY_ONLINE, KEY_PVP, KEY_SHARED = "49157", "49158", "49159", "49160"
 LOBBY, PAUSE, LIST, WINDOW = "LobbyMenu", "PauseState", "ServerList", "HostMenu"
 MOVE = "mode, player to move, mission"

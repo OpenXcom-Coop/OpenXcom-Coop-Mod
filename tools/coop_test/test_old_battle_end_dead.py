@@ -39,6 +39,8 @@ import test_old_battle_resume as OBR  # noqa: E402
 import test_old_battle_end as OBE  # noqa: E402
 import battle_end_helpers as BES  # noqa: E402
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 KEY = "46613"
 CLIENT_PRESS = False  # measured: the host's END TURN alone closes the side
 CELLS = ("kill_hostiles_and_guest", "both_debriefings", "client_record_dead", "no_host_memorial_copy", "common_checks")

@@ -57,6 +57,8 @@ from test_host_combat import bring_up_lobby_roster_pinned  # noqa: E402
 import test_battle_end_rules as BER  # noqa: E402
 import test_pvp_gm3 as G3F  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 # ----- pinned setup values (the spine's as in test_prebattle_equip.py) -----
 LOBBY_KEY = "49283"                # boot coop, then boot pvp after its shutdown
 SEED_MAP = 1                       # set_seed right before newbattle_ok
