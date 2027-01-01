@@ -281,6 +281,8 @@ en-GB:
   STR_COOP_CANCEL_UNIT_UNDER_FIRE: "Order cancelled - unit under fire"
   STR_COOP_CANCEL_UNIT_DOWN: "Order cancelled - unit down"
   STR_COOP_CANCEL_NEW_CONTACT: "Order cancelled - new contact"
+  # coop: an order that waited when a player left or a copy of the battle was repaired
+  STR_COOP_CANCEL_PAUSED: "Order cancelled - the game was paused"
   # {0}=event kind name, used only for unrecognized cancel-cause kinds
   STR_COOP_CANCEL_EVENT: "Order cancelled - {0}"
   # coop: the WALK HALT

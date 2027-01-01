@@ -277,6 +277,7 @@
   "test_old_pvp_gm3_refused": 4.3,
   "test_open_project_windows": 38.0,
   "test_order_checks": 20.0,
+  "test_order_line": 2.0,
   "test_ownerless_units": 21.8,
   "test_partner_leaves_behind_lobby": 55.0,
   "test_partner_mark_in_base": 17.1,

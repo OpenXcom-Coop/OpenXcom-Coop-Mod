@@ -150,6 +150,7 @@
 #include "GiftNoticeState.h"
 #include "SharedEcon.h"
 #include "CoopNames.h"
+#include "CoopOrderLine.h"
 #include "CoopReport.h"
 #include "CoopBattleSale.h" // coop: who shares the sale after a Separate battle
 #include "FeedbackState.h" // the report form stays on top when a dialog under it closes
@@ -6678,6 +6679,8 @@ void sendEv(Json::Value ev)
 	if (hostAuthoring)
 		CoopReveal::emitPendingOtherSides();
 	--g_sendEvDepth;
+	if (hostAuthoring)
+		CoopArbiter::onEvSentCancelCheck(ev); // the host's own waiting press
 }
 
 /// A DISPLAY-ONLY envelope (coopEmitCue's displayOnly cue): it takes the next seq
@@ -11544,13 +11547,33 @@ static std::uint32_t g_coopActionIdMint = 1;
 // internal bookkeeping only, maintained 1:1 alongside the stack's top entry.
 static int g_coopPendingChainActorId = -1;
 
-// Oldest-denied-seat-first bookkeeping: per-seat tick of the most
-// recent deny, written by CoopArbiter's deny() helper and consulted (read,
-// never reordered - admission is deny-only, no host-side queue, see the
-// namespace comment in CoopArbiter.h) at CoopArbiter::onChainQuiesced(). A
-// ready-made fairness signal for a host-side queue; nothing reads it
-// for ordering today.
-static std::map<int, std::uint32_t> g_coopLastDenyTick;
+// HOST: the players whose order waits because another one runs, longest waiting first. In use with three or more players
+// who play at the same time (orderLineInUse()). Admission stays deny-only: the line says whose order is taken next.
+static CoopOrderLine g_coopOrderLine;
+
+// HOST: this player's own press that waits in the line: a click on the map or the kneel button, carried out on the
+// state of the battle at that moment.
+struct CoopHostPress
+{
+	bool active = false;
+	std::string kind;              // "click" or "kneel"
+	Position pos;
+	int button = 0;                // SDL_BUTTON_LEFT or SDL_BUTTON_RIGHT
+	SDLMod mods = KMOD_NONE;
+	int unitId = -1;
+	bool targeting = false;        // the press picks a target for the action below
+	int actionType = 0;
+	int visible = 0;               // CoopArbiter::visibleHostileCount() before the last event
+};
+static CoopHostPress g_coopHostPress;
+static bool g_coopHostPressRuns = false; // the press is being carried out
+
+// CLIENT: the host refused this player's order as busy and has not answered it since, so this player stands in the line.
+static bool g_coopClientInLine = false;
+
+// CLIENT: an order was lost because this machine's copy of the battle was repaired. The text comes with the new copy of
+// the battle with this id (0 = none).
+static std::uint32_t g_coopPausedTextDue = 0;
 
 // The CLIENT-side iseq mint sendClientIntent() uses - a
 // DEDICATED counter, separate from the HOST-side actionId mint above (
@@ -11659,6 +11682,7 @@ struct CoopClientPending
 	bool hasCombat = false;          // see CoopClientInFlight above
 	CoopCombatIntentArgs combat;
 	std::uint32_t deniedIseq = 0; // the iseq whose deny("busy") created this
+	int servedSeat = -1;          // whose order goes first, as the host said (three or more players), -1 = not said
 };
 static CoopClientPending g_coopClientPending;
 
@@ -12020,7 +12044,9 @@ static void resetCoopArbiterState()
 	g_coopActionContextStack.clear();
 	g_coopActionIdMint = 1;
 	g_coopPendingChainActorId = -1;
-	g_coopLastDenyTick.clear();
+	g_coopOrderLine.clear();
+	g_coopHostPress = CoopHostPress();
+	g_coopClientInLine = false;
 	g_coopBusyDenyUnreleased = false; // coop
 	g_coopClientNextIseq = 1;
 	g_coopPendingTurnInfo = CoopPendingTurnInfo();
@@ -12218,21 +12244,9 @@ static std::uint32_t mintActionId()
 	return g_coopActionIdMint++;
 }
 
-static void recordDeny(int seat)
-{
-	if (seat >= 0)
-		g_coopLastDenyTick[seat] = SDL_GetTicks();
-}
-
-static void clearDeny(int seat)
-{
-	g_coopLastDenyTick.erase(seat);
-}
-
 static void deny(std::uint32_t iseq, const char* reason, int seat)
 {
 	CoopEmit::sendBattleTo(seat, CoopWire::makeDeny(iseq, reason));
-	recordDeny(seat);
 }
 
 // HOST - intentsReceived {kind: {admitted, denied}}.
@@ -12252,6 +12266,32 @@ static void denyIntent(std::uint32_t iseq, const char* reason, int seat, const s
 {
 	noteIntentReceived(kind, false);
 	deny(iseq, reason, seat);
+}
+
+// The orders go by the line: three or more players, all of one side at the same time. With two players only one can wait.
+static bool orderLineInUse()
+{
+	return isCoopBattle() && coopBattleAuthority().seatCount() > 2
+		&& coopBattleAuthority().turnMode.load() == CoopTurnMode::Parallel && !coopEquipOpen();
+}
+
+// HOST: another order runs or is next. With the line in use the player joins it, and the answer says whose order goes first.
+static void denyBusy(std::uint32_t iseq, int seat, const std::string& kind)
+{
+	if (!orderLineInUse())
+	{
+		denyIntent(iseq, "busy", seat, kind);
+		return;
+	}
+	g_coopOrderLine.wait(seat);
+	noteIntentReceived(kind, false);
+	Json::Value msg = CoopWire::makeDeny(iseq, "busy");
+	int served = busyOwnerSeat();
+	if (served < 0)
+		served = g_coopOrderLine.first();
+	if (served >= 0 && served != seat)
+		msg["served"] = served;
+	CoopEmit::sendBattleTo(seat, msg);
 }
 
 // BOTH - lastActionHalt, the last non-walk
@@ -15051,6 +15091,13 @@ void onIntent(const Json::Value& intent)
 	// with a not-yet-cleared connection or a rejoin.
 	if (coopBattleAuthority().peerAbsent)
 	{
+		if (coopBattleAuthority().seatCount() > 2)
+		{
+			// The players who stay can still send one.
+			Log(LOG_INFO) << "[coop-arbiter] bt_intent received while the battle is paused - refused";
+			denyIntent(intent.get("iseq", 0u).asUInt(), "paused", intent.get("seat", -1).asInt(), intent.get("kind", "").asString());
+			return;
+		}
 		Log(LOG_WARNING) << "[coop-arbiter] bt_intent received while peerAbsent - dropped";
 		return;
 	}
@@ -15250,8 +15297,21 @@ void onIntent(const Json::Value& intent)
 		// coop: the client holds this order until the host's chain ends (the vote's close releases its own).
 		if (statesBusy || currentActionId() != 0)
 			g_coopBusyDenyUnreleased = true;
-		denyIntent(iseq, "busy", seat, kind);
+		if (equipPre)
+			denyIntent(iseq, "busy", seat, kind);
+		else
+			denyBusy(iseq, seat, kind);
 		return;
+	}
+	if (orderLineInUse())
+	{
+		if (!g_coopOrderLine.mayOrder(seat))
+		{
+			g_coopBusyDenyUnreleased = true; // orderLinePass() or the end of the next action releases it
+			denyBusy(iseq, seat, kind);
+			return;
+		}
+		g_coopOrderLine.leave(seat); // whatever the answer is, this order has had its turn
 	}
 
 	// An
@@ -15287,7 +15347,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15346,7 +15405,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
 		// Record @a actor as this kneel's pending chain actor BEFORE
@@ -15389,7 +15447,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true);
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15450,7 +15507,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		// the partner's weapon line in the host's hit log, as vanilla's
@@ -15514,7 +15570,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15575,7 +15630,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		// the partner's weapon line in the host's hit log - every psi
@@ -15632,7 +15686,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		// the partner's weapon line in the host's hit log for the mind
@@ -15699,7 +15752,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15759,7 +15811,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15801,7 +15852,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -15856,7 +15906,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		g_coopSkillGrant = CoopSkillGrant(); // the next skill order clears the grant
 		pushActionContext(actionId, "intent");
@@ -15948,7 +15997,6 @@ void onIntent(const Json::Value& intent)
 		const std::uint32_t actionId = mintActionId();
 		Json::Value ack = CoopWire::makeAck(iseq, actionId);
 		CoopEmit::sendBattleTo(seat, ack);
-		clearDeny(seat);
 		noteIntentReceived(kind, true); // counted per kind
 		pushActionContext(actionId, "intent");
 		g_coopPendingChainActorId = actor->getId();
@@ -16214,20 +16262,6 @@ static void closeBaseContext()
 			noteLastActionHalt(end);
 	}
 	CoopDelta::noteContextClosed(actionId, closedOrigin, closedKind, closedActorId, 0u, endSeq, hasFinal);
-
-	// Oldest-denied-seat-first bookkeeping: consulted here (read-only
-	// - admission is deny-only, see the namespace comment in CoopArbiter.h) as a
-	// ready-made fairness signal for a host-side queue.
-	if (!g_coopLastDenyTick.empty())
-	{
-		auto oldest = std::min_element(g_coopLastDenyTick.begin(), g_coopLastDenyTick.end(),
-			[](const std::pair<const int, std::uint32_t>& a, const std::pair<const int, std::uint32_t>& b)
-			{
-				return a.second < b.second;
-			});
-		Log(LOG_INFO) << "[coop-arbiter] quiesce: oldest-denied seat=" << oldest->first
-			<< " (tick=" << oldest->second << ")";
-	}
 }
 
 // ===== NESTED contexts. A `reaction` or
@@ -16335,6 +16369,16 @@ static void closeNested()
 		<< "): bt_action_end seq " << endSeq << (actor ? "" : " (actor does not resolve, no final)");
 }
 
+// HOST: releases the orders that clients hold: one `quiesce` ev (actionId 0, empty payload, no h).
+static void releaseHeldOrders(const char* why)
+{
+	g_coopBusyDenyUnreleased = false;
+	const std::uint32_t seqBefore = CoopEmit::lastSeqEmitted();
+	CoopEmit::sendEv(CoopWire::makeEv(0u, 0u, "quiesce"));
+	Log(LOG_INFO) << "[coop-arbiter] " << why << " with a busy deny unreleased - quiesce ev seq "
+		<< CoopDelta::hostSeqOf("quiesce", seqBefore) << " sent";
+}
+
 void onChainQuiesced()
 {
 	if (!isCoopBattle())
@@ -16351,13 +16395,7 @@ void onChainQuiesced()
 		// resubmits the held order (onQuiescenceObserved()), as a bt_action_end's does. Sent only while such a deny is
 		// unreleased.
 		if (g_coopBusyDenyUnreleased && coopBattleAuthority().hostSim)
-		{
-			g_coopBusyDenyUnreleased = false;
-			const std::uint32_t seqBefore = CoopEmit::lastSeqEmitted();
-			CoopEmit::sendEv(CoopWire::makeEv(0u, 0u, "quiesce"));
-			Log(LOG_INFO) << "[coop-arbiter] context-less chain quiesced with a busy deny unreleased - quiesce ev seq "
-				<< CoopDelta::hostSeqOf("quiesce", seqBefore) << " sent";
-		}
+			releaseHeldOrders("context-less chain quiesced");
 		return; // no coop action in flight - a foreign/AI popState, not ours
 	}
 
@@ -17293,6 +17331,7 @@ void onAck(const Json::Value& ack)
 		return;
 
 	const std::uint32_t iseq = ack.get("iseq", 0u).asUInt();
+	g_coopClientInLine = false; // the host took the order out of the line
 
 	// A late bt_ack for an iseq this client already GAVE
 	// UP ON is PERMANENTLY IGNORED. It must not re-lock the unit, must not
@@ -17360,6 +17399,7 @@ void onDeny(const Json::Value& deny)
 
 	const std::uint32_t iseq = deny.get("iseq", 0u).asUInt();
 	const std::string reason = deny.get("reason", "").asString();
+	g_coopClientInLine = reason == "busy" && orderLineInUse();
 
 	// A late bt_deny for an iseq this client already gave
 	// up on is PERMANENTLY IGNORED - it does not even update lastDeny(), because
@@ -17405,6 +17445,7 @@ void onDeny(const Json::Value& deny)
 		g_coopClientPending.hasCombat = g_coopClientInFlight.hasCombat;
 		g_coopClientPending.combat = g_coopClientInFlight.combat;
 		g_coopClientPending.deniedIseq = iseq;
+		g_coopClientPending.servedSeat = deny.get("served", -1).asInt();
 		g_coopClientInFlight = CoopClientInFlight();
 
 		Log(LOG_INFO) << "[coop-arbiter] deny(busy) on iseq " << iseq << " ("
@@ -17529,19 +17570,49 @@ int visibleHostileCount()
 	return (int)seen.size();
 }
 
+Json::Value orderLine()
+{
+	Json::Value seats(Json::arrayValue);
+	for (int seat : g_coopOrderLine.seats())
+		seats.append(seat);
+	return seats;
+}
+
 Json::Value pendingIntent()
 {
+	Json::Value p(Json::objectValue);
+	if (g_coopHostPress.active)
+	{
+		p["kind"] = g_coopHostPress.kind;
+		p["actorId"] = g_coopHostPress.unitId;
+		p["iseq"] = 0;
+		return p;
+	}
 	if (!g_coopClientPending.active)
 		return Json::Value();
-	Json::Value p(Json::objectValue);
 	p["kind"] = g_coopClientPending.kind;
 	p["actorId"] = g_coopClientPending.actorId;
 	p["iseq"] = g_coopClientPending.deniedIseq;
 	return p;
 }
 
+// HOST: the press that waits is given up, and the next player in the line gets the turn.
+static void dropHostPress(const char* why)
+{
+	Log(LOG_INFO) << "[coop-arbiter] the host's waiting " << g_coopHostPress.kind << " for unit " << g_coopHostPress.unitId
+		<< " is given up (" << why << ")";
+	g_coopHostPress = CoopHostPress();
+	g_coopOrderLine.leave(0);
+}
+
 bool cancelPendingIntent()
 {
+	if (isCoopBattle() && g_coopHostPress.active)
+	{
+		dropHostPress("cancelled by the user");
+		CoopBattleUi::clearPending();
+		return true;
+	}
 	if (!isCoopBattle() || !g_coopClientPending.active)
 		return false;
 
@@ -17610,16 +17681,15 @@ void onQuiescenceObserved()
 	// clears it through onActionEndApplied() below.
 }
 
-void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
-{
-	if (!isCoopBattle() || !g_coopClientPending.active)
-		return;
+static void cancelHeldOrder(const char* cause, const std::string& kind);
 
+// Why this event cancels the order that this machine holds (nullptr = it does not, "" = a cause without a text of its own).
+static const char* heldOrderCancelCause(const Json::Value& ev, int visibleBefore)
+{
 	const std::string kind = ev.get("kind", "").asString();
 
 	// The four toggles are read LIVE here - never
-	// mirrored into a static and never consulted on the host
-	// (this whole function only ever runs on a thin client's apply path).
+	// mirrored into a static and never consulted for another player's order.
 	const char* cause = nullptr;
 
 	// 1. coopCancelOnEnemySpotted (default ON): a `spot` ev applies.
@@ -17637,7 +17707,7 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 		const Json::Value& payload = ev["payload"];
 		if (payload.isMember("unit"))
 		{
-			const BattleUnit* u = CoopIdMaps::unit(payload["unit"].asInt());
+			const BattleUnit* u = findUnitById(connectionTCP::getStaticBattle(), payload["unit"].asInt());
 			if (u && (int)u->getCoopSeat() == coopBattleAuthority().localSeat)
 				cause = (kind == "death") ? "unit_down" : "unit_under_fire";
 		}
@@ -17679,10 +17749,35 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 		if (!safeListed)
 			cause = ""; // no dedicated STR_ - falls through to STR_COOP_CANCEL_EVENT
 	}
+	return cause;
+}
 
+void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
+{
+	if (!isCoopBattle() || !g_coopClientPending.active)
+		return;
+	const char* cause = heldOrderCancelCause(ev, visibleBefore);
 	if (!cause)
 		return;
+	cancelHeldOrder(cause, ev.get("kind", "").asString());
+}
 
+void onEvSentCancelCheck(const Json::Value& ev)
+{
+	if (!g_coopHostPress.active || g_coopHostPressRuns || ev.get("state", "").asString() != "bt_ev")
+		return;
+	const int visibleBefore = g_coopHostPress.visible;
+	g_coopHostPress.visible = visibleHostileCount();
+	const char* cause = heldOrderCancelCause(ev, visibleBefore);
+	if (!cause)
+		return;
+	dropHostPress(cause);
+	CoopBattleUi::showCancel(cause, ev.get("kind", "").asString().c_str());
+}
+
+// CLIENT: the held order is given up, and its player reads why.
+static void cancelHeldOrder(const char* cause, const std::string& kind)
+{
 	Log(LOG_INFO) << "[coop-arbiter] pending " << g_coopClientPending.kind
 		<< " intent for actor " << g_coopClientPending.actorId
 		<< " CANCELLED by policy (cause='" << cause << "', ev kind='" << kind
@@ -17701,7 +17796,12 @@ void onEvAppliedCancelCheck(const Json::Value& ev, int visibleBefore)
 
 bool hasPendingIntent()
 {
-	return g_coopClientPending.active;
+	return g_coopClientPending.active || g_coopHostPress.active;
+}
+
+int nextOrderSeat()
+{
+	return g_coopOrderLine.first();
 }
 
 int busyOwnerSeat()
@@ -17792,6 +17892,9 @@ int busyOwnerSeat()
 		}
 	}
 
+	if (g_coopClientPending.active && g_coopClientPending.servedSeat >= 0 && g_coopClientPending.servedSeat != me)
+		return g_coopClientPending.servedSeat; // the host said whose order goes first
+
 	if (g_coopClientPending.active && coopBattleAuthority().seatCount() == 2)
 	{
 		// 2-seat bridge, exactly as older versions do it: with
@@ -17801,6 +17904,170 @@ int busyOwnerSeat()
 	}
 	return -1;
 }
+
+bool otherOrderRuns()
+{
+	return orderLineInUse() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
+}
+
+bool holdHostPress(const char* kind, const Position& pos, int button)
+{
+	if (g_coopHostPressRuns || !orderLineInUse() || !coopBattleAuthority().hostSim || coopBattleAuthority().peerAbsent.load()
+		|| connectionTCP::localSeat() != 0)
+		return false;
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!connectionTCP::isBattlescapeStateLive(bs) || !bs->getGame() || CoopBattleUi::chatIsOpen(bs->getGame()))
+		return false;
+	BattlescapeGame* bg = save->getBattleGame();
+	const BattleUnit* unit = save->getSelectedUnit();
+	if (!unit || !coopMayCommand(unit, save) || !bg->getPanicHandled())
+		return false; // the press itself says why
+	const bool runs = bg->isBusy() || currentActionId() != 0;
+	if (runs ? busyOwnerSeat() <= 0 : g_coopOrderLine.mayOrder(0))
+		return false; // this player's own order runs, or nobody else is next
+	const BattleAction* action = bg->getCurrentAction();
+	g_coopHostPress.active = true; // a second press takes the place of the first one
+	g_coopHostPress.kind = kind;
+	g_coopHostPress.pos = pos;
+	g_coopHostPress.button = button;
+	g_coopHostPress.mods = SDL_GetModState();
+	g_coopHostPress.unitId = unit->getId();
+	g_coopHostPress.targeting = action->targeting;
+	g_coopHostPress.actionType = (int)action->type;
+	g_coopHostPress.visible = visibleHostileCount();
+	g_coopOrderLine.wait(0);
+	Log(LOG_INFO) << "[coop-arbiter] the host's " << kind << " for unit " << unit->getId() << " waits in the line";
+	CoopBattleUi::showPending("busy");
+	return true;
+}
+
+// HOST: the press that waited, on the battle as it is now.
+static void runHostPress(SavedBattleGame* save)
+{
+	const CoopHostPress press = g_coopHostPress;
+	BattlescapeState* bs = save->getBattleState();
+	BattlescapeGame* bg = save->getBattleGame();
+	BattleUnit* unit = findUnitById(save, press.unitId);
+	const BattleAction* action = bg->getCurrentAction();
+	if (!unit || unit->isOut() || !coopMayCommand(unit, save) || bs->getGame()->getStates().back() != bs
+		|| (press.kind == "click" && (action->targeting != press.targeting || (press.targeting && (int)action->type != press.actionType))))
+	{
+		dropHostPress("the unit, the screen or the action has changed");
+		CoopBattleUi::clearPending();
+		return;
+	}
+	Log(LOG_INFO) << "[coop-arbiter] the host's waiting " << press.kind << " for unit " << press.unitId << " is carried out";
+	g_coopHostPress = CoopHostPress();
+	g_coopOrderLine.leave(0);
+	CoopBattleUi::clearPending();
+	if (save->getSelectedUnit() != unit)
+	{
+		save->setSelectedUnit(unit);
+		bs->updateSoldierInfo();
+	}
+	const SDLMod mods = SDL_GetModState();
+	SDL_SetModState(press.mods);
+	g_coopHostPressRuns = true;
+	if (press.kind == "kneel")
+		bs->btnKneelClick(nullptr);
+	else if (press.button == SDL_BUTTON_RIGHT)
+		bg->secondaryAction(press.pos);
+	else
+		bg->primaryAction(press.pos);
+	g_coopHostPressRuns = false;
+	SDL_SetModState(mods);
+}
+
+void orderLinePass()
+{
+	if (!isCoopBattle())
+		return;
+	if (!coopBattleAuthority().hostSim)
+	{
+		if (g_coopPausedTextDue != 0 && !coopBattleAuthority().peerAbsent.load())
+		{
+			SavedBattleGame* save = connectionTCP::getStaticBattle();
+			BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+			if (g_coopPausedTextDue != coopBattleAuthority().battleId.load())
+				g_coopPausedTextDue = 0;
+			else if (connectionTCP::isBattlescapeStateLive(bs) && bs->getGame()->getStates().back() == bs)
+			{
+				g_coopPausedTextDue = 0;
+				CoopBattleUi::showCancel("paused", "");
+			}
+		}
+		if (g_coopClientInLine && !g_coopClientPending.active && !g_coopClientInFlight.active)
+		{
+			// The order was given up here: the others need not wait for it.
+			g_coopClientInLine = false;
+			Json::Value msg(Json::objectValue);
+			msg["state"] = "bt_order_drop";
+			msg["battleId"] = coopBattleAuthority().battleId.load();
+			msg["seat"] = coopBattleAuthority().localSeat.load();
+			CoopEmit::sendBattle(msg);
+		}
+		return;
+	}
+	if (g_coopOrderLine.empty())
+		return;
+	SavedBattleGame* save = connectionTCP::getStaticBattle();
+	BattlescapeState* bs = save ? save->getBattleState() : nullptr;
+	if (!orderLineInUse() || coopBattleAuthority().peerAbsent.load() || !connectionTCP::isBattlescapeStateLive(bs) || !bs->getGame())
+	{
+		g_coopOrderLine.clear();
+		g_coopHostPress = CoopHostPress();
+		return;
+	}
+	const bool free = !save->getBattleGame()->isBusy() && currentActionId() == 0 && !coopFatalVoteHolds("intent");
+	if (!g_coopOrderLine.pass(free, SDL_GetTicks()))
+		return;
+	const int seat = g_coopOrderLine.first();
+	if (seat == 0 && g_coopHostPress.active)
+		runHostPress(save);
+	else if (seat == 0)
+		g_coopOrderLine.leave(0);
+	else if (g_coopBusyDenyUnreleased)
+		releaseHeldOrders("the next player's turn to order");
+}
+
+void onOrderDrop(const Json::Value& msg)
+{
+	if (!isCoopBattle() || !coopBattleAuthority().hostSim || msg.get("battleId", 0u).asUInt() != coopBattleAuthority().battleId.load())
+		return;
+	g_coopOrderLine.leave(msg.get("seat", -1).asInt());
+}
+
+void onSideChanged()
+{
+	if (g_coopHostPress.active)
+	{
+		dropHostPress("the side has changed");
+		CoopBattleUi::showCancel("turn_over", "");
+	}
+	g_coopOrderLine.clear();
+}
+
+// A pause takes the orders that wait with it: a player left, or a copy of the battle is repaired.
+static const bool g_pauseHeard = (CoopPlayers::listen([](const CoopPlayerEvent& event)
+{
+	if (event.kind != CoopPlayerEvent::Left && event.kind != CoopPlayerEvent::RepairStarted)
+		return;
+	g_coopOrderLine.leave(event.seat);
+	if (!isCoopBattle())
+		return;
+	if (g_coopHostPress.active)
+	{
+		dropHostPress("paused");
+		CoopBattleUi::showCancel("paused", "");
+	}
+	if (g_coopClientPending.active)
+	{
+		if (event.seat == coopBattleAuthority().localSeat.load())
+			g_coopPausedTextDue = coopBattleAuthority().battleId.load(); // the battle on the screen is replaced
+		cancelHeldOrder("paused", std::string());
+	}
+}), true);
 
 void tickIntentTimeout()
 {
@@ -22319,6 +22586,7 @@ void onSideTransition(SavedBattleGame* save)
 	for (int i = 0; i < kMaxSeats; ++i)
 		g_hostReady[i] = false;
 	g_coopSkillGrant = CoopSkillGrant(); // a side change clears the skill grant
+	CoopArbiter::onSideChanged();
 	g_pve2Opening = 0; // a side change (the opening's own, or any later one) lifts the order gate
 	// every new side starts the baton search at seat 0 again;
 	// emitTally()'s own coopBatonResolve() call resolves the actual first LIVE
@@ -30219,6 +30487,7 @@ const ReasonStrEntry kReasonStrTable[] =
 	{ "one_hand_empty",       "STR_ONE_HAND_MUST_BE_EMPTY" },
 	// auto-cancel causes
 	{ "enemy_spotted",     "STR_COOP_CANCEL_ENEMY_SPOTTED" },
+	{ "paused",            "STR_COOP_CANCEL_PAUSED" },
 	{ "unit_under_fire",   "STR_COOP_CANCEL_UNIT_UNDER_FIRE" },
 	{ "unit_down",         "STR_COOP_CANCEL_UNIT_DOWN" },
 	{ "new_contact",       "STR_COOP_CANCEL_NEW_CONTACT" },
@@ -30329,7 +30598,15 @@ std::string waitBannerText(BattlescapeState* bs)
 	if (host)
 	{
 		// The host is only ever "waiting" on a chain it does not own - i.e. on a
-		// client intent it admitted and is now executing on the client's behalf.
+		// client intent it admitted and is now executing on the client's behalf -
+		// or, with a press of its own in the line, on the player whose order goes first.
+		if ((owner < 0 || owner == me) && CoopArbiter::hasPendingIntent())
+		{
+			const int next = CoopArbiter::nextOrderSeat();
+			const std::string name = next > 0 ? seatDisplayName(bs, next) : std::string();
+			return name.empty() ? std::string(bs->getGame()->getLanguage()->getString("STR_COOP_DENY_BUSY"))
+				: std::string(bs->getGame()->getLanguage()->getString("STR_COOP_WAIT_FOR_PLAYER_ACTION").arg(name));
+		}
 		if (owner < 0 || owner == me)
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
@@ -30896,6 +31173,7 @@ void tick()
 	// 1. The intent timeout. Self-guarded; runs even with no live
 	//    BattlescapeState so a timeout can never be missed by a UI accident.
 	CoopArbiter::tickIntentTimeout();
+	CoopArbiter::orderLinePass();
 
 	BattlescapeState* bs = activeBattlescapeState();
 	if (!bs)
@@ -41336,6 +41614,11 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			// Host-side admission. bt_ack/bt_deny are client-inbound
 			// (handled further below, not here).
 			CoopArbiter::onIntent(obj);
+		}
+		else if (stateString == "bt_order_drop")
+		{
+			// Host-inbound - a client gave up the order that the host refused as busy.
+			CoopArbiter::onOrderDrop(obj);
 		}
 		else if (stateString == "bt_end_turn_ready")
 		{

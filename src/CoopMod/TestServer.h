@@ -109,6 +109,7 @@ private:
 	bool executePeerMarks(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	bool executeClockRule(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	bool executeVoteRule(const std::string& cmd, const Json::Value& req, Json::Value& resp);
+	bool executeOrderLine(const std::string& cmd, const Json::Value& req, Json::Value& resp);
 	/// Commands about the players of a session (clock_rule), in TestServerSeats.cpp. executeIntrospect13 tries it after
 	/// the ally-marker hook.
 	bool executeSeats(const std::string& cmd, const Json::Value& req, Json::Value& resp);
