@@ -51,6 +51,8 @@ class ChatMenu
 	void update();
 	// coop: read-only view of the chat lines (the synced_options_state probe)
 	const std::vector<ChatMessage>& getMessages() const;
+	// coop: this player says it: a line here and a message to the other players
+	void say(const std::string& text);
 	// coop: a local system line (the synced-option change), stamped with this machine's time
 	void addSystemMessage(const std::string& player, const std::string& text);
 

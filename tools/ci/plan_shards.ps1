@@ -16,9 +16,9 @@
 # the caller starts when the others have ended. The plan's `games` names every test with more
 # than two games.
 #
-# Usage: ./tools/ci/plan_shards.ps1 [-Of 5] [-ManyOf 0] [-Timings <json>] [-Out shard-plan.json]
+# Usage: ./tools/ci/plan_shards.ps1 [-Of 7] [-ManyOf 0] [-Timings <json>] [-Out shard-plan.json]
 param(
-  [int]$Of = 5,
+  [int]$Of = 7,
   [int]$ManyOf = 0,
   [string]$Timings,
   [string]$Out = "shard-plan.json"

@@ -167,12 +167,17 @@ HARNESS_SLOT = int(os.environ.get("OXC_HARNESS_SLOT", "0"))
 # one lane is never counted by another lane's test. The game reads OXC_CRASHLOG_DIR; a game started any other way
 # (a player, manual_session.py) keeps <exe dir>/crashlogs. One test runs per slot at a time (the slot lock below).
 CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(EXE)), "crashlogs", "s%d" % HARNESS_SLOT)
+# this lane's own port for finding rooms on the local network. Only one game on a computer can hold it, and it answers for
+# every game that asks 127.0.0.1, so a room test in one lane would find the room of another lane. A player's game uses 39002.
+LAN_PORT = 39002 + 2 * HARNESS_SLOT
 
 # Coop bring-up commands whose response carries the host's actual (ephemeral)
 # bound port, and the join commands that must reuse it. cmd() bridges the two,
 # keyed on the (now inert) port literal the test passes to both sides.
 _COOP_HOST_CMDS = frozenset(("host_tcp", "host_udp", "host_menu_host"))
 _COOP_JOIN_CMDS = frozenset(("join_tcp", "join_udp", "direct_connect_join"))
+# commands that press a start: before them every player in the lobby has to be READY (auto_ready)
+_START_CMDS = frozenset(("lobby_action", "lobby_start_campaign", "lobby_resume_campaign", "newbattle_ok"))
 # {rendezvous_key -> actual ephemeral coop port}. Process-global: a test's host
 # and client GameClients share it; run_parallel gives each test its own process,
 # so keys never cross runs. Distinct live pairs must use distinct keys (the same
@@ -480,12 +485,12 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
-# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs
-# and reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
+# The silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs and
+# reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
 SILENT, CLIENT_SEAT = None, 1
 if os.environ.get("OXC_SILENT_PLAYERS"):
     import silent
-    SILENT, CLIENT_SEAT = silent.SilentPlayers(), 3 if silent.WAY == 2 else 1
+    SILENT, CLIENT_SEAT = silent.SilentPlayers(), silent.CLIENT_SEAT
 
 
 def machines(host, client):
@@ -582,6 +587,7 @@ class GameClient:
         os.makedirs(CRASH_DIR, exist_ok=True)
         self._spawned_at = time.time()
         env["OXC_CRASHLOG_DIR"] = CRASH_DIR
+        env["OXC_LAN_PORT"] = str(LAN_PORT)
         exe_dir = os.path.dirname(EXE) or "."
         if os.name == "nt":
             # Preserve the existing Windows launch path.
@@ -668,6 +674,10 @@ class GameClient:
                 self.sock.settimeout(30)
                 if self.cmd({"cmd": "ping"}).get("pong"):
                     print(f"[{self.name}] connected on :{self.port}")
+                    # A co-op game starts only after every player in the lobby has pressed READY. Every game presses it
+                    # by itself in a test. A test about READY switches that off after connect(). A build without the
+                    # command answers with an error, which nobody reads.
+                    self.cmd({"cmd": "auto_ready", "on": True})
                     # OXC_WIRE_ORDER=1 turns the wire_order_state setting on for
                     # EVERY instance the harness boots, so the whole suite runs with
                     # it on, unmodified. Unset or 0 leaves the default (off) untouched.
@@ -765,7 +775,17 @@ class GameClient:
             if SILENT is not None:
                 SILENT.before_join(self, obj)
             return self._send(obj)
+        if name in _START_CMDS:
+            self._wait_everybody_ready()
         return self._send(obj)
+
+    def _wait_everybody_ready(self, timeout=10):
+        """Before a command that starts a campaign or a battle: the READY that the other game presses by itself
+        (auto_ready) may still be on its way, right after a join or a changed setting. Waits for nothing where READY is
+        pressed by the test, outside a lobby and in a build without READY."""
+        deadline = time.time() + timeout
+        while self._send({"cmd": "lobby_state"}).get("readyPending") and time.time() < deadline:
+            time.sleep(0.005)
 
     def _wait_menu_init(self, timeout=10):
         """The game pumps test commands BEFORE it inits a newly pushed state, so a join that lands before
