@@ -41,6 +41,8 @@
 #include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
+#include "CoopNames.h"
+#include "CoopPlayers.h"
 #include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
@@ -65,6 +67,7 @@
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
+#include "CoopSide.h"
 #include <algorithm>
 #include <map>
 #include <cstdint>
@@ -847,18 +850,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	// SERVER FULL
-	if (state == 444)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("The game is full.");
-		_btnBack->setVisible(true);
-		_game->getCoopMod()->disconnectTCP();
-		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
-
-	}
-
 	if (state == 16)
 	{
 		const std::string reason = coopTakeConnectFailure();
@@ -1178,7 +1169,8 @@ std::string CoopState::waitingTitle() const
 	{
 		return coopWaitsForMapFile();
 	}
-	if (connectionTCP::session.clientInLobby)
+	const std::vector<int> missing = CoopPlayers::missing();
+	if (connectionTCP::session.clientInLobby && missing.empty())
 	{
 		return CoopNames::sentence(lang, "STR_COOP_WAITING_FOR_LOAD", "STR_COOP_WAITING_FOR_LOAD_ANY", names);
 	}
@@ -1194,7 +1186,7 @@ std::string CoopState::waitingTitle() const
 	// "to reconnect" in BOTH branches - existing dialog-wording assertions
 	// (test_lobby_dialogs.py, test_resume_game_in_battle.py) only check for
 	// that substring, never an exact match.
-	if (coopBattleAuthority().peerLeftByChoice)
+	if (coopBattleAuthority().peerLeftByChoice && missing.size() < 2)
 	{
 		if (names.empty())
 			return tr("STR_COOP_WAITING_FOR_LEFT_ANY");
@@ -1510,7 +1502,17 @@ void CoopState::think()
 			// drops after having been ready must get the escape hatch back, not
 			// a RESUME that would resume nobody.
 			const bool ready = waitSatisfied();
-			if (ready != _btnBack->getVisible())
+			const std::vector<int> loading = CoopPlayers::loading();
+			if (global_state == COOP_DLG_WAIT_PLAYERS && !loading.empty() && CoopPlayers::missing().empty()
+				&& std::all_of(loading.begin(), loading.end(), [this](int seat) {
+					return CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(seat)); }))
+			{
+				// everybody is back, and who has no first base yet places it: only the wait for that base goes on
+				CoopPlayersKeeper::setState(loading, CoopPlayerState::Playing);
+				connectionTCP::session.sessionLive();
+				_game->popState();
+			}
+			else if (ready != _btnBack->getVisible())
 			{
 				setWaitAction(ready);
 			}
@@ -1690,7 +1692,7 @@ void CoopState::previous(Action *)
 		_game->setState(new GoToMainMenuState(false));
 	}
 	// coop: the constructors of
-	// 440 / 444 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
+	// 440 / 16 / 1000 / 3000 run disconnectTCP() and then pop the state under them. On a client that holds a campaign world,
 	// disconnectTCP() has already replaced the whole stack with GoToMainMenuState (issue #82), so that pop removed it and the dialog
 	// became the only state. Popping it here emptied the stack and Game::run crashed reading it. The only state leaves through
 	// GoToMainMenuState instead, as 21 does; every other dialog pops exactly as before.

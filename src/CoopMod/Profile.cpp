@@ -39,7 +39,7 @@
 namespace OpenXcom
 {
 
-Profile::Profile()
+Profile::Profile(const std::string& joined)
 {
 
 	int x = 50;
@@ -51,7 +51,7 @@ Profile::Profile()
 	_btnOk = new TextButton(180, 18, x + 18, 152);
 
 	_btnOk->setText("OK");
-	std::string playerName = _game->getCoopMod()->getCurrentClientName();
+	const std::string playerName = joined.empty() ? _game->getCoopMod()->getCurrentClientName() : joined;
 
 	std::string result = "ERROR";
 
