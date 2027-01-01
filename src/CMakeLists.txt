@@ -157,6 +157,7 @@ set(coopmod_src
   CoopMod/CoopSide.cpp
   CoopMod/CraftSeats.cpp
   CoopMod/CrewControls.cpp
+  CoopMod/CrewLock.cpp
   CoopMod/CrewOrder.cpp
   CoopMod/CoopClockRule.cpp
   CoopMod/CoopPlayers.cpp

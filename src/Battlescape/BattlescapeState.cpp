@@ -1143,10 +1143,17 @@ void BattlescapeState::mapClick(Action *action)
 		if (_isMouseScrolled) return;
 	}
 
+	// coop: the host's right click gives up its order that waits, as a client's does
+	if (isCoopBattle() && coopBattleAuthority().hostSim && _game->isRightClick(action) && CoopArbiter::cancelPendingIntent())
+	{
+		return;
+	}
+
 	// right-click aborts walking state
 	if (_game->isRightClick(action))
 	{
-		if (_battleGame->cancelCurrentAction())
+		// coop: with three or more players it ends the host's own aiming, not the walk of another player
+		if (_battleGame->cancelCurrentAction(CoopArbiter::otherOrderRuns()))
 		{
 			return;
 		}
@@ -1168,6 +1175,14 @@ void BattlescapeState::mapClick(Action *action)
 
 	// coop: a PvP player looks at the map while the other side plays, and orders nothing
 	if (coopPvpOffTurn()) return;
+
+	// coop: the host's order waits for its turn while another player's order runs
+	if (isCoopBattle() && (_game->isLeftClick(action, true) || _game->isRightClick(action, true)))
+	{
+		Position orderPos;
+		_map->getSelectorPosition(&orderPos);
+		if (_save->getTile(orderPos) && CoopArbiter::holdHostPress("click", orderPos, _game->isLeftClick(action, true) ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT)) return;
+	}
 
 	// don't accept leftclicks if there is no cursor or there is an action busy
 	if (_map->getCursorType() == CT_NONE || _battleGame->isBusy()) return;
@@ -1313,6 +1328,7 @@ void BattlescapeState::toggleKneelButton(BattleUnit* unit)
  */
 void BattlescapeState::btnKneelClick(Action *)
 {
+	if (CoopArbiter::holdHostPress("kneel", Position(), 0)) return; // coop: waits for its turn
 	if (allowButtons())
 	{
 		BattleUnit *bu = _save->getSelectedUnit();

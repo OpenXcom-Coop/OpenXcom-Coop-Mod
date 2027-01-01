@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "CoopSide.h"
 #include "connectionTCP.h"
 #include "CoopPlayerText.h"
 #include "../fmath.h"
@@ -50,12 +51,6 @@ double circleRadius(const Mod *mod)
 			smallest = range;
 	}
 	return smallest > 0 ? smallest / 3.0 : DEFAULT_CIRCLE_NM;
-}
-
-/// True in a session whose partners see the cursor: Shared and Separate, never PvP.
-bool sharedSession()
-{
-	return connectionTCP::_coopGamemode != 2 && connectionTCP::_coopGamemode != 3;
 }
 
 int roundToPixel(double v)
@@ -516,7 +511,7 @@ void CoopGeoCursorLayer::draw()
 {
 	_redraw = false;
 	const int local = connectionTCP::localSeat();
-	const bool show = CoopPlayerColours::sessionLive() && sharedSession() && Options::coopShowPartnerCursors;
+	const bool show = CoopPlayerColours::sessionLive() && CoopSide::mySideHasOthers() && Options::coopShowPartnerCursors;
 	CoopGeoCursor::Snapshot cursors[CoopPlayerColours::SEATS];
 	bool on[CoopPlayerColours::SEATS] = {};
 	bool any = false;

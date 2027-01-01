@@ -50,6 +50,7 @@
 #include "SavedGame.h"
 #include "SavedBattleGame.h"
 #include "../CoopMod/BattleAuthority.h" // coop: coopSaveSpawnUnitFaction / coopLoadSpawnUnitFaction
+#include "../CoopMod/CoopBattleSetup.h" // coop: coopSpawnFaction
 #include "../Engine/ShaderDraw.h"
 #include "BattleUnitStatistics.h"
 #include "../fmath.h"
@@ -2017,7 +2018,7 @@ int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type
 			auto* spawnType = save->getMod()->getUnit(spawnName);
 			if (spawnType->getArmor()->getSize() <= getArmor()->getSize())
 			{
-				UnitFaction faction = specialDamageTransform->getZombieUnitFaction();
+				UnitFaction faction = coopSpawnFaction(specialDamageTransform->getZombieUnitFaction()); // coop: the factions change places when every player plays the aliens
 				if (faction == FACTION_NONE)
 				{
 					if (attack.attacker)
