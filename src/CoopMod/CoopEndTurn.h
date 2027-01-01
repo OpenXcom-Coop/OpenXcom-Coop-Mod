@@ -143,11 +143,12 @@ void seedRejoinPhase(int phase);
 /// isCoopBattle() && hostSim). Called ONCE per in-memory rejoin, from
 /// onReady()'s in-memory branch (connectionTCP.cpp), after phase Active, while
 /// the rejoiner's BattlescapeState is live. The pause kept every stored press;
-/// this drops the returning seat's own (it must press again: a
+/// this drops the one of the player at @a seat (it must press again: a
 /// press made before the leave never ends a turn after the rejoin), then
-/// re-emits the tally so both machines show the true count. Never commits:
-/// clearing a press cannot complete a side.
-void onSeatRejoined(SavedBattleGame* save);
+/// re-emits the tally so every machine shows the true count. Never commits:
+/// clearing a press cannot complete a side. @a seat -1: nobody returned, a player has
+/// loaded a battle that runs already and needs the count.
+void onSeatRejoined(SavedBattleGame* save, int seat);
 
 /// A seat departing mid-side changes the live-seat set: recomputes
 /// `needed`, discards the departed seat's own stored ready, and re-emits the

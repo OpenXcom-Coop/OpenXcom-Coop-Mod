@@ -596,6 +596,7 @@
   "test_teleport_command": 17.6,
   "test_text_fidelity": 41.8,
   "test_thin_client_tripwire": 33.9,
+  "test_three_players_battle": 100,
   "test_three_players_connected": 100.0,
   "test_tile_click": 27.5,
   "test_transfer_arrival_order": 39.4,

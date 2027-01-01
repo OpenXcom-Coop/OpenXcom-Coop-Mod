@@ -126,6 +126,8 @@ void clearNetworkSessionQueues(bool resetAuthority = true);
 // thread reads every frame without a lock, and the main thread's own teardown
 // (disconnectTCP, from the "Server connection lost" dialog) resets it.
 void clearNetworkTransportQueues();
+/// Whether this is the game's own thread, the only one that changes the state of the battle and the world.
+bool coopOnGameThread();
 // The second player's last message before it ends the connection is battle_leave (tellHostOfLeave). What the host has not read by the end can
 // be lost with the connection, so the host's network thread answers it at once, and the player's game waits a moment for that answer.
 // Network thread: a message has arrived. The game thread gets it, unless it is for the network threads themselves. A host answers a leave.
@@ -197,13 +199,8 @@ struct CoopSession
 	bool lobbyClosed = true;
 	// resume handshake: a client reported its world loaded (CoopState 62/64)
 	bool resumeAck = false;
-	// A resume snapshot may carry a live battle. Kept until the client confirms
-	// that it adopted the combined authoritative world; legacy peers may still
-	// use the separate battle-stream fallback.
-	bool resumeBattlePending = false;
 	// Names of clients that were actually SERVED a world with a live battle
 	// this resume cycle. Only an eligible acker gets the battle offer.
-	// Cleared together with resumeBattlePending.
 	std::set<std::string> resumeBattleEligible;
 	// set on clients when the host begins/resumes the campaign; releases the
 	// "waiting for players" hold (CoopState 65)

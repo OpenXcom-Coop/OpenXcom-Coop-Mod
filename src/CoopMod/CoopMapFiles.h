@@ -40,10 +40,12 @@ std::string coopMissingMapFile(const Json::Value& sets);
 // (it runs already, or cannot be called off), so its button leaves the game, and the player can come back with the file.
 void coopShowOwnMapFileMissing(Game* game, const std::string& file, bool leaves);
 
-// The host's side. `player` cannot load the battle that was offered.
+// The host's side, and that of the other players. `player` cannot load the battle that was offered.
 // The start was called off: the window opens once the screen the start fell back to is up (coopMapFileMissingPump).
 void coopNotePartnerMapFileMissing(Game* game, const std::string& player, const std::string& file);
 void coopMapFileMissingPump(Game* game);
+// Its words for another window that opens first, "" when there are none. They are not shown again.
+std::string coopTakeCalledOffText();
 // The battle waits for that player: the words of the waiting window, "" when the last refusal had another reason.
 void coopSetWaitsForMapFile(Game* game, const std::string& player, const std::string& file);
 std::string coopWaitsForMapFile();

@@ -475,7 +475,7 @@ bool coopBattleQuiescent();
 /// automatic repair, cleared when a battle with another id starts. Read by TestServer's desync probes.
 bool coopDesyncSeenLatched();
 /// coop: a partner drop ends every repair state (the peer-leave pause takes over); from CoopSession::onClientDrop().
-void coopResyncOnPeerDrop();
+void coopResyncOnPeerDrop(int seat);
 /// coop: true after the last rejoin or repair offer was refused or its copy did not match,
 /// until a later offer, a drop or a new battle - CoopState::waitSatisfied() then withholds RESUME.
 bool coopResumedOfferFailed();
