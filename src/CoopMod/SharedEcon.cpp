@@ -7721,12 +7721,13 @@ bool sharedCampaignHost(Game* game)
 	return game && game->getCoopMod() && game->getCoopMod()->isSharedCampaign() && game->getCoopMod()->getServerOwner();
 }
 
-// The host of a campaign with one research list: SHARED, or PvP on one world. It sends research_grant.
+// The host of a campaign with one research list: SHARED, or PvP on one world with one X-COM player. It sends research_grant.
+// Several X-COM players play by the Separate rules: their topics and events go out as in a Separate campaign.
 bool oneResearchListHost(Game* game)
 {
 	return sharedCampaignHost(game)
 		|| (game && game->getCoopMod() && game->getCoopMod()->isSeparateCampaign() && game->getCoopMod()->getServerOwner()
-			&& CoopSide::pvpOneWorld(game->getSavedGame()));
+			&& game->getSavedGame() && CoopSide::pvpOneWorld(game->getSavedGame()) && !game->getSavedGame()->isSeparateCoopCampaign());
 }
 
 }
@@ -9287,6 +9288,8 @@ Json::Value takeXcomArticles()
 void noteGrantArticle(Game* game, const RuleResearch* research)
 {
 	if (!research || !(sharedCampaignHost(game) || alienHostRelaysArticles(game))) return;
+	if (!sharedCampaignHost(game) && game->getSavedGame()->isSeparateCoopCampaign() && game->getSavedGame()->getMonthsPassed() > 0)
+		return; // several X-COM players: arc_research opens the article for the topic's player. Month zero goes with the first world
 	g_grantArticles.push_back(!research->getLookup() ? research->getName() : research->getLookup()->getName());
 }
 void hostResearchGrant(Game* game, const Json::Value& mark, const char* source, bool withScore)

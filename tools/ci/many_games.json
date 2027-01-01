@@ -38,6 +38,7 @@
     "test_party_votes",
     "test_party_votes_four",
     "test_party_wounded_vote",
+    "test_pvp_party_allies",
     "test_pvp_party_base_defense",
     "test_pvp_party_base_limit",
     "test_pvp_party_battle",
