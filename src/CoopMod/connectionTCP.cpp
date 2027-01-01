@@ -41364,7 +41364,6 @@ void connectionTCP::abortVotePump(bool quiescent)
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
 		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
-		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
 		const std::vector<int> voters = coopAbortVoters(save);
 		const bool nobodyElse = voters.empty() || (voters.size() == 1 && voters[0] == g_abortVoteStarter);
 		if (!alone && !nobodyElse)
