@@ -820,9 +820,6 @@ class connectionTCP
 	std::vector<Soldier*> coopSoldiers;
 	std::string current_base_name = "";
 	int64_t coopFunds = 0; // Stores the current player’s funds
-	int64_t playersFunds = 0; // Stores the funds of all players
-	int64_t playersCrafts = 0;  // Stores the crafts of all players
-	int64_t playersBases = 0; // Stores the bases of all players
 	void setHost(bool host);
 	static bool playerInsideCoopBase; // is the player really in another player's base?
 	// coop: the display-only copies the
@@ -1218,8 +1215,6 @@ class connectionTCP
 	static std::string password;
 
 	// lobby menu (legacy ready-dance fields; campaign lobbies don't use them)
-	static bool isPlayerReady;
-	static bool isPlayersReady;
 	static int LobbyFileStatus;
 	static int lobby_timer;
 	// One-shot signal from the network thread that the host replied

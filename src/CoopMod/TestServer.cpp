@@ -19742,8 +19742,6 @@ std::string TestServer::execute(const std::string& line)
 			resp["udpActive"] = isConnectionUDPActive();
 			resp["rendezvousActive"] = isRendezvousConnectionActive();
 			resp["sessionLocked"] = connectionTCP::session.sessionLocked;
-			resp["playerReady"] = connectionTCP::isPlayerReady;
-			resp["playersReady"] = connectionTCP::isPlayersReady;
 			resp["lobbyClosed"] = connectionTCP::session.lobbyClosed;
 			resp["lobbyFileStatus"] = connectionTCP::LobbyFileStatus;
 			resp["lobbyMode"] = connectionTCP::session.lobbyMode;
