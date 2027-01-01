@@ -153,6 +153,7 @@ def start_campaign_via_button(host):
     LobbyMenu::startCampaign() directly and skips btnCancelClick's gating + the
     confirm dialog (the same class of bypass that hid the mid-battle-resume bug).
     Host must be an eligible mode-1 lobby (client joined, startEligible)."""
+    went_on_by_itself(host)     # an earlier game in this process can have left its report
     host.ok({"cmd": "lobby_action"})
     host.wait_for("start confirm dialog",
                   lambda: _has_state(host, "ConfirmStartCampaignState"))
