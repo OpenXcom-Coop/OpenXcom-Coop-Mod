@@ -23,6 +23,8 @@ from test_death_side import FACTION_PLAYER, CYCLE_SIDE_TRANSITIONS
 from test_delta_core import end_turn_cycle, settle_on_battlescape, short, desync_record
 from test_turn_baton import drive_full_cycle
 
+SILENT_SKIP = "counts players, votes or messages and expects the numbers of two players"
+
 PORT_CLIENT_PRESS, PORT_HOST_PRESS = "48518", "48519"   # this file's lobby ports (unused by every other test file)
 # measured on two boots each, identical (host_press: no cycle, both counters 0, client2 seeded 0)
 K_HOST_PRESS = 0                    # host_press: both counters at the host's press (no pre-leave cycle);

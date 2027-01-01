@@ -46,6 +46,8 @@ from test_battle_end_rules import wait_until  # noqa: E402
 from test_pvp_gm3 import (Miss, stack, top, log_count, capture, guarded, reactions_zero, common, run_row,  # noqa: E402
                              fail_all, shut)
 
+SILENT_SKIP = "sets up the sides of two players"
+
 KEY = "48865"                     # this file's lobby key
 DARKNESS = 15                     # battle.cfg darkness; test_light_scope writes it
 SEED_ROSTER, SEED_MAP = 1, 1

@@ -462,7 +462,7 @@ void adoptClocks(const Json::Value& message)
 	}
 }
 
-void startHost(const std::string& hostName, const std::vector<std::string>& savedNames)
+void startHost(const std::string& hostName, const std::vector<std::string>& savedNames, bool campaign)
 {
 	Table next;
 	next.host = true;
@@ -475,7 +475,8 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 		next.rows[i].name = savedNames[i];
 		next.rows[i].state = CoopPlayerState::Gone;
 	}
-	next.started = next.campaign = !savedNames.empty();
+	next.started = !savedNames.empty();
+	next.campaign = next.started && campaign;
 	{
 		// a new table, not a change of the old one: nobody joined and nobody left
 		std::lock_guard<std::mutex> lock(g_tableMutex);

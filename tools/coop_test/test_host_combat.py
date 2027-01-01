@@ -271,6 +271,8 @@ from test_delta_core import (probes, diff_buckets, desync_record, short, common_
 from test_delta_core import both, tele_both, tu_both, staging_settled
 from test_delta_items import items_by_id, item_diff, tile_of, unit_view
 
+SILENT_SKIP = "has more in the craft than it holds when a third player's soldier is aboard"
+
 # ----- common (test_host_combat.py and test_host_combat_terrain.py) -----
 MISSION = "STR_TERROR_MISSION"
 SEED_ROSTER = 1                  # set_seed on the HOST right before its open_new_battle

@@ -467,7 +467,7 @@ def main():
         import silent
         for t in list(tests):
             reason = ("starts more than two games itself" if games_of(t) > 2 else None if args.silent_players == 0
-                      else silent.skip_reason(os.path.join(TESTDIR, t + ".py"), args.silent))
+                      else silent.skip_reason(os.path.join(TESTDIR, t + ".py"), args.silent, count=args.silent_players))
             if reason:
                 print("left out in silent way %d: %s (%s)" % (args.silent, t, reason))
                 tests.remove(t)

@@ -177,8 +177,9 @@ namespace CoopPlayersKeeper
 {
 
 /// The host opens a game: seat 0 is @a hostName. The names of a saved game after the first one are players who are not
-/// here yet, and nobody else can take their places. An empty list leaves all places free.
-void startHost(const std::string& hostName, const std::vector<std::string>& savedNames);
+/// here yet, and nobody else can take their places. An empty list leaves all places free. @a campaign: is that game a
+/// campaign, or a custom battle? It makes the text for somebody else who tries.
+void startHost(const std::string& hostName, const std::vector<std::string>& savedNames, bool campaign);
 /// The host lets @a name in: its own place in the game, else the lowest free one. -1 = there is none.
 int admit(const std::string& name);
 /// The seat that admit() would give to @a name, -1 = there is none.
