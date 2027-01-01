@@ -220,8 +220,9 @@ def row_hostile_set_rearmed(host, c2, ctx):
     f += hash_fails(host, c2, "after RESUME")
     if l0n != ctx["L0"] + 2:
         f.append(f"host BASELINE hostile restate count {l0n} (want L0+2 = {ctx['L0'] + 2})")
-    if base != 2:
-        f.append(f"client2 applied hostile base restates {base} (want exactly 2)")
+    # the one from the pause is in front of client2's copy of the battle and is skipped, the one after the rejoin counts
+    if base != 1:
+        f.append(f"client2 applied hostile base restates {base} (want exactly 1)")
     return f + desync_fails(host, c2)
 
 def row_pre_leave_map_kept(host, c2, ctx):

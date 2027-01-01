@@ -8,6 +8,7 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_chat_many_players",
     "test_crew_many_players",
     "test_custom_battle_many_squads",
     "test_join_many_players",
@@ -31,11 +32,11 @@
     "test_shared_players_month",
     "test_shared_players_orders",
     "test_shared_players_owners",
+    "test_solo_battle_many_players",
     "test_teams_lobby",
     "test_three_players_connected"
   ],
   "waiting": {
-    "test_chat_many_players": "not green yet",
     "test_list_of_all_players": "not green yet",
     "test_party_abort_vote": "not green yet",
     "test_party_battle_four": "not green yet",
@@ -62,6 +63,12 @@
     "test_shared_players_drop": "not green yet",
     "test_shared_players_gear": "not green yet",
     "test_shared_players_repair": "not green yet",
-    "test_shared_players_start": "not green yet"
+    "test_shared_players_start": "not green yet",
+    "test_teams_campaign_four": "not green yet",
+    "test_teams_campaign_three": "not green yet",
+    "test_teams_four": "not green yet",
+    "test_teams_saved_battle": "not green yet",
+    "test_teams_three": "not green yet",
+    "test_three_players_battle": "not green yet"
   }
 }

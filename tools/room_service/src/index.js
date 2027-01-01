@@ -518,7 +518,9 @@ export class Rooms extends DurableObject {
 		const rooms = [];
 		for (const room of this.rooms.values()) {
 			const { data } = room;
-			if (!data.listed || this.places(room) < 1) continue;
+			// A full game stays in the list, and who wants to join it reads that it is full. A host that does not count its
+			// players has no game any more when its room is full.
+			if (!data.listed || (data.players === undefined && this.places(room) < 1)) continue;
 			if ((version && data.version !== version) || (modHash && data.modHash !== modHash)) continue;
 			rooms.push({
 				roomId: room.id,

@@ -72,6 +72,7 @@ with a JSON body and a JSON answer. Status 200 means it worked.
   room's free places are `maxPlayers` minus these and minus the joins that are
   on their way. The service keeps the last number it got. A host sends it when
   it opens the room, with `rooms/arrived`, and with a poll after a player left.
+  Such a room stays in the list when it is full, and a joiner gets `room_full`.
 - A host that never sends `players` is one that closes its room when a player
   arrives. For it only the joins count, and it says `rooms/connected` for a
   direct connection. Older games do that, and nothing changes for them.

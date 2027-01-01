@@ -13,7 +13,7 @@ Rows and cells (pvp_party.Rows). n is the number of X-COM players:
             wallets        every machine: (country funding - (own base's upkeep - pay of its staff)) / n for each X-COM
                            player, no wallet for an alien player
             shown          each X-COM player sees its own wallet, an alien player $1,000
-            crews          each first Skyranger carries at most its owner's share of the 14 places, dealt out in turn
+            crews          each first Skyranger carries at most its owner's share of the 14 places
   orders    own_wallet     every X-COM player buys 3 rifles, the last one first: each order costs only its own wallet
             alien_refused  a purchase of an alien player for every base is refused and costs nobody anything
   research  own_list       the last X-COM player's project ends: only that player's list has the topic, on every machine
