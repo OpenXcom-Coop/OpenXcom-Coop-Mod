@@ -56,7 +56,7 @@ NOT_MIRRORED = re.compile(
     r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
     r"display_rules|equip_layouts|geo_clock|geo_run|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
     r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
-    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|buy$)"
+    r"craft_error_messages|craft_assign|craft_equip|shared_cmd|pvp_funds_shown|dogfight_action|buy$)"
     r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 # These change one machine only, so a test gives the client its own version of the host's command: that one goes to the
@@ -65,12 +65,12 @@ AS_THE_CLIENT = ("spawn_craft",)
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
 SEAT_FIELDS = frozenset((
-    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
+    "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
 SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
-LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
+LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "table", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
@@ -98,7 +98,8 @@ def renamed(value, field=None):
                     for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
-        if field in LISTS_BY_SEAT and len(value) == 4:
+        # "ready" is a list of seats in some answers and has one truth value for each seat in others, as "counted" has
+        if len(value) == 4 and (field in LISTS_BY_SEAT or field in ("counted", "ready") and all(isinstance(v, bool) for v in value)):
             return [value[SWAP.get(seat, seat)] for seat in range(4)]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -351,11 +352,23 @@ class SilentPlayers:
         name = obj.get("cmd")
         if self.waiting and name in START_COMMANDS and gc is self._host_of(self.waiting[1]):
             self._come_in()
+        if name == "newbattle_ok" and WAY == 2 and self.joined and gc is self.host:
+            self._crew_for_the_client()
+
+    def _crew_for_the_client(self):
+        """The host plays the aliens: the soldiers that nobody has chosen go to the first X-COM player. That is the client
+        of a test for two players, and here it would be a silent one."""
+        if self.host._cmd({"cmd": "battle_state"}).get("coopGamemode") == 3:
+            for index in range(26):
+                if not self.host._cmd({"cmd": "newbattle_seat_soldier", "seat": CLIENT_SEAT, "index": index}).get("ok"):
+                    break
 
     def before_join(self, gc, obj):
         """The test's client is about to join. obj is its command with the real port."""
         if self.busy or gc in self.pilot.games:
             return
+        if self._host_of(obj) is None:
+            return          # nobody hosts there, the test wants the join to fail
         if self._comes_back(obj):
             self.client = gc
             return
