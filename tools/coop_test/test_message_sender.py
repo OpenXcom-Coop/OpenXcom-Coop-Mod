@@ -19,6 +19,8 @@ from harness import GameClient, make_user_dir  # noqa: E402
 from test_end_turn_tally import bring_up_lobby  # noqa: E402
 from test_order_checks import check, poll, results  # noqa: E402
 
+SILENT_SKIP = {2: "reads the player's number in a message, and the client has another one here"}
+
 
 def log_of(gc):
     with open(os.path.join(gc.user_dir, "openxcom.log"), encoding="utf-8", errors="replace") as f:

@@ -974,6 +974,10 @@ std::string CoopState::waitingTitle() const
 	CoopAbsent absent;
 	if (harnessWaitedPlayers.empty())
 		absent = CoopAbsence::others();
+	// while somebody is missing at the start: who still places a first base loads nothing
+	if (!absent.left.empty() || !absent.gone.empty())
+		absent.loading.erase(std::remove_if(absent.loading.begin(), absent.loading.end(), [this](int seat) {
+			return CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(seat)); }), absent.loading.end());
 	// coop: the repair's titles, above the lobby wording (the second player stays attached)
 	if (const int repair = coopResyncTitleState())
 	{
@@ -1077,11 +1081,28 @@ std::vector<std::string> CoopState::waitedPlayers() const
  */
 std::string CoopState::basesHoldTitle() const
 {
+	const CoopAbsent away = CoopAbsence::waitedFor();
+	if (!away.left.empty() || !away.gone.empty())
+		return CoopAbsence::text(_game->getLanguage(), away);
 	std::vector<std::string> names = harnessWaitedPlayers;
 	const bool known = !names.empty() || SeparateEcon::hostFirstBases(names);
 	if (known && names.empty())
 		return tr("STR_COOP_WAITING_FOR_BEGIN").arg(CoopPlayers::name(0));
 	return CoopNames::sentence(_game->getLanguage(), "STR_COOP_WAITING_FOR_BASES", "STR_COOP_WAITING_FOR_BASES_ANY", names);
+}
+
+/**
+ * Whether the host's wait for the first bases is open under this window.
+ */
+bool CoopState::liesOverBasesWait() const
+{
+	for (State *state : _game->getStates())
+	{
+		const CoopState *dialog = dynamic_cast<CoopState*>(state);
+		if (dialog && dialog != this && dialog->global_state == COOP_DLG_WAIT_BASES)
+			return true;
+	}
+	return false;
 }
 
 /**
@@ -1339,6 +1360,10 @@ void CoopState::think()
 			{
 				connectionTCP::loadProgressBusy = false;
 				_loadWaitTicks = 4; // ~2s at the 500ms gate before retrying
+				std::vector<std::string> noBase;
+				_waitsForBases = SeparateEcon::hostFirstBases(noBase) && !noBase.empty();
+				if (_waitsForBases)
+					_loadRetries = 0; // the world comes when the host has placed its base, however long that takes
 			}
 			if (_loadWaitTicks > 0 && --_loadWaitTicks == 0)
 			{
@@ -1394,8 +1419,11 @@ void CoopState::think()
 			// coop: the share of the world arriving on this machine, while a stream with a known size arrives
 			static const char* const kDots[] = { ".", "..", "..." };
 			const int pct = connectionTCP::coopStreamPercent();
-			_txtTitle->setText(_game->getCoopMod()->load_state + (pct >= 0 ? " " + std::to_string(pct) + "%" : "")
-				+ (pct >= 0 ? loadingDots(kDots[state_counter]) : std::string(kDots[state_counter])));
+			if (_waitsForBases && pct < 0 && isWorldDownloadDialog(global_state))
+				_txtTitle->setText(basesHoldTitle());
+			else
+				_txtTitle->setText(_game->getCoopMod()->load_state + (pct >= 0 ? " " + std::to_string(pct) + "%" : "")
+					+ (pct >= 0 ? loadingDots(kDots[state_counter]) : std::string(kDots[state_counter])));
 			state_counter = (state_counter + 1) % 3;
 
 		}
@@ -1407,19 +1435,29 @@ void CoopState::think()
 			// a BEGIN for somebody who is not there.
 			const bool ready = waitSatisfied();
 			const std::vector<int> loading = CoopPlayers::loading();
+			std::vector<int> placing;
+			for (int seat : loading)
+				if (CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(seat)))
+					placing.push_back(seat);
 			if (global_state == COOP_DLG_WAIT_PLAYERS && !loading.empty() && CoopPlayers::missing().empty()
-				&& std::all_of(loading.begin(), loading.end(), [this](int seat) {
-					return CoopSide::firstBaseMissing(_game->getSavedGame(), CoopPlayers::name(seat)); }))
+				&& (placing.size() == loading.size() || SeparateEcon::hostPlacesFirstBase(_game->getSavedGame())))
 			{
-				// everybody is back, and who has no first base yet places it: only the wait for that base goes on
-				CoopPlayersKeeper::setState(loading, CoopPlayerState::Playing);
+				// everybody is back, and who has no first base yet places it: only the wait for that base goes on. The
+				// world can be sent to the others when this host has placed its own.
+				CoopPlayersKeeper::setState(placing, CoopPlayerState::Playing);
 				connectionTCP::session.sessionLive();
 				_game->popState();
 			}
 			else if (ready && global_state == COOP_DLG_WAIT_PLAYERS)
 			{
 				// everybody is here and has loaded: the game goes on without a click
-				if (!harnessKeepsWaiting)
+				if (liesOverBasesWait())
+				{
+					// the campaign has not begun: the window below waits for the first bases and has the BEGIN
+					connectionTCP::session.sessionLive();
+					_game->popState();
+				}
+				else if (!harnessKeepsWaiting)
 				{
 					wentOnByItself = true;
 					letTheGameGoOn();
@@ -1445,7 +1483,9 @@ void CoopState::think()
 			if (global_state == COOP_DLG_CLIENT_RESUME_HOLD && !_holdGaveUp && !connectionTCP::session.campaignBegun)
 			{
 				const std::string others = CoopAbsence::text(_game->getLanguage(), CoopAbsence::others());
-				setHoldTitle(others.empty() ? "Waiting for host to resume the game." : others);
+				std::vector<std::string> noBase;
+				const bool placing = SeparateEcon::hostFirstBases(noBase) && !noBase.empty(); // the campaign has not begun
+				setHoldTitle(placing ? basesHoldTitle() : others.empty() ? "Waiting for host to resume the game." : others);
 			}
 
 			// released when the host begins/resumes the campaign
@@ -1456,7 +1496,7 @@ void CoopState::think()
 			}
 			else if (global_state == COOP_DLG_CLIENT_HOLD && _txtTitle->getText() != basesHoldTitle())
 			{
-				_txtTitle->setText(basesHoldTitle()); // one more player has a base
+				_txtTitle->setText(basesHoldTitle()); // one more player has a base, or a player has left
 				_txtTitle->setHeight(std::max(_txtTitle->getHeight(), _txtTitle->getTextHeight()));
 			}
 			// issue #91: nothing else can release this dialog - it has no button and

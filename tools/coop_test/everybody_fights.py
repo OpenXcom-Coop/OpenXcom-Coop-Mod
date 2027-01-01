@@ -4,18 +4,21 @@ Not a test of the ordinary run: started by hand, like everybody_plays.py, whose 
 
   battle   the next one of the list below, with a seed of its own: everybody at the same time and one after the other, all
            together against the computer and in teams. Its mission, map, units and presses come from the seed
-  round    everybody presses at random, then all four copies of the battle are equal, the side ends its turn, and they are
-           equal again. Nobody asked for a repair
-  end      after the last round the aliens fall and the battle is over, unless the players ended it themselves. Everybody
+  round    everybody presses at random, then all four copies of the battle are equal, whoever has the turn ends it, and they
+           are equal again. Nobody asked for a repair
+  away     with --away 30 in 30 of 100 rounds a player who is not the host leaves, or its game is killed, and comes back
+  end      after the last round the other side falls and the battle is over, unless the players ended it themselves. Everybody
            gets the page after the battle with the same numbers, closes it and is at the main menu
 
 Run:  python tools/coop_test/everybody_fights.py [--battles 10] [--rounds 6] [--presses 25] [--seed N] [--only SPLIT/TURNS]
+      [--away 30]
       --only "XXAA/traditional" = that kind of battle alone. X plays X-COM, A the aliens, the host is the first one.
 Exit 0 = every battle ended with equal copies, 1 = a difference, a crash or a game that stands still.
 """
 import argparse
 import os
 import random
+import shutil
 import sys
 import time
 
@@ -40,7 +43,62 @@ def at_main_menu(gc):
 
 
 class Player(plays.Player):
-    """Also one who plays the aliens."""
+    """Also one who plays the aliens, and one who attacks: a unit, its weapon, a line of the menu, an enemy, one press each."""
+    plan = ()
+
+    def turn(self):
+        """A press takes effect before the next one: a soldier walks, a menu opens."""
+        super().turn()
+        time.sleep(0.05)
+
+    def press(self, widgets):
+        begins, a, b = (self.rng.random() for _ in range(3))
+        top = session.top_state(self.gc)
+        if self.plan:
+            what, self.plan = self.plan[0], self.plan[1:]
+            if what(top, a):
+                return
+            self.plan = ()
+        elif top == "BattlescapeState" and begins < 0.3 and self.attack(a, b):
+            return
+        super().press(widgets)
+
+    def attack(self, a, b):
+        units = battle_state(self.gc).get("units") or []
+        own = [u for u in units if u.get("coop") == self.seat and not u.get("isOut")]
+        if not own:
+            return False
+        u = own[int(a * len(own))]
+        enemies = sorted((u["x"] - e["x"]) ** 2 + (u["y"] - e["y"]) ** 2 + e["id"] / 1e9 for e in units)
+        enemies = [e for d in enemies[:12] for e in units if (u["x"] - e["x"]) ** 2 + (u["y"] - e["y"]) ** 2 + e["id"] / 1e9 == d
+                   and e.get("faction") not in (u.get("faction"), 2) and not e.get("isOut") and e.get("visibleHere", True)][:3]
+        if not enemies:
+            return False
+        e = enemies[int(b * len(enemies))]
+        self.plan = (self.weapon, self.menu, lambda top, a: self.tile(e, "left"))
+        return self.tile(u, "left")
+
+    def tile(self, u, button):
+        self.gc.cmd({"cmd": "battle_camera_center", "x": u["x"], "y": u["y"], "z": u["z"]})
+        answer = self.gc.cmd({"cmd": "map_tile_click", "x": u["x"], "y": u["y"], "z": u["z"], "button": button})
+        self.note("attack: %s click on unit %d at %d,%d,%d%s" % (button, u["id"], u["x"], u["y"], u["z"],
+                                                                "" if answer.get("clicked") else ", not on the screen"))
+        return True
+
+    def weapon(self, top, a):
+        if top != "BattlescapeState":
+            return False
+        self.click(20 if a < 0.3 else 300, 170, "left", "attack: the %s hand" % ("left" if a < 0.3 else "right"))
+        return True
+
+    def menu(self, top, a):
+        items = [w for w in self.gc.cmd({"cmd": "list_widgets"}).get("widgets") or []
+                 if "ActionMenuItem" in w["type"] and w["visible"]] if top == "ActionMenuState" else []
+        if not items:
+            return False
+        w = items[int(a * len(items))]
+        self.click(w["x"] + w["w"] // 2, w["y"] + w["h"] // 2, "left", "attack: the menu")
+        return True
 
     def battle_tile(self, a, b, c, d):
         state = self.gc.cmd({"cmd": "battle_state"})
@@ -65,7 +123,40 @@ class Battle(plays.Run):
         super().__init__(p, args, write)
         self.players = [Player(p.seat_of(gc), gc, args.seed, write) for gc in p.all]
         self.pilot.stays = True         # on the page after the battle
-        self.sides = {PLAYER: [s for s, c in enumerate(split) if c == "X"], ALIEN: [s for s, c in enumerate(split) if c == "A"]}
+        # the side of the battle that each one plays. With nobody on X-COM all players are the first side
+        aliens = [s for s, c in enumerate(split) if c == "A" and "X" in split]
+        self.away = 0
+        self.sides = {PLAYER: [s for s in range(len(split)) if s not in aliens], ALIEN: aliens}
+
+    def presses(self, number):
+        """With --away: in some rounds one of the others leaves between two presses, or its game is killed, and comes back."""
+        choice = random.Random("%s/%s/away" % (self.args.seed, number))
+        gone, killed = choice.randrange(1, len(self.players)), choice.random() < 0.5
+        if choice.randrange(100) >= self.args.away:
+            return super().presses(number)
+        every = self.args.presses
+        self.args.presses = choice.randrange(1, every)
+        try:
+            super().presses(number)
+            player = next(pl for pl in self.players if pl.seat == gone)
+            if self.over() or session.top_state(player.gc) == "MainMenuState":
+                return
+            player.note("the game is killed" if killed else "leaves")
+            (self.p.drop if killed else self.p.leave)(gone)
+            time.sleep(choice.random() * 20)        # noticed by the others or not yet
+            player.note("comes back")
+            player.gc = self.p.rejoin(gone, wait=False)
+            self.p.wait_all("everybody is back in the battle", self.back, timeout=120)
+            self.away += 1
+            self.args.presses = every - self.args.presses
+            super().presses("%s, the rest" % number)
+        finally:
+            self.args.presses = every
+
+    def back(self, gc):
+        """The battle is there and no window waits for a player. Screens of the game itself may be open."""
+        tops = session.states_stripped(gc)
+        return "BattlescapeState" in tops and not any(t in tops for t in ("CoopState", "Profile"))
 
     def runs(self):
         """The computer moves, or the host still shows something. A shot that answers an order belongs to no player."""
@@ -110,28 +201,37 @@ class Battle(plays.Run):
         if where != PAGE:
             super().compare(where, number)
 
+    def whose(self):
+        """(turn, side, the one player whose turn it is or -1)"""
+        state = battle_state(self.p.host)
+        return state.get("turn"), state.get("side"), event_state(self.p.host).get("coopActiveSeat")
+
     def end_side(self, choice, timeout=240):
-        """The players whose turn it is press END TURN until the next side with players moves or the battle is over."""
-        now = battle_state(self.p.host)
-        before, end = (now.get("turn"), now.get("side")), time.monotonic() + timeout
+        """The players whose turn it is press END TURN until somebody else has the turn or the battle is over."""
+        before, end = self.whose(), time.monotonic() + timeout
         while time.monotonic() < end:
-            state = battle_state(self.p.host)
-            if not state.get("inBattle") or self.over():
+            now = self.whose()
+            if not battle_state(self.p.host).get("inBattle") or self.over():
                 return
-            at_turn = self.sides.get(state.get("side")) or []
-            if at_turn and (state.get("turn"), state.get("side")) != before:
+            at_turn = self.sides.get(now[1]) or []
+            if at_turn and now != before:
                 return
             for n, gc in enumerate(self.p.all):
                 seat, top = self.p.seat_of(gc), session.top_state(gc)
                 if top == "BattlescapeState":
-                    e = event_state(gc)
-                    ready = (e.get("coopEndTurnTally") or {}).get("ready") or []
-                    if seat in at_turn and seat not in ready and e.get("coopActiveSeat") in (-1, None, seat):
+                    ready = (event_state(gc).get("coopEndTurnTally") or {}).get("ready") or []
+                    if seat in at_turn and seat not in ready and now[2] in (-1, None, seat):
                         PB.press_end_turn(gc)
                 else:
                     self.close(n, gc, top, choice)
             time.sleep(0.2)
-        raise AssertionError("turn %s of side %s does not end: %s" % (before + (self.p.describe(),)))
+        raise AssertionError("turn %s of side %s, player %s, does not end: %s" % (before + (self.p.describe(),)))
+
+    def orders(self):
+        """How many orders the host has carried out: of the other players, and all together."""
+        e = event_state(self.p.host)
+        taken = {k: v.get("admitted", 0) for k, v in (e.get("intentsReceived") or {}).items() if v.get("admitted")}
+        return sum(taken.values()), taken, e.get("lastSeqEmitted") or 0
 
     def round(self, number):
         choice = random.Random("%s/%s" % (self.args.seed, number))
@@ -143,8 +243,33 @@ class Battle(plays.Run):
             self.end_side(choice)
             self.compare(self.gather(choice), number)
 
+    def meet(self, choice, reach=7):
+        """All units of one tile come together on the ground around one place, so that they see each other."""
+        m = self.p.host.cmd({"cmd": "battle_state"})
+        units = [u for u in m["units"] if not u.get("isOut") and u.get("faction") != 2]
+        taken = {(u["x"], u["y"], u["z"]) for u in m["units"] if not u.get("isOut")}
+        for _ in range(40):
+            x, y = choice.randrange(reach, 50 - reach), choice.randrange(reach, 50 - reach)
+            around = [(x + dx, y + dy, 0) for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)]
+            free = [t for t in around if session.tile_walkable(self.p.host, t, taken)]
+            if len(free) >= 3 * len(units):
+                break
+        else:
+            return self.write("nobody is moved, no open place found")
+        choice.shuffle(free)
+        for u in units:
+            while free:
+                t = free.pop()
+                try:
+                    PB.on_all(self.p, {"cmd": "battle_teleport_unit", "unit": u["id"], "x": t[0], "y": t[1], "z": t[2],
+                                       "dir": choice.randrange(8)})
+                    break
+                except AssertionError:
+                    continue            # a unit of four tiles, or something in the way
+        self.p.assert_battles_equal("the units meet")
+
     def finish(self):
-        """The aliens fall, the turn ends, everybody reads the same page and goes to the main menu."""
+        """The other side falls, the turn ends, everybody reads the same page and goes to the main menu."""
         choice = random.Random("%s/end" % self.args.seed)
         if not self.over():
             PB.win(self.p)
@@ -202,32 +327,50 @@ def battle(args, n, split, turns):
             def write(line):
                 out.write(line + "\n")
                 out.flush()
-            p.start_battle(mission=mission, seed=args.seed, teams={s: "Alien" for s, c in enumerate(split) if c == "A"},
-                           seats={s: 2 for s, c in enumerate(split) if c == "X" and s})
-            run = Battle(p, args, write, split)
-            number = 0
             try:
+                p.start_battle(mission=mission, seed=args.seed, teams={s: "Alien" for s, c in enumerate(split) if c == "A"},
+                               seats={s: 2 for s, c in enumerate(split) if c == "X" and s})
+            except TimeoutError:
+                if session.top_state(p.host) != "AliensCrashState":
+                    raise
+                print("no alien has survived the crash, %.0f s" % (time.monotonic() - started), flush=True)
+                return True
+            run = Battle(p, args, write, split)
+            number, orders = 0, (0, {}, 0)
+            try:
+                run.gather(chance)          # a computer's X-COM moves first
+                run.meet(chance)
                 for number in range(1, args.rounds + 1):
                     write("--- round %d" % number)
                     run.round(number)
+                    orders = max(orders, run.orders(), key=lambda o: o[2])
                     if run.over():
                         break
                 title = run.finish()
             except Exception as e:  # noqa: BLE001
                 run.failed(number, e)
+                kept = p.dir(0) + "_battle_%d" % args.seed
+                shutil.rmtree(kept, ignore_errors=True)
+                for gc in p.all:
+                    shutil.copytree(gc.user_dir, os.path.join(kept, gc.name), dirs_exist_ok=True)
+                print("  the folders of all games: " + kept)
                 if "HASH" in str(e):
                     differences(p)
                 return False
-    print("equal, %d rounds, \"%s\", %.0f s" % (number, title, time.monotonic() - started), flush=True)
+    back = ", %d times somebody left and came back" % run.away if args.away else ""
+    print('equal, %d rounds, "%s", %.0f s%s. %d orders of players 2 to 4: %s. %d events' % (
+        number, title, time.monotonic() - started, back, orders[0],
+        ", ".join("%s %d" % o for o in sorted(orders[1].items())), orders[2]), flush=True)
     return True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--battles", type=int, default=10)
-    parser.add_argument("--rounds", type=int, default=6, help="a side's turn with players is one round")
+    parser.add_argument("--rounds", type=int, default=6, help="one turn of a side, or of one player when they play one after the other")
     parser.add_argument("--presses", type=int, default=25, help="of each player in a round")
     parser.add_argument("--seed", type=int, default=None, help="of the first battle, the others count up")
+    parser.add_argument("--away", type=int, default=0, help="percent of the rounds in which a player leaves and comes back")
     parser.add_argument("--only", default="", help="SPLIT/TURNS, one kind of battle")
     parser.add_argument("--go-on", action="store_true", help="play the others too when a battle has failed")
     args = parser.parse_args()

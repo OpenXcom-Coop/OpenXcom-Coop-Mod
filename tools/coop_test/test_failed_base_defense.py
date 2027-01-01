@@ -136,7 +136,6 @@ def rejoin(x, n_h, ev):
     resumeAck cap, ending at RESUME (the re-armed defence then takes client2 into the battle, so the copy's client2-GeoscapeState wait
     and its CoopState 52 sampler are left out) -> True when resumeAck came and RESUME was pressed; ev collects the values"""
     h = x.host
-    ev["n_h at the rejoin"] = len(log(h))      # the host goes on by itself as soon as everybody is there
     try:
         x.client2 = GameClient("client2", 3, make_user_dir(x.tag + "_client2"))
         x.client2.spawn(); x.client2.connect()
@@ -152,6 +151,7 @@ def rejoin(x, n_h, ev):
         if session.has_state(h, "Profile"):
             ev["host profile_ok"] = q(h, {"cmd": "profile_ok"})
             time.sleep(0.5)
+        ev["n_h at RESUME"] = n_h     # the wait ends by itself, so the defence may have started already
         ev["RESUME"] = session.press_back_when_shown(h, "host RESUME", codes=(60, 62))
     except Exception as e:  # a timed-out wait (Stop / TimeoutError) or a machine gone: partner_drops-5's own evidence
         ev["wait"] = short(e, 300)
@@ -209,12 +209,12 @@ def row_partner_drops(x, results, walls):
                 ev["both Active"] = short(e, 200)
         hb2, cb2 = bstate(h), bstate(x.client2) if x.client2 is not None else {}
         mt, u2 = q(h, {"cmd": "battle_state"}).get("missionType"), units(h)
-        prep = since(h, ev["n_h at the rejoin"], PREPARED)
+        prep = since(h, ev["n_h at RESUME"], PREPARED) if "n_h at RESUME" in ev else []
         r2 = sorted(s.get("id") for s in q(h, {"cmd": "base_report"}).get("soldiers") or [])
-        ev.update({"host": hb2, "client2": cb2, "missionType": mt, "PREPARED after the rejoin": prep, "U1": u1, "U2": u2,
+        ev.update({"host": hb2, "client2": cb2, "missionType": mt, "PREPARED after RESUME": prep, "U1": u1, "U2": u2,
                    "soldiers after the rejoin": r2})
         r.cell("partner_drops-5", "FIX", "the defence starts again for both: resumeAck true, RESUME pressed, host "
-               'PREPARED +1 after the rejoin, within 60 s both phase Active with equal battleId, host missionType '
+               'PREPARED +1 after the RESUME, within 60 s both phase Active with equal battleId, host missionType '
                '"STR_BASE_DEFENSE", U2 == U1 (when broken: resumeAck never true in 60 s)',
                ok and len(prep) == 1 and hb2["phase"] == cb2.get("phase") == "Active" and bool(hb2["battleId"])
                and hb2["battleId"] == cb2.get("battleId") and mt == "STR_BASE_DEFENSE" and bool(u1) and u2 == u1, ev)
