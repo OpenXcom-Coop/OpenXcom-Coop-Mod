@@ -139,6 +139,7 @@
 #include "../Geoscape/ProductionCompleteState.h"
 // Generic SHARED alert replication (see alertApply): every informational geoscape popup
 // the host-only sim raises has to be rebuilt on the replica from ids / rule names.
+#include "../Geoscape/GeoscapeCraftState.h"
 #include "../Geoscape/UfoLostState.h"
 #include "../Geoscape/LowFuelState.h"
 #include "../Geoscape/CraftErrorState.h"
@@ -4592,6 +4593,20 @@ void alertApply(Game* game, Json::Value& payload, Base* base, int /*seat*/)
 		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
 		// Separate: only the craft owner gets the notice.
 		if (c && SeparateEcon::ownsCraft(game, c)) gs->popup(new LowFuelState(c, gs));
+	}
+	else if (cls == "GeoscapeCraftState")
+	{
+		// The UFO the craft followed is lost: the craft's owner says where it flies now. ids: the UFO, rows: its last place.
+		Craft* c = alertCraft(game, payload.get("craftId", -1).asInt(), payload.get("craftType", "").asString());
+		const Json::Value& place = payload["rows"];
+		if (c && SeparateEcon::ownsCraft(game, c) && place.isArray() && place.size() == 2)
+		{
+			Waypoint* w = new Waypoint();
+			w->setLongitude(place[0u].asDouble());
+			w->setLatitude(place[1u].asDouble());
+			if (!payload["ids"].empty()) w->setId(payload["ids"][0u].asInt());
+			gs->popup(new GeoscapeCraftState(c, gs->getGlobe(), w, false));
+		}
 	}
 	else if (cls == "ItemsArrivingState")
 	{
@@ -9102,6 +9117,16 @@ void hostAlert(Game* game, const std::string& cls, const std::string& msg,
 		p["rows"] = rows;
 	if (text.isObject()) p["text"] = text; // the replica renders it instead of msg
 	submitLocalCmd(game, "alert", base ? baseIndex(game, base) : 0, p);
+}
+
+void hostAskLostUfoCraft(Game* game, const Craft* craft, const Target* lastPlace)
+{
+	if (!craft || !lastPlace) return;
+	Json::Value place(Json::arrayValue);
+	place.append(lastPlace->getLongitude());
+	place.append(lastPlace->getLatitude());
+	hostAlert(game, "GeoscapeCraftState", "", nullptr, craft->getId(), {}, { lastPlace->getId() }, false, place,
+		Json::Value(), craft->getRules()->getType());
 }
 
 void hostAlertText(Game* game, const std::string& cls, const Json::Value& text, Base* base, int craftId,
