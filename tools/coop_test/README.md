@@ -116,6 +116,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_bug_fixes.py` - owner resolution, notice display, dialog flicker, etc.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
+- `test_report_two_players.py` - one game: the reports of two players wait side by side, and their windows come one after the other.
 - `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
 - `test_silent_player.py` - a player who does nothing holds nobody up: three days of a Separate campaign, a battle with traditional and with parallel turns, an abort vote.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
