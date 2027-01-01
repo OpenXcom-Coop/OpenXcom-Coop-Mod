@@ -80,6 +80,7 @@ std::string g_settings;
 std::string g_sent;
 /// TEST-ONLY
 bool g_autoReady = false;
+int g_teamPicks = 0; // counts the host's clicks that gave a player another team. The game mode can stay the same with them
 
 /// The host's battle settings under the lobby, or on top while the host is in them.
 NewBattleState *battleSettings(Game *game)
@@ -94,7 +95,7 @@ NewBattleState *battleSettings(Game *game)
 std::string settingsNow(Game *game)
 {
 	const CoopSession &session = connectionTCP::session;
-	std::string now = std::to_string(connectionTCP::_coopGamemode)
+	std::string now = std::to_string(connectionTCP::_coopGamemode) + " " + std::to_string(g_teamPicks)
 		+ " " + (session.customBattleCraftLocked ? std::to_string(session.customBattleCraftId) : "-");
 	if (session.lobbyMode == 0 && !session.customBattleResumePending)
 	{
@@ -275,6 +276,15 @@ void openLeftWindow(Game *game, const std::string &name)
 	game->pushState(new CoopState(COOP_DLG_PLAYER_HAS_LEFT));
 }
 
+/// Is a window open in which this player can press READY?
+bool buttonThere(Game *game)
+{
+	for (State *state : game->getStates())
+		if (dynamic_cast<LobbyMenu*>(state) || (connectionTCP::getServerOwner() && dynamic_cast<NewBattleState*>(state)))
+			return true;
+	return false;
+}
+
 /// A player came, left or moved to another seat: the marks and the details stay with the player they belong to, and the
 /// table goes out again.
 void onPlayer(Game *game, const CoopPlayerEvent &event)
@@ -320,21 +330,12 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 		}
 		else if (!host)
 			tellInChat(game, "STR_COOP_PLAYER_HAS_LEFT", g_names[event.seat]);
-		else if (beforeStart(game) && CoopPlayers::connected().size() > 1)
+		else if (beforeStart(game) && buttonThere(game) && CoopPlayers::connected().size() > 1)
 			openLeftWindow(game, g_names[event.seat]);
 	}
 	else
 		return;
 	g_sent.clear();
-}
-
-/// Is a window open in which this player can press READY?
-bool buttonThere(Game *game)
-{
-	for (State *state : game->getStates())
-		if (dynamic_cast<LobbyMenu*>(state) || (connectionTCP::getServerOwner() && dynamic_cast<NewBattleState*>(state)))
-			return true;
-	return false;
 }
 
 }
@@ -346,7 +347,9 @@ bool beforeStart(Game *game)
 		return false;
 	if (session.lobbyMode != 0 || session.customBattleResumePending)
 		return true;
-	// a custom battle has started once there is a battle
+	// a custom battle has started once there is a battle. After it there is none again, but the host has no lobby open then
+	if (connectionTCP::getServerOwner() && !buttonThere(game))
+		return false;
 	return !game->getSavedGame() || !game->getSavedGame()->getSavedBattle();
 }
 
@@ -482,6 +485,11 @@ bool everybodyReady(Game *game)
 	if (connectionTCP::getServerOwner() && beforeStart(game))
 		lookForChangedSettings(game);
 	return notReady().empty();
+}
+
+void teamPicked()
+{
+	++g_teamPicks;
 }
 
 bool settingsChanged()
