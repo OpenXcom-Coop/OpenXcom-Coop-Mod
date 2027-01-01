@@ -284,7 +284,7 @@ class Fight(fights.Battle):
 
 class Evening(works.Run):
     def __init__(self, p, args, sides, write):
-        super().__init__(p, "shared" if args.mode == "shared" else "separate", args.seed, write, 0)     # the evening has attacks of its own
+        super().__init__(p, "shared" if args.mode == "shared" else "separate", args.seed, write, 0)   # the evening attacks bases itself
         self.args, self.sides, self.started = args, sides, time.monotonic()
         self.players = [Player(self, p.seat_of(gc), gc) for gc in p.all]
         self.crashes = crash_files()
@@ -578,8 +578,9 @@ def main():
         args.sides = random.Random(args.seed).choice(("XAXA", "XXAA", "AXXA", "AXXX", "XAAA", "XXXA") if args.players == GAMES else (
             "XXA", "XAX", "AXX", "XAA", "AXA"))
     print("SEED %d: python tools/coop_test/everybody_evening.py --players %d%s --mode %s%s --line %s%s --minutes %g --months %d --seed %d" % (
-        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "", args.line,
-        (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months, args.seed), flush=True)
+        args.seed, args.players, " --one-leaves" if args.one_leaves else "", args.mode, " --sides " + args.sides if args.sides else "",
+        args.line, (" --bad" if args.bad else "") + (" --cuts %g" % args.cuts if args.cuts else ""), args.minutes, args.months,
+        args.seed), flush=True)
     return 0 if play(args, Log()) else 1
 
 
