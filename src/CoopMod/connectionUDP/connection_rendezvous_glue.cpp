@@ -800,7 +800,7 @@ static RoomNeed roomNeed()
     if (!need.open)
         return need;
     need.running = started && gameGoesOnWithoutPeer();
-    need.places = started ? static_cast<uint32_t>(std::max(2, CoopPlayers::count())) : static_cast<uint32_t>(COOP_MAX_SEATS);
+    need.places = started ? static_cast<uint32_t>(std::max<int>(2, CoopPlayers::count())) : static_cast<uint32_t>(COOP_MAX_SEATS);
     return need;
 }
 

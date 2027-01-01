@@ -262,8 +262,8 @@ def row_battle(p):
     fails = said("the room for the missing player", settles(lambda: in_list(p.stub, room), "%d/%d" % (p.players - 1, p.players)))
     fails += said("a stranger", settles(lambda: stranger(p.stub, room, "Stranger"), "started", 0))
     if p.players > 2:
-        fails += said("connected seats", settles(
-            lambda: [s["seat"] for s in p.seats()["seats"] if s.get("connected") and s["seat"]], list(range(1, gone)), 0))
+        fails += said("connected guests", settles(
+            lambda: sorted(s["name"] for s in p.seats()["seats"] if s.get("connected") and s["seat"]), sorted(p.names[1:gone]), 0))
         p.assert_battles_equal("while a player is missing")
     p.rejoin(gone)
     p.assert_battles_equal("the player is back")
