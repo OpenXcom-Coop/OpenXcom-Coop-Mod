@@ -64,6 +64,7 @@
     "test_pvp_party_campaign",
     "test_pvp_party_campaign_three_one",
     "test_pvp_party_four",
+    "test_pvp_party_leave_defense",
     "test_pvp_party_resume",
     "test_pvp_party_two_xcom",
     "test_resume_many_players",
