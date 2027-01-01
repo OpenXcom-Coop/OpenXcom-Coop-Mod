@@ -271,6 +271,8 @@
 #include "../Mod/Armor.h"
 #include "SharedEcon.h"
 #include "SeparateEcon.h"
+#include "CoopLobby.h"
+#include "CoopPlayers.h"
 #include "CoopSide.h"
 #include "CoopAlienView.h"
 #include "../Basescape/TechTreeViewerState.h" // alien_screens: what the tech tree marks as available
@@ -4175,11 +4177,24 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["lobbyMode"] = connectionTCP::session.lobbyMode;
 		resp["sessionLocked"] = connectionTCP::session.sessionLocked;
 		resp["startEligible"] = (lobby != nullptr) && lobby->startEligible();
+		resp["readyPending"] = CoopLobby::testAutoReadyPending(_game);
+		resp["ready"][0] = CoopLobby::ready(0); // the host
+		resp["ready"][1] = CoopLobby::ready(1);
 		if (lobby)
 		{
 			resp["buttonText"] = lobby->actionButtonText();
 			resp["buttonVisible"] = lobby->actionButtonVisible();
 			resp["detailsText"] = lobby->detailsText();
+			resp["rowStatus"][CoopPlayers::name(0)] = lobby->rowStatusById(1);
+			resp["rowStatus"][CoopPlayers::name(1)] = lobby->rowStatusById(2);
+			resp["rows"] = Json::arrayValue; // what the list shows: name, READY (not over a running game), team, ping
+			for (const auto& cells : lobby->shownRows())
+			{
+				Json::Value shown(Json::arrayValue);
+				for (const auto& cell : cells)
+					shown.append(cell);
+				resp["rows"].append(shown);
+			}
 			resp["hostRowName"] = lobby->rowNameById(1);   // playtest: role-correct names
 			resp["clientRowName"] = lobby->rowNameById(2);
 			int idx = 0;
@@ -4289,6 +4304,10 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 			resp["error"] = "waiting for: " + missing;
 		}
+		else if (!lobby->startEligible())
+		{
+			resp["error"] = "not every player has pressed READY";
+		}
 		else
 		{
 			lobby->resumeCampaign();
@@ -4317,7 +4336,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		}
 		else if (!lobby->startEligible())
 		{
-			resp["error"] = "no client connected";
+			resp["error"] = "no client connected, or not every player has pressed READY";
 		}
 		else
 		{
@@ -12620,6 +12639,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 			{
 				MissionStatistics* msMP = new MissionStatistics();
 				msMP->id = (int)sgMP->getMissionStatistics()->size();
+				msMP->time = *sgMP->getTime(); // the diary shows its month
 				msMP->type = "coop_test_pad";
 				msMP->time = *sgMP->getTime(); // a real date: the diary shows its month by name
 				sgMP->getMissionStatistics()->push_back(msMP);
@@ -15399,7 +15419,7 @@ bool TestServer::executePvpWorld16(const std::string& cmd, const Json::Value& re
 	}
 	if (cmd == "lobby_row_click")
 	{
-		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (the kick question).
+		// A real click on the row of player {name} in the lobby on top. {button}: "left" (the side) or "right" (nothing).
 		TextList* rows = nullptr;
 		if (LobbyMenu* lobby = topState<LobbyMenu>(_game))
 			for (auto* s : lobby->getSurfaces())
@@ -16487,6 +16507,43 @@ bool TestServer::executeErrors(const std::string& cmd, const Json::Value& req, J
 bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& req, Json::Value& resp)
 {
 	SavedGame* save = _game->getSavedGame();
+	if (cmd == "auto_ready")
+	{
+		// {on}: this machine presses READY by itself in every lobby, also when a window lies over it
+		CoopLobby::testAutoReady(req.get("on", true).asBool());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "press_ready")
+	{
+		// {on}: this player's READY button in the lobby
+		CoopLobby::press(_game, req.get("on", true).asBool());
+		resp["ready"] = CoopLobby::ready(CoopPlayers::mySeat());
+		resp["ok"] = true;
+		return true;
+	}
+	if (cmd == "chat_say" || cmd == "chat_lines")
+	{
+		// chat_say {text}: this player's line, as after RETURN in the chat window. Both answer with the lines of this machine.
+		ChatMenu* chat = _game->getCoopMod()->getChatMenu();
+		if (!chat)
+		{
+			resp["error"] = "no chat on this machine";
+			return true;
+		}
+		if (cmd == "chat_say")
+			chat->say(req["text"].asString());
+		resp["lines"] = Json::arrayValue;
+		for (const ChatMessage& line : chat->getMessages())
+		{
+			Json::Value shown;
+			shown["player"] = line.player;
+			shown["text"] = line.text;
+			resp["lines"].append(shown);
+		}
+		resp["ok"] = true;
+		return true;
+	}
 	if (cmd == "window_craft")
 	{
 		CraftArmorState* armor = findState<CraftArmorState>(_game);
@@ -20328,19 +20385,6 @@ std::string TestServer::execute(const std::string& line)
 				{
 					resp["error"] = "BaseNameState not pushed after placement";
 				}
-			}
-		}
-		else if (cmd == "lobby_ready")
-		{
-			LobbyMenu* lobby = findState<LobbyMenu>(_game);
-			if (lobby)
-			{
-				lobby->btnCancelClick(nullptr);
-				resp["ok"] = true;
-			}
-			else
-			{
-				resp["error"] = "no LobbyMenu in state stack";
 			}
 		}
 		else if (cmd == "get_soldiers")

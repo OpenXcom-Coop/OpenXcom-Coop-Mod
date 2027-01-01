@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <deque>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -150,7 +151,6 @@ std::atomic<int> g_inFlight(0);
 
 struct PendingSlot
 {
-	bool set = false;
 	Report report;
 	std::function<bool()> over;
 	int settled = -1;        ///< -1 not yet, 0 not repaired, 1 repaired
@@ -164,12 +164,18 @@ std::mutex& pendingMutex()
 	return *m;
 }
 
-/// [0] a battle desync's, [1] a campaign desync's
-PendingSlot g_pending[2];
+/// The pending reports by kind and by the seat of the player whose copy was wrong (under pendingMutex()).
+typedef std::map<std::pair<Kind, int>, PendingSlot> PendingSlots;
 
-PendingSlot& pendingSlot(Kind kind)
+PendingSlots& pendingSlots()
 {
-	return g_pending[kind == Kind::WorldDesync ? 1 : 0];
+	static PendingSlots* m = new PendingSlots();
+	return *m;
+}
+
+bool pendingMatches(const PendingSlots::value_type& entry, Kind kind, int seat)
+{
+	return entry.first.first == kind && (seat == EVERY_SEAT || entry.first.second == seat);
 }
 
 /// How long a pending report's battle or campaign must stay over before it is raised as not repaired.
@@ -450,7 +456,7 @@ void send(Game* game, const Report& report)
 	});
 }
 
-/// The pending reports think() may raise now: a settled one once the geoscape, a battle or the main menu is
+/// The pending report think() may raise now, one at a time: a settled one once the geoscape, a battle or the main menu is
 /// on top (never over a loading or waiting screen), an unsettled one once its battle or campaign has stayed over
 /// for PENDING_OVER_MS with the geoscape or the main menu on top.
 static void thinkPending(Game* game)
@@ -458,20 +464,21 @@ static void thinkPending(Game* game)
 	State* top = game->getStates().empty() ? nullptr : game->getStates().back();
 	const bool homeTop = dynamic_cast<GeoscapeState*>(top) != nullptr || dynamic_cast<MainMenuState*>(top) != nullptr;
 	const bool calmTop = homeTop || dynamic_cast<BattlescapeState*>(top) != nullptr;
-	std::vector<Report> toRaise;
+	Report due;
+	bool found = false;
 	{
 		std::lock_guard<std::mutex> lock(pendingMutex());
-		for (PendingSlot& p : g_pending)
+		PendingSlots& slots = pendingSlots();
+		for (PendingSlots::iterator it = slots.begin(); it != slots.end() && !found; ++it)
 		{
-			if (!p.set)
-				continue;
+			PendingSlot& p = it->second;
 			if (p.settled >= 0)
 			{
 				if (!calmTop)
 					continue;
-				p.report.repaired = p.settled == 1;
-				toRaise.push_back(p.report);
-				p = PendingSlot();
+				due = p.report;
+				due.repaired = p.settled == 1;
+				found = true;
 			}
 			else if (homeTop && p.over && p.over())
 			{
@@ -484,19 +491,24 @@ static void thinkPending(Game* game)
 				{
 					Log(LOG_WARNING) << "[coop-report] pending " << kindName(p.report.kind) << " id=" << p.report.reportId
 									 << ": its game ended without a repair";
-					p.report.repaired = false;
-					toRaise.push_back(p.report);
-					p = PendingSlot();
+					due = p.report;
+					due.repaired = false;
+					found = true;
 				}
 			}
 			else
 			{
 				p.overSeen = false;
 			}
+			if (found)
+			{
+				slots.erase(it);
+				break;
+			}
 		}
 	}
-	for (const Report& r : toRaise)
-		raise(game, r);
+	if (found)
+		raise(game, due);
 }
 
 bool dataLoads(Game* game)
@@ -550,40 +562,49 @@ void setPending(const Report& report, std::function<bool()> over)
 	if (report.zipPath.empty())
 		return;
 	std::lock_guard<std::mutex> lock(pendingMutex());
-	PendingSlot& p = pendingSlot(report.kind);
-	if (p.set)
-		Log(LOG_WARNING) << "[coop-report] pending " << kindName(p.report.kind) << " id=" << p.report.reportId
+	PendingSlots& slots = pendingSlots();
+	const std::pair<Kind, int> key(report.kind, report.seat);
+	const PendingSlots::iterator old = slots.find(key);
+	if (old != slots.end())
+		Log(LOG_WARNING) << "[coop-report] pending " << kindName(report.kind) << " id=" << old->second.report.reportId
 						 << " replaced by a newer report (its zip stays on disk)";
+	PendingSlot& p = slots[key];
 	p = PendingSlot();
-	p.set = true;
 	p.report = report;
 	p.report.outcome = Outcome::Pending;
 	p.over = over;
-	Log(LOG_INFO) << "[coop-report] pending " << kindName(report.kind) << " id=" << report.reportId << " zip=" << report.zipPath;
+	Log(LOG_INFO) << "[coop-report] pending " << kindName(report.kind) << " seat=" << report.seat << " id=" << report.reportId
+				  << " zip=" << report.zipPath;
 }
 
-bool raisePending(Game* game, Kind kind, bool repaired)
+bool raisePending(Game* game, Kind kind, bool repaired, int seat)
 {
-	Report r;
+	Report due;
 	{
 		std::lock_guard<std::mutex> lock(pendingMutex());
-		PendingSlot& p = pendingSlot(kind);
-		if (!p.set)
+		PendingSlots& slots = pendingSlots();
+		PendingSlots::iterator first = slots.begin();
+		while (first != slots.end() && !pendingMatches(*first, kind, seat))
+			++first;
+		if (first == slots.end())
 			return false;
-		r = p.report;
-		p = PendingSlot();
+		due = first->second.report;
+		slots.erase(first);
 	}
-	r.repaired = repaired;
-	raise(game, r);
+	settlePending(kind, repaired, seat);
+	due.repaired = repaired;
+	raise(game, due);
 	return true;
 }
 
-void settlePending(Kind kind, bool repaired)
+void settlePending(Kind kind, bool repaired, int seat)
 {
 	std::lock_guard<std::mutex> lock(pendingMutex());
-	PendingSlot& p = pendingSlot(kind);
-	if (p.set && p.settled < 0)
+	for (PendingSlots::value_type& entry : pendingSlots())
 	{
+		PendingSlot& p = entry.second;
+		if (!pendingMatches(entry, kind, seat) || p.settled >= 0)
+			continue;
 		p.settled = repaired ? 1 : 0;
 		Log(LOG_INFO) << "[coop-report] pending " << kindName(kind) << " id=" << p.report.reportId << " settled: "
 					  << (repaired ? "repaired" : "not repaired");
@@ -764,6 +785,7 @@ Report reportFromRequest(const Json::Value& req)
 	r.sentByPlayer = req.get("outcome", "").asString() == "sent_once";
 	r.repaired = req.get("repaired", true).asBool();
 	r.player = req.get("player", "").asString();
+	r.seat = req.get("seat", -1).asInt();
 	r.reportId = req.get("reportId", r.kind == Kind::Crash ? "" : "3f9c2a71").asString();
 	r.zipPath = req.get("zipPath", Options::getUserFolder() + (r.kind == Kind::Crash ? "crash-reports/crash-test.zip"
 		: "desync-reports/desync-test.zip")).asString();
@@ -791,6 +813,17 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 	{
 		// The full flow for a report zip on disk, by the current setting.
 		raise(game, reportFromRequest(req));
+		resp["ok"] = true;
+	}
+	else if (cmd == "report_pending")
+	{
+		// A report whose repair runs ({seat, player, kind, reportId}), or, with settle: true, the end of the repair of that
+		// player's copy, `repaired` or not. report_state lists what is pending.
+		const Report report = reportFromRequest(req);
+		if (req.get("settle", false).asBool())
+			settlePending(report.kind, report.repaired, report.seat);
+		else
+			setPending(report, [] { return false; });
 		resp["ok"] = true;
 	}
 	else if (cmd == "report_set_mode")
@@ -892,12 +925,12 @@ bool executeTestCommand(Game* game, const std::string& cmd, const Json::Value& r
 		}
 		{
 			std::lock_guard<std::mutex> lock(pendingMutex());
-			for (const PendingSlot& p : g_pending)
+			for (const PendingSlots::value_type& entry : pendingSlots())
 			{
-				if (!p.set)
-					continue;
+				const PendingSlot& p = entry.second;
 				Json::Value e(Json::objectValue);
 				e["kind"] = kindName(p.report.kind);
+				e["seat"] = p.report.seat;
 				e["reportId"] = p.report.reportId;
 				e["zipPath"] = p.report.zipPath;
 				e["settled"] = p.settled;
