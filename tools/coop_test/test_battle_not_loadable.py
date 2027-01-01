@@ -216,7 +216,8 @@ def resumes(host):
         RJ.clear_popups(host, 1)
         return session.everybody_is_back(host)
     back = wait(ready, 60.0)
-    host.cmd({"cmd": "coop_dialog_back"})
+    if back:
+        session.press_back_when_shown(host, "everybody is back", codes=(62,))
     return back
 
 

@@ -230,6 +230,7 @@ def row_client2_rejoins(host, client, stub, ctx):
         client2.spawn()
         client2.connect()
         skirmish_client_at_browser(client2)
+        session.keep_waiting(host)
         client2.ok({"cmd": "join_rendezvous", "room": ctx["room2"], "player": "ClientPlayer"})
     except Exception as e:
         return staging(ctx, "client2_rejoins client2 spawn, browser, join_rendezvous room2", short(e, 800), m, stub)
