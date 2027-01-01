@@ -41,6 +41,8 @@ from harness import GameClient, make_user_dir, LAND_LON, LAND_LAT  # noqa: E402
 import session  # noqa: E402
 import pvp_fixture as PF  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 # ----- fixture values -----
 KEY = "48029"
 TEXT = "There must be at least one player on the X-COM team for campaign games."   # the dialog's exact text

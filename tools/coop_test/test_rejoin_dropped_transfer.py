@@ -43,6 +43,8 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from test_campaign_rejoin import Stop, coop, dlg, hash_ok, log, pos, q, short, stack, top, wait, walk_far  # noqa: E402
 
+SILENT_SKIP = "reads a text for two players: with more players the game names the player who is meant"
+
 KEYS = {"tcp": "53911", "udp": "53913", "upload": "53915"}
 PIECE = 48 * 1024                   # connectionTCP::loopData's piece size
 PAD = 500                           # finished missions of about 200 bytes: the campaign needs three pieces
@@ -86,8 +88,10 @@ def popups(*machines):
 
 def chat(gc):
     st = q(gc, {"cmd": "synced_options_state"})
+    lines = [(m.get("player"), m.get("text")) for m in st.get("chat") or []]
     return {"exists": st.get("chatMenuExists"), "open": q(gc, {"cmd": "get_coop"}).get("chatActive"),
-            "lines": [(m.get("player"), m.get("text")) for m in st.get("chat") or []]}
+            # what the players have said; the chat also has a line about everybody who joins, in the same eight places
+            "lines": [line for line in lines if line[0] != "System"], "room": 8 - sum(line[0] == "System" for line in lines)}
 
 
 def say(gc, text):
@@ -190,12 +194,13 @@ class Boot:
     # ---- the rejoin after it
     def back(self, row, screen, playing):
         n = len(self.said)
+        session.keep_waiting(self.host)
         self.join()
 
         def held():
             popups(self.host, self.client)
             return stack(self.client)[-2:] == [screen, CS] and dlg(self.client).get("code") == HOLD \
-                and dlg(self.host).get("code") == WAIT_PLAYERS and dlg(self.host).get("backVisible") is True
+                and dlg(self.host).get("code") == WAIT_PLAYERS and session.everybody_is_back(self.host)
         t0 = time.time()
         ok = seen(held, REJOIN_S)
         cell(row + " back", ok, {"s": round(time.time() - t0, 1), "client": [stack(self.client), dlg(self.client)],
@@ -223,7 +228,7 @@ class Boot:
         h, c = chat(self.host), chat(self.client)
         close_chat(self.client)
         cell(row + " chat", exists is True and early_arrived and from_client[0] and to_host and to_client
-             and h["open"] is True and h["lines"] == self.said[-8:] and c["lines"] == self.said[n:][-8:],
+             and h["open"] is True and h["lines"] == self.said[-h["room"]:] and c["lines"] == self.said[n:][-c["room"]:],
              {"client has a chat": exists, "line before RESUME arrived": early_arrived, "chat key opened it": from_client[0],
               "client to host": to_host, "host to client": to_client, "host": h, "client": c, "said": self.said[-8:]})
 

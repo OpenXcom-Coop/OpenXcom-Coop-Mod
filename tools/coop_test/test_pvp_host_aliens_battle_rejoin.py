@@ -68,6 +68,8 @@ from test_pvp_host_aliens_after_battle import wait, live_aliens, client_settle  
 from test_pvp_host_aliens_battle_saves import (snap, idle, side, files, snapshot, check, land, kill_aliens,  # noqa: E402
                                                to_debriefing, both_to_globe, check_sides)
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 KEYS = {"rejoin": "53362", "part2": "53363", "part2_drop": "53364"}
 TAG = "host_aliens_rejoin"
 BASE, HOST, CLIENT = "XcomBase", "HostPlayer", "ClientPlayer"

@@ -259,6 +259,8 @@ def drive(host, client, ev, plan, name):
                 if who == "client" and d.get("code") == 123 and d.get("backVisible") is True:
                     rec["actions"].append([who, "dismiss 123", gc.cmd({"cmd": "coop_dialog_back"}).get("ok")])
                     last = time.time()
+        if not begun and session.went_on_by_itself(host):
+            begun, last = True, time.time()
         if not begun and top(host) == "CoopState":
             d = coop_info(host)
             if d.get("code") in (60, 62) and d.get("backVisible") is True:

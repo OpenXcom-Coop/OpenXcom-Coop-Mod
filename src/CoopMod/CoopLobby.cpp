@@ -328,7 +328,7 @@ void onPlayer(Game *game, const CoopPlayerEvent &event)
 			g_names[event.seat] = CoopPlayers::name(event.seat);
 			if (CoopPlayers::connected().size() == 2)
 				g_settingsChanged = false; // the first guest of this lobby has lost nothing
-			if (!host)
+			if (!host || CoopPlayersKeeper::hasStarted()) // before the start the host has a window about it
 				tellInChat(game, "STR_COOP_PLAYER_HAS_JOINED", g_names[event.seat]);
 		}
 		else if (!host)

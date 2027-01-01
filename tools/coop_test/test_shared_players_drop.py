@@ -76,6 +76,7 @@ def row_repair(r, p, stay):
                   "stacks": {n: stack(p.seat(n)) for n in seats(p)}})
     if ok:
         answer_reports(p)
+        p.repair_was_wanted()
         p.assert_worlds_equal("repaired, and everybody is back")
     return ok
 

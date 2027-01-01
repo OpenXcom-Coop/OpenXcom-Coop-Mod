@@ -109,7 +109,7 @@ def row_final_mission():
         owners = deal_owners((host, client), base, ids)
         host.ok({"cmd": "open_cydonia", "craft_id": craft, "craft_type": "STR_SKYRANGER"})
         host.wait_for("the question", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
-        host.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(host, client)
         wait_battle(host, "host")
         wait_battle(client, "client")
         return check("final_mission", host, client, base, owners)

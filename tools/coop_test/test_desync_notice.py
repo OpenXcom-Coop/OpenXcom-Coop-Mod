@@ -50,6 +50,8 @@ import repro_atom_walk as raw  # noqa: E402
 import test_delta_core as dc  # noqa: E402
 import test_hash_coverage as hcv  # noqa: E402
 
+SILENT_NO_COMPARE = "makes one copy of the battle wrong on purpose and leaves it wrong"
+
 KEY, TAG = "48755", "desync_notice"
 SEED_MAP, MAP_FP = 1, -4.48310638993e+18   # test_delta_core's map
 H, H2, G = 10, 11, 8                       # the soldier the host kneels, the one the client pokes, the first seat-1 soldier

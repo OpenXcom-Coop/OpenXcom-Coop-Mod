@@ -177,6 +177,8 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402  (kill_all)
 import test_campaign_battle_gm3_end as G3E  # noqa: E402  (client_back, host_back, log_mark, ui_events)
 import test_campaign_battle_resume as BR  # noqa: E402  (the one-world battle resume's bounds)
 
+SILENT_SKIP = "loads a file that was saved for two players, and nobody else may join that campaign"
+
 # ----- fixture values -----
 TAG = "pvp_old_upgrade_host"
 FIXTURES = os.path.join(HERE, "fixtures")

@@ -66,6 +66,8 @@ import test_campaign_battle_gm2 as G2F  # noqa: E402
 import test_campaign_battle_gm3_end as G3E  # noqa: E402
 import test_campaign_gm3_cydonia as G3C  # noqa: E402
 
+SILENT_SKIP = "expects one X-COM player against the aliens, a silent player is a second one with a base, money and research of its own"
+
 # ----- pins -----
 BOOTS = {"host_xcom_win": ("host_xcom", "win", "53389"),
          "host_xcom_loss": ("host_xcom", "loss", "53399"),

@@ -378,7 +378,7 @@ def row_alien_rejoin(x, ev):
             if top(gc) == "Profile" and (gc is host or dlg(c2).get("code") != 52):
                 pok.append([gc.name, round(time.time() - t_j, 2), gc.cmd({"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(host)
-        return "BuildNewBaseState" in st2 or (top(host) == "CoopState" and d.get("code") == 62 and d.get("backVisible") is True)
+        return "BuildNewBaseState" in st2 or session.everybody_is_back(host)
     ok, rs = wait(ready, REJOIN_S)
     probes["ready"] = gv(host)
     ev.update(dialog62S=s62, readyS=rs, profileOk=pok, afterJoin={"host": gv(host), "client2": gv(c2)})
