@@ -117,6 +117,11 @@ it. All presses are in `presses.txt` next to the host's log.
   Exposes `bootstrap_fresh_session()` and `own_base()` reused by other tests.
 - `test_gift_rollback.py` - host-save-is-authority rollback of a gift, both directions.
 - `test_report_two_players.py` - one game: the reports of two players wait side by side, and their windows come one after the other.
+- `test_party_abort_vote.py` - three players: everybody with a living soldier is asked whether to give up the battle, one NO is enough to go on, a player without a living soldier is not asked.
+- `test_party_battle_repair.py` - three players: one player's copy of the battle goes wrong, only that player gets it again, and both reports name the player.
+- `test_party_full_craft.py` - four players fill the Skyranger, everybody equips and walks out, and the soldiers go home with their owners.
+- `test_party_slow_line.py` - four players, one of them on a slow line: orders, the start of a battle, steps and turns, nobody loses the session.
+- `test_party_traffic.py` - three players, one month: every world is equal after each order, and the host does not send more than 600 kB to a player.
 - `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
 - `test_silent_player.py` - a player who does nothing holds nobody up: three days of a Separate campaign, a battle with traditional and with parallel turns, an abort vote.
 - `test_server_browser.py` - rendezvous-server combobox state (offline path).
