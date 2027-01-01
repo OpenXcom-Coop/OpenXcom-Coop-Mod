@@ -86,9 +86,10 @@ def popups(*machines):
 
 def chat(gc):
     st = q(gc, {"cmd": "synced_options_state"})
+    lines = [(m.get("player"), m.get("text")) for m in st.get("chat") or []]
     return {"exists": st.get("chatMenuExists"), "open": q(gc, {"cmd": "get_coop"}).get("chatActive"),
-            # what the players have said; the chat also has a line about everybody who joins
-            "lines": [(m.get("player"), m.get("text")) for m in st.get("chat") or [] if m.get("player") != "System"]}
+            # what the players have said; the chat also has a line about everybody who joins, in the same eight places
+            "lines": [line for line in lines if line[0] != "System"], "room": 8 - sum(line[0] == "System" for line in lines)}
 
 
 def say(gc, text):
@@ -225,7 +226,7 @@ class Boot:
         h, c = chat(self.host), chat(self.client)
         close_chat(self.client)
         cell(row + " chat", exists is True and early_arrived and from_client[0] and to_host and to_client
-             and h["open"] is True and h["lines"] == self.said[-8:] and c["lines"] == self.said[n:][-8:],
+             and h["open"] is True and h["lines"] == self.said[-h["room"]:] and c["lines"] == self.said[n:][-c["room"]:],
              {"client has a chat": exists, "line before RESUME arrived": early_arrived, "chat key opened it": from_client[0],
               "client to host": to_host, "host to client": to_client, "host": h, "client": c, "said": self.said[-8:]})
 
