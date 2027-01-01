@@ -68,8 +68,7 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coop_side", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers",
-                        "voters"))
+SEAT_LISTS = frozenset(("ready", "recvSeats", "shownSeats", "soldierOwners", "vehicleOwners", "viewers", "voters"))
 SEATS_BY_ROW = frozenset(("editors", "edits"))      # of a shared list: {row: seat} and {row: {seat: number}}
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "sides", "table", "votes"))
 PLAYERS = ("HostPlayer", "ClientPlayer") + tuple(NAMES)

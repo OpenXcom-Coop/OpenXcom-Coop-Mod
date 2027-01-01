@@ -20834,7 +20834,6 @@ std::string TestServer::execute(const std::string& line)
 					: _game->getSavedGame()->getSeparatePlayerFunds(target->getOwnerPlayerName());
 				resp["coopQuarters"] = target->coop_quarters;
 				resp["coopSoldiers"] = target->coop_soldiers;
-				resp["coopGuests"] = target->coop_guests;
 				// our own soldiers stationed at a PEER base (getCoopBase() != -1)
 				{
 					int away = 0;

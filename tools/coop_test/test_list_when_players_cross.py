@@ -1,8 +1,9 @@
 """Three players of a Shared campaign on one Sell list, and two things happen at the same time.
 
-  leaves   The second player leaves the game while the others change the list. The others keep every mark, lose the name,
-           and a change made while the host waits reaches the host. The second player comes back and opens the list: the
-           same amounts and signs as on the other screens. That player's OK sells everything once.
+  leaves   The second player leaves the game while the third one's click is under way. The others wait, their lists stay
+           open under the waiting window and keep every mark, also the click that reaches the host while it waits. When the
+           second player is back, the lists are on top again without that name, and a change is on both. The second player
+           opens the list: the same amounts and signs as on the other screens. That player's OK sells everything once.
   ok       The third player has a slow line. While its click is under way, the second player presses OK.
              another row: the OK sells what the host's list held, the mark that comes later stands on the new list.
              the same row: three rifles are sold, and the third player's one more is one rifle on the new list.
@@ -31,6 +32,7 @@ from test_list_of_all_players import PISTOL, RIFLE, amounts, check, state, until
 
 GAMES = 3
 DELAY_MS = 500      # the slow line, each way
+LEAVE_MS = 1500     # the same while a player leaves
 
 
 def start(tag, **kw):
@@ -57,22 +59,35 @@ def stocks(gc, _seat=None):
     return state(gc)[:2]
 
 
+def waits(gc, _seat=None):
+    """The list with the waiting window over it, and the players whom the window names."""
+    return session.states_stripped(gc)[-2:], gc.cmd({"cmd": "coop_dialog_info"}).get("title")
+
+
+def rows(gc, _seat=None):
+    return selection.sel_rows(gc, selection.SEL_KEY)
+
+
 def leaves():
-    with start("crossleave", transport="tcp") as p:
-        everybody = [0, 1, 2]
+    with start("crossleave", relay=(2,)) as p:
+        everybody, stay = [0, 1, 2], [0, 2]
         lists.open_list(p)
         for n in everybody:
             p3.set_amount(p.seat(n), n + 1, item=RIFLE)
             until(p, amounts, lambda _: [n + 1, 0], everybody)
         gone = p.seat(1)
-        p.leave(1)
-        check("leaves: the others keep the marks, without that player", until(p, lists.viewers, lambda _: [0, 2], [0, 2], 30)
-              + until(p, amounts, lambda _: [3, 0], [2]) + lists.until(
-                  p, lambda gc, _: marks.names_in_colour(gc, p.names[1], 1)[0], lambda _: False, [2]))
+        p.slow(2, delay_ms=LEAVE_MS)
         p3.set_amount(p.seat(2), 2, item=PISTOL)
+        p.leave(1)
+        p.host.wait_for("the host waits", lambda: session.top_state(p.host) == "CoopState" or None, timeout=30, interval=0.02)
+        before = rows(p.host)
+        check("leaves: the click is still under way when the host waits",
+              [] if before == {"i:" + RIFLE: 3} else [f"the host's list has {before}"])
         want = {"i:" + RIFLE: 3, "i:" + PISTOL: 2}
-        check("leaves: a change while the host waits is on both lists",
-              until(p, lambda gc, _: selection.sel_rows(gc, selection.SEL_KEY), lambda _: want, [0, 2]))
+        check("leaves: the others wait, their lists keep the marks and the click that came late",
+              until(p, waits, lambda _: (["SellState", "CoopState"], f"Waiting for {p.names[1]} to reconnect..."), stay, 30)
+              + until(p, lists.viewers, lambda _: stay, stay) + until(p, rows, lambda _: want, stay))
+        p.slow(2)
         p.rejoin(1, wait=False)
 
         def back():
@@ -83,17 +98,22 @@ def leaves():
                     gc.cmd({"cmd": "coop_dialog_back"})
             return session.top_state(gone) == "GeoscapeState" and session.top_state(p.host) in ("SellState", "GeoscapeState")
         p.host.wait_for("the second player is back", lambda: back() or None, timeout=60, interval=0.2)
-        check("leaves: the lists of the others stay open", until(
-            p, lambda gc, _: session.top_state(gc), lambda _: "SellState", [0, 2]))
+        check("leaves: the lists of the others are on top again with every mark, without that name", until(
+            p, lambda gc, _: session.top_state(gc), lambda _: "SellState", stay) + until(p, amounts, lambda _: [3, 2], stay)
+            + lists.names(p, stay))
+        p3.set_amount(p.seat(2), 4, item=PISTOL)
+        check("leaves: a change after the return is on both lists", until(p, amounts, lambda _: [3, 4], stay))
         gone.ok({"cmd": "open_screen", "screen": "sell", "base": lists.BASE})
-        check("leaves: back on the list, three equal screens", until(p, amounts, lambda _: [3, 2], everybody)
+        check("leaves: back on the list, three equal screens", until(p, amounts, lambda _: [3, 4], everybody)
               + until(p, lists.viewers, lambda _: everybody, everybody) + until(p, signs, lambda _: everybody, everybody)
               + lists.names(p, everybody))
         had = stocks(p.host)
         p3.click(gone, "Sell/Sack")
-        check("leaves: that player's OK sells everything once", until(
-            p, stocks, lambda _: [had[0] - 3, had[1] - 2], everybody) + until(p, amounts, lambda _: [0, 0], [0, 2]))
-        for n in (0, 2):
+        sold = [had[0] - 3, had[1] - 4]
+        bad = until(p, stocks, lambda _: sold, everybody) + until(p, amounts, lambda _: [0, 0], stay)
+        time.sleep(1)
+        check("leaves: that player's OK sells everything once", bad + until(p, stocks, lambda _: sold, everybody, 0))
+        for n in stay:
             p3.click(p.seat(n), "Cancel")
         p.wait_globe()
         p.assert_worlds_equal("after the return")
