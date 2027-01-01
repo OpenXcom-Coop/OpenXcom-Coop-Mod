@@ -628,8 +628,8 @@ void testAutoReady(bool on)
 
 bool testAutoReadyPending(Game *game)
 {
-	return g_autoReady && beforeStart(game) && joinDone(game)
-		&& CoopPlayers::connected().size() > 1 && !everybodyReady(game);
+	// a player whose join is not done yet presses READY in a moment too
+	return g_autoReady && beforeStart(game) && CoopPlayers::connected().size() > 1 && !everybodyReady(game);
 }
 
 }
