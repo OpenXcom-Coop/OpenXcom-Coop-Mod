@@ -589,10 +589,11 @@ class Run:
         told = []
         for _ in range(2):
             for pl in self.players:
+                air = pl.gc.cmd({"cmd": "dogfight_state"})
                 told.append({"seat": pl.seat, "minute": minutes_of(self.time(pl.gc)), "states": session.states(pl.gc),
-                             "clock": pl.gc.cmd({"cmd": "geo_clock"}), "dogfights": [
+                             "clock": pl.gc.cmd({"cmd": "geo_clock"}), "fights to begin": air.get("pending"), "dogfights": [
                                  {k: f.get(k) for k in ("craftType", "craftId", "ufoId", "minimized", "ended", "visible", "statusText")}
-                                 for f in pl.gc.cmd({"cmd": "dogfight_state"}).get("dogfights") or []]})
+                                 for f in air.get("dogfights") or []]})
             time.sleep(1)
         told.append(self.players[0].gc.cmd({"cmd": "session_seats"}))
         return told
