@@ -304,6 +304,7 @@
   "test_partner_leaves_behind_lobby": 55.0,
   "test_partner_mark_in_base": 17.1,
   "test_party_abort_vote": 70.0,
+  "test_party_all_leave": 90.0,
   "test_party_battle_repair": 70.0,
   "test_party_full_craft": 90.0,
   "test_party_lines": 75.0,
