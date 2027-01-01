@@ -237,7 +237,7 @@ class Rows:
         self.equal("start", "shown", self.by_seat(shown_funds),
                    {s: SHOWN if s in self.aliens else want[p.names[s]] for s in seats(p)}, "the balance each player sees")
         crews = self.by_seat(lambda gc: [skyranger(gc, p.bases[s])["soldiers"] for s in self.xcom])
-        crew = [min(8, share(14, len(self.xcom), i)) for i in range(len(self.xcom))]
+        crew = [min(8, share(14, len(self.xcom), 0))] * len(self.xcom)      # a craft's places go to its own player first
         self.equal("start", "crews", crews, self.everywhere(crew), "soldiers aboard each player's first Skyranger")
 
     def row_orders(self):
@@ -296,6 +296,11 @@ class Rows:
         time.sleep(QUIET_S)
         self.equal("research", "windows", {s: told(s) for s in seats(p)}, {s: s == owner for s in seats(p)},
                    "who saw the research window")
+        self.to_globe()
+
+    def to_globe(self):
+        """Every player closes its windows, until all of them are on the globe."""
+        self.p.wait_all("the globe", lambda gc: close_windows(gc) or geo.on_geoscape(gc), timeout=60)
         self.p.wait_globe()
 
     def row_month(self):
@@ -324,7 +329,7 @@ class Rows:
                                              for s in self.xcom}, "own upkeep, player costs, balance")
         seen = {s: [line(report[s], "Player Costs"), money(line(report[s], "Balance"))] for s in self.aliens}
         self.equal("month", "alien_report", seen, {s: [None, [SHOWN]] for s in self.aliens}, "player costs, balance")
-        p.wait_globe()
+        self.to_globe()
         try:
             p.assert_worlds_equal(f"{self.name} after the month")
             self.cell("month", "equal", True, "every world equal to the host's")
@@ -348,10 +353,12 @@ class Rows:
                 except Exception as e:  # noqa: BLE001
                     why = f"{type(e).__name__}: {str(e)[:400]}"
                     try:
-                        self.p.wait_globe()
+                        self.to_globe()
                     except Exception:  # noqa: BLE001 - the next row says what it finds
                         pass
             done = {n for n, _ in self.results}
+            if why and why != error and all(f"{self.name}.{row}.{name}" in done for name in cells):
+                self.cell(row, "end", False, why)        # every cell was read, and then the row did not get back to the globe
             for name in cells:
                 if f"{self.name}.{row}.{name}" not in done:
                     self.cell(row, name, False, f"blocked: {why or 'not reached'}")
