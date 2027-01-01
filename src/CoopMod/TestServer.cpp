@@ -2825,6 +2825,19 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 		}
 	}
+	else if (cmd == "finish_new_base")
+	{
+		// A new base whose player is at its name or at its lift already: gives it the name <name> and the lift at <liftX>,<liftY>.
+		if (BaseNameState* nameState = findState<BaseNameState>(_game))
+			nameState->setNameAndConfirm(req.get("name", "New Base").asString());
+		PlaceLiftState* lift = findState<PlaceLiftState>(_game);
+		if (!lift)
+			resp["error"] = "no PlaceLiftState";
+		else if (lift->harnessPlaceLift(req.get("liftX", 2).asInt(), req.get("liftY", 2).asInt()))
+			resp["ok"] = true;
+		else
+			resp["error"] = "no access lift available";
+	}
 	else if (cmd == "shared_cmd")
 	{
 		// Submit an arbitrary shared_cmd through the protocol (used to
@@ -14013,9 +14026,10 @@ bool TestServer::executeCursorColours(const std::string& cmd, const Json::Value&
 
 /**
  * Geoscape ally-marker hook, a further sub-dispatcher for the same C1061 reason as the others. TEST-ONLY.
- *  peer_marks  read-only: for each of the twelve '+' markers of the geoscape on the stack (the six speed buttons, 5 Secs
- *              to 1 Day, then the six toolbar buttons, Intercept to Funding) its text, whether it is visible and every
- *              colour in its drawn surface; the partner's reported speed button and screen, how long ago its last
+ *  peer_marks  read-only: for each of the twelve buttons with '+' markers of the geoscape on the stack (the six speed
+ *              buttons, 5 Secs to 1 Day, then the six toolbar buttons, Intercept to Funding) the text of its marks, whether
+ *              they are visible and every colour in their drawn surfaces, shownSeats = the players whose marks stand there
+ *              and seatColours = the colours of each one's mark; the partner's reported speed button and screen, how long ago its last
  *              time packet came, and this machine's own selected speed.
  * Returns true if @a cmd was ours.
  */
@@ -14034,16 +14048,33 @@ bool TestServer::executePeerMarks(const std::string& cmd, const Json::Value& req
 	Json::Value marks(Json::arrayValue);
 	for (int i = 0; i < 12; ++i)
 	{
-		Text* mark = geo->getPeerMarker(i);
 		Json::Value m(Json::objectValue);
 		m["index"] = i;
 		m["button"] = i < 6 ? "speed" : "screen";
-		m["text"] = mark->getText();
-		m["visible"] = mark->getVisible();
+		m["shownSeats"] = Json::Value(Json::arrayValue);
+		for (int seat : CoopPlayers::others())
+			if (geo->getPeerButton(seat) == i)
+				m["shownSeats"].append(seat);
+		std::string text;
+		bool visible = true;
 		bool used[256] = {};
-		for (int y = 0; y < mark->getHeight(); ++y)
-			for (int x = 0; x < mark->getWidth(); ++x)
-				used[mark->getPixel(x, y)] = true;
+		m["seatColours"] = Json::Value(Json::arrayValue);
+		for (Text* mark : geo->getPeerMarkers(i))
+		{
+			bool usedHere[256] = {};
+			text += mark->getText();
+			visible = visible && mark->getVisible();
+			for (int y = 0; y < mark->getHeight(); ++y)
+				for (int x = 0; x < mark->getWidth(); ++x)
+					used[mark->getPixel(x, y)] = usedHere[mark->getPixel(x, y)] = true;
+			Json::Value colours(Json::arrayValue);
+			for (int c = 1; c < 256; ++c)
+				if (usedHere[c])
+					colours.append(c);
+			m["seatColours"].append(colours);
+		}
+		m["text"] = text;
+		m["visible"] = visible;
 		Json::Value positions(Json::arrayValue);
 		for (int c = 1; c < 256; ++c)
 			if (used[c])
@@ -17526,6 +17557,16 @@ std::string TestServer::execute(const std::string& line)
 						// the exact string the geoscape UI would show (shared code
 						// path -> host and client must match)
 						jc["displayStatus"] = c->getDisplayStatus(_game->getLanguage());
+						Json::Value vehicles(Json::arrayValue); // the tanks aboard, each with its player
+						for (const Vehicle* vehicle : *c->getVehicles())
+						{
+							Json::Value row(Json::arrayValue);
+							row.append(vehicle->getRules()->getType());
+							row.append(vehicle->getCoop());
+							row.append(vehicle->getOwnerPlayerName());
+							vehicles.append(row);
+						}
+						jc["vehicles"] = vehicles;
 						crafts.append(jc);
 					}
 					jb["crafts"] = crafts;
@@ -20269,6 +20310,15 @@ std::string TestServer::execute(const std::string& line)
 			// harness to assert dialog wording/scaling and to catch a lingering
 			// "Connecting..." (code 15) buried under the lobby.
 			CoopState* cs = findState<CoopState>(_game);
+			// the host's wait for the players ended without a click; {taken: true} ends the report of it,
+			// {keepWaiting: true} puts that end off until {keepWaiting: false}
+			resp["wentOnByItself"] = CoopState::wentOnByItself;
+			if (req.get("taken", false).asBool())
+				CoopState::wentOnByItself = false;
+			if (req.isMember("keepWaiting"))
+				CoopState::harnessKeepsWaiting = req["keepWaiting"].asBool();
+			resp["keepWaiting"] = CoopState::harnessKeepsWaiting;
+			resp["everybodyBack"] = cs && cs->getStateCode() == COOP_DLG_WAIT_PLAYERS && cs->waitSatisfied();
 			if (!cs)
 			{
 				resp["present"] = false;

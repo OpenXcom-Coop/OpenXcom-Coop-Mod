@@ -251,6 +251,8 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_STATUS | WIRED | - | The heading of the lobby's READY column. |
 | STR_COOP_LOBBY_PRESS_READY | WIRED | - | The lobby's line (`LobbyMenu::waitingText`) for a player who has not pressed READY, once somebody has joined: `{N}` = how many players are here. |
 | STR_COOP_LOBBY_CHOOSE_THEN_READY | WIRED | - | The same line for the host of a new custom battle: a setting changed later takes READY back, so the settings come first. |
+| STR_COOP_LOBBY_CHOOSE_AND_EQUIP | WIRED | - | The same line while the host has not opened EQUIP CRAFT in the battle settings. Before that nobody else can choose soldiers. Not when everybody plays the aliens. |
+| STR_COOP_LOBBY_EQUIP_THEN_READY | WIRED | - | The same line for another player on X-COM's side who has not opened the own EQUIP CRAFT: without it that player has no soldiers in the battle. |
 | STR_COOP_LOBBY_ALL_READY_PRESS | WIRED | - | The same line for the host when everybody has pressed READY: `{0}` = the button that starts. |
 | STR_COOP_LOBBY_ALL_READY_BATTLE | WIRED | - | The same for the others before a custom battle: `{0}` = the host's name. |
 | STR_COOP_LOBBY_ALL_READY_CAMPAIGN | WIRED | - | The same for the others before a new campaign: `{0}` = the host's name. |
@@ -262,6 +264,7 @@ allowed as long as its row says so.
 | STR_COOP_LOBBY_MISSING | WIRED | - | The Status column of a player of the saved campaign who is not in the lobby. |
 | STR_COOP_PLAYER_HAS_JOINED | WIRED | - | The chat line of the other players when `{0}` joins. |
 | STR_COOP_PLAYER_HAS_LEFT | WIRED | - | The host's window and the chat line of the other players when `{0}` leaves. |
+| STR_COOP_PLAYERS_HAVE_LEFT | WIRED | - | The same window of the host when more than one player has left before its OK. |
 | STR_COOP_LOBBY_SETTINGS_CHANGED | WIRED | - | The same line after a changed setting took READY back for all, until this player presses it again. |
 | STR_COOP_LOBBY_BATTLE_NEEDS_READY | WIRED | - | The dialog (`COOP_DLG_NOT_READY`) on OK in the battle settings while somebody has not pressed READY: `{0}` = the names. No battle is made. |
 | STR_COOP_INVALID_PORT | WIRED | - | The dialog (`COOP_DLG_INVALID_PORT`) over HOST, DIRECT CONNECT, ADD SERVER or the server list when the typed or saved port is not a whole number from 1 to 65535. OK returns to that window, nothing is saved or sent. |

@@ -41,6 +41,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 import shared_fixture
 import session
 import geo
@@ -49,6 +50,7 @@ RIFLE = "STR_RIFLE"
 COOP_DLG_CLIENT_RESUME_HOLD = 68
 DEBOUNCE_S = 3.0  # SharedEcon RESYNC_DEBOUNCE_MS: a mismatch must survive this
 STREAM_LINE = "[coop-shared] streaming authoritative world to client"
+STREAM_END = f", seat {harness.CLIENT_SEAT}"        # the copies for this test's client
 BUSY_LINE = "[coop-shared] resync request dropped: streamer busy"
 RELEASE_LINE = "restream adopted; released the client hold"
 HELD_LINE = "result(s) held during the restream"
@@ -68,6 +70,10 @@ class _Log:
 
     def count(self, text):
         return self.tail().count(text)
+
+    def streams(self):
+        """The copies of the world for this test's client."""
+        return len([line for line in self.tail().splitlines() if STREAM_LINE in line and line.rstrip().endswith(STREAM_END)])
 
 
 def _funds(gc):
@@ -228,9 +234,10 @@ def main():
         r = host.ok({"cmd": "buy", "item": RIFLE, "count": 2})
         assert r.get("sent"), f"race: host buy not made: {r}"
         host.ok({"cmd": "force_resync"})
-        assert hlog.count(STREAM_LINE) == 1 and hlog.count(BUSY_LINE) == 1, (
+        busy = hlog.count(BUSY_LINE)        # one for each player when there are more
+        assert hlog.streams() == 1 and (busy == 1 or len(shared_fixture.SEATS) > 2 and busy), (
             f"race fixture: the stream was not in flight after the buy "
-            f"(streams={hlog.count(STREAM_LINE)}, busy drops={hlog.count(BUSY_LINE)})")
+            f"(streams={hlog.streams()}, busy drops={hlog.count(BUSY_LINE)})")
         # The host queues its own command like a client's and applies it on its
         # first update after the stream ended.
         host.ok({"cmd": "hold_world_stream", "on": False})
@@ -253,7 +260,7 @@ def main():
         # A lost result shows as a mismatch that must survive the debounce
         # before the replica asks again; wait well past it.
         time.sleep(2 * DEBOUNCE_S + 1.0)
-        rs, streams = _resync(client), hlog.count(STREAM_LINE)
+        rs, streams = _resync(client), hlog.streams()
         assert streams == 1 and rs["requests"] == 0 and not rs["gaveUp"], (
             f"race: the result made during the restream was lost; it took "
             f"{streams} restream(s) and {rs['requests']} replica request(s) "
@@ -277,11 +284,12 @@ def main():
         host.wait_for("late: the host is between the last steps of a stream",
                       lambda: host.ok({"cmd": "hold_stream_end"})["holding"] or None,
                       timeout=30, interval=0.02)
+        before = hlog.streams() + hlog.count(BUSY_LINE)
         client.ok({"cmd": "force_resync"})
         host.wait_for("late: the host has the request",
-                      lambda: (hlog.count(STREAM_LINE) + hlog.count(BUSY_LINE) == 2) or None,
+                      lambda: (hlog.streams() + hlog.count(BUSY_LINE) > before) or None,
                       timeout=30, interval=0.02)
-        during = [hlog.count(STREAM_LINE) - 1, hlog.count(BUSY_LINE)]
+        during = [hlog.streams() - 1, hlog.count(BUSY_LINE)]
         host.ok({"cmd": "hold_stream_end", "on": False})
         # The client can be back in its world before the hold is lifted. The host
         # turns requests away until its stream is over, and a client that was
@@ -307,7 +315,7 @@ def main():
             f"late: after a request at the end of a stream (served / turned away "
             f"{during}) the next one brought no world within 20 s: funds host="
             f"{_funds(host)} client={_funds(client)}; host log: streams "
-            f"{hlog.count(STREAM_LINE)}, busy {hlog.count(BUSY_LINE)}")
+            f"{hlog.streams()}, busy {hlog.count(BUSY_LINE)}")
         client.wait_for("late: client released",
                         lambda: (_coop(client)["coopDialog"] != COOP_DLG_CLIENT_RESUME_HOLD) or None,
                         timeout=30, interval=0.1)

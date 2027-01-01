@@ -134,7 +134,7 @@ def hatch(rd):
 
 def waits(rd):
     d, t = rd["dialog"], rd["dialog"].get("title") or ""
-    return (d.get("backVisible") is False and (rd["buttons"].get("RESUME") or {}).get("visible") is False and t != READY and WAITING in t)
+    return (d.get("backVisible") is False and (rd["buttons"].get("RESUME") or {}).get("visible") is not True and t != READY and WAITING in t)
 
 class Row:
     def __init__(self, rid, cells, x):

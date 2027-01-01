@@ -235,6 +235,7 @@ def rejoin(x, key, skirmish, ev):
     x.client2 = c2 = GameClient("client2", 3, make_user_dir(x.tag + "_client2"))
     c2.spawn(); c2.connect()
     t0 = time.time()
+    session.keep_waiting(h)
     if skirmish:
         try:
             rejoin_skirmish(c2, key)
@@ -266,7 +267,7 @@ def resume(x, ev):
         if top(h) == PROFILE:
             ev.setdefault("profile_ok", []).append([h.name, "resume", q(h, {"cmd": "profile_ok", "top": True}).get("ok")])
         d = dlg(h)
-        if top(h) == CS and d.get("code") == 62 and d.get("backVisible") is True:
+        if session.everybody_is_back(h):
             ev["RESUME dialog"] = d
             return True
     try:

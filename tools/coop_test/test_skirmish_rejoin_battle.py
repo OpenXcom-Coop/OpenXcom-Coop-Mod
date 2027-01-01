@@ -222,6 +222,7 @@ def scenario_rejoin_and_resume():
         # the player comes back in a fresh process (the report's flow: they went
         # all the way out to the main menu)
         client2.spawn(); client2.connect()
+        session.keep_waiting(host)
         rejoin_skirmish(client2, port)
 
         # REJOIN: the returning client must land in the RUNNING battle, held.
@@ -239,28 +240,21 @@ def scenario_rejoin_and_resume():
         print(f"PASS rejoin-client: landed in the running battle, held on "
               f"{hold.get('title')!r}")
 
-        # ...and the host's freeze dialog flips to the ready half. The join also
-        # lands a "<player> has joined" popup on top of it, and a dialog only
-        # think()s while it is the top state, so clear that as it appears.
+        # ...and the host's freeze dialog is over: nobody is missing any more. It
+        # has no button for that and no popup over it (keep_waiting holds it here).
         def _resume_offered():
-            if session.has_state(host, "Profile"):
-                host.cmd({"cmd": "profile_ok"})
-                return None
-            return dialog(host).get("backVisible") or None
+            return session.everybody_is_back(host) or None
 
-        host.wait_for("host dialog offers RESUME", _resume_offered,
+        host.wait_for("host's wait is over", _resume_offered,
                       timeout=120, interval=0.5)
         d = dialog(host)
         assert d["code"] == COOP_DLG_WAIT_PLAYERS, f"REJOIN: wrong dialog: {d}"
-        assert d["title"] == "All players connected", \
-            f"issue #93 REJOIN: dialog did not report the peer's return: {d}"
-        assert d["backText"] == "RESUME", f"REJOIN: action is not RESUME: {d}"
-        assert not d["saveQuitVisible"] and not d["abandonVisible"], \
-            f"REJOIN: the escape hatch outlived the wait: {d}"
-        print(f"PASS rejoin-host: {d['title']!r} with {d['backText']!r}")
+        assert not d["backVisible"] and not has(host, "Profile"), \
+            f"REJOIN: the host has something to press: {d} {states(host)}"
+        print("PASS rejoin-host: everybody is back, nothing to press")
 
-        # RESUME: both machines return to the battle they were in.
-        host.ok({"cmd": "coop_dialog_back"})
+        # The wait ends by itself: both machines return to the battle they were in.
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         for gc, tag in ((host, "host"), (client2, "client")):
             gc.wait_for(f"{tag} back on the tactical map",
                         lambda gc=gc: (top(gc) == "BattlescapeState") or None,

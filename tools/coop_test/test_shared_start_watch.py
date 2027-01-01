@@ -671,8 +671,10 @@ def row_named(host, client, views, row="named", view_row=True):
 
 def row_finished(host, client, t0, views, row, view_row=True):
     """From t0 (the host's OK on the base name, or its last start facility): the finished world reaches the client,
-    which holds on 68 (its own view kept when `view_row`), then BEGIN on 62 and both machines live with equal worlds.
+    which holds on 68 (its own view kept when `view_row`), then the host's wait 62 ends by itself and both machines are live
+    with equal worlds. session.keep_waiting holds that end back, so that the cells can read the client on 68.
     True when the session came up live."""
+    session.keep_waiting(host)
     seen = {}
     last = None
     while time.time() - t0 < NAMED_S:
@@ -710,27 +712,28 @@ def row_finished(host, client, t0, views, row, view_row=True):
              {"client": cv2, "host": hv2})
         cell(f"{row} the host's view is the one it had in the view row", hv2 == hv1, hv1, hv2)
 
-    # the host's BEGIN shows on its wait dialog (62 for a Shared host); the client still holds until it is pressed
+    # the host's wait dialog (62 for a Shared host) is over, without a button; the client holds until it has closed
     shown = {}
 
     def begin_shown():
         shown["dialog"] = dialog(host)
         shown["stack"] = stack(host)
         d = shown["dialog"]
-        return d if shown["stack"][-1:] == ["CoopState"] and d and d.get("code") == 62 and d.get("back") else None
+        return d if (shown["stack"][-1:] == ["CoopState"] and d and d.get("code") == 62 and not d.get("back")
+                     and session.everybody_is_back(host)) else None
 
     try:
-        host.wait_for("host BEGIN on 62", begin_shown, timeout=BEGIN_S, interval=0.05)
+        host.wait_for("the host's 62 is over", begin_shown, timeout=BEGIN_S, interval=0.05)
     except TimeoutError:
         pass
     cd = dialog(client)
-    cell(f"{row} the host shows BEGIN on its wait dialog 62", bool(begin_shown()), "dialog 62 with BEGIN",
+    cell(f"{row} the host's wait dialog 62 is over, nothing to press", bool(begin_shown()), "dialog 62, no button",
          {"dialog": shown.get("dialog"), "stack": (shown.get("stack") or [])[-3:]})
-    cell(f"{row} the client still holds on dialog 68 when BEGIN shows", cd is not None and cd.get("code") == 68,
+    cell(f"{row} the client still holds on dialog 68 until the host's wait ends", cd is not None and cd.get("code") == 68,
          "dialog 68", {"dialog": cd, "stack": stack(client)[-3:]})
     if not shown.get("dialog") or shown["dialog"].get("code") != 62:
         return False
-    host.ok({"cmd": "coop_dialog_back"})
+    session.press_back_when_shown(host, "everybody is there", codes=(62,))
     t_b = time.time()
     while time.time() - t_b < LIVE_S:
         hs, cs = stack(host), stack(client)
@@ -739,7 +742,7 @@ def row_finished(host, client, t0, views, row, view_row=True):
         time.sleep(0.05)
     live = (stack(host)[-1:] == ["GeoscapeState"] and stack(client)[-1:] == ["GeoscapeState"]
             and not dialog(host) and not dialog(client))
-    cell(f"{row} both machines live on the geoscape within {LIVE_S} s of BEGIN", live,
+    cell(f"{row} both machines live on the geoscape within {LIVE_S} s of that", live,
          "both top GeoscapeState, no dialog", {"host": stack(host)[-2:], "client": stack(client)[-2:],
                                                "host dialog": dialog(host), "client dialog": dialog(client)})
     hc, cc = checksum(host), checksum(client)
@@ -982,7 +985,7 @@ def on_watch(st):
 def back_on_watch(host, client, t0, row):
     """From t0 (the client's join, or RESUME CAMPAIGN): the host's player-joined pop-up and the client's (when no world
     download is open under it) are closed and the host's RESUME on its wait dialog 62 is pressed when they show, as
-    players do, until the client is on the watch screen with no co-op dialog or REJOIN_S passed. Every co-op dialog the
+    players do, until the client is on the watch screen and neither has a co-op dialog, or REJOIN_S passed. Every co-op dialog the
     host shows is kept. (on the watch screen, seconds, the host's dialogs)"""
     host_dialogs, last, pressed = [], None, False
     while True:
@@ -995,7 +998,7 @@ def back_on_watch(host, client, t0, row):
             last = key
             print(f"EVIDENCE {row} {time.time() - t0:6.2f}s host={hs[-4:]} host dialog={hd} client={cs[-4:]} "
                   f"dialog={cd}", flush=True)
-        if on_watch(cs) and cd is None:
+        if on_watch(cs) and cd is None and hd is None:      # a player who loads faster than others watches before RESUME
             return True, round(time.time() - t0, 2), host_dialogs
         if time.time() - t0 >= REJOIN_S:
             return False, round(time.time() - t0, 2), host_dialogs

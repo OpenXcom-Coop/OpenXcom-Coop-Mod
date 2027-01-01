@@ -25,6 +25,8 @@ from test_delta_core import end_turn_cycle, settle_on_battlescape, short, desync
 from test_turn_baton import drive_full_cycle
 from test_turn_mode import set_mode, live_mode, TRADITIONAL
 
+SILENT_SKIP = "counts a line of the log that the host writes once for each player"
+
 PORT_PARALLEL, PORT_TRADITIONAL = "48514", "48523"   # this file's lobby ports (unused by every other test file)
 # measured on two boots of each mode, identical
 K_PARALLEL = 3                      # parallel: both counters after one END TURN cycle (the host keeps it at the pause)
@@ -180,6 +182,7 @@ def stage_rejoin(host, client, port, kind, ctx):
     client2 = ctx["client2"] = GameClient("rejoin", None, make_user_dir(f"rejoin_end_turn_{kind.lower()}_rejoin"))
     m.append(client2)
     step("3 client2 spawn and connect", lambda: (client2.spawn(), client2.connect()), m)
+    session.keep_waiting(host)
     step("4 rejoin_skirmish", lambda: rejoin_skirmish(client2, port), m)
 
     def s5():
@@ -193,13 +196,13 @@ def stage_rejoin(host, client, port, kind, ctx):
         def offered():
             if session.has_state(host, "Profile"):        # the join's popup sits over the dialog
                 return host.cmd({"cmd": "profile_ok"}) and None
-            return dialog(host).get("backVisible") or None
+            return session.everybody_is_back(host) or None
         host.wait_for("host dialog offers RESUME", offered, timeout=120, interval=0.5)
         d = dialog(host)
-        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and d.get("backText") == "RESUME", f"host dialog {d}"
+        assert d.get("code") == COOP_DLG_WAIT_PLAYERS and not d.get("backVisible"), f"host dialog {d}"
 
     def s7():
-        host.ok({"cmd": "coop_dialog_back"})
+        session.press_back_when_shown(host, "everybody is back", codes=(COOP_DLG_WAIT_PLAYERS,))
         for gc in (host, client2):
             gc.wait_for(f"{gc.name} top BattlescapeState", lambda gc=gc: (top(gc) == "BattlescapeState") or None,
                         timeout=120, interval=0.5)

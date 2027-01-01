@@ -180,6 +180,8 @@ def drive(host, client, ev, plan, name, quiet):
                 d = gc.cmd({"cmd": "coop_dialog_info"})
                 if [who, d.get("code")] not in [x[:2] for x in rec["coop"]]:
                     rec["coop"].append([who, d.get("code"), round(time.time() - t0, 2)])
+        if not begun and session.went_on_by_itself(host):
+            begun, last = True, time.time()
         if not begun and top(host) == "CoopState":
             d = host.cmd({"cmd": "coop_dialog_info"})
             if d.get("code") in (60, 62) and d.get("backVisible") is True:

@@ -43,6 +43,8 @@ import session
 import test_cydonia_ending as ce
 from test_multistage import FixtureMiss, short, rc, stack, evidence, wait_until
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY_CANCEL = 27          # Options::keyCancel default (SDLK_ESCAPE)
 SKIP_AT_S = 5.0          # the first keyCancel, s after the abort OK
 CHECK_AT_S = 10.0        # partner_leaves_in_ending: the host's top read, s after the OK

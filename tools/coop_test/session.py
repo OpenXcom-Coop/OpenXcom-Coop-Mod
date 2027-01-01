@@ -2920,17 +2920,43 @@ def wait_peer_base_shown(gc, base_name, timeout=30):
                            "coopIcon): %r" % (gc.name, base_name, timeout, seen.get("bases"))) from e
 
 
+def went_on_by_itself(host):
+    """True once for each time that the host's wait for players who load or come back (62) has ended by itself."""
+    return host.cmd({"cmd": "coop_dialog_info", "taken": True}).get("wentOnByItself") is True
+
+
+def keep_waiting(host):
+    """The host's wait for players (62) does not end by itself until press_back_when_shown(codes=(62,)) lets it: for a test
+    that looks at the machines while they wait for the host."""
+    host.ok({"cmd": "coop_dialog_info", "keepWaiting": True})
+
+
+def everybody_is_back(host):
+    """True when everybody the host's 62 waited for is there and has loaded: it has ended by itself, or keep_waiting() holds
+    it. press_back_when_shown(codes=(62,)) is the step after it."""
+    d = host.cmd({"cmd": "coop_dialog_info"})
+    return d.get("wentOnByItself") is True or d.get("everybodyBack") is True
+
+
 def press_back_when_shown(gc, what, codes=None, timeout=60):
     """press the top co-op dialog's BEGIN / RESUME / OK only once a player could: wait
     (bounded) until the top state is a CoopState whose back button coop_dialog_info reports shown (and whose code is in
     `codes` when given), then press it. A host wait dialog (60 / 62) shows its button up to 0.5 s after it is ready
-    (CoopState.cpp :1111-1117, :1199-1213). A timeout raises with the dialog and the stack. Returns the press reply."""
+    (CoopState.cpp :1111-1117, :1199-1213). A timeout raises with the dialog and the stack. Returns the press reply.
+    The host's wait for players who load or come back (62) has no button: it ends by itself once everybody is there. With
+    62 in `codes` that counts as pressed, also when it has ended before this call: {"ok": True, "byItself": True, "code": 62}.
+    A wait that keep_waiting() holds is let go here."""
     seen = {}
 
     def shown():
         seen["stack"] = states_stripped(gc)
         seen["dialog"] = gc.cmd({"cmd": "coop_dialog_info"})
         d = seen["dialog"]
+        if codes is not None and 62 in codes:
+            if d.get("keepWaiting") and d.get("everybodyBack"):
+                gc.ok({"cmd": "coop_dialog_info", "keepWaiting": False})
+            if went_on_by_itself(gc):
+                return {"byItself": True}
         if not seen["stack"] or seen["stack"][-1] != "CoopState" or d.get("backVisible") is not True:
             return None
         if codes is not None and d.get("code") not in codes:
@@ -2938,7 +2964,8 @@ def press_back_when_shown(gc, what, codes=None, timeout=60):
         return d
 
     try:
-        gc.wait_for(what, shown, timeout=timeout)
+        if gc.wait_for(what, shown, timeout=timeout).get("byItself"):
+            return {"ok": True, "byItself": True, "code": 62}
     except TimeoutError as e:
         d = seen.get("dialog") or {}
         raise TimeoutError(f"{gc.name}: {what}: no shown co-op dialog button within {timeout} s: code={d.get('code')!r} "

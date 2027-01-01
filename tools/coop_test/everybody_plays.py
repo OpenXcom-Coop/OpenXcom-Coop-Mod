@@ -131,6 +131,7 @@ class Run:
         self.p, self.args, self.write = p, args, write
         self.players = [Player(p.seat_of(gc), gc, args.seed, write) for gc in p.all]
         self.pilot = silent.Autopilot()
+        self.bases = 0
 
     def in_battle(self):
         return bool(self.p.host.cmd({"cmd": "battle_state"}).get("inBattle"))
@@ -138,14 +139,23 @@ class Run:
     def vote(self, gc, choice):
         """Everybody has an opinion on what is asked. The host's own vote is YES already."""
         v = gc.cmd({"cmd": "vote_state"})
+        if not v.get("active"):
+            gc.cmd({"cmd": "vote_close"})       # the vote has failed, its window waits for CLOSE
+            return
         if v.get("active") and (v.get("votes") or [])[v.get("localSeat", 0):][:1] == [-1]:
-            yes = choice.random() < 0.6
+            yes = choice.random() < (0.1 if v.get("action") == "abandon_mission" else 0.6)   # a long battle shows more
             gc.cmd({"cmd": "vote_cast", "id": v["id"], "yes": yes})
             self.write("seat %d votes %s" % (self.p.seat_of(gc), "YES" if yes else "NO"))
 
     def others_turn(self, top):
         """The presses may have ended the turn of all players: then the aliens and the civilians play first."""
         return top == "BattlescapeState" and self.p.host.cmd({"cmd": "battle_state"}).get("side") not in (0, "player")
+
+    def finish_base(self, gc):
+        """A new base that got as far as its name has no way back: it gets its name and its lift."""
+        self.bases += 1
+        r = gc.cmd({"cmd": "finish_new_base", "name": "Base %d" % self.bases})
+        self.write("seat %d finishes a new base: %s" % (self.p.seat_of(gc), r))
 
     def gather(self, choice, timeout=120):
         """Everybody closes what is open, until all are on the globe, all on the battlescape or, after a custom battle, all at
@@ -161,6 +171,10 @@ class Run:
             else:
                 calm = 0
                 for n, (gc, top) in enumerate(zip(self.p.all, tops)):
+                    if top == "BattlescapeState" and "BasescapeState" in session.states_stripped(gc):
+                        # a click on the lift of a base shows how its soldiers would stand in a defence
+                        gc.cmd({"cmd": "inject_input", "kind": "key", "key": ESCAPE})
+                        continue
                     if top in ("GeoscapeState", "BattlescapeState", "MainMenuState"):
                         continue
                     if top == "VoteMenu":
@@ -169,6 +183,8 @@ class Run:
                         # an item on the mouse pointer goes back with a right click, before that OK does nothing
                         gc.cmd({"cmd": "inject_input", "kind": "click", "x": 2, "y": 2, "button": "right"})
                         gc.cmd({"cmd": "close_inventory"})
+                    elif top in ("BaseNameState", "PlaceLiftState"):
+                        self.finish_base(gc)
                     elif "BuildNewBaseState" in session.states_stripped(gc) or (    # the pilot would place a first base
                             not self.pilot.step(n, gc) and top not in WAITS):
                         gc.cmd({"cmd": "inject_input", "kind": "key", "key": ESCAPE})

@@ -21,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness
 from harness import GameClient, make_user_dir
 import shared_fixture
 import session
@@ -281,6 +282,8 @@ def main():
         # control.py's own note; parallel emits nothing at entry, as
         # test_end_turn_tally.py also checks).
         RESET_TALLY = {"turn": 0, "side": "", "count": 0, "needed": 0, "ready": [], "activeSeat": -1}
+        if harness.SILENT:      # the host sends the count again for each player who comes in after the first one
+            RESET_TALLY.update(side="player", needed=2)
         for gc, tag in ((host2, "host"), (client2, "client")):
             tally = session.event_state(gc).get("coopEndTurnTally", {})
             assert tally == RESET_TALLY, (
