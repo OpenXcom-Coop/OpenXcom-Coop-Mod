@@ -66,14 +66,14 @@ SEAT_FIELDS = frozenset((
     "activeSeat", "afterOwner", "beforeOwner", "busyOwnerSeat", "coop", "coopActiveSeat", "currentOwner", "localPlayer",
     "localSeat", "newOwner", "owner", "ownerSeat", "previousOwner", "saveOwnerId", "seat", "selectedUnitCoop", "soldierOwner",
     "starterSeat", "unpublishedPlayer"))
-SEAT_LISTS = frozenset(("ready", "recvSeats", "soldierOwners", "vehicleOwners"))
+SEAT_LISTS = frozenset(("marks", "ready", "recvSeats", "seats", "soldierOwners", "vehicleOwners"))
 LISTS_BY_SEAT = frozenset(("playerNames", "playerTeams", "votes"))
 SWAP = {1: CLIENT_SEAT, CLIENT_SEAT: 1}
 SILENT_SEATS = frozenset(range(2, 2 + COUNT))       # as the test reads them
 RESULTS_BY_SEAT = frozenset(("perSeatVerdict", "seats", "voters"))
 PLAYERS_BY_SEAT = frozenset(("ready", "recvSeats", "connected"))
 FIRST_BASES_S = 20          # a silent player waits so long for the first bases of the others
-DEFAULT_SEAT_1 = ("newbattle_seat_soldier",)        # these commands mean the client when they name no seat
+DEFAULT_SEAT_1 = ("get_coop", "lobby_state", "newbattle_seat_soldier")      # these commands mean the client when they name no seat
 
 
 def renamed(value, field=None):
@@ -81,6 +81,8 @@ def renamed(value, field=None):
     if isinstance(value, dict):
         # the owner of an item in a battle is a unit, not a player
         unit_owner = "slot" in value and "owner" in value
+        if field == "vehicleSeats":     # how many vehicles of one kind each player has, the host's first
+            return {k: [(v + [0] * 4)[SWAP.get(seat, seat)] for seat in range(2)] for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
         if field in LISTS_BY_SEAT and len(value) == 4:
@@ -290,10 +292,20 @@ class SilentPlayers:
         if self.busy or gc in self.pilot.games:
             return
         if WAY == 2:
+            if self._still_there(obj):
+                self.client = gc
+                return
             self.waiting = (gc, dict(obj))
             self._come_in()
         else:
             self.waiting = (gc, dict(obj))
+
+    def _still_there(self, join):
+        """The test's client comes back alone, into a session that the silent players have not left."""
+        if not self.joined or not self.pilot.games or self._host_of(join) is not self.host:
+            return False
+        with _Busy(self):
+            return all(m.sock and m._cmd({"cmd": "get_coop"}).get("coopStatic") for m in self.pilot.games)
 
     def after(self, gc, obj):
         """A command for both machines goes to the silent ones too. Way 1: the silent players come in as soon as the test
