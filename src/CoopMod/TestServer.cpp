@@ -2825,6 +2825,19 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 			}
 		}
 	}
+	else if (cmd == "finish_new_base")
+	{
+		// A new base whose player is at its name or at its lift already: gives it the name <name> and the lift at <liftX>,<liftY>.
+		if (BaseNameState* nameState = findState<BaseNameState>(_game))
+			nameState->setNameAndConfirm(req.get("name", "New Base").asString());
+		PlaceLiftState* lift = findState<PlaceLiftState>(_game);
+		if (!lift)
+			resp["error"] = "no PlaceLiftState";
+		else if (lift->harnessPlaceLift(req.get("liftX", 2).asInt(), req.get("liftY", 2).asInt()))
+			resp["ok"] = true;
+		else
+			resp["error"] = "no access lift available";
+	}
 	else if (cmd == "shared_cmd")
 	{
 		// Submit an arbitrary shared_cmd through the protocol (used to
@@ -2850,6 +2863,7 @@ bool TestServer::executeShared11(const std::string& cmd, const Json::Value& req,
 		resp["lastOrder"] = SharedEcon::lastOrderNumber(); // this machine's own count of orders
 		resp["applyQueued"] = SharedEcon::applyQueueDepth(); // the replica's queued shared_apply count
 		resp["applyHold"] = SharedEcon::applyHoldOn(); // the replica's apply hold
+		resp["heldArticles"] = SharedEcon::heldArticleCount(); // the host's Ufopaedia pages that wait for the other players
 		resp["ok"] = true;
 	}
 	else if (cmd == "shared_reset_stats")
@@ -9835,7 +9849,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		{
 			// coop (TEST-ONLY, HOST): the host TCP thread's next send to the partner takes its real send-failure
 			// branch (onConnect -3, the partner's socket closed). One-shot; inert unless armed. Response {ok, armed}.
-			coopTestForceSendFailureArm();
+			coopTestForceSendFailureArm(req.get("seat", 0).asInt());
 			Log(LOG_INFO) << "[coop-test] force_send_failure: armed";
 			resp["armed"] = true;
 		}
@@ -13792,7 +13806,7 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// loop's try, and so does every retry of it. One-shot arm; inert unless armed. Response {ok, armed}.
 		const std::string rxState = req.get("state", "").asString();
 		const bool rxBackHidden = req.get("backHidden", false).asBool();
-		coopTestThrowNextRxArm(rxState, rxBackHidden);
+		coopTestThrowNextRxArm(rxState, rxBackHidden, req.get("seat", 0).asInt());
 		Log(LOG_INFO) << "[coop-test] throw_next_rx: armed (state '" << rxState << "', backHidden " << (rxBackHidden ? 1 : 0) << ")";
 		resp["armed"] = true;
 		resp["ok"] = true;
@@ -17154,6 +17168,7 @@ std::string TestServer::execute(const std::string& line)
 				for (const std::string& t : nb->harnessMissionTypes())
 					types.append(t);
 				resp["missionTypes"] = types;
+				resp["before"] = nb->settingsKey();
 				if (req.isMember("type"))
 				{
 					const std::string want = req["type"].asString();
@@ -17543,6 +17558,16 @@ std::string TestServer::execute(const std::string& line)
 						// the exact string the geoscape UI would show (shared code
 						// path -> host and client must match)
 						jc["displayStatus"] = c->getDisplayStatus(_game->getLanguage());
+						Json::Value vehicles(Json::arrayValue); // the tanks aboard, each with its player
+						for (const Vehicle* vehicle : *c->getVehicles())
+						{
+							Json::Value row(Json::arrayValue);
+							row.append(vehicle->getRules()->getType());
+							row.append(vehicle->getCoop());
+							row.append(vehicle->getOwnerPlayerName());
+							vehicles.append(row);
+						}
+						jc["vehicles"] = vehicles;
 						crafts.append(jc);
 					}
 					jb["crafts"] = crafts;
@@ -20092,7 +20117,12 @@ std::string TestServer::execute(const std::string& line)
 			}
 			connectionTCP::password = password;
 			connectionTCP::isPasswordRequired = !password.empty();
-			connectionTCP::_coopGamemode = 1; // PVE
+			// a saved PvP campaign keeps its mode and its sides, as in HostMenu::hostTCPGame
+			const SavedGame *udpWorld = campaign && connectionTCP::session.lobbyMode == 2 ? _game->getSavedGame() : nullptr;
+			if (udpWorld && CoopSide::isPvpMode(udpWorld->getWorldGamemode()))
+				CoopSide::setSession(udpWorld->getWorldGamemode(), udpWorld->getWorldSides());
+			else
+				connectionTCP::_coopGamemode = 1; // PVE
 			// Ephemeral coop host port (port "0"): bind an OS-assigned UDP port
 			// and report it so the peer's join_udp dials the right one.
 			if (port == "0")
@@ -20286,6 +20316,15 @@ std::string TestServer::execute(const std::string& line)
 			// harness to assert dialog wording/scaling and to catch a lingering
 			// "Connecting..." (code 15) buried under the lobby.
 			CoopState* cs = findState<CoopState>(_game);
+			// the host's wait for the players ended without a click; {taken: true} ends the report of it,
+			// {keepWaiting: true} puts that end off until {keepWaiting: false}
+			resp["wentOnByItself"] = CoopState::wentOnByItself;
+			if (req.get("taken", false).asBool())
+				CoopState::wentOnByItself = false;
+			if (req.isMember("keepWaiting"))
+				CoopState::harnessKeepsWaiting = req["keepWaiting"].asBool();
+			resp["keepWaiting"] = CoopState::harnessKeepsWaiting;
+			resp["everybodyBack"] = cs && cs->getStateCode() == COOP_DLG_WAIT_PLAYERS && cs->waitSatisfied();
 			if (!cs)
 			{
 				resp["present"] = false;

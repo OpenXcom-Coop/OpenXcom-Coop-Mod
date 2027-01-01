@@ -47,6 +47,8 @@ from test_input_gating import next_stop_nth, cycle_selected_ids  # noqa: E402
 from test_delta_core import end_turn_cycle  # noqa: E402
 from test_seat_pacing import tab_select  # noqa: E402
 
+SILENT_SKIP = "has more in the craft than it holds when a third player's soldier is aboard"
+
 KEY = "49124"
 TANK = TBG.TANK                  # 1000000, the host seat's STR_TANK_CANNON (host own live [1000000, 10])
 CLICK_S = 0.3                    # after each click_widget (every read was stable at this wait)

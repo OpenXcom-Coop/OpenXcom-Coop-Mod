@@ -33,6 +33,8 @@ import geo  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "looks for the mark of one player and finds the mark of a silent player too"
+
 PORTS = (49920, 49921, 48135)
 BASE = "HostBase"         # the campaign's one base
 ARRIVALS = 3              # per player

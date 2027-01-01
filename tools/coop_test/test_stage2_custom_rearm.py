@@ -216,7 +216,7 @@ def rejoin_custom(host, ctx, n_j, evd):
         if session.has_state(host, "Profile"):
             evd["host profile_ok"] = q(host, {"cmd": "profile_ok"})
             time.sleep(0.5)
-        ctx["n_resume"] = len(log(host))
+        ctx["n_resume"] = n_j     # the wait ends by itself, so part 2 may be under way already
         evd["RESUME"] = session.press_back_when_shown(host, "host RESUME", codes=(60, 62))
         ctx["t_resume"] = time.time()
     except Exception as e:  # a timed-out wait or a machine gone: custom_rearm_4's own evidence

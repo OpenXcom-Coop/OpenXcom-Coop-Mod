@@ -50,6 +50,8 @@ from test_multistage import run_spine, FACTION_PLAYER  # noqa: E402
 from test_multistage_end import stage_guards, kill_all, close_end_turn, bview, MISSION_LANDING  # noqa: E402
 from test_cydonia_coop_start import _craft_and_soldiers, _seat, _aboard  # noqa: E402
 
+SILENT_SKIP = "expects that the battle waits for its one client before it begins or goes on: with more players the first one who is ready lets it begin"
+
 KEY = "48586"
 W, POLL, RJ = 15.0, 0.2, 60.0
 UNWIND, PARK = "failed battle start (", "part 2 waits for the partner"
@@ -255,7 +257,7 @@ def rejoin(host, ctx, key, tag, n_j, evd):
         if session.has_state(host, "Profile"):
             evd["host profile_ok"] = q(host, {"cmd": "profile_ok"})
             time.sleep(0.5)
-        ctx["n_resume"] = len(log(host))
+        ctx["n_resume"] = n_j     # the wait ends by itself, so part 2 may be under way already
         evd["RESUME"] = session.press_back_when_shown(host, "host RESUME", codes=(60, 62))
         ctx["t_resume"] = time.time()
     except Exception as e:  # a timed-out wait or a machine gone: campaign_rearm_7's own evidence

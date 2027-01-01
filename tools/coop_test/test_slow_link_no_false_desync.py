@@ -35,6 +35,8 @@ import test_separate_world_checksum as checksum  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from slow_link import SlowLink  # noqa: E402
 
+SILENT_SKIP = "counts the worlds that the host sends, one for each player"
+
 COOP_PORT = "47231"
 SLOW_MS = 250           # each way
 SLOW_BYTES_PER_S = 16000  # each way: about twice what the running geoscape needs
@@ -80,6 +82,7 @@ def row_join(host, client, link):
     session.new_campaign(host, client, port=COOP_PORT, transport="udp")
     assert link.packets, "join setup: the join did not go through the slow link"
     sent = log_times(host, checksum.STREAM_LINE)[0]
+    client.wait_for("the campaign loads on the client", lambda: log_times(client, BES.LOADGAME_PUSH) or None, timeout=20)
     took = log_times(client, BES.LOADGAME_PUSH)[0] - sent
     assert took >= MIN_TRANSFER_S, f"join setup: the campaign arrived after {took:.1f} s (want >= {MIN_TRANSFER_S} s)"
     time.sleep(MIN_TRANSFER_S)      # a mismatch after the adoption needs this long to count

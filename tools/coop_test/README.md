@@ -109,6 +109,17 @@ round all games are compared, and nobody may have asked for a repair. Modes:
 and `--seed` presses the same things again. Start it by hand, no runner takes
 it. All presses are in `presses.txt` next to the host's log.
 
+## Everybody works
+
+`everybody_works.py --players 4 --mode shared --months 4` runs one campaign in
+which every player gives real orders at the same time: buy, sell, hire, research,
+produce, build, transfer, new bases, crews, craft in the air, dogfights, landings,
+votes, the speed of the clock. After each round all worlds are compared, and the
+clock has to go on for everybody. Modes: `shared` and `separate`. `--orders` (per
+player and round), `--minutes` and `--seed` as above. Four months take about 10
+minutes. Start it by hand, no runner takes it. All orders and their answers are in
+`orders.txt` next to the host's log.
+
 ## Tests
 
 - `boot_check.py` - single-instance install smoke test.
@@ -123,6 +134,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_party_full_craft.py` - four players fill the Skyranger, everybody equips and walks out, and the soldiers go home with their owners.
 - `test_party_lines.py` - three players: a copy of the world that the host holds back for one player, and the messages that wait for a player on a slow line, hold up nobody else.
 - `test_party_slow_line.py` - four players, one of them on a slow line: orders, the start of a battle, steps and turns, nobody loses the session.
+- `test_party_wounded_vote.py` - three players: an order given while the host is asked about the fatally wounded waits once, names the host, and runs when the battle goes on.
 - `test_party_traffic.py` - three players, one month: every world is equal after each order, and the host does not send more than 600 kB to a player.
 - `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
 - `test_silent_player.py` - a player who does nothing holds nobody up: three days of a Separate campaign, a battle with traditional and with parallel turns, an abort vote.
@@ -136,12 +148,13 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_player_arrives_too_late.py` - a player gets through to a game in the moment in which the host leaves or either game is closed.
 - `test_lobby_lines.py` - the lobby's line and team hint in each kind of lobby, and leaving a running campaign from the HOST window.
 - `test_lobby_details_line.py` - the funds, bases and crafts of each player in the lobby are right, and the same on both machines.
-- `test_lobby_ready.py` - a campaign, a resumed campaign and a custom battle start only after every player has pressed READY, and a changed setting takes READY back. In every other test the games press READY by themselves (`auto_ready`, switched on by `GameClient.connect`).
+- `test_lobby_ready.py` - a campaign, a resumed campaign and a custom battle start only after every player has pressed READY, and a changed setting takes READY back. The host stays READY when the last guest leaves. In every other test the games press READY by themselves (`auto_ready`, switched on by `GameClient.connect`).
 - `test_player_name_missing.py` - nobody hosts or joins without a player name: HOST in the server list, the HOST window, DIRECT CONNECT and a saved server.
 - `test_host_name_new_campaign.py` - a new campaign is hosted under the saved name without a visit to the server list, a saved campaign under the name of its host.
 - `test_save_many_players.py` - a campaign with three or four players is saved at a format of its own, two-player saves keep theirs.
 - `test_lobby_many_players.py` - four games: the same four rows on every machine, READY of each, who gets a window and who a chat line at a join, a leave and a return, and four names in the save.
 - `test_lobby_seat_moves.py` - three games: the middle player leaves the lobby and the last one moves to that place, READY and DETAILS go with the player.
+- `test_lobby_random_actions.py` - four games do random things in the lobby: join, leave, disappear, change sides and settings, READY, START, another save or kind of game. After each one all lists say the same, and START is there exactly when everybody is READY. Over TCP, UDP and a public room. The last line names the seed of the run.
 - `test_solo_battle_many_players.py` - three games: a custom battle that the host began alone goes on with three, the soldiers are dealt at CONTINUE BATTLE, every joined player walks one.
 - `test_battle_save_many_players.py` - three games: the save of a custom battle names its players, and goes on only with them, each with the own soldiers.
 - `test_resume_many_players.py` - three games, Shared and Separate: the resumed lobby waits for everybody of the save and refuses a stranger and a name that is taken.
