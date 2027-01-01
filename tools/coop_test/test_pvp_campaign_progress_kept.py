@@ -253,16 +253,7 @@ class Row:
         self.crash_client()
         c = self.new_client("rejoin")
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": self.port, "player": "ClientPlayer"})
-
-        def held():
-            # both machines raise a "player joined" popup; close it as a player would
-            for gc in (self.host, c):
-                if session.has_state(gc, "Profile"):
-                    # top: a press while the world loads would close the LoadGameState over the client's Profile
-                    gc.cmd({"cmd": "profile_ok", "top": True})
-            return (session.has_state(c, "CoopState") and not session.has_state(self.host, "Profile")
-                    and self.host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-        c.wait_for(f"{self.name}: rejoined client holds for the host", held, timeout=60, interval=0.2)
+        session.wait_everybody_back(self.host, c, f"{self.name}: rejoined client has loaded the world")
         session.press_back_when_shown(self.host, f"{self.name} host RESUME", codes=(60, 62))
 
     def save_quit(self):

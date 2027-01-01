@@ -118,9 +118,8 @@ def join_and_resume(host, client, port, before_resume=None):
                 todo.pop()()
             pressed.append(host.ok({"cmd": "lobby_state"}).get("buttonText"))
             host.cmd({"cmd": "lobby_action"})   # RESUME
-        return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
-                and host.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-    PVP.wait_joined(host, client, "the client loaded the world and waits for the host", held, pressed)
+        return (session.everybody_is_back(host) and not any(session.has_state(host, s) for s in ("Profile", "LobbyMenu"))) or None
+    PVP.wait_joined(host, client, "the client loaded the world", held, pressed)
     session.press_back_when_shown(host, "host RESUME", codes=(60, WAIT_PLAYERS))
 
 

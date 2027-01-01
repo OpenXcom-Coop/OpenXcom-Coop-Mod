@@ -2938,6 +2938,19 @@ def everybody_is_back(host):
     return d.get("wentOnByItself") is True or d.get("everybodyBack") is True
 
 
+def wait_everybody_back(host, client, what, timeout=60):
+    """Until the client that joined a running game has loaded it. The "player joined" popups are closed as a player would.
+    press_back_when_shown(codes=(62,)) is the step after it. The client's own "Waiting for <host> to resume the game" (68) is no
+    sign for this: the host lets it go in the same moment, and a slow poll never sees it."""
+    def back():
+        for gc in (host, client):
+            if has_state(gc, "Profile"):
+                # top: a press while the world loads would close the LoadGameState over the client's Profile
+                gc.cmd({"cmd": "profile_ok", "top": True})
+        return (everybody_is_back(host) and not has_state(host, "Profile")) or None
+    client.wait_for(what, back, timeout=timeout, interval=0.2)
+
+
 def press_back_when_shown(gc, what, codes=None, timeout=60):
     """press the top co-op dialog's BEGIN / RESUME / OK only once a player could: wait
     (bounded) until the top state is a CoopState whose back button coop_dialog_info reports shown (and whose code is in

@@ -852,15 +852,7 @@ class Run:
             self.client = c
             cursors["client"] = 0
             c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": KEY, "player": CLIENT_NAME})
-
-            def held():
-                for gc in (h, c):
-                    if session.has_state(gc, "Profile"):
-                        # top: a press while the world loads would close the LoadGameState over the client's Profile
-                        gc.cmd({"cmd": "profile_ok", "top": True})
-                return (session.has_state(c, "CoopState") and not session.has_state(h, "Profile")
-                        and h.ok({"cmd": "get_coop"}).get("resumeAck")) or None
-            c.wait_for("rejoined client holds for the host", held, timeout=60, interval=0.2)
+            session.wait_everybody_back(h, c, "rejoined client has loaded the world")
             session.press_back_when_shown(h, "host RESUME", codes=(60, 62))
             ev["onGeoscape"] = [to_geoscape(gc, timeout=60) for gc in self.both()]
             geo.slow_clock(*self.both())
