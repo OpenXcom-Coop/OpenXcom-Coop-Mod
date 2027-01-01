@@ -121,6 +121,7 @@
 #include "CoopGeoCursor.h" // (test-only): geo_cursors, geo_cursor_marks
 #include "CoopSiteWatchState.h" // (test-only): site_watch
 #include "CoopNames.h" // (test-only): name_list
+#include "CoopOrderLine.h" // (test-only): order_line
 #include "CoopPlayers.h" // (test-only): names_window
 #include "../Savegame/BattleItem.h"
 #include "../Mod/RuleItem.h"
@@ -9118,6 +9119,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		return true;
 	if (executeVoteRule(cmd, req, resp))
 		return true;
+	if (executeOrderLine(cmd, req, resp))
+		return true;
 	if (executePeerMarks(cmd, req, resp))
 		return true;
 	if (executeSeats(cmd, req, resp))
@@ -9395,6 +9398,8 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// (-1 = idle / cannot attribute) - the input to the seat-attributed wait
 		// banner, exposed so a test can prove the ATTRIBUTION, not just the text.
 		resp["busyOwnerSeat"] = CoopArbiter::busyOwnerSeat();
+		// HOST: the seats whose order waits, longest waiting first (three or more players).
+		resp["orderLine"] = CoopArbiter::orderLine();
 		// The CLIENT's new-contact count
 		// (CoopArbiter::visibleHostileCount) - a pure read (the cancel policy's toggle-3 basis).
 		resp["visibleHostileCount"] = CoopArbiter::visibleHostileCount();
@@ -14040,6 +14045,39 @@ bool TestServer::executeVoteRule(const std::string& cmd, const Json::Value& req,
 			ballot.voters.push_back(CoopVoteRule::Voter{ static_cast<int>(ballot.voters.size()), answer.asInt() });
 		const CoopVoteRule::Result result = ballot.result(rule);
 		results.append(result == CoopVoteRule::Result::Yes ? "yes" : result == CoopVoteRule::Result::No ? "no" : "open");
+	}
+	resp["results"] = results;
+	resp["ok"] = true;
+	return true;
+}
+
+/// coop: the line of the players who wait to order (order_line), without a battle.
+/// steps: [["wait", seat] | ["leave", seat] | ["pass", free, ms] | ["may", seat]], results: the line after a wait or leave,
+/// the seat whose turn begins after a pass (-1 = none begins), true or false after a may.
+bool TestServer::executeOrderLine(const std::string& cmd, const Json::Value& req, Json::Value& resp)
+{
+	if (cmd != "order_line")
+		return false;
+	CoopOrderLine line;
+	Json::Value results(Json::arrayValue);
+	for (const Json::Value& step : req["steps"])
+	{
+		const std::string what = step[0u].asString();
+		if (what == "pass")
+			results.append(line.pass(step[1u].asBool(), step[2u].asUInt()) ? line.first() : -1);
+		else if (what == "may")
+			results.append(line.mayOrder(step[1u].asInt()));
+		else
+		{
+			if (what == "wait")
+				line.wait(step[1u].asInt());
+			else
+				line.leave(step[1u].asInt());
+			Json::Value seats(Json::arrayValue);
+			for (int seat : line.seats())
+				seats.append(seat);
+			results.append(seats);
+		}
 	}
 	resp["results"] = results;
 	resp["ok"] = true;
