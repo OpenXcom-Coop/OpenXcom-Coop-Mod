@@ -907,6 +907,9 @@ bool coopFatalVoteHolds(const char* held = nullptr);
 /// HOST - -1 unless the vote is open; else the lowest partner voter seat still
 /// deciding (busyOwnerSeat names it), or 0 when none is (the covered driver stands still on >= 0).
 int coopFatalVoteOpen();
+/// All voters of the open fatal-wounds vote who have not answered yet, this machine's player included. Empty when no vote
+/// is open.
+std::vector<int> coopFatalVoteMissing();
 
 /// TEST-ONLY - the abort vote's
 /// probe record (TestServer event_state `abortVote`, both machines). Session-lifetime and zero-valued until the vote

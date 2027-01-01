@@ -201,7 +201,9 @@ bool TestServer::executeCrews(const std::string& cmd, const Json::Value& req, Js
 		std::map<const Soldier*, Position> places;
 		const std::set<const Soldier*> locked = CrewLock::check(_game, craft, &places);
 		resp["ms"] = (int)(SDL_GetTicks() - start);
-		resp["sameSeed"] = RNG::getSeed() == seed;
+		resp["seeds"] = Json::Value(Json::arrayValue); // the state of the random numbers before and after the check
+		resp["seeds"].append(Json::Value::Int64((int64_t)seed));
+		resp["seeds"].append(Json::Value::Int64((int64_t)RNG::getSeed()));
 		resp["places"] = Json::Value(Json::arrayValue);
 		resp["locked"] = Json::Value(Json::arrayValue);
 		for (const Soldier* soldier : CrewOrder::leaving(craft->getBase()))

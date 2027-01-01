@@ -182,7 +182,12 @@ public:
 	const std::vector<std::string>& getPendingFactionRechecks() const { return _pendingFactionRechecks; }
 	const std::string& getPendingFactionFinaleOwner() const { return _pendingFactionFinaleOwner; }
 	void setPendingFactionFinaleOwner(const std::string& owner) { _pendingFactionFinaleOwner = owner; }
-	std::string nextMissionOwner(const std::vector<std::string>& playerNames);
+	/// Whose conditions the monthly scripts read, in the order in which the players are asked: first who waits for the
+	/// finale of an unfinished faction, then the others, starting one player later each month. Players of a finished
+	/// faction are left out. Each call is one month.
+	std::vector<std::string> monthPlayers(const std::vector<std::string>& playerNames);
+	/// True for one player, and for two players of one faction.
+	bool isSameFaction(const std::string& playerName, const std::string& otherName) const;
 	int getFactionDifficulty(const std::string& playerName, int fallback) const;
 };
 
@@ -325,6 +330,9 @@ void hostLandingPrompt(Game* game, Craft* craft, int seat, int shade, int number
 void submitLandReply(Game* game, Craft* craft, bool yes, bool patrol);
 void broadcastLandClose(Game* game, Craft* craft);
 void requestCydonia(Game* game, Craft* craft);
+/// Host: everybody has said YES to the final mission of @a craft, a craftMessage() as text. Nothing happens when that craft
+/// is gone or a battle runs.
+void startFinalMission(Game* game, const std::string& craft);
 /// The host plays the aliens on one world and the X-COM player's battle request (a landing or the final mission)
 /// started no battle: tells that player's machine; @a message is the reason it shows (empty: none).
 void refuseXcomBattle(Game* game, const std::string& message);

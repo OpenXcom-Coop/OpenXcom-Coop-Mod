@@ -14,7 +14,8 @@ Boots, one campaign each. All but shared are Separate campaigns.
             answered it with NO and says YES to the next one. The host's landing is played, then the other craft is
             asked about again and lands.
   defence   the second player's YES reaches the host while the battle for the host's base starts.
-  final     the second player's YES reaches the host while the final mission starts.
+  final     the second player's YES reaches the host while the host asks about the final mission: the craft lands, the
+            question about the final mission closes by itself.
 
   * PASS (exit 0): every check holds.
   * FAIL (exit 2): a check failed or a game process crashed.
@@ -31,6 +32,8 @@ import geo  # noqa: E402
 import separate_campaign_fixture as sep  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
+
+SILENT_SKIP = "expects the crews split between exactly two players"
 
 GEO, ASK, BRIEF, REPORT = ("GeoscapeState", "ConfirmLandingState", "BriefingState", "CoopReportState")
 SKYRANGER = "STR_SKYRANGER"
@@ -168,10 +171,11 @@ def play_and_leave(host, client, name):
     ready = session.drive_both_to_tactical(host, client, timeout=60)
     if not cell("%s: both reach the battle map" % name, ready, {"host": stack(host), "client": stack(client)}):
         return False
+    voters = session.abort_voters(host, client)
     host.ok({"cmd": "battle_action", "action": "abort"})
     host.wait_for("the abort question", lambda: top(host) == "AbortMissionState" or None, timeout=30, interval=0.1)
     host.cmd({"cmd": "dismiss_popup"})
-    session.abort_vote_yes(host, client)
+    session.abort_answers(host, voters, (client,))
 
     def out():
         done = True
@@ -364,11 +368,35 @@ def boot_defence():
 
 
 def boot_final():
-    def start(host, craft):
-        host.ok({"cmd": "open_select_destination", "craft_id": craft["id"], "craft_type": craft["type"]})
-        host.ok({"cmd": "open_cydonia", "craft_id": craft["id"], "craft_type": craft["type"]})
-        return {"cmd": "confirm_cydonia"}
-    boot_other("final", (49722, 49723, 48873), start, "STR_MARS_CYDONIA_LANDING")
+    js = sep.bring_up("two_land_final", (49722, 49723, 48873))
+    host, client = js.host, js.client
+    try:
+        geo.slow_clock(host, client)
+        mine, other = transport(host, "HostBase"), transport(host, "ClientBase")
+        load(client, "ClientBase", other)
+        to_sites(host, client, (("ClientBase", other, 0.35),))
+        run_until(host, client, lambda: top(client) == ASK, "the second player's question")
+        host.ok({"cmd": "open_select_destination", "craft_id": mine["id"], "craft_type": mine["type"]})
+        host.ok({"cmd": "open_cydonia", "craft_id": mine["id"], "craft_type": mine["type"]})
+        hold(host)
+        client.ok({"cmd": "confirm_landing"})
+        time.sleep(ARRIVED_S)
+        r = go(host, {"cmd": "confirm_cydonia"})
+        cell("setup: the host asks about the final mission", r.get("ok") and seen(
+            lambda: host.cmd({"cmd": "vote_state"}).get("action") == "final_mission", 10), r)
+        seen(lambda: BRIEF in stack(client) or REPORT in stack(client), 60)
+        time.sleep(1.0)
+        h, c = battle(host), battle(client)
+        cell("final: both are in the battle of the craft that landed",
+             h["type"] == c["type"] and h["type"] not in (None, "", "STR_MARS_CYDONIA_LANDING") and h["map"] == c["map"], {"host": h, "client": c})
+        cell("final: no desync", not h["desync"] and not c["desync"] and not any(REPORT in stack(gc) for gc in (host, client)),
+             {"host": stack(host), "client": stack(client)})
+        votes = {gc.name: gc.cmd({"cmd": "vote_state"}) for gc in (host, client)}
+        cell("final: nobody is asked about the final mission any more", all(not v.get("active") and not v.get("passed") for v in votes.values()), votes)
+        session.briefings_to_battlescape(host, client)
+        session.assert_hash_clean(host, client, full=True, what="the battle of the craft that landed")
+    finally:
+        js.shutdown()
 
 
 def main():

@@ -48,8 +48,18 @@ def assert_same_world(host, client, label, timeout=45):
             return h
         time.sleep(0.5)
     raise AssertionError(
-        f"{label}: Separate replicas did not converge\n"
-        f"host={canonical_world(host)!r}\nclient={canonical_world(client)!r}")
+        f"{label}: Separate replicas did not converge, host != {client.name}:\n  "
+        + "\n  ".join(differences(canonical_world(host), canonical_world(client))[:20]))
+
+
+def differences(one, other, where=""):
+    """The fields in which two worlds differ, a line for each."""
+    if isinstance(one, dict) and isinstance(other, dict):
+        return [line for key in sorted(set(one) | set(other), key=str)
+                for line in differences(one.get(key), other.get(key), "%s.%s" % (where, key))]
+    if isinstance(one, list) and isinstance(other, list) and len(one) == len(other):
+        return [line for i, (a, b) in enumerate(zip(one, other)) for line in differences(a, b, "%s[%d]" % (where, i))]
+    return [] if one == other else ["%s: %s != %s" % (where, str(one)[:200], str(other)[:200])]
 
 
 def assert_fresh_named_world(host, client):

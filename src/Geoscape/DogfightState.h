@@ -104,6 +104,7 @@ private:
 	bool _locallyVisible;
 	/// Test-only: keep a harness-created membership alive without advancing combat.
 	bool _harnessHold = false;
+	int _fightNumber = 0;
 	// craft min/max, radar min/max, damage min/max, shield min/max
 	int _colors[13];
 	// Ends the dogfight.
@@ -192,7 +193,10 @@ public:
 	void setMinimized(const bool minimized);
 	/// Handler for clicking the minimized interception window icon.
 	void btnMinimizedIconClick(Action *action);
-	/// Gets interception number.
+	/// Gets the number that tells the running dogfights apart: which one recharges the UFO's shield, which one it shoots at.
+	int getFightNumber() const { return _fightNumber; }
+	void setFightNumber(const int number) { _fightNumber = number; }
+	/// Gets interception number: the place of the window among those that this machine shows.
 	int getInterceptionNumber() const;
 	/// Sets interception number.
 	void setInterceptionNumber(const int number);
@@ -254,6 +258,8 @@ public:
 	int harnessTargetDist() const { return _targetDist; }
 	bool harnessEnd() const { return _end; }
 	int harnessUpdateCount() const { return _updateCount; }
+	/// Where the full-size window is on the screen, {left, top}.
+	std::pair<int, int> harnessWindowPosition() const;
 	/// Current stance as the df_state wire enum (0=standoff..4=disengage).
 	int harnessMode() const { return modeIndex(); }
 	/// The currently-highlighted (inverted) stance button as the same

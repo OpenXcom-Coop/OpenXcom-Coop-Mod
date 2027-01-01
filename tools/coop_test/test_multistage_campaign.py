@@ -119,7 +119,7 @@ def boot_campaign(host, client):
         host.ok({"cmd": "open_cydonia", "craft_id": craft})
         host.wait_for("Cydonia confirmation", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
         host.ok({"cmd": "set_seed", "seed": SEED})
-        host.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(host, client)
 
     step("open_cydonia + set_seed + confirm_cydonia", cydonia, m)
     step("stage-1 spine", lambda: session.briefings_to_battlescape(host, client), m)
@@ -214,7 +214,7 @@ def boot_separate(host, client):
         host.ok({"cmd": "open_cydonia", "craft_id": craft})
         host.wait_for("Cydonia confirmation", lambda: session.has_state(host, "ConfirmCydoniaState") or None)
         host.ok({"cmd": "set_seed", "seed": SEED})
-        host.ok({"cmd": "confirm_cydonia"})
+        session.confirm_final_mission(host, client)
 
     step("open_cydonia + set_seed + confirm_cydonia", cydonia, m)
     step("stage-1 spine", lambda: session.briefings_to_battlescape(host, client), m)
