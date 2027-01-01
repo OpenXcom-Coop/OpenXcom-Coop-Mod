@@ -24,6 +24,8 @@ import geo  # noqa: E402
 import session  # noqa: E402
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 
+SILENT_SKIP = "the first OK on the ending has to come from one of its own two machines, a silent player presses it too"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Event_Relay_Test")
 KEY_ENDING = "49434"
 T_W, EV_W, CUT_W = "STR_RELAY_T_WIN", "STR_RELAY_EV_WIN", "STR_RELAY_WIN"

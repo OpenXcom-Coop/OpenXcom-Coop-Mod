@@ -116,7 +116,7 @@ bool step(int seat, Outgoing& out)
 	}
 	if (!out.ended)
 	{
-		if (out.kind == Kind::World && coopTestWorldStreamIsHeld()) // TEST-ONLY hold_world_stream, inert unless armed
+		if (out.kind == Kind::World && coopTestWorldStreamIsHeld(seat)) // TEST-ONLY hold_world_stream, inert unless armed
 			return false;
 		Json::Value end;
 		end["state"] = out.kind == Kind::World ? "MAP_RESULT_LOAD_PROGRESS" : "MAP_RESULT_SAVE_PROGRESS";

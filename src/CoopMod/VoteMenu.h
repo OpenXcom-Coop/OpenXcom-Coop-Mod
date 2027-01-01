@@ -52,9 +52,8 @@ private:
 
 	std::uint64_t _voteId;
 	int _localSeat;
-	int _totalPlayers;
-	int _requiredYesVotes;
-	std::vector<int> _votes;
+	std::vector<int> _voters; // the seats that are asked, one row each
+	std::vector<int> _votes;  // by seat
 	// Names are copied from the host's vote_start packet in the same order as
 	// the vote array, so every machine shows the same identities.
 	VotePlayerNames _playerNames;
@@ -69,6 +68,7 @@ private:
 	void refreshPlayerRows();
 	void refreshStatus();
 	std::string playerName(int seat) const;
+	int vote(int seat) const;
 
 public:
 	VoteMenu(
@@ -76,7 +76,7 @@ public:
 		const std::string &action,
 		const std::string &title,
 		const std::string &question,
-		int totalPlayers,
+		const std::vector<int> &voters,
 		int requiredYesVotes,
 		const VotePlayerNames &playerNames,
 		std::uint32_t remainingMilliseconds);
@@ -90,6 +90,7 @@ public:
 	std::uint64_t getVoteId() const { return _voteId; }
 	bool isFinished() const { return _finished; }
 	const VotePlayerNames& getPlayerNames() const { return _playerNames; }
+	std::string getRuleText() const;
 	std::string getPlayerRowsText() const;
 	std::string getStatusText() const;
 
