@@ -411,13 +411,12 @@ class Test:
         assert wait_until(lambda: session.has_state(client, "MainMenuState"), 60), states(client)
         client.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": str(port), "player": SEATS["client"]})
 
-        def held():
+        def back():
             for m in self.both():
                 if session.has_state(m, "Profile"):
                     m.cmd({"cmd": "profile_ok", "top": True})
-            return (session.has_state(client, "CoopState") and not session.has_state(host, "Profile")
-                    and host.ok({"cmd": "get_coop"}).get("resumeAck"))
-        assert wait_until(held, 60, 0.2), (states(host), states(client))
+            return session.everybody_is_back(host)
+        assert wait_until(back, 60, 0.2), (states(host), states(client))
         session.press_back_when_shown(host, "host RESUME", codes=(60, 62))
         assert wait_until(lambda: top(client) == "GeoscapeState", 30), states(client)
         self.slow()
