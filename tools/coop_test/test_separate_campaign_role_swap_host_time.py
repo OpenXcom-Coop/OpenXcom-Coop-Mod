@@ -26,6 +26,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import GameClient, make_user_dir
+import geo
 import session
 
 
@@ -84,7 +85,11 @@ def main():
         b.ok({"cmd": "geo_set_speed", "idx": 4})
         time.sleep(1.0)
         before = clock(b)
-        time.sleep(4.0)
+        end = time.monotonic() + 4.0
+        while time.monotonic() < end:   # a UFO can be spotted meanwhile, and its window stops the clock
+            for gc in (a, b):
+                geo.drain_popups(gc)
+            time.sleep(0.1)
         after = clock(b)
         print(f"B host clock: {before} -> {after}")
         assert after != before, (

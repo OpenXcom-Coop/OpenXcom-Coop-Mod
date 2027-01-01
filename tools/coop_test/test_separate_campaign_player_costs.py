@@ -35,7 +35,7 @@ def main():
         client_month = client.ok({"cmd": "month_report"})
         host_base = host.ok({"cmd": "base_report", "base": "HostBase"})
         client_base = client.ok({"cmd": "base_report", "base": "ClientBase"})
-        player_count = 2
+        player_count = len(fixture.players())
         expected_host_funds = ((host_month["countryFunding"]
                                 - (host_base["monthlyMaintenance"]
                                    - host_base["personnelMaintenance"]))
@@ -55,9 +55,9 @@ def main():
             assert "monthlyPlayerBonus" not in report, report
         assert host_month["worldMaintenance"] == client_month["worldMaintenance"], (
             host_month, client_month)
-        assert (host_month["monthlyMaintenanceActual"]
-                + client_month["monthlyMaintenanceActual"]
-                == host_month["worldMaintenance"]), (host_month, client_month)
+        assert sum(gc.ok({"cmd": "month_report"})["monthlyMaintenanceActual"]
+                   for gc in [host, client] + fixture.silent_games()) == host_month["worldMaintenance"], (
+            host_month, client_month)
         for report in (host_month, client_month):
             assert report["monthlyMaintenanceDisplay"] == \
                 report["monthlyMaintenanceActual"], report
