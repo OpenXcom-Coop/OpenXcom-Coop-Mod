@@ -37467,12 +37467,10 @@ void coopGiftPump(Game* game)
 			}
 			std::string giver = connectionTCP::seatName(c.from);
 			if (giver.empty())
-				giver = CoopPlayers::name(c.from);
-			if (giver.empty())
-				giver = "Another player";
+				giver = CoopNames::ofSeats(game->getLanguage(), { c.from });
 			const std::string name = unit->getGeoscapeSoldier() ? unit->getGeoscapeSoldier()->getName()
 				: unit->getName(game->getLanguage());
-			game->pushState(new GiftNoticeState(giver + " gave " + name + " to you."));
+			game->pushState(new GiftNoticeState(game->getLanguage()->getString("STR_COOP_GIFT_RECEIVED").arg(giver).arg(name)));
 		}
 	}
 	coopGiftRefill(coop, save);
