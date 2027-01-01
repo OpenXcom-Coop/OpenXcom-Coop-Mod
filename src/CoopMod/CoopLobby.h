@@ -60,8 +60,8 @@ std::string notReadyNames(Game *game);
 bool nameMissing(Game *game);
 /// The name this player typed in the server list, in this game or an earlier one. "" = none yet.
 std::string savedName();
-/// HOST: who has left the lobby while other players stay, as one text, for the window about it.
-std::string leftNames(Game *game);
+/// HOST: the text of the window about the players who have left the lobby while others stay.
+std::string leftText(Game *game);
 /// HOST: a Custom Battle that one player began alone is hosted to go on with others, and its soldiers are still all the
 /// host's.
 bool soloBattle(Game *game);
