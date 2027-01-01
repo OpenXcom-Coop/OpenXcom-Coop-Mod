@@ -3,6 +3,7 @@
     OXC_SILENT_PLAYERS=1    players 3 and 4 are silent, the test's client is player 2 as always
     OXC_SILENT_PLAYERS=2    players 2 and 3 are silent, the test's client is player 4: harness.CLIENT_SEAT is 3
     OXC_SILENT_COUNT=1      one silent player instead of two: player 3 in way 1, player 2 in way 2 (the client is player 3)
+    OXC_SILENT_COUNT=0      nobody joins, only the comparison at the end: whether the test itself leaves its two worlds equal
     python run_parallel.py --silent 1 [--silent-players 1] [tests]      # all files, one after the other
     python silent.py 1 test_buy_sell.py                 # one file
 
@@ -32,6 +33,8 @@ import traceback
 
 WAY = int(os.environ.get("OXC_SILENT_PLAYERS") or 0)
 COUNT = int(os.environ.get("OXC_SILENT_COUNT") or 2)
+if COUNT == 0:
+    WAY = min(WAY, 1)
 CLIENT_SEAT = 1 + COUNT if WAY == 2 else 1
 NAMES = ("Silent1", "Silent2")[:COUNT]
 BASES = ("SilentBase1", "SilentBase2")[:COUNT]
@@ -43,11 +46,13 @@ JOIN_S = 90
 # A command that the test gives to both its machines, word for word, goes to the silent ones too, except what only reads and
 # what presses a button: the silent players close their own windows.
 NOT_MIRRORED = re.compile(
-    r"^(get_|get$|list_|find_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|server_list|"
-    r"inject_input|dismiss_popup|profile_ok|press_|disconnect_to_menu|quit|place_first_base|battle_inventory|battle_ui|battle_items$|"
-    r"battle_end_turn|confirm_landing|inventory_click|hold_|stall_|report_|hash_|event_log|display_rules|equip_layouts|geo_events|soldier_layouts|soldier_record|"
-    r"incoming_transfers|option_values|save_markers|month_report|base_report|research_check|craft_loadout)"
-    r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_ok|_pos)$")
+    r"^(get_|get$|list_|find_|is_|can_|host_|join_|lobby|newgame_|newbattle_|vote_|open_|close_|click_|screen|coop_dialog|coop_sides|"
+    r"server_list|inject_input|dismiss_|profile_ok|press_|disconnect_to_menu|quit|ping$|place_first_base|inventory_|battle_inventory|"
+    r"battle_ui|battle_items$|battle_end_turn|battle_close_inventory|map_tile_click|confirm_landing|hold_|stall_|report_|hash_|event_log|"
+    r"display_rules|equip_layouts|geo_clock|geo_events|geo_set_speed|soldier_layouts|soldier_record|soldiers_inventory|items_arriving|"
+    r"incoming_transfers|option_values|options_save|save_|month_report|base_report|research_check|craft_loadout|craft_seat_shares|"
+    r"craft_error_messages|craft_assign|assign_crew|start_research|shared_cmd|pvp_funds_shown)"
+    r"|^(?!set_|battle_set_).*(_state|_view|_stats|_probe|_info|_dump|_checksum|_census|_counters|_ok|_pos)$")
 MIRROR_S = 20
 
 # Way 2: the fields of commands and answers that hold a seat, a list of seats, and a list with one entry for each seat.
@@ -331,7 +336,7 @@ class SilentPlayers:
 
     def before_end(self, gc):
         """The test ends one of its games. (A game that it kills in the middle of something is not compared.)"""
-        if self.busy or gc in self.pilot.games or not self.pilot.games:
+        if self.busy or gc in self.pilot.games or not self.joined:
             return
         if self.host.sock is None or self.client.sock is None:
             return
@@ -382,7 +387,7 @@ class SilentPlayers:
         for gc in self.pilot.games:
             gc.connect(timeout=120)
             gc.wait_for("the main menu", lambda gc=gc: "MainMenuState" in states(gc) or None, timeout=120)
-        if self.joined == 0:
+        if self.joined == 0 and COUNT:
             self.pilot.run()
 
     def _come_in(self):
@@ -403,7 +408,7 @@ class SilentPlayers:
             for i, gc in enumerate(self.pilot.games):
                 self._join(i, gc, join, [self.host] + ([client] if WAY == 1 else []))
             self.joined += 1
-            print("[silent] way %d: %s are in the lobby" % (WAY, " and ".join(NAMES)), flush=True)
+            print("[silent] way %d: %s in the lobby" % (WAY, " and ".join(NAMES) or "nobody"), flush=True)
 
     def _join(self, i, gc, join, others):
         with self.pilot.lock:

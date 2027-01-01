@@ -395,7 +395,7 @@ def main():
                     "s<slot>_* user dirs to FAIL_COPY_DIR/<test>/")
     ap.add_argument("--silent", type=int, choices=(1, 2), help="two more players join every session and do nothing "
                     "(silent.py): 1 = as players 3 and 4, 2 = as players 2 and 3")
-    ap.add_argument("--silent-players", type=int, choices=(1, 2), default=2, help="with --silent: 1 = only one more player, "
+    ap.add_argument("--silent-players", type=int, choices=(0, 1, 2), default=2, help="with --silent: 1 = only one more player, "
                     "player 3 in way 1 and player 2 in way 2")
     args = ap.parse_args()
     base = (args.slot_base if args.slot_base is not None
