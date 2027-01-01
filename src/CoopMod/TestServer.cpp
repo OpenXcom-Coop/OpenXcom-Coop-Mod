@@ -20286,6 +20286,15 @@ std::string TestServer::execute(const std::string& line)
 			// harness to assert dialog wording/scaling and to catch a lingering
 			// "Connecting..." (code 15) buried under the lobby.
 			CoopState* cs = findState<CoopState>(_game);
+			// the host's wait for the players ended without a click; {taken: true} ends the report of it,
+			// {keepWaiting: true} puts that end off until {keepWaiting: false}
+			resp["wentOnByItself"] = CoopState::wentOnByItself;
+			if (req.get("taken", false).asBool())
+				CoopState::wentOnByItself = false;
+			if (req.isMember("keepWaiting"))
+				CoopState::harnessKeepsWaiting = req["keepWaiting"].asBool();
+			resp["keepWaiting"] = CoopState::harnessKeepsWaiting;
+			resp["everybodyBack"] = cs && cs->getStateCode() == COOP_DLG_WAIT_PLAYERS && cs->waitSatisfied();
 			if (!cs)
 			{
 				resp["present"] = false;

@@ -1,7 +1,7 @@
 """test_rejoin_globe_screens.py: the second player drops while a screen or a question is open on the globe, and comes back.
 
 One rule for every row: the host's waiting window (CoopState 62) lies over whatever is open, nothing under it closes, the
-clock stands, and after the return and RESUME the host is where it was. One boot with a Separate campaign and one with a
+clock stands, and after the return the host is where it was. One boot with a Separate campaign and one with a
 Shared campaign (its rows are named "shared:..."). The rows run one after the other, each with a new process for the
 returning player.
 
@@ -100,7 +100,7 @@ class Globe:
         self.n += 1
         self.client = GameClient("client%d" % self.n, self.n + 1, make_user_dir("rejoin_screens_client%d" % self.n))
         rec = D.rejoin(self.host, self.client, self.key, "ClientPlayer")
-        resume = D.real_click(self.host, "RESUME")
+        resume = D.goes_on(self.host)
         same = wait(lambda: D.stk(self.host) == before, 10.0)
         cell(row + "-host_is_where_it_was", rec["ack"] is not None and resume.get("ok") is True and same,
              {"before": before, "after": D.stk(self.host), "ack": rec["ack"], "resume": resume.get("ok"),

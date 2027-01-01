@@ -462,6 +462,7 @@
   "test_resume_game_in_battle": 26.0,
   "test_resume_many_players": 90.0,
   "test_retry_cancel": 54.5,
+  "test_return_goes_on": 45.0,
   "test_reveal_sync": 57.2,
   "test_right_click_keeps_walk": 50.0,
   "test_room_list_players": 14.0,

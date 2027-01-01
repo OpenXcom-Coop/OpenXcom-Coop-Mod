@@ -155,6 +155,7 @@ def row_hidden_resume_refused(r, ctx):
     if refused(rep, 62) and left is None and polls[-1]["t"] >= HOLD_S:
         rj = r.client = ctx["rejoiner"] = GameClient("client", 49410, make_user_dir("hidden_press_rejoiner"))
         rj.spawn(); rj.connect()
+        session.keep_waiting(host)
         j = rj.cmd({"cmd": "join_tcp", "ip": "127.0.0.1", "port": "47230", "player": "ClientPlayer"})
         r.guard("join_tcp", j.get("ok"), j)
         v, secs = until(lambda: dlg(rj).get("code") == 68, 120, 0.25)
@@ -173,7 +174,7 @@ def row_hidden_resume_refused(r, ctx):
         back, secs = until(lambda: stk(rj)[-1:] == GEO, 10.0, 0.25)
         r.ev["release"] = {"rejoinerTop": back, "s": secs, "host": stk(host)}
     ok = (refused(rep, 62) and left is None and res is not None and res.get("ok") is True and res.get("code") == 62
-          and res.get("backVisible") is True and back and r.ev["release"]["host"][-1:] == GEO)
+          and back and r.ev["release"]["host"][-1:] == GEO)
     pressed_hidden = rep.get("ok") is True and resumed is not None
     r.cell("press on the hidden RESUME", ok, {"reply": rep, "left": left, "resumed": resumed, "resume": res},
            "coop_dialog_back pressed the host's hidden RESUME" if pressed_hidden else "unexpected outcome")

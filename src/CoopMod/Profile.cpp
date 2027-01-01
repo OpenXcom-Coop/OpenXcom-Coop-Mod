@@ -33,6 +33,7 @@
 #include "../Interface/Text.h"
 #include "../Interface/TextEdit.h"
 #include <algorithm>
+#include <iterator>
 #include "../Interface/Window.h"
 #include "LobbyMenu.h"
 
@@ -145,6 +146,21 @@ void Profile::buttonOK(Action *)
 
 	}
 
+}
+
+/**
+ * A player who comes back to a running game gets the world, and the host's wait for the players ends by itself. Neither goes
+ * on below another window, so this one does not stay over them until somebody presses OK.
+ */
+void Profile::think()
+{
+	State::think();
+	const auto &states = _game->getStates();
+	if (states.size() < 2 || states.back() != this)
+		return;
+	const CoopState *below = dynamic_cast<const CoopState*>(*std::next(states.rbegin()));
+	if (below && (below->getStateCode() == COOP_DLG_WAIT_PLAYERS || CoopState::isWorldDownloadDialog(below->getStateCode())))
+		_game->popState();
 }
 
 Profile::~Profile()
