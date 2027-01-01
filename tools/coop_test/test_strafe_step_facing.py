@@ -37,6 +37,8 @@ import test_ownerless_units as OWN  # noqa: E402
 from test_seat_pacing import tab_select, real_click_walk  # noqa: E402
 from test_battle_end_rules import wait_until  # noqa: E402
 
+SILENT_SKIP = "puts a tank in the places of its craft that the soldiers of a third player take"
+
 H = OWN.H                        # the boot's soldier on seat 0 (the host's)
 TILE = OWN.STAGE_H               # open ground with open tiles east of it (that file's own staging tile for H); any
                                  # tile on open ground whose east neighbour is open

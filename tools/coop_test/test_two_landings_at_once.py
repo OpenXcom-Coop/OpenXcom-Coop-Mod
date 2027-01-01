@@ -32,6 +32,8 @@ import separate_campaign_fixture as sep  # noqa: E402
 import session  # noqa: E402
 import shared_fixture  # noqa: E402
 
+SILENT_SKIP = "expects the crews split between exactly two players"
+
 GEO, ASK, BRIEF, REPORT = ("GeoscapeState", "ConfirmLandingState", "BriefingState", "CoopReportState")
 SKYRANGER = "STR_SKYRANGER"
 TERROR = {"mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION", "race": "STR_SECTOID", "hours": 240}

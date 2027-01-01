@@ -52,6 +52,8 @@ import session
 from session import battle_state, event_state
 import test_battle_end as tbe
 
+SILENT_SKIP = "counts the votes and the voters of exactly two players, test_party_abort_vote.py has three"
+
 KEY_BATTLE_GOES_ON, KEY_BATTLE_ENDS = "48612", "48613"
 W, POLL = 5.0, 0.1
 WATCH_CAP_S = 135  # abort_after_action's waits end at the debriefs; >= max(120, 2.5 x the measured 31.9 s)
