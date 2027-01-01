@@ -39,6 +39,8 @@ import shared_fixture  # noqa: E402
 from harness import GameClient, make_user_dir  # noqa: E402
 from test_skirmish_rejoin_battle import rejoin_skirmish, start_skirmish_battle  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 POLL, W, W_POLL, W_21, W_ACK = 0.25, 15.0, 0.2, 15.0, 30.0
 KEY_SHARED, KEY_SKIRMISH = "48602", "48603"
 BS, CS, MENU, PROFILE = "BattlescapeState", "CoopState", "MainMenuState", "Profile"

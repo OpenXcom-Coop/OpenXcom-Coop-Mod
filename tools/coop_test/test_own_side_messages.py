@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import session  # noqa: E402
 
+SILENT_SKIP = "sets up the sides of two players"
+
 BATTLES = (("opponents", {1: "Alien"}, False), ("allies", {}, True))
 MISSION = "STR_MEDIUM_SCOUT"
 

@@ -300,6 +300,7 @@ std::map<int, std::pair<int, int>> g_ufoCountsHeld; // replica: soldier id -> UF
 // Wall-clock ms at which the CURRENT mismatch streak started, -1 = in agreement.
 // See the debounce in verifyWorldChecksum.
 int64_t g_mismatchSinceMs = -1;
+int64_t g_mismatchHeardMs = -1; // when the last mismatching heartbeat of the streak came
 
 // The streak belongs to one world of one session. Without this, a session that ends (or a world that is replaced)
 // before the next heartbeat leaves its start time behind, and a later first mismatch counts as an old one at once.
@@ -9838,6 +9839,7 @@ void flushLostCrafts(Game* game, GeoscapeState* gs)
 // ---- Detect + repair: world checksum ---------------------------------
 const int RESYNC_COOLDOWN_MINUTES = 60; // one game hour between auto-resyncs
 const int RESYNC_DEBOUNCE_MS = 3000;    // a mismatch must survive this to count
+const int HEARTBEAT_GAP_MS = 500;       // a longer silence between two heartbeats counts as this much of it
 // A resync request whose stream shows no progress (no mark, no chunk) for this
 // long was dropped by the host or died with the stream; the replica asks again.
 // A result hold whose world is not adopted in this long is released (see
@@ -10355,6 +10357,10 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// ten heartbeats per second a real desync still shows in a few seconds.
 	const int64_t nowMs = steadyMs();
 	if (g_mismatchSinceMs < 0) g_mismatchSinceMs = nowMs;
+	// On a line that stalls, the result which ends the mismatch waits behind the same lost packets as the next heartbeat.
+	// The silence says nothing about the two worlds, so most of it does not count.
+	else if (nowMs - g_mismatchHeardMs > HEARTBEAT_GAP_MS) g_mismatchSinceMs += nowMs - g_mismatchHeardMs - HEARTBEAT_GAP_MS;
+	g_mismatchHeardMs = nowMs;
 	if (nowMs - g_mismatchSinceMs < RESYNC_DEBOUNCE_MS) return;
 
 	if (!g_mismatchLogged)
