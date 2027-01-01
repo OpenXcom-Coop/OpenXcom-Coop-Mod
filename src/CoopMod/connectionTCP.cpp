@@ -2587,8 +2587,19 @@ void emitPendingOtherSides()
 
 void armHostileBaseline()
 {
+	SavedBattleGame* battle = connectionTCP::getStaticBattle();
 	std::lock_guard<std::mutex> lock(g_revealMutex);
 	g_hostileBaseNeeded = true;
+	// The copy has no empty tiles in the air either (see seedPublished). Somebody who got a fresh one in the middle of a
+	// battle hears with the next event which of them have been seen, the others have them already.
+	if (battle && g_publishedReveal.size() == (std::size_t)battle->getMapSizeXYZ())
+	{
+		for (std::size_t i = 0; i < g_publishedReveal.size(); ++i)
+		{
+			if (battle->getTile((int)i)->isVoid())
+				g_publishedReveal[i] = 0;
+		}
+	}
 }
 
 /// CLIENT: apply ONE reveal delta object @a d (an envelope's `reveal`, or one entry of its `revealOther`).
@@ -33674,7 +33685,13 @@ void selectOwnUnitAtEntry(Game* game)
 	// single unconditional call at the pump point and is completely inert
 	// in SP and outside a co-op battle.
 	if (!game || !isCoopBattle())
+	{
+		// a client that loads the same battle again (it came back with the same game, or its copy was repaired) gets
+		// the selection of the host's file, so it selects again. Not the host: its selection off its side is the AI's.
+		if (!coopBattleAuthority().hostSim)
+			g_entrySelectDoneBattleId = 0;
 		return;
+	}
 	// not while the pre-battle equip phase is open - the
 	// entry selection runs after the equip end, i.e. after the host's startFirstTurn() re-selected the ramp's unit.
 	if (coopEquipOpen())

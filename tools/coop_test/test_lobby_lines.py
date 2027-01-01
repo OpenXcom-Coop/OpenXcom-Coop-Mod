@@ -7,6 +7,7 @@ Two games, TCP, buttons and rows pressed with the mouse. One line per row, all r
   line_choose_soldiers the same lobby: a player without soldiers reads about EQUIP CRAFT, the host until the craft is chosen
                        there, the other until the own crew was open. Nobody reads it afterwards, or on the aliens
   line_new_campaign    the same in the lobby of a new Separate campaign
+  line_shared_campaign the same in the lobby of a new Shared campaign. No team hint, since everybody plays X-COM there
   cancel_new_campaign  DISCONNECT and CANCEL before the campaign has started: the main menu at once, no question
   cancel_running       Options, CO-OP, DISCONNECT, CANCEL in a running campaign: a question first. CANCEL there goes back
                        to the HOST window, SAVE & QUIT writes the campaign as it was and leaves for the main menu
@@ -198,6 +199,17 @@ class Pair:
         self.join(port)
         return found + self.both_there("START CAMPAIGN", "HostPlayer")
 
+    def line_shared_campaign(self):
+        self.to_menu()
+        self.host.ok({"cmd": "open_new_game", "mode": "shared"})
+        self.wait_top(self.host, "NewGameState")
+        self.host.ok({"cmd": "newgame_ok"})
+        self.join(self.host_window("0"))
+        found = self.want_line(self.host, "Everybody is ready. ", "START CAMPAIGN")
+        found += self.want_line(self.client, "Everybody is ready. ", "HostPlayer")
+        return found + ["%s sees the team hint, and a Shared campaign has no alien team" % gc.name
+                        for gc in (self.host, self.client) if self.hint(gc)]
+
     def cancel_new_campaign(self):
         self.press(self.host, "DISCONNECT")
         self.wait_top(self.host, "HostMenu")
@@ -302,6 +314,7 @@ def main():
             gc.connect()
         p.run("line_custom_battle", p.line_custom_battle)
         p.run("line_choose_soldiers", p.line_choose_soldiers)
+        p.run("line_shared_campaign", p.line_shared_campaign)
         p.run("line_new_campaign", p.line_new_campaign)
         p.run("cancel_new_campaign", p.cancel_new_campaign)
         p.run("cancel_running", p.cancel_running)

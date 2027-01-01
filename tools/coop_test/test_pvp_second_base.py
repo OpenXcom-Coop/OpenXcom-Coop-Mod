@@ -138,6 +138,7 @@ class Leg:
         """A fresh client process rejoins the running campaign; the host presses RESUME."""
         self.crash_client()
         c = self.new_client("rejoin")
+        session.keep_waiting(self.host)
         c.ok({"cmd": "join_tcp", "ip": "127.0.0.1", "port": port, "player": "ClientPlayer"})
 
         def held():
