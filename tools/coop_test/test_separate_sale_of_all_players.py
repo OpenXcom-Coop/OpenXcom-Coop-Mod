@@ -26,7 +26,7 @@ import test_separate_debrief_sale_split as split  # noqa: E402
 import test_shared_list_marks as marks  # noqa: E402
 import test_shared_page3 as p3  # noqa: E402
 
-GAMES = 3
+GAMES = 4
 
 BASE, CORPSE = "HostBase", split.CORPSE
 fails = []
