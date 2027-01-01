@@ -8,6 +8,7 @@
     "tools/coop_test/run_parallel.py, checked by tools/ci/lint_many_games.py."
   ],
   "run": [
+    "test_crew_many_players",
     "test_custom_battle_many_squads",
     "test_join_many_players",
     "test_party_battle_turns",
