@@ -44071,6 +44071,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 						if (jc.isMember("fuel")) craft->setFuel(jc["fuel"].asInt());
 						if (jc.isMember("damage")) craft->setDamage(jc["damage"].asInt());
 						if (jc.isMember("shield")) craft->setShield(jc["shield"].asInt());
+						if (jc.isMember("lowFuel")) craft->setLowFuel(jc["lowFuel"].asBool());
+						if (jc.isMember("mission")) craft->setMissionComplete(jc["mission"].asBool());
 						// host-simulated rearm progress: each slot's ammo and rearming flag, only while the slot
 						// holds the same weapon as the host's, so a snapshot sent before a weapon change never
 						// lands on the new weapon.
