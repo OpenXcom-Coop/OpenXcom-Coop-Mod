@@ -5,6 +5,8 @@ second soldier last. Every order is carried out without a second click, in the o
 
   host first     the same with the host's click before player 3's order
   right click    the host turns its soldier while player 2's soldier walks: the walk goes on, the soldier turns after it
+  repair         the last player's copy goes wrong while its order waits behind player 2's. Player 2's is carried out,
+                 the other is cancelled, its player reads why on the new copy, and its next order is carried out
   pause          an order that waits is cancelled when the game is paused, and its player reads why
 Copies are equal after each part.
 
@@ -19,7 +21,6 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import party  # noqa: E402
 import party_battle as PB  # noqa: E402
-import session  # noqa: E402
 from session import battle_state, event_state  # noqa: E402
 
 GAMES = 3
@@ -98,6 +99,55 @@ def direction(gc, uid):
     return next(u["direction"] for u in battle_state(gc)["units"] if u["id"] == uid)
 
 
+def repaired(p, c):
+    """While the host's soldier walks, player 2's and the last player's orders wait. Then the last one's copy goes wrong,
+    which is found when the walk ends."""
+    last = len(p.all) - 1
+    player, uid = p.seat(last), PB.soldiers(p.host, last)[0]
+    walker, (start, end) = PB.soldiers(p.host, 0)[0], STEPS[1]
+    put(p, walker, LONG[0])
+    first, seconds = PB.soldiers(p.host, 1)[0], STEPS[0]
+    for n, u in enumerate(PB.soldiers(p.host, 1)[1:] + PB.soldiers(p.host, last)[1:]):
+        PB.on_all(p, {"cmd": "battle_teleport_unit", "unit": u, "x": 12 + n, "y": 30, "z": 0, "dir": PB.EAST})
+    put(p, first, seconds[0])
+    put(p, uid, start)
+    p.wait_battle_idle()
+    loaded = resync(player)
+    PB.order_walk(p, 0, walker, LONG[1])
+    p.host.wait_for("the long walk runs", lambda: busy(p) or None, timeout=10, interval=0.02)
+    PB.order_walk(p, 1, first, seconds[1])
+    time.sleep(0.15)
+    PB.order_walk(p, last, uid, end)
+    player.wait_for("the order waits", lambda: battle_state(player).get("coopPendingIntent") or None, timeout=5, interval=0.02)
+    player.ok({"cmd": "battle_action", "action": "set_stat", "unit": uid, "stat": "reactions", "value": 77})
+    player.wait_for("a new copy", lambda: resync(player) > loaded or None, timeout=60)
+    read, until = None, time.time() + 15
+    while time.time() < until and read != PAUSED:
+        for gc in p.all:
+            PB.close_report(gc)
+        read = battle_state(player).get("coopWaitText")
+        time.sleep(0.05)
+    c.want("the last player reads on the new copy", read, PAUSED)
+    p.wait_all("everybody is on the map", PB.close_report, timeout=30)
+    time.sleep(3)
+    p.wait_battle_idle()
+    c.want("player 2's order is carried out", PB.pos(p.host, first), seconds[1])
+    c.want("the cancelled order is not carried out later", PB.pos(p.host, uid), start)
+    p.assert_battles_equal("after the repair")
+    PB.order_walk(p, last, uid, end)
+    p.host.wait_for("its soldier arrives", lambda: PB.arrived(p, uid, end) or None, timeout=20)
+    p.wait_battle_idle()
+    p.assert_battles_equal("the last player has ordered again")
+    try:
+        p.assert_no_desync("the repair that this test made")
+    except AssertionError as e:
+        print("as wanted, %s" % e)
+
+
+def resync(gc):
+    return gc.ok({"cmd": "resync_state"})["resync"].get("loaded") or 0
+
+
 def paused(p, c):
     """The last player's order waits when player 2 leaves the game."""
     last = len(p.all) - 1
@@ -131,6 +181,7 @@ def main(games=GAMES):
             c.want(f"{name}: served in this order", got, asked)
         if len(p.all) > 2:
             c.step("right click", right_click, p, c, walker)
+            c.step("repair", repaired, p, c)
             c.step("pause", paused, p, c)
         c.step("end", p.finish)
     return c.done()

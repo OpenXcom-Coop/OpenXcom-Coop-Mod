@@ -45,6 +45,8 @@ from test_prebattle_equip_shared import spine_both_briefings, spine_open_screens
 from test_prebattle_equip_shared import spine_units as shared_spine_units
 from test_prebattle_equip_start_casualty import (LIVE_WAIT_S, STATUS_DEAD, common_fails, host_busy, stage_casualty)
 
+SILENT_NO_COMPARE = "ends before turn 1, and the host still has the death to show that it shows at the start of the turn"
+
 TAG = "prebattle_equip_start_casualty_client"   # the two user dirs: s<slot>_<TAG>_host / _client
 PORTS = (49582, 49583, 47919)            # (host test label, client test label, the SHARED session port); unused
                                          # elsewhere

@@ -3213,6 +3213,15 @@ void SavedGame::addResearchDiaryEntry(ResearchDiaryEntry* entry)
 	_researchDiary.push_back(entry);
 }
 
+void SavedGame::cutResearchDiary(size_t size)
+{
+	while (_researchDiary.size() > size)
+	{
+		delete _researchDiary.back();
+		_researchDiary.pop_back();
+	}
+}
+
 /**
  *  Returns the list of already discovered ResearchProject
  * @return the list of already discovered ResearchProject

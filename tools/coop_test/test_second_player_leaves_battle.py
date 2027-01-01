@@ -48,6 +48,7 @@ from test_room_not_opened_again import Rows  # noqa: E402
 
 KEY_CUSTOM, KEY_SHARED = "49441", "49442"
 LEFT = "ClientPlayer has left the battle.\nWaiting for them to reconnect..."
+TITLE_S = 2.0
 LOST = "Waiting for ClientPlayer to reconnect..."
 CLOSE_S = 5.0  # the game writes its options and ends the connection, both take well under a second
 LATE_MS = 25  # the host's network thread is this late: longer than a leaving game needs to close, well under its wait of 100 ms
@@ -57,6 +58,10 @@ ANSWER = "[coop-net] this player leaves the battle: "
 
 def host_reads(name, host, title):
     v = LW.host_waits(host)
+    end = time.time() + TITLE_S     # a window that is open already takes the new words at its next look
+    while v["dialog"].get("title") != title and time.time() < end:
+        time.sleep(0.1)
+        v = LW.host_waits(host)
     d = v["dialog"]
     cell(name + " the host reads %r" % title.split("\n")[0], [d["title"], v["battle"].get("peerLeftByChoice")] == [title, title == LEFT]
          and d["saveQuitVisible"] is True and d["abandonVisible"] is True and v["stack"][-2:] == [BS, CS], v)

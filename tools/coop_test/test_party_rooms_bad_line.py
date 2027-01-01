@@ -3,18 +3,17 @@
   start    while the battle is sent, one player's line is cut until it is lost. The others wait. It comes back through the
            host's new room, the host presses RESUME, and everybody begins the same battle
   turns    steps and a whole turn while every few seconds somebody is cut off for 5 seconds: nobody is lost
-  again    the player on the relay is lost, comes back, and is lost again in the middle of the battle's way. The second
+  again    (only with --long) the player on the relay is lost, comes back, and is lost again in the middle of the battle's way. The second
            return works
-  host     the host's own line is down for 20 seconds: every guest reads it, the battle stays, all come back at once
+  host     the host's own line is down until every guest is lost: each one reads it, the battle stays, all come back at once
 
 After each row all battles are equal, and in the whole game nobody is reported as out of step.
 
-Run:  python tools/coop_test/test_party_rooms_bad_line.py
+Run:  python tools/coop_test/test_party_rooms_bad_line.py [--long]
 Exit 0 = pass, 1 = fail.
 """
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bad_line  # noqa: E402
@@ -96,18 +95,8 @@ def row_host(p, c):
 def main():
     c = PB.Checks("test_party_rooms_bad_line")
     with bad_line.party_on("badline", players=party.players_of(GAMES), relay=(2,)) as p:
-        for row in (row_start, row_turns, row_again, row_host):
-            t0, wrong = time.time(), len(c.wrong)
-
-            def run():
-                row(p, c)
-                p.assert_battles_equal(row.__name__[4:])
-                p.assert_no_desync(row.__name__[4:])
-            c.step(row.__name__[4:], run)
-            print("%s %s (%.1f s)" % ("PASS" if len(c.wrong) == wrong else "FAIL", row.__name__[4:], time.time() - t0), flush=True)
-            if len(c.wrong) != wrong:       # the later rows build on this one
-                print(p.describe(), flush=True)
-                break
+        bad_line.run_rows(c, p, (row_start, row_turns, row_host), (row_start, row_turns, row_again, row_host),
+                          lambda p, name: p.assert_battles_equal(name))
     return c.done()
 
 

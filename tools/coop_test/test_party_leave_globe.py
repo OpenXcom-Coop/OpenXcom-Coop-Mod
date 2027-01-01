@@ -1,7 +1,8 @@
 """Three players on the globe: one leaves and comes back. The other two read the name, the clock stands, everything they had
 open stays open, and the game goes on by itself when the player is back.
 
-One SHARED and one SEPARATE campaign, the same rows in both. The player who leaves is always player 3, player 2 stays.
+One SHARED and one SEPARATE campaign over TCP, the same rows in both, and the first two rows over UDP, where a dead game is
+noticed after a silence. The player who leaves is always player 3, player 2 stays.
 
   drop          player 3's game is gone. Everybody reads the name, the host may save and quit or abandon, player 2 may
                 disconnect, nobody can go on without player 3 or throw a player out. Only player 3 loads the world again,
@@ -11,7 +12,7 @@ One SHARED and one SEPARATE campaign, the same rows in both. The player who leav
   reading       player 2 reads a message of the game: it is still open afterwards.
   month_end     the monthly report is open on every screen. The two who stay keep theirs, player 3 has the month's numbers.
 
-Run:  python tools/coop_test/test_party_leave_globe.py [shared|separate] [row ...]
+Run:  python tools/coop_test/test_party_leave_globe.py [shared|separate|udp] [row ...]
 Exit 0 = pass, 1 = fail.
 """
 import os
@@ -88,18 +89,20 @@ def row_month_end(r, row, p):
 
 
 ROWS = {"drop": row_drop, "leave": row_leave, "buying": row_buying, "reading": row_reading, "month_end": row_month_end}
+KINDS = {"shared": ("shared", "tcp", ROWS), "separate": ("separate", "tcp", ROWS), "udp": ("separate", "udp", ("drop", "leave"))}
 
 
 def main():
     words = sys.argv[1:]
-    kinds = [k for k in ("shared", "separate") if k in words] or ["shared", "separate"]
+    kinds = [k for k in KINDS if k in words] or list(KINDS)
     rows = [n for n in ROWS if n in words] or list(ROWS)
     r = L.Rows("test_party_leave_globe")
     for kind in kinds:
-        with party.Party("leave_globe_" + kind, players=GAMES, transport="tcp") as p:
-            p.start_campaign(kind)
+        campaign, line, only = KINDS[kind]
+        with party.Party("leave_globe_" + kind, players=GAMES, transport=line) as p:
+            p.start_campaign(campaign)
             p.slow_clock()
-            for name in rows:
+            for name in [n for n in rows if n in only]:
                 def one(row=kind + ":" + name, do=ROWS[name]):
                     do(r, row, p)
                     ends(r, row, p)
