@@ -9442,7 +9442,6 @@ bool TestServer::executeIntrospect13(const std::string& cmd, const Json::Value& 
 		// (-1 = idle / cannot attribute) - the input to the seat-attributed wait
 		// banner, exposed so a test can prove the ATTRIBUTION, not just the text.
 		resp["busyOwnerSeat"] = CoopArbiter::busyOwnerSeat();
-		resp["quiescent"] = coopBattleQuiescent(); // no order runs and nothing moves, also no unit that falls by itself
 		// HOST: the seats whose order waits, longest waiting first (three or more players).
 		resp["orderLine"] = CoopArbiter::orderLine();
 		// The CLIENT's new-contact count

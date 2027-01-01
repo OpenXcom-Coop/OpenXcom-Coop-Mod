@@ -497,7 +497,7 @@ class Party:
 
     def wait_battle_idle(self, timeout=60):
         """The host has no action open, nobody is still falling, and every client has applied the host's last event."""
-        self.host.wait_for("nothing moves in the host's battle", lambda: session.event_state(self.host).get("quiescent", True) or None,
+        self.host.wait_for("nothing moves in the host's battle", lambda: not session.battle_state(self.host).get("isBusy") or None,
                            timeout=timeout, interval=0.05)
         session.wait_seq_barrier(self.host, self.clients, timeout=timeout)
 

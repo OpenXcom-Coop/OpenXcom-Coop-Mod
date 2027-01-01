@@ -531,7 +531,7 @@ class SilentPlayers:
                 return
             if in_battle:
                 self.host.wait_for("nothing moves in the host's battle",
-                                   lambda: session.event_state(self.host).get("quiescent", True) or None, timeout=timeout)
+                                   lambda: not session.battle_state(self.host).get("isBusy") or None, timeout=timeout)
                 session.wait_seq_barrier(self.host, clients, timeout=timeout)
                 with self.pilot.lock:
                     for gc in clients:
