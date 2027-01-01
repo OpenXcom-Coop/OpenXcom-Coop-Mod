@@ -61,6 +61,7 @@
     "test_teams_campaign_four": "waits for votes that only the voters see",
     "test_teams_campaign_three": "waits for votes that only the voters see",
     "test_teams_four": "waits for votes that only the voters see",
+    "test_teams_return": "waits for the return of one player while the others stay",
     "test_teams_saved_battle": "waits for votes that only the voters see",
     "test_teams_three": "waits for votes that only the voters see"
   }
