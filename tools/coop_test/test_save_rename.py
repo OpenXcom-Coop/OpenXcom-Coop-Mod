@@ -419,6 +419,9 @@ ROWS = (("geoscape_no_lock", 0), ("geoscape_short_lock", 1), ("geoscape_long_loc
 
 
 def main():
+    if os.name != "nt":
+        print("WINDOWS ONLY: another system renames over a file that is open, nothing was tested")
+        return 3
     t0, results, walls, failed = time.time(), {}, {}, []
     for rid, lvl in ROWS:
         tb = time.time()
