@@ -143,6 +143,7 @@ class Locks(lists.Lists):
 
     def places(self, gc):
         r = gc.ok({"cmd": "crew_places", "base": BASE, "craft_id": self.craft, "craft_type": SKY})
+        assert r["sameSeed"] is True, ("the check changes the game's random numbers", gc.name)
         return {p["id"]: (p["x"], p["y"], p["z"]) for p in r["places"]}, r["locked"]
 
     def lay_out(self, places):
