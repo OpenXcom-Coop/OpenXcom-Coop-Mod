@@ -3088,41 +3088,4 @@ bool Base::removePendingTransfers(std::vector<Transfer*>* pendingTransfers)
 	return true;
 }
 
-void Base::decreaseCoopTransferLimits()
-{
-
-	for (auto trade : *getTransfers())
-	{
-		if (!trade)
-		{
-			continue;
-		}
-
-		for (int i = 0; i < trade->getQuantity(); i++)
-		{
-			if (trade->getType() == TRANSFER_SOLDIER)
-			{
-				coop_soldiers--;
-				coop_quarters--;
-			}
-			else if (trade->getType() == TRANSFER_CRAFT)
-			{
-				coop_hangar--;
-			}
-			else if (trade->getType() == TRANSFER_ITEM)
-			{
-				coop_stores--;
-			}
-			else if (trade->getType() == TRANSFER_ENGINEER)
-			{
-				coop_quarters--;
-			}
-			else if (trade->getType() == TRANSFER_SCIENTIST)
-			{
-				coop_quarters--;
-			}
-		}
-	}
-}
-
 }
