@@ -546,7 +546,7 @@ void DebriefingState::init()
 	if (privateFactionMissionScore)
 	{
 		SeparateEcon::CampaignData& separate = _game->getSavedGame()->getSeparateCampaign();
-		separate.ensureFactionScores(_game->getSavedGame()->getCoopPlayers(),
+		separate.ensureFactionScores(_game->getSavedGame()->economyPlayers(),
 			_game->getSavedGame()->getResearchScores().size());
 		separate.addFactionScore(factionScoreOwner, total);
 	}
@@ -841,7 +841,7 @@ void DebriefingState::init()
 	}
 	_game->getCoopMod()->coopSeparateBattleEndRoster(this); // coop
 	_game->getCoopMod()->coopDebriefHostSend(this); // coop: the host sends bt_debrief_result
-	_game->getCoopMod()->coopTellXcomRetreated(); // coop: a PvP alien player reads that X-COM has left
+	_game->getCoopMod()->coopTellBattleGivenUp(); // coop: a PvP player reads that the other side has left or surrendered
 }
 
 /**

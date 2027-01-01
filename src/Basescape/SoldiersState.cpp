@@ -448,6 +448,7 @@ void SoldiersState::think()
 		_base->prepareSoldierStatsWithBonuses();
 		initList(_lstSoldiers->getScroll());
 	}
+	_crewControls.think(_game, this); // coop: names the soldiers who are locked in
 }
 
 /**
@@ -467,7 +468,7 @@ void SoldiersState::initList(size_t scrl)
 	}
 
 	int offset = 0;
-	_crewControls.update(_game, _base, selAction == "STR_SOLDIER_INFO"); // coop
+	_crewControls.update(_game, this, _base, nullptr, selAction == "STR_SOLDIER_INFO"); // coop
 	if (selAction == "STR_SOLDIER_INFO")
 	{
 		_lstSoldiers->setArrowColumn(188, ARROW_VERTICAL);
@@ -871,7 +872,8 @@ void SoldiersState::btnInventoryClick(Action *)
 		if (_availableOptions.empty() || _cbxScreenActions->getSelected() == 0)
 		{
 			size_t idx = _lstSoldiers->getSelectedRow();
-			if (idx < _filteredListOfSoldiers.size())
+			// coop: not another player's soldier, then the first own one stays selected (BattlescapeGenerator::runInventory)
+			if (idx < _filteredListOfSoldiers.size() && SharedEcon::ownsSoldier(_game, _filteredListOfSoldiers[idx]))
 			{
 				int soldierId = _filteredListOfSoldiers[idx]->getId();
 				for (auto* unit : *bgame->getUnits())
@@ -998,7 +1000,8 @@ void SoldiersState::lstSoldiersGiveUnitPress(Action *)
 	{
 		return;
 	}
-	if (CoopSide::pvpOneWorld(_game->getSavedGame())) return; // no gift to the opponent
+	if (CoopSide::pvpOneWorld(_game->getSavedGame())
+		&& !CoopSide::seatHasAlly(_game->getSavedGame(), connectionTCP::localSeat())) return; // no gift to an opponent
 	unsigned int row = _lstSoldiers->getSelectedRow();
 	if (row >= _filteredListOfSoldiers.size())
 	{

@@ -1,7 +1,7 @@
 """test_room_service_lan.py: rooms of the room service on the local network, found and joined without its room list.
 
 The service is room_service_stub.py on 127.0.0.1. A game on the same network finds a host's room by itself, over the LAN
-discovery port (39002), and shows it in the server browser. Direct Connect asks the typed address there for the room.
+discovery port, and shows it in the server browser. Direct Connect asks the typed address there for the room.
 
   private_room   HOST > PRIVATE (UDP) with a password: the service does not list it, the joiner's own search finds it.
                  Direct Connect to 127.0.0.1 over UDP brings the password prompt. A click on the found room brings it
@@ -10,7 +10,8 @@ discovery port (39002), and shows it in the server browser. Direct Connect asks 
   bad_messages   messages on the discovery port that no game sends (not an object, a field of the wrong type, 300 open
                  brackets) end neither the host's game nor the one that searches
 
-Only one game on the machine can hold port 39002: never run this test beside another test that hosts a UDP room.
+Only one game can hold that port, so each lane of the harness has its own (harness.LAN_PORT). A row begins when the port is
+free, and goes on when this test's own room answers there.
 
 ONE run; exit 0 only all PASS, else 2."""
 
@@ -22,10 +23,11 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
+from harness import LAN_PORT, TEST_ROOT, HARNESS_SLOT, GameClient, make_user_dir
 from repro_atom_kneel import skirmish_client_at_browser
 from room_service_stub import RoomServiceStub
 from test_join_checks_udp import rows
+from test_lost_room import PORT_WAIT_S, lan_answer, wait_lan_port
 from test_tcp_host_safety import BAD, ended, ensure
 import join_checks as jc
 import session
@@ -34,7 +36,7 @@ TAG = "rooms_lan"
 KEYS = iter(range(49671, 49680))   # one lobby key per hosted lobby (in-process only)
 PASSWORD = "lan-pw-5513"
 JOIN_WAIT_S = 45.0
-LAN_PORT = 39002
+TRIES = 3                          # another game can take the port in the moment in which this one opens its room
 
 
 def direct_connect(client, port):
@@ -61,8 +63,23 @@ def watch(client):
 
 
 def lan_room(name, visibility, password, host, stub):
-    """Hosts a room through the menus. Returns (its id, its port)."""
-    player, port = name.replace("_", " "), str(next(KEYS))
+    """Hosts a room that answers on the local network. Returns (its id, its port)."""
+    for _ in range(TRIES):
+        jc.to_menu(host)
+        wait_lan_port()
+        room, port = open_room(name, visibility, password, host, stub)
+        end = time.time() + 5
+        while time.time() < end:
+            if lan_answer() == room:
+                return room, port
+            time.sleep(0.05)
+    raise AssertionError("room %s does not answer on port %d, there is %s" % (room, LAN_PORT, lan_answer()))
+
+
+def open_room(name, visibility, password, host, stub):
+    """HOST through the menus. Returns (the room's id, its port)."""
+    port = str(next(KEYS))
+    player = "%s %s" % (name.replace("_", " "), port)  # one name per room, so the stub tells them apart
     host.ok({"cmd": "open_new_battle"})
     host.wait_for("host new battle", lambda: session.has_state(host, "NewBattleState"))
     host.ok({"cmd": "newbattle_coop"})
@@ -93,7 +110,7 @@ def bad_messages(host, client, stub):
                 return json.loads(asker.recv(2000)).get("room_id")
             except OSError:
                 return None
-        host.wait_for("the first answer", answered, timeout=20)
+        host.wait_for("the first answer", lambda: answered() == room or None, timeout=20)
         for text in bad:
             asker.sendto(text.encode(), ("127.0.0.1", LAN_PORT))
         record["answer"] = answered()
@@ -105,7 +122,7 @@ def bad_messages(host, client, stub):
     jc.to_menu(host)
     stranger, sent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), []
     stranger.settimeout(20)
-    client.wait_for("the port", lambda: free_port(stranger), timeout=20)
+    client.wait_for("the port", lambda: free_port(stranger), timeout=PORT_WAIT_S)
 
     def answer():
         try:

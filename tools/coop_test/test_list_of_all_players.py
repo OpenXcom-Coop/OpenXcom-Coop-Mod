@@ -6,7 +6,9 @@
   2. The second player closes the list. The others keep every change and lose that one name.
   3. The last player (with two players the host) presses the OK: every machine sells the same and has the same money, and
      the lists that are still open show 0.
-  4. All open the list again and the last player leaves the game: nobody else's list counts that player any more, and
+  4. The same signs on the Purchase, Transfer and Alien Containment lists. A craft with soldiers of all aboard is not
+     transferred, and the message names all the others.
+  5. All open the list again and the last player leaves the game: nobody else's list counts that player any more, and
      what was marked is still there.
 
   * PASS (exit 0) or FAIL (exit 1) with what each machine shows.
@@ -23,10 +25,12 @@ import session  # noqa: E402
 import test_shared_list_marks as marks  # noqa: E402
 import test_shared_page3 as p3  # noqa: E402
 import test_shared_selection as selection  # noqa: E402
+from harness import LAND_LAT, LAND_LON  # noqa: E402
 
 GAMES = 4
 
 BASE, RIFLE, PISTOL = "HostBase", "STR_RIFLE", "STR_PISTOL"
+ALIEN, SECOND = "STR_SECTOID_SOLDIER", "Second Base"
 LABEL = "Also on this screen"
 fails = []
 
@@ -78,6 +82,86 @@ def state(gc, _seat=None):
     return [report.get(RIFLE, 0), report.get(PISTOL, 0), gc.ok({"cmd": "geo_state"})["funds"]]
 
 
+def signs_of_all(p, what, item, column):
+    """Each player raises the item's row by one on the open list, whose amount stands in `column`."""
+    seats = list(range(p.players))
+    shown = lambda gc, _: p3.as_int((marks.item_row(marks.rows(gc), item).get("cells") or [None] * (column + 1))[column])
+    bad = []
+    marks.show(p.all, item)
+    for n in seats:
+        p3.set_amount(p.seat(n), n + 1, item=item)
+        bad += until(p, shown, lambda _: n + 1, seats)
+    bad += until(p, lambda gc, _: marks.marks(marks.rows(gc), item), lambda _: seats, seats)
+    check(f"{what}: every screen has the same amount and a sign for every player", bad)
+
+
+def close_list(p):
+    for gc in p.all:
+        for _ in range(3):
+            if session.top_state(gc) != "GeoscapeState":
+                p3.click(gc, "Cancel")
+                time.sleep(0.2)
+    p.wait_globe()
+
+
+def build(p, base, facility, x, y):
+    """A finished facility in this base on every machine."""
+    there = lambda gc: gc.ok({"cmd": "geo_state"})["bases"][base]
+    count = len(there(p.host)["facilities"])
+    p.host.ok({"cmd": "fac_build", "base": there(p.host)["name"], "facility": facility, "x": x, "y": y})
+    p.wait_all(facility, lambda gc: len(there(gc)["facilities"]) == count + 1)
+    for gc in p.all:
+        gc.ok({"cmd": "set_facility_build_time", "baseId": base, "index": count, "time": 0})
+
+
+def other_lists(p):
+    last = p.players - 1
+    build(p, 0, "STR_ALIEN_CONTAINMENT", 0, 3)
+    for gc in p.clients + [p.host]:
+        gc.ok({"cmd": "give_items", "item": ALIEN, "count": 6, "base": BASE})
+    for gc in p.all:
+        gc.ok({"cmd": "open_screen", "screen": "purchase", "base": BASE})
+    p.wait_all("the Purchase list", lambda gc: session.top_state(gc) == "PurchaseState" and p3.rows(gc).get("rows"))
+    signs_of_all(p, "purchase", PISTOL, 3)
+    close_list(p)
+    for gc in p.all:
+        gc.ok({"cmd": "screen_push", "screen": "containment", "base": 0, "prisonType": 0})
+    p.wait_all("the containment list", lambda gc: session.top_state(gc) == "ManageAlienContainmentState"
+               and p3.rows(gc).get("rows"))
+    signs_of_all(p, "containment", ALIEN, 3)
+    close_list(p)
+
+    p.host.ok({"cmd": "build_new_base", "lon": LAND_LON + 0.1, "lat": LAND_LAT, "name": SECOND, "liftX": 2, "liftY": 2})
+    p.wait_all("the second base", lambda gc: len(gc.ok({"cmd": "geo_state"})["bases"]) == 2)
+    build(p, 1, "STR_GENERAL_STORES", 3, 2)
+    craft = next(c["id"] for c in p.host.ok({"cmd": "geo_state"})["bases"][0]["crafts"] if c["type"] == "STR_SKYRANGER")
+    crew = [s["id"] for s in selection.roster(p.host) if s.get("craftId") == craft]
+    assert len(crew) >= p.players, f"setup: the crew is {crew}"
+    for gc in p.all:
+        for i, soldier in enumerate(crew):
+            gc.ok({"cmd": "set_soldier_owner", "soldier_id": soldier, "owner": i % p.players})
+        gc.ok({"cmd": "screen_push", "screen": "transfer_base", "base": 0})
+    p.wait_all("the base to send to", lambda gc: session.top_state(gc) == "TransferBaseState")
+    time.sleep(0.2)
+    for gc in p.all:
+        gc.ok({"cmd": "screen_pick_base", "from": 0, "to": 1})
+    p.wait_all("the Transfer list", lambda gc: session.top_state(gc) == "TransferItemsState" and p3.rows(gc).get("rows"))
+    signs_of_all(p, "transfer", PISTOL, 2)
+    gc = p.seat(last)
+    row = next(i for i, r in enumerate(p3.rows(gc)["rows"]) if r["cells"][0].upper().startswith("SKYRANGER"))
+    gc.cmd({"cmd": "screen_set_amount", "row": row, "amount": 1})
+    others = list(p.names[:last])
+    want = "Soldiers of " + (", ".join(others[:-1]) + " and " if others[1:] else "") + others[-1] + " are aboard this craft."
+    said = " ".join(" ".join(str(w["text"]) for w in gc.cmd({"cmd": "list_widgets"}).get("widgets") or []
+                             if w.get("text") and w.get("visible")).split())
+    check("the craft's message names all the others", [] if session.top_state(gc) == "ErrorMessageState" and want in said
+          else [f"{session.top_state(gc)} says {said!r}, want {want!r}"])
+    if session.top_state(gc) == "ErrorMessageState":
+        gc.cmd({"cmd": "dismiss_popup"})
+    close_list(p)
+    p.assert_worlds_equal("after the other lists")
+
+
 def run(p):
     seats, last = list(range(p.players)), p.players - 1
     p.start_campaign("shared")
@@ -125,6 +209,7 @@ def run(p):
         p3.click(p.seat(n), "Cancel")
     p.wait_globe()
     p.assert_worlds_equal("after the sale")
+    other_lists(p)
 
     open_list(p)
     p3.set_amount(p.host, 3, item=RIFLE)

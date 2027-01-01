@@ -12,6 +12,8 @@ One base, one Skyranger with soldiers of both players aboard. Rows, for a Shared
   buttons      SEQUENCE puts the crew one player after the other, ALTERNATE deals it in turn
   only mine    the list shows the player's own soldiers. A move keeps them on the places they hold
   sort         sorting the base's list sorts the player's own soldiers on the places they hold
+  inventory    the equipment screen opens on the own soldier of the row, and on the first own soldier in the order from
+               another player's row and from the craft
   saved        the order is the same after a save and a load
   battle       the soldiers stand in the battle in the order of the list, on both machines
 
@@ -28,6 +30,7 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 import test_order_checks as orders  # noqa: E402
 
+SILENT_SKIP = "ALTERNATE is there for two players only, test_crew_many_players.py has the rows for more"
 BASE, SKY = "HostBase", "STR_SKYRANGER"
 MODES = {"shared": ("shared", (48806, 48807, 48101)), "separate": ("coop", (48808, 48809, 48102))}
 ALTERNATE, SEQUENCE, MINE = "ALTERNATE", "SEQUENCE", "MY SOLDIERS ONLY"
@@ -273,6 +276,40 @@ def rows_sort(ls):
           (want, ls.seen()))
 
 
+def rows_inventory(ls):
+    owner = ls.owner()
+
+    def opened_on(gc):
+        """The soldier the equipment screen shows first. Closes the screen."""
+        gc.wait_for("the equipment screen", lambda: session.states_stripped(gc)[-1] == "InventoryState" or None, timeout=10)
+        soldier = gc.ok({"cmd": "voice_probe"})["battle"]["selectedSoldier"]
+        gc.ok({"cmd": "battle_inventory", "action": "ok"})
+        gc.wait_for("the screen below", lambda: "InventoryState" not in session.states_stripped(gc) or None, timeout=10)
+        return soldier
+
+    for seat, gc in enumerate(ls.w.both):
+        for m in ls.w.both:
+            ls.open(m, BASE_LIST)
+        order, crew = ls.shown(gc), ls.crew(gc)
+        row = next(n for n, i in enumerate(order) if i in crew and owner[i] != seat)
+        ls.move(gc, BASE_LIST, row, up=True, whole=True)
+        order = moved(order, row, 0)
+        assert ls.both_show(order), ("premise: another player's soldier of the crew first", order, ls.seen())
+        own = [i for i in order if owner[i] == seat]
+        for name, n, want in (("another player's row", 0, own[0]), ("an own row", order.index(own[1]), own[1])):
+            ls.click_row(gc, n, "right")
+            got = opened_on(gc)
+            check(f"{ls.mode}: from {name} the equipment screen of the {gc.name} opens on the own soldier", got == want,
+                  f"opens on {got} of player {owner.get(got)}, wanted {want}, the list {order}")
+        gc.ok({"cmd": "close_screens"})
+        gc.ok({"cmd": "open_craft_equipment", "base": BASE, "craft_id": ls.craft})
+        gc.ok({"cmd": "craft_inventory"})
+        got, want = opened_on(gc), next(i for i in own if i in crew)
+        check(f"{ls.mode}: from the craft the equipment screen of the {gc.name} opens on the own soldier", got == want,
+              f"opens on {got} of player {owner.get(got)}, wanted {want}, the crew {crew_first(order, crew)}")
+        gc.ok({"cmd": "craft_equipment_ok"})
+
+
 def rows_saved(ls):
     for m in ls.w.both:
         ls.open(m, CRAFT_LIST)
@@ -285,6 +322,36 @@ def rows_saved(ls):
     for gc in ls.w.both:
         r = gc.ok({"cmd": "crew_order", "base": BASE})
         check(f"{ls.mode}, {gc.name}: the order is the same after a save and a load", r["order"] == want == r["saved"], r)
+
+
+def land(ls):
+    """The craft reaches a terror site, and the host is asked."""
+    host, client = ls.host, ls.client
+    here = ls.w.base(host, BASE)
+    lon, lat = here["lon"] + 0.35, here["lat"] + 0.10
+    site = host.ok({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
+                    "lon": lon, "lat": lat, "race": "STR_SECTOID", "hours": 240})["site_id"]
+    at = host.wait_for("the site", lambda: next((s for s in host.ok({"cmd": "geo_state"})["missionSites"]
+                                                 if s["id"] == site), None), timeout=30)
+    host.ok({"cmd": "craft_force", "craft_id": ls.craft, "status": "STR_OUT", "lon": at["lon"], "lat": at["lat"],
+             "dest": f"site:{site}", "fuel": 999999, "lowFuel": False})
+
+    def landing():
+        if session.has_state(host, "ConfirmLandingState"):
+            return True
+        host.cmd({"cmd": "geo_set_speed", "idx": 1})
+        client.cmd({"cmd": "geo_set_speed", "idx": 1})
+        return None
+
+    host.wait_for("the landing question", landing, timeout=60, interval=0.2)
+
+
+def enter(ls):
+    """YES, then both players through the briefing to the battlescape."""
+    host, client = ls.host, ls.client
+    host.ok({"cmd": "confirm_landing" if ls.mode == "shared" else "coop_mission_start"})
+    host.wait_for("the briefing", lambda: session.has_state(host, "BriefingState") or None, timeout=120, interval=0.2)
+    assert session.drive_both_to_tactical(host, client), ("premise: the battle", session.states(host), session.states(client))
 
 
 def rows_battle(ls):
@@ -303,26 +370,8 @@ def rows_battle(ls):
     assert premise, ("premise: an order that is not the default one", want, ls.seen())
     for m in ls.w.both:
         m.ok({"cmd": "close_screens"})
-    here = ls.w.base(host, BASE)
-    lon, lat = here["lon"] + 0.35, here["lat"] + 0.10
-    site = host.ok({"cmd": "spawn_mission_site", "mission": "STR_ALIEN_TERROR", "deployment": "STR_TERROR_MISSION",
-                    "lon": lon, "lat": lat, "race": "STR_SECTOID", "hours": 240})["site_id"]
-    at = host.wait_for("the site", lambda: next((s for s in host.ok({"cmd": "geo_state"})["missionSites"]
-                                                 if s["id"] == site), None), timeout=30)
-    host.ok({"cmd": "craft_force", "craft_id": ls.craft, "status": "STR_OUT", "lon": at["lon"], "lat": at["lat"],
-             "dest": f"site:{site}", "fuel": 999999, "lowFuel": False})
-
-    def landing():
-        if session.has_state(host, "ConfirmLandingState"):
-            return True
-        host.cmd({"cmd": "geo_set_speed", "idx": 1})
-        client.cmd({"cmd": "geo_set_speed", "idx": 1})
-        return None
-
-    host.wait_for("the landing question", landing, timeout=60, interval=0.2)
-    host.ok({"cmd": "confirm_landing" if ls.mode == "shared" else "coop_mission_start"})
-    host.wait_for("the briefing", lambda: session.has_state(host, "BriefingState") or None, timeout=120, interval=0.2)
-    assert session.drive_both_to_tactical(host, client), ("premise: the battle", session.states(host), session.states(client))
+    land(ls)
+    enter(ls)
     for gc in ls.w.both:
         got = [u["soldierId"] for u in session.battle_state(gc)["units"] if u["faction"] == 0 and u["soldierId"] in want]
         check(f"{ls.mode}, read on the {gc.name}: the soldiers stand in the battle in the order of the list", got == want,
@@ -344,6 +393,7 @@ def run(mode):
         rows_buttons(ls)
         rows_only_mine(ls)
         rows_sort(ls)
+        rows_inventory(ls)
         rows_saved(ls)
         rows_battle(ls)
     finally:

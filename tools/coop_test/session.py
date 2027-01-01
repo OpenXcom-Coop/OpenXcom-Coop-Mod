@@ -954,6 +954,29 @@ def confirm_final_mission(asker, *others, timeout=20):
 
 
 COOP_DLG_XCOM_RETREATED = 562   # CoopState.h: the alien player's message that X-COM has left the battle
+COOP_DLG_ALIENS_SURRENDERED = 570   # CoopState.h: X-COM's message that the aliens have surrendered
+
+
+def _pvp_given_up(host, told, side, aborted, code, what, timeout):
+    """One side of a PvP battle has confirmed its AbortMissionState: see pvp_retreat and pvp_surrender."""
+    t0, end = time.time(), {}
+    while time.time() - t0 < timeout:
+        votes = {gc.name: gc.cmd({"cmd": "vote_state"}) for gc in (host, told)}
+        asked = [name for name, v in votes.items() if v.get("active")]
+        if asked:
+            raise AssertionError(f"{side} opened a vote on {asked}: {votes[asked[0]].get('action')!r}")
+        end = event_state(host).get("battleEnd") or {}
+        if end.get("emitted") and end.get("aborted") is aborted:
+            break
+        time.sleep(0.05)
+    else:
+        raise TimeoutError(f"the battle did not end within {timeout} s of the OK of {side} (host battleEnd {end}, "
+                           f"abortVote {event_state(host).get('abortVote')})")
+    out = {"secs": round(time.time() - t0, 2), "gameOver": end.get("gameOver") is True}
+    if not out["gameOver"]:
+        press_back_when_shown(told, what, codes=(code,), timeout=timeout)
+        out["toldS"] = round(time.time() - t0, 2)
+    return out
 
 
 def pvp_retreat(host, alien, timeout=30):
@@ -961,24 +984,15 @@ def pvp_retreat(host, alien, timeout=30):
     alien player, which can be the same): the battle ends without a vote and the alien player reads that X-COM has left.
     The message is closed here. An abort that ends the campaign shows the ending instead of the message.
     Raises AssertionError when a vote opens, TimeoutError when the battle does not end or the message does not come."""
-    t0, end = time.time(), {}
-    while time.time() - t0 < timeout:
-        votes = {gc.name: gc.cmd({"cmd": "vote_state"}) for gc in (host, alien)}
-        asked = [name for name, v in votes.items() if v.get("active")]
-        if asked:
-            raise AssertionError(f"X-COM's retreat opened a vote on {asked}: {votes[asked[0]].get('action')!r}")
-        end = event_state(host).get("battleEnd") or {}
-        if end.get("emitted") and end.get("aborted") is True:
-            break
-        time.sleep(0.05)
-    else:
-        raise TimeoutError(f"the battle did not end within {timeout} s of X-COM's OK (host battleEnd {end}, "
-                           f"abortVote {event_state(host).get('abortVote')})")
-    out = {"secs": round(time.time() - t0, 2), "gameOver": end.get("gameOver") is True}
-    if not out["gameOver"]:
-        press_back_when_shown(alien, "the message that X-COM has left", codes=(COOP_DLG_XCOM_RETREATED,), timeout=timeout)
-        out["toldS"] = round(time.time() - t0, 2)
-    return out
+    return _pvp_given_up(host, alien, "X-COM's retreat", True, COOP_DLG_XCOM_RETREATED, "the message that X-COM has left",
+                         timeout)
+
+
+def pvp_surrender(host, xcom, timeout=30):
+    """pvp_retreat for the other side: the alien player has confirmed its AbortMissionState, the battle ends without a
+    vote as X-COM's win, and X-COM's player (`xcom`, which can be the host) reads that the aliens have surrendered."""
+    return _pvp_given_up(host, xcom, "the aliens' surrender", False, COOP_DLG_ALIENS_SURRENDERED,
+                         "the message that the aliens have surrendered", timeout)
 
 
 def coop_abort_battle(host, client, expect_both=True, drain_timeout=200,

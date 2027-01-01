@@ -20,7 +20,7 @@ def main():
     determine = determine[:determine.index("bool GeoscapeState::attemptAlienRaceEvolution")]
     # The players asked are the roster names that have
     # a player profile, in a fixed order.
-    assert "for (const std::string& name : save->getCoopPlayers())" in determine
+    assert "for (const std::string& name : save->economyPlayers())" in determine
     assert "monthPlayers(profileNames)" in determine
     # The mission, event and arc scripts all look at every player.
     assert determine.count("for (const std::string& player : scriptPlayers)") == 2

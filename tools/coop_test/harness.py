@@ -167,6 +167,9 @@ HARNESS_SLOT = int(os.environ.get("OXC_HARNESS_SLOT", "0"))
 # one lane is never counted by another lane's test. The game reads OXC_CRASHLOG_DIR; a game started any other way
 # (a player, manual_session.py) keeps <exe dir>/crashlogs. One test runs per slot at a time (the slot lock below).
 CRASH_DIR = os.path.join(os.path.dirname(os.path.abspath(EXE)), "crashlogs", "s%d" % HARNESS_SLOT)
+# this lane's own port for finding rooms on the local network. Only one game on a computer can hold it, and it answers for
+# every game that asks 127.0.0.1, so a room test in one lane would find the room of another lane. A player's game uses 39002.
+LAN_PORT = 39002 + 2 * HARNESS_SLOT
 
 # Coop bring-up commands whose response carries the host's actual (ephemeral)
 # bound port, and the join commands that must reuse it. cmd() bridges the two,
@@ -482,12 +485,12 @@ def process_cpu_seconds(proc):
     return (times[2].value + times[3].value) / 1e7
 
 
-# The two silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs
-# and reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
+# The silent players of silent.py, None in an ordinary run. CLIENT_SEAT is the seat of the test's client in saves, logs and
+# reports: behind two silent players the client is player 4. In commands and answers it is always seat 1.
 SILENT, CLIENT_SEAT = None, 1
 if os.environ.get("OXC_SILENT_PLAYERS"):
     import silent
-    SILENT, CLIENT_SEAT = silent.SilentPlayers(), 3 if silent.WAY == 2 else 1
+    SILENT, CLIENT_SEAT = silent.SilentPlayers(), silent.CLIENT_SEAT
 
 
 def machines(host, client):
@@ -584,6 +587,7 @@ class GameClient:
         os.makedirs(CRASH_DIR, exist_ok=True)
         self._spawned_at = time.time()
         env["OXC_CRASHLOG_DIR"] = CRASH_DIR
+        env["OXC_LAN_PORT"] = str(LAN_PORT)
         exe_dir = os.path.dirname(EXE) or "."
         if os.name == "nt":
             # Preserve the existing Windows launch path.
@@ -844,8 +848,6 @@ class GameClient:
         """Deliberately drop this test peer, validating and reaping the killed process."""
         if not self.proc or self.proc.poll() is not None:
             raise RuntimeError(f"{self.name}: cannot kill a game that is not running")
-        if SILENT is not None:
-            SILENT.before_end(self)
         _port_file_event("intentional_kill", user_dir=self.user_dir, game_pid=self.proc.pid)
         self.proc.kill()
         self.proc.wait(timeout=15)

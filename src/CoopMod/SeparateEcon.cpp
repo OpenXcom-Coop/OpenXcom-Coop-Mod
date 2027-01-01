@@ -3,9 +3,8 @@
 #include "connectionTCP.h"
 #include "SharedEcon.h"
 #include "CoopNet.h"
-#include "CoopSide.h"
-#include "CoopNet.h"
 #include "CoopPlayers.h"
+#include "CoopSide.h"
 #include "CraftSeats.h"
 #include "CoopState.h"
 #include "../Engine/Game.h"
@@ -79,7 +78,7 @@ bool g_xcomRefused = false;
 std::string g_xcomRefusedMessage;
 int g_xcomLandReplySeq = 0;
 
-// The base defence both players of a PvP campaign on one world see: the world it belongs to, the window's view and the
+// The base defence all players of a PvP campaign on one world see: the world it belongs to, the window's view and the
 // host's result, this machine's window, and on the host the base, the UFO and which players pressed OK.
 struct BaseDefenseRecord
 {
@@ -88,7 +87,11 @@ struct BaseDefenseRecord
 	BaseDefenseState* window = nullptr;
 	Base* base = nullptr;
 	Ufo* ufo = nullptr;
-	bool hostOk = false, partnerOk = false, start = false, resend = false;
+	bool hostOk = false, start = false, resend = false;
+	CoopSeatSet clientsOk;
+
+	// Every client pressed OK. The game waits for a player who is not here.
+	bool allClientsOk() const { return clientsOk.hasAll(CoopPlayers::clients()); }
 };
 BaseDefenseRecord g_baseDefense;
 
@@ -461,7 +464,7 @@ int playerMaintenance(Game* game, const std::string& playerName)
 		if (!base) continue;
 		// An ownerless (legacy) base is the host's: billed once.
 		const bool billed = base->getOwnerPlayerName().empty()
-			? !save->getCoopPlayers().empty() && playerName == save->getCoopPlayers().front()
+			? !save->economyPlayers().empty() && playerName == save->economyPlayers().front()
 			: base->isOwnedByPlayer(playerName);
 		if (!playerName.empty() && billed)
 		{
@@ -486,6 +489,15 @@ int localPlayerMaintenance(Game* game)
 	return total;
 }
 
+namespace
+{
+
+/// What this client read last about the first bases, and in which session.
+std::vector<std::string> g_firstBasesMissing;
+std::uint32_t g_firstBasesSession = 0;
+
+}
+
 bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 {
 	if (state == "separate_ufopedia_status")
@@ -500,6 +512,14 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 				game->getSavedGame()->getSeparateCampaign().setUfopediaRuleStatus(
 					player, rule, status);
 		}
+		return true;
+	}
+	if (state == "first_bases")
+	{
+		g_firstBasesMissing.clear();
+		for (const Json::Value& name : obj["missing"])
+			g_firstBasesMissing.push_back(name.asString());
+		g_firstBasesSession = CoopPlayers::sessionNumber();
 		return true;
 	}
 	if (state == "separate_geoscape_event")
@@ -715,13 +735,18 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "base_defense_choice")
 	{
-		// coop: the X-COM partner pressed Fire! or "Let them in..." in the base-defence window
+		// coop: the X-COM player pressed Fire! or "Let them in..." in the base-defence window
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
 		{
 			const int attack = obj.get("attack", 0).asInt();
-			if (game->getSavedGame()->pvpOneWorldAlienPeer())
+			if (game->getSavedGame()->pvpOneWorldAlienSeat(CoopNet::sender()))
 			{
 				Log(LOG_INFO) << "[coop] base defence: a choice from the alien player was ignored";
+			}
+			else if (recordOpen(game, attack) && CoopNet::sender() != g_baseDefense.view.xcomSeat)
+			{
+				Log(LOG_INFO) << "[coop] base defence: a choice of seat " << CoopNet::sender() << " was ignored, seat "
+					<< g_baseDefense.view.xcomSeat << " chooses";
 			}
 			else if (recordOpen(game, attack) && g_baseDefense.window && !g_baseDefense.view.rolled
 				&& !g_baseDefense.view.skipped)
@@ -743,15 +768,15 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	}
 	if (state == "base_defense_ok")
 	{
-		// coop: the partner pressed OK on its base-defence window; once both have, the host's globe starts the battle
+		// coop: a player pressed OK on its base-defence window; once everybody has, the host's globe starts the battle
 		if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && game->getSavedGame())
 		{
 			const int attack = obj.get("attack", 0).asInt();
-			if (recordOpen(game, attack) && !g_baseDefense.partnerOk)
+			if (recordOpen(game, attack) && !g_baseDefense.clientsOk.has(CoopNet::sender()))
 			{
-				g_baseDefense.partnerOk = true;
-				Log(LOG_INFO) << "[coop] base defence: the partner pressed OK";
-				if (g_baseDefense.hostOk)
+				g_baseDefense.clientsOk.add(CoopNet::sender());
+				Log(LOG_INFO) << "[coop] base defence: the partner pressed OK (seat " << CoopNet::sender() << ")";
+				if (g_baseDefense.hostOk && g_baseDefense.allClientsOk())
 				{
 					CoopState* box = game->getStates().empty() ? nullptr : dynamic_cast<CoopState*>(game->getStates().back());
 					if (box && box->getStateCode() == 3)
@@ -767,7 +792,7 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 	{
 		// The alien player of a PvP campaign commands no X-COM craft: the host ignores its request.
 		if (game && game->getSavedGame() && game->getCoopMod() && game->getCoopMod()->getServerOwner()
-			&& game->getSavedGame()->pvpOneWorldAlienPeer())
+			&& game->getSavedGame()->pvpOneWorldAlienSeat(CoopNet::sender()))
 		{
 			Log(LOG_INFO) << "[coop] final mission request refused: sent by the alien player";
 			return true;
@@ -915,6 +940,62 @@ int baseOwnerSeat(Game* game, const Base* base)
 	const std::vector<std::string>& players = game->getSavedGame()->getCoopPlayers();
 	const auto seat = std::find(players.begin(), players.end(), base->getOwnerPlayerName());
 	return seat == players.end() ? -1 : (int)(seat - players.begin());
+}
+
+std::vector<std::string> playersWithoutBase(const SavedGame* save)
+{
+	std::vector<std::string> names;
+	if (!save) return names;
+	for (const std::string& name : save->getCoopPlayers())
+	{
+		if (name.empty() || CoopSide::playerPlaysAliens(save, name)) continue;
+		bool owns = false;
+		for (const Base* base : *save->getBases())
+			if (base && base->isOwnedByPlayer(name))
+			{
+				owns = true;
+				break;
+			}
+		if (!owns) names.push_back(name);
+	}
+	return names;
+}
+
+namespace
+{
+
+/// What the host sent last about the first bases, and to whom.
+std::string g_firstBasesSent;
+}
+
+void sendFirstBases(Game* game)
+{
+	SavedGame* save = game ? game->getSavedGame() : nullptr;
+	if (!save || save->getMonthsPassed() != -1 || save->getCoopPlayers().size() <= 2
+		|| !game->getCoopMod()->getServerOwner() || !game->getCoopMod()->isSeparateCampaign())
+	{
+		g_firstBasesSent.clear();
+		return;
+	}
+	Json::Value msg;
+	msg["state"] = "first_bases";
+	msg["missing"] = Json::Value(Json::arrayValue);
+	for (const std::string& name : playersWithoutBase(save))
+		msg["missing"].append(name);
+	// said again to a player who comes back
+	std::string said = msg.toStyledString();
+	for (int seat : CoopPlayers::connected())
+		said += std::to_string(seat);
+	if (said == g_firstBasesSent) return;
+	g_firstBasesSent = said;
+	CoopNet::sendAll(msg);
+}
+
+bool hostFirstBases(std::vector<std::string>& names)
+{
+	if (g_firstBasesSession == 0 || g_firstBasesSession != CoopPlayers::sessionNumber()) return false;
+	names = g_firstBasesMissing;
+	return true;
 }
 
 bool ownsBase(Game* game, const Base* base)
@@ -1764,7 +1845,7 @@ void refuseXcomBattle(Game* game, const std::string& message)
 	Json::Value msg;
 	msg["state"] = "separate_battle_refused";
 	msg["message"] = message;
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	CoopNet::sendToSide((int)FACTION_PLAYER, msg); // an alien player beside the host asked for no battle
 	Log(LOG_INFO) << "[coop] host: the X-COM player's battle request started no battle";
 }
 
@@ -1836,14 +1917,14 @@ void baseDefenseOk(Game* game, bool destroyed)
 		}
 		g_baseDefense.hostOk = true;
 		g_baseDefense.window = nullptr;
-		if (g_baseDefense.partnerOk)
+		if (g_baseDefense.allClientsOk())
 		{
 			g_baseDefense.start = true;
 			Log(LOG_INFO) << "[coop] base defence: both players pressed OK";
 		}
 		else
 		{
-			// the host waits for the partner's OK; that OK closes the box
+			// the host waits for the OK of the others; the last one closes the box
 			game->pushState(new CoopState(3));
 		}
 		return;
@@ -1902,7 +1983,7 @@ void closePartnerWait(Game* game)
 void baseDefensePartnerLost(Game* game)
 {
 	if (game && game->getCoopMod() && game->getCoopMod()->getServerOwner() && recordOpen(game, g_baseDefense.view.attack)
-		&& !g_baseDefense.partnerOk)
+		&& !g_baseDefense.allClientsOk())
 		g_baseDefense.resend = true;
 }
 
@@ -1912,7 +1993,10 @@ void resendBaseDefense(Game* game)
 		|| !recordOpen(game, g_baseDefense.view.attack))
 		return;
 	g_baseDefense.resend = false;
-	game->getCoopMod()->sendTCPPacketData(baseDefenseMessage("base_defense_open", g_baseDefense.view, true).toStyledString());
+	// A client that still has the window open ignores it, and one that pressed OK waits with a box over its globe.
+	const Json::Value msg = baseDefenseMessage("base_defense_open", g_baseDefense.view, true);
+	for (int seat : g_baseDefense.clientsOk.without(CoopPlayers::clients()))
+		CoopNet::sendTo(seat, msg);
 	Log(LOG_INFO) << "[coop] base defence: sent again after the rejoin";
 }
 
@@ -2005,7 +2089,7 @@ void hostGeoscapeEvent(Game* game, const std::string& eventName,
 	// The event may have changed its owner's wallet; the replica only displays
 	// the event, so it adopts the authoritative balances instead.
 	Json::Value playerFunds(Json::objectValue);
-	for (const std::string& playerName : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& playerName : game->getSavedGame()->economyPlayers())
 		playerFunds[playerName] = Json::Value::Int64(
 			game->getSavedGame()->getSeparatePlayerFunds(playerName));
 	msg["playerFunds"] = playerFunds;
@@ -2603,9 +2687,9 @@ bool resolveFactionFinalOutcome(Game* game, const std::string& ownerPlayerName,
 	if (!victory) return true;
 	campaign.completePlayerFaction(ownerPlayerName);
 	const bool allCompleted = campaign.allPlayerFactionsCompleted(
-		game->getSavedGame()->getCoopPlayers());
+		game->getSavedGame()->economyPlayers());
 	if (!allCompleted)
-		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->getCoopPlayers());
+		campaign.queueUnfinishedFactionRechecks(game->getSavedGame()->economyPlayers());
 	return allCompleted;
 }
 
@@ -2620,7 +2704,7 @@ bool factionFinalOutcomeEndsCampaign(Game* game, const std::string& ownerPlayerN
 	// allPlayerFactionsCompleted() with the owner's faction counted as done.
 	const std::string ownerFaction = campaign.getPlayerFaction(ownerPlayerName);
 	bool anyFaction = false;
-	for (const std::string& name : game->getSavedGame()->getCoopPlayers())
+	for (const std::string& name : game->getSavedGame()->economyPlayers())
 	{
 		const std::string faction = campaign.getPlayerFaction(name);
 		if (faction.empty()) continue;

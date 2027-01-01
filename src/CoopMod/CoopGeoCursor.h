@@ -38,7 +38,7 @@ class Game;
  * coordinates, not window pixels.
  *
  * Each machine sends its own as a `geo_cursor` message on the SNAP_GEO_CURSOR conflation slot (last write wins, never
- * the reliable queue, never hashed) to Shared and Separate partners, never to a PvP opponent: at most one every
+ * the reliable queue, never hashed) to the players of its own side, never to an opponent: at most one every
  * MIN_INTERVAL_MS while it changes, an unchanged one every KEEPALIVE_MS while on a globe screen, and one with on false
  * when the player leaves the globe screens. The receiver keeps each partner seat's newest.
  */

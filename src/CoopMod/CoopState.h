@@ -64,6 +64,7 @@ enum CoopDialogCode {
 	COOP_DLG_CONFIRM_EQUIP_CRAFT = 557, // lock the Custom Battle craft before equipment
 	COOP_DLG_VOTE_COOLDOWN = 558, // a seat tried to start another vote too soon
 	COOP_DLG_XCOM_RETREATED = 562, // the alien player of a PvP battle, over its debriefing: X-COM has left the battle
+	COOP_DLG_ALIENS_SURRENDERED = 570, // X-COM's players of a PvP battle, over the debriefing: the aliens gave up
 	// A quarantined coop battle-entry/battle-resume path: every stubbed site pushes
 	// this instead of starting/resuming a coop battle; OK just pops back to geoscape/lobby.
 	COOP_DLG_BATTLE_UNAVAILABLE = 559,
@@ -86,6 +87,8 @@ enum CoopDialogCode {
 	COOP_DLG_NO_PLAYER_NAME = 569,
 	// OK in the battle settings while a player in the lobby has not pressed READY
 	COOP_DLG_NOT_READY = 571,
+	// coop: HOST - one of several players has left the lobby: "<names> has left the server" + OK. The others are still there.
+	COOP_DLG_PLAYER_HAS_LEFT = 572,
 };
 
 /**
@@ -149,6 +152,8 @@ class CoopState : public State
 	/// What this host-wait dialog is waiting on, worded from the peer's CURRENT
 	/// presence rather than from whatever the push site assumed.
 	std::string waitingTitle() const;
+	/// The text of a client whose first base is placed and who waits for the others and for the host.
+	std::string basesHoldTitle() const;
 	/// A title that is wider than its one line gets the small font and more lines.
 	void fitTitle();
 	/// The names of the players this window waits for, by seat. Empty while no name is known.

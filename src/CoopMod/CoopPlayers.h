@@ -41,6 +41,17 @@ enum class CoopPlayerState
 	Gone     // belongs to the game and is not connected
 };
 
+/// Why a player cannot come into a game.
+enum class CoopRefusal
+{
+	None,
+	NoName,        // empty, or only blanks
+	NameInUse,     // somebody with this name is here
+	NotInCampaign, // a campaign belongs to the players it was started with
+	Started,       // a battle without a campaign runs, and it was started without this player
+	Full
+};
+
 /// One place at the table.
 struct CoopPlayer
 {
@@ -77,11 +88,13 @@ struct CoopPlayerEvent
 		Loaded,        // has its world or battle
 		RepairStarted, // the host sends this player a fresh copy
 		RepairEnded,   // ok says whether the copy is right now
+		Moved,         // has another seat than before: `from`. Only in a lobby, when a player with a lower seat has left
 		SessionEnded   // the host left, or this machine left (seat = -1)
 	};
 	Kind kind = SessionEnded;
 	int seat = -1;
 	bool ok = true;
+	int from = -1;
 };
 
 /**
@@ -169,18 +182,25 @@ void startHost(const std::string& hostName, const std::vector<std::string>& save
 int admit(const std::string& name);
 /// The seat that admit() would give to @a name, -1 = there is none.
 int placeFor(const std::string& name);
-/// The game has started (or a battle without a campaign): from now on a player who leaves keeps the place.
-void setStarted(bool started);
+/// Why @a name cannot come in now. Any thread.
+CoopRefusal refusalFor(const std::string& name);
+/// What the player reads then.
+std::string refusalText(CoopRefusal why);
+/// The game has started, a campaign or a battle without one: from now on a player who leaves keeps the place, and nobody new gets in.
+void setStarted(bool started, bool campaign = false);
 /// The connected players of @a seats go to @a state. A state that is already there changes nothing.
 void setState(const std::vector<int>& seats, CoopPlayerState state);
 /// The host sends @a seat a fresh copy. The player loads until endRepair(); @a ok = the copy is right now.
 void beginRepair(int seat);
 void endRepair(int seat, bool ok);
-/// The connection of @a seat has ended. Before the start the place becomes free, afterwards the player is Gone.
+/// The connection of @a seat has ended. Before the start the players behind it move up, so that the seats never have a gap; afterwards the
+/// player is Gone and keeps the place.
 void left(int seat, bool byChoice);
 /// The session ends on this machine.
 void end();
 
+/// Tells the clients everything again, for the times their messages take. The host calls it now and then.
+void refresh();
 /// A player's own "time" message.
 void heardTime(int seat, const Json::Value& message);
 /// A player opened a screen of the globe's toolbar.

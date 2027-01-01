@@ -10,6 +10,7 @@
     "test_crash_attribution": "crash dumps: only the Windows build writes them",
     "test_crash_folder_letters": "crash dumps: only the Windows build writes them",
     "test_crash_produces_dump": "crash dumps: only the Windows build writes them",
-    "test_crash_two_errors": "crash dumps: only the Windows build writes them"
+    "test_crash_two_errors": "crash dumps: only the Windows build writes them",
+    "test_save_rename": "a file that another program has open: only Windows refuses to rename over it"
   }
 }

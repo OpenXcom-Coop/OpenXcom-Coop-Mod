@@ -231,7 +231,7 @@ std::mutex g_mx;                     // guards the four queues below
 std::deque<PendingCmd>  g_cmdQ;      // host:      to validate+apply+broadcast
 std::deque<Json::Value> g_applyQ;    // replica:   shared_apply to apply
 std::deque<std::pair<std::string, int>> g_failQ; // initiator: shared_fail {reason, seq} to surface (seq: the awaited confirm's)
-std::deque<int> g_resyncServeQ;     // host:      pending shared_resync_requests, the seats that asked
+std::map<int, std::string> g_repairQ; // host:     who asked for a fresh world (seat -> that player's desync id, "" = none)
 bool g_applyHold = false;            // replica:   g_applyQ held until a streamed world's adoption
 std::vector<std::string> g_xcomArticles; // host that plays the aliens: arc articles for the X-COM player, sent once it holds this world
 State* g_baseLossNotice = nullptr;   // replica: the base-loss notice last shown (compared with the screens, never used)
@@ -271,8 +271,7 @@ std::atomic<uint64_t> g_resyncReqN{0}; // resyncs asked for (replica) / served (
 bool g_resyncPending = false;          // replica: a world restream is in flight
 bool g_resyncGaveUp = false;           // replica: throttled out, popup already shown
 std::string g_worldReportId;           // replica: the open campaign desync's id (its report is written and pending)
-std::string g_resyncServeId;           // host: the newest resync request's desync id (under g_mx)
-std::string g_lastServedReportId;      // host: the desync id the host last wrote its own report for
+std::map<int, std::string> g_servedReportIds; // host: seat -> the desync id the host last wrote its own report for
 int64_t g_lastResyncGameMin = -1;      // replica: game-minute stamp of the last resync
 // Replica: wall-clock ms of the last sign that a world stream is coming - the
 // resync request, a restream mark or a stream chunk. The in-flight guard and the
@@ -414,7 +413,8 @@ struct SharedSel
 	std::map<std::string, std::map<int, int>> edits;
 	uint32_t rev = 0;
 	std::set<int> viewers;
-	std::deque<std::pair<uint32_t, uint64_t>> consumed; // host: the latest applied confirms, each {the list's rev, the rows' hash}
+	struct Consumed { uint32_t rev; uint64_t hash; std::map<std::string, int> rows; };
+	std::deque<Consumed> consumed; // host: the latest applied confirms: the list's rev, the applied rows' hash, the list's rows
 };
 const size_t SEL_CONSUMED_KEPT = 8;
 std::map<std::string, SharedSel> g_sel;
@@ -2459,13 +2459,14 @@ void soldierRenameApply(Game* /*game*/, Json::Value& payload, Base* base, int /*
 // local+broadcast path never reached the SHARED replica). Host validates + sets the
 // owner, broadcasts shared_apply; replicas adopt. Ownership move only - the soldier
 // stays in the one shared roster. Only the soldier's own player gives it away, at any base. The new owner is a player
-// of the campaign, and never the opponent of a PvP campaign.
+// of the campaign, and never an opponent of a PvP campaign.
 bool soldierGiftValidate(Game* game, const Json::Value& payload, Base* base, int seat,
                          int64_t& cost, std::string& failReason)
 {
 	if (!base) { failReason = "base not found"; return false; }
 	const int newOwner = payload.get("newOwner", -1).asInt();
-	if (CoopSide::pvpOneWorld(game->getSavedGame()) || newOwner < 0 || newOwner >= connectionTCP::seatCount())
+	const bool opponent = CoopSide::pvpOneWorld(game->getSavedGame()) && !CoopSide::sameSide(game->getSavedGame(), seat, newOwner);
+	if (opponent || newOwner < 0 || newOwner >= connectionTCP::seatCount())
 		{ failReason = "STR_COOP_ACTION_REFUSED"; return false; }
 	int id = payload.get("soldierId", -1).asInt();
 	for (auto* s : *base->getSoldiers())
@@ -2627,9 +2628,9 @@ void baseDestroyedApply(Game* game, Json::Value& payload, Base* base, int /*seat
 		game->getLanguage()->getString(msgKey).arg(name),
 		game->getScreen()->getPalette(),
 		itf->getElement("genericWindow")->color, "BACK01.SCR", itf->getElement("palette")->color);
-	// The second player of a PvP campaign can have the attack alert open or queued on its geoscape when it plays X-COM:
-	// the notice queues behind it, so the alert is read first.
-	GeoscapeState* gs = save->pvpOneWorldAlienPeer() ? findGeoState(game) : nullptr;
+	// An X-COM player of a PvP campaign can have the attack alert open or queued on its geoscape: the notice queues
+	// behind it, so the alert is read first.
+	GeoscapeState* gs = CoopSide::pvpOneWorld(save) && !save->pvpOneWorldAlienHere() ? findGeoState(game) : nullptr;
 	if (gs) gs->popup(notice);
 	else game->pushState(notice);
 	g_baseLossNotice = notice; // an ending that arrives while it is open waits for its close
@@ -3848,6 +3849,7 @@ void baseEquipMarkName(Soldier* s)
 // SHARED: one entry per type for both players, every craft of the type is reset, last write wins.
 // Separate: the entry is the sending player's own. Only that player's crafts are reset; the machine of that player writes it in the
 // world's own map, and a non-host player's entry is also kept in its profile (both machines hold the profile, the host's save keeps it).
+// A client keeps the host's entry in the host's profile, to know where a crew stands in a craft at the host's base.
 bool craftDeploymentValidate(Game* game, const Json::Value& payload, Base* /*base*/, int seat,
                              int64_t& cost, std::string& failReason)
 {
@@ -3887,7 +3889,7 @@ void craftDeploymentApply(Game* game, Json::Value& payload, Base* /*base*/, int 
 	const bool profiles = sg->isSeparateCoopCampaign();
 	if (!profiles || seat == connectionTCP::localSeat())
 		write(sg->getCustomRuleCraftDeployments());
-	if (profiles && seat > 0)
+	if (profiles && (seat > 0 || !connectionTCP::getServerOwner()))
 	{
 		SeparateEcon::CampaignData& campaign = sg->getSeparateCampaign();
 		campaign.ensurePlayers(std::vector<std::string>{ owner });
@@ -5625,6 +5627,20 @@ int selStands(Game* game, const std::string& key, const SharedSel& s, const std:
 	return selMayMark(game, key, row, e == s.editors.end() ? -1 : e->second) ? selClamp(game, key, row, amount) : 0;
 }
 
+// The number a sel_set asks for in @a row. The sender counted it from the list at "rev". What a confirm has taken from the
+// row since then is done, so it is not asked for once more. Without "rev" the number counts as it is.
+int selAsked(const SharedSel& s, const Json::Value& payload, const std::string& row)
+{
+	int asked = payload.get("amount", 0).asInt();
+	if (!payload.isMember("rev")) return asked;
+	for (const auto& c : s.consumed)
+	{
+		auto taken = c.rows.find(row);
+		if (c.rev >= payload["rev"].asUInt() && taken != c.rows.end()) asked -= taken->second;
+	}
+	return std::max(0, asked);
+}
+
 // FNV-1a 64 over the sorted "row=amount;" pairs: the identity of a consumed selection.
 uint64_t selHash(const std::map<std::string, int>& rows)
 {
@@ -5665,7 +5681,7 @@ Json::Value selStateJson(const std::string& key)
 	return st;
 }
 
-// sel_open {key, seed} / sel_set {key, row, amount, eseq} / sel_close {key} / sel_sync {key} (host-origin).
+// sel_open {key, seed} / sel_set {key, row, amount, eseq, rev} / sel_close {key} / sel_sync {key} (host-origin).
 // The host applies the rule and resolves the list's full state into payload["state"]; a replica adopts it. Then this
 // machine notes its own open answered and its own edits seen. A malformed payload changes nothing (never a
 // reject: a reject would raise a fail box).
@@ -5694,14 +5710,14 @@ void selApplyOp(Game* game, Json::Value& payload, int seat, const std::string& o
 		else if (it == g_sel.end())
 			Log(LOG_INFO) << "[SHARED] sel: " << op << " for " << key << ", which nobody has open - no change";
 		else if (op == "sel_set" && !selMayMark(game, key, row, seat)
-			&& (row.compare(0, 2, "c:") != 0 || payload.get("amount", 0).asInt() > 0)) // a craft's mark may go at any time
+			&& (row.compare(0, 2, "c:") != 0 || selAsked(it->second, payload, row) > 0)) // a craft's mark may go at any time
 		{
 			Log(LOG_WARNING) << "[SHARED] sel: seat " << seat << " may not mark " << row << " on " << key << " (another player's soldier) - no change";
 			++it->second.rev; // the sender's screen reads the list again and drops the mark
 		}
 		else if (op == "sel_set")
 		{
-			const int a = selClamp(game, key, row, payload.get("amount", 0).asInt());
+			const int a = selClamp(game, key, row, selAsked(it->second, payload, row));
 			if (!it->second.rows.count(row)) it->second.edits.erase(row); // the row stood at 0: its records start again
 			if (a > 0) it->second.rows[row] = a; else it->second.rows.erase(row);
 			it->second.editors[row] = seat; // both kept at amount 0: the sender always sees its echo
@@ -5757,7 +5773,7 @@ void selConsume(Json::Value& payload)
 	SharedSel& s = it->second;
 	if (isHost())
 	{
-		s.consumed.push_back({ s.rev, g_selConfirmHash });
+		s.consumed.push_back({ s.rev, g_selConfirmHash, s.rows });
 		if (s.consumed.size() > SEL_CONSUMED_KEPT) s.consumed.pop_front();
 		g_selConfirmKey.clear();
 	}
@@ -5785,7 +5801,7 @@ bool selConfirmRules(Game* game, const PendingCmd& pc, Json::Value& cmdPayload)
 	const uint32_t seenRev = cmdPayload.get("selRev", 0).asUInt();
 	const uint64_t seenHash = selHash(selMapOf(cmdPayload.get("selRows", Json::Value()), true));
 	for (const auto& c : s.consumed)
-		if (seenRev <= c.first && seenHash == c.second) return true;
+		if (seenRev <= c.rev && seenHash == c.hash) return true;
 	const bool page3 = key.find("|d|") != std::string::npos;
 	const Json::Value caps = cmdPayload.get("selCaps", Json::Value());
 	std::map<std::string, int> rows;
@@ -5923,9 +5939,9 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	}
 
 	// The alien player of a PvP campaign commands nothing in the X-COM world: the host refuses every command that
-	// arrives from it, whatever its screens allowed. A remote command always comes from the other player, so the side
-	// is the peer's, never the seat the message names.
-	if (pc.remote && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienPeer())
+	// arrives from it, whatever its screens allowed. The seat is the one of the connection the command came from, so
+	// a command of an X-COM player beside it passes.
+	if (pc.remote && game->getSavedGame() && game->getSavedGame()->pvpOneWorldAlienSeat(pc.seat))
 	{
 		rejectHostCmd(game, pc, "STR_COOP_ACTION_REFUSED");
 		setLastFail("alien player command refused");
@@ -6062,8 +6078,8 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 	}
 
 	// Passed: debit the authoritative funds, apply the mutation, then broadcast
-	// shared_apply (carrying the post-mutation funds) to every peer and shared_ok
-	// to the initiator. The applier gets a MUTABLE payload copy so it can resolve
+	// shared_apply (carrying the post-mutation funds) to every client and shared_ok
+	// to the player who sent the order. The applier gets a MUTABLE payload copy so it can resolve
 	// host-only RNG into it (e.g. buy serializes generated soldiers); the resolved
 	// payload is what we broadcast, so replicas reconstruct instead of re-rolling.
 	// Replicas hold the host's base order up to this command, so the broadcast
@@ -6102,7 +6118,7 @@ void processHostCmd(Game* game, const PendingCmd& pc)
 		apply["expTail"] = Json::Value::Int64(save->getExpenditures().back());
 	broadcast(game, apply);
 
-	if (pc.remote && game->getCoopMod())
+	if (pc.remote)
 	{
 		Json::Value ok;
 		ok["state"] = pc.separateProtocol ? "separate_ok" : "shared_ok";
@@ -6557,9 +6573,7 @@ void init()
 void broadcast(Game* game, const Json::Value& msg)
 {
 	if (!game || !game->getCoopMod()) return;
-	// Transport is strictly 1:1 today; "broadcast" is a single
-	// peer send. When N-player TCP lands, only this body iterates the client set.
-	game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+	CoopNet::sendAll(msg);
 }
 
 // df_state router (REPLICA only). df_state rides the SNAP_DOGFIGHT
@@ -6579,7 +6593,7 @@ void requestDogfightSet(Game* game)
 	if (!game || !game->getCoopMod()) return;
 	Json::Value req;
 	req["state"] = "df_request";
-	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
+	CoopNet::sendToHost(req);
 }
 
 void resendDogfightSet(Game* game)
@@ -6663,10 +6677,10 @@ bool onMessage(Game* game, const std::string& state, const Json::Value& obj)
 		if (isHost())
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			g_resyncServeQ.push_back(CoopNet::sender());
+			std::string& asked = g_repairQ[CoopNet::sender()]; // a second request of the same player joins the first
 			const std::string id = CoopReport::cleanReportId(obj.get("reportId", "").asString());
 			if (!id.empty())
-				g_resyncServeId = id; // coop: the replica's desync id, for the host's own report
+				asked = id; // coop: that player's desync id, for the host's own report
 		}
 		return true;
 	}
@@ -6750,41 +6764,42 @@ void update(Game* game)
 		SeparateEcon::onCommandFailed(fail.second); // coop: a refused landing answer closes the X-COM player's "Waiting for" box
 	}
 
-	// 4) Host: serve queued resync requests. Re-stream the authoritative
-	// world down the bootstrap lane; while another copy is on its way to that
-	// player we drop the request - the replica's next mismatching checksum re-asks.
+	// 4) Host: serve the players who asked for a fresh world, each down the bootstrap lane. Several copies can be on
+	// their way at the same time, one per player. A request of a player whose copy is still on its way is dropped, the
+	// next mismatching checksum asks again.
 	for (;;)
 	{
-		int asks = -1;
+		int seat = -1;
 		std::string reportId;
 		{
 			std::lock_guard<std::mutex> lk(g_mx);
-			if (!g_resyncServeQ.empty()) { asks = g_resyncServeQ.front(); g_resyncServeQ.pop_front(); }
-			reportId = g_resyncServeId;
+			if (g_repairQ.empty()) break;
+			seat = g_repairQ.begin()->first;
+			reportId = g_repairQ.begin()->second;
+			g_repairQ.erase(g_repairQ.begin());
 		}
-		if (asks < 0) break;
 		connectionTCP* coop = game->getCoopMod();
-		if (!coop || !coop->getServerOwner()
+		if (!coop || !coop->getServerOwner() || !CoopPlayers::isConnected(seat)
 			|| (!coop->isSharedCampaign() && !coop->isSeparateCampaign())) continue;
 		++g_resyncReqN;
-		Log(LOG_WARNING) << "[SHARED] resync requested by the replica; re-streaming"
+		Log(LOG_WARNING) << "[SHARED] resync requested by seat " << seat << "; re-streaming"
 			<< " the authoritative world";
 		// coop: the host's own report of this desync, once per desync id (a re-ask carries the same id). The host's
 		// game is the one the replica adopts, so its report says the game is fine.
-		if (!reportId.empty() && reportId != g_lastServedReportId)
+		if (!reportId.empty() && reportId != g_servedReportIds[seat])
 		{
-			g_lastServedReportId = reportId;
+			g_servedReportIds[seat] = reportId;
 			Json::Value sums(Json::objectValue);
 			Json::Value mine(Json::objectValue);
 			attachWorldChecksum(game, mine);
 			sums["host"] = mine;
-			reportWorldDesync(game, sums, "host", reportId, 1, asks);
+			reportWorldDesync(game, sums, "host", reportId, 1, seat);
 		}
 		// Loading a Shared world gives every soldier without an owner to a player, so the replica does that with this
 		// world. The host's own world gets the same owners first, or the two would differ again after the repair.
 		if (coop->isSharedCampaign() && game->getSavedGame())
 			game->getSavedGame()->migrateSharedSoldierOwnership();
-		coop->sharedResyncStream(asks);
+		coop->sharedResyncStream(seat);
 	}
 }
 
@@ -6878,7 +6893,7 @@ int submitCommandEngine(Game* game, const std::string& cmd, int baseId,
 		msg["baseId"] = baseId;
 		msg["baseKey"] = baseKey;
 		msg["payload"] = keyedPayload;
-		if (game->getCoopMod()) game->getCoopMod()->sendTCPPacketData(msg.toStyledString());
+		CoopNet::sendToHost(msg);
 	}
 	return seq;
 }
@@ -7006,7 +7021,7 @@ void resetSessionQueues()
 		g_cmdQ.clear();
 		g_applyQ.clear();
 		g_failQ.clear();
-		g_resyncServeQ.clear();
+		g_repairQ.clear();
 	}
 	{
 		std::lock_guard<std::mutex> lk(g_resMx);
@@ -7246,12 +7261,35 @@ Json::Value SelectionBinder::rowsOf(SellState* screen)
 
 void SelectionBinder::sendOpen(const Json::Value& seed)
 {
-	_lastSent.clear();
+	_lastSent.clear(); _countedFrom.clear();
 	_acked = _seen = false;
 	_openWant = g_selLocal[_key].openEchoes + 1; // acked once the list answers this open and lists this seat
 	Json::Value p;
 	p["key"] = _key; p["seed"] = seed;
 	submitLocalCmd(_game, "sel_open", _baseIdx, p);
+}
+
+void SelectionBinder::sendEdit(const std::string& row, int amount)
+{
+	Json::Value p;
+	p["key"] = _key; p["row"] = row; p["amount"] = amount;
+	p["eseq"] = _lastSent[row] = ++g_selEseq;
+	auto from = _countedFrom.find(row);
+	const uint32_t rev = from == _countedFrom.end() ? _seenRev : from->second;
+	if (rev > 0) p["rev"] = Json::UInt(rev);
+	submitLocalCmd(_game, "sel_set", _baseIdx, p);
+}
+
+void SelectionBinder::adoptRev(uint32_t rev)
+{
+	const SelLocal& loc = g_selLocal[_key];
+	for (const auto& sent : _lastSent)
+	{
+		auto seen = loc.ownSeen.find(sent.first);
+		if (seen == loc.ownSeen.end() || seen->second < sent.second) _countedFrom.emplace(sent.first, _seenRev); // the oldest stays
+		else _countedFrom.erase(sent.first);
+	}
+	_seen = true; _seenRev = rev;
 }
 
 SelectionBinder::~SelectionBinder()
@@ -7292,7 +7330,7 @@ void SelectionBinder::think(SellState* screen)
 	const SharedSel& m = it->second;
 	present(screen, screen->_lstItems, selSig(screen->_rows));
 	if (_seen && m.rev == _seenRev) return;
-	_seen = true; _seenRev = m.rev;
+	adoptRev(m.rev);
 	// Each row adopts min(list amount, its maximum), unless its own last edit is not answered yet; then the
 	// totals come from every row plus the list's rows this screen does not show (another seat's soldiers).
 	const SelLocal& loc = g_selLocal[_key];
@@ -7353,11 +7391,7 @@ void SelectionBinder::localEdit(SellState* screen)
 {
 	if (!_opened || _applying || screen->_sel >= screen->_rows.size()) return;
 	const TransferRow& row = screen->_items[screen->_rows[screen->_sel]];
-	const std::string rk = selRowKey(row);
-	Json::Value p;
-	p["key"] = _key; p["row"] = rk; p["amount"] = row.amount;
-	p["eseq"] = _lastSent[rk] = ++g_selEseq;
-	submitLocalCmd(_game, "sel_set", _baseIdx, p);
+	sendEdit(selRowKey(row), row.amount);
 }
 
 void SelectionBinder::carryOver()
@@ -7448,7 +7482,7 @@ void SelectionBinder::think(TransferItemsState* screen)
 	if (!_seen || m.rev != _seenRev)
 	{
 		// The rows adopt the list; totals as increase/decreaseByValue keep them (:1386-:1546), + hidden rows.
-		_seen = true; _seenRev = m.rev;
+		adoptRev(m.rev);
 		std::set<std::string> shown; std::vector<size_t> changed;
 		int total = 0, pQty = 0, cQty = 0, aQty = 0; double iQty = 0;
 		for (size_t i = 0; i < screen->_items.size(); ++i)
@@ -7496,7 +7530,7 @@ void SelectionBinder::think(ManageAlienContainmentState* screen)
 	if (selSig(screen->_qtys) != _contSig) { _seen = false; _signSig = 0; }
 	if (!_seen || m.rev != _seenRev)
 	{
-		_seen = true; _seenRev = m.rev;
+		adoptRev(m.rev);
 		std::vector<size_t> changed; int sold = 0;
 		for (size_t i = 0; i < screen->_qtys.size() && i < screen->_aliens.size(); ++i)
 		{
@@ -7517,21 +7551,13 @@ void SelectionBinder::localEdit(TransferItemsState* screen)
 {
 	if (!_opened || _applying || screen->_sel >= screen->_rows.size()) return;
 	const TransferRow& row = screen->_items[screen->_rows[screen->_sel]];
-	const std::string rk = selRowKey(row);
-	Json::Value p;
-	p["key"] = _key; p["row"] = rk; p["amount"] = row.amount;
-	p["eseq"] = _lastSent[rk] = ++g_selEseq;
-	submitLocalCmd(_game, "sel_set", _baseIdx, p);
+	sendEdit(selRowKey(row), row.amount);
 }
 
 void SelectionBinder::localEdit(ManageAlienContainmentState* screen)
 {
 	if (!_opened || _applying || screen->_sel >= screen->_qtys.size() || screen->_sel >= screen->_aliens.size()) return;
-	const std::string rk = "i:" + screen->_aliens[screen->_sel];
-	Json::Value p;
-	p["key"] = _key; p["row"] = rk; p["amount"] = screen->_qtys[screen->_sel];
-	p["eseq"] = _lastSent[rk] = ++g_selEseq;
-	submitLocalCmd(_game, "sel_set", _baseIdx, p);
+	sendEdit("i:" + screen->_aliens[screen->_sel], screen->_qtys[screen->_sel]);
 	_contSig = selSig(screen->_qtys); // the screen's own edit, not a rebuild
 }
 
@@ -7578,7 +7604,7 @@ void SelectionBinder::think(PurchaseState* screen)
 		// Each row adopts the list's amount with no local cap - qtySrc is the base's stock, not a maximum - unless its
 		// own last edit is unanswered. The five totals increaseByValue gates on come from every row, hidden or
 		// filtered too, plus the list's rows this screen does not build, at their rule's cost and size.
-		_seen = true; _seenRev = m.rev;
+		adoptRev(m.rev);
 		Mod* mod = _game->getMod();
 		std::set<std::string> shown; std::vector<size_t> changed;
 		int64_t total = 0; int pQty = 0, cQty = 0; double iQty = 0; std::map<int, int> prison;
@@ -7637,11 +7663,7 @@ void SelectionBinder::localEdit(PurchaseState* screen)
 {
 	if (!_opened || _applying || screen->_sel >= screen->_rows.size()) return;
 	const TransferRow& row = screen->_items[screen->_rows[screen->_sel]];
-	const std::string rk = buyRowKey(row);
-	Json::Value p;
-	p["key"] = _key; p["row"] = rk; p["amount"] = row.amount;
-	p["eseq"] = _lastSent[rk] = ++g_selEseq;
-	submitLocalCmd(_game, "sel_set", _baseIdx, p);
+	sendEdit(buyRowKey(row), row.amount);
 }
 
 Stats stats()
@@ -7653,6 +7675,11 @@ Stats stats()
 	s.apply = g_applyN.load();
 	s.unknown = g_unknownN.load();
 	return s;
+}
+
+int lastOrderNumber()
+{
+	return g_seqCounter.load();
 }
 
 std::string lastFailReason()
@@ -10135,7 +10162,7 @@ bool requestResync(Game* game, const std::string& why, bool force)
 		? "separate_resync_request" : "shared_resync_request";
 	if (!g_worldReportId.empty())
 		req["reportId"] = g_worldReportId; // coop: the host's report of this desync carries the same id
-	game->getCoopMod()->sendTCPPacketData(req.toStyledString());
+	CoopNet::sendToHost(req);
 	return true;
 }
 
@@ -10461,7 +10488,7 @@ void worldExtrasApply(Game* game, Json::Value& payload, Base* /*base*/, int /*se
 void takeFactionScores(SavedGame* save, const Json::Value& factions)
 {
 	if (factions.empty()) return;
-	save->getSeparateCampaign().ensureFactionScores(save->getCoopPlayers(), save->getResearchScores().size());
+	save->getSeparateCampaign().ensureFactionScores(save->economyPlayers(), save->getResearchScores().size());
 	for (const std::string& name : factions.getMemberNames())
 		if (SeparateEcon::CampaignData::PlayerState* player = save->getSeparateCampaign().getPlayer(name))
 			if (!player->factionScores.empty()) player->factionScores.back() = factions[name].asInt();
@@ -12140,7 +12167,7 @@ void noteReportContext(Game* game)
 
 std::string writeDesyncBundle(const std::string& bucket, const std::string& expect,
 	const std::string& got, std::uint32_t seq, const std::string& kind,
-	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId)
+	const std::string* saveBlobYaml, const char* role, const std::string& peerBundlePath, const std::string& reportId, int seat)
 {
 	try
 	{
@@ -12163,6 +12190,7 @@ std::string writeDesyncBundle(const std::string& bucket, const std::string& expe
 		d["seq"] = seq;
 		d["kind"] = kind;
 		d["role"] = role ? role : "client"; // coop: the reporting machine's role
+		d["seat"] = seat; // coop: the player whose copy was wrong
 		if (!peerBundlePath.empty())
 			d["peerBundlePath"] = peerBundlePath;
 		if (!reportId.empty())
@@ -12820,7 +12848,8 @@ std::string worldSaveTextForReport(Game* game)
 }
 
 /// <user folder>/desync-reports/campaign-desync-<timestamp>.zip, patterned on writeDesyncBundle; empty on failure.
-std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId)
+std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId,
+	int seat)
 {
 	try
 	{
@@ -12839,6 +12868,7 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 		Json::Value d(Json::objectValue);
 		d["kind"] = "campaign";
 		d["role"] = role ? role : "client";
+		d["seat"] = seat; // the player whose copy was wrong
 		if (!reportId.empty())
 			d["reportId"] = reportId;
 		d["checksums"] = checksums;
@@ -12880,7 +12910,9 @@ std::string writeWorldDesyncBundle(Game* game, const Json::Value& checksums, con
 bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* role, const std::string& reportId, int now,
 	int seat)
 {
-	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId);
+	if (seat < 0 && CoopPlayers::mySeat() > 0)
+		seat = CoopPlayers::mySeat(); // a client reports its own copy
+	const std::string path = writeWorldDesyncBundle(game, checksums, role, reportId, seat);
 	if (path.empty())
 		return false;
 	std::ostringstream body;
@@ -12895,7 +12927,8 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	r.kind = CoopReport::Kind::WorldDesync;
 	r.zipPath = path;
 	r.reportId = reportId;
-	if (seat > 0)
+	r.seat = seat;
+	if (seat > 0 && seat != CoopPlayers::mySeat())
 		r.player = CoopNames::ofSeats(game->getLanguage(), { seat });
 	r.githubUrl = std::string("https://github.com/OpenXcom-Coop/OpenXcom-Coop-Mod/issues/new?title=")
 		+ desyncUrlEncode("[coop desync] campaign") + "&body=" + desyncUrlEncode(body.str())
@@ -12903,9 +12936,9 @@ bool reportWorldDesync(Game* game, const Json::Value& checksums, const char* rol
 	// over once this machine has left the campaign (the main menu)
 	CoopReport::setPending(r, [game] { return game->getSavedGame() == nullptr; });
 	if (now == 0)
-		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false);
+		CoopReport::raisePending(game, CoopReport::Kind::WorldDesync, false, seat);
 	else if (now > 0)
-		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true);
+		CoopReport::settlePending(CoopReport::Kind::WorldDesync, true, seat);
 	return true;
 }
 

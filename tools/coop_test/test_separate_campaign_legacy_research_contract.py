@@ -15,7 +15,7 @@ def main():
     assert "playerNames.front()" in impl
     assert "addCompletedResearch(playerNames.front(), research)" in impl
     assert "addCompletedResearch(playerNames[1]" not in impl
-    assert saved.count("migrateLegacyResearch(_coopPlayers, legacyResearch)") == 2
+    assert saved.count("migrateLegacyResearch(economyPlayers(), legacyResearch)") == 2
     assert "_campaignType == CoopCampaignType::Separate" in saved
     print("PASS legacy Separate research migrates once to the host profile only")
 

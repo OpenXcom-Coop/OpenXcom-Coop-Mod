@@ -34,6 +34,7 @@
 #include "ResearchDiary.h"
 #include "../CoopMod/SeparateEcon.h"
 #include "../CoopMod/CoopHotseat.h"
+#include "../CoopMod/CoopSide.h"
 
 namespace OpenXcom
 {
@@ -181,6 +182,8 @@ private:
 	// coop: the game mode this world is played in, set when it is created, loaded from a file or adopted from the
 	// host (0 when unknown). Not a save key of its own: the body's coop_gamemode is written from CoopSide::gamemode().
 	int _worldGamemode = 0;
+	// coop: the side of every seat of this world, kept only when the game mode above does not say it all (save key coopSides)
+	CoopSide::SeatSides _worldSides;
 	// coop: what this save says about the local hotseat mode (coopHotseatAdopt)
 	CoopHotseatSaved _hotseatSaved;
 	bool _coopPlayedHere = false; // not saved
@@ -316,7 +319,9 @@ private:
 	/// Did the host start or resume this co-op campaign since it was created or loaded? Then leaving can lose progress.
 	bool wasCoopPlayedHere() const { return _coopPlayedHere; }
 	void setCoopPlayedHere() { _coopPlayedHere = true; }
-	void setWorldGamemode(int gamemode) { _worldGamemode = gamemode; }
+	void setWorldGamemode(int gamemode, const CoopSide::SeatSides& sides) { _worldGamemode = gamemode; _worldSides = sides; }
+	/// coop: the side of every seat of this world, empty when the game mode says it all; CoopSide::sides() reads it.
+	const CoopSide::SeatSides& getWorldSides() const { return _worldSides; }
 	/// SHARED/SEPARATE campaign economy model. Immutable after start.
 	CoopCampaignType getCampaignType() const { return _campaignType; }
 	void setCampaignType(CoopCampaignType t) { _campaignType = t; }
@@ -346,6 +351,10 @@ private:
 	static int getSeatOfUnhiredSoldier(int soldierId, int players);
 	/// Locked co-op player list (host first), set at campaign start.
 	const std::vector<std::string> &getCoopPlayers() const { return _coopPlayers; }
+	/// coop: the players who have money, crews and research of their own in a Separate campaign, in the order of their
+	/// seats. Every loop over those players and every equal share between them uses this list. A seat is a place in
+	/// getCoopPlayers(), not in this list.
+	std::vector<std::string> economyPlayers() const;
 	void setCoopPlayers(const std::vector<std::string> &players)
 	{
 		_coopPlayers = players;
@@ -353,9 +362,10 @@ private:
 		// SHARED and PvP keep a single wallet.
 		if (!isSeparateCoopCampaign())
 			return;
-		_separateCampaign.reconcilePlayerNames(_coopPlayers);
-		_separateCampaign.ensurePlayers(_coopPlayers);
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		const std::vector<std::string> owners = economyPlayers();
+		_separateCampaign.reconcilePlayerNames(owners);
+		_separateCampaign.ensurePlayers(owners);
+		_separateCampaign.ensurePlayerFunds(owners, _funds);
 	}
 	void addCoopPlayer(const std::string &name)
 	{
@@ -363,8 +373,8 @@ private:
 			if (p == name)
 				return;
 		_coopPlayers.push_back(name);
-		_separateCampaign.ensurePlayers(_coopPlayers);
-		_separateCampaign.ensurePlayerFunds(_coopPlayers, _funds);
+		_separateCampaign.ensurePlayers(economyPlayers());
+		_separateCampaign.ensurePlayerFunds(economyPlayers(), _funds);
 	}
 	SeparateEcon::CampaignData& getSeparateCampaign() { return _separateCampaign; }
 	const SeparateEcon::CampaignData& getSeparateCampaign() const { return _separateCampaign; }
@@ -398,6 +408,8 @@ private:
 	bool pvpOneWorldAlienHere() const;
 	/// coop: the other player is the alien player of a PvP campaign on the host's one world.
 	bool pvpOneWorldAlienPeer() const;
+	/// coop: True when the player in @a seat plays the aliens of a PvP campaign on one world.
+	bool pvpOneWorldAlienSeat(int seat) const;
 	/// Select the Separate player wallet used during an authoritative command.
 	void setSeparateFundsContext(const std::string& playerName) { _separateFundsContext = playerName; }
 	void clearSeparateFundsContext() { _separateFundsContext.clear(); }

@@ -510,13 +510,13 @@ static bool loadBuiltInKeysOrFail(RendezvousClient::ServerKeys& keys)
 
 static uint16_t normalizeHostLocalUdpPortForLanDiscovery(uint16_t localUdpPort)
 {
-    // kLanDiscoveryPort is reserved for LAN discovery. If the host explicitly
+    // lanDiscoveryPort() is reserved for LAN discovery. If the host explicitly
     // tries to use that same port for the game transport, move the game UDP
     // port by one so the discovery responder can keep listening.
-    if (localUdpPort == kLanDiscoveryPort)
+    if (localUdpPort == lanDiscoveryPort())
     {
-        const uint16_t fallback = static_cast<uint16_t>(kLanDiscoveryPort + 1);
-        DebugLog(("LAN discovery: UDP " + std::to_string(kLanDiscoveryPort) +
+        const uint16_t fallback = static_cast<uint16_t>(lanDiscoveryPort() + 1);
+        DebugLog(("LAN discovery: UDP " + std::to_string(lanDiscoveryPort()) +
                   " is reserved; using game UDP port " + std::to_string(fallback) +
                   " instead\n").c_str());
         return fallback;
@@ -556,7 +556,7 @@ static void publishLanRoomForDiscovery(const std::string& roomId,
 
     startLanDiscoveryHost(room, cancelled);
     DebugLog(("LAN discovery: advertising room " + roomId + " on UDP " +
-              std::to_string(kLanDiscoveryPort) + ", game UDP port " +
+              std::to_string(lanDiscoveryPort()) + ", game UDP port " +
               std::to_string(localUdpPort) + "\n").c_str());
 }
 
@@ -917,6 +917,14 @@ void disconnectRendezvousUdp(bool ownLeave)
     // A host that leaves in the moment in which the other player is lost opens no room for the next one.
     const bool remotePeerLeftHostAlive = !ownLeave && connectionTCP::getServerOwner() && onConnect == -2;
 
+    if (remotePeerLeftHostAlive && udpHostStays())
+    {
+        // what brings the players goes on
+        resetLobbyStateAfterRemoteDisconnect();
+        coopSession = false;
+        return;
+    }
+
     cancelRendezvousOperations();
     stopUdpPeer();
 
@@ -1003,6 +1011,14 @@ void handleUdpRemotePeerLost()
     // run from the UDP monitor thread; stopUdpPeer() would try to join itself.
     if (connectionTCP::getServerOwner() && onConnect != -1)
     {
+        if (udpHostStays())
+        {
+            // The next player comes the same way as this one did.
+            onConnect = -2;
+            resetLobbyStateAfterRemoteDisconnect();
+            coopSession = false;
+            return;
+        }
         // Host stays alive and relists the room for another player.
         g_rendezvousFlowActive.store(true);
         onConnect = -2;
@@ -1244,7 +1260,7 @@ bool joinLanRoomByAddressViaRendezvous(const std::string& hostLanIp,
     if (!findLanRoomByAddress(hostLanIp, room, std::string(), std::string(), false, 750))
     {
         DebugLog(("LAN direct connect: no rendezvous LAN room found at " + hostLanIp + ":" +
-                  std::to_string(kLanDiscoveryPort) + "\n").c_str());
+                  std::to_string(lanDiscoveryPort()) + "\n").c_str());
         whileJoinRuns([&]() {
             g_rendezvousFlowActive.store(false);
             coopNoteConnectFailure("No game was found at " + hostLanIp + " on the local network. Check the IP address,"
