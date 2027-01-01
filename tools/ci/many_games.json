@@ -28,6 +28,7 @@
     "test_party_traffic",
     "test_party_votes",
     "test_party_votes_four",
+    "test_party_wounded_vote",
     "test_pvp_party_base_defense",
     "test_pvp_party_battle",
     "test_pvp_party_four",

@@ -12381,6 +12381,8 @@ static void denyBusy(std::uint32_t iseq, int seat, const std::string& kind)
 	Json::Value msg = CoopWire::makeDeny(iseq, "busy");
 	int served = busyOwnerSeat();
 	if (served < 0)
+		served = coopFatalVoteOpen(); // the host has not answered the question about the wounded
+	if (served < 0)
 		served = g_coopOrderLine.first();
 	if (served >= 0 && served != seat)
 		msg["served"] = served;
@@ -18117,7 +18119,7 @@ void orderLinePass()
 		g_coopHostPress = CoopHostPress();
 		return;
 	}
-	const bool free = !save->getBattleGame()->isBusy() && currentActionId() == 0 && !coopFatalVoteHolds("intent");
+	const bool free = !save->getBattleGame()->isBusy() && currentActionId() == 0 && !coopFatalVoteHolds();
 	if (!g_coopOrderLine.pass(free, SDL_GetTicks()))
 		return;
 	const int seat = g_coopOrderLine.first();

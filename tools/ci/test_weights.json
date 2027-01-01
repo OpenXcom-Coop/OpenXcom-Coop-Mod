@@ -313,6 +313,7 @@
   "test_party_two_leave": 240.0,
   "test_party_votes": 75.0,
   "test_party_votes_four": 60.0,
+  "test_party_wounded_vote": 30.0,
   "test_party_battle_campaign": 60.0,
   "test_party_battle_four": 200.0,
   "test_party_battle_order": 60.0,
