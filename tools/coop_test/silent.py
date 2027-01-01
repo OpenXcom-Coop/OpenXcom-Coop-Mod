@@ -97,8 +97,8 @@ def renamed(value, field=None):
                     for k, v in value.items()}
         return {k: v if unit_owner and k == "owner" else renamed(v, k) for k, v in value.items()}
     if isinstance(value, list):
-        # "ready" is a list of seats in some answers and has one truth value for each seat in others
-        if len(value) == 4 and (field in LISTS_BY_SEAT or field == "ready" and all(isinstance(v, bool) for v in value)):
+        # "ready" is a list of seats in some answers and has one truth value for each seat in others, as "counted" has
+        if len(value) == 4 and (field in LISTS_BY_SEAT or field in ("counted", "ready") and all(isinstance(v, bool) for v in value)):
             return [value[SWAP.get(seat, seat)] for seat in range(4)]
         return [renamed(v, "seat" if field in SEAT_LISTS else None) for v in value]
     if field in SEAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -351,6 +351,16 @@ class SilentPlayers:
         name = obj.get("cmd")
         if self.waiting and name in START_COMMANDS and gc is self._host_of(self.waiting[1]):
             self._come_in()
+        if name == "newbattle_ok" and WAY == 2 and self.joined and gc is self.host:
+            self._crew_for_the_client()
+
+    def _crew_for_the_client(self):
+        """The host plays the aliens: the soldiers that nobody has chosen go to the first X-COM player. That is the client
+        of a test for two players, and here it would be a silent one."""
+        if self.host._cmd({"cmd": "battle_state"}).get("coopGamemode") == 3:
+            for index in range(26):
+                if not self.host._cmd({"cmd": "newbattle_seat_soldier", "seat": CLIENT_SEAT, "index": index}).get("ok"):
+                    break
 
     def before_join(self, gc, obj):
         """The test's client is about to join. obj is its command with the real port."""
