@@ -1140,6 +1140,7 @@ void LobbyMenu::continueCustomBattle()
 		return;
 	}
 
+	CoopLobby::dealSoloBattle(_game); // everybody who plays is here now
 	connectionTCP::session.campaignStarted();
 
 	// coop: no `custom_battle_continue` send - the client has no receiver for it; the
