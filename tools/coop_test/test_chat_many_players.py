@@ -5,6 +5,8 @@ Four games in the lobby of a custom battle. One line per row.
   once      every player says one line: each machine has each line exactly once, under the name of the player who said it
             and with that player's number, and in the same order for the lines of one player
   long      a line of 30 letters under a long name takes two rows of the window: the next line does not start inside it
+  words     a line that is too long for a row goes on in the next one with a whole word. Only a word that is longer than a row
+            is broken
   teams     players 3 and 4 on the alien side: a line of player 3 reaches player 4 and nobody else, a line of the host
             reaches player 2 and nobody else. The same with the switch "to all" reaches everybody
   gone      player 3 leaves: the others still hear each other. The two other joined players have one line that says so, the
@@ -81,6 +83,26 @@ def long(p):
                 raise Bad("%s: %s runs into %s" % (gc.name, one, two))
 
 
+def words(p):
+    text, endless = "bring every rocket we have left", "X" * 30
+    for line in (text, endless, text):
+        say(p, 1, line)
+    p.wait_all("three lines", lambda gc: [m["text"] for m in lines(gc)][-3:] == [text, endless, text])
+    for gc in p.all:
+        gc.ok({"cmd": "chat_open", "on": True})
+        rows = gc.wait_for("the three lines are drawn", lambda gc=gc: (lambda drawn: drawn if len(drawn) == 3 and all(
+            "".join(d).replace(" ", "").endswith(line.replace(" ", "")) for d, line in zip(drawn, (text, endless, text))) else None)(
+            [d["rows"] for d in gc.ok({"cmd": "chat_lines"}).get("drawn") or []][-3:]), timeout=10)
+        gc.ok({"cmd": "chat_open", "on": False})
+        if len(rows[0]) < 2 or len(rows[1]) < 2:
+            raise Bad("%s: the lines are too short for this row: %s" % (gc.name, rows))
+        for line in (rows[0], rows[2]):
+            if " ".join(r.strip() for r in line).split(": ", 1)[-1] != text:
+                raise Bad("%s breaks a word: %s" % (gc.name, line))
+        if "".join(rows[1]).split(": ", 1)[-1].replace(" ", "") != endless:
+            raise Bad("%s loses letters of a long word: %s" % (gc.name, rows[1]))
+
+
 def teams(p):
     aliens = [n for n in (2, 3) if n < p.players]
     p.set_teams({n: "Alien" for n in aliens})
@@ -142,7 +164,7 @@ def main():
     wrong = []
     with party.Party("chatmany", players=GAMES) as p:
         p.lobby("battle")
-        for row in (once, long, teams, gone, typed):
+        for row in (once, long, words, teams, gone, typed):
             if p.players < 3 and row in (teams, gone, typed):
                 continue
             t0, why = time.time(), ""

@@ -16790,11 +16790,13 @@ bool TestServer::executeOpenWindows(const std::string& cmd, const Json::Value& r
 		}
 		if (cmd == "chat_open")
 			chat->setActive(req.get("on", true).asBool());
-		for (const auto& drawn : chat->getDrawnLines())
+		for (size_t i = 0; i < chat->getDrawnLines().size(); ++i)
 		{
 			Json::Value line;
-			line["y"] = drawn.first;
-			line["h"] = drawn.second;
+			line["y"] = chat->getDrawnLines()[i].first;
+			line["h"] = chat->getDrawnLines()[i].second;
+			for (const std::string& row : chat->getDrawnRows()[i])
+				line["rows"].append(row);
 			resp["drawn"].append(line);
 		}
 		resp["lines"] = Json::arrayValue;
@@ -20059,9 +20061,9 @@ std::string TestServer::execute(const std::string& line)
 				// Preserve the gamemode from a loaded save (resume lobbies
 				// need the original PvP/PvE mode).  Only default to PVE
 				// when starting a fresh campaign.
-				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave())
+				if (campaign && _game->getSavedGame() && _game->getSavedGame()->isCoopSave() && connectionTCP::_coopGamemode != 0)
 				{
-					// keep the gamemode from the loaded save
+					// keep the gamemode from the loaded save. 0 = none yet: a new campaign is PVE, as from the host window
 				}
 				else
 				{

@@ -20,6 +20,7 @@
     "test_list_when_players_cross",
     "test_lobby_many_players",
     "test_lobby_random_actions",
+    "test_lobby_random_actions_udp",
     "test_lobby_seat_moves",
     "test_month_zero_topics",
     "test_party_abort_vote",
