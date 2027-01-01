@@ -188,8 +188,9 @@ def run_steps(host, client, player, base, picks, tag):
 
 
 def listed_ids(gc, base):
-    """The soldier ids this player's own Base > Soldiers list shows (each player
-    sees only the soldiers they own)."""
+    """The soldier ids this player's own Base > Soldiers list shows (with MY SOLDIERS
+    ONLY, the soldiers they own)."""
+    gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
     gc.ok({"cmd": "open_soldiers", "base": base})
     gc.wait_for("Soldiers list on top", lambda: _top_is(gc, "SoldiersState") or None,
                 timeout=10, interval=0.05)

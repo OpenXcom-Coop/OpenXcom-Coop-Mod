@@ -19,6 +19,8 @@
  */
 #include "CoopNet.h"
 #include "CoopPlayers.h"
+#include "CoopLines.h"
+#include "connectionTCP.h"
 #include "../Engine/Logger.h"
 #include <algorithm>
 #include <cstring>
@@ -42,7 +44,7 @@ const Kind KINDS[] = {
 	{ "base_defense_ok",                      From::Client,   Pass::No },
 	{ "base_defense_open",                    From::Host,     Pass::No },
 	{ "base_defense_shots",                   From::Host,     Pass::No },
-	{ "base_equip_ptr",                       From::Anybody,  Pass::Side },
+	{ "base_equip_ptr",                       From::Anybody,  Pass::Side, SNAP_EQUIP_PTR },
 	{ "base_inv_open",                        From::Anybody,  Pass::Side },
 	{ "base_inv_rec",                         From::Client,   Pass::No },
 	{ "base_inv_state",                       From::Host,     Pass::No },
@@ -62,7 +64,7 @@ const Kind KINDS[] = {
 	{ "bt_end_turn_tally",                    From::Host,     Pass::No },
 	{ "bt_equip_hold",                        From::Client,   Pass::No },
 	{ "bt_equip_holds",                       From::Host,     Pass::No },
-	{ "bt_equip_ptr",                         From::Anybody,  Pass::Side },
+	{ "bt_equip_ptr",                         From::Anybody,  Pass::Side, SNAP_EQUIP_PTR },
 	{ "bt_equip_ready",                       From::Client,   Pass::No },
 	{ "bt_ev",                                From::Host,     Pass::No },
 	{ "bt_fatal_vote_answer",                 From::Client,   Pass::No },
@@ -92,12 +94,13 @@ const Kind KINDS[] = {
 	{ "faction_finale_pending",               From::Host,     Pass::No },
 	{ "faction_finale_ready",                 From::Client,   Pass::No },
 	{ "first_bases",                          From::Host,     Pass::No },
-	{ "geo_cursor",                           From::Anybody,  Pass::Side },
+	{ "geo_cursor",                           From::Anybody,  Pass::Side, SNAP_GEO_CURSOR },
 	{ "geo_focus",                            From::Anybody,  Pass::Others },
 	{ "INIT_SERVER",                          From::Client,   Pass::No },
-	{ "kick_player",                          From::Host,     Pass::No },
 	{ "load_progress_busy",                   From::Host,     Pass::No },
 	{ "lobby_join_refused",                   From::Host,     Pass::No },
+	{ "lobby_press",                          From::Client,   Pass::No },
+	{ "lobby_table",                          From::Host,     Pass::No },
 	{ "map_result_data",                      From::Anybody,  Pass::No },
 	{ "MAP_RESULT_LOAD_PROGRESS",             From::Host,     Pass::No },
 	{ "MAP_RESULT_SAVE_PROGRESS",             From::Client,   Pass::No },
@@ -176,15 +179,27 @@ bool allowed(const std::string& name, bool thisIsTheHost)
 	return false;
 }
 
+bool onlyForSide(const Json::Value& message)
+{
+	return message["to"].isString() && message["to"].asString() == "side";
+}
+
 void passOn(const std::string& name, int senderSeat, const Json::Value& message)
 {
 	const Kind* kind = find(name);
 	if (!kind || kind->pass == Pass::No)
 		return;
+	const bool sideOnly = kind->pass == Pass::Side || onlyForSide(message);
 	const int side = CoopPlayers::player(senderSeat).side;
 	for (int seat : CoopPlayers::clients())
-		if (seat != senderSeat && (kind->pass == Pass::Others || CoopPlayers::player(seat).side == side))
+	{
+		if (seat == senderSeat || (sideOnly && CoopPlayers::player(seat).side != side))
+			continue;
+		if (kind->newest >= 0) // a slot for each player it comes from. The host's own states have the first ones
+			CoopLines::sendNewestTo(seat, senderSeat * SNAP_COUNT + kind->newest, message.toStyledString());
+		else
 			CoopNet::sendTo(seat, message);
+	}
 }
 
 }

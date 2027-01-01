@@ -114,12 +114,13 @@ bool haveReserchVector(const std::vector<const RuleResearch*> &vec,  const std::
 }
 
 /// The saveSchema stamp for a world of this game mode: a PvP campaign is written
-/// at SAVE_SCHEMA_CURRENT, a cooperative Separate campaign at SAVE_SCHEMA_SEPARATE,
-/// and solo, SHARED and skirmish worlds at SAVE_SCHEMA_OTHER_MODES.
+/// at SAVE_SCHEMA_PVP, a cooperative Separate campaign at SAVE_SCHEMA_SEPARATE,
+/// and solo, SHARED and skirmish worlds at SAVE_SCHEMA_OTHER_MODES. A campaign with
+/// more than two players is written at SAVE_SCHEMA_MANY_PLAYERS.
 int saveSchemaStamp(const SavedGame& save)
 {
-	return SaveUpgrade::schemaForMode(save.isCoopSave(),
-		static_cast<int>(save.getCampaignType()), CoopSide::gamemode(&save));
+	return SaveUpgrade::schemaForSave(save.isCoopSave(),
+		static_cast<int>(save.getCampaignType()), CoopSide::gamemode(&save), save.getCoopPlayers().size());
 }
 
 }

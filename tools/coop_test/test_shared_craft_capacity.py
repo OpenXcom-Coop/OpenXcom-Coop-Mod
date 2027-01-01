@@ -61,6 +61,8 @@ def main():
     js = shared_fixture.bring_up("jcap", (48820, 48821, 48120))
     host, client = js.host, js.client
     try:
+        for gc in (host, client):  # the lists show the soldiers of all players: this test reads the own ones from them
+            gc.ok({"cmd": "set_option", "name": "coopOwnSoldiersOnly", "value": True})
         owner = {s["id"]: s["owner"] for s in _roster(host)}
         assert owner == {s["id"]: s["owner"] for s in _roster(client)}, \
             "host/client disagree on owners"

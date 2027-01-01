@@ -40,6 +40,7 @@
 #include "CoopState.h"
 #include "CoopNames.h"
 #include "CoopPlayers.h"
+#include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
 #include "DirectConnect.h"
@@ -173,7 +174,7 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_txtTitle = new Text(kWaitW - 2 * kWaitPad, kWaitTitleH, x + kWaitPad,
 							 kWaitCenterY - kLeaveH / 2 + kWaitPad);
 	}
-	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_MAP_FILE_MISSING || state == 440 || state == 16)
+	else if (state == COOP_DLG_SHARED_FAIL || state == COOP_DLG_HOST_FAILED || state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_NO_PLAYER_NAME || state == COOP_DLG_MAP_FILE_MISSING || state == 440 || state == 16)
 	{
 		// the connection failures (440, 16, COOP_DLG_HOST_FAILED) carry the reason the network threads noted
 		// The host's rejection reason is a full sentence (a translated
@@ -188,6 +189,12 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		// horizontally centered instead of the legacy x=20 strip
 		_window = new Window(this, 216, 96, 52, 52, POPUP_BOTH);
 		_txtTitle = new Text(196, 44, 62, 62);
+	}
+	else if (state == COOP_DLG_NOT_READY)
+	{
+		// the same notice with room for the names of three players
+		_window = new Window(this, 216, 82, 52, 59, POPUP_BOTH);
+		_txtTitle = new Text(196, 36, 62, 69);
 	}
 	else if (state == COOP_DLG_VOTE_COOLDOWN || state == COOP_DLG_XCOM_RETREATED)
 	{
@@ -286,17 +293,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		connectionTCP::loadProgressBusy = false;
 	}
 
-	// Player was kicked
-	if (state == 123456)
-	{
-
-		_txtTitle->setSmall();
-		_txtTitle->setText("You have been kicked.");
-
-		_btnBack->setText(tr("OK"));
-		_btnBack->setVisible(true);
-	}
-
 	// THE single SHARED command-rejection dialog. Every command failure
 	// path reaches this through SharedEcon::showFail, on the replica (from
 	// shared_fail) and on the host (its own command failing validation). The text is
@@ -314,11 +310,12 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setVisible(true);
 	}
 
-	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS)
+	if (state == COOP_DLG_INVALID_PORT || state == COOP_DLG_NO_ADDRESS || state == COOP_DLG_NO_PLAYER_NAME)
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
-		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT" : "STR_COOP_NO_ADDRESS"));
+		_txtTitle->setText(tr(state == COOP_DLG_INVALID_PORT ? "STR_COOP_INVALID_PORT"
+			: state == COOP_DLG_NO_ADDRESS ? "STR_COOP_NO_ADDRESS" : "STR_COOP_NO_PLAYER_NAME"));
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setVisible(true);
@@ -403,6 +400,18 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_btnBack->setText(tr("OK"));
 		_btnBack->setX(110);
 		_btnBack->setY(105);
+		_btnBack->setVisible(true);
+	}
+
+	if (state == COOP_DLG_NOT_READY)
+	{
+		_txtTitle->setSmall();
+		_txtTitle->setWordWrap(true);
+		_txtTitle->setText(tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game)));
+
+		_btnBack->setText(tr("OK"));
+		_btnBack->setX(110);
+		_btnBack->setY(114);
 		_btnBack->setVisible(true);
 	}
 
@@ -970,32 +979,6 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 		_game->getCoopMod()->disconnectTCP();
 
 		FeedbackLift::popUnderForm(_game); // coop: a report form on top stays on top
-	}
-
-	// kick player
-	if (state == 12345)
-	{
-
-		std::string message =
-			"Kick this player?";
-		_kickedClient = connectionTCP::session.clientsAttached;
-
-		_txtTitle->setSmall();
-		_txtTitle->setText(message);
-		_btnBack->setVisible(true);
-
-		_btnBack->setText(tr("STR_NO"));
-
-		_btnBack->setX(136);
-		_btnBack->setY(150);
-		_btnBack->setWidth(80);
-		_btnBack->setHeight(20);
-
-		_txtTitle->setHeight(40);
-		_txtTitle->setY(80);
-
-		_btnYes->setVisible(true);
-
 	}
 
 	// Remove manually added server
@@ -1868,22 +1851,6 @@ void CoopState::btnYesClick(Action *)
 	{
 
 		connectionTCP::canRemoveManuallyAddedServer = true;
-
-		_game->popState();
-
-	}
-
-	if (global_state == 12345)
-	{
-
-		// The player may have left while the question was open, and another one may have come.
-		if (connectionTCP::session.clientInLobby && connectionTCP::session.clientsAttached == _kickedClient)
-		{
-			Json::Value root;
-			root["state"] = "kick_player";
-
-			_game->getCoopMod()->sendTCPPacketData(root.toStyledString());
-		}
 
 		_game->popState();
 
