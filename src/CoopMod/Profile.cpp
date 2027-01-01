@@ -158,7 +158,10 @@ void Profile::think()
 	const auto &states = _game->getStates();
 	if (states.size() < 2 || states.back() != this)
 		return;
-	const CoopState *below = dynamic_cast<const CoopState*>(*std::next(states.rbegin()));
+	auto under = std::next(states.rbegin());
+	while (under != states.rend() && dynamic_cast<const Profile*>(*under)) // two players came back in the same moment
+		++under;
+	const CoopState *below = under != states.rend() ? dynamic_cast<const CoopState*>(*under) : nullptr;
 	if (below && (below->getStateCode() == COOP_DLG_WAIT_PLAYERS || CoopState::isWorldDownloadDialog(below->getStateCode())))
 		_game->popState();
 }

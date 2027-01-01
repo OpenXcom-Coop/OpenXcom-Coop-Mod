@@ -126,7 +126,7 @@ start close to each other, and everybody attacks what it sees. All copies are
 compared after each round, and the results on the page. With `--away 30` a player
 leaves in 30 of 100 rounds, or its game is killed, and comes back. A failed battle
 prints every field that differs and the command that plays it again. `--only
-XXAA/traditional` plays one kind. Start it by hand, no runner takes it. Ten battles
+XXAA/traditional` plays one kind, `--players 3` the kinds for three. Start it by hand, no runner takes it. Ten battles
 take about 10 minutes.
 
 ## Everybody works
@@ -149,8 +149,9 @@ battles of random moves, each to its end. At moments nobody chose a player leave
 by the menu or is killed and comes back, and once at least the host presses SAVE &
 QUIT and everybody goes on from the save. After each part all games are equal,
 nobody asked for a repair, no window stays and the clock runs. Modes: `shared`,
-`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--months`,
-`--seed` as above. Start it by hand, no runner takes it. What every player did is
+`separate` and `pvp` (`--sides XAXA`: seats 2 and 4 play the aliens). `--players 3`
+plays it with three. With `--one-leaves` too, a fourth player leaves the lobby for good
+before START, and the players behind move up. `--months`, `--seed` as above. Start it by hand, no runner takes it. What every player did is
 in `evening.txt` next to the host's log.
 
 ## Tests
@@ -454,6 +455,7 @@ finally:
 | `test_separate_orders_of_three.py` | three games: an order belongs to the player who gave it, the refusal reaches only that player, read marks and gifts name the right player |
 | `test_separate_player_gone_on_globe.py` | three games: the last player's game dies while the second has a purchase window open; both waiting windows name the player, the clock stands, and the window goes on after the return |
 | `test_separate_research_of_three.py` | three games: private research stays with the player whose base did it, shared research reaches all |
+| `test_separate_one_leaves_lobby.py` | four games: the third player leaves the lobby before START, the fourth moves up, and the three get the shares, wallets and seats of a campaign for three, through a battle, a month, a save and a resume |
 | `test_separate_start_of_four.py` | four games: BEGIN waits for the last first base and names who is missing, uploads side by side, the first world and the starting money of four |
 | `test_separate_third_players_base.py` | three games: the last player's base is visited, defended with guests, lost and built again; a soldier is given away during the battle; who is asked, who reads what, who pays |
 | `test_separate_third_players_craft.py` | three games: the last player's craft lands with guests while the second player is in a base; who commands whom, who can sell the loot, and whose base screens open |
