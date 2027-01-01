@@ -344,7 +344,7 @@ bool beforeStart(Game *game)
 	if (!connectionTCP::getCoopStatic() || session.sessionLocked)
 		return false;
 	if (session.lobbyMode != 0 || session.customBattleResumePending)
-		return !(connectionTCP::getServerOwner() && CoopPlayersKeeper::hasStarted()); // the lobby over a running campaign
+		return !(connectionTCP::getServerOwner() && session.lobbyClosed); // closed: a running campaign, also under its CO-OP menu
 	// a custom battle has started once there is a battle. After it there is none again, but the host has no lobby open then
 	if (connectionTCP::getServerOwner() && !buttonThere(game))
 		return false;
