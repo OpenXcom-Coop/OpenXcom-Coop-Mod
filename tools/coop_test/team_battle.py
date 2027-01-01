@@ -13,6 +13,7 @@ import session
 from session import battle_state, event_state
 
 MISSION = "STR_MEDIUM_SCOUT"        # map seed 1: seven soldiers against five sectoids of two ranks
+CREW = 7
 SIDE = {"X": "xcom", "A": "alien"}
 ABANDON = "abandon_mission"
 
@@ -33,8 +34,10 @@ def seats_of(split, letter):
 def start(p, split, mission=MISSION, race=None):
     """The battle of `split` from the lobby to turn 1 on every machine."""
     teams = {n: "Alien" for n in seats_of(split, "A")}
+    xcom = seats_of(split, "X")
+    crew = {n: list(range(CREW))[place::len(xcom)] for place, n in enumerate(xcom) if n}     # in turn, the host keeps the rest
     before = (lambda: p.host.ok({"cmd": "newbattle_race", "race": race})) if race else None
-    p.start_battle(mission=mission, teams=teams, seed=1, before_ok=before)
+    p.start_battle(mission=mission, teams=teams, seats=crew, seed=1, before_ok=before)
 
 
 def units(gc):
