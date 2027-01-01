@@ -33,6 +33,8 @@ import session  # noqa: E402
 import shared_fixture  # noqa: E402
 from harness import GameClient, make_user_dir, shutdown_clients  # noqa: E402
 
+SILENT_SKIP = "the OK of any player in the event's window ends the campaign, a silent player presses it at once"
+
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Cutscene_Test")
 BOOT_STORY_WIN = ("cutscene_story_win", (49360, 49361, 47350))      # SHARED; lobby 47350
 BOOT_FREE_LOSE = ("cutscene_free_lose", (49362, 49363, 47352))      # SHARED

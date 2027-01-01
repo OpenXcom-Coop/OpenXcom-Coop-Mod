@@ -2956,6 +2956,16 @@ bool craftExistsValidate(Game* game, const Json::Value& payload, Base* base, int
 	return true;
 }
 
+// PATROL: a craft that has to go home (low fuel, mission complete) takes no other order, as its window offers none.
+bool craftPatrolValidate(Game* game, const Json::Value& payload, Base* base, int seat,
+                         int64_t& cost, std::string& failReason)
+{
+	if (!craftExistsValidate(game, payload, base, seat, cost, failReason)) return false;
+	const Craft* craft = resolveOrderCraft(game, payload, base);
+	if (craft->getLowFuel() || craft->getMissionComplete()) { failReason = "craft not ready"; return false; }
+	return true;
+}
+
 void craftReturnApply(Game* game, Json::Value& payload, Base* base, int seat)
 {
 	Craft* craft = resolveOrderCraft(game, payload, base);
@@ -6473,7 +6483,7 @@ void init()
 	registerCmd("craft_launch",   &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_retarget", &craftOrderValidate,  &craftOrderApply);
 	registerCmd("craft_return",   &craftExistsValidate, &craftReturnApply);
-	registerCmd("craft_patrol",   &craftExistsValidate, &craftPatrolApply);
+	registerCmd("craft_patrol",   &craftPatrolValidate, &craftPatrolApply);
 	// the mind-shield and craft-weapon switches (player-origin from either seat; host-origin from the host's dogfight).
 	registerCmd("fac_disable",          &facDisableValidate,         &facDisableApply);
 	registerCmd("craft_weapon_disable", &craftWeaponDisableValidate, &craftWeaponDisableApply);
@@ -6833,11 +6843,8 @@ std::string newBaseRefusal(SavedGame* save, const std::string& player)
 	};
 	if (!hasBase(player)) return "";
 	size_t kept = 0;
-	for (int seat = 0; seat < connectionTCP::seatCount(); ++seat)
-	{
-		const std::string name = connectionTCP::seatName(seat);
+	for (const std::string& name : save->economyPlayers()) // an alien player never has a base
 		if (!name.empty() && !hasBase(name)) ++kept;
-	}
 	return save->getBases()->size() + kept < 8 ? "" : "STR_COOP_BASE_PLACE_KEPT";
 }
 
@@ -10102,6 +10109,13 @@ std::string namedTermsText(const Json::Value& terms)
 void attachWorldChecksum(Game* game, Json::Value& msg)
 {
 	if (!game || !game->getSavedGame()) return;
+	// A copy of the world is on its way to one player, and until it is there nobody gets a result (update()). This world goes on,
+	// so the others are behind it through no fault of their own, and have nothing to compare.
+	if (connectionTCP::coopWorldStreamBusy())
+	{
+		msg["chkWaits"] = true;
+		return;
+	}
 	SavedGame* save = game->getSavedGame();
 	Json::Value playerFunds, playerResearch;
 	int64_t totalFunds = 0;
@@ -10211,6 +10225,7 @@ void verifyWorldChecksum(Game* game, const Json::Value& msg)
 	// profile (separateChecksumTerms), never this machine's own wallet.
 	if (!game || !game->getSavedGame() || !game->getCoopMod()
 		|| !game->getCoopMod()->isSharedReplica()) return;
+	if (msg.get("chkWaits", false).asBool()) { endMismatchStreak(); return; } // the host holds its results back
 	if (!msg.isMember("chkFunds")) return; // older/non-single-world host
 	if (g_craftStage.isObject()) { g_mismatchSinceMs = -1; return; } // this machine's own option-ON staging moves its stores until the screen closes
 	// A new Separate client still on its own temporary start world: the host's merged world is on its way, and on a slow link

@@ -13,13 +13,13 @@ def main():
     try:
         fixture.assert_fresh_named_world(host, client)
         # Vanilla assigns eight soldiers to the starting Skyranger. Separate's
-        # two-player quota is seven places per player and must be applied before
+        # quota (seven places for each of two players) must be applied before
         # the campaign starts, not only to later assignment clicks.
-        for gc, base_name in ((host, "HostBase"), (client, "ClientBase")):
+        for gc, base_name, player in ((host, "HostBase", "HostPlayer"), (client, "ClientBase", "ClientPlayer")):
             report = gc.ok({"cmd": "base_report", "base": base_name})
             transport = next(c for c in report["crafts"]
                              if c["type"] == "STR_SKYRANGER")
-            assert transport["soldiers"] == 7, (gc.name, report)
+            assert transport["soldiers"] == fixture.places(player, owner=player), (gc.name, report)
         client.ok({"cmd": "open_screen", "screen": "basescape", "base": "ClientBase"})
         wallets = client.ok({"cmd": "month_report"})["playerFunds"]
         own_menu = client.ok({"cmd": "basescape_menu_state"})

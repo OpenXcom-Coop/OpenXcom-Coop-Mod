@@ -25,6 +25,8 @@ from test_delta_core import end_turn_cycle, settle_on_battlescape, short, desync
 from test_turn_baton import drive_full_cycle
 from test_turn_mode import set_mode, live_mode, TRADITIONAL
 
+SILENT_SKIP = "counts a line of the log that the host writes once for each player"
+
 PORT_PARALLEL, PORT_TRADITIONAL = "48514", "48523"   # this file's lobby ports (unused by every other test file)
 # measured on two boots of each mode, identical
 K_PARALLEL = 3                      # parallel: both counters after one END TURN cycle (the host keeps it at the pause)

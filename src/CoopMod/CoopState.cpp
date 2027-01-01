@@ -409,8 +409,8 @@ CoopState::CoopState(int state, int value, const std::string& text) : _value(val
 	{
 		_txtTitle->setSmall();
 		_txtTitle->setWordWrap(true);
-		_txtTitle->setText(state == COOP_DLG_NOT_READY ? tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game))
-			: tr("STR_COOP_PLAYER_HAS_LEFT").arg(CoopLobby::leftNames(_game)));
+		_txtTitle->setText(state == COOP_DLG_PLAYER_HAS_LEFT ? CoopLobby::leftText(_game)
+			: std::string(tr("STR_COOP_LOBBY_BATTLE_NEEDS_READY").arg(CoopLobby::notReadyNames(_game))));
 
 		_btnBack->setText(tr("OK"));
 		_btnBack->setX(110);
@@ -1453,7 +1453,7 @@ void CoopState::think()
 	// another player left while this window was open or covered
 	if (global_state == COOP_DLG_PLAYER_HAS_LEFT)
 	{
-		_txtTitle->setText(tr("STR_COOP_PLAYER_HAS_LEFT").arg(CoopLobby::leftNames(_game)));
+		_txtTitle->setText(CoopLobby::leftText(_game));
 		return;
 	}
 

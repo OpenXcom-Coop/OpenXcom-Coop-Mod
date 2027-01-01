@@ -121,6 +121,7 @@ it. All presses are in `presses.txt` next to the host's log.
 - `test_party_abort_vote.py` - three players: everybody with a living soldier is asked whether to give up the battle, one NO is enough to go on, a player without a living soldier is not asked.
 - `test_party_battle_repair.py` - three players: one player's copy of the battle goes wrong, only that player gets it again, and both reports name the player.
 - `test_party_full_craft.py` - four players fill the Skyranger, everybody equips and walks out, and the soldiers go home with their owners.
+- `test_party_lines.py` - three players: a copy of the world that the host holds back for one player, and the messages that wait for a player on a slow line, hold up nobody else.
 - `test_party_slow_line.py` - four players, one of them on a slow line: orders, the start of a battle, steps and turns, nobody loses the session.
 - `test_party_traffic.py` - three players, one month: every world is equal after each order, and the host does not send more than 600 kB to a player.
 - `test_party_seats.py` - one player is slow, silent, dropped and back, or leaves and joins again; the others stay as they are.
@@ -401,6 +402,7 @@ finally:
 | `test_separate_single_world.py` | full end-to-end Separate integration, including save/resume; retained as the slower aggregate regression |
 | `test_separate_world_ids.py` | the client's copy holds the host's ids for crafts, soldiers and UFOs, and every unit of a production, random items included, in the hour the host makes it |
 | `test_separate_single_world_contract.py` | build-independent source guard for Separate host battle authority, wire isolation, ownership policy, funding and the global base cap |
+| `test_inventory_rename.py` | a new name given in the inventory screen of a base reaches the other player, Separate and Shared, from the client and from the host |
 | `test_separate_visitor_actions.py` | a visitor at another player's base: sack/rename go through the host, no local reorder, destination capacity, rearm refused with a message, one base order, 9+ base mini strip |
 | `test_separate_four_names.py` | a player list of four in two games: the waiting windows of host and client name everybody without a first base and BEGIN comes only after the last, a fourth of the starting money each, and the transfer list names the owners of the bases |
 | `test_separate_month_money_table.py` | the month end of a Separate campaign with two, three and four players: every wallet, the bonus, the report's Player Costs and the world's income and expenditure against the formulas |

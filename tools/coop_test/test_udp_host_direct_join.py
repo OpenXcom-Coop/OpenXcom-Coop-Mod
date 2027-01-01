@@ -43,6 +43,8 @@ from test_tcp_host_safety import both_in, coop, lobby_as_before, seen_dialogs
 import join_checks as jc
 import session
 
+SILENT_SKIP = "tests how one player joins the host's lobby"
+
 TAG = "udp_direct"
 PASSWORD = "udp-horse-6"
 DLG_CONNECTION_CLOSED, DLG_WRONG_PASSWORD = 440, 441

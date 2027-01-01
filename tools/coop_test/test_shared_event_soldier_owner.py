@@ -35,7 +35,7 @@ MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods", "Coop_Geo
 TAG, PORTS = "shared_event_soldier_owner", (49771, 49772, 47771)
 HB, EVENT = "HostBase", "STR_GEOEV_EV_TRANSFER"
 ITEM, ARMOR, NONE = "STR_PERSONAL_ARMOR", "STR_PERSONAL_ARMOR_UC", "STR_NONE_UC"
-UNOWNED, SEATS, NOT_YOURS = 999, (0, 1), "not your soldier"
+UNOWNED, SEATS, NOT_YOURS = 999, shared_fixture.SEATS, "not your soldier"
 W, POLL = 10.0, 0.2
 ORDER = ["event_soldier_owned", "owner_agrees_after_load", "client_changes_armor"]
 
@@ -129,6 +129,7 @@ def row_owner_agrees_after_load(x, r):
 
 def row_client_changes_armor(x, r):
     seat = q(x.client, {"cmd": "get_coop"}).get("localSeat")
+    shared_fixture.soldiers_of_two(x.host, x.client)
     rc = roster(x.client)
     mine = [i for i in x.spawned if (rc.get(i) or (None,))[0] == seat]
     r.ev.update({"client seat": seat, "spawned the client lists as its own": mine})

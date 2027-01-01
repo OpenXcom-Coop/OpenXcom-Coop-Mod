@@ -552,7 +552,7 @@ bool cancelPendingIntent();
 /// everywhere else, and for every press that vanilla or the co-op gates answer themselves.
 bool holdHostPress(const char* kind, const Position& pos, int button);
 
-/// HOST, three or more players who play at the same time: does the order of another player run now?
+/// HOST: does the order of another player run now? In every turn mode.
 bool otherOrderRuns();
 
 /// BOTH, once per pump pass. HOST: gives the next order to the player who has waited longest: carries out the host's own

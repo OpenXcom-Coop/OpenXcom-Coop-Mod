@@ -39,6 +39,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import geo  # noqa: E402
+import separate_campaign_fixture as sep  # noqa: E402
 import shared_fixture  # noqa: E402
 import session  # noqa: E402
 from test_alien_equip_default import click_option  # noqa: E402
@@ -182,7 +183,8 @@ def host_completes(host, client, topic):
     if profiles(client)[0]["researchSharingEnabled"]:
         client.ok({"cmd": "discover_research", "topic": topic})
     else:
-        client.ok({"cmd": "separate_profile_set", "player": "HostPlayer", "research": topic})
+        for gc in [client] + sep.silent_games():
+            gc.ok({"cmd": "separate_profile_set", "player": "HostPlayer", "research": topic})
     offered = host.ok({"cmd": "available_research", "base": "ClientBase"})["topics"]
     _, prof = profiles(host)
     return [topic in prof["HostPlayer"], topic in prof["ClientPlayer"], topic in offered]

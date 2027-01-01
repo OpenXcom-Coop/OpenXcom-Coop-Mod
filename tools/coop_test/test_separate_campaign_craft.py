@@ -52,7 +52,7 @@ def main():
                  "craft_id": craft_id})
         equipment = host.ok({"cmd": "craft_equipment_state"})
         assert equipment["crew"] == 0, equipment
-        assert equipment["used"] == 0 and equipment["available"] == 7, equipment
+        assert equipment["used"] == 0 and equipment["available"] == fixture.places("HostPlayer"), equipment
         host.ok({"cmd": "craft_equipment_ok"})
 
         host.ok({"cmd": "open_craft_info", "base": "ClientBase",
@@ -67,7 +67,7 @@ def main():
         assert screen["top"] == "craft_soldiers", screen
         assert screen["displayed"] == [guest["id"]], screen
         assert screen["maxUnits"] == 14, screen
-        assert screen["usedNum"] == 0 and screen["availableNum"] == 7, screen
+        assert screen["usedNum"] == 0 and screen["availableNum"] == fixture.places("HostPlayer"), screen
         host.ok({"cmd": "pop_state"})
 
         host.ok({"cmd": "craft_assign", "base": "ClientBase",
@@ -83,14 +83,14 @@ def main():
         host.ok({"cmd": "open_screen", "screen": "craft_soldiers",
                  "base": "ClientBase", "craft_id": craft_id})
         screen = host.ok({"cmd": "screen_state"})
-        assert screen["usedNum"] == 1 and screen["availableNum"] == 6, screen
+        assert screen["usedNum"] == 1 and screen["availableNum"] == fixture.places("HostPlayer") - 1, screen
         host.ok({"cmd": "pop_state"})
 
         host.ok({"cmd": "open_craft_equipment", "base": "ClientBase",
                  "craft_id": craft_id})
         equipment = host.ok({"cmd": "craft_equipment_state"})
         assert equipment["crew"] == 1, equipment
-        assert equipment["used"] == 1 and equipment["available"] == 6, equipment
+        assert equipment["used"] == 1 and equipment["available"] == fixture.places("HostPlayer") - 1, equipment
         host.ok({"cmd": "craft_equipment_ok"})
 
         host.ok({"cmd": "open_screen", "screen": "crafts", "base": "ClientBase"})

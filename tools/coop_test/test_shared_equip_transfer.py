@@ -172,6 +172,7 @@ def equip_by_hand(gc, base_name, target, crew_limit=3):
 
 def main():
     js = shared_fixture.bring_up("jxfer", (48690, 48691, 47990), host_options=NO_AUTO_EQUIP, client_options=NO_AUTO_EQUIP)
+    shared_fixture.soldiers_of_two(js.host, js.client)
     host, client = js.host, js.client
     try:
         for gc in (host, client):

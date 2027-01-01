@@ -1,5 +1,5 @@
 ### Fixed
-- Co-op campaigns: when one player's game had a different owner for a soldier
-  than the host's game, the difference now counts as a desync and is repaired by
-  itself. Before, it was never noticed: a player could see a soldier it could
-  not use, or miss one of its own, until the campaign was loaded again.
+- Co-op campaigns: when the two games disagreed about whose soldier it was, a
+  player saw a soldier that could not be used, or missed one of their own,
+  until the next battle or until the campaign was loaded again. The game now
+  notices this and puts it right by itself.

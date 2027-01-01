@@ -947,10 +947,6 @@ void CoopSession::onOneClientLeft(int seat)
 bool connectionTCP::isPasswordRequired = false;
 std::string connectionTCP::password = "";
 
-bool connectionTCP::isPlayerReady = false;
-
-bool connectionTCP::isPlayersReady = false;
-
 int connectionTCP::LobbyFileStatus = -1;
 
 int connectionTCP::lobby_timer = -1;
@@ -5347,6 +5343,13 @@ void seed(SavedBattleGame* battle)
 		<< g_snapBattleFields.itemIdCtr << ", turn " << g_snapBattleFields.turn << ")";
 }
 
+void sendAllSight()
+{
+	std::lock_guard<std::mutex> lock(g_snapMutex);
+	if (g_deltaArmed.load())
+		g_sightForceFull = true;
+}
+
 void reset()
 {
 	std::lock_guard<std::mutex> lock(g_snapMutex);
@@ -7041,7 +7044,7 @@ struct Peer { int seat = -1; int x = -1; int y = -1; bool on = false; Uint32 hea
 struct Drawn { bool ptr = false; int x = -1; int y = -1; bool nameShown = false; int nameX = -1; int nameY = -1; std::string name;
 	int held = -1; int heldX = -1; int heldY = -1; // coop: the partner's held item drawn (-1 = none)
 	std::vector<int> ptrShades; std::vector<int> namePositions; }; // the pointer's four outline colours, the name's colours
-struct View { const State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
+struct View { State* owner = nullptr; Cursor* ptr = nullptr; CoopPlayerText* name = nullptr;
 	Surface* held = nullptr; int heldId = -1; // coop: the held item's picture and the item it shows
 	int seat = -1; }; // the seat whose colour the pointer and the name are drawn in (-1 = none yet)
 static std::mutex g_mx;           // g_peer, g_drawn and the g_last* fields (the probe may read them off the main thread)
@@ -7385,14 +7388,10 @@ static void coopEquipComputeCounted(SavedBattleGame* save)
 	}
 }
 
-// A seat is present unless its player is missing. While the battle waits and nobody is missing (a copy is repaired) no
-// other player is present.
+// A seat is present while its player plays: not one who is missing, loads the battle or gets a fresh copy of it.
 static bool coopEquipSeatPresent(int seat)
 {
-	if (seat == coopBattleAuthority().localSeat.load() || !coopBattleAuthority().peerAbsent.load())
-		return true;
-	const std::vector<int> missing = CoopPlayers::missing();
-	return !missing.empty() && std::find(missing.begin(), missing.end(), seat) == missing.end();
+	return seat == coopBattleAuthority().localSeat.load() || CoopPlayers::player(seat).playing();
 }
 
 // Another player of this battle is here.
@@ -18005,7 +18004,7 @@ int busyOwnerSeat()
 
 bool otherOrderRuns()
 {
-	return orderLineInUse() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
+	return isCoopBattle() && coopBattleAuthority().hostSim && busyOwnerSeat() > 0;
 }
 
 bool holdHostPress(const char* kind, const Position& pos, int button)
@@ -30744,6 +30743,12 @@ std::string waitBannerText(BattlescapeState* bs)
 	const int me = coopBattleAuthority().localSeat;
 	const bool host = coopBattleAuthority().hostSim;
 	const int owner = CoopArbiter::busyOwnerSeat();
+	// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
+	auto opponent = [me](int seat)
+	{
+		return coopBattleAuthority().seatCount() > 2
+			&& coopBattleAuthority().factionOf(seat) != coopBattleAuthority().factionOf(me);
+	};
 
 	// the persistent OFF-TURN banner. Evaluated
 	// first: while the baton is someone else's, that is what this seat is
@@ -30753,6 +30758,7 @@ std::string waitBannerText(BattlescapeState* bs)
 	SavedBattleGame* bannerSave = connectionTCP::getStaticBattle();
 	if (coopBattleAuthority().turnMode.load() == CoopTurnMode::Traditional
 		&& coopBattleAuthority().activeSeat.load() != me
+		&& !opponent(coopBattleAuthority().activeSeat.load())
 		&& bannerSave
 		&& coopBattleAuthority().factionOf(coopBattleAuthority().activeSeat.load()) == (int)bannerSave->getSide())
 	{
@@ -30775,9 +30781,7 @@ std::string waitBannerText(BattlescapeState* bs)
 		}
 		if (owner < 0 || owner == me)
 			return std::string();
-		// With three or more players nobody waits for an opponent: the END TURN button says whose movement it is.
-		if (coopBattleAuthority().seatCount() > 2
-			&& coopBattleAuthority().factionOf(owner) != coopBattleAuthority().factionOf(me))
+		if (opponent(owner))
 			return std::string();
 		const std::string name = seatDisplayName(bs, owner);
 		if (name.empty())
@@ -34100,6 +34104,8 @@ void offerRejoinBattle(Game* game, int seat, bool resync)
 	game->getSavedGame()->saveCoopToMemory("battlehost", game->getMod(), "battlehost");
 	if (alone)
 		CoopDelta::seed(battle); // re-seed from the live battle the rejoiner receives
+	else
+		CoopDelta::sendAllSight();
 
 	std::string blob;
 	{
@@ -36203,7 +36209,7 @@ static void coopEquipPresenceOverlay(Game* game, State* st, Inventory* inv, int 
 		v.owner = st;
 		v.held = new Surface(RuleInventory::HAND_W * RuleInventory::SLOT_W, RuleInventory::HAND_H * RuleInventory::SLOT_H, 0, 0); // coop: vanilla's _selection size
 		v.ptr = new Cursor(9, 13);
-		v.name = new CoopPlayerText(80, 9, 0, 0);
+		v.name = new CoopPlayerText(160, 9, 0, 0);
 		v.seat = -1; // the new pointer and name take the partner's colour below
 		st->add(v.held); // coop: added first - the arrow and the name stay on top
 		st->add(v.ptr);
@@ -36619,8 +36625,12 @@ static void coopEquipPresencePump(Game* game, SavedBattleGame* save)
 	}
 	for (int seat = 0; seat < 4; ++seat)
 	{
-		if (seat != a.localSeat.load())
+		if (seat == a.localSeat.load())
+			continue;
+		if (live || coopEquipSeatPresent(seat))
 			coopEquipPresenceOverlay(game, st, inv, seat, live && coopEquipSeatPresent(seat));
+		else // also on a screen that a waiting window covers
+			coopEquipPresenceOverlay(game, CoopPresence::g_view[seat].owner, coopEquipScreenInventory(), seat, false);
 	}
 }
 
@@ -38416,6 +38426,13 @@ static const char* coopLeavingForMainMenu(Game* game)
 	return nullptr;
 }
 
+// Nothing is left to do together: a custom battle is over (or has not begun), a campaign has its end, or this machine is on
+// its way to the main menu. Everybody reads the last pages and leaves alone, and nobody waits for a player who is gone.
+static bool coopPlayedToTheEnd(Game* game)
+{
+	return (connectionTCP::session.lobbyMode == 0 && !coopBattleLive(game)) || connectionTCP::campaignEnded() || coopLeavingForMainMenu(game);
+}
+
 // this client's display-only CAMPAIGN DebriefingState on the stack, or null.
 static DebriefingState* coopCampaignDisplayDebrief(Game* game)
 {
@@ -39369,12 +39386,12 @@ void connectionTCP::updateCoopTask()
 
 	// A client that plays while another player is away: its waiting window. A walk or a shot is drawn to its end first, and
 	// that goes on only while the map is the top screen. Between two steps of a walk nothing is queued here, so the action
-	// counts as running until the host has closed it.
+	// counts as running until the host has closed it. Nobody is waited for once everything is played to its end.
 	{
 		const bool mapOnTop = !_game->getStates().empty() && dynamic_cast<BattlescapeState*>(_game->getStates().back());
-		CoopAbsence::pump(_game, g_battleFrozen.load()
+		CoopAbsence::pump(_game, !coopPlayedToTheEnd(_game) && (g_battleFrozen.load()
 			|| (coopQuiescentNow && CoopPump::queueDepth() == 0 && g_coopClientOpenActor.empty()
-				&& !(mapOnTop && CoopGhost::queueDepth() > 0)));
+				&& !(mapOnTop && CoopGhost::queueDepth() > 0))));
 	}
 
 	// The partner is back already: nothing is left to wait for (the window could not be closed any more).
@@ -40079,8 +40096,6 @@ void resetCoopState(bool isHost)
 	connectionTCP::session.role = isHost ? CoopRole::Host : CoopRole::Client;
 	onConnect = -1;
 	connectionTCP::session.sessionLocked = false;
-	connectionTCP::isPlayerReady = false;
-	connectionTCP::isPlayersReady = false;
 	connectionTCP::LobbyFileStatus = -1;
 	connectionTCP::lobby_timer = -1;
 	connectionTCP::forceCloseCoopStateMenu = false;
@@ -41364,7 +41379,6 @@ void connectionTCP::abortVotePump(bool quiescent)
 		if (coopFatalVoteHolds())
 		{ abortVoteNote(-1, "heldWhileFatal"); return; }
 		const bool alone = coopGivingUpNeedsNoVote(g_abortVoteStarter);
-		g_xcomRetreats = alone && a.factionOf(g_abortVoteStarter) == (int)FACTION_PLAYER;
 		const std::vector<int> voters = coopAbortVoters(save);
 		const bool nobodyElse = voters.empty() || (voters.size() == 1 && voters[0] == g_abortVoteStarter);
 		if (!alone && !nobodyElse)
@@ -42489,31 +42503,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 	}
 
-	if (stateString == "lobby_ready")
-	{
-
-		connectionTCP::session.campaignStarted();
-
-		// Skirmish (mode 0): the host pressed START BATTLE. Leave the lobby with
-		// it - the host is already generating the battle and streams it over, so
-		// the client must not be left sitting on a dead lobby it cannot dismiss
-		// (it has no button). Pops the join popup stacked above the lobby too.
-		if (connectionTCP::session.lobbyMode == 0 && getServerOwner() == false)
-		{
-			connectionTCP::session.markLobbyClosed();
-			while (!_game->getStates().empty())
-			{
-				bool isLobby = dynamic_cast<LobbyMenu*>(_game->getStates().back()) != nullptr;
-				_game->popState();
-				if (isLobby)
-				{
-					break;
-				}
-			}
-		}
-
-	}
-
 	if (stateString == "change_team")
 	{
 
@@ -42538,6 +42527,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		connectionTCP::saveID = obj["saveID"].asInt64();
 		connectionTCP::session.campaignStarted();
 		connectionTCP::session.lobbyMode = 1;
+		_coopCampaign = true; // before the start world below is made: its craft is no custom battle's
 
 		std::vector<std::string> players;
 		for (const auto& p : obj["players"])
@@ -42765,377 +42755,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 	}
 
-	if (stateString == "giftSoldier")
-	{
-
-		if (_game->getSavedGame())
-		{
-
-			int soldier_id = obj["soldier_id"].asInt();
-			int owner = obj["owner"].asInt();
-			int unit_id = obj["unit_id"].asInt();
-
-			Log(LOG_INFO) << "[coop-gift] RECV giftSoldier id=" << soldier_id << " owner=" << owner
-			              << " hasYaml=" << (obj.isMember("soldier_yaml") ? 1 : 0)
-			              << " inBattle=" << (_game->getSavedGame()->getSavedBattle() ? 1 : 0);
-
-			if (obj.isMember("soldier_yaml") && _game->getCoopMod()->playerInsideCoopBase == true)
-			{
-
-				// Our SavedGame is currently swapped out for the peer's base
-				// view; applying the transfer now would land the soldier in
-				// the temporary world and lose it on exit. Queue the real
-				// apply for later, but ALSO drop a display copy into the
-				// visited base so the new owner sees the soldier right away,
-				// and show the notification now.
-				Log(LOG_INFO) << "[coop-gift] RECV deferred (viewing peer base)";
-
-				try
-				{
-
-					int stationBaseId = obj["station_base_id"].asInt();
-
-					YAML::YamlRootNodeReader reader(YAML::YamlString{obj["soldier_yaml"].asString()}, "giftSoldier");
-					auto soldierReader = reader["soldier"];
-					std::string type = soldierReader["type"].readVal(_game->getMod()->getSoldiersList().front());
-					std::string soldierName = soldierReader["name"].readVal(std::string());
-
-					Base* visited = 0;
-
-					for (auto& base : *_game->getSavedGame()->getBases())
-					{
-						if (base->_coop_base_id == stationBaseId)
-						{
-							visited = base;
-							break;
-						}
-					}
-
-					if (visited && _game->getMod()->getSoldier(type))
-					{
-						// Display-only copy: this world is discarded on exit;
-						// the durable copy comes from the deferred replay.
-						Soldier* copy = new Soldier(_game->getMod()->getSoldier(type), 0, 0 /*nationality*/);
-						copy->load(soldierReader, _game->getMod(), _game->getSavedGame(), _game->getMod()->getScriptGlobal());
-						copy->setCraft(0);
-						copy->setCoopBase(stationBaseId);
-						copy->setOwnerPlayerId(owner);
-						copy->setCoop(owner);
-						visited->getSoldiers()->push_back(copy);
-						// coop: marked as a display copy (it carries the giver's id; the replay after the leave adds the soldier once).
-						visitDisplayCopies.insert(copy);
-					}
-
-					if (!obj.get("notified", false).asBool())
-					{
-						std::string baseName = visited ? visited->getName() : "their base";
-						_game->pushState(new GiftNoticeState(CoopPlayers::name(obj.get("seat", CoopNet::sender()).asInt()) + " gifted " + soldierName + " to you at base " + baseName));
-						obj["notified"] = true;
-					}
-
-				}
-				catch (const std::exception& e)
-				{
-					Log(LOG_INFO) << "[coop-gift] RECV display-copy failed: " << e.what();
-				}
-
-				_pendingIncomingGifts.push_back(obj);
-
-			}
-			else if (obj.isMember("soldier_yaml")
-			         && (_game->getCoopMod()->coopMissionEnd
-			             || _game->getSavedGame()->getSavedBattle()))
-			{
-
-				// Coop battle just ended (or is still tearing down). Applying the
-				// physical gift now would lose it to the post-battle cleanup
-				// (coopBase cleared to -1, soldier deleted). Defer and let
-				// processPendingSoldierGifts() replay it once the battle is
-				// over. No campaign sends one: its geoscape gifts are the
-				// host's soldier_gift command.
-				Log(LOG_INFO) << "[coop-gift] RECV deferred (mission-end swapped world)";
-				_pendingIncomingGifts.push_back(obj);
-
-			}
-			else if (obj.isMember("soldier_yaml"))
-			{
-
-				// Physical transfer: the giver removed the soldier from their
-				// save; recreate it in ours, keeping its station base.
-				int stationBaseId = obj["station_base_id"].asInt();
-
-				try
-				{
-
-					YAML::YamlRootNodeReader reader(YAML::YamlString{obj["soldier_yaml"].asString()}, "giftSoldier");
-					auto soldierReader = reader["soldier"];
-
-					std::string type = soldierReader["type"].readVal(_game->getMod()->getSoldiersList().front());
-
-					if (_game->getMod()->getSoldier(type))
-					{
-
-						// If the station base is one of OUR real bases, the
-						// soldier is coming home: it lives there normally.
-						// Otherwise it stays a guest at the giver's base and
-						// merely lives in our save (guest-soldier model).
-						Base* homeBase = 0;
-						Base* firstOwnBase = 0;
-
-						for (auto& base : *_game->getSavedGame()->getBases())
-						{
-
-							if (base->_isForeignBase == false && base->_coopIcon == false)
-							{
-
-								if (!firstOwnBase)
-								{
-									firstOwnBase = base;
-								}
-
-								if (base->_coop_base_id == stationBaseId)
-								{
-									homeBase = base;
-									break;
-								}
-
-							}
-
-						}
-
-						Base* targetBase = homeBase ? homeBase : firstOwnBase;
-
-						// No own base in the current save = our world is not
-						// (yet) loaded, e.g. the transitional frames right
-						// after leaving the peer's base view. Never consume
-						// the packet in that window - defer and replay.
-						if (!targetBase)
-						{
-							Log(LOG_INFO) << "[coop-gift] RECV deferred (no own base in current save)";
-							_pendingIncomingGifts.push_back(obj);
-						}
-						else
-						{
-
-						// Ignore duplicate deliveries via the sender's unique
-						// packet id (in-memory: with the host save as the single
-						// authority, packets are never re-sent across sessions).
-						long long xferId = obj.get("xfer_id", 0).asInt64();
-						bool exists = (xferId != 0 && _seenGiftPacketIds.count(xferId) != 0);
-
-						if (xferId != 0)
-						{
-							_seenGiftPacketIds.insert(xferId);
-						}
-
-						Log(LOG_INFO) << "[coop-gift] RECV type=" << type << " exists=" << (exists ? 1 : 0)
-						              << " homeBase=" << (homeBase ? homeBase->getName() : "none")
-						              << " targetBase=" << targetBase->getName()
-						              << " stationBaseId=" << stationBaseId;
-
-						if (!exists)
-						{
-
-							Soldier* soldier = new Soldier(_game->getMod()->getSoldier(type), 0, 0 /*nationality*/);
-							soldier->load(soldierReader, _game->getMod(), _game->getSavedGame(), _game->getMod()->getScriptGlobal());
-
-							// The peer's soldier ids and ours come from
-							// separate saves: on collision give the incoming
-							// soldier a fresh id so lookups stay unambiguous.
-							int maxId = soldier->getId();
-
-							bool collision = false;
-
-							for (auto& base : *_game->getSavedGame()->getBases())
-							{
-								for (auto& s : *base->getSoldiers())
-								{
-									if (s->getId() == soldier->getId())
-									{
-										collision = true;
-									}
-									maxId = std::max(maxId, s->getId());
-								}
-							}
-
-							for (auto& s : *_game->getSavedGame()->getDeadSoldiers())
-							{
-								if (s->getId() == soldier->getId())
-								{
-									collision = true;
-								}
-								maxId = std::max(maxId, s->getId());
-							}
-
-							if (collision)
-							{
-								soldier->setId(maxId + 1);
-							}
-
-							soldier->setCraft(0);
-							soldier->setCoopBase(homeBase ? -1 : stationBaseId);
-							soldier->setOwnerPlayerId(owner);
-							soldier->setCoop(owner);
-
-							targetBase->getSoldiers()->push_back(soldier);
-
-							Log(LOG_INFO) << "[coop-gift] RECV added soldier '" << soldier->getName()
-							              << "' id=" << soldier->getId() << " to base '" << targetBase->getName()
-							              << "' coopBase=" << soldier->getCoopBase();
-
-							// Tell the new owner (skip if the deferred path
-							// already notified during a base visit). The
-							// station base's name is the one the player
-							// recognizes - for a guest that's the giver's
-							// (mirror) base, not the own base holding it.
-							if (!obj.get("notified", false).asBool())
-							{
-
-								std::string baseName = targetBase->getName();
-
-								for (auto& base : *_game->getSavedGame()->getBases())
-								{
-									if (base->_coop_base_id == stationBaseId)
-									{
-										baseName = base->getName();
-										break;
-									}
-								}
-
-								_game->pushState(new GiftNoticeState(CoopPlayers::name(obj.get("seat", CoopNet::sender()).asInt()) + " gifted " + soldier->getName() + " to you at base " + baseName));
-
-							}
-
-						}
-
-						}
-
-					}
-					else
-					{
-						Log(LOG_INFO) << "[coop-gift] RECV unknown soldier type " << type;
-					}
-
-				}
-				catch (const std::exception& e)
-				{
-					Log(LOG_INFO) << "[coop-gift] RECV failed to load soldier yaml: " << e.what();
-				}
-
-			}
-			else
-			{
-				// Live Battlescape control transfer. The persistent Soldier move is
-				// still deferred until mission end, but ownership, the receiver popup
-				// and spectator state update immediately on both battle replicas.
-				SavedBattleGame* battle = _game->getSavedGame()->getSavedBattle();
-				if (battle)
-				{
-					const int previousOwner = obj.get("previous_owner", -1).asInt();
-					const long long giftEventId = obj.get("xfer_id", Json::Value::Int64(0)).asInt64();
-
-					if (giftEventId != 0 && _seenGiftPacketIds.count(giftEventId) != 0)
-					{
-						Log(LOG_INFO) << "[coop-gift] ignored duplicate battle gift event " << giftEventId;
-					}
-					else
-					{
-						BattleUnit* matchedUnit = nullptr;
-						for (BattleUnit* unit : *battle->getUnits())
-						{
-							bool match = (unit_id != -1 && unit->getId() == unit_id);
-							if (!match && unit->getGeoscapeSoldier()
-								&& unit->getGeoscapeSoldier()->getId() == soldier_id)
-							{
-								match = true;
-							}
-							if (match)
-							{
-								matchedUnit = unit;
-								break;
-							}
-						}
-
-						if (!matchedUnit || owner < 0 || owner >= seatCount())
-						{
-							Log(LOG_WARNING) << "[coop-gift] rejected battle gift packet: invalid unit or owner";
-						}
-						else if (previousOwner >= 0 && (int)matchedUnit->getCoopSeat() != previousOwner)
-						{
-							Log(LOG_WARNING) << "[coop-gift] ignored stale battle gift for unit "
-								<< matchedUnit->getId() << ": expected owner " << previousOwner
-								<< ", actual " << (int)matchedUnit->getCoopSeat();
-						}
-						else
-						{
-							matchedUnit->setCoopSeat((CoopSeat)owner);
-							Soldier* matchedSoldier = matchedUnit->getGeoscapeSoldier();
-							if (matchedSoldier)
-							{
-								matchedSoldier->setOwnerPlayerId(owner);
-								matchedSoldier->setCoop(owner);
-
-								// If a soldier returns to this machine during the battle, cancel
-								// any older pending transfer-away for the same object.
-								if (owner == localSeat())
-								{
-									_pendingSoldierGifts.erase(
-										std::remove_if(_pendingSoldierGifts.begin(), _pendingSoldierGifts.end(),
-											[matchedSoldier](const PendingSoldierGift& pending)
-											{ return pending.soldier == matchedSoldier; }),
-										_pendingSoldierGifts.end());
-								}
-							}
-
-							if (owner == localSeat() && previousOwner != owner)
-							{
-								// Campaign battle gifts arrive through giftSoldier rather than
-								// giveUnit, but they have the same local-selection requirement:
-								// receiving ownership does not trigger a mouse click or
-								// selectPlayerUnit(), so make the received soldier the current
-								// gift target immediately without changing selectedUnit.
-								setGiftSelectedBattleUnit(matchedUnit);
-							}
-
-							if (battle->getSelectedUnit() == matchedUnit && owner != localSeat())
-							{
-								battle->selectNextPlayerUnit();
-								coopClientPairSelection(battle);
-							}
-
-							if (giftEventId != 0)
-							{
-								_seenGiftPacketIds.insert(giftEventId);
-							}
-
-							refreshBattleGiftControlState();
-
-							if (owner == localSeat() && previousOwner != owner)
-							{
-								std::string giverName = obj.get("giver_name", "").asString();
-								if (giverName.empty()) giverName = seatName(previousOwner);
-								if (giverName.empty()) giverName = CoopPlayers::name(obj.get("seat", CoopNet::sender()).asInt());
-								if (giverName.empty()) giverName = "Another player";
-
-								std::string soldierName = obj.get("soldier_name", "").asString();
-								if (soldierName.empty() && matchedSoldier)
-								{
-									soldierName = matchedSoldier->getName();
-								}
-								if (soldierName.empty()) soldierName = "a soldier";
-
-								_game->pushState(new GiftNoticeState(
-									giverName + " gave " + soldierName + " to you."));
-							}
-						}
-					}
-				}
-			}
-
-		}
-
-	}
-
 	if (stateString == "ufo_popup")
 	{
 
@@ -43266,13 +42885,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 	}
 
-	if (stateString == "new_game")
-	{
-
-		_game->pushState(new NewGameState);
-
-	}
-
 	if (stateString == "request_load_progress")
 	{
 		const int asks = CoopNet::sender();
@@ -43373,17 +42985,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 	}
 
-	if (stateString == "sendCraft")
-	{
-
-		setHost(false);
-
-		CoopState* coopWindow = new CoopState(4);
-		_game->pushState(coopWindow);
-
-		sendMissionFile();
-	}
-
 	if (stateString == "craft_list")
 	{
 		const std::size_t id = obj["selected_craft_id"].asUInt();
@@ -43394,265 +42995,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			|| connectionTCP::session.customBattleCraftId == static_cast<int>(id))
 		{
 			_coop_selected_craft_id = id;
-		}
-	}
-
-	// CHANGE THE BASE NAME
-	if (stateString == "changeBaseName")
-	{
-		// Renames the partner base's _coopIcon marker in a session outside a campaign.
-		// Campaign renames ride the base_rename command.
-		if (isSharedCampaign())
-		{
-			return;
-		}
-
-		std::string old_name = obj["oldName"].asString();
-		std::string new_name = obj["newName"].asString();
-
-		for (auto base : *_game->getSavedGame()->getBases())
-		{
-
-			// change the base icon name
-			if (old_name == base->getName() && base->_coopIcon == true)
-			{
-
-				base->setName(new_name);
-
-				break;
-			}
-		}
-	}
-
-	// transfer
-	if (stateString == "transfer_completed")
-	{
-
-		int base_to_id = obj["base_to_id"].asInt();
-		int base_from_id = obj["base_from_id"].asInt();
-		int total_funds = obj["total_funds"].asInt();
-
-		Base* baseFrom = 0;
-		Base* baseTo = 0;
-
-		if (!_game->getSavedGame())
-		{
-			_game->pushState(new CoopState(551));
-			return;
-		}
-		
-		for (auto& base : *_game->getSavedGame()->getBases())
-		{
-			if (base->_coop_base_id == base_from_id)
-			{
-				baseFrom = base;
-				break;
-			}
-		}
-
-		for (auto& base : *_game->getSavedGame()->getBases())
-		{
-			if (base->_coop_base_id == base_to_id)
-			{
-				baseTo = base;
-				break;
-			}
-		}
-
-		if (baseFrom && baseTo)
-		{
-			// TransferItemsState has two senders for this same "transfer" packet:
-			//   createPendingTransfers() - ACK-gated. Nothing left the source base;
-			//     this ACK is what applies the funds debit, the store removal and
-			//     the co-op limit decrements (via removePendingTransfers()).
-			//   completeTransfer()       - immediate. All of that already happened
-			//     locally when the trade was made, so re-applying it here debits
-			//     everything twice; the store re-validation inside
-			//     removePendingTransfers() then finds nothing left to remove and
-			//     fails, leaving the trade half-applied (the peer has the goods,
-			//     this base keeps them AND keeps a stale pending list that the next
-			//     trade would re-send).
-			// The flag rides the packet and comes back untouched in this ACK.
-			bool alreadyApplied = obj.get("already_applied", false).asBool();
-
-			if (alreadyApplied || baseFrom->removePendingTransfers(baseTo->getTransfers()))
-			{
-
-				if (!alreadyApplied)
-				{
-					_game->getSavedGame()->setFunds(_game->getSavedGame()->getFunds() - total_funds);
-
-					baseTo->decreaseCoopTransferLimits();
-				}
-
-				for (Transfer* transfer : *baseTo->getTransfers())
-				{
-					// ~Transfer deletes the soldier/craft it carries. Neither path
-					// removes a transferred SOLDIER from the source base (it stays
-					// on as a guest of the peer base, see completeTransfer()), and
-					// removePendingTransfers() keeps crew soldiers too - so hand the
-					// object back before freeing the Transfer, or the base is left
-					// holding a dangling pointer.
-					if (transfer)
-					{
-						Soldier* keptSoldier = transfer->getSoldier();
-						if (keptSoldier
-							&& std::find(baseFrom->getSoldiers()->begin(), baseFrom->getSoldiers()->end(),
-								keptSoldier) != baseFrom->getSoldiers()->end())
-						{
-							transfer->setSoldier(nullptr);
-						}
-						Craft* keptCraft = transfer->getCraft();
-						if (keptCraft
-							&& std::find(baseFrom->getCrafts()->begin(), baseFrom->getCrafts()->end(),
-								keptCraft) != baseFrom->getCrafts()->end())
-						{
-							transfer->setCraft(nullptr);
-						}
-					}
-					delete transfer;
-				}
-				baseTo->getTransfers()->clear();
-
-			}
-			else
-			{
-				_game->pushState(new CoopState(552));
-			}
-
-		}
-		else
-		{
-			_game->pushState(new CoopState(553));
-		}
-
-	}
-
-	// purchase
-	if (stateString == "purchase_completed")
-	{
-
-		int total_funds = obj["total_funds"].asInt();
-		_game->getCoopMod()->coopFunds = _game->getCoopMod()->coopFunds - total_funds;
-
-	}
-
-	if (stateString == "transfer_failed" || stateString == "purchase_failed")
-	{
-		_game->pushState(new CoopState(551));
-	}
-
-	// Transfer and purchase
-	// COOP living quarters: the peer reports how many of ITS soldiers are
-	// stationed at each of OUR bases (see sendGuestCensus). We hold no Soldier
-	// object for them, so this headcount is the only way they can occupy the
-	// living quarters of the base they actually live in. Absent bases are reset,
-	// so the census is always a full replacement, never a delta.
-	if (stateString == "guest_census")
-	{
-		if (_game->getSavedGame())
-		{
-			std::map<int, int> reported;
-			const Json::Value& list = obj["bases"];
-			if (list.isArray())
-			{
-				for (const auto& e : list)
-					reported[e.get("base_id", 0).asInt()] = e.get("guests", 0).asInt();
-			}
-			for (auto* base : *_game->getSavedGame()->getBases())
-			{
-				if (base->_isForeignBase || base->_coopIcon)
-					continue;
-				auto it = reported.find(base->_coop_base_id);
-				base->coop_guests = (it != reported.end()) ? it->second : 0;
-			}
-		}
-	}
-
-	if (stateString == "purchase" || stateString == "transfer")
-	{
-
-		// Resolve the target base BEFORE acknowledging. updateCoopTask() only
-		// applies a queued trade to a base whose _coop_base_id == base_to_id;
-		// if no local base matches, the trade is silently retained forever while
-		// the sender - told "*_completed" - has already removed its goods. So a
-		// missing target base must be rejected here, not accepted (silent loss).
-		int base_to_id = obj.get("base_to_id", 0).asInt();
-		Base* targetBase = nullptr;
-		if (_game->getSavedGame())
-		{
-			for (auto& base : *_game->getSavedGame()->getBases())
-			{
-				if (base->_coop_base_id == base_to_id)
-				{
-					targetBase = base;
-					break;
-				}
-			}
-		}
-
-		// what arrived and whether it is queued; updateCoopTask applies a queued trade later (its own line)
-		{
-			std::ostringstream items;
-			Json::ArrayIndex n = 0;
-			for (const auto& it : obj.get("items", Json::Value(Json::arrayValue)))
-			{
-				if (n++ < 10)
-					items << " t" << it.get("type", -1).asInt() << ":" << it.get("name", "").asString() << it.get("soldier_rule", "").asString()
-						<< it.get("craft_rule", "").asString() << "x" << it.get("amount", 0).asInt() << "@" << it.get("hour", 0).asInt() << "h";
-			}
-			Log(LOG_INFO) << "[coop-trade] RECV " << stateString << " base_to_id=" << base_to_id << " base_from_id="
-				<< obj.get("base_from_id", 0).asInt() << " alreadyApplied=" << obj.get("already_applied", false).asBool()
-				<< " items=" << n << (targetBase ? " -> queued" : " -> rejected (no local base with that id)") << ":" << items.str();
-		}
-		// Check whether the transfer or purchase data is valid.
-		if (targetBase &&
-			obj.isMember("items") &&
-			!obj["items"].empty())
-		{
-			// The request is valid.
-			waitedTrades.append(obj);
-
-			// Send a success response to the other player.
-			if (stateString == "transfer")
-			{
-				Json::Value obj2;
-				obj2["state"] = "transfer_completed";
-				obj2["base_to_id"] = obj.get("base_to_id", 0);
-				obj2["base_from_id"] = obj.get("base_from_id", 0);
-				obj2["total_funds"] = obj.get("total_funds", 0);
-				// echoed straight back so the sender can tell its own immediate
-				// (already-applied) trades from the ACK-gated ones
-				obj2["already_applied"] = obj.get("already_applied", false);
-				sendTCPPacketData(obj2.toStyledString());
-			}
-			else
-			{
-				Json::Value obj3;
-				obj3["state"] = "purchase_completed";
-				obj3["total_funds"] = obj.get("total_funds", 0);
-				sendTCPPacketData(obj3.toStyledString());
-			}
-
-		}
-		else
-		{
-			// The request is invalid.
-			// Send a failure response to the other player.
-			if (stateString == "transfer")
-			{
-				Json::Value obj4;
-				obj4["state"] = "transfer_failed";
-				obj4["base_to_id"] = obj.get("base_to_id", 0);
-				obj4["base_from_id"] = obj.get("base_from_id", 0);
-				sendTCPPacketData(obj4.toStyledString());
-			}
-			else
-			{
-				Json::Value obj5;
-				obj5["state"] = "purchase_failed";
-				sendTCPPacketData(obj5.toStyledString());
-			}
 		}
 	}
 
@@ -43750,18 +43092,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 			peerFocusScreen = obj["screen"].asInt();
 	}
 
-	if (stateString == "research")
-	{
-		// The host decides this once during the COOP_READY handshake.  Do not
-		// retain disabled packets: otherwise switching the option back on could
-		// unexpectedly apply an old completion.
-		if (_enable_research_sync)
-		{
-			waitedResearch.append(obj);
-		}
-
-	}
-
 	// SEPARATE certain-event sync (see coopCertainEventSpawned).
 	if (stateString == "certain_event")
 	{
@@ -43790,30 +43120,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 		if (_game->getSavedGame() && isSeparateEconomy())
 			_game->getSavedGame()->setSeparateResearchSharingEnabled(_enable_research_sync, _game->getMod());
-	}
-
-	if (stateString == "place_facility")
-	{
-		// SEPARATE-only mirror markers; SHARED builds ride fac_build.
-		if (playerInsideCoopBase == true && !(isSharedCampaign() || isSeparateCampaign()))
-		{
-
-			_coopFacility.append(obj);
-
-		}
-
-	}
-
-	if (stateString == "dismantle_facility")
-	{
-		// SEPARATE-only mirror markers; SHARED rides fac_dismantle.
-		if (playerInsideCoopBase == true && !(isSharedCampaign() || isSeparateCampaign()))
-		{
-
-			_deleteCoopFacility.append(obj);
-
-		}
-
 	}
 
 	// only the host sends its month
@@ -44071,6 +43377,8 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 						if (jc.isMember("fuel")) craft->setFuel(jc["fuel"].asInt());
 						if (jc.isMember("damage")) craft->setDamage(jc["damage"].asInt());
 						if (jc.isMember("shield")) craft->setShield(jc["shield"].asInt());
+						if (jc.isMember("lowFuel")) craft->setLowFuel(jc["lowFuel"].asBool());
+						if (jc.isMember("mission")) craft->setMissionComplete(jc["mission"].asBool());
 						// host-simulated rearm progress: each slot's ammo and rearming flag, only while the slot
 						// holds the same weapon as the host's, so a snapshot sent before a weapon change never
 						// lands on the new weapon.
@@ -44827,45 +44135,10 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		root["servername"] = sendTcpServerName; // Client player ID will be added later...
 		CoopSide::writeMessage(root, nullptr);
 
-		// funds
-		int64_t funds = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getFunds())
-		{
-			funds = _game->getSavedGame()->getFunds();
-		}
-		root["funds"] = funds;
-
-		int64_t base_count = 0;
-		int64_t craft_count = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getBases())
-		{
-			for (auto& base : *_game->getSavedGame()->getBases())
-			{
-				if (base->_isForeignBase == false)
-				{
-
-					for (auto& craft : *base->getCrafts())
-					{
-						craft_count++;
-					}
-
-					base_count++;
-				}
-			}
-		}
-
-		root["base_count"] = base_count;
-		root["craft_count"] = craft_count;
-
 		// is session locked?
 		root["isCoopSessionLocked"] = connectionTCP::session.sessionLocked;
 		root["customBattleCraftLocked"] = connectionTCP::session.customBattleCraftLocked;
 		root["customBattleCraftId"] = connectionTCP::session.customBattleCraftId;
-		root["isPlayerReady"] = connectionTCP::isPlayerReady;
-		if (connectionTCP::isPlayerReady == true && connectionTCP::isPlayersReady == true && connectionTCP::session.sessionLocked == false)
-		{
-			connectionTCP::session.campaignStarted();
-		}
 
 		// research option
 		_enable_research_sync = Options::EnableResearchSync;
@@ -44940,9 +44213,7 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 
 		onceTime = true;
 
-		// is session locked? (value-carrying: mirror the host's flag from the
-		// wire, then lock if both are ready) - the raw mirror stays; the derived
-		// lock funnels through the transition.
+		// is session locked?
 		connectionTCP::session.sessionLocked = obj["isCoopSessionLocked"].asBool();
 		if (obj.get("customBattleCraftLocked", false).asBool())
 		{
@@ -44953,26 +44224,9 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 				_coop_selected_craft_id = static_cast<std::size_t>(craftId);
 			}
 		}
-		connectionTCP::isPlayersReady = obj["isPlayerReady"].asBool();
-		if (connectionTCP::isPlayerReady == true && connectionTCP::isPlayersReady == true && connectionTCP::session.sessionLocked == false)
-		{
-			connectionTCP::session.campaignStarted();
-		}
 
 		// set current gamemode
 		CoopSide::readMessage(obj);
-
-		// funds
-		int64_t funds = obj["funds"].asInt64();
-		playersFunds = funds;
-
-		// crafts
-		int64_t crafts = obj["craft_count"].asInt64();
-		playersCrafts = crafts;
-
-		// bases
-		int64_t base_count = obj["base_count"].asInt64();
-		playersBases = base_count;
 
 		// campaign check
 		bool host_coop_campaign = obj["coop_campaign"].asBool();
@@ -45045,37 +44299,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		markers["state"] = "coopBase";
 		markers["battle"] = inBattle;
 
-		// funds
-		int64_t funds2 = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getFunds())
-		{
-			funds2 = _game->getSavedGame()->getFunds();
-		}
-		markers["funds"] = funds2;
-
-		// crafts
-		int64_t base_count2 = 0;
-		int64_t craft_count2 = 0;
-		if (_game->getSavedGame() && _game->getSavedGame()->getBases())
-		{
-			for (auto &base : *_game->getSavedGame()->getBases())
-			{
-				if (base->_isForeignBase == false)
-				{
-
-					for (auto &craft : *base->getCrafts())
-					{
-						craft_count2++;
-					}
-
-					base_count2++;
-				}
-			}
-		}
-
-		markers["base_count"] = base_count2;
-		markers["craft_count"] = craft_count2;
-
 		{
 
 			int index = 0;
@@ -45141,14 +44364,6 @@ void connectionTCP::handleMessage(const std::string& stateString, Json::Value ob
 		}
 
 		bool inBattle = obj["battle"].asBool();
-
-		// funds
-		int64_t funds = obj["funds"].asInt64();
-		playersFunds = funds;
-
-		// crafts
-		int64_t crafts = obj["crafts"].asInt64();
-		playersCrafts = crafts;
 
 		// show host profile
 		initProfile(false, inBattle);
@@ -47043,7 +46258,7 @@ void connectionTCP::oneClientLeft(int seat, unsigned line)
 	SharedEcon::onPeerLeft(seat);
 	_factionFinaleReadySeats.erase(seat);
 	session.onOneClientLeft(seat);
-	if (!session.lobbyClosed || (session.lobbyMode == 0 && !coopBattleLive(_game)) || coopLeavingForMainMenu(_game))
+	if (!session.lobbyClosed || coopPlayedToTheEnd(_game))
 		return;
 	// A battle that has not begun is kept too: the others load it, and the one who is missing gets it on coming back.
 	const CoopBattlePhase phase = coopBattleAuthority().phase.load();
@@ -47088,8 +46303,6 @@ void connectionTCP::disconnectTCP(bool isMain)
 		peerGeoAway = false;
 		peerFocusScreen = -1;
 		connectionTCP::lobby_timer = -1;
-		connectionTCP::isPlayerReady = false;
-		connectionTCP::isPlayersReady = false;
 
 		connectionTCP::LobbyFileStatus = -1;
 		// issue #93: a drop mid-mission is a freeze, not the end of the session -
@@ -47750,6 +46963,7 @@ bool connectionTCP::coopAdoptWorldInPlace(const std::string& key)
 // baseIndex is absent or out of range), _destroyBase and the Sell/Transfer visibility from the payload, then vanilla's
 // own applyVisibility(). Vanilla parity: on a destroyed base the buttons show and do nothing (btnSellClick /
 // btnTransferClick guard !_destroyBase). No DebriefingState edit (friend access).
+// An alien player of a PvP campaign has no part in X-COM's base: no buttons, and without _base no window about it after OK.
 void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 {
 	if (!deb)
@@ -47759,8 +46973,9 @@ void connectionTCP::coopDebriefPage3Live(DebriefingState* deb)
 	SavedGame* sg = _game->getSavedGame();
 	const int idx = d.get("baseIndex", -1).asInt();
 	deb->_destroyBase = d.get("destroyBase", false).asBool();
-	deb->_base = (sg && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
-	deb->_showSellButton = d.get("showSell", false).asBool() && (deb->_base != nullptr || deb->_destroyBase);
+	const bool aliens = sg && sg->pvpOneWorldAlienHere();
+	deb->_base = (sg && !aliens && idx >= 0 && idx < (int)sg->getBases()->size()) ? sg->getBases()->at(idx) : nullptr;
+	deb->_showSellButton = d.get("showSell", false).asBool() && !aliens && (deb->_base != nullptr || deb->_destroyBase);
 	deb->_showTransferButton = deb->_showSellButton;
 	if (deb->_base && d.isMember("sale")) // Separate: who had a unit in the battle sells, the base's owner transfers
 	{

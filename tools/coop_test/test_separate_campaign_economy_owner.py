@@ -262,7 +262,7 @@ def main():
                                 lambda: wallets(client) == wallets(host) or None,
                                 timeout=30, interval=0.5)
                 after_c = wallets(client)
-                extra = {p: after_h[p] - 1000000 - int(net[p] / 2) for p in net}
+                extra = {p: after_h[p] - 1000000 - int(net[p] / len(fixture.players())) for p in net}
                 assert extra["HostPlayer"] > 0, ("no performance bonus was paid", extra)
                 assert extra["HostPlayer"] == extra["ClientPlayer"], (
                     "the bonus was not split equally between the players", extra)

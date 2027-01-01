@@ -81,6 +81,8 @@ import repro_atom_walk as raw
 from test_turn_baton import drive_full_cycle, dismiss_next_turn_if_present
 from test_seat_pacing import tab_select, real_click_walk
 
+SILENT_NO_COMPARE = "changes one game on purpose"
+
 # ----- common to the delta tests (default map) -----
 SEED_MAP = 1
 MAP_FP = -4.48310638993e+18      # host battle_state.mapFingerprint on SEED_MAP 1

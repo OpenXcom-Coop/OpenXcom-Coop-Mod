@@ -29,6 +29,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session  # noqa: E402
 from harness import GameClient, make_user_dir, cpu_load, cpu_text  # noqa: E402
 
+SILENT_SKIP = "tests what the host does when its only other player is gone: with more players the game goes on or waits"
+
 KEY = "49184"
 POLL_S, W_21, SEEN_S, SHOWN_S, SETTLE_S, HOLD_S, STABLE_S, BOOT_S = 0.1, 15.0, 15.0, 10.0, 2.0, 10.0, 2.0, 60.0
 RC_OK = (0, 3221226505)
