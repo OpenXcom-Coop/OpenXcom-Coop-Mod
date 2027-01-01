@@ -256,6 +256,7 @@ static Json::Value coopHostOptionsJson(Game* game)
 	o["enable_host_only_time_speed"] = connectionTCP::_enable_host_only_time_speed;
 	o["enable_xcom_equipment_aliens_pvp"] = connectionTCP::_enable_xcom_equipment_aliens_pvp;
 	o["unbalanced_craft_soldiers_limit"] = connectionTCP::_unbalanced_craft_soldiers_limit;
+	o["traditional_turns"] = coopSessionTurnModeFromOptions() == CoopTurnMode::Traditional;
 	return o;
 }
 
@@ -273,6 +274,7 @@ static void coopTakeHostOptions(Game* game, const Json::Value& o)
 	take("enable_host_only_time_speed", connectionTCP::_enable_host_only_time_speed, &Options::EnableHostOnlyTimeSpeed);
 	take("enable_xcom_equipment_aliens_pvp", connectionTCP::_enable_xcom_equipment_aliens_pvp, &Options::EnableXcomEquipmentAliensPVP);
 	take("unbalanced_craft_soldiers_limit", connectionTCP::_unbalanced_craft_soldiers_limit, &Options::UnbalancedCraftSoldiersLimit);
+	connectionTCP::_traditional_turns = o["traditional_turns"].asBool(); // no option of this machine; missing = parallel turns
 }
 
 // coop: HOST - the Custom Battle squad each client seat chose for the host's craft (custom_battle_squad): every soldier's
@@ -351,6 +353,7 @@ bool connectionTCP::_enable_host_only_time_speed = false;
 bool connectionTCP::_enable_xcom_equipment_aliens_pvp = false;
 
 bool connectionTCP::_unbalanced_craft_soldiers_limit = false;
+bool connectionTCP::_traditional_turns = false;
 
 bool connectionTCP::_coopCampaign = false;
 

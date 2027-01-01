@@ -448,6 +448,7 @@ void SoldiersState::think()
 		_base->prepareSoldierStatsWithBonuses();
 		initList(_lstSoldiers->getScroll());
 	}
+	_crewControls.think(_game, this); // coop: names the soldiers who are locked in
 }
 
 /**
@@ -467,7 +468,7 @@ void SoldiersState::initList(size_t scrl)
 	}
 
 	int offset = 0;
-	_crewControls.update(_game, _base, selAction == "STR_SOLDIER_INFO"); // coop
+	_crewControls.update(_game, this, _base, nullptr, selAction == "STR_SOLDIER_INFO"); // coop
 	if (selAction == "STR_SOLDIER_INFO")
 	{
 		_lstSoldiers->setArrowColumn(188, ARROW_VERTICAL);
