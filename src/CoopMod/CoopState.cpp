@@ -43,8 +43,6 @@
 #include "CoopLobby.h"
 #include "FeedbackState.h" // coop: the report form stays on top when a dialog here closes the screen under it
 #include "CoopConnectFailure.h"
-#include "CoopNames.h"
-#include "CoopPlayers.h"
 #include "DirectConnect.h"
 #include "SharedEcon.h" // Crash-report bundle handlers
 #include "SeparateEcon.h"
@@ -64,8 +62,6 @@
 #include "CoopBattleSetup.h"
 #include "CraftSeats.h"
 #include "BattleAuthority.h"
-#include "CoopNames.h"
-#include "CoopPlayers.h"
 #include "connectionUDP/connection_rendezvous_glue.h"
 #include "CoopHandshake.h" // coop: the battle-download dialog's progress
 #include "CoopMapFiles.h"
