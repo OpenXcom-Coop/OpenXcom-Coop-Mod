@@ -97,6 +97,11 @@ def df_for(gc, cid, uid):
                  if (d.get("craftId"), d.get("ufoId"), d.get("craftType")) == (cid, uid, AV)), None)
 
 
+def home(gc, cid):  # the Avenger is at its base or on the way there
+    k = next(c for b in gc.ok({"cmd": "geo_state"})["bases"] for c in b["crafts"] if (c["id"], c["type"]) == (cid, AV))
+    return k.get("status") != "STR_OUT" or k.get("destKind") == "base"
+
+
 def capture(tag, x, why):
     cap = {}
     for gc in (x.host, x.client):
@@ -187,6 +192,15 @@ def clean(r, x, st):
             time.sleep(0.2)
         cl["fightsCloseS"] = round(time.time() - t0, 1)
         r.need("fightsClosed", not df_for(h, av, uid) and not df_for(c, av, uid), cl)
+        # the Avenger flies on to the wreck, and the landing question there stops the clock until every player has said NO
+        t0 = time.time()
+        while time.time() - t0 < 30 and not (home(h, av) and not any("ConfirmLandingState" in stack(gc) for gc in (h, c))):
+            for gc in (c, h):
+                gc.cmd({"cmd": "decline_landing"})
+            c.cmd({"cmd": "craft_order", "order": "return", "craft_id": av, "craft_type": AV})
+            time.sleep(0.5)
+        cl["avengerHomeS"] = round(time.time() - t0, 1)
+        r.need("avengerHome", home(h, av), {gc.name: stack(gc) for gc in (h, c)})
     cl["pendingWait"] = geo.wait_resync_clear(c, timeout=10)
     cl["client"], cl["host"] = geo.drain_popups(c), geo.drain_popups(h)
     r.need("cleanGeoscape", wait_until(lambda: on_geo(h, c), 10, 0.2), f"stacks {stack(h)} / {stack(c)}")
