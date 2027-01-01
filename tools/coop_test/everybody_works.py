@@ -407,7 +407,7 @@ class Player:
 
 
 class Run:
-    def __init__(self, p, kind, seed, write, attacks):
+    def __init__(self, p, kind, seed, write, attacks=0):
         self.p, self.kind, self.seed, self.write = p, kind, seed, write
         self.players = [Player(self, p.seat_of(gc), gc) for gc in p.all]
         self.stop = threading.Event()
